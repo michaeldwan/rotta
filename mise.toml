@@ -1,0 +1,26 @@
+[tools]
+go = "1.26"
+
+[tasks.build]
+description = "Build the things CLI"
+run = "go build -o bin/things ./cmd/things"
+
+[tasks.test]
+description = "Run all tests"
+run = "go test ./..."
+
+[tasks.lint]
+description = "Run linters"
+run = "go vet ./..."
+
+[tasks.fmt]
+description = "Format code"
+run = "gofmt -w ."
+
+[tasks.check]
+description = "Full check: vet + test"
+depends = ["lint", "test"]
+
+[tasks.install]
+description = "Install things to GOPATH/bin"
+run = "go install ./cmd/things"
