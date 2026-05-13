@@ -1,0 +1,34 @@
+env THINGS_ACTOR=
+env AI_AGENT=
+env CLAUDECODE=
+env USER=alice
+
+# Set up a git repo in the working dir so provenance detection fires.
+exec git init -q .
+exec git config user.email test@example.com
+exec git config user.name Test
+exec git remote add origin git@github.com:example/repo.git
+
+# Create a thing; auto-captured provenance should appear.
+things new --json '{"title":"t1"}'
+stdout '"git_remote":"git@github.com:example/repo.git"'
+stdout '"worktree":'
+stdout '"cwd":'
+stdout '"created_by":"alice"'
+
+# Override created_by via payload — explicit value wins over auto-detected.
+things new --json '{"title":"t2","properties":{"created_by":"manual-override"}}'
+stdout '"created_by":"manual-override"'
+
+# AI agent env enables the `agent` property.
+env CLAUDECODE=1
+env AI_AGENT=claude-code_2-1-140_agent
+things new --json '{"title":"t3"}'
+stdout '"agent":"claude-code_2-1-140_agent"'
+stdout '"created_by":"claude-code_2-1-140_agent"'
+
+# THINGS_ACTOR overrides agent for created_by.
+env THINGS_ACTOR=ci-bot
+things new --json '{"title":"t4"}'
+stdout '"created_by":"ci-bot"'
+stdout '"agent":"claude-code_2-1-140_agent"'

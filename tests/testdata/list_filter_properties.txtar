@@ -1,0 +1,23 @@
+env THINGS_ACTOR=test
+env AI_AGENT=
+env CLAUDECODE=
+
+things new --json '{"title":"task one","properties":{"type":"task"}}'
+things new --json '{"title":"plan one","properties":{"type":"plan"}}'
+things new --json '{"title":"task two","properties":{"type":"task"}}'
+
+# Filter to type=plan.
+things list --json '{"properties":{"type":"plan"}}'
+stdout '"title":"plan one"'
+! stdout '"title":"task one"'
+! stdout '"title":"task two"'
+
+# Filter to type=task.
+things list --json '{"properties":{"type":"task"}}'
+stdout '"title":"task one"'
+stdout '"title":"task two"'
+! stdout '"title":"plan one"'
+
+# Property filter with no matches returns nothing.
+things list --json '{"properties":{"type":"nonexistent"}}'
+! stdout 'title'

@@ -53,9 +53,16 @@ func cmdThings(ts *testscript.TestScript, neg bool, args []string) {
 	cmd.Dir = ts.Getenv("WORK")
 	cmd.Stdout = ts.Stdout()
 	cmd.Stderr = ts.Stderr()
-	cmd.Env = []string{
-		"HOME=" + ts.Getenv("HOME"),
-		"THINGS_DB=" + ts.Getenv("THINGS_DB"),
+	// Forward env vars relevant to things and provenance detection.
+	// PATH is forwarded so the binary can shell out to git.
+	passthrough := []string{
+		"HOME", "PATH", "THINGS_DB",
+		"THINGS_ACTOR", "USER", "AI_AGENT", "CLAUDECODE",
+	}
+	for _, k := range passthrough {
+		if v := ts.Getenv(k); v != "" {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
 	}
 
 	err = cmd.Run()

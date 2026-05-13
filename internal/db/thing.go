@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -12,30 +13,34 @@ import (
 
 // Thing is a task, note, or other trackable item.
 type Thing struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Body      string `json:"body"`
-	Status    string `json:"status"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID         string                     `json:"id"`
+	Title      string                     `json:"title"`
+	Body       string                     `json:"body"`
+	Status     string                     `json:"status"`
+	CreatedAt  string                     `json:"created_at"`
+	UpdatedAt  string                     `json:"updated_at"`
+	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 }
 
-// CreateParams are the inputs for creating a new thing.
 type CreateParams struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
+	Title      string                     `json:"title"`
+	Body       string                     `json:"body"`
+	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 }
 
-// UpdateParams are the inputs for updating a thing. Nil fields are not changed.
+// UpdateParams: nil fields are not changed. Properties are merged; a JSON null
+// value deletes that key.
 type UpdateParams struct {
-	Title  *string `json:"title"`
-	Body   *string `json:"body"`
-	Status *string `json:"status"`
+	Title      *string                    `json:"title"`
+	Body       *string                    `json:"body"`
+	Status     *string                    `json:"status"`
+	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 }
 
-// ListParams control filtering for ListThings.
+// ListParams: Properties filter is exact equality on the stored JSON literal.
 type ListParams struct {
-	Status []string `json:"status"`
+	Status     []string                   `json:"status"`
+	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 }
 
 var likeEscaper = strings.NewReplacer("%", "\\%", "_", "\\_")
@@ -54,7 +59,6 @@ func validateStatus(s string) error {
 	return nil
 }
 
-// thingColumns must match scanThing field order.
 const thingColumns = "id, title, body, status, created_at, updated_at"
 
 func scanThing(stmt *sqlite.Stmt) Thing {
@@ -84,12 +88,27 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		UpdatedAt: now,
 	}
 
-	err := Exec(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-		thing.ID, thing.Title, thing.Body, thing.Status, thing.CreatedAt, thing.UpdatedAt,
-	)
+	err := WithTx(conn, func() error {
+		if err := Exec(conn,
+			"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, thing.CreatedAt, thing.UpdatedAt,
+		); err != nil {
+			return err
+		}
+		return SetProperties(conn, thing.ID, p.Properties)
+	})
 	if err != nil {
 		return Thing{}, fmt.Errorf("create thing: %w", err)
+	}
+
+	for k, v := range p.Properties {
+		if isJSONNull(v) {
+			continue
+		}
+		if thing.Properties == nil {
+			thing.Properties = map[string]json.RawMessage{}
+		}
+		thing.Properties[k] = v
 	}
 	return thing, nil
 }
@@ -112,13 +131,16 @@ func GetThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 	if !found {
 		return Thing{}, fmt.Errorf("thing not found: %s", thingID)
 	}
+	if err := loadProperties(conn, &thing); err != nil {
+		return Thing{}, err
+	}
 	return thing, nil
 }
 
 // GetThingByPrefix resolves a prefix to a single thing.
 // Returns an error if the prefix is ambiguous or matches nothing.
 func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
-	prefix = strings.ToLower(prefix) // normalize user input; IDs are always lowercase
+	prefix = strings.ToLower(prefix) // IDs are always lowercase
 
 	var things []Thing
 	escaped := likeEscaper.Replace(prefix)
@@ -139,7 +161,11 @@ func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
 	if len(things) > 1 {
 		return Thing{}, fmt.Errorf("ambiguous prefix %q: matches %s and %s", prefix, things[0].ID, things[1].ID)
 	}
-	return things[0], nil
+	thing := things[0]
+	if err := loadProperties(conn, &thing); err != nil {
+		return Thing{}, err
+	}
+	return thing, nil
 }
 
 // ListThings returns things matching the given filters. Defaults to open only.
@@ -153,19 +179,31 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 			return nil, err
 		}
 	}
-
-	placeholders := make([]string, len(p.Status))
-	args := make([]any, len(p.Status))
-	for i, s := range p.Status {
-		placeholders[i] = "?"
-		args[i] = s
+	for k, v := range p.Properties {
+		if !json.Valid(v) {
+			return nil, fmt.Errorf("property filter %q: invalid JSON value", k)
+		}
 	}
 
-	q := "SELECT " + thingColumns + " FROM things WHERE status IN (" +
-		strings.Join(placeholders, ", ") + ") ORDER BY created_at ASC"
+	statusPlaceholders := make([]string, len(p.Status))
+	args := make([]any, 0, len(p.Status)+2*len(p.Properties))
+	for i, s := range p.Status {
+		statusPlaceholders[i] = "?"
+		args = append(args, s)
+	}
+
+	var q strings.Builder
+	q.WriteString("SELECT " + thingColumns + " FROM things WHERE status IN (")
+	q.WriteString(strings.Join(statusPlaceholders, ", "))
+	q.WriteString(")")
+	for k, v := range p.Properties {
+		q.WriteString(" AND EXISTS (SELECT 1 FROM properties WHERE properties.thing_id = things.id AND key = ? AND value = ?)")
+		args = append(args, k, string(v))
+	}
+	q.WriteString(" ORDER BY created_at ASC")
 
 	var things []Thing
-	err := Query(conn, q,
+	err := Query(conn, q.String(),
 		func(stmt *sqlite.Stmt) error {
 			things = append(things, scanThing(stmt))
 			return nil
@@ -175,12 +213,15 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list things: %w", err)
 	}
+	if err := attachPropertiesBulk(conn, things); err != nil {
+		return nil, err
+	}
 	return things, nil
 }
 
 // UpdateThing applies a partial update and returns the full thing after.
 func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, error) {
-	if p.Title == nil && p.Body == nil && p.Status == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Properties == nil {
 		return Thing{}, fmt.Errorf("empty update: no fields to change")
 	}
 
@@ -190,35 +231,73 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		}
 	}
 
-	var sets []string
-	var args []any
-
-	if p.Title != nil {
-		sets = append(sets, "title = ?")
-		args = append(args, *p.Title)
-	}
-	if p.Body != nil {
-		sets = append(sets, "body = ?")
-		args = append(args, *p.Body)
-	}
-	if p.Status != nil {
-		sets = append(sets, "status = ?")
-		args = append(args, *p.Status)
-	}
-
-	now := time.Now().UTC().Format(time.RFC3339)
-	sets = append(sets, "updated_at = ?")
-	args = append(args, now)
-
-	args = append(args, thingID)
-
-	err := Exec(conn,
-		"UPDATE things SET "+strings.Join(sets, ", ")+" WHERE id = ?",
-		args...,
-	)
+	err := WithTx(conn, func() error {
+		var sets []string
+		var args []any
+		if p.Title != nil {
+			sets = append(sets, "title = ?")
+			args = append(args, *p.Title)
+		}
+		if p.Body != nil {
+			sets = append(sets, "body = ?")
+			args = append(args, *p.Body)
+		}
+		if p.Status != nil {
+			sets = append(sets, "status = ?")
+			args = append(args, *p.Status)
+		}
+		sets = append(sets, "updated_at = ?")
+		args = append(args, time.Now().UTC().Format(time.RFC3339), thingID)
+		if err := Exec(conn,
+			"UPDATE things SET "+strings.Join(sets, ", ")+" WHERE id = ?",
+			args...,
+		); err != nil {
+			return err
+		}
+		return SetProperties(conn, thingID, p.Properties)
+	})
 	if err != nil {
 		return Thing{}, fmt.Errorf("update thing: %w", err)
 	}
 
 	return GetThing(conn, thingID)
+}
+
+func loadProperties(conn *sqlite.Conn, t *Thing) error {
+	props, err := GetProperties(conn, t.ID)
+	if err != nil {
+		return err
+	}
+	if len(props) > 0 {
+		t.Properties = props
+	}
+	return nil
+}
+
+// attachPropertiesBulk loads properties for many things in a single query.
+func attachPropertiesBulk(conn *sqlite.Conn, things []Thing) error {
+	if len(things) == 0 {
+		return nil
+	}
+	byID := make(map[string]*Thing, len(things))
+	placeholders := make([]string, len(things))
+	args := make([]any, len(things))
+	for i := range things {
+		byID[things[i].ID] = &things[i]
+		placeholders[i] = "?"
+		args[i] = things[i].ID
+	}
+	q := "SELECT thing_id, key, value FROM properties WHERE thing_id IN (" +
+		strings.Join(placeholders, ", ") + ") ORDER BY thing_id, key"
+	return Query(conn, q, func(stmt *sqlite.Stmt) error {
+		t := byID[stmt.ColumnText(0)]
+		if t == nil {
+			return nil
+		}
+		if t.Properties == nil {
+			t.Properties = map[string]json.RawMessage{}
+		}
+		t.Properties[stmt.ColumnText(1)] = json.RawMessage(stmt.ColumnText(2))
+		return nil
+	}, args...)
 }

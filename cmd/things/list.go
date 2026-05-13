@@ -11,7 +11,7 @@ import (
 )
 
 type ListCmd struct {
-	JSON string `help:"JSON filter: {\"status\": \"open\"} or {\"status\": [\"open\", \"active\"]}" optional:""`
+	JSON string `help:"JSON filter: {\"status\": \"open\", \"properties\": {\"type\": \"plan\"}}" optional:""`
 }
 
 func (c *ListCmd) Run(conn *sqlite.Conn) error {
@@ -36,30 +36,32 @@ func (c *ListCmd) Run(conn *sqlite.Conn) error {
 	return nil
 }
 
-// parseListJSON handles status as either a string or array of strings.
+// parseListJSON handles status as either a string or array of strings,
+// plus an optional properties object for exact-match filtering.
 func parseListJSON(raw string, params *db.ListParams) error {
 	var parsed struct {
-		Status json.RawMessage `json:"status"`
+		Status     json.RawMessage            `json:"status"`
+		Properties map[string]json.RawMessage `json:"properties"`
 	}
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 		return fmt.Errorf("invalid JSON: %w", err)
 	}
 
-	if parsed.Status == nil {
-		return nil
+	if parsed.Status != nil {
+		var single string
+		if err := json.Unmarshal(parsed.Status, &single); err == nil {
+			params.Status = []string{single}
+		} else {
+			var multiple []string
+			if err := json.Unmarshal(parsed.Status, &multiple); err != nil {
+				return fmt.Errorf("status must be a string or array of strings")
+			}
+			params.Status = multiple
+		}
 	}
 
-	var single string
-	if err := json.Unmarshal(parsed.Status, &single); err == nil {
-		params.Status = []string{single}
-		return nil
+	if len(parsed.Properties) > 0 {
+		params.Properties = parsed.Properties
 	}
-
-	var multiple []string
-	if err := json.Unmarshal(parsed.Status, &multiple); err == nil {
-		params.Status = multiple
-		return nil
-	}
-
-	return fmt.Errorf("status must be a string or array of strings")
+	return nil
 }

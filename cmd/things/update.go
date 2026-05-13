@@ -12,7 +12,7 @@ import (
 
 type UpdateCmd struct {
 	ID   string `arg:"" help:"Thing ID or prefix."`
-	JSON string `help:"JSON payload: {\"title\": \"...\", \"status\": \"...\"}" required:""`
+	JSON string `help:"JSON payload: {\"title\": \"...\", \"status\": \"...\", \"properties\": {\"k\": \"v\"}}. Property null deletes." required:""`
 }
 
 func (c *UpdateCmd) Run(conn *sqlite.Conn) error {
