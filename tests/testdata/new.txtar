@@ -1,0 +1,19 @@
+# Create a thing with title only.
+things new --json '{"title": "My first task"}'
+stdout '"title":"My first task"'
+stdout '"status":"open"'
+stdout '"body":""'
+stdout '"id":'
+
+# Create a thing with title and body.
+things new --json '{"title": "Second task", "body": "Some details"}'
+stdout '"title":"Second task"'
+stdout '"body":"Some details"'
+
+# Missing title is an error.
+! things new --json '{"body": "no title"}'
+stderr '"error":'
+
+# Invalid JSON is an error.
+! things new --json 'not json'
+stderr '"error":'

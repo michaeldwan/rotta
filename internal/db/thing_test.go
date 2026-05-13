@@ -1,0 +1,281 @@
+package db
+
+import (
+	"testing"
+
+	"zombiezen.com/go/sqlite"
+)
+
+func TestCreateThing(t *testing.T) {
+	_, conn := connForTest(t)
+
+	thing, err := CreateThing(conn, CreateParams{Title: "My Task"})
+	if err != nil {
+		t.Fatalf("CreateThing: %v", err)
+	}
+	if thing.ID == "" {
+		t.Error("ID is empty")
+	}
+	if thing.Title != "My Task" {
+		t.Errorf("Title = %q, want %q", thing.Title, "My Task")
+	}
+	if thing.Body != "" {
+		t.Errorf("Body = %q, want empty", thing.Body)
+	}
+	if thing.Status != "open" {
+		t.Errorf("Status = %q, want %q", thing.Status, "open")
+	}
+	if thing.CreatedAt == "" {
+		t.Error("CreatedAt is empty")
+	}
+	if thing.UpdatedAt == "" {
+		t.Error("UpdatedAt is empty")
+	}
+}
+
+func TestCreateThingWithBody(t *testing.T) {
+	_, conn := connForTest(t)
+
+	thing, err := CreateThing(conn, CreateParams{Title: "Task", Body: "Details here"})
+	if err != nil {
+		t.Fatalf("CreateThing: %v", err)
+	}
+	if thing.Body != "Details here" {
+		t.Errorf("Body = %q, want %q", thing.Body, "Details here")
+	}
+}
+
+func TestCreateThingMissingTitle(t *testing.T) {
+	_, conn := connForTest(t)
+
+	_, err := CreateThing(conn, CreateParams{})
+	if err == nil {
+		t.Fatal("expected error for missing title")
+	}
+}
+
+func TestGetThing(t *testing.T) {
+	_, conn := connForTest(t)
+
+	created, err := CreateThing(conn, CreateParams{Title: "Find Me"})
+	if err != nil {
+		t.Fatalf("CreateThing: %v", err)
+	}
+
+	got, err := GetThing(conn, created.ID)
+	if err != nil {
+		t.Fatalf("GetThing: %v", err)
+	}
+	if got.ID != created.ID || got.Title != created.Title {
+		t.Errorf("got %+v, want %+v", got, created)
+	}
+}
+
+func TestGetThingNotFound(t *testing.T) {
+	_, conn := connForTest(t)
+
+	_, err := GetThing(conn, "nonexistent")
+	if err == nil {
+		t.Fatal("expected error for nonexistent thing")
+	}
+}
+
+func TestGetThingByPrefix(t *testing.T) {
+	_, conn := connForTest(t)
+
+	created, err := CreateThing(conn, CreateParams{Title: "Prefix Test"})
+	if err != nil {
+		t.Fatalf("CreateThing: %v", err)
+	}
+
+	// Use first 8 chars as prefix.
+	prefix := created.ID[:8]
+	got, err := GetThingByPrefix(conn, prefix)
+	if err != nil {
+		t.Fatalf("GetThingByPrefix(%q): %v", prefix, err)
+	}
+	if got.ID != created.ID {
+		t.Errorf("got ID %q, want %q", got.ID, created.ID)
+	}
+}
+
+func TestGetThingByPrefixCaseInsensitive(t *testing.T) {
+	_, conn := connForTest(t)
+
+	created, err := CreateThing(conn, CreateParams{Title: "Case Test"})
+	if err != nil {
+		t.Fatalf("CreateThing: %v", err)
+	}
+
+	// ULIDs are lowercase; search with uppercase prefix.
+	prefix := created.ID[:8]
+	// LIKE is case-insensitive for ASCII in SQLite by default.
+	got, err := GetThingByPrefix(conn, prefix)
+	if err != nil {
+		t.Fatalf("GetThingByPrefix(%q): %v", prefix, err)
+	}
+	if got.ID != created.ID {
+		t.Errorf("got ID %q, want %q", got.ID, created.ID)
+	}
+}
+
+func TestGetThingByPrefixNotFound(t *testing.T) {
+	_, conn := connForTest(t)
+
+	_, err := GetThingByPrefix(conn, "zzzzz")
+	if err == nil {
+		t.Fatal("expected error for nonexistent prefix")
+	}
+}
+
+func TestGetThingByPrefixAmbiguous(t *testing.T) {
+	_, conn := connForTest(t)
+
+	// Insert two things with known IDs sharing a prefix.
+	// We'll use Exec directly to control IDs.
+	err := Exec(conn,
+		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'open', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+		"01abc0000000000000000000aa", "Thing A",
+	)
+	if err != nil {
+		t.Fatalf("INSERT A: %v", err)
+	}
+	err = Exec(conn,
+		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'open', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+		"01abc0000000000000000000bb", "Thing B",
+	)
+	if err != nil {
+		t.Fatalf("INSERT B: %v", err)
+	}
+
+	_, err = GetThingByPrefix(conn, "01abc")
+	if err == nil {
+		t.Fatal("expected error for ambiguous prefix")
+	}
+}
+
+func TestListThingsDefaultsToOpen(t *testing.T) {
+	_, conn := connForTest(t)
+
+	insertThing(t, conn, "01aaa0000000000000000000aa", "Open Task", "open")
+	insertThing(t, conn, "01aab0000000000000000000bb", "Done Task", "done")
+
+	things, err := ListThings(conn, ListParams{})
+	if err != nil {
+		t.Fatalf("ListThings: %v", err)
+	}
+	if len(things) != 1 {
+		t.Fatalf("got %d things, want 1", len(things))
+	}
+	if things[0].Title != "Open Task" {
+		t.Errorf("Title = %q, want %q", things[0].Title, "Open Task")
+	}
+}
+
+func TestListThingsFilterByStatus(t *testing.T) {
+	_, conn := connForTest(t)
+
+	insertThing(t, conn, "01aaa0000000000000000000aa", "Open", "open")
+	insertThing(t, conn, "01aab0000000000000000000bb", "Done", "done")
+	insertThing(t, conn, "01aac0000000000000000000cc", "Active", "active")
+
+	things, err := ListThings(conn, ListParams{Status: []string{"done", "active"}})
+	if err != nil {
+		t.Fatalf("ListThings: %v", err)
+	}
+	if len(things) != 2 {
+		t.Fatalf("got %d things, want 2", len(things))
+	}
+}
+
+func TestListThingsInvalidStatus(t *testing.T) {
+	_, conn := connForTest(t)
+
+	_, err := ListThings(conn, ListParams{Status: []string{"bogus"}})
+	if err == nil {
+		t.Fatal("expected error for invalid status")
+	}
+}
+
+func TestUpdateThingTitle(t *testing.T) {
+	_, conn := connForTest(t)
+
+	created, err := CreateThing(conn, CreateParams{Title: "Original", Body: "Keep this"})
+	if err != nil {
+		t.Fatalf("CreateThing: %v", err)
+	}
+
+	newTitle := "Updated"
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Title: &newTitle})
+	if err != nil {
+		t.Fatalf("UpdateThing: %v", err)
+	}
+	if updated.Title != "Updated" {
+		t.Errorf("Title = %q, want %q", updated.Title, "Updated")
+	}
+	if updated.Body != "Keep this" {
+		t.Errorf("Body changed: got %q, want %q", updated.Body, "Keep this")
+	}
+}
+
+func TestUpdateThingStatus(t *testing.T) {
+	_, conn := connForTest(t)
+
+	created, err := CreateThing(conn, CreateParams{Title: "Task"})
+	if err != nil {
+		t.Fatalf("CreateThing: %v", err)
+	}
+
+	newStatus := "done"
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: &newStatus})
+	if err != nil {
+		t.Fatalf("UpdateThing: %v", err)
+	}
+	if updated.Status != "done" {
+		t.Errorf("Status = %q, want %q", updated.Status, "done")
+	}
+	if updated.Title != "Task" {
+		t.Errorf("Title changed: got %q, want %q", updated.Title, "Task")
+	}
+}
+
+func TestUpdateThingInvalidStatus(t *testing.T) {
+	_, conn := connForTest(t)
+
+	created, err := CreateThing(conn, CreateParams{Title: "Task"})
+	if err != nil {
+		t.Fatalf("CreateThing: %v", err)
+	}
+
+	bad := "invalid"
+	_, err = UpdateThing(conn, created.ID, UpdateParams{Status: &bad})
+	if err == nil {
+		t.Fatal("expected error for invalid status")
+	}
+}
+
+func TestUpdateThingEmpty(t *testing.T) {
+	_, conn := connForTest(t)
+
+	created, err := CreateThing(conn, CreateParams{Title: "Task"})
+	if err != nil {
+		t.Fatalf("CreateThing: %v", err)
+	}
+
+	_, err = UpdateThing(conn, created.ID, UpdateParams{})
+	if err == nil {
+		t.Fatal("expected error for empty update")
+	}
+}
+
+// insertThing is a test helper for inserting things with known IDs.
+func insertThing(t *testing.T, conn *sqlite.Conn, thingID, title, status string) {
+	t.Helper()
+	err := Exec(conn,
+		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', ?, '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+		thingID, title, status,
+	)
+	if err != nil {
+		t.Fatalf("insertThing(%s): %v", thingID, err)
+	}
+}

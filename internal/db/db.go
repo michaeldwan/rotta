@@ -101,7 +101,7 @@ func Open(path string) (*DB, error) {
 	return &DB{pool: pool}, nil
 }
 
-// Conn gets a connection from the pool. The caller must return it with Put.
+// Conn gets a connection from the pool. Caller must return it with Put.
 func (db *DB) Conn(ctx context.Context) (*sqlite.Conn, error) {
 	conn, err := db.pool.Get(ctx)
 	if err != nil {
@@ -110,12 +110,10 @@ func (db *DB) Conn(ctx context.Context) (*sqlite.Conn, error) {
 	return conn, nil
 }
 
-// Put returns a connection to the pool.
 func (db *DB) Put(conn *sqlite.Conn) {
 	db.pool.Put(conn)
 }
 
-// Close closes all connections in the pool.
 func (db *DB) Close() error {
 	return db.pool.Close()
 }

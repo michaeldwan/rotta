@@ -1,0 +1,24 @@
+# Empty database returns nothing.
+things list
+! stdout .
+
+# Create some things in different states.
+things new --json '{"title": "Open task"}'
+things new --json '{"title": "Another open"}'
+
+# List defaults to open.
+things list
+stdout '"Open task"'
+stdout '"Another open"'
+
+# List with status filter.
+things list --json '{"status": "done"}'
+! stdout .
+
+# Status as string (not array) works.
+things list --json '{"status": "open"}'
+stdout '"Open task"'
+
+# Invalid status is an error.
+! things list --json '{"status": "bogus"}'
+stderr '"error":'
