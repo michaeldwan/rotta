@@ -24,3 +24,11 @@ depends = ["lint", "test"]
 [tasks.binstall]
 description = "Install the things binary to GOPATH/bin"
 run = "go install ./cmd/things"
+
+[tasks.sync-push]
+description = "Snapshot local things DB and push to origin/sync (interim cross-machine transport)"
+run = "./scripts/sync-push.sh"
+
+[tasks.sync-pull]
+description = "Pull latest things DB snapshot from origin/sync, with staleness check and backup"
+run = "./scripts/sync-pull.sh"
