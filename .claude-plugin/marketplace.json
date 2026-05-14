@@ -1,0 +1,15 @@
+{
+  "name": "things",
+  "owner": { "name": "Michael Dwan" },
+  "metadata": {
+    "description": "things task tracker plugins",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "things",
+      "source": "./plugins/claude-code",
+      "description": "things task tracker integration for Claude Code"
+    }
+  ]
+}

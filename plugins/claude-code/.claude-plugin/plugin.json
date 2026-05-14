@@ -1,0 +1,9 @@
+{
+  "name": "things",
+  "version": "0.1.0",
+  "description": "things task tracker integration for Claude Code",
+  "author": { "name": "Michael Dwan" },
+  "repository": "https://github.com/michaeldwan/agent-tasks",
+  "license": "MIT",
+  "keywords": ["tasks", "project-management", "agents"]
+}

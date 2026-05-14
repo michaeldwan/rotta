@@ -21,6 +21,6 @@ run = "gofmt -w ."
 description = "Full check: vet + test"
 depends = ["lint", "test"]
 
-[tasks.install]
-description = "Install things to GOPATH/bin"
+[tasks.binstall]
+description = "Install the things binary to GOPATH/bin"
 run = "go install ./cmd/things"

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 
 	"github.com/alecthomas/kong"
 
@@ -24,13 +25,41 @@ type CLI struct {
 	Tree    TreeCmd    `cmd:"" help:"Show the child_of hierarchy rooted at a thing."`
 	Next    NextCmd    `cmd:"" help:"Show the next actionable thing."`
 	Prime   PrimeCmd   `cmd:"" help:"Print session-stable context for an agent."`
+	Setup   SetupCmd   `cmd:"" help:"Install plugins that wire things into agent tools."`
 	Version VersionCmd `cmd:"" help:"Print version information."`
 }
 
 type VersionCmd struct{}
 
 func (v *VersionCmd) Run() error {
-	fmt.Println("things dev")
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		fmt.Println("things dev")
+		return nil
+	}
+	var rev, when, modified string
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.time":
+			when = s.Value
+		case "vcs.modified":
+			modified = s.Value
+		}
+	}
+	if rev == "" {
+		fmt.Printf("things %s\n", info.Main.Version)
+		return nil
+	}
+	if len(rev) > 12 {
+		rev = rev[:12]
+	}
+	dirty := ""
+	if modified == "true" {
+		dirty = "-dirty"
+	}
+	fmt.Printf("things %s%s (%s)\n", rev, dirty, when)
 	return nil
 }
 
@@ -50,8 +79,8 @@ func main() {
 		kong.Vars{"db_path": defaultDBPath()},
 	)
 
-	// Version doesn't need the database.
-	if kctx.Command() == "version" {
+	// Some commands don't touch the database.
+	if cmd := kctx.Command(); cmd == "version" || cmd == "setup <target>" {
 		err := kctx.Run()
 		kctx.FatalIfErrorf(err)
 		return
