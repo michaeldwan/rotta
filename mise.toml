@@ -3,7 +3,7 @@ go = "1.26"
 
 [tasks.build]
 description = "Build the things CLI"
-run = "go build -o bin/things ./cmd/things"
+run = "go build -o dist/things ./cmd/things"
 
 [tasks.test]
 description = "Run all tests"
