@@ -22,6 +22,8 @@ type CLI struct {
 	Link    LinkCmd    `cmd:"" help:"Create a typed edge between two things."`
 	Unlink  UnlinkCmd  `cmd:"" help:"Remove a typed edge between two things."`
 	Tree    TreeCmd    `cmd:"" help:"Show the child_of hierarchy rooted at a thing."`
+	Next    NextCmd    `cmd:"" help:"Show the next actionable thing."`
+	Prime   PrimeCmd   `cmd:"" help:"Print session-stable context for an agent."`
 	Version VersionCmd `cmd:"" help:"Print version information."`
 }
 

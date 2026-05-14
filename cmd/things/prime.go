@@ -1,0 +1,56 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"zombiezen.com/go/sqlite"
+
+	"github.com/michaeldwan/things/internal/provenance"
+)
+
+type PrimeCmd struct{}
+
+const primeHeader = `things — a structured task system for agents and humans.
+
+Commands:
+  things new --json '{"title": "...", "body": "...", "properties": {...}}'
+  things show <id>
+  things list [--json '{"status": ["open"], "properties": {...}}']
+  things update <id> --json '{"title": "...", "status": "done", ...}'
+  things link <source> <target> --json '{"type": "child_of"}'
+  things unlink <source> <target> --json '{"type": "child_of"}'
+  things tree <id> [--depth N]
+  things next [--scope <id>]
+
+Conventions:
+  - All mutations take JSON via --json. Positional args are IDs (full or shortest unique prefix).
+  - List output is NDJSON, one thing per line.
+  - Edge types: child_of, blocks, duplicate_of, supersedes, relates_to.
+  - Statuses: open, active, done, canceled.
+  - Property type:"plan" marks a thing as a plan. Its body inherits to descendants via child_of; 'show' and 'next' surface it as inherited_context.
+  - Use child_of to make work a real part of a plan; use relates_to for tangential discoveries that should not inherit plan context.
+
+`
+
+func (c *PrimeCmd) Run(_ *sqlite.Conn) error {
+	fmt.Print(primeHeader)
+	props := provenance.Detect(provenance.Env{})
+	fmt.Println("Current context:")
+	fmt.Printf("  cwd:        %s\n", strOrDash(props["cwd"]))
+	fmt.Printf("  git_remote: %s\n", strOrDash(props["git_remote"]))
+	fmt.Printf("  worktree:   %s\n", strOrDash(props["worktree"]))
+	fmt.Printf("  actor:      %s\n", strOrDash(props["created_by"]))
+	return nil
+}
+
+func strOrDash(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return "-"
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil || s == "" {
+		return "-"
+	}
+	return s
+}

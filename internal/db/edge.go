@@ -38,6 +38,15 @@ type EdgesByDirection struct {
 	Incoming map[string][]string `json:"incoming,omitempty"`
 }
 
+// seqOrderBy orders things by their `seq` property ascending (missing seq
+// sorts last) then created_at. Requires a `LEFT JOIN properties p` aliased
+// as `p` with `p.key = 'seq'` and the things table aliased `t`.
+const seqOrderBy = `
+	ORDER BY
+	  CASE WHEN p.value IS NULL THEN 1 ELSE 0 END,
+	  CAST(p.value AS INTEGER),
+	  t.created_at`
+
 var validEdgeTypes = map[string]bool{
 	"child_of":     true,
 	"blocks":       true,
@@ -195,11 +204,7 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 		FROM things t
 		JOIN edges e ON e.source_id = t.id
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
-		WHERE e.target_id = ? AND e.type = 'child_of'
-		ORDER BY
-		  CASE WHEN p.value IS NULL THEN 1 ELSE 0 END,
-		  CAST(p.value AS INTEGER),
-		  t.created_at`,
+		WHERE e.target_id = ? AND e.type = 'child_of'` + seqOrderBy,
 		func(stmt *sqlite.Stmt) error {
 			things = append(things, scanThing(stmt))
 			return nil

@@ -43,7 +43,7 @@ func QueryRow(conn *sqlite.Conn, query string, scan ScanFunc, args ...any) error
 // Query executes a query and calls scan for each row.
 func Query(conn *sqlite.Conn, query string, scan ScanFunc, args ...any) error {
 	err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
-		Args: args,
+		Args:       args,
 		ResultFunc: scan,
 	})
 	if err != nil {

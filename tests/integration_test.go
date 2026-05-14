@@ -1,6 +1,8 @@
 package tests
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,6 +27,28 @@ var thingsPath = sync.OnceValues(func() (string, error) {
 	return bin, nil
 })
 
+// newThingsCmd builds an exec.Cmd for the things binary with the testscript's
+// working directory, stderr, and forwarded env. Callers set Stdout.
+// PATH is forwarded so the binary can shell out to git.
+func newThingsCmd(ts *testscript.TestScript, args []string) *exec.Cmd {
+	bin, err := thingsPath()
+	if err != nil {
+		ts.Fatalf("things binary: %v", err)
+	}
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = ts.Getenv("WORK")
+	cmd.Stderr = ts.Stderr()
+	for _, k := range []string{
+		"HOME", "PATH", "THINGS_DB", "THINGS_BIN",
+		"THINGS_ACTOR", "USER", "AI_AGENT", "CLAUDECODE",
+	} {
+		if v := ts.Getenv(k); v != "" {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+	}
+	return cmd
+}
+
 func TestScript(t *testing.T) {
 	testscript.Run(t, testscript.Params{
 		Dir: "testdata",
@@ -43,34 +67,51 @@ func TestScript(t *testing.T) {
 			return nil
 		},
 		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
-			"things": cmdThings,
+			"things":    cmdThings,
+			"things-id": cmdThingsID,
 		},
 	})
 }
 
+// cmdThingsID runs `things <args>`, parses the `id` field from the resulting
+// JSON object on stdout, and stores it in the testscript env under the given
+// name. Subsequent commands can reference it with $NAME — testscript expands
+// env vars in command args, so scripts avoid shell composition for ID reuse.
+//
+// Usage: things-id NAME <subcommand> [flags...]
+func cmdThingsID(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("things-id does not support negation")
+	}
+	if len(args) < 2 {
+		ts.Fatalf("usage: things-id NAME <things-args...>")
+	}
+	name, thingsArgs := args[0], args[1:]
+
+	var out bytes.Buffer
+	cmd := newThingsCmd(ts, thingsArgs)
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		ts.Fatalf("things-id %v: %v", thingsArgs, err)
+	}
+
+	var parsed struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
+		ts.Fatalf("things-id: parse JSON: %v\noutput: %s", err, out.String())
+	}
+	if parsed.ID == "" {
+		ts.Fatalf("things-id: no id in output: %s", out.String())
+	}
+	ts.Setenv(name, parsed.ID)
+}
+
 func cmdThings(ts *testscript.TestScript, neg bool, args []string) {
-	bin, err := thingsPath()
-	if err != nil {
-		ts.Fatalf("things binary: %v", err)
-	}
-
-	cmd := exec.Command(bin, args...)
-	cmd.Dir = ts.Getenv("WORK")
+	cmd := newThingsCmd(ts, args)
 	cmd.Stdout = ts.Stdout()
-	cmd.Stderr = ts.Stderr()
-	// Forward env vars relevant to things and provenance detection.
-	// PATH is forwarded so the binary can shell out to git.
-	passthrough := []string{
-		"HOME", "PATH", "THINGS_DB", "THINGS_BIN",
-		"THINGS_ACTOR", "USER", "AI_AGENT", "CLAUDECODE",
-	}
-	for _, k := range passthrough {
-		if v := ts.Getenv(k); v != "" {
-			cmd.Env = append(cmd.Env, k+"="+v)
-		}
-	}
 
-	err = cmd.Run()
+	err := cmd.Run()
 	if neg {
 		if err == nil {
 			ts.Fatalf("expected failure, got success")

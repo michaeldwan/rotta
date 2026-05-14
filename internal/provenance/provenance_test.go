@@ -40,8 +40,8 @@ func TestDetectInGitRepo(t *testing.T) {
 		env: map[string]string{"USER": "alice"},
 		wd:  "/home/alice/work",
 		git: map[string]string{
-			"remote get-url origin":    "git@github.com:alice/repo.git",
-			"rev-parse --git-dir":      "/home/alice/work/.git",
+			"remote get-url origin":     "git@github.com:alice/repo.git",
+			"rev-parse --git-dir":       "/home/alice/work/.git",
 			"rev-parse --show-toplevel": "/home/alice/work",
 		},
 	}

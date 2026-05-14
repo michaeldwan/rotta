@@ -9,29 +9,28 @@ env CLAUDECODE=
 #   └── c (linked third, seq=3000)
 #         └── c1 (linked under c, seq=1000)
 
-exec sh -c '$THINGS_BIN new --json ''{"title":"plan","properties":{"type":"plan"}}'' | sed -n ''s/.*"id":"\([a-z0-9]*\)".*/\1/p'' > plan-id'
-exec sh -c '$THINGS_BIN new --json ''{"title":"a"}'' | sed -n ''s/.*"id":"\([a-z0-9]*\)".*/\1/p'' > a-id'
-exec sh -c '$THINGS_BIN new --json ''{"title":"b"}'' | sed -n ''s/.*"id":"\([a-z0-9]*\)".*/\1/p'' > b-id'
-exec sh -c '$THINGS_BIN new --json ''{"title":"c"}'' | sed -n ''s/.*"id":"\([a-z0-9]*\)".*/\1/p'' > c-id'
-exec sh -c '$THINGS_BIN new --json ''{"title":"c1"}'' | sed -n ''s/.*"id":"\([a-z0-9]*\)".*/\1/p'' > c1-id'
+things-id PLAN new --json '{"title":"plan","properties":{"type":"plan"}}'
+things-id A new --json '{"title":"a"}'
+things-id B new --json '{"title":"b"}'
+things-id C new --json '{"title":"c"}'
+things-id C1 new --json '{"title":"c1"}'
 
-exec sh -c '$THINGS_BIN link "$(cat a-id)" "$(cat plan-id)" --json ''{"type":"child_of"}'''
-exec sh -c '$THINGS_BIN link "$(cat b-id)" "$(cat plan-id)" --json ''{"type":"child_of"}'''
-exec sh -c '$THINGS_BIN link "$(cat c-id)" "$(cat plan-id)" --json ''{"type":"child_of"}'''
-exec sh -c '$THINGS_BIN link "$(cat c1-id)" "$(cat c-id)" --json ''{"type":"child_of"}'''
+things link $A $PLAN --json '{"type":"child_of"}'
+things link $B $PLAN --json '{"type":"child_of"}'
+things link $C $PLAN --json '{"type":"child_of"}'
+things link $C1 $C --json '{"type":"child_of"}'
 
 # Tree output: a comes before b comes before c, and c1 nests inside c.
-exec sh -c '$THINGS_BIN tree "$(cat plan-id)"'
+things tree $PLAN
 stdout '"title":"plan"'
-# Verify order with a single regex spanning siblings.
 stdout '"title":"a".*"title":"b".*"title":"c".*"title":"c1"'
 
-# Now reorder: bump a's seq to 5000 so it sorts last.
-exec sh -c '$THINGS_BIN update "$(cat a-id)" --json ''{"properties":{"seq":5000}}'''
-exec sh -c '$THINGS_BIN tree "$(cat plan-id)"'
+# Reorder: bump a's seq to 5000 so it sorts last.
+things update $A --json '{"properties":{"seq":5000}}'
+things tree $PLAN
 stdout '"title":"b".*"title":"c".*"title":"c1".*"title":"a"'
 
 # Depth-limited tree: depth=2 → plan + its children, but not c1.
-exec sh -c '$THINGS_BIN tree --depth 2 "$(cat plan-id)"'
+things tree --depth 2 $PLAN
 stdout '"title":"c"'
 ! stdout '"title":"c1"'

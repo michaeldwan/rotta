@@ -2,21 +2,21 @@ env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-exec sh -c '$THINGS_BIN new --json ''{"title":"a"}'' | sed -n ''s/.*"id":"\([a-z0-9]*\)".*/\1/p'' > a-id'
-exec sh -c '$THINGS_BIN new --json ''{"title":"b"}'' | sed -n ''s/.*"id":"\([a-z0-9]*\)".*/\1/p'' > b-id'
+things-id A new --json '{"title":"a"}'
+things-id B new --json '{"title":"b"}'
 
 # a child_of b is fine.
-exec sh -c '$THINGS_BIN link "$(cat a-id)" "$(cat b-id)" --json ''{"type":"child_of"}'''
+things link $A $B --json '{"type":"child_of"}'
 
 # b child_of a would close a cycle — rejected.
-! exec sh -c '$THINGS_BIN link "$(cat b-id)" "$(cat a-id)" --json ''{"type":"child_of"}'''
+! things link $B $A --json '{"type":"child_of"}'
 stderr 'cycle'
 
 # blocks cycle: a blocks b, then b blocks a → rejected.
-exec sh -c '$THINGS_BIN link "$(cat a-id)" "$(cat b-id)" --json ''{"type":"blocks"}'''
-! exec sh -c '$THINGS_BIN link "$(cat b-id)" "$(cat a-id)" --json ''{"type":"blocks"}'''
+things link $A $B --json '{"type":"blocks"}'
+! things link $B $A --json '{"type":"blocks"}'
 stderr 'cycle'
 
 # relates_to has no ordering — cycles are allowed.
-exec sh -c '$THINGS_BIN link "$(cat a-id)" "$(cat b-id)" --json ''{"type":"relates_to"}'''
-exec sh -c '$THINGS_BIN link "$(cat b-id)" "$(cat a-id)" --json ''{"type":"relates_to"}'''
+things link $A $B --json '{"type":"relates_to"}'
+things link $B $A --json '{"type":"relates_to"}'
