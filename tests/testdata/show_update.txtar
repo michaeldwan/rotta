@@ -29,3 +29,7 @@ stderr '"error":'
 # Invalid status is an error.
 ! things update nonexistent --json '{"status": "bogus"}'
 stderr '"error":'
+
+# Unknown top-level keys are rejected on update.
+! things update nonexistent --json '{"tags": ["foo"]}'
+stderr 'unknown field'

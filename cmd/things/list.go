@@ -43,8 +43,8 @@ func parseListJSON(raw string, params *db.ListParams) error {
 		Status     json.RawMessage            `json:"status"`
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return fmt.Errorf("invalid JSON: %w", err)
+	if err := strictDecode(raw, &parsed); err != nil {
+		return err
 	}
 
 	if parsed.Status != nil {

@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 
 	"zombiezen.com/go/sqlite"
@@ -12,13 +11,13 @@ import (
 )
 
 type NewCmd struct {
-	JSON string `help:"JSON input: {\"title\": \"...\", \"body\": \"...\", \"properties\": {...}}" required:""`
+	JSON string `help:"JSON input: {\"title\": \"...\", \"body\": \"...\", \"status\": \"open|active|done|canceled\", \"properties\": {...}}" required:""`
 }
 
 func (c *NewCmd) Run(conn *sqlite.Conn) error {
 	var params db.CreateParams
-	if err := json.Unmarshal([]byte(c.JSON), &params); err != nil {
-		return fmt.Errorf("invalid JSON: %w", err)
+	if err := strictDecode(c.JSON, &params); err != nil {
+		return err
 	}
 
 	if params.Properties == nil {

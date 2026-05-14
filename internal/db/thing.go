@@ -26,6 +26,7 @@ type Thing struct {
 type CreateParams struct {
 	Title      string                     `json:"title"`
 	Body       string                     `json:"body"`
+	Status     string                     `json:"status"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 }
 
@@ -79,12 +80,19 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		return Thing{}, fmt.Errorf("title is required")
 	}
 
+	status := p.Status
+	if status == "" {
+		status = "open"
+	} else if err := validateStatus(status); err != nil {
+		return Thing{}, err
+	}
+
 	now := time.Now().UTC().Format(time.RFC3339)
 	thing := Thing{
 		ID:        id.New(),
 		Title:     p.Title,
 		Body:      p.Body,
-		Status:    "open",
+		Status:    status,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}

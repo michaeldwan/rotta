@@ -14,7 +14,7 @@ type PrimeCmd struct{}
 const primeHeader = `things — a structured task system for agents and humans.
 
 Commands:
-  things new --json '{"title": "...", "body": "...", "properties": {...}}'
+  things new --json '{"title": "...", "body": "...", "status": "open", "properties": {...}}'
   things show <id>
   things list [--json '{"status": ["open"], "properties": {...}}']
   things update <id> --json '{"title": "...", "status": "done", ...}'
@@ -30,6 +30,7 @@ Conventions:
   - Statuses: open, active, done, canceled.
   - Property type:"plan" marks a thing as a plan. Its body inherits to descendants via child_of; 'show' and 'next' surface it as inherited_context.
   - Use child_of to make work a real part of a plan; use relates_to for tangential discoveries that should not inherit plan context.
+  - Unknown top-level JSON keys are rejected. Typos like {"tite":"x"} or {"priorty":"high"} fail loudly instead of being silently dropped. (Property keys inside "properties" are free-form.)
 
 `
 

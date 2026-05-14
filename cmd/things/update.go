@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 
 	"zombiezen.com/go/sqlite"
@@ -17,8 +16,8 @@ type UpdateCmd struct {
 
 func (c *UpdateCmd) Run(conn *sqlite.Conn) error {
 	var params db.UpdateParams
-	if err := json.Unmarshal([]byte(c.JSON), &params); err != nil {
-		return fmt.Errorf("invalid JSON: %w", err)
+	if err := strictDecode(c.JSON, &params); err != nil {
+		return err
 	}
 
 	// Resolve prefix to full ID.

@@ -18,8 +18,8 @@ type UnlinkCmd struct {
 
 func (c *UnlinkCmd) Run(conn *sqlite.Conn) error {
 	var params db.DeleteEdgeParams
-	if err := json.Unmarshal([]byte(c.JSON), &params); err != nil {
-		return fmt.Errorf("invalid JSON: %w", err)
+	if err := strictDecode(c.JSON, &params); err != nil {
+		return err
 	}
 	if params.Type == "" {
 		return fmt.Errorf("type is required")

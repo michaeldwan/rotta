@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 
 	"zombiezen.com/go/sqlite"
@@ -18,8 +17,8 @@ type LinkCmd struct {
 
 func (c *LinkCmd) Run(conn *sqlite.Conn) error {
 	var params db.CreateEdgeParams
-	if err := json.Unmarshal([]byte(c.JSON), &params); err != nil {
-		return fmt.Errorf("invalid JSON: %w", err)
+	if err := strictDecode(c.JSON, &params); err != nil {
+		return err
 	}
 
 	source, target, err := resolvePair(conn, c.Source, c.Target)
