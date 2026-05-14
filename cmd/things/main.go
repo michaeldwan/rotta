@@ -64,8 +64,8 @@ func (v *VersionCmd) Run() error {
 }
 
 func defaultDBPath() string {
-	dir, err := os.UserConfigDir()
-	if err != nil {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
 		dir = filepath.Join(os.Getenv("HOME"), ".config")
 	}
 	return filepath.Join(dir, "things", "things.db")
