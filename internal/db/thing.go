@@ -138,7 +138,7 @@ func GetThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 		return Thing{}, fmt.Errorf("get thing: %w", err)
 	}
 	if !found {
-		return Thing{}, fmt.Errorf("thing not found: %s", thingID)
+		return Thing{}, &NotFoundError{Kind: KindThing, ID: thingID}
 	}
 	if err := loadProperties(conn, &thing); err != nil {
 		return Thing{}, err
@@ -168,10 +168,10 @@ func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
 		return Thing{}, fmt.Errorf("get thing by prefix: %w", err)
 	}
 	if len(things) == 0 {
-		return Thing{}, fmt.Errorf("thing not found: %s", prefix)
+		return Thing{}, &NotFoundError{Kind: KindThing, ID: prefix}
 	}
 	if len(things) > 1 {
-		return Thing{}, fmt.Errorf("ambiguous prefix %q: matches %s and %s", prefix, things[0].ID, things[1].ID)
+		return Thing{}, &AmbiguousPrefixError{Prefix: prefix, Matches: []string{things[0].ID, things[1].ID}}
 	}
 	thing := things[0]
 	if err := loadProperties(conn, &thing); err != nil {

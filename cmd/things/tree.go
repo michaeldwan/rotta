@@ -33,7 +33,7 @@ func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
 	if err != nil {
 		return err
 	}
-	node, err := buildTree(conn, root, 1, c.Depth)
+	node, err := buildTree(conn, root, 0, c.Depth)
 	if err != nil {
 		return err
 	}
@@ -41,7 +41,7 @@ func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
 }
 
 // buildTree walks `child_of` downward from t. maxDepth=0 means unlimited;
-// otherwise depth=1 is the root, depth=maxDepth includes children but stops there.
+// otherwise the root is depth 0 and children are fetched while depth < maxDepth.
 func buildTree(conn *sqlite.Conn, t db.Thing, depth, maxDepth int) (treeNode, error) {
 	node := treeNode{
 		ID:       t.ID,

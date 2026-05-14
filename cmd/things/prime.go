@@ -30,6 +30,20 @@ Conventions:
   - Use child_of to make work a real part of a plan; use relates_to for tangential discoveries that should not inherit plan context.
   - Unknown top-level JSON keys are rejected. Typos like {"tite":"x"} or {"priorty":"high"} fail loudly instead of being silently dropped. (Property keys inside "properties" are free-form.)
 
+Defaults:
+  - new: status defaults to "open" if omitted. Can be set explicitly.
+  - list: filters to status=open when no --json is given. Pass {"status":["open","active","done","canceled"]} to see all.
+  - tree: --depth N shows N levels of children below the root. --depth 0 (default) is unlimited.
+
+Update semantics:
+  - title, body, status: replace (omit to leave unchanged).
+  - properties: merge. Set a key to null to delete it.
+
+Conventional properties (free-form, not enforced):
+  - type: plan, task, bug, feature
+  - priority: critical, high, medium, low
+  - seq: integer, controls ordering among siblings in tree/next
+
 `
 
 func (c *PrimeCmd) Run() error {

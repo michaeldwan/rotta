@@ -21,6 +21,19 @@ type Edge struct {
 	CreatedBy string `json:"created_by,omitempty"`
 }
 
+const edgeColumns = "source_id, target_id, type, reason, created_at, created_by"
+
+func scanEdge(stmt *sqlite.Stmt) Edge {
+	return Edge{
+		SourceID:  stmt.ColumnText(0),
+		TargetID:  stmt.ColumnText(1),
+		Type:      stmt.ColumnText(2),
+		Reason:    stmt.ColumnText(3),
+		CreatedAt: stmt.ColumnText(4),
+		CreatedBy: stmt.ColumnText(5),
+	}
+}
+
 // CreateEdgeParams is the JSON shape accepted by `things link`.
 type CreateEdgeParams struct {
 	Type   string `json:"type"`
@@ -219,14 +232,25 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	return things, nil
 }
 
-// DeleteEdge removes one edge. No-op if absent.
-func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType string) error {
-	err := Exec(conn,
-		"DELETE FROM edges WHERE source_id = ? AND target_id = ? AND type = ?",
+// DeleteEdge removes one edge atomically and returns it.
+// Returns a NotFoundError if no matching edge exists.
+func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType string) (Edge, error) {
+	var edge Edge
+	var found bool
+	err := QueryRow(conn,
+		"DELETE FROM edges WHERE source_id = ? AND target_id = ? AND type = ? RETURNING "+edgeColumns,
+		func(stmt *sqlite.Stmt) error {
+			edge = scanEdge(stmt)
+			found = true
+			return nil
+		},
 		sourceID, targetID, edgeType,
 	)
 	if err != nil {
-		return fmt.Errorf("delete edge: %w", err)
+		return Edge{}, fmt.Errorf("delete edge: %w", err)
 	}
-	return nil
+	if !found {
+		return Edge{}, &NotFoundError{Kind: KindEdge, ID: fmt.Sprintf("%s -[%s]-> %s", sourceID, edgeType, targetID)}
+	}
+	return edge, nil
 }

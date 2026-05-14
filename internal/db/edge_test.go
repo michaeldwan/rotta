@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"testing"
 
@@ -239,15 +240,24 @@ func TestDeleteEdge(t *testing.T) {
 	b := mkThing(t, conn, "b")
 	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 
-	if err := DeleteEdge(conn, a.ID, b.ID, "blocks"); err != nil {
+	edge, err := DeleteEdge(conn, a.ID, b.ID, "blocks")
+	if err != nil {
 		t.Fatalf("DeleteEdge: %v", err)
+	}
+	if edge.SourceID != a.ID || edge.TargetID != b.ID || edge.Type != "blocks" {
+		t.Errorf("returned edge = %+v, want source=%s target=%s type=blocks", edge, a.ID, b.ID)
 	}
 	edges, _ := GetEdges(conn, a.ID)
 	if edges != nil {
 		t.Errorf("expected no edges, got %+v", edges)
 	}
-	if err := DeleteEdge(conn, a.ID, b.ID, "blocks"); err != nil {
-		t.Errorf("delete absent edge: %v", err)
+	_, err = DeleteEdge(conn, a.ID, b.ID, "blocks")
+	if err == nil {
+		t.Error("delete absent edge: expected error, got nil")
+	}
+	var nfe *NotFoundError
+	if !errors.As(err, &nfe) {
+		t.Errorf("expected NotFoundError, got %T: %v", err, err)
 	}
 }
 

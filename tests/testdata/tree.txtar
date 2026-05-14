@@ -30,7 +30,17 @@ things update $A --json '{"properties":{"seq":5000}}'
 things tree $PLAN
 stdout '"title":"b".*"title":"c".*"title":"c1".*"title":"a"'
 
-# Depth-limited tree: depth=2 → plan + its children, but not c1.
-things tree --depth 2 $PLAN
+# Depth=0 (default, unlimited) → shows everything including grandchildren.
+things tree --depth 0 $PLAN
+stdout '"title":"c1"'
+
+# Depth=1 → plan + direct children, but not grandchildren.
+things tree --depth 1 $PLAN
+stdout '"title":"a"'
+stdout '"title":"b"'
 stdout '"title":"c"'
 ! stdout '"title":"c1"'
+
+# Depth=2 → includes grandchildren (c1).
+things tree --depth 2 $PLAN
+stdout '"title":"c1"'

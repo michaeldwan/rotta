@@ -18,9 +18,16 @@ stdout '"seq":1000'
 things show $PLAN
 stdout '"incoming":\{"child_of":\['
 
-# Unlink and verify edges disappear from both sides.
+# Unlink returns the deleted edge.
 things unlink $CHILD $PLAN --json '{"type":"child_of"}'
+stdout '"type":"child_of"'
+stdout '"source_id"'
+stdout '"target_id"'
 things show $CHILD
 ! stdout '"outgoing"'
 things show $PLAN
 ! stdout '"incoming"'
+
+# Unlink a non-existent edge errors.
+! things unlink $CHILD $PLAN --json '{"type":"child_of"}'
+stderr 'edge not found'

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"testing"
 
 	"zombiezen.com/go/sqlite"
@@ -78,6 +79,10 @@ func TestGetThingNotFound(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for nonexistent thing")
 	}
+	var nfe *NotFoundError
+	if !errors.As(err, &nfe) {
+		t.Errorf("expected NotFoundError, got %T: %v", err, err)
+	}
 }
 
 func TestGetThingByPrefix(t *testing.T) {
@@ -126,6 +131,10 @@ func TestGetThingByPrefixNotFound(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for nonexistent prefix")
 	}
+	var nfe *NotFoundError
+	if !errors.As(err, &nfe) {
+		t.Errorf("expected NotFoundError, got %T: %v", err, err)
+	}
 }
 
 func TestGetThingByPrefixAmbiguous(t *testing.T) {
@@ -151,6 +160,10 @@ func TestGetThingByPrefixAmbiguous(t *testing.T) {
 	_, err = GetThingByPrefix(conn, "01abc")
 	if err == nil {
 		t.Fatal("expected error for ambiguous prefix")
+	}
+	var ape *AmbiguousPrefixError
+	if !errors.As(err, &ape) {
+		t.Errorf("expected AmbiguousPrefixError, got %T: %v", err, err)
 	}
 }
 

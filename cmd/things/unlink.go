@@ -35,8 +35,9 @@ func (c *UnlinkCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
-	if err := db.DeleteEdge(conn, source.ID, target.ID, params.Type); err != nil {
+	edge, err := db.DeleteEdge(conn, source.ID, target.ID, params.Type)
+	if err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(struct{}{})
+	return json.NewEncoder(os.Stdout).Encode(edge)
 }
