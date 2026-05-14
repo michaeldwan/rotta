@@ -20,6 +20,7 @@ type Thing struct {
 	CreatedAt  string                     `json:"created_at"`
 	UpdatedAt  string                     `json:"updated_at"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+	Edges      *EdgesByDirection          `json:"edges,omitempty"`
 }
 
 type CreateParams struct {
@@ -134,6 +135,9 @@ func GetThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 	if err := loadProperties(conn, &thing); err != nil {
 		return Thing{}, err
 	}
+	if err := loadEdges(conn, &thing); err != nil {
+		return Thing{}, err
+	}
 	return thing, nil
 }
 
@@ -163,6 +167,9 @@ func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
 	}
 	thing := things[0]
 	if err := loadProperties(conn, &thing); err != nil {
+		return Thing{}, err
+	}
+	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
 	return thing, nil
@@ -261,6 +268,15 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 	}
 
 	return GetThing(conn, thingID)
+}
+
+func loadEdges(conn *sqlite.Conn, t *Thing) error {
+	edges, err := GetEdges(conn, t.ID)
+	if err != nil {
+		return err
+	}
+	t.Edges = edges
+	return nil
 }
 
 func loadProperties(conn *sqlite.Conn, t *Thing) error {

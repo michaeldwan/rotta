@@ -19,6 +19,9 @@ type CLI struct {
 	Show    ShowCmd    `cmd:"" help:"Show a thing by ID or prefix."`
 	List    ListCmd    `cmd:"" help:"List things."`
 	Update  UpdateCmd  `cmd:"" help:"Update a thing."`
+	Link    LinkCmd    `cmd:"" help:"Create a typed edge between two things."`
+	Unlink  UnlinkCmd  `cmd:"" help:"Remove a typed edge between two things."`
+	Tree    TreeCmd    `cmd:"" help:"Show the child_of hierarchy rooted at a thing."`
 	Version VersionCmd `cmd:"" help:"Print version information."`
 }
 

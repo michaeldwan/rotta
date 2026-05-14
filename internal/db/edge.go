@@ -1,0 +1,227 @@
+package db
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"time"
+
+	"zombiezen.com/go/sqlite"
+
+	"github.com/michaeldwan/things/internal/provenance"
+)
+
+// Edge is a typed relationship between two things.
+type Edge struct {
+	SourceID  string `json:"source_id"`
+	TargetID  string `json:"target_id"`
+	Type      string `json:"type"`
+	Reason    string `json:"reason,omitempty"`
+	CreatedAt string `json:"created_at"`
+	CreatedBy string `json:"created_by,omitempty"`
+}
+
+// CreateEdgeParams is the JSON shape accepted by `things link`.
+type CreateEdgeParams struct {
+	Type   string `json:"type"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// DeleteEdgeParams is the JSON shape accepted by `things unlink`.
+type DeleteEdgeParams struct {
+	Type string `json:"type"`
+}
+
+// EdgesByDirection groups a thing's edges by direction then type.
+type EdgesByDirection struct {
+	Outgoing map[string][]string `json:"outgoing,omitempty"`
+	Incoming map[string][]string `json:"incoming,omitempty"`
+}
+
+var validEdgeTypes = map[string]bool{
+	"child_of":     true,
+	"blocks":       true,
+	"duplicate_of": true,
+	"supersedes":   true,
+	"relates_to":   true,
+}
+
+// CreateEdge inserts an edge between two existing things.
+// For child_of and blocks, rejects edges that would create a cycle, and
+// (for child_of) auto-assigns a `seq` property on the source if absent.
+func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams) (Edge, error) {
+	if !validEdgeTypes[p.Type] {
+		return Edge{}, fmt.Errorf("invalid edge type %q", p.Type)
+	}
+	if sourceID == targetID {
+		return Edge{}, fmt.Errorf("self-edge not allowed")
+	}
+
+	edge := Edge{
+		SourceID:  sourceID,
+		TargetID:  targetID,
+		Type:      p.Type,
+		Reason:    p.Reason,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		CreatedBy: provenance.Actor(provenance.Env{}),
+	}
+
+	err := WithTx(conn, func() error {
+		// child_of and blocks impose ordering; cycles break their semantics.
+		if p.Type == "child_of" || p.Type == "blocks" {
+			cycle, err := wouldCycle(conn, sourceID, targetID, p.Type)
+			if err != nil {
+				return err
+			}
+			if cycle {
+				return fmt.Errorf("edge would create a cycle in %s graph", p.Type)
+			}
+		}
+
+		if err := Exec(conn,
+			"INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)",
+			edge.SourceID, edge.TargetID, edge.Type, edge.Reason, edge.CreatedAt, edge.CreatedBy,
+		); err != nil {
+			return err
+		}
+
+		if p.Type == "child_of" {
+			if err := assignSeqIfAbsent(conn, sourceID, targetID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Edge{}, fmt.Errorf("create edge: %w", err)
+	}
+	return edge, nil
+}
+
+// wouldCycle reports whether (source -> target) of given type would create
+// a cycle: is `source` reachable from `target` via edges of the same type?
+func wouldCycle(conn *sqlite.Conn, sourceID, targetID, edgeType string) (bool, error) {
+	found := false
+	err := QueryRow(conn, `
+		WITH RECURSIVE reachable(id) AS (
+		  SELECT target_id FROM edges WHERE source_id = ? AND type = ?
+		  UNION
+		  SELECT e.target_id FROM edges e JOIN reachable r ON e.source_id = r.id WHERE e.type = ?
+		)
+		SELECT 1 FROM reachable WHERE id = ? LIMIT 1`,
+		func(stmt *sqlite.Stmt) error {
+			found = true
+			return nil
+		},
+		targetID, edgeType, edgeType, sourceID,
+	)
+	if err != nil {
+		return false, err
+	}
+	return found, nil
+}
+
+// assignSeqIfAbsent assigns a `seq` property to sourceID if it doesn't have
+// one. The new seq is max(seq among other children of parentID) + 1000, or
+// 1000 if there are no other children.
+func assignSeqIfAbsent(conn *sqlite.Conn, sourceID, parentID string) error {
+	hasSeq := false
+	err := QueryRow(conn,
+		"SELECT 1 FROM properties WHERE thing_id = ? AND key = 'seq'",
+		func(stmt *sqlite.Stmt) error { hasSeq = true; return nil },
+		sourceID,
+	)
+	if err != nil {
+		return err
+	}
+	if hasSeq {
+		return nil
+	}
+
+	maxSeq := 0
+	err = QueryRow(conn, `
+		SELECT COALESCE(MAX(CAST(p.value AS INTEGER)), 0) FROM properties p
+		JOIN edges e ON e.source_id = p.thing_id
+		WHERE e.target_id = ? AND e.type = 'child_of' AND p.key = 'seq' AND p.thing_id != ?`,
+		func(stmt *sqlite.Stmt) error { maxSeq = stmt.ColumnInt(0); return nil },
+		parentID, sourceID,
+	)
+	if err != nil {
+		return err
+	}
+	return SetProperty(conn, sourceID, "seq", json.RawMessage(strconv.Itoa(maxSeq+1000)))
+}
+
+// GetEdges returns all edges where thingID is source or target, grouped by
+// direction then type. Returns nil if the thing has no edges.
+func GetEdges(conn *sqlite.Conn, thingID string) (*EdgesByDirection, error) {
+	out := EdgesByDirection{}
+	err := Query(conn,
+		"SELECT type, source_id, target_id FROM edges WHERE source_id = ? OR target_id = ? ORDER BY type, created_at",
+		func(stmt *sqlite.Stmt) error {
+			t := stmt.ColumnText(0)
+			src := stmt.ColumnText(1)
+			tgt := stmt.ColumnText(2)
+			if src == thingID {
+				if out.Outgoing == nil {
+					out.Outgoing = map[string][]string{}
+				}
+				out.Outgoing[t] = append(out.Outgoing[t], tgt)
+			} else {
+				if out.Incoming == nil {
+					out.Incoming = map[string][]string{}
+				}
+				out.Incoming[t] = append(out.Incoming[t], src)
+			}
+			return nil
+		}, thingID, thingID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get edges: %w", err)
+	}
+	if out.Outgoing == nil && out.Incoming == nil {
+		return nil, nil
+	}
+	return &out, nil
+}
+
+// GetChildren returns things with `child_of` edge → parentID, ordered by
+// the `seq` property ascending (missing or non-numeric seq sorts last),
+// then by created_at.
+func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
+	var things []Thing
+	err := Query(conn, `
+		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at
+		FROM things t
+		JOIN edges e ON e.source_id = t.id
+		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
+		WHERE e.target_id = ? AND e.type = 'child_of'
+		ORDER BY
+		  CASE WHEN p.value IS NULL THEN 1 ELSE 0 END,
+		  CAST(p.value AS INTEGER),
+		  t.created_at`,
+		func(stmt *sqlite.Stmt) error {
+			things = append(things, scanThing(stmt))
+			return nil
+		}, parentID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get children: %w", err)
+	}
+	if err := attachPropertiesBulk(conn, things); err != nil {
+		return nil, err
+	}
+	return things, nil
+}
+
+// DeleteEdge removes one edge. No-op if absent.
+func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType string) error {
+	err := Exec(conn,
+		"DELETE FROM edges WHERE source_id = ? AND target_id = ? AND type = ?",
+		sourceID, targetID, edgeType,
+	)
+	if err != nil {
+		return fmt.Errorf("delete edge: %w", err)
+	}
+	return nil
+}

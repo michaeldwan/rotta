@@ -35,6 +35,11 @@ func TestScript(t *testing.T) {
 			}
 			env.Setenv("HOME", home)
 			env.Setenv("THINGS_DB", filepath.Join(env.WorkDir, "test.db"))
+			bin, err := thingsPath()
+			if err != nil {
+				return err
+			}
+			env.Setenv("THINGS_BIN", bin)
 			return nil
 		},
 		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
@@ -56,7 +61,7 @@ func cmdThings(ts *testscript.TestScript, neg bool, args []string) {
 	// Forward env vars relevant to things and provenance detection.
 	// PATH is forwarded so the binary can shell out to git.
 	passthrough := []string{
-		"HOME", "PATH", "THINGS_DB",
+		"HOME", "PATH", "THINGS_DB", "THINGS_BIN",
 		"THINGS_ACTOR", "USER", "AI_AGENT", "CLAUDECODE",
 	}
 	for _, k := range passthrough {

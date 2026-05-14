@@ -1,0 +1,29 @@
+# Suppress provenance noise; not relevant here.
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+# Create plan and child, capture IDs.
+exec sh -c '$THINGS_BIN new --json ''{"title":"plan: auth","properties":{"type":"plan"}}'' | sed -n ''s/.*"id":"\([a-z0-9]*\)".*/\1/p'' > plan-id'
+exec sh -c '$THINGS_BIN new --json ''{"title":"add jwt lib"}'' | sed -n ''s/.*"id":"\([a-z0-9]*\)".*/\1/p'' > child-id'
+
+# Link child to plan.
+exec sh -c '$THINGS_BIN link "$(cat child-id)" "$(cat plan-id)" --json ''{"type":"child_of","reason":"piece of auth refactor"}'''
+stdout '"type":"child_of"'
+stdout '"reason":"piece of auth refactor"'
+
+# Child's show: outgoing.child_of contains plan; seq auto-assigned to 1000.
+exec sh -c '$THINGS_BIN show "$(cat child-id)"'
+stdout '"outgoing":\{"child_of":\['
+stdout '"seq":1000'
+
+# Parent's show: incoming.child_of contains child.
+exec sh -c '$THINGS_BIN show "$(cat plan-id)"'
+stdout '"incoming":\{"child_of":\['
+
+# Unlink and verify edges disappear from both sides.
+exec sh -c '$THINGS_BIN unlink "$(cat child-id)" "$(cat plan-id)" --json ''{"type":"child_of"}'''
+exec sh -c '$THINGS_BIN show "$(cat child-id)"'
+! stdout '"outgoing"'
+exec sh -c '$THINGS_BIN show "$(cat plan-id)"'
+! stdout '"incoming"'

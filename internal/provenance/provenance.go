@@ -61,7 +61,7 @@ func Detect(env Env) map[string]json.RawMessage {
 		}
 	}
 
-	out["created_by"] = toJSON(resolveActor(env))
+	out["created_by"] = toJSON(Actor(env))
 	if agent := resolveAgent(env); agent != "" {
 		out["agent"] = toJSON(agent)
 	}
@@ -69,9 +69,9 @@ func Detect(env Env) map[string]json.RawMessage {
 	return out
 }
 
-// resolveActor picks the first non-empty signal among:
+// Actor picks the first non-empty signal among:
 // $THINGS_ACTOR, $AI_AGENT, $USER. Falls back to "unknown".
-func resolveActor(env Env) string {
+func Actor(env Env) string {
 	for _, k := range []string{"THINGS_ACTOR", "AI_AGENT", "USER"} {
 		if v := env.getenv(k); v != "" {
 			return v

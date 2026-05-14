@@ -1,0 +1,284 @@
+package db
+
+import (
+	"encoding/json"
+	"strconv"
+	"testing"
+
+	"zombiezen.com/go/sqlite"
+)
+
+func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
+	t.Helper()
+	thing, err := CreateThing(conn, CreateParams{Title: title})
+	if err != nil {
+		t.Fatalf("CreateThing(%s): %v", title, err)
+	}
+	return thing
+}
+
+func TestCreateEdge(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+
+	edge, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks", Reason: "needs b first"})
+	if err != nil {
+		t.Fatalf("CreateEdge: %v", err)
+	}
+	if edge.SourceID != a.ID || edge.TargetID != b.ID || edge.Type != "blocks" {
+		t.Errorf("edge = %+v", edge)
+	}
+	if edge.Reason != "needs b first" {
+		t.Errorf("reason = %q", edge.Reason)
+	}
+	if edge.CreatedAt == "" {
+		t.Error("created_at empty")
+	}
+}
+
+func TestCreateEdgeInvalidType(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "bogus"})
+	if err == nil {
+		t.Fatal("expected error for invalid edge type")
+	}
+}
+
+func TestCreateEdgeSelfLoop(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	_, err := CreateEdge(conn, a.ID, a.ID, CreateEdgeParams{Type: "relates_to"})
+	if err == nil {
+		t.Fatal("expected error for self-edge")
+	}
+}
+
+func TestCreateEdgeMissingThing(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	_, err := CreateEdge(conn, a.ID, "does-not-exist", CreateEdgeParams{Type: "blocks"})
+	if err == nil {
+		t.Fatal("expected FK violation")
+	}
+}
+
+func TestEdgeCascadeOnThingDelete(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+	if _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"}); err != nil {
+		t.Fatalf("CreateEdge: %v", err)
+	}
+	if err := Exec(conn, "DELETE FROM things WHERE id = ?", b.ID); err != nil {
+		t.Fatalf("DELETE: %v", err)
+	}
+	edges, err := GetEdges(conn, a.ID)
+	if err != nil {
+		t.Fatalf("GetEdges: %v", err)
+	}
+	if edges != nil {
+		t.Errorf("expected no edges after cascade; got %+v", edges)
+	}
+}
+
+func TestCycleRejectChildOf(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+	c := mkThing(t, conn, "c")
+
+	if _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
+		t.Fatalf("a child_of b: %v", err)
+	}
+	if _, err := CreateEdge(conn, b.ID, c.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
+		t.Fatalf("b child_of c: %v", err)
+	}
+	_, err := CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "child_of"})
+	if err == nil {
+		t.Fatal("expected cycle rejection")
+	}
+}
+
+func TestCycleRejectBlocks(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+	if _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"}); err != nil {
+		t.Fatalf("a blocks b: %v", err)
+	}
+	_, err := CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	if err == nil {
+		t.Fatal("expected cycle rejection for blocks")
+	}
+}
+
+func TestCycleAllowedRelatesTo(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+	if _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "relates_to"}); err != nil {
+		t.Fatalf("a relates_to b: %v", err)
+	}
+	if _, err := CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "relates_to"}); err != nil {
+		t.Fatalf("b relates_to a: %v", err)
+	}
+}
+
+func TestSeqAutoAssigned(t *testing.T) {
+	_, conn := connForTest(t)
+	parent := mkThing(t, conn, "p")
+	c1 := mkThing(t, conn, "c1")
+	c2 := mkThing(t, conn, "c2")
+	c3 := mkThing(t, conn, "c3")
+
+	for _, c := range []string{c1.ID, c2.ID, c3.ID} {
+		if _, err := CreateEdge(conn, c, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
+			t.Fatalf("link %s: %v", c, err)
+		}
+	}
+
+	check := func(thingID string, want int) {
+		t.Helper()
+		props, _ := GetProperties(conn, thingID)
+		got, err := strconv.Atoi(string(props["seq"]))
+		if err != nil {
+			t.Fatalf("seq for %s = %s: %v", thingID, props["seq"], err)
+		}
+		if got != want {
+			t.Errorf("%s seq = %d, want %d", thingID, got, want)
+		}
+	}
+	check(c1.ID, 1000)
+	check(c2.ID, 2000)
+	check(c3.ID, 3000)
+}
+
+func TestSeqNotClobbered(t *testing.T) {
+	_, conn := connForTest(t)
+	parent := mkThing(t, conn, "p")
+	child := mkThing(t, conn, "c")
+
+	if err := SetProperty(conn, child.ID, "seq", json.RawMessage("42")); err != nil {
+		t.Fatalf("SetProperty: %v", err)
+	}
+	if _, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
+		t.Fatalf("CreateEdge: %v", err)
+	}
+	props, _ := GetProperties(conn, child.ID)
+	if string(props["seq"]) != "42" {
+		t.Errorf("seq = %s, want 42", props["seq"])
+	}
+}
+
+func TestGetChildrenOrdering(t *testing.T) {
+	_, conn := connForTest(t)
+	parent := mkThing(t, conn, "p")
+	c1 := mkThing(t, conn, "c1")
+	c2 := mkThing(t, conn, "c2")
+	c3 := mkThing(t, conn, "c3")
+
+	_ = SetProperty(conn, c1.ID, "seq", json.RawMessage("200"))
+	_ = SetProperty(conn, c2.ID, "seq", json.RawMessage("300"))
+	_ = SetProperty(conn, c3.ID, "seq", json.RawMessage("100"))
+
+	for _, c := range []string{c1.ID, c2.ID, c3.ID} {
+		if _, err := CreateEdge(conn, c, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
+			t.Fatalf("link: %v", err)
+		}
+	}
+
+	got, err := GetChildren(conn, parent.ID)
+	if err != nil {
+		t.Fatalf("GetChildren: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %d children, want 3", len(got))
+	}
+	want := []string{c3.ID, c1.ID, c2.ID}
+	for i, w := range want {
+		if got[i].ID != w {
+			t.Errorf("child[%d] = %s, want %s", i, got[i].ID, w)
+		}
+	}
+}
+
+func TestGetEdgesGrouping(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+	c := mkThing(t, conn, "c")
+
+	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "child_of"})
+	_, _ = CreateEdge(conn, a.ID, c.ID, CreateEdgeParams{Type: "blocks"})
+	_, _ = CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "relates_to"})
+
+	edges, err := GetEdges(conn, a.ID)
+	if err != nil {
+		t.Fatalf("GetEdges: %v", err)
+	}
+	if edges == nil {
+		t.Fatal("expected edges, got nil")
+	}
+	if got := edges.Outgoing["child_of"]; len(got) != 1 || got[0] != b.ID {
+		t.Errorf("outgoing child_of = %v", got)
+	}
+	if got := edges.Outgoing["blocks"]; len(got) != 1 || got[0] != c.ID {
+		t.Errorf("outgoing blocks = %v", got)
+	}
+	if got := edges.Incoming["relates_to"]; len(got) != 1 || got[0] != c.ID {
+		t.Errorf("incoming relates_to = %v", got)
+	}
+}
+
+func TestDeleteEdge(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+
+	if err := DeleteEdge(conn, a.ID, b.ID, "blocks"); err != nil {
+		t.Fatalf("DeleteEdge: %v", err)
+	}
+	edges, _ := GetEdges(conn, a.ID)
+	if edges != nil {
+		t.Errorf("expected no edges, got %+v", edges)
+	}
+	if err := DeleteEdge(conn, a.ID, b.ID, "blocks"); err != nil {
+		t.Errorf("delete absent edge: %v", err)
+	}
+}
+
+func TestGetThingPopulatesEdges(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+
+	got, err := GetThing(conn, a.ID)
+	if err != nil {
+		t.Fatalf("GetThing: %v", err)
+	}
+	if got.Edges == nil || len(got.Edges.Outgoing["blocks"]) != 1 {
+		t.Errorf("edges not populated: %+v", got.Edges)
+	}
+}
+
+func TestListThingsLeavesEdgesNil(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+
+	got, err := ListThings(conn, ListParams{})
+	if err != nil {
+		t.Fatalf("ListThings: %v", err)
+	}
+	for _, th := range got {
+		if th.Edges != nil {
+			t.Errorf("list thing %s has edges populated: %+v", th.ID, th.Edges)
+		}
+	}
+}
