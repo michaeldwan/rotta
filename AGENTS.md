@@ -13,7 +13,7 @@ See `DESIGN.md` for the full design. Implementation plans are in `plans/`.
 
 ## Running
 
-Prefer `go run ./cmd/things` over building a binary. Avoids `bin/` artifact pollution.
+Use `bin/things` to run the CLI. It's a wrapper that runs `go run` against the latest source — no build step, always current.
 
 ## Code style
 
