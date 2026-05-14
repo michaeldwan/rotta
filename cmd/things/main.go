@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"syscall"
 
 	"github.com/alecthomas/kong"
 
@@ -72,33 +74,38 @@ func defaultDBPath() string {
 }
 
 func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+
 	cli := CLI{}
+
+	var cleanups []func()
+	defer func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			cleanups[i]()
+		}
+	}()
+
 	kctx := kong.Parse(&cli,
 		kong.Name("things"),
 		kong.Description("A structured, queryable, syncable task system."),
 		kong.Vars{"db_path": defaultDBPath()},
+		kong.BindTo(ctx, (*context.Context)(nil)),
+		kong.BindSingletonProvider(func() (*db.DB, error) {
+			d, err := db.Open(cli.DB)
+			if err != nil {
+				return nil, err
+			}
+			cleanups = append(cleanups, func() {
+				if err := d.Close(); err != nil {
+					fmt.Fprintf(os.Stderr, "warning: db close: %s\n", err)
+				}
+			})
+			return d, nil
+		}),
 	)
 
-	// Some commands don't touch the database.
-	if cmd := kctx.Command(); cmd == "version" || cmd == "setup <target>" {
-		err := kctx.Run()
-		kctx.FatalIfErrorf(err)
-		return
-	}
-
-	database, err := db.Open(cli.DB)
-	if err != nil {
-		exitWithError(err)
-	}
-	defer database.Close()
-
-	conn, err := database.Conn(context.Background())
-	if err != nil {
-		exitWithError(err)
-	}
-	defer database.Put(conn)
-
-	err = kctx.Run(conn)
+	err := kctx.Run()
 	if err != nil {
 		exitWithError(err)
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 
@@ -21,7 +22,13 @@ type treeNode struct {
 	Children []treeNode `json:"children"`
 }
 
-func (c *TreeCmd) Run(conn *sqlite.Conn) error {
+func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
+	conn, err := database.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer database.Put(conn)
+
 	root, err := db.GetThingByPrefix(conn, c.ID)
 	if err != nil {
 		return err

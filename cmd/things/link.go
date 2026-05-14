@@ -1,10 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
-
-	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/db"
 )
@@ -15,7 +14,13 @@ type LinkCmd struct {
 	JSON   string `help:"JSON payload: {\"type\":\"child_of|blocks|duplicate_of|supersedes|relates_to\",\"reason\":\"...\"}" required:""`
 }
 
-func (c *LinkCmd) Run(conn *sqlite.Conn) error {
+func (c *LinkCmd) Run(ctx context.Context, database *db.DB) error {
+	conn, err := database.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer database.Put(conn)
+
 	var params db.CreateEdgeParams
 	if err := strictDecode(c.JSON, &params); err != nil {
 		return err

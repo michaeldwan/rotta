@@ -1,10 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
-
-	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/db"
 )
@@ -14,7 +13,13 @@ type UpdateCmd struct {
 	JSON string `help:"JSON payload: {\"title\": \"...\", \"status\": \"...\", \"properties\": {\"k\": \"v\"}}. Property null deletes." required:""`
 }
 
-func (c *UpdateCmd) Run(conn *sqlite.Conn) error {
+func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
+	conn, err := database.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer database.Put(conn)
+
 	var params db.UpdateParams
 	if err := strictDecode(c.JSON, &params); err != nil {
 		return err

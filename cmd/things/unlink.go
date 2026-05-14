@@ -1,11 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-
-	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/db"
 )
@@ -16,7 +15,13 @@ type UnlinkCmd struct {
 	JSON   string `help:"JSON payload: {\"type\":\"...\"}" required:""`
 }
 
-func (c *UnlinkCmd) Run(conn *sqlite.Conn) error {
+func (c *UnlinkCmd) Run(ctx context.Context, database *db.DB) error {
+	conn, err := database.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer database.Put(conn)
+
 	var params db.DeleteEdgeParams
 	if err := strictDecode(c.JSON, &params); err != nil {
 		return err

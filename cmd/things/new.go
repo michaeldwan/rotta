@@ -1,10 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
-
-	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/provenance"
@@ -14,7 +13,13 @@ type NewCmd struct {
 	JSON string `help:"JSON input: {\"title\": \"...\", \"body\": \"...\", \"status\": \"open|active|done|canceled\", \"properties\": {...}}" required:""`
 }
 
-func (c *NewCmd) Run(conn *sqlite.Conn) error {
+func (c *NewCmd) Run(ctx context.Context, database *db.DB) error {
+	conn, err := database.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer database.Put(conn)
+
 	var params db.CreateParams
 	if err := strictDecode(c.JSON, &params); err != nil {
 		return err

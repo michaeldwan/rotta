@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"zombiezen.com/go/sqlite"
-
 	"github.com/michaeldwan/things/internal/provenance"
 )
 
@@ -34,7 +32,7 @@ Conventions:
 
 `
 
-func (c *PrimeCmd) Run(_ *sqlite.Conn) error {
+func (c *PrimeCmd) Run() error {
 	fmt.Print(primeHeader)
 	props := provenance.Detect(provenance.Env{})
 	fmt.Println("Current context:")

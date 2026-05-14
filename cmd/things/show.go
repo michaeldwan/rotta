@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 
@@ -31,7 +32,13 @@ type showResponse struct {
 	Siblings         []siblingEntry   `json:"siblings,omitempty"`
 }
 
-func (c *ShowCmd) Run(conn *sqlite.Conn) error {
+func (c *ShowCmd) Run(ctx context.Context, database *db.DB) error {
+	conn, err := database.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer database.Put(conn)
+
 	thing, err := db.GetThingByPrefix(conn, c.ID)
 	if err != nil {
 		return err

@@ -1,11 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-
-	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/db"
 )
@@ -14,7 +13,13 @@ type ListCmd struct {
 	JSON string `help:"JSON filter: {\"status\": \"open\", \"properties\": {\"type\": \"plan\"}}" optional:""`
 }
 
-func (c *ListCmd) Run(conn *sqlite.Conn) error {
+func (c *ListCmd) Run(ctx context.Context, database *db.DB) error {
+	conn, err := database.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer database.Put(conn)
+
 	var params db.ListParams
 	if c.JSON != "" {
 		if err := parseListJSON(c.JSON, &params); err != nil {
