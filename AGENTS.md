@@ -34,3 +34,42 @@ Prefer `go run ./cmd/things` over building a binary. Avoids `bin/` artifact poll
 - `--json` flag is the input surface for all mutations. Positional args identify targets (IDs/prefixes).
 - List output is NDJSON (one JSON object per line).
 - Prefix resolution (`GetThingByPrefix`) supports shortest-unique-prefix matching with ambiguity detection.
+
+## Dogfooding — this tool manages its own work
+
+We are building `things` to improve task management for agents, and we use it on this project. **Every session is also an eval.** Friction with the tool is the most valuable signal for what to fix next; so is what's working, because that's what to defend under future refactors.
+
+The workflow has two surfaces and two phases.
+
+### Two surfaces
+
+- **`JOURNAL.md` — raw capture during a session.** Append-only, reverse-chronological. Drop observations in as you hit them: wins, friction, surprises, half-formed feature ideas, "this took longer than it should have," decisions you had to make that the tool should have helped with. One Edit per entry, no JSON, no triage mid-flow. Format and existing entries live at the top of the file.
+- **`things` — curated, prioritized work.** Bugs, features, plans, work units. Status, priority, linkage. This is the backlog the next session will pull from.
+
+The journal feeds `things`, not the other way around.
+
+### Two phases
+
+1. **In-session: capture.** When something is friction or a win, append a journal entry. Don't stop to decide whether it's "really" a bug or what priority. Don't dedupe against existing entries. The cost of capture must stay near zero or under-reporting becomes the dominant bias. Obvious, well-scoped bugs you hit can still go directly to `things` — skip the journal for the trivial cases (e.g. "tree --depth is off by one"). When in doubt, journal.
+
+2. **End-of-session: reflect and extract.** Before wrapping up, re-read the journal entries added this session and synthesize:
+   - Three entries about the same friction → one well-scoped `things` bug, body referencing all three.
+   - A vague gripe → a concrete `things` feature with an intent shape ("agent could express X in one call instead of N"), or stay in the journal if the shape isn't clear yet.
+   - A win → leave it in the journal. Wins exist as reinforcement signal, not as work. Future sessions scan them before refactoring to identify load-bearing ergonomics.
+   - Some entries stay in the journal forever — they are context, not work. That's fine.
+
+   Cross-link both directions: `things` entries reference the journal date/heading they came from; journal entries can mention the `things` ID they spawned.
+
+### Why this split
+
+Filing observations directly in `things` today costs heredoc-quoted JSON plus a separate `link` call per entry. That friction suppresses exactly the signal we want most. Markdown is one append.
+
+Separating capture from extraction also forces synthesis. Most "bugs" filed mid-flow are noisier and narrower than the same observation re-read 30 minutes later alongside two related ones. Extraction is where prioritization actually happens.
+
+### The reinforcement-signal rule
+
+A bug log alone biases the project toward removing pain and away from understanding what is already working. **Capture wins in the journal as deliberately as friction.** The signal is in the *contrast*: "this would have been 4 calls without X" is actionable; "this was nice" is not. When refactoring, scan the journal before changing surface area.
+
+### When this workflow itself feels wrong
+
+If the extraction step is consistently skipped, or journal entries pile up without becoming `things`, or you find yourself reaching for `things` when you should reach for the journal (or vice versa), **that is a journal entry**. The workflow is part of the dogfooding loop.
