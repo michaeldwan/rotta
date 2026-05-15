@@ -23,7 +23,7 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 
 ## Project structure
 
-- `cmd/things/` — CLI entry point. Kong for arg parsing. Commands: `new`, `show`, `list`, `update`, `link`, `unlink`, `tree`, `next`, `prime`, `version`. All output is JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material.
+- `cmd/things/` — CLI entry point. Kong for arg parsing. Commands: `new`, `show`, `list`, `update`, `link`, `unlink`, `tree`, `ready`, `prime`, `version`. All output is JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material.
 - `internal/db/` — SQLite database layer. `sqlitemigration.Pool` for connection pooling and migrations. Query helpers (`Exec`, `Query`, `QueryRow`, `WithTx`) accept `*sqlite.Conn`. CRUD functions (`CreateThing`, `GetThing`, etc.) are free functions taking a connection. Migrations are embedded SQL files in `internal/db/migrations/`.
 - `internal/id/` — ULID generation. Lowercase, monotonic.
 - `tests/` — Integration tests using `testscript`. Scripts in `tests/testdata/*.txtar` exercise the real binary end-to-end.
@@ -37,7 +37,7 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 
 ## Working from a ticket
 
-- **Find work** with `things list` (eventually `things ready` — see ticket `01krmcwrqy`). No ranking is imposed; you pick based on context and judgment.
+- **Find work** with `things ready` — it lists eligible candidates (status open/active, not a plan, no unfinished blockers, no active ancestor) with an `unblocks` count per item. No ranking is imposed; you pick based on context and judgment.
 - **The ticket is the spec.** Read the full body before starting (`things show <id>`). If anything's ambiguous, that's a spec bug — flag it and update the ticket. Don't relitigate the design in chat, and don't guess.
 - **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references — AGENTS.md, DESIGN.md, plans, tests.
 - **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary. New behavior gets a script. Edge cases the ticket calls out get explicit coverage.

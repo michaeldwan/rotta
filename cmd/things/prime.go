@@ -19,14 +19,14 @@ Commands:
   things link <source> <target> --json '{"type": "child_of"}'
   things unlink <source> <target> --json '{"type": "child_of"}'
   things tree <id> [--depth N]
-  things next [--scope <id>]
+  things ready [--scope <id>]
 
 Conventions:
   - All mutations take JSON via --json. Positional args are IDs (full or shortest unique prefix).
   - List output is NDJSON, one thing per line.
   - Edge types: child_of, blocks, duplicate_of, supersedes, relates_to.
   - Statuses: open, active, done, canceled.
-  - Property type:"plan" marks a thing as a plan. Its body inherits to descendants via child_of; 'show' and 'next' surface it as inherited_context.
+  - Property type:"plan" marks a thing as a plan. Its body inherits to descendants via child_of; 'show' surfaces it as inherited_context.
   - Use child_of to make work a real part of a plan; use relates_to for tangential discoveries that should not inherit plan context.
   - Unknown top-level JSON keys are rejected. Typos like {"tite":"x"} or {"priorty":"high"} fail loudly instead of being silently dropped. (Property keys inside "properties" are free-form.)
 
@@ -42,7 +42,7 @@ Update semantics:
 Conventional properties (free-form, not enforced):
   - type: plan, task, bug, feature
   - priority: critical, high, medium, low
-  - seq: integer, controls ordering among siblings in tree/next
+  - seq: integer, controls ordering among siblings in tree/ready
 
 `
 

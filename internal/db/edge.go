@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"zombiezen.com/go/sqlite"
@@ -205,6 +206,54 @@ func GetEdges(conn *sqlite.Conn, thingID string) (*EdgesByDirection, error) {
 		return nil, nil
 	}
 	return &out, nil
+}
+
+// attachEdgesBulk loads edges for many things in a single query.
+func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
+	if len(things) == 0 {
+		return nil
+	}
+	byID := make(map[string]*Thing, len(things))
+	placeholders := make([]string, len(things))
+	args := make([]any, 0, 2*len(things))
+	for i := range things {
+		byID[things[i].ID] = &things[i]
+		placeholders[i] = "?"
+	}
+	for i := range things {
+		args = append(args, things[i].ID)
+	}
+	for i := range things {
+		args = append(args, things[i].ID)
+	}
+	ph := strings.Join(placeholders, ", ")
+	q := "SELECT type, source_id, target_id FROM edges " +
+		"WHERE source_id IN (" + ph + ") OR target_id IN (" + ph + ") " +
+		"ORDER BY type, created_at"
+	return Query(conn, q, func(stmt *sqlite.Stmt) error {
+		etype := stmt.ColumnText(0)
+		src := stmt.ColumnText(1)
+		tgt := stmt.ColumnText(2)
+		if t, ok := byID[src]; ok {
+			if t.Edges == nil {
+				t.Edges = &EdgesByDirection{}
+			}
+			if t.Edges.Outgoing == nil {
+				t.Edges.Outgoing = map[string][]string{}
+			}
+			t.Edges.Outgoing[etype] = append(t.Edges.Outgoing[etype], tgt)
+		}
+		if t, ok := byID[tgt]; ok {
+			if t.Edges == nil {
+				t.Edges = &EdgesByDirection{}
+			}
+			if t.Edges.Incoming == nil {
+				t.Edges.Incoming = map[string][]string{}
+			}
+			t.Edges.Incoming[etype] = append(t.Edges.Incoming[etype], src)
+		}
+		return nil
+	}, args...)
 }
 
 // GetChildren returns things with `child_of` edge → parentID, ordered by

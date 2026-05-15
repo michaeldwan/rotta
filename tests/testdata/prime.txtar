@@ -5,6 +5,6 @@ env CLAUDECODE=
 things prime
 stdout 'Commands:'
 stdout 'things new'
-stdout 'things next'
+stdout 'things ready'
 stdout 'Current context:'
 stdout 'actor:      test-actor'

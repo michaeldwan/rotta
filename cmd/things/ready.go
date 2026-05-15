@@ -8,11 +8,11 @@ import (
 	"github.com/michaeldwan/things/internal/db"
 )
 
-type NextCmd struct {
+type ReadyCmd struct {
 	Scope string `help:"Restrict to descendants of this thing (ID or prefix)."`
 }
 
-func (c *NextCmd) Run(ctx context.Context, database *db.DB) error {
+func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 	conn, err := database.Conn(ctx)
 	if err != nil {
 		return err
@@ -28,16 +28,16 @@ func (c *NextCmd) Run(ctx context.Context, database *db.DB) error {
 		scopeID = scope.ID
 	}
 
-	thing, err := db.NextActionable(conn, scopeID)
+	candidates, err := db.ListReady(conn, scopeID)
 	if err != nil {
 		return err
 	}
-	if thing == nil {
-		return nil
+
+	enc := json.NewEncoder(os.Stdout)
+	for i := range candidates {
+		if err := enc.Encode(candidates[i]); err != nil {
+			return err
+		}
 	}
-	resp, err := buildShowResponse(conn, thing)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(resp)
+	return nil
 }
