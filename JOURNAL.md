@@ -279,3 +279,24 @@ Neither path is "drop this in the inbox, I'll triage it later." Being in the sys
 **Meta-meta.** The act of trying to capture this derailed the session for ~10 minutes of design back-and-forth. That recursion is itself the strongest signal that the capture path needs to be one call with no decision tax. Note and move on.
 
 Related: `01krpwtn68` (filed as `bug`, sitting in `open` — will pollute `ready` until triaged).
+
+---
+
+## 2026-05-15 — Without area/scope tags, a growing backlog is just a flat list
+
+**Feature want / convention proposal.** During Plan 07 verification I filed three TUI refinement tickets (`01krpyt53p`, `01krpyt5fk`, `01krpyt5kr`). The first instinct was "these are TUI-scoped — there's no way to find that out from the title alone except by reading every ticket." The user prompted: add an `area` tag.
+
+The fix in this session was one update per ticket: `{"properties":{"area":"tui"}}`. Then `things list --json '{"properties":{"area":"tui"}}'` returns the cluster.
+
+**The bigger question this raises** (not for this session to answer): as the backlog grows, agents and humans need ways to slice it. Today the slicers we have are status, priority, type (archetype), and ad-hoc properties. `area` is one obvious one. So is `surface` (cli/tui/api), `subsystem` (db/parser/provenance), or `epic` (linking to a parent plan).
+
+The question isn't whether to support tagging — properties already do. It's whether to **converge on a vocabulary** so different sessions tag consistently. If session A tags `area:"tui"` and session B tags `surface:"tui"`, the cluster fragments. Options:
+1. Just write the convention down in AGENTS.md / CLAUDE.md (cheapest, fragile).
+2. Add a convention list to `prime` output so every agent sees it.
+3. Validate area/etc. against a known set at write time (expensive, rigid).
+
+For now: `area:` for subsystem/surface tagging (`tui`, `cli`, `db`, `provenance`, `plan-format`). Documented here. If it sticks, promote to prime. If it drifts, file a thing.
+
+**Meta-pattern this surfaces.** The capture-friction journal entry from earlier today asked "where does a half-baked thing live?" This entry asks "where does a categorized-but-not-actionable cluster live?" Both point at the same primitive gap: the system has no `kanban-column` / `lane` / `bucket` concept distinct from status. Tags help find a cluster; they don't tell you what to do with it.
+
+Related: `01krpyt53p`, `01krpyt5fk`, `01krpyt5kr` (the three things this convention was applied to).
