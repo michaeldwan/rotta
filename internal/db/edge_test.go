@@ -255,9 +255,9 @@ func TestDeleteEdge(t *testing.T) {
 	if err == nil {
 		t.Error("delete absent edge: expected error, got nil")
 	}
-	var nfe *NotFoundError
-	if !errors.As(err, &nfe) {
-		t.Errorf("expected NotFoundError, got %T: %v", err, err)
+	var enfe *EdgeNotFoundError
+	if !errors.As(err, &enfe) {
+		t.Errorf("expected EdgeNotFoundError, got %T: %v", err, err)
 	}
 }
 

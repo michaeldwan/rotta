@@ -3,10 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/thingserr"
 )
 
 type UnlinkCmd struct {
@@ -27,7 +27,7 @@ func (c *UnlinkCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	if params.Type == "" {
-		return fmt.Errorf("type is required")
+		return &thingserr.ValidationError{Field: "type", Message: "required"}
 	}
 
 	source, target, err := resolvePair(conn, c.Source, c.Target)

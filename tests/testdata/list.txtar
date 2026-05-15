@@ -18,7 +18,3 @@ things list --json '{"status": "done"}'
 # Status as string (not array) works.
 things list --json '{"status": "open"}'
 stdout '"Open task"'
-
-# Invalid status is an error.
-! things list --json '{"status": "bogus"}'
-stderr '"error":'

@@ -2,8 +2,9 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
+
+	"github.com/michaeldwan/things/internal/thingserr"
 )
 
 // strictDecode unmarshals raw into v, rejecting unknown top-level fields.
@@ -12,10 +13,10 @@ func strictDecode(raw string, v any) error {
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("invalid JSON: %w", err)
+		return &thingserr.InvalidJSONError{Detail: err.Error()}
 	}
 	if dec.More() {
-		return fmt.Errorf("invalid JSON: unexpected trailing data")
+		return &thingserr.InvalidJSONError{Detail: "unexpected trailing data"}
 	}
 	return nil
 }

@@ -1,0 +1,10 @@
+things-id A new --json '{"title": "Update me", "body": "Original"}'
+
+# Update title, body unchanged.
+things update $A --json '{"title": "Updated title"}'
+stdout '"title":"Updated title"'
+stdout '"body":"Original"'
+
+# Update status.
+things update $A --json '{"status": "done"}'
+stdout '"status":"done"'

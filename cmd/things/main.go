@@ -13,6 +13,7 @@ import (
 	"github.com/alecthomas/kong"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/thingserr"
 )
 
 type CLI struct {
@@ -111,8 +112,24 @@ func main() {
 	}
 }
 
+// errorResponse is the JSON shape written to stderr on failure.
+// "error" is always the human-readable message (including wrapping context
+// like "source: thing not found: abc"). "code" and "detail" come from the
+// Structured interface and are stable for machine consumption.
+type errorResponse struct {
+	Error  string         `json:"error"`
+	Code   string         `json:"code"`
+	Detail map[string]any `json:"detail,omitempty"`
+}
+
 func exitWithError(err error) {
-	if encErr := json.NewEncoder(os.Stderr).Encode(map[string]string{"error": err.Error()}); encErr != nil {
+	se := thingserr.AsStructured(err)
+	resp := errorResponse{
+		Error:  err.Error(),
+		Code:   se.ErrorCode(),
+		Detail: se.ErrorDetail(),
+	}
+	if encErr := json.NewEncoder(os.Stderr).Encode(resp); encErr != nil {
 		fmt.Fprintf(os.Stderr, "error: %s\n", err)
 	}
 	os.Exit(1)

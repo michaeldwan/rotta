@@ -1,34 +1,22 @@
 package db
 
-import "fmt"
+import "github.com/michaeldwan/things/internal/thingserr"
 
-// EntityKind identifies the type of entity in a NotFoundError.
-type EntityKind string
+// Re-export error types from thingserr so callers in internal/db/ and its
+// tests can reference them without an extra import.
+
+type EntityKind = thingserr.EntityKind
 
 const (
-	KindThing EntityKind = "thing"
-	KindEdge  EntityKind = "edge"
+	KindThing = thingserr.KindThing
+	KindEdge  = thingserr.KindEdge
 )
 
-// NotFoundError is returned when a lookup finds no matching record.
-type NotFoundError struct {
-	Kind EntityKind
-	ID   string // the identifier that was looked up
-}
-
-func (e *NotFoundError) Error() string {
-	return fmt.Sprintf("%s not found: %s", e.Kind, e.ID)
-}
-
-// AmbiguousPrefixError is returned when a prefix matches multiple things.
-type AmbiguousPrefixError struct {
-	Prefix  string
-	Matches []string // IDs of the first N matches
-}
-
-func (e *AmbiguousPrefixError) Error() string {
-	if len(e.Matches) >= 2 {
-		return fmt.Sprintf("ambiguous prefix %q: matches %s and %s", e.Prefix, e.Matches[0], e.Matches[1])
-	}
-	return fmt.Sprintf("ambiguous prefix %q", e.Prefix)
-}
+type NotFoundError = thingserr.NotFoundError
+type AmbiguousPrefixError = thingserr.AmbiguousPrefixError
+type ValidationError = thingserr.ValidationError
+type CycleError = thingserr.CycleError
+type DuplicateEdgeError = thingserr.DuplicateEdgeError
+type InvalidJSONError = thingserr.InvalidJSONError
+type EdgeNotFoundError = thingserr.EdgeNotFoundError
+type EmptyUpdateError = thingserr.EmptyUpdateError

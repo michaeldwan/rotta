@@ -18,16 +18,8 @@ stdout '"seq":1000'
 things show $PLAN
 stdout '"incoming":\{"child_of":\['
 
-# Unlink returns the deleted edge.
-things unlink $CHILD $PLAN --json '{"type":"child_of"}'
-stdout '"type":"child_of"'
-stdout '"source_id"'
-stdout '"target_id"'
-things show $CHILD
-! stdout '"outgoing"'
-things show $PLAN
-! stdout '"incoming"'
-
-# Unlink a non-existent edge errors.
-! things unlink $CHILD $PLAN --json '{"type":"child_of"}'
-stderr 'edge not found'
+# relates_to has no ordering — bidirectional is allowed.
+things-id A new --json '{"title":"a"}'
+things-id B new --json '{"title":"b"}'
+things link $A $B --json '{"type":"relates_to"}'
+things link $B $A --json '{"type":"relates_to"}'

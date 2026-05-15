@@ -1,0 +1,19 @@
+things-id A new --json '{"title": "target"}'
+
+# Empty update: code=empty_update.
+! things update $A --json '{}'
+stderr '"code":"empty_update"'
+
+# Invalid status: code=validation, field=status.
+! things update $A --json '{"status": "bogus"}'
+stderr '"code":"validation"'
+stderr '"field":"status"'
+
+# Not found: code=not_found.
+! things update nonexistent --json '{"title": "x"}'
+stderr '"code":"not_found"'
+
+# Unknown top-level key: code=invalid_json.
+! things update $A --json '{"tags": ["foo"]}'
+stderr '"code":"invalid_json"'
+stderr 'unknown field'

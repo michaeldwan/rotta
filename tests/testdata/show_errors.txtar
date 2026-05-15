@@ -1,0 +1,4 @@
+# Show nonexistent thing: code=not_found, kind=thing.
+! things show nonexistent
+stderr '"code":"not_found"'
+stderr '"kind":"thing"'

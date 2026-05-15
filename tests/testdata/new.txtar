@@ -10,25 +10,6 @@ things new --json '{"title": "Second task", "body": "Some details"}'
 stdout '"title":"Second task"'
 stdout '"body":"Some details"'
 
-# Missing title is an error.
-! things new --json '{"body": "no title"}'
-stderr '"error":'
-
-# Invalid JSON is an error.
-! things new --json 'not json'
-stderr '"error":'
-
 # Status is honored on create.
 things new --json '{"title": "Imported done item", "status": "done"}'
 stdout '"status":"done"'
-
-# Invalid status is rejected on create.
-! things new --json '{"title": "x", "status": "bogus"}'
-stderr 'invalid status'
-
-# Unknown top-level keys are rejected (typo/hallucination protection).
-! things new --json '{"title": "x", "tags": ["foo"]}'
-stderr 'unknown field'
-
-! things new --json '{"title": "x", "priorty": "high"}'
-stderr 'unknown field'

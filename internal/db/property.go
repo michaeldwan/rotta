@@ -12,10 +12,13 @@ import (
 // it is stored as TEXT in the value column.
 func SetProperty(conn *sqlite.Conn, thingID, key string, value json.RawMessage) error {
 	if key == "" {
-		return fmt.Errorf("property key is required")
+		return &ValidationError{Field: "properties", Message: "key is required"}
 	}
 	if !json.Valid(value) {
-		return fmt.Errorf("property %q: invalid JSON value", key)
+		return &ValidationError{
+			Field:   "properties." + key,
+			Message: "invalid JSON value",
+		}
 	}
 	err := Exec(conn,
 		`INSERT INTO properties (thing_id, key, value) VALUES (?, ?, ?)

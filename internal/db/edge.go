@@ -74,10 +74,13 @@ var validEdgeTypes = map[string]bool{
 // (for child_of) auto-assigns a `seq` property on the source if absent.
 func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams) (Edge, error) {
 	if !validEdgeTypes[p.Type] {
-		return Edge{}, fmt.Errorf("invalid edge type %q", p.Type)
+		return Edge{}, &ValidationError{
+			Field:   "type",
+			Message: fmt.Sprintf("invalid value %q (must be child_of, blocks, duplicate_of, supersedes, or relates_to)", p.Type),
+		}
 	}
 	if sourceID == targetID {
-		return Edge{}, fmt.Errorf("self-edge not allowed")
+		return Edge{}, &ValidationError{Field: "source_id,target_id", Message: "self-edge not allowed"}
 	}
 
 	edge := Edge{
@@ -97,7 +100,7 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 				return err
 			}
 			if cycle {
-				return fmt.Errorf("edge would create a cycle in %s graph", p.Type)
+				return &CycleError{EdgeType: p.Type, SourceID: sourceID, TargetID: targetID}
 			}
 		}
 
@@ -105,6 +108,10 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 			"INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)",
 			edge.SourceID, edge.TargetID, edge.Type, edge.Reason, edge.CreatedAt, edge.CreatedBy,
 		); err != nil {
+			code := sqlite.ErrCode(err)
+			if code == sqlite.ResultConstraintPrimaryKey || code == sqlite.ResultConstraintUnique {
+				return &DuplicateEdgeError{SourceID: sourceID, TargetID: targetID, EdgeType: p.Type}
+			}
 			return err
 		}
 
@@ -299,7 +306,7 @@ func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType string) (Edge, e
 		return Edge{}, fmt.Errorf("delete edge: %w", err)
 	}
 	if !found {
-		return Edge{}, &NotFoundError{Kind: KindEdge, ID: fmt.Sprintf("%s -[%s]-> %s", sourceID, edgeType, targetID)}
+		return Edge{}, &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: edgeType}
 	}
 	return edge, nil
 }

@@ -3,10 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/thingserr"
 )
 
 type ListCmd struct {
@@ -59,7 +59,7 @@ func parseListJSON(raw string, params *db.ListParams) error {
 		} else {
 			var multiple []string
 			if err := json.Unmarshal(parsed.Status, &multiple); err != nil {
-				return fmt.Errorf("status must be a string or array of strings")
+				return &thingserr.ValidationError{Field: "status", Message: "must be a string or array of strings"}
 			}
 			params.Status = multiple
 		}

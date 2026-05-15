@@ -112,3 +112,23 @@ What `things` could plausibly own that Bash/Read/Edit/Write currently own:
 Diagnostic, not a request — naming the gap so future sessions can decide which gaps are worth closing. The "if markdown is easier, we need to fix it" framing applies here directly: markdown won the journal, and `things` may be losing the within-ticket-progress surface too.
 
 Related: `01krjgbzn` (input ergonomics), `01krjfjex` (compound operations), `01krkerv4` (native journal primitive), `01krjgmnv` (human/TUI mode — another "things should own this" surface).
+
+---
+
+## 2026-05-15 — `things ready` gave good orientation at session start
+
+**Win.** Started the session with `things ready`. 14 items came back with enough context (title, body snippet, `unblocks` count) to make a prioritization call in one read. Picked structured errors (`01krjf17pz`) because it unblocks downstream work. The `unblocks` field was the tiebreaker — no other item had `unblocks:1`. One call, one decision. That's what the ready surface is for.
+
+---
+
+## 2026-05-15 — Structured errors uncovered a real system design question
+
+**Win.** Implementing structured errors forced a decision: where do error types live? Starting in `internal/db/` was the path of least resistance, but user correctly called out that errors are a system-wide contract, not a DB concern. Moved to `internal/thingserr/` with type aliases in `internal/db/` for backward compatibility. The ticket didn't specify this — the conversation surfaced a better design than the spec alone would have produced. `things show` gave enough context (plan body, sibling context) for me to understand the scope without re-reading the plan file.
+
+---
+
+## 2026-05-15 — Test restructure was triggered by the change, not planned
+
+**Feature want.** The test split (per-command happy/error files) was the right move, but nothing in `things` helped me realize it was needed or track it as a sub-task. The ticket said "structured errors" — the test restructure was emergent scope that I noticed mid-implementation. A "checklist within a ticket" or sub-task primitive would have let me capture "restructure tests" as a tracked sub-step the moment I noticed it, rather than just doing it and hoping I don't forget.
+
+Related: `01krjfjex` (compound operations — the sub-task use case is adjacent).

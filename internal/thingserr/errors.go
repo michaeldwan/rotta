@@ -1,0 +1,225 @@
+// Package thingserr defines structured error types for the things system.
+//
+// Every error that exits the system should implement the Structured interface.
+// Consumers (CLI, future HTTP API, etc.) call ErrorCode and ErrorDetail to
+// produce machine-readable output without type-switching on concrete types.
+package thingserr
+
+import (
+	"errors"
+	"fmt"
+)
+
+// Structured is the interface that all things errors implement.
+// Any error satisfying this interface can be serialized to a
+// machine-readable representation by any output layer (CLI, HTTP, etc.).
+//
+// Intentionally small — resist adding methods. Prefer adding fields to
+// ErrorDetail rather than growing this interface.
+type Structured interface {
+	error
+	ErrorCode() string
+	ErrorDetail() map[string]any
+}
+
+// Compile-time checks: every error type satisfies Structured.
+var (
+	_ Structured = (*NotFoundError)(nil)
+	_ Structured = (*AmbiguousPrefixError)(nil)
+	_ Structured = (*ValidationError)(nil)
+	_ Structured = (*CycleError)(nil)
+	_ Structured = (*DuplicateEdgeError)(nil)
+	_ Structured = (*InvalidJSONError)(nil)
+	_ Structured = (*EmptyUpdateError)(nil)
+	_ Structured = (*EdgeNotFoundError)(nil)
+	_ Structured = (*InternalError)(nil)
+)
+
+// AsStructured extracts a Structured error from err's chain via errors.As.
+// If no Structured error is found, it wraps err in an InternalError.
+// Callers are guaranteed a non-nil Structured result.
+//
+// Returns the Structured interface rather than a concrete type because the
+// underlying type varies. Callers needing the specific error type should
+// use errors.As on the original error, not on the result of this function.
+func AsStructured(err error) Structured {
+	var se Structured
+	if errors.As(err, &se) {
+		return se
+	}
+	return &InternalError{Err: err}
+}
+
+// EntityKind identifies the type of entity in a NotFoundError.
+type EntityKind string
+
+const (
+	KindThing EntityKind = "thing"
+	KindEdge  EntityKind = "edge"
+)
+
+// NotFoundError is returned when a lookup finds no matching record.
+type NotFoundError struct {
+	Kind EntityKind
+	ID   string // the identifier that was looked up
+}
+
+func (e *NotFoundError) Error() string {
+	return fmt.Sprintf("%s not found: %s", e.Kind, e.ID)
+}
+
+func (e *NotFoundError) ErrorCode() string { return "not_found" }
+
+func (e *NotFoundError) ErrorDetail() map[string]any {
+	return map[string]any{"kind": string(e.Kind), "id": e.ID}
+}
+
+// AmbiguousPrefixError is returned when a prefix matches multiple things.
+type AmbiguousPrefixError struct {
+	Prefix  string
+	Matches []string // IDs of the first N matches
+}
+
+func (e *AmbiguousPrefixError) Error() string {
+	if len(e.Matches) >= 2 {
+		return fmt.Sprintf("ambiguous prefix %q: matches %s and %s", e.Prefix, e.Matches[0], e.Matches[1])
+	}
+	return fmt.Sprintf("ambiguous prefix %q", e.Prefix)
+}
+
+func (e *AmbiguousPrefixError) ErrorCode() string { return "ambiguous_prefix" }
+
+func (e *AmbiguousPrefixError) ErrorDetail() map[string]any {
+	return map[string]any{"prefix": e.Prefix, "matches": e.Matches}
+}
+
+// ValidationError is returned when user input fails validation.
+// Field identifies which input field is invalid (empty string for general validation).
+type ValidationError struct {
+	Field   string // e.g. "title", "status", "type"
+	Message string // human-readable description
+}
+
+func (e *ValidationError) Error() string {
+	if e.Field != "" {
+		return fmt.Sprintf("%s: %s", e.Field, e.Message)
+	}
+	return e.Message
+}
+
+func (e *ValidationError) ErrorCode() string { return "validation" }
+
+func (e *ValidationError) ErrorDetail() map[string]any {
+	d := map[string]any{"message": e.Message}
+	if e.Field != "" {
+		d["field"] = e.Field
+	}
+	return d
+}
+
+// CycleError is returned when creating an edge would introduce a cycle
+// in a directed graph (child_of or blocks).
+type CycleError struct {
+	EdgeType string // the edge type where the cycle was detected
+	SourceID string
+	TargetID string
+}
+
+func (e *CycleError) Error() string {
+	return fmt.Sprintf("edge would create a cycle in %s graph", e.EdgeType)
+}
+
+func (e *CycleError) ErrorCode() string { return "cycle" }
+
+func (e *CycleError) ErrorDetail() map[string]any {
+	return map[string]any{
+		"edge_type": e.EdgeType,
+		"source_id": e.SourceID,
+		"target_id": e.TargetID,
+	}
+}
+
+// DuplicateEdgeError is returned when an identical edge already exists.
+type DuplicateEdgeError struct {
+	SourceID string
+	TargetID string
+	EdgeType string
+}
+
+func (e *DuplicateEdgeError) Error() string {
+	return fmt.Sprintf("edge already exists: %s -[%s]-> %s", e.SourceID, e.EdgeType, e.TargetID)
+}
+
+func (e *DuplicateEdgeError) ErrorCode() string { return "duplicate_edge" }
+
+func (e *DuplicateEdgeError) ErrorDetail() map[string]any {
+	return map[string]any{
+		"source_id": e.SourceID,
+		"target_id": e.TargetID,
+		"edge_type": e.EdgeType,
+	}
+}
+
+// InvalidJSONError is returned when the input JSON cannot be parsed
+// or contains unknown fields.
+type InvalidJSONError struct {
+	Detail string // the underlying parse error message
+}
+
+func (e *InvalidJSONError) Error() string {
+	return fmt.Sprintf("invalid JSON: %s", e.Detail)
+}
+
+func (e *InvalidJSONError) ErrorCode() string { return "invalid_json" }
+
+func (e *InvalidJSONError) ErrorDetail() map[string]any {
+	return map[string]any{"message": e.Detail}
+}
+
+// EmptyUpdateError is returned when an update payload contains no fields to change.
+type EmptyUpdateError struct{}
+
+func (e *EmptyUpdateError) Error() string {
+	return "empty update: no fields to change"
+}
+
+func (e *EmptyUpdateError) ErrorCode() string { return "empty_update" }
+
+func (e *EmptyUpdateError) ErrorDetail() map[string]any { return map[string]any{} }
+
+// EdgeNotFoundError is returned when an edge lookup finds no matching record.
+// Separate from NotFoundError because edges are identified by a triple, not a single ID.
+type EdgeNotFoundError struct {
+	SourceID string
+	TargetID string
+	EdgeType string
+}
+
+func (e *EdgeNotFoundError) Error() string {
+	return fmt.Sprintf("edge not found: %s -[%s]-> %s", e.SourceID, e.EdgeType, e.TargetID)
+}
+
+func (e *EdgeNotFoundError) ErrorCode() string { return "not_found" }
+
+func (e *EdgeNotFoundError) ErrorDetail() map[string]any {
+	return map[string]any{
+		"kind":      "edge",
+		"source_id": e.SourceID,
+		"target_id": e.TargetID,
+		"edge_type": e.EdgeType,
+	}
+}
+
+// InternalError wraps an unexpected error that doesn't implement Structured.
+// This is the catch-all — every error that exits the system is guaranteed
+// to be Structured, even infrastructure/IO failures.
+type InternalError struct {
+	Err error
+}
+
+func (e *InternalError) Error() string { return e.Err.Error() }
+func (e *InternalError) Unwrap() error { return e.Err }
+
+func (e *InternalError) ErrorCode() string { return "internal" }
+
+func (e *InternalError) ErrorDetail() map[string]any { return map[string]any{} }

@@ -56,7 +56,10 @@ var validStatuses = map[string]bool{
 
 func validateStatus(s string) error {
 	if !validStatuses[s] {
-		return fmt.Errorf("invalid status %q (must be open, active, done, or canceled)", s)
+		return &ValidationError{
+			Field:   "status",
+			Message: fmt.Sprintf("invalid value %q (must be open, active, done, or canceled)", s),
+		}
 	}
 	return nil
 }
@@ -77,7 +80,7 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 // CreateThing inserts a new thing. Status defaults to "open".
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if p.Title == "" {
-		return Thing{}, fmt.Errorf("title is required")
+		return Thing{}, &ValidationError{Field: "title", Message: "required"}
 	}
 
 	status := p.Status
@@ -196,7 +199,10 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	}
 	for k, v := range p.Properties {
 		if !json.Valid(v) {
-			return nil, fmt.Errorf("property filter %q: invalid JSON value", k)
+			return nil, &ValidationError{
+				Field:   "properties." + k,
+				Message: "invalid JSON value",
+			}
 		}
 	}
 
@@ -237,7 +243,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 // UpdateThing applies a partial update and returns the full thing after.
 func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, error) {
 	if p.Title == nil && p.Body == nil && p.Status == nil && p.Properties == nil {
-		return Thing{}, fmt.Errorf("empty update: no fields to change")
+		return Thing{}, &EmptyUpdateError{}
 	}
 
 	if p.Status != nil {

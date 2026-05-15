@@ -1,0 +1,22 @@
+# Missing title: code=validation, field=title.
+! things new --json '{"body": "no title"}'
+stderr '"code":"validation"'
+stderr '"field":"title"'
+
+# Invalid status: code=validation, field=status.
+! things new --json '{"title": "x", "status": "bogus"}'
+stderr '"code":"validation"'
+stderr '"field":"status"'
+
+# Malformed JSON: code=invalid_json.
+! things new --json 'not json'
+stderr '"code":"invalid_json"'
+
+# Unknown top-level key (typo protection): code=invalid_json.
+! things new --json '{"title": "x", "tags": ["foo"]}'
+stderr '"code":"invalid_json"'
+stderr 'unknown field'
+
+! things new --json '{"title": "x", "priorty": "high"}'
+stderr '"code":"invalid_json"'
+stderr 'unknown field'
