@@ -13,7 +13,7 @@ See `DESIGN.md` for the full design. Implementation plans are in `plans/`.
 
 ## Running
 
-Use `bin/things` to run the CLI. It's a wrapper that runs `go run` against the latest source — no build step, always current.
+Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` against the latest source — no build step, always current.
 
 ## Code style
 
@@ -34,6 +34,13 @@ Use `bin/things` to run the CLI. It's a wrapper that runs `go run` against the l
 - `--json` flag is the input surface for all mutations. Positional args identify targets (IDs/prefixes).
 - List output is NDJSON (one JSON object per line).
 - Prefix resolution (`GetThingByPrefix`) supports shortest-unique-prefix matching with ambiguity detection.
+
+## Working from a ticket
+
+- **Find work** with `things list` (eventually `things ready` — see ticket `01krmcwrqy`). No ranking is imposed; you pick based on context and judgment.
+- **The ticket is the spec.** Read the full body before starting (`things show <id>`). If anything's ambiguous, that's a spec bug — flag it and update the ticket. Don't relitigate the design in chat, and don't guess.
+- **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references — AGENTS.md, DESIGN.md, plans, tests.
+- **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary. New behavior gets a script. Edge cases the ticket calls out get explicit coverage.
 
 ## Dogfooding — this tool manages its own work
 
