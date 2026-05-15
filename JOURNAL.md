@@ -132,3 +132,9 @@ Related: `01krjgbzn` (input ergonomics), `01krjfjex` (compound operations), `01k
 **Feature want.** The test split (per-command happy/error files) was the right move, but nothing in `things` helped me realize it was needed or track it as a sub-task. The ticket said "structured errors" — the test restructure was emergent scope that I noticed mid-implementation. A "checklist within a ticket" or sub-task primitive would have let me capture "restructure tests" as a tracked sub-step the moment I noticed it, rather than just doing it and hoping I don't forget.
 
 Related: `01krjfjex` (compound operations — the sub-task use case is adjacent).
+
+---
+
+## 2026-05-15 — Ticket body was a pointer, not a spec; design happened in conversation
+
+**Friction (mild).** The structured errors ticket (`01krjf17pz`) had a three-sentence body: "Formalize the error JSON shape. Ambiguous prefix errors list candidates. Validation errors identify which field failed." The actual design — `Structured` interface, `thingserr` package, `AsStructured` with `InternalError` catchall, `EdgeNotFoundError` as a separate type, compile-time checks — emerged entirely from implementation plus two rounds of user feedback. The ticket was a direction, not a spec. That's fine for human-driven work, but an agent picking up this ticket cold would have had to make all the same design decisions with less context. If `things` eventually supports richer body structure (acceptance criteria, design notes section, open questions), tickets could carry more of the spec burden and the conversation could focus on surprises rather than basics.
