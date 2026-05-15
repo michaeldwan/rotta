@@ -138,3 +138,65 @@ Related: `01krjfjex` (compound operations — the sub-task use case is adjacent)
 ## 2026-05-15 — Ticket body was a pointer, not a spec; design happened in conversation
 
 **Friction (mild).** The structured errors ticket (`01krjf17pz`) had a three-sentence body: "Formalize the error JSON shape. Ambiguous prefix errors list candidates. Validation errors identify which field failed." The actual design — `Structured` interface, `thingserr` package, `AsStructured` with `InternalError` catchall, `EdgeNotFoundError` as a separate type, compile-time checks — emerged entirely from implementation plus two rounds of user feedback. The ticket was a direction, not a spec. That's fine for human-driven work, but an agent picking up this ticket cold would have had to make all the same design decisions with less context. If `things` eventually supports richer body structure (acceptance criteria, design notes section, open questions), tickets could carry more of the spec burden and the conversation could focus on surprises rather than basics.
+
+---
+
+## 2026-05-15 — Plan filing worked, but 17 calls for plan + children + links is a lot
+
+**Win / Friction.** Filed Plan 07 (TUI v1) entirely in `things` -- no plan file needed. One plan thing with 7 children, each linked via `child_of`, one `blocks` edge, one `relates_to`. The result is good: structured, queryable, `things tree 01krpk65df` shows the full breakdown, a new session can `things show` the plan and get the body + children. But it took 17 calls: 9x `new`, 7x `link`, 1x `unlink` (to fix a mistake). The heredoc quoting tax applied to every one of those bodies. Compound-ops would collapse each create+link pair to one call, cutting 14 calls to 7. Stdin input would eliminate the quoting pain on every call. Both are already filed, but this is evidence they compound: the cost isn't per-call, it's per-session, and a planning session like this one hits it harder than a focused implementation session.
+
+Related: `01krjgbzn` (stdin input), `01krjfjex` (compound ops).
+
+---
+
+## 2026-05-15 — `blocks` edge direction is unintuitive
+
+**Friction.** Created `things link 01krpk7d18 01krpk6czm --json '{"type":"blocks"}'` intending "deps blocks scaffold" (scaffold can't start until deps is done). Got it backwards -- `source blocks target` means the source is a blocker *of* the target. Had to `grep` the test files to figure out the correct direction, then `unlink` and re-`link`. The mental model "A blocks B" reads as "A is blocked by B" just as easily as "A is a blocker of B." An error message, a dry-run preview, or even a `reason` field in the confirmation output would have caught this before I committed the wrong edge.
+
+Related: `01krpjwh8h` (ID format -- the IDs being visually identical made the wrong-direction link even harder to spot in the confirmation output).
+
+---
+
+## 2026-05-15 — Plans living in `things` instead of markdown files is a workflow upgrade
+
+**Win.** Previous sessions filed plans as markdown in `plans/`. This session filed Plan 07 entirely in `things`. The difference: the plan body is now queryable, its children are real things with status tracking, and a new session gets the full context via `things show` + `things tree` without needing to know which file to read. The plan-as-thing model that DESIGN.md describes is working -- inherited context, sibling visibility, and the tree view all contribute. The `plans/` directory is now legacy for plans 01-06; new plans should go in `things`.
+
+---
+
+## 2026-05-15 — `things` was the right output surface for brainstorming artifacts
+
+**New use.** This session was a design conversation -- brainstorming the human UX, converging on a TUI plan, filing it. `things` was the output surface: the plan, its children, dependencies, and cross-references all went into the DB. Previous sessions used `things` as a ticket inbox (pull one ticket, do the work, close it). This session used it as the planning medium itself. That's closer to the stated goal of "most critical tool in the toolbox." The friction (17 calls, quoting) is worth noting, but the fact that the workflow naturally landed here -- without being forced -- is the stronger signal.
+
+---
+
+## 2026-05-15 — `things ready` orientation was fast and useful
+
+**Win.** Session opened with `things ready`. 14 candidates, scanned in one read, picked the properties-filter bug because it was high priority and well-scoped. The body had enough detail ("when value is a JSON array, treat as any-of") that implementation started immediately with no clarifying questions. One call to orient, one call to read the ticket, straight to work. This is the second consecutive session where `ready` delivered good orientation — the pattern is holding.
+
+Related: `01krmcwrqy` (ready design).
+
+---
+
+## 2026-05-15 — `status:done` with no audit trail caused 30 minutes of thrashing
+
+**Friction.** Found uncommitted code in the working tree implementing title validation. The input hardening ticket (`01krjf17ta`) was `status:done`. Spent 30 minutes tracing provenance: checked `things show`, the journal, git log, plan files, grep for references. Eventually matched the ticket body ("reject control characters in titles") to the code, but there was zero record of who did the work, when, what commit it targeted, or why the status was changed. The status flip was the only signal and it was completely insufficient.
+
+This is the strongest evidence yet that `things` needs an event/message log. A single message on the status transition — "validateTitle added, commit uncommitted, agent=claude-code_2-1-142" — would have resolved this in seconds. Without it, `status:done` is an assertion with no backing. Every done ticket is a potential mystery for the next session.
+
+Related: `01krpjn7g1` (message log feature, filed from this session).
+
+---
+
+## 2026-05-15 — Stashed changes from a prior session created a provenance gap
+
+**Friction.** The title validation code was in the working tree but not committed. The prior session implemented the feature, marked the ticket done, but didn't commit. When I started working, the uncommitted changes mixed with mine — I didn't notice until the user pointed out that prime.go had changed in ways I didn't author. Had to `git stash`, re-apply only my changes surgically, commit, then `git stash pop` and resolve conflicts to land the prior session's work separately.
+
+The root cause is the commit policy (never commit without user approval), which is correct, but the combination of "mark ticket done" + "don't commit" creates orphaned work that the next session inherits with no context. The message log would partially fix this (the done-transition message would say "uncommitted"), but there may also be a convention gap: should a session that marks work done but can't commit leave a more visible signal? A properties.commit_status="uncommitted" or similar breadcrumb?
+
+---
+
+## 2026-05-15 — Design conversation naturally produced a well-scoped ticket
+
+**Win.** The message-log feature emerged from a concrete debugging failure (the title-validation mystery), progressed through design iteration in conversation (journal primitive → message log → polymorphic attachment → mandatory messages on terminal transitions), and landed as a single `things new` with a structured body covering motivation, schema, design decisions, what it replaces, and open questions. The ticket (`01krpjn7g1`) is self-contained — a future session can pick it up without this conversation. This is the ticket-as-spec model working at its best: conversation sharpens the design, `things` captures the artifact.
+
+Related: `01krpjn7g1` (the ticket produced).
