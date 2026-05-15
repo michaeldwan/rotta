@@ -200,3 +200,19 @@ The root cause is the commit policy (never commit without user approval), which 
 **Win.** The message-log feature emerged from a concrete debugging failure (the title-validation mystery), progressed through design iteration in conversation (journal primitive → message log → polymorphic attachment → mandatory messages on terminal transitions), and landed as a single `things new` with a structured body covering motivation, schema, design decisions, what it replaces, and open questions. The ticket (`01krpjn7g1`) is self-contained — a future session can pick it up without this conversation. This is the ticket-as-spec model working at its best: conversation sharpens the design, `things` captures the artifact.
 
 Related: `01krpjn7g1` (the ticket produced).
+
+---
+
+## 2026-05-15 — Quoting tax, fifth-session recurrence; temp file workaround for success-criteria ticket
+
+**Friction.** Filed the success criteria ticket (`01krpkwctp`). Body had markdown formatting, nested quotes, arrows (`->`), em-dashes. The `--json '...'` form failed. Wrote to a temp file and used `--json "$(cat /tmp/file)"`. This is the **fifth consecutive session** with this exact workaround. Prior entries: 2026-05-14 (third), 2026-05-15 earlier today (fourth, filing Plan 07). The recurrence count alone should prioritize `01krjgbzn` (stdin input). Every session is paying this tax, and it's getting worse as ticket bodies get richer — the success-criteria ticket body was ~100 lines of structured markdown. The tool's input surface is actively discouraging detailed specs.
+
+Related: `01krjgbzn` (stdin input).
+
+---
+
+## 2026-05-15 — `things ready` worked but gave no signal about tickets with uncommitted prior work
+
+**Feature want.** `things ready` listed 14 candidates. One of them (`01krjf17ta`, input hardening) was already marked done but had uncommitted code in the working tree from a prior session. `ready` correctly excluded it (status:done). But nothing in the tool surfaced "there's uncommitted work sitting here." I only discovered it because the user noticed prime.go had changed. If a ticket transitions to done but the work isn't committed, there should be a signal — either `ready` surfaces it as "done but uncommitted," or the message log (01krpjn7g1) captures the gap, or a pre-done gate (01krpkwctp) prevents the false completion in the first place. Today there's no safety net between "agent marks done" and "work actually lands."
+
+Related: `01krpjn7g1` (message log), `01krpkwctp` (success criteria / completion semantics).
