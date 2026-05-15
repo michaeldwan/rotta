@@ -27,6 +27,7 @@ type CLI struct {
 	Unlink  UnlinkCmd  `cmd:"" help:"Remove a typed edge between two things."`
 	Tree    TreeCmd    `cmd:"" help:"Show the child_of hierarchy rooted at a thing."`
 	Ready   ReadyCmd   `cmd:"" help:"List things eligible to be picked up right now."`
+	Tui     TuiCmd     `cmd:"" help:"Launch the read-only terminal UI."`
 	Prime   PrimeCmd   `cmd:"" help:"Print session-stable context for an agent."`
 	Setup   SetupCmd   `cmd:"" help:"Install plugins that wire things into agent tools."`
 	Version VersionCmd `cmd:"" help:"Print version information."`

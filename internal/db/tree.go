@@ -6,6 +6,23 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
+// MaxUpdatedAt returns the latest updated_at across all things, or "" if the
+// table is empty. Used by the TUI as a cheap change-detection watermark.
+func MaxUpdatedAt(conn *sqlite.Conn) (string, error) {
+	var max string
+	err := QueryRow(conn,
+		"SELECT COALESCE(MAX(updated_at), '') FROM things",
+		func(stmt *sqlite.Stmt) error {
+			max = stmt.ColumnText(0)
+			return nil
+		},
+	)
+	if err != nil {
+		return "", fmt.Errorf("max updated_at: %w", err)
+	}
+	return max, nil
+}
+
 // ListRootThings returns things with no `child_of` parent — the roots of the
 // forest. Ordered by priority descending (critical > high > medium > low >
 // unset), then by `seq` ascending (missing seq sorts last), then by created_at
