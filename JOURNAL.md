@@ -216,3 +216,30 @@ Related: `01krjgbzn` (stdin input).
 **Feature want.** `things ready` listed 14 candidates. One of them (`01krjf17ta`, input hardening) was already marked done but had uncommitted code in the working tree from a prior session. `ready` correctly excluded it (status:done). But nothing in the tool surfaced "there's uncommitted work sitting here." I only discovered it because the user noticed prime.go had changed. If a ticket transitions to done but the work isn't committed, there should be a signal — either `ready` surfaces it as "done but uncommitted," or the message log (01krpjn7g1) captures the gap, or a pre-done gate (01krpkwctp) prevents the false completion in the first place. Today there's no safety net between "agent marks done" and "work actually lands."
 
 Related: `01krpjn7g1` (message log), `01krpkwctp` (success criteria / completion semantics).
+
+---
+
+## 2026-05-15 — Plan 07 was readable as a ticket — but missing `blocks` edges made `ready` lie about parallelism
+
+**Mixed signal — picking up a plan-as-thing for the first time.** Plan 07 (TUI v1) was the first plan filed entirely in `things` rather than `plans/NN-*.md`. Coming in fresh, I oriented in three calls: `list type=plan`, `tree <plan>`, `ready --scope <plan>`. The plan body inherits cleanly into every child via `things show`, so reading any single ticket gives me the full Why/Design/Non-goals/Upgrade-path. That part is genuinely working — the plan-as-thing model holds.
+
+**The wins to defend:**
+- Bodies are spec-shaped (code signatures, file paths, render layout) — pickable without chat.
+- Non-goals + upgrade path in the plan body keep scope honest across sessions.
+- Inherited context via `show` means I don't need to know which other tickets to read first.
+- `created_by` differs between plan (`mdwan`) and children (agent IDs) — useful audit signal.
+
+**The friction:**
+1. **Missing `blocks` edges is the dominant gap.** Only one exists (Charm-deps → scaffold). `ready --scope` returned 7 of 8 children — looks like a parallel buffet, but tree/detail/tests all implicitly depend on scaffold + the db query. Without `blocks` edges, `ready` is just a seq-sorted list pretending to be a dependency analysis. The intended chain (deps → db ∥ scaffold → styles → tree ∥ detail → tests → docs) lives only in the author's head and `seq` ordering.
+2. **No explicit "start here" pointer.** I inferred seq=1000 = entry. A first task could carry `priority: critical` or the full blocks-chain would surface it.
+3. **`ready` doesn't show `seq`** — even though the author clearly used seq to encode order. I can't scan for "which is task 1" without opening every ticket.
+4. **Plan body and child bodies duplicate** the file-layout block. If the plan shifts, children desync silently. Children should defer to inherited context, not restate it.
+5. **No back-link to the JOURNAL.md entry** that motivated the plan, despite CLAUDE.md prescribing bidirectional cross-links. The "why this got prioritized" trail is lost.
+6. **Uniform `priority: high` on all children** collapses to no signal. If everything is high, nothing is.
+7. **Verification block exists at the plan level but not per task.** "Done" is ambiguous for child tickets — partial overlap with the success-criteria ticket (`01krpkwctp`).
+
+**Convention proposal for future plans:** the author should encode the dependency chain in `blocks` edges, not just `seq`. If `ready` is going to be the agent's primary orientation tool, the data needs to support it. `seq` is fine as a tiebreaker for genuinely parallel work, but it shouldn't be load-bearing for ordering.
+
+**Meta:** This is the kind of feedback that only exists because plan-as-thing was tried. The format works enough to be worth refining; if it had been broken I'd have reverted to `plans/`. Refinements > revert.
+
+Related: `01krpk65d` (Plan 07), `01krpkwctp` (success criteria), `01krmcwrqy` (ready design).
