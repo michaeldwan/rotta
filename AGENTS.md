@@ -23,7 +23,8 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 
 ## Project structure
 
-- `cmd/things/` — CLI entry point. Kong for arg parsing. Commands: `new`, `show`, `list`, `update`, `link`, `unlink`, `tree`, `ready`, `prime`, `version`. All output is JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material.
+- `cmd/things/` — CLI entry point. Kong for arg parsing. Commands: `new`, `show`, `list`, `update`, `link`, `unlink`, `tree`, `ready`, `prime`, `version`. All output is JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material. `tui` is a human-only command (read-only terminal UI) and is intentionally absent from `prime`.
+- `internal/tui/` — Read-only terminal UI (`things tui`). Bubble Tea root model with side-by-side tree + detail panels and 500ms watermark-based polling. Human-facing; agents should keep using the JSON CLI.
 - `internal/db/` — SQLite database layer. `sqlitemigration.Pool` for connection pooling and migrations. Query helpers (`Exec`, `Query`, `QueryRow`, `WithTx`) accept `*sqlite.Conn`. CRUD functions (`CreateThing`, `GetThing`, etc.) are free functions taking a connection. Migrations are embedded SQL files in `internal/db/migrations/`.
 - `internal/id/` — ULID generation. Lowercase, monotonic.
 - `tests/` — Integration tests using `testscript`. Scripts in `tests/testdata/*.txtar` exercise the real binary end-to-end.
