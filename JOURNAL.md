@@ -77,3 +77,38 @@ Related: `01krjfjex` (compound ops).
 **Friction.** Tried to file the `next` redesign thing with `--json '...'`. Body contained `>` characters and nested quotes. Had to fall back to writing a temp file and `--json "$(cat /tmp/file)"`. This is the third session in a row where the quoting tax has forced a workaround.
 
 Related: `01krjgbznh` (stdin input).
+
+---
+
+## 2026-05-15 — structured ticket body let me implement without clarifying chat
+
+**Win.** Session started with `things show 01krmcwrqy` (the `next` → `ready` redesign). The body was structured: Why / Eligibility filter / Output shape / What this replaces / Out of scope / Design notes. Read once, implemented end-to-end with zero "what does X mean" clarifying turns, zero spec-bug filings, zero guessing. The structured-body convention is load-bearing — every section did real work (Out of scope alone prevented me from over-scoping the `--scope` flag and the active-sibling penalty).
+
+Contrast: the alternative is the agent paraphrasing the ticket back in chat and the user re-explaining — every clarifying turn is paid in tokens and risk of misalignment. The ticket-as-spec model collapses that round-trip to zero when the body is good. Defend this template under any future "simplify the ticket form" pressure.
+
+Related: `01krmcwrqy` (first entry — ticket-as-spec win).
+
+---
+
+## 2026-05-15 — heredoc quoting tax, fourth-session recurrence
+
+**Friction.** Filed two new tickets today: `01krp3atvx` (adopt testify) and `01krp3zmnq` (multi-parent semantics design). Both bodies had nested quotes, markdown tables, code blocks with shell metacharacters. Both required the `--json "$(cat <<'JSON' ... JSON)"` heredoc workaround. The single-quote `--json '...'` form fails on any apostrophe; the double-quote form fails on any `$` or backslash. There is no flag-shaped escape hatch.
+
+This is the **fourth consecutive session** with this exact friction. Prior 2026-05-14 entry marked it the third. The recurrence count is the signal: this is not a "we'll get to it" item — it's actively shaping how I write ticket bodies. I caught myself starting to write a shorter, sparser body for `01krp3zmnq` to avoid the quoting cost, then forced myself to write the long version because the multi-parent design needs the detail. The tool's input surface is taxing the data quality of its own backlog.
+
+Related: `01krjgbzn` (stdin input — the filed fix). Land this. Every session is paying for it.
+
+---
+
+## 2026-05-15 — `things` was a ticket inbox; Bash/Read/Edit/Write did the work
+
+**Friction (diagnostic).** Honest accounting of `things` calls this session: 1× `show` (read ticket), 1× `update` (close ticket), 2× `new` (file follow-ups), 1× `ready` (smoke test of the thing I just built). Five calls. Total Bash/Read/Edit/Write calls: dozens. The actual work — writing Go, running tests, committing, pushing — never touched `things`. If the goal is for `things` to be the most critical tool in an agent's toolbox, this session is evidence we are far from it. Today `things` functioned as a single-ticket pull from an external inbox; everything between "got ticket" and "closed ticket" happened in other tools.
+
+What `things` could plausibly own that Bash/Read/Edit/Write currently own:
+- **Progress within a ticket.** Today the ticket has one status. I had ~5 logical sub-steps (db function, CLI, prime, integration test, agent docs). None were visible in `things` until I decided to file them later. A native "checklist within a ticket" or auto-tracked sub-progress would put the work surface back inside `things`.
+- **Commits and PRs.** `things update ... --json '{"status":"done"}'` and `git commit` happened minutes apart with no link between them. If `things` knew which commits closed which ticket, the journal of work would live in `things`, not in `git log`.
+- **The journal itself.** This file exists because filing observations as `things` is too expensive (heredoc tax, two calls per entry). Markdown won. That is a direct admission that, for this use case, `things` lost to a flat file. Either accept the split or design a native journal/observation primitive (`01krkerv4`).
+
+Diagnostic, not a request — naming the gap so future sessions can decide which gaps are worth closing. The "if markdown is easier, we need to fix it" framing applies here directly: markdown won the journal, and `things` may be losing the within-ticket-progress surface too.
+
+Related: `01krjgbzn` (input ergonomics), `01krjfjex` (compound operations), `01krkerv4` (native journal primitive), `01krjgmnv` (human/TUI mode — another "things should own this" surface).
