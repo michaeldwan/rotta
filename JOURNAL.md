@@ -300,3 +300,33 @@ For now: `area:` for subsystem/surface tagging (`tui`, `cli`, `db`, `provenance`
 **Meta-pattern this surfaces.** The capture-friction journal entry from earlier today asked "where does a half-baked thing live?" This entry asks "where does a categorized-but-not-actionable cluster live?" Both point at the same primitive gap: the system has no `kanban-column` / `lane` / `bucket` concept distinct from status. Tags help find a cluster; they don't tell you what to do with it.
 
 Related: `01krpyt53p`, `01krpyt5fk`, `01krpyt5kr` (the three things this convention was applied to).
+
+---
+
+## 2026-05-15 — Plan-as-thing + `/goal` + manual-test gates shipped a feature in one session
+
+**Win — the whole session arc.** First time using Claude Code's `/goal` to drive a plan-as-thing to completion. The flow:
+
+1. Picked up Plan 07 cold via `things tree` + `things ready --scope`. Inherited context from `things show` meant zero conversation overhead reading the plan.
+2. Did a metadata cleanup pass *before* starting impl: added 9 `blocks` edges, dropped uniform `priority:high` from non-critical children. This turned `ready --scope` from a 7-candidate buffet into a truthful 2-candidate critical path with `unblocks` differentiating impact. **This step was the highest-leverage move of the session** — without it `/goal` would have been picking work in random order.
+3. Peeled feature commits to `tui-v1` branch (clean isolation).
+4. Invoked `/goal` with a paragraph spec: loop = ready→activate→implement→check→commit→done. Stop conditions enumerated. The hook drove 6 tickets (scaffold, styles, tree panel, detail panel, tests, docs) end to end.
+5. Paused at the verification gate for human TTY test. User caught 2 real bugs in 60 seconds (edges bouncing, layout jump on Plan 06) that no automated check would have caught.
+6. Fixed bugs, filed 3 refinements as `triage` + `area:tui`, merged.
+
+**What made it work:**
+- The plan body was spec-shaped. Child bodies were spec-shaped. The agent didn't have to invent.
+- `blocks` edges encoded real dependencies so `ready` was honest.
+- The manual-test gate was non-negotiable. Visual bugs need human eyes; the agent would have shipped them.
+- Filing triage `area:` tagged tickets meant scope creep stayed bounded — the urge to "while I'm here, also fix the layout" was deflected to a ticket.
+
+**What needed iteration mid-flow** (and got captured in earlier journal entries today):
+- The "what is half-baked work" question (still unresolved primitive)
+- The `type` vs `triage` vs `area` taxonomy confusion (resolved into a convention this session)
+- The identity collision across worktrees (filed as `area:provenance`)
+
+**Calibration note for future plans:** the metadata cleanup before `/goal` is what made `/goal` viable. If a plan ships with only `child_of` edges and `seq` for ordering, `/goal` will work but it'll burn context exploring false-parallel candidates. **Plan authors should encode `blocks` edges, not just `seq`.** This deserves to land in CLAUDE.md / AGENTS.md when the convention is firmer.
+
+**Session stats:** 13 commits to `main`, 1 plan + 8 children closed, 3 triage tickets filed, 6 journal entries (this is the 7th), 1 identity collision bug filed, 0 design conversations that derailed implementation. The plan-as-thing model paid for itself.
+
+Related: `01krpk65df` (Plan 07, now done), `01krpyt53p` / `01krpyt5fk` / `01krpyt5kr` (TUI refinements), `01krpwtn68` (provenance bug).
