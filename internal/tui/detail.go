@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -114,18 +115,23 @@ func (p DetailPanel) renderEdges(t db.Thing) string {
 	var b strings.Builder
 	b.WriteString(p.styles.Title.Render("Edges"))
 	any := false
-	for typ, ids := range t.Edges.Outgoing {
-		for _, id := range ids {
-			b.WriteString(fmt.Sprintf("\n  %s → %s (%s)", typ, p.lookupTitle(id), shortID(id)))
-			any = true
+	writeGroup := func(arrow string, byType map[string][]string) {
+		types := make([]string, 0, len(byType))
+		for k := range byType {
+			types = append(types, k)
+		}
+		sort.Strings(types)
+		for _, typ := range types {
+			ids := append([]string(nil), byType[typ]...)
+			sort.Strings(ids)
+			for _, id := range ids {
+				fmt.Fprintf(&b, "\n  %s %s %s (%s)", typ, arrow, p.lookupTitle(id), shortID(id))
+				any = true
+			}
 		}
 	}
-	for typ, ids := range t.Edges.Incoming {
-		for _, id := range ids {
-			b.WriteString(fmt.Sprintf("\n  %s ← %s (%s)", typ, p.lookupTitle(id), shortID(id)))
-			any = true
-		}
-	}
+	writeGroup("→", t.Edges.Outgoing)
+	writeGroup("←", t.Edges.Incoming)
 	if !any {
 		return ""
 	}
@@ -158,17 +164,22 @@ func shortID(id string) string {
 	return id
 }
 
-// clipHeight truncates the rendered detail to p.height lines, appending a
-// dim ellipsis line when content was cut.
+// clipHeight pins the rendered detail to exactly p.height lines. Truncates
+// taller content (with an ellipsis indicator on the last line) and pads
+// shorter content with empty lines. The fixed output prevents lipgloss
+// JoinHorizontal from adding blank lines beneath the tree panel when the
+// detail happens to be taller.
 func (p DetailPanel) clipHeight(content string) string {
 	if p.height < 1 {
 		return content
 	}
 	lines := strings.Split(content, "\n")
-	if len(lines) <= p.height {
-		return content
+	if len(lines) > p.height {
+		lines = lines[:p.height-1]
+		lines = append(lines, p.styles.Dim.Render("… (truncated)"))
 	}
-	lines = lines[:p.height-1]
-	lines = append(lines, p.styles.Dim.Render("… (truncated)"))
+	for len(lines) < p.height {
+		lines = append(lines, "")
+	}
 	return lipgloss.NewStyle().MaxWidth(p.width).Render(strings.Join(lines, "\n"))
 }

@@ -93,6 +93,11 @@ func (p TreePanel) Update(msg tea.Msg) (TreePanel, tea.Cmd) {
 }
 
 func (p TreePanel) View() string {
+	rendered := p.renderRows()
+	return p.padToHeight(rendered)
+}
+
+func (p TreePanel) renderRows() string {
 	if len(p.rows) == 0 {
 		return p.styles.Dim.Render("(no things)")
 	}
@@ -110,6 +115,19 @@ func (p TreePanel) View() string {
 		}
 	}
 	return b.String()
+}
+
+// padToHeight pins the tree to exactly p.height lines so layout stays steady
+// regardless of how many rows are currently visible.
+func (p TreePanel) padToHeight(content string) string {
+	if p.height < 1 {
+		return content
+	}
+	lines := strings.Split(content, "\n")
+	for len(lines) < p.height {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (p *TreePanel) rebuild() {
