@@ -41,8 +41,28 @@ func (c *ListCmd) Run(ctx context.Context, database *db.DB) error {
 	return nil
 }
 
+// parsePropertyFilter normalizes a property filter value to raw JSON literals
+// matching how properties are stored in the DB.
+func parsePropertyFilter(key string, raw json.RawMessage) ([]string, error) {
+	if len(raw) > 0 && raw[0] == '[' {
+		var arr []json.RawMessage
+		if err := json.Unmarshal(raw, &arr); err != nil {
+			return nil, &thingserr.ValidationError{
+				Field:   "properties." + key,
+				Message: "invalid filter array",
+			}
+		}
+		vals := make([]string, len(arr))
+		for i, v := range arr {
+			vals[i] = string(v)
+		}
+		return vals, nil
+	}
+	return []string{string(raw)}, nil
+}
+
 // parseListJSON handles status as either a string or array of strings,
-// plus an optional properties object for exact-match filtering.
+// plus an optional properties object for filtering (single value or any-of array).
 func parseListJSON(raw string, params *db.ListParams) error {
 	var parsed struct {
 		Status     json.RawMessage            `json:"status"`
@@ -66,7 +86,14 @@ func parseListJSON(raw string, params *db.ListParams) error {
 	}
 
 	if len(parsed.Properties) > 0 {
-		params.Properties = parsed.Properties
+		params.Properties = make(map[string][]string, len(parsed.Properties))
+		for k, raw := range parsed.Properties {
+			vals, err := parsePropertyFilter(k, raw)
+			if err != nil {
+				return err
+			}
+			params.Properties[k] = vals
+		}
 	}
 	return nil
 }

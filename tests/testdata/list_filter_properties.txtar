@@ -5,19 +5,40 @@ env CLAUDECODE=
 things new --json '{"title":"task one","properties":{"type":"task"}}'
 things new --json '{"title":"plan one","properties":{"type":"plan"}}'
 things new --json '{"title":"task two","properties":{"type":"task"}}'
+things new --json '{"title":"bug one","properties":{"type":"bug"}}'
 
-# Filter to type=plan.
+# Filter to type=plan (single value).
 things list --json '{"properties":{"type":"plan"}}'
 stdout '"title":"plan one"'
 ! stdout '"title":"task one"'
 ! stdout '"title":"task two"'
+! stdout '"title":"bug one"'
 
-# Filter to type=task.
+# Filter to type=task (single value).
 things list --json '{"properties":{"type":"task"}}'
 stdout '"title":"task one"'
 stdout '"title":"task two"'
 ! stdout '"title":"plan one"'
+! stdout '"title":"bug one"'
+
+# Filter to type IN [task, bug] (array = any-of).
+things list --json '{"properties":{"type":["task","bug"]}}'
+stdout '"title":"task one"'
+stdout '"title":"task two"'
+stdout '"title":"bug one"'
+! stdout '"title":"plan one"'
+
+# Filter to type IN [plan, bug] (array = any-of).
+things list --json '{"properties":{"type":["plan","bug"]}}'
+stdout '"title":"plan one"'
+stdout '"title":"bug one"'
+! stdout '"title":"task one"'
+! stdout '"title":"task two"'
 
 # Property filter with no matches returns nothing.
 things list --json '{"properties":{"type":"nonexistent"}}'
 ! stdout 'title'
+
+# Empty array is an error.
+! things list --json '{"properties":{"type":[]}}'
+stderr 'filter array must not be empty'

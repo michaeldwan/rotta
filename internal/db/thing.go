@@ -39,10 +39,11 @@ type UpdateParams struct {
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 }
 
-// ListParams: Properties filter is exact equality on the stored JSON literal.
+// ListParams: Properties filter supports single or multi-value matching.
+// Each key maps to one or more acceptable JSON literals (any-of / OR).
 type ListParams struct {
-	Status     []string                   `json:"status"`
-	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+	Status     []string            `json:"status"`
+	Properties map[string][]string `json:"properties,omitempty"`
 }
 
 var likeEscaper = strings.NewReplacer("%", "\\%", "_", "\\_")
@@ -197,17 +198,29 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 			return nil, err
 		}
 	}
-	for k, v := range p.Properties {
-		if !json.Valid(v) {
+	for k, vals := range p.Properties {
+		if len(vals) == 0 {
 			return nil, &ValidationError{
 				Field:   "properties." + k,
-				Message: "invalid JSON value",
+				Message: "filter array must not be empty",
+			}
+		}
+		for _, v := range vals {
+			if !json.Valid([]byte(v)) {
+				return nil, &ValidationError{
+					Field:   "properties." + k,
+					Message: "invalid JSON value",
+				}
 			}
 		}
 	}
 
 	statusPlaceholders := make([]string, len(p.Status))
-	args := make([]any, 0, len(p.Status)+2*len(p.Properties))
+	argCap := len(p.Status) + len(p.Properties) // one key per property
+	for _, vals := range p.Properties {
+		argCap += len(vals)
+	}
+	args := make([]any, 0, argCap)
 	for i, s := range p.Status {
 		statusPlaceholders[i] = "?"
 		args = append(args, s)
@@ -217,9 +230,16 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	q.WriteString("SELECT " + thingColumns + " FROM things WHERE status IN (")
 	q.WriteString(strings.Join(statusPlaceholders, ", "))
 	q.WriteString(")")
-	for k, v := range p.Properties {
-		q.WriteString(" AND EXISTS (SELECT 1 FROM properties WHERE properties.thing_id = things.id AND key = ? AND value = ?)")
-		args = append(args, k, string(v))
+	for k, vals := range p.Properties {
+		args = append(args, k)
+		valPh := make([]string, len(vals))
+		for i, v := range vals {
+			valPh[i] = "?"
+			args = append(args, v)
+		}
+		q.WriteString(" AND EXISTS (SELECT 1 FROM properties WHERE properties.thing_id = things.id AND key = ? AND value IN (")
+		q.WriteString(strings.Join(valPh, ", "))
+		q.WriteString("))")
 	}
 	q.WriteString(" ORDER BY created_at ASC")
 

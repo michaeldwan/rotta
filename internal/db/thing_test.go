@@ -281,6 +281,75 @@ func TestUpdateThingEmpty(t *testing.T) {
 	}
 }
 
+func TestListThingsFilterByProperty(t *testing.T) {
+	_, conn := connForTest(t)
+
+	insertThing(t, conn, "01aaa0000000000000000000aa", "Task One", "open")
+	insertThing(t, conn, "01aab0000000000000000000bb", "Plan One", "open")
+	insertThing(t, conn, "01aac0000000000000000000cc", "Task Two", "open")
+	insertProperty(t, conn, "01aaa0000000000000000000aa", "type", `"task"`)
+	insertProperty(t, conn, "01aab0000000000000000000bb", "type", `"plan"`)
+	insertProperty(t, conn, "01aac0000000000000000000cc", "type", `"task"`)
+
+	// Single-value filter: type = "task"
+	things, err := ListThings(conn, ListParams{
+		Properties: map[string][]string{"type": {`"task"`}},
+	})
+	if err != nil {
+		t.Fatalf("ListThings: %v", err)
+	}
+	if len(things) != 2 {
+		t.Fatalf("got %d things, want 2", len(things))
+	}
+	if things[0].Title != "Task One" || things[1].Title != "Task Two" {
+		t.Errorf("got titles %q, %q; want Task One, Task Two", things[0].Title, things[1].Title)
+	}
+}
+
+func TestListThingsFilterByPropertyArray(t *testing.T) {
+	_, conn := connForTest(t)
+
+	insertThing(t, conn, "01aaa0000000000000000000aa", "A Task", "open")
+	insertThing(t, conn, "01aab0000000000000000000bb", "A Plan", "open")
+	insertThing(t, conn, "01aac0000000000000000000cc", "A Bug", "open")
+	insertThing(t, conn, "01aad0000000000000000000dd", "A Feature", "open")
+	insertProperty(t, conn, "01aaa0000000000000000000aa", "type", `"task"`)
+	insertProperty(t, conn, "01aab0000000000000000000bb", "type", `"plan"`)
+	insertProperty(t, conn, "01aac0000000000000000000cc", "type", `"bug"`)
+	insertProperty(t, conn, "01aad0000000000000000000dd", "type", `"feature"`)
+
+	// Array filter: type IN ("task", "bug")
+	things, err := ListThings(conn, ListParams{
+		Properties: map[string][]string{"type": {`"task"`, `"bug"`}},
+	})
+	if err != nil {
+		t.Fatalf("ListThings: %v", err)
+	}
+	if len(things) != 2 {
+		t.Fatalf("got %d things, want 2", len(things))
+	}
+	if things[0].Title != "A Task" || things[1].Title != "A Bug" {
+		t.Errorf("got titles %q, %q; want A Task, A Bug", things[0].Title, things[1].Title)
+	}
+}
+
+func TestListThingsFilterByPropertyNoMatch(t *testing.T) {
+	_, conn := connForTest(t)
+
+	insertThing(t, conn, "01aaa0000000000000000000aa", "A Task", "open")
+	insertProperty(t, conn, "01aaa0000000000000000000aa", "type", `"task"`)
+
+	things, err := ListThings(conn, ListParams{
+		Properties: map[string][]string{"type": {`"nonexistent"`}},
+	})
+	if err != nil {
+		t.Fatalf("ListThings: %v", err)
+	}
+	if len(things) != 0 {
+		t.Fatalf("got %d things, want 0", len(things))
+	}
+}
+
 // insertThing is a test helper for inserting things with known IDs.
 func insertThing(t *testing.T, conn *sqlite.Conn, thingID, title, status string) {
 	t.Helper()
@@ -290,5 +359,17 @@ func insertThing(t *testing.T, conn *sqlite.Conn, thingID, title, status string)
 	)
 	if err != nil {
 		t.Fatalf("insertThing(%s): %v", thingID, err)
+	}
+}
+
+// insertProperty is a test helper for setting a property on a thing.
+func insertProperty(t *testing.T, conn *sqlite.Conn, thingID, key, jsonValue string) {
+	t.Helper()
+	err := Exec(conn,
+		"INSERT INTO properties (thing_id, key, value) VALUES (?, ?, ?)",
+		thingID, key, jsonValue,
+	)
+	if err != nil {
+		t.Fatalf("insertProperty(%s, %s): %v", thingID, key, err)
 	}
 }
