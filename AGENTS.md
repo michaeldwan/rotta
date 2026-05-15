@@ -43,7 +43,7 @@ The workflow has two surfaces and two phases.
 
 ### Two surfaces
 
-- **`JOURNAL.md` — raw capture during a session.** Append-only, reverse-chronological. Drop observations in as you hit them: wins, friction, surprises, half-formed feature ideas, "this took longer than it should have," decisions you had to make that the tool should have helped with. One Edit per entry, no JSON, no triage mid-flow. Format and existing entries live at the top of the file.
+- **`JOURNAL.md` — dogfooding feedback on the tool itself.** A user-interview log from a power user. Append-only, chronological (new entries go at the end). Three kinds of entries: **wins** (what worked, what to protect), **friction** (what was painful, what took too many steps), and **feature wants** (what you reached for and it wasn't there). Exclusively about *using* `things`. Not general engineering observations or notes about other tools. If it wouldn't inform a change to `things`, it doesn't belong here. One Edit per entry, no JSON, no triage mid-flow.
 - **`things` — curated, prioritized work.** Bugs, features, plans, work units. Status, priority, linkage. This is the backlog the next session will pull from.
 
 The journal feeds `things`, not the other way around.

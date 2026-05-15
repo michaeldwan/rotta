@@ -1,26 +1,32 @@
 # Journal
 
-Raw capture surface for sessions working on `things`. Wins, friction, surprises, decisions, half-formed feature ideas, "this took longer than it should have" moments. Append-only, reverse-chronological.
+Dogfooding feedback on the `things` tool itself. Append-only, chronological. This is a user interview log from a power user who knows exactly what they want.
+
+**What belongs here:** Wins (what worked well, what to protect in refactors), friction (what was painful, what took too many steps), and feature wants (what you reached for and it wasn't there). Anything about *using the tool* that should inform what we build next.
+
+**What doesn't belong:** General engineering observations, notes about other tools, testing methodology lessons, abstract design decisions. If it wouldn't inform a change to `things`, it doesn't belong here.
 
 This is the *input* to prioritization, not the prioritized list. `things` is the curated backlog; this is where observations live before (and sometimes instead of) becoming `things` entries. See AGENTS.md → Dogfooding for the full workflow.
 
-**During a session:** append entries as you hit friction or wins. Don't stop to decide whether it's "really" a bug. Don't dedupe. The cost of capture must stay near zero.
+**During a session:** append entries to the end of this file as you hit friction or wins with the tool. Don't stop to decide whether it's "really" a bug. Don't dedupe. The cost of capture must stay near zero.
 
 **End of session:** re-read this session's entries. Synthesize. Three friction entries on the same theme become one well-scoped `things` bug. A vague gripe becomes a concrete feature with an intent shape, or stays here until the shape is clear. Wins stay here as reinforcement signal. Some entries stay here forever — context, not work.
 
-**Format:** newest at the top. Each entry: `## YYYY-MM-DD — short title`, followed by **Win** / **Friction** / **Note** / **Decision** tag, the observation, and optional `Related:` line with `things` IDs.
+**Format:** append to the end. Each entry: `## YYYY-MM-DD — short title`, followed by **Win** / **Friction** / **Feature want** tag, the observation, and optional `Related:` line with `things` IDs.
 
 Keep entries short and specific. The signal is in the *contrast* — what was easy that would have been hard, or vice versa — not in a generic "this was fine."
 
 ---
 
-## 2026-05-14 — wins/observations belong in markdown, not in `things` (yet)
+## 2026-05-14 — `things next` ranks additive features over critical bugs
 
-**Decision.** Started filing wins as `type:win` inside `things`. Friction surfaced immediately: heredoc-quoted JSON for every observation, then a second `link` call to attach it to the related work item. The shell-quoting bug (`01krjgbzn`) and compound-ops bug (`01krjfjex`) make `things` actively painful as a substrate for its own feedback loop — exactly when we'd most want the signal.
+**Friction.** Session started with `things next`, which returned `--dry-run for mutations` (a Plan 06 work unit). A manual scan of open items immediately surfaced a `priority:critical` bug (`01krjfdg4v`, silent JSON key drop) and several `priority:high` degradations of the existing surface — all clearly more important.
 
-Switched to this file. One Read to scan, one Edit to append. `things` IDs still link back to the structured work; observations live here. Migrate when the tool grows a native journal/observation primitive or when stdin+compound-ops land.
+`next` is the load-bearing decision for an agent picking work. If it ranks new features above bugs in the existing surface, every session pays the cost of either blindly following it or doing the N+1-call override I just did. That override defeats the whole point of `next`.
 
-Related: `01krjgbzn` (stdin input), `01krjfjex` (compound ops), `01krkddcww` (the win I filed inside `things` that prompted this — now canceled).
+Probable cause: `NextActionable` ranks by `seq` only. No weight on `properties.priority`, no weight on `properties.type=bug` vs feature, no penalty for picking a sibling when the parent already has an active child.
+
+Related: `01krkcyr9b` (filed), `01krjfdgba` (next returns `type:plan` items as actionable — same root cause).
 
 ---
 
@@ -36,14 +42,38 @@ Related: `01krjfdg4v` (the bug this fix closed).
 
 ---
 
-## 2026-05-14 — `things next` ranks additive features over critical bugs
+## 2026-05-14 — wins/observations belong in markdown, not in `things` (yet)
 
-**Friction.** Session started with `things next`, which returned `--dry-run for mutations` (a Plan 06 work unit). A manual scan of open items immediately surfaced a `priority:critical` bug (`01krjfdg4v`, silent JSON key drop) and several `priority:high` degradations of the existing surface — all clearly more important.
+**Friction.** Started filing wins as `type:win` inside `things`. Friction surfaced immediately: heredoc-quoted JSON for every observation, then a second `link` call to attach it to the related work item. The shell-quoting bug (`01krjgbzn`) and compound-ops bug (`01krjfjex`) make `things` actively painful as a substrate for its own feedback loop — exactly when we'd most want the signal.
 
-`next` is the load-bearing decision for an agent picking work. If it ranks new features above bugs in the existing surface, every session pays the cost of either blindly following it or doing the N+1-call override I just did. That override defeats the whole point of `next`.
+Switched to this file. One Read to scan, one Edit to append. `things` IDs still link back to the structured work; observations live here. Migrate when the tool grows a native journal/observation primitive or when stdin+compound-ops land.
 
-Probable cause: `NextActionable` ranks by `seq` only. No weight on `properties.priority`, no weight on `properties.type=bug` vs feature, no penalty for picking a sibling when the parent already has an active child.
-
-Related: `01krkcyr9b` (filed), `01krjfdgba` (next returns `type:plan` items as actionable — same root cause).
+Related: `01krjgbzn` (stdin input), `01krjfjex` (compound ops), `01krkddcww` (the win I filed inside `things` that prompted this — now canceled).
 
 ---
+
+## 2026-05-14 — `things update` for marking bugs done was smooth
+
+**Win.** Prefix resolution made closing bugs fast: `bin/things update 01krjfdg89 --json '{"status":"done"}'` — shortest unique prefix, one call, immediate confirmation with the full updated thing in the response. No ambiguity, no second lookup needed. This is the interaction model working as intended.
+
+---
+
+## 2026-05-14 — wanted to mark two bugs done in one call
+
+**Feature want.** After fixing prime gaps, I needed to close both `01krjfdgrt` (prime gaps) and `01krjfdgng` (update semantics doc). Had to run two separate `things update` commands. Wanted: `things update 01krjfdgrt 01krjfdgng --json '{"status":"done"}'` — same mutation applied to multiple IDs in one call. This is a simpler case of the compound-ops feature (`01krjfjex`) but doesn't need the full NDJSON/edges machinery.
+
+Related: `01krjfjex` (compound ops).
+
+---
+
+## 2026-05-14 — wanted `things list` to sort/rank so I could triage the backlog
+
+**Feature want.** Session started with `things next` (useless — returned a low-leverage item) so I fell back to `things list` and manually scanned all open items to decide what to work on. What I actually wanted: `things list` sorted by priority then type, so the highest-leverage bugs float to the top without me eyeballing 15 NDJSON lines. `next` is getting redesigned to return a ranked list, but even without that, `list` having a `--sort` option (priority, created_at, updated_at) would have saved me the mental parse.
+
+---
+
+## 2026-05-14 — quoting gymnastics struck again filing the `next` redesign
+
+**Friction.** Tried to file the `next` redesign thing with `--json '...'`. Body contained `>` characters and nested quotes. Had to fall back to writing a temp file and `--json "$(cat /tmp/file)"`. This is the third session in a row where the quoting tax has forced a workaround.
+
+Related: `01krjgbznh` (stdin input).
