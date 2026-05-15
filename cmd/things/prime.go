@@ -29,6 +29,11 @@ Conventions:
   - Property type:"plan" marks a thing as a plan. Its body inherits to descendants via child_of; 'show' surfaces it as inherited_context.
   - Use child_of to make work a real part of a plan; use relates_to for tangential discoveries that should not inherit plan context.
   - Unknown top-level JSON keys are rejected. Typos like {"tite":"x"} or {"priorty":"high"} fail loudly instead of being silently dropped. (Property keys inside "properties" are free-form.)
+  - Titles must not contain control characters (tabs, newlines, null bytes, etc.). Bodies are unrestricted.
+
+Filtering:
+  - list: filters to status=open when no --json is given. Pass {"status":["open","active","done","canceled"]} to see all.
+  - Property filters accept a single value or an array (any-of): {"properties":{"type":["task","bug"]}}.
 
 Filtering:
   - list: filters to status=open when no --json is given. Pass {"status":["open","active","done","canceled"]} to see all.

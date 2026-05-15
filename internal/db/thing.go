@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"zombiezen.com/go/sqlite"
 
@@ -65,6 +66,21 @@ func validateStatus(s string) error {
 	return nil
 }
 
+// validateTitle rejects titles containing control characters (C0: U+0000–U+001F,
+// DEL: U+007F, C1: U+0080–U+009F). Titles are single-line display text; control
+// characters cause rendering and parsing problems for agents and terminals.
+func validateTitle(title string) error {
+	for _, r := range title {
+		if unicode.IsControl(r) {
+			return &ValidationError{
+				Field:   "title",
+				Message: fmt.Sprintf("contains control character U+%04X", r),
+			}
+		}
+	}
+	return nil
+}
+
 const thingColumns = "id, title, body, status, created_at, updated_at"
 
 func scanThing(stmt *sqlite.Stmt) Thing {
@@ -82,6 +98,9 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if p.Title == "" {
 		return Thing{}, &ValidationError{Field: "title", Message: "required"}
+	}
+	if err := validateTitle(p.Title); err != nil {
+		return Thing{}, err
 	}
 
 	status := p.Status
@@ -264,6 +283,12 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, error) {
 	if p.Title == nil && p.Body == nil && p.Status == nil && p.Properties == nil {
 		return Thing{}, &EmptyUpdateError{}
+	}
+
+	if p.Title != nil {
+		if err := validateTitle(*p.Title); err != nil {
+			return Thing{}, err
+		}
 	}
 
 	if p.Status != nil {

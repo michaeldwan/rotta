@@ -350,6 +350,96 @@ func TestListThingsFilterByPropertyNoMatch(t *testing.T) {
 	}
 }
 
+func TestCreateThingRejectsControlCharsInTitle(t *testing.T) {
+	_, conn := connForTest(t)
+
+	tests := []struct {
+		name  string
+		title string
+	}{
+		{"null byte", "hello\x00world"},
+		{"tab", "hello\tworld"},
+		{"newline", "hello\nworld"},
+		{"carriage return", "hello\rworld"},
+		{"escape", "hello\x1bworld"},
+		{"DEL", "hello\x7fworld"},
+		{"C1 control", "hello\u0080world"},
+		{"C1 high", "hello\u009fworld"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := CreateThing(conn, CreateParams{Title: tt.title})
+			if err == nil {
+				t.Fatal("expected error for control char in title")
+			}
+			var ve *ValidationError
+			if !errors.As(err, &ve) {
+				t.Fatalf("expected ValidationError, got %T: %v", err, err)
+			}
+			if ve.Field != "title" {
+				t.Errorf("field = %q, want %q", ve.Field, "title")
+			}
+		})
+	}
+}
+
+func TestCreateThingAcceptsValidTitles(t *testing.T) {
+	_, conn := connForTest(t)
+
+	tests := []struct {
+		name  string
+		title string
+	}{
+		{"plain ASCII", "Fix the bug"},
+		{"unicode", "Korjaa virhe"},
+		{"emoji", "Ship it \U0001F680"},
+		{"dashes and punctuation", "input-hardening: reject control chars!"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			thing, err := CreateThing(conn, CreateParams{Title: tt.title})
+			if err != nil {
+				t.Fatalf("CreateThing: %v", err)
+			}
+			if thing.Title != tt.title {
+				t.Errorf("Title = %q, want %q", thing.Title, tt.title)
+			}
+		})
+	}
+}
+
+func TestUpdateThingRejectsControlCharsInTitle(t *testing.T) {
+	_, conn := connForTest(t)
+
+	thing, err := CreateThing(conn, CreateParams{Title: "Valid"})
+	if err != nil {
+		t.Fatalf("CreateThing: %v", err)
+	}
+
+	bad := "hello\x00world"
+	_, err = UpdateThing(conn, thing.ID, UpdateParams{Title: &bad})
+	if err == nil {
+		t.Fatal("expected error for control char in title")
+	}
+	var ve *ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("expected ValidationError, got %T: %v", err, err)
+	}
+	if ve.Field != "title" {
+		t.Errorf("field = %q, want %q", ve.Field, "title")
+	}
+
+	// Verify original title unchanged.
+	got, err := GetThing(conn, thing.ID)
+	if err != nil {
+		t.Fatalf("GetThing: %v", err)
+	}
+	if got.Title != "Valid" {
+		t.Errorf("Title changed to %q after failed update", got.Title)
+	}
+}
 // insertThing is a test helper for inserting things with known IDs.
 func insertThing(t *testing.T, conn *sqlite.Conn, thingID, title, status string) {
 	t.Helper()

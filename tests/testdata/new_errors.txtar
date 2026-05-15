@@ -8,6 +8,13 @@ stderr '"field":"title"'
 stderr '"code":"validation"'
 stderr '"field":"status"'
 
+# Control character in title: code=validation, field=title.
+# JSON \t is decoded to a real tab (U+0009) which is a control character.
+! things new --json '{"title": "hello\tworld"}'
+stderr '"code":"validation"'
+stderr '"field":"title"'
+stderr 'control character'
+
 # Malformed JSON: code=invalid_json.
 ! things new --json 'not json'
 stderr '"code":"invalid_json"'
