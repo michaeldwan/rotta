@@ -23,6 +23,12 @@ type dataMsg struct {
 
 type errMsg struct{ err error }
 
+type detailMsg struct {
+	id    string
+	thing db.Thing
+	plans []db.Thing
+}
+
 // Model is the root Bubble Tea model.
 type Model struct {
 	ctx       context.Context
@@ -31,6 +37,7 @@ type Model struct {
 	height    int
 	watermark string
 	tree      TreePanel
+	detail    DetailPanel
 	selID     string
 	forest    []*db.TreeNode
 	err       error
@@ -45,6 +52,7 @@ func New(ctx context.Context, database *db.DB) Model {
 		ctx:      ctx,
 		database: database,
 		tree:     NewTreePanel(styles, keys),
+		detail:   NewDetailPanel(styles),
 		styles:   styles,
 		keys:     keys,
 	}
@@ -88,6 +96,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.tree.SetSize(m.leftWidth(), m.contentHeight())
+		m.detail.SetSize(m.width-m.leftWidth(), m.contentHeight())
 		return m, nil
 
 	case tea.KeyMsg:
@@ -107,11 +116,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.forest = msg.forest
 		m.watermark = msg.watermark
 		m.tree.SetForest(msg.forest)
-		m.selID = m.tree.SelectedID()
-		return m, nil
+		newID := m.tree.SelectedID()
+		var cmd tea.Cmd
+		if newID != "" && newID != m.selID {
+			cmd = m.loadDetail(newID)
+		} else if newID != "" {
+			// Same selection but data changed; refresh detail with latest thing.
+			cmd = m.loadDetail(newID)
+		}
+		m.selID = newID
+		if newID == "" {
+			m.detail.Clear()
+		}
+		return m, cmd
 
 	case SelectionChangedMsg:
 		m.selID = msg.ID
+		return m, m.loadDetail(msg.ID)
+
+	case detailMsg:
+		if msg.id != m.selID {
+			return m, nil // selection moved on; ignore stale load
+		}
+		m.detail.SetData(msg.thing, msg.plans, m.titleLookup)
 		return m, nil
 
 	case errMsg:
@@ -119,6 +146,38 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m, nil
+}
+
+// loadDetail fetches thing + ancestor plans for the given ID off the main
+// goroutine; result arrives as a detailMsg.
+func (m Model) loadDetail(id string) tea.Cmd {
+	return func() tea.Msg {
+		conn, err := m.database.Conn(m.ctx)
+		if err != nil {
+			return errMsg{err}
+		}
+		defer m.database.Put(conn)
+
+		thing, err := db.GetThing(conn, id)
+		if err != nil {
+			return errMsg{err}
+		}
+		plans, err := db.WalkPlanAncestors(conn, id)
+		if err != nil {
+			return errMsg{err}
+		}
+		return detailMsg{id: id, thing: thing, plans: plans}
+	}
+}
+
+// titleLookup resolves an ID to a thing's title using the cached forest.
+// Returns "" if the ID isn't in the forest (rare: only if it was deleted
+// since the last refresh).
+func (m Model) titleLookup(id string) string {
+	if t, ok := m.findThing(id); ok {
+		return t.Title
+	}
+	return ""
 }
 
 func (m Model) leftWidth() int {
@@ -153,27 +212,10 @@ func (m Model) View() string {
 
 	body := lipgloss.JoinHorizontal(lipgloss.Top,
 		leftStyle.Render(m.tree.View()),
-		rightStyle.Render(m.renderDetailStub()),
+		rightStyle.Render(m.detail.View()),
 	)
 	statusBar := m.styles.Dim.Render("j/k move  enter/l expand  h collapse  q quit  ? help")
 	return lipgloss.JoinVertical(lipgloss.Left, body, statusBar)
-}
-
-// renderDetailStub remains until detail.go lands. It shows the currently
-// selected thing's title + body so the selection wiring is observable.
-func (m Model) renderDetailStub() string {
-	if m.selID == "" {
-		return m.styles.Dim.Render("(no selection)")
-	}
-	thing, ok := m.findThing(m.selID)
-	if !ok {
-		return m.styles.Dim.Render("(thing not found)")
-	}
-	return fmt.Sprintf("%s\n%s\n\nstatus: %s\n\n%s",
-		m.styles.Title.Render(thing.Title),
-		m.styles.ID.Render(thing.ID),
-		thing.Status,
-		thing.Body)
 }
 
 func (m Model) findThing(id string) (db.Thing, bool) {
