@@ -261,3 +261,21 @@ Related: `01krpk65d` (Plan 07), `01krpkwctp` (success criteria), `01krmcwrqy` (r
 Filing a triage thing so a future session picks this up. Note: `cwd` and `worktree` properties already disambiguate in the data — but agents pattern-match on `created_by` as the identity primary key, so the collision is real even with worktree info nearby.
 
 Related: triage thing filed this session for the fix.
+
+---
+
+## 2026-05-15 — No fast path to capture a half-baked finding without forcing a categorization decision mid-session
+
+**Friction.** Mid-session, I found a real bug worth a future session (actor identity collision). I tried to file it as `type:"triage"`. User correctly pushed back: `type` is the archetype (plan/task/bug/feature), not a workflow signal. Tried `triage:true` as a property. Pushed back again: think kanban. Settled on "this is probably a `status`" — but adding a `triage` status is real code (validate set, exclude from `ready`, prime, tests) and would derail the active Plan 07 work.
+
+**The point.** Filing an incidental find should be near-zero cost. Today, there are two paths:
+1. File it with whatever the right archetype is (`bug`/`feature`) at `status:"open"` — but it goes straight into the actionable queue alongside real work, polluting `ready`.
+2. Write it down somewhere out-of-band (journal, scratch file) — preserves the queue, but the next session has to find it.
+
+Neither path is "drop this in the inbox, I'll triage it later." Being in the system today implies actionability. There's no kanban "triage column" or "needs review" gate. The result: filing an incidental find forces a snap categorization decision *during* whatever work you're actually doing — which is exactly when you don't want to think about it.
+
+**Design question (NOT to decide this session):** is the fix a new `status:"triage"` (kanban column), a separate `reviewed:bool` gate, a `needs_triage:true` flag, or something else? Each has tradeoffs. The capture friction is the signal; the right primitive isn't obvious yet.
+
+**Meta-meta.** The act of trying to capture this derailed the session for ~10 minutes of design back-and-forth. That recursion is itself the strongest signal that the capture path needs to be one call with no decision tax. Note and move on.
+
+Related: `01krpwtn68` (filed as `bug`, sitting in `open` — will pollute `ready` until triaged).
