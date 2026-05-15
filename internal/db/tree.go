@@ -23,6 +23,48 @@ func MaxUpdatedAt(conn *sqlite.Conn) (string, error) {
 	return max, nil
 }
 
+// TreeNode is a thing plus its ordered child_of subtree. Returned by
+// LoadForest for consumers that need to render the full hierarchy in one go.
+type TreeNode struct {
+	Thing    Thing       `json:"thing"`
+	Children []*TreeNode `json:"children,omitempty"`
+}
+
+// LoadForest returns the full forest of things rooted at ListRootThings,
+// with each node's child_of subtree resolved via GetChildren. Suitable for
+// TUI-style rendering where the whole hierarchy is needed up front.
+func LoadForest(conn *sqlite.Conn) ([]*TreeNode, error) {
+	roots, err := ListRootThings(conn)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*TreeNode, len(roots))
+	for i := range roots {
+		node, err := loadSubtree(conn, roots[i])
+		if err != nil {
+			return nil, err
+		}
+		out[i] = node
+	}
+	return out, nil
+}
+
+func loadSubtree(conn *sqlite.Conn, t Thing) (*TreeNode, error) {
+	node := &TreeNode{Thing: t}
+	children, err := GetChildren(conn, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range children {
+		child, err := loadSubtree(conn, children[i])
+		if err != nil {
+			return nil, err
+		}
+		node.Children = append(node.Children, child)
+	}
+	return node, nil
+}
+
 // ListRootThings returns things with no `child_of` parent — the roots of the
 // forest. Ordered by priority descending (critical > high > medium > low >
 // unset), then by `seq` ascending (missing seq sorts last), then by created_at

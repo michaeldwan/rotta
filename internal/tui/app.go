@@ -1,9 +1,4 @@
 // Package tui is the read-only terminal UI for things (`things tui`).
-//
-// The scaffold here wires up the Bubble Tea root model, window resize handling,
-// 500ms polling tick with a max(updated_at) watermark, and a side-by-side
-// panel layout. Tree and detail panels are stubbed; later tickets flesh them
-// out as separate files (tree.go, detail.go).
 package tui
 
 import (
@@ -22,28 +17,37 @@ const pollInterval = 500 * time.Millisecond
 type tickMsg struct{}
 
 type dataMsg struct {
-	roots     []db.Thing
+	forest    []*db.TreeNode
 	watermark string
 }
 
 type errMsg struct{ err error }
 
-// Model is the root Bubble Tea model. It owns the DB pool handle, window
-// dimensions, and the latest snapshot of root things plus the watermark used
-// to detect changes between polls.
+// Model is the root Bubble Tea model.
 type Model struct {
 	ctx       context.Context
 	database  *db.DB
 	width     int
 	height    int
 	watermark string
-	roots     []db.Thing
+	tree      TreePanel
+	selID     string
+	forest    []*db.TreeNode
 	err       error
+	styles    Styles
+	keys      KeyMap
 }
 
-// New constructs the root model.
 func New(ctx context.Context, database *db.DB) Model {
-	return Model{ctx: ctx, database: database}
+	styles := DefaultStyles()
+	keys := DefaultKeyMap()
+	return Model{
+		ctx:      ctx,
+		database: database,
+		tree:     NewTreePanel(styles, keys),
+		styles:   styles,
+		keys:     keys,
+	}
 }
 
 func (m Model) Init() tea.Cmd {
@@ -54,7 +58,7 @@ func tickCmd() tea.Cmd {
 	return tea.Tick(pollInterval, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
-// refresh checks the watermark and re-queries roots only if changed.
+// refresh checks the watermark and re-queries the forest only if changed.
 func (m Model) refresh() tea.Cmd {
 	return func() tea.Msg {
 		conn, err := m.database.Conn(m.ctx)
@@ -70,11 +74,11 @@ func (m Model) refresh() tea.Cmd {
 		if wm == m.watermark {
 			return nil
 		}
-		roots, err := db.ListRootThings(conn)
+		forest, err := db.LoadForest(conn)
 		if err != nil {
 			return errMsg{err}
 		}
-		return dataMsg{roots: roots, watermark: wm}
+		return dataMsg{forest: forest, watermark: wm}
 	}
 }
 
@@ -83,23 +87,54 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		m.tree.SetSize(m.leftWidth(), m.contentHeight())
 		return m, nil
+
 	case tea.KeyMsg:
+		// App-level keys first; tree gets everything else.
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
 		}
+		var cmd tea.Cmd
+		m.tree, cmd = m.tree.Update(msg)
+		return m, cmd
+
 	case tickMsg:
 		return m, tea.Batch(m.refresh(), tickCmd())
+
 	case dataMsg:
-		m.roots = msg.roots
+		m.forest = msg.forest
 		m.watermark = msg.watermark
+		m.tree.SetForest(msg.forest)
+		m.selID = m.tree.SelectedID()
 		return m, nil
+
+	case SelectionChangedMsg:
+		m.selID = msg.ID
+		return m, nil
+
 	case errMsg:
 		m.err = msg.err
 		return m, nil
 	}
 	return m, nil
+}
+
+func (m Model) leftWidth() int {
+	w := m.width * 6 / 10
+	if w < 1 {
+		w = 1
+	}
+	return w
+}
+
+func (m Model) contentHeight() int {
+	h := m.height - 1
+	if h < 1 {
+		h = 1
+	}
+	return h
 }
 
 func (m Model) View() string {
@@ -109,46 +144,50 @@ func (m Model) View() string {
 	if m.width == 0 {
 		return "loading…"
 	}
-	// 60/40 split per plan; reserve one line for the status bar.
-	contentHeight := m.height - 1
-	if contentHeight < 1 {
-		contentHeight = 1
-	}
-	leftWidth := m.width * 6 / 10
-	rightWidth := m.width - leftWidth
+	leftW := m.leftWidth()
+	rightW := m.width - leftW
+	h := m.contentHeight()
 
-	leftStyle := lipgloss.NewStyle().Width(leftWidth).Height(contentHeight)
-	rightStyle := lipgloss.NewStyle().Width(rightWidth).Height(contentHeight)
+	leftStyle := lipgloss.NewStyle().Width(leftW).Height(h)
+	rightStyle := lipgloss.NewStyle().Width(rightW).Height(h)
 
 	body := lipgloss.JoinHorizontal(lipgloss.Top,
-		leftStyle.Render(m.renderTreeStub()),
+		leftStyle.Render(m.tree.View()),
 		rightStyle.Render(m.renderDetailStub()),
 	)
-	statusBar := lipgloss.NewStyle().Faint(true).Render("q quit  ? help")
+	statusBar := m.styles.Dim.Render("j/k move  enter/l expand  h collapse  q quit  ? help")
 	return lipgloss.JoinVertical(lipgloss.Left, body, statusBar)
 }
 
-// renderTreeStub is a placeholder until tree.go lands.
-func (m Model) renderTreeStub() string {
-	if len(m.roots) == 0 {
-		return "(no things)"
+// renderDetailStub remains until detail.go lands. It shows the currently
+// selected thing's title + body so the selection wiring is observable.
+func (m Model) renderDetailStub() string {
+	if m.selID == "" {
+		return m.styles.Dim.Render("(no selection)")
 	}
-	out := ""
-	for _, t := range m.roots {
-		id := t.ID
-		if len(id) > 10 {
-			id = id[:10]
-		}
-		out += fmt.Sprintf("• %s  %s\n", t.Title, id)
+	thing, ok := m.findThing(m.selID)
+	if !ok {
+		return m.styles.Dim.Render("(thing not found)")
 	}
-	return out
+	return fmt.Sprintf("%s\n%s\n\nstatus: %s\n\n%s",
+		m.styles.Title.Render(thing.Title),
+		m.styles.ID.Render(thing.ID),
+		thing.Status,
+		thing.Body)
 }
 
-// renderDetailStub is a placeholder until detail.go lands.
-func (m Model) renderDetailStub() string {
-	if len(m.roots) == 0 {
-		return ""
+func (m Model) findThing(id string) (db.Thing, bool) {
+	var walk func(nodes []*db.TreeNode) (db.Thing, bool)
+	walk = func(nodes []*db.TreeNode) (db.Thing, bool) {
+		for _, n := range nodes {
+			if n.Thing.ID == id {
+				return n.Thing, true
+			}
+			if t, ok := walk(n.Children); ok {
+				return t, true
+			}
+		}
+		return db.Thing{}, false
 	}
-	t := m.roots[0]
-	return fmt.Sprintf("%s\n%s\n\nstatus: %s\n\n%s", t.Title, t.ID, t.Status, t.Body)
+	return walk(m.forest)
 }
