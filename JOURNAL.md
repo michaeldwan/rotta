@@ -243,3 +243,21 @@ Related: `01krpjn7g1` (message log), `01krpkwctp` (success criteria / completion
 **Meta:** This is the kind of feedback that only exists because plan-as-thing was tried. The format works enough to be worth refining; if it had been broken I'd have reverted to `plans/`. Refinements > revert.
 
 Related: `01krpk65d` (Plan 07), `01krpkwctp` (success criteria), `01krmcwrqy` (ready design).
+
+---
+
+## 2026-05-15 — Identity collision: two Claude Code sessions in two worktrees both stamp `claude-code_2-1-142_agent`
+
+**Friction (with a real-world demo).** The user is running two Claude Code sessions in two worktrees of this repo simultaneously. `provenance.Actor()` resolves via $THINGS_ACTOR → $AI_AGENT → $USER, and both sessions inherit the same $AI_AGENT (`claude-code_2-1-142_agent`). Result: every `created_by` / `updated_by` field is indistinguishable between the two sessions. Worktree differs (good, distinguishable), but the actor string does not.
+
+**Live demo of the cost:** mid-session, the user sent a prompt clearly intended for the other worktree ("`things.updated_by and things.updated_at upgraded to ms precision...`") into this session. The cross-talk was only obvious from message content, not from any tool signal. A future session reading the DB will see two streams of "actions by `claude-code_2-1-142_agent`" merged with no way to separate them.
+
+**Possible fixes (in increasing intrusion):**
+1. Append a short random/PID suffix to `created_by` at session start, e.g. `claude-code_2-1-142_agent#a3f1`.
+2. Include `worktree` basename in the actor string: `claude-code_2-1-142_agent@tui-v1`.
+3. Require $THINGS_ACTOR be set per worktree (manual, brittle).
+4. New `session_id` property auto-stamped on every mutation, separate from actor.
+
+Filing a triage thing so a future session picks this up. Note: `cwd` and `worktree` properties already disambiguate in the data — but agents pattern-match on `created_by` as the identity primary key, so the collision is real even with worktree info nearby.
+
+Related: triage thing filed this session for the fix.
