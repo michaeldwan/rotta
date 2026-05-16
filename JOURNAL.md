@@ -307,7 +307,7 @@ Related: `01krqhc2qzf8vg6p7ch6trdr9a` (things show enrichment), `01krq0dadb6vjvj
 
 ## 2026-05-15 — `blocks` edges + `things ready --scope` together = agent-pickup-able plan
 
-**Win.** After the first review pass added explicit `blocks` edges between children (schema → merge → engine → CLI; sidecar → CLI; all → retire), `things ready --scope 01krq0dadb` correctly returned only the two genuinely-startable tasks (schema and sidecar). Before the edges existed, `ready` would have offered all six children — an agent could pick up the engine work before schema landed and get stuck. The pair of features is load-bearing for the "agent picks up a plan and just goes" promise. Worth protecting under refactors. The cost of wiring 9 explicit `blocks` edges was small relative to the alternative (manual sequencing in prose, agent guesswork, or shipping a plan that requires a human to dispatch each step).
+**Win.** After the first review pass added explicit `blocks` edges between children (schema → merge → engine → CLI; sync-state → CLI; all → retire), `things ready --scope 01krq0dadb` correctly returned only the two genuinely-startable tasks (schema and sync-state). Before the edges existed, `ready` would have offered all six children — an agent could pick up the engine work before schema landed and get stuck. The pair of features is load-bearing for the "agent picks up a plan and just goes" promise. Worth protecting under refactors. The cost of wiring 9 explicit `blocks` edges was small relative to the alternative (manual sequencing in prose, agent guesswork, or shipping a plan that requires a human to dispatch each step).
 
 Related: `01krq0dadb6vjvja842snxzv8t` (the plan), `01krmcwrqy` (ready design).
 
@@ -322,3 +322,35 @@ Concrete shape: `things ready --scope <id> --explain` could return ready items p
 Connects to `01krqhc2qzf8vg6p7ch6trdr9a` (things show edge hydration) — if `show` returned edges with titles, the answer is "run show on the gated item." That's fine for ad-hoc but worse than a single `ready --explain` for predictability.
 
 Related: `01krmcwrqy` (ready design), `01krqhc2qzf8vg6p7ch6trdr9a` (show edge hydration).
+
+---
+
+## 2026-05-16 — `ready` → mark active → work → mark done → `ready` was the whole loop
+
+**Win.** Implementing sync v1 was 5 sequential tickets, and the inner loop was identical every time: `things ready --scope <plan>`, pick the only unblocked one, `things update <id> --json '{"status":"active"}'`, do the work, `things update <id> --json '{"status":"done"}'`, repeat. With `blocks` edges already wired by the plan author, `ready` always returned exactly the right next item — no scanning, no judgment call, no parent context re-read (inheritance covers that). The execution loop was effectively a state machine with `things` as the runtime. This is the load-bearing flow for agent-pickup; the underlying pieces (`ready`, `blocks`, plan inheritance, scope filter) all earn their keep here.
+
+Related: `01krq0dadb6vjvja842snxzv8t` (sync v1 plan), `01krmcwrqy` (ready design).
+
+---
+
+## 2026-05-16 — Status transitions still cost a JSON-quoting tax
+
+**Friction.** The only mutation I made on tickets across the whole session was `status: active` → `status: done`. Five tickets × two transitions = 10 calls of `things update <id> --json '{"status":"active"}'`. The JSON payload is the same five characters per call, just to flip a 4-state enum. `things active <id>` / `things done <id>` / `things open <id>` / `things cancel <id>` would compress the hot path of agent-driven plan execution. This is the same quoting-tax pattern flagged earlier (`01krjgbzn`), but specifically for the one mutation agents make most often. Worth its own surface even though general `update --json` should stay.
+
+Related: `01krjgbzn` (quoting tax, general), `01krq0dadb6vjvja842snxzv8t` (sync v1 plan, where the 10 transitions happened).
+
+---
+
+## 2026-05-16 — Reading a long ticket body required shelling out to python
+
+**Friction.** `things show <id>` returns the whole row as JSON, body included. For a long body (the sync v1 plan body, the engine-ticket body) the JSON is a wall of escaped newlines. To read it I did `things show <id> | python3 -c "import sys,json; print(json.loads(sys.stdin.read())['body'])"` — a shell-pipe + python heredoc to print one field. JSON is the right output for machine consumers, but the body field is plain markdown that humans and agents both want to read directly. Concrete shape: `things show <id> --body` prints body as-is, no JSON, no escape sequences. Generalizable as `--field <name>` for any top-level key. The cost-to-read of long bodies today gates how much detail authors put in them.
+
+Related: `01krjgbzn` (quoting tax, adjacent surface), `01krq0dadb6vjvja842snxzv8t` (the long-body plan I had to read repeatedly).
+
+---
+
+## 2026-05-16 — `/goal` on a plan with a human-required leaf deadlocks the Stop hook
+
+**Friction.** Set `/goal 01krq0dadb` (the sync v1 plan). The plan's last child requires the user to test sync on real hardware before the scripts can be retired — agent-uncompletable by design. After 5 children done and 1 leaf legitimately stuck on human action, the Stop hook kept firing with "plan not complete" feedback, and there was no way for the agent to break out short of asking the user to `/goal clear`. The hook is working as designed (condition really isn't satisfied), but the workflow has no concept of "blocked on user." Two possible shapes: (a) a `human_required:true` property the goal hook honors as a satisfaction state, or (b) `/goal` should refuse to attach to a plan whose leaves include human-only steps. Without either, plan-as-goal silently traps the agent at the last-mile cutover step that real plans almost always have.
+
+Related: `01krq0dadb6vjvja842snxzv8t` (sync v1 plan), `01krq0kb0nbsnq9haya3kb32rj` (the human-required retire leaf).
