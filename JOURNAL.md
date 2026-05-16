@@ -302,3 +302,23 @@ Filed `01krqhc2qzf8vg6p7ch6trdr9a` (things show: hydrate edge targets) as the ri
 **Pattern worth naming.** A "fix at the source" review can itself misidentify the source. The antipattern it observes might be downstream of a tool gap. Before applying any fix-in-body, ask: "is `things show` / `tree` / `ready` answering the question the reader needs?" If not, the fix is in the tool, not the body.
 
 Related: `01krqhc2qzf8vg6p7ch6trdr9a` (things show enrichment), `01krq0dadb6vjvja842snxzv8t` (sync v1 plan, body since reverted).
+
+---
+
+## 2026-05-15 — `blocks` edges + `things ready --scope` together = agent-pickup-able plan
+
+**Win.** After the first review pass added explicit `blocks` edges between children (schema → merge → engine → CLI; sidecar → CLI; all → retire), `things ready --scope 01krq0dadb` correctly returned only the two genuinely-startable tasks (schema and sidecar). Before the edges existed, `ready` would have offered all six children — an agent could pick up the engine work before schema landed and get stuck. The pair of features is load-bearing for the "agent picks up a plan and just goes" promise. Worth protecting under refactors. The cost of wiring 9 explicit `blocks` edges was small relative to the alternative (manual sequencing in prose, agent guesswork, or shipping a plan that requires a human to dispatch each step).
+
+Related: `01krq0dadb6vjvja842snxzv8t` (the plan), `01krmcwrqy` (ready design).
+
+---
+
+## 2026-05-15 — `things ready` doesn't explain what's gating non-ready items
+
+**Feature want.** `things ready --scope 01krq0dadb` returned the 2 startable items, correctly hiding the 4 that are blocked. But there's no surface for "what's gating those 4?" without inspecting each one's `incoming.blocks` edges via `things show`. For an agent that just ran `ready` and wants to predict what unlocks when, or for a human reviewing the plan's flow, that's a missing surface.
+
+Concrete shape: `things ready --scope <id> --explain` could return ready items plus the gated items, each gated item annotated with its blocker IDs/titles. Or a separate `things blocked --scope <id>` that's the inverse view. Same data, different framing.
+
+Connects to `01krqhc2qzf8vg6p7ch6trdr9a` (things show edge hydration) — if `show` returned edges with titles, the answer is "run show on the gated item." That's fine for ad-hoc but worse than a single `ready --explain` for predictability.
+
+Related: `01krmcwrqy` (ready design), `01krqhc2qzf8vg6p7ch6trdr9a` (show edge hydration).
