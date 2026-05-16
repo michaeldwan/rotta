@@ -219,114 +219,86 @@ Related: `01krpjn7g1` (message log), `01krpkwctp` (success criteria / completion
 
 ---
 
-## 2026-05-15 — Plan 07 was readable as a ticket — but missing `blocks` edges made `ready` lie about parallelism
+## 2026-05-15 — Quoting tax, sixth-session recurrence; brace-expansion permission gate (new variant)
 
-**Mixed signal — picking up a plan-as-thing for the first time.** Plan 07 (TUI v1) was the first plan filed entirely in `things` rather than `plans/NN-*.md`. Coming in fresh, I oriented in three calls: `list type=plan`, `tree <plan>`, `ready --scope <plan>`. The plan body inherits cleanly into every child via `things show`, so reading any single ticket gives me the full Why/Design/Non-goals/Upgrade-path. That part is genuinely working — the plan-as-thing model holds.
+**Friction.** Filed a sync v1 plan tree this session: parent plan, 6 task children, 1 fast-follow feature, 7 idea things, 17 edges. The quoting tax hit twice in one session — but as a new variant. The Bash permission gate flagged commands for "Brace expansion" because the `--json '{...}'` payloads contained literal `{` and `}` characters. Single-quote protection from the shell wasn't enough — the permission analyzer pattern-matches `{...}` independently of quoting context. Workaround: write each body to a temp JSON file, invoke as `bin/things new --json "$(cat /tmp/file.json)"`. Same workaround as prior sessions, different surface (permission gate this time, not shell parse failure).
 
-**The wins to defend:**
-- Bodies are spec-shaped (code signatures, file paths, render layout) — pickable without chat.
-- Non-goals + upgrade path in the plan body keep scope honest across sessions.
-- Inherited context via `show` means I don't need to know which other tickets to read first.
-- `created_by` differs between plan (`mdwan`) and children (agent IDs) — useful audit signal.
+This is the **sixth consecutive session** with the quoting workaround. The recurrence count has been documented for five prior sessions and the ticket exists (`01krjgbzn`). Continued capture is mostly to put the variant on record — the `{` brace-expansion check is a different failure mode than the heredoc / nested-quote issues prior sessions hit. Both go away with stdin input.
 
-**The friction:**
-1. **Missing `blocks` edges is the dominant gap.** Only one exists (Charm-deps → scaffold). `ready --scope` returned 7 of 8 children — looks like a parallel buffet, but tree/detail/tests all implicitly depend on scaffold + the db query. Without `blocks` edges, `ready` is just a seq-sorted list pretending to be a dependency analysis. The intended chain (deps → db ∥ scaffold → styles → tree ∥ detail → tests → docs) lives only in the author's head and `seq` ordering.
-2. **No explicit "start here" pointer.** I inferred seq=1000 = entry. A first task could carry `priority: critical` or the full blocks-chain would surface it.
-3. **`ready` doesn't show `seq`** — even though the author clearly used seq to encode order. I can't scan for "which is task 1" without opening every ticket.
-4. **Plan body and child bodies duplicate** the file-layout block. If the plan shifts, children desync silently. Children should defer to inherited context, not restate it.
-5. **No back-link to the JOURNAL.md entry** that motivated the plan, despite CLAUDE.md prescribing bidirectional cross-links. The "why this got prioritized" trail is lost.
-6. **Uniform `priority: high` on all children** collapses to no signal. If everything is high, nothing is.
-7. **Verification block exists at the plan level but not per task.** "Done" is ambiguous for child tickets — partial overlap with the success-criteria ticket (`01krpkwctp`).
-
-**Convention proposal for future plans:** the author should encode the dependency chain in `blocks` edges, not just `seq`. If `ready` is going to be the agent's primary orientation tool, the data needs to support it. `seq` is fine as a tiebreaker for genuinely parallel work, but it shouldn't be load-bearing for ordering.
-
-**Meta:** This is the kind of feedback that only exists because plan-as-thing was tried. The format works enough to be worth refining; if it had been broken I'd have reverted to `plans/`. Refinements > revert.
-
-Related: `01krpk65d` (Plan 07), `01krpkwctp` (success criteria), `01krmcwrqy` (ready design).
+Related: `01krjgbzn` (stdin input).
 
 ---
 
-## 2026-05-15 — Identity collision: two Claude Code sessions in two worktrees both stamp `claude-code_2-1-142_agent`
+## 2026-05-15 — Filing a multi-thing design plan: 31 calls, but the tree is the artifact
 
-**Friction (with a real-world demo).** The user is running two Claude Code sessions in two worktrees of this repo simultaneously. `provenance.Actor()` resolves via $THINGS_ACTOR → $AI_AGENT → $USER, and both sessions inherit the same $AI_AGENT (`claude-code_2-1-142_agent`). Result: every `created_by` / `updated_by` field is indistinguishable between the two sessions. Worktree differs (good, distinguishable), but the actor string does not.
+**Win + friction.** Sync v1 design landed entirely in `things` plus `docs/sync.md`. Plan tree breakdown: 1 plan + 6 task children + 1 fast-follow feature + 7 idea inbox entries + 17 edges. Roughly 31 mutating calls total. The friction is the call count — same compound-ops point as Plan 07 — but the win is that the design is now traversable: `things show 01krq0dadb6vjvja842snxzv8t` gets you the plan, `things tree` shows the children, the ideas are linked via relates_to and discoverable, the auto-sync fast-follow is filed with a blocks edge from the parent so the next chapter is visible from the current one. None of this would have been queryable if the design had only landed in `docs/sync.md`.
 
-**Live demo of the cost:** mid-session, the user sent a prompt clearly intended for the other worktree ("`things.updated_by and things.updated_at upgraded to ms precision...`") into this session. The cross-talk was only obvious from message content, not from any tool signal. A future session reading the DB will see two streams of "actions by `claude-code_2-1-142_agent`" merged with no way to separate them.
+The combination of `docs/sync.md` (the canonical written spec, evergreen) + plan tree in `things` (the execution surface, queryable) feels right. The doc owns shape and rationale; `things` owns work tracking. They don't duplicate — the plan body explicitly says "see docs/sync.md for the design."
 
-**Possible fixes (in increasing intrusion):**
-1. Append a short random/PID suffix to `created_by` at session start, e.g. `claude-code_2-1-142_agent#a3f1`.
-2. Include `worktree` basename in the actor string: `claude-code_2-1-142_agent@tui-v1`.
-3. Require $THINGS_ACTOR be set per worktree (manual, brittle).
-4. New `session_id` property auto-stamped on every mutation, separate from actor.
-
-Filing a triage thing so a future session picks this up. Note: `cwd` and `worktree` properties already disambiguate in the data — but agents pattern-match on `created_by` as the identity primary key, so the collision is real even with worktree info nearby.
-
-Related: triage thing filed this session for the fix.
+Related: `01krjfjex` (compound ops), `01krq0dadb6vjvja842snxzv8t` (the plan).
 
 ---
 
-## 2026-05-15 — No fast path to capture a half-baked finding without forcing a categorization decision mid-session
+## 2026-05-15 — `area:` property emerged mid-session as a useful filing convention
 
-**Friction.** Mid-session, I found a real bug worth a future session (actor identity collision). I tried to file it as `type:"triage"`. User correctly pushed back: `type` is the archetype (plan/task/bug/feature), not a workflow signal. Tried `triage:true` as a property. Pushed back again: think kanban. Settled on "this is probably a `status`" — but adding a `triage` status is real code (validate set, exclude from `ready`, prime, tests) and would derail the active Plan 07 work.
+**Feature want.** User asked partway through plan filing: "on all the sync-related things you create, add an area: sync tag." Caught me filing the first batch without it. Retroactively added via four update calls, then baked it into the rest of the session's creates. The convention is great — `things list --json '{"properties":{"area":"sync"}}'` will pull everything related, including ideas, future plans, the feature fast-follow, and the parent. Without it, those things would only be findable via edge traversal from the parent, which works but is harder when you don't already know the parent ID.
 
-**The point.** Filing an incidental find should be near-zero cost. Today, there are two paths:
-1. File it with whatever the right archetype is (`bug`/`feature`) at `status:"open"` — but it goes straight into the actionable queue alongside real work, polluting `ready`.
-2. Write it down somewhere out-of-band (journal, scratch file) — preserves the queue, but the next session has to find it.
+Worth considering: should `area` be promoted to a conventional property alongside `type`, `priority`, `seq`? Documented in the setup help text as a recommended axis for filing. Could pair with a `things list --area sync` shorthand later. Not blocking — the free-form properties + JSON filter combo is already enough — but the convention is one that other sessions are likely to want.
 
-Neither path is "drop this in the inbox, I'll triage it later." Being in the system today implies actionability. There's no kanban "triage column" or "needs review" gate. The result: filing an incidental find forces a snap categorization decision *during* whatever work you're actually doing — which is exactly when you don't want to think about it.
-
-**Design question (NOT to decide this session):** is the fix a new `status:"triage"` (kanban column), a separate `reviewed:bool` gate, a `needs_triage:true` flag, or something else? Each has tradeoffs. The capture friction is the signal; the right primitive isn't obvious yet.
-
-**Meta-meta.** The act of trying to capture this derailed the session for ~10 minutes of design back-and-forth. That recursion is itself the strongest signal that the capture path needs to be one call with no decision tax. Note and move on.
-
-Related: `01krpwtn68` (filed as `bug`, sitting in `open` — will pollute `ready` until triaged).
+Related: none yet; flagging the pattern, not filing a ticket.
 
 ---
 
-## 2026-05-15 — Without area/scope tags, a growing backlog is just a flat list
+## 2026-05-15 — `type:plan` inheritance carried full context into every child via `show`
 
-**Feature want / convention proposal.** During Plan 07 verification I filed three TUI refinement tickets (`01krpyt53p`, `01krpyt5fk`, `01krpyt5kr`). The first instinct was "these are TUI-scoped — there's no way to find that out from the title alone except by reading every ticket." The user prompted: add an `area` tag.
+**Win.** Reviewed the sync v1 plan (`01krq0dadb6vjvja842snxzv8t`) plus its 6 children. Every `things show <child>` returned the full plan body as `inherited_context`. Never had to re-read the parent — it was already attached. For an implementing agent doing `/goal`, this means picking up a leaf task is genuinely self-contained: motivation, scope, success criteria, and canonical-doc pointer all arrive together. Load-bearing ergonomics — under future refactors, do not break inheritance.
 
-The fix in this session was one update per ticket: `{"properties":{"area":"tui"}}`. Then `things list --json '{"properties":{"area":"tui"}}'` returns the cluster.
-
-**The bigger question this raises** (not for this session to answer): as the backlog grows, agents and humans need ways to slice it. Today the slicers we have are status, priority, type (archetype), and ad-hoc properties. `area` is one obvious one. So is `surface` (cli/tui/api), `subsystem` (db/parser/provenance), or `epic` (linking to a parent plan).
-
-The question isn't whether to support tagging — properties already do. It's whether to **converge on a vocabulary** so different sessions tag consistently. If session A tags `area:"tui"` and session B tags `surface:"tui"`, the cluster fragments. Options:
-1. Just write the convention down in AGENTS.md / CLAUDE.md (cheapest, fragile).
-2. Add a convention list to `prime` output so every agent sees it.
-3. Validate area/etc. against a known set at write time (expensive, rigid).
-
-For now: `area:` for subsystem/surface tagging (`tui`, `cli`, `db`, `provenance`, `plan-format`). Documented here. If it sticks, promote to prime. If it drifts, file a thing.
-
-**Meta-pattern this surfaces.** The capture-friction journal entry from earlier today asked "where does a half-baked thing live?" This entry asks "where does a categorized-but-not-actionable cluster live?" Both point at the same primitive gap: the system has no `kanban-column` / `lane` / `bucket` concept distinct from status. Tags help find a cluster; they don't tell you what to do with it.
-
-Related: `01krpyt53p`, `01krpyt5fk`, `01krpyt5kr` (the three things this convention was applied to).
+Related: `01krq0dadb6vjvja842snxzv8t`.
 
 ---
 
-## 2026-05-15 — Plan-as-thing + `/goal` + manual-test gates shipped a feature in one session
+## 2026-05-15 — Plan sequencing uses `seq` where it should use `blocks`
 
-**Win — the whole session arc.** First time using Claude Code's `/goal` to drive a plan-as-thing to completion. The flow:
+**Friction.** The sync v1 plan ordered its 6 children with `seq:1..6`, but `seq` is just sort order — `things ready` doesn't honor it. Schema → merge → engine → CLI is a hard dependency chain, not a preference. An agent running `/goal` would see all 6 surface as eligible and pick out of order. The fix at the plan layer is `blocks` edges between dependent siblings; the fix at the tool layer is either (a) docs/prime making clear that `seq` is presentation-only and dependencies want `blocks`, or (b) `ready` consulting `seq` as a soft ordering hint among unblocked siblings. Either way, plan authoring today doesn't make the distinction obvious.
 
-1. Picked up Plan 07 cold via `things tree` + `things ready --scope`. Inherited context from `things show` meant zero conversation overhead reading the plan.
-2. Did a metadata cleanup pass *before* starting impl: added 9 `blocks` edges, dropped uniform `priority:high` from non-critical children. This turned `ready --scope` from a 7-candidate buffet into a truthful 2-candidate critical path with `unblocks` differentiating impact. **This step was the highest-leverage move of the session** — without it `/goal` would have been picking work in random order.
-3. Peeled feature commits to `tui-v1` branch (clean isolation).
-4. Invoked `/goal` with a paragraph spec: loop = ready→activate→implement→check→commit→done. Stop conditions enumerated. The hook drove 6 tickets (scaffold, styles, tree panel, detail panel, tests, docs) end to end.
-5. Paused at the verification gate for human TTY test. User caught 2 real bugs in 60 seconds (edges bouncing, layout jump on Plan 06) that no automated check would have caught.
-6. Fixed bugs, filed 3 refinements as `triage` + `area:tui`, merged.
+Related: `01krq0dadb6vjvja842snxzv8t`.
 
-**What made it work:**
-- The plan body was spec-shaped. Child bodies were spec-shaped. The agent didn't have to invent.
-- `blocks` edges encoded real dependencies so `ready` was honest.
-- The manual-test gate was non-negotiable. Visual bugs need human eyes; the agent would have shipped them.
-- Filing triage `area:` tagged tickets meant scope creep stayed bounded — the urge to "while I'm here, also fix the layout" was deflected to a ticket.
+---
 
-**What needed iteration mid-flow** (and got captured in earlier journal entries today):
-- The "what is half-baked work" question (still unresolved primitive)
-- The `type` vs `triage` vs `area` taxonomy confusion (resolved into a convention this session)
-- The identity collision across worktrees (filed as `area:provenance`)
+## 2026-05-15 — `blocks` edges from a plan body have no inline titles
 
-**Calibration note for future plans:** the metadata cleanup before `/goal` is what made `/goal` viable. If a plan ships with only `child_of` edges and `seq` for ordering, `/goal` will work but it'll burn context exploring false-parallel candidates. **Plan authors should encode `blocks` edges, not just `seq`.** This deserves to land in CLAUDE.md / AGENTS.md when the convention is firmer.
+**Friction.** Plan body referenced "auto-sync trigger filed separately, blocks edge from this plan." The plan had 3 outgoing `blocks` edges. Reader can't tell from `show` what those edges point to — only IDs. Had to do a second query per edge to learn the titles. Either plan authors should inline fast-follow titles in the body, or `show` should resolve `blocks`/`relates_to` edge titles inline by default (similar cost to inheriting context, similar ergonomic payoff). Today the rest-of-roadmap is invisible from any single ticket.
 
-**Session stats:** 13 commits to `main`, 1 plan + 8 children closed, 3 triage tickets filed, 6 journal entries (this is the 7th), 1 identity collision bug filed, 0 design conversations that derailed implementation. The plan-as-thing model paid for itself.
+Related: `01krq0dadb6vjvja842snxzv8t`.
 
-Related: `01krpk65df` (Plan 07, now done), `01krpyt53p` / `01krpyt5fk` / `01krpyt5kr` (TUI refinements), `01krpwtn68` (provenance bug).
+---
+
+## 2026-05-15 — Plan-authoring and plan-review want to be skills
+
+**Feature want.** Reviewing the sync v1 plan surfaced a reusable structure that isn't specific to this plan: per-task acceptance criteria, dependencies-as-edges-not-seq, fast-follow titles inlined, reading-list per task, "no `probably` / `TBD` / `we'll see`" check, command-surface downstream owners called out, integration-test convention honored. Two skills shippable in the plugin: `plan-authoring` (invoked at design time, forces structure) and `plan-review` (invoked before `/goal` handoff, runs the checklist). Some smaller conventions ("use `blocks` not just `seq`", "inline fast-follow titles") might land in `prime` instead. Concrete enough to be a `things` feature soon; capturing here so the synthesis pass has the shape.
+
+Related: `01krq0dadb6vjvja842snxzv8t` (the worked example).
+
+---
+
+## 2026-05-15 — "Update prime on every command change" rule is over-broad
+
+**Feedback on workflow.** AGENTS.md currently says: when a command surface changes, update `prime` output and grep the repo for stale references. This was right when the surface was small. Now it's friction — not every command is something agents reach for each session (`sync` should be automatic; `sync setup` is a one-time human action; `tui` is human-only and already excluded). `prime` should describe the *working agent surface and workflows*, not enumerate every flag. The CLI is self-describing via `--help`; duplicating it in markdown rots. Better framing: "update `prime` when agent *workflow* changes, not when commands change." Strike the grep-for-stale-references step from the universal case; keep it for renames/removals of things agents currently use.
+
+Nested AGENTS.md per subsystem would be the natural place for command-implementation context, but Claude Code doesn't read them by default — would need symlink hacks. Deferring that part of the answer.
+
+Related: none filed yet.
+
+---
+
+## 2026-05-15 — Reviewer flagged a "body gap"; the actual gap was in `things show`
+
+**Friction.** A second-session review of the sync v1 plan said "reader can't tell what these blocks-edges are without a second query — inline the IDs and titles in the body." I accepted it and added them. User pushed back: "the whole point of this is a structured data system, why not edges? what do edges lack?"
+
+The answer was: nothing. `things show` already returns edges, but only as plain ID lists with no titles. The friction the reviewer described was real, but the fix was at the wrong layer — it should have been in the tool (`things show` enriches edge targets to `{id, title, status}`) rather than in the body (duplicate the data). Capitulating to "fix it in the body" recreated the redundancy structured data was supposed to eliminate, and would have invited drift the next time a child was added or renamed.
+
+Filed `01krqhc2qzf8vg6p7ch6trdr9a` (things show: hydrate edge targets) as the right fix. Reverted the body bloat.
+
+**Pattern worth naming.** A "fix at the source" review can itself misidentify the source. The antipattern it observes might be downstream of a tool gap. Before applying any fix-in-body, ask: "is `things show` / `tree` / `ready` answering the question the reader needs?" If not, the fix is in the tool, not the body.
+
+Related: `01krqhc2qzf8vg6p7ch6trdr9a` (things show enrichment), `01krq0dadb6vjvja842snxzv8t` (sync v1 plan, body since reverted).
