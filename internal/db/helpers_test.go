@@ -25,7 +25,7 @@ func TestExecAndQueryRow(t *testing.T) {
 	// Insert a thing.
 	err := Exec(conn,
 		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-		"thing-1", "Test Thing", "A body", "open", "2025-01-01T00:00:00Z", "2025-01-01T00:00:00Z",
+		"thing-1", "Test Thing", "A body", "open", int64(1735689600000), int64(1735689600000),
 	)
 	if err != nil {
 		t.Fatalf("Exec INSERT: %v", err)
@@ -79,7 +79,7 @@ func TestQueryMultipleRows(t *testing.T) {
 	for _, id := range []string{"thing-1", "thing-2"} {
 		err := Exec(conn,
 			"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-			id, "Title "+id, "2025-01-01T00:00:00Z", "2025-01-01T00:00:00Z",
+			id, "Title "+id, int64(1735689600000), int64(1735689600000),
 		)
 		if err != nil {
 			t.Fatalf("Exec INSERT %s: %v", id, err)
@@ -109,7 +109,7 @@ func TestExecUpdate(t *testing.T) {
 	// Insert then update.
 	err := Exec(conn,
 		"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-		"thing-1", "Original", "2025-01-01T00:00:00Z", "2025-01-01T00:00:00Z",
+		"thing-1", "Original", int64(1735689600000), int64(1735689600000),
 	)
 	if err != nil {
 		t.Fatalf("Exec INSERT: %v", err)
@@ -141,7 +141,7 @@ func TestExecDelete(t *testing.T) {
 
 	err := Exec(conn,
 		"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-		"thing-1", "To Delete", "2025-01-01T00:00:00Z", "2025-01-01T00:00:00Z",
+		"thing-1", "To Delete", int64(1735689600000), int64(1735689600000),
 	)
 	if err != nil {
 		t.Fatalf("Exec INSERT: %v", err)
@@ -174,7 +174,7 @@ func TestForeignKeyCascade(t *testing.T) {
 	// Insert a thing with a property.
 	err := Exec(conn,
 		"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-		"thing-1", "Parent", "2025-01-01T00:00:00Z", "2025-01-01T00:00:00Z",
+		"thing-1", "Parent", int64(1735689600000), int64(1735689600000),
 	)
 	if err != nil {
 		t.Fatalf("INSERT thing: %v", err)
@@ -216,7 +216,7 @@ func TestWithTxCommit(t *testing.T) {
 	err := WithTx(conn, func() error {
 		return Exec(conn,
 			"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-			"thing-tx", "Transactional", "2025-01-01T00:00:00Z", "2025-01-01T00:00:00Z",
+			"thing-tx", "Transactional", int64(1735689600000), int64(1735689600000),
 		)
 	})
 	if err != nil {
@@ -247,7 +247,7 @@ func TestWithTxRollback(t *testing.T) {
 	err := WithTx(conn, func() error {
 		if err := Exec(conn,
 			"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-			"thing-rb", "Should Not Exist", "2025-01-01T00:00:00Z", "2025-01-01T00:00:00Z",
+			"thing-rb", "Should Not Exist", int64(1735689600000), int64(1735689600000),
 		); err != nil {
 			return err
 		}

@@ -143,14 +143,14 @@ func TestGetThingByPrefixAmbiguous(t *testing.T) {
 	// Insert two things with known IDs sharing a prefix.
 	// We'll use Exec directly to control IDs.
 	err := Exec(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'open', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'open', 1735689600000, 1735689600000)",
 		"01abc0000000000000000000aa", "Thing A",
 	)
 	if err != nil {
 		t.Fatalf("INSERT A: %v", err)
 	}
 	err = Exec(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'open', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'open', 1735689600000, 1735689600000)",
 		"01abc0000000000000000000bb", "Thing B",
 	)
 	if err != nil {
@@ -444,7 +444,7 @@ func TestUpdateThingRejectsControlCharsInTitle(t *testing.T) {
 func insertThing(t *testing.T, conn *sqlite.Conn, thingID, title, status string) {
 	t.Helper()
 	err := Exec(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', ?, '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', ?, 1735689600000, 1735689600000)",
 		thingID, title, status,
 	)
 	if err != nil {

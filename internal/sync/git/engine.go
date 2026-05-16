@@ -1,0 +1,319 @@
+package git
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/sync/engine"
+)
+
+// Config is the per-install git engine configuration. Loaded from
+// `config.toml` by the CLI layer.
+type Config struct {
+	Remote string // git URL (ssh, https, or local path)
+	Branch string // single branch used as sync transport, e.g. "main"
+
+	// GitDir is the engine's ephemeral bare repo (per-install). The engine
+	// uses it as GIT_DIR for fetch/push plumbing without requiring a working
+	// tree.
+	GitDir string
+
+	// SchemaVersion is the local binary's known schema version (default 2).
+	// Used to refuse pulls from a newer remote.
+	SchemaVersion int
+}
+
+// State is the engine's slice of the sync-state.json (`engine_state` blob).
+// Tracks the last commit we observed so we can detect "remote unchanged" and
+// short-circuit, and use it as the force-with-lease anchor.
+type State struct {
+	LastCommit string `json:"last_commit,omitempty"`
+}
+
+// Engine implements engine.Engine over git. Construct via New.
+type Engine struct {
+	cfg   Config
+	state State
+	actor string
+}
+
+// New constructs an Engine. Initializes the bare repo if not present.
+func New(cfg Config, state State, actorID string) (*Engine, error) {
+	if cfg.SchemaVersion == 0 {
+		cfg.SchemaVersion = 2
+	}
+	if err := os.MkdirAll(filepath.Dir(cfg.GitDir), 0o755); err != nil {
+		return nil, fmt.Errorf("git engine: parent dir: %w", err)
+	}
+	if _, err := os.Stat(cfg.GitDir); os.IsNotExist(err) {
+		if err := runGit("", "init", "--bare", cfg.GitDir); err != nil {
+			return nil, fmt.Errorf("git engine: init bare: %w", err)
+		}
+	}
+	return &Engine{cfg: cfg, state: state, actor: actorID}, nil
+}
+
+// State returns the engine's current bookkeeping (for the state writer).
+func (e *Engine) State() State { return e.state }
+
+// Pull fetches the sync branch and decodes it into a temp Snapshot DB.
+// If the remote branch does not exist yet, returns a Snapshot with an empty
+// freshly-migrated DB.
+func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
+	tmpDir, err := os.MkdirTemp("", "things-sync-pull-*")
+	if err != nil {
+		return nil, err
+	}
+	snapDBPath := filepath.Join(tmpDir, "snapshot.db")
+	snap, err := db.Open(snapDBPath)
+	if err != nil {
+		os.RemoveAll(tmpDir)
+		return nil, err
+	}
+
+	// Best-effort fetch. Missing branch is not an error — first sync from an
+	// empty remote returns an empty snapshot.
+	if _, err := runGitOut(e.cfg.GitDir, "fetch", e.cfg.Remote, e.cfg.Branch); err != nil {
+		if !looksLikeMissingRef(err.Error()) {
+			snap.Close()
+			os.RemoveAll(tmpDir)
+			return nil, fmt.Errorf("git fetch: %w", err)
+		}
+		snap.Close()
+		return &engine.Snapshot{Path: snapDBPath}, nil
+	}
+
+	commitSHA, err := runGitOut(e.cfg.GitDir, "rev-parse", "FETCH_HEAD")
+	if err != nil {
+		snap.Close()
+		os.RemoveAll(tmpDir)
+		return nil, fmt.Errorf("rev-parse FETCH_HEAD: %w", err)
+	}
+	commitSHA = strings.TrimSpace(commitSHA)
+
+	files := &Files{}
+	for _, p := range []struct {
+		name string
+		into *[]byte
+	}{
+		{"things.ndjson", &files.Things},
+		{"properties.ndjson", &files.Properties},
+		{"edges.ndjson", &files.Edges},
+		{"meta.json", &files.Meta},
+	} {
+		data, gerr := runGitOutBytes(e.cfg.GitDir, "show", commitSHA+":"+p.name)
+		if gerr != nil {
+			snap.Close()
+			os.RemoveAll(tmpDir)
+			return nil, fmt.Errorf("git show %s: %w", p.name, gerr)
+		}
+		*p.into = data
+	}
+
+	if err := e.checkSchemaVersion(files.Meta); err != nil {
+		snap.Close()
+		os.RemoveAll(tmpDir)
+		return nil, err
+	}
+
+	if err := Import(ctx, snap, files); err != nil {
+		snap.Close()
+		os.RemoveAll(tmpDir)
+		return nil, fmt.Errorf("import snapshot: %w", err)
+	}
+	snap.Close()
+	e.state.LastCommit = commitSHA
+	return &engine.Snapshot{Path: snapDBPath}, nil
+}
+
+// Push exports the given DB (passed in as a Snapshot path) and force-pushes
+// it as a single root commit to the configured branch. With --force-with-lease
+// anchored on the last observed commit so concurrent pushes from a third
+// machine surface as a typed error rather than silently overwriting.
+func (e *Engine) Push(ctx context.Context, s *engine.Snapshot) error {
+	src, err := db.Open(s.Path)
+	if err != nil {
+		return fmt.Errorf("push: open snapshot: %w", err)
+	}
+	defer src.Close()
+
+	files, err := Export(ctx, src, e.actor, time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
+	if err != nil {
+		return fmt.Errorf("push: export: %w", err)
+	}
+
+	// hash each file into the engine's object DB.
+	blobs := map[string]string{}
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{
+		{"things.ndjson", files.Things},
+		{"properties.ndjson", files.Properties},
+		{"edges.ndjson", files.Edges},
+		{"meta.json", files.Meta},
+	} {
+		sha, err := hashObject(e.cfg.GitDir, f.data)
+		if err != nil {
+			return fmt.Errorf("push: hash %s: %w", f.name, err)
+		}
+		blobs[f.name] = sha
+	}
+
+	// Build tree.
+	var tree bytes.Buffer
+	// Sort for determinism (mktree wants any order, but deterministic input
+	// makes debugging easier).
+	for _, n := range []string{"edges.ndjson", "meta.json", "properties.ndjson", "things.ndjson"} {
+		fmt.Fprintf(&tree, "100644 blob %s\t%s\n", blobs[n], n)
+	}
+	treeSHA, err := runGitInOut(e.cfg.GitDir, tree.Bytes(), "mktree")
+	if err != nil {
+		return fmt.Errorf("push: mktree: %w", err)
+	}
+	treeSHA = strings.TrimSpace(treeSHA)
+
+	// If we already pushed this exact tree, short-circuit.
+	if e.state.LastCommit != "" {
+		existingTree, _ := runGitOut(e.cfg.GitDir, "rev-parse", e.state.LastCommit+"^{tree}")
+		if strings.TrimSpace(existingTree) == treeSHA {
+			return nil
+		}
+	}
+
+	msg := fmt.Sprintf("sync: snapshot %s from %s", time.Now().UTC().Format("2006-01-02T15:04:05Z"), e.actor)
+	commitSHA, err := runGitInOut(e.cfg.GitDir, []byte(msg), "commit-tree", treeSHA)
+	if err != nil {
+		return fmt.Errorf("push: commit-tree: %w", err)
+	}
+	commitSHA = strings.TrimSpace(commitSHA)
+
+	pushSpec := commitSHA + ":refs/heads/" + e.cfg.Branch
+	args := []string{"push"}
+	if e.state.LastCommit != "" {
+		args = append(args, "--force-with-lease="+"refs/heads/"+e.cfg.Branch+":"+e.state.LastCommit)
+	} else {
+		args = append(args, "--force")
+	}
+	args = append(args, e.cfg.Remote, pushSpec)
+	if err := runGit(e.cfg.GitDir, args...); err != nil {
+		return &PushRejectedError{
+			Remote:           e.cfg.Remote,
+			Branch:           e.cfg.Branch,
+			LocalCommit:      commitSHA,
+			ExpectedRemote:   e.state.LastCommit,
+			UnderlyingErrMsg: err.Error(),
+		}
+	}
+	e.state.LastCommit = commitSHA
+	return nil
+}
+
+// PushRejectedError is returned when force-with-lease rejects the push.
+// Callers can detect this to re-pull + re-merge + retry.
+type PushRejectedError struct {
+	Remote           string
+	Branch           string
+	LocalCommit      string
+	ExpectedRemote   string
+	UnderlyingErrMsg string
+}
+
+func (e *PushRejectedError) Error() string {
+	return fmt.Sprintf("git push rejected: remote=%s branch=%s expected=%s local=%s: %s",
+		e.Remote, e.Branch, e.ExpectedRemote, e.LocalCommit, e.UnderlyingErrMsg)
+}
+
+// IsPushRejected reports whether err is a PushRejectedError.
+func IsPushRejected(err error) bool {
+	var pe *PushRejectedError
+	return errors.As(err, &pe)
+}
+
+// ErrSchemaTooNew is returned by Pull when the remote's schema_version exceeds
+// what this binary knows how to read.
+var ErrSchemaTooNew = errors.New("git engine: remote schema version is newer than this binary supports")
+
+func (e *Engine) checkSchemaVersion(metaRaw []byte) error {
+	var m Meta
+	if err := json.Unmarshal(metaRaw, &m); err != nil {
+		return fmt.Errorf("decode meta.json: %w", err)
+	}
+	if m.SchemaVersion > e.cfg.SchemaVersion {
+		return fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooNew, m.SchemaVersion, e.cfg.SchemaVersion)
+	}
+	return nil
+}
+
+// --- git plumbing helpers ---
+
+func runGit(gitDir string, args ...string) error {
+	cmd := exec.Command("git", args...)
+	if gitDir != "" {
+		cmd.Env = append(os.Environ(), "GIT_DIR="+gitDir)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s: %w", strings.TrimSpace(stderr.String()), err)
+	}
+	return nil
+}
+
+func runGitOut(gitDir string, args ...string) (string, error) {
+	b, err := runGitOutBytes(gitDir, args...)
+	return string(b), err
+}
+
+func runGitOutBytes(gitDir string, args ...string) ([]byte, error) {
+	cmd := exec.Command("git", args...)
+	if gitDir != "" {
+		cmd.Env = append(os.Environ(), "GIT_DIR="+gitDir)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return stdout.Bytes(), fmt.Errorf("git %s: %w (stderr: %s)", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.Bytes(), nil
+}
+
+func runGitInOut(gitDir string, stdin []byte, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	if gitDir != "" {
+		cmd.Env = append(os.Environ(), "GIT_DIR="+gitDir)
+	}
+	cmd.Stdin = bytes.NewReader(stdin)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w (stderr: %s)", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.String(), nil
+}
+
+func hashObject(gitDir string, data []byte) (string, error) {
+	out, err := runGitInOut(gitDir, data, "hash-object", "-w", "--stdin")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+func looksLikeMissingRef(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, "couldn't find remote ref") ||
+		strings.Contains(s, "no such ref") ||
+		strings.Contains(s, "not our ref")
+}

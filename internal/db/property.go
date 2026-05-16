@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"zombiezen.com/go/sqlite"
 )
@@ -20,10 +21,16 @@ func SetProperty(conn *sqlite.Conn, thingID, key string, value json.RawMessage) 
 			Message: "invalid JSON value",
 		}
 	}
+	nowMs := time.Now().UnixMilli()
 	err := Exec(conn,
-		`INSERT INTO properties (thing_id, key, value) VALUES (?, ?, ?)
-		 ON CONFLICT (thing_id, key) DO UPDATE SET value = excluded.value`,
-		thingID, key, string(value),
+		`INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by)
+		 VALUES (?, ?, ?, ?, '', NULL, NULL)
+		 ON CONFLICT (thing_id, key) DO UPDATE SET
+		   value = excluded.value,
+		   updated_at = excluded.updated_at,
+		   deleted_at = NULL,
+		   deleted_by = NULL`,
+		thingID, key, string(value), nowMs,
 	)
 	if err != nil {
 		return fmt.Errorf("set property %q: %w", key, err)
@@ -52,7 +59,7 @@ func SetProperties(conn *sqlite.Conn, thingID string, props map[string]json.RawM
 func GetProperties(conn *sqlite.Conn, thingID string) (map[string]json.RawMessage, error) {
 	out := map[string]json.RawMessage{}
 	err := Query(conn,
-		"SELECT key, value FROM properties WHERE thing_id = ? ORDER BY key",
+		"SELECT key, value FROM properties WHERE thing_id = ? AND deleted_at IS NULL ORDER BY key",
 		func(stmt *sqlite.Stmt) error {
 			out[stmt.ColumnText(0)] = json.RawMessage(stmt.ColumnText(1))
 			return nil
@@ -65,9 +72,15 @@ func GetProperties(conn *sqlite.Conn, thingID string) (map[string]json.RawMessag
 	return out, nil
 }
 
-// DeleteProperty removes one property. No-op if absent.
+// DeleteProperty soft-deletes one property by stamping deleted_at. No-op if
+// the property never existed. The soft-delete row is required for sync to
+// propagate the deletion to other machines.
 func DeleteProperty(conn *sqlite.Conn, thingID, key string) error {
-	err := Exec(conn, "DELETE FROM properties WHERE thing_id = ? AND key = ?", thingID, key)
+	nowMs := time.Now().UnixMilli()
+	err := Exec(conn,
+		`UPDATE properties SET deleted_at = ?, deleted_by = '', updated_at = ?
+		 WHERE thing_id = ? AND key = ? AND deleted_at IS NULL`,
+		nowMs, nowMs, thingID, key)
 	if err != nil {
 		return fmt.Errorf("delete property %q: %w", key, err)
 	}

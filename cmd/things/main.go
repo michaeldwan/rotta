@@ -30,6 +30,7 @@ type CLI struct {
 	Tui     TuiCmd     `cmd:"" help:"Launch the read-only terminal UI."`
 	Prime   PrimeCmd   `cmd:"" help:"Print session-stable context for an agent."`
 	Setup   SetupCmd   `cmd:"" help:"Install plugins that wire things into agent tools."`
+	Sync    SyncCmd    `cmd:"" help:"Sync the local DB against a configured remote."`
 	Version VersionCmd `cmd:"" help:"Print version information."`
 }
 

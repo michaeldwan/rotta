@@ -57,7 +57,7 @@ Three layers, with the engine boundary doing the heavy lifting for future iterat
 ┌─────────────────────────────────────────────────────────┐
 │ Trigger layer (v1: manual only; v1.1: stale check)      │
 │  • sync.lock file lock                                  │
-│  • sync-state.json sidecar tracks last_synced_at        │
+│  • sync-state.json tracks last_synced_at                │
 └─────────────────────────────────────────────────────────┘
                             ↕
 ┌─────────────────────────────────────────────────────────┐
@@ -91,7 +91,7 @@ CREATE TABLE meta (
 -- Populated by the migration:
 --   schema_version = '2'
 -- actor_id does NOT live here -- it's per-install identity, not DB content,
--- and lives only in the sidecar sync-state.json (see Actor ID section).
+-- and lives only in sync-state.json (see Actor ID section).
 
 -- Things: ms-precision timestamps, last-writer attribution
 ALTER TABLE things ADD COLUMN updated_by TEXT NOT NULL DEFAULT '';
@@ -129,9 +129,9 @@ This split — fast integers in the DB, readable strings on the wire — costs o
 
 ### Actor ID
 
-Per-install ULID, generated on first `things sync setup`, persisted only in `sync-state.json` (sidecar to the DB). Stable for the life of the install. Used as the LWW tiebreaker when two rows have identical `updated_at`. Lives in the sidecar rather than the DB because identity is per-machine, not per-database — copying the DB to a new machine doesn't carry the old machine's identity with it.
+Per-install ULID, generated on first `things sync setup`, persisted only in `sync-state.json`. Stable for the life of the install. Used as the LWW tiebreaker when two rows have identical `updated_at`. Lives outside the DB because identity is per-machine, not per-database — copying the DB to a new machine doesn't carry the old machine's identity with it.
 
-The DB schema does not store actor_id. The sync layer reads it from the sidecar on each invocation and threads it into `Merge(...)` as a parameter. Single source of truth, no risk of drift between sidecar and a denormalized DB column.
+The DB schema does not store actor_id. The sync layer reads it from `sync-state.json` on each invocation and threads it into `Merge(...)` as a parameter. Single source of truth, no risk of drift between the state file and a denormalized DB column.
 
 ## Conflict resolution
 
@@ -198,7 +198,7 @@ On push, the engine:
 
 v1: manual. The user runs `things sync` when they want a sync.
 
-v1.1 (filed separately, fast-follow): inline auto-trigger. Before processing any CLI command, check `last_synced_at` from the sidecar; if older than configured interval (default 5min), run a pull-only sync for read commands and a pull-mutate-push for write commands. Network failure does not gate the command — fail soft with a stderr warning and proceed with local data. `--no-sync` escape hatch for offline/scripted use.
+v1.1 (filed separately, fast-follow): inline auto-trigger. Before processing any CLI command, check `last_synced_at` from sync-state.json; if older than configured interval (default 5min), run a pull-only sync for read commands and a pull-mutate-push for write commands. Network failure does not gate the command — fail soft with a stderr warning and proceed with local data. `--no-sync` escape hatch for offline/scripted use.
 
 The trigger design is fully specified in the fast-follow thing. v1.1 should ship soon after v1, not "wait for pain."
 

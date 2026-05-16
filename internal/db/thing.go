@@ -89,9 +89,19 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 		Title:     stmt.ColumnText(1),
 		Body:      stmt.ColumnText(2),
 		Status:    stmt.ColumnText(3),
-		CreatedAt: stmt.ColumnText(4),
-		UpdatedAt: stmt.ColumnText(5),
+		CreatedAt: FormatMS(stmt.ColumnInt64(4)),
+		UpdatedAt: FormatMS(stmt.ColumnInt64(5)),
 	}
+}
+
+// FormatMS renders an epoch-ms timestamp as a canonical ISO8601 ms string
+// ("2006-01-02T15:04:05.000Z", 24 chars, UTC, always 3 ms digits). Returns
+// "" for 0 — used as the empty sentinel.
+func FormatMS(ms int64) string {
+	if ms == 0 {
+		return ""
+	}
+	return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
 // CreateThing inserts a new thing. Status defaults to "open".
@@ -110,20 +120,20 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		return Thing{}, err
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
+	nowMs := time.Now().UnixMilli()
 	thing := Thing{
 		ID:        id.New(),
 		Title:     p.Title,
 		Body:      p.Body,
 		Status:    status,
-		CreatedAt: now,
-		UpdatedAt: now,
+		CreatedAt: FormatMS(nowMs),
+		UpdatedAt: FormatMS(nowMs),
 	}
 
 	err := WithTx(conn, func() error {
 		if err := Exec(conn,
 			"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, thing.CreatedAt, thing.UpdatedAt,
+			thing.ID, thing.Title, thing.Body, thing.Status, nowMs, nowMs,
 		); err != nil {
 			return err
 		}
@@ -313,7 +323,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 			args = append(args, *p.Status)
 		}
 		sets = append(sets, "updated_at = ?")
-		args = append(args, time.Now().UTC().Format(time.RFC3339), thingID)
+		args = append(args, time.Now().UnixMilli(), thingID)
 		if err := Exec(conn,
 			"UPDATE things SET "+strings.Join(sets, ", ")+" WHERE id = ?",
 			args...,
@@ -363,7 +373,7 @@ func attachPropertiesBulk(conn *sqlite.Conn, things []Thing) error {
 		args[i] = things[i].ID
 	}
 	q := "SELECT thing_id, key, value FROM properties WHERE thing_id IN (" +
-		strings.Join(placeholders, ", ") + ") ORDER BY thing_id, key"
+		strings.Join(placeholders, ", ") + ") AND deleted_at IS NULL ORDER BY thing_id, key"
 	return Query(conn, q, func(stmt *sqlite.Stmt) error {
 		t := byID[stmt.ColumnText(0)]
 		if t == nil {

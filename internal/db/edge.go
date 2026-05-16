@@ -83,12 +83,13 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 		return Edge{}, &ValidationError{Field: "source_id,target_id", Message: "self-edge not allowed"}
 	}
 
+	nowMs := time.Now().UnixMilli()
 	edge := Edge{
 		SourceID:  sourceID,
 		TargetID:  targetID,
 		Type:      p.Type,
 		Reason:    p.Reason,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		CreatedAt: FormatMS(nowMs),
 		CreatedBy: provenance.Actor(provenance.Env{}),
 	}
 
@@ -104,15 +105,23 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 			}
 		}
 
+		// Resurrect a tombstoned row if present; a live conflict is a no-op
+		// (changes()==0) and we report it as a duplicate.
 		if err := Exec(conn,
-			"INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)",
-			edge.SourceID, edge.TargetID, edge.Type, edge.Reason, edge.CreatedAt, edge.CreatedBy,
+			`INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, '', NULL, NULL)
+			 ON CONFLICT(source_id, target_id, type) DO UPDATE SET
+			   reason = excluded.reason,
+			   updated_at = excluded.updated_at,
+			   deleted_at = NULL,
+			   deleted_by = NULL
+			 WHERE edges.deleted_at IS NOT NULL`,
+			edge.SourceID, edge.TargetID, edge.Type, edge.Reason, edge.CreatedAt, edge.CreatedBy, nowMs,
 		); err != nil {
-			code := sqlite.ErrCode(err)
-			if code == sqlite.ResultConstraintPrimaryKey || code == sqlite.ResultConstraintUnique {
-				return &DuplicateEdgeError{SourceID: sourceID, TargetID: targetID, EdgeType: p.Type}
-			}
 			return err
+		}
+		if conn.Changes() == 0 {
+			return &DuplicateEdgeError{SourceID: sourceID, TargetID: targetID, EdgeType: p.Type}
 		}
 
 		if p.Type == "child_of" {
@@ -187,7 +196,7 @@ func assignSeqIfAbsent(conn *sqlite.Conn, sourceID, parentID string) error {
 func GetEdges(conn *sqlite.Conn, thingID string) (*EdgesByDirection, error) {
 	out := EdgesByDirection{}
 	err := Query(conn,
-		"SELECT type, source_id, target_id FROM edges WHERE source_id = ? OR target_id = ? ORDER BY type, created_at",
+		"SELECT type, source_id, target_id FROM edges WHERE (source_id = ? OR target_id = ?) AND deleted_at IS NULL ORDER BY type, created_at",
 		func(stmt *sqlite.Stmt) error {
 			t := stmt.ColumnText(0)
 			src := stmt.ColumnText(1)
@@ -235,7 +244,7 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 	}
 	ph := strings.Join(placeholders, ", ")
 	q := "SELECT type, source_id, target_id FROM edges " +
-		"WHERE source_id IN (" + ph + ") OR target_id IN (" + ph + ") " +
+		"WHERE (source_id IN (" + ph + ") OR target_id IN (" + ph + ")) AND deleted_at IS NULL " +
 		"ORDER BY type, created_at"
 	return Query(conn, q, func(stmt *sqlite.Stmt) error {
 		etype := stmt.ColumnText(0)
@@ -288,19 +297,23 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	return things, nil
 }
 
-// DeleteEdge removes one edge atomically and returns it.
-// Returns a NotFoundError if no matching edge exists.
+// DeleteEdge soft-deletes one edge by stamping deleted_at and returns the
+// pre-deletion row. Returns EdgeNotFoundError if the edge does not exist or
+// is already tombstoned.
 func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType string) (Edge, error) {
+	nowMs := time.Now().UnixMilli()
 	var edge Edge
 	var found bool
 	err := QueryRow(conn,
-		"DELETE FROM edges WHERE source_id = ? AND target_id = ? AND type = ? RETURNING "+edgeColumns,
+		`UPDATE edges SET deleted_at = ?, deleted_by = '', updated_at = ?
+		 WHERE source_id = ? AND target_id = ? AND type = ? AND deleted_at IS NULL
+		 RETURNING `+edgeColumns,
 		func(stmt *sqlite.Stmt) error {
 			edge = scanEdge(stmt)
 			found = true
 			return nil
 		},
-		sourceID, targetID, edgeType,
+		nowMs, nowMs, sourceID, targetID, edgeType,
 	)
 	if err != nil {
 		return Edge{}, fmt.Errorf("delete edge: %w", err)
