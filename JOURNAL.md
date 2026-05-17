@@ -330,3 +330,37 @@ Related: `01krpyt53p`, `01krpyt5fk`, `01krpyt5kr` (the three things this convent
 **Session stats:** 13 commits to `main`, 1 plan + 8 children closed, 3 triage tickets filed, 6 journal entries (this is the 7th), 1 identity collision bug filed, 0 design conversations that derailed implementation. The plan-as-thing model paid for itself.
 
 Related: `01krpk65df` (Plan 07, now done), `01krpyt53p` / `01krpyt5fk` / `01krpyt5kr` (TUI refinements), `01krpwtn68` (provenance bug).
+
+---
+
+## 2026-05-16 — Sync-v1 diagnostic: `things show` is a debugger; cross-worktree binary/schema mismatch bit
+
+**Win — `things show` as a forensic tool.** Diagnosing whether the other machine's sync had overwritten data, the workflow was: pull the dangling commit from GitHub, decode the two snapshots, then `things show <id>` on this machine for each suspicious row. Comparing snapshot props against `show` output told me in 30 seconds that 6 stray `updated_by:"legacy"` properties had snuck in from the other machine's pre-sync DB. No ad-hoc SQL, no script. The fact that `show` returns clean JSON with properties as a map made it grep-and-compare friendly. Protect this shape in refactors.
+
+**Friction — main-worktree binary can't write to a schema-002 DB.** Tried to file a ticket from `/Users/md/src/michaeldwan/agent-tasks` (on `main`) and `bin/things new` blew up with `cannot store TEXT value in INTEGER column things.created_at`. The sync-v1 branch migrated the live DB to schema 002 (INTEGER ms timestamps), but `main`'s source still writes TEXT timestamps. So every worktree on `main` is now broken against the user's real DB until sync-v1 merges.
+
+Workaround was obvious in hindsight: `cd ../agent-tasks.sync && bin/things new …`. But the error itself didn't say "schema mismatch, switch worktrees" — it said `constraint failed: cannot store TEXT value in INTEGER column`. That's a leaky SQLite error surfacing through to the user.
+
+Two real lessons:
+1. **Schema versioning needs a runtime check at startup.** If the DB's `user_version` (or our own `meta.schema_version`) is *newer* than what this binary writes, refuse cleanly: `error: database is at schema version N, this binary only writes version N-1. Update the binary (or use the worktree where the newer source lives).` We already check this on Pull for remote schemas — the same check belongs at the local DB boundary.
+2. **The `bin/things` "always runs latest source" wrapper is great until "latest" depends on which worktree you're cwd'd in.** This isn't unique to sync — any unmerged feature branch that migrates the schema creates the same trap. The wrapper assumes one source-of-truth checkout; the dogfooding workflow with parallel worktrees breaks that assumption.
+
+**Feature want — `things sync` should chain commits, not force-push roots.** Filed as `01krsdgpvzkekhqzhmbm686cch`. Diagnostic session surfaced that the current engine pushes a parentless root commit and force-with-leases it, so every prior snapshot is one GitHub GC pass from being unrecoverable. `ca42ac3` (yesterday's snapshot from this machine) is currently a dangling object on the remote — I had to `git fetch <full-sha>` to recover it. Real history would have made this a `git log` instead of a forensic exercise. The fix is cheap (one parent flag, swap force-with-lease for fetch-and-retry on non-ff); it just wasn't in v1 because v1 optimized for "snapshot, not log."
+
+Related: `01krsdgpvzkekhqzhmbm686cch` (chained commits ticket), `01krrsgmsvy88v7k3qgpn05gra` and `01krryvh2aw3ymyxvnd9ehr5ax` (existing sync test gap tickets — relevant because the chained-commits change reshapes the retry path they cover).
+
+---
+
+## 2026-05-16 — Handoff bloat is a ticket-quality signal
+
+**Friction — caught myself writing a wall-of-text handoff prompt.** Asked to produce a prompt to pick up the chained-commits work in a fresh session, I wrote ~30 lines: ordering rationale, worktree caveat, stop-before-push gate, rationale for bundling the test tickets, pointer to a JOURNAL entry. The user (correctly) flagged this as a failure mode: *if the handoff needs that much prose, the ticket is failing to carry its weight.*
+
+The whole point of `things` is that the ticket IS the spec. A handoff should be `things show <id>` and done. Every line of out-of-band context in a prompt is a line that won't survive context rotation, won't be discoverable from `things ready`, and won't be re-read when the work resumes after another interruption.
+
+**What I should have done first time:** put the ordering, worktree note, stop-gate, and bundled-test-tickets directly into the ticket body — and linked the related test tickets with `relates_to` edges so the graph carries the dependency. Then the prompt is one line.
+
+**The lesson generalizes.** If I find myself writing more than a sentence of context in a handoff prompt, that's a signal to push it into the ticket. Same for the rare exception — operational details that genuinely don't belong in the spec (e.g. \"the user's laptop is offline today\") can stay in the prompt; everything spec-shaped goes in the body.
+
+**Protect the shape of the system:** ticket bodies that include \"Pick up these tickets in the same session\" subsections + `relates_to` edges = self-contained handoff. Prompts that recapitulate ticket contents = anti-pattern, costs tokens and rots fast.
+
+Related: `01krsdgpvzkekhqzhmbm686cch` (the ticket I bloated around).
