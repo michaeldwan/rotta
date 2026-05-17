@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"time"
@@ -33,17 +34,19 @@ type Config struct {
 }
 
 // State is the engine's slice of the sync-state.json (`engine_state` blob).
-// Tracks the last commit we observed so we can detect "remote unchanged" and
-// short-circuit, and use it as the force-with-lease anchor.
+// Tracks the parent for the next push: each push chains on LastCommit, and
+// non-fast-forward rejection triggers a re-Pull + re-Merge + re-Push.
 type State struct {
 	LastCommit string `json:"last_commit,omitempty"`
 }
 
 // Engine implements engine.Engine over git. Construct via New.
 type Engine struct {
-	cfg   Config
-	state State
-	actor string
+	cfg      Config
+	state    State
+	actor    string
+	hostname string
+	username string
 }
 
 // New constructs an Engine. Initializes the bare repo if not present.
@@ -59,7 +62,12 @@ func New(cfg Config, state State, actorID string) (*Engine, error) {
 			return nil, fmt.Errorf("git engine: init bare: %w", err)
 		}
 	}
-	return &Engine{cfg: cfg, state: state, actor: actorID}, nil
+	host, _ := os.Hostname()
+	uname := os.Getenv("USER")
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		uname = u.Username
+	}
+	return &Engine{cfg: cfg, state: state, actor: actorID, hostname: host, username: uname}, nil
 }
 
 // State returns the engine's current bookkeeping (for the state writer).
@@ -135,10 +143,12 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 	return &engine.Snapshot{Path: snapDBPath}, nil
 }
 
-// Push exports the given DB (passed in as a Snapshot path) and force-pushes
-// it as a single root commit to the configured branch. With --force-with-lease
-// anchored on the last observed commit so concurrent pushes from a third
-// machine surface as a typed error rather than silently overwriting.
+// Push exports the given DB (passed in as a Snapshot path) and pushes it as a
+// new commit to the configured branch. The commit is parented on
+// state.LastCommit (the commit observed by the most recent Pull), so the
+// branch grows as a real linear history rather than a sequence of orphaned
+// roots. The push is a regular (non-force) push: on non-fast-forward rejection
+// the caller is expected to re-Pull, re-Merge, and re-Push.
 func (e *Engine) Push(ctx context.Context, s *engine.Snapshot) error {
 	src, err := db.Open(s.Path)
 	if err != nil {
@@ -190,36 +200,57 @@ func (e *Engine) Push(ctx context.Context, s *engine.Snapshot) error {
 		}
 	}
 
-	msg := fmt.Sprintf("sync: snapshot %s from %s", time.Now().UTC().Format("2006-01-02T15:04:05Z"), e.actor)
-	commitSHA, err := runGitInOut(e.cfg.GitDir, []byte(msg), "commit-tree", treeSHA)
+	msg := e.commitMessage(files)
+	args := []string{"commit-tree", treeSHA}
+	if e.state.LastCommit != "" {
+		args = append(args, "-p", e.state.LastCommit)
+	}
+	commitSHA, err := runGitInOut(e.cfg.GitDir, []byte(msg), args...)
 	if err != nil {
 		return fmt.Errorf("push: commit-tree: %w", err)
 	}
 	commitSHA = strings.TrimSpace(commitSHA)
 
 	pushSpec := commitSHA + ":refs/heads/" + e.cfg.Branch
-	args := []string{"push"}
-	if e.state.LastCommit != "" {
-		args = append(args, "--force-with-lease="+"refs/heads/"+e.cfg.Branch+":"+e.state.LastCommit)
-	} else {
-		args = append(args, "--force")
-	}
-	args = append(args, e.cfg.Remote, pushSpec)
-	if err := runGit(e.cfg.GitDir, args...); err != nil {
-		return &PushRejectedError{
-			Remote:           e.cfg.Remote,
-			Branch:           e.cfg.Branch,
-			LocalCommit:      commitSHA,
-			ExpectedRemote:   e.state.LastCommit,
-			UnderlyingErrMsg: err.Error(),
+	if err := runGit(e.cfg.GitDir, "push", e.cfg.Remote, pushSpec); err != nil {
+		if looksLikeNonFastForward(err.Error()) {
+			return &PushRejectedError{
+				Remote:           e.cfg.Remote,
+				Branch:           e.cfg.Branch,
+				LocalCommit:      commitSHA,
+				ExpectedRemote:   e.state.LastCommit,
+				UnderlyingErrMsg: err.Error(),
+			}
 		}
+		return fmt.Errorf("push: %w", err)
 	}
 	e.state.LastCommit = commitSHA
 	return nil
 }
 
-// PushRejectedError is returned when force-with-lease rejects the push.
-// Callers can detect this to re-pull + re-merge + retry.
+// commitMessage formats the per-push commit subject. The format is intended
+// to be human-readable provenance in `git log` without requiring a body.
+func (e *Engine) commitMessage(files *Files) string {
+	ts := time.Now().UTC().Format("2006-01-02T15:04:05Z")
+	who := e.username
+	if who == "" {
+		who = "unknown"
+	}
+	host := e.hostname
+	if host == "" {
+		host = "unknown"
+	}
+	return fmt.Sprintf("sync: snapshot %s from %s@%s (actor %s) — %d things, %d props, %d edges",
+		ts, who, host, e.actor,
+		countLines(files.Things), countLines(files.Properties), countLines(files.Edges),
+	)
+}
+
+func countLines(b []byte) int { return bytes.Count(b, []byte{'\n'}) }
+
+// PushRejectedError is returned when the remote rejects a push as
+// non-fast-forward (another machine pushed concurrently). Callers should
+// re-Pull, re-Merge, and retry the Push.
 type PushRejectedError struct {
 	Remote           string
 	Branch           string
@@ -309,6 +340,14 @@ func hashObject(gitDir string, data []byte) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(out), nil
+}
+
+func looksLikeNonFastForward(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, "non-fast-forward") ||
+		strings.Contains(s, "fetch first") ||
+		strings.Contains(s, "rejected") ||
+		strings.Contains(s, "stale info")
 }
 
 func looksLikeMissingRef(s string) bool {

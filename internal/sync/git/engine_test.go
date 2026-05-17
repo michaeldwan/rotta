@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/michaeldwan/things/internal/db"
@@ -113,10 +114,9 @@ func TestEnginePushIdempotent(t *testing.T) {
 	}
 }
 
-func TestEnginePushRejectsOnLeaseFailure(t *testing.T) {
-	// Two engines sharing one remote. eng1 pushes, eng2 pushes without ever
-	// pulling -> --force-with-lease anchor is empty, so first push succeeds,
-	// then eng1 tries to push again after eng2 has overwritten -> lease fails.
+func TestEnginePushRejectsNonFastForward(t *testing.T) {
+	// Two engines sharing one remote. A pushes genesis. B, having never
+	// pulled, tries to push a parentless commit -> non-ff rejection.
 	remote := setupBareRemote(t)
 	gitA := filepath.Join(t.TempDir(), "a.git")
 	gitB := filepath.Join(t.TempDir(), "b.git")
@@ -141,18 +141,61 @@ func TestEnginePushRejectsOnLeaseFailure(t *testing.T) {
 	if err := engA.Push(ctx, engineSnap(pathA)); err != nil {
 		t.Fatalf("Push A: %v", err)
 	}
-	// engA now has LastCommit set. engB (no LastCommit -> --force) overwrites.
-	if err := engB.Push(ctx, engineSnap(pathB)); err != nil {
-		t.Fatalf("Push B: %v", err)
-	}
-	// engA tries again with stale LastCommit; remote has B's commit -> lease fails.
-	// Modify A's DB so the tree changes (otherwise push short-circuits).
-	conn, _ := dbA.Conn(ctx)
-	db.Exec(conn, "UPDATE things SET updated_at = 9999 WHERE id = '01a'")
-	dbA.Put(conn)
-	err = engA.Push(ctx, engineSnap(pathA))
+	err = engB.Push(ctx, engineSnap(pathB))
 	if !IsPushRejected(err) {
 		t.Fatalf("expected PushRejectedError, got %v (errors.As: %v)", err, errors.As(err, new(*PushRejectedError)))
+	}
+
+	// After B Pulls, its LastCommit advances and a subsequent Push chains on
+	// A's commit and succeeds. Mutate B's DB so the tree differs.
+	if _, err := engB.Pull(ctx); err != nil {
+		t.Fatalf("Pull B: %v", err)
+	}
+	conn, _ := dbB.Conn(ctx)
+	db.Exec(conn, "UPDATE things SET updated_at = 9999 WHERE id = '01a'")
+	dbB.Put(conn)
+	if err := engB.Push(ctx, engineSnap(pathB)); err != nil {
+		t.Fatalf("Push B retry: %v", err)
+	}
+
+	// Remote history should have two commits, parent-linked.
+	parent, err := runGitOut(gitB, "rev-parse", engB.state.LastCommit+"^")
+	if err != nil {
+		t.Fatalf("rev-parse parent: %v", err)
+	}
+	if got := strings.TrimSpace(parent); got != engA.state.LastCommit {
+		t.Fatalf("expected B's commit to be parented on A's commit; got parent %s, want %s", got, engA.state.LastCommit)
+	}
+}
+
+func TestEnginePushChainsHistory(t *testing.T) {
+	// Same engine pushing twice produces a 2-commit chain on the remote, no
+	// force, no orphan roots.
+	eng, local, localPath := makeEngine(t, "chain")
+	ctx := context.Background()
+	if err := eng.Push(ctx, engineSnap(localPath)); err != nil {
+		t.Fatalf("Push 1: %v", err)
+	}
+	first := eng.state.LastCommit
+
+	// Mutate so the second push isn't a no-op.
+	conn, _ := local.Conn(ctx)
+	db.Exec(conn, "UPDATE things SET updated_at = 9999 WHERE id = '01a'")
+	local.Put(conn)
+
+	if err := eng.Push(ctx, engineSnap(localPath)); err != nil {
+		t.Fatalf("Push 2: %v", err)
+	}
+	second := eng.state.LastCommit
+	if first == second {
+		t.Fatalf("expected second push to advance LastCommit")
+	}
+	parent, err := runGitOut(eng.cfg.GitDir, "rev-parse", second+"^")
+	if err != nil {
+		t.Fatalf("rev-parse parent: %v", err)
+	}
+	if got := strings.TrimSpace(parent); got != first {
+		t.Fatalf("parent of second commit = %s, want first %s", got, first)
 	}
 }
 

@@ -47,3 +47,14 @@ stdout '"title":"Updated on B"'
 things sync status
 stdout '"last_synced_at":'
 stdout '"actor_id":'
+
+# --- History is chained: every push that changed the tree added a commit ---
+# Genesis (A setup) + B's setup (no-op, identical tree) + B's update + A's pull-only
+# Genesis push, B's "Updated on B" push: 2 commits minimum, parented.
+exec git --git-dir=$WORK/remote.git log --oneline refs/heads/main
+stdout 'sync: snapshot'
+exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
+stdout '^2$'
+# Every commit subject carries provenance: user@host, actor, counts.
+exec git --git-dir=$WORK/remote.git log --format=%s refs/heads/main
+stdout 'from .*@.* \(actor 01.* things,.* props,.* edges'

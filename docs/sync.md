@@ -147,7 +147,7 @@ The rule "later wins" handles the case where you unlink on machine A at T1, chan
 
 ## Wire format
 
-The v1 git engine exports the local DB as four NDJSON files plus one JSON metadata file, force-pushes them as a single root commit to the configured remote/branch, and inverts the process on pull.
+The v1 git engine exports the local DB as four NDJSON files plus one JSON metadata file, commits them parented on the previously-observed remote HEAD, pushes the commit to the configured remote/branch, and inverts the process on pull. Every sync that changes the tree adds a real linear history entry — no orphaned roots, no force-push.
 
 ```
 things.ndjson         # one row per thing, sorted by id
@@ -191,8 +191,8 @@ On push, the engine:
 
 1. Exports the merged local DB as NDJSON.
 2. Builds a git tree from the files (via plumbing — same approach as the existing scripts).
-3. Force-pushes with `--force-with-lease` to the configured branch.
-4. On lease rejection (race with another machine), fetches, merges, retries once. After the second rejection, returns an error.
+3. Commits the tree parented on the last commit observed by Pull (parentless only for the genesis push to a branchless remote). The commit subject carries provenance: `sync: snapshot <ts> from <user>@<host> (actor <id>) — N things, M props, K edges`.
+4. Pushes (regular, non-force). On non-fast-forward rejection (race with another machine), re-Pulls, re-Merges, and retries once. After the second rejection, returns an error.
 
 ## Trigger model
 
@@ -242,7 +242,7 @@ The `engine_state` blob is opaque to the rest of `things` — engines own their 
 
 **Network timeout (fetch or push).** Aggressive 30-second timeout per network operation. On failure: stderr warning, `last_synced_at` is *not* updated (so the next sync retries cleanly), command returns non-zero. The v1.1 inline auto-trigger fails soft and continues; explicit `things sync` returns the error.
 
-**Force-push race.** Use `--force-with-lease`. On rejection, fetch + re-merge + retry once. Second rejection returns an error with both side's commit IDs in the message.
+**Push race.** Plain `git push`. On non-fast-forward rejection, fetch + re-merge + retry once. Second rejection returns an error with both side's commit IDs in the message.
 
 **Schema-version mismatch.** Remote's `meta.json` carries `schema_version`. On pull, the engine refuses if the remote schema is *newer* than the local binary's. Error message names the version gap and tells the user to upgrade. Same-version-or-older is fine and gets migrated forward by the normal migration path on import.
 
