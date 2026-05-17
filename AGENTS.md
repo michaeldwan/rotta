@@ -93,6 +93,23 @@ Examples of this rule in action: the quoting tax (`01krjgbzn`, six-session recur
 
 The journal is where workarounds get logged honestly. `things` is where they get killed.
 
+### Ticket shape: reports vs implementations
+
+A bug report and the implementation that fixes it are **two different artifacts**. Treat them like GitHub issues and PRs:
+
+- The **report** captures observation, evidence, history of when the friction was hit, and the original proposal sketch. It is the audit trail for why the work matters.
+- The **implementation ticket** captures what we're actually building, scoped to a reviewable unit.
+
+When a report grows into a real design, do **not** overwrite the report's title/body with the spec. That erases the evidence that justified the priority and leaves no record of how the design relates to the original complaint. Instead:
+
+1. Leave the report in place. Optionally append a short `## Status (YYYY-MM-DD)` block at the bottom linking forward.
+2. File a new ticket whose title describes the *fix*, not the *problem*.
+3. Use a `supersedes` edge from the new ticket → the report.
+4. Hang the new ticket off the plan (`child_of`), not the report.
+5. When the implementation ships, close both the new ticket and the original report.
+
+This preserves the "issue + PR" mental model: reports are evidence, implementations are work, `supersedes` is the merge link. A reader landing on the report a year later can see what was hit, what was proposed, and what shipped — without having to reverse-engineer the history.
+
 ### When this workflow itself feels wrong
 
 If the extraction step is consistently skipped, or journal entries pile up without becoming `things`, or you find yourself reaching for `things` when you should reach for the journal (or vice versa), **that is a journal entry**. The workflow is part of the dogfooding loop.
