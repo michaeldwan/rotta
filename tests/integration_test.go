@@ -41,6 +41,7 @@ func newThingsCmd(ts *testscript.TestScript, args []string) *exec.Cmd {
 	for _, k := range []string{
 		"HOME", "PATH", "THINGS_DB", "THINGS_BIN",
 		"THINGS_ACTOR", "USER", "AI_AGENT", "CLAUDECODE",
+		"XDG_CONFIG_HOME",
 	} {
 		if v := ts.Getenv(k); v != "" {
 			cmd.Env = append(cmd.Env, k+"="+v)

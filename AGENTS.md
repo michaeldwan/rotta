@@ -78,6 +78,21 @@ Separating capture from extraction also forces synthesis. Most "bugs" filed mid-
 
 A bug log alone biases the project toward removing pain and away from understanding what is already working. **Capture wins in the journal as deliberately as friction.** The signal is in the *contrast*: "this would have been 4 calls without X" is actionable; "this was nice" is not. When refactoring, scan the journal before changing surface area.
 
+### No persistent workarounds — fix the tool
+
+We are the people building this tool. A workaround that lives in agent muscle memory, in skill files, in prose duplication, or in ad-hoc shell glue is the tool failing. The only acceptable workaround is **temporary scaffolding to unlock the real fix** — and it gets a `things` ticket the moment it's reached for.
+
+When you hit friction and your first instinct is "I'll just do X to get around it":
+
+1. Use the workaround if you must, to keep moving.
+2. File the tool bug or feature *that round*. Not later, not maybe — that round.
+3. Do not codify the workaround into a skill, doc, or convention. Codifying it makes the failure permanent and removes the pressure to fix the tool.
+4. If a reviewer or skill suggests a workaround as the answer ("everyone should remember to do X in prose"), reject it and fix the tool instead.
+
+Examples of this rule in action: the quoting tax (`01krjgbzn`, six-session recurrence) and the edge-hydration gap (`01krqhc2qzf8vg6p7ch6trdr9a`) both surfaced as friction, got documented in the journal, and became tool changes. Neither became "agents should remember to write a temp file" or "plans should inline IDs in prose." The tool grows; the workarounds die.
+
+The journal is where workarounds get logged honestly. `things` is where they get killed.
+
 ### When this workflow itself feels wrong
 
 If the extraction step is consistently skipped, or journal entries pile up without becoming `things`, or you find yourself reaching for `things` when you should reach for the journal (or vice versa), **that is a journal entry**. The workflow is part of the dogfooding loop.

@@ -42,8 +42,19 @@ func schema() sqlitemigration.Schema {
 		migrations[i] = string(data)
 	}
 
+	// Per-migration options. Index i corresponds to migrations[i].
+	// 002_sync_foundations rebuilds `things` (column-type change), which requires
+	// foreign keys disabled so DROP TABLE doesn't cascade-delete properties/edges.
+	migrationOpts := make([]*sqlitemigration.MigrationOptions, len(migrations))
+	for i, name := range names {
+		if strings.HasPrefix(name, "002_") {
+			migrationOpts[i] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
+		}
+	}
+
 	return sqlitemigration.Schema{
-		Migrations: migrations,
+		Migrations:       migrations,
+		MigrationOptions: migrationOpts,
 	}
 }
 

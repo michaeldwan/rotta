@@ -1,0 +1,60 @@
+# Simulated two-machine sync. Two XDG_CONFIG_HOME dirs + one bare git repo.
+
+# Build a bare remote we'll use as the sync transport.
+exec git init --bare remote.git
+
+# --- Machine A: setup against an empty remote and push initial state ---
+env XDG_CONFIG_HOME=$WORK/a
+env THINGS_DB=$WORK/a/things.db
+
+things-id T1 new --json '{"title": "From A"}'
+
+things sync setup file://$WORK/remote.git --branch main
+stdout '"setup":"ok"'
+
+# sync-state.json + config exist on machine A.
+exists $WORK/a/things/sync-state.json
+exists $WORK/a/things/config.toml
+
+# Remote now has the sync branch.
+exec git --git-dir=$WORK/remote.git show-ref refs/heads/main
+stdout 'refs/heads/main'
+
+# --- Machine B: setup against the populated remote, expect A's data to pull in ---
+env XDG_CONFIG_HOME=$WORK/b
+env THINGS_DB=$WORK/b/things.db
+
+things sync setup file://$WORK/remote.git --branch main
+stdout '"setup":"ok"'
+
+# Verify T1 is visible on machine B.
+things show $T1
+stdout '"title":"From A"'
+
+# --- Mutate on B and sync; A should see the change ---
+things update $T1 --json '{"title": "Updated on B"}'
+things sync
+stdout '"sync":"ok"'
+
+env XDG_CONFIG_HOME=$WORK/a
+env THINGS_DB=$WORK/a/things.db
+things sync
+stdout '"sync":"ok"'
+things show $T1
+stdout '"title":"Updated on B"'
+
+# --- Status returns parseable JSON with last_synced_at populated ---
+things sync status
+stdout '"last_synced_at":'
+stdout '"actor_id":'
+
+# --- History is chained: every push that changed the tree added a commit ---
+# Genesis (A setup) + B's setup (no-op, identical tree) + B's update + A's pull-only
+# Genesis push, B's "Updated on B" push: 2 commits minimum, parented.
+exec git --git-dir=$WORK/remote.git log --oneline refs/heads/main
+stdout 'sync: snapshot'
+exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
+stdout '^2$'
+# Every commit subject carries provenance: user@host, actor, counts.
+exec git --git-dir=$WORK/remote.git log --format=%s refs/heads/main
+stdout 'from .*@.* \(actor 01.* things,.* props,.* edges'

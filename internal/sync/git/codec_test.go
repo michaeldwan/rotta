@@ -1,0 +1,148 @@
+package git
+
+import (
+	"bytes"
+	"context"
+	"path/filepath"
+	"testing"
+
+	"zombiezen.com/go/sqlite"
+	"zombiezen.com/go/sqlite/sqlitex"
+
+	"github.com/michaeldwan/things/internal/db"
+)
+
+func openTestDB(t *testing.T, name string) *db.DB {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	d, err := db.Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { d.Close() })
+	return d
+}
+
+// populate inserts a deterministic fixture used by both the golden and round-trip tests.
+func populate(t *testing.T, d *db.DB) {
+	t.Helper()
+	conn, err := d.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("Conn: %v", err)
+	}
+	defer d.Put(conn)
+
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}); err != nil {
+			t.Fatalf("exec %q: %v", q, err)
+		}
+	}
+	// Two things, one with a tombstoned property, one with a live edge.
+	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, 'Alpha', '', 'open', 1000, 1500, '01actor-a')", "01a")
+	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, 'Beta',  '', 'open', 1000, 1500, '01actor-a')", "01b")
+	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, 'priority', '"high"', 1500, '01actor-a', NULL, NULL)`, "01a")
+	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, 'seq',      '1',       1500, '01actor-a', 2000, '01actor-b')`, "01b")
+	exec("INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, ?, 'blocks', NULL, 1500, '01actor-a', 1500, '01actor-a', NULL, NULL)", "01a", "01b")
+}
+
+func TestCodecRoundTrip(t *testing.T) {
+	src := openTestDB(t, "src.db")
+	populate(t, src)
+
+	files, err := Export(context.Background(), src, "01actor-a", "2026-05-15T20:00:00.000Z")
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+
+	dst := openTestDB(t, "dst.db")
+	if err := Import(context.Background(), dst, files); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+
+	// Re-export from dst and compare bytes — round-trip must be stable.
+	files2, err := Export(context.Background(), dst, "01actor-a", "2026-05-15T20:00:00.000Z")
+	if err != nil {
+		t.Fatalf("Export dst: %v", err)
+	}
+	for _, p := range []struct {
+		name string
+		a, b []byte
+	}{
+		{"things", files.Things, files2.Things},
+		{"properties", files.Properties, files2.Properties},
+		{"edges", files.Edges, files2.Edges},
+	} {
+		if !bytes.Equal(p.a, p.b) {
+			t.Errorf("%s differs after round-trip:\n--- src\n%s\n--- dst\n%s", p.name, p.a, p.b)
+		}
+	}
+}
+
+func TestCodecDeterminism(t *testing.T) {
+	a := openTestDB(t, "a.db")
+	b := openTestDB(t, "b.db")
+	populate(t, a)
+	populate(t, b)
+
+	fa, err := Export(context.Background(), a, "01actor-a", "2026-05-15T20:00:00.000Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fb, err := Export(context.Background(), b, "01actor-a", "2026-05-15T20:00:00.000Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(fa.Things, fb.Things) {
+		t.Errorf("things not byte-identical across DBs:\n%s\n%s", fa.Things, fb.Things)
+	}
+	if !bytes.Equal(fa.Properties, fb.Properties) {
+		t.Errorf("properties not byte-identical across DBs")
+	}
+	if !bytes.Equal(fa.Edges, fb.Edges) {
+		t.Errorf("edges not byte-identical across DBs")
+	}
+}
+
+func TestCodecOmitsNullKeys(t *testing.T) {
+	d := openTestDB(t, "x.db")
+	populate(t, d)
+
+	files, err := Export(context.Background(), d, "01actor-a", "2026-05-15T20:00:00.000Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Live property (no deleted_at) must not emit "deleted_at" or "deleted_by" keys.
+	if bytes.Contains(files.Properties, []byte(`"thing_id":"01a","key":"priority"`)) == false {
+		t.Errorf("priority property missing or wrong key order:\n%s", files.Properties)
+	}
+	// Find the live priority row and ensure no deleted_* on it.
+	for _, line := range bytes.Split(files.Properties, []byte{'\n'}) {
+		if bytes.Contains(line, []byte(`"key":"priority"`)) {
+			if bytes.Contains(line, []byte(`"deleted_at"`)) || bytes.Contains(line, []byte(`"deleted_by"`)) {
+				t.Errorf("live property has deleted_* keys: %s", line)
+			}
+		}
+	}
+}
+
+func TestCodecValueIsRawJSON(t *testing.T) {
+	d := openTestDB(t, "y.db")
+	populate(t, d)
+
+	files, err := Export(context.Background(), d, "01actor-a", "2026-05-15T20:00:00.000Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// `value` should be the unquoted raw JSON ("high"), not double-encoded.
+	if !bytes.Contains(files.Properties, []byte(`"value":"high"`)) {
+		t.Errorf("expected raw value passthrough; got:\n%s", files.Properties)
+	}
+	// integer values also pass through as numbers
+	if !bytes.Contains(files.Properties, []byte(`"value":1`)) {
+		t.Errorf("expected numeric value 1; got:\n%s", files.Properties)
+	}
+}
+
+// helper: avoid unused import warning when sqlite imported indirectly
+var _ = sqlite.TypeNull

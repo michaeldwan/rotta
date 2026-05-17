@@ -11,7 +11,7 @@ import (
 func MaxUpdatedAt(conn *sqlite.Conn) (string, error) {
 	var max string
 	err := QueryRow(conn,
-		"SELECT COALESCE(MAX(updated_at), '') FROM things",
+		"SELECT COALESCE(CAST(MAX(updated_at) AS TEXT), '') FROM things",
 		func(stmt *sqlite.Stmt) error {
 			max = stmt.ColumnText(0)
 			return nil
@@ -71,7 +71,7 @@ func loadSubtree(conn *sqlite.Conn, t Thing) (*TreeNode, error) {
 // ascending. Properties and edges are attached.
 func ListRootThings(conn *sqlite.Conn) ([]Thing, error) {
 	q := `
-		SELECT ` + thingColumns + `
+		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at
 		FROM things t
 		LEFT JOIN properties pp ON pp.thing_id = t.id AND pp.key = 'priority'
 		LEFT JOIN properties p  ON p.thing_id = t.id AND p.key = 'seq'
