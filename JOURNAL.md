@@ -354,3 +354,35 @@ Related: `01krjgbzn` (quoting tax, adjacent surface), `01krq0dadb6vjvja842snxzv8
 **Friction.** Set `/goal 01krq0dadb` (the sync v1 plan). The plan's last child requires the user to test sync on real hardware before the scripts can be retired — agent-uncompletable by design. After 5 children done and 1 leaf legitimately stuck on human action, the Stop hook kept firing with "plan not complete" feedback, and there was no way for the agent to break out short of asking the user to `/goal clear`. The hook is working as designed (condition really isn't satisfied), but the workflow has no concept of "blocked on user." Two possible shapes: (a) a `human_required:true` property the goal hook honors as a satisfaction state, or (b) `/goal` should refuse to attach to a plan whose leaves include human-only steps. Without either, plan-as-goal silently traps the agent at the last-mile cutover step that real plans almost always have.
 
 Related: `01krq0dadb6vjvja842snxzv8t` (sync v1 plan), `01krq0kb0nbsnq9haya3kb32rj` (the human-required retire leaf).
+
+---
+
+## 2026-05-17 — `things show` was sufficient to cold-pick-up a 60+ line ticket
+
+**Win.** Started the session with `things show 01krsdgpvzkekhqzhmbm686cch` and had everything needed to implement: goal, why, design, commit-message spec, acceptance, bundled-tests list, operational STOP gate, rollout options the code must not bake in, out-of-scope. Zero clarifying questions to the user before starting code. The contrast: without that body density, a cold pickup would have been git-blame + design-doc archaeology + interrogating the user. The lesson to defend in future refactors: rich ticket bodies are the spec, and `things show <id>` is the cheapest possible "load context" call. Anything that pressures bodies to be shorter (e.g. summarization features, body-vs-property splits) needs to weigh this against the loss.
+
+Related: `01krsdgpvzkekhqzhmbm686cch` (the ticket).
+
+---
+
+## 2026-05-17 — Chained commits made `git log` on the sync remote a real audit trail
+
+**Win.** After implementing `01krsdgpvzkekhqzhmbm686cch` and rolling out, `git log` on the remote went from "one parentless root that GitHub GC could eat at any time" to "linear history with provenance subject per commit: `from md@maco.localdomain (actor 01krqnn…) — N things, M props, K edges`." This made the LWW-bug discovery later in the session trivial to confirm: `git show <sha>` on the cleanup commit vs. the post-merge revert commit told the story without any local debugging. Concrete contrast: the yesterday-recovery saga for the `ca42ac3` dangling commit took 30+ minutes of `cat-file -p` archaeology; today the equivalent was three `git log` lines. Worth defending in future engine refactors — any change that re-introduces force-push or rewrites history loses this property.
+
+Related: `01krsdgpvzkekhqzhmbm686cch`.
+
+---
+
+## 2026-05-17 — Quoting tax, seventh-session recurrence; bug-ticket bodies now hit it
+
+**Friction.** Filed two `things new` calls today, both with multi-paragraph bodies (the LWW bug repro and the actor_id design ticket). Both required `--json "$(cat <<'JSON' ... JSON)"` heredoc construction. The bodies are richer than typical because the user asked for them to be — and the act of writing them in JSON-encoded form added real cost: I had to track escape semantics while drafting, and the bodies are visually unreadable in the tool's own JSON echo. The bug ticket I filed (LWW tiebreak) is itself prose that would have been a `things new --body-file body.md` call in one shot. Concrete shape: `--body-file PATH` (read body from file) or `--body-stdin` (heredoc directly into stdin) would collapse a 50-line heredoc into a 2-line invocation. Seventh recurrence — the quoting tax has now graduated from "annoying for trivial titles" to "actively degrading ticket-body quality for non-trivial bugs/designs."
+
+Related: `01krjgbzn` (root quoting-tax ticket), `01krt5swc833g6708k9c1xg3k6` and `01krt5thf7fqmhxsnxjppjsgtp` (today's heredoc victims).
+
+---
+
+## 2026-05-17 — Mid-session ticket capture worked as designed: friction → bug + design in two `things new` calls
+
+**New use.** While rolling out the chained-commits change, two follow-ups surfaced organically: the LWW tiebreak silently reverting our cleanup, and the "wtf is `01krqnn2mjq…`" actor-shape question. Both got captured as `things new` calls + one `things link` for the `relates_to` edge — total three calls — before the session moved on. No markdown TODOs, no in-prose deferral, no "I'll file this later." This is exactly what the dogfooding loop is supposed to produce: discoveries during implementation become curated work, immediately, with the conversation as the body source. The fact that the LWW revert was a real surprise mid-session (not a planned acceptance check) is itself the strongest evidence the loop is doing its job — without `things` as a low-friction capture surface, both observations would have ended up as journal entries at session end, then maybe-someday tickets. Worth defending: anything that raises the cost of `things new` (see the quoting-tax entry above) will erode this pattern first.
+
+Related: `01krt5swc833g6708k9c1xg3k6` (LWW bug), `01krt5thf7fqmhxsnxjppjsgtp` (actor-shape design), `01krsdgpvzkekhqzhmbm686cch` (the parent rollout).
