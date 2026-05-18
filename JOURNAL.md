@@ -501,6 +501,7 @@ Two things worked here:
 Friction footnote: filing the follow-up was `new` + `link child_of` + `link relates_to` = three calls. Compound-ops is already on the backlog (`01krjfjexyt1h6by7fsge2cpyq`). Another data point that this is the common shape, not a rare one.
 
 Related: `01krvgv5ss64np` (closed), `01krwqj2fedk8z` (new), `01krjfjexyt1h6by7fsge2cpyq` (compound ops, recurring friction).
+<<<<<<< HEAD
 
 ---
 
@@ -547,3 +548,25 @@ Related: `01krqhc2qzf8vg6p7ch6trdr9a` (the ticket), commit `15ab5e0`, [2026-05-1
 The shape that would fix it is unchanged: convenience verbs (`things active <id>`, `things done <id>`, `things open <id>`, `things cancel <id>`) for the hot path while `update --body` stays for everything else. Recurrence is the actionable detail — the friction survives the input-overhaul that fixed the body-quoting tax because status mutation isn't a body problem, it's a "this should be one positional argument" problem.
 
 Related: [2026-05-16 status quoting entry], `01krjgbzn` (root quoting-tax, body side fixed), `01krjfjexyt1h6by7fsge2cpyq` (compound ops, adjacent).
+
+---
+
+## 2026-05-18 — `--filter` + `--fields` made backlog re-slicing a conversational primitive
+
+**Win.** User asked "what's next" → ran `things ready` and surfaced 7 high-priority items. User then asked "any smaller bugs" → one call: `things list --filter '{"properties":{"type":["bug"]}}' --fields id,title,properties.priority,properties.area`. Got exactly the bug subset, exactly the columns needed to compare scope, and could recommend three candidates in the next response. No jq, no `head | grep`, no second-pass `show` to figure out priorities. Triage felt like SQL against the backlog rather than text-wrangling NDJSON dumps.
+
+This is the second corroborating hit for the `--fields` win logged this morning, but on a different access pattern: the ready-output entry was about *one* high-volume listing made readable; this is about *re-querying mid-conversation* as the user shifts the question. Both surfaces — the eligibility queue and the typed-property filter — now compose to support "show me X, no actually show me Y" without paying a full-body output tax on each turn. Worth defending in any future refactor that touches the list output shape: the cheapness comes from the *combination* of filter and fields, not from either alone.
+
+Related: `01krvgv4z2mg` (--fields), `4a21104` / `cbcac4d` (filter rename + --fields shipping commits).
+
+---
+
+## 2026-05-18 — bug ticket scope was the symptom; /simplify found the bug class
+
+**New use.** Picked up `01krvh3n…` ("tree shows stale children after unlink") and wrote red tests for two queries — `GetChildren` and `ListRootThings` — both missing `AND deleted_at IS NULL`. Fixed, green, shipped. Then `/simplify` with go skills loaded launched three review subagents in parallel; the code-reuse agent immediately grepped `FROM edges`/`JOIN edges` across the whole `internal/db/` tree and surfaced **9 more call sites with the same bug** in `wouldCycle`, `assignSeqIfAbsent`, all 5 CTEs in `ready.go`, and `WalkPlanAncestors` + `GetSiblings` in `inherit.go`. Two-character fix per site, all real bugs (unlinked blockers still gating readiness, unlinked plan parents still inheriting context, etc.).
+
+The interesting thing for `things`: the original ticket's title and proposed scope was tree-only, and I dutifully closed it after fixing the two queries the symptom pointed at. The bug *class* — "every edge query that doesn't filter `deleted_at IS NULL` is broken the same way" — was outside the ticket's framing. Review caught it; the ticket structure didn't prompt me to ask "where else?" before declaring done.
+
+Not sure there's a clean ticket-shape fix here. A `## Audit checklist` convention on bug reports would help ("when fixing, also check: X, Y, Z") but that puts the burden on the original reporter to predict the blast radius, which is exactly what they often can't do — that's why the bug was filed in the first place. More promising: this is an argument for **routine post-implementation `/simplify` runs** as part of the close-the-bug ritual, not as an optional polish step. The cost was three subagents in parallel and ~30s of my time; the catch was 9 latent bugs. Pattern worth adopting: **bug fix → tests green → simplify before marking done**, especially when the fix is a one-line SQL/predicate change that has the shape of "this might exist elsewhere."
+
+Related: `01krvh3n41n83dzj0yww1209ch` (closed), `01krxpxxcah5dph1s49n6t5wa2` (index follow-up filed from review).
