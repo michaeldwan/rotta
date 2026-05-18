@@ -501,7 +501,6 @@ Two things worked here:
 Friction footnote: filing the follow-up was `new` + `link child_of` + `link relates_to` = three calls. Compound-ops is already on the backlog (`01krjfjexyt1h6by7fsge2cpyq`). Another data point that this is the common shape, not a rare one.
 
 Related: `01krvgv5ss64np` (closed), `01krwqj2fedk8z` (new), `01krjfjexyt1h6by7fsge2cpyq` (compound ops, recurring friction).
-<<<<<<< HEAD
 
 ---
 
@@ -570,3 +569,32 @@ The interesting thing for `things`: the original ticket's title and proposed sco
 Not sure there's a clean ticket-shape fix here. A `## Audit checklist` convention on bug reports would help ("when fixing, also check: X, Y, Z") but that puts the burden on the original reporter to predict the blast radius, which is exactly what they often can't do — that's why the bug was filed in the first place. More promising: this is an argument for **routine post-implementation `/simplify` runs** as part of the close-the-bug ritual, not as an optional polish step. The cost was three subagents in parallel and ~30s of my time; the catch was 9 latent bugs. Pattern worth adopting: **bug fix → tests green → simplify before marking done**, especially when the fix is a one-line SQL/predicate change that has the shape of "this might exist elsewhere."
 
 Related: `01krvh3n41n83dzj0yww1209ch` (closed), `01krxpxxcah5dph1s49n6t5wa2` (index follow-up filed from review).
+
+---
+
+## 2026-05-18 — Ticket asked for tests that mostly already existed; reading first saved the day
+
+**New use.** Picked up `01krrsgmsvy88v7k3qgpn05gra` ("Sync test coverage gaps: same-ms LWW, push-rejected retry, merge stats"). Body proposed three new txtar scripts. Before writing any of them I read `internal/db/merge_test.go` and `internal/sync/git/engine_test.go` — and the existing coverage was substantial: `TestMergeTieActorBreak` already had same-ms for things, `TestMergeStatsCoverAllOutcomes` partly covered stats, `TestEnginePushRejectsNonFastForward` exercised the engine-layer retry. The actual gap was narrower: properties + edges variants of the tiebreak, a comprehensive 3-table × 4-outcome stats test, and the CLI-wrapper retry path (which needs a pause-between-pull-and-push test hook). Scoped to Go unit tests, filed a follow-up for the test-hook work, status-blocked the original, shipped in ~111 lines.
+
+Failure mode this avoided: writing three new txtar scripts as proposed, duplicating ~60% of what `merge_test.go` already had, and missing that the engine layer already covered the third item. The ticket author (a prior me) couldn't realistically have known the current coverage state when filing — the tests landed across multiple sessions after the report. **Tickets that say "tests are missing" age fast** in a way that "feature X is missing" doesn't. Worth recording the workflow lesson: when a ticket proposes new tests, the first read isn't the ticket body, it's the existing test file. Reverse for feature/bug tickets where the ticket body is canonical.
+
+Not a tool-shape ask exactly, but it does point to a `show`-time enhancement worth considering: when a ticket body references files (`tests/testdata/sync.txtar`, `cmd/things/sync.go:184`), surface a "files have been modified N times since the ticket was filed" hint. That's the signal that "the world has moved, re-read before believing the body." Currently I have to remember to grep. (Filing-as-a-ticket would be premature — the pattern needs more recurrence first. Journaling for now.)
+
+Related: `01krrsgmsvy88v7k3qgpn05gra` (closed), `01krxs9g7qkag3051r7mm2x80d` (push-rejected follow-up), commit `29092d4`.
+
+---
+
+## 2026-05-18 — Heredoc bound to a compound `&&` chain tripped "pick one source"
+
+**Friction.** Tried to file the follow-up ticket and update the original in one shell line:
+
+    things link <new> <orig> --body '{"type":"supersedes"}' && things update <orig> <<'JSON'
+    {...}
+    JSON
+
+The error fired on the *first* command: `payload flag has a literal value and stdin is piped: pick one source`. In zsh (and bash) the heredoc binds to the entire compound command, not just the last invocation — so `things link ... --body '{...}'` got the heredoc as stdin and correctly flagged the conflict. The error message is accurate; the surprise is that the FIRST command's complaint references stdin I never thought I was feeding it. Split into two invocations, both worked.
+
+This is a small instance of the long-running compound-ops theme (`01krjfjexyt1h6by7fsge2cpyq`). The friction isn't really about "pick one source" being wrong — that check is good — it's that any agent reaching for shell `&&` to chain mutations hits this edge case any time one of the mutations uses a heredoc and any other in the chain uses `--body`. The shell-side fix is `{ ... } < /dev/null && ...` to scope stdin, which nobody is going to remember. The tool-side fix is the same as it's been: one invocation, one transaction, multiple ops in the payload.
+
+Related: `01krjfjexyt1h6by7fsge2cpyq` (compound ops, Nth recurrence — adding this entry not because compound-ops needs another data point but because the *shape* of how this friction surfaces is new: not "too many calls" but "the calls don't compose under shell"`).
+
