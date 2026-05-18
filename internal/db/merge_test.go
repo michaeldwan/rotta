@@ -310,3 +310,114 @@ func TestMergeStatsCoverAllOutcomes(t *testing.T) {
 		t.Errorf("Things stats = %+v, want Inserted=1 Updated=1 Unchanged=1", stats.Things)
 	}
 }
+
+// Same-ms tiebreak on a property row: when (updated_at, deleted_at) are
+// identical, the higher updated_by wins. Companion to TestMergeTieActorBreak
+// for things; locks in the LWW tiebreak the sync-provenance fix made
+// meaningful (without populated updated_by every same-ms write collapsed to
+// whichever row the merge SQL happened to pick).
+func TestMergePropertyTieActorBreak(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertThing(t, fx.localConn, "01a", "A", 500, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01a", "A", 500, "01actor-r")
+
+	// Same updated_at, both live; remote actor lexically larger -> remote wins.
+	mergeInsertProperty(t, fx.localConn, "01a", "priority", `"low"`, 1000, "01actor-aa", 0, "")
+	mergeInsertProperty(t, fx.remoteConn, "01a", "priority", `"high"`, 1000, "01actor-zz", 0, "")
+
+	mergeNow(t, fx)
+	var value string
+	QueryRow(fx.localConn,
+		"SELECT value FROM properties WHERE thing_id = ? AND key = ?",
+		func(stmt *sqlite.Stmt) error { value = stmt.ColumnText(0); return nil },
+		"01a", "priority")
+	if value != `"high"` {
+		t.Errorf("value = %q, want \"high\" (lexically-larger actor wins)", value)
+	}
+}
+
+// Same-ms tiebreak on an edge: identical (updated_at, deleted_at), differing
+// updated_by; the higher updated_by wins. The companion to
+// TestMergePropertyTieActorBreak / TestMergeTieActorBreak.
+func TestMergeEdgeTieActorBreak(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertThing(t, fx.localConn, "01a", "A", 500, "01actor-l")
+	mergeInsertThing(t, fx.localConn, "01b", "B", 500, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01a", "A", 500, "01actor-r")
+	mergeInsertThing(t, fx.remoteConn, "01b", "B", 500, "01actor-r")
+
+	// Local: live edge stamped by aa. Remote: tombstoned edge stamped by zz
+	// at the same updated_at. Tiebreak picks zz -> edge ends up tombstoned.
+	mergeInsertEdge(t, fx.localConn, "01a", "01b", "blocks", 1000, "01actor-aa", 0, "")
+	mergeInsertEdge(t, fx.remoteConn, "01a", "01b", "blocks", 1000, "01actor-zz", 1000, "01actor-zz")
+
+	mergeNow(t, fx)
+	var aliveCount int
+	QueryRow(fx.localConn,
+		"SELECT COUNT(*) FROM edges WHERE source_id = ? AND target_id = ? AND type = ? AND deleted_at IS NULL",
+		func(stmt *sqlite.Stmt) error { aliveCount = int(stmt.ColumnInt64(0)); return nil },
+		"01a", "01b", "blocks")
+	if aliveCount != 0 {
+		t.Errorf("alive edge count = %d, want 0 (remote tombstone wins on actor tiebreak)", aliveCount)
+	}
+}
+
+// Cross-table stats: one fixture exercises Inserted, Updated, DeletedMarked,
+// and Unchanged on all three tables in one Merge call. Pins the contract
+// emitted by `things sync` JSON output.
+func TestMergeStatsAllOutcomesAllTables(t *testing.T) {
+	fx := newMergeFixture(t)
+
+	// Things: same four-outcome shape across all tables.
+	mergeInsertThing(t, fx.remoteConn, "01t-ins", "remote-only", 1000, "01actor-r")
+	mergeInsertThing(t, fx.localConn, "01t-upd", "local-old", 1000, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01t-upd", "remote-new", 2000, "01actor-r")
+	mergeInsertThing(t, fx.localConn, "01t-keep", "local-new", 2000, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01t-keep", "remote-old", 1000, "01actor-r")
+	// Things have no deleted_at column; the DeletedMarked outcome doesn't apply
+	// at the things level (see merge.MergeStats doc).
+
+	// Owner rows for the property and edge rows below. Identical on both
+	// sides (same updated_at AND updated_by) so they don't drift into the
+	// Things stats we're asserting on.
+	mergeInsertThing(t, fx.localConn, "01p-owner", "owner", 500, "01actor-shared")
+	mergeInsertThing(t, fx.remoteConn, "01p-owner", "owner", 500, "01actor-shared")
+	mergeInsertThing(t, fx.localConn, "01p-owner2", "owner2", 500, "01actor-shared")
+	mergeInsertThing(t, fx.remoteConn, "01p-owner2", "owner2", 500, "01actor-shared")
+
+	// Properties.
+	mergeInsertProperty(t, fx.remoteConn, "01p-owner", "ins-key", `"v"`, 1000, "01actor-r", 0, "")
+	mergeInsertProperty(t, fx.localConn, "01p-owner", "upd-key", `"old"`, 1000, "01actor-l", 0, "")
+	mergeInsertProperty(t, fx.remoteConn, "01p-owner", "upd-key", `"new"`, 2000, "01actor-r", 0, "")
+	mergeInsertProperty(t, fx.localConn, "01p-owner", "keep-key", `"local"`, 2000, "01actor-l", 0, "")
+	mergeInsertProperty(t, fx.remoteConn, "01p-owner", "keep-key", `"remote"`, 1000, "01actor-r", 0, "")
+	mergeInsertProperty(t, fx.localConn, "01p-owner", "del-key", `"v"`, 1000, "01actor-l", 0, "")
+	mergeInsertProperty(t, fx.remoteConn, "01p-owner", "del-key", `"v"`, 1000, "01actor-r", 2000, "01actor-r")
+
+	// Edges.
+	mergeInsertEdge(t, fx.remoteConn, "01p-owner", "01p-owner2", "blocks", 1000, "01actor-r", 0, "")
+	mergeInsertEdge(t, fx.localConn, "01p-owner", "01p-owner2", "relates_to", 1000, "01actor-l", 0, "")
+	mergeInsertEdge(t, fx.remoteConn, "01p-owner", "01p-owner2", "relates_to", 2000, "01actor-r", 0, "")
+	mergeInsertEdge(t, fx.localConn, "01p-owner", "01p-owner2", "duplicate_of", 2000, "01actor-l", 0, "")
+	mergeInsertEdge(t, fx.remoteConn, "01p-owner", "01p-owner2", "duplicate_of", 1000, "01actor-r", 0, "")
+	mergeInsertEdge(t, fx.localConn, "01p-owner", "01p-owner2", "supersedes", 1000, "01actor-l", 0, "")
+	mergeInsertEdge(t, fx.remoteConn, "01p-owner", "01p-owner2", "supersedes", 1000, "01actor-r", 2000, "01actor-r")
+
+	stats := mergeNow(t, fx)
+
+	// 01t-ins inserted, 01t-upd updated, 01t-keep + the two owner rows unchanged.
+	// (Things has no deleted_at column, so DeletedMarked doesn't apply here.)
+	if stats.Things.Inserted != 1 || stats.Things.Updated != 1 || stats.Things.Unchanged != 3 {
+		t.Errorf("Things stats = %+v, want Inserted=1 Updated=1 Unchanged=3", stats.Things)
+	}
+
+	if stats.Properties.Inserted != 1 || stats.Properties.Updated != 1 ||
+		stats.Properties.DeletedMarked != 1 || stats.Properties.Unchanged != 1 {
+		t.Errorf("Properties stats = %+v, want each of Inserted/Updated/DeletedMarked/Unchanged = 1", stats.Properties)
+	}
+
+	if stats.Edges.Inserted != 1 || stats.Edges.Updated != 1 ||
+		stats.Edges.DeletedMarked != 1 || stats.Edges.Unchanged != 1 {
+		t.Errorf("Edges stats = %+v, want each of Inserted/Updated/DeletedMarked/Unchanged = 1", stats.Edges)
+	}
+}
