@@ -46,10 +46,18 @@ type DeleteEdgeParams struct {
 	Type string `json:"type"`
 }
 
+// EdgeRef is a hydrated reference to the thing on the other end of an edge —
+// the minimum context needed to orient without a follow-up query.
+type EdgeRef struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+
 // EdgesByDirection groups a thing's edges by direction then type.
 type EdgesByDirection struct {
-	Outgoing map[string][]string `json:"outgoing,omitempty"`
-	Incoming map[string][]string `json:"incoming,omitempty"`
+	Outgoing map[string][]EdgeRef `json:"outgoing,omitempty"`
+	Incoming map[string][]EdgeRef `json:"incoming,omitempty"`
 }
 
 // seqOrderBy orders things by their `seq` property ascending (missing seq
@@ -194,34 +202,11 @@ func assignSeqIfAbsent(conn *sqlite.Conn, sourceID, parentID string) error {
 // GetEdges returns all edges where thingID is source or target, grouped by
 // direction then type. Returns nil if the thing has no edges.
 func GetEdges(conn *sqlite.Conn, thingID string) (*EdgesByDirection, error) {
-	out := EdgesByDirection{}
-	err := Query(conn,
-		"SELECT type, source_id, target_id FROM edges WHERE (source_id = ? OR target_id = ?) AND deleted_at IS NULL ORDER BY type, created_at",
-		func(stmt *sqlite.Stmt) error {
-			t := stmt.ColumnText(0)
-			src := stmt.ColumnText(1)
-			tgt := stmt.ColumnText(2)
-			if src == thingID {
-				if out.Outgoing == nil {
-					out.Outgoing = map[string][]string{}
-				}
-				out.Outgoing[t] = append(out.Outgoing[t], tgt)
-			} else {
-				if out.Incoming == nil {
-					out.Incoming = map[string][]string{}
-				}
-				out.Incoming[t] = append(out.Incoming[t], src)
-			}
-			return nil
-		}, thingID, thingID,
-	)
-	if err != nil {
+	things := []Thing{{ID: thingID}}
+	if err := attachEdgesBulk(conn, things); err != nil {
 		return nil, fmt.Errorf("get edges: %w", err)
 	}
-	if out.Outgoing == nil && out.Incoming == nil {
-		return nil, nil
-	}
-	return &out, nil
+	return things[0].Edges, nil
 }
 
 // attachEdgesBulk loads edges for many things in a single query.
@@ -243,30 +228,39 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 		args = append(args, things[i].ID)
 	}
 	ph := strings.Join(placeholders, ", ")
-	q := "SELECT type, source_id, target_id FROM edges " +
-		"WHERE (source_id IN (" + ph + ") OR target_id IN (" + ph + ")) AND deleted_at IS NULL " +
-		"ORDER BY type, created_at"
+	q := `SELECT e.type, e.source_id, e.target_id,
+	             src.title, src.status,
+	             tgt.title, tgt.status
+	      FROM edges e
+	      JOIN things src ON src.id = e.source_id
+	      JOIN things tgt ON tgt.id = e.target_id
+	      WHERE (e.source_id IN (` + ph + `) OR e.target_id IN (` + ph + `)) AND e.deleted_at IS NULL
+	      ORDER BY e.type, e.created_at`
 	return Query(conn, q, func(stmt *sqlite.Stmt) error {
 		etype := stmt.ColumnText(0)
-		src := stmt.ColumnText(1)
-		tgt := stmt.ColumnText(2)
-		if t, ok := byID[src]; ok {
+		srcID := stmt.ColumnText(1)
+		tgtID := stmt.ColumnText(2)
+		srcTitle := stmt.ColumnText(3)
+		srcStatus := stmt.ColumnText(4)
+		tgtTitle := stmt.ColumnText(5)
+		tgtStatus := stmt.ColumnText(6)
+		if t, ok := byID[srcID]; ok {
 			if t.Edges == nil {
 				t.Edges = &EdgesByDirection{}
 			}
 			if t.Edges.Outgoing == nil {
-				t.Edges.Outgoing = map[string][]string{}
+				t.Edges.Outgoing = map[string][]EdgeRef{}
 			}
-			t.Edges.Outgoing[etype] = append(t.Edges.Outgoing[etype], tgt)
+			t.Edges.Outgoing[etype] = append(t.Edges.Outgoing[etype], EdgeRef{ID: tgtID, Title: tgtTitle, Status: tgtStatus})
 		}
-		if t, ok := byID[tgt]; ok {
+		if t, ok := byID[tgtID]; ok {
 			if t.Edges == nil {
 				t.Edges = &EdgesByDirection{}
 			}
 			if t.Edges.Incoming == nil {
-				t.Edges.Incoming = map[string][]string{}
+				t.Edges.Incoming = map[string][]EdgeRef{}
 			}
-			t.Edges.Incoming[etype] = append(t.Edges.Incoming[etype], src)
+			t.Edges.Incoming[etype] = append(t.Edges.Incoming[etype], EdgeRef{ID: srcID, Title: srcTitle, Status: srcStatus})
 		}
 		return nil
 	}, args...)

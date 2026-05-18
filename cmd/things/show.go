@@ -26,16 +26,10 @@ type inheritedEntry struct {
 	Body  string `json:"body"`
 }
 
-type siblingEntry struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Status string `json:"status"`
-}
-
 type showResponse struct {
 	*db.Thing
 	InheritedContext []inheritedEntry `json:"inherited_context,omitempty"`
-	Siblings         []siblingEntry   `json:"siblings,omitempty"`
+	Siblings         []db.EdgeRef     `json:"siblings,omitempty"`
 }
 
 func (c *ShowCmd) Run(ctx context.Context, database *db.DB) error {
@@ -82,7 +76,7 @@ func buildShowResponse(conn *sqlite.Conn, thing *db.Thing) (showResponse, error)
 		})
 	}
 	for _, s := range sibs {
-		resp.Siblings = append(resp.Siblings, siblingEntry{
+		resp.Siblings = append(resp.Siblings, db.EdgeRef{
 			ID: s.ID, Title: s.Title, Status: s.Status,
 		})
 	}

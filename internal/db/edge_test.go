@@ -223,14 +223,14 @@ func TestGetEdgesGrouping(t *testing.T) {
 	if edges == nil {
 		t.Fatal("expected edges, got nil")
 	}
-	if got := edges.Outgoing["child_of"]; len(got) != 1 || got[0] != b.ID {
-		t.Errorf("outgoing child_of = %v", got)
+	if got := edges.Outgoing["child_of"]; len(got) != 1 || got[0].ID != b.ID || got[0].Title != "b" || got[0].Status != "open" {
+		t.Errorf("outgoing child_of = %+v", got)
 	}
-	if got := edges.Outgoing["blocks"]; len(got) != 1 || got[0] != c.ID {
-		t.Errorf("outgoing blocks = %v", got)
+	if got := edges.Outgoing["blocks"]; len(got) != 1 || got[0].ID != c.ID || got[0].Title != "c" {
+		t.Errorf("outgoing blocks = %+v", got)
 	}
-	if got := edges.Incoming["relates_to"]; len(got) != 1 || got[0] != c.ID {
-		t.Errorf("incoming relates_to = %v", got)
+	if got := edges.Incoming["relates_to"]; len(got) != 1 || got[0].ID != c.ID || got[0].Title != "c" {
+		t.Errorf("incoming relates_to = %+v", got)
 	}
 }
 

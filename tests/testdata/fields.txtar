@@ -47,7 +47,7 @@ stderr '"code":"validation"'
 # (list intentionally leaves edges nil — see ListThings — so requesting
 # edges via list yields nothing; ready and show populate edges.)
 things ready --fields id,title,edges.outgoing
-stdout '"edges":\{"outgoing":\{"child_of":\["'
+stdout '"edges":\{"outgoing":\{"child_of":\[\{"id":"[^"]+","title":"alpha","status":"open"\}\]\}\}'
 
 # ready shares the same selector machinery and supports the synthetic
 # `unblocks` field as a default and an explicit selection.

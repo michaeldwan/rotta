@@ -11,16 +11,14 @@ import (
 )
 
 // DetailPanel renders the currently selected thing. It is stateless aside
-// from inputs set by the parent model: thing, ancestor plans, a title-lookup
-// closure for edge targets, and dimensions.
+// from inputs set by the parent model: thing, ancestor plans, and dimensions.
 type DetailPanel struct {
-	thing       db.Thing
-	hasThing    bool
-	plans       []db.Thing
-	titleLookup func(id string) string
-	width       int
-	height      int
-	styles      Styles
+	thing    db.Thing
+	hasThing bool
+	plans    []db.Thing
+	width    int
+	height   int
+	styles   Styles
 }
 
 func NewDetailPanel(styles Styles) DetailPanel {
@@ -32,13 +30,11 @@ func (p *DetailPanel) SetSize(width, height int) {
 	p.height = height
 }
 
-// SetData replaces the rendered content. titleLookup resolves edge target
-// IDs to their human-readable titles (typically backed by the cached forest).
-func (p *DetailPanel) SetData(thing db.Thing, plans []db.Thing, titleLookup func(string) string) {
+// SetData replaces the rendered content.
+func (p *DetailPanel) SetData(thing db.Thing, plans []db.Thing) {
 	p.thing = thing
 	p.hasThing = true
 	p.plans = plans
-	p.titleLookup = titleLookup
 }
 
 // Clear empties the panel.
@@ -115,17 +111,17 @@ func (p DetailPanel) renderEdges(t db.Thing) string {
 	var b strings.Builder
 	b.WriteString(p.styles.Title.Render("Edges"))
 	any := false
-	writeGroup := func(arrow string, byType map[string][]string) {
+	writeGroup := func(arrow string, byType map[string][]db.EdgeRef) {
 		types := make([]string, 0, len(byType))
 		for k := range byType {
 			types = append(types, k)
 		}
 		sort.Strings(types)
 		for _, typ := range types {
-			ids := append([]string(nil), byType[typ]...)
-			sort.Strings(ids)
-			for _, id := range ids {
-				fmt.Fprintf(&b, "\n  %s %s %s (%s)", typ, arrow, p.lookupTitle(id), shortID(id))
+			refs := append([]db.EdgeRef(nil), byType[typ]...)
+			sort.Slice(refs, func(i, j int) bool { return refs[i].ID < refs[j].ID })
+			for _, r := range refs {
+				fmt.Fprintf(&b, "\n  %s %s %s (%s)", typ, arrow, r.Title, shortID(r.ID))
 				any = true
 			}
 		}
@@ -148,13 +144,6 @@ func (p DetailPanel) renderInherits() string {
 		b.WriteString(fmt.Sprintf("\n  %s (%s)", pl.Title, shortID(pl.ID)))
 	}
 	return b.String()
-}
-
-func (p DetailPanel) lookupTitle(id string) string {
-	if p.titleLookup == nil {
-		return ""
-	}
-	return p.titleLookup(id)
 }
 
 func shortID(id string) string {

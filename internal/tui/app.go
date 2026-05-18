@@ -138,7 +138,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.id != m.selID {
 			return m, nil // selection moved on; ignore stale load
 		}
-		m.detail.SetData(msg.thing, msg.plans, m.titleLookup)
+		m.detail.SetData(msg.thing, msg.plans)
 		return m, nil
 
 	case errMsg:
@@ -168,16 +168,6 @@ func (m Model) loadDetail(id string) tea.Cmd {
 		}
 		return detailMsg{id: id, thing: thing, plans: plans}
 	}
-}
-
-// titleLookup resolves an ID to a thing's title using the cached forest.
-// Returns "" if the ID isn't in the forest (rare: only if it was deleted
-// since the last refresh).
-func (m Model) titleLookup(id string) string {
-	if t, ok := m.findThing(id); ok {
-		return t.Title
-	}
-	return ""
 }
 
 func (m Model) leftWidth() int {
@@ -218,18 +208,3 @@ func (m Model) View() string {
 	return lipgloss.JoinVertical(lipgloss.Left, body, statusBar)
 }
 
-func (m Model) findThing(id string) (db.Thing, bool) {
-	var walk func(nodes []*db.TreeNode) (db.Thing, bool)
-	walk = func(nodes []*db.TreeNode) (db.Thing, bool) {
-		for _, n := range nodes {
-			if n.Thing.ID == id {
-				return n.Thing, true
-			}
-			if t, ok := walk(n.Children); ok {
-				return t, true
-			}
-		}
-		return db.Thing{}, false
-	}
-	return walk(m.forest)
-}
