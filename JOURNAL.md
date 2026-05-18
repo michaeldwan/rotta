@@ -604,3 +604,12 @@ Related: `01krjfjexyt1h6by7fsge2cpyq` (compound ops, Nth recurrence — adding t
 
 **Win.** After landing the `updated_by` fix (`01krxy8dm`), filed a followup ticket with `things new` and linked it with `things link ... --body '{"type":"relates_to"}'`. The link response immediately showed `"updated_by":"mdwan"` and `"updated_at":"..."` — the new fields were visible on the very operation that created them. This was a two-call workflow (new + link) and both outputs confirmed the fix was live without needing a separate `show`. The ticket that motivated this work was itself discovered via `things show --fields all` exposing the gap by contrast — `--fields all` returned everything *except* `updated_by`, which is exactly how a "claims to return everything" feature should surface omissions.
 
+---
+
+## 2026-05-18 — Bulk NDJSON turned plan filing from call-sprawl into batch work
+
+**Win.** Filed the event-log implementation plan as 1 parent, 7 child tasks, 1 fast-follow, 2 ideas, and 26 edges. Pre-`--body`/NDJSON this would have been ~37 separate mutation calls plus shell-quoting pain. Today it was three real batches: parent `new`, bulk child/follow-up `new`, bulk `link`, then a few `update` batches to address plan-review findings. The bodies were still rich markdown, but heredoc NDJSON made them writable in the command itself and positional-aligned output made it easy to capture IDs for linking.
+
+The remaining friction is not body input anymore; it's graph assembly. I still had to manually copy IDs from `new` output into the bulk `link` payload. Compound create+link would be the next big compression for plan authoring, but the I/O overhaul changed the experience from "too painful to do often" to "batchable and tolerable." Protect bulk NDJSON under future mutation refactors.
+
+Related: `01kryfkjq5dr8zk413eft2vfka` (event-log plan), `01krjfjexyt1h6by7fsge2cpyq` (compound ops).
