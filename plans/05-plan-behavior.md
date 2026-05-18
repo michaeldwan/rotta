@@ -162,17 +162,17 @@ Content (text template, hand-curated):
 things — a structured task system for agents and humans.
 
 Commands:
-  things new --json '{"title": "...", "body": "...", "properties": {...}}'
+  things new --body '{"title": "...", "body": "...", "properties": {...}}'
   things show <id>
   things list [--json '{"status": ["open"], "properties": {...}}']
-  things update <id> --json '{"title": "...", "status": "done", ...}'
-  things link <source> <target> --json '{"type": "child_of"}'
-  things unlink <source> <target> --json '{"type": "child_of"}'
+  things update <id> --body '{"title": "...", "status": "done", ...}'
+  things link <source> <target> --body '{"type": "child_of"}'
+  things unlink <source> <target> --body '{"type": "child_of"}'
   things tree <id>
   things next [--scope <id>]
 
 Conventions:
-  - All mutations take JSON via --json. Positional args are IDs (full or shortest unique prefix).
+  - Mutations take JSON via --body (literal/`@file`/`-`/piped) or heredoc. Positional args are IDs (full or shortest unique prefix).
   - List output is NDJSON.
   - Edge types: child_of, blocks, duplicate_of, supersedes, relates_to.
   - Statuses: open, active, done, canceled.
@@ -217,9 +217,9 @@ None requiring user input pre-build. Items deferred to plan 06+:
 - `mise run check` clean.
 - `mise run fmt` clean.
 - Self-hosting smoke:
-  - `go run ./cmd/things new --json '{"title":"plan: 05 plan-behavior","body":"the plan body","properties":{"type":"plan"}}'`
-  - `go run ./cmd/things new --json '{"title":"implement inheritance walk"}'`
-  - `go run ./cmd/things link <task> <plan> --json '{"type":"child_of"}'`
+  - `go run ./cmd/things new --body '{"title":"plan: 05 plan-behavior","body":"the plan body","properties":{"type":"plan"}}'`
+  - `go run ./cmd/things new --body '{"title":"implement inheritance walk"}'`
+  - `go run ./cmd/things link <task> <plan> --body '{"type":"child_of"}'`
   - `go run ./cmd/things show <task>` — output includes `inherited_context` with the plan body.
   - `go run ./cmd/things next --scope <plan>` — returns the task with inherited context attached.
   - `go run ./cmd/things prime` — prints usage and provenance.

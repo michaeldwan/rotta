@@ -10,7 +10,7 @@ Plan 01 (DB foundation). A ULID library (`oklog/ulid` or similar).
 ## Design decisions
 
 - **Agent-only CLI.** All output is JSON to stdout. Errors are JSON to stderr. No human formatting, no colors, no TTY detection. Human mode is a future layer.
-- **`--json` for all input.** Every command that accepts input takes `--json '{...}'`. The JSON payload is the API surface.
+- **Structured JSON for all input.** Every command that accepts a payload reads JSON from `--body` (literal, `@file`, `-`, or piped stdin) or heredoc on mutations, and from `--json` on read-side filters (pending the Phase 2 migration to `--filter`). The JSON payload is the API surface.
 - **ID as positional arg, not in JSON payload.** The ID identifies the target (routing). The JSON describes the mutation (payload). Same as REST: resource in path, body in body.
 - **Properties and edges accepted in JSON schema but deferred.** The shape includes them so the contract is stable, but they're not persisted until later plans.
 
@@ -38,7 +38,7 @@ TDD each function against an in-memory DB. Test prefix matching: unique prefix r
 
 Wire into the existing kong skeleton. Four commands, each its own file under `cmd/things/`:
 
-**`things new --json '{"title": "...", "body": "..."}'`**
+**`things new --body '{"title": "...", "body": "..."}'`**
 - Required: `title`
 - Optional: `body` (defaults to empty string)
 - Returns: the created thing as JSON
@@ -55,7 +55,7 @@ Wire into the existing kong skeleton. Four commands, each its own file under `cm
 - Returns: NDJSON (one JSON object per line)
 - Empty result: no output (not an empty array)
 
-**`things update <id> --json '{"title": "...", "status": "..."}'`**
+**`things update <id> --body '{"title": "...", "status": "..."}'`**
 - Positional arg: ID or prefix
 - JSON payload: any combination of `title`, `body`, `status`
 - Returns: the updated thing as JSON

@@ -7,7 +7,7 @@ exec git init --bare remote.git
 env XDG_CONFIG_HOME=$WORK/a
 env THINGS_DB=$WORK/a/things.db
 
-things-id T1 new --json '{"title": "From A"}'
+things-id T1 new --body '{"title": "From A"}'
 
 things sync setup file://$WORK/remote.git --branch main
 stdout '"setup":"ok"'
@@ -32,7 +32,7 @@ things show $T1
 stdout '"title":"From A"'
 
 # --- Mutate on B and sync; A should see the change ---
-things update $T1 --json '{"title": "Updated on B"}'
+things update $T1 --body '{"title": "Updated on B"}'
 things sync
 stdout '"sync":"ok"'
 

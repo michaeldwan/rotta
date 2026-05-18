@@ -51,7 +51,7 @@ Each child is `type:task`, `child_of` the plan. A well-scoped child has:
 `seq` is sort order only. `things ready` does not honor it. If task B cannot start until task A is done, that is a `blocks` edge from A to B, not just a higher seq.
 
 ```
-things link <A> <B> --json '{"type": "blocks"}'
+things link <A> <B> --body '{"type": "blocks"}'
 ```
 
 `seq` is fine as a presentation hint among siblings of equal weight. Use both when they coexist.

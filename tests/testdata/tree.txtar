@@ -9,16 +9,16 @@ env CLAUDECODE=
 #   └── c (linked third, seq=3000)
 #         └── c1 (linked under c, seq=1000)
 
-things-id PLAN new --json '{"title":"plan","properties":{"type":"plan"}}'
-things-id A new --json '{"title":"a"}'
-things-id B new --json '{"title":"b"}'
-things-id C new --json '{"title":"c"}'
-things-id C1 new --json '{"title":"c1"}'
+things-id PLAN new --body '{"title":"plan","properties":{"type":"plan"}}'
+things-id A new --body '{"title":"a"}'
+things-id B new --body '{"title":"b"}'
+things-id C new --body '{"title":"c"}'
+things-id C1 new --body '{"title":"c1"}'
 
-things link $A $PLAN --json '{"type":"child_of"}'
-things link $B $PLAN --json '{"type":"child_of"}'
-things link $C $PLAN --json '{"type":"child_of"}'
-things link $C1 $C --json '{"type":"child_of"}'
+things link $A $PLAN --body '{"type":"child_of"}'
+things link $B $PLAN --body '{"type":"child_of"}'
+things link $C $PLAN --body '{"type":"child_of"}'
+things link $C1 $C --body '{"type":"child_of"}'
 
 # Tree output: a comes before b comes before c, and c1 nests inside c.
 things tree $PLAN
@@ -26,7 +26,7 @@ stdout '"title":"plan"'
 stdout '"title":"a".*"title":"b".*"title":"c".*"title":"c1"'
 
 # Reorder: bump a's seq to 5000 so it sorts last.
-things update $A --json '{"properties":{"seq":5000}}'
+things update $A --body '{"properties":{"seq":5000}}'
 things tree $PLAN
 stdout '"title":"b".*"title":"c".*"title":"c1".*"title":"a"'
 

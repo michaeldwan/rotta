@@ -12,17 +12,39 @@ type PrimeCmd struct{}
 const primeHeader = `things — a structured task system for agents and humans.
 
 Commands:
-  things new --json '{"title": "...", "body": "...", "status": "open", "properties": {...}}'
-  things show <id>
-  things list [--json '{"status": ["open"], "properties": {...}}']
-  things update <id> --json '{"title": "...", "status": "done", ...}'
-  things link <source> <target> --json '{"type": "child_of"}'
-  things unlink <source> <target> --json '{"type": "child_of"}'
-  things tree <id> [--depth N]
-  things ready [--scope <id>]
+  things new    --body '{"title": "...", "body": "...", "status": "open", "properties": {...}}'
+  things show   <id>
+  things list   [--json '{"status": ["open"], "properties": {...}}']
+  things update <id> --body '{"title": "...", "status": "done", ...}'
+  things link   <source> <target> --body '{"type": "child_of"}'
+  things unlink <source> <target> --body '{"type": "child_of"}'
+  things tree   <id> [--depth N]
+  things ready  [--scope <id>]
+
+Input on mutations (new, update, link, unlink) — pick one source:
+  --body '{json literal}'       inline
+  --body @/path/to/payload.json file
+  --body -                      stdin
+  (no flag) + piped stdin       implicit stdin
+  heredoc                       the zero-quoting form (see below)
+
+Heredoc (canonical for bodies with quotes, backslashes, newlines):
+  things new <<'JSON'
+  {"title": "...", "body": "...\\nmulti-line is fine"}
+  JSON
+
+NDJSON wire format on mutations:
+  - stdin is NDJSON: one JSON object per line. No top-level arrays.
+  - stdout is NDJSON: N input lines → N output lines, positionally aligned.
+  - per-line failure → {"error":"...", "code":"...", "input":{...}} on that line;
+    other lines still process. Process exits non-zero if any line errored.
+
+Singular fast path:
+  - things update <id> --body '{...}' — positional id applies to the single line.
+  - For multi-line bulk on update/link/unlink, put id (or source/target) in each payload line.
+  - Both supplied (positional + in payload) → error, even if the values match.
 
 Conventions:
-  - All mutations take JSON via --json. Positional args are IDs (full or shortest unique prefix).
   - List output is NDJSON, one thing per line.
   - Edge types: child_of, blocks, duplicate_of, supersedes, relates_to.
   - Statuses: open, active, done, canceled.
@@ -30,10 +52,6 @@ Conventions:
   - Use child_of to make work a real part of a plan; use relates_to for tangential discoveries that should not inherit plan context.
   - Unknown top-level JSON keys are rejected. Typos like {"tite":"x"} or {"priorty":"high"} fail loudly instead of being silently dropped. (Property keys inside "properties" are free-form.)
   - Titles must not contain control characters (tabs, newlines, null bytes, etc.). Bodies are unrestricted.
-
-Filtering:
-  - list: filters to status=open when no --json is given. Pass {"status":["open","active","done","canceled"]} to see all.
-  - Property filters accept a single value or an array (any-of): {"properties":{"type":["task","bug"]}}.
 
 Filtering:
   - list: filters to status=open when no --json is given. Pass {"status":["open","active","done","canceled"]} to see all.

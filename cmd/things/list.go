@@ -68,7 +68,7 @@ func parseListJSON(raw string, params *db.ListParams) error {
 		Status     json.RawMessage            `json:"status"`
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
-	if err := strictDecode(raw, &parsed); err != nil {
+	if err := strictDecode([]byte(raw), &parsed); err != nil {
 		return err
 	}
 

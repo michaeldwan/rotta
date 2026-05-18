@@ -3,8 +3,8 @@ things list
 ! stdout .
 
 # Create some things in different states.
-things new --json '{"title": "Open task"}'
-things new --json '{"title": "Another open"}'
+things new --body '{"title": "Open task"}'
+things new --body '{"title": "Another open"}'
 
 # List defaults to open.
 things list

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -125,6 +126,9 @@ type errorResponse struct {
 }
 
 func exitWithError(err error) {
+	if errors.Is(err, errSilentExit) {
+		os.Exit(1)
+	}
 	se := thingserr.AsStructured(err)
 	resp := errorResponse{
 		Error:  err.Error(),

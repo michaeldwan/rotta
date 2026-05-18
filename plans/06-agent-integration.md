@@ -22,7 +22,7 @@ things schema new
 
 ### 2. `--dry-run` for mutations
 
-`things new --dry-run --json '{...}'` validates the input and returns what *would* be created without writing to the DB. Same for `update`, `link`. Cheap safety rail for agents.
+`things new --dry-run --body '{...}'` validates the input and returns what *would* be created without writing to the DB. Same for `update`, `link`. Cheap safety rail for agents.
 
 ### 3. Structured errors
 

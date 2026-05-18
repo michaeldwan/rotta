@@ -3,41 +3,32 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os"
+
+	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
 type UnlinkCmd struct {
-	Source string `arg:"" help:"Source thing ID or prefix."`
-	Target string `arg:"" help:"Target thing ID or prefix."`
-	JSON   string `help:"JSON payload: {\"type\":\"...\"}" required:""`
+	Source string `arg:"" optional:"" help:"Source thing ID or prefix (singular fast path)."`
+	Target string `arg:"" optional:"" help:"Target thing ID or prefix (singular fast path)."`
+	Payload
 }
 
 func (c *UnlinkCmd) Run(ctx context.Context, database *db.DB) error {
-	conn, err := database.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer database.Put(conn)
-
-	var params db.DeleteEdgeParams
-	if err := strictDecode(c.JSON, &params); err != nil {
-		return err
-	}
-	if params.Type == "" {
-		return &thingserr.ValidationError{Field: "type", Message: "required"}
-	}
-
-	source, target, err := resolvePair(conn, c.Source, c.Target)
-	if err != nil {
-		return err
-	}
-
-	edge, err := db.DeleteEdge(conn, source.ID, target.ID, params.Type)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(edge)
+	return runEdgeStream(ctx, database, c.Source, c.Target, c.Reader, "unlink",
+		func(conn *sqlite.Conn, enc *json.Encoder, sourceID, targetID string, line linkLine, raw []byte) bool {
+			if line.Type == "" {
+				return writeLineError(enc, &thingserr.ValidationError{
+					Field: "type", Message: "required",
+				}, raw)
+			}
+			edge, err := db.DeleteEdge(conn, sourceID, targetID, line.Type)
+			if err != nil {
+				return writeLineError(enc, err, raw)
+			}
+			_ = enc.Encode(edge)
+			return false
+		})
 }

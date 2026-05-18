@@ -4,7 +4,7 @@ env AI_AGENT=
 env CLAUDECODE=
 
 # Create with explicit properties.
-things new --json '{"title":"a","properties":{"type":"task","priority":"high","tags":["x","y"]}}'
+things new --body '{"title":"a","properties":{"type":"task","priority":"high","tags":["x","y"]}}'
 stdout '"type":"task"'
 stdout '"priority":"high"'
 stdout '"tags":\["x","y"\]'
@@ -15,12 +15,12 @@ things list --json '{"status":"open","properties":{"type":"task"}}'
 stdout '"title":"a"'
 
 # Update merges: add a new property, change one, leave others.
-things new --json '{"title":"b","properties":{"type":"plan"}}'
+things new --body '{"title":"b","properties":{"type":"plan"}}'
 things list --json '{"properties":{"type":"plan"}}'
 stdout '"title":"b"'
 ! stdout '"title":"a"'
 
 # Update with null deletes a key.
-things new --json '{"title":"c","properties":{"k":"v"}}'
+things new --body '{"title":"c","properties":{"k":"v"}}'
 things list --json '{"properties":{"k":"v"}}'
 stdout '"title":"c"'

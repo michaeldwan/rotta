@@ -422,3 +422,27 @@ Related: `01krjgbzn` (root quoting-tax ticket), `01krt5swc833g6708k9c1xg3k6` and
 **New use.** While rolling out the chained-commits change, two follow-ups surfaced organically: the LWW tiebreak silently reverting our cleanup, and the "wtf is `01krqnn2mjq…`" actor-shape question. Both got captured as `things new` calls + one `things link` for the `relates_to` edge — total three calls — before the session moved on. No markdown TODOs, no in-prose deferral, no "I'll file this later." This is exactly what the dogfooding loop is supposed to produce: discoveries during implementation become curated work, immediately, with the conversation as the body source. The fact that the LWW revert was a real surprise mid-session (not a planned acceptance check) is itself the strongest evidence the loop is doing its job — without `things` as a low-friction capture surface, both observations would have ended up as journal entries at session end, then maybe-someday tickets. Worth defending: anything that raises the cost of `things new` (see the quoting-tax entry above) will erode this pattern first.
 
 Related: `01krt5swc833g6708k9c1xg3k6` (LWW bug), `01krt5thf7fqmhxsnxjppjsgtp` (actor-shape design), `01krsdgpvzkekhqzhmbm686cch` (the parent rollout).
+
+---
+
+## 2026-05-17 — Quoting tax era ended: `--body` + heredoc + NDJSON shipped
+
+**Win.** Eight sessions after the original report (`01krjgbzn`, 2026-04-22) — and four journal entries about recurrence later — the fix landed. `things new --body @file.json`, `things new <<'JSON' ... JSON`, `cmd | things new`, and `things new --body=-` are all now first-class. Bodies with apostrophes, double quotes, backslashes, and embedded newlines round-trip with zero shell-escape work. Multi-line NDJSON in / NDJSON out works for bulk creates and bulk updates; per-line failures emit `{"error","code","input"}` on the failing line and the process continues. The journal entry from earlier 2026-05-17 about ticket-body quality degrading because of heredoc friction was the immediate motivator — bug-ticket bodies should be cheap to write, and now they are. Future-defense shape: any refactor that re-introduces a single canonical "all input goes through one string-shaped flag" needs to weigh this against the 8-session cost of the previous regime.
+
+Related: `01krjgbzn` (root report), `01krvh04vt` (the implementation ticket), `01krvgrnfw` (the parent plan).
+
+---
+
+## 2026-05-17 — `plans/*.md` is parallel infrastructure to `things` — dogfooding gap
+
+**Friction.** During the doc sweep I needed to grep `plans/02–06.md` for stale `--json` references on mutation commands. The user immediately flagged it: "why are there plan files? previous session? just a surprising fail since the point of things is to replace plan files." Real observation. Six markdown plan documents (`plans/02-crud-cli.md` through `plans/06-agent-integration.md`) sit in the repo alongside `things`-managed plans like `01krvgrnfw` (the I/O-protocol plan I just implemented from). They're historical predecessors — written before `type:"plan"` existed — and have been kept-in-sync-ish via prose edits. This session I had to edit five of them to drop stale `--json` examples, which is exactly the maintenance burden `things`-managed plans were supposed to eliminate (plan body is single source of truth; descendants inherit it via `child_of`). They should be either migrated into `things` as `type:plan` rows with the markdown deleted, or deleted outright if they're frozen historical context. Either way: continued existence is a smell, and every session that has to sweep them is paying for the dogfooding gap.
+
+Related: (no ticket yet — should be filed; called out as a follow-up.)
+
+---
+
+## 2026-05-17 — Bug-report + implementation-ticket pattern, field-tested
+
+**New use.** The AGENTS.md update from 2026-05-16 ("Ticket shape: reports vs implementations") got its first real workout. The original quoting-tax report `01krjgbzn` (Apr 22, six recurrence entries by then) stayed in place as the audit trail; the implementation ticket `01krvh04vt` was filed off the I/O-protocol plan with a `supersedes` edge back to the report and a `child_of` to the plan. The implementation ticket's body became the spec — converged design from the plan, error rules, reading list, done-when criteria — and the report's body kept its observation history. A future reader can follow the edges to see *what was hit (8 sessions of it), what was proposed, what shipped, and how the design evolved*, without any of those facts being lost or overwritten. Concrete contrast with the prior shape: the alternative was to edit the report's title and body into the spec, which would have erased the recurrence-evidence that justified prioritizing the work in the first place. `supersedes` made it possible to preserve both cheaply. This pattern should be the default for anything that grows observation → design → work.
+
+Related: `01krjgbzn`, `01krvh04vt`, `01krvgrnfw` (the plan), AGENTS.md "Ticket shape" section.

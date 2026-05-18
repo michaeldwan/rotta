@@ -1,5 +1,5 @@
 # Create a thing, then show it.
-things new --json '{"title": "Test thing", "body": "Original body"}'
+things new --body '{"title": "Test thing", "body": "Original body"}'
 stdout '"title":"Test thing"'
 
 # Show by prefix (first 6 chars, unique with one item).
