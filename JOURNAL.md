@@ -446,3 +446,18 @@ Related: (no ticket yet — should be filed; called out as a follow-up.)
 **New use.** The AGENTS.md update from 2026-05-16 ("Ticket shape: reports vs implementations") got its first real workout. The original quoting-tax report `01krjgbzn` (Apr 22, six recurrence entries by then) stayed in place as the audit trail; the implementation ticket `01krvh04vt` was filed off the I/O-protocol plan with a `supersedes` edge back to the report and a `child_of` to the plan. The implementation ticket's body became the spec — converged design from the plan, error rules, reading list, done-when criteria — and the report's body kept its observation history. A future reader can follow the edges to see *what was hit (8 sessions of it), what was proposed, what shipped, and how the design evolved*, without any of those facts being lost or overwritten. Concrete contrast with the prior shape: the alternative was to edit the report's title and body into the spec, which would have erased the recurrence-evidence that justified prioritizing the work in the first place. `supersedes` made it possible to preserve both cheaply. This pattern should be the default for anything that grows observation → design → work.
 
 Related: `01krjgbzn`, `01krvh04vt`, `01krvgrnfw` (the plan), AGENTS.md "Ticket shape" section.
+
+---
+
+## 2026-05-17 — `things ready` output unscannable; reached for jq instead of the tool
+
+**Friction.** User asked "what's next." Ran `things ready`, got 90KB persisted to a file because every row is the full thing (body, timestamps, properties, edges). Needed only `id`, `title`, `priority`, `unblocks` to summarize candidates. First attempt was a `head | while read | python3 -c json.loads` one-liner, which then failed because bodies contain literal control characters (legal per spec — `Bodies are unrestricted`) and python's default decoder rejects them. Fell back to `jq -rc` which tolerates them.
+
+Two signals here:
+
+1. `ready` specifically is the "what should I work on" surface. Returning the full body in every row is the wrong default — id+title+priority+unblocks would cover essentially every use of the command. The ticket for `--fields` projection (`01krvgv4z2mg`, high) is already filed and would fix this exactly; I just didn't remember it existed and reinvented the workaround in shell. That's signal that the ticket is real friction, not just an idea.
+2. NDJSON consumers in the shell ecosystem are not uniformly control-char-tolerant. Bodies-unrestricted is the right call (don't penalize content for tooling fragility), but it means agents should reach for `jq` not `python -c`. Not a tool bug, just an observation worth keeping.
+
+Contrast: with `--fields` landed, this whole exchange is `things ready --fields id,title,properties.priority,unblocks` and the output is directly readable in the response. No file persistence, no jq, no failed python detour, and I wouldn't need to remember which JSON parsers handle control chars.
+
+Related: `01krvgv4z2mg` (the fix), `01krvgrnfw` (input/output surface redesign — same theme).
