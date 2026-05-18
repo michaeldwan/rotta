@@ -181,6 +181,8 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 		return fmt.Errorf("sync: merge: %w", err)
 	}
 
+	prePushCommit := eng.State().LastCommit
+
 	// Push the merged result. The engine short-circuits if the tree hasn't changed.
 	if err := eng.Push(ctx, &engine.Snapshot{Path: dbPath}); err != nil {
 		if gitengine.IsPushRejected(err) {
@@ -210,12 +212,20 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 		return fmt.Errorf("sync: save state: %w", err)
 	}
 
-	emitJSON(map[string]any{
+	out := map[string]any{
 		"sync":           "ok",
 		"last_synced_at": now,
 		"last_commit":    finalES.LastCommit,
-		"merge":          mergeStats,
-	})
+		"pulled":         mergeStats,
+		"pushed":         nil,
+	}
+	if finalES.LastCommit != prePushCommit {
+		out["pushed"] = map[string]any{
+			"commit": finalES.LastCommit,
+			"parent": prePushCommit,
+		}
+	}
+	emitJSON(out)
 	return nil
 }
 

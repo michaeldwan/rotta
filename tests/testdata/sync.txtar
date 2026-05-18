@@ -58,3 +58,21 @@ stdout '^2$'
 # Every commit subject carries provenance: user@host, actor, counts.
 exec git --git-dir=$WORK/remote.git log --format=%s refs/heads/main
 stdout 'from .*@.* \(actor 01.* things,.* props,.* edges'
+
+# --- Output reports both directions: pulled stats + pushed commit ---
+# Mutate on B and sync; the resulting output should describe both the
+# (empty) pull and the actual push, with a `pushed` block carrying the new
+# commit. The legacy `merge` key is gone in favor of `pulled`.
+env XDG_CONFIG_HOME=$WORK/b
+env THINGS_DB=$WORK/b/things.db
+things update $T1 --body '{"title": "Another from B"}'
+things sync
+stdout '"sync":"ok"'
+stdout '"pulled":'
+stdout '"pushed":\{"commit":"[0-9a-f]{40}"'
+! stdout '"merge":'
+
+# A no-op sync (nothing changed locally, remote already up to date) reports
+# pushed:null so the reader can tell push didn't happen.
+things sync
+stdout '"pushed":null'
