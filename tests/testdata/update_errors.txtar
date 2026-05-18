@@ -1,25 +1,47 @@
-things-id A new --json '{"title": "target"}'
+things-id A new --body '{"title": "target"}'
 
 # Empty update: code=empty_update.
-! things update $A --json '{}'
-stderr '"code":"empty_update"'
+! things update $A --body '{}'
+stdout '"code":"empty_update"'
 
 # Invalid status: code=validation, field=status.
-! things update $A --json '{"status": "bogus"}'
-stderr '"code":"validation"'
-stderr '"field":"status"'
+! things update $A --body '{"status": "bogus"}'
+stdout '"code":"validation"'
+stdout '"field":"status"'
 
 # Control character in title: code=validation, field=title.
-! things update $A --json '{"title": "bad\nline"}'
-stderr '"code":"validation"'
-stderr '"field":"title"'
-stderr 'control character'
+! things update $A --body '{"title": "bad\nline"}'
+stdout '"code":"validation"'
+stdout '"field":"title"'
+stdout 'control character'
 
 # Not found: code=not_found.
-! things update nonexistent --json '{"title": "x"}'
-stderr '"code":"not_found"'
+! things update nonexistent --body '{"title": "x"}'
+stdout '"code":"not_found"'
 
 # Unknown top-level key: code=invalid_json.
-! things update $A --json '{"tags": ["foo"]}'
-stderr '"code":"invalid_json"'
-stderr 'unknown field'
+! things update $A --body '{"tags": ["foo"]}'
+stdout '"code":"invalid_json"'
+stdout 'unknown field'
+
+# --- Positional id vs payload id reconciliation ---
+
+# Mismatched ids — error, even when the payload id is real.
+! things update $A --body '{"id":"01krjf17gyv2xr915gsx9eheav","title":"new"}'
+stdout '"code":"validation"'
+stdout 'pick one'
+
+# Matching ids — still an error: duplication = two sources of truth.
+! things update $A --body '{"id":"'$A'","title":"new"}'
+stdout '"code":"validation"'
+stdout 'pick one'
+
+# Bulk requires id in payload when no positional given.
+stdin two.ndjson
+! exec $THINGS_BIN update
+stdout '"code":"validation"'
+stdout 'required'
+
+-- two.ndjson --
+{"title":"missing id A"}
+{"title":"missing id B"}

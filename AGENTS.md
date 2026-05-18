@@ -32,7 +32,8 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 ## Architecture notes
 
 - DB connection is acquired once at the CLI boundary (`main.go`), passed down to all functions. Functions accept `*sqlite.Conn`, not the pool.
-- `--json` flag is the input surface for all mutations. Positional args identify targets (IDs/prefixes).
+- Mutations (`new`, `update`, `link`, `unlink`) take a JSON payload via `--body` (sources: literal, `@file`, `-`, or piped stdin) or a heredoc. Stdin and stdout are NDJSON — one operation per line, positionally aligned. Per-line failures are streamed as `{"error":"...","input":{...}}` objects; process exits non-zero if any line errored. Positional args identify targets (IDs/prefixes) and serve as the singular fast path.
+- Filter input on `list`/`tree`/`ready` still uses `--json` pending a follow-up migration to `--filter` with the same source polymorphism.
 - List output is NDJSON (one JSON object per line).
 - Prefix resolution (`GetThingByPrefix`) supports shortest-unique-prefix matching with ambiguity detection.
 

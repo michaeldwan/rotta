@@ -1,0 +1,39 @@
+# Errors specific to the --body source-resolution layer.
+#
+# These rules are implemented in internal/input and apply uniformly to
+# every mutation command. Coverage of the resolver itself lives in
+# internal/input/input_test.go and cmd/things/stream_test.go; this script
+# exists to prove the wire-up at the CLI boundary, exercised through `new`.
+
+# Literal --body plus piped stdin = two sources → error.
+stdin payload.json
+! exec $THINGS_BIN new --body '{"title":"x"}'
+stderr 'pick one source'
+
+# No --body, no piped data → missing-payload error names every input form.
+! things new
+stderr 'no payload provided'
+stderr '--body'
+stderr 'heredoc'
+
+# --body=@/missing-file → file-open error to stderr (top-level, not per-line).
+! things new --body=@/nope/missing.json
+stderr 'open '
+
+# Per-line failure on stdin: exit nonzero, error envelope to stdout, other lines still emit.
+# Crucially: no top-level error dump to stderr — partial failures are stdout-only.
+stdin partial.ndjson
+! exec $THINGS_BIN new
+stdout '"title":"first"'
+stdout '"error":'
+stdout '"code":"validation"'
+stdout '"title":"third"'
+! stderr '"error":'
+! stderr '"code":'
+
+-- payload.json --
+{"title": "from stdin"}
+-- partial.ndjson --
+{"title":"first"}
+{"body":"missing title"}
+{"title":"third"}

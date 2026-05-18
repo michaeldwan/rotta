@@ -2,39 +2,44 @@ env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-things-id A new --json '{"title":"a"}'
-things-id B new --json '{"title":"b"}'
+things-id A new --body '{"title":"a"}'
+things-id B new --body '{"title":"b"}'
 
 # Invalid edge type: code=validation, field=type.
-! things link $A $B --json '{"type":"nonsense"}'
-stderr '"code":"validation"'
-stderr '"field":"type"'
+! things link $A $B --body '{"type":"nonsense"}'
+stdout '"code":"validation"'
+stdout '"field":"type"'
 
 # Self-edge: code=validation.
-! things link $A $A --json '{"type":"child_of"}'
-stderr '"code":"validation"'
-stderr 'self-edge'
+! things link $A $A --body '{"type":"child_of"}'
+stdout '"code":"validation"'
+stdout 'self-edge'
 
 # Source not found: code=not_found.
-! things link nonexistent $B --json '{"type":"child_of"}'
-stderr '"code":"not_found"'
+! things link nonexistent $B --body '{"type":"child_of"}'
+stdout '"code":"not_found"'
 
 # --- cycle detection ---
 
 # child_of cycle: a child_of b, then b child_of a → rejected.
-things link $A $B --json '{"type":"child_of"}'
-! things link $B $A --json '{"type":"child_of"}'
-stderr '"code":"cycle"'
-stderr '"edge_type":"child_of"'
+things link $A $B --body '{"type":"child_of"}'
+! things link $B $A --body '{"type":"child_of"}'
+stdout '"code":"cycle"'
+stdout '"edge_type":"child_of"'
 
 # blocks cycle: a blocks b, then b blocks a → rejected.
-things link $A $B --json '{"type":"blocks"}'
-! things link $B $A --json '{"type":"blocks"}'
-stderr '"code":"cycle"'
-stderr '"edge_type":"blocks"'
+things link $A $B --body '{"type":"blocks"}'
+! things link $B $A --body '{"type":"blocks"}'
+stdout '"code":"cycle"'
+stdout '"edge_type":"blocks"'
 
 # --- duplicate edge ---
 
 # Same child_of edge again: code=duplicate_edge.
-! things link $A $B --json '{"type":"child_of"}'
-stderr '"code":"duplicate_edge"'
+! things link $A $B --body '{"type":"child_of"}'
+stdout '"code":"duplicate_edge"'
+
+# Only one positional supplied — top-level error (CLI usage, not per-line data).
+! things link $A --body '{"type":"child_of"}'
+stderr '"code":"validation"'
+stderr 'supplied together'

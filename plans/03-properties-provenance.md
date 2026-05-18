@@ -193,6 +193,6 @@ Testscript can set env vars per-script (`env THINGS_ACTOR=test-actor`), giving d
 
 - `mise run test` passes (unit + integration).
 - `mise run check` (vet + fmt) clean.
-- Manual: in this repo, `go run ./cmd/things new --json '{"title":"plan 03 review"}'` then `things show <prefix>` — confirm `git_remote`, `worktree`, `cwd`, `created_by` (and `agent` if running under Claude Code) appear in output.
-- `things new --json '{"title":"x","properties":{"created_by":"manual-override"}}'` — confirm `created_by` is `manual-override`, not `$USER`.
+- Manual: in this repo, `go run ./cmd/things new --body '{"title":"plan 03 review"}'` then `things show <prefix>` — confirm `git_remote`, `worktree`, `cwd`, `created_by` (and `agent` if running under Claude Code) appear in output.
+- `things new --body '{"title":"x","properties":{"created_by":"manual-override"}}'` — confirm `created_by` is `manual-override`, not `$USER`.
 - `things list --json '{"properties":{"type":"plan"}}'` returns only matching rows.

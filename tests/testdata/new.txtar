@@ -1,15 +1,47 @@
 # Create a thing with title only.
-things new --json '{"title": "My first task"}'
+things new --body '{"title": "My first task"}'
 stdout '"title":"My first task"'
 stdout '"status":"open"'
 stdout '"body":""'
 stdout '"id":'
 
 # Create a thing with title and body.
-things new --json '{"title": "Second task", "body": "Some details"}'
+things new --body '{"title": "Second task", "body": "Some details"}'
 stdout '"title":"Second task"'
 stdout '"body":"Some details"'
 
 # Status is honored on create.
-things new --json '{"title": "Imported done item", "status": "done"}'
+things new --body '{"title": "Imported done item", "status": "done"}'
 stdout '"status":"done"'
+
+# --- Wire format: --body sources ---
+
+# --body=@file
+things new --body=@payload.json
+stdout '"title":"from file"'
+
+# Piped stdin (implicit) — uses exec because testscript wires stdin to exec.
+stdin one.ndjson
+exec $THINGS_BIN new
+stdout '"title":"piped"'
+
+# Explicit --body=- with stdin.
+stdin one.ndjson
+exec $THINGS_BIN new --body=-
+stdout '"title":"piped"'
+
+# NDJSON multi-line: 3 lines in → 3 lines out.
+stdin three.ndjson
+exec $THINGS_BIN new
+stdout '"title":"a"'
+stdout '"title":"b"'
+stdout '"title":"c"'
+
+-- payload.json --
+{"title": "from file"}
+-- one.ndjson --
+{"title":"piped"}
+-- three.ndjson --
+{"title":"a"}
+{"title":"b"}
+{"title":"c"}

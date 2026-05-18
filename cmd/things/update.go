@@ -6,11 +6,17 @@ import (
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/thingserr"
 )
 
 type UpdateCmd struct {
-	ID   string `arg:"" help:"Thing ID or prefix."`
-	JSON string `help:"JSON payload: {\"title\": \"...\", \"status\": \"...\", \"properties\": {\"k\": \"v\"}}. Property null deletes." required:""`
+	ID string `arg:"" optional:"" help:"Thing ID or prefix (singular fast path)."`
+	Payload
+}
+
+type updateLine struct {
+	ID string `json:"id,omitempty"`
+	db.UpdateParams
 }
 
 func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
@@ -20,21 +26,56 @@ func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 	defer database.Put(conn)
 
-	var params db.UpdateParams
-	if err := strictDecode(c.JSON, &params); err != nil {
-		return err
-	}
+	positionalUsed := false
+	return runStream(c.Reader, os.Stdout, "update", func(enc *json.Encoder, raw []byte) bool {
+		var line updateLine
+		if err := strictDecode(raw, &line); err != nil {
+			return writeLineError(enc, err, raw)
+		}
 
-	// Resolve prefix to full ID.
-	existing, err := db.GetThingByPrefix(conn, c.ID)
-	if err != nil {
-		return err
-	}
+		id, err := resolveSingularID(c.ID, line.ID, &positionalUsed, "id")
+		if err != nil {
+			return writeLineError(enc, err, raw)
+		}
 
-	thing, err := db.UpdateThing(conn, existing.ID, params)
-	if err != nil {
-		return err
-	}
+		existing, err := db.GetThingByPrefix(conn, id)
+		if err != nil {
+			return writeLineError(enc, err, raw)
+		}
+		thing, err := db.UpdateThing(conn, existing.ID, line.UpdateParams)
+		if err != nil {
+			return writeLineError(enc, err, raw)
+		}
+		_ = enc.Encode(thing)
+		return false
+	})
+}
 
-	return json.NewEncoder(os.Stdout).Encode(thing)
+// resolveSingularID reconciles a positional identifier with one supplied
+// in the payload. Errors if both are set (duplication = two sources of
+// truth, even when the values match), if neither is set, or if a
+// positional id is given alongside a multi-line stream.
+func resolveSingularID(positional, fromLine string, used *bool, field string) (string, error) {
+	if positional == "" {
+		if fromLine == "" {
+			return "", &thingserr.ValidationError{
+				Field:   field,
+				Message: "required when no positional " + field + " is given",
+			}
+		}
+		return fromLine, nil
+	}
+	if *used {
+		return "", &thingserr.ValidationError{
+			Message: "positional " + field + " supplied with multiple payload lines; drop the positional and put " + field + " in each line",
+		}
+	}
+	if fromLine != "" {
+		return "", &thingserr.ValidationError{
+			Field:   field,
+			Message: field + " supplied both positionally and in payload; pick one",
+		}
+	}
+	*used = true
+	return positional, nil
 }

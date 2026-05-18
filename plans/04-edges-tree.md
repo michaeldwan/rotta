@@ -36,8 +36,8 @@ Decisions locked in during plan revision (after 01–03 landed):
 - `internal/db/edge.go` — **new.** Edge CRUD, cycle detection, child enumeration.
 - `internal/db/edge_test.go` — **new.** CRUD, cascade, cycle rejection, ordering.
 - `internal/db/thing.go` — extend `Thing` with `Edges`; populate in `GetThing`/`GetThingByPrefix`.
-- `cmd/things/link.go` — **new.** `things link <source> <target> --json '{...}'`.
-- `cmd/things/unlink.go` — **new.** `things unlink <source> <target> --json '{"type":"..."}'`.
+- `cmd/things/link.go` — **new.** `things link <source> <target> --body '{...}'`.
+- `cmd/things/unlink.go` — **new.** `things unlink <source> <target> --body '{"type":"..."}'`.
 - `cmd/things/tree.go` — **new.** `things tree <id>` → nested JSON.
 - `cmd/things/main.go` — register the three new commands.
 - `tests/testdata/link_unlink.txtar` — **new.** End-to-end link, show, unlink.
@@ -126,18 +126,18 @@ Pointer (not value) so `omitempty` works cleanly: an empty struct still serializ
 `cmd/things/link.go`:
 
 ```
-things link <source> <target> --json '{"type":"child_of","reason":"part of auth refactor"}'
+things link <source> <target> --body '{"type":"child_of","reason":"part of auth refactor"}'
 ```
 
-Resolves both IDs via `GetThingByPrefix`. Parses `--json` into `CreateEdgeParams`. Calls `CreateEdge`. Output is the created `Edge` as JSON.
+Resolves both IDs via `GetThingByPrefix`. Parses `--body` into `CreateEdgeParams`. Calls `CreateEdge`. Output is the created `Edge` as JSON.
 
 `cmd/things/unlink.go`:
 
 ```
-things unlink <source> <target> --json '{"type":"child_of"}'
+things unlink <source> <target> --body '{"type":"child_of"}'
 ```
 
-Parses `--json` for the type. Calls `DeleteEdge`. Output is `{}` (consistent shape; the operation succeeded if exit code is 0).
+Parses `--body` for the type. Calls `DeleteEdge`. Output is `{}` (consistent shape; the operation succeeded if exit code is 0).
 
 `reason` is optional and informational. It is not used to disambiguate edges — `(source, target, type)` is the unique key.
 
@@ -176,7 +176,7 @@ Implementation: one DB pass to load all things reachable from root via `child_of
 - Context inheritance via `child_of` (plan 05).
 - `things next` and topological sort by `blocks` (plan 05).
 - `--parallel`, `claim`, `release` (deferred).
-- Manual `reorder` command — agents can update `seq` via `things update --json '{"properties":{"seq":2500}}'`.
+- Manual `reorder` command — agents can update `seq` via `things update --body '{"properties":{"seq":2500}}'`.
 - `seq` rebalancing when gaps close. The 1000-wide spacing buys ~999 insertions between siblings; a real rebalancer can wait.
 - Edge metadata table (`edge_properties`). Deferred per DESIGN.md.
 
@@ -185,8 +185,8 @@ Implementation: one DB pass to load all things reachable from root via `child_of
 - `mise run test` passes (unit + integration).
 - `mise run check` clean.
 - Manual smoke:
-  - `go run ./cmd/things new --json '{"title":"plan: auth refactor","properties":{"type":"plan"}}'`
-  - `go run ./cmd/things new --json '{"title":"add JWT lib"}'`
-  - `go run ./cmd/things link <child> <plan> --json '{"type":"child_of"}'`
+  - `go run ./cmd/things new --body '{"title":"plan: auth refactor","properties":{"type":"plan"}}'`
+  - `go run ./cmd/things new --body '{"title":"add JWT lib"}'`
+  - `go run ./cmd/things link <child> <plan> --body '{"type":"child_of"}'`
   - `go run ./cmd/things show <child>` — `edges.outgoing.child_of` contains the plan; child has `seq:1000`.
   - `go run ./cmd/things tree <plan>` — plan with one child node.

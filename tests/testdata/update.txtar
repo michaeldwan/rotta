@@ -1,10 +1,18 @@
-things-id A new --json '{"title": "Update me", "body": "Original"}'
+things-id A new --body '{"title": "Update me", "body": "Original"}'
 
 # Update title, body unchanged.
-things update $A --json '{"title": "Updated title"}'
+things update $A --body '{"title": "Updated title"}'
 stdout '"title":"Updated title"'
 stdout '"body":"Original"'
 
 # Update status.
-things update $A --json '{"status": "done"}'
+things update $A --body '{"status": "done"}'
 stdout '"status":"done"'
+
+# --- Wire format: --body=@file proves the source-polymorphism wiring ---
+
+things update $A --body=@payload.json
+stdout '"title":"from-file"'
+
+-- payload.json --
+{"title":"from-file"}
