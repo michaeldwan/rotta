@@ -69,6 +69,10 @@ func Detect(env Env) map[string]json.RawMessage {
 	return out
 }
 
+// CurrentActor is Actor with the default Env. Use this from write paths;
+// reserve Actor(Env{...}) for tests that need to inject getenv.
+func CurrentActor() string { return Actor(Env{}) }
+
 // Actor picks the first non-empty signal among:
 // $THINGS_ACTOR, $AI_AGENT, $USER. Falls back to "unknown".
 func Actor(env Env) string {

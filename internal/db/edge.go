@@ -98,7 +98,7 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 		Type:      p.Type,
 		Reason:    p.Reason,
 		CreatedAt: FormatMS(nowMs),
-		CreatedBy: provenance.Actor(provenance.Env{}),
+		CreatedBy: provenance.CurrentActor(),
 	}
 
 	err := WithTx(conn, func() error {
@@ -117,14 +117,15 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 		// (changes()==0) and we report it as a duplicate.
 		if err := Exec(conn,
 			`INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, '', NULL, NULL)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
 			 ON CONFLICT(source_id, target_id, type) DO UPDATE SET
 			   reason = excluded.reason,
 			   updated_at = excluded.updated_at,
+			   updated_by = excluded.updated_by,
 			   deleted_at = NULL,
 			   deleted_by = NULL
 			 WHERE edges.deleted_at IS NOT NULL`,
-			edge.SourceID, edge.TargetID, edge.Type, edge.Reason, edge.CreatedAt, edge.CreatedBy, nowMs,
+			edge.SourceID, edge.TargetID, edge.Type, edge.Reason, edge.CreatedAt, edge.CreatedBy, nowMs, edge.CreatedBy,
 		); err != nil {
 			return err
 		}
@@ -296,10 +297,11 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 // is already tombstoned.
 func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType string) (Edge, error) {
 	nowMs := time.Now().UnixMilli()
+	actor := provenance.CurrentActor()
 	var edge Edge
 	var found bool
 	err := QueryRow(conn,
-		`UPDATE edges SET deleted_at = ?, deleted_by = '', updated_at = ?
+		`UPDATE edges SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
 		 WHERE source_id = ? AND target_id = ? AND type = ? AND deleted_at IS NULL
 		 RETURNING `+edgeColumns,
 		func(stmt *sqlite.Stmt) error {
@@ -307,7 +309,7 @@ func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType string) (Edge, e
 			found = true
 			return nil
 		},
-		nowMs, nowMs, sourceID, targetID, edgeType,
+		nowMs, actor, nowMs, actor, sourceID, targetID, edgeType,
 	)
 	if err != nil {
 		return Edge{}, fmt.Errorf("delete edge: %w", err)

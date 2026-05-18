@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/michaeldwan/things/internal/provenance"
 	"zombiezen.com/go/sqlite"
 )
 
@@ -22,15 +23,17 @@ func SetProperty(conn *sqlite.Conn, thingID, key string, value json.RawMessage) 
 		}
 	}
 	nowMs := time.Now().UnixMilli()
+	actor := provenance.CurrentActor()
 	err := Exec(conn,
 		`INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by)
-		 VALUES (?, ?, ?, ?, '', NULL, NULL)
+		 VALUES (?, ?, ?, ?, ?, NULL, NULL)
 		 ON CONFLICT (thing_id, key) DO UPDATE SET
 		   value = excluded.value,
 		   updated_at = excluded.updated_at,
+		   updated_by = excluded.updated_by,
 		   deleted_at = NULL,
 		   deleted_by = NULL`,
-		thingID, key, string(value), nowMs,
+		thingID, key, string(value), nowMs, actor,
 	)
 	if err != nil {
 		return fmt.Errorf("set property %q: %w", key, err)
@@ -77,10 +80,11 @@ func GetProperties(conn *sqlite.Conn, thingID string) (map[string]json.RawMessag
 // propagate the deletion to other machines.
 func DeleteProperty(conn *sqlite.Conn, thingID, key string) error {
 	nowMs := time.Now().UnixMilli()
+	actor := provenance.CurrentActor()
 	err := Exec(conn,
-		`UPDATE properties SET deleted_at = ?, deleted_by = '', updated_at = ?
+		`UPDATE properties SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
 		 WHERE thing_id = ? AND key = ? AND deleted_at IS NULL`,
-		nowMs, nowMs, thingID, key)
+		nowMs, actor, nowMs, actor, thingID, key)
 	if err != nil {
 		return fmt.Errorf("delete property %q: %w", key, err)
 	}

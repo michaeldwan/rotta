@@ -10,6 +10,7 @@ import (
 	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/id"
+	"github.com/michaeldwan/things/internal/provenance"
 )
 
 // Thing is a task, note, or other trackable item.
@@ -121,6 +122,7 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 
 	nowMs := time.Now().UnixMilli()
+	actor := provenance.CurrentActor()
 	thing := Thing{
 		ID:        id.New(),
 		Title:     p.Title,
@@ -132,8 +134,8 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 
 	err := WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, nowMs, nowMs,
+			"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, nowMs, nowMs, actor,
 		); err != nil {
 			return err
 		}
@@ -322,8 +324,8 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 			sets = append(sets, "status = ?")
 			args = append(args, *p.Status)
 		}
-		sets = append(sets, "updated_at = ?")
-		args = append(args, time.Now().UnixMilli(), thingID)
+		sets = append(sets, "updated_at = ?", "updated_by = ?")
+		args = append(args, time.Now().UnixMilli(), provenance.CurrentActor(), thingID)
 		if err := Exec(conn,
 			"UPDATE things SET "+strings.Join(sets, ", ")+" WHERE id = ?",
 			args...,
