@@ -476,3 +476,28 @@ Also worth noting: `/simplify` caught three real issues post-implementation (pre
 **Triage practice this entry establishes:** when a friction → ticket → fix loop closes, append a closeout win entry rather than editing the original friction. The original stays as the audit trail; the closeout adds the "and here's what shipped" marker for chronological readers and reinforces what works in the loop. Do not edit old entries.
 
 Related: `01krvgv4z2mg`, commit `4b9b26e`, [previous entry] above.
+
+---
+
+## 2026-05-18 — `inherited_context` on `show` is doing real work
+
+**Win.** Picked up `01krvgv5ss64np` (filter polymorphism phase 2) and ran `things show <id>` to read the spec. The response carried `inherited_context` with the full Phase 1 plan body inlined. I never had to call `show` a second time on the parent plan to understand what Phase 1 had shipped, what was deliberately deferred, or what "consume `internal/input`" was pointing at. One call instead of two, and — more important — I didn't have to *know* there was a parent worth fetching. The hierarchy is doing the discovery work, not me.
+
+Contrast: if `show` returned only this ticket's body, I'd have read it, hit "depends on the wire-format ticket landing first," paused to look up that ticket, and the design context would arrive as a second-class artifact ("oh right, there's a plan above this"). With `inherited_context`, the plan's framing — what's in scope, what's deferred, what's a sibling track — is the first thing I read alongside the ticket itself. That's the difference between starting work with the picture and reverse-engineering it from breadcrumbs.
+
+Worth protecting: any refactor of `show`'s response shape should keep `inherited_context` as a top-level field that's hard to miss, not bury it under `edges.parent.body` or require an explicit flag.
+
+---
+
+## 2026-05-18 — ticket-as-spec caught a scope hole; tool tolerated the pushback cleanly
+
+**Win.** The phase-2 ticket said "apply `--filter` source polymorphism to `list`, `tree`, `ready`" and described itself as "input plumbing, no new unit work." Reading it before coding, I realized `tree` and `ready` don't accept filters today *at all* — adding `--filter` to them means designing new semantics (does a tree-filter prune branches? does ready's filter intersect with eligibility?), which is the opposite of "just plumbing." Pushed back, scoped the PR to `list` only, filed `01krwqj2fedk8z` for the tree/ready design work, and added a `## Status (2026-05-18)` block to the original ticket explaining the split.
+
+Two things worked here:
+
+1. **Ticket-as-spec discipline holds.** "If anything's ambiguous, that's a spec bug — flag it" (AGENTS.md) is the rule, and the cost of following it was low: one paragraph in the response, one new ticket via heredoc + two `link` calls, one body update on the original. Total overhead ~3 minutes. Compare to silently building the wrong thing for 30 minutes and having to back it out.
+2. **The data shapes already had the right primitives.** `supersedes`/`child_of`/`relates_to` edges + status-block-on-original gave me everything I needed to record "the report's still valid, the implementation got split, here's the new ticket." The bug-report-vs-implementation pattern (see memory) is a real workflow, not just guidance — it has the edge types behind it.
+
+Friction footnote: filing the follow-up was `new` + `link child_of` + `link relates_to` = three calls. Compound-ops is already on the backlog (`01krjfjexyt1h6by7fsge2cpyq`). Another data point that this is the common shape, not a rare one.
+
+Related: `01krvgv5ss64np` (closed), `01krwqj2fedk8z` (new), `01krjfjexyt1h6by7fsge2cpyq` (compound ops, recurring friction).
