@@ -25,6 +25,11 @@ depends = ["lint", "test"]
 description = "Install the things binary to GOPATH/bin"
 run = "go install ./cmd/things"
 
+[tasks.dogfood]
+description = "Install binary and set up agent integrations"
+depends = ["binstall"]
+run = "./bin/things setup all"
+
 [tasks.sync-push]
 description = "Snapshot local things DB and push to origin/sync (interim cross-machine transport)"
 run = "./scripts/sync-push.sh"

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,10 +22,40 @@ func (c *SetupCmd) Run() error {
 	case "opencode":
 		return setupOpencode(c.JSON)
 	case "all":
-		if err := setupClaudeCode(c.JSON); err != nil {
-			return err
+		return setupAll(c.JSON)
+	}
+	return nil
+}
+
+func setupAll(asJSON bool) error {
+	type agentSetup struct {
+		name string
+		fn   func(bool) error
+	}
+	agents := []agentSetup{
+		{"claude-code", setupClaudeCode},
+		{"opencode", setupOpencode},
+	}
+	var errs []error
+	succeeded := 0
+	for _, a := range agents {
+		if err := a.fn(asJSON); err != nil {
+			if !asJSON {
+				fmt.Fprintf(os.Stderr, "  skipped: %s\n", err)
+			} else {
+				_ = json.NewEncoder(os.Stdout).Encode(map[string]string{
+					"agent":  a.name,
+					"status": "skipped",
+					"reason": err.Error(),
+				})
+			}
+			errs = append(errs, err)
+		} else {
+			succeeded++
 		}
-		return setupOpencode(c.JSON)
+	}
+	if succeeded == 0 {
+		return fmt.Errorf("no agents were set up: %w", errors.Join(errs...))
 	}
 	return nil
 }
@@ -37,22 +68,30 @@ func installedPluginsDir() (string, error) {
 	return filepath.Join(home, ".local", "share", "things", "plugins"), nil
 }
 
-// ensureAssets returns the installed plugins root, populating it from a source
-// repo on first run.
+// ensureAssets copies plugin assets from the source repo to the installed
+// plugins directory, refreshing every time to pick up changes.
 func ensureAssets() (string, error) {
 	dest, err := installedPluginsDir()
 	if err != nil {
 		return "", err
 	}
-	if fileExists(filepath.Join(dest, ".claude-plugin", "marketplace.json")) {
-		return dest, nil
-	}
 	src, err := findRepoAssets()
 	if err != nil {
+		// No repo checkout — use whatever is already installed.
+		if fileExists(filepath.Join(dest, ".claude-plugin", "marketplace.json")) {
+			return dest, nil
+		}
 		return "", fmt.Errorf("plugin assets not found at %s. Run `things setup` from the agent-tasks repo to populate them", dest)
 	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return "", fmt.Errorf("creating plugin directory: %w", err)
+	}
 	for _, sub := range []string{".claude-plugin", "plugins"} {
-		if err := os.CopyFS(filepath.Join(dest, sub), os.DirFS(filepath.Join(src, sub))); err != nil {
+		target := filepath.Join(dest, sub)
+		if err := os.RemoveAll(target); err != nil {
+			return "", fmt.Errorf("removing old %s: %w", sub, err)
+		}
+		if err := os.CopyFS(target, os.DirFS(filepath.Join(src, sub))); err != nil {
 			return "", err
 		}
 	}
@@ -111,14 +150,23 @@ func setupOpencode(asJSON bool) error {
 	if !asJSON {
 		fmt.Fprintln(os.Stderr, "==> opencode")
 	}
-	root, err := ensureAssets()
-	if err != nil {
-		return err
+
+	// Prefer the repo source directly — edits are live, no copy step.
+	// Fall back to the installed copy for binary-only installs.
+	var source string
+	if repoRoot, err := findRepoAssets(); err == nil {
+		source = filepath.Join(repoRoot, "plugins", "opencode", "src", "plugin.ts")
+	} else {
+		root, err := ensureAssets()
+		if err != nil {
+			return err
+		}
+		source = filepath.Join(root, "plugins", "opencode", "src", "plugin.ts")
 	}
-	source := filepath.Join(root, "plugins", "opencode", "src", "plugin.ts")
 	if !fileExists(source) {
 		return fmt.Errorf("opencode plugin not found at %s", source)
 	}
+
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
