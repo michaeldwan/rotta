@@ -504,6 +504,30 @@ Related: `01krvgv5ss64np` (closed), `01krwqj2fedk8z` (new), `01krjfjexyt1h6by7fs
 
 ---
 
+## 2026-05-18 — "Decision needed:" block in ticket body eliminated a design pass
+
+**Win.** User asked "anything left to design?" before I started the sync-provenance fix. The ticket body (`01krrsgeztpegcrvak67p364gs`) had an explicit `Decision needed: pick the actor source. Likely (b): read at write time via provenance.Actor(...). Alternatives: (a) thread actorID..., (c) leave <emptystring> as local-origin sentinel...` paragraph. Answer to the user was one sentence: "Nothing left — option (b) is correct, (a) threads through every callsite for no upside, (c) defers the problem." Total design pass cost ~30 seconds.
+
+Contrast: without that block, "anything left to design?" requires (1) re-reading the full body, (2) inferring whether there are open questions, (3) generating the alternatives ourselves, (4) picking among them. Easily 5–10 minutes and prone to missing constraints the original author already considered. The `Decision needed:` shape is a load-bearing convention — ticket authors writing it down at report-time pays off massively at implementation-time, even for the same agent on a different day.
+
+Worth defending: nothing enforces this shape, it's just a prose convention. It would be cheap to teach `plan-authoring`/`plan-review` to flag tickets that propose non-trivial work without an explicit decision block, or to add a `properties.open_questions` shape. Current cost of the convention is "author remembers to write it"; cost of using it is near zero.
+
+Related: `01krrsgeztpegcrvak67p364gs` (the report this entry is about).
+
+---
+
+## 2026-05-18 — Hydrated edges on the close response surfaced a follow-up I'd have lost
+
+**Win.** First post-ship use of edge hydration (`01krqhc2qzf8vg6p7ch6trdr9a`, landed in commit `15ab5e0` mid-session). Closed the bug via `things update 01krrsgeztpegcrvak67p364gs --body '{"status":"done"}'`. The response included `edges.incoming.relates_to: [{"id":"01krrsgmsvy88v7k3qgpn05gra","title":"Sync test coverage gaps: same-ms LWW collision...","status":"open"}]` — i.e. the related ticket *and its title and status*, inline. Didn't have to remember the relates_to existed, didn't have to call `show` on the related ID, didn't have to look up its status. The follow-up this fix unblocks (same-ms LWW collision testing) was right there in the close response.
+
+Contrast: pre-hydration, the same close call would have returned `relates_to: ["01krrsgmsvy88v7k3qgpn05gra"]` — opaque ID. I'd have either ignored it (just an ID, who knows what's there) or made a follow-up `show` call to find out. Hydration changes the default behavior from "agent has to be curious" to "the next-step thread is in the response." Same shape that makes `inherited_context` work — the connective tissue arrives without being asked for.
+
+Same-day verification of a shipped feature against a real workflow: ticket-close → see the follow-up → the follow-up is exactly the test-coverage gap the bug body warned about. Loop closed in one response.
+
+Related: `01krqhc2qzf8vg6p7ch6trdr9a` (the feature), commit `15ab5e0`, `01krrsgmsvy88v7k3qgpn05gra` (the surfaced follow-up).
+
+---
+
 ## 2026-05-18 — closeout: edge hydration ticket validated by the very command it fixed
 
 **Win.** Shipped `01krqhc2qzf8vg6p7ch6trdr9a` (hydrate edge targets with title + status) in commit `15ab5e0`. The acceptance test was `things show 01krqhc2qzf8vg6p7ch6trdr9a --fields edges` — running the new feature against its own ticket — and the response inlined the parent plan's `{id,title,status}` in the `relates_to` edge. Self-referential closeout: the ticket exists *because* this exact query used to require N follow-up calls; now one call answers it, and the answer is "here's the sync v1 plan I'm related to" with full orientation in 90 bytes.
