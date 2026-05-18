@@ -501,3 +501,25 @@ Two things worked here:
 Friction footnote: filing the follow-up was `new` + `link child_of` + `link relates_to` = three calls. Compound-ops is already on the backlog (`01krjfjexyt1h6by7fsge2cpyq`). Another data point that this is the common shape, not a rare one.
 
 Related: `01krvgv5ss64np` (closed), `01krwqj2fedk8z` (new), `01krjfjexyt1h6by7fsge2cpyq` (compound ops, recurring friction).
+
+---
+
+## 2026-05-18 — closeout: edge hydration ticket validated by the very command it fixed
+
+**Win.** Shipped `01krqhc2qzf8vg6p7ch6trdr9a` (hydrate edge targets with title + status) in commit `15ab5e0`. The acceptance test was `things show 01krqhc2qzf8vg6p7ch6trdr9a --fields edges` — running the new feature against its own ticket — and the response inlined the parent plan's `{id,title,status}` in the `relates_to` edge. Self-referential closeout: the ticket exists *because* this exact query used to require N follow-up calls; now one call answers it, and the answer is "here's the sync v1 plan I'm related to" with full orientation in 90 bytes.
+
+The two-call-to-one-call savings stack with the `inherited_context` win from earlier today and the `--fields` compactness win from yesterday. Three independent recent ships converging on the same property: *one `show` call should be enough to start working on a ticket.* Worth naming the property explicitly: "single-call orientation" is a load-bearing design goal, and refactors that fragment a thing's context across multiple calls regress it.
+
+Process note: the closeout pattern from this morning's `--fields` entry (append a `closeout` win rather than edit the original friction) applied cleanly again. The original report at `01krqhc2qzf8vg6p7ch6trdr9a` stays as the audit trail; this entry marks "shipped and verified."
+
+Related: `01krqhc2qzf8vg6p7ch6trdr9a` (the ticket), commit `15ab5e0`, [2026-05-18 inherited_context entry], [2026-05-18 --fields closeout entry].
+
+---
+
+## 2026-05-18 — Status mutation still costs the JSON tax; second recurrence post-`--body` rename
+
+**Friction.** Closing the edge-hydration ticket was `things update 01krqhc2qzf8vg6p7ch6trdr9a --body '{"status":"done"}'`. The `--json` → `--body` rename didn't change the calculus — status flips are still 5 characters of payload wrapped in JSON-shell-escape ceremony. Second recurrence in the journal (first was 2026-05-16, "Status transitions still cost a JSON-quoting tax"). The agent-driven plan-execution loop (`ready` → `update --body '{"status":"active"}'` → work → `update --body '{"status":"done"}'`) hits this on every leaf, and the cost is paid even when the body literally encodes a 4-state enum.
+
+The shape that would fix it is unchanged: convenience verbs (`things active <id>`, `things done <id>`, `things open <id>`, `things cancel <id>`) for the hot path while `update --body` stays for everything else. Recurrence is the actionable detail — the friction survives the input-overhaul that fixed the body-quoting tax because status mutation isn't a body problem, it's a "this should be one positional argument" problem.
+
+Related: [2026-05-16 status quoting entry], `01krjgbzn` (root quoting-tax, body side fixed), `01krjfjexyt1h6by7fsge2cpyq` (compound ops, adjacent).
