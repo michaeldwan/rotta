@@ -3,7 +3,7 @@
 ## What this is
 
 A structured, queryable, syncable task system for agents and humans.
-See `DESIGN.md` for the full design. Implementation plans are in `plans/`.
+See `DESIGN.md` for the full design. Plans live in `things` as `type:plan` rows — list with `things list --filter '{"properties":{"type":"plan"}}'`.
 
 ## Tooling
 
@@ -41,7 +41,7 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 
 - **Find work** with `things ready` — it lists eligible candidates (status open/active, not a plan, no unfinished blockers, no active ancestor) with an `unblocks` count per item. No ranking is imposed; you pick based on context and judgment.
 - **The ticket is the spec.** Read the full body before starting (`things show <id>`). If anything's ambiguous, that's a spec bug — flag it and update the ticket. Don't relitigate the design in chat, and don't guess.
-- **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references — AGENTS.md, DESIGN.md, plans, tests.
+- **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references — AGENTS.md, DESIGN.md, tests. Plan bodies live in `things` (`type:plan`) and may also reference command surfaces — search them via `things list` + `things show` if the change is broad.
 - **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary. New behavior gets a script. Edge cases the ticket calls out get explicit coverage.
 
 ## Dogfooding — this tool manages its own work
