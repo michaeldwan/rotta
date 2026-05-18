@@ -84,7 +84,7 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		    SELECT source_id, MIN(target_id) FROM edges
 		    WHERE type = 'child_of' AND deleted_at IS NULL GROUP BY source_id
 		  )` + scopeCTE + `
-		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at,
+		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at, t.updated_by,
 		       COALESCE(u.n, 0)
 		FROM things t
 		` + scopeJoin + `
@@ -107,7 +107,7 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
 		candidates = append(candidates, ReadyCandidate{
 			Thing:    scanThing(stmt),
-			Unblocks: int(stmt.ColumnInt64(6)),
+			Unblocks: int(stmt.ColumnInt64(7)),
 		})
 		return nil
 	}, args...)

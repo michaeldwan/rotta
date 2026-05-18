@@ -81,6 +81,175 @@ func TestProvenanceStampedOnAllWrites(t *testing.T) {
 	}
 }
 
+// TestProvenanceRoundTrip verifies that updated_by survives the DB→struct
+// read path across every query that uses scanThing, scanEdge, or populates
+// EdgeRef. The companion test (TestProvenanceStampedOnAllWrites) proves the
+// value reaches the DB via raw SQL; this proves the struct reads it back.
+// Without this, a column-index mismatch in scanThing silently produces "" —
+// which omitempty hides from JSON output.
+func TestProvenanceRoundTrip(t *testing.T) {
+	t.Setenv("THINGS_ACTOR", "alice")
+	_, conn := connForTest(t)
+
+	// --- Thing: Create and read back ---
+	created, err := CreateThing(conn, CreateParams{Title: "round-trip"})
+	if err != nil {
+		t.Fatalf("CreateThing: %v", err)
+	}
+	if created.UpdatedBy != "alice" {
+		t.Errorf("CreateThing.UpdatedBy = %q, want alice", created.UpdatedBy)
+	}
+
+	got, err := GetThing(conn, created.ID)
+	if err != nil {
+		t.Fatalf("GetThing: %v", err)
+	}
+	if got.UpdatedBy != "alice" {
+		t.Errorf("GetThing.UpdatedBy = %q, want alice", got.UpdatedBy)
+	}
+
+	gotByPrefix, err := GetThingByPrefix(conn, created.ID[:8])
+	if err != nil {
+		t.Fatalf("GetThingByPrefix: %v", err)
+	}
+	if gotByPrefix.UpdatedBy != "alice" {
+		t.Errorf("GetThingByPrefix.UpdatedBy = %q, want alice", gotByPrefix.UpdatedBy)
+	}
+
+	// --- Thing: Update changes updated_by ---
+	t.Setenv("THINGS_ACTOR", "bob")
+	newTitle := "renamed"
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Title: &newTitle})
+	if err != nil {
+		t.Fatalf("UpdateThing: %v", err)
+	}
+	if updated.UpdatedBy != "bob" {
+		t.Errorf("UpdateThing.UpdatedBy = %q, want bob", updated.UpdatedBy)
+	}
+
+	// --- ListThings ---
+	t.Setenv("THINGS_ACTOR", "alice")
+	listed, err := ListThings(conn, ListParams{})
+	if err != nil {
+		t.Fatalf("ListThings: %v", err)
+	}
+	if len(listed) == 0 {
+		t.Fatal("ListThings returned 0 things")
+	}
+	if listed[0].UpdatedBy != "bob" {
+		t.Errorf("ListThings[0].UpdatedBy = %q, want bob", listed[0].UpdatedBy)
+	}
+
+	// --- Edge: Create and read via struct ---
+	child, err := CreateThing(conn, CreateParams{Title: "child"})
+	if err != nil {
+		t.Fatalf("CreateThing child: %v", err)
+	}
+	edge, err := CreateEdge(conn, child.ID, created.ID, CreateEdgeParams{Type: "child_of"})
+	if err != nil {
+		t.Fatalf("CreateEdge: %v", err)
+	}
+	if edge.UpdatedBy != "alice" {
+		t.Errorf("CreateEdge.UpdatedBy = %q, want alice", edge.UpdatedBy)
+	}
+	if edge.UpdatedAt == "" {
+		t.Error("CreateEdge.UpdatedAt is empty")
+	}
+
+	// --- EdgeRef: read via GetEdges (attachEdgesBulk path) ---
+	edges, err := GetEdges(conn, created.ID)
+	if err != nil {
+		t.Fatalf("GetEdges: %v", err)
+	}
+	if edges == nil || len(edges.Incoming["child_of"]) == 0 {
+		t.Fatal("expected incoming child_of edge ref")
+	}
+	ref := edges.Incoming["child_of"][0]
+	if ref.UpdatedBy != "alice" {
+		t.Errorf("EdgeRef.UpdatedBy = %q, want alice", ref.UpdatedBy)
+	}
+	if ref.UpdatedAt == "" {
+		t.Error("EdgeRef.UpdatedAt is empty")
+	}
+
+	// --- GetChildren (scanThing path) ---
+	children, err := GetChildren(conn, created.ID)
+	if err != nil {
+		t.Fatalf("GetChildren: %v", err)
+	}
+	if len(children) != 1 || children[0].UpdatedBy != "alice" {
+		t.Errorf("GetChildren[0].UpdatedBy = %q, want alice", children[0].UpdatedBy)
+	}
+
+	// --- ListReady (scanThing + extra column path) ---
+	ready, err := ListReady(conn, "")
+	if err != nil {
+		t.Fatalf("ListReady: %v", err)
+	}
+	found := false
+	for _, r := range ready {
+		if r.ID == child.ID {
+			found = true
+			if r.UpdatedBy != "alice" {
+				t.Errorf("ListReady child.UpdatedBy = %q, want alice", r.UpdatedBy)
+			}
+		}
+	}
+	if !found {
+		t.Error("child not found in ListReady output")
+	}
+
+	// --- ListRootThings (scanThing path) ---
+	roots, err := ListRootThings(conn)
+	if err != nil {
+		t.Fatalf("ListRootThings: %v", err)
+	}
+	for _, r := range roots {
+		if r.ID == created.ID && r.UpdatedBy != "bob" {
+			t.Errorf("ListRootThings root.UpdatedBy = %q, want bob", r.UpdatedBy)
+		}
+	}
+
+	// --- WalkPlanAncestors (scanThing path) ---
+	plan, err := CreateThing(conn, CreateParams{
+		Title: "plan",
+		Properties: map[string]json.RawMessage{"type": json.RawMessage(`"plan"`)},
+	})
+	if err != nil {
+		t.Fatalf("CreateThing plan: %v", err)
+	}
+	planChild, err := CreateThing(conn, CreateParams{Title: "plan-child"})
+	if err != nil {
+		t.Fatalf("CreateThing plan-child: %v", err)
+	}
+	if _, err := CreateEdge(conn, planChild.ID, plan.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
+		t.Fatalf("link plan-child: %v", err)
+	}
+	ancestors, err := WalkPlanAncestors(conn, planChild.ID)
+	if err != nil {
+		t.Fatalf("WalkPlanAncestors: %v", err)
+	}
+	if len(ancestors) != 1 || ancestors[0].UpdatedBy != "alice" {
+		t.Errorf("WalkPlanAncestors[0].UpdatedBy = %q, want alice", ancestors[0].UpdatedBy)
+	}
+
+	// --- GetSiblings (scanThing path) ---
+	sibling, err := CreateThing(conn, CreateParams{Title: "sibling"})
+	if err != nil {
+		t.Fatalf("CreateThing sibling: %v", err)
+	}
+	if _, err := CreateEdge(conn, sibling.ID, plan.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
+		t.Fatalf("link sibling: %v", err)
+	}
+	siblings, err := GetSiblings(conn, planChild.ID)
+	if err != nil {
+		t.Fatalf("GetSiblings: %v", err)
+	}
+	if len(siblings) != 1 || siblings[0].UpdatedBy != "alice" {
+		t.Errorf("GetSiblings[0].UpdatedBy = %q, want alice", siblings[0].UpdatedBy)
+	}
+}
+
 func updatedBy(t *testing.T, conn *sqlite.Conn, table, idCol, id string) string {
 	t.Helper()
 	var v string

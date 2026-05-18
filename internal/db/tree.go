@@ -71,7 +71,7 @@ func loadSubtree(conn *sqlite.Conn, t Thing) (*TreeNode, error) {
 // ascending. Properties and edges are attached.
 func ListRootThings(conn *sqlite.Conn) ([]Thing, error) {
 	q := `
-		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at
+		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at, t.updated_by
 		FROM things t
 		LEFT JOIN properties pp ON pp.thing_id = t.id AND pp.key = 'priority'
 		LEFT JOIN properties p  ON p.thing_id = t.id AND p.key = 'seq'

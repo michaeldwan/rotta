@@ -18,6 +18,7 @@ var thingAllowed = fieldselect.AllowSet{
 		"status":     true,
 		"created_at": true,
 		"updated_at": true,
+		"updated_by": true,
 		"properties": true,
 		"edges":      true,
 	},
@@ -69,7 +70,7 @@ func toJSONMap(v any) (map[string]any, error) {
 var canonicalKeyOrder = []string{
 	"id", "title", "status", "body",
 	"properties", "edges",
-	"created_at", "updated_at",
+	"created_at", "updated_at", "updated_by",
 	"unblocks", "children",
 	"inherited_context", "siblings",
 }

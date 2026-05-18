@@ -21,6 +21,7 @@ type Thing struct {
 	Status     string                     `json:"status"`
 	CreatedAt  string                     `json:"created_at"`
 	UpdatedAt  string                     `json:"updated_at"`
+	UpdatedBy  string                     `json:"updated_by,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	Edges      *EdgesByDirection          `json:"edges,omitempty"`
 }
@@ -82,7 +83,7 @@ func validateTitle(title string) error {
 	return nil
 }
 
-const thingColumns = "id, title, body, status, created_at, updated_at"
+const thingColumns = "id, title, body, status, created_at, updated_at, updated_by"
 
 func scanThing(stmt *sqlite.Stmt) Thing {
 	return Thing{
@@ -92,6 +93,7 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 		Status:    stmt.ColumnText(3),
 		CreatedAt: FormatMS(stmt.ColumnInt64(4)),
 		UpdatedAt: FormatMS(stmt.ColumnInt64(5)),
+		UpdatedBy: stmt.ColumnText(6),
 	}
 }
 
@@ -130,6 +132,7 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		Status:    status,
 		CreatedAt: FormatMS(nowMs),
 		UpdatedAt: FormatMS(nowMs),
+		UpdatedBy: actor,
 	}
 
 	err := WithTx(conn, func() error {

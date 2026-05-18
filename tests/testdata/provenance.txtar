@@ -15,6 +15,7 @@ stdout '"git_remote":"git@github.com:example/repo.git"'
 stdout '"worktree":'
 stdout '"cwd":'
 stdout '"created_by":"alice"'
+stdout '"updated_by":"alice"'
 
 # Override created_by via payload — explicit value wins over auto-detected.
 things new --body '{"title":"t2","properties":{"created_by":"manual-override"}}'
@@ -27,8 +28,9 @@ things new --body '{"title":"t3"}'
 stdout '"agent":"claude-code_2-1-140_agent"'
 stdout '"created_by":"claude-code_2-1-140_agent"'
 
-# THINGS_ACTOR overrides agent for created_by.
+# THINGS_ACTOR overrides agent for created_by and updated_by.
 env THINGS_ACTOR=ci-bot
 things new --body '{"title":"t4"}'
 stdout '"created_by":"ci-bot"'
+stdout '"updated_by":"ci-bot"'
 stdout '"agent":"claude-code_2-1-140_agent"'

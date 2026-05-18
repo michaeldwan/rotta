@@ -20,9 +20,11 @@ type Edge struct {
 	Reason    string `json:"reason,omitempty"`
 	CreatedAt string `json:"created_at"`
 	CreatedBy string `json:"created_by,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+	UpdatedBy string `json:"updated_by,omitempty"`
 }
 
-const edgeColumns = "source_id, target_id, type, reason, created_at, created_by"
+const edgeColumns = "source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by"
 
 func scanEdge(stmt *sqlite.Stmt) Edge {
 	return Edge{
@@ -32,6 +34,8 @@ func scanEdge(stmt *sqlite.Stmt) Edge {
 		Reason:    stmt.ColumnText(3),
 		CreatedAt: stmt.ColumnText(4),
 		CreatedBy: stmt.ColumnText(5),
+		UpdatedAt: FormatMS(stmt.ColumnInt64(6)),
+		UpdatedBy: stmt.ColumnText(7),
 	}
 }
 
@@ -46,12 +50,14 @@ type DeleteEdgeParams struct {
 	Type string `json:"type"`
 }
 
-// EdgeRef is a hydrated reference to the thing on the other end of an edge —
-// the minimum context needed to orient without a follow-up query.
+// EdgeRef is a hydrated reference to the thing on the other end of an edge,
+// plus the edge's own provenance timestamps.
 type EdgeRef struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Status string `json:"status"`
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+	UpdatedBy string `json:"updated_by,omitempty"`
 }
 
 // EdgesByDirection groups a thing's edges by direction then type.
@@ -92,13 +98,16 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 	}
 
 	nowMs := time.Now().UnixMilli()
+	actor := provenance.CurrentActor()
 	edge := Edge{
 		SourceID:  sourceID,
 		TargetID:  targetID,
 		Type:      p.Type,
 		Reason:    p.Reason,
 		CreatedAt: FormatMS(nowMs),
-		CreatedBy: provenance.CurrentActor(),
+		CreatedBy: actor,
+		UpdatedAt: FormatMS(nowMs),
+		UpdatedBy: actor,
 	}
 
 	err := WithTx(conn, func() error {
@@ -125,7 +134,7 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 			   deleted_at = NULL,
 			   deleted_by = NULL
 			 WHERE edges.deleted_at IS NOT NULL`,
-			edge.SourceID, edge.TargetID, edge.Type, edge.Reason, edge.CreatedAt, edge.CreatedBy, nowMs, edge.CreatedBy,
+			edge.SourceID, edge.TargetID, edge.Type, edge.Reason, edge.CreatedAt, edge.CreatedBy, nowMs, edge.UpdatedBy,
 		); err != nil {
 			return err
 		}
@@ -231,7 +240,8 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 	ph := strings.Join(placeholders, ", ")
 	q := `SELECT e.type, e.source_id, e.target_id,
 	             src.title, src.status,
-	             tgt.title, tgt.status
+	             tgt.title, tgt.status,
+	             e.updated_at, e.updated_by
 	      FROM edges e
 	      JOIN things src ON src.id = e.source_id
 	      JOIN things tgt ON tgt.id = e.target_id
@@ -245,6 +255,8 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 		srcStatus := stmt.ColumnText(4)
 		tgtTitle := stmt.ColumnText(5)
 		tgtStatus := stmt.ColumnText(6)
+		edgeUpdatedAt := FormatMS(stmt.ColumnInt64(7))
+		edgeUpdatedBy := stmt.ColumnText(8)
 		if t, ok := byID[srcID]; ok {
 			if t.Edges == nil {
 				t.Edges = &EdgesByDirection{}
@@ -252,7 +264,7 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 			if t.Edges.Outgoing == nil {
 				t.Edges.Outgoing = map[string][]EdgeRef{}
 			}
-			t.Edges.Outgoing[etype] = append(t.Edges.Outgoing[etype], EdgeRef{ID: tgtID, Title: tgtTitle, Status: tgtStatus})
+			t.Edges.Outgoing[etype] = append(t.Edges.Outgoing[etype], EdgeRef{ID: tgtID, Title: tgtTitle, Status: tgtStatus, UpdatedAt: edgeUpdatedAt, UpdatedBy: edgeUpdatedBy})
 		}
 		if t, ok := byID[tgtID]; ok {
 			if t.Edges == nil {
@@ -261,7 +273,7 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 			if t.Edges.Incoming == nil {
 				t.Edges.Incoming = map[string][]EdgeRef{}
 			}
-			t.Edges.Incoming[etype] = append(t.Edges.Incoming[etype], EdgeRef{ID: srcID, Title: srcTitle, Status: srcStatus})
+			t.Edges.Incoming[etype] = append(t.Edges.Incoming[etype], EdgeRef{ID: srcID, Title: srcTitle, Status: srcStatus, UpdatedAt: edgeUpdatedAt, UpdatedBy: edgeUpdatedBy})
 		}
 		return nil
 	}, args...)
@@ -273,7 +285,7 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	var things []Thing
 	err := Query(conn, `
-		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at
+		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at, t.updated_by
 		FROM things t
 		JOIN edges e ON e.source_id = t.id
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'

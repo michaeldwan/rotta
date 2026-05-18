@@ -17,6 +17,7 @@ stdout '"status":"open"'
 stdout '"properties":\{"priority":"high","type":"task"\}'
 ! stdout '"body":"some body"'
 ! stdout '"created_at"'
+! stdout '"updated_by"'
 ! stdout '"edges"'
 
 # Explicit --fields replaces the default. Asking only for id+title strips
@@ -37,6 +38,7 @@ things list --fields all
 stdout '"body":"some body"'
 stdout '"created_at"'
 stdout '"updated_at"'
+stdout '"updated_by":"test-actor"'
 
 # Unknown field names error explicitly, not silently dropped.
 ! things list --fields bogus
@@ -47,7 +49,7 @@ stderr '"code":"validation"'
 # (list intentionally leaves edges nil — see ListThings — so requesting
 # edges via list yields nothing; ready and show populate edges.)
 things ready --fields id,title,edges.outgoing
-stdout '"edges":\{"outgoing":\{"child_of":\[\{"id":"[^"]+","title":"alpha","status":"open"\}\]\}\}'
+stdout '"edges":\{"outgoing":\{"child_of":\[\{"id":"[^"]+","title":"alpha","status":"open","updated_at":"[^"]+","updated_by":"test-actor"\}\]\}\}'
 
 # ready shares the same selector machinery and supports the synthetic
 # `unblocks` field as a default and an explicit selection.
@@ -78,6 +80,7 @@ things tree $A --fields id,title
 # show defaults to full shape (it's the inspection command).
 things show $A
 stdout '"body":"some body"'
+stdout '"updated_by":"test-actor"'
 stdout '"edges"'
 
 # show --fields slims it down.

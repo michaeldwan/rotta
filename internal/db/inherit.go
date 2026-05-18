@@ -19,7 +19,7 @@ func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 		    JOIN ancestors a ON e.source_id = a.id
 		    WHERE e.type = 'child_of' AND e.deleted_at IS NULL
 		)
-		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at
+		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at, t.updated_by
 		FROM ancestors a
 		JOIN things t ON t.id = a.id
 		JOIN properties p ON p.thing_id = t.id AND p.key = 'type' AND p.value = '"plan"'
@@ -43,7 +43,7 @@ func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 func GetSiblings(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 	var siblings []Thing
 	err := Query(conn, `
-		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at
+		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at, t.updated_by
 		FROM things t
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
 		WHERE t.id IN (
