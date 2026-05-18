@@ -598,3 +598,9 @@ This is a small instance of the long-running compound-ops theme (`01krjfjexyt1h6
 
 Related: `01krjfjexyt1h6by7fsge2cpyq` (compound ops, Nth recurrence — adding this entry not because compound-ops needs another data point but because the *shape* of how this friction surfaces is new: not "too many calls" but "the calls don't compose under shell"`).
 
+---
+
+## 2026-05-18 — Dogfooding the fix: `updated_by` visible on link output immediately confirmed the change
+
+**Win.** After landing the `updated_by` fix (`01krxy8dm`), filed a followup ticket with `things new` and linked it with `things link ... --body '{"type":"relates_to"}'`. The link response immediately showed `"updated_by":"mdwan"` and `"updated_at":"..."` — the new fields were visible on the very operation that created them. This was a two-call workflow (new + link) and both outputs confirmed the fix was live without needing a separate `show`. The ticket that motivated this work was itself discovered via `things show --fields all` exposing the gap by contrast — `--fields all` returned everything *except* `updated_by`, which is exactly how a "claims to return everything" feature should surface omissions.
+
