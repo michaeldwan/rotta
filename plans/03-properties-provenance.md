@@ -1,7 +1,7 @@
 # Plan 03: Properties + provenance
 
 **Status:** ready
-**Goal:** Wire up the `properties` table end-to-end. Auto-capture provenance on `things new`. Properties flow through every `--json` input and output.
+**Goal:** Wire up the `properties` table end-to-end. Auto-capture provenance on `things new`. Properties flow through every payload (`--body`) and filter (`--filter`).
 
 ## Dependencies
 
@@ -29,7 +29,7 @@ Decisions locked in during plan revision (after plans 01/02 shipped):
 - `internal/provenance/provenance_test.go` — **new.** Inject env, assert detected map.
 - `cmd/things/new.go` — capture provenance, merge with user-supplied properties.
 - `cmd/things/list.go` — extend `parseListJSON` to accept `properties` filter.
-- `cmd/things/update.go` — `--json` help updated to mention properties (no code change beyond the doc).
+- `cmd/things/update.go` — `--body` help updated to mention properties (no code change beyond the doc).
 - `tests/testdata/*.txtar` — integration tests for provenance and property round-trip.
 
 ## Work units
@@ -160,7 +160,7 @@ User-supplied properties always win over auto-detected ones.
 ### 5. Wire properties into `show`, `list`, `update`
 
 - `show.go`: no code change — the `Thing` struct now includes properties; JSON encoding picks them up via `json:"properties,omitempty"`.
-- `update.go`: no code change beyond `--json` help text mentioning the `properties` field. The extra `UpdateParams` field flows through automatically.
+- `update.go`: no code change beyond `--body` help text mentioning the `properties` field. The extra `UpdateParams` field flows through automatically.
 - `list.go`: extend `parseListJSON` to parse a `properties` object into `ListParams.Properties`. Keep status parsing intact.
 
 ### 6. The `type` property
@@ -195,4 +195,4 @@ Testscript can set env vars per-script (`env THINGS_ACTOR=test-actor`), giving d
 - `mise run check` (vet + fmt) clean.
 - Manual: in this repo, `go run ./cmd/things new --body '{"title":"plan 03 review"}'` then `things show <prefix>` — confirm `git_remote`, `worktree`, `cwd`, `created_by` (and `agent` if running under Claude Code) appear in output.
 - `things new --body '{"title":"x","properties":{"created_by":"manual-override"}}'` — confirm `created_by` is `manual-override`, not `$USER`.
-- `things list --json '{"properties":{"type":"plan"}}'` returns only matching rows.
+- `things list --filter '{"properties":{"type":"plan"}}'` returns only matching rows.

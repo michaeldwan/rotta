@@ -10,7 +10,7 @@ import (
 )
 
 type ListCmd struct {
-	JSON   string `help:"JSON filter: {\"status\": \"open\", \"properties\": {\"type\": \"plan\"}}" optional:""`
+	Filter string `help:"JSON filter: {\"status\": \"open\", \"properties\": {\"type\": \"plan\"}}" optional:""`
 	Fields string `help:"Comma-separated dotted paths to project, or 'all' for full shape. Default is a compact set."`
 }
 
@@ -27,8 +27,8 @@ func (c *ListCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 
 	var params db.ListParams
-	if c.JSON != "" {
-		if err := parseListJSON(c.JSON, &params); err != nil {
+	if c.Filter != "" {
+		if err := parseListJSON(c.Filter, &params); err != nil {
 			return err
 		}
 	}

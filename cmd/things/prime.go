@@ -14,7 +14,7 @@ const primeHeader = `things — a structured task system for agents and humans.
 Commands:
   things new    --body '{"title": "...", "body": "...", "status": "open", "properties": {...}}'
   things show   <id> [--fields id,title,...|all]
-  things list   [--json '{"status": ["open"], "properties": {...}}'] [--fields ...]
+  things list   [--filter '{"status": ["open"], "properties": {...}}'] [--fields ...]
   things update <id> --body '{"title": "...", "status": "done", ...}'
   things link   <source> <target> --body '{"type": "child_of"}'
   things unlink <source> <target> --body '{"type": "child_of"}'
@@ -54,7 +54,7 @@ Conventions:
   - Titles must not contain control characters (tabs, newlines, null bytes, etc.). Bodies are unrestricted.
 
 Filtering:
-  - list: filters to status=open when no --json is given. Pass {"status":["open","active","done","canceled"]} to see all.
+  - list: filters to status=open when no --filter is given. Pass {"status":["open","active","done","canceled"]} to see all.
   - Property filters accept a single value or an array (any-of): {"properties":{"type":["task","bug"]}}.
 
 Defaults:

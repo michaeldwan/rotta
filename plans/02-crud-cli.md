@@ -10,7 +10,7 @@ Plan 01 (DB foundation). A ULID library (`oklog/ulid` or similar).
 ## Design decisions
 
 - **Agent-only CLI.** All output is JSON to stdout. Errors are JSON to stderr. No human formatting, no colors, no TTY detection. Human mode is a future layer.
-- **Structured JSON for all input.** Every command that accepts a payload reads JSON from `--body` (literal, `@file`, `-`, or piped stdin) or heredoc on mutations, and from `--json` on read-side filters (pending the Phase 2 migration to `--filter`). The JSON payload is the API surface.
+- **Structured JSON for all input.** Mutations take a JSON payload via `--body` (literal, `@file`, `-`, or piped stdin) or heredoc. `list` takes a JSON filter via `--filter` as a literal string. The JSON payload is the API surface.
 - **ID as positional arg, not in JSON payload.** The ID identifies the target (routing). The JSON describes the mutation (payload). Same as REST: resource in path, body in body.
 - **Properties and edges accepted in JSON schema but deferred.** The shape includes them so the contract is stable, but they're not persisted until later plans.
 
@@ -49,7 +49,7 @@ Wire into the existing kong skeleton. Four commands, each its own file under `cm
 - Returns: single thing as JSON
 - Errors: not found, ambiguous prefix
 
-**`things list [--json '{"status": "open"}']`**
+**`things list [--filter '{"status": "open"}']`**
 - Optional JSON filter. No filter = open things only.
 - `status` accepts a string or array of strings
 - Returns: NDJSON (one JSON object per line)
@@ -82,7 +82,7 @@ At this point, start tracking remaining work in things itself. Update AGENTS.md 
 
 - NDJSON vs JSON array for `list` — recommendation is NDJSON for streaming. If there's a strong reason to prefer an array, document why.
 - Error JSON shape — `{"error": "message"}` is minimal. Could include `{"error": "ambiguous_prefix", "message": "...", "candidates": ["01jx4a", "01jx4b"]}` for structured errors. Implementer's call on how rich to make it.
-- Whether `list` with no `--json` flag defaults to `{"status": "open"}` or shows everything. Recommendation: default to open only, `--all` flag (or `--json '{"status": ["open", "active", "done", "canceled"]}'`) for everything.
+- Whether `list` with no `--filter` flag defaults to `{"status": "open"}` or shows everything. Recommendation: default to open only, `--all` flag (or `--filter '{"status": ["open", "active", "done", "canceled"]}'`) for everything.
 
 ## Verification
 

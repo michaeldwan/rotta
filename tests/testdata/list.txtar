@@ -12,9 +12,9 @@ stdout '"Open task"'
 stdout '"Another open"'
 
 # List with status filter.
-things list --json '{"status": "done"}'
+things list --filter '{"status": "done"}'
 ! stdout .
 
 # Status as string (not array) works.
-things list --json '{"status": "open"}'
+things list --filter '{"status": "open"}'
 stdout '"Open task"'

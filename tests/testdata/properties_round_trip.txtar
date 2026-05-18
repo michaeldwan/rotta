@@ -11,16 +11,16 @@ stdout '"tags":\["x","y"\]'
 stdout '"created_by":"test-actor"'
 
 # Capture the new thing's ID by listing.
-things list --json '{"status":"open","properties":{"type":"task"}}'
+things list --filter '{"status":"open","properties":{"type":"task"}}'
 stdout '"title":"a"'
 
 # Update merges: add a new property, change one, leave others.
 things new --body '{"title":"b","properties":{"type":"plan"}}'
-things list --json '{"properties":{"type":"plan"}}'
+things list --filter '{"properties":{"type":"plan"}}'
 stdout '"title":"b"'
 ! stdout '"title":"a"'
 
 # Update with null deletes a key.
 things new --body '{"title":"c","properties":{"k":"v"}}'
-things list --json '{"properties":{"k":"v"}}'
+things list --filter '{"properties":{"k":"v"}}'
 stdout '"title":"c"'

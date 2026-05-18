@@ -1,14 +1,14 @@
 # Invalid status value: code=validation, field=status.
-! things list --json '{"status": "bogus"}'
+! things list --filter '{"status": "bogus"}'
 stderr '"code":"validation"'
 stderr '"field":"status"'
 
 # Status wrong type (not string or array): code=validation.
-! things list --json '{"status": 123}'
+! things list --filter '{"status": 123}'
 stderr '"code":"validation"'
 stderr '"field":"status"'
 
 # Unknown top-level key: code=invalid_json.
-! things list --json '{"tags": ["foo"]}'
+! things list --filter '{"tags": ["foo"]}'
 stderr '"code":"invalid_json"'
 stderr 'unknown field'

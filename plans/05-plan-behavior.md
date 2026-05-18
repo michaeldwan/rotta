@@ -164,7 +164,7 @@ things — a structured task system for agents and humans.
 Commands:
   things new --body '{"title": "...", "body": "...", "properties": {...}}'
   things show <id>
-  things list [--json '{"status": ["open"], "properties": {...}}']
+  things list [--filter '{"status": ["open"], "properties": {...}}']
   things update <id> --body '{"title": "...", "status": "done", ...}'
   things link <source> <target> --body '{"type": "child_of"}'
   things unlink <source> <target> --body '{"type": "child_of"}'
@@ -209,7 +209,7 @@ This is deliberately static-ish: the only dynamic part is the provenance block, 
 None requiring user input pre-build. Items deferred to plan 06+:
 
 - Exact format for project-config-driven `prime` additions.
-- Whether `next` accepts arbitrary filters (status, properties) via `--json`. For now, `--scope` is the only filter.
+- Whether `next` accepts arbitrary filters (status, properties) via `--filter`. For now, `--scope` is the only filter.
 
 ## Verification
 
