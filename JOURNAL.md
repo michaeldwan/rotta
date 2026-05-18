@@ -461,3 +461,18 @@ Two signals here:
 Contrast: with `--fields` landed, this whole exchange is `things ready --fields id,title,properties.priority,unblocks` and the output is directly readable in the response. No file persistence, no jq, no failed python detour, and I wouldn't need to remember which JSON parsers handle control chars.
 
 Related: `01krvgv4z2mg` (the fix), `01krvgrnfw` (input/output surface redesign — same theme).
+
+---
+
+## 2026-05-18 — closeout: --fields shipped in the same session the friction was logged
+
+**Win.** The unscannable-`ready` friction logged earlier today became `01krvgv4z2mg` shipped in commit `4b9b26e` — same session, journal entry → ticket lookup → implementation → done in roughly an hour. Two patterns worth protecting:
+
+1. **Journal entry surfaced a ticket I'd forgotten existed.** The friction-write itself was the prompt to grep the backlog ("is this already filed?"), and the answer was yes. Without the journal step I would have either reinvented the workaround again or filed a duplicate ticket. The capture-first-triage-later rule does the work even within a single session.
+2. **The friction's "contrast" line — `things ready --fields id,title,properties.priority,unblocks` would be one call** — became the acceptance test. After shipping, running that exact command and seeing the predicted output is the closeout: friction → ticket → fix → verified-against-the-original-prediction. The contrast line was already the eval.
+
+Also worth noting: `/simplify` caught three real issues post-implementation (precomputed rank map, baseDefaults dedupe, `MustParseDefaults`-that-can't-panic). Not journal-worthy for `things` itself — those are about review tooling — but reinforces that the dogfooding loop pairs well with code review as separate phases.
+
+**Triage practice this entry establishes:** when a friction → ticket → fix loop closes, append a closeout win entry rather than editing the original friction. The original stays as the audit trail; the closeout adds the "and here's what shipped" marker for chronological readers and reinforces what works in the loop. Do not edit old entries.
+
+Related: `01krvgv4z2mg`, commit `4b9b26e`, [previous entry] above.
