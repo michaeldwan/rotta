@@ -33,11 +33,11 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 	if scopeID != "" {
 		scopeCTE = `,
 		descendants(id) AS (
-		  SELECT source_id FROM edges WHERE target_id = ? AND type = 'child_of'
+		  SELECT source_id FROM edges WHERE target_id = ? AND type = 'child_of' AND deleted_at IS NULL
 		  UNION
 		  SELECT e.source_id FROM edges e
 		    JOIN descendants d ON e.target_id = d.id
-		    WHERE e.type = 'child_of'
+		    WHERE e.type = 'child_of' AND e.deleted_at IS NULL
 		)`
 		scopeJoin = `JOIN descendants ON descendants.id = t.id`
 		args = append(args, scopeID)
@@ -50,10 +50,10 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		  -- blocks blocked. UNION (not UNION ALL) bounds the walk; blocks
 		  -- graph is acyclic by construction.
 		  blockers(blocked, blocker) AS (
-		    SELECT e.target_id, e.source_id FROM edges e WHERE e.type = 'blocks'
+		    SELECT e.target_id, e.source_id FROM edges e WHERE e.type = 'blocks' AND e.deleted_at IS NULL
 		    UNION
 		    SELECT b.blocked, e.source_id FROM blockers b
-		      JOIN edges e ON e.target_id = b.blocker AND e.type = 'blocks'
+		      JOIN edges e ON e.target_id = b.blocker AND e.type = 'blocks' AND e.deleted_at IS NULL
 		  ),
 		  blocked_things(id) AS (
 		    SELECT DISTINCT b.blocked FROM blockers b
@@ -62,10 +62,10 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		  ),
 		  -- Ancestors via child_of (any depth).
 		  ancestors(id, ancestor) AS (
-		    SELECT source_id, target_id FROM edges WHERE type = 'child_of'
+		    SELECT source_id, target_id FROM edges WHERE type = 'child_of' AND deleted_at IS NULL
 		    UNION
 		    SELECT a.id, e.target_id FROM ancestors a
-		      JOIN edges e ON e.source_id = a.ancestor AND e.type = 'child_of'
+		      JOIN edges e ON e.source_id = a.ancestor AND e.type = 'child_of' AND e.deleted_at IS NULL
 		  ),
 		  has_active_ancestor(id) AS (
 		    SELECT DISTINCT a.id FROM ancestors a
@@ -75,14 +75,14 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		  unblocks_count(id, n) AS (
 		    SELECT e.source_id, COUNT(*) FROM edges e
 		    JOIN things bt ON bt.id = e.target_id
-		    WHERE e.type = 'blocks' AND bt.status NOT IN ('done', 'canceled')
+		    WHERE e.type = 'blocks' AND e.deleted_at IS NULL AND bt.status NOT IN ('done', 'canceled')
 		    GROUP BY e.source_id
 		  ),
 		  -- Primary parent for grouping: lowest target_id among a thing's
 		  -- child_of edges. Multi-parent ties resolve deterministically.
 		  primary_parent(id, parent) AS (
 		    SELECT source_id, MIN(target_id) FROM edges
-		    WHERE type = 'child_of' GROUP BY source_id
+		    WHERE type = 'child_of' AND deleted_at IS NULL GROUP BY source_id
 		  )` + scopeCTE + `
 		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at,
 		       COALESCE(u.n, 0)

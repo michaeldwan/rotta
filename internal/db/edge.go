@@ -152,9 +152,9 @@ func wouldCycle(conn *sqlite.Conn, sourceID, targetID, edgeType string) (bool, e
 	found := false
 	err := QueryRow(conn, `
 		WITH RECURSIVE reachable(id) AS (
-		  SELECT target_id FROM edges WHERE source_id = ? AND type = ?
+		  SELECT target_id FROM edges WHERE source_id = ? AND type = ? AND deleted_at IS NULL
 		  UNION
-		  SELECT e.target_id FROM edges e JOIN reachable r ON e.source_id = r.id WHERE e.type = ?
+		  SELECT e.target_id FROM edges e JOIN reachable r ON e.source_id = r.id WHERE e.type = ? AND e.deleted_at IS NULL
 		)
 		SELECT 1 FROM reachable WHERE id = ? LIMIT 1`,
 		func(stmt *sqlite.Stmt) error {
@@ -190,7 +190,7 @@ func assignSeqIfAbsent(conn *sqlite.Conn, sourceID, parentID string) error {
 	err = QueryRow(conn, `
 		SELECT COALESCE(MAX(CAST(p.value AS INTEGER)), 0) FROM properties p
 		JOIN edges e ON e.source_id = p.thing_id
-		WHERE e.target_id = ? AND e.type = 'child_of' AND p.key = 'seq' AND p.thing_id != ?`,
+		WHERE e.target_id = ? AND e.type = 'child_of' AND e.deleted_at IS NULL AND p.key = 'seq' AND p.thing_id != ?`,
 		func(stmt *sqlite.Stmt) error { maxSeq = stmt.ColumnInt(0); return nil },
 		parentID, sourceID,
 	)
@@ -277,7 +277,7 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 		FROM things t
 		JOIN edges e ON e.source_id = t.id
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
-		WHERE e.target_id = ? AND e.type = 'child_of'` + seqOrderBy,
+		WHERE e.target_id = ? AND e.type = 'child_of' AND e.deleted_at IS NULL`+seqOrderBy,
 		func(stmt *sqlite.Stmt) error {
 			things = append(things, scanThing(stmt))
 			return nil

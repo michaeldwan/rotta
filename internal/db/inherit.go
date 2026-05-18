@@ -13,11 +13,11 @@ func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 	var plans []Thing
 	err := Query(conn, `
 		WITH RECURSIVE ancestors(id, depth) AS (
-		  SELECT target_id, 1 FROM edges WHERE source_id = ? AND type = 'child_of'
+		  SELECT target_id, 1 FROM edges WHERE source_id = ? AND type = 'child_of' AND deleted_at IS NULL
 		  UNION ALL
 		  SELECT e.target_id, a.depth + 1 FROM edges e
 		    JOIN ancestors a ON e.source_id = a.id
-		    WHERE e.type = 'child_of'
+		    WHERE e.type = 'child_of' AND e.deleted_at IS NULL
 		)
 		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at
 		FROM ancestors a
@@ -49,11 +49,12 @@ func GetSiblings(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 		WHERE t.id IN (
 		  SELECT DISTINCT e.source_id FROM edges e
 		  WHERE e.type = 'child_of'
+		    AND e.deleted_at IS NULL
 		    AND e.source_id != ?
 		    AND e.target_id IN (
-		      SELECT target_id FROM edges WHERE source_id = ? AND type = 'child_of'
+		      SELECT target_id FROM edges WHERE source_id = ? AND type = 'child_of' AND deleted_at IS NULL
 		    )
-		)` + seqOrderBy,
+		)`+seqOrderBy,
 		func(stmt *sqlite.Stmt) error {
 			siblings = append(siblings, scanThing(stmt))
 			return nil

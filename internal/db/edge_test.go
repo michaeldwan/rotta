@@ -206,6 +206,35 @@ func TestGetChildrenOrdering(t *testing.T) {
 	}
 }
 
+func TestGetChildrenExcludesDeletedEdges(t *testing.T) {
+	_, conn := connForTest(t)
+	parent := mkThing(t, conn, "p")
+	c1 := mkThing(t, conn, "c1")
+	c2 := mkThing(t, conn, "c2")
+
+	if _, err := CreateEdge(conn, c1.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
+		t.Fatalf("link c1: %v", err)
+	}
+	if _, err := CreateEdge(conn, c2.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
+		t.Fatalf("link c2: %v", err)
+	}
+	if _, err := DeleteEdge(conn, c1.ID, parent.ID, "child_of"); err != nil {
+		t.Fatalf("unlink c1: %v", err)
+	}
+
+	got, err := GetChildren(conn, parent.ID)
+	if err != nil {
+		t.Fatalf("GetChildren: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != c2.ID {
+		ids := make([]string, len(got))
+		for i, g := range got {
+			ids[i] = g.ID
+		}
+		t.Errorf("children = %v, want [%s]", ids, c2.ID)
+	}
+}
+
 func TestGetEdgesGrouping(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")

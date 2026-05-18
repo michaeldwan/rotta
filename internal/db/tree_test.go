@@ -34,6 +34,31 @@ func TestListRootThingsExcludesChildren(t *testing.T) {
 	}
 }
 
+func TestListRootThingsTreatsUnlinkedChildAsRoot(t *testing.T) {
+	_, conn := connForTest(t)
+	parent := mkThing(t, conn, "parent")
+	child := mkThing(t, conn, "child")
+
+	if _, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	if _, err := DeleteEdge(conn, child.ID, parent.ID, "child_of"); err != nil {
+		t.Fatalf("unlink: %v", err)
+	}
+
+	roots, err := ListRootThings(conn)
+	if err != nil {
+		t.Fatalf("ListRootThings: %v", err)
+	}
+	ids := map[string]bool{}
+	for _, r := range roots {
+		ids[r.ID] = true
+	}
+	if !ids[parent.ID] || !ids[child.ID] {
+		t.Errorf("roots = %v; want parent + child both present", ids)
+	}
+}
+
 func TestListRootThingsOrderByPriority(t *testing.T) {
 	_, conn := connForTest(t)
 	low := mkThingWithProps(t, conn, "low", map[string]string{"priority": `"low"`})

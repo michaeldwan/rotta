@@ -44,3 +44,12 @@ stdout '"title":"c"'
 # Depth=2 → includes grandchildren (c1).
 things tree --depth 2 $PLAN
 stdout '"title":"c1"'
+
+# Regression: unlinking child_of must remove the child from the tree.
+things-id D new --body '{"title":"d"}'
+things link $D $PLAN --body '{"type":"child_of"}'
+things tree $PLAN
+stdout '"title":"d"'
+things unlink $D $PLAN --body '{"type":"child_of"}'
+things tree $PLAN
+! stdout '"title":"d"'
