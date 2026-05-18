@@ -9,7 +9,8 @@ import (
 )
 
 type ReadyCmd struct {
-	Scope string `help:"Restrict to descendants of this thing (ID or prefix)."`
+	Scope  string `help:"Restrict to descendants of this thing (ID or prefix)."`
+	Fields string `help:"Comma-separated dotted paths to project, or 'all' for full shape. Default is a compact set."`
 }
 
 func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
@@ -18,6 +19,11 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+
+	sel, err := resolveSelector(c.Fields, readyAllowed, readyDefaults)
+	if err != nil {
+		return err
+	}
 
 	scopeID := ""
 	if c.Scope != "" {
@@ -35,7 +41,11 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 
 	enc := json.NewEncoder(os.Stdout)
 	for i := range candidates {
-		if err := enc.Encode(candidates[i]); err != nil {
+		m, err := toJSONMap(candidates[i])
+		if err != nil {
+			return err
+		}
+		if err := enc.Encode(orderize(sel.Project(m))); err != nil {
 			return err
 		}
 	}

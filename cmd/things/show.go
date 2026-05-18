@@ -8,10 +8,16 @@ import (
 	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/fieldselect"
 )
 
+// showAllowed extends thingAllowed with the two fields show synthesizes onto
+// the response.
+var showAllowed = thingAllowed.With("inherited_context", "siblings")
+
 type ShowCmd struct {
-	ID string `arg:"" help:"Thing ID or prefix."`
+	ID     string `arg:"" help:"Thing ID or prefix."`
+	Fields string `help:"Comma-separated dotted paths to project, or 'all' (default) for full shape."`
 }
 
 type inheritedEntry struct {
@@ -39,6 +45,11 @@ func (c *ShowCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 	defer database.Put(conn)
 
+	sel, err := resolveSelector(c.Fields, showAllowed, fieldselect.Selector{All: true})
+	if err != nil {
+		return err
+	}
+
 	thing, err := db.GetThingByPrefix(conn, c.ID)
 	if err != nil {
 		return err
@@ -47,7 +58,11 @@ func (c *ShowCmd) Run(ctx context.Context, database *db.DB) error {
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(resp)
+	m, err := toJSONMap(resp)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(orderize(sel.Project(m)))
 }
 
 func buildShowResponse(conn *sqlite.Conn, thing *db.Thing) (showResponse, error) {

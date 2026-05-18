@@ -10,7 +10,8 @@ import (
 )
 
 type ListCmd struct {
-	JSON string `help:"JSON filter: {\"status\": \"open\", \"properties\": {\"type\": \"plan\"}}" optional:""`
+	JSON   string `help:"JSON filter: {\"status\": \"open\", \"properties\": {\"type\": \"plan\"}}" optional:""`
+	Fields string `help:"Comma-separated dotted paths to project, or 'all' for full shape. Default is a compact set."`
 }
 
 func (c *ListCmd) Run(ctx context.Context, database *db.DB) error {
@@ -19,6 +20,11 @@ func (c *ListCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+
+	sel, err := resolveSelector(c.Fields, thingAllowed, listDefaults)
+	if err != nil {
+		return err
+	}
 
 	var params db.ListParams
 	if c.JSON != "" {
@@ -34,7 +40,11 @@ func (c *ListCmd) Run(ctx context.Context, database *db.DB) error {
 
 	enc := json.NewEncoder(os.Stdout)
 	for _, thing := range things {
-		if err := enc.Encode(thing); err != nil {
+		m, err := toJSONMap(thing)
+		if err != nil {
+			return err
+		}
+		if err := enc.Encode(orderize(sel.Project(m))); err != nil {
 			return err
 		}
 	}

@@ -13,13 +13,13 @@ const primeHeader = `things — a structured task system for agents and humans.
 
 Commands:
   things new    --body '{"title": "...", "body": "...", "status": "open", "properties": {...}}'
-  things show   <id>
-  things list   [--json '{"status": ["open"], "properties": {...}}']
+  things show   <id> [--fields id,title,...|all]
+  things list   [--json '{"status": ["open"], "properties": {...}}'] [--fields ...]
   things update <id> --body '{"title": "...", "status": "done", ...}'
   things link   <source> <target> --body '{"type": "child_of"}'
   things unlink <source> <target> --body '{"type": "child_of"}'
-  things tree   <id> [--depth N]
-  things ready  [--scope <id>]
+  things tree   <id> [--depth N] [--fields ...]
+  things ready  [--scope <id>] [--fields ...]
 
 Input on mutations (new, update, link, unlink) — pick one source:
   --body '{json literal}'       inline
@@ -60,6 +60,18 @@ Filtering:
 Defaults:
   - new: status defaults to "open" if omitted. Can be set explicitly.
   - tree: --depth N shows N levels of children below the root. --depth 0 (default) is unlimited.
+  - list / ready / tree: output is compact by default (id, title, status, a few
+    high-signal properties, plus unblocks on ready and children on tree). No
+    body, no edge maps, no timestamps. Use --fields to opt in.
+
+Output projection (--fields):
+  - Comma-separated dotted paths. Replace the default selection.
+    --fields id,title,properties.priority,unblocks
+  - --fields all returns the full thing shape (body, all properties, edges,
+    timestamps). Use this when you'd reach for jq to expand the output.
+  - Unknown top-level fields error explicitly. Missing values (e.g. a property
+    a particular thing doesn't have) are silently omitted.
+  - show defaults to --fields all; --fields slims it down.
 
 Update semantics:
   - title, body, status: replace (omit to leave unchanged).
