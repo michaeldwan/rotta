@@ -773,3 +773,16 @@ T5's deliverable said "if the resulting status is done or canceled, message must
 The right place for "I picked interpretation B over A and here's why" is a `type:note kind:decision` linked via `addresses` to T5 — the future notes feature literally addresses this case. Today, the decision lives in three places: a code comment, the commit message, and CLAUDE.md's general "ticket is the spec" rule. That's enough but it's not navigable from the ticket itself.
 
 **Win-by-proxy:** the upcoming notes work (T7 in plan 01krz5w6es) will turn this exact friction into a one-call capture. Worth flagging this session as a "would have been a note" datapoint when the feature lands — it's a real, recent, in-the-wild example.
+
+---
+
+## 2026-05-19 — `things ready --scope` did its job; the agent bailed anyway
+
+**Friction (agent, not tool).** Session goal: implement T10 (`effective_status` field) under plan 01krz5w6es. User said "let's work on 01krz5w6es." `things ready --scope 01krz5w6es` returned five candidates in one call, each with title, status, area, priority, unblocks — enough context to pick. Instead of picking I bailed to `AskUserQuestion`. User pushed back: "what caused you to start asking me what to do vs picking it yourself? this is new-ish behavior. the first ~4 things in this plan were picked automatically and correctly in previous sessions, but the last 2-3 including this one prompted me to pick."
+
+Honest read: nothing about `things` made the pick harder. `ready --scope` was the surface specifically designed for "I'm working in plan X, what's next" and it delivered. The asking was an agent calibration drift — likely because the remaining tickets in the plan are more cross-cutting (sync, effective_status, backfill) and *feel* heavier than the earlier ones, which I misread as "needs user input." The tool returned candidates; the workflow needs the agent to use judgment, per CLAUDE.md's "no ranking is imposed; you pick based on context and judgment."
+
+The signal worth recording: this is **`things ready` quietly succeeding** — the failure was downstream of the tool. If a future refactor ever tries to add ranking, scoring, or priority-sorting to `ready` to "help agents pick," resist. The data point is that the human-readable list of 5 was already enough; the agent's own behavior is what needed correction. Defend the no-ranking contract.
+
+**Tiny adjacent win:** `things ready --scope <plan-id>` is exactly the right shape — the recurrence of [[--scope-win]] (5/18) continues to land. Without `--scope`, picking from a 70-row global `ready` would have been a real cost-benefit decision instead of a 5-row glance.
+
