@@ -131,6 +131,9 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 	if err := attachEdgesBulk(conn, things); err != nil {
 		return nil, err
 	}
+	if err := attachEffectiveStatusBulk(conn, things); err != nil {
+		return nil, err
+	}
 	for i := range candidates {
 		candidates[i].Thing = things[i]
 	}

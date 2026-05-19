@@ -12,16 +12,17 @@ import (
 // free-form, hence the Prefixes.
 var thingAllowed = fieldselect.AllowSet{
 	Top: map[string]bool{
-		"id":         true,
-		"title":      true,
-		"body":       true,
-		"status":     true,
-		"type":       true,
-		"created_at": true,
-		"updated_at": true,
-		"updated_by": true,
-		"properties": true,
-		"edges":      true,
+		"id":               true,
+		"title":            true,
+		"body":             true,
+		"status":           true,
+		"effective_status": true,
+		"type":             true,
+		"created_at":       true,
+		"updated_at":       true,
+		"updated_by":       true,
+		"properties":       true,
+		"edges":            true,
 	},
 	Prefixes: []string{"properties.", "edges."},
 }
@@ -32,9 +33,11 @@ var (
 
 	// baseDefaults is the compact field set every list-shaped command starts
 	// from. Per-command defaults extend it with their synthetic fields.
+	// effective_status is not in base because tree currently doesn't attach
+	// it on child nodes; list and ready opt in explicitly.
 	baseDefaults  = []string{"id", "title", "status", "type", "properties.priority", "properties.area"}
-	listDefaults  = fieldselect.Paths(baseDefaults...)
-	readyDefaults = fieldselect.Paths(append(append([]string{}, baseDefaults...), "unblocks")...)
+	listDefaults  = fieldselect.Paths(append(append([]string{}, baseDefaults...), "effective_status")...)
+	readyDefaults = fieldselect.Paths(append(append([]string{}, baseDefaults...), "effective_status", "unblocks")...)
 	treeDefaults  = fieldselect.Paths(append(append([]string{}, baseDefaults...), "children")...)
 )
 
@@ -69,7 +72,7 @@ func toJSONMap(v any) (map[string]any, error) {
 // canonicalKeyOrder fixes the top-level key order on output so id/title land
 // first when an agent scans NDJSON. Keys not listed sort alphabetically after.
 var canonicalKeyOrder = []string{
-	"id", "title", "status", "type", "body",
+	"id", "title", "status", "effective_status", "type", "body",
 	"properties", "edges",
 	"created_at", "updated_at", "updated_by",
 	"unblocks", "children",

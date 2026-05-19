@@ -15,17 +15,22 @@ import (
 )
 
 // Thing is a task, note, or other trackable item.
+//
+// EffectiveStatus is a derived field exposing runtime reality without
+// polluting canonical Status. Populated by show/list code paths via
+// attachEffectiveStatusBulk; empty (and omitted) otherwise.
 type Thing struct {
-	ID         string                     `json:"id"`
-	Title      string                     `json:"title"`
-	Body       string                     `json:"body"`
-	Status     string                     `json:"status"`
-	Type       string                     `json:"type"`
-	CreatedAt  string                     `json:"created_at"`
-	UpdatedAt  string                     `json:"updated_at"`
-	UpdatedBy  string                     `json:"updated_by,omitempty"`
-	Properties map[string]json.RawMessage `json:"properties,omitempty"`
-	Edges      *EdgesByDirection          `json:"edges,omitempty"`
+	ID              string                     `json:"id"`
+	Title           string                     `json:"title"`
+	Body            string                     `json:"body"`
+	Status          string                     `json:"status"`
+	EffectiveStatus string                     `json:"effective_status,omitempty"`
+	Type            string                     `json:"type"`
+	CreatedAt       string                     `json:"created_at"`
+	UpdatedAt       string                     `json:"updated_at"`
+	UpdatedBy       string                     `json:"updated_by,omitempty"`
+	Properties      map[string]json.RawMessage `json:"properties,omitempty"`
+	Edges           *EdgesByDirection          `json:"edges,omitempty"`
 }
 
 type CreateParams struct {
@@ -308,6 +313,7 @@ func GetThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
+	thing.EffectiveStatus = deriveEffectiveStatus(thing, hasOpenBlockerFromEdges(thing))
 	return thing, nil
 }
 
@@ -342,6 +348,7 @@ func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
+	thing.EffectiveStatus = deriveEffectiveStatus(thing, hasOpenBlockerFromEdges(thing))
 	return thing, nil
 }
 
@@ -413,6 +420,9 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		return nil, fmt.Errorf("list things: %w", err)
 	}
 	if err := attachPropertiesBulk(conn, things); err != nil {
+		return nil, err
+	}
+	if err := attachEffectiveStatusBulk(conn, things); err != nil {
 		return nil, err
 	}
 	return things, nil
