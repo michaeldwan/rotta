@@ -1109,4 +1109,31 @@ Worth keeping both entries because the contrast is the signal: an honest miss ca
 
 Related: prior entry above; [2026-05-18 `--fields` compactness entry] established the projection pattern that made this possible.
 
+---
+
+## 2026-05-19 — `ready` ranks under the hood but the contract says it doesn't; default output hides the rank
+
+**Friction (real tool gap, surfaced by user pushback on the two prior entries).** Re-traced why I called `show` on both candidates at all. The deeper answer wasn't "I forgot `--fields body`" — it was that both rows looked identical in the default `ready` output: same priority, same area, same unblocks count, same effective_status. With no visible differentiator, I read both bodies to *decide* between them.
+
+But the plan author already decided. `internal/db/ready.go:141` orders by `CAST(p.value AS INTEGER)` where `p.key = 'seq'` — `ready` is sorting by `properties.seq` under the hood. T11 (facets, seq=1200) came back before T14 (sync, seq=1400) because the author sequenced them that way. The implementation respects the sequencing; I just couldn't see it.
+
+Three things conflict:
+
+1. **Contract** (CLAUDE.md, commit `9a79ea2` "replace next with ready: eligibility filter, not a ranker"): *"No ranking is imposed; you pick based on context and judgment."*
+2. **Implementation** (`ready.go:141-146`): orders by primary_parent, then `seq` ascending, then `created_at`. That is a ranking.
+3. **Default fields** (`cmd/things/fields.go:38-40`): omit `seq`. The ranking signal is invisible even if the agent trusts row order.
+
+Effect: when N≥2 candidates have identical default-shown properties, the agent has no choice but to `show` each body — turning a one-call decision into N+1 calls. The previous-session shape (sync v1 plan implementation, logged 2026-05-15) hid this because `blocks` edges always left exactly one item unblocked at a time. A plan with two parallel unblocked siblings exposes it immediately.
+
+Shape of the fix: pick one of —
+- **Honor the rank, document it**: add `seq` to ready's default fields; `prime`/CLAUDE.md say "ready returns candidates in author-preferred order (seq); first row is usually correct unless context overrides." Make the visible reality match the implementation.
+- **Strip the rank**: randomize or alphabetize SQL output, drop seq from sort. Force the agent to read bodies and decide — but then `seq` becomes a dead property and authors lose the affordance.
+
+The first option matches what plan authors are already doing (encoding `seq` deliberately) and what the implementation already enforces. The contract is the thing that's out of step, not the code.
+
+Recurrence-pattern note: the prior two entries this session described downstream symptoms (re-shipping inherited_context, reflexive `show` calls). This entry is the upstream cause — `ready`'s output doesn't let the agent trust row order, so the agent fans out to `show` to differentiate. The escape hatch (`ready --fields body`) helps but doesn't address the root: when the picker can't see the picker's signal, picking becomes expensive.
+
+Related: prior two entries this date; commit `9a79ea2` (the rename that introduced the contract/implementation split); `internal/db/ready.go:141`.
+
+
 
