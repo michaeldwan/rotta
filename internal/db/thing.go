@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -135,6 +136,64 @@ func validateType(s string) error {
 	return nil
 }
 
+// Note kind enum. Notes (type=note) carry an additional compiled property
+// driving their lifecycle: questions follow the standard open→verified→done
+// flow; decisions are immutable records created at status=done.
+const (
+	NoteKindQuestion = "question"
+	NoteKindDecision = "decision"
+)
+
+var validNoteKinds = []string{NoteKindQuestion, NoteKindDecision}
+
+var validNoteKindsMsg = oxfordOr(validNoteKinds)
+
+// mergedProperties applies an UpdateParams-style merge: a JSON null in `delta`
+// removes the key, anything else overwrites. Used to compute the resulting
+// property set for validation before the write lands.
+func mergedProperties(base, delta map[string]json.RawMessage) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(base)+len(delta))
+	maps.Copy(out, base)
+	for k, v := range delta {
+		if isJSONNull(v) {
+			delete(out, k)
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// extractNoteKind returns the string kind value for type=note things. It
+// rejects missing, non-string, or out-of-enum values. Returns "" only when
+// type != note (caller decides freeform handling).
+func extractNoteKind(thingType string, props map[string]json.RawMessage) (string, error) {
+	if thingType != ThingTypeNote {
+		return "", nil
+	}
+	raw, ok := props["kind"]
+	if !ok {
+		return "", &ValidationError{
+			Field:   "properties.kind",
+			Message: fmt.Sprintf("required: must be %s", validNoteKindsMsg),
+		}
+	}
+	var kind string
+	if err := json.Unmarshal(raw, &kind); err != nil {
+		return "", &ValidationError{
+			Field:   "properties.kind",
+			Message: fmt.Sprintf("must be a string (one of %s)", validNoteKindsMsg),
+		}
+	}
+	if !slices.Contains(validNoteKinds, kind) {
+		return "", &ValidationError{
+			Field:   "properties.kind",
+			Message: fmt.Sprintf("invalid value %q (must be %s)", kind, validNoteKindsMsg),
+		}
+	}
+	return kind, nil
+}
+
 func oxfordOr(items []string) string {
 	switch len(items) {
 	case 0:
@@ -230,11 +289,27 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		return Thing{}, err
 	}
 
-	status := p.Status
-	if status == "" {
-		status = "open"
-	} else if err := validateStatus(status); err != nil {
+	noteKind, err := extractNoteKind(p.Type, p.Properties)
+	if err != nil {
 		return Thing{}, err
+	}
+
+	status := p.Status
+	switch {
+	case status == "" && noteKind == NoteKindDecision:
+		status = "done"
+	case status == "":
+		status = "open"
+	default:
+		if err := validateStatus(status); err != nil {
+			return Thing{}, err
+		}
+		if noteKind == NoteKindDecision && status != "done" {
+			return Thing{}, &ValidationError{
+				Field:   "status",
+				Message: "kind=decision notes must be created at status=done",
+			}
+		}
 	}
 	if err := validateTerminalMessage(status, p.Message); err != nil {
 		return Thing{}, err
@@ -253,7 +328,7 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		UpdatedBy: actor,
 	}
 
-	err := WithTx(conn, func() error {
+	err = WithTx(conn, func() error {
 		if err := Exec(conn,
 			"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, nowMs, nowMs, actor,
@@ -460,6 +535,30 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		before, err := GetThing(conn, thingID)
 		if err != nil {
 			return err
+		}
+
+		resultType := before.Type
+		if p.Type != nil {
+			resultType = *p.Type
+		}
+		if resultType == ThingTypeNote {
+			merged := mergedProperties(before.Properties, p.Properties)
+			noteKind, err := extractNoteKind(resultType, merged)
+			if err != nil {
+				return err
+			}
+			if noteKind == NoteKindDecision {
+				resultStatus := before.Status
+				if p.Status != nil {
+					resultStatus = *p.Status
+				}
+				if resultStatus != "done" {
+					return &ValidationError{
+						Field:   "status",
+						Message: "kind=decision notes must be at status=done",
+					}
+				}
+			}
 		}
 
 		var sets []string

@@ -11,7 +11,7 @@ things new --body '{"title":"p","type":"plan"}'
 stdout '"type":"plan"'
 things new --body '{"title":"t","type":"task"}'
 stdout '"type":"task"'
-things new --body '{"title":"n","type":"note"}'
+things new --body '{"title":"n","type":"note","properties":{"kind":"question"}}'
 stdout '"type":"note"'
 
 # Capture IDs for show / update round-trips.

@@ -474,7 +474,11 @@ func TestCreateThingAcceptsAllValidTypes(t *testing.T) {
 	_, conn := connForTest(t)
 	for _, typ := range validThingTypes {
 		t.Run(typ, func(t *testing.T) {
-			thing, err := CreateThing(conn, CreateParams{Title: "x", Type: typ})
+			p := CreateParams{Title: "x", Type: typ}
+			if typ == ThingTypeNote {
+				p.Properties = map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)}
+			}
+			thing, err := CreateThing(conn, p)
 			require.NoError(t, err)
 			assert.Equal(t, typ, thing.Type)
 
@@ -522,7 +526,11 @@ func TestCreateThingRejectsPropertiesType(t *testing.T) {
 
 func TestGetThingIncludesType(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeNote})
+	created, err := CreateThing(conn, CreateParams{
+		Title:      "x",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
 	require.NoError(t, err)
 	got, err := GetThing(conn, created.ID)
 	require.NoError(t, err)
@@ -693,4 +701,235 @@ func TestUpdateNonTerminalSkipsMessageRule(t *testing.T) {
 	active := "active"
 	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &active})
 	require.NoError(t, err)
+}
+
+// --- note kind validation (T7) ---
+
+func TestCreateNoteQuestionDefaultsOpen(t *testing.T) {
+	_, conn := connForTest(t)
+	got, err := CreateThing(conn, CreateParams{
+		Title:      "q",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "open", got.Status)
+	assert.Equal(t, "note", got.Type)
+}
+
+func TestCreateNoteDecisionWithMessage(t *testing.T) {
+	_, conn := connForTest(t)
+	got, err := CreateThing(conn, CreateParams{
+		Title:      "d",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
+		Message:    "chose X",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "done", got.Status, "decisions default to status=done")
+}
+
+func TestCreateNoteDecisionWithoutMessageRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title:      "d",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "message", ve.Field)
+}
+
+func TestCreateNoteDecisionWithOpenRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title:      "d",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
+		Status:     "open",
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "status", ve.Field)
+	assert.Contains(t, ve.Message, "decision")
+}
+
+func TestCreateNoteWithoutKindRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{Title: "n", Type: ThingTypeNote})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.kind", ve.Field)
+	assert.Contains(t, ve.Message, "question")
+	assert.Contains(t, ve.Message, "decision")
+}
+
+func TestCreateNoteWithInvalidKindRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title:      "n",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"frob"`)},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.kind", ve.Field)
+}
+
+func TestCreateNonNoteKindUnconstrained(t *testing.T) {
+	_, conn := connForTest(t)
+	got, err := CreateThing(conn, CreateParams{
+		Title:      "x",
+		Type:       ThingTypeTask,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"whatever"`)},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, `"whatever"`, string(got.Properties["kind"]))
+}
+
+func TestQuestionLifecycle(t *testing.T) {
+	_, conn := connForTest(t)
+	q, err := CreateThing(conn, CreateParams{
+		Title:      "q",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "open", q.Status)
+
+	verified := "verified"
+	_, err = UpdateThing(conn, q.ID, UpdateParams{Status: &verified})
+	require.NoError(t, err)
+
+	done := "done"
+	got, err := UpdateThing(conn, q.ID, UpdateParams{Status: &done, Message: "answered: yes"})
+	require.NoError(t, err)
+	assert.Equal(t, "done", got.Status)
+}
+
+func TestUpdateNoteToInvalidKindRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	q, err := CreateThing(conn, CreateParams{
+		Title:      "q",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+
+	_, err = UpdateThing(conn, q.ID, UpdateParams{
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"frob"`)},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.kind", ve.Field)
+}
+
+func TestUpdateChangingTypeToNoteRequiresKind(t *testing.T) {
+	_, conn := connForTest(t)
+	task, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask})
+	require.NoError(t, err)
+
+	note := ThingTypeNote
+	_, err = UpdateThing(conn, task.ID, UpdateParams{Type: &note})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.kind", ve.Field)
+
+	// Supplying kind alongside the type change succeeds.
+	_, err = UpdateThing(conn, task.ID, UpdateParams{
+		Type:       &note,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+}
+
+func TestCreateNoteDecisionWithCanceledRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title:      "d",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
+		Status:     "canceled",
+		Message:    "n/a",
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "status", ve.Field)
+	assert.Contains(t, ve.Message, "decision")
+}
+
+func TestUpdateNoteKindDeletionRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	q, err := CreateThing(conn, CreateParams{
+		Title:      "q",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+
+	_, err = UpdateThing(conn, q.ID, UpdateParams{
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`null`)},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.kind", ve.Field)
+	assert.Contains(t, ve.Message, "required")
+}
+
+func TestCreateNoteKindRejectsNonString(t *testing.T) {
+	cases := map[string]string{
+		"number": `123`,
+		"bool":   `true`,
+		"array":  `["question"]`,
+		"object": `{}`,
+		"null":   `null`,
+	}
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, conn := connForTest(t)
+			_, err := CreateThing(conn, CreateParams{
+				Title:      "n",
+				Type:       ThingTypeNote,
+				Properties: map[string]json.RawMessage{"kind": json.RawMessage(raw)},
+			})
+			var ve *ValidationError
+			require.ErrorAs(t, err, &ve)
+			assert.Equal(t, "properties.kind", ve.Field)
+		})
+	}
+}
+
+func TestUpdateDecisionToNonDoneRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	d, err := CreateThing(conn, CreateParams{
+		Title:      "d",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
+		Message:    "chose X",
+	})
+	require.NoError(t, err)
+
+	active := "active"
+	_, err = UpdateThing(conn, d.ID, UpdateParams{Status: &active})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "status", ve.Field)
+}
+
+func TestUpdatePromoteToDecisionAtOpenRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	q, err := CreateThing(conn, CreateParams{
+		Title:      "n",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+
+	_, err = UpdateThing(conn, q.ID, UpdateParams{
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "status", ve.Field)
 }
