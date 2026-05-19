@@ -685,3 +685,23 @@ Adjacent in shape to the 5/18 "ticket cited a code pattern that didn't exist" en
 Filing this as a journal entry rather than a ticket because it's plan-authoring discipline, not a tool feature — but if it hits a third time, the `plan-review` skill should grow this check.
 
 Related: `01krz69bjkevw65kxm77n6vyvt` (T6, where this surfaced), `01krz69bjm762j2nr6c7ngpe4c` (sibling that actually owns --message).
+
+---
+
+## 2026-05-19 — `verified` is a dead-letter queue: name reads wrong, no surface, no nudge
+
+**Friction.** Two tickets sat in `verified` until the user manually noticed and asked me to mark them done. T3 (`01krz69bjkevw65kxm72wvmbj2`) had been verified across sessions; T6 (`01krz69bjkevw65kxm77n6vyvt`) I just flipped to verified myself after `/review` passed. Both stayed there with no signal that anything was waiting — no `things ready` entry, no nudge at session-end, no inclusion in default `list` output. The user prompted, I batched both into `done` in one call, end of story. But the workflow that the `verified` state was supposed to enable (doer claims completion → confirmer reviews → done) failed silently in both directions: the agent doesn't know to remind, the confirmer can't find the queue.
+
+Three compounding shapes here, and I think it's worth disentangling them because each one suggests a different fix.
+
+**1. The name fights the spec.** Per the design, `verified` means "the doer has flagged this as ready for verification" — *passive pending*. English-default reading is *passive completed* — "this has been verified, it's basically done." Every reader's intuition collides with the spec on first read. I named the column `verified` in T3 without flagging that the name was load-bearing in the wrong direction. `awaiting_verification` names the *next action* and the misread vanishes. This is the cheapest fix and probably the highest leverage one — names propagate.
+
+**2. No confirmer surface.** `things ready` returns work for the next *doer*. There is no equivalent queue for the *confirmer*. Nothing in the default `list` output highlights verified items. The bug-pattern here is the same as 5/18's `--scope` win in reverse: `--scope` made "what should I do next?" a one-call query for the doer role; there's no one-call query for the confirmer role. Two roles, one surface — that's the asymmetry. The fast-follow `01krz6cbp781cgc03vnkg3t8a2` (`effective_status: awaiting_user`) already noticed the same shape from a different angle (questions awaiting answers). The convergence is obvious in hindsight; I missed it when planning the spine.
+
+**3. No nudge in the agent loop.** After I flipped T6 to verified, I had no signal to do anything further. Arguably correct — the whole point of the state is that the *next action* belongs to a different actor — but in practice this just means the work disappears. The plan-authoring + ticket-implementation flows don't have a convention for "summarize verified items at session-end so the human can confirm or push back." This is the workflow-instruction side of the fix; the primitive change won't help on its own.
+
+Filed `01ks0cjjc78efrx7nq6v1ba5nf` as a bug report (problem, not spec — per the report-vs-implementation convention). Linked off the plan via `blocks` (fast-follow shape) and `relates_to` to the two adjacent fast-follows it should converge with. User is manually nudging at session-end until the implementation lands; that's exactly the muscle-memory workaround `CLAUDE.md` says is the wrong fix, which is why the ticket exists.
+
+Bigger meta-point worth recording: this is the **first state I added to the schema that has a workflow contract attached** (the two-actor handoff), and the workflow part wasn't designed at the same time as the primitive. The state went in clean; the surface to use it never followed. Lesson for future status/edge-type additions: **if the new primitive requires a different actor or role to act on it, you also owe a surface that finds it.** Otherwise it's a dead letter waiting to happen. Worth a `plan-authoring` or `plan-review` check: "every new status value should answer the question 'how does the next actor find these?'"
+
+Related: `01ks0cjjc78efrx7nq6v1ba5nf` (filed report), `01krz6cbp781cgc03vnkg3t8a2` (`awaiting_user` fast-follow it should converge with), `01krz6cbp8agebke74kkrpvmh4` (verified→done gating, orthogonal but adjacent), `01krz69bjkevw65kxm72wvmbj2` + `01krz69bjkevw65kxm77n6vyvt` (the two that dead-lettered).
