@@ -97,14 +97,29 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 	}
 }
 
-// FormatMS renders an epoch-ms timestamp as a canonical ISO8601 ms string
-// ("2006-01-02T15:04:05.000Z", 24 chars, UTC, always 3 ms digits). Returns
-// "" for 0 — used as the empty sentinel.
+// isoMS is the canonical timestamp format used across the DB layer: 24 chars,
+// UTC, always 3 ms digits. Round-trips losslessly with epoch-ms integers.
+const isoMS = "2006-01-02T15:04:05.000Z"
+
+// FormatMS renders an epoch-ms timestamp as a canonical ISO8601 ms string.
+// Returns "" for 0 — used as the empty sentinel.
 func FormatMS(ms int64) string {
 	if ms == 0 {
 		return ""
 	}
-	return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z")
+	return time.UnixMilli(ms).UTC().Format(isoMS)
+}
+
+// ParseMS is the inverse of FormatMS. Empty string parses to 0.
+func ParseMS(s string) (int64, error) {
+	if s == "" {
+		return 0, nil
+	}
+	t, err := time.Parse(isoMS, s)
+	if err != nil {
+		return 0, err
+	}
+	return t.UnixMilli(), nil
 }
 
 // CreateThing inserts a new thing. Status defaults to "open".
