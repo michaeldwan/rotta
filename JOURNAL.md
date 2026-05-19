@@ -1080,3 +1080,18 @@ The miss: I should have run `things list --filter '{"properties":{"area":["testi
 This isn't a tool gap — `things list` filters are right there and cheap. It's an agent posture problem: "user said file a ticket" got executed without the implicit "check first if it exists" that a careful collaborator would add. The fix is in the prompt, not the code: before filing a new ticket, search.
 
 **Mild tool angle worth noting:** `things ready` exposing the duplicate happened to surface this because both tickets were ready-eligible. If the existing ticket had been buried under a plan, the duplicate would have shipped unnoticed. A `things new` that does a fuzzy title-overlap check and warns ("looks similar to: <id>") would catch this class of error proactively. Maybe a feature, maybe out of scope — flagging.
+
+---
+
+## 2026-05-19 — `inherited_context` is great on the first `show`, noisy on the second
+
+**Friction (inverse of a known win).** Handed plan `01krz5w6es`, ran `things ready --scope <plan>` and got two candidates. Then ran `things show A; things show B` to read both specs and pick one. Both responses re-shipped the full plan body (~7KB of motivation + decisions + scope) as `inherited_context`. By the second `show`, the plan body was in context three times: once from any earlier `things show <plan>` and now once per child. The differentiating content between the two tasks — their distinct bodies and edge maps — was a small fraction of what I read.
+
+Contrast with the existing wins logged on 2026-05-15 and 2026-05-18: `inherited_context` is load-bearing on the *first* `show` of a child, because the plan framing arrives unasked. The cost shows up on the *Nth* `show` when comparing siblings or sweeping a plan — same body, N times. For an agent that already showed the plan a few calls earlier, it's pure tax.
+
+Shape of the fix (sketching, not filing): a `--no-inherit` flag, or confirm `--fields` already covers it by omitting `inherited_context` from the projection. Default stays as-is — single-call orientation wins on the cold path. The escape hatch is for the hot path of comparing siblings under a plan I've already loaded.
+
+Worth flagging as the inverse of the load-bearing-win: every "context arrives without asking" surface needs a "context I already have, please don't repeat it" counterpart, or the win becomes a tax as soon as the agent's working set spans more than one child.
+
+Related: [2026-05-15 inheritance entry], [2026-05-18 `inherited_context` entry], [2026-05-18 single-call orientation entry].
+
