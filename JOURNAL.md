@@ -877,3 +877,48 @@ Cheaper convention-only version (try first): plan body declares the mapping at t
 
 Related: [[--scope-win]] (the scope flag is the right shape for "operate within a plan"; refs are the right shape for "talk about specific children of that plan").
 
+
+---
+
+## 2026-05-19 — Implementing T7 surfaced that `kind` is a compiled property living in `properties`
+
+**Observation worth a design fix.** While implementing T7 (note kind validation), reviewed the resulting shape and noticed: `kind` is enforced as a compiled enum that drives lifecycle (question → standard, decision → must be done with message), yet it lives in the `properties` table as freeform JSON. This is asymmetric with `type`, which got promoted to a top-level column in T2 specifically because it had compiled-enum semantics.
+
+The review caught a real downstream effect: my first implementation of UpdateThing only validated kind shape but didn't enforce the decision-must-be-done invariant. Two procedural call sites (CreateThing, UpdateThing) had to redundantly know the same rule. The validation isn't load-bearing at the DB layer — a direct `INSERT INTO properties` (sync replay, future bulk import) bypasses it entirely.
+
+Filed as issue `01ks0x8gnvn`. Proposed direction: a single sparse `subtype` (or `class`, or `kind`, name TBD) column on `things`, per-type-validated. Note's subtype enum is `question | decision`; other types' subtypes are nullable in v1. Collapses three asymmetries:
+- type vs kind (both compiled, both spine).
+- The multi-call-site procedural validation problem (one column, one validator).
+- The future story for issue/task subkinds (bug/feature/spike under issue, etc.).
+
+The plan body called `kind` a "compiled enum" but didn't escalate the storage decision. Plan-review (2026-05-18) caught the `type` placement question and forced a top-level resolution. It didn't catch the symmetric question for `kind`. Interesting failure mode — once one compiled enum got fixed to spine, the next one slipped through with the same intent but a different storage. Worth noting for future plan-review passes: when a plan introduces a second compiled enum, explicitly compare its placement to the first.
+
+**Meta-point: T7 ships as planned with kind-in-properties.** The decision was to land what's specced and file the follow-up rather than mid-flight rescope. This is exactly the "current implementation gets us unblocked but needs followup to be done properly" pattern — and it's not what `relates_to` means. See the separate observation about edge-type vocabulary.
+
+---
+
+## 2026-05-19 — `relates_to` is doing too much work; we need an edge type for "requires followup"
+
+**Friction / Missing primitive.** Filed issue `01ks0x8gnvn` (kind-in-properties) and reached for an edge type linking it to plan `01krz5w6es`. Picked `relates_to`. Wrong shape, but nothing else fit:
+
+- `blocks` — false. The plan ships fine without this work.
+- `addresses` — false. The plan doesn't address this issue; the issue is a side-effect *of* the plan.
+- `supersedes` — false. Nothing's being replaced.
+- `child_of` — false. The issue isn't part of the plan's scope; it's the consequence of accepting the plan's scope.
+- `relates_to` — used, but only because it's the catch-all. The link is real; the semantic is lost.
+
+The missing concept: **"this work proceeds, knowing that it will require X to be done properly later."** It's a debt link. The current implementation is correct *given the spec*, but the spec itself is a compromise we're aware of.
+
+This is a real recurring shape. Every "ship the easy thing, file the followup" decision in this project will want to surface this link. Today the followup ticket exists in isolation; the reader of the original work has no signal that it was *known-incomplete*. A reader landing on plan `01krz5w6es` six months from now won't see that we shipped kind-in-properties *deliberately*, with the design debt documented, unless they hunt through `relates_to` and read body prose.
+
+Candidate names for the edge type: `incurs_debt`, `defers_to`, `compromised_by`, `needs_followup`, `requires`, `to_be_completed_by`. None feel obviously right. The shape:
+
+- Direction: from the work-that-shipped → to the followup-ticket. "Plan X incurs debt that issue Y will pay down."
+- Inverse-view name on the followup: `pays_down`, `completes`, `addresses_debt_of`.
+- Different from `blocks` (debt isn't a blocker; the source shipped) and from `addresses` (addresses points motivation → plan; debt points plan → known-gap).
+
+The deeper observation: edge types are turning into a vocabulary that has to express *why* a link exists, not just *that* it exists. `relates_to` is the bucket where all the unnamed semantics pile up — same failure mode as `tag` properties before facets.
+
+Worth a deliberate pass at the edge-type catalog before too many `relates_to` links accumulate and the meanings ossify into "well, that's how we link X to Y." A facet-style "declared edge types with tool affordances" idea probably applies.
+
+Related: [[01ks0x8gnvn]] (the issue this was filed against, demonstrating the missing edge type in action).
