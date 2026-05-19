@@ -1,13 +1,18 @@
 // Package git is the v1 sync engine: git transport with NDJSON wire format.
 //
-// The codec converts between a SQLite DB and four canonical files:
+// The codec converts between a SQLite DB and six canonical files:
 //
-//	things.ndjson      properties.ndjson      edges.ndjson      meta.json
+//	things.ndjson      properties.ndjson      edges.ndjson
+//	changes.ndjson     facets.ndjson          meta.json
 //
 // All NDJSON rows are byte-deterministic: sorted by PK, fixed key order per
 // table, ISO8601 ms timestamps, NULL keys omitted, no internal whitespace,
 // final newline. Two machines holding the same logical state produce
 // byte-identical output — the golden-file test in codec_test.go locks that in.
+//
+// changes.ndjson carries the append-only audit trail; it merges by ID
+// (insert-if-missing, never overwrite). facets.ndjson carries spine-key
+// declarations and merges LWW on key, same rule as properties/edges.
 package git
 
 import (
@@ -42,12 +47,14 @@ var (
 	thingsKeys     = []string{"id", "updated_at", "updated_by", "title", "body", "status", "type", "created_at"}
 	propertiesKeys = []string{"thing_id", "key", "updated_at", "updated_by", "deleted_at", "deleted_by", "value"}
 	edgesKeys      = []string{"source_id", "target_id", "type", "updated_at", "updated_by", "deleted_at", "deleted_by", "reason", "created_at", "created_by"}
+	changesKeys    = []string{"id", "created_at", "subject_kind", "thing_id", "edge_source_id", "edge_target_id", "edge_type", "actor", "op", "diff", "message", "context"}
+	facetsKeys     = []string{"key", "updated_at", "updated_by", "deleted_at", "deleted_by", "multi_value", "auto_populate", "created_at"}
 )
 
 // Files is the in-memory result of an export.
 type Files struct {
-	Things, Properties, Edges []byte
-	Meta                      []byte
+	Things, Properties, Edges, Changes, Facets []byte
+	Meta                                       []byte
 }
 
 // Export reads the DB and produces the four wire files. actorID is recorded
@@ -75,9 +82,19 @@ func Export(ctx context.Context, database *db.DB, actorID, exportedAt string) (*
 		edgesKeys, scanEdgesRow); err != nil {
 		return nil, fmt.Errorf("export edges: %w", err)
 	}
+	if f.Changes, err = exportTable(conn,
+		`SELECT id, created_at, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type, actor, op, diff, message, context FROM changes ORDER BY created_at, id`,
+		changesKeys, scanChangesRow); err != nil {
+		return nil, fmt.Errorf("export changes: %w", err)
+	}
+	if f.Facets, err = exportTable(conn,
+		`SELECT key, multi_value, auto_populate, created_at, updated_at, updated_by, deleted_at, deleted_by FROM facets ORDER BY key`,
+		facetsKeys, scanFacetsRow); err != nil {
+		return nil, fmt.Errorf("export facets: %w", err)
+	}
 	_ = exportedAt
 	_ = actorID
-	meta := Meta{SchemaVersion: 2}
+	meta := Meta{SchemaVersion: 3}
 	mb, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return nil, err
@@ -201,6 +218,42 @@ func scanPropertiesRow(stmt *sqlite.Stmt) map[string]any {
 	return row
 }
 
+func scanChangesRow(stmt *sqlite.Stmt) map[string]any {
+	row := map[string]any{
+		"id":             stmt.ColumnText(0),
+		"created_at":     db.FormatMS(stmt.ColumnInt64(1)),
+		"subject_kind":   stmt.ColumnText(2),
+		"thing_id":       textOrNil(stmt, 3),
+		"edge_source_id": textOrNil(stmt, 4),
+		"edge_target_id": textOrNil(stmt, 5),
+		"edge_type":      textOrNil(stmt, 6),
+		"actor":          stmt.ColumnText(7),
+		"op":             stmt.ColumnText(8),
+		"diff":           json.RawMessage(stmt.ColumnText(9)),
+		"context":        json.RawMessage(stmt.ColumnText(11)),
+	}
+	if msg := stmt.ColumnText(10); msg != "" {
+		row["message"] = msg
+	}
+	return row
+}
+
+func scanFacetsRow(stmt *sqlite.Stmt) map[string]any {
+	row := map[string]any{
+		"key":         stmt.ColumnText(0),
+		"multi_value": stmt.ColumnInt64(1) != 0,
+		"created_at":  db.FormatMS(stmt.ColumnInt64(3)),
+		"updated_at":  db.FormatMS(stmt.ColumnInt64(4)),
+		"updated_by":  stmt.ColumnText(5),
+		"deleted_at":  msStringOrNil(stmt, 6),
+		"deleted_by":  textOrNil(stmt, 7),
+	}
+	if ap := stmt.ColumnText(2); ap != "" {
+		row["auto_populate"] = ap
+	}
+	return row
+}
+
 func scanEdgesRow(stmt *sqlite.Stmt) map[string]any {
 	return map[string]any{
 		"source_id":  stmt.ColumnText(0),
@@ -236,6 +289,12 @@ func Import(ctx context.Context, database *db.DB, files *Files) error {
 		}
 		if err := importTable(conn, files.Edges, "edges", edgesKeys, insertEdgeRow); err != nil {
 			return fmt.Errorf("import edges: %w", err)
+		}
+		if err := importTable(conn, files.Changes, "changes", changesKeys, insertChangeRow); err != nil {
+			return fmt.Errorf("import changes: %w", err)
+		}
+		if err := importTable(conn, files.Facets, "facets", facetsKeys, insertFacetRow); err != nil {
+			return fmt.Errorf("import facets: %w", err)
 		}
 		return nil
 	})
@@ -390,7 +449,85 @@ func insertEdgeRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {
 		updatedMs, strField(row, "updated_by"), deletedMs, optStrField(row, "deleted_by"))
 }
 
-// WriteFiles writes the four wire files into dir.
+func insertChangeRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {
+	createdMs, err := msField(row, "created_at")
+	if err != nil {
+		return err
+	}
+	diff := row["diff"]
+	if len(diff) == 0 {
+		diff = json.RawMessage(`{}`)
+	}
+	ctxRaw := row["context"]
+	if len(ctxRaw) == 0 {
+		ctxRaw = json.RawMessage(`{}`)
+	}
+	subjectKind := strField(row, "subject_kind")
+	var thingArg, srcArg, tgtArg, typeArg any
+	switch subjectKind {
+	case "thing":
+		thingArg = strField(row, "thing_id")
+	case "edge":
+		srcArg = strField(row, "edge_source_id")
+		tgtArg = strField(row, "edge_target_id")
+		typeArg = strField(row, "edge_type")
+	}
+	// Insert-if-missing. Changes are immutable: an ID that already exists
+	// locally is the same row we already have.
+	return db.Exec(conn,
+		`INSERT INTO changes
+		   (id, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type, actor, op, diff, message, context, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO NOTHING`,
+		strField(row, "id"), subjectKind, thingArg, srcArg, tgtArg, typeArg,
+		strField(row, "actor"), strField(row, "op"), string(diff),
+		strField(row, "message"), string(ctxRaw), createdMs,
+	)
+}
+
+func insertFacetRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {
+	createdMs, err := msField(row, "created_at")
+	if err != nil {
+		return err
+	}
+	updatedMs, err := msField(row, "updated_at")
+	if err != nil {
+		return err
+	}
+	deletedMs, err := optMSField(row, "deleted_at")
+	if err != nil {
+		return err
+	}
+	multi := 0
+	if v, ok := row["multi_value"]; ok {
+		var b bool
+		if err := json.Unmarshal(v, &b); err != nil {
+			return fmt.Errorf("multi_value: %w", err)
+		}
+		if b {
+			multi = 1
+		}
+	}
+	auto := optStrField(row, "auto_populate")
+	// Import targets a freshly-migrated DB whose facets table is pre-seeded.
+	// On collision the wire row wins — it carries the authoritative LWW
+	// timestamps and tombstones from the source machine.
+	return db.Exec(conn,
+		`INSERT INTO facets (key, multi_value, auto_populate, created_at, updated_at, updated_by, deleted_at, deleted_by)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET
+		   multi_value   = excluded.multi_value,
+		   auto_populate = excluded.auto_populate,
+		   created_at    = excluded.created_at,
+		   updated_at    = excluded.updated_at,
+		   updated_by    = excluded.updated_by,
+		   deleted_at    = excluded.deleted_at,
+		   deleted_by    = excluded.deleted_by`,
+		strField(row, "key"), multi, auto, createdMs, updatedMs,
+		strField(row, "updated_by"), deletedMs, optStrField(row, "deleted_by"))
+}
+
+// WriteFiles writes the six wire files into dir.
 func (f *Files) WriteFiles(dir string) error {
 	for _, e := range []struct {
 		name string
@@ -399,6 +536,8 @@ func (f *Files) WriteFiles(dir string) error {
 		{"things.ndjson", f.Things},
 		{"properties.ndjson", f.Properties},
 		{"edges.ndjson", f.Edges},
+		{"changes.ndjson", f.Changes},
+		{"facets.ndjson", f.Facets},
 		{"meta.json", f.Meta},
 	} {
 		if err := os.WriteFile(dir+"/"+e.name, e.data, 0o644); err != nil {

@@ -96,6 +96,12 @@ func TestEnginePushThenPullRoundTrip(t *testing.T) {
 	if string(fa.Edges) != string(fb.Edges) {
 		t.Errorf("edges differ")
 	}
+	if string(fa.Changes) != string(fb.Changes) {
+		t.Errorf("changes differ:\n%s\n---\n%s", fa.Changes, fb.Changes)
+	}
+	if string(fa.Facets) != string(fb.Facets) {
+		t.Errorf("facets differ:\n%s\n---\n%s", fa.Facets, fb.Facets)
+	}
 }
 
 func TestEnginePushIdempotent(t *testing.T) {
