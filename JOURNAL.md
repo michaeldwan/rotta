@@ -786,3 +786,70 @@ The signal worth recording: this is **`things ready` quietly succeeding** — th
 
 **Tiny adjacent win:** `things ready --scope <plan-id>` is exactly the right shape — the recurrence of [[--scope-win]] (5/18) continues to land. Without `--scope`, picking from a 70-row global `ready` would have been a real cost-benefit decision instead of a 5-row glance.
 
+---
+
+## 2026-05-19 — Flat 15-leaf plan produced 4 half-built slices
+
+**Friction.** Plan `01krz5w6es` (notes + changes + types + facets + spine) has 15 leaf tickets as a flat sibling list. Halfway through implementation: every schema ticket landed (T1-T4), some behavior tickets landed (T5, T6, T10), but none of the user-visible commands (`things log`, `things facets`) and none of the migration polish (T9 backfill) or docs (T15). Four half-built vertical slices instead of one or two finished ones.
+
+The plan body *describes* the slices in prose ("audit trail," "type system," "facets," etc.) but the work surface is flat — every leaf is a sibling under one plan with uniform `seq:1000` and similar `priority:high`. Agents picked by `effective_status=ready` + `priority` + small-and-clear, which systematically rewards the schema layer of each slice and defers the heavier visible-surface work. The dep graph is invisible unless you read all 15 titles and the body and infer it. `things ready --scope` returns everything actionable in the plan — no signal about which subset hangs together as a shippable chunk.
+
+**Feature want / process want:** when a plan has ≥3 visibly distinct verticals or ≥~8-10 leaves, slice it. The mechanic is already there — things are a tree via `child_of`. Don't invent a new concept; just use depth: parent plan → slice containers → leaf tickets. `things ready --scope <slice>` then means "next thing in the slice I'm working" and finishing a slice ships something demoable. plan-authoring should challenge over the threshold; plan-review should flag it.
+
+Open question: what `type` goes on the slice container?
+- `type=plan` for slices — already excluded from `ready`, body inherits to children (slice-level design context goes here), uses existing affordances. Lower-risk default.
+- `type=task` for slices — principled (a tree is a tree, type doesn't change with position) but needs a new rule: "a task with open child_of predecessors isn't directly actionable" (T13's logic generalized from plans to any node). Implies dropping the plan/task distinction over time.
+
+Default to `type=plan` for slice containers until we hit friction with nested-plan ergonomics; revisit then.
+
+Counter-consideration: depth adds navigation cost. Threshold matters — probably "3+ coherent groups" rather than "always tree." For a 5-ticket plan, flat is fine.
+
+Related: connects to [[--scope-win]] — `--scope` works, but it only helps if the structure under it is shaped for slicing.
+
+---
+
+## 2026-05-19 — Author's confidence gradient is lost between authoring and execution
+
+**Friction / Feature want.** Same plan `01krz5w6es`: plan-authoring agent said the early tickets (T1-T5) were tight and well-scoped, but the later ones had more unknowns. That signal exists *only* in the authoring conversation. The implementer reading `things show` sees N tickets at `status=open` with no indication of which the author was confident about and which were strawmen.
+
+Information loss across the author/implementer boundary. The agents are jumping around partly because, from the work surface, every ticket looks equally "ready" — there's no first-class way to express "this is solid, just go" vs. "this is a sketch, expect to push back."
+
+**Feature shape (pushing back on the obvious 1-5 score):**
+
+Numeric scales fake objectivity, collapse in practice (everything becomes 3 or 5), and don't tell the implementer *what* is fuzzy. Three named buckets read more honestly:
+
+- `readiness: ready` — execute without further input (default; don't burden confident authors).
+- `readiness: scoped` — well-defined shape, expect surprises at the edges.
+- `readiness: draft` — strawman, needs scoping before executing.
+
+Coupled to behavior or it decays:
+- `things ready` defaults to `readiness != draft`, with opt-in to see strawmen.
+- `things show` surfaces linked open questions prominently.
+- plan-review checks that the author marked fuzzy ones honestly (counter-pressure against inflation).
+
+But the deeper move is **first-class question notes**. A scalar only says "fuzzy"; it doesn't say *what's* fuzzy. The upcoming notes feature (`type=note kind=question`) already gives us the vocabulary — file the specific unknowns as questions linked to the leaf. The implementer then sees "this task has 2 open questions" and can either resolve them or escalate. Any task with open questions can't be `ready` by definition.
+
+If we only do one of these: question notes carry more signal than the scalar. If we do both: the scalar primes posture at-a-glance, the questions carry the content.
+
+Risk to flag: implementers may refuse anything below `ready`, collapsing the work surface to only fully-scoped tasks — exactly the pathology we're already seeing. Counter: that bias already exists implicitly; surfacing it is better than hiding it.
+
+Composes with the subplans observation above — subplans group, readiness expresses confidence within a group.
+
+---
+
+## 2026-05-19 — Mid-plan review found three clarifications the implementer would have hit
+
+**Win + reinforcement.** Paused halfway through plan `01krz5w6es` to re-read the 8 open tickets for ambiguity before continuing. Found three real issues:
+
+1. **T8 staleness**: ticket said "in `004_types.sql` or 007_scope_backfill.sql — pick the simpler one" but 004 has already shipped and is immutable. The choice was already collapsed; the ticket hadn't caught up.
+2. **T11 conflation**: ticket emphasized "non-note things NOT included" but didn't disambiguate that *edge change events* for those things still appear (they're audit rows, not note content). An implementer reading "not included" would have over-filtered.
+3. **T11 de-dup gap**: didn't say what happens when a note is linked to the target via multiple edges. Implicit answer (once), but worth pinning.
+
+None of these would have *blocked* an implementer, but each would have cost 10-30 minutes of "let me re-read the plan, grep, maybe ask." Fixed all three with a single update each, took five minutes.
+
+The meta-point: this review pass is exactly what the [[readiness signal]] proposal (and [[question notes]]) would systematize. Today it required a human prompt ("check the plan for ambiguity") and an agent walking all 8 ticket bodies. If the author had marked T8 and T11 as `readiness: scoped` (not `ready`) when filing, future agents would know to read carefully before starting; if they had filed open `kind=question` notes against the ambiguous spots ("Q: does linking a non-note task surface a change row?"), the friction would already be visible at `things show`.
+
+Two data points worth noting:
+- Staleness is a real failure mode: ticket bodies reference migration files / function names / sibling tickets that change underneath them as the plan executes. The longer a plan sits open, the more its leaf tickets rot.
+- Plan-review on the plan body caught five blockers up front. It did not catch ticket-body-level ambiguities, because the leaves were treated as well-scoped once the plan was approved. Worth considering whether plan-review should sweep the leaves too, or whether a separate "ticket-review" pass should run closer to pickup time.
+
