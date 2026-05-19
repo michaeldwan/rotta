@@ -1030,3 +1030,33 @@ Also telling: the user's own framing ("verified or done limbo") collapses the tw
 Bonus friction this session: `things show 01krz69bjr` errored on ambiguous prefix between two IDs sharing 10 chars — a reminder that ID prefixes minted in the same millisecond collide far more than intuition suggests. Not the main issue, but worth noting that the user-prefix workflow has its own paper cuts.
 
 Related: [[01ks0cjjc78efrx7nq6v1ba5nf]] (the report — now backed by three recurrences in three consecutive sessions).
+
+## 2026-05-19 — heredoc stdin bleeds across `&&` into the next `things` invocation
+
+**Friction.** I chained `git commit -m "$(cat <<'EOF' ... EOF)" && things update <id> --body '{...}'` in a single Bash call. The commit succeeded. The `things update` then failed with `"payload flag has a literal value and stdin is piped: pick one source"`. The heredoc was consumed by the subshell that produced the commit message; by the time `things update` ran, stdin should have been the terminal again — but `things`' "is stdin piped" check (probably `isatty(0)` or similar) returned "piped" anyway in this shell context.
+
+So the implicit-stdin convenience that makes `things new <<'JSON' ... JSON` ergonomic on its own becomes a tripwire when `things` is the second command in a chain that earlier consumed a heredoc. The user has to either:
+- run the commands separately (what I ended up doing), or
+- explicitly redirect `things` from `/dev/null` to defeat the piped-stdin detection, or
+- always pass `--body` and never rely on implicit stdin (defeats the ergonomic).
+
+Possible shapes for the fix:
+- **Tighten the "stdin is piped" heuristic.** If `--body` is supplied with a literal value, ignore stdin entirely. Right now the explicit `--body 'literal'` is rejected if anything also appears on stdin — but in the chained case nothing was *intended* to be on stdin, the shell just left it in a state that looks piped. Erroring on the literal-vs-implicit collision is the right call when stdin actually carries data; here it's a false positive.
+- **Or: when `--body` is a literal and stdin is piped but empty (or only whitespace), accept the literal silently.** The two-sources-of-truth concern is about *conflicting* data, not about a stdin pipe that happens to be open.
+- **Or: prefer `--body` over stdin always, and warn (not error) when both are present.** Loses some strictness but matches user expectation better.
+
+The underlying friction is that the strictness rule was designed for the "user passes a payload twice" mistake, but it's now firing on the "shell left stdin in a weird state" case, which is much more common in agent flows that chain heredocs.
+
+Bonus observation: when this first hit me I caught it on the second try by simply not chaining. Cheap workaround. But the *correct* fix is in the tool — the chain pattern is going to keep recurring in agent muscle memory because heredoc + chain is the natural shape for "commit and update ticket atomically."
+
+## 2026-05-19 — workflow rules belong in the repo, not in per-agent memory
+
+**Friction (meta).** User flagged twice in one session that I was reaching for the wrong shelf. First time: I caught myself saying "worth flagging" / "worth a journal entry" instead of just appending — the announcement-without-action failure mode. My fix was to update my per-project memory (`~/.claude/projects/.../memory/feedback_journal_capture.md`). Second redirect from the user: *"not in your memory, in the journal here. this tool should be used across machines and coding agents."*
+
+The point is structural. **Memory is private to one agent on one machine.** It survives across this user's Claude Code sessions on this laptop, and that's it. A different agent (Codex, Cursor, Gemini, a teammate's Claude), a different machine, a fresh checkout, or a sub-agent spawned in a worktree — none of them see it. So rules about how to *use* `things` and the journal that belong in the project's shared workflow get lost the moment the workflow moves off-machine.
+
+The fix was easy once named: the rule lives in `.claude/skills/journal/SKILL.md` (in this repo, version-controlled), not in agent memory. The skill file is the canonical "how to journal in this project" doc that travels with the code.
+
+The deeper lesson for `things` as a project: **anything an agent learns about how to use this tool should land in the repo if it generalizes across agents.** Memory is for *this user's preferences* (their email, what they're focused on this week, that they're a senior eng who wants terse responses), not for *project conventions* (how to write a `things` ticket, when to use verified vs done, how to capture in JOURNAL.md). The two are easy to conflate because both are "things the agent learned" — but the first is local context, the second is shared documentation.
+
+This is also a quiet signal about where `things` itself is missing. Skills are the shared layer for *workflow rules*; CLAUDE.md is the shared layer for *codebase facts*; the journal is the shared layer for *evolving observations*. But there's no shared layer for *"how a particular agent role should approach this project"* — that's the thing that currently leaks into per-agent memory and disappears when the agent changes. A future `things`-shaped feature might be: roles and role-config as things, so the guidance is version-controlled and traveling with the project. The deferred ticket `01krz6d3xr89zhtn8ztnb8s8f6` (role-driven state config) gestures at this; this entry is recurrence evidence that the role surface is broader than just state machines.
