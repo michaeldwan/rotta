@@ -976,3 +976,25 @@ The rule that forced this — message required on terminal status — was origin
 The contrast that makes this clear: terminal-message-required is the *only* required string field on a transition. Title is optional, body is optional, even type can be inherited. The deliberate asymmetry says "if you're closing this out, tell the next reader what closing it out means." That's exactly the friction that produces good audit trails.
 
 Worth defending against the "evaluate terminal-only message rule" ticket [[01ks0faemc]] (whose framing is "keep, expand, or narrow"). Lived experience this session: keep, and consider expanding to any verified→done transition explicitly. Don't narrow.
+
+---
+
+## 2026-05-19 — `verified` state confusion, second recurrence — "if you commit it it's done"
+
+**Friction. Second session in a row.** After landing T8 (scope auto-populate) in commit `0cc7ec3`, I marked the ticket `verified` and reported it as "awaiting your confirmation to land it as `done`." User pushed back: *"it's done. if you commit it it's done."*
+
+This is the exact same friction as the prior session ([[01ks0cjjc78efrx7nq6v1ba5nf]]) — the verified state is unclear about when it's the right next step. Last session it was "two tickets sitting in verified with no surface, user had to ask." This session it was the inverse: I flipped to verified when the user's workflow expected `done` directly, because the commit IS the verification. Same root cause: **`verified` doesn't have a clear trigger condition that an agent can apply consistently.**
+
+When IS verified the right state? My implicit model going in: "always, when the work is complete but a human hasn't blessed it." User's model: "only when there's a separate confirmer in the loop and the commit alone isn't sufficient evidence." Both are defensible readings of the spec language ("doer believes the work is complete and is asking for confirmation"). The spec doesn't say *who's asking* or *when asking is appropriate vs. just landing it*.
+
+My first instinct after the pushback was to save a memory: "in solo flows, go straight to done." User caught it: that's exactly the [[no-persistent-workarounds]] anti-pattern — codifying a workaround into agent muscle memory removes the pressure to fix the tool. Memory deleted; this journal entry is the fix.
+
+The existing ticket frames verified-dead-letter as a discoverability problem (no queue surfaces verified items). This recurrence reveals a second axis: **a transition-trigger problem.** The agent doesn't know whether the user expects verified-as-handoff or done-as-completion. Possible shapes for the implementation ticket:
+
+- **Make the transition explicit per-project.** A config (or a property on the plan / on the actor) declaring "this workflow uses verified handoff" vs. "this workflow lands at done." Solo dogfooding projects → done. Team projects with reviewers → verified.
+- **Drop verified entirely for solo cases.** If no confirmer role exists, the state has no consumer. The fast-follow ticket about `acceptance criteria + verified→done gating` ([[01krz6cbp8agebke74kkrpvmh4]]) assumes verified is meaningful — but maybe only when there's a configured confirmer.
+- **Make the doer declare which terminal state they're aiming for at commit time.** `things update <id> --landed-as done` vs. `--landed-as verified`, with the choice driven by repo/role config, not agent guesswork.
+
+The verified state is currently doing too many jobs: "I think this is done" (assertion), "please confirm" (request), "this needs review" (queue marker). The implementation ticket should pick one or split it.
+
+Related: [[01ks0cjjc78efrx7nq6v1ba5nf]] (the existing report — this entry is recurrence evidence, second session running).
