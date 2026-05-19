@@ -1095,3 +1095,18 @@ Worth flagging as the inverse of the load-bearing-win: every "context arrives wi
 
 Related: [2026-05-15 inheritance entry], [2026-05-18 `inherited_context` entry], [2026-05-18 single-call orientation entry].
 
+---
+
+## 2026-05-19 — correction: the sibling-compare friction was agent reflex, not a tool gap
+
+**Friction (self-correction of prior entry).** Re-tested after the user pushed back. `things ready --scope <plan> --fields id,title,body,unblocks` returns both candidate bodies in one call with no `inherited_context` dump. The friction I logged in the prior entry was real, but the *cause* was wrong: I reached for `things show A; things show B` reflexively, when the list-shaped command already had a `--fields body` escape hatch that solves the compare-siblings case in one call with zero plan-body duplication.
+
+The right rule, for future agents: **`show` is for "I want the full context on one ticket" (edges, inheritance, siblings). For comparing or sweeping N tickets, project `body` onto `ready` or `list` with `--fields`.** `show`'s job is to be heavy on a single target; the list commands are the lightweight read surface, and `--fields body` makes them adequate for picking work.
+
+Re-grading the prior entry: the *observation* (inherited_context is a tax on the Nth call) still holds in principle — if I genuinely need `show` on each sibling, I do pay the duplicate-plan-body cost. But the *common case* of comparing siblings already has a one-call answer. Filing a `--no-inherit` flag on `show` would be solving the wrong friction; the actual gap, if any, is agent posture — defaulting to `show` for a job `ready --fields` does better.
+
+Worth keeping both entries because the contrast is the signal: an honest miss caught by a user question, and the lesson is that the tool's compact-by-default + `--fields` opt-in design is more capable than I treated it. Refactors that fragment that — making `--fields` not accept `body`, or making `list`/`ready` skip per-row body — would regress this.
+
+Related: prior entry above; [2026-05-18 `--fields` compactness entry] established the projection pattern that made this possible.
+
+
