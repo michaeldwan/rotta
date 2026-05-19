@@ -705,3 +705,19 @@ Filed `01ks0cjjc78efrx7nq6v1ba5nf` as a bug report (problem, not spec — per th
 Bigger meta-point worth recording: this is the **first state I added to the schema that has a workflow contract attached** (the two-actor handoff), and the workflow part wasn't designed at the same time as the primitive. The state went in clean; the surface to use it never followed. Lesson for future status/edge-type additions: **if the new primitive requires a different actor or role to act on it, you also owe a surface that finds it.** Otherwise it's a dead letter waiting to happen. Worth a `plan-authoring` or `plan-review` check: "every new status value should answer the question 'how does the next actor find these?'"
 
 Related: `01ks0cjjc78efrx7nq6v1ba5nf` (filed report), `01krz6cbp781cgc03vnkg3t8a2` (`awaiting_user` fast-follow it should converge with), `01krz6cbp8agebke74kkrpvmh4` (verified→done gating, orthogonal but adjacent), `01krz69bjkevw65kxm72wvmbj2` + `01krz69bjkevw65kxm77n6vyvt` (the two that dead-lettered).
+
+---
+
+## 2026-05-19 — ticket-as-spec is the right default, except when /review finds a defect in the spec
+
+**Friction (mine, with `things` as the medium).** Implementing T4 (`01krz69bjkevw65kxm73tfjyf4`, facets table). The ticket spec listed exact columns: `key, multi_value, auto_populate, created_at, updated_at, updated_by`. No `deleted_at`/`deleted_by`. Same ticket *also* said "T14 can sync this table LWW on `key`." Those two clauses are incompatible — without soft-delete columns, `UndeclareFacet` does a hard DELETE that loses to peer machines' pre-delete `updated_at` and the row resurrects on sync. The `/review` correctness pass caught this and labeled it `blocker`.
+
+My instinct on first synthesis: file a follow-up ticket, ship the code matching the spec verbatim. Reasoning came from `CLAUDE.md`: "the ticket is the spec... if anything's ambiguous, that's a spec bug — flag it and update the ticket. Don't relitigate the design in chat." User pushed back ("why not fix soft delete now so sync works as expected") and the fix took ten minutes including the resurrection test.
+
+The CLAUDE.md rule is right for *ambiguity* — don't guess at things the spec didn't decide. It's the wrong rule for *defects* surfaced by review — a sync correctness gap isn't ambiguity. I conflated the two and almost shipped a known-broken row to land within ticket scope. The cost of *not* fixing it now: a separate ticket, a separate migration, another sync-bug session, and N peer machines silently resurrecting facets in the meantime.
+
+Distinction worth codifying somewhere — maybe in CLAUDE.md, maybe in `plan-review` skill criteria: **the ticket is the spec, except when a `/review`-grade defect crosses ticket boundaries (sync, schema, security). Then the spec amends in-place and the implementation matches the amendment.** The audit trail in the ticket body (which I did add: a "Soft-delete columns added during implementation, not in the original spec, because…" note) is enough to preserve the why.
+
+`things` worked well here for the amendment: the body field captured the deviation in one update, the report→implementation pattern wasn't needed because the spec was small enough to amend inline rather than supersede. Worth noting as a win — the heredoc-stdin update with the full new body was one call, no quoting tax.
+
+**Tiny friction:** `things update <id> --body @-` returned `open -: open -: no such file or directory` (path open of literal `-`). The supported stdin form is `--body -` *or* piping with no flag; `@-` is neither. Error doubles "open -" oddly. Not worth a ticket on its own — typing it twice would also have caught it.

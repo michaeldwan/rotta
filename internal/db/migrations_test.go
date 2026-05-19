@@ -239,3 +239,84 @@ func TestMigration004TypeColumn(t *testing.T) {
 		assert.NotEqual(t, "legacy-plan", r.ID, "transitional dual-filter should exclude the legacy plan from ready")
 	}
 }
+
+// TestMigration006Facets opens at schema 005, populates a thing + property +
+// edge, then applies 006 and asserts row counts preserved and the four seed
+// facets are present with the correct shape.
+func TestMigration006Facets(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		b, err := migrationFiles.ReadFile("migrations/" + name)
+		require.NoError(t, err)
+		return string(b)
+	}
+	migrations := []string{
+		read("001_initial_schema.sql"),
+		read("002_sync_foundations.sql"),
+		read("003_changes.sql"),
+		read("004_types.sql"),
+		read("005_status_addresses.sql"),
+	}
+	opts := make([]*sqlitemigration.MigrationOptions, len(migrations))
+	opts[1] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
+
+	path := filepath.Join(t.TempDir(), "test.db")
+	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{
+		Migrations:       migrations,
+		MigrationOptions: opts,
+	}, sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
+
+	ctx := context.Background()
+	conn, err := pool.Get(ctx)
+	require.NoError(t, err)
+
+	const tsMs = int64(1735689600000)
+	mustExec := func(q string, args ...any) {
+		t.Helper()
+		require.NoError(t, sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}))
+	}
+	mustExec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, ?, '', 'open', 'task', ?, ?, 'legacy')",
+		"thing-a", "A", tsMs, tsMs)
+	mustExec("INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, 'area', '\"sync\"', ?, 'legacy')",
+		"thing-a", tsMs)
+	pool.Put(conn)
+	pool.Close()
+
+	// Apply all migrations including 006.
+	db, err := Open(path)
+	require.NoError(t, err)
+	defer db.Close()
+	conn, err = db.Conn(ctx)
+	require.NoError(t, err)
+	defer db.Put(conn)
+
+	assertCount := func(table string, want int) {
+		t.Helper()
+		var got int
+		require.NoError(t, QueryRow(conn, "SELECT COUNT(*) FROM "+table, func(stmt *sqlite.Stmt) error {
+			got = int(stmt.ColumnInt64(0))
+			return nil
+		}))
+		assert.Equal(t, want, got, "count(%s)", table)
+	}
+	assertCount("things", 1)
+	assertCount("properties", 1)
+	assertCount("facets", 4)
+
+	facets, err := ListFacets(conn)
+	require.NoError(t, err)
+	require.Len(t, facets, 4)
+
+	byKey := map[string]Facet{}
+	for _, f := range facets {
+		byKey[f.Key] = f
+	}
+	zero := FormatMS(0)
+	assert.Equal(t, zero, byKey["scope"].CreatedAt)
+	assert.True(t, byKey["scope"].MultiValue)
+	assert.Equal(t, "provenance", byKey["scope"].AutoPopulate)
+	assert.Equal(t, "seed", byKey["scope"].UpdatedBy)
+	assert.False(t, byKey["area"].MultiValue)
+	assert.False(t, byKey["priority"].MultiValue)
+	assert.False(t, byKey["type"].MultiValue)
+}
