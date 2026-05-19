@@ -613,3 +613,43 @@ Related: `01krjfjexyt1h6by7fsge2cpyq` (compound ops, Nth recurrence — adding t
 The remaining friction is not body input anymore; it's graph assembly. I still had to manually copy IDs from `new` output into the bulk `link` payload. Compound create+link would be the next big compression for plan authoring, but the I/O overhaul changed the experience from "too painful to do often" to "batchable and tolerable." Protect bulk NDJSON under future mutation refactors.
 
 Related: `01kryfkjq5dr8zk413eft2vfka` (event-log plan), `01krjfjexyt1h6by7fsge2cpyq` (compound ops).
+
+---
+
+## 2026-05-18 — `--body @file.json` treats pretty-printed single objects as NDJSON
+
+**Friction.** Wrote a long plan body to `/tmp/plan-parent.json` as a standard pretty-printed JSON object (multi-line, indented). Ran `things new --body @/tmp/plan-parent.json`. Got ~10 per-line errors: `invalid JSON: unexpected EOF` for the opening `{`, `cannot unmarshal string into Go value of type db.CreateParams` for each property line, and so on. The parser treated every line of the file as a separate NDJSON object.
+
+The mental model collision: for a human/agent, "write the body to a file, point `--body` at it" is the natural way to handle long content. For the tool, `--body @file` means "this file is an NDJSON stream" — which is correct for bulk operations but unexpected when the file is one object. Worked around with `jq -c . file.json > file.ndjson`. Now I know; next agent won't.
+
+The ergonomic fix would be: detect whether the file's first line is a complete JSON value. If yes and there's only one top-level value in the file, treat as singular. Else NDJSON. Or simpler: accept pretty-printed JSON-array `[{...}]` form as bulk, and treat any single-object file as singular regardless of formatting.
+
+---
+
+## 2026-05-18 — `things tree --fields` strips children by default
+
+**Friction.** Verified my freshly-filed plan with `things tree <id> --depth 2 --fields id,title,properties.type,properties.priority`. Got back the parent thing only — no `children` array. Re-ran without `--fields` and the children appeared. Re-read `prime` to confirm: `--fields` is a strict replacement of the default projection, and for `tree`, the default includes `children` while my explicit list didn't.
+
+This is technically documented behavior, but for `tree` specifically it's surprising — the entire purpose of the command is hierarchy. Stripping children via projection turns `tree` into a slightly fancier `show`. The fix shape: either `children` should be implicit on `tree` regardless of `--fields`, or `--fields` should compose additively for tree's structural fields. The latter is more general; the former is friendlier.
+
+Lost about a minute of "wait, did the child_of edges not actually land?" debugging before re-reading the docs. Cheap, but cheap-and-stupid friction is worth fixing because it teaches new agents to distrust their own tool.
+
+---
+
+## 2026-05-18 — Plan body inheritance held up under 15-child load
+
+**Win.** Reinforces `2026-05-18 — inherited_context on show is doing real work`, but at a new scale. Filed a 15-child plan; each ticket body is ~30 lines because it can lean on the 100+ line plan body that will be `inherited_context` when an implementing agent runs `things show <ticket-id>`. Without inheritance, every ticket would need ~5× the prose to re-establish vocabulary (`type` enum, `kind` semantics, `addresses` direction, `effective_status` derivation rules). That cost would either bloat tickets into unreadable walls of duplicated context, or push the design into a separate `docs/` markdown file that the plan and tickets all point at — the same `plans/*.md` dogfooding gap journaled on 2026-05-17.
+
+The load-bearing property: tickets read top-down. An agent picks up T7 via `things ready`, sees the ticket's motivation in ~3 lines, then sees the full plan context as `inherited_context` without asking. The cost of capture for the *plan author* is one body; the value of capture for the *implementer* is N bodies. Protect this under refactors. Specifically: any future change to `show`/`tree` that defaults to *not* hydrating inherited_context would silently destroy this ergonomic.
+
+---
+
+## 2026-05-18 — Edge `reason` field is write-only from `things show`
+
+**Feature want.** Linked the new spine plan to the old event-log plan with `things link <new> <old> --body '{"type":"supersedes","reason":"Reshaped scope: notes-as-things, separate changes table, ..."}'`. The reason captured *why* the supersession happened — exactly the kind of context a future reader would want when they land on the old plan and wonder what happened to it.
+
+But `things show <old-plan>` doesn't surface the reason. The edges output shows `{"id":"...","title":"...","status":"...","updated_at":"...","updated_by":"..."}` per linked thing — no `reason`. To see why I superseded the old plan, a future agent would have to know that edges have a `reason` field, then query it separately. Almost nobody will know.
+
+Intent shape: "show me the relationship's own metadata, not just the linked thing." Could be a `--fields all` thing (probably already includes it; should verify). Could be that show's default edge projection should always include reason when non-empty. Could be a `things edges <id>` command for "tell me about the edges, not the things." Any of these would surface the context I just spent effort capturing.
+
+Currently the reason field is the most thoughtful place to leave a note for a future reader, and the tool actively hides it. That's the inversion worth fixing.
