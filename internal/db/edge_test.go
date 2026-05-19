@@ -13,7 +13,10 @@ import (
 
 func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: title})
+	// Default body keeps the thing out of effective_status=unscoped so ready
+	// tests can rely on it being a viable candidate. Tests that care about
+	// unscoped behavior call CreateThing directly.
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: title, Body: title + " body"})
 	require.NoErrorf(t, err, "CreateThing(%s)", title)
 	return thing
 }

@@ -14,6 +14,9 @@ const (
 	EffectiveStatusUnscoped = "unscoped"
 )
 
+// Keep ready_things in internal/db/ready.go in sync with the rules below;
+// the CTE encodes the same predicate in SQL.
+//
 // deriveEffectiveStatus applies the v1 derivation rules.
 //
 // First match wins:

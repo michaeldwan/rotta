@@ -4,20 +4,27 @@ env CLAUDECODE=
 
 # Build a plan with three children.
 things-id PLAN new --body '{"title":"plan","body":"plan body","type":"plan"}'
-things-id A new --body '{"title":"first","type":"task"}'
-things-id B new --body '{"title":"second","type":"task"}'
-things-id C new --body '{"title":"third","type":"task"}'
+things-id A new --body '{"title":"first","body":"a body","type":"task"}'
+things-id B new --body '{"title":"second","body":"b body","type":"task"}'
+things-id C new --body '{"title":"third","body":"c body","type":"task"}'
 
 things link $A $PLAN --body '{"type":"child_of"}'
 things link $B $PLAN --body '{"type":"child_of"}'
 things link $C $PLAN --body '{"type":"child_of"}'
 
-# Within scope: all three children are ready, in seq order.
+# Globally (no scope): the plan is the root, descendants collapse.
+things ready
+stdout '"title":"plan"'
+! stdout '"title":"first"'
+! stdout '"title":"second"'
+! stdout '"title":"third"'
+
+# Within scope: the plan is excluded (scope root) and the three children
+# become the in-scope roots, in seq order.
 things ready --scope $PLAN
 stdout '"title":"first".*"unblocks":0'
 stdout '"title":"second"'
 stdout '"title":"third"'
-# Plan itself is type=plan and must not appear.
 ! stdout '"title":"plan"'
 
 # c blocks a → a drops out; b and c remain. unblocks(c) becomes 1.
@@ -34,12 +41,12 @@ stdout '"title":"first"'
 stdout '"title":"second"'
 ! stdout '"title":"third"'
 
-# Set b active → b stays ready (active is eligible). Then make b parent of a
-# new thing → that descendant must be excluded.
+# Set b active → b stays a candidate. Then make b parent of a new thing
+# → the descendant is collapsed under b (roots-only).
 things update $B --body '{"status":"active"}'
-things-id D new --body '{"title":"under-active","type":"task"}'
+things-id D new --body '{"title":"under-active","body":"d body","type":"task"}'
 things link $D $B --body '{"type":"child_of"}'
-things ready
+things ready --scope $PLAN
 stdout '"title":"second"'
 ! stdout '"title":"under-active"'
 

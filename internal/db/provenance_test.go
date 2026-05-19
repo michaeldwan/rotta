@@ -21,7 +21,7 @@ func TestProvenanceStampedOnAllWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateThing parent: %v", err)
 	}
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "child"})
+	child, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "child", Body: "child body"})
 	if err != nil {
 		t.Fatalf("CreateThing child: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	}
 
 	// --- Edge: Create and read via struct ---
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "child"})
+	child, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "child", Body: "child body"})
 	if err != nil {
 		t.Fatalf("CreateThing child: %v", err)
 	}
@@ -182,21 +182,27 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	}
 
 	// --- ListReady (scanThing + extra column path) ---
+	// Use a standalone ready thing — child is collapsed beneath its parent
+	// under the roots-only rule, so it would not appear here.
+	orphan, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "orphan", Body: "orphan body"})
+	if err != nil {
+		t.Fatalf("CreateThing orphan: %v", err)
+	}
 	ready, err := ListReady(conn, "")
 	if err != nil {
 		t.Fatalf("ListReady: %v", err)
 	}
 	found := false
 	for _, r := range ready {
-		if r.ID == child.ID {
+		if r.ID == orphan.ID {
 			found = true
 			if r.UpdatedBy != "alice" {
-				t.Errorf("ListReady child.UpdatedBy = %q, want alice", r.UpdatedBy)
+				t.Errorf("ListReady orphan.UpdatedBy = %q, want alice", r.UpdatedBy)
 			}
 		}
 	}
 	if !found {
-		t.Error("child not found in ListReady output")
+		t.Error("orphan not found in ListReady output")
 	}
 
 	// --- ListRootThings (scanThing path) ---
