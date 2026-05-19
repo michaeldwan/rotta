@@ -952,3 +952,27 @@ This is a quiet design observation: `fieldselect`'s shape (project on a generic 
 Contrast: in a markdown-only world this would have been either (a) a TODO comment buried in the new file, (b) a "while I'm here" yak-shave that exploded the scope of the log PR, or (c) lost entirely because the user moved on. Filed-as-issue means it's discoverable via `things ready` and carries the full motivation a future implementer needs.
 
 The mechanic that made it cheap: single heredoc, no intermediate scratch file, no JSON-quoting tax. This is the [[journal-capture]] muscle applied to bug reports — capture is cheap enough that *not* capturing is the more expensive option.
+
+---
+
+## 2026-05-19 — `inherited_context` on `things show` paid for itself the first time
+
+**Win to defend.** Implementing T8 (scope auto-populate). Started with `things show <task-id>`, and the response already carried `inherited_context: [{plan body...}]`. The parent plan body was right there — I didn't make a second call to fetch it, didn't have to remember which plan ID this task hung off of, didn't risk drifting from the canonical motivation while coding. The reading-list in the task body cited specific files; the plan body in inherited_context gave the *why* those files mattered. Both available from one call.
+
+Contrast: in a markdown-only project, working from a child ticket means opening the ticket file, scanning for "see plan X", grepping for plan X, opening that, then context-switching back. Three files, three reads, and the linkage relies on the author having written "see plan X" — which they often don't. `child_of` + inheritance makes the linkage structural, and `show` makes consumption a one-step operation.
+
+This is the kind of ergonomic that's invisible when it works and would be obvious-in-hindsight if removed. Worth defending against future refactors that try to slim `show` output or make inheritance opt-in via a flag — the default behavior IS the value.
+
+Related: [[plan-files-in-repo]] is the *anti-pattern* this replaced; inherited_context is what we got instead.
+
+---
+
+## 2026-05-19 — `message` on terminal transition becomes the de-facto "what shipped" line
+
+**Win.** Marked T8 verified with `things update <id> --body '{"status":"verified","message":"deriveScope in CreateThing normalizes caller scope ... migration 007 backfills legacy string-shaped values. Caller properties map is defensively cloned. Unit + migration + integration tests cover the done-when bullets."}'`. The message is the load-bearing artifact: it tells the human reviewer (and any future agent) *what landed*, in the doer's own words, without forcing them to diff the implementation against the spec.
+
+The rule that forced this — message required on terminal status — was originally framed as audit-trail discipline ("don't lose provenance on done/canceled"). It turns out to do something better: it pushes a self-review at exactly the moment when the doer still has the full picture in their head. Without the rule, status flips to verified silently and the "what changed since the ticket body" gap stays open. With it, every verified/done thing carries a one-paragraph PR-message-equivalent that lives next to the work.
+
+The contrast that makes this clear: terminal-message-required is the *only* required string field on a transition. Title is optional, body is optional, even type can be inherited. The deliberate asymmetry says "if you're closing this out, tell the next reader what closing it out means." That's exactly the friction that produces good audit trails.
+
+Worth defending against the "evaluate terminal-only message rule" ticket [[01ks0faemc]] (whose framing is "keep, expand, or narrow"). Lived experience this session: keep, and consider expanding to any verified→done transition explicitly. Don't narrow.
