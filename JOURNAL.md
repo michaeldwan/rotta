@@ -651,3 +651,37 @@ Related: `01krvgv4z2mg` (the original `--fields` shipping work, which is excelle
 What this is really about: plan authors writing tickets reach for "mirror the existing X pattern" as a shortcut to avoid re-specifying surface details. When the cited pattern is real, that's a great compression. When the cited pattern is *aspirational* (the author was thinking of how it *should* work, not how it does), the implementing agent eats a 5-minute spelunk and then a judgment call the ticket didn't expect them to make. Hard to prevent at the tool level — this is a plan-authoring discipline issue — but worth noting that `plan-review` could check "every code reference in a ticket actually exists." That's a concrete affordance: grep the cited file/symbol from the ticket body during review and flag misses.
 
 Related: `01krz69bjkevw65kxm72wvmbj2` (T3, where this surfaced).
+
+---
+
+## 2026-05-19 — Second leaf of the same plan shipped without questions, this time across four files
+
+**Win.** User said "let's work on 01krz5w6es" again. Same two-call onboarding as 5/18 (show plan, `ready --scope`), picked T6 (auto-record changes), shipped a 4-file diff: `auto_change.go` (new), `thing.go` (CreateThing/UpdateThing), `edge.go` (CreateEdge/DeleteEdge), `provenance.go` (Context capture). Zero clarification round-trips again. The interesting reinforcement for the locked-decisions pattern is that T6 was *not* the clean-migration shape T1 was — it touched five subsystems and had exactly the kind of detail surface that usually generates clarifications (diff JSON shape for create vs update vs link vs unlink, whether `create` is in scope, where `--message` lives, what context capture means, what counts as "failed mutation").
+
+The plan body's "Decisions resolved post-review" section had pre-answered four of those five (create coverage, message-at-create, message-as-two-sources-of-truth, backfill heuristic). The fifth — `--message` CLI flag plumbing — turned out to belong to the sibling ticket, which the review caught and called out as out-of-scope rather than a gap. So the data point is: **the locked-decisions pattern survives non-trivial implementation, not just one-shot migrations.** Worth defending as a plan-authoring convention going forward.
+
+Related: `01krz5w6es` (plan), `01krz69bjkevw65kxm77n6vyvt` (T6, verified), commit `68abd99`.
+
+---
+
+## 2026-05-19 — User-initiated /review caught a class of issue /simplify alone would miss
+
+**Win.** User explicitly asked "run a review once your first pass implementing is done." Ran `/review` after first pass; the multi-agent fan-out (correctness, tests, idioms+simplify, intent-fidelity) produced 7 should-fixes I applied in-place: a dead helper (`rawOrNull` — `json.RawMessage(nil)` already marshals to `null`), two near-duplicate builders that collapsed into one (`buildLinkDiff`/`buildUnlinkDiff` → `buildEdgeDiff`), a redundant function parameter (`beforeProps` always equal to `before.Properties`), a heavy `errors.As` unwrap pattern, two stale doc comments, and several missing test cases (single-axis updates, in-tx rollback proof via cycle detection rather than pre-tx validation).
+
+The interesting contrast with the 5/18 "simplify before done" entry: `/review` caught things `/simplify` alone wouldn't, specifically the **intent-fidelity** finding — `--message` flag is claimed in T6's "Done when" but actually belongs to a sibling ticket. That's a multi-agent affordance: one reviewer reads the ticket spec, another reads the diff, synthesis flags the gap. `/simplify` is single-axis (code reuse/quality/efficiency); `/review` is structurally suited for "does what the spec says vs does what the spec means." Different tool, different signal. Pattern worth adopting: **`/simplify` for routine post-fix polish, `/review` when the work is a planned-ticket implementation against a non-trivial spec.**
+
+Tool-shape signal for `things` itself: the intent-fidelity agent did the heavy lifting by reading `things show <ticket>` and `things show <plan>` and comparing to the diff. That workflow — "audit code against ticket as canonical spec" — depends entirely on tickets being authoritative. The pattern only works because plan + ticket bodies actually capture intent here. If the journal-to-ticket extraction pipeline ever drifts, this review surface degrades. Protect it.
+
+Related: `01krz69bjkevw65kxm77n6vyvt` (T6), commit `68abd99`.
+
+---
+
+## 2026-05-19 — Ticket "Done when" claimed a deliverable that belonged to a sibling
+
+**Friction.** T6 (`01krz69bjkevw65kxm77n6vyvt`) listed in its Deliverables: "`message` field on the change row is populated from the `--message` flag or per-line `message` payload field that T6 wires." But the sibling ticket `01krz69bjm762j2nr6c7ngpe4c` ("Require message on terminal transitions; wire --message flag") explicitly owns the flag. So T6's body claims to wire something a sibling owns. The implementing agent (me) wired the per-line JSON field correctly, the intent-fidelity reviewer caught the discrepancy, and the resolution was "out of scope for this ticket, sibling owns it" — fine, but a different agent might have spent a chunk of effort adding the Kong flag here too, then collided with the sibling at merge time.
+
+Adjacent in shape to the 5/18 "ticket cited a code pattern that didn't exist" entry (T3 referenced inverse-naming machinery that wasn't there), but the failure mode is different: this is two child tickets of the same plan disagreeing about scope ownership. That's the kind of thing `plan-review` or a sibling-coverage check could catch — lint that each load-bearing noun phrase ("--message flag", "type column", "verified status") is owned by exactly one child ticket.
+
+Filing this as a journal entry rather than a ticket because it's plan-authoring discipline, not a tool feature — but if it hits a third time, the `plan-review` skill should grow this check.
+
+Related: `01krz69bjkevw65kxm77n6vyvt` (T6, where this surfaced), `01krz69bjm762j2nr6c7ngpe4c` (sibling that actually owns --message).
