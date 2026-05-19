@@ -922,3 +922,33 @@ The deeper observation: edge types are turning into a vocabulary that has to exp
 Worth a deliberate pass at the edge-type catalog before too many `relates_to` links accumulate and the meanings ossify into "well, that's how we link X to Y." A facet-style "declared edge types with tool affordances" idea probably applies.
 
 Related: [[01ks0x8gnvn]] (the issue this was filed against, demonstrating the missing edge type in action).
+
+---
+
+## 2026-05-19 — `things ready <id>` would naturally mean `--scope <id>`
+
+**Feature want.** User said "let's work on 01krz5w6es" — the plan ID. To pick a leaf I ran `things ready --scope 01krz5w6es`. The plan ID was already in the request; the `--scope` flag was redundant ceremony. The two-token form (`things ready --scope X`) is the dominant case once an agent is operating inside a plan, which is most of the time it touches `ready`.
+
+Proposal: `things ready <id>` means `things ready --scope <id>`. Zero-arg form stays "global ready." The `--scope` flag can stay as an alias or be removed — positional is cleaner once it's the default mental model. Compose with prefix resolution (already free) and this becomes the obvious thing.
+
+Mild contrast with [[scoped-short-refs]] (Tn shorthand): refs solve "talk about children of a plan by short name"; positional ready solves "do work inside a plan without naming the flag." Same family of friction — every common operation against a plan has an extra flag where it shouldn't.
+
+---
+
+## 2026-05-19 — fieldselect projects through `map[string]any`, so struct shape barely matters on the wire
+
+**Observation.** While implementing `things log`, picked a merged struct (`LogEntry` with `Kind` discriminant + `omitempty` for shape-specific fields) over a tagged union. Reviewer correctly flagged it as leaky: a future field added without `omitempty` would silently appear in the other kind's rows.
+
+Kept the merged struct anyway, because: every NDJSON-emitting command in this repo (`list`, `ready`, `tree`, `show`, `log`) routes its rows through `toJSONMap` → `sel.Project(m)` → `orderize` before encoding. The struct gets marshaled to JSON, unmarshaled to `map[string]any`, projected, then re-marshaled. Any compile-time invariant the struct had is gone the moment it hits the map.
+
+This is a quiet design observation: `fieldselect`'s shape (project on a generic JSON map) makes the *struct* effectively a documentation surface, not a guarantee. If we ever wanted strict per-kind shape guarantees on the wire, the projection layer would need to be type-aware (generics over a `Projectable[T]` interface, or reflection over the source struct tags). Today that cost is unjustified — wire compatibility is enforced by integration tests, not types. Worth flagging because the next person who reaches for a tagged union "for safety" will discover the safety isn't bought, and the next person who designs a new command shape doesn't need to overthink the struct.
+
+---
+
+## 2026-05-19 — bug-report-vs-implementation discipline kicked in without effort
+
+**Win to defend.** User noticed `LogEntry.CreatedAt` is `string` rather than `time.Time` in an offhand comment. Filed it as `type:issue` (01ks0ykyz5) with motivation, scope, and out-of-scope sections — *without* touching any code or proposing a fix in the same breath. The CLAUDE.md "issues + PRs" framing made this automatic: an observation became a report, not a refactor.
+
+Contrast: in a markdown-only world this would have been either (a) a TODO comment buried in the new file, (b) a "while I'm here" yak-shave that exploded the scope of the log PR, or (c) lost entirely because the user moved on. Filed-as-issue means it's discoverable via `things ready` and carries the full motivation a future implementer needs.
+
+The mechanic that made it cheap: single heredoc, no intermediate scratch file, no JSON-quoting tax. This is the [[journal-capture]] muscle applied to bug reports — capture is cheap enough that *not* capturing is the more expensive option.
