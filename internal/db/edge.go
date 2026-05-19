@@ -42,13 +42,15 @@ func scanEdge(stmt *sqlite.Stmt) Edge {
 
 // CreateEdgeParams is the JSON shape accepted by `things link`.
 type CreateEdgeParams struct {
-	Type   string `json:"type"`
-	Reason string `json:"reason,omitempty"`
+	Type    string `json:"type"`
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // DeleteEdgeParams is the JSON shape accepted by `things unlink`.
 type DeleteEdgeParams struct {
-	Type string `json:"type"`
+	Type    string `json:"type"`
+	Message string `json:"message,omitempty"`
 }
 
 // EdgeRef is a hydrated reference to the thing on the other end of an edge,
@@ -165,7 +167,17 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 				return err
 			}
 		}
-		return nil
+		return AppendChange(conn, Change{
+			SubjectKind:  SubjectKindEdge,
+			EdgeSourceID: edge.SourceID,
+			EdgeTargetID: edge.TargetID,
+			EdgeType:     edge.Type,
+			Actor:        actor,
+			Op:           ChangeOpLink,
+			Diff:         buildEdgeDiff(edge, "link"),
+			Message:      p.Message,
+			Context:      provenance.CurrentContext(),
+		})
 	})
 	if err != nil {
 		return Edge{}, fmt.Errorf("create edge: %w", err)
@@ -325,28 +337,43 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 
 // DeleteEdge soft-deletes one edge by stamping deleted_at and returns the
 // pre-deletion row. Returns EdgeNotFoundError if the edge does not exist or
-// is already tombstoned.
-func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType string) (Edge, error) {
+// is already tombstoned. Writes an unlink change row in the same tx.
+func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType, message string) (Edge, error) {
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
 	var edge Edge
 	var found bool
-	err := QueryRow(conn,
-		`UPDATE edges SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
-		 WHERE source_id = ? AND target_id = ? AND type = ? AND deleted_at IS NULL
-		 RETURNING `+edgeColumns,
-		func(stmt *sqlite.Stmt) error {
-			edge = scanEdge(stmt)
-			found = true
-			return nil
-		},
-		nowMs, actor, nowMs, actor, sourceID, targetID, edgeType,
-	)
+	err := WithTx(conn, func() error {
+		if err := QueryRow(conn,
+			`UPDATE edges SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
+			 WHERE source_id = ? AND target_id = ? AND type = ? AND deleted_at IS NULL
+			 RETURNING `+edgeColumns,
+			func(stmt *sqlite.Stmt) error {
+				edge = scanEdge(stmt)
+				found = true
+				return nil
+			},
+			nowMs, actor, nowMs, actor, sourceID, targetID, edgeType,
+		); err != nil {
+			return err
+		}
+		if !found {
+			return &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: edgeType}
+		}
+		return AppendChange(conn, Change{
+			SubjectKind:  SubjectKindEdge,
+			EdgeSourceID: edge.SourceID,
+			EdgeTargetID: edge.TargetID,
+			EdgeType:     edge.Type,
+			Actor:        actor,
+			Op:           ChangeOpUnlink,
+			Diff:         buildEdgeDiff(edge, "unlink"),
+			Message:      message,
+			Context:      provenance.CurrentContext(),
+		})
+	})
 	if err != nil {
 		return Edge{}, fmt.Errorf("delete edge: %w", err)
-	}
-	if !found {
-		return Edge{}, &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: edgeType}
 	}
 	return edge, nil
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 )
 
 // Env holds injectable dependencies. Nil fields default to real implementations.
@@ -99,5 +100,44 @@ func resolveAgent(env Env) string {
 
 func toJSON(v string) json.RawMessage {
 	b, _ := json.Marshal(v) // string marshal never fails
+	return b
+}
+
+// Context captures host/git metadata for a change row. Result is cached
+// per-process: it doesn't change within one CLI invocation, and bulk NDJSON
+// streams would otherwise fork git per line.
+//
+// Missing signals omit keys. Never errors — best-effort, returns "{}" on full
+// miss.
+func Context(env Env) json.RawMessage {
+	if env.Getenv == nil && env.Getwd == nil && env.RunGit == nil {
+		contextOnce.Do(func() { contextCache = computeContext(env) })
+		return contextCache
+	}
+	return computeContext(env)
+}
+
+// CurrentContext is Context with the default Env. Use this from write paths.
+func CurrentContext() json.RawMessage { return Context(Env{}) }
+
+var (
+	contextOnce  sync.Once
+	contextCache json.RawMessage
+)
+
+func computeContext(env Env) json.RawMessage {
+	obj := map[string]any{}
+	if h, err := os.Hostname(); err == nil && h != "" {
+		obj["hostname"] = h
+	}
+	if v, err := env.runGit("rev-parse", "--git-dir"); err == nil && v != "" {
+		if commit, err := env.runGit("rev-parse", "HEAD"); err == nil && commit != "" {
+			obj["git_commit"] = commit
+		}
+		if out, err := env.runGit("status", "--porcelain"); err == nil {
+			obj["git_dirty"] = strings.TrimSpace(out) != ""
+		}
+	}
+	b, _ := json.Marshal(obj)
 	return b
 }

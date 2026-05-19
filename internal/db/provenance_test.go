@@ -61,7 +61,7 @@ func TestProvenanceStampedOnAllWrites(t *testing.T) {
 		t.Errorf("CreateEdge updated_by = %q, want test-actor", got)
 	}
 
-	if _, err := DeleteEdge(conn, edge.SourceID, edge.TargetID, edge.Type); err != nil {
+	if _, err := DeleteEdge(conn, edge.SourceID, edge.TargetID, edge.Type, ""); err != nil {
 		t.Fatalf("DeleteEdge: %v", err)
 	}
 	upd, del = edgeDeletionStamps(t, conn, edge.SourceID, edge.TargetID, edge.Type)

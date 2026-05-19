@@ -34,6 +34,9 @@ type CreateParams struct {
 	Status     string                     `json:"status"`
 	Type       string                     `json:"type"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+	// Message is recorded on the auto-written change row. Not stored on the
+	// thing itself.
+	Message string `json:"message,omitempty"`
 }
 
 // UpdateParams: nil fields are not changed. Properties are merged; a JSON null
@@ -44,6 +47,8 @@ type UpdateParams struct {
 	Status     *string                    `json:"status"`
 	Type       *string                    `json:"type"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+	// Message is recorded on the auto-written change row.
+	Message string `json:"message,omitempty"`
 }
 
 // ListParams: Properties filter supports single or multi-value matching.
@@ -222,7 +227,18 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		); err != nil {
 			return err
 		}
-		return SetProperties(conn, thing.ID, p.Properties)
+		if err := SetProperties(conn, thing.ID, p.Properties); err != nil {
+			return err
+		}
+		return AppendChange(conn, Change{
+			SubjectKind: SubjectKindThing,
+			ThingID:     thing.ID,
+			Actor:       actor,
+			Op:          ChangeOpCreate,
+			Diff:        buildCreateDiff(thing, p.Properties),
+			Message:     p.Message,
+			Context:     provenance.CurrentContext(),
+		})
 	})
 	if err != nil {
 		return Thing{}, fmt.Errorf("create thing: %w", err)
@@ -398,7 +414,13 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		}
 	}
 
+	actor := provenance.CurrentActor()
 	err := WithTx(conn, func() error {
+		before, err := GetThing(conn, thingID)
+		if err != nil {
+			return err
+		}
+
 		var sets []string
 		var args []any
 		if p.Title != nil {
@@ -418,14 +440,25 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 			args = append(args, *p.Type)
 		}
 		sets = append(sets, "updated_at = ?", "updated_by = ?")
-		args = append(args, time.Now().UnixMilli(), provenance.CurrentActor(), thingID)
+		args = append(args, time.Now().UnixMilli(), actor, thingID)
 		if err := Exec(conn,
 			"UPDATE things SET "+strings.Join(sets, ", ")+" WHERE id = ?",
 			args...,
 		); err != nil {
 			return err
 		}
-		return SetProperties(conn, thingID, p.Properties)
+		if err := SetProperties(conn, thingID, p.Properties); err != nil {
+			return err
+		}
+		return AppendChange(conn, Change{
+			SubjectKind: SubjectKindThing,
+			ThingID:     thingID,
+			Actor:       actor,
+			Op:          ChangeOpUpdate,
+			Diff:        buildUpdateDiff(before, p),
+			Message:     p.Message,
+			Context:     provenance.CurrentContext(),
+		})
 	})
 	if err != nil {
 		return Thing{}, fmt.Errorf("update thing: %w", err)

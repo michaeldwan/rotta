@@ -42,7 +42,7 @@ func TestListRootThingsTreatsUnlinkedChildAsRoot(t *testing.T) {
 	if _, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
 		t.Fatalf("link: %v", err)
 	}
-	if _, err := DeleteEdge(conn, child.ID, parent.ID, "child_of"); err != nil {
+	if _, err := DeleteEdge(conn, child.ID, parent.ID, "child_of", ""); err != nil {
 		t.Fatalf("unlink: %v", err)
 	}
 

@@ -218,7 +218,7 @@ func TestGetChildrenExcludesDeletedEdges(t *testing.T) {
 	if _, err := CreateEdge(conn, c2.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
 		t.Fatalf("link c2: %v", err)
 	}
-	if _, err := DeleteEdge(conn, c1.ID, parent.ID, "child_of"); err != nil {
+	if _, err := DeleteEdge(conn, c1.ID, parent.ID, "child_of", ""); err != nil {
 		t.Fatalf("unlink c1: %v", err)
 	}
 
@@ -269,7 +269,7 @@ func TestDeleteEdge(t *testing.T) {
 	b := mkThing(t, conn, "b")
 	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 
-	edge, err := DeleteEdge(conn, a.ID, b.ID, "blocks")
+	edge, err := DeleteEdge(conn, a.ID, b.ID, "blocks", "")
 	if err != nil {
 		t.Fatalf("DeleteEdge: %v", err)
 	}
@@ -280,7 +280,7 @@ func TestDeleteEdge(t *testing.T) {
 	if edges != nil {
 		t.Errorf("expected no edges, got %+v", edges)
 	}
-	_, err = DeleteEdge(conn, a.ID, b.ID, "blocks")
+	_, err = DeleteEdge(conn, a.ID, b.ID, "blocks", "")
 	if err == nil {
 		t.Error("delete absent edge: expected error, got nil")
 	}
@@ -330,7 +330,7 @@ func TestAddressesEdgeSurfacing(t *testing.T) {
 	require.Len(t, in, 1)
 	assert.Equal(t, plan.ID, in[0].ID)
 
-	_, err = DeleteEdge(conn, plan.ID, issue.ID, "addresses")
+	_, err = DeleteEdge(conn, plan.ID, issue.ID, "addresses", "")
 	require.NoError(t, err)
 	planEdges, err = GetEdges(conn, plan.ID)
 	require.NoError(t, err)
