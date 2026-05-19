@@ -998,3 +998,35 @@ The existing ticket frames verified-dead-letter as a discoverability problem (no
 The verified state is currently doing too many jobs: "I think this is done" (assertion), "please confirm" (request), "this needs review" (queue marker). The implementation ticket should pick one or split it.
 
 Related: [[01ks0cjjc78efrx7nq6v1ba5nf]] (the existing report — this entry is recurrence evidence, second session running).
+
+## 2026-05-19 — `things ready --scope <plan>` can't say which child is "next"
+
+**Friction.** User pointed me at a plan (`01krz5w6es`) and said "let's work on it." `things ready --scope` returned 4 children, all `priority:high`, all `effective_status:ready`, none with `seq`. I asked the user to pick. They (rightly) pushed back: *"what made you ask me? if the plan isn't clear then there's a deficiency in the plan or the tool or the prompts."*
+
+The plan body itself implies an ordering — it refers to "T1 owns 003_changes.sql; T2 owns 004…; T9 backfills" — but that ordering lives only in prose. The structured rows have no signal that distinguishes them. So an agent that follows `ready` gets a uniform list and falls back to asking.
+
+Possible shapes:
+- **Plan-authoring should set `seq` on children when an order exists.** Cheap, structural, no new mechanism. The current plan didn't, which is itself the bug — either the plan-authoring skill should do this by default, or there should be a lint that flags ordered prose ("T1…T2…") without matching `seq`.
+- **`ready` sorts by something.** Right now it returns no explicit order. If it sorted by `unblocks DESC` (downstream impact) or by `seq ASC` when present, the top row would be a defensible default pick.
+- **The plan body shouldn't carry ordering at all** — if order matters, encode it on the rows; if it doesn't, don't imply it in prose.
+
+The deeper issue: `ready` is supposed to be where an agent finds the next thing to do, but in practice it returns "everything not blocked" and leaves selection to the caller. For a four-item list that's a soft friction; for a forty-item plan it'd be paralysis. Either `ready` opines, or plan-authoring is required to make it opine via `seq`.
+
+## 2026-05-19 — `verified` limbo, third recurrence — found by audit, not by surface
+
+**Friction. Third session in a row, same root cause, new failure mode.** User asked me to check `01krz69bjr` because they suspected another ticket was stuck in the verified-or-done limbo. It was. T10 (`01krz69bjrazt0m08whbmbe6dj`, `things log <id>`) sat at `verified` while the implementation had already shipped in commit `6a04983` ("log: things log <id> command merges changes + linked notes"). No nudge, no queue, no signal — the ticket only resurfaced because the user remembered it existed and probed by ID prefix.
+
+The new evidence on top of the prior two recurrences: **the user is acting as the verified queue.** There is no system surface for verified items, so the human in the loop has become the surface — manually scanning memory of recent work and asking the agent to confirm. Exactly the role `things ready` eliminates for the doer, missing for the confirmer.
+
+Three sessions, three flavors of the same problem:
+- Session 1 ([[01ks0cjjc78efrx7nq6v1ba5nf]]): two tickets sat verified across sessions, user noticed and asked.
+- Session 2 (entry above, "if you commit it it's done"): I flipped to verified when user expected done.
+- Session 3 (this one): ticket sat verified, work was committed, no signal anywhere, user fished by prefix.
+
+The compounding pattern: each session I get more cautious about *when* to use verified, but the *consequence* of any verified-sit gets worse because nothing surfaces it. The transition-trigger problem and the discoverability problem aren't orthogonal — they multiply. Fixing only one leaves the other to bite.
+
+Also telling: the user's own framing ("verified or done limbo") collapses the two states. They've stopped distinguishing them mentally because the workflow doesn't distinguish them in practice. Strongest signal yet that the state is failing its job.
+
+Bonus friction this session: `things show 01krz69bjr` errored on ambiguous prefix between two IDs sharing 10 chars — a reminder that ID prefixes minted in the same millisecond collide far more than intuition suggests. Not the main issue, but worth noting that the user-prefix workflow has its own paper cuts.
+
+Related: [[01ks0cjjc78efrx7nq6v1ba5nf]] (the report — now backed by three recurrences in three consecutive sessions).
