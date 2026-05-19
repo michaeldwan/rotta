@@ -748,3 +748,28 @@ But — the question of *which* boundaries deserve messages is product judgment,
 
 **Action:** keep T5's narrow scope. Revisit in 2–3 weeks once there's actual `changes` table read pressure — if humans/agents replaying history wish a non-terminal change had a message, expand the rule. If terminal messages turn out to be filler ("done done"), narrow it.
 
+
+## 2026-05-19 — Quoting tax bit again, heredoc rescued
+
+Tried to file the evaluate-terminal-rule issue with `things new --body '{...multiline pretty JSON...}'`. Got six NDJSON parse errors — each line of the pretty-printed JSON became a separate "input." Reached for the heredoc form (`things new <<'JSON' ... JSON`), worked first try. Pure recurrence of [[friction_quoting_tax]] (01krjgbzn) but with two specific data points:
+
+1. The error output is good — six per-line errors with the exact bad input shown — so the failure mode is recoverable in one read.
+2. Heredoc as the rescue *worked*, but discoverability is the issue: I knew about it because I've seen the `prime` doc; an agent without `prime` context would have tried `@file` next, or escaped the inline string with backslashes, or given up and split the call.
+
+The quoting tax isn't going away as long as `--body '...'` is the documented surface. Heredoc is the workaround, not the answer. The right answer is probably input/output surface redesign (01krvgrnf) — the existing plan.
+
+## 2026-05-19 — Directional edges are easy to reverse
+
+Wanted to express "the log command needs to ship before this evaluation issue can run." Filed `things link evaluation log-command --body '{"type":"blocks"}'`. Wrong direction — `blocks` goes source→target meaning source blocks target, so I had it saying "evaluation blocks log-command." Caught it in the JSON output immediately (one read) and unlinked + re-linked correctly.
+
+Friction is small but real: at the call site, "blocks" reads naturally as "X blocks Y" but the semantic *is* "X must finish before Y can proceed" — and which arg goes which side isn't reinforced anywhere except `prime` ("addresses goes source→target"). Same gotcha exists for `addresses`, `supersedes`, `child_of` — anywhere direction matters.
+
+**Tiny feature want:** `things link` could surface a one-line gloss in its success output — `"X blocks Y" (X must finish before Y)` — so the reader catches reversed direction at write time, not read time. Cheap; just a JSON field on the link response.
+
+## 2026-05-19 — Spec ambiguity is exactly what notes will absorb
+
+T5's deliverable said "if the resulting status is done or canceled, message must be non-empty." Literal reading: any update that leaves the thing in terminal status, even a title-fix. Pragmatic reading: any update that *transitions into* terminal. I picked pragmatic, documented in code comments, and the integration test pins it.
+
+The right place for "I picked interpretation B over A and here's why" is a `type:note kind:decision` linked via `addresses` to T5 — the future notes feature literally addresses this case. Today, the decision lives in three places: a code comment, the commit message, and CLAUDE.md's general "ticket is the spec" rule. That's enough but it's not navigable from the ticket itself.
+
+**Win-by-proxy:** the upcoming notes work (T7 in plan 01krz5w6es) will turn this exact friction into a one-call capture. Worth flagging this session as a "would have been a note" datapoint when the feature lands — it's a real, recent, in-the-wild example.
