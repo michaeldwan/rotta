@@ -20,6 +20,7 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 - Go standard formatting (`gofmt`).
 - `go vet` for linting.
 - Tests alongside code in `_test.go` files.
+- **Tests use `stretchr/testify`** — `require` for preconditions that must hold before the rest of the test makes sense (errors, nil checks, setup), `assert` for the actual claims being verified. Do not use bare `t.Fatal`/`t.Error` + `if err != nil` boilerplate; it's verbose and obscures intent. Existing tests that still use `t.Fatal` predate this rule — convert them opportunistically when you touch the file.
 
 ## Project structure
 
