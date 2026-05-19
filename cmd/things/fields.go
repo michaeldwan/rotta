@@ -16,6 +16,7 @@ var thingAllowed = fieldselect.AllowSet{
 		"title":      true,
 		"body":       true,
 		"status":     true,
+		"type":       true,
 		"created_at": true,
 		"updated_at": true,
 		"updated_by": true,
@@ -31,7 +32,7 @@ var (
 
 	// baseDefaults is the compact field set every list-shaped command starts
 	// from. Per-command defaults extend it with their synthetic fields.
-	baseDefaults  = []string{"id", "title", "status", "properties.priority", "properties.type", "properties.area"}
+	baseDefaults  = []string{"id", "title", "status", "type", "properties.priority", "properties.area"}
 	listDefaults  = fieldselect.Paths(baseDefaults...)
 	readyDefaults = fieldselect.Paths(append(append([]string{}, baseDefaults...), "unblocks")...)
 	treeDefaults  = fieldselect.Paths(append(append([]string{}, baseDefaults...), "children")...)
@@ -68,7 +69,7 @@ func toJSONMap(v any) (map[string]any, error) {
 // canonicalKeyOrder fixes the top-level key order on output so id/title land
 // first when an agent scans NDJSON. Keys not listed sort alphabetically after.
 var canonicalKeyOrder = []string{
-	"id", "title", "status", "body",
+	"id", "title", "status", "type", "body",
 	"properties", "edges",
 	"created_at", "updated_at", "updated_by",
 	"unblocks", "children",

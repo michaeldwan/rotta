@@ -8,7 +8,7 @@ import (
 func TestSetGetProperty(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "t"})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "t"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestSetGetProperty(t *testing.T) {
 
 func TestSetPropertyOverwrites(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, _ := CreateThing(conn, CreateParams{Title: "t"})
+	thing, _ := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "t"})
 
 	if err := SetProperty(conn, thing.ID, "priority", json.RawMessage(`"low"`)); err != nil {
 		t.Fatalf("SetProperty: %v", err)
@@ -44,7 +44,7 @@ func TestSetPropertyOverwrites(t *testing.T) {
 
 func TestDeleteProperty(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, _ := CreateThing(conn, CreateParams{Title: "t"})
+	thing, _ := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "t"})
 	_ = SetProperty(conn, thing.ID, "tmp", json.RawMessage(`"x"`))
 
 	if err := DeleteProperty(conn, thing.ID, "tmp"); err != nil {
@@ -62,7 +62,7 @@ func TestDeleteProperty(t *testing.T) {
 
 func TestPropertyJSONRoundTrip(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, _ := CreateThing(conn, CreateParams{Title: "t"})
+	thing, _ := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "t"})
 
 	cases := map[string]string{
 		"a_string": `"hello"`,
@@ -91,7 +91,7 @@ func TestPropertyJSONRoundTrip(t *testing.T) {
 
 func TestSetPropertiesNullDeletes(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, _ := CreateThing(conn, CreateParams{Title: "t"})
+	thing, _ := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "t"})
 	_ = SetProperty(conn, thing.ID, "a", json.RawMessage(`"keep"`))
 	_ = SetProperty(conn, thing.ID, "b", json.RawMessage(`"remove"`))
 
@@ -117,7 +117,7 @@ func TestSetPropertiesNullDeletes(t *testing.T) {
 
 func TestSetPropertyInvalidJSON(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, _ := CreateThing(conn, CreateParams{Title: "t"})
+	thing, _ := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "t"})
 	err := SetProperty(conn, thing.ID, "bad", json.RawMessage(`not-json`))
 	if err == nil {
 		t.Fatal("expected error for invalid JSON")
@@ -126,7 +126,7 @@ func TestSetPropertyInvalidJSON(t *testing.T) {
 
 func TestPropertiesCascadeOnThingDelete(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, _ := CreateThing(conn, CreateParams{Title: "t"})
+	thing, _ := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "t"})
 	_ = SetProperty(conn, thing.ID, "k", json.RawMessage(`"v"`))
 
 	if err := Exec(conn, "DELETE FROM things WHERE id = ?", thing.ID); err != nil {

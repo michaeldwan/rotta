@@ -4,23 +4,23 @@ env AI_AGENT=
 env CLAUDECODE=
 
 # Create with explicit properties.
-things new --body '{"title":"a","properties":{"type":"task","priority":"high","tags":["x","y"]}}'
+things new --body '{"title":"a","properties":{"priority":"high","tags":["x","y"]},"type":"task"}'
 stdout '"type":"task"'
 stdout '"priority":"high"'
 stdout '"tags":\["x","y"\]'
 stdout '"created_by":"test-actor"'
 
 # Capture the new thing's ID by listing.
-things list --filter '{"status":"open","properties":{"type":"task"}}'
+things list --filter '{"status":"open","properties":{"priority":"high"}}'
 stdout '"title":"a"'
 
-# Update merges: add a new property, change one, leave others.
-things new --body '{"title":"b","properties":{"type":"plan"}}'
-things list --filter '{"properties":{"type":"plan"}}'
-stdout '"title":"b"'
-! stdout '"title":"a"'
+# Other things created without that property don't appear.
+things new --body '{"title":"b","type":"plan"}'
+things list --filter '{"properties":{"priority":"high"}}'
+stdout '"title":"a"'
+! stdout '"title":"b"'
 
 # Update with null deletes a key.
-things new --body '{"title":"c","properties":{"k":"v"}}'
+things new --body '{"title":"c","properties":{"k":"v"},"type":"task"}'
 things list --filter '{"properties":{"k":"v"}}'
 stdout '"title":"c"'

@@ -84,7 +84,7 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		    SELECT source_id, MIN(target_id) FROM edges
 		    WHERE type = 'child_of' AND deleted_at IS NULL GROUP BY source_id
 		  )` + scopeCTE + `
-		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at, t.updated_by,
+		SELECT ` + thingColumnsT + `,
 		       COALESCE(u.n, 0)
 		FROM things t
 		` + scopeJoin + `
@@ -93,6 +93,9 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		LEFT JOIN unblocks_count u ON u.id = t.id
 		LEFT JOIN primary_parent pp ON pp.id = t.id
 		WHERE t.status IN ('open', 'active')
+		  AND t.type != 'plan'
+		  -- Transitional: existing pre-column rows record type as properties.type.
+		  -- Remove the tp join once existing rows are backfilled with non-default type values.
 		  AND (tp.value IS NULL OR tp.value != '"plan"')
 		  AND t.id NOT IN (SELECT id FROM blocked_things)
 		  AND t.id NOT IN (SELECT id FROM has_active_ancestor)
@@ -107,7 +110,7 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
 		candidates = append(candidates, ReadyCandidate{
 			Thing:    scanThing(stmt),
-			Unblocks: int(stmt.ColumnInt64(7)),
+			Unblocks: int(stmt.ColumnInt64(8)),
 		})
 		return nil
 	}, args...)

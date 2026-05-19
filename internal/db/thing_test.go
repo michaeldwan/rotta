@@ -1,16 +1,19 @@
 package db
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 )
 
 func TestCreateThing(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "My Task"})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "My Task"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -37,7 +40,7 @@ func TestCreateThing(t *testing.T) {
 func TestCreateThingWithBody(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "Task", Body: "Details here"})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Task", Body: "Details here"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -58,7 +61,7 @@ func TestCreateThingMissingTitle(t *testing.T) {
 func TestGetThing(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Find Me"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Find Me"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -88,7 +91,7 @@ func TestGetThingNotFound(t *testing.T) {
 func TestGetThingByPrefix(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Prefix Test"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Prefix Test"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -107,7 +110,7 @@ func TestGetThingByPrefix(t *testing.T) {
 func TestGetThingByPrefixCaseInsensitive(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Case Test"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Case Test"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -213,7 +216,7 @@ func TestListThingsInvalidStatus(t *testing.T) {
 func TestUpdateThingTitle(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Original", Body: "Keep this"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Original", Body: "Keep this"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -234,7 +237,7 @@ func TestUpdateThingTitle(t *testing.T) {
 func TestUpdateThingStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Task"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Task"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -255,7 +258,7 @@ func TestUpdateThingStatus(t *testing.T) {
 func TestUpdateThingInvalidStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Task"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Task"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -270,7 +273,7 @@ func TestUpdateThingInvalidStatus(t *testing.T) {
 func TestUpdateThingEmpty(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Task"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Task"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -369,7 +372,7 @@ func TestCreateThingRejectsControlCharsInTitle(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := CreateThing(conn, CreateParams{Title: tt.title})
+			_, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: tt.title})
 			if err == nil {
 				t.Fatal("expected error for control char in title")
 			}
@@ -399,7 +402,7 @@ func TestCreateThingAcceptsValidTitles(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			thing, err := CreateThing(conn, CreateParams{Title: tt.title})
+			thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: tt.title})
 			if err != nil {
 				t.Fatalf("CreateThing: %v", err)
 			}
@@ -413,7 +416,7 @@ func TestCreateThingAcceptsValidTitles(t *testing.T) {
 func TestUpdateThingRejectsControlCharsInTitle(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "Valid"})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Valid"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -462,4 +465,88 @@ func insertProperty(t *testing.T, conn *sqlite.Conn, thingID, key, jsonValue str
 	if err != nil {
 		t.Fatalf("insertProperty(%s, %s): %v", thingID, key, err)
 	}
+}
+
+// --- type column (T2) ---
+
+func TestCreateThingAcceptsAllValidTypes(t *testing.T) {
+	_, conn := connForTest(t)
+	for _, typ := range validThingTypes {
+		t.Run(typ, func(t *testing.T) {
+			thing, err := CreateThing(conn, CreateParams{Title: "x", Type: typ})
+			require.NoError(t, err)
+			assert.Equal(t, typ, thing.Type)
+
+			// Round-trip via GetThing to confirm persistence, not just return value.
+			got, err := GetThing(conn, thing.ID)
+			require.NoError(t, err)
+			assert.Equal(t, typ, got.Type)
+		})
+	}
+}
+
+func TestCreateThingRejectsMissingType(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{Title: "x"})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "type", ve.Field)
+}
+
+func TestCreateThingRejectsInvalidType(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{Title: "x", Type: "frob"})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "type", ve.Field)
+	assert.Contains(t, ve.Message, "must be")
+	assert.Contains(t, ve.Message, ThingTypeIssue)
+	assert.Contains(t, ve.Message, ThingTypeNote)
+}
+
+func TestCreateThingRejectsPropertiesType(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title: "x",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"type": json.RawMessage(`"task"`),
+		},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.type", ve.Field)
+	assert.Contains(t, ve.Message, "top-level")
+}
+
+func TestGetThingIncludesType(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeNote})
+	require.NoError(t, err)
+	got, err := GetThing(conn, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "note", got.Type)
+}
+
+func TestUpdateThingChangesType(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeTask})
+	require.NoError(t, err)
+
+	newType := "plan"
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Type: &newType})
+	require.NoError(t, err)
+	assert.Equal(t, "plan", updated.Type)
+}
+
+func TestUpdateThingRejectsInvalidType(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeTask})
+	require.NoError(t, err)
+
+	bad := "frob"
+	_, err = UpdateThing(conn, created.ID, UpdateParams{Type: &bad})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "type", ve.Field)
 }

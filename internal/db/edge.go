@@ -285,7 +285,7 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	var things []Thing
 	err := Query(conn, `
-		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at, t.updated_by
+		SELECT `+thingColumnsT+`
 		FROM things t
 		JOIN edges e ON e.source_id = t.id
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'

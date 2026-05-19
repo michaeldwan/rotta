@@ -4,8 +4,8 @@ env CLAUDECODE=
 
 # Build a thing with body, properties, and an edge so projection has something
 # to chew on.
-things-id A new --body '{"title":"alpha","body":"some body","properties":{"priority":"high","type":"task","seq":1000}}'
-things-id B new --body '{"title":"bravo","properties":{"type":"feature"}}'
+things-id A new --body '{"title":"alpha","body":"some body","properties":{"priority":"high","seq":1000},"type":"task"}'
+things-id B new --body '{"title":"bravo","type":"task"}'
 things link $B $A --body '{"type":"child_of"}'
 
 # Default list output is compact: title and status, plus high-signal properties.
@@ -14,7 +14,7 @@ things list
 stdout '"id":"'
 stdout '"title":"alpha"'
 stdout '"status":"open"'
-stdout '"properties":\{"priority":"high","type":"task"\}'
+stdout '"properties":\{"priority":"high"\}'
 ! stdout '"body":"some body"'
 ! stdout '"created_at"'
 ! stdout '"updated_by"'

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitemigration"
 	"zombiezen.com/go/sqlite/sqlitex"
@@ -150,5 +152,90 @@ func TestMigration002SyncFoundations(t *testing.T) {
 		if !found {
 			t.Errorf("index %s missing", name)
 		}
+	}
+}
+
+// TestMigration004TypeColumn opens a DB at schema 003, inserts rows with
+// properties.type='"plan"' (the pre-T2 shape), then applies 004 and asserts:
+//   - row counts preserved
+//   - existing rows default to type='task'
+//   - ListReady still excludes the legacy plan row via the transitional filter
+//   - WalkPlanAncestors still finds the legacy plan via the transitional filter
+func TestMigration004TypeColumn(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		b, err := migrationFiles.ReadFile("migrations/" + name)
+		require.NoError(t, err)
+		return string(b)
+	}
+	migrations := []string{
+		read("001_initial_schema.sql"),
+		read("002_sync_foundations.sql"),
+		read("003_changes.sql"),
+	}
+	opts := make([]*sqlitemigration.MigrationOptions, len(migrations))
+	opts[1] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
+
+	path := filepath.Join(t.TempDir(), "test.db")
+	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{
+		Migrations:       migrations,
+		MigrationOptions: opts,
+	}, sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
+
+	ctx := context.Background()
+	conn, err := pool.Get(ctx)
+	require.NoError(t, err)
+
+	const tsMs = int64(1735689600000)
+	mustExec := func(q string, args ...any) {
+		t.Helper()
+		require.NoError(t, sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}))
+	}
+	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'open', ?, ?, 'legacy')",
+		"legacy-plan", "Legacy plan", tsMs, tsMs)
+	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'open', ?, ?, 'legacy')",
+		"legacy-task", "Legacy task", tsMs, tsMs)
+	mustExec("INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, 'type', '\"plan\"', ?, 'legacy')",
+		"legacy-plan", tsMs)
+	mustExec("INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by) VALUES (?, ?, 'child_of', NULL, ?, '', ?, 'legacy')",
+		"legacy-task", "legacy-plan", tsMs, tsMs)
+	pool.Put(conn)
+	pool.Close()
+
+	// Apply all migrations including 004.
+	db, err := Open(path)
+	require.NoError(t, err)
+	defer db.Close()
+	conn, err = db.Conn(ctx)
+	require.NoError(t, err)
+	defer db.Put(conn)
+
+	// Row counts preserved.
+	var count int
+	require.NoError(t, QueryRow(conn, "SELECT COUNT(*) FROM things", func(stmt *sqlite.Stmt) error {
+		count = int(stmt.ColumnInt64(0))
+		return nil
+	}))
+	assert.Equal(t, 2, count, "things count after 004")
+
+	// Existing rows default to type='task'.
+	var typ string
+	require.NoError(t, QueryRow(conn, "SELECT type FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
+		typ = stmt.ColumnText(0)
+		return nil
+	}, "legacy-plan"))
+	assert.Equal(t, "task", typ, "legacy plan defaults to task until backfill")
+
+	// Transitional filter: WalkPlanAncestors still finds the legacy plan.
+	ancestors, err := WalkPlanAncestors(conn, "legacy-task")
+	require.NoError(t, err)
+	require.Len(t, ancestors, 1, "transitional dual-filter should find the legacy plan")
+	assert.Equal(t, "legacy-plan", ancestors[0].ID)
+
+	// Transitional filter: ListReady excludes the legacy plan.
+	ready, err := ListReady(conn, "")
+	require.NoError(t, err)
+	for _, r := range ready {
+		assert.NotEqual(t, "legacy-plan", r.ID, "transitional dual-filter should exclude the legacy plan from ready")
 	}
 }

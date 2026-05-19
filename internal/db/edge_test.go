@@ -11,7 +11,7 @@ import (
 
 func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
-	thing, err := CreateThing(conn, CreateParams{Title: title})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: title})
 	if err != nil {
 		t.Fatalf("CreateThing(%s): %v", title, err)
 	}

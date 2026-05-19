@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -19,6 +20,7 @@ type Thing struct {
 	Title      string                     `json:"title"`
 	Body       string                     `json:"body"`
 	Status     string                     `json:"status"`
+	Type       string                     `json:"type"`
 	CreatedAt  string                     `json:"created_at"`
 	UpdatedAt  string                     `json:"updated_at"`
 	UpdatedBy  string                     `json:"updated_by,omitempty"`
@@ -30,6 +32,7 @@ type CreateParams struct {
 	Title      string                     `json:"title"`
 	Body       string                     `json:"body"`
 	Status     string                     `json:"status"`
+	Type       string                     `json:"type"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 }
 
@@ -39,6 +42,7 @@ type UpdateParams struct {
 	Title      *string                    `json:"title"`
 	Body       *string                    `json:"body"`
 	Status     *string                    `json:"status"`
+	Type       *string                    `json:"type"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 }
 
@@ -68,6 +72,42 @@ func validateStatus(s string) error {
 	return nil
 }
 
+// Thing type enum. Declaration order is the canonical order used in
+// validation error messages.
+const (
+	ThingTypeIssue = "issue"
+	ThingTypePlan  = "plan"
+	ThingTypeTask  = "task"
+	ThingTypeNote  = "note"
+)
+
+var validThingTypes = []string{ThingTypeIssue, ThingTypePlan, ThingTypeTask, ThingTypeNote}
+
+// validThingTypesMsg renders the enum for error messages with an Oxford "or".
+var validThingTypesMsg = oxfordOr(validThingTypes)
+
+func validateType(s string) error {
+	if !slices.Contains(validThingTypes, s) {
+		return &ValidationError{
+			Field:   "type",
+			Message: fmt.Sprintf("invalid value %q (must be %s)", s, validThingTypesMsg),
+		}
+	}
+	return nil
+}
+
+func oxfordOr(items []string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " or " + items[1]
+	}
+	return strings.Join(items[:len(items)-1], ", ") + ", or " + items[len(items)-1]
+}
+
 // validateTitle rejects titles containing control characters (C0: U+0000–U+001F,
 // DEL: U+007F, C1: U+0080–U+009F). Titles are single-line display text; control
 // characters cause rendering and parsing problems for agents and terminals.
@@ -83,7 +123,11 @@ func validateTitle(title string) error {
 	return nil
 }
 
-const thingColumns = "id, title, body, status, created_at, updated_at, updated_by"
+const thingColumns = "id, title, body, status, type, created_at, updated_at, updated_by"
+
+// thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
+// things as `t`. Keep in lockstep with thingColumns and scanThing.
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.created_at, t.updated_at, t.updated_by"
 
 func scanThing(stmt *sqlite.Stmt) Thing {
 	return Thing{
@@ -91,9 +135,10 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 		Title:     stmt.ColumnText(1),
 		Body:      stmt.ColumnText(2),
 		Status:    stmt.ColumnText(3),
-		CreatedAt: FormatMS(stmt.ColumnInt64(4)),
-		UpdatedAt: FormatMS(stmt.ColumnInt64(5)),
-		UpdatedBy: stmt.ColumnText(6),
+		Type:      stmt.ColumnText(4),
+		CreatedAt: FormatMS(stmt.ColumnInt64(5)),
+		UpdatedAt: FormatMS(stmt.ColumnInt64(6)),
+		UpdatedBy: stmt.ColumnText(7),
 	}
 }
 
@@ -122,12 +167,27 @@ func ParseMS(s string) (int64, error) {
 	return t.UnixMilli(), nil
 }
 
-// CreateThing inserts a new thing. Status defaults to "open".
+// CreateThing inserts a new thing. Status defaults to "open". Type is
+// required (issue|plan|task|note); supplying type inside properties is
+// rejected — the top-level field is canonical.
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if p.Title == "" {
 		return Thing{}, &ValidationError{Field: "title", Message: "required"}
 	}
 	if err := validateTitle(p.Title); err != nil {
+		return Thing{}, err
+	}
+
+	if _, hasPropType := p.Properties["type"]; hasPropType {
+		return Thing{}, &ValidationError{
+			Field:   "properties.type",
+			Message: "type must be supplied as top-level field, not properties.type",
+		}
+	}
+	if p.Type == "" {
+		return Thing{}, &ValidationError{Field: "type", Message: "required"}
+	}
+	if err := validateType(p.Type); err != nil {
 		return Thing{}, err
 	}
 
@@ -145,6 +205,7 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		Title:     p.Title,
 		Body:      p.Body,
 		Status:    status,
+		Type:      p.Type,
 		CreatedAt: FormatMS(nowMs),
 		UpdatedAt: FormatMS(nowMs),
 		UpdatedBy: actor,
@@ -152,8 +213,8 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 
 	err := WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, nowMs, nowMs, actor,
+			"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, nowMs, nowMs, actor,
 		); err != nil {
 			return err
 		}
@@ -311,7 +372,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 
 // UpdateThing applies a partial update and returns the full thing after.
 func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, error) {
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Properties == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Properties == nil {
 		return Thing{}, &EmptyUpdateError{}
 	}
 
@@ -323,6 +384,12 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 
 	if p.Status != nil {
 		if err := validateStatus(*p.Status); err != nil {
+			return Thing{}, err
+		}
+	}
+
+	if p.Type != nil {
+		if err := validateType(*p.Type); err != nil {
 			return Thing{}, err
 		}
 	}
@@ -341,6 +408,10 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		if p.Status != nil {
 			sets = append(sets, "status = ?")
 			args = append(args, *p.Status)
+		}
+		if p.Type != nil {
+			sets = append(sets, "type = ?")
+			args = append(args, *p.Type)
 		}
 		sets = append(sets, "updated_at = ?", "updated_by = ?")
 		args = append(args, time.Now().UnixMilli(), provenance.CurrentActor(), thingID)

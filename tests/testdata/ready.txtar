@@ -3,10 +3,10 @@ env AI_AGENT=
 env CLAUDECODE=
 
 # Build a plan with three children.
-things-id PLAN new --body '{"title":"plan","body":"plan body","properties":{"type":"plan"}}'
-things-id A new --body '{"title":"first"}'
-things-id B new --body '{"title":"second"}'
-things-id C new --body '{"title":"third"}'
+things-id PLAN new --body '{"title":"plan","body":"plan body","type":"plan"}'
+things-id A new --body '{"title":"first","type":"task"}'
+things-id B new --body '{"title":"second","type":"task"}'
+things-id C new --body '{"title":"third","type":"task"}'
 
 things link $A $PLAN --body '{"type":"child_of"}'
 things link $B $PLAN --body '{"type":"child_of"}'
@@ -37,7 +37,7 @@ stdout '"title":"second"'
 # Set b active → b stays ready (active is eligible). Then make b parent of a
 # new thing → that descendant must be excluded.
 things update $B --body '{"status":"active"}'
-things-id D new --body '{"title":"under-active"}'
+things-id D new --body '{"title":"under-active","type":"task"}'
 things link $D $B --body '{"type":"child_of"}'
 things ready
 stdout '"title":"second"'

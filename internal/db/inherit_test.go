@@ -1,7 +1,6 @@
 package db
 
 import (
-	"encoding/json"
 	"testing"
 
 	"zombiezen.com/go/sqlite"
@@ -10,11 +9,9 @@ import (
 func mkPlan(t *testing.T, conn *sqlite.Conn, title, body string) Thing {
 	t.Helper()
 	thing, err := CreateThing(conn, CreateParams{
+		Type:  ThingTypePlan,
 		Title: title,
 		Body:  body,
-		Properties: map[string]json.RawMessage{
-			"type": json.RawMessage(`"plan"`),
-		},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

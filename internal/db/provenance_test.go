@@ -17,11 +17,11 @@ func TestProvenanceStampedOnAllWrites(t *testing.T) {
 	t.Setenv("THINGS_ACTOR", "test-actor")
 	_, conn := connForTest(t)
 
-	parent, err := CreateThing(conn, CreateParams{Title: "parent"})
+	parent, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "parent"})
 	if err != nil {
 		t.Fatalf("CreateThing parent: %v", err)
 	}
-	child, err := CreateThing(conn, CreateParams{Title: "child"})
+	child, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "child"})
 	if err != nil {
 		t.Fatalf("CreateThing child: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	_, conn := connForTest(t)
 
 	// --- Thing: Create and read back ---
-	created, err := CreateThing(conn, CreateParams{Title: "round-trip"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "round-trip"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	}
 
 	// --- Edge: Create and read via struct ---
-	child, err := CreateThing(conn, CreateParams{Title: "child"})
+	child, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "child"})
 	if err != nil {
 		t.Fatalf("CreateThing child: %v", err)
 	}
@@ -212,13 +212,13 @@ func TestProvenanceRoundTrip(t *testing.T) {
 
 	// --- WalkPlanAncestors (scanThing path) ---
 	plan, err := CreateThing(conn, CreateParams{
+		Type:  ThingTypePlan,
 		Title: "plan",
-		Properties: map[string]json.RawMessage{"type": json.RawMessage(`"plan"`)},
 	})
 	if err != nil {
 		t.Fatalf("CreateThing plan: %v", err)
 	}
-	planChild, err := CreateThing(conn, CreateParams{Title: "plan-child"})
+	planChild, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "plan-child"})
 	if err != nil {
 		t.Fatalf("CreateThing plan-child: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	}
 
 	// --- GetSiblings (scanThing path) ---
-	sibling, err := CreateThing(conn, CreateParams{Title: "sibling"})
+	sibling, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "sibling"})
 	if err != nil {
 		t.Fatalf("CreateThing sibling: %v", err)
 	}

@@ -83,8 +83,8 @@ func (p DetailPanel) propertiesLine(t db.Thing) string {
 	if pri := propString(t, "priority"); pri != "" {
 		parts = append(parts, "priority: "+p.styles.Priority(pri).Render(pri))
 	}
-	if typ := propString(t, "type"); typ != "" {
-		parts = append(parts, "type: "+typ)
+	if t.Type != "" {
+		parts = append(parts, "type: "+t.Type)
 	}
 	return p.styles.Dim.Render(strings.Join(parts, "  "))
 }
