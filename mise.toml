@@ -29,11 +29,3 @@ run = "go install ./cmd/things"
 description = "Install binary and set up agent integrations"
 depends = ["binstall"]
 run = "./bin/things setup all"
-
-[tasks.sync-push]
-description = "Snapshot local things DB and push to origin/sync (interim cross-machine transport)"
-run = "./scripts/sync-push.sh"
-
-[tasks.sync-pull]
-description = "Pull latest things DB snapshot from origin/sync, with staleness check and backup"
-run = "./scripts/sync-pull.sh"

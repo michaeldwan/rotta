@@ -653,3 +653,13 @@ But `things show <old-plan>` doesn't surface the reason. The edges output shows 
 Intent shape: "show me the relationship's own metadata, not just the linked thing." Could be a `--fields all` thing (probably already includes it; should verify). Could be that show's default edge projection should always include reason when non-empty. Could be a `things edges <id>` command for "tell me about the edges, not the things." Any of these would surface the context I just spent effort capturing.
 
 Currently the reason field is the most thoughtful place to leave a note for a future reader, and the tool actively hides it. That's the inversion worth fixing.
+
+---
+
+## 2026-05-19 — Sync cutover: `scripts/sync-*.sh` retired
+
+**Win.** `things sync` has been running on both machines against the private `things-sync` repo for long enough that the shell scaffolding earned retirement. Deleted `scripts/sync-push.sh`, `scripts/sync-pull.sh`, and the matching `mise.toml` tasks. `scripts/` is now empty (and gone). The only grep hit left for `sync-push|sync-pull` outside `.git/` was a temp-dir name in `internal/sync/git/engine.go` — unrelated, kept.
+
+The scaffolding-with-a-ticket rule worked exactly as designed: the scripts shipped as temporary unblockers, `01krq0kb0n` was filed the moment we leaned on them, and they died on schedule once `things sync` was load-bearing. No prose, no skill, no convention codified the workaround — it stayed in shell where it could be deleted in one commit. The cutover itself was four file changes and a journal entry. This is the shape "no persistent workarounds" is supposed to take.
+
+Related: `01krq0kb0n` (this ticket), `01krq0dadb6vjvja842snxzv8t` (sync v1 plan).
