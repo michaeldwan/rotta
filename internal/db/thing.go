@@ -148,6 +148,56 @@ var validNoteKinds = []string{NoteKindQuestion, NoteKindDecision}
 
 var validNoteKindsMsg = oxfordOr(validNoteKinds)
 
+// deriveScope returns the JSON value to store for properties.scope on a new
+// thing. Caller-supplied scope wins: a string is normalized to a single-element
+// array; an array is kept (re-serialized to canonical shape). A JSON null is
+// treated as "not supplied" — same convention SetProperties uses for delete —
+// so derivation runs. When scope is absent it falls back to provenance keys
+// already merged onto the payload: git_remote → cwd → "unknown". Always
+// stored as a JSON array, per the multi_value=true facet declaration.
+func deriveScope(props map[string]json.RawMessage) (json.RawMessage, error) {
+	if raw, ok := props["scope"]; ok && !isJSONNull(raw) {
+		var arr []string
+		if err := json.Unmarshal(raw, &arr); err == nil {
+			if len(arr) == 0 {
+				return nil, &ValidationError{
+					Field:   "properties.scope",
+					Message: "must contain at least one value",
+				}
+			}
+			b, _ := json.Marshal(arr)
+			return b, nil
+		}
+		var s string
+		if err := json.Unmarshal(raw, &s); err == nil {
+			b, _ := json.Marshal([]string{s})
+			return b, nil
+		}
+		return nil, &ValidationError{
+			Field:   "properties.scope",
+			Message: "must be a string or array of strings",
+		}
+	}
+	readStr := func(key string) string {
+		raw, ok := props[key]
+		if !ok {
+			return ""
+		}
+		var s string
+		_ = json.Unmarshal(raw, &s)
+		return s
+	}
+	scope := readStr("git_remote")
+	if scope == "" {
+		scope = readStr("cwd")
+	}
+	if scope == "" {
+		scope = "unknown"
+	}
+	b, _ := json.Marshal([]string{scope})
+	return b, nil
+}
+
 // mergedProperties applies an UpdateParams-style merge: a JSON null in `delta`
 // removes the key, anything else overwrites. Used to compute the resulting
 // property set for validation before the write lands.
@@ -314,6 +364,20 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if err := validateTerminalMessage(status, p.Message); err != nil {
 		return Thing{}, err
 	}
+
+	scope, err := deriveScope(p.Properties)
+	if err != nil {
+		return Thing{}, err
+	}
+	// Clone so we don't mutate the caller's map: CreateParams is passed by
+	// value but Properties is a reference, and callers in batch flows reuse
+	// the same map across invocations.
+	props := maps.Clone(p.Properties)
+	if props == nil {
+		props = map[string]json.RawMessage{}
+	}
+	props["scope"] = scope
+	p.Properties = props
 
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()

@@ -320,3 +320,78 @@ func TestMigration006Facets(t *testing.T) {
 	assert.False(t, byKey["priority"].MultiValue)
 	assert.False(t, byKey["type"].MultiValue)
 }
+
+// TestMigration007ScopeBackfill seeds string-shaped scope values at schema
+// 006 and asserts they're normalized to single-element arrays by 007, while
+// already-array values are left untouched.
+func TestMigration007ScopeBackfill(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		b, err := migrationFiles.ReadFile("migrations/" + name)
+		require.NoError(t, err)
+		return string(b)
+	}
+	migrations := []string{
+		read("001_initial_schema.sql"),
+		read("002_sync_foundations.sql"),
+		read("003_changes.sql"),
+		read("004_types.sql"),
+		read("005_status_addresses.sql"),
+		read("006_facets.sql"),
+	}
+	opts := make([]*sqlitemigration.MigrationOptions, len(migrations))
+	opts[1] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
+
+	path := filepath.Join(t.TempDir(), "test.db")
+	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{
+		Migrations:       migrations,
+		MigrationOptions: opts,
+	}, sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
+
+	ctx := context.Background()
+	conn, err := pool.Get(ctx)
+	require.NoError(t, err)
+
+	const tsMs = int64(1735689600000)
+	mustExec := func(q string, args ...any) {
+		t.Helper()
+		require.NoError(t, sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}))
+	}
+	mustExec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, ?, '', 'open', 'task', ?, ?, 'legacy')",
+		"thing-string", "string scope", tsMs, tsMs)
+	mustExec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, ?, '', 'open', 'task', ?, ?, 'legacy')",
+		"thing-array", "array scope", tsMs, tsMs)
+	mustExec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, ?, '', 'open', 'task', ?, ?, 'legacy')",
+		"thing-tombstoned", "tombstoned scope", tsMs, tsMs)
+	mustExec("INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, 'scope', '\"git@github.com:michaeldwan/agent-tasks.git\"', ?, 'legacy')",
+		"thing-string", tsMs)
+	mustExec("INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, 'scope', '[\"already\",\"array\"]', ?, 'legacy')",
+		"thing-array", tsMs)
+	mustExec("INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, 'scope', '\"tombstoned\"', ?, 'legacy', ?, 'legacy')",
+		"thing-tombstoned", tsMs, tsMs)
+	pool.Put(conn)
+	pool.Close()
+
+	// Apply migration 007.
+	db, err := Open(path)
+	require.NoError(t, err)
+	defer db.Close()
+	conn, err = db.Conn(ctx)
+	require.NoError(t, err)
+	defer db.Put(conn)
+
+	read1 := func(thingID string) string {
+		var v string
+		require.NoError(t, QueryRow(conn,
+			"SELECT value FROM properties WHERE thing_id = ? AND key = 'scope'",
+			func(stmt *sqlite.Stmt) error {
+				v = stmt.ColumnText(0)
+				return nil
+			}, thingID))
+		return v
+	}
+	assert.JSONEq(t, `["git@github.com:michaeldwan/agent-tasks.git"]`, read1("thing-string"))
+	assert.JSONEq(t, `["already","array"]`, read1("thing-array"))
+	// Tombstoned rows are left alone — they're not live data.
+	assert.JSONEq(t, `"tombstoned"`, read1("thing-tombstoned"))
+}

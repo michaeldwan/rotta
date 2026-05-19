@@ -917,6 +917,136 @@ func TestUpdateDecisionToNonDoneRejected(t *testing.T) {
 	assert.Equal(t, "status", ve.Field)
 }
 
+func TestCreateThingScopeFromGitRemote(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"git_remote": json.RawMessage(`"git@github.com:michaeldwan/agent-tasks.git"`),
+			"cwd":        json.RawMessage(`"/tmp/checkout"`),
+		},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["git@github.com:michaeldwan/agent-tasks.git"]`, string(thing.Properties["scope"]))
+}
+
+func TestCreateThingScopeFallsBackToCwd(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"cwd": json.RawMessage(`"/tmp/loose"`),
+		},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["/tmp/loose"]`, string(thing.Properties["scope"]))
+}
+
+func TestCreateThingScopeUnknownWhenNoSignals(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["unknown"]`, string(thing.Properties["scope"]))
+}
+
+func TestCreateThingCallerScopeArrayWins(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"git_remote": json.RawMessage(`"git@github.com:michaeldwan/agent-tasks.git"`),
+			"scope":      json.RawMessage(`["all","things-tool"]`),
+		},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["all","things-tool"]`, string(thing.Properties["scope"]))
+}
+
+func TestCreateThingCallerScopeStringNormalized(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"scope": json.RawMessage(`"single-string"`),
+		},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["single-string"]`, string(thing.Properties["scope"]))
+}
+
+func TestCreateThingScopeEmptyArrayRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"scope": json.RawMessage(`[]`),
+		},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.scope", ve.Field)
+}
+
+func TestCreateThingScopeNullFallsThroughToDerivation(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"cwd":   json.RawMessage(`"/tmp/x"`),
+			"scope": json.RawMessage(`null`),
+		},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["/tmp/x"]`, string(thing.Properties["scope"]))
+}
+
+func TestCreateThingDoesNotMutateCallerProperties(t *testing.T) {
+	_, conn := connForTest(t)
+	props := map[string]json.RawMessage{
+		"cwd": json.RawMessage(`"/tmp/x"`),
+	}
+	_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Properties: props})
+	require.NoError(t, err)
+	_, scopeLeaked := props["scope"]
+	assert.False(t, scopeLeaked, "caller's properties map should not be mutated")
+}
+
+func TestCreateThingScopeInvalidShapeRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"scope": json.RawMessage(`42`),
+		},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.scope", ve.Field)
+}
+
+func TestCreateThingScopePersistsAsArray(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"cwd": json.RawMessage(`"/tmp/x"`),
+		},
+	})
+	require.NoError(t, err)
+
+	got, err := GetThing(conn, thing.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `["/tmp/x"]`, string(got.Properties["scope"]))
+}
+
 func TestUpdatePromoteToDecisionAtOpenRejected(t *testing.T) {
 	_, conn := connForTest(t)
 	q, err := CreateThing(conn, CreateParams{
