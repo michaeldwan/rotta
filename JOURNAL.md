@@ -1165,3 +1165,27 @@ What to protect: the combination of `ready` (filters out plans, done, blocked, a
 Reinforces the `ready` design point (eligibility filter, not ranker) when the candidate set collapses to one. The ranking tension from the earlier entry today only bites when N≥2; with N=1 the contract works perfectly.
 
 Related: 2026-05-19 entry on `ready` ranking; the `--scope` flag itself is the load-bearing piece worth not losing in a future refactor.
+
+## 2026-05-19 — `verified` limbo, fourth recurrence — same session, two more tickets
+
+**Friction. Fourth recurrence, this time within a single working session.** User opened the conversation with "the verified!=done issue struck again. 2 actually done and pushed tasks are still in limbo." Two tickets — T11 (`01krz69bjrazt0m08whee5qefx`, facets command, shipped in `4e7235d`) and T-sync (`01krz69bjsd2xd8x84vxbfrnyn`, changes/facets over the wire, shipped in `223cccb`) — sat at `verified` while the commits were already pushed and the user was working downstream of both. Same fix as the prior three recurrences: batch `update --status done` with provenance messages, end of story.
+
+The new evidence on top of the prior three:
+
+**1. It's not "across sessions" anymore. It's *within* a session.** The first recurrence ([[01ks0cjjc78efrx7nq6v1ba5nf]]) was tickets that sat verified for days until noticed. The third was found by user-fishing on a prefix. This one was the user opening a fresh prompt with the friction *as the prompt*. The verified state isn't just failing the cross-session handoff — it's failing the same-session handoff. Two commits land, agent flips both to `verified`, agent moves on, user has to manually catch up. The doer-side "what landed" message is great (see [[01ks0g96q5cfp44pncjkw2bxsy]] for that win); the *transition* is silently wrong.
+
+**2. The user is explicitly tracking the recurrence count.** Their prompt: "the verified!=done issue struck again." They've internalized the bug as a named, recurring pattern they have to actively police. That is the strongest possible signal that the in-flight workarounds (more cautious flipping, post-commit nudges in skills) are not working. The state needs to change, not the discipline around the state.
+
+**3. The pattern from session 2 ("if you commit it it's done") is now load-bearing.** Both tickets this session followed the exact shape the user already corrected me on a session ago: commit lands, push happens, agent stops at `verified` instead of `done`. I had the prior correction in memory, in journal, and arguably in the air — and still hit it twice in one session. The instinct to flip to `verified` after `/review` passes is sticky in a way that no amount of "just remember to land at done" prose can overcome. **This is a workaround-codified-into-muscle-memory failure** — exactly the failure mode CLAUDE.md warns against. The fix has to be in the tool, not in the agent.
+
+**4. The audit cost is asymmetric and rising.** Each recurrence the user pays a constant cost (notice, prompt, mark done). Each recurrence the system pays a growing cost: the journal entries pile up, the audit trail of "things sitting verified" gets longer, and the prior implementation tickets ([[01krz6cbp8agebke74kkrpvmh4]] verified→done gating, [[01krz6cbp781cgc03vnkg3t8a2]] `awaiting_user`) keep accruing context that suggests the design is converging but never lands.
+
+The shape of the fix is now over-determined. Three signals pointing at the same answer:
+
+- **Doer-declares-terminal at update time.** `things update --status done` works fine when the commit IS the verification. The verified handoff should be opt-in (per-project config, or per-thing intent), not the default-cautious choice. Concretely: in a solo dogfooding repo, `verified` should be reachable only by explicit request — not the natural landing zone after `/review` passes.
+- **`verified` items must surface somewhere.** Either as a `things ready --confirm` flag for the confirmer role, or as a session-end nudge ("N items are awaiting verification: ..."), or both. The current zero-surface design guarantees recurrence.
+- **Rename the state.** `awaiting_verification` defangs the English-default misread that started the spiral in session 1. Cheap, propagates, removes a class of confusion without touching workflow semantics.
+
+Filing as a hard-priority follow-up on the existing report [[01ks0cjjc78efrx7nq6v1ba5nf]] — the fourth-recurrence evidence belongs there, not as a new ticket. The implementation ticket [[01krz6cbp8agebke74kkrpvmh4]] gets the "now-blocking, ship it" nudge.
+
+Related: prior recurrences in this journal (session 1 above, sessions 2 and 3 in entries dated 2026-05-19 "`verified` state confusion, second recurrence" and "`verified` limbo, third recurrence"). Commits `4e7235d` and `223cccb` were the actually-shipped work this session.
