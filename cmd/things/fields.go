@@ -77,6 +77,11 @@ var canonicalKeyOrder = []string{
 	"created_at", "updated_at", "updated_by",
 	"unblocks", "children",
 	"inherited_context", "siblings",
+	// log entries
+	"kind", "created_by", "op", "subject_kind",
+	"thing_id", "edge_source_id", "edge_target_id", "edge_type",
+	"message", "note_kind", "note_status", "note_title", "note_body",
+	"diff", "context",
 }
 
 // canonicalRank is a lookup of position in canonicalKeyOrder; unranked keys
