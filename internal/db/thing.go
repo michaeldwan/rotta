@@ -55,18 +55,22 @@ type ListParams struct {
 
 var likeEscaper = strings.NewReplacer("%", "\\%", "_", "\\_")
 
-var validStatuses = map[string]bool{
-	"open":     true,
-	"active":   true,
-	"done":     true,
-	"canceled": true,
-}
+// Status enum. Declaration order is canonical: it's the order rendered in
+// validation error messages and the natural lifecycle progression
+// (open → active → verified → done, with canceled as an exit).
+//
+// verified is the missing acceptance step between author-says-done and
+// actually-done: the doer believes the work is complete and is asking for
+// confirmation. done means landed, no longer in flight.
+var validStatuses = []string{"open", "active", "verified", "done", "canceled"}
+
+var validStatusesMsg = oxfordOr(validStatuses)
 
 func validateStatus(s string) error {
-	if !validStatuses[s] {
+	if !slices.Contains(validStatuses, s) {
 		return &ValidationError{
 			Field:   "status",
-			Message: fmt.Sprintf("invalid value %q (must be open, active, done, or canceled)", s),
+			Message: fmt.Sprintf("invalid value %q (must be %s)", s, validStatusesMsg),
 		}
 	}
 	return nil

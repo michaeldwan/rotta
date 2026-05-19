@@ -1,0 +1,45 @@
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+# Realistic flow: an issue captures the motivation; a plan addresses it.
+things-id ISSUE new --body '{"title":"login fails on safari","type":"issue"}'
+things-id PLAN new --body '{"title":"plan: rework auth","type":"plan"}'
+
+things link $PLAN $ISSUE --body '{"type":"addresses","reason":"captured the safari report"}'
+stdout '"type":"addresses"'
+
+# Source (plan) shows outgoing.addresses → issue.
+things show $PLAN
+stdout '"outgoing":\{"addresses":\['
+
+# Target (issue) shows incoming.addressed_by → plan; the literal "addresses"
+# key must NOT appear on the incoming side.
+things show $ISSUE
+stdout '"incoming":\{"addressed_by":\['
+! stdout '"incoming":\{"addresses"'
+
+# verified is the new acceptance step between active and done.
+things-id T new --body '{"title":"t","type":"task"}'
+things update $T --body '{"status":"active"}'
+things update $T --body '{"status":"verified"}'
+stdout '"status":"verified"'
+things update $T --body '{"status":"done"}'
+stdout '"status":"done"'
+
+# Create directly at verified also works.
+things new --body '{"title":"v","type":"task","status":"verified"}'
+stdout '"status":"verified"'
+
+# Unlink removes the addresses edge.
+things unlink $PLAN $ISSUE --body '{"type":"addresses"}'
+things show $PLAN
+! stdout '"outgoing":\{"addresses"'
+
+# Invalid status still rejected with the new vocabulary in the error.
+! things update $T --body '{"status":"bogus"}'
+stdout 'verified'
+
+# Invalid edge type still rejected with the new vocabulary in the error.
+! things link $T $ISSUE --body '{"type":"bogus"}'
+stdout 'addresses'

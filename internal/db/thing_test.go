@@ -550,3 +550,69 @@ func TestUpdateThingRejectsInvalidType(t *testing.T) {
 	require.ErrorAs(t, err, &ve)
 	assert.Equal(t, "type", ve.Field)
 }
+
+func TestStatusVerifiedAccepted(t *testing.T) {
+	_, conn := connForTest(t)
+
+	verified := "verified"
+	created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: verified})
+	require.NoError(t, err)
+	assert.Equal(t, "verified", created.Status)
+
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: ptr("done")})
+	require.NoError(t, err)
+	assert.Equal(t, "done", updated.Status)
+}
+
+func TestStatusFullLifecycle(t *testing.T) {
+	_, conn := connForTest(t)
+
+	created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask})
+	require.NoError(t, err)
+	assert.Equal(t, "open", created.Status)
+
+	for _, s := range []string{"active", "verified", "done"} {
+		updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: ptr(s)})
+		require.NoError(t, err, "transition to %s", s)
+		assert.Equal(t, s, updated.Status)
+	}
+}
+
+// The validator has no state machine; any valid status is reachable from any
+// other. Lock that in so a future ill-considered transition table doesn't
+// silently restrict the lifecycle.
+func TestStatusTransitionsFromVerifiedUnrestricted(t *testing.T) {
+	_, conn := connForTest(t)
+	for _, target := range []string{"active", "canceled", "open"} {
+		created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: "verified"})
+		require.NoError(t, err)
+		updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: ptr(target)})
+		require.NoErrorf(t, err, "verified → %s", target)
+		assert.Equal(t, target, updated.Status)
+	}
+}
+
+func TestListThingsFilterByVerified(t *testing.T) {
+	_, conn := connForTest(t)
+	open, err := CreateThing(conn, CreateParams{Title: "o", Type: ThingTypeTask})
+	require.NoError(t, err)
+	ver, err := CreateThing(conn, CreateParams{Title: "v", Type: ThingTypeTask, Status: "verified"})
+	require.NoError(t, err)
+
+	got, err := ListThings(conn, ListParams{Status: []string{"verified"}})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, ver.ID, got[0].ID)
+	assert.NotEqual(t, open.ID, got[0].ID)
+}
+
+func TestStatusInvalidStillRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: "frobbed"})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "status", ve.Field)
+	assert.Contains(t, ve.Message, "verified")
+}
+
+func ptr[T any](v T) *T { return &v }

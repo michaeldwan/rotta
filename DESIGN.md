@@ -113,7 +113,7 @@ Three core tables. Flat. No projects, areas, or hierarchies stored as columns.
 id          ulid, primary key
 title       text
 body        text          -- markdown; merged 3-way on sync conflict
-status      text          -- open | active | done | canceled
+status      text          -- open | active | verified | done | canceled
 created_at  timestamp
 updated_at  timestamp
 ```
@@ -144,7 +144,7 @@ Unknown keys still work as untyped strings.
 ```
 source_id   ulid
 target_id   ulid
-type        text          -- child_of | blocks | duplicate_of | supersedes | relates_to
+type        text          -- child_of | blocks | duplicate_of | supersedes | relates_to | addresses
 reason      text nullable -- human-readable annotation; not used for semantics
 created_at  timestamp
 created_by  text
@@ -152,6 +152,14 @@ created_by  text
 
 Relationships between things. `type` carries semantics (including whether
 context inherits across the edge); `reason` is informational.
+
+Most edge types surface under their type name on both sides (`outgoing.blocks`
+on the source, `incoming.blocks` on the target). `addresses` is the exception:
+the incoming view on the target is surfaced under the key `addressed_by`, so a
+plan that addresses an issue shows as `outgoing.addresses` on the plan and
+`incoming.addressed_by` on the issue. Inverse names exist only where the
+direction reverses the natural reading ("X addresses Y" vs "Y is addressed by
+X"); they're a presentation concern, not a second row in the table.
 
 ### Derived view
 
@@ -459,10 +467,13 @@ Start small. Add when earned.
 - `duplicate_of` — source is duplicate; canonical is target
 - `supersedes` — source replaces target
 - `relates_to` — loose association; no inheritance, no sequencing
+- `addresses` — motivation → plan (e.g. plan addresses issue); incoming view surfaces as `addressed_by`
 
 ### Status values
 
-`open` → `active` → `done` (or `canceled` from anywhere). That's all.
+`open` → `active` → `verified` → `done` (or `canceled` from anywhere).
+`verified` is the acceptance step: the doer believes the work is complete and
+is asking for confirmation; `done` means landed.
 
 ### Things explicitly NOT in vocabulary
 

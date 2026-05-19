@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -75,22 +76,39 @@ const seqOrderBy = `
 	  CAST(p.value AS INTEGER),
 	  t.created_at`
 
-var validEdgeTypes = map[string]bool{
-	"child_of":     true,
-	"blocks":       true,
-	"duplicate_of": true,
-	"supersedes":   true,
-	"relates_to":   true,
+// Edge type enum. Declaration order is canonical (used in error messages).
+//
+// addresses is the motivation→plan relationship: source addresses target,
+// e.g. a plan addresses an issue. The DB doesn't enforce type pairings on
+// either end — review tooling is the right place for that.
+var validEdgeTypes = []string{"child_of", "blocks", "duplicate_of", "supersedes", "relates_to", "addresses"}
+
+var validEdgeTypesMsg = oxfordOr(validEdgeTypes)
+
+// edgeInverseNames maps an edge type to its incoming-direction view name.
+// Outgoing edges are surfaced under their type name; the incoming view on the
+// target uses the inverse name when one is defined, else the type name.
+// Other edge types (child_of, blocks, etc.) surface the type name in both
+// directions today.
+var edgeInverseNames = map[string]string{
+	"addresses": "addressed_by",
+}
+
+func incomingName(edgeType string) string {
+	if name, ok := edgeInverseNames[edgeType]; ok {
+		return name
+	}
+	return edgeType
 }
 
 // CreateEdge inserts an edge between two existing things.
 // For child_of and blocks, rejects edges that would create a cycle, and
 // (for child_of) auto-assigns a `seq` property on the source if absent.
 func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams) (Edge, error) {
-	if !validEdgeTypes[p.Type] {
+	if !slices.Contains(validEdgeTypes, p.Type) {
 		return Edge{}, &ValidationError{
 			Field:   "type",
-			Message: fmt.Sprintf("invalid value %q (must be child_of, blocks, duplicate_of, supersedes, or relates_to)", p.Type),
+			Message: fmt.Sprintf("invalid value %q (must be %s)", p.Type, validEdgeTypesMsg),
 		}
 	}
 	if sourceID == targetID {
@@ -273,7 +291,8 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 			if t.Edges.Incoming == nil {
 				t.Edges.Incoming = map[string][]EdgeRef{}
 			}
-			t.Edges.Incoming[etype] = append(t.Edges.Incoming[etype], EdgeRef{ID: srcID, Title: srcTitle, Status: srcStatus, UpdatedAt: edgeUpdatedAt, UpdatedBy: edgeUpdatedBy})
+			inName := incomingName(etype)
+			t.Edges.Incoming[inName] = append(t.Edges.Incoming[inName], EdgeRef{ID: srcID, Title: srcTitle, Status: srcStatus, UpdatedAt: edgeUpdatedAt, UpdatedBy: edgeUpdatedBy})
 		}
 		return nil
 	}, args...)

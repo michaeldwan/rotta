@@ -19,8 +19,8 @@ type Styles struct {
 	Dim         lipgloss.Style
 	ID          lipgloss.Style
 
-	// Status icon colors keyed by status string ("open", "active", "done",
-	// "canceled"). Use Status(s) to look up safely.
+	// Status icon colors keyed by status string ("open", "active",
+	// "verified", "done", "canceled"). Use Status(s) to look up safely.
 	statusByName map[string]lipgloss.Style
 
 	// Priority colors keyed by priority string ("critical", "high", "medium",
@@ -43,9 +43,10 @@ func DefaultStyles() Styles {
 		ID:          dim,
 
 		statusByName: map[string]lipgloss.Style{
-			"active":   lipgloss.NewStyle().Foreground(lipgloss.Color("10")),  // green
-			"open":     lipgloss.NewStyle(),                                   // default
-			"done":     lipgloss.NewStyle().Foreground(lipgloss.Color("8")),   // dim green
+			"active":   lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green
+			"open":     lipgloss.NewStyle(),                                  // default
+			"verified": lipgloss.NewStyle().Foreground(lipgloss.Color("14")), // cyan — awaiting confirmation
+			"done":     lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green
 			"canceled": lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Faint(true),
 		},
 		priorityByName: map[string]lipgloss.Style{
@@ -75,13 +76,15 @@ func (s Styles) Priority(name string) lipgloss.Style {
 }
 
 // StatusIcon returns the single-character glyph for a status. Unknown statuses
-// render as a placeholder; valid set today is open/active/done/canceled.
+// render as a placeholder; valid set today is open/active/verified/done/canceled.
 func StatusIcon(name string) string {
 	switch name {
 	case "active":
 		return "●"
 	case "open":
 		return "○"
+	case "verified":
+		return "◐"
 	case "done":
 		return "✓"
 	case "canceled":
