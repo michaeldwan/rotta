@@ -1070,3 +1070,13 @@ The failure mode: when handed an ambiguous reference, my default is to ask. But 
 The shape of the fix is internal to me, not the tool: when `things ready --scope <plan>` returns N candidates, pick one (top of the list, or whichever has highest `unblocks`, or first by seq) and start. Announce the pick in one line so the user can redirect if I'm wrong — but don't *block* on confirmation. Redirection is cheap; blocking interrupts flow.
 
 Tool-wise, the surface is doing its job: `things ready --scope <id>` returned exactly the right shortlist with `unblocks` counts for tiebreaking. The failure was in agent judgment, not the CLI. Worth keeping as recurrence evidence because the agent-side fix is "don't ask, just pick and announce" — and that's the same posture the no-announcement rule pushes for (act, don't narrate the intent to act).
+
+## 2026-05-19 — filed a duplicate ticket because I didn't search first
+
+**Friction (agent failure, not tool failure).** During post-review wrap-up I filed `01ks15kpk0bnh7knv6yf4jxs2e` ("Port ready_test.go to stretchr/testify") as a follow-up. The user told me testify could be deferred and asked me to "create an issue to maintain code quality." I filed one. Then I ran `things ready` for the sanity check and noticed `01krp3atvxe6g4znhaaqvnb8rr` ("Adopt testify assert/require; stop hand-rolling test helpers") already in the output — broader, explicitly names ready_test.go's helpers, predates this session by days.
+
+The miss: I should have run `things list --filter '{"properties":{"area":["testing","spine"]}}'` or just grepped for "testify" before filing. The cost is one extra CLI call. The cost of NOT doing it: a duplicate ticket the user has to notice, plus a cancel + a "duplicate of" message documenting the cleanup.
+
+This isn't a tool gap — `things list` filters are right there and cheap. It's an agent posture problem: "user said file a ticket" got executed without the implicit "check first if it exists" that a careful collaborator would add. The fix is in the prompt, not the code: before filing a new ticket, search.
+
+**Mild tool angle worth noting:** `things ready` exposing the duplicate happened to surface this because both tickets were ready-eligible. If the existing ticket had been buried under a plan, the duplicate would have shipped unnoticed. A `things new` that does a fuzzy title-overlap check and warns ("looks similar to: <id>") would catch this class of error proactively. Maybe a feature, maybe out of scope — flagging.
