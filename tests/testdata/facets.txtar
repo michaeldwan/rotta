@@ -1,0 +1,62 @@
+# things facets — declared-facet listing and per-key distribution.
+
+env THINGS_ACTOR=tester
+env AI_AGENT=
+env CLAUDECODE=
+
+# Unknown key → not_found error, not auto-created.
+! things facets nope
+stderr '"code":"not_found"'
+stderr '"kind":"facet"'
+stderr '"id":"nope"'
+
+# Empty DB: seeded facets exist, all with zero declared values.
+things facets
+stdout '"key":"area","multi_value":false,"declared_count":0'
+stdout '"key":"priority","multi_value":false,"declared_count":0'
+stdout '"key":"scope","multi_value":true,"declared_count":0'
+stdout '"key":"type","multi_value":false,"declared_count":0'
+
+# Empty distribution for a declared key: no buckets, unset row with count 0.
+things facets area
+cmp stdout expected-empty.txt
+
+# Populate single-value facet.
+things new --body '{"title":"a1","type":"task","properties":{"area":"sync"}}'
+things new --body '{"title":"a2","type":"task","properties":{"area":"sync"}}'
+things new --body '{"title":"a3","type":"task","properties":{"area":"sync"}}'
+things new --body '{"title":"b1","type":"task","properties":{"area":"cli"}}'
+things new --body '{"title":"b2","type":"task","properties":{"area":"cli"}}'
+things new --body '{"title":"c1","type":"task","properties":{"area":"tui"}}'
+things new --body '{"title":"none","type":"task"}'
+
+# Distribution: sorted count desc, then value asc; unset row last.
+things facets area
+cmp stdout expected-area.txt
+
+# Listing shows declared_count = distinct values.
+things facets
+stdout '"key":"area","multi_value":false,"declared_count":3'
+
+# Multi-value facet: each element counted separately.
+# Use caller-supplied scope to avoid relying on auto-populate.
+things new --body '{"title":"m1","type":"task","properties":{"scope":["x","y"]}}'
+things new --body '{"title":"m2","type":"task","properties":{"scope":["x"]}}'
+things new --body '{"title":"m3","type":"task","properties":{"scope":["z"]}}'
+
+# Each multi-value element gets its own bucket; thing m1 with ["x","y"]
+# contributes once each. Auto-populated scope on the single-value things
+# above adds noise to this distribution but doesn't affect the asserted rows.
+things facets scope
+stdout '"value":"x","count":2'
+stdout '"value":"y","count":1'
+stdout '"value":"z","count":1'
+stdout '"value":null'
+
+-- expected-empty.txt --
+{"value":null,"count":0}
+-- expected-area.txt --
+{"value":"sync","count":3}
+{"value":"cli","count":2}
+{"value":"tui","count":1}
+{"value":null,"count":1}

@@ -29,6 +29,7 @@ type CLI struct {
 	Tree    TreeCmd    `cmd:"" help:"Show the child_of hierarchy rooted at a thing."`
 	Ready   ReadyCmd   `cmd:"" help:"List things eligible to be picked up right now."`
 	Log     LogCmd     `cmd:"" help:"Show chronological audit + linked notes for a thing."`
+	Facets  FacetsCmd  `cmd:"" help:"Show declared facets, or the value distribution for one."`
 	Tui     TuiCmd     `cmd:"" help:"Launch the read-only terminal UI."`
 	Prime   PrimeCmd   `cmd:"" help:"Print session-stable context for an agent."`
 	Setup   SetupCmd   `cmd:"" help:"Install plugins that wire things into agent tools."`

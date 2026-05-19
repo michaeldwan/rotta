@@ -1,7 +1,10 @@
 package db
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
+	"sort"
 	"time"
 
 	"zombiezen.com/go/sqlite"
@@ -104,6 +107,108 @@ func DeclareFacet(conn *sqlite.Conn, f Facet) error {
 		return fmt.Errorf("declare facet %q: %w", f.Key, err)
 	}
 	return nil
+}
+
+// FacetBucket is one row in a facet distribution: a value and how many times
+// it appears across live properties for the facet's key. The unset bucket
+// uses a JSON null Value and counts things missing the facet entirely.
+type FacetBucket struct {
+	Value json.RawMessage `json:"value"`
+	Count int             `json:"count"`
+}
+
+// FacetDistribution computes per-value occurrence counts for a declared facet,
+// plus the count of things missing the facet (returned as Unset). Buckets are
+// sorted count desc, then value asc by canonical JSON.
+//
+// Multi-value facets: each element of each array contributes to its own bucket;
+// a thing with N values is counted N times across buckets but only once
+// toward the "has value" side of the unset tally. Empty arrays and JSON null
+// values count as unset.
+//
+// Returns a NotFoundError when key is not declared so callers can branch on
+// the not_found code without parsing strings.
+//
+// Things with a JSON-null value (or, for multi-value facets, an array of only
+// nulls or an empty array) count as unset — same as no property row at all.
+// Single-value properties with non-null deleted rows are excluded by the SQL
+// filter.
+func FacetDistribution(conn *sqlite.Conn, key string) (buckets []FacetBucket, unset int, err error) {
+	facet, ok, err := GetFacet(conn, key)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !ok {
+		return nil, 0, &NotFoundError{Kind: KindFacet, ID: key}
+	}
+
+	var totalThings int
+	if err := QueryRow(conn, "SELECT COUNT(*) FROM things", func(stmt *sqlite.Stmt) error {
+		totalThings = int(stmt.ColumnInt64(0))
+		return nil
+	}); err != nil {
+		return nil, 0, fmt.Errorf("distribute facet %q: %w", key, err)
+	}
+
+	counts := map[string]int{}
+	rawByKey := map[string]json.RawMessage{}
+	thingsWithValue := map[string]struct{}{}
+
+	add := func(thingID string, el json.RawMessage) {
+		thingsWithValue[thingID] = struct{}{}
+		k := string(el)
+		counts[k]++
+		if _, exists := rawByKey[k]; !exists {
+			rawByKey[k] = slices.Clone(el)
+		}
+	}
+
+	err = Query(conn,
+		"SELECT thing_id, value FROM properties WHERE key = ? AND deleted_at IS NULL",
+		func(stmt *sqlite.Stmt) error {
+			tid := stmt.ColumnText(0)
+			raw := json.RawMessage(stmt.ColumnText(1))
+			if facet.MultiValue {
+				var arr []json.RawMessage
+				if err := json.Unmarshal(raw, &arr); err != nil {
+					// Multi-value facets must be arrays. A non-array stored value
+					// means a write path skipped the multi-value normalization;
+					// surface it rather than silently dropping the thing.
+					return fmt.Errorf("thing %s: value for multi-value facet is not an array: %w", tid, err)
+				}
+				for _, el := range arr {
+					if isJSONNull(el) {
+						continue
+					}
+					add(tid, el)
+				}
+				return nil
+			}
+			if isJSONNull(raw) {
+				return nil
+			}
+			add(tid, raw)
+			return nil
+		},
+		key,
+	)
+	if err != nil {
+		return nil, 0, fmt.Errorf("distribute facet %q: %w", key, err)
+	}
+
+	buckets = make([]FacetBucket, 0, len(counts))
+	for k, c := range counts {
+		buckets = append(buckets, FacetBucket{Value: rawByKey[k], Count: c})
+	}
+	sort.Slice(buckets, func(i, j int) bool {
+		if buckets[i].Count != buckets[j].Count {
+			return buckets[i].Count > buckets[j].Count
+		}
+		return string(buckets[i].Value) < string(buckets[j].Value)
+	})
+
+	unset = totalThings - len(thingsWithValue)
+	return buckets, unset, nil
 }
 
 // UndeclareFacet soft-deletes the declaration by stamping deleted_at. The

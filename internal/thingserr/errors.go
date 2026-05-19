@@ -56,6 +56,7 @@ type EntityKind string
 const (
 	KindThing EntityKind = "thing"
 	KindEdge  EntityKind = "edge"
+	KindFacet EntityKind = "facet"
 )
 
 // NotFoundError is returned when a lookup finds no matching record.
