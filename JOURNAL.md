@@ -1137,3 +1137,31 @@ Related: prior two entries this date; commit `9a79ea2` (the rename that introduc
 
 
 
+
+---
+
+## 2026-05-19 — heredoc form for `things new` claims to handle newlines, but only via `\n` escapes — pretty-printed JSON fails per-line
+
+**Friction.** Tried to file a follow-up ticket from a review using the heredoc form (`things new <<'JSON' … JSON`) with a pretty-printed JSON body. Got back five NDJSON parse errors, one per line of my JSON object, because each physical line of the pretty-printed payload was being read as a separate NDJSON record.
+
+The system-prompt boilerplate sells heredoc as "canonical for bodies with quotes, backslashes, newlines." Reading more carefully, the example shows the JSON object on one logical line with `\\n` *inside* the body string. That's the working shape — heredoc handles **shell quoting** (no zsh interpolation tax), not **JSON formatting**. The wire format is still NDJSON: one object per line.
+
+The "newlines" claim in the help text is what tripped me. I read it as "you can pretty-print the JSON across multiple lines," and it really means "your body string can contain `\\n` escapes without zsh fighting you." Those are very different affordances.
+
+Escape: `--body @/tmp/followup.json`. Clean once I knew to reach for it, but I burned a round-trip on the heredoc attempt first.
+
+Shape of the fix: either the help text says "one JSON object per physical line, even inside heredoc" explicitly, or the parser becomes JSON-tolerant (read until top-level object closes, then look for the next object). The second option is more work but matches the friendly framing.
+
+Related: prior friction logs on the quoting tax (`01krjgbzn`); the `--body @file` affordance is the same escape hatch used there.
+
+---
+
+## 2026-05-19 — `ready --scope <plan-id>` is the right primitive for "what's next on this plan"
+
+**Win.** Asked to work on ticket `01krz5w6es` (a plan with ~15 children, mostly done). One call: `things ready --scope 01krz5w6es` returned the single remaining open task with `unblocks: 1`. No tree traversal, no filtering by status, no eyeballing children. The scope flag did exactly what I wanted and nothing else.
+
+What to protect: the combination of `ready` (filters out plans, done, blocked, ancestor-active) plus `--scope` (restricts to a subtree) is a high-signal one-liner for "given this plan, what should I pick up?" If either piece were missing — no `--scope`, or `ready` returning plans — this becomes a multi-call dance through `tree` + `list --filter` + manual eyeballing.
+
+Reinforces the `ready` design point (eligibility filter, not ranker) when the candidate set collapses to one. The ranking tension from the earlier entry today only bites when N≥2; with N=1 the contract works perfectly.
+
+Related: 2026-05-19 entry on `ready` ranking; the `--scope` flag itself is the load-bearing piece worth not losing in a future refactor.
