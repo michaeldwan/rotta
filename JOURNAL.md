@@ -853,3 +853,27 @@ Two data points worth noting:
 - Staleness is a real failure mode: ticket bodies reference migration files / function names / sibling tickets that change underneath them as the plan executes. The longer a plan sits open, the more its leaf tickets rot.
 - Plan-review on the plan body caught five blockers up front. It did not catch ticket-body-level ambiguities, because the leaves were treated as well-scoped once the plan was approved. Worth considering whether plan-review should sweep the leaves too, or whether a separate "ticket-review" pass should run closer to pickup time.
 
+---
+
+## 2026-05-19 — Tn shorthand in plan bodies is an unsupported workaround
+
+**Friction / Feature want.** Plan `01krz5w6es` uses "T1, T2, T3..." throughout its body to talk about its 15 children compactly: "T1 owns `003_changes.sql`; T2 owns `004_types.sql`; T9 backfill heuristic is locked." The original plan-authoring agent reached for this because spelling `01krz69bjj1vcme9hdpnwfgrmd` 12 times is unreadable. I picked it up in this session because it was already established — matched titles in seq order and inferred Tn = nth child.
+
+**The mapping lives nowhere.** It's reconstructable (seq order, child list at `things show`), but: requires knowing the convention; assumes no child was inserted between T2 and T3 after filing; silently rots when child order shifts. The workaround works as long as one agent authors and another agent executes in close succession.
+
+This is a missing primitive — scoped short-references within a plan. Same shape as GitHub issue numbers (`owner/repo#42`): short, stable, unique-per-repo, prose-friendly.
+
+Sketch:
+- New property `ref` on a ticket, unique within the parent plan's children. Author-assignable at create time; defaults to `T<creation-order>`.
+- Composite resolver: `things show 01krz5w6es/T1` returns the child with ref=T1 under that plan. Same shape on other read commands.
+- `things tree <plan>` surfaces refs in default output.
+- Plan-authoring assigns refs at filing time (cheap given bulk NDJSON).
+
+Composes with the [[subplans-via-tree]] idea: each container plan has its own ref namespace. `01krz5w6es/audit-trail/T1` works.
+
+Cheaper convention-only version (try first): plan body declares the mapping at the top in a `## Children` section. Authors write `T1 = <full-id>` once; prose references are resolvable by anyone reading the plan. Pure discipline — will erode under load, but worth one or two plans of evidence before deciding the primitive is warranted.
+
+**Why this matters beyond aesthetics:** Tn already appears in three places where it's currently undecodable without context — the plan body, agent-to-agent chat (this session), and journal entries. Each is a future-agent reading without the original author's head-state. Every layer of derived reference (a journal entry that says "T9 backfill" pointing at a plan that says "T9 = ...") gets harder to follow as time passes and the underlying mapping drifts. A first-class ref makes prose stable across sessions and across ticket-list mutations.
+
+Related: [[--scope-win]] (the scope flag is the right shape for "operate within a plan"; refs are the right shape for "talk about specific children of that plan").
+
