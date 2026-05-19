@@ -721,3 +721,30 @@ Distinction worth codifying somewhere — maybe in CLAUDE.md, maybe in `plan-rev
 `things` worked well here for the amendment: the body field captured the deviation in one update, the report→implementation pattern wasn't needed because the spec was small enough to amend inline rather than supersede. Worth noting as a win — the heredoc-stdin update with the full new body was one call, no quoting tax.
 
 **Tiny friction:** `things update <id> --body @-` returned `open -: open -: no such file or directory` (path open of literal `-`). The supported stdin form is `--body -` *or* piping with no flag; `@-` is neither. Error doubles "open -" oddly. Not worth a ticket on its own — typing it twice would also have caught it.
+
+## 2026-05-19 — Cross-ticket design influence has no first-class link
+
+While landing T5 (terminal-message rule + `--message` flag), the question came up: does `--message` belong as a CLI flag or only in the payload? Honest answer was "payload is cleaner today" — until the user pointed at 01krjfjexyt1h6by7fsge2cpyq (compound operations). Once one CLI call produces multiple change rows (create+link, update+edges_add, cascade), the flag earns its keep as **envelope-level provenance** that applies to the whole invocation, with per-sub-op `message` fields overriding. That reframing made the design coherent in a way payload-only wasn't.
+
+**Friction:** there's no first-class way in `things` to record "design decision in A informs B's future design." Options I had:
+- `## Status (2026-05-19)` block in B's body — works, but one-directional prose. CLAUDE.md documents this pattern for "report grew into implementation" but it's general enough that other cases borrow it.
+- `relates_to` edge — bidirectional, surfaces in `show` for both, but the type is *generic*. "Relates to" doesn't carry the signal that this is "A's design constrained B's design," not "A and B are tangentially adjacent."
+- `supersedes` — wrong; nothing's being replaced.
+- `addresses` — wrong; B isn't a plan for A.
+
+Used Status block + `relates_to` together. Both feel like a workaround compared to a named edge like `informs` or `precedent_for` (or even `constrains`). The signal is real: "if you change A's pattern, B needs to follow." That's load-bearing for future readers of either ticket, and currently expressed only in the prose reason on the relates_to edge — easy to miss.
+
+**Feature want:** an edge type for cross-ticket design precedent. Or: a convention that `relates_to`'s `reason` field is the right place to encode these, and reviewers should read it. Either way, the journal is the audit trail for *the gap*; without it, the precedent line gets buried.
+
+## 2026-05-19 — Terminal-only message rule: is the carve-out worth it?
+
+T5 ended with one helper (`validateTerminalMessage`) and one conditional in `UpdateThing` (`if p.Status != nil`). Small surface. But it's the only validation rule in the whole system that fires conditionally on *field values*, not field validity. Every other rule is "is X a valid X." This one is "is X a valid X *given that Y is also Z*."
+
+Alternative: require a non-empty message on every mutation. That kills the carve-out, kills the special-case test cases, kills the "is this a terminal transition?" question for both implementer and user. Cost: friction tax on every `things update $X --body '{"status":"active"}'` and every `things link` — they all need a reason now.
+
+Honest tradeoff: provenance everywhere produces filler messages ("starting work," "added child," "set priority"), and filler is worse than absence. Git commits work because there's a moment of intent at the boundary; file saves don't carry messages because most aren't worth narrating. The terminal-only rule mirrors that: messages where the trail matters, silence everywhere else.
+
+But — the question of *which* boundaries deserve messages is product judgment, not a fixed rule. v1 picks done/canceled. Plausible v2 candidates: any status transition (open→active→verified→done all get narration), any decision-note creation, any cascade or bulk operation. None of these are obvious; this is exactly what dogfooding data should answer.
+
+**Action:** keep T5's narrow scope. Revisit in 2–3 weeks once there's actual `changes` table read pressure — if humans/agents replaying history wish a non-terminal change had a message, expand the rule. If terminal messages turn out to be filler ("done done"), narrow it.
+

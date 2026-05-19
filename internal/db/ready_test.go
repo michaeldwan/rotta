@@ -8,7 +8,11 @@ import (
 
 func setStatus(t *testing.T, conn *sqlite.Conn, id, status string) {
 	t.Helper()
-	if _, err := UpdateThing(conn, id, UpdateParams{Status: &status}); err != nil {
+	p := UpdateParams{Status: &status}
+	if isTerminalStatus(status) {
+		p.Message = "test fixture: " + status
+	}
+	if _, err := UpdateThing(conn, id, p); err != nil {
 		t.Fatalf("set status %s on %s: %v", status, id, err)
 	}
 }

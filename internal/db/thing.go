@@ -71,6 +71,31 @@ var validStatuses = []string{"open", "active", "verified", "done", "canceled"}
 
 var validStatusesMsg = oxfordOr(validStatuses)
 
+// terminalStatuses require a message on the operation landing the thing
+// there. done means landed; canceled means closed without landing. Both
+// are provenance-critical transitions.
+var terminalStatuses = []string{"done", "canceled"}
+
+func isTerminalStatus(s string) bool { return slices.Contains(terminalStatuses, s) }
+
+// validateTerminalMessage enforces "message required when status is being
+// set to a terminal value." Called from CreateThing (status always present)
+// and from UpdateThing only when p.Status is explicitly supplied — so a
+// title-fix on an already-done thing does not need a fresh message.
+// Whitespace-only messages count as empty.
+func validateTerminalMessage(status, message string) error {
+	if !isTerminalStatus(status) {
+		return nil
+	}
+	if strings.TrimSpace(message) != "" {
+		return nil
+	}
+	return &ValidationError{
+		Field:   "message",
+		Message: fmt.Sprintf("required for terminal status %q", status),
+	}
+}
+
 func validateStatus(s string) error {
 	if !slices.Contains(validStatuses, s) {
 		return &ValidationError{
@@ -204,6 +229,9 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if status == "" {
 		status = "open"
 	} else if err := validateStatus(status); err != nil {
+		return Thing{}, err
+	}
+	if err := validateTerminalMessage(status, p.Message); err != nil {
 		return Thing{}, err
 	}
 
@@ -404,6 +432,9 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 
 	if p.Status != nil {
 		if err := validateStatus(*p.Status); err != nil {
+			return Thing{}, err
+		}
+		if err := validateTerminalMessage(*p.Status, p.Message); err != nil {
 			return Thing{}, err
 		}
 	}

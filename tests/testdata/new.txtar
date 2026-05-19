@@ -11,7 +11,7 @@ stdout '"title":"Second task"'
 stdout '"body":"Some details"'
 
 # Status is honored on create.
-things new --body '{"title": "Imported done item", "status": "done", "type": "task"}'
+things new --body '{"title": "Imported done item", "status": "done", "type": "task"}' --message 'historical import'
 stdout '"status":"done"'
 
 # --- Wire format: --body sources ---

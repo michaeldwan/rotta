@@ -6,7 +6,7 @@ stdout '"title":"Updated title"'
 stdout '"body":"Original"'
 
 # Update status.
-things update $A --body '{"status": "done"}'
+things update $A --body '{"status": "done"}' --message 'shipped'
 stdout '"status":"done"'
 
 # --- Wire format: --body=@file proves the source-polymorphism wiring ---

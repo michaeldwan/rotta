@@ -243,7 +243,7 @@ func TestUpdateThingStatus(t *testing.T) {
 	}
 
 	newStatus := "done"
-	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: &newStatus})
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: &newStatus, Message: "shipped"})
 	if err != nil {
 		t.Fatalf("UpdateThing: %v", err)
 	}
@@ -443,6 +443,7 @@ func TestUpdateThingRejectsControlCharsInTitle(t *testing.T) {
 		t.Errorf("Title changed to %q after failed update", got.Title)
 	}
 }
+
 // insertThing is a test helper for inserting things with known IDs.
 func insertThing(t *testing.T, conn *sqlite.Conn, thingID, title, status string) {
 	t.Helper()
@@ -559,7 +560,7 @@ func TestStatusVerifiedAccepted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "verified", created.Status)
 
-	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: ptr("done")})
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: ptr("done"), Message: "shipped"})
 	require.NoError(t, err)
 	assert.Equal(t, "done", updated.Status)
 }
@@ -572,7 +573,11 @@ func TestStatusFullLifecycle(t *testing.T) {
 	assert.Equal(t, "open", created.Status)
 
 	for _, s := range []string{"active", "verified", "done"} {
-		updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: ptr(s)})
+		p := UpdateParams{Status: ptr(s)}
+		if isTerminalStatus(s) {
+			p.Message = "transition to " + s
+		}
+		updated, err := UpdateThing(conn, created.ID, p)
 		require.NoError(t, err, "transition to %s", s)
 		assert.Equal(t, s, updated.Status)
 	}
@@ -586,7 +591,11 @@ func TestStatusTransitionsFromVerifiedUnrestricted(t *testing.T) {
 	for _, target := range []string{"active", "canceled", "open"} {
 		created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: "verified"})
 		require.NoError(t, err)
-		updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: ptr(target)})
+		p := UpdateParams{Status: ptr(target)}
+		if isTerminalStatus(target) {
+			p.Message = "transition to " + target
+		}
+		updated, err := UpdateThing(conn, created.ID, p)
 		require.NoErrorf(t, err, "verified → %s", target)
 		assert.Equal(t, target, updated.Status)
 	}
@@ -616,3 +625,72 @@ func TestStatusInvalidStillRejected(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// Terminal-status transitions require a non-empty message on both create
+// and update. Non-terminal updates and creates remain free of the rule.
+func TestCreateAtTerminalRequiresMessage(t *testing.T) {
+	for _, status := range []string{"done", "canceled"} {
+		t.Run(status, func(t *testing.T) {
+			_, conn := connForTest(t)
+			_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: status})
+			var ve *ValidationError
+			require.ErrorAs(t, err, &ve)
+			assert.Equal(t, "message", ve.Field)
+			assert.Contains(t, ve.Message, status)
+
+			// Whitespace-only counts as empty.
+			_, err = CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: status, Message: "   "})
+			require.ErrorAs(t, err, &ve)
+
+			// With a message: succeeds.
+			got, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: status, Message: "reason"})
+			require.NoError(t, err)
+			assert.Equal(t, status, got.Status)
+
+			changes, err := GetChangesForThing(conn, got.ID)
+			require.NoError(t, err)
+			require.Len(t, changes, 1)
+			assert.Equal(t, "reason", changes[0].Message)
+		})
+	}
+}
+
+func TestUpdateToTerminalRequiresMessage(t *testing.T) {
+	for _, status := range []string{"done", "canceled"} {
+		t.Run(status, func(t *testing.T) {
+			_, conn := connForTest(t)
+			thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask})
+			require.NoError(t, err)
+
+			_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &status})
+			var ve *ValidationError
+			require.ErrorAs(t, err, &ve)
+			assert.Equal(t, "message", ve.Field)
+
+			got, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &status, Message: "done deal"})
+			require.NoError(t, err)
+			assert.Equal(t, status, got.Status)
+
+			changes, err := GetChangesForThing(conn, thing.ID)
+			require.NoError(t, err)
+			require.Len(t, changes, 2)
+			assert.Equal(t, "done deal", changes[1].Message)
+		})
+	}
+}
+
+func TestUpdateNonTerminalSkipsMessageRule(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: "done", Message: "shipped"})
+	require.NoError(t, err)
+
+	// Title fix on an already-done thing — no status change, so no message required.
+	newTitle := "fixed title"
+	_, err = UpdateThing(conn, thing.ID, UpdateParams{Title: &newTitle})
+	require.NoError(t, err)
+
+	// Transitioning back out of terminal also doesn't require a message.
+	active := "active"
+	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &active})
+	require.NoError(t, err)
+}

@@ -28,7 +28,7 @@ stdout '"title":"second"'
 stdout '"title":"third".*"unblocks":1'
 
 # Mark c done → a unblocks; c drops out (done).
-things update $C --body '{"status":"done"}'
+things update $C --body '{"status":"done"}' --message 'c done'
 things ready --scope $PLAN
 stdout '"title":"first"'
 stdout '"title":"second"'
@@ -44,8 +44,8 @@ stdout '"title":"second"'
 ! stdout '"title":"under-active"'
 
 # Finish everything → ready is empty within scope, no output.
-things update $A --body '{"status":"done"}'
-things update $B --body '{"status":"done"}'
-things update $D --body '{"status":"done"}'
+things update $A --body '{"status":"done"}' --message 'a done'
+things update $B --body '{"status":"done"}' --message 'b done'
+things update $D --body '{"status":"done"}' --message 'd done'
 things ready --scope $PLAN
 ! stdout .

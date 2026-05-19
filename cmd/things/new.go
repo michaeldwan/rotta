@@ -27,6 +27,11 @@ func (c *NewCmd) Run(ctx context.Context, database *db.DB) error {
 		if err := strictDecode(raw, &params); err != nil {
 			return writeLineError(enc, err, raw)
 		}
+		msg, err := c.resolveMessage(params.Message)
+		if err != nil {
+			return writeLineError(enc, err, raw)
+		}
+		params.Message = msg
 		if params.Properties == nil {
 			params.Properties = make(map[string]json.RawMessage, len(prov))
 		}

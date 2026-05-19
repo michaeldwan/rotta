@@ -44,6 +44,19 @@ Singular fast path:
   - For multi-line bulk on update/link/unlink, put id (or source/target) in each payload line.
   - Both supplied (positional + in payload) → error, even if the values match.
 
+Provenance message:
+  - Default form: include "message" in the payload (peer of title/status/etc.):
+      things update <id> --body '{"status":"done","message":"shipped"}'
+  - --message "..." is an invocation-level fallback that applies to every
+    operation in the call. Useful for bulk NDJSON where one reason covers
+    many lines. Per-line "message" wins when present.
+  - Required when landing a thing at status done or canceled — applies to
+    both transitions (update) and direct creates at terminal status.
+  - Supplying both --message and a payload "message" field for one operation
+    is an error (two sources of truth).
+  - Optional otherwise — link/unlink and non-terminal updates accept it but
+    don't require it.
+
 Conventions:
   - List output is NDJSON, one thing per line.
   - Edge types: child_of, blocks, duplicate_of, supersedes, relates_to, addresses.

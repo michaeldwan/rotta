@@ -24,7 +24,7 @@ things-id T new --body '{"title":"t","type":"task"}'
 things update $T --body '{"status":"active"}'
 things update $T --body '{"status":"verified"}'
 stdout '"status":"verified"'
-things update $T --body '{"status":"done"}'
+things update $T --body '{"status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
 # Create directly at verified also works.

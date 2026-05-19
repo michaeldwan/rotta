@@ -127,7 +127,7 @@ func TestRunStream(t *testing.T) {
 func TestRunStreamCountsLines(t *testing.T) {
 	// N input lines → N output lines (positional alignment).
 	var buf bytes.Buffer
-	in := reader(strings.Repeat(`{"k":"v"}` + "\n", 5))
+	in := reader(strings.Repeat(`{"k":"v"}`+"\n", 5))
 	if err := runStream(in, &buf, "test", echoLine); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -174,12 +174,12 @@ func TestStrictDecode(t *testing.T) {
 
 func TestResolveSingularID(t *testing.T) {
 	tests := []struct {
-		name       string
-		positional string
-		fromLine   string
+		name        string
+		positional  string
+		fromLine    string
 		usedAlready bool
-		want       string
-		wantErr    bool
+		want        string
+		wantErr     bool
 	}{
 		{name: "from_line", positional: "", fromLine: "abc", want: "abc"},
 		{name: "from_positional", positional: "abc", fromLine: "", want: "abc"},
@@ -210,11 +210,11 @@ func TestResolveSingularID(t *testing.T) {
 
 func TestResolveEdgeEndpoints(t *testing.T) {
 	tests := []struct {
-		name              string
-		ps, pt, fs, ft    string
-		used              bool
-		wantS, wantT      string
-		wantErr           bool
+		name           string
+		ps, pt, fs, ft string
+		used           bool
+		wantS, wantT   string
+		wantErr        bool
 	}{
 		{name: "from_line", fs: "a", ft: "b", wantS: "a", wantT: "b"},
 		{name: "from_positional", ps: "a", pt: "b", wantS: "a", wantT: "b"},
