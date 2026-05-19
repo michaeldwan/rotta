@@ -613,3 +613,31 @@ Related: `01krjfjexyt1h6by7fsge2cpyq` (compound ops, Nth recurrence — adding t
 The remaining friction is not body input anymore; it's graph assembly. I still had to manually copy IDs from `new` output into the bulk `link` payload. Compound create+link would be the next big compression for plan authoring, but the I/O overhaul changed the experience from "too painful to do often" to "batchable and tolerable." Protect bulk NDJSON under future mutation refactors.
 
 Related: `01kryfkjq5dr8zk413eft2vfka` (event-log plan), `01krjfjexyt1h6by7fsge2cpyq` (compound ops).
+
+---
+
+## 2026-05-18 — Picked T1 from a 15-child plan and shipped without asking a question
+
+**Win.** User said "let's work on 01krz5w6es" (the spine v1 plan). Two calls — `things show <plan>` to read the body, `things ready --scope <plan>` to pick the next leaf — and I was on T1 with full context and zero ambiguity. The plan body itself did almost all the work: a "Decisions resolved post-review" section explicitly listed the five questions that would have come up mid-implementation (where does `type` go on the create payload? does auto-record cover `create`? what's the backfill heuristic?) and answered them. The ticket body for T1 then layered its own reading list, deliverables, done-when, and verification — I implemented migration + Go API + tests + ran the suite green without a single clarification round-trip.
+
+What's worth protecting: the *combination* of `--scope` on `ready` and the plan-authoring convention of resolving review blockers in the plan body. `--scope` makes "what's the next thing to do" a one-call query that's bounded to the right context; the locked-decisions-in-body pattern makes "do I have what I need to start" a binary yes/no on read. Pre-`--scope`, scoping required either prefix matching or pulling the whole `ready` list and filtering by eye. Pre-locked-decisions, every meaty plan body had a 30-minute Q&A phase before any code could be written.
+
+Two reinforcement signals from this session worth defending: (1) `ready --scope` returned 4 parallel-eligible tickets with `unblocks` counts, which is the right shape — picking is a judgment call, not a ranking; (2) the show/ready/show-leaf rhythm is now muscle memory, and that's a function of compact default output, not a workflow doc anyone read.
+
+Related: `01krz5w6es` (plan), `01krz69bjj` (T1, landed as commit `7c316a5`).
+
+---
+
+## 2026-05-18 — `tree --fields` silently dropped the `children` key
+
+**Friction.** First call of the session was `things tree 01krz5w6es --fields id,title,status,properties.seq,properties.priority --depth 1`. Output was the root node with no `children` field — looked like the plan had no children, which would have been wrong (it has 15). I almost journaled it as a tree-direction-handling bug before checking with no `--fields`: works fine, `children` is there.
+
+The mechanic: `--fields` replaces the default selection wholesale, and `children` is in the default. So if you project columns on `tree`, you have to remember to include `children` explicitly or you get… a one-node tree. That's a footgun in exactly the same shape as the "list output should always include id" rule the CLI already enforces — `tree` without `children` is just `show` of one node, and asking the user to opt in to the *defining* field of the output is the wrong cut.
+
+Two possible fixes worth flagging:
+1. **Make `children` an always-on field for `tree`** (and `unblocks` for `ready`?), the way the row identifier already is. `--fields` then projects within each node, not over the recursive structure.
+2. **`--fields` is additive for command-shape-defining fields.** A whitelist per command of "things you can't accidentally drop."
+
+The first cut is cleaner and matches the existing model for `id`. Not filing as a ticket yet — want to see if this hits again with `unblocks` on `ready` before generalizing the rule. Logging the data point.
+
+Related: `01krvgv4z2mg` (the original `--fields` shipping work, which is excellent in every other respect).
