@@ -641,3 +641,13 @@ Two possible fixes worth flagging:
 The first cut is cleaner and matches the existing model for `id`. Not filing as a ticket yet — want to see if this hits again with `unblocks` on `ready` before generalizing the rule. Logging the data point.
 
 Related: `01krvgv4z2mg` (the original `--fields` shipping work, which is excellent in every other respect).
+
+---
+
+## 2026-05-18 — Ticket cited a code pattern that didn't exist
+
+**Friction.** T3 of the spine plan (`01krz69bjkevw65kxm72wvmbj2`) told me to "mirror exactly the existing `blocks`/`blocked_by` direction handling in `edge.go`" when adding `addresses`/`addressed_by`. Read `edge.go` end-to-end looking for the pattern — it isn't there. Today, *all* incoming edges surface under their type name (`incoming.blocks`, `incoming.child_of`, `incoming.relates_to`); there is no inverse-naming machinery anywhere. The plan body's success criterion 8 is unambiguous about wanting `addressed_by` on the issue side, so the intent was clear, but I had to choose: (a) introduce inverse-naming for `addresses` only (asymmetric), or (b) extend it to `blocks→blocked_by` too (consumer-visible breaking change beyond ticket scope). Picked (a) and flagged it.
+
+What this is really about: plan authors writing tickets reach for "mirror the existing X pattern" as a shortcut to avoid re-specifying surface details. When the cited pattern is real, that's a great compression. When the cited pattern is *aspirational* (the author was thinking of how it *should* work, not how it does), the implementing agent eats a 5-minute spelunk and then a judgment call the ticket didn't expect them to make. Hard to prevent at the tool level — this is a plan-authoring discipline issue — but worth noting that `plan-review` could check "every code reference in a ticket actually exists." That's a concrete affordance: grep the cited file/symbol from the ticket body during review and flag misses.
+
+Related: `01krz69bjkevw65kxm72wvmbj2` (T3, where this surfaced).
