@@ -8,7 +8,7 @@ The vertical slice of `things` should stand on its own as a system-wide tool. Th
 
 Today the DB is system-wide (`$XDG_CONFIG_HOME/things/things.db`) but the sync transport is hard-coded to this repo's `origin/sync` branch via shell scripts in `scripts/`. The scripts work but they're scaffolding from inside the workshop — to use `things` for real on other projects, sync has to ship inside the binary, pointed at the user's own remote, and reconcile changes row-by-row instead of file-swapping.
 
-This document is the design. The execution plan lives in `things` as a `type:plan` with child tasks.
+This document is the design. The execution plan lives in `things` as a `type=plan` with child tasks.
 
 ## Scope
 

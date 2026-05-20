@@ -196,7 +196,7 @@ for queries to use later.
 
 ### Plans are first-class via behavior, not schema
 
-A thing tagged `type:plan` is treated specially: its body becomes inherited
+A thing with top-level `type=plan` is treated specially: its body becomes inherited
 context for its `child_of` descendants. An agent working on a child task sees
 the plan's body as background context without restatement. This is the single
 most important workflow primitive in the tool — it dissolves the "every task
@@ -451,21 +451,26 @@ in `prime` so agents know our conventions."
 
 Start small. Add when earned.
 
+### Top-level fields (compiled)
+
+- `type` — compiled enum: `issue | plan | task | note`. Set at create as a top-level field; `properties.type` at create is rejected. (Backfill keeps `properties.type` populated for filter compatibility; see open work on routing list filters through the real column.)
+- `status` — compiled enum: `open | active | verified | done | canceled`. Terminal transitions (`done`/`canceled`) require a message.
+
 ### Property keys (built-in)
 
-- `type` — semantic classification: `task` (default), `plan`, plus user-defined
 - `git_remote`, `git_dir`, `worktree`, `cwd` — provenance, auto-captured
 - `created_by` — actor identifier, auto-captured
 - `priority` — small ordered set: `high`, `normal`, `low`
-- `area` — coarse grouping (free-form tag, common values: `work`, `personal`)
+- `area` — coarse grouping (declared as a facet; see `things facets`)
 - `tags` — multi-valued classifier
+- `kind` — on `type=note` only: `question | decision` (validated at the Go layer; lives in properties pending promotion to a sparse column)
 
 ### Edge types
 
 - `child_of` — inherits plan context; defines hierarchy for `tree` and `prime`
 - `blocks` — sequencing; ensures topological order
 - `duplicate_of` — source is duplicate; canonical is target
-- `supersedes` — source replaces target
+- `supersedes` — source replaces target (true replacement; for motivation→implementation use `addresses`)
 - `relates_to` — loose association; no inheritance, no sequencing
 - `addresses` — motivation → plan (e.g. plan addresses issue); incoming view surfaces as `addressed_by`
 

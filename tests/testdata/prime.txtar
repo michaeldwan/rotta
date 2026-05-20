@@ -6,5 +6,30 @@ things prime
 stdout 'Commands:'
 stdout 'things new'
 stdout 'things ready'
+stdout 'things log'
+stdout 'things facets'
 stdout 'Current context:'
 stdout 'actor:      test-actor'
+
+# Vocabulary documented for the four-type spine.
+stdout 'type=note'
+stdout 'kind=question'
+stdout 'kind=decision'
+stdout 'addresses'
+stdout 'addressed_by'
+stdout 'verified'
+
+# Derived fields and audit.
+stdout 'effective_status'
+stdout 'unscoped'
+stdout 'blocked'
+stdout 'Audit log:'
+stdout 'kind="change"'
+stdout 'kind="note"'
+
+# Facets distribution + unset bucket.
+stdout 'Facets'
+stdout 'unset bucket'
+
+# Updated `things new` example shows the top-level type field.
+stdout '"type": "task"'

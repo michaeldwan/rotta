@@ -1203,3 +1203,17 @@ This is now the second recurrence-after-journal for the heredoc/multi-line confu
 Either fix kills the recurrence. The doc tweak demonstrably didn't.
 
 Filing a `things` issue now would make this the fourth ticket-adjacent pass at the same friction; the right next step is to escalate priority on whatever existing ticket tracks the heredoc/pretty-print confusion (if one exists) or file one if it doesn't.
+
+## 2026-05-19 — `type` is canonical top-level but can't be filtered top-level
+
+**Friction.** Updating `prime` for the new vocabulary, I confidently wrote `{"type":["plan","task"]}` as the filter example for type — that's the obvious shape now that `type` is a compiled top-level field, not a property. The list command rejected it: `invalid JSON: json: unknown field "type"`. Reality is that `ListParams` only knows `status` and `properties`, and the working incantation is the pre-T2 shape: `{"properties":{"type":["plan"]}}`, which only works at all because the migration kept `properties.type` populated in lockstep.
+
+Why this matters: promoting `type` to top-level was meant to make it the structural field consumers rely on. Filtering still goes through the legacy properties path, which means (a) the canonical create form and the canonical filter form disagree, and (b) the day the dual-write goes away, every existing type filter silently returns nothing. Promote `Type []string` into `ListParams` and route it to the real `things.type` column.
+
+## 2026-05-19 — review-as-amplifier on a docs sweep caught seven sites I missed
+
+**Win.** Did a first-pass on the vocab sweep ticket (prime + AGENTS) and ran `/review` before declaring done. Three parallel agents — intent-fidelity, voice+simplify, tests+stale-refs — returned in parallel and surfaced things I'd missed: `kind` is required on notes but prime didn't say so (real correctness gap for the ticket's "fresh agent can create a note" criterion); `things ready`'s aggregation-over-subtrees behavior wasn't in prime; `DESIGN.md:199`, `docs/sync.md:11`, and DESIGN.md:468's `supersedes` line all still used the old vocabulary; `.claude/skills/plan-authoring` and `plan-review` still emitted `type:plan`/`type:bug`/`type:feature` in agent-facing prose that would propagate the stale form into every future plan; `prime.txtar` had zero assertions on any of the new vocabulary. Without the review I would have shipped a doc sweep that missed every one of these.
+
+Concretely useful pattern: docs-only diff, agents are cheap and fast, the synthesis step actually surfaced a real Done-when violation (kind-required) rather than just stylistic nits. The voice pass also caught a TOP-LEVEL all-caps shout I wrote without thinking. The tests pass caught the stale skill prose, which is the highest-leverage find — those skills get loaded into every plan-authoring session.
+
+This is the second time in a few sessions where the parallel-review fan-out paid out clearly on a small change. Worth defending as a habit: even on "obvious" doc work, the cost-to-value on three parallel critics is good when one of them is checking the diff against the ticket's success criteria. The signal isn't "did I write nice prose" — it's "did I cover the contract."
