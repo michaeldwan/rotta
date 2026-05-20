@@ -32,6 +32,15 @@ things show $T1
 stdout '"title":"From A"'
 stdout '"type":"plan"'
 
+# A's create-change for T1 arrived on B via the changes.ndjson wire file.
+# The audit row appears in `things log`; --fields all surfaces the diff so
+# we can confirm the original title made the trip.
+things log $T1
+stdout '"kind":"change"'
+stdout '"op":"create"'
+things log $T1 --fields all
+stdout '"new":"From A"'
+
 # --- Mutate on B and sync; A should see the change ---
 things update $T1 --body '{"title":"Updated on B","type":"task"}'
 things sync
@@ -43,6 +52,13 @@ things sync
 stdout '"sync":"ok"'
 things show $T1
 stdout '"title":"Updated on B"'
+
+# A also receives the update-change recorded on B. Both rows surface in
+# the audit log in chronological order (create before update).
+things log $T1
+stdout '(?s)"op":"create".*"op":"update"'
+things log $T1 --fields all
+stdout '"new":"Updated on B"'
 
 # --- Status returns parseable JSON with last_synced_at populated ---
 things sync status
