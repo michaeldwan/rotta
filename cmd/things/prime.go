@@ -132,12 +132,13 @@ Facets (declared spine properties):
   - 'things facets <key>'  — distribution of values for one facet, plus an
     unset bucket (value=null) for things missing that key.
   - Default declared facets: scope (multi-value, auto-populated from
-    provenance), type, priority, area.
+    provenance), priority, area. (type and subtype are top-level columns,
+    not properties — filter them via the top-level fields below.)
 
 Filtering:
   - list: filters to status=open when no --filter is given. Pass {"status":["open","active","verified","done","canceled"]} to see all.
   - Property filters accept a single value or an array (any-of): {"properties":{"priority":["high","critical"]}}.
-  - Type filters go through properties.type for now: {"properties":{"type":["plan"]}}. Top-level type filtering not yet wired.
+  - Top-level type and subtype filter through dedicated fields: {"type":["plan"]}, {"subtype":["question"]}. Both accept a single value or array.
 
 Defaults:
   - new: status defaults to "open" if omitted. Can be set explicitly.

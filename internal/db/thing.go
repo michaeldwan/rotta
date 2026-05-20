@@ -240,18 +240,25 @@ func deriveScope(props map[string]json.RawMessage) (json.RawMessage, error) {
 	return b, nil
 }
 
-// rejectKindProperty refuses any `kind` key inside properties at create or
-// update. Kind moved to the compiled `subtype` column; accepting it through
-// properties would silently bypass the per-type allowlist and (post-010)
-// land in a deleted-on-sight property row.
-func rejectKindProperty(props map[string]json.RawMessage) error {
-	if _, ok := props["kind"]; !ok {
-		return nil
+// rejectColumnProperties refuses `type` / `kind` keys inside properties at
+// create or update. Both moved to compiled top-level columns; accepting them
+// through properties would silently bypass per-type / per-subtype validation
+// and (post-011) land in a tombstoned-on-sight property row whose fresh
+// updated_at would outvote the migration's tombstone on sync.
+func rejectColumnProperties(props map[string]json.RawMessage) error {
+	if _, ok := props["type"]; ok {
+		return &ValidationError{
+			Field:   "properties.type",
+			Message: "type must be supplied as top-level field, not properties.type",
+		}
 	}
-	return &ValidationError{
-		Field:   "properties.kind",
-		Message: "kind must be supplied as top-level subtype field, not properties.kind",
+	if _, ok := props["kind"]; ok {
+		return &ValidationError{
+			Field:   "properties.kind",
+			Message: "kind must be supplied as top-level subtype field, not properties.kind",
+		}
 	}
+	return nil
 }
 
 func oxfordOr(items []string) string {
@@ -341,13 +348,7 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		return Thing{}, err
 	}
 
-	if _, hasPropType := p.Properties["type"]; hasPropType {
-		return Thing{}, &ValidationError{
-			Field:   "properties.type",
-			Message: "type must be supplied as top-level field, not properties.type",
-		}
-	}
-	if err := rejectKindProperty(p.Properties); err != nil {
+	if err := rejectColumnProperties(p.Properties); err != nil {
 		return Thing{}, err
 	}
 	if p.Type == "" {
@@ -635,7 +636,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		}
 	}
 
-	if err := rejectKindProperty(p.Properties); err != nil {
+	if err := rejectColumnProperties(p.Properties); err != nil {
 		return Thing{}, err
 	}
 

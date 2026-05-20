@@ -15,7 +15,7 @@ things facets
 stdout '"key":"area","multi_value":false,"declared_count":0'
 stdout '"key":"priority","multi_value":false,"declared_count":0'
 stdout '"key":"scope","multi_value":true,"declared_count":0'
-stdout '"key":"type","multi_value":false,"declared_count":0'
+! stdout '"key":"type"'
 
 # Empty distribution for a declared key: no buckets, unset row with count 0.
 things facets area

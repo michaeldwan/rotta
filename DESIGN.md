@@ -453,7 +453,7 @@ Start small. Add when earned.
 
 ### Top-level fields (compiled)
 
-- `type` — compiled enum: `issue | plan | task | note`. Set at create as a top-level field; `properties.type` at create is rejected. (Backfill keeps `properties.type` populated for filter compatibility; see open work on routing list filters through the real column.)
+- `type` — compiled enum: `issue | plan | task | note`. Set at create as a top-level field; `properties.type` at create is rejected. `list` filters route through the top-level `type` field (`{"type":["plan"]}`).
 - `status` — compiled enum: `open | active | verified | done | canceled`. Terminal transitions (`done`/`canceled`) require a message.
 
 ### Property keys (built-in)

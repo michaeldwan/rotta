@@ -805,6 +805,34 @@ func TestCreateRejectsPropertiesKind(t *testing.T) {
 	assert.Contains(t, ve.Message, "subtype")
 }
 
+// UpdateThing must mirror the create-path guards: writing properties.type or
+// properties.kind via update would land a fresh-timestamped property row that
+// outvotes migration 011's tombstones on sync.
+func TestUpdateRejectsColumnProperties(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeTask})
+	require.NoError(t, err)
+
+	cases := []struct {
+		name  string
+		prop  string
+		value string
+	}{
+		{"type", "type", `"plan"`},
+		{"kind", "kind", `"question"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := UpdateThing(conn, created.ID, UpdateParams{
+				Properties: map[string]json.RawMessage{tc.prop: json.RawMessage(tc.value)},
+			})
+			var ve *ValidationError
+			require.ErrorAs(t, err, &ve)
+			assert.Equal(t, "properties."+tc.prop, ve.Field)
+		})
+	}
+}
+
 func TestQuestionLifecycle(t *testing.T) {
 	_, conn := connForTest(t)
 	q, err := CreateThing(conn, CreateParams{
