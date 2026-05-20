@@ -14,21 +14,39 @@ type ReadyCandidate struct {
 	Unblocks int `json:"unblocks"`
 }
 
-// ListReady returns things eligible to be picked up, ordered for the LLM to
-// scan and choose from. Eligibility (a thing is ready iff):
-//   - status in (open, active)
-//   - properties.type != "plan"
-//   - no transitive incoming `blocks` edge from a non-done thing
-//   - no ancestor via child_of is active
+// ListReady returns the roots of subtrees that contain actionable work.
 //
-// Ordering groups siblings together by parent, then `seq`, then created_at.
-// If scopeID is non-empty, only descendants of scopeID via child_of are
-// considered; scopeID itself is excluded.
+// A thing is a "candidate" iff:
+//   - its own effective_status is `ready` (status in {open,active}, not
+//     blocked by a not-done `blocks` predecessor, and not unscoped), OR
+//   - its status is actionable AND it has a descendant (via child_of)
+//     whose effective_status is `ready`. The actionable gate on the
+//     ancestor branch keeps done/canceled parents from collapsing their
+//     still-actionable children.
+//
+// Among candidates, only roots are returned — a root is a candidate with
+// no candidate ancestor. This collapses big subtrees to the topmost
+// actionable entry (a plan with three ready children appears once as the
+// plan, not three times as the children).
+//
+// Each returned row's `effective_status` is the row's own value (not the
+// subtree's). Decision notes and answered questions, both at status=done,
+// never appear because done is not actionable. Open questions with a body
+// can appear when otherwise actionable.
+//
+// `--scope` restricts the candidate set to descendants of scopeID
+// (excluding scopeID itself); the "no candidate ancestor" check then runs
+// against the scoped set, so the topmost in-scope candidate is a root
+// even when an out-of-scope ancestor would also be a candidate globally.
+//
+// Ordering (preserved from the prior implementation): siblings grouped by
+// their primary_parent (lowest target_id among child_of edges), then by
+// properties.seq, then by created_at.
 func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 	var (
-		scopeCTE  string
-		scopeJoin string
-		args      []any
+		scopeCTE    string
+		scopeFilter string
+		args        []any
 	)
 	if scopeID != "" {
 		scopeCTE = `,
@@ -39,16 +57,14 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		    JOIN descendants d ON e.target_id = d.id
 		    WHERE e.type = 'child_of' AND e.deleted_at IS NULL
 		)`
-		scopeJoin = `JOIN descendants ON descendants.id = t.id`
+		scopeFilter = `WHERE id IN (SELECT id FROM descendants)`
 		args = append(args, scopeID)
 	}
 
 	q := `
 		WITH RECURSIVE
 		  -- Transitive blockers: walk incoming blocks edges backwards.
-		  -- (blocked, blocker) means blocker (directly or transitively)
-		  -- blocks blocked. UNION (not UNION ALL) bounds the walk; blocks
-		  -- graph is acyclic by construction.
+		  -- UNION (not UNION ALL) bounds the walk; blocks graph is acyclic.
 		  blockers(blocked, blocker) AS (
 		    SELECT e.target_id, e.source_id FROM edges e WHERE e.type = 'blocks' AND e.deleted_at IS NULL
 		    UNION
@@ -60,17 +76,48 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		    JOIN things bt ON bt.id = b.blocker
 		    WHERE bt.status NOT IN ('done', 'canceled')
 		  ),
-		  -- Ancestors via child_of (any depth).
+		  -- Things whose own effective_status is 'ready'. Mirrors
+		  -- deriveEffectiveStatus: status in (open,active), not blocked,
+		  -- not unscoped (open with whitespace-only body).
+		  ready_things(id) AS (
+		    SELECT t.id FROM things t
+		    WHERE t.status IN ('open', 'active')
+		      AND t.id NOT IN (SELECT id FROM blocked_things)
+		      AND NOT (t.status = 'open' AND trim(t.body) = '')
+		  ),
+		  -- Ancestors via child_of (any depth). (id, ancestor) means
+		  -- ancestor is reachable from id via child_of edges.
 		  ancestors(id, ancestor) AS (
 		    SELECT source_id, target_id FROM edges WHERE type = 'child_of' AND deleted_at IS NULL
 		    UNION
 		    SELECT a.id, e.target_id FROM ancestors a
 		      JOIN edges e ON e.source_id = a.ancestor AND e.type = 'child_of' AND e.deleted_at IS NULL
 		  ),
-		  has_active_ancestor(id) AS (
-		    SELECT DISTINCT a.id FROM ancestors a
+		  -- Candidate set: own effective_status is ready, OR (status is
+		  -- actionable AND has a descendant whose status is ready). The
+		  -- actionable gate on the second branch keeps done/canceled
+		  -- parents from collapsing their still-actionable children —
+		  -- a done plan with ready stragglers surfaces the stragglers,
+		  -- not the plan. "X has descendant Y" iff (Y, X) in ancestors.
+		  candidates(id) AS (
+		    SELECT id FROM ready_things
+		    UNION
+		    SELECT DISTINCT a.ancestor FROM ancestors a
 		    JOIN things at ON at.id = a.ancestor
-		    WHERE at.status = 'active'
+		    WHERE a.id IN (SELECT id FROM ready_things)
+		      AND at.status IN ('open', 'active')
+		  )` + scopeCTE + `,
+		  scoped_candidates(id) AS (
+		    SELECT id FROM candidates ` + scopeFilter + `
+		  ),
+		  -- Non-roots: scoped candidates that have an ancestor also in
+		  -- scoped_candidates. The check runs against the scoped set so
+		  -- the topmost in-scope candidate becomes a root even when an
+		  -- out-of-scope ancestor would also be a candidate globally.
+		  non_roots(id) AS (
+		    SELECT DISTINCT a.id FROM ancestors a
+		    WHERE a.id IN (SELECT id FROM scoped_candidates)
+		      AND a.ancestor IN (SELECT id FROM scoped_candidates)
 		  ),
 		  unblocks_count(id, n) AS (
 		    SELECT e.source_id, COUNT(*) FROM edges e
@@ -78,24 +125,19 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		    WHERE e.type = 'blocks' AND e.deleted_at IS NULL AND bt.status NOT IN ('done', 'canceled')
 		    GROUP BY e.source_id
 		  ),
-		  -- Primary parent for grouping: lowest target_id among a thing's
-		  -- child_of edges. Multi-parent ties resolve deterministically.
+		  -- Multi-parent ties resolve deterministically via MIN(target_id).
 		  primary_parent(id, parent) AS (
 		    SELECT source_id, MIN(target_id) FROM edges
 		    WHERE type = 'child_of' AND deleted_at IS NULL GROUP BY source_id
-		  )` + scopeCTE + `
-		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at, t.updated_by,
+		  )
+		SELECT ` + thingColumnsT + `,
 		       COALESCE(u.n, 0)
 		FROM things t
-		` + scopeJoin + `
-		LEFT JOIN properties tp ON tp.thing_id = t.id AND tp.key = 'type'
-		LEFT JOIN properties p  ON p.thing_id = t.id AND p.key = 'seq'
+		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
 		LEFT JOIN unblocks_count u ON u.id = t.id
 		LEFT JOIN primary_parent pp ON pp.id = t.id
-		WHERE t.status IN ('open', 'active')
-		  AND (tp.value IS NULL OR tp.value != '"plan"')
-		  AND t.id NOT IN (SELECT id FROM blocked_things)
-		  AND t.id NOT IN (SELECT id FROM has_active_ancestor)
+		WHERE t.id IN (SELECT id FROM scoped_candidates)
+		  AND t.id NOT IN (SELECT id FROM non_roots)
 		ORDER BY
 		  CASE WHEN pp.parent IS NULL THEN 1 ELSE 0 END,
 		  pp.parent,
@@ -107,15 +149,12 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
 		candidates = append(candidates, ReadyCandidate{
 			Thing:    scanThing(stmt),
-			Unblocks: int(stmt.ColumnInt64(7)),
+			Unblocks: int(stmt.ColumnInt64(8)),
 		})
 		return nil
 	}, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list ready: %w", err)
-	}
-	if len(candidates) == 0 {
-		return nil, nil
 	}
 
 	things := make([]Thing, len(candidates))
@@ -126,6 +165,9 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		return nil, err
 	}
 	if err := attachEdgesBulk(conn, things); err != nil {
+		return nil, err
+	}
+	if err := attachEffectiveStatusBulk(conn, things); err != nil {
 		return nil, err
 	}
 	for i := range candidates {

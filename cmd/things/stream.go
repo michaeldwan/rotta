@@ -106,4 +106,3 @@ func runStream(r io.ReadCloser, w io.Writer, cmd string, fn lineFunc) error {
 	}
 	return nil
 }
-

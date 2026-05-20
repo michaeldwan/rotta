@@ -2,43 +2,43 @@ env THINGS_ACTOR=test
 env AI_AGENT=
 env CLAUDECODE=
 
-things new --body '{"title":"task one","properties":{"type":"task"}}'
-things new --body '{"title":"plan one","properties":{"type":"plan"}}'
-things new --body '{"title":"task two","properties":{"type":"task"}}'
-things new --body '{"title":"bug one","properties":{"type":"bug"}}'
+things new --body '{"title":"task one","type":"task","properties":{"priority":"high"}}'
+things new --body '{"title":"plan one","type":"plan","properties":{"priority":"medium"}}'
+things new --body '{"title":"task two","type":"task","properties":{"priority":"high"}}'
+things new --body '{"title":"task three","type":"task","properties":{"priority":"low"}}'
 
-# Filter to type=plan (single value).
-things list --filter '{"properties":{"type":"plan"}}'
+# Filter to priority=medium (single value).
+things list --filter '{"properties":{"priority":"medium"}}'
 stdout '"title":"plan one"'
 ! stdout '"title":"task one"'
 ! stdout '"title":"task two"'
-! stdout '"title":"bug one"'
+! stdout '"title":"task three"'
 
-# Filter to type=task (single value).
-things list --filter '{"properties":{"type":"task"}}'
+# Filter to priority=high (single value).
+things list --filter '{"properties":{"priority":"high"}}'
 stdout '"title":"task one"'
 stdout '"title":"task two"'
 ! stdout '"title":"plan one"'
-! stdout '"title":"bug one"'
+! stdout '"title":"task three"'
 
-# Filter to type IN [task, bug] (array = any-of).
-things list --filter '{"properties":{"type":["task","bug"]}}'
+# Filter to priority IN [high, low] (array = any-of).
+things list --filter '{"properties":{"priority":["high","low"]}}'
 stdout '"title":"task one"'
 stdout '"title":"task two"'
-stdout '"title":"bug one"'
+stdout '"title":"task three"'
 ! stdout '"title":"plan one"'
 
-# Filter to type IN [plan, bug] (array = any-of).
-things list --filter '{"properties":{"type":["plan","bug"]}}'
+# Filter to priority IN [medium, low] (array = any-of).
+things list --filter '{"properties":{"priority":["medium","low"]}}'
 stdout '"title":"plan one"'
-stdout '"title":"bug one"'
+stdout '"title":"task three"'
 ! stdout '"title":"task one"'
 ! stdout '"title":"task two"'
 
 # Property filter with no matches returns nothing.
-things list --filter '{"properties":{"type":"nonexistent"}}'
+things list --filter '{"properties":{"priority":"nonexistent"}}'
 ! stdout 'title'
 
 # Empty array is an error.
-! things list --filter '{"properties":{"type":[]}}'
+! things list --filter '{"properties":{"priority":[]}}'
 stderr 'filter array must not be empty'

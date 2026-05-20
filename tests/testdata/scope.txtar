@@ -1,0 +1,33 @@
+env THINGS_ACTOR=
+env AI_AGENT=
+env CLAUDECODE=
+env USER=alice
+
+# Outside a git repo, scope falls back to cwd. Run this before any `git init`
+# so provenance reports no remote — testscript's cwd is $WORK at the start.
+things new --body '{"title":"t0","type":"task"}'
+stdout '"scope":\['
+! stdout '"scope":\["unknown"\]'
+
+# Now turn this dir into a git repo with an origin remote.
+exec git init -q .
+exec git config user.email test@example.com
+exec git config user.name Test
+exec git remote add origin git@github.com:example/repo.git
+
+# Scope defaults to the origin remote URL as a single-element array.
+things new --body '{"title":"t1","type":"task"}'
+stdout '"scope":\["git@github.com:example/repo.git"\]'
+
+# Caller can override with multiple values; provenance does not overwrite.
+things new --body '{"title":"t2","type":"task","properties":{"scope":["all","things-tool"]}}'
+stdout '"scope":\["all","things-tool"\]'
+
+# Caller-supplied string is normalized to a single-element array.
+things new --body '{"title":"t3","type":"task","properties":{"scope":"single-string"}}'
+stdout '"scope":\["single-string"\]'
+
+# Caller-supplied empty array is rejected — multi_value=true, but the intent
+# is at least one value.
+! things new --body '{"title":"t4","type":"task","properties":{"scope":[]}}'
+stdout '"field":"properties.scope"'

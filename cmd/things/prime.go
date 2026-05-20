@@ -12,7 +12,7 @@ type PrimeCmd struct{}
 const primeHeader = `things — a structured task system for agents and humans.
 
 Commands:
-  things new    --body '{"title": "...", "body": "...", "status": "open", "properties": {...}}'
+  things new    --body '{"title": "...", "type": "task", "body": "...", "status": "open", "properties": {...}}'
   things show   <id> [--fields id,title,...|all]
   things list   [--filter '{"status": ["open"], "properties": {...}}'] [--fields ...]
   things update <id> --body '{"title": "...", "status": "done", ...}'
@@ -20,6 +20,8 @@ Commands:
   things unlink <source> <target> --body '{"type": "child_of"}'
   things tree   <id> [--depth N] [--fields ...]
   things ready  [--scope <id>] [--fields ...]
+  things log    <id> [--fields ...]
+  things facets [<key>]
 
 Input on mutations (new, update, link, unlink) — pick one source:
   --body '{json literal}'       inline
@@ -44,18 +46,92 @@ Singular fast path:
   - For multi-line bulk on update/link/unlink, put id (or source/target) in each payload line.
   - Both supplied (positional + in payload) → error, even if the values match.
 
+Provenance message:
+  - Default form: include "message" in the payload (peer of title/status/etc.):
+      things update <id> --body '{"status":"done","message":"shipped"}'
+  - --message "..." is an invocation-level fallback that applies to every
+    operation in the call. Useful for bulk NDJSON where one reason covers
+    many lines. Per-line "message" wins when present.
+  - Required when landing a thing at status done or canceled — applies to
+    both transitions (update) and direct creates at terminal status.
+  - Supplying both --message and a payload "message" field for one operation
+    is an error (two sources of truth).
+  - Optional otherwise — link/unlink and non-terminal updates accept it but
+    don't require it.
+
 Conventions:
   - List output is NDJSON, one thing per line.
-  - Edge types: child_of, blocks, duplicate_of, supersedes, relates_to.
-  - Statuses: open, active, done, canceled.
-  - Property type:"plan" marks a thing as a plan. Its body inherits to descendants via child_of; 'show' surfaces it as inherited_context.
+  - Types (top-level "type" on the thing, compiled enum):
+      issue — a problem report, bug, or motivation.
+      plan  — a parent that organizes work. Body inherits to descendants via
+              child_of; 'show' surfaces it as inherited_context.
+      task  — a unit of work. The default.
+      note  — a question or decision attached alongside work. See "Notes" below.
+    Type is required at create as a top-level field; a "type" inside
+    "properties" is rejected. Canonical form:
+      things new --body '{"title":"...","type":"task"}'
+  - Edge types: child_of, blocks, duplicate_of, supersedes, relates_to, addresses.
+    addresses goes source→target (e.g. a plan addresses an issue); the incoming
+    view on the target surfaces under the key 'addressed_by'. Use addresses
+    for the motivation→implementation link (issue ← plan); use supersedes for
+    true replacement (this thing replaces that thing).
+  - Statuses: open, active, verified, done, canceled. verified means "doer
+    believes the work is complete and is asking for confirmation"; done means
+    landed, no longer in flight.
   - Use child_of to make work a real part of a plan; use relates_to for tangential discoveries that should not inherit plan context.
   - Unknown top-level JSON keys are rejected. Typos like {"tite":"x"} or {"priorty":"high"} fail loudly instead of being silently dropped. (Property keys inside "properties" are free-form.)
   - Titles must not contain control characters (tabs, newlines, null bytes, etc.). Bodies are unrestricted.
 
+Notes (type=note):
+  - Notes are things with type=note. They live alongside work, linked via
+    addresses / child_of / relates_to, and surface in 'things log <id>'.
+  - Notes carry a "kind" property (required): question | decision.
+      kind=question — lifecycle open → verified → done. verified = "proposed
+        answer pending confirmation"; done = "answered".
+      kind=decision — created directly at status=done as a permanent record.
+        Requires a message at create (terminal-status rule).
+  - Other categorizations (friction, win, observation, ...) live as freeform
+    properties, e.g. properties.tags=["friction"].
+  - Create a question:
+      things new --body '{"title":"...","type":"note","properties":{"kind":"question"}}'
+  - Create a decision (terminal at create, message required):
+      things new --message "..." --body '{"title":"...","type":"note","status":"done","properties":{"kind":"decision"}}'
+
+things ready:
+  - Returns roots whose subtree contains at least one actionable descendant,
+    filtered to effective_status=ready. Decision notes and answered questions
+    never appear; open questions do (they're real unresolved work).
+  - 'unblocks' per row counts downstream things that would become ready once
+    this one lands.
+
+effective_status (derived field on show/list output):
+  - ready    — actionable (status open|active) with no unfinished blocks
+               predecessors and a non-empty body.
+  - blocked  — status open|active with at least one unfinished 'blocks'
+               predecessor. addresses edges do NOT contribute.
+  - unscoped — status open with a whitespace-only body.
+  - otherwise mirrors the raw status.
+
+Audit log:
+  - Every create/update/link/unlink writes a row to a 'changes' table in the
+    same transaction as the mutation.
+  - 'things log <id>' returns a chronological NDJSON merge of:
+      * change events on the target (kind="change")
+      * linked notes — type=note things linked via addresses, child_of, or
+        relates_to to the target (kind="note")
+    Default fields are compact; '--fields all' includes diff/context bodies.
+
+Facets (declared spine properties):
+  - 'things facets'        — list declared facets.
+  - 'things facets <key>'  — distribution of values for one facet, plus an
+    unset bucket (value=null) for things missing that key.
+  - Default declared facets: scope (multi-value, auto-populated from
+    provenance), type, priority, area.
+
 Filtering:
-  - list: filters to status=open when no --filter is given. Pass {"status":["open","active","done","canceled"]} to see all.
-  - Property filters accept a single value or an array (any-of): {"properties":{"type":["task","bug"]}}.
+  - list: filters to status=open when no --filter is given. Pass {"status":["open","active","verified","done","canceled"]} to see all.
+  - Property filters accept a single value or an array (any-of): {"properties":{"priority":["high","critical"]}}.
+  - Type filters go through properties.type for now: {"properties":{"type":["plan"]}}. Top-level type filtering not yet wired.
 
 Defaults:
   - new: status defaults to "open" if omitted. Can be set explicitly.
@@ -78,9 +154,10 @@ Update semantics:
   - properties: merge. Set a key to null to delete it.
 
 Conventional properties (free-form, not enforced):
-  - type: plan, task, bug, feature
   - priority: critical, high, medium, low
-  - seq: integer, controls ordering among siblings in tree/ready
+  - area:     freeform string; declared as a facet (see 'things facets').
+  - seq:      integer, controls ordering among siblings in tree/ready
+  - kind:     on notes only — question | decision (see Notes above).
 
 `
 

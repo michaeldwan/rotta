@@ -7,7 +7,7 @@ exec git init --bare remote.git
 env XDG_CONFIG_HOME=$WORK/a
 env THINGS_DB=$WORK/a/things.db
 
-things-id T1 new --body '{"title": "From A"}'
+things-id T1 new --body '{"title":"From A","type":"plan"}'
 
 things sync setup file://$WORK/remote.git --branch main
 stdout '"setup":"ok"'
@@ -27,12 +27,22 @@ env THINGS_DB=$WORK/b/things.db
 things sync setup file://$WORK/remote.git --branch main
 stdout '"setup":"ok"'
 
-# Verify T1 is visible on machine B.
+# Verify T1 is visible on machine B with its type intact.
 things show $T1
 stdout '"title":"From A"'
+stdout '"type":"plan"'
+
+# A's create-change for T1 arrived on B via the changes.ndjson wire file.
+# The audit row appears in `things log`; --fields all surfaces the diff so
+# we can confirm the original title made the trip.
+things log $T1
+stdout '"kind":"change"'
+stdout '"op":"create"'
+things log $T1 --fields all
+stdout '"new":"From A"'
 
 # --- Mutate on B and sync; A should see the change ---
-things update $T1 --body '{"title": "Updated on B"}'
+things update $T1 --body '{"title":"Updated on B","type":"task"}'
 things sync
 stdout '"sync":"ok"'
 
@@ -42,6 +52,13 @@ things sync
 stdout '"sync":"ok"'
 things show $T1
 stdout '"title":"Updated on B"'
+
+# A also receives the update-change recorded on B. Both rows surface in
+# the audit log in chronological order (create before update).
+things log $T1
+stdout '(?s)"op":"create".*"op":"update"'
+things log $T1 --fields all
+stdout '"new":"Updated on B"'
 
 # --- Status returns parseable JSON with last_synced_at populated ---
 things sync status
@@ -65,7 +82,7 @@ stdout 'from .*@.* \(actor 01.* things,.* props,.* edges'
 # commit. The legacy `merge` key is gone in favor of `pulled`.
 env XDG_CONFIG_HOME=$WORK/b
 env THINGS_DB=$WORK/b/things.db
-things update $T1 --body '{"title": "Another from B"}'
+things update $T1 --body '{"title":"Another from B","type":"task"}'
 things sync
 stdout '"sync":"ok"'
 stdout '"pulled":'

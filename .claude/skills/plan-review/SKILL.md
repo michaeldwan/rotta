@@ -5,7 +5,7 @@ description: "Review a `things` plan for executability — could another agent p
 
 # Plan Review: Is This Plan Autonomously Executable?
 
-A plan is reviewable when a `type:plan` thing exists with child tasks. This skill walks the plan and every child against a checklist and returns findings. It is **read-only** — it does not modify the plan or file new tickets. Findings go back to the user (or to the invoking plan-authoring skill) for action.
+A plan is reviewable when a `type=plan` thing exists with child tasks. This skill walks the plan and every child against a checklist and returns findings. It is **read-only** — it does not modify the plan or file new tickets. Findings go back to the user (or to the invoking plan-authoring skill) for action.
 
 ## When to use
 
@@ -57,7 +57,7 @@ Do not file tickets, do not modify the plan. The author owns the response.
 
 ### Per child task
 
-- [ ] **`type:task`** (or `bug`/`feature`) and `child_of` the plan.
+- [ ] **`type=task`** (or `type=issue` for problem reports) and `child_of` the plan.
 - [ ] **Motivation.** Why this task, how it fits the plan. One or two sentences. (Inherited plan context covers the *plan's* motivation; this is the *task's*.)
 - [ ] **Reading list** for non-greenfield tasks. Paths the implementing agent should read first — existing code being extended, the migration being mirrored, the script being ported. Skip only when truly greenfield.
 - [ ] **Deliverables specific.** File paths, code sketches, interface signatures where the shape isn't obvious. Not full implementations.

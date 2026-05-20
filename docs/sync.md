@@ -8,7 +8,7 @@ The vertical slice of `things` should stand on its own as a system-wide tool. Th
 
 Today the DB is system-wide (`$XDG_CONFIG_HOME/things/things.db`) but the sync transport is hard-coded to this repo's `origin/sync` branch via shell scripts in `scripts/`. The scripts work but they're scaffolding from inside the workshop — to use `things` for real on other projects, sync has to ship inside the binary, pointed at the user's own remote, and reconcile changes row-by-row instead of file-swapping.
 
-This document is the design. The execution plan lives in `things` as a `type:plan` with child tasks.
+This document is the design. The execution plan lives in `things` as a `type=plan` with child tasks.
 
 ## Scope
 
@@ -147,16 +147,20 @@ The rule "later wins" handles the case where you unlink on machine A at T1, chan
 
 ## Wire format
 
-The v1 git engine exports the local DB as four NDJSON files plus one JSON metadata file, commits them parented on the previously-observed remote HEAD, pushes the commit to the configured remote/branch, and inverts the process on pull. Every sync that changes the tree adds a real linear history entry — no orphaned roots, no force-push.
+The v1 git engine exports the local DB as five NDJSON files plus one JSON metadata file, commits them parented on the previously-observed remote HEAD, pushes the commit to the configured remote/branch, and inverts the process on pull. Every sync that changes the tree adds a real linear history entry — no orphaned roots, no force-push.
 
 ```
 things.ndjson         # one row per thing, sorted by id
 properties.ndjson     # one row per (thing_id, key), sorted lexically
 edges.ndjson          # one row per (source_id, target_id, type)
+changes.ndjson        # one row per audit event, sorted by (created_at, id)
+facets.ndjson         # one row per declared facet key
 meta.json             # schema_version, exported_at, exporter_actor
 ```
 
-No separate tombstones file — `deleted_at` is a column in `properties.ndjson` and `edges.ndjson`.
+No separate tombstones file — `deleted_at` is a column in `properties.ndjson`, `edges.ndjson`, and `facets.ndjson`.
+
+`changes.ndjson` is append-only: rows are immutable, and merge inserts any id the receiver doesn't already have. `facets.ndjson` follows the same LWW rule as properties/edges (max(updated_at, deleted_at), actor tiebreak). Pre-v3 snapshots are missing `changes.ndjson` and `facets.ndjson`; the engine tolerates them by treating the data as empty for that pull.
 
 ### Determinism rules
 

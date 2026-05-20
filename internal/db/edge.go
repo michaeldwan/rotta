@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,13 +42,15 @@ func scanEdge(stmt *sqlite.Stmt) Edge {
 
 // CreateEdgeParams is the JSON shape accepted by `things link`.
 type CreateEdgeParams struct {
-	Type   string `json:"type"`
-	Reason string `json:"reason,omitempty"`
+	Type    string `json:"type"`
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // DeleteEdgeParams is the JSON shape accepted by `things unlink`.
 type DeleteEdgeParams struct {
-	Type string `json:"type"`
+	Type    string `json:"type"`
+	Message string `json:"message,omitempty"`
 }
 
 // EdgeRef is a hydrated reference to the thing on the other end of an edge,
@@ -75,22 +78,39 @@ const seqOrderBy = `
 	  CAST(p.value AS INTEGER),
 	  t.created_at`
 
-var validEdgeTypes = map[string]bool{
-	"child_of":     true,
-	"blocks":       true,
-	"duplicate_of": true,
-	"supersedes":   true,
-	"relates_to":   true,
+// Edge type enum. Declaration order is canonical (used in error messages).
+//
+// addresses is the motivation→plan relationship: source addresses target,
+// e.g. a plan addresses an issue. The DB doesn't enforce type pairings on
+// either end — review tooling is the right place for that.
+var validEdgeTypes = []string{"child_of", "blocks", "duplicate_of", "supersedes", "relates_to", "addresses"}
+
+var validEdgeTypesMsg = oxfordOr(validEdgeTypes)
+
+// edgeInverseNames maps an edge type to its incoming-direction view name.
+// Outgoing edges are surfaced under their type name; the incoming view on the
+// target uses the inverse name when one is defined, else the type name.
+// Other edge types (child_of, blocks, etc.) surface the type name in both
+// directions today.
+var edgeInverseNames = map[string]string{
+	"addresses": "addressed_by",
+}
+
+func incomingName(edgeType string) string {
+	if name, ok := edgeInverseNames[edgeType]; ok {
+		return name
+	}
+	return edgeType
 }
 
 // CreateEdge inserts an edge between two existing things.
 // For child_of and blocks, rejects edges that would create a cycle, and
 // (for child_of) auto-assigns a `seq` property on the source if absent.
 func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams) (Edge, error) {
-	if !validEdgeTypes[p.Type] {
+	if !slices.Contains(validEdgeTypes, p.Type) {
 		return Edge{}, &ValidationError{
 			Field:   "type",
-			Message: fmt.Sprintf("invalid value %q (must be child_of, blocks, duplicate_of, supersedes, or relates_to)", p.Type),
+			Message: fmt.Sprintf("invalid value %q (must be %s)", p.Type, validEdgeTypesMsg),
 		}
 	}
 	if sourceID == targetID {
@@ -147,7 +167,17 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 				return err
 			}
 		}
-		return nil
+		return AppendChange(conn, Change{
+			SubjectKind:  SubjectKindEdge,
+			EdgeSourceID: edge.SourceID,
+			EdgeTargetID: edge.TargetID,
+			EdgeType:     edge.Type,
+			Actor:        actor,
+			Op:           ChangeOpLink,
+			Diff:         buildEdgeDiff(edge, "link"),
+			Message:      p.Message,
+			Context:      provenance.CurrentContext(),
+		})
 	})
 	if err != nil {
 		return Edge{}, fmt.Errorf("create edge: %w", err)
@@ -273,7 +303,8 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 			if t.Edges.Incoming == nil {
 				t.Edges.Incoming = map[string][]EdgeRef{}
 			}
-			t.Edges.Incoming[etype] = append(t.Edges.Incoming[etype], EdgeRef{ID: srcID, Title: srcTitle, Status: srcStatus, UpdatedAt: edgeUpdatedAt, UpdatedBy: edgeUpdatedBy})
+			inName := incomingName(etype)
+			t.Edges.Incoming[inName] = append(t.Edges.Incoming[inName], EdgeRef{ID: srcID, Title: srcTitle, Status: srcStatus, UpdatedAt: edgeUpdatedAt, UpdatedBy: edgeUpdatedBy})
 		}
 		return nil
 	}, args...)
@@ -285,7 +316,7 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	var things []Thing
 	err := Query(conn, `
-		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at, t.updated_by
+		SELECT `+thingColumnsT+`
 		FROM things t
 		JOIN edges e ON e.source_id = t.id
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
@@ -306,28 +337,43 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 
 // DeleteEdge soft-deletes one edge by stamping deleted_at and returns the
 // pre-deletion row. Returns EdgeNotFoundError if the edge does not exist or
-// is already tombstoned.
-func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType string) (Edge, error) {
+// is already tombstoned. Writes an unlink change row in the same tx.
+func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType, message string) (Edge, error) {
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
 	var edge Edge
 	var found bool
-	err := QueryRow(conn,
-		`UPDATE edges SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
-		 WHERE source_id = ? AND target_id = ? AND type = ? AND deleted_at IS NULL
-		 RETURNING `+edgeColumns,
-		func(stmt *sqlite.Stmt) error {
-			edge = scanEdge(stmt)
-			found = true
-			return nil
-		},
-		nowMs, actor, nowMs, actor, sourceID, targetID, edgeType,
-	)
+	err := WithTx(conn, func() error {
+		if err := QueryRow(conn,
+			`UPDATE edges SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
+			 WHERE source_id = ? AND target_id = ? AND type = ? AND deleted_at IS NULL
+			 RETURNING `+edgeColumns,
+			func(stmt *sqlite.Stmt) error {
+				edge = scanEdge(stmt)
+				found = true
+				return nil
+			},
+			nowMs, actor, nowMs, actor, sourceID, targetID, edgeType,
+		); err != nil {
+			return err
+		}
+		if !found {
+			return &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: edgeType}
+		}
+		return AppendChange(conn, Change{
+			SubjectKind:  SubjectKindEdge,
+			EdgeSourceID: edge.SourceID,
+			EdgeTargetID: edge.TargetID,
+			EdgeType:     edge.Type,
+			Actor:        actor,
+			Op:           ChangeOpUnlink,
+			Diff:         buildEdgeDiff(edge, "unlink"),
+			Message:      message,
+			Context:      provenance.CurrentContext(),
+		})
+	})
 	if err != nil {
 		return Edge{}, fmt.Errorf("delete edge: %w", err)
-	}
-	if !found {
-		return Edge{}, &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: edgeType}
 	}
 	return edge, nil
 }

@@ -1,12 +1,12 @@
-things-id A new --body '{"title": "Update me", "body": "Original"}'
+things-id A new --body '{"title": "Update me", "body": "Original", "type": "task"}'
 
 # Update title, body unchanged.
-things update $A --body '{"title": "Updated title"}'
+things update $A --body '{"title":"Updated title","type":"task"}'
 stdout '"title":"Updated title"'
 stdout '"body":"Original"'
 
 # Update status.
-things update $A --body '{"status": "done"}'
+things update $A --body '{"status": "done"}' --message 'shipped'
 stdout '"status":"done"'
 
 # --- Wire format: --body=@file proves the source-polymorphism wiring ---

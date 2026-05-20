@@ -7,8 +7,8 @@ import (
 )
 
 // WalkPlanAncestors returns ancestors reachable via child_of edges whose
-// `type` property is "plan". Order is nearest-plan-first. Multi-parent
-// diamonds are deduped via GROUP BY using the minimum depth.
+// type is "plan". Order is nearest-plan-first. Multi-parent diamonds are
+// deduped via GROUP BY using the minimum depth.
 func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 	var plans []Thing
 	err := Query(conn, `
@@ -19,10 +19,13 @@ func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 		    JOIN ancestors a ON e.source_id = a.id
 		    WHERE e.type = 'child_of' AND e.deleted_at IS NULL
 		)
-		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at, t.updated_by
+		SELECT `+thingColumnsT+`
 		FROM ancestors a
 		JOIN things t ON t.id = a.id
-		JOIN properties p ON p.thing_id = t.id AND p.key = 'type' AND p.value = '"plan"'
+		LEFT JOIN properties tp ON tp.thing_id = t.id AND tp.key = 'type' AND tp.deleted_at IS NULL
+		-- Transitional: existing pre-column rows record type as properties.type.
+		-- Remove the tp join once existing rows are backfilled with non-default type values.
+		WHERE t.type = 'plan' OR tp.value = '"plan"'
 		GROUP BY t.id
 		ORDER BY MIN(a.depth), t.created_at`,
 		func(stmt *sqlite.Stmt) error {
@@ -43,7 +46,7 @@ func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 func GetSiblings(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 	var siblings []Thing
 	err := Query(conn, `
-		SELECT t.id, t.title, t.body, t.status, t.created_at, t.updated_at, t.updated_by
+		SELECT `+thingColumnsT+`
 		FROM things t
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
 		WHERE t.id IN (

@@ -10,6 +10,7 @@ type EntityKind = thingserr.EntityKind
 const (
 	KindThing = thingserr.KindThing
 	KindEdge  = thingserr.KindEdge
+	KindFacet = thingserr.KindFacet
 )
 
 type NotFoundError = thingserr.NotFoundError

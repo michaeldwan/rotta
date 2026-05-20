@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
 )
@@ -420,4 +422,208 @@ func TestMergeStatsAllOutcomesAllTables(t *testing.T) {
 		stats.Edges.DeletedMarked != 1 || stats.Edges.Unchanged != 1 {
 		t.Errorf("Edges stats = %+v, want each of Inserted/Updated/DeletedMarked/Unchanged = 1", stats.Edges)
 	}
+}
+
+func mergeInsertChange(t *testing.T, conn *sqlite.Conn, id, thingID string, createdAt int64, op string) {
+	t.Helper()
+	err := sqlitex.ExecuteTransient(conn,
+		"INSERT INTO changes (id, subject_kind, thing_id, actor, op, diff, message, context, created_at) VALUES (?, 'thing', ?, 'actor', ?, '{}', '', '{}', ?)",
+		&sqlitex.ExecOptions{Args: []any{id, thingID, op, createdAt}})
+	require.NoError(t, err, "insert change %s", id)
+}
+
+// Changes merge by ID: insert-if-missing, immutable. A row that exists on
+// both sides counts as Unchanged; only the remote-only row is Inserted.
+func TestMergeChangesAppendOnly(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertThing(t, fx.localConn, "01a", "A", 500, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01a", "A", 500, "01actor-r")
+
+	// Shared change row — must not be duplicated by merge.
+	mergeInsertChange(t, fx.localConn, "01chg-shared", "01a", 1000, "create")
+	mergeInsertChange(t, fx.remoteConn, "01chg-shared", "01a", 1000, "create")
+	// Remote-only.
+	mergeInsertChange(t, fx.remoteConn, "01chg-remote", "01a", 2000, "update")
+	// Local-only — survives untouched.
+	mergeInsertChange(t, fx.localConn, "01chg-local", "01a", 1500, "update")
+
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 1, stats.Changes.Inserted, "Changes.Inserted")
+	assert.Equal(t, 1, stats.Changes.Unchanged, "Changes.Unchanged")
+
+	var total int
+	require.NoError(t, QueryRow(fx.localConn, "SELECT COUNT(*) FROM changes", func(stmt *sqlite.Stmt) error {
+		total = int(stmt.ColumnInt64(0))
+		return nil
+	}))
+	assert.Equal(t, 3, total, "local changes total = local+remote+shared")
+
+	// Ordering is part of the contract: ticket criterion 1 says machine B
+	// holds the same changes rows in the same order as machine A.
+	var ids []string
+	require.NoError(t, Query(fx.localConn, "SELECT id FROM changes ORDER BY created_at, id", func(stmt *sqlite.Stmt) error {
+		ids = append(ids, stmt.ColumnText(0))
+		return nil
+	}))
+	assert.Equal(t, []string{"01chg-shared", "01chg-local", "01chg-remote"}, ids,
+		"changes should sort by (created_at, id) regardless of which side inserted them")
+}
+
+// Edge-subject change row round-trips through merge: the CHECK constraint
+// requires the edge identity columns and forbids thing_id. Locks in that
+// the merge insert keeps that shape intact.
+func TestMergeChangesEdgeSubject(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertThing(t, fx.localConn, "01a", "A", 500, "01actor-l")
+	mergeInsertThing(t, fx.localConn, "01b", "B", 500, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01a", "A", 500, "01actor-r")
+	mergeInsertThing(t, fx.remoteConn, "01b", "B", 500, "01actor-r")
+	err := sqlitex.ExecuteTransient(fx.remoteConn,
+		`INSERT INTO changes (id, subject_kind, edge_source_id, edge_target_id, edge_type, actor, op, diff, message, context, created_at)
+		 VALUES ('01chg-edge', 'edge', '01a', '01b', 'addresses', 'actor', 'link', '{}', 'because reasons', '{}', 1000)`, nil)
+	require.NoError(t, err)
+
+	mergeNow(t, fx)
+
+	var src, tgt, typ, msg string
+	require.NoError(t, QueryRow(fx.localConn,
+		"SELECT edge_source_id, edge_target_id, edge_type, message FROM changes WHERE id = ?",
+		func(stmt *sqlite.Stmt) error {
+			src = stmt.ColumnText(0)
+			tgt = stmt.ColumnText(1)
+			typ = stmt.ColumnText(2)
+			msg = stmt.ColumnText(3)
+			return nil
+		}, "01chg-edge"))
+	assert.Equal(t, "01a", src)
+	assert.Equal(t, "01b", tgt)
+	assert.Equal(t, "addresses", typ)
+	assert.Equal(t, "because reasons", msg)
+}
+
+// Re-merging the same remote is a no-op for changes — Inserted goes to 0,
+// Unchanged to the full count. Locks in append-only idempotency.
+func TestMergeChangesIdempotent(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertThing(t, fx.localConn, "01a", "A", 500, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01a", "A", 500, "01actor-r")
+	mergeInsertChange(t, fx.remoteConn, "01chg-1", "01a", 1000, "create")
+	mergeInsertChange(t, fx.remoteConn, "01chg-2", "01a", 2000, "update")
+
+	stats := mergeNow(t, fx)
+	require.Equal(t, 2, stats.Changes.Inserted, "first merge inserts both")
+
+	stats2, err := Merge(context.Background(), fx.local, fx.remotePath, "01actor-merger")
+	require.NoError(t, err)
+	assert.Equal(t, 0, stats2.Changes.Inserted, "second merge inserts nothing")
+	assert.Equal(t, 2, stats2.Changes.Unchanged, "second merge marks both unchanged")
+}
+
+func mergeInsertFacet(t *testing.T, conn *sqlite.Conn, key string, updatedAt int64, updatedBy string, deletedAt int64, deletedBy string) {
+	t.Helper()
+	var dat, dby any
+	if deletedAt > 0 {
+		dat = deletedAt
+		dby = deletedBy
+	}
+	err := sqlitex.ExecuteTransient(conn,
+		`INSERT INTO facets (key, multi_value, auto_populate, created_at, updated_at, updated_by, deleted_at, deleted_by)
+		 VALUES (?, 0, NULL, ?, ?, ?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET
+		   updated_at = excluded.updated_at,
+		   updated_by = excluded.updated_by,
+		   deleted_at = excluded.deleted_at,
+		   deleted_by = excluded.deleted_by`,
+		&sqlitex.ExecOptions{Args: []any{key, updatedAt, updatedAt, updatedBy, dat, dby}})
+	require.NoError(t, err, "insert facet %s", key)
+}
+
+// Facets merge LWW on key. Remote's later undeclare wins over local's earlier
+// declare.
+func TestMergeFacetsLWWTombstoneWins(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertFacet(t, fx.localConn, "area", 1000, "01actor-l", 0, "")
+	mergeInsertFacet(t, fx.remoteConn, "area", 2000, "01actor-r", 2000, "01actor-r")
+
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 1, stats.Facets.DeletedMarked, "Facets.DeletedMarked")
+
+	var deletedNotNull bool
+	require.NoError(t, QueryRow(fx.localConn, "SELECT deleted_at IS NOT NULL FROM facets WHERE key = ?", func(stmt *sqlite.Stmt) error {
+		deletedNotNull = stmt.ColumnInt64(0) == 1
+		return nil
+	}, "area"))
+	assert.True(t, deletedNotNull, "facet 'area' should be tombstoned after merge")
+}
+
+// multi_value travels through the merge upsert correctly. Without this test
+// the `excluded.multi_value` clause is uncovered.
+func TestMergeFacetsMultiValueRoundTrip(t *testing.T) {
+	fx := newMergeFixture(t)
+	err := sqlitex.ExecuteTransient(fx.remoteConn,
+		`INSERT INTO facets (key, multi_value, auto_populate, created_at, updated_at, updated_by) VALUES ('tags', 1, 'provenance', 0, 1000, '01actor-r')`, nil)
+	require.NoError(t, err)
+
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 1, stats.Facets.Inserted)
+
+	var multi int
+	var auto string
+	require.NoError(t, QueryRow(fx.localConn,
+		"SELECT multi_value, auto_populate FROM facets WHERE key = ?",
+		func(stmt *sqlite.Stmt) error {
+			multi = int(stmt.ColumnInt64(0))
+			auto = stmt.ColumnText(1)
+			return nil
+		}, "tags"))
+	assert.Equal(t, 1, multi, "multi_value should round-trip true")
+	assert.Equal(t, "provenance", auto, "auto_populate should round-trip")
+}
+
+// Same-ms tiebreak: actor lex-larger wins, same as other tables.
+func TestMergeFacetsTieActorBreak(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertFacet(t, fx.localConn, "newfacet", 1000, "01actor-aa", 0, "")
+	mergeInsertFacet(t, fx.remoteConn, "newfacet", 1000, "01actor-zz", 1000, "01actor-zz")
+
+	mergeNow(t, fx)
+	var deletedNotNull bool
+	require.NoError(t, QueryRow(fx.localConn, "SELECT deleted_at IS NOT NULL FROM facets WHERE key = ?", func(stmt *sqlite.Stmt) error {
+		deletedNotNull = stmt.ColumnInt64(0) == 1
+		return nil
+	}, "newfacet"))
+	assert.True(t, deletedNotNull, "remote tombstone should win on actor tiebreak")
+}
+
+// State (things) and changes merge independently: an LWW conflict on a thing
+// does not affect changes-table merge, and vice versa.
+func TestMergeChangesAndThingsIndependent(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertThing(t, fx.localConn, "01a", "local-A", 2000, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01a", "remote-A", 1000, "01actor-r")
+	mergeInsertChange(t, fx.remoteConn, "01chg-1", "01a", 5000, "update")
+
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 1, stats.Things.Unchanged, "local thing newer; LWW keeps local")
+	assert.Equal(t, 1, stats.Changes.Inserted, "change row inserts despite thing LWW")
+}
+
+// addresses edges sync with the same LWW path as any other edge type.
+func TestMergeAddressesEdgeRoundTrip(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertThing(t, fx.localConn, "01a", "A", 500, "01actor-l")
+	mergeInsertThing(t, fx.localConn, "01b", "B", 500, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01a", "A", 500, "01actor-r")
+	mergeInsertThing(t, fx.remoteConn, "01b", "B", 500, "01actor-r")
+	mergeInsertEdge(t, fx.remoteConn, "01a", "01b", "addresses", 1000, "01actor-r", 0, "")
+
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 1, stats.Edges.Inserted)
+
+	var typ string
+	require.NoError(t, QueryRow(fx.localConn,
+		"SELECT type FROM edges WHERE source_id = ? AND target_id = ? AND type = ?",
+		func(stmt *sqlite.Stmt) error { typ = stmt.ColumnText(0); return nil },
+		"01a", "01b", "addresses"))
+	assert.Equal(t, "addresses", typ, "addresses edge should be present locally")
 }

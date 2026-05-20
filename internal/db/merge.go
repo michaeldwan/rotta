@@ -14,6 +14,8 @@ type MergeStats struct {
 	Things     TableStats `json:"things"`
 	Properties TableStats `json:"properties"`
 	Edges      TableStats `json:"edges"`
+	Changes    TableStats `json:"changes"`
+	Facets     TableStats `json:"facets"`
 }
 
 // TableStats breaks down a per-table merge outcome.
@@ -61,6 +63,12 @@ func Merge(ctx context.Context, db *DB, snapshotPath string, actorID string) (Me
 			return err
 		}
 		if stats.Edges, err = mergeEdges(conn); err != nil {
+			return err
+		}
+		if stats.Changes, err = mergeChanges(conn); err != nil {
+			return err
+		}
+		if stats.Facets, err = mergeFacets(conn); err != nil {
 			return err
 		}
 		return nil
@@ -118,8 +126,8 @@ func mergeThings(conn *sqlite.Conn) (TableStats, error) {
 	}
 
 	upsert := `
-		INSERT INTO main.things (id, title, body, status, created_at, updated_at, updated_by)
-		SELECT r.id, r.title, r.body, r.status, r.created_at, r.updated_at, r.updated_by
+		INSERT INTO main.things (id, title, body, status, type, created_at, updated_at, updated_by)
+		SELECT r.id, r.title, r.body, r.status, r.type, r.created_at, r.updated_at, r.updated_by
 		FROM remote.things r
 		LEFT JOIN main.things l ON l.id = r.id
 		WHERE ` + thingsWinPredicate + `
@@ -127,6 +135,7 @@ func mergeThings(conn *sqlite.Conn) (TableStats, error) {
 		  title = excluded.title,
 		  body = excluded.body,
 		  status = excluded.status,
+		  type = excluded.type,
 		  created_at = excluded.created_at,
 		  updated_at = excluded.updated_at,
 		  updated_by = excluded.updated_by`
@@ -196,6 +205,75 @@ func mergeEdges(conn *sqlite.Conn) (TableStats, error) {
 		  deleted_by = excluded.deleted_by`
 	if err := Exec(conn, upsert); err != nil {
 		return stats, fmt.Errorf("upsert edges: %w", err)
+	}
+	return stats, nil
+}
+
+// mergeChanges merges the append-only audit. Changes are immutable: insert
+// rows whose ID isn't present locally, no-op otherwise. The Inserted /
+// Unchanged stats are the only meaningful outcomes; Updated and DeletedMarked
+// stay zero.
+func mergeChanges(conn *sqlite.Conn) (TableStats, error) {
+	var stats TableStats
+	countQ := `
+		SELECT
+		  SUM(CASE WHEN l.id IS NULL THEN 1 ELSE 0 END)     AS inserted,
+		  SUM(CASE WHEN l.id IS NOT NULL THEN 1 ELSE 0 END) AS unchanged
+		FROM remote.changes r
+		LEFT JOIN main.changes l ON l.id = r.id`
+	if err := QueryRow(conn, countQ, func(stmt *sqlite.Stmt) error {
+		stats.Inserted = int(stmt.ColumnInt64(0))
+		stats.Unchanged = int(stmt.ColumnInt64(1))
+		return nil
+	}); err != nil {
+		return stats, fmt.Errorf("count changes: %w", err)
+	}
+
+	insert := `
+		INSERT INTO main.changes
+		  (id, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type,
+		   actor, op, diff, message, context, created_at)
+		SELECT r.id, r.subject_kind, r.thing_id, r.edge_source_id, r.edge_target_id, r.edge_type,
+		       r.actor, r.op, r.diff, r.message, r.context, r.created_at
+		FROM remote.changes r
+		LEFT JOIN main.changes l ON l.id = r.id
+		WHERE l.id IS NULL`
+	if err := Exec(conn, insert); err != nil {
+		return stats, fmt.Errorf("insert changes: %w", err)
+	}
+	return stats, nil
+}
+
+// mergeFacets merges facet declarations with the same LWW rule as edges/
+// properties: max(updated_at, deleted_at), actor tiebreak.
+func mergeFacets(conn *sqlite.Conn) (TableStats, error) {
+	const join = "LEFT JOIN main.facets l ON l.key = r.key"
+	const winPred = `
+	  l.key IS NULL
+	  OR MAX(r.updated_at, COALESCE(r.deleted_at, 0)) > MAX(l.updated_at, COALESCE(l.deleted_at, 0))
+	  OR (MAX(r.updated_at, COALESCE(r.deleted_at, 0)) = MAX(l.updated_at, COALESCE(l.deleted_at, 0))
+	      AND r.updated_by > l.updated_by)`
+
+	stats, err := countTombstoneAware(conn, "remote.facets r "+join, "l.key", winPred)
+	if err != nil {
+		return stats, fmt.Errorf("count facets: %w", err)
+	}
+
+	upsert := `
+		INSERT INTO main.facets (key, multi_value, auto_populate, created_at, updated_at, updated_by, deleted_at, deleted_by)
+		SELECT r.key, r.multi_value, r.auto_populate, r.created_at, r.updated_at, r.updated_by, r.deleted_at, r.deleted_by
+		FROM remote.facets r
+		` + join + `
+		WHERE ` + winPred + `
+		ON CONFLICT(key) DO UPDATE SET
+		  multi_value   = excluded.multi_value,
+		  auto_populate = excluded.auto_populate,
+		  updated_at    = excluded.updated_at,
+		  updated_by    = excluded.updated_by,
+		  deleted_at    = excluded.deleted_at,
+		  deleted_by    = excluded.deleted_by`
+	if err := Exec(conn, upsert); err != nil {
+		return stats, fmt.Errorf("upsert facets: %w", err)
 	}
 	return stats, nil
 }

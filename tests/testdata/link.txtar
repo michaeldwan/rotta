@@ -2,8 +2,8 @@ env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-things-id PLAN new --body '{"title":"plan: auth","properties":{"type":"plan"}}'
-things-id CHILD new --body '{"title":"add jwt lib"}'
+things-id PLAN new --body '{"title":"plan: auth","type":"plan"}'
+things-id CHILD new --body '{"title":"add jwt lib","type":"task"}'
 
 things link $CHILD $PLAN --body '{"type":"child_of","reason":"piece of auth refactor"}'
 stdout '"type":"child_of"'
@@ -19,15 +19,15 @@ things show $PLAN
 stdout '"incoming":\{"child_of":\['
 
 # relates_to has no ordering — bidirectional is allowed.
-things-id A new --body '{"title":"a"}'
-things-id B new --body '{"title":"b"}'
+things-id A new --body '{"title":"a","type":"task"}'
+things-id B new --body '{"title":"b","type":"task"}'
 things link $A $B --body '{"type":"relates_to"}'
 things link $B $A --body '{"type":"relates_to"}'
 
 # --- Wire format: --body=@file proves the source-polymorphism wiring ---
 
-things-id C new --body '{"title":"c"}'
-things-id D new --body '{"title":"d"}'
+things-id C new --body '{"title":"c","type":"task"}'
+things-id D new --body '{"title":"d","type":"task"}'
 things link $C $D --body=@edge.json
 stdout '"type":"relates_to"'
 stdout '"reason":"from file"'

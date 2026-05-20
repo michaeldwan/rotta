@@ -1,16 +1,19 @@
 package db
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 )
 
 func TestCreateThing(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "My Task"})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "My Task"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -37,7 +40,7 @@ func TestCreateThing(t *testing.T) {
 func TestCreateThingWithBody(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "Task", Body: "Details here"})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Task", Body: "Details here"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -58,7 +61,7 @@ func TestCreateThingMissingTitle(t *testing.T) {
 func TestGetThing(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Find Me"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Find Me"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -88,7 +91,7 @@ func TestGetThingNotFound(t *testing.T) {
 func TestGetThingByPrefix(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Prefix Test"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Prefix Test"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -107,7 +110,7 @@ func TestGetThingByPrefix(t *testing.T) {
 func TestGetThingByPrefixCaseInsensitive(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Case Test"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Case Test"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -213,7 +216,7 @@ func TestListThingsInvalidStatus(t *testing.T) {
 func TestUpdateThingTitle(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Original", Body: "Keep this"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Original", Body: "Keep this"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -234,13 +237,13 @@ func TestUpdateThingTitle(t *testing.T) {
 func TestUpdateThingStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Task"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Task"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
 
 	newStatus := "done"
-	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: &newStatus})
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: &newStatus, Message: "shipped"})
 	if err != nil {
 		t.Fatalf("UpdateThing: %v", err)
 	}
@@ -255,7 +258,7 @@ func TestUpdateThingStatus(t *testing.T) {
 func TestUpdateThingInvalidStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Task"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Task"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -270,7 +273,7 @@ func TestUpdateThingInvalidStatus(t *testing.T) {
 func TestUpdateThingEmpty(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Task"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Task"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -369,7 +372,7 @@ func TestCreateThingRejectsControlCharsInTitle(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := CreateThing(conn, CreateParams{Title: tt.title})
+			_, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: tt.title})
 			if err == nil {
 				t.Fatal("expected error for control char in title")
 			}
@@ -399,7 +402,7 @@ func TestCreateThingAcceptsValidTitles(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			thing, err := CreateThing(conn, CreateParams{Title: tt.title})
+			thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: tt.title})
 			if err != nil {
 				t.Fatalf("CreateThing: %v", err)
 			}
@@ -413,7 +416,7 @@ func TestCreateThingAcceptsValidTitles(t *testing.T) {
 func TestUpdateThingRejectsControlCharsInTitle(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "Valid"})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "Valid"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -440,6 +443,7 @@ func TestUpdateThingRejectsControlCharsInTitle(t *testing.T) {
 		t.Errorf("Title changed to %q after failed update", got.Title)
 	}
 }
+
 // insertThing is a test helper for inserting things with known IDs.
 func insertThing(t *testing.T, conn *sqlite.Conn, thingID, title, status string) {
 	t.Helper()
@@ -462,4 +466,600 @@ func insertProperty(t *testing.T, conn *sqlite.Conn, thingID, key, jsonValue str
 	if err != nil {
 		t.Fatalf("insertProperty(%s, %s): %v", thingID, key, err)
 	}
+}
+
+// --- type column (T2) ---
+
+func TestCreateThingAcceptsAllValidTypes(t *testing.T) {
+	_, conn := connForTest(t)
+	for _, typ := range validThingTypes {
+		t.Run(typ, func(t *testing.T) {
+			p := CreateParams{Title: "x", Type: typ}
+			if typ == ThingTypeNote {
+				p.Properties = map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)}
+			}
+			thing, err := CreateThing(conn, p)
+			require.NoError(t, err)
+			assert.Equal(t, typ, thing.Type)
+
+			// Round-trip via GetThing to confirm persistence, not just return value.
+			got, err := GetThing(conn, thing.ID)
+			require.NoError(t, err)
+			assert.Equal(t, typ, got.Type)
+		})
+	}
+}
+
+func TestCreateThingRejectsMissingType(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{Title: "x"})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "type", ve.Field)
+}
+
+func TestCreateThingRejectsInvalidType(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{Title: "x", Type: "frob"})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "type", ve.Field)
+	assert.Contains(t, ve.Message, "must be")
+	assert.Contains(t, ve.Message, ThingTypeIssue)
+	assert.Contains(t, ve.Message, ThingTypeNote)
+}
+
+func TestCreateThingRejectsPropertiesType(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title: "x",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"type": json.RawMessage(`"task"`),
+		},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.type", ve.Field)
+	assert.Contains(t, ve.Message, "top-level")
+}
+
+func TestGetThingIncludesType(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{
+		Title:      "x",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+	got, err := GetThing(conn, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "note", got.Type)
+}
+
+func TestUpdateThingChangesType(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeTask})
+	require.NoError(t, err)
+
+	newType := "plan"
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Type: &newType})
+	require.NoError(t, err)
+	assert.Equal(t, "plan", updated.Type)
+}
+
+func TestUpdateThingRejectsInvalidType(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeTask})
+	require.NoError(t, err)
+
+	bad := "frob"
+	_, err = UpdateThing(conn, created.ID, UpdateParams{Type: &bad})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "type", ve.Field)
+}
+
+func TestStatusVerifiedAccepted(t *testing.T) {
+	_, conn := connForTest(t)
+
+	verified := "verified"
+	created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: verified})
+	require.NoError(t, err)
+	assert.Equal(t, "verified", created.Status)
+
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: ptr("done"), Message: "shipped"})
+	require.NoError(t, err)
+	assert.Equal(t, "done", updated.Status)
+}
+
+func TestStatusFullLifecycle(t *testing.T) {
+	_, conn := connForTest(t)
+
+	created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask})
+	require.NoError(t, err)
+	assert.Equal(t, "open", created.Status)
+
+	for _, s := range []string{"active", "verified", "done"} {
+		p := UpdateParams{Status: ptr(s)}
+		if isTerminalStatus(s) {
+			p.Message = "transition to " + s
+		}
+		updated, err := UpdateThing(conn, created.ID, p)
+		require.NoError(t, err, "transition to %s", s)
+		assert.Equal(t, s, updated.Status)
+	}
+}
+
+// The validator has no state machine; any valid status is reachable from any
+// other. Lock that in so a future ill-considered transition table doesn't
+// silently restrict the lifecycle.
+func TestStatusTransitionsFromVerifiedUnrestricted(t *testing.T) {
+	_, conn := connForTest(t)
+	for _, target := range []string{"active", "canceled", "open"} {
+		created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: "verified"})
+		require.NoError(t, err)
+		p := UpdateParams{Status: ptr(target)}
+		if isTerminalStatus(target) {
+			p.Message = "transition to " + target
+		}
+		updated, err := UpdateThing(conn, created.ID, p)
+		require.NoErrorf(t, err, "verified → %s", target)
+		assert.Equal(t, target, updated.Status)
+	}
+}
+
+func TestListThingsFilterByVerified(t *testing.T) {
+	_, conn := connForTest(t)
+	open, err := CreateThing(conn, CreateParams{Title: "o", Type: ThingTypeTask})
+	require.NoError(t, err)
+	ver, err := CreateThing(conn, CreateParams{Title: "v", Type: ThingTypeTask, Status: "verified"})
+	require.NoError(t, err)
+
+	got, err := ListThings(conn, ListParams{Status: []string{"verified"}})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, ver.ID, got[0].ID)
+	assert.NotEqual(t, open.ID, got[0].ID)
+}
+
+func TestStatusInvalidStillRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: "frobbed"})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "status", ve.Field)
+	assert.Contains(t, ve.Message, "verified")
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// Terminal-status transitions require a non-empty message on both create
+// and update. Non-terminal updates and creates remain free of the rule.
+func TestCreateAtTerminalRequiresMessage(t *testing.T) {
+	for _, status := range []string{"done", "canceled"} {
+		t.Run(status, func(t *testing.T) {
+			_, conn := connForTest(t)
+			_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: status})
+			var ve *ValidationError
+			require.ErrorAs(t, err, &ve)
+			assert.Equal(t, "message", ve.Field)
+			assert.Contains(t, ve.Message, status)
+
+			// Whitespace-only counts as empty.
+			_, err = CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: status, Message: "   "})
+			require.ErrorAs(t, err, &ve)
+
+			// With a message: succeeds.
+			got, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: status, Message: "reason"})
+			require.NoError(t, err)
+			assert.Equal(t, status, got.Status)
+
+			changes, err := GetChangesForThing(conn, got.ID)
+			require.NoError(t, err)
+			require.Len(t, changes, 1)
+			assert.Equal(t, "reason", changes[0].Message)
+		})
+	}
+}
+
+func TestUpdateToTerminalRequiresMessage(t *testing.T) {
+	for _, status := range []string{"done", "canceled"} {
+		t.Run(status, func(t *testing.T) {
+			_, conn := connForTest(t)
+			thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask})
+			require.NoError(t, err)
+
+			_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &status})
+			var ve *ValidationError
+			require.ErrorAs(t, err, &ve)
+			assert.Equal(t, "message", ve.Field)
+
+			got, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &status, Message: "done deal"})
+			require.NoError(t, err)
+			assert.Equal(t, status, got.Status)
+
+			changes, err := GetChangesForThing(conn, thing.ID)
+			require.NoError(t, err)
+			require.Len(t, changes, 2)
+			assert.Equal(t, "done deal", changes[1].Message)
+		})
+	}
+}
+
+func TestUpdateNonTerminalSkipsMessageRule(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: "done", Message: "shipped"})
+	require.NoError(t, err)
+
+	// Title fix on an already-done thing — no status change, so no message required.
+	newTitle := "fixed title"
+	_, err = UpdateThing(conn, thing.ID, UpdateParams{Title: &newTitle})
+	require.NoError(t, err)
+
+	// Transitioning back out of terminal also doesn't require a message.
+	active := "active"
+	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &active})
+	require.NoError(t, err)
+}
+
+// --- note kind validation (T7) ---
+
+func TestCreateNoteQuestionDefaultsOpen(t *testing.T) {
+	_, conn := connForTest(t)
+	got, err := CreateThing(conn, CreateParams{
+		Title:      "q",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "open", got.Status)
+	assert.Equal(t, "note", got.Type)
+}
+
+func TestCreateNoteDecisionWithMessage(t *testing.T) {
+	_, conn := connForTest(t)
+	got, err := CreateThing(conn, CreateParams{
+		Title:      "d",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
+		Message:    "chose X",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "done", got.Status, "decisions default to status=done")
+}
+
+func TestCreateNoteDecisionWithoutMessageRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title:      "d",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "message", ve.Field)
+}
+
+func TestCreateNoteDecisionWithOpenRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title:      "d",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
+		Status:     "open",
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "status", ve.Field)
+	assert.Contains(t, ve.Message, "decision")
+}
+
+func TestCreateNoteWithoutKindRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{Title: "n", Type: ThingTypeNote})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.kind", ve.Field)
+	assert.Contains(t, ve.Message, "question")
+	assert.Contains(t, ve.Message, "decision")
+}
+
+func TestCreateNoteWithInvalidKindRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title:      "n",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"frob"`)},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.kind", ve.Field)
+}
+
+func TestCreateNonNoteKindUnconstrained(t *testing.T) {
+	_, conn := connForTest(t)
+	got, err := CreateThing(conn, CreateParams{
+		Title:      "x",
+		Type:       ThingTypeTask,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"whatever"`)},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, `"whatever"`, string(got.Properties["kind"]))
+}
+
+func TestQuestionLifecycle(t *testing.T) {
+	_, conn := connForTest(t)
+	q, err := CreateThing(conn, CreateParams{
+		Title:      "q",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "open", q.Status)
+
+	verified := "verified"
+	_, err = UpdateThing(conn, q.ID, UpdateParams{Status: &verified})
+	require.NoError(t, err)
+
+	done := "done"
+	got, err := UpdateThing(conn, q.ID, UpdateParams{Status: &done, Message: "answered: yes"})
+	require.NoError(t, err)
+	assert.Equal(t, "done", got.Status)
+}
+
+func TestUpdateNoteToInvalidKindRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	q, err := CreateThing(conn, CreateParams{
+		Title:      "q",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+
+	_, err = UpdateThing(conn, q.ID, UpdateParams{
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"frob"`)},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.kind", ve.Field)
+}
+
+func TestUpdateChangingTypeToNoteRequiresKind(t *testing.T) {
+	_, conn := connForTest(t)
+	task, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask})
+	require.NoError(t, err)
+
+	note := ThingTypeNote
+	_, err = UpdateThing(conn, task.ID, UpdateParams{Type: &note})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.kind", ve.Field)
+
+	// Supplying kind alongside the type change succeeds.
+	_, err = UpdateThing(conn, task.ID, UpdateParams{
+		Type:       &note,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+}
+
+func TestCreateNoteDecisionWithCanceledRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title:      "d",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
+		Status:     "canceled",
+		Message:    "n/a",
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "status", ve.Field)
+	assert.Contains(t, ve.Message, "decision")
+}
+
+func TestUpdateNoteKindDeletionRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	q, err := CreateThing(conn, CreateParams{
+		Title:      "q",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+
+	_, err = UpdateThing(conn, q.ID, UpdateParams{
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`null`)},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.kind", ve.Field)
+	assert.Contains(t, ve.Message, "required")
+}
+
+func TestCreateNoteKindRejectsNonString(t *testing.T) {
+	cases := map[string]string{
+		"number": `123`,
+		"bool":   `true`,
+		"array":  `["question"]`,
+		"object": `{}`,
+		"null":   `null`,
+	}
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, conn := connForTest(t)
+			_, err := CreateThing(conn, CreateParams{
+				Title:      "n",
+				Type:       ThingTypeNote,
+				Properties: map[string]json.RawMessage{"kind": json.RawMessage(raw)},
+			})
+			var ve *ValidationError
+			require.ErrorAs(t, err, &ve)
+			assert.Equal(t, "properties.kind", ve.Field)
+		})
+	}
+}
+
+func TestUpdateDecisionToNonDoneRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	d, err := CreateThing(conn, CreateParams{
+		Title:      "d",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
+		Message:    "chose X",
+	})
+	require.NoError(t, err)
+
+	active := "active"
+	_, err = UpdateThing(conn, d.ID, UpdateParams{Status: &active})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "status", ve.Field)
+}
+
+func TestCreateThingScopeFromGitRemote(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"git_remote": json.RawMessage(`"git@github.com:michaeldwan/agent-tasks.git"`),
+			"cwd":        json.RawMessage(`"/tmp/checkout"`),
+		},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["git@github.com:michaeldwan/agent-tasks.git"]`, string(thing.Properties["scope"]))
+}
+
+func TestCreateThingScopeFallsBackToCwd(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"cwd": json.RawMessage(`"/tmp/loose"`),
+		},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["/tmp/loose"]`, string(thing.Properties["scope"]))
+}
+
+func TestCreateThingScopeUnknownWhenNoSignals(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["unknown"]`, string(thing.Properties["scope"]))
+}
+
+func TestCreateThingCallerScopeArrayWins(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"git_remote": json.RawMessage(`"git@github.com:michaeldwan/agent-tasks.git"`),
+			"scope":      json.RawMessage(`["all","things-tool"]`),
+		},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["all","things-tool"]`, string(thing.Properties["scope"]))
+}
+
+func TestCreateThingCallerScopeStringNormalized(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"scope": json.RawMessage(`"single-string"`),
+		},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["single-string"]`, string(thing.Properties["scope"]))
+}
+
+func TestCreateThingScopeEmptyArrayRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"scope": json.RawMessage(`[]`),
+		},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.scope", ve.Field)
+}
+
+func TestCreateThingScopeNullFallsThroughToDerivation(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"cwd":   json.RawMessage(`"/tmp/x"`),
+			"scope": json.RawMessage(`null`),
+		},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["/tmp/x"]`, string(thing.Properties["scope"]))
+}
+
+func TestCreateThingDoesNotMutateCallerProperties(t *testing.T) {
+	_, conn := connForTest(t)
+	props := map[string]json.RawMessage{
+		"cwd": json.RawMessage(`"/tmp/x"`),
+	}
+	_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Properties: props})
+	require.NoError(t, err)
+	_, scopeLeaked := props["scope"]
+	assert.False(t, scopeLeaked, "caller's properties map should not be mutated")
+}
+
+func TestCreateThingScopeInvalidShapeRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"scope": json.RawMessage(`42`),
+		},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.scope", ve.Field)
+}
+
+func TestCreateThingScopePersistsAsArray(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "t",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"cwd": json.RawMessage(`"/tmp/x"`),
+		},
+	})
+	require.NoError(t, err)
+
+	got, err := GetThing(conn, thing.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `["/tmp/x"]`, string(got.Properties["scope"]))
+}
+
+func TestUpdatePromoteToDecisionAtOpenRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	q, err := CreateThing(conn, CreateParams{
+		Title:      "n",
+		Type:       ThingTypeNote,
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+	})
+	require.NoError(t, err)
+
+	_, err = UpdateThing(conn, q.ID, UpdateParams{
+		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "status", ve.Field)
 }

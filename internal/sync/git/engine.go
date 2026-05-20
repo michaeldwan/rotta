@@ -28,7 +28,7 @@ type Config struct {
 	// tree.
 	GitDir string
 
-	// SchemaVersion is the local binary's known schema version (default 2).
+	// SchemaVersion is the local binary's known schema version (default 3).
 	// Used to refuse pulls from a newer remote.
 	SchemaVersion int
 }
@@ -52,7 +52,7 @@ type Engine struct {
 // New constructs an Engine. Initializes the bare repo if not present.
 func New(cfg Config, state State, actorID string) (*Engine, error) {
 	if cfg.SchemaVersion == 0 {
-		cfg.SchemaVersion = 2
+		cfg.SchemaVersion = 3
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.GitDir), 0o755); err != nil {
 		return nil, fmt.Errorf("git engine: parent dir: %w", err)
@@ -110,16 +110,25 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 
 	files := &Files{}
 	for _, p := range []struct {
-		name string
-		into *[]byte
+		name     string
+		into     *[]byte
+		optional bool
 	}{
-		{"things.ndjson", &files.Things},
-		{"properties.ndjson", &files.Properties},
-		{"edges.ndjson", &files.Edges},
-		{"meta.json", &files.Meta},
+		{"things.ndjson", &files.Things, false},
+		{"properties.ndjson", &files.Properties, false},
+		{"edges.ndjson", &files.Edges, false},
+		{"meta.json", &files.Meta, false},
+		// changes.ndjson and facets.ndjson are absent from pre-v3 snapshots.
+		// Missing files are tolerated; schema-version gating handles the
+		// other direction (newer remote → refuse).
+		{"changes.ndjson", &files.Changes, true},
+		{"facets.ndjson", &files.Facets, true},
 	} {
 		data, gerr := runGitOutBytes(e.cfg.GitDir, "show", commitSHA+":"+p.name)
 		if gerr != nil {
+			if p.optional {
+				continue
+			}
 			snap.Close()
 			os.RemoveAll(tmpDir)
 			return nil, fmt.Errorf("git show %s: %w", p.name, gerr)
@@ -170,6 +179,8 @@ func (e *Engine) Push(ctx context.Context, s *engine.Snapshot) error {
 		{"things.ndjson", files.Things},
 		{"properties.ndjson", files.Properties},
 		{"edges.ndjson", files.Edges},
+		{"changes.ndjson", files.Changes},
+		{"facets.ndjson", files.Facets},
 		{"meta.json", files.Meta},
 	} {
 		sha, err := hashObject(e.cfg.GitDir, f.data)
@@ -183,7 +194,7 @@ func (e *Engine) Push(ctx context.Context, s *engine.Snapshot) error {
 	var tree bytes.Buffer
 	// Sort for determinism (mktree wants any order, but deterministic input
 	// makes debugging easier).
-	for _, n := range []string{"edges.ndjson", "meta.json", "properties.ndjson", "things.ndjson"} {
+	for _, n := range []string{"changes.ndjson", "edges.ndjson", "facets.ndjson", "meta.json", "properties.ndjson", "things.ndjson"} {
 		fmt.Fprintf(&tree, "100644 blob %s\t%s\n", blobs[n], n)
 	}
 	treeSHA, err := runGitInOut(e.cfg.GitDir, tree.Bytes(), "mktree")
@@ -240,9 +251,10 @@ func (e *Engine) commitMessage(files *Files) string {
 	if host == "" {
 		host = "unknown"
 	}
-	return fmt.Sprintf("sync: snapshot %s from %s@%s (actor %s) — %d things, %d props, %d edges",
+	return fmt.Sprintf("sync: snapshot %s from %s@%s (actor %s) — %d things, %d props, %d edges, %d changes, %d facets",
 		ts, who, host, e.actor,
 		countLines(files.Things), countLines(files.Properties), countLines(files.Edges),
+		countLines(files.Changes), countLines(files.Facets),
 	)
 }
 

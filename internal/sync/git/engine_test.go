@@ -1,12 +1,18 @@
 package git
 
 import (
+	"bytes"
 	"context"
-	"errors"
+	"fmt"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/sync/engine"
@@ -16,9 +22,8 @@ func setupBareRemote(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	remote := filepath.Join(dir, "remote.git")
-	if out, err := exec.Command("git", "init", "--bare", remote).CombinedOutput(); err != nil {
-		t.Fatalf("git init bare: %v: %s", err, out)
-	}
+	out, err := exec.Command("git", "init", "--bare", remote).CombinedOutput()
+	require.NoErrorf(t, err, "git init bare: %s", out)
 	return remote
 }
 
@@ -28,14 +33,10 @@ func makeEngine(t *testing.T, name string) (*Engine, *db.DB, string) {
 	remote := setupBareRemote(t)
 	gitDir := filepath.Join(t.TempDir(), name+"-engine.git")
 	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-"+name)
-	if err != nil {
-		t.Fatalf("New engine: %v", err)
-	}
+	require.NoError(t, err)
 	localPath := filepath.Join(t.TempDir(), name+"-local.db")
 	local, err := db.Open(localPath)
-	if err != nil {
-		t.Fatalf("open local: %v", err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { local.Close() })
 	populate(t, local)
 	return eng, local, localPath
@@ -44,74 +45,47 @@ func makeEngine(t *testing.T, name string) (*Engine, *db.DB, string) {
 func TestEnginePullFromEmptyRemoteReturnsEmptySnapshot(t *testing.T) {
 	eng, _, _ := makeEngine(t, "a")
 	snap, err := eng.Pull(context.Background())
-	if err != nil {
-		t.Fatalf("Pull empty: %v", err)
-	}
-	if snap == nil || snap.Path == "" {
-		t.Fatalf("snap = %v, want non-nil with path", snap)
-	}
+	require.NoError(t, err)
+	require.NotNil(t, snap)
+	assert.NotEmpty(t, snap.Path)
 }
 
 func TestEnginePushThenPullRoundTrip(t *testing.T) {
 	eng, local, localPath := makeEngine(t, "b")
 
-	// Push local DB.
-	if err := eng.Push(context.Background(), engineSnap(localPath)); err != nil {
-		t.Fatalf("Push: %v", err)
-	}
+	require.NoError(t, eng.Push(context.Background(), engineSnap(localPath)))
 
 	// Pull into a fresh engine pointed at the same remote.
 	gitDir2 := filepath.Join(t.TempDir(), "b2-engine.git")
 	eng2, err := New(Config{Remote: eng.cfg.Remote, Branch: "main", GitDir: gitDir2}, State{}, "01actor-b2")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	snap, err := eng2.Pull(context.Background())
-	if err != nil {
-		t.Fatalf("Pull: %v", err)
-	}
-	if snap == nil {
-		t.Fatalf("snap nil")
-	}
+	require.NoError(t, err)
+	require.NotNil(t, snap)
+
 	// Compare exported NDJSON of local vs snapshot — must match byte-for-byte.
 	fa, err := Export(context.Background(), local, "01actor-b", "2026-05-15T20:00:00.000Z")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	snapDB, err := db.Open(snap.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer snapDB.Close()
 	fb, err := Export(context.Background(), snapDB, "01actor-b", "2026-05-15T20:00:00.000Z")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(fa.Things) != string(fb.Things) {
-		t.Errorf("things differ:\n%s\n---\n%s", fa.Things, fb.Things)
-	}
-	if string(fa.Properties) != string(fb.Properties) {
-		t.Errorf("properties differ")
-	}
-	if string(fa.Edges) != string(fb.Edges) {
-		t.Errorf("edges differ")
-	}
+	require.NoError(t, err)
+	assert.Equal(t, string(fa.Things), string(fb.Things), "things")
+	assert.Equal(t, string(fa.Properties), string(fb.Properties), "properties")
+	assert.Equal(t, string(fa.Edges), string(fb.Edges), "edges")
+	assert.Equal(t, string(fa.Changes), string(fb.Changes), "changes")
+	assert.Equal(t, string(fa.Facets), string(fb.Facets), "facets")
 }
 
 func TestEnginePushIdempotent(t *testing.T) {
 	eng, _, localPath := makeEngine(t, "c")
 	ctx := context.Background()
-	if err := eng.Push(ctx, engineSnap(localPath)); err != nil {
-		t.Fatalf("Push 1: %v", err)
-	}
+	require.NoError(t, eng.Push(ctx, engineSnap(localPath)))
 	before := eng.state.LastCommit
 	// Second push of identical content short-circuits via tree-equality check.
-	if err := eng.Push(ctx, engineSnap(localPath)); err != nil {
-		t.Fatalf("Push 2: %v", err)
-	}
-	if eng.state.LastCommit != before {
-		t.Errorf("LastCommit changed on no-op push: %s -> %s", before, eng.state.LastCommit)
-	}
+	require.NoError(t, eng.Push(ctx, engineSnap(localPath)))
+	assert.Equal(t, before, eng.state.LastCommit, "LastCommit should not change on no-op push")
 }
 
 func TestEnginePushRejectsNonFastForward(t *testing.T) {
@@ -121,51 +95,40 @@ func TestEnginePushRejectsNonFastForward(t *testing.T) {
 	gitA := filepath.Join(t.TempDir(), "a.git")
 	gitB := filepath.Join(t.TempDir(), "b.git")
 	engA, err := New(Config{Remote: remote, Branch: "main", GitDir: gitA}, State{}, "01actor-a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	engB, err := New(Config{Remote: remote, Branch: "main", GitDir: gitB}, State{}, "01actor-b")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	pathA := filepath.Join(t.TempDir(), "a.db")
 	pathB := filepath.Join(t.TempDir(), "b.db")
-	dbA, _ := db.Open(pathA)
+	dbA, err := db.Open(pathA)
+	require.NoError(t, err)
 	defer dbA.Close()
-	dbB, _ := db.Open(pathB)
+	dbB, err := db.Open(pathB)
+	require.NoError(t, err)
 	defer dbB.Close()
 	populate(t, dbA)
 	populate(t, dbB)
 
 	ctx := context.Background()
-	if err := engA.Push(ctx, engineSnap(pathA)); err != nil {
-		t.Fatalf("Push A: %v", err)
-	}
+	require.NoError(t, engA.Push(ctx, engineSnap(pathA)))
 	err = engB.Push(ctx, engineSnap(pathB))
-	if !IsPushRejected(err) {
-		t.Fatalf("expected PushRejectedError, got %v (errors.As: %v)", err, errors.As(err, new(*PushRejectedError)))
-	}
+	assert.True(t, IsPushRejected(err), "expected PushRejectedError, got %v", err)
 
 	// After B Pulls, its LastCommit advances and a subsequent Push chains on
 	// A's commit and succeeds. Mutate B's DB so the tree differs.
-	if _, err := engB.Pull(ctx); err != nil {
-		t.Fatalf("Pull B: %v", err)
-	}
-	conn, _ := dbB.Conn(ctx)
-	db.Exec(conn, "UPDATE things SET updated_at = 9999 WHERE id = '01a'")
+	_, err = engB.Pull(ctx)
+	require.NoError(t, err)
+	conn, err := dbB.Conn(ctx)
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(conn, "UPDATE things SET updated_at = 9999 WHERE id = '01a'"))
 	dbB.Put(conn)
-	if err := engB.Push(ctx, engineSnap(pathB)); err != nil {
-		t.Fatalf("Push B retry: %v", err)
-	}
+	require.NoError(t, engB.Push(ctx, engineSnap(pathB)))
 
 	// Remote history should have two commits, parent-linked.
 	parent, err := runGitOut(gitB, "rev-parse", engB.state.LastCommit+"^")
-	if err != nil {
-		t.Fatalf("rev-parse parent: %v", err)
-	}
-	if got := strings.TrimSpace(parent); got != engA.state.LastCommit {
-		t.Fatalf("expected B's commit to be parented on A's commit; got parent %s, want %s", got, engA.state.LastCommit)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, engA.state.LastCommit, strings.TrimSpace(parent),
+		"B's commit should be parented on A's commit")
 }
 
 func TestEnginePushChainsHistory(t *testing.T) {
@@ -173,32 +136,104 @@ func TestEnginePushChainsHistory(t *testing.T) {
 	// force, no orphan roots.
 	eng, local, localPath := makeEngine(t, "chain")
 	ctx := context.Background()
-	if err := eng.Push(ctx, engineSnap(localPath)); err != nil {
-		t.Fatalf("Push 1: %v", err)
-	}
+	require.NoError(t, eng.Push(ctx, engineSnap(localPath)))
 	first := eng.state.LastCommit
 
 	// Mutate so the second push isn't a no-op.
-	conn, _ := local.Conn(ctx)
-	db.Exec(conn, "UPDATE things SET updated_at = 9999 WHERE id = '01a'")
+	conn, err := local.Conn(ctx)
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(conn, "UPDATE things SET updated_at = 9999 WHERE id = '01a'"))
 	local.Put(conn)
 
-	if err := eng.Push(ctx, engineSnap(localPath)); err != nil {
-		t.Fatalf("Push 2: %v", err)
-	}
+	require.NoError(t, eng.Push(ctx, engineSnap(localPath)))
 	second := eng.state.LastCommit
-	if first == second {
-		t.Fatalf("expected second push to advance LastCommit")
-	}
+	assert.NotEqual(t, first, second, "second push should advance LastCommit")
 	parent, err := runGitOut(eng.cfg.GitDir, "rev-parse", second+"^")
-	if err != nil {
-		t.Fatalf("rev-parse parent: %v", err)
-	}
-	if got := strings.TrimSpace(parent); got != first {
-		t.Fatalf("parent of second commit = %s, want first %s", got, first)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, first, strings.TrimSpace(parent), "parent of second commit should be first")
 }
 
 func engineSnap(path string) *engine.Snapshot {
 	return &engine.Snapshot{Path: path}
+}
+
+// writeSyntheticCommit commits files as a parentless refs/heads/main in the
+// bare repo at remote — used for snapshots the engine itself wouldn't produce.
+func writeSyntheticCommit(t *testing.T, remote string, files map[string][]byte) string {
+	t.Helper()
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+
+	var tree bytes.Buffer
+	for _, n := range names {
+		sha, err := hashObject(remote, files[n])
+		require.NoErrorf(t, err, "hash-object %s", n)
+		fmt.Fprintf(&tree, "100644 blob %s\t%s\n", sha, n)
+	}
+	treeSHA, err := runGitInOut(remote, tree.Bytes(), "mktree")
+	require.NoError(t, err)
+	treeSHA = strings.TrimSpace(treeSHA)
+	commitSHA, err := runGitInOut(remote, []byte("synthetic\n"), "commit-tree", treeSHA)
+	require.NoError(t, err)
+	commitSHA = strings.TrimSpace(commitSHA)
+	require.NoError(t, runGit(remote, "update-ref", "refs/heads/main", commitSHA))
+	return commitSHA
+}
+
+func TestEnginePullPreV3MissingFilesTolerated(t *testing.T) {
+	remote := setupBareRemote(t)
+	writeSyntheticCommit(t, remote, map[string][]byte{
+		"things.ndjson":     []byte(`{"id":"01preA","title":"pre-v3 thing","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-pre"}` + "\n"),
+		"properties.ndjson": nil,
+		"edges.ndjson":      nil,
+		"meta.json":         []byte(`{"schema_version":2}` + "\n"),
+	})
+
+	gitDir := filepath.Join(t.TempDir(), "engine.git")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
+	require.NoError(t, err)
+
+	snap, err := eng.Pull(context.Background())
+	require.NoError(t, err)
+	require.NotNil(t, snap)
+
+	snapDB, err := db.Open(snap.Path)
+	require.NoError(t, err)
+	defer snapDB.Close()
+	conn, err := snapDB.Conn(context.Background())
+	require.NoError(t, err)
+	defer snapDB.Put(conn)
+
+	assert.Equal(t, 1, countRows(t, conn, "things"), "pre-v3 thing should import")
+	assert.Equal(t, 0, countRows(t, conn, "changes"), "no changes.ndjson -> no change rows")
+}
+
+func TestEnginePullRefusesNewerSchema(t *testing.T) {
+	remote := setupBareRemote(t)
+	writeSyntheticCommit(t, remote, map[string][]byte{
+		"things.ndjson":     nil,
+		"properties.ndjson": nil,
+		"edges.ndjson":      nil,
+		"meta.json":         []byte(`{"schema_version":99}` + "\n"),
+	})
+
+	gitDir := filepath.Join(t.TempDir(), "engine.git")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
+	require.NoError(t, err)
+
+	_, err = eng.Pull(context.Background())
+	assert.ErrorIs(t, err, ErrSchemaTooNew)
+}
+
+func countRows(t *testing.T, conn *sqlite.Conn, table string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, db.QueryRow(conn, "SELECT COUNT(*) FROM "+table, func(stmt *sqlite.Stmt) error {
+		n = stmt.ColumnInt(0)
+		return nil
+	}))
+	return n
 }

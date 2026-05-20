@@ -42,7 +42,7 @@ func TestListRootThingsTreatsUnlinkedChildAsRoot(t *testing.T) {
 	if _, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
 		t.Fatalf("link: %v", err)
 	}
-	if _, err := DeleteEdge(conn, child.ID, parent.ID, "child_of"); err != nil {
+	if _, err := DeleteEdge(conn, child.ID, parent.ID, "child_of", ""); err != nil {
 		t.Fatalf("unlink: %v", err)
 	}
 
@@ -103,7 +103,7 @@ func TestListRootThingsOrderBySeqWithinPriority(t *testing.T) {
 
 func TestListRootThingsAttachesProperties(t *testing.T) {
 	_, conn := connForTest(t)
-	mkThingWithProps(t, conn, "a", map[string]string{"priority": `"high"`, "type": `"plan"`})
+	mkThingWithProps(t, conn, "a", map[string]string{"priority": `"high"`, "area": `"spine"`})
 
 	roots, err := ListRootThings(conn)
 	if err != nil {
@@ -118,8 +118,8 @@ func TestListRootThingsAttachesProperties(t *testing.T) {
 	if string(roots[0].Properties["priority"]) != `"high"` {
 		t.Errorf("priority = %s", roots[0].Properties["priority"])
 	}
-	if string(roots[0].Properties["type"]) != `"plan"` {
-		t.Errorf("type = %s", roots[0].Properties["type"])
+	if string(roots[0].Properties["area"]) != `"spine"` {
+		t.Errorf("area = %s", roots[0].Properties["area"])
 	}
 }
 
@@ -129,7 +129,7 @@ func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[s
 	for k, v := range props {
 		p[k] = json.RawMessage(v)
 	}
-	thing, err := CreateThing(conn, CreateParams{Title: title, Properties: p})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: title, Properties: p})
 	if err != nil {
 		t.Fatalf("CreateThing(%s): %v", title, err)
 	}

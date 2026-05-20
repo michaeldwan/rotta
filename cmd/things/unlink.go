@@ -17,14 +17,14 @@ type UnlinkCmd struct {
 }
 
 func (c *UnlinkCmd) Run(ctx context.Context, database *db.DB) error {
-	return runEdgeStream(ctx, database, c.Source, c.Target, c.Reader, "unlink",
+	return runEdgeStream(ctx, database, c.Source, c.Target, &c.Payload, "unlink",
 		func(conn *sqlite.Conn, enc *json.Encoder, sourceID, targetID string, line linkLine, raw []byte) bool {
 			if line.Type == "" {
 				return writeLineError(enc, &thingserr.ValidationError{
 					Field: "type", Message: "required",
 				}, raw)
 			}
-			edge, err := db.DeleteEdge(conn, sourceID, targetID, line.Type)
+			edge, err := db.DeleteEdge(conn, sourceID, targetID, line.Type, line.Message)
 			if err != nil {
 				return writeLineError(enc, err, raw)
 			}

@@ -663,3 +663,632 @@ Currently the reason field is the most thoughtful place to leave a note for a fu
 The scaffolding-with-a-ticket rule worked exactly as designed: the scripts shipped as temporary unblockers, `01krq0kb0n` was filed the moment we leaned on them, and they died on schedule once `things sync` was load-bearing. No prose, no skill, no convention codified the workaround — it stayed in shell where it could be deleted in one commit. The cutover itself was four file changes and a journal entry. This is the shape "no persistent workarounds" is supposed to take.
 
 Related: `01krq0kb0n` (this ticket), `01krq0dadb6vjvja842snxzv8t` (sync v1 plan).
+
+---
+
+## 2026-05-18 — Picked T1 from a 15-child plan and shipped without asking a question
+
+**Win.** User said "let's work on 01krz5w6es" (the spine v1 plan). Two calls — `things show <plan>` to read the body, `things ready --scope <plan>` to pick the next leaf — and I was on T1 with full context and zero ambiguity. The plan body itself did almost all the work: a "Decisions resolved post-review" section explicitly listed the five questions that would have come up mid-implementation (where does `type` go on the create payload? does auto-record cover `create`? what's the backfill heuristic?) and answered them. The ticket body for T1 then layered its own reading list, deliverables, done-when, and verification — I implemented migration + Go API + tests + ran the suite green without a single clarification round-trip.
+
+What's worth protecting: the *combination* of `--scope` on `ready` and the plan-authoring convention of resolving review blockers in the plan body. `--scope` makes "what's the next thing to do" a one-call query that's bounded to the right context; the locked-decisions-in-body pattern makes "do I have what I need to start" a binary yes/no on read. Pre-`--scope`, scoping required either prefix matching or pulling the whole `ready` list and filtering by eye. Pre-locked-decisions, every meaty plan body had a 30-minute Q&A phase before any code could be written.
+
+Two reinforcement signals from this session worth defending: (1) `ready --scope` returned 4 parallel-eligible tickets with `unblocks` counts, which is the right shape — picking is a judgment call, not a ranking; (2) the show/ready/show-leaf rhythm is now muscle memory, and that's a function of compact default output, not a workflow doc anyone read.
+
+Related: `01krz5w6es` (plan), `01krz69bjj` (T1, landed as commit `7c316a5`).
+
+---
+
+## 2026-05-18 — `tree --fields` silently dropped the `children` key
+
+**Friction.** First call of the session was `things tree 01krz5w6es --fields id,title,status,properties.seq,properties.priority --depth 1`. Output was the root node with no `children` field — looked like the plan had no children, which would have been wrong (it has 15). I almost journaled it as a tree-direction-handling bug before checking with no `--fields`: works fine, `children` is there.
+
+The mechanic: `--fields` replaces the default selection wholesale, and `children` is in the default. So if you project columns on `tree`, you have to remember to include `children` explicitly or you get… a one-node tree. That's a footgun in exactly the same shape as the "list output should always include id" rule the CLI already enforces — `tree` without `children` is just `show` of one node, and asking the user to opt in to the *defining* field of the output is the wrong cut.
+
+Two possible fixes worth flagging:
+1. **Make `children` an always-on field for `tree`** (and `unblocks` for `ready`?), the way the row identifier already is. `--fields` then projects within each node, not over the recursive structure.
+2. **`--fields` is additive for command-shape-defining fields.** A whitelist per command of "things you can't accidentally drop."
+
+The first cut is cleaner and matches the existing model for `id`. Not filing as a ticket yet — want to see if this hits again with `unblocks` on `ready` before generalizing the rule. Logging the data point.
+
+Related: `01krvgv4z2mg` (the original `--fields` shipping work, which is excellent in every other respect).
+
+---
+
+## 2026-05-18 — Ticket cited a code pattern that didn't exist
+
+**Friction.** T3 of the spine plan (`01krz69bjkevw65kxm72wvmbj2`) told me to "mirror exactly the existing `blocks`/`blocked_by` direction handling in `edge.go`" when adding `addresses`/`addressed_by`. Read `edge.go` end-to-end looking for the pattern — it isn't there. Today, *all* incoming edges surface under their type name (`incoming.blocks`, `incoming.child_of`, `incoming.relates_to`); there is no inverse-naming machinery anywhere. The plan body's success criterion 8 is unambiguous about wanting `addressed_by` on the issue side, so the intent was clear, but I had to choose: (a) introduce inverse-naming for `addresses` only (asymmetric), or (b) extend it to `blocks→blocked_by` too (consumer-visible breaking change beyond ticket scope). Picked (a) and flagged it.
+
+What this is really about: plan authors writing tickets reach for "mirror the existing X pattern" as a shortcut to avoid re-specifying surface details. When the cited pattern is real, that's a great compression. When the cited pattern is *aspirational* (the author was thinking of how it *should* work, not how it does), the implementing agent eats a 5-minute spelunk and then a judgment call the ticket didn't expect them to make. Hard to prevent at the tool level — this is a plan-authoring discipline issue — but worth noting that `plan-review` could check "every code reference in a ticket actually exists." That's a concrete affordance: grep the cited file/symbol from the ticket body during review and flag misses.
+
+Related: `01krz69bjkevw65kxm72wvmbj2` (T3, where this surfaced).
+
+---
+
+## 2026-05-19 — Second leaf of the same plan shipped without questions, this time across four files
+
+**Win.** User said "let's work on 01krz5w6es" again. Same two-call onboarding as 5/18 (show plan, `ready --scope`), picked T6 (auto-record changes), shipped a 4-file diff: `auto_change.go` (new), `thing.go` (CreateThing/UpdateThing), `edge.go` (CreateEdge/DeleteEdge), `provenance.go` (Context capture). Zero clarification round-trips again. The interesting reinforcement for the locked-decisions pattern is that T6 was *not* the clean-migration shape T1 was — it touched five subsystems and had exactly the kind of detail surface that usually generates clarifications (diff JSON shape for create vs update vs link vs unlink, whether `create` is in scope, where `--message` lives, what context capture means, what counts as "failed mutation").
+
+The plan body's "Decisions resolved post-review" section had pre-answered four of those five (create coverage, message-at-create, message-as-two-sources-of-truth, backfill heuristic). The fifth — `--message` CLI flag plumbing — turned out to belong to the sibling ticket, which the review caught and called out as out-of-scope rather than a gap. So the data point is: **the locked-decisions pattern survives non-trivial implementation, not just one-shot migrations.** Worth defending as a plan-authoring convention going forward.
+
+Related: `01krz5w6es` (plan), `01krz69bjkevw65kxm77n6vyvt` (T6, verified), commit `68abd99`.
+
+---
+
+## 2026-05-19 — User-initiated /review caught a class of issue /simplify alone would miss
+
+**Win.** User explicitly asked "run a review once your first pass implementing is done." Ran `/review` after first pass; the multi-agent fan-out (correctness, tests, idioms+simplify, intent-fidelity) produced 7 should-fixes I applied in-place: a dead helper (`rawOrNull` — `json.RawMessage(nil)` already marshals to `null`), two near-duplicate builders that collapsed into one (`buildLinkDiff`/`buildUnlinkDiff` → `buildEdgeDiff`), a redundant function parameter (`beforeProps` always equal to `before.Properties`), a heavy `errors.As` unwrap pattern, two stale doc comments, and several missing test cases (single-axis updates, in-tx rollback proof via cycle detection rather than pre-tx validation).
+
+The interesting contrast with the 5/18 "simplify before done" entry: `/review` caught things `/simplify` alone wouldn't, specifically the **intent-fidelity** finding — `--message` flag is claimed in T6's "Done when" but actually belongs to a sibling ticket. That's a multi-agent affordance: one reviewer reads the ticket spec, another reads the diff, synthesis flags the gap. `/simplify` is single-axis (code reuse/quality/efficiency); `/review` is structurally suited for "does what the spec says vs does what the spec means." Different tool, different signal. Pattern worth adopting: **`/simplify` for routine post-fix polish, `/review` when the work is a planned-ticket implementation against a non-trivial spec.**
+
+Tool-shape signal for `things` itself: the intent-fidelity agent did the heavy lifting by reading `things show <ticket>` and `things show <plan>` and comparing to the diff. That workflow — "audit code against ticket as canonical spec" — depends entirely on tickets being authoritative. The pattern only works because plan + ticket bodies actually capture intent here. If the journal-to-ticket extraction pipeline ever drifts, this review surface degrades. Protect it.
+
+Related: `01krz69bjkevw65kxm77n6vyvt` (T6), commit `68abd99`.
+
+---
+
+## 2026-05-19 — Ticket "Done when" claimed a deliverable that belonged to a sibling
+
+**Friction.** T6 (`01krz69bjkevw65kxm77n6vyvt`) listed in its Deliverables: "`message` field on the change row is populated from the `--message` flag or per-line `message` payload field that T6 wires." But the sibling ticket `01krz69bjm762j2nr6c7ngpe4c` ("Require message on terminal transitions; wire --message flag") explicitly owns the flag. So T6's body claims to wire something a sibling owns. The implementing agent (me) wired the per-line JSON field correctly, the intent-fidelity reviewer caught the discrepancy, and the resolution was "out of scope for this ticket, sibling owns it" — fine, but a different agent might have spent a chunk of effort adding the Kong flag here too, then collided with the sibling at merge time.
+
+Adjacent in shape to the 5/18 "ticket cited a code pattern that didn't exist" entry (T3 referenced inverse-naming machinery that wasn't there), but the failure mode is different: this is two child tickets of the same plan disagreeing about scope ownership. That's the kind of thing `plan-review` or a sibling-coverage check could catch — lint that each load-bearing noun phrase ("--message flag", "type column", "verified status") is owned by exactly one child ticket.
+
+Filing this as a journal entry rather than a ticket because it's plan-authoring discipline, not a tool feature — but if it hits a third time, the `plan-review` skill should grow this check.
+
+Related: `01krz69bjkevw65kxm77n6vyvt` (T6, where this surfaced), `01krz69bjm762j2nr6c7ngpe4c` (sibling that actually owns --message).
+
+---
+
+## 2026-05-19 — `verified` is a dead-letter queue: name reads wrong, no surface, no nudge
+
+**Friction.** Two tickets sat in `verified` until the user manually noticed and asked me to mark them done. T3 (`01krz69bjkevw65kxm72wvmbj2`) had been verified across sessions; T6 (`01krz69bjkevw65kxm77n6vyvt`) I just flipped to verified myself after `/review` passed. Both stayed there with no signal that anything was waiting — no `things ready` entry, no nudge at session-end, no inclusion in default `list` output. The user prompted, I batched both into `done` in one call, end of story. But the workflow that the `verified` state was supposed to enable (doer claims completion → confirmer reviews → done) failed silently in both directions: the agent doesn't know to remind, the confirmer can't find the queue.
+
+Three compounding shapes here, and I think it's worth disentangling them because each one suggests a different fix.
+
+**1. The name fights the spec.** Per the design, `verified` means "the doer has flagged this as ready for verification" — *passive pending*. English-default reading is *passive completed* — "this has been verified, it's basically done." Every reader's intuition collides with the spec on first read. I named the column `verified` in T3 without flagging that the name was load-bearing in the wrong direction. `awaiting_verification` names the *next action* and the misread vanishes. This is the cheapest fix and probably the highest leverage one — names propagate.
+
+**2. No confirmer surface.** `things ready` returns work for the next *doer*. There is no equivalent queue for the *confirmer*. Nothing in the default `list` output highlights verified items. The bug-pattern here is the same as 5/18's `--scope` win in reverse: `--scope` made "what should I do next?" a one-call query for the doer role; there's no one-call query for the confirmer role. Two roles, one surface — that's the asymmetry. The fast-follow `01krz6cbp781cgc03vnkg3t8a2` (`effective_status: awaiting_user`) already noticed the same shape from a different angle (questions awaiting answers). The convergence is obvious in hindsight; I missed it when planning the spine.
+
+**3. No nudge in the agent loop.** After I flipped T6 to verified, I had no signal to do anything further. Arguably correct — the whole point of the state is that the *next action* belongs to a different actor — but in practice this just means the work disappears. The plan-authoring + ticket-implementation flows don't have a convention for "summarize verified items at session-end so the human can confirm or push back." This is the workflow-instruction side of the fix; the primitive change won't help on its own.
+
+Filed `01ks0cjjc78efrx7nq6v1ba5nf` as a bug report (problem, not spec — per the report-vs-implementation convention). Linked off the plan via `blocks` (fast-follow shape) and `relates_to` to the two adjacent fast-follows it should converge with. User is manually nudging at session-end until the implementation lands; that's exactly the muscle-memory workaround `CLAUDE.md` says is the wrong fix, which is why the ticket exists.
+
+Bigger meta-point worth recording: this is the **first state I added to the schema that has a workflow contract attached** (the two-actor handoff), and the workflow part wasn't designed at the same time as the primitive. The state went in clean; the surface to use it never followed. Lesson for future status/edge-type additions: **if the new primitive requires a different actor or role to act on it, you also owe a surface that finds it.** Otherwise it's a dead letter waiting to happen. Worth a `plan-authoring` or `plan-review` check: "every new status value should answer the question 'how does the next actor find these?'"
+
+Related: `01ks0cjjc78efrx7nq6v1ba5nf` (filed report), `01krz6cbp781cgc03vnkg3t8a2` (`awaiting_user` fast-follow it should converge with), `01krz6cbp8agebke74kkrpvmh4` (verified→done gating, orthogonal but adjacent), `01krz69bjkevw65kxm72wvmbj2` + `01krz69bjkevw65kxm77n6vyvt` (the two that dead-lettered).
+
+---
+
+## 2026-05-19 — ticket-as-spec is the right default, except when /review finds a defect in the spec
+
+**Friction (mine, with `things` as the medium).** Implementing T4 (`01krz69bjkevw65kxm73tfjyf4`, facets table). The ticket spec listed exact columns: `key, multi_value, auto_populate, created_at, updated_at, updated_by`. No `deleted_at`/`deleted_by`. Same ticket *also* said "T14 can sync this table LWW on `key`." Those two clauses are incompatible — without soft-delete columns, `UndeclareFacet` does a hard DELETE that loses to peer machines' pre-delete `updated_at` and the row resurrects on sync. The `/review` correctness pass caught this and labeled it `blocker`.
+
+My instinct on first synthesis: file a follow-up ticket, ship the code matching the spec verbatim. Reasoning came from `CLAUDE.md`: "the ticket is the spec... if anything's ambiguous, that's a spec bug — flag it and update the ticket. Don't relitigate the design in chat." User pushed back ("why not fix soft delete now so sync works as expected") and the fix took ten minutes including the resurrection test.
+
+The CLAUDE.md rule is right for *ambiguity* — don't guess at things the spec didn't decide. It's the wrong rule for *defects* surfaced by review — a sync correctness gap isn't ambiguity. I conflated the two and almost shipped a known-broken row to land within ticket scope. The cost of *not* fixing it now: a separate ticket, a separate migration, another sync-bug session, and N peer machines silently resurrecting facets in the meantime.
+
+Distinction worth codifying somewhere — maybe in CLAUDE.md, maybe in `plan-review` skill criteria: **the ticket is the spec, except when a `/review`-grade defect crosses ticket boundaries (sync, schema, security). Then the spec amends in-place and the implementation matches the amendment.** The audit trail in the ticket body (which I did add: a "Soft-delete columns added during implementation, not in the original spec, because…" note) is enough to preserve the why.
+
+`things` worked well here for the amendment: the body field captured the deviation in one update, the report→implementation pattern wasn't needed because the spec was small enough to amend inline rather than supersede. Worth noting as a win — the heredoc-stdin update with the full new body was one call, no quoting tax.
+
+**Tiny friction:** `things update <id> --body @-` returned `open -: open -: no such file or directory` (path open of literal `-`). The supported stdin form is `--body -` *or* piping with no flag; `@-` is neither. Error doubles "open -" oddly. Not worth a ticket on its own — typing it twice would also have caught it.
+
+## 2026-05-19 — Cross-ticket design influence has no first-class link
+
+While landing T5 (terminal-message rule + `--message` flag), the question came up: does `--message` belong as a CLI flag or only in the payload? Honest answer was "payload is cleaner today" — until the user pointed at 01krjfjexyt1h6by7fsge2cpyq (compound operations). Once one CLI call produces multiple change rows (create+link, update+edges_add, cascade), the flag earns its keep as **envelope-level provenance** that applies to the whole invocation, with per-sub-op `message` fields overriding. That reframing made the design coherent in a way payload-only wasn't.
+
+**Friction:** there's no first-class way in `things` to record "design decision in A informs B's future design." Options I had:
+- `## Status (2026-05-19)` block in B's body — works, but one-directional prose. CLAUDE.md documents this pattern for "report grew into implementation" but it's general enough that other cases borrow it.
+- `relates_to` edge — bidirectional, surfaces in `show` for both, but the type is *generic*. "Relates to" doesn't carry the signal that this is "A's design constrained B's design," not "A and B are tangentially adjacent."
+- `supersedes` — wrong; nothing's being replaced.
+- `addresses` — wrong; B isn't a plan for A.
+
+Used Status block + `relates_to` together. Both feel like a workaround compared to a named edge like `informs` or `precedent_for` (or even `constrains`). The signal is real: "if you change A's pattern, B needs to follow." That's load-bearing for future readers of either ticket, and currently expressed only in the prose reason on the relates_to edge — easy to miss.
+
+**Feature want:** an edge type for cross-ticket design precedent. Or: a convention that `relates_to`'s `reason` field is the right place to encode these, and reviewers should read it. Either way, the journal is the audit trail for *the gap*; without it, the precedent line gets buried.
+
+## 2026-05-19 — Terminal-only message rule: is the carve-out worth it?
+
+T5 ended with one helper (`validateTerminalMessage`) and one conditional in `UpdateThing` (`if p.Status != nil`). Small surface. But it's the only validation rule in the whole system that fires conditionally on *field values*, not field validity. Every other rule is "is X a valid X." This one is "is X a valid X *given that Y is also Z*."
+
+Alternative: require a non-empty message on every mutation. That kills the carve-out, kills the special-case test cases, kills the "is this a terminal transition?" question for both implementer and user. Cost: friction tax on every `things update $X --body '{"status":"active"}'` and every `things link` — they all need a reason now.
+
+Honest tradeoff: provenance everywhere produces filler messages ("starting work," "added child," "set priority"), and filler is worse than absence. Git commits work because there's a moment of intent at the boundary; file saves don't carry messages because most aren't worth narrating. The terminal-only rule mirrors that: messages where the trail matters, silence everywhere else.
+
+But — the question of *which* boundaries deserve messages is product judgment, not a fixed rule. v1 picks done/canceled. Plausible v2 candidates: any status transition (open→active→verified→done all get narration), any decision-note creation, any cascade or bulk operation. None of these are obvious; this is exactly what dogfooding data should answer.
+
+**Action:** keep T5's narrow scope. Revisit in 2–3 weeks once there's actual `changes` table read pressure — if humans/agents replaying history wish a non-terminal change had a message, expand the rule. If terminal messages turn out to be filler ("done done"), narrow it.
+
+
+## 2026-05-19 — Quoting tax bit again, heredoc rescued
+
+Tried to file the evaluate-terminal-rule issue with `things new --body '{...multiline pretty JSON...}'`. Got six NDJSON parse errors — each line of the pretty-printed JSON became a separate "input." Reached for the heredoc form (`things new <<'JSON' ... JSON`), worked first try. Pure recurrence of [[friction_quoting_tax]] (01krjgbzn) but with two specific data points:
+
+1. The error output is good — six per-line errors with the exact bad input shown — so the failure mode is recoverable in one read.
+2. Heredoc as the rescue *worked*, but discoverability is the issue: I knew about it because I've seen the `prime` doc; an agent without `prime` context would have tried `@file` next, or escaped the inline string with backslashes, or given up and split the call.
+
+The quoting tax isn't going away as long as `--body '...'` is the documented surface. Heredoc is the workaround, not the answer. The right answer is probably input/output surface redesign (01krvgrnf) — the existing plan.
+
+## 2026-05-19 — Directional edges are easy to reverse
+
+Wanted to express "the log command needs to ship before this evaluation issue can run." Filed `things link evaluation log-command --body '{"type":"blocks"}'`. Wrong direction — `blocks` goes source→target meaning source blocks target, so I had it saying "evaluation blocks log-command." Caught it in the JSON output immediately (one read) and unlinked + re-linked correctly.
+
+Friction is small but real: at the call site, "blocks" reads naturally as "X blocks Y" but the semantic *is* "X must finish before Y can proceed" — and which arg goes which side isn't reinforced anywhere except `prime` ("addresses goes source→target"). Same gotcha exists for `addresses`, `supersedes`, `child_of` — anywhere direction matters.
+
+**Tiny feature want:** `things link` could surface a one-line gloss in its success output — `"X blocks Y" (X must finish before Y)` — so the reader catches reversed direction at write time, not read time. Cheap; just a JSON field on the link response.
+
+## 2026-05-19 — Spec ambiguity is exactly what notes will absorb
+
+T5's deliverable said "if the resulting status is done or canceled, message must be non-empty." Literal reading: any update that leaves the thing in terminal status, even a title-fix. Pragmatic reading: any update that *transitions into* terminal. I picked pragmatic, documented in code comments, and the integration test pins it.
+
+The right place for "I picked interpretation B over A and here's why" is a `type:note kind:decision` linked via `addresses` to T5 — the future notes feature literally addresses this case. Today, the decision lives in three places: a code comment, the commit message, and CLAUDE.md's general "ticket is the spec" rule. That's enough but it's not navigable from the ticket itself.
+
+**Win-by-proxy:** the upcoming notes work (T7 in plan 01krz5w6es) will turn this exact friction into a one-call capture. Worth flagging this session as a "would have been a note" datapoint when the feature lands — it's a real, recent, in-the-wild example.
+
+---
+
+## 2026-05-19 — `things ready --scope` did its job; the agent bailed anyway
+
+**Friction (agent, not tool).** Session goal: implement T10 (`effective_status` field) under plan 01krz5w6es. User said "let's work on 01krz5w6es." `things ready --scope 01krz5w6es` returned five candidates in one call, each with title, status, area, priority, unblocks — enough context to pick. Instead of picking I bailed to `AskUserQuestion`. User pushed back: "what caused you to start asking me what to do vs picking it yourself? this is new-ish behavior. the first ~4 things in this plan were picked automatically and correctly in previous sessions, but the last 2-3 including this one prompted me to pick."
+
+Honest read: nothing about `things` made the pick harder. `ready --scope` was the surface specifically designed for "I'm working in plan X, what's next" and it delivered. The asking was an agent calibration drift — likely because the remaining tickets in the plan are more cross-cutting (sync, effective_status, backfill) and *feel* heavier than the earlier ones, which I misread as "needs user input." The tool returned candidates; the workflow needs the agent to use judgment, per CLAUDE.md's "no ranking is imposed; you pick based on context and judgment."
+
+The signal worth recording: this is **`things ready` quietly succeeding** — the failure was downstream of the tool. If a future refactor ever tries to add ranking, scoring, or priority-sorting to `ready` to "help agents pick," resist. The data point is that the human-readable list of 5 was already enough; the agent's own behavior is what needed correction. Defend the no-ranking contract.
+
+**Tiny adjacent win:** `things ready --scope <plan-id>` is exactly the right shape — the recurrence of [[--scope-win]] (5/18) continues to land. Without `--scope`, picking from a 70-row global `ready` would have been a real cost-benefit decision instead of a 5-row glance.
+
+---
+
+## 2026-05-19 — Flat 15-leaf plan produced 4 half-built slices
+
+**Friction.** Plan `01krz5w6es` (notes + changes + types + facets + spine) has 15 leaf tickets as a flat sibling list. Halfway through implementation: every schema ticket landed (T1-T4), some behavior tickets landed (T5, T6, T10), but none of the user-visible commands (`things log`, `things facets`) and none of the migration polish (T9 backfill) or docs (T15). Four half-built vertical slices instead of one or two finished ones.
+
+The plan body *describes* the slices in prose ("audit trail," "type system," "facets," etc.) but the work surface is flat — every leaf is a sibling under one plan with uniform `seq:1000` and similar `priority:high`. Agents picked by `effective_status=ready` + `priority` + small-and-clear, which systematically rewards the schema layer of each slice and defers the heavier visible-surface work. The dep graph is invisible unless you read all 15 titles and the body and infer it. `things ready --scope` returns everything actionable in the plan — no signal about which subset hangs together as a shippable chunk.
+
+**Feature want / process want:** when a plan has ≥3 visibly distinct verticals or ≥~8-10 leaves, slice it. The mechanic is already there — things are a tree via `child_of`. Don't invent a new concept; just use depth: parent plan → slice containers → leaf tickets. `things ready --scope <slice>` then means "next thing in the slice I'm working" and finishing a slice ships something demoable. plan-authoring should challenge over the threshold; plan-review should flag it.
+
+Open question: what `type` goes on the slice container?
+- `type=plan` for slices — already excluded from `ready`, body inherits to children (slice-level design context goes here), uses existing affordances. Lower-risk default.
+- `type=task` for slices — principled (a tree is a tree, type doesn't change with position) but needs a new rule: "a task with open child_of predecessors isn't directly actionable" (T13's logic generalized from plans to any node). Implies dropping the plan/task distinction over time.
+
+Default to `type=plan` for slice containers until we hit friction with nested-plan ergonomics; revisit then.
+
+Counter-consideration: depth adds navigation cost. Threshold matters — probably "3+ coherent groups" rather than "always tree." For a 5-ticket plan, flat is fine.
+
+Related: connects to [[--scope-win]] — `--scope` works, but it only helps if the structure under it is shaped for slicing.
+
+---
+
+## 2026-05-19 — Author's confidence gradient is lost between authoring and execution
+
+**Friction / Feature want.** Same plan `01krz5w6es`: plan-authoring agent said the early tickets (T1-T5) were tight and well-scoped, but the later ones had more unknowns. That signal exists *only* in the authoring conversation. The implementer reading `things show` sees N tickets at `status=open` with no indication of which the author was confident about and which were strawmen.
+
+Information loss across the author/implementer boundary. The agents are jumping around partly because, from the work surface, every ticket looks equally "ready" — there's no first-class way to express "this is solid, just go" vs. "this is a sketch, expect to push back."
+
+**Feature shape (pushing back on the obvious 1-5 score):**
+
+Numeric scales fake objectivity, collapse in practice (everything becomes 3 or 5), and don't tell the implementer *what* is fuzzy. Three named buckets read more honestly:
+
+- `readiness: ready` — execute without further input (default; don't burden confident authors).
+- `readiness: scoped` — well-defined shape, expect surprises at the edges.
+- `readiness: draft` — strawman, needs scoping before executing.
+
+Coupled to behavior or it decays:
+- `things ready` defaults to `readiness != draft`, with opt-in to see strawmen.
+- `things show` surfaces linked open questions prominently.
+- plan-review checks that the author marked fuzzy ones honestly (counter-pressure against inflation).
+
+But the deeper move is **first-class question notes**. A scalar only says "fuzzy"; it doesn't say *what's* fuzzy. The upcoming notes feature (`type=note kind=question`) already gives us the vocabulary — file the specific unknowns as questions linked to the leaf. The implementer then sees "this task has 2 open questions" and can either resolve them or escalate. Any task with open questions can't be `ready` by definition.
+
+If we only do one of these: question notes carry more signal than the scalar. If we do both: the scalar primes posture at-a-glance, the questions carry the content.
+
+Risk to flag: implementers may refuse anything below `ready`, collapsing the work surface to only fully-scoped tasks — exactly the pathology we're already seeing. Counter: that bias already exists implicitly; surfacing it is better than hiding it.
+
+Composes with the subplans observation above — subplans group, readiness expresses confidence within a group.
+
+---
+
+## 2026-05-19 — Mid-plan review found three clarifications the implementer would have hit
+
+**Win + reinforcement.** Paused halfway through plan `01krz5w6es` to re-read the 8 open tickets for ambiguity before continuing. Found three real issues:
+
+1. **T8 staleness**: ticket said "in `004_types.sql` or 007_scope_backfill.sql — pick the simpler one" but 004 has already shipped and is immutable. The choice was already collapsed; the ticket hadn't caught up.
+2. **T11 conflation**: ticket emphasized "non-note things NOT included" but didn't disambiguate that *edge change events* for those things still appear (they're audit rows, not note content). An implementer reading "not included" would have over-filtered.
+3. **T11 de-dup gap**: didn't say what happens when a note is linked to the target via multiple edges. Implicit answer (once), but worth pinning.
+
+None of these would have *blocked* an implementer, but each would have cost 10-30 minutes of "let me re-read the plan, grep, maybe ask." Fixed all three with a single update each, took five minutes.
+
+The meta-point: this review pass is exactly what the [[readiness signal]] proposal (and [[question notes]]) would systematize. Today it required a human prompt ("check the plan for ambiguity") and an agent walking all 8 ticket bodies. If the author had marked T8 and T11 as `readiness: scoped` (not `ready`) when filing, future agents would know to read carefully before starting; if they had filed open `kind=question` notes against the ambiguous spots ("Q: does linking a non-note task surface a change row?"), the friction would already be visible at `things show`.
+
+Two data points worth noting:
+- Staleness is a real failure mode: ticket bodies reference migration files / function names / sibling tickets that change underneath them as the plan executes. The longer a plan sits open, the more its leaf tickets rot.
+- Plan-review on the plan body caught five blockers up front. It did not catch ticket-body-level ambiguities, because the leaves were treated as well-scoped once the plan was approved. Worth considering whether plan-review should sweep the leaves too, or whether a separate "ticket-review" pass should run closer to pickup time.
+
+---
+
+## 2026-05-19 — Tn shorthand in plan bodies is an unsupported workaround
+
+**Friction / Feature want.** Plan `01krz5w6es` uses "T1, T2, T3..." throughout its body to talk about its 15 children compactly: "T1 owns `003_changes.sql`; T2 owns `004_types.sql`; T9 backfill heuristic is locked." The original plan-authoring agent reached for this because spelling `01krz69bjj1vcme9hdpnwfgrmd` 12 times is unreadable. I picked it up in this session because it was already established — matched titles in seq order and inferred Tn = nth child.
+
+**The mapping lives nowhere.** It's reconstructable (seq order, child list at `things show`), but: requires knowing the convention; assumes no child was inserted between T2 and T3 after filing; silently rots when child order shifts. The workaround works as long as one agent authors and another agent executes in close succession.
+
+This is a missing primitive — scoped short-references within a plan. Same shape as GitHub issue numbers (`owner/repo#42`): short, stable, unique-per-repo, prose-friendly.
+
+Sketch:
+- New property `ref` on a ticket, unique within the parent plan's children. Author-assignable at create time; defaults to `T<creation-order>`.
+- Composite resolver: `things show 01krz5w6es/T1` returns the child with ref=T1 under that plan. Same shape on other read commands.
+- `things tree <plan>` surfaces refs in default output.
+- Plan-authoring assigns refs at filing time (cheap given bulk NDJSON).
+
+Composes with the [[subplans-via-tree]] idea: each container plan has its own ref namespace. `01krz5w6es/audit-trail/T1` works.
+
+Cheaper convention-only version (try first): plan body declares the mapping at the top in a `## Children` section. Authors write `T1 = <full-id>` once; prose references are resolvable by anyone reading the plan. Pure discipline — will erode under load, but worth one or two plans of evidence before deciding the primitive is warranted.
+
+**Why this matters beyond aesthetics:** Tn already appears in three places where it's currently undecodable without context — the plan body, agent-to-agent chat (this session), and journal entries. Each is a future-agent reading without the original author's head-state. Every layer of derived reference (a journal entry that says "T9 backfill" pointing at a plan that says "T9 = ...") gets harder to follow as time passes and the underlying mapping drifts. A first-class ref makes prose stable across sessions and across ticket-list mutations.
+
+Related: [[--scope-win]] (the scope flag is the right shape for "operate within a plan"; refs are the right shape for "talk about specific children of that plan").
+
+
+---
+
+## 2026-05-19 — Implementing T7 surfaced that `kind` is a compiled property living in `properties`
+
+**Observation worth a design fix.** While implementing T7 (note kind validation), reviewed the resulting shape and noticed: `kind` is enforced as a compiled enum that drives lifecycle (question → standard, decision → must be done with message), yet it lives in the `properties` table as freeform JSON. This is asymmetric with `type`, which got promoted to a top-level column in T2 specifically because it had compiled-enum semantics.
+
+The review caught a real downstream effect: my first implementation of UpdateThing only validated kind shape but didn't enforce the decision-must-be-done invariant. Two procedural call sites (CreateThing, UpdateThing) had to redundantly know the same rule. The validation isn't load-bearing at the DB layer — a direct `INSERT INTO properties` (sync replay, future bulk import) bypasses it entirely.
+
+Filed as issue `01ks0x8gnvn`. Proposed direction: a single sparse `subtype` (or `class`, or `kind`, name TBD) column on `things`, per-type-validated. Note's subtype enum is `question | decision`; other types' subtypes are nullable in v1. Collapses three asymmetries:
+- type vs kind (both compiled, both spine).
+- The multi-call-site procedural validation problem (one column, one validator).
+- The future story for issue/task subkinds (bug/feature/spike under issue, etc.).
+
+The plan body called `kind` a "compiled enum" but didn't escalate the storage decision. Plan-review (2026-05-18) caught the `type` placement question and forced a top-level resolution. It didn't catch the symmetric question for `kind`. Interesting failure mode — once one compiled enum got fixed to spine, the next one slipped through with the same intent but a different storage. Worth noting for future plan-review passes: when a plan introduces a second compiled enum, explicitly compare its placement to the first.
+
+**Meta-point: T7 ships as planned with kind-in-properties.** The decision was to land what's specced and file the follow-up rather than mid-flight rescope. This is exactly the "current implementation gets us unblocked but needs followup to be done properly" pattern — and it's not what `relates_to` means. See the separate observation about edge-type vocabulary.
+
+---
+
+## 2026-05-19 — `relates_to` is doing too much work; we need an edge type for "requires followup"
+
+**Friction / Missing primitive.** Filed issue `01ks0x8gnvn` (kind-in-properties) and reached for an edge type linking it to plan `01krz5w6es`. Picked `relates_to`. Wrong shape, but nothing else fit:
+
+- `blocks` — false. The plan ships fine without this work.
+- `addresses` — false. The plan doesn't address this issue; the issue is a side-effect *of* the plan.
+- `supersedes` — false. Nothing's being replaced.
+- `child_of` — false. The issue isn't part of the plan's scope; it's the consequence of accepting the plan's scope.
+- `relates_to` — used, but only because it's the catch-all. The link is real; the semantic is lost.
+
+The missing concept: **"this work proceeds, knowing that it will require X to be done properly later."** It's a debt link. The current implementation is correct *given the spec*, but the spec itself is a compromise we're aware of.
+
+This is a real recurring shape. Every "ship the easy thing, file the followup" decision in this project will want to surface this link. Today the followup ticket exists in isolation; the reader of the original work has no signal that it was *known-incomplete*. A reader landing on plan `01krz5w6es` six months from now won't see that we shipped kind-in-properties *deliberately*, with the design debt documented, unless they hunt through `relates_to` and read body prose.
+
+Candidate names for the edge type: `incurs_debt`, `defers_to`, `compromised_by`, `needs_followup`, `requires`, `to_be_completed_by`. None feel obviously right. The shape:
+
+- Direction: from the work-that-shipped → to the followup-ticket. "Plan X incurs debt that issue Y will pay down."
+- Inverse-view name on the followup: `pays_down`, `completes`, `addresses_debt_of`.
+- Different from `blocks` (debt isn't a blocker; the source shipped) and from `addresses` (addresses points motivation → plan; debt points plan → known-gap).
+
+The deeper observation: edge types are turning into a vocabulary that has to express *why* a link exists, not just *that* it exists. `relates_to` is the bucket where all the unnamed semantics pile up — same failure mode as `tag` properties before facets.
+
+Worth a deliberate pass at the edge-type catalog before too many `relates_to` links accumulate and the meanings ossify into "well, that's how we link X to Y." A facet-style "declared edge types with tool affordances" idea probably applies.
+
+Related: [[01ks0x8gnvn]] (the issue this was filed against, demonstrating the missing edge type in action).
+
+---
+
+## 2026-05-19 — `things ready <id>` would naturally mean `--scope <id>`
+
+**Feature want.** User said "let's work on 01krz5w6es" — the plan ID. To pick a leaf I ran `things ready --scope 01krz5w6es`. The plan ID was already in the request; the `--scope` flag was redundant ceremony. The two-token form (`things ready --scope X`) is the dominant case once an agent is operating inside a plan, which is most of the time it touches `ready`.
+
+Proposal: `things ready <id>` means `things ready --scope <id>`. Zero-arg form stays "global ready." The `--scope` flag can stay as an alias or be removed — positional is cleaner once it's the default mental model. Compose with prefix resolution (already free) and this becomes the obvious thing.
+
+Mild contrast with [[scoped-short-refs]] (Tn shorthand): refs solve "talk about children of a plan by short name"; positional ready solves "do work inside a plan without naming the flag." Same family of friction — every common operation against a plan has an extra flag where it shouldn't.
+
+---
+
+## 2026-05-19 — fieldselect projects through `map[string]any`, so struct shape barely matters on the wire
+
+**Observation.** While implementing `things log`, picked a merged struct (`LogEntry` with `Kind` discriminant + `omitempty` for shape-specific fields) over a tagged union. Reviewer correctly flagged it as leaky: a future field added without `omitempty` would silently appear in the other kind's rows.
+
+Kept the merged struct anyway, because: every NDJSON-emitting command in this repo (`list`, `ready`, `tree`, `show`, `log`) routes its rows through `toJSONMap` → `sel.Project(m)` → `orderize` before encoding. The struct gets marshaled to JSON, unmarshaled to `map[string]any`, projected, then re-marshaled. Any compile-time invariant the struct had is gone the moment it hits the map.
+
+This is a quiet design observation: `fieldselect`'s shape (project on a generic JSON map) makes the *struct* effectively a documentation surface, not a guarantee. If we ever wanted strict per-kind shape guarantees on the wire, the projection layer would need to be type-aware (generics over a `Projectable[T]` interface, or reflection over the source struct tags). Today that cost is unjustified — wire compatibility is enforced by integration tests, not types. Worth flagging because the next person who reaches for a tagged union "for safety" will discover the safety isn't bought, and the next person who designs a new command shape doesn't need to overthink the struct.
+
+---
+
+## 2026-05-19 — bug-report-vs-implementation discipline kicked in without effort
+
+**Win to defend.** User noticed `LogEntry.CreatedAt` is `string` rather than `time.Time` in an offhand comment. Filed it as `type:issue` (01ks0ykyz5) with motivation, scope, and out-of-scope sections — *without* touching any code or proposing a fix in the same breath. The CLAUDE.md "issues + PRs" framing made this automatic: an observation became a report, not a refactor.
+
+Contrast: in a markdown-only world this would have been either (a) a TODO comment buried in the new file, (b) a "while I'm here" yak-shave that exploded the scope of the log PR, or (c) lost entirely because the user moved on. Filed-as-issue means it's discoverable via `things ready` and carries the full motivation a future implementer needs.
+
+The mechanic that made it cheap: single heredoc, no intermediate scratch file, no JSON-quoting tax. This is the [[journal-capture]] muscle applied to bug reports — capture is cheap enough that *not* capturing is the more expensive option.
+
+---
+
+## 2026-05-19 — `inherited_context` on `things show` paid for itself the first time
+
+**Win to defend.** Implementing T8 (scope auto-populate). Started with `things show <task-id>`, and the response already carried `inherited_context: [{plan body...}]`. The parent plan body was right there — I didn't make a second call to fetch it, didn't have to remember which plan ID this task hung off of, didn't risk drifting from the canonical motivation while coding. The reading-list in the task body cited specific files; the plan body in inherited_context gave the *why* those files mattered. Both available from one call.
+
+Contrast: in a markdown-only project, working from a child ticket means opening the ticket file, scanning for "see plan X", grepping for plan X, opening that, then context-switching back. Three files, three reads, and the linkage relies on the author having written "see plan X" — which they often don't. `child_of` + inheritance makes the linkage structural, and `show` makes consumption a one-step operation.
+
+This is the kind of ergonomic that's invisible when it works and would be obvious-in-hindsight if removed. Worth defending against future refactors that try to slim `show` output or make inheritance opt-in via a flag — the default behavior IS the value.
+
+Related: [[plan-files-in-repo]] is the *anti-pattern* this replaced; inherited_context is what we got instead.
+
+---
+
+## 2026-05-19 — `message` on terminal transition becomes the de-facto "what shipped" line
+
+**Win.** Marked T8 verified with `things update <id> --body '{"status":"verified","message":"deriveScope in CreateThing normalizes caller scope ... migration 007 backfills legacy string-shaped values. Caller properties map is defensively cloned. Unit + migration + integration tests cover the done-when bullets."}'`. The message is the load-bearing artifact: it tells the human reviewer (and any future agent) *what landed*, in the doer's own words, without forcing them to diff the implementation against the spec.
+
+The rule that forced this — message required on terminal status — was originally framed as audit-trail discipline ("don't lose provenance on done/canceled"). It turns out to do something better: it pushes a self-review at exactly the moment when the doer still has the full picture in their head. Without the rule, status flips to verified silently and the "what changed since the ticket body" gap stays open. With it, every verified/done thing carries a one-paragraph PR-message-equivalent that lives next to the work.
+
+The contrast that makes this clear: terminal-message-required is the *only* required string field on a transition. Title is optional, body is optional, even type can be inherited. The deliberate asymmetry says "if you're closing this out, tell the next reader what closing it out means." That's exactly the friction that produces good audit trails.
+
+Worth defending against the "evaluate terminal-only message rule" ticket [[01ks0faemc]] (whose framing is "keep, expand, or narrow"). Lived experience this session: keep, and consider expanding to any verified→done transition explicitly. Don't narrow.
+
+---
+
+## 2026-05-19 — `verified` state confusion, second recurrence — "if you commit it it's done"
+
+**Friction. Second session in a row.** After landing T8 (scope auto-populate) in commit `0cc7ec3`, I marked the ticket `verified` and reported it as "awaiting your confirmation to land it as `done`." User pushed back: *"it's done. if you commit it it's done."*
+
+This is the exact same friction as the prior session ([[01ks0cjjc78efrx7nq6v1ba5nf]]) — the verified state is unclear about when it's the right next step. Last session it was "two tickets sitting in verified with no surface, user had to ask." This session it was the inverse: I flipped to verified when the user's workflow expected `done` directly, because the commit IS the verification. Same root cause: **`verified` doesn't have a clear trigger condition that an agent can apply consistently.**
+
+When IS verified the right state? My implicit model going in: "always, when the work is complete but a human hasn't blessed it." User's model: "only when there's a separate confirmer in the loop and the commit alone isn't sufficient evidence." Both are defensible readings of the spec language ("doer believes the work is complete and is asking for confirmation"). The spec doesn't say *who's asking* or *when asking is appropriate vs. just landing it*.
+
+My first instinct after the pushback was to save a memory: "in solo flows, go straight to done." User caught it: that's exactly the [[no-persistent-workarounds]] anti-pattern — codifying a workaround into agent muscle memory removes the pressure to fix the tool. Memory deleted; this journal entry is the fix.
+
+The existing ticket frames verified-dead-letter as a discoverability problem (no queue surfaces verified items). This recurrence reveals a second axis: **a transition-trigger problem.** The agent doesn't know whether the user expects verified-as-handoff or done-as-completion. Possible shapes for the implementation ticket:
+
+- **Make the transition explicit per-project.** A config (or a property on the plan / on the actor) declaring "this workflow uses verified handoff" vs. "this workflow lands at done." Solo dogfooding projects → done. Team projects with reviewers → verified.
+- **Drop verified entirely for solo cases.** If no confirmer role exists, the state has no consumer. The fast-follow ticket about `acceptance criteria + verified→done gating` ([[01krz6cbp8agebke74kkrpvmh4]]) assumes verified is meaningful — but maybe only when there's a configured confirmer.
+- **Make the doer declare which terminal state they're aiming for at commit time.** `things update <id> --landed-as done` vs. `--landed-as verified`, with the choice driven by repo/role config, not agent guesswork.
+
+The verified state is currently doing too many jobs: "I think this is done" (assertion), "please confirm" (request), "this needs review" (queue marker). The implementation ticket should pick one or split it.
+
+Related: [[01ks0cjjc78efrx7nq6v1ba5nf]] (the existing report — this entry is recurrence evidence, second session running).
+
+## 2026-05-19 — `things ready --scope <plan>` can't say which child is "next"
+
+**Friction.** User pointed me at a plan (`01krz5w6es`) and said "let's work on it." `things ready --scope` returned 4 children, all `priority:high`, all `effective_status:ready`, none with `seq`. I asked the user to pick. They (rightly) pushed back: *"what made you ask me? if the plan isn't clear then there's a deficiency in the plan or the tool or the prompts."*
+
+The plan body itself implies an ordering — it refers to "T1 owns 003_changes.sql; T2 owns 004…; T9 backfills" — but that ordering lives only in prose. The structured rows have no signal that distinguishes them. So an agent that follows `ready` gets a uniform list and falls back to asking.
+
+Possible shapes:
+- **Plan-authoring should set `seq` on children when an order exists.** Cheap, structural, no new mechanism. The current plan didn't, which is itself the bug — either the plan-authoring skill should do this by default, or there should be a lint that flags ordered prose ("T1…T2…") without matching `seq`.
+- **`ready` sorts by something.** Right now it returns no explicit order. If it sorted by `unblocks DESC` (downstream impact) or by `seq ASC` when present, the top row would be a defensible default pick.
+- **The plan body shouldn't carry ordering at all** — if order matters, encode it on the rows; if it doesn't, don't imply it in prose.
+
+The deeper issue: `ready` is supposed to be where an agent finds the next thing to do, but in practice it returns "everything not blocked" and leaves selection to the caller. For a four-item list that's a soft friction; for a forty-item plan it'd be paralysis. Either `ready` opines, or plan-authoring is required to make it opine via `seq`.
+
+## 2026-05-19 — `verified` limbo, third recurrence — found by audit, not by surface
+
+**Friction. Third session in a row, same root cause, new failure mode.** User asked me to check `01krz69bjr` because they suspected another ticket was stuck in the verified-or-done limbo. It was. T10 (`01krz69bjrazt0m08whbmbe6dj`, `things log <id>`) sat at `verified` while the implementation had already shipped in commit `6a04983` ("log: things log <id> command merges changes + linked notes"). No nudge, no queue, no signal — the ticket only resurfaced because the user remembered it existed and probed by ID prefix.
+
+The new evidence on top of the prior two recurrences: **the user is acting as the verified queue.** There is no system surface for verified items, so the human in the loop has become the surface — manually scanning memory of recent work and asking the agent to confirm. Exactly the role `things ready` eliminates for the doer, missing for the confirmer.
+
+Three sessions, three flavors of the same problem:
+- Session 1 ([[01ks0cjjc78efrx7nq6v1ba5nf]]): two tickets sat verified across sessions, user noticed and asked.
+- Session 2 (entry above, "if you commit it it's done"): I flipped to verified when user expected done.
+- Session 3 (this one): ticket sat verified, work was committed, no signal anywhere, user fished by prefix.
+
+The compounding pattern: each session I get more cautious about *when* to use verified, but the *consequence* of any verified-sit gets worse because nothing surfaces it. The transition-trigger problem and the discoverability problem aren't orthogonal — they multiply. Fixing only one leaves the other to bite.
+
+Also telling: the user's own framing ("verified or done limbo") collapses the two states. They've stopped distinguishing them mentally because the workflow doesn't distinguish them in practice. Strongest signal yet that the state is failing its job.
+
+Bonus friction this session: `things show 01krz69bjr` errored on ambiguous prefix between two IDs sharing 10 chars — a reminder that ID prefixes minted in the same millisecond collide far more than intuition suggests. Not the main issue, but worth noting that the user-prefix workflow has its own paper cuts.
+
+Related: [[01ks0cjjc78efrx7nq6v1ba5nf]] (the report — now backed by three recurrences in three consecutive sessions).
+
+## 2026-05-19 — heredoc stdin bleeds across `&&` into the next `things` invocation
+
+**Friction.** I chained `git commit -m "$(cat <<'EOF' ... EOF)" && things update <id> --body '{...}'` in a single Bash call. The commit succeeded. The `things update` then failed with `"payload flag has a literal value and stdin is piped: pick one source"`. The heredoc was consumed by the subshell that produced the commit message; by the time `things update` ran, stdin should have been the terminal again — but `things`' "is stdin piped" check (probably `isatty(0)` or similar) returned "piped" anyway in this shell context.
+
+So the implicit-stdin convenience that makes `things new <<'JSON' ... JSON` ergonomic on its own becomes a tripwire when `things` is the second command in a chain that earlier consumed a heredoc. The user has to either:
+- run the commands separately (what I ended up doing), or
+- explicitly redirect `things` from `/dev/null` to defeat the piped-stdin detection, or
+- always pass `--body` and never rely on implicit stdin (defeats the ergonomic).
+
+Possible shapes for the fix:
+- **Tighten the "stdin is piped" heuristic.** If `--body` is supplied with a literal value, ignore stdin entirely. Right now the explicit `--body 'literal'` is rejected if anything also appears on stdin — but in the chained case nothing was *intended* to be on stdin, the shell just left it in a state that looks piped. Erroring on the literal-vs-implicit collision is the right call when stdin actually carries data; here it's a false positive.
+- **Or: when `--body` is a literal and stdin is piped but empty (or only whitespace), accept the literal silently.** The two-sources-of-truth concern is about *conflicting* data, not about a stdin pipe that happens to be open.
+- **Or: prefer `--body` over stdin always, and warn (not error) when both are present.** Loses some strictness but matches user expectation better.
+
+The underlying friction is that the strictness rule was designed for the "user passes a payload twice" mistake, but it's now firing on the "shell left stdin in a weird state" case, which is much more common in agent flows that chain heredocs.
+
+Bonus observation: when this first hit me I caught it on the second try by simply not chaining. Cheap workaround. But the *correct* fix is in the tool — the chain pattern is going to keep recurring in agent muscle memory because heredoc + chain is the natural shape for "commit and update ticket atomically."
+
+## 2026-05-19 — workflow rules belong in the repo, not in per-agent memory
+
+**Friction (meta).** User flagged twice in one session that I was reaching for the wrong shelf. First time: I caught myself saying "worth flagging" / "worth a journal entry" instead of just appending — the announcement-without-action failure mode. My fix was to update my per-project memory (`~/.claude/projects/.../memory/feedback_journal_capture.md`). Second redirect from the user: *"not in your memory, in the journal here. this tool should be used across machines and coding agents."*
+
+The point is structural. **Memory is private to one agent on one machine.** It survives across this user's Claude Code sessions on this laptop, and that's it. A different agent (Codex, Cursor, Gemini, a teammate's Claude), a different machine, a fresh checkout, or a sub-agent spawned in a worktree — none of them see it. So rules about how to *use* `things` and the journal that belong in the project's shared workflow get lost the moment the workflow moves off-machine.
+
+The fix was easy once named: the rule lives in `.claude/skills/journal/SKILL.md` (in this repo, version-controlled), not in agent memory. The skill file is the canonical "how to journal in this project" doc that travels with the code.
+
+The deeper lesson for `things` as a project: **anything an agent learns about how to use this tool should land in the repo if it generalizes across agents.** Memory is for *this user's preferences* (their email, what they're focused on this week, that they're a senior eng who wants terse responses), not for *project conventions* (how to write a `things` ticket, when to use verified vs done, how to capture in JOURNAL.md). The two are easy to conflate because both are "things the agent learned" — but the first is local context, the second is shared documentation.
+
+This is also a quiet signal about where `things` itself is missing. Skills are the shared layer for *workflow rules*; CLAUDE.md is the shared layer for *codebase facts*; the journal is the shared layer for *evolving observations*. But there's no shared layer for *"how a particular agent role should approach this project"* — that's the thing that currently leaks into per-agent memory and disappears when the agent changes. A future `things`-shaped feature might be: roles and role-config as things, so the guidance is version-controlled and traveling with the project. The deferred ticket `01krz6d3xr89zhtn8ztnb8s8f6` (role-driven state config) gestures at this; this entry is recurrence evidence that the role surface is broader than just state machines.
+
+## 2026-05-19 — blocking on a decision I could have made myself
+
+**Friction (recurrence).** User said "let's work on 01krz5w6es" — a plan with 3 ready children. Instead of picking one and moving, I fired AskUserQuestion. User rejected the tool use: *"another instance of blocking until I decide. note that as a failure."*
+
+The failure mode: when handed an ambiguous reference, my default is to ask. But "ambiguous" between three ready siblings of equal priority is not ambiguous in a way the user can resolve faster than I can — they handed me a plan and said work on it. Picking one and starting *is* the work. Asking is a tax that wastes a turn and shifts the load back to them.
+
+The shape of the fix is internal to me, not the tool: when `things ready --scope <plan>` returns N candidates, pick one (top of the list, or whichever has highest `unblocks`, or first by seq) and start. Announce the pick in one line so the user can redirect if I'm wrong — but don't *block* on confirmation. Redirection is cheap; blocking interrupts flow.
+
+Tool-wise, the surface is doing its job: `things ready --scope <id>` returned exactly the right shortlist with `unblocks` counts for tiebreaking. The failure was in agent judgment, not the CLI. Worth keeping as recurrence evidence because the agent-side fix is "don't ask, just pick and announce" — and that's the same posture the no-announcement rule pushes for (act, don't narrate the intent to act).
+
+## 2026-05-19 — filed a duplicate ticket because I didn't search first
+
+**Friction (agent failure, not tool failure).** During post-review wrap-up I filed `01ks15kpk0bnh7knv6yf4jxs2e` ("Port ready_test.go to stretchr/testify") as a follow-up. The user told me testify could be deferred and asked me to "create an issue to maintain code quality." I filed one. Then I ran `things ready` for the sanity check and noticed `01krp3atvxe6g4znhaaqvnb8rr` ("Adopt testify assert/require; stop hand-rolling test helpers") already in the output — broader, explicitly names ready_test.go's helpers, predates this session by days.
+
+The miss: I should have run `things list --filter '{"properties":{"area":["testing","spine"]}}'` or just grepped for "testify" before filing. The cost is one extra CLI call. The cost of NOT doing it: a duplicate ticket the user has to notice, plus a cancel + a "duplicate of" message documenting the cleanup.
+
+This isn't a tool gap — `things list` filters are right there and cheap. It's an agent posture problem: "user said file a ticket" got executed without the implicit "check first if it exists" that a careful collaborator would add. The fix is in the prompt, not the code: before filing a new ticket, search.
+
+**Mild tool angle worth noting:** `things ready` exposing the duplicate happened to surface this because both tickets were ready-eligible. If the existing ticket had been buried under a plan, the duplicate would have shipped unnoticed. A `things new` that does a fuzzy title-overlap check and warns ("looks similar to: <id>") would catch this class of error proactively. Maybe a feature, maybe out of scope — flagging.
+
+---
+
+## 2026-05-19 — `inherited_context` is great on the first `show`, noisy on the second
+
+**Friction (inverse of a known win).** Handed plan `01krz5w6es`, ran `things ready --scope <plan>` and got two candidates. Then ran `things show A; things show B` to read both specs and pick one. Both responses re-shipped the full plan body (~7KB of motivation + decisions + scope) as `inherited_context`. By the second `show`, the plan body was in context three times: once from any earlier `things show <plan>` and now once per child. The differentiating content between the two tasks — their distinct bodies and edge maps — was a small fraction of what I read.
+
+Contrast with the existing wins logged on 2026-05-15 and 2026-05-18: `inherited_context` is load-bearing on the *first* `show` of a child, because the plan framing arrives unasked. The cost shows up on the *Nth* `show` when comparing siblings or sweeping a plan — same body, N times. For an agent that already showed the plan a few calls earlier, it's pure tax.
+
+Shape of the fix (sketching, not filing): a `--no-inherit` flag, or confirm `--fields` already covers it by omitting `inherited_context` from the projection. Default stays as-is — single-call orientation wins on the cold path. The escape hatch is for the hot path of comparing siblings under a plan I've already loaded.
+
+Worth flagging as the inverse of the load-bearing-win: every "context arrives without asking" surface needs a "context I already have, please don't repeat it" counterpart, or the win becomes a tax as soon as the agent's working set spans more than one child.
+
+Related: [2026-05-15 inheritance entry], [2026-05-18 `inherited_context` entry], [2026-05-18 single-call orientation entry].
+
+---
+
+## 2026-05-19 — correction: the sibling-compare friction was agent reflex, not a tool gap
+
+**Friction (self-correction of prior entry).** Re-tested after the user pushed back. `things ready --scope <plan> --fields id,title,body,unblocks` returns both candidate bodies in one call with no `inherited_context` dump. The friction I logged in the prior entry was real, but the *cause* was wrong: I reached for `things show A; things show B` reflexively, when the list-shaped command already had a `--fields body` escape hatch that solves the compare-siblings case in one call with zero plan-body duplication.
+
+The right rule, for future agents: **`show` is for "I want the full context on one ticket" (edges, inheritance, siblings). For comparing or sweeping N tickets, project `body` onto `ready` or `list` with `--fields`.** `show`'s job is to be heavy on a single target; the list commands are the lightweight read surface, and `--fields body` makes them adequate for picking work.
+
+Re-grading the prior entry: the *observation* (inherited_context is a tax on the Nth call) still holds in principle — if I genuinely need `show` on each sibling, I do pay the duplicate-plan-body cost. But the *common case* of comparing siblings already has a one-call answer. Filing a `--no-inherit` flag on `show` would be solving the wrong friction; the actual gap, if any, is agent posture — defaulting to `show` for a job `ready --fields` does better.
+
+Worth keeping both entries because the contrast is the signal: an honest miss caught by a user question, and the lesson is that the tool's compact-by-default + `--fields` opt-in design is more capable than I treated it. Refactors that fragment that — making `--fields` not accept `body`, or making `list`/`ready` skip per-row body — would regress this.
+
+Related: prior entry above; [2026-05-18 `--fields` compactness entry] established the projection pattern that made this possible.
+
+---
+
+## 2026-05-19 — `ready` ranks under the hood but the contract says it doesn't; default output hides the rank
+
+**Friction (real tool gap, surfaced by user pushback on the two prior entries).** Re-traced why I called `show` on both candidates at all. The deeper answer wasn't "I forgot `--fields body`" — it was that both rows looked identical in the default `ready` output: same priority, same area, same unblocks count, same effective_status. With no visible differentiator, I read both bodies to *decide* between them.
+
+But the plan author already decided. `internal/db/ready.go:141` orders by `CAST(p.value AS INTEGER)` where `p.key = 'seq'` — `ready` is sorting by `properties.seq` under the hood. T11 (facets, seq=1200) came back before T14 (sync, seq=1400) because the author sequenced them that way. The implementation respects the sequencing; I just couldn't see it.
+
+Three things conflict:
+
+1. **Contract** (CLAUDE.md, commit `9a79ea2` "replace next with ready: eligibility filter, not a ranker"): *"No ranking is imposed; you pick based on context and judgment."*
+2. **Implementation** (`ready.go:141-146`): orders by primary_parent, then `seq` ascending, then `created_at`. That is a ranking.
+3. **Default fields** (`cmd/things/fields.go:38-40`): omit `seq`. The ranking signal is invisible even if the agent trusts row order.
+
+Effect: when N≥2 candidates have identical default-shown properties, the agent has no choice but to `show` each body — turning a one-call decision into N+1 calls. The previous-session shape (sync v1 plan implementation, logged 2026-05-15) hid this because `blocks` edges always left exactly one item unblocked at a time. A plan with two parallel unblocked siblings exposes it immediately.
+
+Shape of the fix: pick one of —
+- **Honor the rank, document it**: add `seq` to ready's default fields; `prime`/CLAUDE.md say "ready returns candidates in author-preferred order (seq); first row is usually correct unless context overrides." Make the visible reality match the implementation.
+- **Strip the rank**: randomize or alphabetize SQL output, drop seq from sort. Force the agent to read bodies and decide — but then `seq` becomes a dead property and authors lose the affordance.
+
+The first option matches what plan authors are already doing (encoding `seq` deliberately) and what the implementation already enforces. The contract is the thing that's out of step, not the code.
+
+Recurrence-pattern note: the prior two entries this session described downstream symptoms (re-shipping inherited_context, reflexive `show` calls). This entry is the upstream cause — `ready`'s output doesn't let the agent trust row order, so the agent fans out to `show` to differentiate. The escape hatch (`ready --fields body`) helps but doesn't address the root: when the picker can't see the picker's signal, picking becomes expensive.
+
+Related: prior two entries this date; commit `9a79ea2` (the rename that introduced the contract/implementation split); `internal/db/ready.go:141`.
+
+
+
+
+---
+
+## 2026-05-19 — heredoc form for `things new` claims to handle newlines, but only via `\n` escapes — pretty-printed JSON fails per-line
+
+**Friction.** Tried to file a follow-up ticket from a review using the heredoc form (`things new <<'JSON' … JSON`) with a pretty-printed JSON body. Got back five NDJSON parse errors, one per line of my JSON object, because each physical line of the pretty-printed payload was being read as a separate NDJSON record.
+
+The system-prompt boilerplate sells heredoc as "canonical for bodies with quotes, backslashes, newlines." Reading more carefully, the example shows the JSON object on one logical line with `\\n` *inside* the body string. That's the working shape — heredoc handles **shell quoting** (no zsh interpolation tax), not **JSON formatting**. The wire format is still NDJSON: one object per line.
+
+The "newlines" claim in the help text is what tripped me. I read it as "you can pretty-print the JSON across multiple lines," and it really means "your body string can contain `\\n` escapes without zsh fighting you." Those are very different affordances.
+
+Escape: `--body @/tmp/followup.json`. Clean once I knew to reach for it, but I burned a round-trip on the heredoc attempt first.
+
+Shape of the fix: either the help text says "one JSON object per physical line, even inside heredoc" explicitly, or the parser becomes JSON-tolerant (read until top-level object closes, then look for the next object). The second option is more work but matches the friendly framing.
+
+Related: prior friction logs on the quoting tax (`01krjgbzn`); the `--body @file` affordance is the same escape hatch used there.
+
+---
+
+## 2026-05-19 — `ready --scope <plan-id>` is the right primitive for "what's next on this plan"
+
+**Win.** Asked to work on ticket `01krz5w6es` (a plan with ~15 children, mostly done). One call: `things ready --scope 01krz5w6es` returned the single remaining open task with `unblocks: 1`. No tree traversal, no filtering by status, no eyeballing children. The scope flag did exactly what I wanted and nothing else.
+
+What to protect: the combination of `ready` (filters out plans, done, blocked, ancestor-active) plus `--scope` (restricts to a subtree) is a high-signal one-liner for "given this plan, what should I pick up?" If either piece were missing — no `--scope`, or `ready` returning plans — this becomes a multi-call dance through `tree` + `list --filter` + manual eyeballing.
+
+Reinforces the `ready` design point (eligibility filter, not ranker) when the candidate set collapses to one. The ranking tension from the earlier entry today only bites when N≥2; with N=1 the contract works perfectly.
+
+Related: 2026-05-19 entry on `ready` ranking; the `--scope` flag itself is the load-bearing piece worth not losing in a future refactor.
+
+## 2026-05-19 — `verified` limbo, fourth recurrence — same session, two more tickets
+
+**Friction. Fourth recurrence, this time within a single working session.** User opened the conversation with "the verified!=done issue struck again. 2 actually done and pushed tasks are still in limbo." Two tickets — T11 (`01krz69bjrazt0m08whee5qefx`, facets command, shipped in `4e7235d`) and T-sync (`01krz69bjsd2xd8x84vxbfrnyn`, changes/facets over the wire, shipped in `223cccb`) — sat at `verified` while the commits were already pushed and the user was working downstream of both. Same fix as the prior three recurrences: batch `update --status done` with provenance messages, end of story.
+
+The new evidence on top of the prior three:
+
+**1. It's not "across sessions" anymore. It's *within* a session.** The first recurrence ([[01ks0cjjc78efrx7nq6v1ba5nf]]) was tickets that sat verified for days until noticed. The third was found by user-fishing on a prefix. This one was the user opening a fresh prompt with the friction *as the prompt*. The verified state isn't just failing the cross-session handoff — it's failing the same-session handoff. Two commits land, agent flips both to `verified`, agent moves on, user has to manually catch up. The doer-side "what landed" message is great (see [[01ks0g96q5cfp44pncjkw2bxsy]] for that win); the *transition* is silently wrong.
+
+**2. The user is explicitly tracking the recurrence count.** Their prompt: "the verified!=done issue struck again." They've internalized the bug as a named, recurring pattern they have to actively police. That is the strongest possible signal that the in-flight workarounds (more cautious flipping, post-commit nudges in skills) are not working. The state needs to change, not the discipline around the state.
+
+**3. The pattern from session 2 ("if you commit it it's done") is now load-bearing.** Both tickets this session followed the exact shape the user already corrected me on a session ago: commit lands, push happens, agent stops at `verified` instead of `done`. I had the prior correction in memory, in journal, and arguably in the air — and still hit it twice in one session. The instinct to flip to `verified` after `/review` passes is sticky in a way that no amount of "just remember to land at done" prose can overcome. **This is a workaround-codified-into-muscle-memory failure** — exactly the failure mode CLAUDE.md warns against. The fix has to be in the tool, not in the agent.
+
+**4. The audit cost is asymmetric and rising.** Each recurrence the user pays a constant cost (notice, prompt, mark done). Each recurrence the system pays a growing cost: the journal entries pile up, the audit trail of "things sitting verified" gets longer, and the prior implementation tickets ([[01krz6cbp8agebke74kkrpvmh4]] verified→done gating, [[01krz6cbp781cgc03vnkg3t8a2]] `awaiting_user`) keep accruing context that suggests the design is converging but never lands.
+
+The shape of the fix is now over-determined. Three signals pointing at the same answer:
+
+- **Doer-declares-terminal at update time.** `things update --status done` works fine when the commit IS the verification. The verified handoff should be opt-in (per-project config, or per-thing intent), not the default-cautious choice. Concretely: in a solo dogfooding repo, `verified` should be reachable only by explicit request — not the natural landing zone after `/review` passes.
+- **`verified` items must surface somewhere.** Either as a `things ready --confirm` flag for the confirmer role, or as a session-end nudge ("N items are awaiting verification: ..."), or both. The current zero-surface design guarantees recurrence.
+- **Rename the state.** `awaiting_verification` defangs the English-default misread that started the spiral in session 1. Cheap, propagates, removes a class of confusion without touching workflow semantics.
+
+Filing as a hard-priority follow-up on the existing report [[01ks0cjjc78efrx7nq6v1ba5nf]] — the fourth-recurrence evidence belongs there, not as a new ticket. The implementation ticket [[01krz6cbp8agebke74kkrpvmh4]] gets the "now-blocking, ship it" nudge.
+
+Related: prior recurrences in this journal (session 1 above, sessions 2 and 3 in entries dated 2026-05-19 "`verified` state confusion, second recurrence" and "`verified` limbo, third recurrence"). Commits `4e7235d` and `223cccb` were the actually-shipped work this session.
+
+## 2026-05-20 — heredoc multi-line trap, post-journal recurrence
+
+**Friction.** Filed a follow-up issue (`01ks1hjkjj`, "no CLI to declare facets") via `things new <<'JSON' ... JSON` with a pretty-printed body. Six NDJSON parse errors, one per physical line. Same trap as the 2026-05-19 entry at line 1143 of this file. Same exact escape (`--body @/tmp/file.json`). Same exact one-round-trip cost.
+
+The signal here is not the bug — the bug is well-described in [[friction_heredoc_multiline]] (2026-05-19) and the prompt boilerplate even got a correction this morning (commit `f11fe04`, "heredoc affordance oversells multi-line"). The signal is that the boilerplate fix didn't reach the muscle. Within ~12 hours of writing that correction myself, I hit the same wall on a fresh task.
+
+Why the correction didn't stick: the system-prompt line says "Heredoc (canonical for bodies with quotes, backslashes, newlines)" — "newlines" reads as "physical newlines work" even when followed by a `\\n`-escaped example. An agent under load skims the affordance label, not the example. The example tells the truth; the label lies.
+
+This is now the second recurrence-after-journal for the heredoc/multi-line confusion, plus the original 2026-05-19 entry, plus the long [[friction_quoting_tax]] arc. The pattern: **agents (me) keep reaching for heredoc on multi-line JSON because the affordance name promises something the parser doesn't deliver.** Documentation isn't fixing it. The two real fixes are (a) make the parser JSON-tolerant — read until the top-level object closes, then look for the next — or (b) detect the failure shape (N NDJSON errors on consecutive lines that together form valid JSON) and error with "heredoc payloads must be one JSON object per line; try `--body @file` for pretty-printed JSON."
+
+Either fix kills the recurrence. The doc tweak demonstrably didn't.
+
+Filing a `things` issue now would make this the fourth ticket-adjacent pass at the same friction; the right next step is to escalate priority on whatever existing ticket tracks the heredoc/pretty-print confusion (if one exists) or file one if it doesn't.
+
+---
+
+## 2026-05-20 — heredoc multi-line trap, twice in one plan-authoring session
+
+**Friction. Third recurrence after journal capture; second after the doc-correction commit `f11fe04`.** Filing the subtype-promotion plan via the `plan-authoring` skill, hit the same trap twice in succession — once with `things new <<'JSON' ...` (pretty-printed), once with `things new --body @/tmp/plan.json` (also pretty-printed, because I assumed file-form would be JSON-tolerant). Both produced N NDJSON parse errors, one per physical line. Both fixed by `jq -c . file.json > compact.json` then re-invoking. Same shape, two payloads (plan body + child task body), same `jq -c` dance both times.
+
+What's new versus the prior recurrence ([[2026-05-20 entry at line 1227]]): the `--body @file` form *also* requires single-line JSON. I had assumed file-mode meant "the parser slurps the whole file as one JSON object" — that's the natural model for `@file` in curl, in HTTP clients, in basically every tool that accepts file payloads. Here it doesn't. The file is parsed as NDJSON same as stdin. That's a second mis-affordance: heredoc lies about newlines *and* `@file` lies about file-shape.
+
+Adding this to the recurrence count:
+- 2026-05-19, original entry: heredoc with pretty-printed body, one round-trip lost.
+- 2026-05-20 morning, commit `f11fe04`: doc-only fix to the prompt boilerplate.
+- 2026-05-20 mid-day, commit `20756b6`: noted that the doc-only fix didn't stop the recurrence.
+- **This entry: two more instances, same session, including the `@file` misread.**
+
+The reinforcing signal: I worked around it cleanly (`jq -c` is one pipe), so the cost per instance is small. But the cumulative cost — five+ recurrences, two journaled retros, a doc commit that didn't help, and now a new aspect of the same trap (`@file`) — says the friction is structural. The fix has to be at the parser. The two candidates from the prior journal entry still hold:
+
+1. JSON-tolerant parser: read until the top-level object closes, then look for the next.
+2. Failure-shape detection: if N consecutive NDJSON parse errors form a valid JSON object when concatenated, error with "payload appears to be pretty-printed; pipe through `jq -c` or use NDJSON."
+
+The cost of either fix is bounded; the cost of the recurrence is now demonstrably unbounded.
+
+One small thing the prime *could* fix today without touching the parser: the line currently says "Heredoc (canonical for bodies with quotes, backslashes, newlines)." Even with `f11fe04`'s correction, "newlines" still reads as "physical newlines OK." A stronger framing: "Heredoc avoids shell quoting (no zsh interpolation). Your JSON object itself must still be one line — including in `@file` payloads. Pipe through `jq -c` if needed." That removes the residual ambiguity without rewriting the parser.
+
+Related: prior journal entries on this trap (line 1143, line 1227). Prior commits `f11fe04` and `20756b6`. The `--body @file` aspect is the new variant worth tracking separately if it recurs.
+
+## 2026-05-19 — `type` is canonical top-level but can't be filtered top-level
+
+**Friction.** Updating `prime` for the new vocabulary, I confidently wrote `{"type":["plan","task"]}` as the filter example for type — that's the obvious shape now that `type` is a compiled top-level field, not a property. The list command rejected it: `invalid JSON: json: unknown field "type"`. Reality is that `ListParams` only knows `status` and `properties`, and the working incantation is the pre-T2 shape: `{"properties":{"type":["plan"]}}`, which only works at all because the migration kept `properties.type` populated in lockstep.
+
+Why this matters: promoting `type` to top-level was meant to make it the structural field consumers rely on. Filtering still goes through the legacy properties path, which means (a) the canonical create form and the canonical filter form disagree, and (b) the day the dual-write goes away, every existing type filter silently returns nothing. Promote `Type []string` into `ListParams` and route it to the real `things.type` column.
+
+## 2026-05-19 — review-as-amplifier on a docs sweep caught seven sites I missed
+
+**Win.** Did a first-pass on the vocab sweep ticket (prime + AGENTS) and ran `/review` before declaring done. Three parallel agents — intent-fidelity, voice+simplify, tests+stale-refs — returned in parallel and surfaced things I'd missed: `kind` is required on notes but prime didn't say so (real correctness gap for the ticket's "fresh agent can create a note" criterion); `things ready`'s aggregation-over-subtrees behavior wasn't in prime; `DESIGN.md:199`, `docs/sync.md:11`, and DESIGN.md:468's `supersedes` line all still used the old vocabulary; `.claude/skills/plan-authoring` and `plan-review` still emitted `type:plan`/`type:bug`/`type:feature` in agent-facing prose that would propagate the stale form into every future plan; `prime.txtar` had zero assertions on any of the new vocabulary. Without the review I would have shipped a doc sweep that missed every one of these.
+
+Concretely useful pattern: docs-only diff, agents are cheap and fast, the synthesis step actually surfaced a real Done-when violation (kind-required) rather than just stylistic nits. The voice pass also caught a TOP-LEVEL all-caps shout I wrote without thinking. The tests pass caught the stale skill prose, which is the highest-leverage find — those skills get loaded into every plan-authoring session.
+
+This is the second time in a few sessions where the parallel-review fan-out paid out clearly on a small change. Worth defending as a habit: even on "obvious" doc work, the cost-to-value on three parallel critics is good when one of them is checking the diff against the ticket's success criteria. The signal isn't "did I write nice prose" — it's "did I cover the contract."

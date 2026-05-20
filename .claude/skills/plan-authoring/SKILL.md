@@ -1,11 +1,11 @@
 ---
 name: plan-authoring
-description: "File a plan into `things` as a parent `type:plan` with child tasks scoped tightly enough that another agent could implement them autonomously via `/goal`. Use when the user says 'plan this', 'file the plan', 'turn this into a plan', or hands off a design conversation that needs to land as executable work. Stacks with design skills (product-design, etc.) — those shape the design; this captures it. Hands off to plan-review before declaring complete."
+description: "File a plan into `things` as a parent `type=plan` with child tasks scoped tightly enough that another agent could implement them autonomously via `/goal`. Use when the user says 'plan this', 'file the plan', 'turn this into a plan', or hands off a design conversation that needs to land as executable work. Stacks with design skills (product-design, etc.) — those shape the design; this captures it. Hands off to plan-review before declaring complete."
 ---
 
 # Plan Authoring: File an Autonomously-Executable Plan
 
-A plan in `things` is a `type:plan` parent whose body inherits to every child. The implementing agent picks up a leaf via `things ready` and gets the plan body attached for free. The plan succeeds when an agent who has never seen this conversation can pick up any leaf and ship it without asking questions.
+A plan in `things` is a `type=plan` parent whose body inherits to every child. The implementing agent picks up a leaf via `things ready` and gets the plan body attached for free. The plan succeeds when an agent who has never seen this conversation can pick up any leaf and ship it without asking questions.
 
 This skill is for the *filing* phase — after the design is shaped (in conversation, in a design doc, or via a design skill), turn it into a thing-tree.
 
@@ -38,7 +38,7 @@ Required sections, in this order:
 
 ### 3. Decompose into child tasks
 
-Each child is `type:task`, `child_of` the plan. A well-scoped child has:
+Each child is `type=task`, `child_of` the plan. A well-scoped child has:
 
 - **Motivation.** Why this task exists and how it fits the plan. One or two sentences.
 - **Reading list.** Paths the implementing agent should read before starting. Existing code to extend, the migration to mirror, the script whose plumbing you're porting. Skip when the task is genuinely greenfield.
@@ -60,12 +60,12 @@ things link <A> <B> --body '{"type": "blocks"}'
 
 For every "fast-follow" item:
 
-- File it as a real `things` (usually `type:feature` or `type:task`).
+- File it as a real `things` (usually `type=task`, or `type=issue` if it's a problem report rather than a unit of work).
 - Add a `blocks` edge from the plan to it.
 
 For every "deferred" item:
 
-- File it as `type:idea` (inbox).
+- File it as `type=issue` (inbox for unscoped problem reports).
 - Add a `relates_to` edge from the plan.
 
 The edges are the truth. Do not duplicate titles or IDs into the plan body — that's structured data leaking into prose. If `things show` doesn't surface edge titles inline today, that is a tool gap to file, not a workaround to bake into every plan.
@@ -74,9 +74,9 @@ The edges are the truth. Do not duplicate titles or IDs into the plan body — t
 
 Set on the plan and inherit to children when relevant:
 
-- `type` — `plan` on the parent, `task`/`bug`/`feature` on children.
+- `type` — `plan` on the parent, `task` on children (use `issue` for child problem reports, `note` for questions/decisions). The compiled enum is `issue | plan | task | note`.
 - `priority` — `critical`/`high`/`medium`/`low`.
-- `area` — free-form domain tag (e.g. `sync`, `auth`). Makes the whole plan tree queryable via `things list --json '{"properties":{"area":"..."}}'`.
+- `area` — free-form domain tag (e.g. `sync`, `auth`). Makes the whole plan tree queryable via `things list --filter '{"properties":{"area":"..."}}'`.
 - `seq` — integer, ordering among siblings.
 
 ### 7. Resolve unresolved decisions before filing

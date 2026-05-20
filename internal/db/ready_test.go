@@ -1,6 +1,8 @@
 package db
 
 import (
+	"encoding/json"
+	"slices"
 	"testing"
 
 	"zombiezen.com/go/sqlite"
@@ -8,7 +10,11 @@ import (
 
 func setStatus(t *testing.T, conn *sqlite.Conn, id, status string) {
 	t.Helper()
-	if _, err := UpdateThing(conn, id, UpdateParams{Status: &status}); err != nil {
+	p := UpdateParams{Status: &status}
+	if isTerminalStatus(status) {
+		p.Message = "test fixture: " + status
+	}
+	if _, err := UpdateThing(conn, id, p); err != nil {
 		t.Fatalf("set status %s on %s: %v", status, id, err)
 	}
 }
@@ -43,18 +49,33 @@ func TestReadySeqOrderWithinParent(t *testing.T) {
 	}
 }
 
-func TestReadyExcludesPlans(t *testing.T) {
+func TestReadyPlanWithReadyChildAppearsAsPlan(t *testing.T) {
+	// Under the roots-only rule, a plan with at least one ready descendant
+	// surfaces *as* the plan; the children are collapsed underneath.
+	_, conn := connForTest(t)
+	plan := mkPlan(t, conn, "p", "plan body")
+	a := mkThing(t, conn, "a")
+	link(t, conn, a.ID, plan.ID, "child_of")
+
+	got := readyIDs(t, conn, "")
+	if !contains(got, plan.ID) || contains(got, a.ID) {
+		t.Errorf("expected plan-only, got %v (a=%s plan=%s)", got, a.ID, plan.ID)
+	}
+}
+
+func TestReadyPlanWithNoReadyDescendantsDoesNotAppear(t *testing.T) {
+	// A plan with no actionable descendant and no actionable body of its
+	// own has no business in ready. Empty body keeps the plan unscoped so
+	// it doesn't qualify on its own merits.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
+	setStatus(t, conn, a.ID, "done")
 
-	// No scope: plan would be globally ready except its type=plan excludes it.
 	got := readyIDs(t, conn, "")
-	for _, id := range got {
-		if id == plan.ID {
-			t.Errorf("plan %s should not be ready", plan.ID)
-		}
+	if contains(got, plan.ID) || contains(got, a.ID) {
+		t.Errorf("expected no candidates, got %v", got)
 	}
 }
 
@@ -145,21 +166,21 @@ func TestReadySubtreeOfActiveParentExcluded(t *testing.T) {
 	}
 }
 
-func TestReadyActivePlanDoesNotClaimDescendants(t *testing.T) {
+func TestReadyActivePlanSurfacesAsRoot(t *testing.T) {
+	// An active plan with ready descendants surfaces as the root; its
+	// descendants are collapsed beneath it.
 	_, conn := connForTest(t)
-	plan := mkPlan(t, conn, "p", "")
+	plan := mkPlan(t, conn, "p", "plan body")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 	setStatus(t, conn, plan.ID, "active")
 
 	got := readyIDs(t, conn, "")
-	// Plan is type=plan so it's excluded as a candidate. But it is active,
-	// so its descendants are claimed and excluded too.
-	if contains(got, plan.ID) {
-		t.Errorf("plan should not be a ready candidate; got %v", got)
+	if !contains(got, plan.ID) {
+		t.Errorf("plan should be the root candidate; got %v", got)
 	}
 	if contains(got, a.ID) {
-		t.Errorf("active plan should claim descendants; got %v", got)
+		t.Errorf("descendant should be collapsed under plan; got %v", got)
 	}
 }
 
@@ -214,9 +235,13 @@ func TestReadyScopeDeepDescendants(t *testing.T) {
 	link(t, conn, leaf.ID, mid.ID, "child_of")
 
 	got := readyIDs(t, conn, plan.ID)
-	// Both mid and leaf are within scope and ready.
-	if !contains(got, mid.ID) || !contains(got, leaf.ID) {
-		t.Errorf("got %v, want both mid and leaf", got)
+	// Under roots-only: mid is the topmost in-scope candidate; leaf is
+	// collapsed beneath it.
+	if !contains(got, mid.ID) {
+		t.Errorf("got %v, want mid (the in-scope root)", got)
+	}
+	if contains(got, leaf.ID) {
+		t.Errorf("got %v, leaf should be collapsed under mid", got)
 	}
 }
 
@@ -260,22 +285,37 @@ func TestReadyEmpty(t *testing.T) {
 }
 
 func TestReadyGroupsBySiblingsByParent(t *testing.T) {
+	// Scoped to a plan: the four task children become roots within scope.
+	// Verify children of one parent stay contiguous in the output.
 	_, conn := connForTest(t)
-	p1 := mkPlan(t, conn, "p1", "")
-	p2 := mkPlan(t, conn, "p2", "")
-	// Two children under each plan; verify children of one plan are
-	// contiguous in the output.
+	plan := mkPlan(t, conn, "plan", "plan body")
+	// Two intermediate parents under the plan, each with two children.
+	// The intermediate parents have non-empty bodies so they themselves
+	// would be candidates, but with both of their children also candidates
+	// they collapse out — leaving the children as roots within scope...
+	// except their parent is in scope too. To keep children as roots, link
+	// them directly to the plan (single layer).
 	a1 := mkThing(t, conn, "a1")
 	a2 := mkThing(t, conn, "a2")
 	b1 := mkThing(t, conn, "b1")
 	b2 := mkThing(t, conn, "b2")
-	link(t, conn, a1.ID, p1.ID, "child_of")
-	link(t, conn, a2.ID, p1.ID, "child_of")
-	link(t, conn, b1.ID, p2.ID, "child_of")
-	link(t, conn, b2.ID, p2.ID, "child_of")
+	// Create two intermediate group-parents that are *not* candidates
+	// (status=done means they don't appear and don't claim descendants).
+	g1 := mkThing(t, conn, "g1")
+	g2 := mkThing(t, conn, "g2")
+	link(t, conn, g1.ID, plan.ID, "child_of")
+	link(t, conn, g2.ID, plan.ID, "child_of")
+	link(t, conn, a1.ID, g1.ID, "child_of")
+	link(t, conn, a2.ID, g1.ID, "child_of")
+	link(t, conn, b1.ID, g2.ID, "child_of")
+	link(t, conn, b2.ID, g2.ID, "child_of")
+	setStatus(t, conn, g1.ID, "done")
+	setStatus(t, conn, g2.ID, "done")
 
-	got := readyIDs(t, conn, "")
-	// Expect a1,a2 contiguous and b1,b2 contiguous (parent grouping).
+	got := readyIDs(t, conn, plan.ID)
+	// Expect a1,a2 contiguous (grouped under g1) and b1,b2 contiguous.
+	// done parents drop out as candidates so the four leaves are the
+	// scoped roots; primary_parent still groups them.
 	if !contiguous(got, []string{a1.ID, a2.ID}) {
 		t.Errorf("a1/a2 not contiguous in %v", got)
 	}
@@ -287,12 +327,10 @@ func TestReadyGroupsBySiblingsByParent(t *testing.T) {
 func TestReadyMultiParentGroupingDeterministic(t *testing.T) {
 	// A thing with two parents lands in one group, deterministically: the
 	// parent with the lexicographically lowest ID wins (per `primary_parent`
-	// MIN(target_id)). This pins the current behavior; broader multi-parent
-	// semantics are tracked separately.
+	// MIN(target_id)). Parents are done so they don't claim descendants.
 	_, conn := connForTest(t)
-	p1 := mkPlan(t, conn, "p1", "")
-	p2 := mkPlan(t, conn, "p2", "")
-	// p1's ID < p2's ID because ULIDs are monotonic and p1 was created first.
+	p1 := mkThing(t, conn, "p1")
+	p2 := mkThing(t, conn, "p2")
 	shared := mkThing(t, conn, "shared")
 	link(t, conn, shared.ID, p1.ID, "child_of")
 	link(t, conn, shared.ID, p2.ID, "child_of")
@@ -300,11 +338,19 @@ func TestReadyMultiParentGroupingDeterministic(t *testing.T) {
 	sib2 := mkThing(t, conn, "p2-sib")
 	link(t, conn, sib1.ID, p1.ID, "child_of")
 	link(t, conn, sib2.ID, p2.ID, "child_of")
+	setStatus(t, conn, p1.ID, "done")
+	setStatus(t, conn, p2.ID, "done")
+
+	// Compute the expected grouping rather than relying on creation order.
+	winningParent, winningSib := p1.ID, sib1.ID
+	if p2.ID < p1.ID {
+		winningParent, winningSib = p2.ID, sib2.ID
+	}
+	_ = winningParent
 
 	got := readyIDs(t, conn, "")
-	// shared groups with p1's sibling, not p2's.
-	if !contiguous(got, []string{shared.ID, sib1.ID}) && !contiguous(got, []string{sib1.ID, shared.ID}) {
-		t.Errorf("shared should group with p1-sib (lowest parent ID); got %v", got)
+	if !contiguous(got, []string{shared.ID, winningSib}) && !contiguous(got, []string{winningSib, shared.ID}) {
+		t.Errorf("shared should group with the sib whose parent has the lowest ID; got %v", got)
 	}
 }
 
@@ -365,13 +411,135 @@ func TestReadyScopeExcludesRoot(t *testing.T) {
 	}
 }
 
-func contains(xs []string, x string) bool {
-	for _, v := range xs {
-		if v == x {
-			return true
-		}
+func TestReadyDecisionNoteExcluded(t *testing.T) {
+	// A decision note is created at status=done; it must never appear in
+	// ready output even if linked into actionable subtrees.
+	_, conn := connForTest(t)
+	plan := mkPlan(t, conn, "p", "plan body")
+	decision, err := CreateThing(conn, CreateParams{
+		Type:    ThingTypeNote,
+		Title:   "decided X",
+		Body:    "we picked X",
+		Status:  "done",
+		Message: "decision recorded",
+		Properties: map[string]json.RawMessage{
+			"kind": json.RawMessage(`"decision"`),
+		},
+	})
+	if err != nil {
+		t.Fatalf("create decision: %v", err)
 	}
-	return false
+	link(t, conn, decision.ID, plan.ID, "child_of")
+	a := mkThing(t, conn, "a")
+	link(t, conn, a.ID, plan.ID, "child_of")
+
+	got := readyIDs(t, conn, "")
+	if contains(got, decision.ID) {
+		t.Errorf("decision note must not appear; got %v", got)
+	}
+	if !contains(got, plan.ID) {
+		t.Errorf("plan with ready task should be the root; got %v", got)
+	}
+}
+
+func TestReadyOpenQuestionIncluded(t *testing.T) {
+	// An open question is real unresolved work. It must appear in ready
+	// output when it has a body (i.e., is not unscoped).
+	_, conn := connForTest(t)
+	q, err := CreateThing(conn, CreateParams{
+		Type:  ThingTypeNote,
+		Title: "what about Y?",
+		Body:  "open question awaiting answer",
+		Properties: map[string]json.RawMessage{
+			"kind": json.RawMessage(`"question"`),
+		},
+	})
+	if err != nil {
+		t.Fatalf("create question: %v", err)
+	}
+
+	got := readyIDs(t, conn, "")
+	if !contains(got, q.ID) {
+		t.Errorf("open question with body should appear; got %v", got)
+	}
+}
+
+func TestReadyDoneParentDoesNotCollapseLiveChild(t *testing.T) {
+	// A done parent must not hide a still-actionable child: the child
+	// becomes the root because the parent is no longer a candidate.
+	_, conn := connForTest(t)
+	parent := mkThing(t, conn, "parent")
+	child := mkThing(t, conn, "child")
+	link(t, conn, child.ID, parent.ID, "child_of")
+	setStatus(t, conn, parent.ID, "done")
+
+	got := readyIDs(t, conn, "")
+	if !contains(got, child.ID) {
+		t.Errorf("child should be ready; got %v", got)
+	}
+	if contains(got, parent.ID) {
+		t.Errorf("done parent must not appear; got %v", got)
+	}
+}
+
+func TestReadyEffectiveStatusUnscopedPlan(t *testing.T) {
+	// A plan with empty body surfaces because of its ready child, but
+	// reports its OWN effective_status — unscoped — not the subtree's.
+	// This is the signal for an agent to flesh out the plan body.
+	_, conn := connForTest(t)
+	plan := mkPlan(t, conn, "p", "")
+	a := mkThing(t, conn, "a")
+	link(t, conn, a.ID, plan.ID, "child_of")
+
+	cs, err := ListReady(conn, "")
+	if err != nil {
+		t.Fatalf("ListReady: %v", err)
+	}
+	if len(cs) != 1 || cs[0].ID != plan.ID {
+		t.Fatalf("got %v, want plan-only", cs)
+	}
+	if cs[0].EffectiveStatus != EffectiveStatusUnscoped {
+		t.Errorf("plan (empty body, has ready child) should have eff=unscoped; got %s", cs[0].EffectiveStatus)
+	}
+}
+
+func TestReadyEffectiveStatusReadyPlan(t *testing.T) {
+	// A plan with a body and a ready child surfaces with its own
+	// effective_status=ready.
+	_, conn := connForTest(t)
+	plan := mkPlan(t, conn, "p", "plan body")
+	a := mkThing(t, conn, "a")
+	link(t, conn, a.ID, plan.ID, "child_of")
+
+	cs, err := ListReady(conn, "")
+	if err != nil {
+		t.Fatalf("ListReady: %v", err)
+	}
+	if len(cs) != 1 || cs[0].ID != plan.ID {
+		t.Fatalf("got %v, want plan-only", cs)
+	}
+	if cs[0].EffectiveStatus != EffectiveStatusReady {
+		t.Errorf("plan with body + ready child should have eff=ready; got %s", cs[0].EffectiveStatus)
+	}
+}
+
+func TestReadyUnscopedAloneDoesNotAppear(t *testing.T) {
+	// An open task with no body and no children is unscoped — it has
+	// neither own-readiness nor descendant-readiness, so it must not
+	// appear.
+	_, conn := connForTest(t)
+	stub, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "stub"})
+	if err != nil {
+		t.Fatalf("CreateThing: %v", err)
+	}
+	got := readyIDs(t, conn, "")
+	if contains(got, stub.ID) {
+		t.Errorf("unscoped stub must not be ready; got %v", got)
+	}
+}
+
+func contains(xs []string, x string) bool {
+	return slices.Contains(xs, x)
 }
 
 func equal(a, b []string) bool {

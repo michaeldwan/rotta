@@ -3,6 +3,8 @@ package db
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -14,23 +16,33 @@ import (
 )
 
 // Thing is a task, note, or other trackable item.
+//
+// EffectiveStatus is a derived field exposing runtime reality without
+// polluting canonical Status. Populated by show/list code paths via
+// attachEffectiveStatusBulk; empty (and omitted) otherwise.
 type Thing struct {
-	ID         string                     `json:"id"`
-	Title      string                     `json:"title"`
-	Body       string                     `json:"body"`
-	Status     string                     `json:"status"`
-	CreatedAt  string                     `json:"created_at"`
-	UpdatedAt  string                     `json:"updated_at"`
-	UpdatedBy  string                     `json:"updated_by,omitempty"`
-	Properties map[string]json.RawMessage `json:"properties,omitempty"`
-	Edges      *EdgesByDirection          `json:"edges,omitempty"`
+	ID              string                     `json:"id"`
+	Title           string                     `json:"title"`
+	Body            string                     `json:"body"`
+	Status          string                     `json:"status"`
+	EffectiveStatus string                     `json:"effective_status,omitempty"`
+	Type            string                     `json:"type"`
+	CreatedAt       string                     `json:"created_at"`
+	UpdatedAt       string                     `json:"updated_at"`
+	UpdatedBy       string                     `json:"updated_by,omitempty"`
+	Properties      map[string]json.RawMessage `json:"properties,omitempty"`
+	Edges           *EdgesByDirection          `json:"edges,omitempty"`
 }
 
 type CreateParams struct {
 	Title      string                     `json:"title"`
 	Body       string                     `json:"body"`
 	Status     string                     `json:"status"`
+	Type       string                     `json:"type"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+	// Message is recorded on the auto-written change row. Not stored on the
+	// thing itself.
+	Message string `json:"message,omitempty"`
 }
 
 // UpdateParams: nil fields are not changed. Properties are merged; a JSON null
@@ -39,7 +51,10 @@ type UpdateParams struct {
 	Title      *string                    `json:"title"`
 	Body       *string                    `json:"body"`
 	Status     *string                    `json:"status"`
+	Type       *string                    `json:"type"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+	// Message is recorded on the auto-written change row.
+	Message string `json:"message,omitempty"`
 }
 
 // ListParams: Properties filter supports single or multi-value matching.
@@ -51,21 +66,194 @@ type ListParams struct {
 
 var likeEscaper = strings.NewReplacer("%", "\\%", "_", "\\_")
 
-var validStatuses = map[string]bool{
-	"open":     true,
-	"active":   true,
-	"done":     true,
-	"canceled": true,
+// Status enum. Declaration order is canonical: it's the order rendered in
+// validation error messages and the natural lifecycle progression
+// (open → active → verified → done, with canceled as an exit).
+//
+// verified is the missing acceptance step between author-says-done and
+// actually-done: the doer believes the work is complete and is asking for
+// confirmation. done means landed, no longer in flight.
+var validStatuses = []string{"open", "active", "verified", "done", "canceled"}
+
+var validStatusesMsg = oxfordOr(validStatuses)
+
+// terminalStatuses require a message on the operation landing the thing
+// there. done means landed; canceled means closed without landing. Both
+// are provenance-critical transitions.
+var terminalStatuses = []string{"done", "canceled"}
+
+func isTerminalStatus(s string) bool { return slices.Contains(terminalStatuses, s) }
+
+// validateTerminalMessage enforces "message required when status is being
+// set to a terminal value." Called from CreateThing (status always present)
+// and from UpdateThing only when p.Status is explicitly supplied — so a
+// title-fix on an already-done thing does not need a fresh message.
+// Whitespace-only messages count as empty.
+func validateTerminalMessage(status, message string) error {
+	if !isTerminalStatus(status) {
+		return nil
+	}
+	if strings.TrimSpace(message) != "" {
+		return nil
+	}
+	return &ValidationError{
+		Field:   "message",
+		Message: fmt.Sprintf("required for terminal status %q", status),
+	}
 }
 
 func validateStatus(s string) error {
-	if !validStatuses[s] {
+	if !slices.Contains(validStatuses, s) {
 		return &ValidationError{
 			Field:   "status",
-			Message: fmt.Sprintf("invalid value %q (must be open, active, done, or canceled)", s),
+			Message: fmt.Sprintf("invalid value %q (must be %s)", s, validStatusesMsg),
 		}
 	}
 	return nil
+}
+
+// Thing type enum. Declaration order is the canonical order used in
+// validation error messages.
+const (
+	ThingTypeIssue = "issue"
+	ThingTypePlan  = "plan"
+	ThingTypeTask  = "task"
+	ThingTypeNote  = "note"
+)
+
+var validThingTypes = []string{ThingTypeIssue, ThingTypePlan, ThingTypeTask, ThingTypeNote}
+
+// validThingTypesMsg renders the enum for error messages with an Oxford "or".
+var validThingTypesMsg = oxfordOr(validThingTypes)
+
+func validateType(s string) error {
+	if !slices.Contains(validThingTypes, s) {
+		return &ValidationError{
+			Field:   "type",
+			Message: fmt.Sprintf("invalid value %q (must be %s)", s, validThingTypesMsg),
+		}
+	}
+	return nil
+}
+
+// Note kind enum. Notes (type=note) carry an additional compiled property
+// driving their lifecycle: questions follow the standard open→verified→done
+// flow; decisions are immutable records created at status=done.
+const (
+	NoteKindQuestion = "question"
+	NoteKindDecision = "decision"
+)
+
+var validNoteKinds = []string{NoteKindQuestion, NoteKindDecision}
+
+var validNoteKindsMsg = oxfordOr(validNoteKinds)
+
+// deriveScope returns the JSON value to store for properties.scope on a new
+// thing. Caller-supplied scope wins: a string is normalized to a single-element
+// array; an array is kept (re-serialized to canonical shape). A JSON null is
+// treated as "not supplied" — same convention SetProperties uses for delete —
+// so derivation runs. When scope is absent it falls back to provenance keys
+// already merged onto the payload: git_remote → cwd → "unknown". Always
+// stored as a JSON array, per the multi_value=true facet declaration.
+func deriveScope(props map[string]json.RawMessage) (json.RawMessage, error) {
+	if raw, ok := props["scope"]; ok && !isJSONNull(raw) {
+		var arr []string
+		if err := json.Unmarshal(raw, &arr); err == nil {
+			if len(arr) == 0 {
+				return nil, &ValidationError{
+					Field:   "properties.scope",
+					Message: "must contain at least one value",
+				}
+			}
+			b, _ := json.Marshal(arr)
+			return b, nil
+		}
+		var s string
+		if err := json.Unmarshal(raw, &s); err == nil {
+			b, _ := json.Marshal([]string{s})
+			return b, nil
+		}
+		return nil, &ValidationError{
+			Field:   "properties.scope",
+			Message: "must be a string or array of strings",
+		}
+	}
+	readStr := func(key string) string {
+		raw, ok := props[key]
+		if !ok {
+			return ""
+		}
+		var s string
+		_ = json.Unmarshal(raw, &s)
+		return s
+	}
+	scope := readStr("git_remote")
+	if scope == "" {
+		scope = readStr("cwd")
+	}
+	if scope == "" {
+		scope = "unknown"
+	}
+	b, _ := json.Marshal([]string{scope})
+	return b, nil
+}
+
+// mergedProperties applies an UpdateParams-style merge: a JSON null in `delta`
+// removes the key, anything else overwrites. Used to compute the resulting
+// property set for validation before the write lands.
+func mergedProperties(base, delta map[string]json.RawMessage) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(base)+len(delta))
+	maps.Copy(out, base)
+	for k, v := range delta {
+		if isJSONNull(v) {
+			delete(out, k)
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// extractNoteKind returns the string kind value for type=note things. It
+// rejects missing, non-string, or out-of-enum values. Returns "" only when
+// type != note (caller decides freeform handling).
+func extractNoteKind(thingType string, props map[string]json.RawMessage) (string, error) {
+	if thingType != ThingTypeNote {
+		return "", nil
+	}
+	raw, ok := props["kind"]
+	if !ok {
+		return "", &ValidationError{
+			Field:   "properties.kind",
+			Message: fmt.Sprintf("required: must be %s", validNoteKindsMsg),
+		}
+	}
+	var kind string
+	if err := json.Unmarshal(raw, &kind); err != nil {
+		return "", &ValidationError{
+			Field:   "properties.kind",
+			Message: fmt.Sprintf("must be a string (one of %s)", validNoteKindsMsg),
+		}
+	}
+	if !slices.Contains(validNoteKinds, kind) {
+		return "", &ValidationError{
+			Field:   "properties.kind",
+			Message: fmt.Sprintf("invalid value %q (must be %s)", kind, validNoteKindsMsg),
+		}
+	}
+	return kind, nil
+}
+
+func oxfordOr(items []string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " or " + items[1]
+	}
+	return strings.Join(items[:len(items)-1], ", ") + ", or " + items[len(items)-1]
 }
 
 // validateTitle rejects titles containing control characters (C0: U+0000–U+001F,
@@ -83,7 +271,11 @@ func validateTitle(title string) error {
 	return nil
 }
 
-const thingColumns = "id, title, body, status, created_at, updated_at, updated_by"
+const thingColumns = "id, title, body, status, type, created_at, updated_at, updated_by"
+
+// thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
+// things as `t`. Keep in lockstep with thingColumns and scanThing.
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.created_at, t.updated_at, t.updated_by"
 
 func scanThing(stmt *sqlite.Stmt) Thing {
 	return Thing{
@@ -91,23 +283,41 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 		Title:     stmt.ColumnText(1),
 		Body:      stmt.ColumnText(2),
 		Status:    stmt.ColumnText(3),
-		CreatedAt: FormatMS(stmt.ColumnInt64(4)),
-		UpdatedAt: FormatMS(stmt.ColumnInt64(5)),
-		UpdatedBy: stmt.ColumnText(6),
+		Type:      stmt.ColumnText(4),
+		CreatedAt: FormatMS(stmt.ColumnInt64(5)),
+		UpdatedAt: FormatMS(stmt.ColumnInt64(6)),
+		UpdatedBy: stmt.ColumnText(7),
 	}
 }
 
-// FormatMS renders an epoch-ms timestamp as a canonical ISO8601 ms string
-// ("2006-01-02T15:04:05.000Z", 24 chars, UTC, always 3 ms digits). Returns
-// "" for 0 — used as the empty sentinel.
+// isoMS is the canonical timestamp format used across the DB layer: 24 chars,
+// UTC, always 3 ms digits. Round-trips losslessly with epoch-ms integers.
+const isoMS = "2006-01-02T15:04:05.000Z"
+
+// FormatMS renders an epoch-ms timestamp as a canonical ISO8601 ms string.
+// Returns "" for 0 — used as the empty sentinel.
 func FormatMS(ms int64) string {
 	if ms == 0 {
 		return ""
 	}
-	return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z")
+	return time.UnixMilli(ms).UTC().Format(isoMS)
 }
 
-// CreateThing inserts a new thing. Status defaults to "open".
+// ParseMS is the inverse of FormatMS. Empty string parses to 0.
+func ParseMS(s string) (int64, error) {
+	if s == "" {
+		return 0, nil
+	}
+	t, err := time.Parse(isoMS, s)
+	if err != nil {
+		return 0, err
+	}
+	return t.UnixMilli(), nil
+}
+
+// CreateThing inserts a new thing. Status defaults to "open". Type is
+// required (issue|plan|task|note); supplying type inside properties is
+// rejected — the top-level field is canonical.
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if p.Title == "" {
 		return Thing{}, &ValidationError{Field: "title", Message: "required"}
@@ -116,12 +326,58 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		return Thing{}, err
 	}
 
-	status := p.Status
-	if status == "" {
-		status = "open"
-	} else if err := validateStatus(status); err != nil {
+	if _, hasPropType := p.Properties["type"]; hasPropType {
+		return Thing{}, &ValidationError{
+			Field:   "properties.type",
+			Message: "type must be supplied as top-level field, not properties.type",
+		}
+	}
+	if p.Type == "" {
+		return Thing{}, &ValidationError{Field: "type", Message: "required"}
+	}
+	if err := validateType(p.Type); err != nil {
 		return Thing{}, err
 	}
+
+	noteKind, err := extractNoteKind(p.Type, p.Properties)
+	if err != nil {
+		return Thing{}, err
+	}
+
+	status := p.Status
+	switch {
+	case status == "" && noteKind == NoteKindDecision:
+		status = "done"
+	case status == "":
+		status = "open"
+	default:
+		if err := validateStatus(status); err != nil {
+			return Thing{}, err
+		}
+		if noteKind == NoteKindDecision && status != "done" {
+			return Thing{}, &ValidationError{
+				Field:   "status",
+				Message: "kind=decision notes must be created at status=done",
+			}
+		}
+	}
+	if err := validateTerminalMessage(status, p.Message); err != nil {
+		return Thing{}, err
+	}
+
+	scope, err := deriveScope(p.Properties)
+	if err != nil {
+		return Thing{}, err
+	}
+	// Clone so we don't mutate the caller's map: CreateParams is passed by
+	// value but Properties is a reference, and callers in batch flows reuse
+	// the same map across invocations.
+	props := maps.Clone(p.Properties)
+	if props == nil {
+		props = map[string]json.RawMessage{}
+	}
+	props["scope"] = scope
+	p.Properties = props
 
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
@@ -130,19 +386,31 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		Title:     p.Title,
 		Body:      p.Body,
 		Status:    status,
+		Type:      p.Type,
 		CreatedAt: FormatMS(nowMs),
 		UpdatedAt: FormatMS(nowMs),
 		UpdatedBy: actor,
 	}
 
-	err := WithTx(conn, func() error {
+	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, nowMs, nowMs, actor,
+			"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, nowMs, nowMs, actor,
 		); err != nil {
 			return err
 		}
-		return SetProperties(conn, thing.ID, p.Properties)
+		if err := SetProperties(conn, thing.ID, p.Properties); err != nil {
+			return err
+		}
+		return AppendChange(conn, Change{
+			SubjectKind: SubjectKindThing,
+			ThingID:     thing.ID,
+			Actor:       actor,
+			Op:          ChangeOpCreate,
+			Diff:        buildCreateDiff(thing, p.Properties),
+			Message:     p.Message,
+			Context:     provenance.CurrentContext(),
+		})
 	})
 	if err != nil {
 		return Thing{}, fmt.Errorf("create thing: %w", err)
@@ -184,6 +452,7 @@ func GetThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
+	thing.EffectiveStatus = deriveEffectiveStatus(thing, hasOpenBlockerFromEdges(thing))
 	return thing, nil
 }
 
@@ -218,6 +487,7 @@ func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
+	thing.EffectiveStatus = deriveEffectiveStatus(thing, hasOpenBlockerFromEdges(thing))
 	return thing, nil
 }
 
@@ -291,12 +561,15 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	if err := attachPropertiesBulk(conn, things); err != nil {
 		return nil, err
 	}
+	if err := attachEffectiveStatusBulk(conn, things); err != nil {
+		return nil, err
+	}
 	return things, nil
 }
 
 // UpdateThing applies a partial update and returns the full thing after.
 func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, error) {
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Properties == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Properties == nil {
 		return Thing{}, &EmptyUpdateError{}
 	}
 
@@ -310,9 +583,48 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		if err := validateStatus(*p.Status); err != nil {
 			return Thing{}, err
 		}
+		if err := validateTerminalMessage(*p.Status, p.Message); err != nil {
+			return Thing{}, err
+		}
 	}
 
+	if p.Type != nil {
+		if err := validateType(*p.Type); err != nil {
+			return Thing{}, err
+		}
+	}
+
+	actor := provenance.CurrentActor()
 	err := WithTx(conn, func() error {
+		before, err := GetThing(conn, thingID)
+		if err != nil {
+			return err
+		}
+
+		resultType := before.Type
+		if p.Type != nil {
+			resultType = *p.Type
+		}
+		if resultType == ThingTypeNote {
+			merged := mergedProperties(before.Properties, p.Properties)
+			noteKind, err := extractNoteKind(resultType, merged)
+			if err != nil {
+				return err
+			}
+			if noteKind == NoteKindDecision {
+				resultStatus := before.Status
+				if p.Status != nil {
+					resultStatus = *p.Status
+				}
+				if resultStatus != "done" {
+					return &ValidationError{
+						Field:   "status",
+						Message: "kind=decision notes must be at status=done",
+					}
+				}
+			}
+		}
+
 		var sets []string
 		var args []any
 		if p.Title != nil {
@@ -327,15 +639,30 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 			sets = append(sets, "status = ?")
 			args = append(args, *p.Status)
 		}
+		if p.Type != nil {
+			sets = append(sets, "type = ?")
+			args = append(args, *p.Type)
+		}
 		sets = append(sets, "updated_at = ?", "updated_by = ?")
-		args = append(args, time.Now().UnixMilli(), provenance.CurrentActor(), thingID)
+		args = append(args, time.Now().UnixMilli(), actor, thingID)
 		if err := Exec(conn,
 			"UPDATE things SET "+strings.Join(sets, ", ")+" WHERE id = ?",
 			args...,
 		); err != nil {
 			return err
 		}
-		return SetProperties(conn, thingID, p.Properties)
+		if err := SetProperties(conn, thingID, p.Properties); err != nil {
+			return err
+		}
+		return AppendChange(conn, Change{
+			SubjectKind: SubjectKindThing,
+			ThingID:     thingID,
+			Actor:       actor,
+			Op:          ChangeOpUpdate,
+			Diff:        buildUpdateDiff(before, p),
+			Message:     p.Message,
+			Context:     provenance.CurrentContext(),
+		})
 	})
 	if err != nil {
 		return Thing{}, fmt.Errorf("update thing: %w", err)

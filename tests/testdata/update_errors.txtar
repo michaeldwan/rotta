@@ -1,4 +1,4 @@
-things-id A new --body '{"title": "target"}'
+things-id A new --body '{"title":"target","type":"task"}'
 
 # Empty update: code=empty_update.
 ! things update $A --body '{}'
@@ -10,13 +10,13 @@ stdout '"code":"validation"'
 stdout '"field":"status"'
 
 # Control character in title: code=validation, field=title.
-! things update $A --body '{"title": "bad\nline"}'
+! things update $A --body '{"title":"bad\nline","type":"task"}'
 stdout '"code":"validation"'
 stdout '"field":"title"'
 stdout 'control character'
 
 # Not found: code=not_found.
-! things update nonexistent --body '{"title": "x"}'
+! things update nonexistent --body '{"title":"x","type":"task"}'
 stdout '"code":"not_found"'
 
 # Unknown top-level key: code=invalid_json.
@@ -27,7 +27,7 @@ stdout 'unknown field'
 # --- Positional id vs payload id reconciliation ---
 
 # Mismatched ids — error, even when the payload id is real.
-! things update $A --body '{"id":"01krjf17gyv2xr915gsx9eheav","title":"new"}'
+! things update $A --body '{"id":"01krjf17gyv2xr915gsx9eheav","title":"new","type":"task"}'
 stdout '"code":"validation"'
 stdout 'pick one'
 

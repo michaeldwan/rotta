@@ -1,7 +1,9 @@
 # Create a thing, then show it.
-things new --body '{"title": "Test thing", "body": "Original body"}'
+things new --body '{"title": "Test thing", "body": "Original body", "type": "task"}'
 stdout '"title":"Test thing"'
+stdout '"type":"task"'
 
 # Show by prefix (first 6 chars, unique with one item).
 things list
 stdout '"Test thing"'
+stdout '"type":"task"'

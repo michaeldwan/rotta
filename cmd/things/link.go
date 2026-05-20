@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 
 	"zombiezen.com/go/sqlite"
@@ -25,7 +24,7 @@ type linkLine struct {
 }
 
 func (c *LinkCmd) Run(ctx context.Context, database *db.DB) error {
-	return runEdgeStream(ctx, database, c.Source, c.Target, c.Reader, "link",
+	return runEdgeStream(ctx, database, c.Source, c.Target, &c.Payload, "link",
 		func(conn *sqlite.Conn, enc *json.Encoder, sourceID, targetID string, line linkLine, raw []byte) bool {
 			edge, err := db.CreateEdge(conn, sourceID, targetID, line.CreateEdgeParams)
 			if err != nil {
@@ -38,12 +37,13 @@ func (c *LinkCmd) Run(ctx context.Context, database *db.DB) error {
 
 // runEdgeStream backs both `link` and `unlink`. The (source, target)
 // positional pair, when supplied, is a singular fast path; bulk streams
-// must put source/target in each payload line.
+// must put source/target in each payload line. The Payload is needed to
+// reconcile the --message flag with each line's message field.
 func runEdgeStream(
 	ctx context.Context,
 	database *db.DB,
 	positionalSource, positionalTarget string,
-	reader io.ReadCloser,
+	payload *Payload,
 	cmd string,
 	process func(conn *sqlite.Conn, enc *json.Encoder, sourceID, targetID string, line linkLine, raw []byte) bool,
 ) error {
@@ -61,7 +61,7 @@ func runEdgeStream(
 	defer database.Put(conn)
 
 	positionalUsed := false
-	return runStream(reader, os.Stdout, cmd, func(enc *json.Encoder, raw []byte) bool {
+	return runStream(payload.Reader, os.Stdout, cmd, func(enc *json.Encoder, raw []byte) bool {
 		var line linkLine
 		if err := strictDecode(raw, &line); err != nil {
 			return writeLineError(enc, err, raw)
@@ -73,6 +73,12 @@ func runEdgeStream(
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
+
+		msg, err := payload.resolveMessage(line.Message)
+		if err != nil {
+			return writeLineError(enc, err, raw)
+		}
+		line.Message = msg
 
 		sThing, tThing, err := resolvePair(conn, sourceID, targetID)
 		if err != nil {

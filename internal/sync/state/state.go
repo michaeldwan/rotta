@@ -20,7 +20,7 @@ import (
 
 const (
 	stateFile = "sync-state.json"
-	lockFile    = "sync.lock"
+	lockFile  = "sync.lock"
 )
 
 // State is the on-disk shape of sync-state.json.

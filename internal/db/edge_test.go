@@ -6,15 +6,18 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 )
 
 func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
-	thing, err := CreateThing(conn, CreateParams{Title: title})
-	if err != nil {
-		t.Fatalf("CreateThing(%s): %v", title, err)
-	}
+	// Default body keeps the thing out of effective_status=unscoped so ready
+	// tests can rely on it being a viable candidate. Tests that care about
+	// unscoped behavior call CreateThing directly.
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: title, Body: title + " body"})
+	require.NoErrorf(t, err, "CreateThing(%s)", title)
 	return thing
 }
 
@@ -218,7 +221,7 @@ func TestGetChildrenExcludesDeletedEdges(t *testing.T) {
 	if _, err := CreateEdge(conn, c2.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
 		t.Fatalf("link c2: %v", err)
 	}
-	if _, err := DeleteEdge(conn, c1.ID, parent.ID, "child_of"); err != nil {
+	if _, err := DeleteEdge(conn, c1.ID, parent.ID, "child_of", ""); err != nil {
 		t.Fatalf("unlink c1: %v", err)
 	}
 
@@ -269,7 +272,7 @@ func TestDeleteEdge(t *testing.T) {
 	b := mkThing(t, conn, "b")
 	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 
-	edge, err := DeleteEdge(conn, a.ID, b.ID, "blocks")
+	edge, err := DeleteEdge(conn, a.ID, b.ID, "blocks", "")
 	if err != nil {
 		t.Fatalf("DeleteEdge: %v", err)
 	}
@@ -280,7 +283,7 @@ func TestDeleteEdge(t *testing.T) {
 	if edges != nil {
 		t.Errorf("expected no edges, got %+v", edges)
 	}
-	_, err = DeleteEdge(conn, a.ID, b.ID, "blocks")
+	_, err = DeleteEdge(conn, a.ID, b.ID, "blocks", "")
 	if err == nil {
 		t.Error("delete absent edge: expected error, got nil")
 	}
@@ -303,6 +306,60 @@ func TestGetThingPopulatesEdges(t *testing.T) {
 	if got.Edges == nil || len(got.Edges.Outgoing["blocks"]) != 1 {
 		t.Errorf("edges not populated: %+v", got.Edges)
 	}
+}
+
+func TestAddressesEdgeSurfacing(t *testing.T) {
+	_, conn := connForTest(t)
+	plan, err := CreateThing(conn, CreateParams{Type: ThingTypePlan, Title: "plan"})
+	require.NoError(t, err)
+	issue, err := CreateThing(conn, CreateParams{Type: ThingTypeIssue, Title: "issue"})
+	require.NoError(t, err)
+
+	_, err = CreateEdge(conn, plan.ID, issue.ID, CreateEdgeParams{Type: "addresses"})
+	require.NoError(t, err)
+
+	planEdges, err := GetEdges(conn, plan.ID)
+	require.NoError(t, err)
+	require.NotNil(t, planEdges)
+	out := planEdges.Outgoing["addresses"]
+	require.Len(t, out, 1)
+	assert.Equal(t, issue.ID, out[0].ID)
+
+	issueEdges, err := GetEdges(conn, issue.ID)
+	require.NoError(t, err)
+	require.NotNil(t, issueEdges)
+	assert.Empty(t, issueEdges.Incoming["addresses"], "incoming key should use inverse name")
+	in := issueEdges.Incoming["addressed_by"]
+	require.Len(t, in, 1)
+	assert.Equal(t, plan.ID, in[0].ID)
+
+	_, err = DeleteEdge(conn, plan.ID, issue.ID, "addresses", "")
+	require.NoError(t, err)
+	planEdges, err = GetEdges(conn, plan.ID)
+	require.NoError(t, err)
+	assert.Nil(t, planEdges)
+}
+
+func TestAddressesIsNotCycleChecked(t *testing.T) {
+	// addresses is intentionally absent from the cycle-checked set
+	// (child_of, blocks) — DB enforces no type pairing or directionality.
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "addresses"})
+	require.NoError(t, err)
+	_, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "addresses"})
+	require.NoError(t, err)
+}
+
+func TestEdgeTypeErrorMessageMentionsAddresses(t *testing.T) {
+	_, conn := connForTest(t)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "bogus"})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Contains(t, ve.Message, "addresses")
 }
 
 func TestListThingsLeavesEdgesNil(t *testing.T) {

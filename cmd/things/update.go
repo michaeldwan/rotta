@@ -37,6 +37,11 @@ func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
+		msg, err := c.resolveMessage(line.Message)
+		if err != nil {
+			return writeLineError(enc, err, raw)
+		}
+		line.Message = msg
 
 		existing, err := db.GetThingByPrefix(conn, id)
 		if err != nil {

@@ -1,0 +1,51 @@
+# type column is required, top-level only, and enumerated.
+
+env THINGS_ACTOR=tester
+env AI_AGENT=
+env CLAUDECODE=
+
+# All four enum values are accepted on create.
+things new --body '{"title":"i","type":"issue"}'
+stdout '"type":"issue"'
+things new --body '{"title":"p","type":"plan"}'
+stdout '"type":"plan"'
+things new --body '{"title":"t","type":"task"}'
+stdout '"type":"task"'
+things new --body '{"title":"n","type":"note","properties":{"kind":"question"}}'
+stdout '"type":"note"'
+
+# Capture IDs for show / update round-trips.
+things-id ISSUE new --body '{"title":"i2","type":"issue"}'
+things-id TASK new --body '{"title":"t2","type":"task"}'
+
+# show round-trips the type field.
+things show $ISSUE
+stdout '"type":"issue"'
+
+# list output includes type for every row.
+things list
+stdout '"type":"issue"'
+stdout '"type":"task"'
+
+# Missing type is rejected with a validation error.
+! things new --body '{"title":"x"}'
+stdout '"field":"type"'
+stdout '"message":"required"'
+
+# Invalid type values are rejected.
+! things new --body '{"title":"x","type":"frob"}'
+stdout '"field":"type"'
+stdout 'must be issue, plan, task, or note'
+
+# properties.type at create is rejected — top-level is canonical.
+! things new --body '{"title":"x","type":"task","properties":{"type":"task"}}'
+stdout '"field":"properties.type"'
+stdout 'top-level'
+
+# update can change type.
+things update $TASK --body '{"type":"plan"}'
+stdout '"type":"plan"'
+
+# update rejects an invalid type.
+! things update $TASK --body '{"type":"frob"}'
+stdout '"field":"type"'

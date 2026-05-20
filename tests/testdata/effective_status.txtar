@@ -1,0 +1,53 @@
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+# A task with a body and no blockers is "ready".
+things-id READY new --body '{"title":"ready task","body":"do the thing","type":"task"}'
+things show $READY
+stdout '"effective_status":"ready"'
+
+# A task with an empty body is "unscoped".
+things-id UNSCOPED new --body '{"title":"unscoped task","type":"task"}'
+things show $UNSCOPED
+stdout '"effective_status":"unscoped"'
+
+# Whitespace-only body also counts as unscoped.
+things-id WS new --body '{"title":"ws","body":"   \n\t   ","type":"task"}'
+things show $WS
+stdout '"effective_status":"unscoped"'
+
+# A task with an open `blocks` predecessor is "blocked".
+things-id BLOCKER new --body '{"title":"blocker","body":"x","type":"task"}'
+things-id BLOCKED new --body '{"title":"blocked","body":"x","type":"task"}'
+things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
+things show $BLOCKED
+stdout '"effective_status":"blocked"'
+
+# `addresses` and `relates_to` edges do NOT block.
+things-id ISSUE new --body '{"title":"issue","body":"x","type":"issue"}'
+things-id PLAN new --body '{"title":"plan","body":"x","type":"plan"}'
+things link $PLAN $ISSUE --body '{"type":"addresses"}'
+things show $ISSUE
+stdout '"effective_status":"ready"'
+
+# Terminal statuses mirror status.
+things update $READY --body '{"status":"done"}' --message 'shipped'
+things show $READY
+stdout '"effective_status":"done"'
+
+# verified mirrors status (not derived to anything else).
+things-id V new --body '{"title":"v","body":"x","type":"task"}'
+things update $V --body '{"status":"verified"}'
+things show $V
+stdout '"effective_status":"verified"'
+
+# Resolving the blocker (done) flips blocked → ready.
+things update $BLOCKER --body '{"status":"done"}' --message 'shipped'
+things show $BLOCKED
+stdout '"effective_status":"ready"'
+
+# list also surfaces effective_status on each row.
+things list
+stdout '"effective_status":"unscoped"'
+stdout '"effective_status":"ready"'

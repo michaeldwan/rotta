@@ -60,3 +60,4 @@ Today's date is in the system context (`currentDate`). Headings should be specif
 - **Do not file `things` tickets from this skill.** Journal capture only.
 - **No JSON, no triage mid-flow.** Plain markdown, written for a future agent re-reading it.
 - **Do not ask for confirmation.** Just append. The user retains full edit access to the file.
+- **Do not announce the intent to journal — journal.** Phrases like "worth flagging," "worth a journal entry," "I'll note this for next session" are stop-and-defer signals where the right move is to append the entry in the same turn. Strike the announcement from the user-facing message, write the entry, then (briefly) tell the user it's logged. Action-then-acknowledge, not announcement-without-action.
