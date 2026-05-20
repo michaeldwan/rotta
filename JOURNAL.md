@@ -1189,3 +1189,17 @@ The shape of the fix is now over-determined. Three signals pointing at the same 
 Filing as a hard-priority follow-up on the existing report [[01ks0cjjc78efrx7nq6v1ba5nf]] — the fourth-recurrence evidence belongs there, not as a new ticket. The implementation ticket [[01krz6cbp8agebke74kkrpvmh4]] gets the "now-blocking, ship it" nudge.
 
 Related: prior recurrences in this journal (session 1 above, sessions 2 and 3 in entries dated 2026-05-19 "`verified` state confusion, second recurrence" and "`verified` limbo, third recurrence"). Commits `4e7235d` and `223cccb` were the actually-shipped work this session.
+
+## 2026-05-20 — heredoc multi-line trap, post-journal recurrence
+
+**Friction.** Filed a follow-up issue (`01ks1hjkjj`, "no CLI to declare facets") via `things new <<'JSON' ... JSON` with a pretty-printed body. Six NDJSON parse errors, one per physical line. Same trap as the 2026-05-19 entry at line 1143 of this file. Same exact escape (`--body @/tmp/file.json`). Same exact one-round-trip cost.
+
+The signal here is not the bug — the bug is well-described in [[friction_heredoc_multiline]] (2026-05-19) and the prompt boilerplate even got a correction this morning (commit `f11fe04`, "heredoc affordance oversells multi-line"). The signal is that the boilerplate fix didn't reach the muscle. Within ~12 hours of writing that correction myself, I hit the same wall on a fresh task.
+
+Why the correction didn't stick: the system-prompt line says "Heredoc (canonical for bodies with quotes, backslashes, newlines)" — "newlines" reads as "physical newlines work" even when followed by a `\\n`-escaped example. An agent under load skims the affordance label, not the example. The example tells the truth; the label lies.
+
+This is now the second recurrence-after-journal for the heredoc/multi-line confusion, plus the original 2026-05-19 entry, plus the long [[friction_quoting_tax]] arc. The pattern: **agents (me) keep reaching for heredoc on multi-line JSON because the affordance name promises something the parser doesn't deliver.** Documentation isn't fixing it. The two real fixes are (a) make the parser JSON-tolerant — read until the top-level object closes, then look for the next — or (b) detect the failure shape (N NDJSON errors on consecutive lines that together form valid JSON) and error with "heredoc payloads must be one JSON object per line; try `--body @file` for pretty-printed JSON."
+
+Either fix kills the recurrence. The doc tweak demonstrably didn't.
+
+Filing a `things` issue now would make this the fourth ticket-adjacent pass at the same friction; the right next step is to escalate priority on whatever existing ticket tracks the heredoc/pretty-print confusion (if one exists) or file one if it doesn't.
