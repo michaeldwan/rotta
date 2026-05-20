@@ -11,6 +11,10 @@ things-id T1 new --body '{"title":"From A","type":"plan"}'
 
 things sync setup file://$WORK/remote.git --branch main
 stdout '"setup":"ok"'
+# Seeding push against an empty remote: every local row appears in the delta
+# as `inserted` against the empty parent snapshot.
+stdout '"pushed":\{'
+stdout '"things":\{"inserted":1,'
 
 # sync-state.json + config exist on machine A.
 exists $WORK/a/things/sync-state.json
@@ -86,7 +90,20 @@ things update $T1 --body '{"title":"Another from B","type":"task"}'
 things sync
 stdout '"sync":"ok"'
 stdout '"pulled":'
-stdout '"pushed":\{"commit":"[0-9a-f]{40}"'
+stdout '"pushed":\{'
+stdout '"commit":"[0-9a-f]{40}"'
+stdout '"parent":"[0-9a-f]{40}"'
+# Push block carries per-table delta counts (same shape as pulled): a title
+# update on B touches the things row, not its properties, so things.updated=1
+# while properties/edges are all unchanged. Without these counts, `things sync`
+# is a status line that can't be sanity-checked while iterating on the engine.
+stdout '"things":\{"inserted":0,"updated":1,"deleted_marked":0,"unchanged":0\}'
+stdout '"properties":\{"inserted":0,"updated":0,"deleted_marked":0,"unchanged":3\}'
+stdout '"edges":\{"inserted":0,"updated":0,"deleted_marked":0,"unchanged":0\}'
+# The update emits one changes row and touches no facets — pin both so the
+# PushDelta mirrors of mergeChanges/mergeFacets stay honest.
+stdout '"changes":\{"inserted":1,"updated":0,"deleted_marked":0,"unchanged":'
+stdout '"facets":\{"inserted":0,"updated":0,"deleted_marked":0,"unchanged":'
 ! stdout '"merge":'
 
 # A no-op sync (nothing changed locally, remote already up to date) reports

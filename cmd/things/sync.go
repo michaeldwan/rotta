@@ -32,6 +32,15 @@ type SyncSetupCmd struct {
 type SyncStatusCmd struct{}
 type SyncRunCmd struct{}
 
+// pushSummary is the JSON shape emitted for the `pushed` block: commit/parent
+// SHAs plus per-table delta counts. Embeds MergeStats so the field tags stay
+// the single source of truth.
+type pushSummary struct {
+	Commit string `json:"commit"`
+	Parent string `json:"parent"`
+	db.MergeStats
+}
+
 // syncEnv bundles the per-install paths used by every sync sub-command.
 type syncEnv struct {
 	configDir string
@@ -182,6 +191,7 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 	}
 
 	prePushCommit := eng.State().LastCommit
+	parentSnapPath := snap.Path
 
 	// Push the merged result. The engine short-circuits if the tree hasn't changed.
 	if err := eng.Push(ctx, &engine.Snapshot{Path: dbPath}); err != nil {
@@ -195,6 +205,10 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 			if _, merr := db.Merge(ctx, local, snap2.Path, st.ActorID); merr != nil {
 				return fmt.Errorf("sync: retry merge: %w", merr)
 			}
+			// engine.Pull mutated state.LastCommit to the freshly fetched
+			// commit; that's the actual parent of the next push.
+			parentSnapPath = snap2.Path
+			prePushCommit = eng.State().LastCommit
 			if err := eng.Push(ctx, &engine.Snapshot{Path: dbPath}); err != nil {
 				return fmt.Errorf("sync: retry push: %w", err)
 			}
@@ -220,9 +234,14 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 		"pushed":         nil,
 	}
 	if finalES.LastCommit != prePushCommit {
-		out["pushed"] = map[string]any{
-			"commit": finalES.LastCommit,
-			"parent": prePushCommit,
+		delta, err := db.PushDelta(ctx, local, parentSnapPath)
+		if err != nil {
+			return fmt.Errorf("sync: push delta: %w", err)
+		}
+		out["pushed"] = pushSummary{
+			Commit:     finalES.LastCommit,
+			Parent:     prePushCommit,
+			MergeStats: delta,
 		}
 	}
 	emitJSON(out)
