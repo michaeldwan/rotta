@@ -27,6 +27,7 @@ type Thing struct {
 	Status          string                     `json:"status"`
 	EffectiveStatus string                     `json:"effective_status,omitempty"`
 	Type            string                     `json:"type"`
+	Subtype         string                     `json:"subtype,omitempty"`
 	CreatedAt       string                     `json:"created_at"`
 	UpdatedAt       string                     `json:"updated_at"`
 	UpdatedBy       string                     `json:"updated_by,omitempty"`
@@ -39,6 +40,7 @@ type CreateParams struct {
 	Body       string                     `json:"body"`
 	Status     string                     `json:"status"`
 	Type       string                     `json:"type"`
+	Subtype    string                     `json:"subtype,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message is recorded on the auto-written change row. Not stored on the
 	// thing itself.
@@ -46,21 +48,27 @@ type CreateParams struct {
 }
 
 // UpdateParams: nil fields are not changed. Properties are merged; a JSON null
-// value deletes that key.
+// value deletes that key. Subtype is a pointer so callers can distinguish
+// "leave unchanged" (nil) from "explicitly set" — including an explicit "" set,
+// which is rejected when the row's type requires a subtype.
 type UpdateParams struct {
 	Title      *string                    `json:"title"`
 	Body       *string                    `json:"body"`
 	Status     *string                    `json:"status"`
 	Type       *string                    `json:"type"`
+	Subtype    *string                    `json:"subtype,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message is recorded on the auto-written change row.
 	Message string `json:"message,omitempty"`
 }
 
-// ListParams: Properties filter supports single or multi-value matching.
-// Each key maps to one or more acceptable JSON literals (any-of / OR).
+// ListParams: Type and Subtype route to dedicated columns. Properties filter
+// supports single or multi-value matching; each key maps to one or more
+// acceptable JSON literals (any-of / OR).
 type ListParams struct {
 	Status     []string            `json:"status"`
+	Type       []string            `json:"type,omitempty"`
+	Subtype    []string            `json:"subtype,omitempty"`
 	Properties map[string][]string `json:"properties,omitempty"`
 }
 
@@ -136,17 +144,51 @@ func validateType(s string) error {
 	return nil
 }
 
-// Note kind enum. Notes (type=note) carry an additional compiled property
-// driving their lifecycle: questions follow the standard open→verified→done
-// flow; decisions are immutable records created at status=done.
+// Subtype enum values. Subtype is the per-type discriminator on `things`.
+// Notes (type=note) carry one driving their lifecycle: questions follow the
+// standard open→verified→done flow; decisions are immutable records created
+// at status=done. issue, plan, task have no subtype today.
 const (
-	NoteKindQuestion = "question"
-	NoteKindDecision = "decision"
+	SubtypeQuestion = "question"
+	SubtypeDecision = "decision"
 )
 
-var validNoteKinds = []string{NoteKindQuestion, NoteKindDecision}
+// subtypesByType maps a top-level type to its compiled allowlist of subtypes.
+// Types with no entry (or an empty slice) accept no subtype: a non-empty
+// subtype on such a row is a ValidationError. Types with a non-empty entry
+// require subtype to be one of the listed values.
+var subtypesByType = map[string][]string{
+	ThingTypeNote: {SubtypeQuestion, SubtypeDecision},
+}
 
-var validNoteKindsMsg = oxfordOr(validNoteKinds)
+// validateSubtype enforces the per-type allowlist. Called against the merged
+// (type, subtype) pair after applying any update — same shape as how status
+// validation runs in UpdateThing.
+func validateSubtype(thingType, subtype string) error {
+	allowed := subtypesByType[thingType]
+	if len(allowed) == 0 {
+		if subtype != "" {
+			return &ValidationError{
+				Field:   "subtype",
+				Message: fmt.Sprintf("type %q does not accept a subtype", thingType),
+			}
+		}
+		return nil
+	}
+	if subtype == "" {
+		return &ValidationError{
+			Field:   "subtype",
+			Message: fmt.Sprintf("required for type %q: must be %s", thingType, oxfordOr(allowed)),
+		}
+	}
+	if !slices.Contains(allowed, subtype) {
+		return &ValidationError{
+			Field:   "subtype",
+			Message: fmt.Sprintf("invalid value %q for type %q (must be %s)", subtype, thingType, oxfordOr(allowed)),
+		}
+	}
+	return nil
+}
 
 // deriveScope returns the JSON value to store for properties.scope on a new
 // thing. Caller-supplied scope wins: a string is normalized to a single-element
@@ -198,50 +240,18 @@ func deriveScope(props map[string]json.RawMessage) (json.RawMessage, error) {
 	return b, nil
 }
 
-// mergedProperties applies an UpdateParams-style merge: a JSON null in `delta`
-// removes the key, anything else overwrites. Used to compute the resulting
-// property set for validation before the write lands.
-func mergedProperties(base, delta map[string]json.RawMessage) map[string]json.RawMessage {
-	out := make(map[string]json.RawMessage, len(base)+len(delta))
-	maps.Copy(out, base)
-	for k, v := range delta {
-		if isJSONNull(v) {
-			delete(out, k)
-			continue
-		}
-		out[k] = v
+// rejectKindProperty refuses any `kind` key inside properties at create or
+// update. Kind moved to the compiled `subtype` column; accepting it through
+// properties would silently bypass the per-type allowlist and (post-010)
+// land in a deleted-on-sight property row.
+func rejectKindProperty(props map[string]json.RawMessage) error {
+	if _, ok := props["kind"]; !ok {
+		return nil
 	}
-	return out
-}
-
-// extractNoteKind returns the string kind value for type=note things. It
-// rejects missing, non-string, or out-of-enum values. Returns "" only when
-// type != note (caller decides freeform handling).
-func extractNoteKind(thingType string, props map[string]json.RawMessage) (string, error) {
-	if thingType != ThingTypeNote {
-		return "", nil
+	return &ValidationError{
+		Field:   "properties.kind",
+		Message: "kind must be supplied as top-level subtype field, not properties.kind",
 	}
-	raw, ok := props["kind"]
-	if !ok {
-		return "", &ValidationError{
-			Field:   "properties.kind",
-			Message: fmt.Sprintf("required: must be %s", validNoteKindsMsg),
-		}
-	}
-	var kind string
-	if err := json.Unmarshal(raw, &kind); err != nil {
-		return "", &ValidationError{
-			Field:   "properties.kind",
-			Message: fmt.Sprintf("must be a string (one of %s)", validNoteKindsMsg),
-		}
-	}
-	if !slices.Contains(validNoteKinds, kind) {
-		return "", &ValidationError{
-			Field:   "properties.kind",
-			Message: fmt.Sprintf("invalid value %q (must be %s)", kind, validNoteKindsMsg),
-		}
-	}
-	return kind, nil
 }
 
 func oxfordOr(items []string) string {
@@ -271,22 +281,27 @@ func validateTitle(title string) error {
 	return nil
 }
 
-const thingColumns = "id, title, body, status, type, created_at, updated_at, updated_by"
+const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by"
 
 // thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
 // things as `t`. Keep in lockstep with thingColumns and scanThing.
-const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.created_at, t.updated_at, t.updated_by"
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by"
 
 func scanThing(stmt *sqlite.Stmt) Thing {
+	subtype := ""
+	if stmt.ColumnType(5) != sqlite.TypeNull {
+		subtype = stmt.ColumnText(5)
+	}
 	return Thing{
 		ID:        stmt.ColumnText(0),
 		Title:     stmt.ColumnText(1),
 		Body:      stmt.ColumnText(2),
 		Status:    stmt.ColumnText(3),
 		Type:      stmt.ColumnText(4),
-		CreatedAt: FormatMS(stmt.ColumnInt64(5)),
-		UpdatedAt: FormatMS(stmt.ColumnInt64(6)),
-		UpdatedBy: stmt.ColumnText(7),
+		Subtype:   subtype,
+		CreatedAt: FormatMS(stmt.ColumnInt64(6)),
+		UpdatedAt: FormatMS(stmt.ColumnInt64(7)),
+		UpdatedBy: stmt.ColumnText(8),
 	}
 }
 
@@ -332,21 +347,22 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 			Message: "type must be supplied as top-level field, not properties.type",
 		}
 	}
+	if err := rejectKindProperty(p.Properties); err != nil {
+		return Thing{}, err
+	}
 	if p.Type == "" {
 		return Thing{}, &ValidationError{Field: "type", Message: "required"}
 	}
 	if err := validateType(p.Type); err != nil {
 		return Thing{}, err
 	}
-
-	noteKind, err := extractNoteKind(p.Type, p.Properties)
-	if err != nil {
+	if err := validateSubtype(p.Type, p.Subtype); err != nil {
 		return Thing{}, err
 	}
 
 	status := p.Status
 	switch {
-	case status == "" && noteKind == NoteKindDecision:
+	case status == "" && p.Subtype == SubtypeDecision:
 		status = "done"
 	case status == "":
 		status = "open"
@@ -354,10 +370,10 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		if err := validateStatus(status); err != nil {
 			return Thing{}, err
 		}
-		if noteKind == NoteKindDecision && status != "done" {
+		if p.Subtype == SubtypeDecision && status != "done" {
 			return Thing{}, &ValidationError{
 				Field:   "status",
-				Message: "kind=decision notes must be created at status=done",
+				Message: "subtype=decision notes must be created at status=done",
 			}
 		}
 	}
@@ -392,10 +408,15 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		UpdatedBy: actor,
 	}
 
+	thing.Subtype = p.Subtype
+	var subtypeArg any
+	if p.Subtype != "" {
+		subtypeArg = p.Subtype
+	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, nowMs, nowMs, actor,
+			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor,
 		); err != nil {
 			return err
 		}
@@ -520,7 +541,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	}
 
 	statusPlaceholders := make([]string, len(p.Status))
-	argCap := len(p.Status) + len(p.Properties) // one key per property
+	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties)
 	for _, vals := range p.Properties {
 		argCap += len(vals)
 	}
@@ -534,6 +555,26 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	q.WriteString("SELECT " + thingColumns + " FROM things WHERE status IN (")
 	q.WriteString(strings.Join(statusPlaceholders, ", "))
 	q.WriteString(")")
+	if len(p.Type) > 0 {
+		ph := make([]string, len(p.Type))
+		for i, t := range p.Type {
+			ph[i] = "?"
+			args = append(args, t)
+		}
+		q.WriteString(" AND type IN (")
+		q.WriteString(strings.Join(ph, ", "))
+		q.WriteString(")")
+	}
+	if len(p.Subtype) > 0 {
+		ph := make([]string, len(p.Subtype))
+		for i, s := range p.Subtype {
+			ph[i] = "?"
+			args = append(args, s)
+		}
+		q.WriteString(" AND subtype IN (")
+		q.WriteString(strings.Join(ph, ", "))
+		q.WriteString(")")
+	}
 	for k, vals := range p.Properties {
 		args = append(args, k)
 		valPh := make([]string, len(vals))
@@ -569,7 +610,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 
 // UpdateThing applies a partial update and returns the full thing after.
 func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, error) {
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Properties == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Properties == nil {
 		return Thing{}, &EmptyUpdateError{}
 	}
 
@@ -594,6 +635,10 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		}
 	}
 
+	if err := rejectKindProperty(p.Properties); err != nil {
+		return Thing{}, err
+	}
+
 	actor := provenance.CurrentActor()
 	err := WithTx(conn, func() error {
 		before, err := GetThing(conn, thingID)
@@ -605,22 +650,22 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		if p.Type != nil {
 			resultType = *p.Type
 		}
-		if resultType == ThingTypeNote {
-			merged := mergedProperties(before.Properties, p.Properties)
-			noteKind, err := extractNoteKind(resultType, merged)
-			if err != nil {
-				return err
+		resultSubtype := before.Subtype
+		if p.Subtype != nil {
+			resultSubtype = *p.Subtype
+		}
+		if err := validateSubtype(resultType, resultSubtype); err != nil {
+			return err
+		}
+		if resultSubtype == SubtypeDecision {
+			resultStatus := before.Status
+			if p.Status != nil {
+				resultStatus = *p.Status
 			}
-			if noteKind == NoteKindDecision {
-				resultStatus := before.Status
-				if p.Status != nil {
-					resultStatus = *p.Status
-				}
-				if resultStatus != "done" {
-					return &ValidationError{
-						Field:   "status",
-						Message: "kind=decision notes must be at status=done",
-					}
+			if resultStatus != "done" {
+				return &ValidationError{
+					Field:   "status",
+					Message: "subtype=decision notes must be at status=done",
 				}
 			}
 		}
@@ -642,6 +687,14 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		if p.Type != nil {
 			sets = append(sets, "type = ?")
 			args = append(args, *p.Type)
+		}
+		if p.Subtype != nil {
+			sets = append(sets, "subtype = ?")
+			if *p.Subtype == "" {
+				args = append(args, nil)
+			} else {
+				args = append(args, *p.Subtype)
+			}
 		}
 		sets = append(sets, "updated_at = ?", "updated_by = ?")
 		args = append(args, time.Now().UnixMilli(), actor, thingID)

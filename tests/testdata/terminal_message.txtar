@@ -40,11 +40,11 @@ stdout '"status":"canceled"'
 # --- Create path ---
 
 # Decision-style note that lands directly at done — no message → rejected.
-! things new --body '{"title":"decision","type":"note","status":"done","properties":{"kind":"decision"}}'
+! things new --body '{"title":"decision","type":"note","status":"done","subtype":"decision"}'
 stdout 'required for terminal status'
 
 # With message → succeeds.
-things new --body '{"title":"decision","type":"note","status":"done","properties":{"kind":"decision"}}' --message 'chose X over Y'
+things new --body '{"title":"decision","type":"note","status":"done","subtype":"decision"}' --message 'chose X over Y'
 stdout '"status":"done"'
 
 # Whitespace-only message is treated as empty.

@@ -82,20 +82,26 @@ Conventions:
   - Unknown top-level JSON keys are rejected. Typos like {"tite":"x"} or {"priorty":"high"} fail loudly instead of being silently dropped. (Property keys inside "properties" are free-form.)
   - Titles must not contain control characters (tabs, newlines, null bytes, etc.). Bodies are unrestricted.
 
+Subtype (compiled per-type discriminator):
+  - 'subtype' is a top-level field, validated against a per-type allowlist.
+    Today only type=note declares subtypes: {question, decision}. issue,
+    plan, and task accept no subtype. Supplying one on those types — or
+    supplying 'kind' via properties on any type — is rejected.
+
 Notes (type=note):
   - Notes are things with type=note. They live alongside work, linked via
     addresses / child_of / relates_to, and surface in 'things log <id>'.
-  - Notes carry a "kind" property (required): question | decision.
-      kind=question — lifecycle open → verified → done. verified = "proposed
+  - Notes require subtype (question | decision):
+      subtype=question — lifecycle open → verified → done. verified = "proposed
         answer pending confirmation"; done = "answered".
-      kind=decision — created directly at status=done as a permanent record.
+      subtype=decision — created directly at status=done as a permanent record.
         Requires a message at create (terminal-status rule).
   - Other categorizations (friction, win, observation, ...) live as freeform
     properties, e.g. properties.tags=["friction"].
   - Create a question:
-      things new --body '{"title":"...","type":"note","properties":{"kind":"question"}}'
+      things new --body '{"title":"...","type":"note","subtype":"question"}'
   - Create a decision (terminal at create, message required):
-      things new --message "..." --body '{"title":"...","type":"note","status":"done","properties":{"kind":"decision"}}'
+      things new --message "..." --body '{"title":"...","type":"note","status":"done","subtype":"decision"}'
 
 things ready:
   - Returns roots whose subtree contains at least one actionable descendant,

@@ -44,7 +44,7 @@ type Meta struct {
 
 // rowKey lists fields in the canonical wire order for a table. Lock these in.
 var (
-	thingsKeys     = []string{"id", "updated_at", "updated_by", "title", "body", "status", "type", "created_at"}
+	thingsKeys     = []string{"id", "updated_at", "updated_by", "title", "body", "status", "type", "subtype", "created_at"}
 	propertiesKeys = []string{"thing_id", "key", "updated_at", "updated_by", "deleted_at", "deleted_by", "value"}
 	edgesKeys      = []string{"source_id", "target_id", "type", "updated_at", "updated_by", "deleted_at", "deleted_by", "reason", "created_at", "created_by"}
 	changesKeys    = []string{"id", "created_at", "subject_kind", "thing_id", "edge_source_id", "edge_target_id", "edge_type", "actor", "op", "diff", "message", "context"}
@@ -68,7 +68,7 @@ func Export(ctx context.Context, database *db.DB, actorID, exportedAt string) (*
 
 	var f Files
 	if f.Things, err = exportTable(conn,
-		`SELECT id, title, body, status, type, created_at, updated_at, updated_by FROM things ORDER BY id`,
+		`SELECT id, title, body, status, type, subtype, created_at, updated_at, updated_by FROM things ORDER BY id`,
 		thingsKeys, scanThingsRow); err != nil {
 		return nil, fmt.Errorf("export things: %w", err)
 	}
@@ -199,9 +199,10 @@ func scanThingsRow(stmt *sqlite.Stmt) map[string]any {
 		"body":       stmt.ColumnText(2),
 		"status":     stmt.ColumnText(3),
 		"type":       stmt.ColumnText(4),
-		"created_at": db.FormatMS(stmt.ColumnInt64(5)),
-		"updated_at": db.FormatMS(stmt.ColumnInt64(6)),
-		"updated_by": stmt.ColumnText(7),
+		"subtype":    textOrNil(stmt, 5),
+		"created_at": db.FormatMS(stmt.ColumnInt64(6)),
+		"updated_at": db.FormatMS(stmt.ColumnInt64(7)),
+		"updated_by": stmt.ColumnText(8),
 	}
 }
 
@@ -404,10 +405,18 @@ func insertThingRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {
 	if thingType == "" {
 		thingType = db.ThingTypeTask
 	}
+	// subtype is nullable: omit-on-wire ↔ NULL in the column.
+	var subtypeArg any
+	if raw, ok := row["subtype"]; ok && string(raw) != "null" {
+		var s string
+		if err := json.Unmarshal(raw, &s); err == nil && s != "" {
+			subtypeArg = s
+		}
+	}
 	return db.Exec(conn,
-		"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		strField(row, "id"), strField(row, "title"), strField(row, "body"),
-		strField(row, "status"), thingType, createdMs, updatedMs, strField(row, "updated_by"))
+		strField(row, "status"), thingType, subtypeArg, createdMs, updatedMs, strField(row, "updated_by"))
 }
 
 func insertPropertyRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {

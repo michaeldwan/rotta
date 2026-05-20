@@ -13,8 +13,8 @@ stdout 'actor:      test-actor'
 
 # Vocabulary documented for the four-type spine.
 stdout 'type=note'
-stdout 'kind=question'
-stdout 'kind=decision'
+stdout 'subtype=question'
+stdout 'subtype=decision'
 stdout 'addresses'
 stdout 'addressed_by'
 stdout 'verified'

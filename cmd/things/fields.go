@@ -18,6 +18,7 @@ var thingAllowed = fieldselect.AllowSet{
 		"status":           true,
 		"effective_status": true,
 		"type":             true,
+		"subtype":          true,
 		"created_at":       true,
 		"updated_at":       true,
 		"updated_by":       true,
@@ -35,7 +36,7 @@ var (
 	// from. Per-command defaults extend it with their synthetic fields.
 	// effective_status is not in base because tree currently doesn't attach
 	// it on child nodes; list and ready opt in explicitly.
-	baseDefaults  = []string{"id", "title", "status", "type", "properties.priority", "properties.area"}
+	baseDefaults  = []string{"id", "title", "status", "type", "subtype", "properties.priority", "properties.area"}
 	listDefaults  = fieldselect.Paths(append(append([]string{}, baseDefaults...), "effective_status")...)
 	readyDefaults = fieldselect.Paths(append(append([]string{}, baseDefaults...), "effective_status", "unblocks")...)
 	treeDefaults  = fieldselect.Paths(append(append([]string{}, baseDefaults...), "children")...)
@@ -72,7 +73,7 @@ func toJSONMap(v any) (map[string]any, error) {
 // canonicalKeyOrder fixes the top-level key order on output so id/title land
 // first when an agent scans NDJSON. Keys not listed sort alphabetically after.
 var canonicalKeyOrder = []string{
-	"id", "title", "status", "effective_status", "type", "body",
+	"id", "title", "status", "effective_status", "type", "subtype", "body",
 	"properties", "edges",
 	"created_at", "updated_at", "updated_by",
 	"unblocks", "children",
@@ -80,7 +81,7 @@ var canonicalKeyOrder = []string{
 	// log entries
 	"kind", "created_by", "op", "subject_kind",
 	"thing_id", "edge_source_id", "edge_target_id", "edge_type",
-	"message", "note_kind", "note_status", "note_title", "note_body",
+	"message", "note_subtype", "note_status", "note_title", "note_body",
 	"diff", "context",
 }
 

@@ -153,5 +153,59 @@ func TestCodecValueIsRawJSON(t *testing.T) {
 	}
 }
 
-// helper: avoid unused import warning when sqlite imported indirectly
-var _ = sqlite.TypeNull
+// TestCodecSubtypeRoundTrip exercises the nullable subtype column: a row
+// without subtype omits the key on the wire; a row with subtype carries it
+// through export → import → re-export.
+func TestCodecSubtypeRoundTrip(t *testing.T) {
+	src := openTestDB(t, "src.db")
+	conn, err := src.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("Conn: %v", err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}); err != nil {
+			t.Fatalf("exec %q: %v", q, err)
+		}
+	}
+	exec("INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES ('01n', 'q?', '', 'open', 'note', 'question', 1000, 1500, '01actor-a')")
+	exec("INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES ('01t', 't',  '', 'open', 'task', NULL,       1000, 1500, '01actor-a')")
+	src.Put(conn)
+
+	files, err := Export(context.Background(), src, "01actor-a", "2026-05-15T20:00:00.000Z")
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if !bytes.Contains(files.Things, []byte(`"subtype":"question"`)) {
+		t.Errorf("expected subtype on note row; got:\n%s", files.Things)
+	}
+	// Task row has NULL subtype — key must be omitted.
+	for _, line := range bytes.Split(files.Things, []byte{'\n'}) {
+		if bytes.Contains(line, []byte(`"id":"01t"`)) && bytes.Contains(line, []byte(`"subtype"`)) {
+			t.Errorf("task row should omit subtype key: %s", line)
+		}
+	}
+
+	dst := openTestDB(t, "dst.db")
+	if err := Import(context.Background(), dst, files); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	dconn, err := dst.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("Conn: %v", err)
+	}
+	defer dst.Put(dconn)
+	var got string
+	err = sqlitex.ExecuteTransient(dconn,
+		"SELECT subtype FROM things WHERE id = '01n'",
+		&sqlitex.ExecOptions{ResultFunc: func(stmt *sqlite.Stmt) error {
+			got = stmt.ColumnText(0)
+			return nil
+		}})
+	if err != nil {
+		t.Fatalf("select: %v", err)
+	}
+	if got != "question" {
+		t.Errorf("post-import subtype = %q, want question", got)
+	}
+}

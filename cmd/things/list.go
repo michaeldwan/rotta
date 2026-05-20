@@ -10,7 +10,7 @@ import (
 )
 
 type ListCmd struct {
-	Filter string `help:"JSON filter: {\"status\": \"open\", \"properties\": {\"type\": \"plan\"}}" optional:""`
+	Filter string `help:"JSON filter: {\"status\": \"open\", \"type\": [\"plan\"], \"subtype\": [\"question\"], \"properties\": {\"priority\": \"high\"}}" optional:""`
 	Fields string `help:"Comma-separated dotted paths to project, or 'all' for full shape. Default is a compact set."`
 }
 
@@ -76,23 +76,48 @@ func parsePropertyFilter(key string, raw json.RawMessage) ([]string, error) {
 func parseListJSON(raw string, params *db.ListParams) error {
 	var parsed struct {
 		Status     json.RawMessage            `json:"status"`
+		Type       json.RawMessage            `json:"type"`
+		Subtype    json.RawMessage            `json:"subtype"`
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
 	if err := strictDecode([]byte(raw), &parsed); err != nil {
 		return err
 	}
 
-	if parsed.Status != nil {
+	parseStringOrArray := func(field string, raw json.RawMessage) ([]string, error) {
 		var single string
-		if err := json.Unmarshal(parsed.Status, &single); err == nil {
-			params.Status = []string{single}
-		} else {
-			var multiple []string
-			if err := json.Unmarshal(parsed.Status, &multiple); err != nil {
-				return &thingserr.ValidationError{Field: "status", Message: "must be a string or array of strings"}
-			}
-			params.Status = multiple
+		if err := json.Unmarshal(raw, &single); err == nil {
+			return []string{single}, nil
 		}
+		var multiple []string
+		if err := json.Unmarshal(raw, &multiple); err != nil {
+			return nil, &thingserr.ValidationError{Field: field, Message: "must be a string or array of strings"}
+		}
+		return multiple, nil
+	}
+
+	if parsed.Status != nil {
+		vals, err := parseStringOrArray("status", parsed.Status)
+		if err != nil {
+			return err
+		}
+		params.Status = vals
+	}
+
+	if parsed.Type != nil {
+		vals, err := parseStringOrArray("type", parsed.Type)
+		if err != nil {
+			return err
+		}
+		params.Type = vals
+	}
+
+	if parsed.Subtype != nil {
+		vals, err := parseStringOrArray("subtype", parsed.Subtype)
+		if err != nil {
+			return err
+		}
+		params.Subtype = vals
 	}
 
 	if len(parsed.Properties) > 0 {

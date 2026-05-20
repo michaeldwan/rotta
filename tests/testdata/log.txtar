@@ -10,7 +10,7 @@ things update $PLAN --body '{"title":"P v2"}'
 things-id TASK new --body '{"title":"t","type":"task"}'
 things link $TASK $PLAN --body '{"type":"child_of"}'
 
-things-id Q new --body '{"title":"why?","type":"note","properties":{"kind":"question"}}'
+things-id Q new --body '{"title":"why?","type":"note","subtype":"question"}'
 things link $Q $PLAN --body '{"type":"addresses"}'
 things link $Q $PLAN --body '{"type":"relates_to"}'
 
@@ -28,8 +28,8 @@ stdout '"op":"link"'
 # Non-note child task does NOT surface as a kind:note row.
 ! stdout '"kind":"note","id":"'$TASK'"'
 
-# Question note surfaces with its kind and status.
-stdout '"note_kind":"question"'
+# Question note surfaces with its subtype and status.
+stdout '"note_subtype":"question"'
 stdout '"note_status":"open"'
 
 # Default projection omits diff/context/body.

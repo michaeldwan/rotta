@@ -33,10 +33,10 @@ type LogEntry struct {
 	Diff         json.RawMessage `json:"diff,omitempty"`
 	Context      json.RawMessage `json:"context,omitempty"`
 
-	NoteKind   string `json:"note_kind,omitempty"`
-	NoteStatus string `json:"note_status,omitempty"`
-	NoteTitle  string `json:"note_title,omitempty"`
-	NoteBody   string `json:"note_body,omitempty"`
+	NoteSubtype string `json:"note_subtype,omitempty"`
+	NoteStatus  string `json:"note_status,omitempty"`
+	NoteTitle   string `json:"note_title,omitempty"`
+	NoteBody    string `json:"note_body,omitempty"`
 }
 
 // GetLog returns the merged chronological log for thingID:
@@ -97,17 +97,14 @@ func GetLog(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 	const q = `
 		SELECT DISTINCT
-			t.id, t.title, t.body, t.status, t.created_at,
-			COALESCE(c.actor, ''), COALESCE(c.message, ''),
-			COALESCE(p.value, '')
+			t.id, t.title, t.body, t.status, t.subtype, t.created_at,
+			COALESCE(c.actor, ''), COALESCE(c.message, '')
 		FROM things t
 		JOIN edges e
 		  ON ((e.source_id = t.id AND e.target_id = ?)
 		   OR (e.target_id = t.id AND e.source_id = ?))
 		LEFT JOIN changes c
 		  ON c.thing_id = t.id AND c.op = ?
-		LEFT JOIN properties p
-		  ON p.thing_id = t.id AND p.key = 'kind' AND p.deleted_at IS NULL
 		WHERE t.type = ?
 		  AND e.type IN ('addresses', 'child_of', 'relates_to')
 		  AND e.deleted_at IS NULL
@@ -115,22 +112,20 @@ func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 
 	var entries []LogEntry
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
-		entry := LogEntry{
-			Kind:       LogEntryKindNote,
-			ID:         stmt.ColumnText(0),
-			NoteTitle:  stmt.ColumnText(1),
-			NoteBody:   stmt.ColumnText(2),
-			NoteStatus: stmt.ColumnText(3),
-			CreatedAt:  FormatMS(stmt.ColumnInt64(4)),
-			CreatedBy:  stmt.ColumnText(5),
-			Message:    stmt.ColumnText(6),
+		subtype := ""
+		if stmt.ColumnType(4) != sqlite.TypeNull {
+			subtype = stmt.ColumnText(4)
 		}
-		if raw := stmt.ColumnText(7); raw != "" {
-			var k string
-			if err := json.Unmarshal([]byte(raw), &k); err != nil {
-				return fmt.Errorf("note %s kind property: %w", entry.ID, err)
-			}
-			entry.NoteKind = k
+		entry := LogEntry{
+			Kind:        LogEntryKindNote,
+			ID:          stmt.ColumnText(0),
+			NoteTitle:   stmt.ColumnText(1),
+			NoteBody:    stmt.ColumnText(2),
+			NoteStatus:  stmt.ColumnText(3),
+			NoteSubtype: subtype,
+			CreatedAt:   FormatMS(stmt.ColumnInt64(5)),
+			CreatedBy:   stmt.ColumnText(6),
+			Message:     stmt.ColumnText(7),
 		}
 		entries = append(entries, entry)
 		return nil

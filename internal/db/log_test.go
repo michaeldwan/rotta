@@ -1,7 +1,6 @@
 package db
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -44,7 +43,7 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	note, err := CreateThing(conn, CreateParams{
 		Title:      "why?",
 		Type:       ThingTypeNote,
-		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+		Subtype: SubtypeQuestion,
 	})
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, note.ID, plan.ID, CreateEdgeParams{Type: "addresses"})
@@ -56,8 +55,8 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	decision, err := CreateThing(conn, CreateParams{
 		Title:      "chose X",
 		Type:       ThingTypeNote,
-		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"decision"`)},
-		Message:    "rationale",
+		Subtype: SubtypeDecision,
+		Message: "rationale",
 	})
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, decision.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
@@ -92,10 +91,10 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	for _, e := range noteEntries {
 		byID[e.ID] = e
 	}
-	assert.Equal(t, NoteKindDecision, byID[decision.ID].NoteKind)
+	assert.Equal(t, SubtypeDecision, byID[decision.ID].NoteSubtype)
 	assert.Equal(t, "done", byID[decision.ID].NoteStatus)
 	assert.Equal(t, "rationale", byID[decision.ID].Message)
-	assert.Equal(t, NoteKindQuestion, byID[note.ID].NoteKind)
+	assert.Equal(t, SubtypeQuestion, byID[note.ID].NoteSubtype)
 	assert.Equal(t, "open", byID[note.ID].NoteStatus)
 
 	var ops []string
@@ -127,7 +126,7 @@ func TestGetLogNoteDirectionAgnostic(t *testing.T) {
 	note, err := CreateThing(conn, CreateParams{
 		Title:      "n",
 		Type:       ThingTypeNote,
-		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
+		Subtype: SubtypeQuestion,
 	})
 	require.NoError(t, err)
 

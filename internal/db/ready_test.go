@@ -1,7 +1,6 @@
 package db
 
 import (
-	"encoding/json"
 	"slices"
 	"testing"
 
@@ -421,10 +420,8 @@ func TestReadyDecisionNoteExcluded(t *testing.T) {
 		Title:   "decided X",
 		Body:    "we picked X",
 		Status:  "done",
+		Subtype: SubtypeDecision,
 		Message: "decision recorded",
-		Properties: map[string]json.RawMessage{
-			"kind": json.RawMessage(`"decision"`),
-		},
 	})
 	if err != nil {
 		t.Fatalf("create decision: %v", err)
@@ -447,12 +444,10 @@ func TestReadyOpenQuestionIncluded(t *testing.T) {
 	// output when it has a body (i.e., is not unscoped).
 	_, conn := connForTest(t)
 	q, err := CreateThing(conn, CreateParams{
-		Type:  ThingTypeNote,
-		Title: "what about Y?",
-		Body:  "open question awaiting answer",
-		Properties: map[string]json.RawMessage{
-			"kind": json.RawMessage(`"question"`),
-		},
+		Type:    ThingTypeNote,
+		Title:   "what about Y?",
+		Body:    "open question awaiting answer",
+		Subtype: SubtypeQuestion,
 	})
 	if err != nil {
 		t.Fatalf("create question: %v", err)

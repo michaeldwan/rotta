@@ -1292,3 +1292,32 @@ Why this matters: promoting `type` to top-level was meant to make it the structu
 Concretely useful pattern: docs-only diff, agents are cheap and fast, the synthesis step actually surfaced a real Done-when violation (kind-required) rather than just stylistic nits. The voice pass also caught a TOP-LEVEL all-caps shout I wrote without thinking. The tests pass caught the stale skill prose, which is the highest-leverage find — those skills get loaded into every plan-authoring session.
 
 This is the second time in a few sessions where the parallel-review fan-out paid out clearly on a small change. Worth defending as a habit: even on "obvious" doc work, the cost-to-value on three parallel critics is good when one of them is checking the diff against the ticket's success criteria. The signal isn't "did I write nice prose" — it's "did I cover the contract."
+
+## 2026-05-20 — Win: plan body as canonical spec actually paid out, end-to-end
+
+Picked up `01ks1v7r20` cold and implemented it without re-asking a single decision. The plan body's "Review findings addressed" section pre-resolved five things I would otherwise have stopped on:
+
+- `UpdateParams.Subtype` clear semantics: `nil` vs `*""` vs allowlist-empty no-op. Locked.
+- Sync replay of deleted property rows from pre-010 peers: acceptable as orphan data for v1.
+- Backfill safety guard (the one we couldn't actually do — see friction below).
+- `changes` table still references deleted `properties.kind` writes: append-only audit log, leave them.
+- `TEXT NULL` storage divergence from migration 004's `NOT NULL DEFAULT`: deliberate, justified.
+
+The contrast: each of those is the kind of "should I ask?" friction point that without the spec would have been a stop-and-clarify cycle. Five of them on one task is roughly five round-trips saved. The "Done when" + "Success criteria" sections then served directly as my self-review checklist — I walked the 10 criteria at the end of the session as audit, not as discovery. Spec authoring is what makes the implementation step boring, and boring is good.
+
+The plan-authoring + plan-review skill stack delivered the artifact this workflow exists for. Defend it.
+
+## 2026-05-20 — Friction: plan-review missed that SQLite RAISE() can't run outside a trigger
+
+Plan body §"Review findings addressed" item 3 prescribed an exact SQL guard:
+
+```
+SELECT RAISE(ABORT, 'subtype backfill incomplete: type=note rows with NULL subtype')
+FROM things WHERE type='note' AND subtype IS NULL LIMIT 1;
+```
+
+That doesn't work. SQLite restricts `RAISE()` to trigger bodies — the migration fails with `SQL logic error: RAISE() may only be used within a trigger-program` the first time it runs. The fix is non-trivial (workarounds are all hacks: temp triggers + probe inserts, division-by-zero tricks, etc.), so I dropped the guard and documented the choice in the migration comment.
+
+Two signals here. (1) Plan-review should validate SQL snippets it recommends — at least round-trip them through sqlite3 once. Otherwise we're shipping plans that look executable but aren't. (2) The cost wasn't catastrophic because I caught it on first test run, but a less-vigilant agent might have copy-pasted the SQL into a real migration and shipped a broken release. Plan body that prescribes specific code is load-bearing in a way prose-only plans aren't; the verification bar should be higher.
+
+Not a `things` bug exactly — it's a plan-authoring/review workflow bug. But the workflow is part of `things`. Worth surfacing.

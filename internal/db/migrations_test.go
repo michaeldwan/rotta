@@ -203,18 +203,25 @@ func TestMigration004TypeColumn(t *testing.T) {
 	pool.Close()
 
 	// Apply migrations up to 004 only — this test verifies post-004,
-	// pre-backfill state. The backfill itself lives in 008 and has its own test.
-	upTo004 := []string{
+	// pre-backfill state. The backfill itself lives in 008 and has its own
+	// test. Migration 009 (subtype column) is included because Go-level
+	// query helpers reference t.subtype unconditionally; including 009
+	// adds the column without disturbing the type-column assertions.
+	upTo := []string{
 		read("001_initial_schema.sql"),
 		read("002_sync_foundations.sql"),
 		read("003_changes.sql"),
 		read("004_types.sql"),
+		read("005_status_addresses.sql"),
+		read("006_facets.sql"),
+		read("007_scope_backfill.sql"),
+		read("009_subtype.sql"),
 	}
-	upTo004Opts := make([]*sqlitemigration.MigrationOptions, len(upTo004))
-	upTo004Opts[1] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
+	upToOpts := make([]*sqlitemigration.MigrationOptions, len(upTo))
+	upToOpts[1] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
 	pool = sqlitemigration.NewPool(path, sqlitemigration.Schema{
-		Migrations:       upTo004,
-		MigrationOptions: upTo004Opts,
+		Migrations:       upTo,
+		MigrationOptions: upToOpts,
 	}, sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
 	defer pool.Close()
 	conn, err = pool.Get(ctx)
@@ -385,16 +392,16 @@ func TestMigration008BackfillTypes(t *testing.T) {
 		}))
 	assert.Zero(t, bad, "all rows should have valid type")
 
-	// properties.type rows are preserved.
+	// Migration 010 deletes all properties.type rows after backfill — the
+	// data lives on things.type now. Both live and tombstoned rows go.
 	var propCount int
 	require.NoError(t, QueryRow(conn,
-		"SELECT COUNT(*) FROM properties WHERE key = 'type' AND deleted_at IS NULL",
+		"SELECT COUNT(*) FROM properties WHERE key = 'type'",
 		func(stmt *sqlite.Stmt) error {
 			propCount = int(stmt.ColumnInt64(0))
 			return nil
 		}))
-	// 4 enum-valid Branch 1 rows + explicit-task-parent + garbage-prop = 6 live type props.
-	assert.Equal(t, 6, propCount, "properties.type rows are preserved")
+	assert.Zero(t, propCount, "properties.type rows are deleted by migration 010")
 }
 
 // TestMigration006Facets opens at schema 005, populates a thing + property +

@@ -463,7 +463,16 @@ Start small. Add when earned.
 - `priority` — small ordered set: `high`, `normal`, `low`
 - `area` — coarse grouping (declared as a facet; see `things facets`)
 - `tags` — multi-valued classifier
-- `kind` — on `type=note` only: `question | decision` (validated at the Go layer; lives in properties pending promotion to a sparse column)
+(Subtype moved off properties — see "Subtype" below.)
+
+### Subtype
+
+`subtype` is a sparse top-level column on `things`, validated against a compiled per-type allowlist:
+
+- `note` requires one of `question | decision`. `question` follows `open → verified → done`; `decision` is created at `done` with a message.
+- `issue`, `plan`, `task` have an empty allowlist — `subtype` must be `NULL`.
+
+New top-level types can declare their own allowlist as a one-line addition (`subtypesByType[ThingTypeIssue] = []string{...}`) without a migration.
 
 ### Edge types
 

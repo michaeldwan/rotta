@@ -36,8 +36,8 @@ things link $A $MID --body '{"type":"child_of"}'
 things link $B $MID --body '{"type":"child_of"}'
 
 # decision note (done) and open question (must appear).
-things-id DECISION new --body '{"title":"decided","body":"we picked X","type":"note","properties":{"kind":"decision"}}' --message 'recorded'
-things-id QUESTION new --body '{"title":"open-q","body":"what about Y?","type":"note","properties":{"kind":"question"}}'
+things-id DECISION new --body '{"title":"decided","body":"we picked X","type":"note","subtype":"decision"}' --message 'recorded'
+things-id QUESTION new --body '{"title":"open-q","body":"what about Y?","type":"note","subtype":"question"}'
 things link $DECISION $PLAN --body '{"type":"child_of"}'
 things link $QUESTION $PLAN --body '{"type":"child_of"}'
 

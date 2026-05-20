@@ -15,6 +15,9 @@ func buildCreateDiff(t Thing, props map[string]json.RawMessage) json.RawMessage 
 		"status": oldNew(nil, jsonString(t.Status)),
 		"type":   oldNew(nil, jsonString(t.Type)),
 	}
+	if t.Subtype != "" {
+		fields["subtype"] = oldNew(nil, jsonString(t.Subtype))
+	}
 	out := map[string]any{"fields": fields}
 	propsDiff := map[string]any{}
 	for k, v := range props {
@@ -49,6 +52,16 @@ func buildUpdateDiff(before Thing, p UpdateParams) json.RawMessage {
 	}
 	if p.Type != nil && *p.Type != before.Type {
 		fields["type"] = oldNew(jsonString(before.Type), jsonString(*p.Type))
+	}
+	if p.Subtype != nil && *p.Subtype != before.Subtype {
+		var oldV, newV any
+		if before.Subtype != "" {
+			oldV = jsonString(before.Subtype)
+		}
+		if *p.Subtype != "" {
+			newV = jsonString(*p.Subtype)
+		}
+		fields["subtype"] = oldNew(oldV, newV)
 	}
 
 	propsDiff := map[string]any{}

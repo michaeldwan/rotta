@@ -1,4 +1,4 @@
-# Note kind validation and lifecycle rules (T7).
+# Subtype validation and lifecycle rules for type=note.
 
 env THINGS_ACTOR=tester
 env AI_AGENT=
@@ -6,40 +6,44 @@ env CLAUDECODE=
 
 # --- Create-side rules ---
 
-# type=note without kind is rejected.
+# type=note without subtype is rejected.
 ! things new --body '{"title":"n","type":"note"}'
-stdout '"field":"properties.kind"'
+stdout '"field":"subtype"'
 stdout 'must be question or decision'
 
-# Invalid kind value is rejected.
-! things new --body '{"title":"n","type":"note","properties":{"kind":"frob"}}'
-stdout '"field":"properties.kind"'
+# Invalid subtype value is rejected.
+! things new --body '{"title":"n","type":"note","subtype":"frob"}'
+stdout '"field":"subtype"'
 
-# Non-note things can carry a freeform kind property without constraint.
-things new --body '{"title":"x","type":"task","properties":{"kind":"whatever"}}'
-stdout '"type":"task"'
-stdout '"kind":"whatever"'
+# Non-note types must not carry a subtype.
+! things new --body '{"title":"x","type":"task","subtype":"bug"}'
+stdout '"field":"subtype"'
+stdout 'task'
+
+# Supplying kind via properties is rejected — kind moved to top-level subtype.
+! things new --body '{"title":"n","type":"note","properties":{"kind":"question"}}'
+stdout '"field":"properties.kind"'
+stdout 'subtype'
 
 # A question note lands at status=open by default.
-things-id Q new --body '{"title":"why?","type":"note","properties":{"kind":"question"}}'
+things-id Q new --body '{"title":"why?","type":"note","subtype":"question"}'
 things show $Q
 stdout '"status":"open"'
-stdout '"kind":"question"'
+stdout '"subtype":"question"'
 
 # A decision note with no status defaults to status=done and requires a message.
-! things new --body '{"title":"d","type":"note","properties":{"kind":"decision"}}'
+! things new --body '{"title":"d","type":"note","subtype":"decision"}'
 stdout '"field":"message"'
 
 # Decision with --message succeeds and lands at done.
-things-id D new --body '{"title":"d","type":"note","properties":{"kind":"decision"}}' --message 'chose X'
+things-id D new --body '{"title":"d","type":"note","subtype":"decision"}' --message 'chose X'
 things show $D
 stdout '"status":"done"'
-stdout '"kind":"decision"'
+stdout '"subtype":"decision"'
 
 # Decision created with an explicit non-done status is rejected.
-! things new --body '{"title":"d2","type":"note","status":"open","properties":{"kind":"decision"}}'
+! things new --body '{"title":"d2","type":"note","status":"open","subtype":"decision"}'
 stdout 'decision'
-stdout 'status=done'
 
 # --- Question lifecycle: open → verified → done ---
 
@@ -51,14 +55,22 @@ stdout '"status":"done"'
 
 # --- Update-side rules ---
 
-# Setting kind to a bogus value on an existing note is rejected.
-things-id Q2 new --body '{"title":"q2","type":"note","properties":{"kind":"question"}}'
-! things update $Q2 --body '{"properties":{"kind":"frob"}}'
-stdout '"field":"properties.kind"'
+# Setting subtype to a bogus value on an existing note is rejected.
+things-id Q2 new --body '{"title":"q2","type":"note","subtype":"question"}'
+! things update $Q2 --body '{"subtype":"frob"}'
+stdout '"field":"subtype"'
 
-# Promoting a task to a note requires kind in the same update.
+# Promoting a task to a note requires subtype in the same update.
 things-id T new --body '{"title":"t","type":"task"}'
 ! things update $T --body '{"type":"note"}'
-stdout '"field":"properties.kind"'
-things update $T --body '{"type":"note","properties":{"kind":"question"}}'
+stdout '"field":"subtype"'
+things update $T --body '{"type":"note","subtype":"question"}'
+stdout '"type":"note"'
+
+# Filter by subtype routes through the column.
+things list --filter '{"subtype":["question"]}'
+stdout '"subtype":"question"'
+
+# Filter by type also routes through the column.
+things list --filter '{"type":["note"]}'
 stdout '"type":"note"'

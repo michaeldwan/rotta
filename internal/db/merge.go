@@ -126,8 +126,8 @@ func mergeThings(conn *sqlite.Conn) (TableStats, error) {
 	}
 
 	upsert := `
-		INSERT INTO main.things (id, title, body, status, type, created_at, updated_at, updated_by)
-		SELECT r.id, r.title, r.body, r.status, r.type, r.created_at, r.updated_at, r.updated_by
+		INSERT INTO main.things (id, title, body, status, type, subtype, created_at, updated_at, updated_by)
+		SELECT r.id, r.title, r.body, r.status, r.type, r.subtype, r.created_at, r.updated_at, r.updated_by
 		FROM remote.things r
 		LEFT JOIN main.things l ON l.id = r.id
 		WHERE ` + thingsWinPredicate + `
@@ -136,6 +136,7 @@ func mergeThings(conn *sqlite.Conn) (TableStats, error) {
 		  body = excluded.body,
 		  status = excluded.status,
 		  type = excluded.type,
+		  subtype = excluded.subtype,
 		  created_at = excluded.created_at,
 		  updated_at = excluded.updated_at,
 		  updated_by = excluded.updated_by`
