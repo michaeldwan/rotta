@@ -1204,6 +1204,31 @@ Either fix kills the recurrence. The doc tweak demonstrably didn't.
 
 Filing a `things` issue now would make this the fourth ticket-adjacent pass at the same friction; the right next step is to escalate priority on whatever existing ticket tracks the heredoc/pretty-print confusion (if one exists) or file one if it doesn't.
 
+---
+
+## 2026-05-20 — heredoc multi-line trap, twice in one plan-authoring session
+
+**Friction. Third recurrence after journal capture; second after the doc-correction commit `f11fe04`.** Filing the subtype-promotion plan via the `plan-authoring` skill, hit the same trap twice in succession — once with `things new <<'JSON' ...` (pretty-printed), once with `things new --body @/tmp/plan.json` (also pretty-printed, because I assumed file-form would be JSON-tolerant). Both produced N NDJSON parse errors, one per physical line. Both fixed by `jq -c . file.json > compact.json` then re-invoking. Same shape, two payloads (plan body + child task body), same `jq -c` dance both times.
+
+What's new versus the prior recurrence ([[2026-05-20 entry at line 1227]]): the `--body @file` form *also* requires single-line JSON. I had assumed file-mode meant "the parser slurps the whole file as one JSON object" — that's the natural model for `@file` in curl, in HTTP clients, in basically every tool that accepts file payloads. Here it doesn't. The file is parsed as NDJSON same as stdin. That's a second mis-affordance: heredoc lies about newlines *and* `@file` lies about file-shape.
+
+Adding this to the recurrence count:
+- 2026-05-19, original entry: heredoc with pretty-printed body, one round-trip lost.
+- 2026-05-20 morning, commit `f11fe04`: doc-only fix to the prompt boilerplate.
+- 2026-05-20 mid-day, commit `20756b6`: noted that the doc-only fix didn't stop the recurrence.
+- **This entry: two more instances, same session, including the `@file` misread.**
+
+The reinforcing signal: I worked around it cleanly (`jq -c` is one pipe), so the cost per instance is small. But the cumulative cost — five+ recurrences, two journaled retros, a doc commit that didn't help, and now a new aspect of the same trap (`@file`) — says the friction is structural. The fix has to be at the parser. The two candidates from the prior journal entry still hold:
+
+1. JSON-tolerant parser: read until the top-level object closes, then look for the next.
+2. Failure-shape detection: if N consecutive NDJSON parse errors form a valid JSON object when concatenated, error with "payload appears to be pretty-printed; pipe through `jq -c` or use NDJSON."
+
+The cost of either fix is bounded; the cost of the recurrence is now demonstrably unbounded.
+
+One small thing the prime *could* fix today without touching the parser: the line currently says "Heredoc (canonical for bodies with quotes, backslashes, newlines)." Even with `f11fe04`'s correction, "newlines" still reads as "physical newlines OK." A stronger framing: "Heredoc avoids shell quoting (no zsh interpolation). Your JSON object itself must still be one line — including in `@file` payloads. Pipe through `jq -c` if needed." That removes the residual ambiguity without rewriting the parser.
+
+Related: prior journal entries on this trap (line 1143, line 1227). Prior commits `f11fe04` and `20756b6`. The `--body @file` aspect is the new variant worth tracking separately if it recurs.
+
 ## 2026-05-19 — `type` is canonical top-level but can't be filtered top-level
 
 **Friction.** Updating `prime` for the new vocabulary, I confidently wrote `{"type":["plan","task"]}` as the filter example for type — that's the obvious shape now that `type` is a compiled top-level field, not a property. The list command rejected it: `invalid JSON: json: unknown field "type"`. Reality is that `ListParams` only knows `status` and `properties`, and the working incantation is the pre-T2 shape: `{"properties":{"type":["plan"]}}`, which only works at all because the migration kept `properties.type` populated in lockstep.

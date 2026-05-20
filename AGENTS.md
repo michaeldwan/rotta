@@ -65,6 +65,8 @@ The journal feeds `things`, not the other way around.
 
 1. **In-session: capture.** When something is friction or a win, append a journal entry. Don't stop to decide whether it's "really" a bug or what priority. Don't dedupe against existing entries. The cost of capture must stay near zero or under-reporting becomes the dominant bias. Obvious, well-scoped bugs you hit can still go directly to `things` — skip the journal for the trivial cases (e.g. "tree --depth is off by one"). When in doubt, journal.
 
+   **Do not waffle around capture.** Phrases like "want me to log it now, or batch at end of session?", "worth a journal entry," or "I'll note this for next session" are stop-and-defer signals disguised as scheduling questions. They are confirmation requests in disguise — same failure mode as "should I save?" Just append the entry in the same turn, then briefly tell the user it's logged. Action-then-acknowledge, never announcement-without-action, never offer-to-defer. The user has full edit access to JOURNAL.md; over-capture of real signal is cheap to undo, but under-capture is invisible.
+
 2. **End-of-session: reflect and extract.** Before wrapping up, re-read the journal entries added this session and synthesize:
    - Three entries about the same friction → one well-scoped `things` bug, body referencing all three.
    - A vague gripe → a concrete `things` feature with an intent shape ("agent could express X in one call instead of N"), or stay in the journal if the shape isn't clear yet.
