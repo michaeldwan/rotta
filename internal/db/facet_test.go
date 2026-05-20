@@ -13,7 +13,7 @@ func TestSeededFacets(t *testing.T) {
 
 	facets, err := ListFacets(conn)
 	require.NoError(t, err)
-	require.Len(t, facets, 4)
+	require.Len(t, facets, 3)
 
 	byKey := map[string]Facet{}
 	for _, f := range facets {
@@ -25,7 +25,6 @@ func TestSeededFacets(t *testing.T) {
 	want := map[string]Facet{
 		"area":     {Key: "area", MultiValue: false, AutoPopulate: ""},
 		"priority": {Key: "priority", MultiValue: false, AutoPopulate: ""},
-		"type":     {Key: "type", MultiValue: false, AutoPopulate: ""},
 		"scope":    {Key: "scope", MultiValue: true, AutoPopulate: "provenance"},
 	}
 	zero := FormatMS(0)
@@ -141,5 +140,5 @@ func TestUndeclareExcludedFromList(t *testing.T) {
 	for _, f := range facets {
 		assert.NotEqual(t, "area", f.Key, "tombstoned facet excluded from list")
 	}
-	assert.Len(t, facets, 3)
+	assert.Len(t, facets, 2)
 }

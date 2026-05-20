@@ -155,12 +155,9 @@ func TestMigration002SyncFoundations(t *testing.T) {
 	}
 }
 
-// TestMigration004TypeColumn opens a DB at schema 003, inserts rows with
-// properties.type='"plan"' (the pre-T2 shape), then applies 004 and asserts:
-//   - row counts preserved
-//   - existing rows default to type='task'
-//   - ListReady still excludes the legacy plan row via the transitional filter
-//   - WalkPlanAncestors still finds the legacy plan via the transitional filter
+// TestMigration004TypeColumn asserts row counts survive the 004 column add
+// and pre-backfill rows default to type='task'. Backfill correctness lives in
+// TestMigration008BackfillTypes.
 func TestMigration004TypeColumn(t *testing.T) {
 	read := func(name string) string {
 		t.Helper()
@@ -244,18 +241,9 @@ func TestMigration004TypeColumn(t *testing.T) {
 	}, "legacy-plan"))
 	assert.Equal(t, "task", typ, "legacy plan defaults to task until backfill")
 
-	// Transitional filter: WalkPlanAncestors still finds the legacy plan.
 	ancestors, err := WalkPlanAncestors(conn, "legacy-task")
 	require.NoError(t, err)
-	require.Len(t, ancestors, 1, "transitional dual-filter should find the legacy plan")
-	assert.Equal(t, "legacy-plan", ancestors[0].ID)
-
-	// Transitional filter: ListReady excludes the legacy plan.
-	ready, err := ListReady(conn, "")
-	require.NoError(t, err)
-	for _, r := range ready {
-		assert.NotEqual(t, "legacy-plan", r.ID, "transitional dual-filter should exclude the legacy plan from ready")
-	}
+	assert.Empty(t, ancestors, "without backfill, legacy plan isn't reachable as an ancestor")
 }
 
 // TestMigration008BackfillTypes verifies the locked T9 heuristic: things with a
@@ -469,7 +457,7 @@ func TestMigration006Facets(t *testing.T) {
 
 	facets, err := ListFacets(conn)
 	require.NoError(t, err)
-	require.Len(t, facets, 4)
+	require.Len(t, facets, 3)
 
 	byKey := map[string]Facet{}
 	for _, f := range facets {
@@ -482,7 +470,7 @@ func TestMigration006Facets(t *testing.T) {
 	assert.Equal(t, "seed", byKey["scope"].UpdatedBy)
 	assert.False(t, byKey["area"].MultiValue)
 	assert.False(t, byKey["priority"].MultiValue)
-	assert.False(t, byKey["type"].MultiValue)
+	assert.NotContains(t, byKey, "type", "type facet is tombstoned by migration 011")
 }
 
 // TestMigration007ScopeBackfill seeds string-shaped scope values at schema
