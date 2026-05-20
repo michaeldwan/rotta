@@ -1383,3 +1383,21 @@ Related: migration 010 (`010_subtype_backfill.sql` — the original hard DELETE)
 The remaining gap is readiness semantics. `addresses` is documented as non-blocking, so an open issue with an open/active `addressed_by` implementation can still appear as ordinary ready work. No current data hits this shape, but the model is incomplete: the issue should stay open as evidence while the implementation is in flight, and `ready` should not make those look like competing work items. Filed [[01ks37rxw7g2q9063g6qhp5j2w]] for an `effective_status=addressed`-style solution so the state is visible in `show/list`, not hidden as a special-case ready filter.
 
 This is a good example of the tool growing correctly: first the vocabulary changed (`addresses`), then the leftover workflow semantics became obvious (`effective_status` needs to derive from edges). The lesson to defend is the user's framing: correct workflows and primitives should be baked into the product. Agent instructions are not enough.
+
+---
+
+## 2026-05-20 — heredoc pretty-print trap killed: json.Decoder replaced line-splitting
+
+**Win.** The 5+ recurrence heredoc/pretty-print trap is dead. `runStream` now uses `json.NewDecoder` + `dec.More()` instead of `bufio.Scanner` line-splitting. Pretty-printed JSON in heredocs, `@file` payloads, and piped stdin all work. The fix was a single-function change in `stream.go` — every mutation command (`new`, `update`, `link`, `unlink`) routes through `runStream`, so all four got the fix for free. No callers changed. The design conversation was compact: user asked "is this a pattern we should consolidate?" → checked, confirmed sync codec is a different concern, confirmed all CLI paths use `runStream` → built it. Total: one production function rewritten, one helper added (`jsonErrorDetail`), tests + integration test added, review caught five issues (stale comment, unbounded buffer note, dead test field, nil guard, slice bounds), all fixed in the same session.
+
+What to defend: the `runStream` centralization. Every mutation command going through one stream processor is what made this a one-function fix instead of a four-command audit. Future mutation commands must use `runStream` or the pretty-print guarantee breaks silently.
+
+Related: `01ks1k3vtx` (the issue this addresses), journal entries at lines 1193, 1243, 1259 (prior recurrences).
+
+---
+
+## 2026-05-20 — sync.txtar was broken by sandboxed HOME, trivial fix once spotted
+
+**Friction.** The `sync.txtar` integration test has been failing with "Author identity unknown" — the test setup sets `HOME=$WORK/home` (clean sandbox, no gitconfig), and the sync engine calls `git commit-tree` which needs author identity. Two other tests (`provenance.txtar`, `scope.txtar`) already solved this with `git config` in the script. The fix was env vars (`GIT_AUTHOR_NAME` etc.) in the txtar + forwarding them through the test harness's env whitelist. Trivial once diagnosed, but the test had been red long enough to become background noise.
+
+The tool-side lesson: the test harness's env forwarding whitelist (`integration_test.go:41-44`) is a silent gate. Any new env var a txtar script sets won't reach the `things` binary unless it's on the list. This will bite again the next time a test needs a new env var — worth a comment in the code, or a more permissive forwarding strategy.
