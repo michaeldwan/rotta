@@ -1307,17 +1307,23 @@ The contrast: each of those is the kind of "should I ask?" friction point that w
 
 The plan-authoring + plan-review skill stack delivered the artifact this workflow exists for. Defend it.
 
-## 2026-05-20 — Friction: plan-review missed that SQLite RAISE() can't run outside a trigger
+## 2026-05-20 — Friction: plan-review wrote impl detail into the plan, and it didn't compile
 
-Plan body §"Review findings addressed" item 3 prescribed an exact SQL guard:
+Plan body §"Review findings addressed" item 3 carried an exact SQL guard:
 
 ```
 SELECT RAISE(ABORT, 'subtype backfill incomplete: type=note rows with NULL subtype')
 FROM things WHERE type='note' AND subtype IS NULL LIMIT 1;
 ```
 
-That doesn't work. SQLite restricts `RAISE()` to trigger bodies — the migration fails with `SQL logic error: RAISE() may only be used within a trigger-program` the first time it runs. The fix is non-trivial (workarounds are all hacks: temp triggers + probe inserts, division-by-zero tricks, etc.), so I dropped the guard and documented the choice in the migration comment.
+That fails with `SQL logic error: RAISE() may only be used within a trigger-program` — SQLite restricts RAISE to trigger bodies. Workarounds exist (temp trigger + probe insert, etc.) but they're all hacks I wouldn't have picked unprompted. I dropped the guard with a migration comment explaining why.
 
-Two signals here. (1) Plan-review should validate SQL snippets it recommends — at least round-trip them through sqlite3 once. Otherwise we're shipping plans that look executable but aren't. (2) The cost wasn't catastrophic because I caught it on first test run, but a less-vigilant agent might have copy-pasted the SQL into a real migration and shipped a broken release. Plan body that prescribes specific code is load-bearing in a way prose-only plans aren't; the verification bar should be higher.
+The interesting signal isn't that the SQL was wrong. It's that the SQL was in the plan body at all. Plan-review's job is to assess executability and surface ambiguities back to the plan author for revision — not to prescribe implementation. The moment a reviewer writes "use this exact SQL," they've stepped over from "is this ready for an executor?" into "here's how to build it," and the executor now treats the snippet as canonical because it lives in the plan body.
 
-Not a `things` bug exactly — it's a plan-authoring/review workflow bug. But the workflow is part of `things`. Worth surfacing.
+Two failure modes compound:
+
+1. **Authority transfer.** Once impl detail lands in the plan body, the implementing agent reads it as locked-in. I copy-pasted the RAISE snippet straight into migration 010 without questioning it because it was *in the plan*. If the same observation had stayed as plan-review prose ("the plan doesn't specify how to enforce post-backfill invariants — author should add a guard or accept the risk"), I'd have designed the guard myself, hit the SQLite restriction during normal implementation, and picked a viable mechanism. The error would have surfaced where it could be fixed cheaply.
+
+2. **Verification asymmetry.** Plan-authoring prose gets the author's full attention. Plan-review additions get appended as "review findings addressed" and inherit the body's authority without inheriting the body's scrutiny. That's how broken SQL ships in a section labeled "addressed."
+
+Fix is to the plan-review skill, not the tool. Plan-review should describe gaps and risks; if it knows the answer, it should hand the answer back to the author to integrate. Worth updating `.claude/skills/plan-review/SKILL.md` to make this scope boundary explicit, and possibly add a "review findings → author revision → reviewer re-checks" loop rather than the current "reviewer appends a resolution block to the plan body" pattern.
