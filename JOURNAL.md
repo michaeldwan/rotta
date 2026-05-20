@@ -1373,3 +1373,13 @@ The cleanup migration (011) had to *update* the same rows to set `deleted_at` + 
 What this means for `things` as a tool: any migration that wants to *remove* property/facet/edge data needs a soft-delete-with-fixed-metadata pattern, not a `DELETE`. Hard DELETE is only safe on rows the sync wire format doesn't carry (the `things` table itself uses soft-delete already, but `properties` / `edges` / `facets` are LWW-merged and need tombstones). Worth lifting this into a migration-authoring note in DESIGN.md, or — stronger — a `lint` step that grep-rejects `DELETE FROM properties` / `DELETE FROM edges` / `DELETE FROM facets` in new migration files. The check is cheap and would have caught migration 010 at review time.
 
 Related: migration 010 (`010_subtype_backfill.sql` — the original hard DELETE), migration 011 (`011_tombstone_legacy_type_property.sql` — the soft-delete-with-fixed-metadata cleanup), commit `7cd0a4f`.
+
+---
+
+## 2026-05-20 — issue/implementation vocabulary landed, readiness still needs to understand it
+
+**Win + friction.** Re-opened a days-old session where we had concluded `supersedes` was being overloaded for the GitHub issue ↔ PR relationship. Ran `things prime` and the product has clearly moved in the right direction: top-level `type=issue|plan|task|note`, `addresses`/`addressed_by` for motivation→implementation, and `supersedes` reserved for true replacement. That is the correct primitive set. The old workaround ticket [[01krykaab1]] was now obsolete and got canceled rather than implemented.
+
+The remaining gap is readiness semantics. `addresses` is documented as non-blocking, so an open issue with an open/active `addressed_by` implementation can still appear as ordinary ready work. No current data hits this shape, but the model is incomplete: the issue should stay open as evidence while the implementation is in flight, and `ready` should not make those look like competing work items. Filed [[01ks37rxw7g2q9063g6qhp5j2w]] for an `effective_status=addressed`-style solution so the state is visible in `show/list`, not hidden as a special-case ready filter.
+
+This is a good example of the tool growing correctly: first the vocabulary changed (`addresses`), then the leftover workflow semantics became obvious (`effective_status` needs to derive from edges). The lesson to defend is the user's framing: correct workflows and primitives should be baked into the product. Agent instructions are not enough.
