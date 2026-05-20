@@ -3,12 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"strings"
 	"testing"
 
 	"github.com/michaeldwan/things/internal/thingserr"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // echoLine is a generic lineFunc that decodes raw into a generic map,
@@ -32,8 +33,8 @@ func TestRunStream(t *testing.T) {
 	tests := []struct {
 		name        string
 		input       io.ReadCloser
-		wantErrIs   error // errors.Is target; nil = no error
-		wantErrCode string
+		wantErrIs   error  // errors.Is target; nil = no error
+		wantErrCode string // thingserr structured error code
 		wantStdout  []string // substrings expected on stdout
 		notStdout   []string // substrings that must NOT appear
 	}{
@@ -68,14 +69,9 @@ func TestRunStream(t *testing.T) {
 			wantStdout: []string{`"a":1`, `"a":2`},
 		},
 		{
-			name:      "parse_error_yields_per_line_envelope",
-			input:     reader("not json\n"),
-			wantErrIs: errSilentExit,
-			wantStdout: []string{
-				`"error":`,
-				`"code":"invalid_json"`,
-				`"input":"not json"`,
-			},
+			name:        "non_json_input_is_hard_error",
+			input:       reader("not json\n"),
+			wantErrCode: "invalid_json",
 		},
 		{
 			name:      "partial_failure_continues",
@@ -87,6 +83,43 @@ func TestRunStream(t *testing.T) {
 				`"a":3`,
 			},
 		},
+		{
+			name:       "pretty_printed_single_object",
+			input:      reader("{\n  \"title\": \"hello\"\n}\n"),
+			wantStdout: []string{`"title":"hello"`},
+		},
+		{
+			name:       "pretty_printed_multiple_objects",
+			input:      reader("{\n  \"a\": 1\n}\n{\n  \"a\": 2\n}\n"),
+			wantStdout: []string{`"a":1`, `"a":2`},
+		},
+		{
+			name:       "pretty_printed_mixed_with_minified",
+			input:      reader("{\"a\":1}\n{\n  \"a\": 2\n}\n{\"a\":3}\n"),
+			wantStdout: []string{`"a":1`, `"a":2`, `"a":3`},
+		},
+		{
+			name:       "deeply_nested_pretty_printed",
+			input:      reader("{\n  \"title\": \"x\",\n  \"nested\": {\n    \"key\": \"val\"\n  }\n}\n"),
+			wantStdout: []string{`"title":"x"`, `"key":"val"`},
+		},
+		{
+			name:        "truncated_json_is_hard_error",
+			input:       reader(`{"a":1`),
+			wantErrCode: "invalid_json",
+		},
+		{
+			name:        "trailing_garbage_after_valid_object",
+			input:       reader("{\"a\":1}\ntrash\n"),
+			wantErrCode: "invalid_json",
+			wantStdout:  []string{`"a":1`}, // first object flushed before error
+		},
+		{
+			name:        "parse_error_mid_stream_is_hard_error",
+			input:       reader("{\"a\":1}\n{\"a\":2}\nnot json\n"),
+			wantErrCode: "invalid_json",
+			wantStdout:  []string{`"a":1`, `"a":2`}, // flushed before error
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -95,54 +128,47 @@ func TestRunStream(t *testing.T) {
 
 			switch {
 			case tc.wantErrIs != nil:
-				if !errors.Is(err, tc.wantErrIs) {
-					t.Fatalf("err=%v, want errors.Is(%v)", err, tc.wantErrIs)
-				}
+				require.ErrorIs(t, err, tc.wantErrIs)
 			case tc.wantErrCode != "":
-				se := thingserr.AsStructured(err)
-				if se.ErrorCode() != tc.wantErrCode {
-					t.Fatalf("err code=%q, want %q (err=%v)", se.ErrorCode(), tc.wantErrCode, err)
-				}
+				require.Error(t, err, "expected error with code %q", tc.wantErrCode)
+				assert.Equal(t, tc.wantErrCode, thingserr.AsStructured(err).ErrorCode())
 			default:
-				if err != nil {
-					t.Fatalf("unexpected error: %v", err)
-				}
+				require.NoError(t, err)
 			}
 
 			out := buf.String()
 			for _, want := range tc.wantStdout {
-				if !strings.Contains(out, want) {
-					t.Errorf("stdout missing %q\nfull output:\n%s", want, out)
-				}
+				assert.Contains(t, out, want)
 			}
 			for _, no := range tc.notStdout {
-				if strings.Contains(out, no) {
-					t.Errorf("stdout unexpectedly contains %q\nfull output:\n%s", no, out)
-				}
+				assert.NotContains(t, out, no)
 			}
 		})
 	}
 }
 
-func TestRunStreamCountsLines(t *testing.T) {
-	// N input lines → N output lines (positional alignment).
-	var buf bytes.Buffer
-	in := reader(strings.Repeat(`{"k":"v"}`+"\n", 5))
-	if err := runStream(in, &buf, "test", echoLine); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	got := strings.Count(buf.String(), "\n")
-	if got != 5 {
-		t.Errorf("got %d output lines, want 5\noutput:\n%s", got, buf.String())
-	}
+func TestRunStreamCountsValues(t *testing.T) {
+	// N input JSON values → N output lines (positional alignment).
+	t.Run("minified_ndjson", func(t *testing.T) {
+		var buf bytes.Buffer
+		in := reader(strings.Repeat(`{"k":"v"}`+"\n", 5))
+		require.NoError(t, runStream(in, &buf, "test", echoLine))
+		assert.Equal(t, 5, strings.Count(buf.String(), "\n"), "output:\n%s", buf.String())
+	})
+	t.Run("pretty_printed", func(t *testing.T) {
+		var buf bytes.Buffer
+		// 3 pretty-printed objects spanning multiple physical lines each.
+		in := reader("{\n  \"k\": \"a\"\n}\n{\n  \"k\": \"b\"\n}\n{\n  \"k\": \"c\"\n}\n")
+		require.NoError(t, runStream(in, &buf, "test", echoLine))
+		assert.Equal(t, 3, strings.Count(buf.String(), "\n"), "output:\n%s", buf.String())
+	})
 }
 
 func TestStrictDecode(t *testing.T) {
 	tests := []struct {
-		name      string
-		raw       string
-		wantCode  string
-		wantField string
+		name     string
+		raw      string
+		wantCode string
 	}{
 		{name: "valid", raw: `{"a":1}`},
 		{name: "unknown_field", raw: `{"a":1,"unknown":2}`, wantCode: "invalid_json"},
@@ -156,18 +182,11 @@ func TestStrictDecode(t *testing.T) {
 			}
 			err := strictDecode([]byte(tc.raw), &v)
 			if tc.wantCode == "" {
-				if err != nil {
-					t.Fatalf("unexpected error: %v", err)
-				}
+				require.NoError(t, err)
 				return
 			}
-			if err == nil {
-				t.Fatalf("expected error")
-			}
-			se := thingserr.AsStructured(err)
-			if se.ErrorCode() != tc.wantCode {
-				t.Errorf("code=%q want %q", se.ErrorCode(), tc.wantCode)
-			}
+			require.Error(t, err)
+			assert.Equal(t, tc.wantCode, thingserr.AsStructured(err).ErrorCode())
 		})
 	}
 }
@@ -193,17 +212,11 @@ func TestResolveSingularID(t *testing.T) {
 			used := tc.usedAlready
 			got, err := resolveSingularID(tc.positional, tc.fromLine, &used, "id")
 			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("expected error")
-				}
+				require.Error(t, err)
 				return
 			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if got != tc.want {
-				t.Errorf("got %q want %q", got, tc.want)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
 		})
 	}
 }
@@ -228,17 +241,12 @@ func TestResolveEdgeEndpoints(t *testing.T) {
 			used := tc.used
 			s, target, err := resolveEdgeEndpoints(tc.ps, tc.pt, tc.fs, tc.ft, &used)
 			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("expected error")
-				}
+				require.Error(t, err)
 				return
 			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if s != tc.wantS || target != tc.wantT {
-				t.Errorf("got (%q,%q) want (%q,%q)", s, target, tc.wantS, tc.wantT)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantS, s)
+			assert.Equal(t, tc.wantT, target)
 		})
 	}
 }

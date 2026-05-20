@@ -15,9 +15,9 @@ stdout '"code":"validation"'
 stdout '"field":"title"'
 stdout 'control character'
 
-# Malformed JSON: code=invalid_json.
+# Malformed JSON: hard error to stderr (invalid JSON corrupts the stream).
 ! things new --body 'not json'
-stdout '"code":"invalid_json"'
+stderr '"code":"invalid_json"'
 
 # Unknown top-level key (typo protection): code=invalid_json.
 ! things new --body '{"title": "x", "tags": ["foo"], "type": "task"}'

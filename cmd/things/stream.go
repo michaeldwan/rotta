@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -67,10 +66,41 @@ func writeLineError(enc *json.Encoder, err error, raw []byte) bool {
 	return true
 }
 
+// jsonErrorDetail builds a description of a JSON parse error that an agent can
+// act on in one turn: which value failed, byte offset, the underlying parse
+// message, and a context snippet showing surrounding input.
+func jsonErrorDetail(err error, valueNum int, input []byte) string {
+	var synErr *json.SyntaxError
+	if !errors.As(err, &synErr) {
+		// No offset info (e.g. "unexpected EOF"). Show trailing input as context.
+		if len(input) > 0 {
+			start := max(0, len(input)-80)
+			snippet := string(input[start:])
+			return fmt.Sprintf("value %d: %s (near end of %q)", valueNum, err.Error(), snippet)
+		}
+		return fmt.Sprintf("value %d: %s", valueNum, err.Error())
+	}
+	offset := min(int(synErr.Offset), len(input))
+
+	// Context snippet: up to 40 bytes before and after the error offset.
+	start := max(0, offset-40)
+	end := min(len(input), offset+40)
+	if start > end {
+		start = end
+	}
+	snippet := string(input[start:end])
+
+	return fmt.Sprintf("value %d at byte %d: %s (near %q)", valueNum, offset, synErr.Error(), snippet)
+}
+
 type lineFunc func(enc *json.Encoder, raw []byte) bool
 
-// runStream reads NDJSON from r, invokes fn per line, and writes results
-// (or per-line error envelopes) to w. Pass nil r to signal "no source".
+// runStream reads JSON values from r, invokes fn per value, and writes results
+// (or per-value error envelopes) to w. Input may be NDJSON (one minified
+// object per line) or pretty-printed JSON (objects spanning multiple lines).
+// The decoder reads complete JSON values regardless of whitespace, so heredocs
+// containing pretty-printed JSON work correctly.
+// Pass nil r to signal "no source".
 func runStream(r io.ReadCloser, w io.Writer, cmd string, fn lineFunc) error {
 	if r == nil {
 		return missingPayloadError(cmd)
@@ -78,25 +108,26 @@ func runStream(r io.ReadCloser, w io.Writer, cmd string, fn lineFunc) error {
 	defer r.Close()
 
 	enc := json.NewEncoder(w)
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+
+	// Tee input so we can show context snippets on parse errors.
+	// inputBuf grows with total input size — acceptable for CLI payloads
+	// (typically <1MB). The old bufio.Scanner capped at 16MB per line;
+	// if bounded input becomes necessary, wrap with io.LimitedWriter.
+	var inputBuf bytes.Buffer
+	dec := json.NewDecoder(io.TeeReader(r, &inputBuf))
 
 	parsed, failed := 0, 0
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			continue
+	for dec.More() {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return &thingserr.InvalidJSONError{
+				Detail: jsonErrorDetail(err, parsed+1, inputBuf.Bytes()),
+			}
 		}
 		parsed++
-		// Clone: bufio.Scanner reuses its underlying buffer, and per-line
-		// errors stash raw in the envelope's "input" field.
-		raw := bytes.Clone(line)
-		if fn(enc, raw) {
+		if fn(enc, []byte(raw)) {
 			failed++
 		}
-	}
-	if err := sc.Err(); err != nil {
-		return err
 	}
 	if parsed == 0 {
 		return missingPayloadError(cmd)
