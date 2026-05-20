@@ -1349,3 +1349,27 @@ Related: [[01krwezrws4ktek79qzxpsrqaf]] (the report), [[01ks0ebtk6refcxnsmrk4bbg
 What to defend: the explicit guidance in CLAUDE.md ("Ticket shape: reports vs implementations") is doing real work. Without it the natural reflex would have been to edit the existing report's title and body to describe the fix — erasing the evidence that justified priority. The `supersedes` edge type and the prose explaining when to reach for it are what make the GitHub-issue-and-PR mental model viable in `things`. If a future refactor is tempted to simplify edge types or drop the `supersedes` semantic, this entry is the reason to keep it.
 
 Related: [[feedback_bug_report_vs_implementation]] (the user-memory that drove the discipline); [[01krwezrws4ktek79qzxpsrqaf]] and [[01ks0ebtk6refcxnsmrk4bbgyh]] (the pair).
+
+---
+
+## 2026-05-20 — issue 14h stale, fix had already shipped; reproducing first saved a redo
+
+**Friction → win.** User pointed me at [[01ks2x7w6832dv5ed4a2zc11b2]] and asked whether it was ready to implement. The report described `things list --filter '{"type":["plan"]}'` returning `invalid JSON: unknown field "type"` and proposed promoting `Type []string` into `ListParams`. Plausible enough to start coding. Instead I ran the repro first — and the filter worked. Checked `git log`: the canonical fix had shipped in `f575fc7` about 14 hours *before* the issue was filed. The author had described stale behavior from an earlier session, not a current bug.
+
+This is structurally the inverse of the `done-while-live` recurrence ([[01krwezrws4ktek79qzxpsrqaf]]). Same family — recorded state diverges from reality — but here the *report* is the stale side, not the closure. Tickets age between filing and pickup; the older the report, the more likely the world has moved. The reflex that caught it was "reproduce the symptom before implementing," which is cheap (one command) and exactly the discipline the "ticket is the spec" rule in CLAUDE.md is supposed to enforce — except the spec was wrong, and only the repro told me so.
+
+What might inform a tool change: `things show` could surface ticket age more loudly. The default projection shows `created_at` only via `--fields all`. If the compact `show` carried something like `age: 14h` for issues with `status=open`, the staleness signal would be in the operator's face by default. Not filing this as a feature ask yet — one data point. But it's the second time in a week (cf. journal 2026-05-20 done-while-live entry) where time-since-filing was load-bearing context that wasn't visible.
+
+Related: [[01ks2x7w6832dv5ed4a2zc11b2]] (the stale issue, closed `done` this session with a pointer to f575fc7 and follow-up commit `7cd0a4f`).
+
+---
+
+## 2026-05-20 — hard DELETE in a sync migration silently undoes itself
+
+**Friction.** While addressing [[01ks2x7w6832dv5ed4a2zc11b2]], I found 120 live `properties.type` rows in the local DB even though migration 010 ran `DELETE FROM properties WHERE key='type'` weeks ago. Cause: hard DELETE on a synced table leaves no tombstone for LWW to honor, so peers that still had the live rows re-pushed them on the next pull, and they came back. Migration 010 also hard-deleted `properties.kind`, but those happened to stay gone — probably because all peers had already converged by then.
+
+The cleanup migration (011) had to *update* the same rows to set `deleted_at` + `deleted_by` with a deterministic fixed timestamp + a known `updated_by='migration_011'`, so every peer running 011 produces byte-identical tombstones and LWW converges cleanly. Two follow-on test failures fell out of getting this wrong on the first try (non-deterministic `unixepoch()` made the sync testscript produce a third commit because peer A and peer B emitted different tombstones).
+
+What this means for `things` as a tool: any migration that wants to *remove* property/facet/edge data needs a soft-delete-with-fixed-metadata pattern, not a `DELETE`. Hard DELETE is only safe on rows the sync wire format doesn't carry (the `things` table itself uses soft-delete already, but `properties` / `edges` / `facets` are LWW-merged and need tombstones). Worth lifting this into a migration-authoring note in DESIGN.md, or — stronger — a `lint` step that grep-rejects `DELETE FROM properties` / `DELETE FROM edges` / `DELETE FROM facets` in new migration files. The check is cheap and would have caught migration 010 at review time.
+
+Related: migration 010 (`010_subtype_backfill.sql` — the original hard DELETE), migration 011 (`011_tombstone_legacy_type_property.sql` — the soft-delete-with-fixed-metadata cleanup), commit `7cd0a4f`.
