@@ -79,6 +79,127 @@ func Merge(ctx context.Context, db *DB, snapshotPath string, actorID string) (Me
 	return stats, nil
 }
 
+// PushDelta describes what local has that the parent commit's snapshot didn't.
+// Outcome semantics match MergeStats; the count direction is flipped (main wins
+// vs parent, instead of remote wins vs main).
+func PushDelta(ctx context.Context, db *DB, parentSnapshotPath string) (MergeStats, error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return MergeStats{}, err
+	}
+	defer db.Put(conn)
+
+	if err := sqlitex.ExecuteTransient(conn,
+		fmt.Sprintf("ATTACH DATABASE %s AS parent", quoteLiteral(parentSnapshotPath)), nil); err != nil {
+		return MergeStats{}, fmt.Errorf("push delta: attach parent: %w", err)
+	}
+	defer func() {
+		_ = sqlitex.ExecuteTransient(conn, "DETACH DATABASE parent", nil)
+	}()
+
+	var stats MergeStats
+	if stats.Things, err = deltaThings(conn); err != nil {
+		return MergeStats{}, fmt.Errorf("push delta: %w", err)
+	}
+	if stats.Properties, err = deltaProperties(conn); err != nil {
+		return MergeStats{}, fmt.Errorf("push delta: %w", err)
+	}
+	if stats.Edges, err = deltaEdges(conn); err != nil {
+		return MergeStats{}, fmt.Errorf("push delta: %w", err)
+	}
+	if stats.Changes, err = deltaChanges(conn); err != nil {
+		return MergeStats{}, fmt.Errorf("push delta: %w", err)
+	}
+	if stats.Facets, err = deltaFacets(conn); err != nil {
+		return MergeStats{}, fmt.Errorf("push delta: %w", err)
+	}
+	return stats, nil
+}
+
+func deltaThings(conn *sqlite.Conn) (TableStats, error) {
+	var stats TableStats
+	q := `
+		SELECT
+		  SUM(CASE WHEN p.id IS NULL THEN 1 ELSE 0 END)                                                                       AS inserted,
+		  SUM(CASE WHEN p.id IS NOT NULL
+		           AND (l.updated_at > p.updated_at OR (l.updated_at = p.updated_at AND l.updated_by > p.updated_by))
+		      THEN 1 ELSE 0 END)                                                                                              AS updated,
+		  SUM(CASE WHEN p.id IS NOT NULL
+		           AND NOT (l.updated_at > p.updated_at OR (l.updated_at = p.updated_at AND l.updated_by > p.updated_by))
+		      THEN 1 ELSE 0 END)                                                                                              AS unchanged
+		FROM main.things l
+		LEFT JOIN parent.things p ON p.id = l.id`
+	if err := QueryRow(conn, q, func(stmt *sqlite.Stmt) error {
+		stats.Inserted = int(stmt.ColumnInt64(0))
+		stats.Updated = int(stmt.ColumnInt64(1))
+		stats.Unchanged = int(stmt.ColumnInt64(2))
+		return nil
+	}); err != nil {
+		return stats, fmt.Errorf("count things: %w", err)
+	}
+	return stats, nil
+}
+
+func deltaProperties(conn *sqlite.Conn) (TableStats, error) {
+	const join = "LEFT JOIN parent.properties p ON p.thing_id = l.thing_id AND p.key = l.key"
+	const winPred = `
+	  p.thing_id IS NULL
+	  OR MAX(l.updated_at, COALESCE(l.deleted_at, 0)) > MAX(p.updated_at, COALESCE(p.deleted_at, 0))
+	  OR (MAX(l.updated_at, COALESCE(l.deleted_at, 0)) = MAX(p.updated_at, COALESCE(p.deleted_at, 0))
+	      AND l.updated_by > p.updated_by)`
+	stats, err := countTombstoneAware(conn, "main.properties l "+join, "p.thing_id", "l.deleted_at", winPred)
+	if err != nil {
+		return stats, fmt.Errorf("count properties: %w", err)
+	}
+	return stats, nil
+}
+
+func deltaChanges(conn *sqlite.Conn) (TableStats, error) {
+	var stats TableStats
+	q := `
+		SELECT
+		  SUM(CASE WHEN p.id IS NULL THEN 1 ELSE 0 END)     AS inserted,
+		  SUM(CASE WHEN p.id IS NOT NULL THEN 1 ELSE 0 END) AS unchanged
+		FROM main.changes l
+		LEFT JOIN parent.changes p ON p.id = l.id`
+	if err := QueryRow(conn, q, func(stmt *sqlite.Stmt) error {
+		stats.Inserted = int(stmt.ColumnInt64(0))
+		stats.Unchanged = int(stmt.ColumnInt64(1))
+		return nil
+	}); err != nil {
+		return stats, fmt.Errorf("count changes: %w", err)
+	}
+	return stats, nil
+}
+
+func deltaFacets(conn *sqlite.Conn) (TableStats, error) {
+	const join = "LEFT JOIN parent.facets p ON p.key = l.key"
+	const winPred = `
+	  p.key IS NULL
+	  OR MAX(l.updated_at, COALESCE(l.deleted_at, 0)) > MAX(p.updated_at, COALESCE(p.deleted_at, 0))
+	  OR (MAX(l.updated_at, COALESCE(l.deleted_at, 0)) = MAX(p.updated_at, COALESCE(p.deleted_at, 0))
+	      AND l.updated_by > p.updated_by)`
+	stats, err := countTombstoneAware(conn, "main.facets l "+join, "p.key", "l.deleted_at", winPred)
+	if err != nil {
+		return stats, fmt.Errorf("count facets: %w", err)
+	}
+	return stats, nil
+}
+
+func deltaEdges(conn *sqlite.Conn) (TableStats, error) {
+	const join = "LEFT JOIN parent.edges p ON p.source_id = l.source_id AND p.target_id = l.target_id AND p.type = l.type"
+	const winPred = `
+	  p.source_id IS NULL
+	  OR MAX(l.updated_at, COALESCE(l.deleted_at, 0)) > MAX(p.updated_at, COALESCE(p.deleted_at, 0))
+	  OR (MAX(l.updated_at, COALESCE(l.deleted_at, 0)) = MAX(p.updated_at, COALESCE(p.deleted_at, 0))
+	      AND l.updated_by > p.updated_by)`
+	stats, err := countTombstoneAware(conn, "main.edges l "+join, "p.source_id", "l.deleted_at", winPred)
+	if err != nil {
+		return stats, fmt.Errorf("count edges: %w", err)
+	}
+	return stats, nil
+}
+
 // quoteLiteral wraps a string in single quotes, doubling embedded quotes. Used
 // for ATTACH where the path must be a SQL literal (parameter binding isn't
 // allowed in ATTACH).
@@ -154,7 +275,7 @@ func mergeProperties(conn *sqlite.Conn) (TableStats, error) {
 	  OR (MAX(r.updated_at, COALESCE(r.deleted_at, 0)) = MAX(l.updated_at, COALESCE(l.deleted_at, 0))
 	      AND r.updated_by > l.updated_by)`
 
-	stats, err := countTombstoneAware(conn, "remote.properties r "+join, "l.thing_id", winPred)
+	stats, err := countTombstoneAware(conn, "remote.properties r "+join, "l.thing_id", "r.deleted_at", winPred)
 	if err != nil {
 		return stats, fmt.Errorf("count properties: %w", err)
 	}
@@ -185,7 +306,7 @@ func mergeEdges(conn *sqlite.Conn) (TableStats, error) {
 	  OR (MAX(r.updated_at, COALESCE(r.deleted_at, 0)) = MAX(l.updated_at, COALESCE(l.deleted_at, 0))
 	      AND r.updated_by > l.updated_by)`
 
-	stats, err := countTombstoneAware(conn, "remote.edges r "+join, "l.source_id", winPred)
+	stats, err := countTombstoneAware(conn, "remote.edges r "+join, "l.source_id", "r.deleted_at", winPred)
 	if err != nil {
 		return stats, fmt.Errorf("count edges: %w", err)
 	}
@@ -255,7 +376,7 @@ func mergeFacets(conn *sqlite.Conn) (TableStats, error) {
 	  OR (MAX(r.updated_at, COALESCE(r.deleted_at, 0)) = MAX(l.updated_at, COALESCE(l.deleted_at, 0))
 	      AND r.updated_by > l.updated_by)`
 
-	stats, err := countTombstoneAware(conn, "remote.facets r "+join, "l.key", winPred)
+	stats, err := countTombstoneAware(conn, "remote.facets r "+join, "l.key", "r.deleted_at", winPred)
 	if err != nil {
 		return stats, fmt.Errorf("count facets: %w", err)
 	}
@@ -279,26 +400,29 @@ func mergeFacets(conn *sqlite.Conn) (TableStats, error) {
 	return stats, nil
 }
 
-// countTombstoneAware splits remote rows into inserted / updated /
-// deletedMarked / unchanged for tables that carry deleted_at. localKey is the
-// fully-qualified local PK column used to detect presence (e.g. "l.thing_id").
-func countTombstoneAware(conn *sqlite.Conn, from string, localKey string, winPred string) (TableStats, error) {
+// countTombstoneAware splits rows into inserted / updated / deletedMarked /
+// unchanged for tables that carry deleted_at. presenceKey is the losing-side PK
+// column used to detect missing rows (e.g. "l.thing_id" in the merge direction,
+// "p.thing_id" in the delta direction). liveCol is the winning-side deleted_at
+// column used to classify wins as live vs tombstoned (e.g. "r.deleted_at" /
+// "l.deleted_at").
+func countTombstoneAware(conn *sqlite.Conn, from, presenceKey, liveCol, winPred string) (TableStats, error) {
 	var stats TableStats
 	q := fmt.Sprintf(`
 		SELECT
 		  SUM(CASE WHEN %[1]s IS NULL THEN 1 ELSE 0 END) AS inserted,
 		  SUM(CASE WHEN %[1]s IS NOT NULL
 		           AND (%[2]s)
-		           AND r.deleted_at IS NULL
+		           AND %[3]s IS NULL
 		      THEN 1 ELSE 0 END) AS updated,
 		  SUM(CASE WHEN %[1]s IS NOT NULL
 		           AND (%[2]s)
-		           AND r.deleted_at IS NOT NULL
+		           AND %[3]s IS NOT NULL
 		      THEN 1 ELSE 0 END) AS deleted_marked,
 		  SUM(CASE WHEN %[1]s IS NOT NULL
 		           AND NOT (%[2]s)
 		      THEN 1 ELSE 0 END) AS unchanged
-		FROM %[3]s`, localKey, winPred, from)
+		FROM %[4]s`, presenceKey, winPred, liveCol, from)
 	err := QueryRow(conn, q, func(stmt *sqlite.Stmt) error {
 		stats.Inserted = int(stmt.ColumnInt64(0))
 		stats.Updated = int(stmt.ColumnInt64(1))

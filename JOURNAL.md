@@ -1327,3 +1327,25 @@ Two failure modes compound:
 2. **Verification asymmetry.** Plan-authoring prose gets the author's full attention. Plan-review additions get appended as "review findings addressed" and inherit the body's authority without inheriting the body's scrutiny. That's how broken SQL ships in a section labeled "addressed."
 
 Fix is to the plan-review skill, not the tool. Plan-review should describe gaps and risks; if it knows the answer, it should hand the answer back to the author to integrate. Worth updating `.claude/skills/plan-review/SKILL.md` to make this scope boundary explicit, and possibly add a "review findings → author revision → reviewer re-checks" loop rather than the current "reviewer appends a resolution block to the plan body" pattern.
+
+---
+
+## 2026-05-20 — ticket marked `done` while symptom was still live
+
+**Friction.** User opened the session with "is there a thing about fixing `things sync` output? it's confusing — added/updated/deleted 0, unchanged: lots — but there's def additions." They thought they'd logged it; they couldn't find it. One grep on `things list ... | grep -i sync` surfaced [[01krwezrws4ktek79qzxpsrqaf]] — *marked `done`* on 2026-05-18, no `supersedes` edge, no follow-up ticket. The report's "Expected" section described *two* fixes — a `pushed` block (which shipped) *and* per-table delta counts (which didn't). The implementer stopped at the commit SHA, the ticket got closed, and the symptom kept hitting the user in casual use for two more sessions before they reached for the journal.
+
+The verified-limbo recurrence pattern (logged repeatedly this month) is about state-machine transitions failing on the *closing* side: things sit at `verified` because nobody flips them. **This is the opposite shape: a ticket closed `done` with the bug still live.** Different failure mode, related family: in both cases the recorded status doesn't reflect the visible reality. The doer-side message rule ([[ticket_message_rule]]) catches the "what landed" gap when the implementer is honest about scope, but it doesn't catch "implementer thought they finished, didn't, closed it anyway." The shape that would have caught this: a `Done-when` block in the ticket that's mechanically checked, or — more realistically — a review-on-close that requires the closer to articulate which Expected items landed. The CLAUDE.md "ticket is the spec" rule is the right idea; it didn't bind because the closer didn't re-read the spec.
+
+Cost of this recurrence: cheap once detected (one grep, one new ticket, link via `supersedes`). Cost of the underlying gap: the user has been losing trust in `things sync` output for two sessions without knowing whether to blame the engine or the reporter. Higher than the surface implies.
+
+Related: [[01krwezrws4ktek79qzxpsrqaf]] (the report), [[01ks0ebtk6refcxnsmrk4bbgyh]] (the new implementation ticket filed this session, supersedes-linked); kin of the verified-limbo arc but distinct pattern.
+
+---
+
+## 2026-05-20 — `supersedes` + `child_of` did the GitHub-issue-and-PR move cleanly
+
+**Win.** Followed CLAUDE.md's "report vs implementation" guidance literally: filed [[01ks0ebtk6refcxnsmrk4bbgyh]] with a fix-oriented title (`pushed block missing delta counts` — what we're building, not what's broken), linked it `supersedes` → the original bug report, linked it `child_of` → the sync-v1 plan. Two `things link` calls in one batched bash invocation. Total cost: one `things new` + two `things link`. The report stays intact as evidence; the new ticket carries the spec; the plan picks up the dependency. A reader landing on either ticket can navigate to the other in one step.
+
+What to defend: the explicit guidance in CLAUDE.md ("Ticket shape: reports vs implementations") is doing real work. Without it the natural reflex would have been to edit the existing report's title and body to describe the fix — erasing the evidence that justified priority. The `supersedes` edge type and the prose explaining when to reach for it are what make the GitHub-issue-and-PR mental model viable in `things`. If a future refactor is tempted to simplify edge types or drop the `supersedes` semantic, this entry is the reason to keep it.
+
+Related: [[feedback_bug_report_vs_implementation]] (the user-memory that drove the discipline); [[01krwezrws4ktek79qzxpsrqaf]] and [[01ks0ebtk6refcxnsmrk4bbgyh]] (the pair).

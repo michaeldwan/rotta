@@ -125,6 +125,18 @@ func mergeNow(t *testing.T, fx *mergeFixture) MergeStats {
 	return stats
 }
 
+// pushDeltaNow runs PushDelta against the fixture, treating fx.local as main
+// (what would be pushed) and fx.remotePath as the parent snapshot.
+func pushDeltaNow(t *testing.T, fx *mergeFixture) MergeStats {
+	t.Helper()
+	fx.remoteClose()
+	stats, err := PushDelta(context.Background(), fx.local, fx.remotePath)
+	if err != nil {
+		t.Fatalf("PushDelta: %v", err)
+	}
+	return stats
+}
+
 func TestMergeEmptyLocalPopulatedRemote(t *testing.T) {
 	fx := newMergeFixture(t)
 	mergeInsertThing(t, fx.remoteConn, "01a", "A", 1000, "01actor-r")
@@ -626,4 +638,113 @@ func TestMergeAddressesEdgeRoundTrip(t *testing.T) {
 		func(stmt *sqlite.Stmt) error { typ = stmt.ColumnText(0); return nil },
 		"01a", "01b", "addresses"))
 	assert.Equal(t, "addresses", typ, "addresses edge should be present locally")
+}
+
+// TestPushDeltaAllOutcomesAllTables mirrors TestMergeStatsAllOutcomesAllTables
+// for PushDelta: same four outcome cells per table, but counting from main
+// (= what's about to be pushed) against the parent snapshot. fx.local plays
+// "main"; fx.remote plays "parent".
+func TestPushDeltaAllOutcomesAllTables(t *testing.T) {
+	fx := newMergeFixture(t)
+
+	// Things.
+	// inserted: in main only.
+	mergeInsertThing(t, fx.localConn, "01t-ins", "main-only", 1000, "01actor-l")
+	// updated: in both, main newer.
+	mergeInsertThing(t, fx.localConn, "01t-upd", "main-new", 2000, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01t-upd", "parent-old", 1000, "01actor-r")
+	// unchanged: in both, parent newer (main lost the LWW race; nothing to report).
+	mergeInsertThing(t, fx.localConn, "01t-keep", "main-old", 1000, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01t-keep", "parent-new", 2000, "01actor-r")
+
+	// Owner rows for the property/edge cases below. Identical on both sides so
+	// they classify as unchanged and don't drift into the per-table assertions.
+	mergeInsertThing(t, fx.localConn, "01p-owner", "owner", 500, "01actor-shared")
+	mergeInsertThing(t, fx.remoteConn, "01p-owner", "owner", 500, "01actor-shared")
+	mergeInsertThing(t, fx.localConn, "01p-owner2", "owner2", 500, "01actor-shared")
+	mergeInsertThing(t, fx.remoteConn, "01p-owner2", "owner2", 500, "01actor-shared")
+
+	// Properties.
+	mergeInsertProperty(t, fx.localConn, "01p-owner", "ins-key", `"v"`, 1000, "01actor-l", 0, "")
+	mergeInsertProperty(t, fx.localConn, "01p-owner", "upd-key", `"new"`, 2000, "01actor-l", 0, "")
+	mergeInsertProperty(t, fx.remoteConn, "01p-owner", "upd-key", `"old"`, 1000, "01actor-r", 0, "")
+	mergeInsertProperty(t, fx.localConn, "01p-owner", "keep-key", `"main-old"`, 1000, "01actor-l", 0, "")
+	mergeInsertProperty(t, fx.remoteConn, "01p-owner", "keep-key", `"parent-new"`, 2000, "01actor-r", 0, "")
+	mergeInsertProperty(t, fx.localConn, "01p-owner", "del-key", `"v"`, 1000, "01actor-l", 2000, "01actor-l")
+	mergeInsertProperty(t, fx.remoteConn, "01p-owner", "del-key", `"v"`, 1000, "01actor-r", 0, "")
+
+	// Edges.
+	mergeInsertEdge(t, fx.localConn, "01p-owner", "01p-owner2", "blocks", 1000, "01actor-l", 0, "")
+	mergeInsertEdge(t, fx.localConn, "01p-owner", "01p-owner2", "relates_to", 2000, "01actor-l", 0, "")
+	mergeInsertEdge(t, fx.remoteConn, "01p-owner", "01p-owner2", "relates_to", 1000, "01actor-r", 0, "")
+	mergeInsertEdge(t, fx.localConn, "01p-owner", "01p-owner2", "duplicate_of", 1000, "01actor-l", 0, "")
+	mergeInsertEdge(t, fx.remoteConn, "01p-owner", "01p-owner2", "duplicate_of", 2000, "01actor-r", 0, "")
+	mergeInsertEdge(t, fx.localConn, "01p-owner", "01p-owner2", "supersedes", 1000, "01actor-l", 2000, "01actor-l")
+	mergeInsertEdge(t, fx.remoteConn, "01p-owner", "01p-owner2", "supersedes", 1000, "01actor-r", 0, "")
+
+	stats := pushDeltaNow(t, fx)
+
+	// 01t-ins inserted, 01t-upd updated, 01t-keep + the two owner rows unchanged.
+	if stats.Things.Inserted != 1 || stats.Things.Updated != 1 || stats.Things.Unchanged != 3 {
+		t.Errorf("Things stats = %+v, want Inserted=1 Updated=1 Unchanged=3", stats.Things)
+	}
+
+	if stats.Properties.Inserted != 1 || stats.Properties.Updated != 1 ||
+		stats.Properties.DeletedMarked != 1 || stats.Properties.Unchanged != 1 {
+		t.Errorf("Properties stats = %+v, want each of Inserted/Updated/DeletedMarked/Unchanged = 1", stats.Properties)
+	}
+
+	if stats.Edges.Inserted != 1 || stats.Edges.Updated != 1 ||
+		stats.Edges.DeletedMarked != 1 || stats.Edges.Unchanged != 1 {
+		t.Errorf("Edges stats = %+v, want each of Inserted/Updated/DeletedMarked/Unchanged = 1", stats.Edges)
+	}
+}
+
+// TestPushDeltaEmptyParent — first sync from an empty remote: every local row
+// appears as inserted in the delta. The seeding case is what the user sees on
+// `things sync setup` against a fresh remote.
+func TestPushDeltaEmptyParent(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertThing(t, fx.localConn, "01a", "A", 1000, "01actor-l")
+	mergeInsertThing(t, fx.localConn, "01b", "B", 1000, "01actor-l")
+	mergeInsertProperty(t, fx.localConn, "01a", "priority", `"high"`, 1000, "01actor-l", 0, "")
+	mergeInsertEdge(t, fx.localConn, "01a", "01b", "blocks", 1000, "01actor-l", 0, "")
+
+	stats := pushDeltaNow(t, fx)
+	if stats.Things.Inserted != 2 || stats.Things.Updated != 0 || stats.Things.Unchanged != 0 {
+		t.Errorf("Things = %+v, want Inserted=2", stats.Things)
+	}
+	if stats.Properties.Inserted != 1 || stats.Properties.Unchanged != 0 {
+		t.Errorf("Properties = %+v, want Inserted=1", stats.Properties)
+	}
+	if stats.Edges.Inserted != 1 || stats.Edges.Unchanged != 0 {
+		t.Errorf("Edges = %+v, want Inserted=1", stats.Edges)
+	}
+}
+
+// Changes are append-only by ID: rows in main but not in parent count as
+// inserted, rows in both count as unchanged. Mirror of TestMergeChangesAppendOnly.
+func TestPushDeltaChangesAppendOnly(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertThing(t, fx.localConn, "01a", "A", 500, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01a", "A", 500, "01actor-r")
+	mergeInsertChange(t, fx.localConn, "01chg-shared", "01a", 1000, "create")
+	mergeInsertChange(t, fx.remoteConn, "01chg-shared", "01a", 1000, "create")
+	// Main has a change row the parent doesn't — outbound insert.
+	mergeInsertChange(t, fx.localConn, "01chg-new", "01a", 2000, "update")
+
+	stats := pushDeltaNow(t, fx)
+	assert.Equal(t, 1, stats.Changes.Inserted, "Changes.Inserted")
+	assert.Equal(t, 1, stats.Changes.Unchanged, "Changes.Unchanged")
+}
+
+// Facets follow LWW like properties/edges. Main's tombstone wins over the
+// parent's older live row → DeletedMarked.
+func TestPushDeltaFacetsLWWTombstoneWins(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertFacet(t, fx.localConn, "area", 2000, "01actor-l", 2000, "01actor-l")
+	mergeInsertFacet(t, fx.remoteConn, "area", 1000, "01actor-r", 0, "")
+
+	stats := pushDeltaNow(t, fx)
+	assert.Equal(t, 1, stats.Facets.DeletedMarked, "Facets.DeletedMarked")
 }
