@@ -17,6 +17,9 @@ dist/
 *.swo
 *~
 
+# Dependencies
+node_modules/
+
 # OS
 .DS_Store
 Thumbs.db

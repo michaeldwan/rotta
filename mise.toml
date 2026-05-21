@@ -28,4 +28,7 @@ run = "go build -o ~/bin/things ./cmd/things"
 [tasks.dogfood]
 description = "Install binary and set up agent integrations"
 depends = ["binstall"]
-run = "./bin/things setup all"
+run = """
+bun install --cwd plugins/opencode
+./bin/things setup all
+"""
