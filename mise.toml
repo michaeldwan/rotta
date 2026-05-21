@@ -22,8 +22,8 @@ description = "Full check: vet + test"
 depends = ["lint", "test"]
 
 [tasks.binstall]
-description = "Install the things binary to GOPATH/bin"
-run = "go install ./cmd/things"
+description = "Install the things binary to ~/bin"
+run = "go build -o ~/bin/things ./cmd/things"
 
 [tasks.dogfood]
 description = "Install binary and set up agent integrations"
