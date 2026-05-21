@@ -1401,3 +1401,89 @@ Related: `01ks1k3vtx` (the issue this addresses), journal entries at lines 1193,
 **Friction.** The `sync.txtar` integration test has been failing with "Author identity unknown" — the test setup sets `HOME=$WORK/home` (clean sandbox, no gitconfig), and the sync engine calls `git commit-tree` which needs author identity. Two other tests (`provenance.txtar`, `scope.txtar`) already solved this with `git config` in the script. The fix was env vars (`GIT_AUTHOR_NAME` etc.) in the txtar + forwarding them through the test harness's env whitelist. Trivial once diagnosed, but the test had been red long enough to become background noise.
 
 The tool-side lesson: the test harness's env forwarding whitelist (`integration_test.go:41-44`) is a silent gate. Any new env var a txtar script sets won't reach the `things` binary unless it's on the list. This will bite again the next time a test needs a new env var — worth a comment in the code, or a more permissive forwarding strategy.
+
+---
+
+## 2026-05-21 — Long design session produced philosophy + digest; over-reached on roadmap and authored markdown that should have been a `things` meta-plan
+
+**Friction (recurring pattern).** Spent a multi-hour session collaborating on the workflow philosophy. Produced WORKFLOW.md (the methodology, north star — solid output) and a journal digest (subagent compacted 177K → 4500 words, immediately useful). Then drafted ROADMAP.md as a separate markdown file with eight sequenced iterations.
+
+The user pushed back on exactly the right thing: *"why use ROADMAP instead of a things plan? this is a perfect chance to test a meta plan that can have subplans for various iterations which each have tasks."* WORKFLOW.md — which I had just drafted — explicitly names "markdown nobody reads" as a failure mode and says workflow content belongs in the system. I authored the failure into the same session that codified it.
+
+The reflex is consistent: when an artifact takes shape mid-design, the default is "open editor, write markdown." It feels like progress because words accumulate fast. Filing the equivalent as a `things` meta-plan with subplans is more steps and currently shaped against compound-ops friction (17–31 calls per plan tree). The work-in-markdown reflex is the cheap path; using `things` is the load-bearing path. The reflex needs interruption.
+
+What this points to: a plan-review or design-time check that asks "is this artifact going to live in the substrate, or as drift-prone markdown?" before any new `.md` file is written. The principle is in WORKFLOW.md ("no workarounds in agent memory"). The hook is missing.
+
+Related: `WORKFLOW.md`, `ROADMAP.md` (the draft to be filed and deleted), [[feedback_plan_files_in_repo]] (the older user-memory naming the same trap from a different angle).
+
+---
+
+## 2026-05-21 — Stepping back unlocked the right framing repeatedly in the same session
+
+**Win.** Three times in one session the user pulled me back from drafting solutions and asked the framing question first. Each pullback unlocked a better artifact:
+
+1. From "fix addressed/dup/superseded in `ready`" to "rails for agent orchestration" — the design conversation that produced WORKFLOW.md's philosophy section.
+2. From "decompose the rails work into J1–J9 features" to "scooter → bicycle → motorcycle → car (iterate, don't decompose)" — became principle #2 and the structural shape of the roadmap.
+3. From "the workflow as it is" to "the workflow as we want it" — reframed the doc as forward-looking north star rather than current-state inventory.
+
+Each pullback cost a few turns of redirection but saved many turns of refining the wrong artifact. The pattern: an agent in flow drafts forward; the human-in-the-loop adds the perpendicular check.
+
+What this means for the workflow itself: design sessions benefit structurally from a periodic *"what's the real question?"* gate, not just "what's the next step?" Plan-review covers the latter; the former is closer to product-design skill territory. The two skills compose. When both fire, the design improves visibly.
+
+To defend: the user's posture of "step back further" as a design move. It interrupted three drafts in this session and each time the output got better. Sessions that lack this check produce big polished artifacts in the wrong direction.
+
+---
+
+## 2026-05-21 — PR-review-style UX hit hard in real time during this session
+
+**Friction (visceral).** Two hours into the design session the user typed a multi-screen review of WORKFLOW.md inline — sixteen-plus discrete points, each anchored to a quoted span. Their own words mid-review: *"I'm writing a crap load in this terminal window, I can't even see the top of my reply. I'm terrified I'll lose it. and I'm wasting many tokens printing back some anchor so you know what my next words relate to. how frigging cool would this be to have in a web app running in things (or a tui if that's possible) like github's PR review process."*
+
+This is the J9 collaborative-planning frontier from WORKFLOW.md, hit at full force in the moment the rails most needed to carry the work. The session was about *building the planning surface*, and the planning surface failed us. The pain wasn't hypothetical — it was the medium of the design session itself becoming the bottleneck on the design session's output.
+
+What it validates: the PR-review-style plan-review UI listed in WORKFLOW.md's frontier section is not a nice-to-have. It's the missing organ for the very work-shape this project depends on most. Worth elevating from "longer-horizon" to a real iteration once the foundational primitives are in place.
+
+What it points to immediately: until the UI exists, design sessions of this size should be split into smaller arcs that fit one review pass each. Trying to author + review a 3000-word doc in a single terminal conversation is asking the medium to do something it isn't shaped for.
+
+Related: WORKFLOW.md Frontier section ("Collaborative planning surface — the painful one").
+
+---
+
+## 2026-05-21 — Subagent journal compaction worked; this is the synthesis pattern WORKFLOW.md calls for
+
+**Win.** Dispatched a subagent to read JOURNAL.md in full (177K, beyond what main-session context can absorb without overflow) and produce a focused digest (`JOURNAL_DIGEST.md`, ~4500 words organized into wins/friction/pivots/feature-wants/open-threads). Returned in roughly four minutes, included verbatim quotes for nuance preservation, called out which threads had become product changes vs which still sit unresolved.
+
+Immediately load-bearing for the rest of the session: the digest is what made it possible to sequence iterations against real journal signal rather than going off vibes. Without it, the roadmap would have been guesswork. With it, sequencing arguments were grounded ("verified-state friction is 4+ recurrences in one session; capture-cost is the highest-recurrence but mostly pre-fix") and the user could push back on specific weighting choices because both sides had the same evidence.
+
+What this validates structurally: the synthesis primitive that WORKFLOW.md's frontier section names ("for a thing with many comments accumulated across sessions, an agent reading the raw log loses the forest for the trees") is real, and the pattern is "dispatch a subagent to read deeply, return a focused digest." Doesn't require a baked-in synthesis layer — it requires the data shape supporting it (which `things log` already does) and the convention of doing it before any decision that depends on accumulated history.
+
+What to defend: subagent-as-synthesizer as a first-class workflow move, not a one-off this-session hack. It's how `log` becomes usable at scale. The cost is real (one subagent run, some tokens) but the value compounds — the digest will be re-read across multiple sessions before it gets stale.
+
+Related: `JOURNAL_DIGEST.md`, the subagent output. The pattern would generalize to `things synthesize <thing-id>` once thought through.
+
+---
+
+## 2026-05-21 — Sequenced iterations by raw journal recurrence count without weighting recency
+
+**Friction (process).** First-cut ROADMAP.md placed cheap-capture verbs as iteration #1, citing the quoting tax's 8+ recurrences in the journal as the loudest signal. User pushed back: most of those recurrences predate the fixes that already landed (`--body @file`, NDJSON stdin, `runStream` JSON decoder). The current cost of capture is real but not the loudest *present* friction — that distinction would have shifted sequencing materially.
+
+The mistake: weighted journal entries equally regardless of when they were filed and whether the underlying issue had been addressed. Treated "filed eight times" as eight units of evidence rather than as a problem that produced eight responses, several of which fixed it.
+
+Better heuristic: when sequencing from journal signal, separate "still hurts today" recurrences from "hurt repeatedly in the past and got fixed" recurrences. The latter is evidence that the system *can fix this class of problem*, not that the problem is currently load-bearing. The compaction subagent did flag which threads had been addressed; I read the recurrence counts and not the resolution status.
+
+What this points to: when synthesis surfaces aggregated counts of past events, the question "is this still present?" needs to be the next-immediate query, not an afterthought. A surface or convention that pairs recurrence with current-status would have caught this. Possibly: digest entries should always carry both the count *and* the present-day status, side by side, so weighting is harder to mis-do.
+
+Related: `JOURNAL_DIGEST.md` (well-structured but the present-status pairing is implicit), `ROADMAP.md` banner now reflects the miscalibration.
+
+---
+
+## 2026-05-21 — Design session got too big; iterate-don't-decompose applies to planning itself
+
+**Process feedback.** This session produced four substantial artifacts (WORKFLOW.md drafted + revised, JOURNAL_DIGEST.md generated, ROADMAP.md drafted, repeated rounds of inline review feedback). Each was load-bearing; none should be cut. But running them through a single conversation produced exactly the failure modes WORKFLOW.md warns about: massive review burden on the human, drift between drafts, the PR-review UX pain hit at full strength, and one significant sequencing miscall (the recurrence-count weighting) that came from trying to do digest-read + sequence + draft in one session.
+
+The lesson is structural, not personal: design sessions of this scope need a checkpoint-and-split discipline that mirrors iterate-don't-decompose at the planning layer. The session-shaped equivalent of "what's the smallest first version that ships value?" is "what's the smallest first design artifact that lands and lets the next session pick up cleanly?" The answer here would have been: just WORKFLOW.md (philosophy locked, then stop). The roadmap drafting, the meta-plan filing, the AGENTS.md trim — each is a separate session.
+
+What this means for the workflow: design sessions should have a default ceiling, and when approaching it the system (or the user) should nudge "land this artifact, file the followups as things, stop." Otherwise the session keeps accruing scope and the artifacts degrade in quality even as their count grows.
+
+What to defend: the user's "I'm concerned this session has gotten too big" call. It was the right call earlier than I recognized. Future design sessions should pre-commit to a single artifact target and exit when it lands, with explicit "follow-up sessions for X, Y, Z" filed as part of the close.
+
+Related: this session's artifacts (WORKFLOW.md, JOURNAL_DIGEST.md, ROADMAP.md draft); the broader iterate-don't-decompose principle (WORKFLOW.md principle #2) applied recursively to planning sessions themselves.
