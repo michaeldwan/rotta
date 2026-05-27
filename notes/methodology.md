@@ -257,11 +257,40 @@ Honest take on which framings are most and least settled, because clean-sounding
 - Exact state names (`observed`, `ready`, `submitted` — better names may exist)
 - Outcome and conditions as two fields rather than one structured field
 - Question-as-work-item rather than separate primitive (working hypothesis, not tested)
-- Five-state progression as the right number of cuts (could be four, could be six)
 
 **Open / pending:**
 
 - Project scope and context resolution
 - Full transition contract
 - Decision-vs-commentary boundary in practice
-- Pressure-test against current db
+
+---
+
+## Pressure-test 2026-05-27
+
+**Session contract.** Outcome: confidence call on whether the five-state progression survives contact with the current db. Conditions: representative sample read across shape diversity; misfits named but not solved; explicit verdict (survives / survives-with-revision / breaks); calibration updated; non-goals (no data edits, no name finalization, no resolving the named misfits) respected.
+
+**Sample.** 164 things in the db. Read across deliverable plans (Plans 01–07), concrete tasks (schema migrations, sync tasks), evidence-shape (11 issues), container-shape (umbrella plan, milestone placeholders), ideas (`Idea:` prefix), and canceled junk. Two zero-population categories cleared as non-signal: zero `note` rows (the type was added before a real capture path existed) and zero `verified` rows (the state was an accidental dead-letter; the new `submitted` does different work — doer self-validates against conditions, not handoff-to-human).
+
+**Verdict: survives.** The five-state progression covers every work shape sampled. The misfits surfaced are adjacent-design gaps, not progression failures.
+
+**Named misfits (each owed a follow-up session):**
+
+1. **Issue-as-evidence has no clean status arc.** Issues are evidence with no outcome of their own; status tracks "live problem?" not "work done?" Three candidate resolutions (α evidence-shape lives in `observed` until the addressing work closes it; β evidence is commentary, not work; γ evidence is work with outcome "this is documented / closed by X"). Data weakly favors β; convention is closer to γ. Not resolved.
+
+2. **Umbrella plans use `child_of` for grouping**, not decomposition. The current umbrella plan (`01ks5ht5sqt2y0dx1bxxkgtypq`) organizes iterations via child_of, but under the new model containers want `contributes_to`. Migration story needed.
+
+3. **`type=plan` carries a size signal the collapse erases.** Reading "Plan 07: TUI v1" vs "TUI: fuzzy title filter" — the type label tells a reader "this is the big one." Under collapse, size signal has to come from subtype, tree-shape, or be lost. Open: which?
+
+4. **Hollow milestone placeholders.** The two existing "milestone" items are type=task with empty bodies and no children/contributors. They map *in principle* under the new model; in practice they'd need backfill or deletion.
+
+**Calibration update.** "Five-state progression as the right number of cuts" promoted from *synthesized-but-should-be-re-confirmed* to *most confident*.
+
+**What this session did NOT resolve** (each is its own session):
+
+- Evidence-shape (misfit 1) — the strongest finding; probably the next session worth running.
+- Umbrella restructure (misfit 2) — likely waits on `contributes_to` shipping.
+- Size signal (misfit 3) — small, can pair with the subtype design pass.
+- Hollow milestones (misfit 4) — backfill task, not a methodology question.
+
+**Meta-finding on the handoff itself.** The 2026-05-21→23 NEXT doc offered four candidate sessions (a)–(d) with recommendations, but did not articulate an outcome+conditions for any of them. That mirrored the same gap the methodology is trying to close in `things` work items. Sessions should begin by declaring their own outcome+conditions, including methodology sessions. NEXT.md handoffs should hand forward a contract, not a menu of directions.
