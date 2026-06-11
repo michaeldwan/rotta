@@ -1487,3 +1487,31 @@ What this means for the workflow: design sessions should have a default ceiling,
 What to defend: the user's "I'm concerned this session has gotten too big" call. It was the right call earlier than I recognized. Future design sessions should pre-commit to a single artifact target and exit when it lands, with explicit "follow-up sessions for X, Y, Z" filed as part of the close.
 
 Related: this session's artifacts (WORKFLOW.md, JOURNAL_DIGEST.md, ROADMAP.md draft); the broader iterate-don't-decompose principle (WORKFLOW.md principle #2) applied recursively to planning sessions themselves.
+
+---
+
+## 2026-06-11 — Edge vocabulary carried the entire design-phase closeout in one call
+
+**Win.** Closing out the design phase meant retiring two old plans, landing a bootstrap task, and connecting the new v-next plan to its history. The edge vocabulary expressed all of it structurally: one NDJSON `link` call wired 22 edges — 8 child_of, 10 blocks, 2 supersedes onto the retired plans, 1 addresses onto the verified-dead-letter issue — and prefix resolution accepted a short issue id inline mid-batch. The disposition story ("what replaced what, and why") now lives in the graph plus terminal-status messages, not in prose that rots. Without supersedes/addresses this closeout would have been a paragraph in a markdown file that no future query could traverse.
+
+---
+
+## 2026-06-11 — Plan filing: 3 invocations is fine, the manual ID ferrying between them is not
+
+**Friction.** Filing the v-next plan (1 parent + 8 children + 22 edges) took 3 NDJSON invocations — already a huge improvement over the 17–31-call era. The remaining tax is entirely in the seams: every child id had to be hand-copied out of the `new` output and pasted into the subsequent `link` batch, then again into the post-review fix-up batch. The error surface isn't call count anymore, it's transcription — one mis-pasted ULID and an edge lands on the wrong thing with no validation able to catch it. This is the cleanest evidence yet that the gap is batch-local refs ($handles resolved transactionally), not more batching.
+
+Related: `01ktw7k1ntjekj2qfyw8gdj8ap` (things apply), which cites this filing as its evidence.
+
+---
+
+## 2026-06-11 — Canceling a parent plan leaves its open children stranded, silently
+
+**Friction.** Canceled two superseded plans via `update`. Only because the cancel output happened to hydrate incoming edges did I notice both had open children (three completion-semantics tasks, one TUI task) that would have floated on as live work attached to dead parents — still surfacing in `ready`, inheriting context from a canceled plan. Nothing in the cancel path warns "this thing has N open children/descendants." Caught it manually this time and canceled the orphans with messages, but the failure mode is silent: a future disposition pass that doesn't read the edge block leaves zombie work in the queue. Intent shape: terminal transitions on things with open descendants should at minimum report them, possibly require acknowledgment.
+
+---
+
+## 2026-06-11 — `things ready` returned ~50 "ready" items; almost none are pickable — live confirmation of the planned-gate thesis
+
+**Friction (diagnostic, not new code).** Post-filing sanity check ran bare `things ready`: ~50 rows at effective_status=ready, the large majority being weeks-old observations, sync polish ideas, and `Idea:`-prefixed sketches that no agent should pick up without a human direction-setting pass. The queue is untrustworthy in exactly the way the v-next model predicts: today's derivation (open + non-empty body + unblocked) can't distinguish "someone wrote sentences" from "someone declared an outcome." Under the planned-gate nearly all of these become `observed` and the queue shrinks to genuinely pickable work. Recording this as the before-picture so the migration's effect on queue trustworthiness is measurable — re-run the same bare `ready` after the status migration lands and compare counts.
+
+Related: `01ktw7k1ns5v6k63rx30nz7anm` (status progression), success criterion 2 on `01ktw7grq0fm5y4rhv3s63cqqp`.
