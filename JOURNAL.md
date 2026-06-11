@@ -1515,3 +1515,19 @@ Related: `01ktw7k1ntjekj2qfyw8gdj8ap` (things apply), which cites this filing as
 **Friction (diagnostic, not new code).** Post-filing sanity check ran bare `things ready`: ~50 rows at effective_status=ready, the large majority being weeks-old observations, sync polish ideas, and `Idea:`-prefixed sketches that no agent should pick up without a human direction-setting pass. The queue is untrustworthy in exactly the way the v-next model predicts: today's derivation (open + non-empty body + unblocked) can't distinguish "someone wrote sentences" from "someone declared an outcome." Under the planned-gate nearly all of these become `observed` and the queue shrinks to genuinely pickable work. Recording this as the before-picture so the migration's effect on queue trustworthiness is measurable — re-run the same bare `ready` after the status migration lands and compare counts.
 
 Related: `01ktw7k1ns5v6k63rx30nz7anm` (status progression), success criterion 2 on `01ktw7grq0fm5y4rhv3s63cqqp`.
+
+---
+
+## 2026-06-11 — Cross-schema-version sync refused loudly mid-migration; fail-loud worked exactly as specified
+
+**Win.** While the status-progression task was active in a parallel session (live db migrated to schema v4), a `things sync run` from this design session failed with `"remote schema version is older than this binary supports: remote=3 local=4"` — a clear, named refusal instead of a silent cross-version merge that could have corrupted rows mid-migration. This is the precise behavior issue `01ks0cyvg1` asked for and that the status task's deliverable specifies. The contrast case is grim: an LWW merge between v3-shaped and v4-shaped rows during an in-flight migration would have been the hard-DELETE-anti-pattern class of damage, silently. Defend the version guard; the remaining work (forward-migrating pulled v3 data or advancing the remote) belongs to the active task.
+
+Related: `01ks0cyvg1zbbfjmmht9n3wnsx`, `01ktw7k1ns5v6k63rx30nz7anm`.
+
+---
+
+## 2026-06-11 — Actor ambiguity recurrence: a parallel session's mutations were indistinguishable from my own
+
+**Friction (recurrence).** Mid-session, plan/task rows came back with statuses I never set (`planned`, `active`, `done`, backfilled outcomes) and `updated_by: claude-code_2-1-173_agent` — the same actor string this session writes. It took a deliberate investigation to conclude "another session is implementing the plan" rather than "my updates are corrupting state," because the actor id is version-derived, not session-derived. This is exactly ticket `01krpwtn68` (disambiguate actor identity across concurrent sessions in different worktrees), now with a sharper consequence: under the new methodology, parallel agent execution is the *normal case*, and audit-log rows that can't distinguish concurrent actors undermine the audit log's whole purpose during the moments it matters most — concurrent writes.
+
+Related: `01krpwtn683kvcv13w7tvsmqmz`.
