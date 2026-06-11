@@ -57,8 +57,20 @@ observed → planned → active → submitted → done
 - **canceled** — terminal-not-shipping. Requires message.
 
 Tool-enforced gates, exactly two: `outcome` non-empty at `planned`; message at
-terminal status. Everything else (who transitions, quality of outcomes) is
-skill/judgment territory. Solo-operator contract: anyone transitions anything;
+terminal status **on work**. Everything else (who transitions, quality of
+outcomes) is skill/judgment territory.
+
+**Records vs. processes.** The progression is work's lifecycle. Decisions and
+commentary are records, not processes — they are complete the moment they're
+written, so they're created at `done` and never transition (`canceled` remains
+available for retraction, paired with a superseding record where one exists).
+They carry no outcome and never appear in ready. The terminal-message rule
+does not apply to them: the body *is* the record, and a separate message would
+be double-entry. They live in the same substrate — same table, same edges,
+same sync — because their identity in the graph is load-bearing (commentary
+spawns evidence via relates_to; decisions get superseded; decisions constrain
+multiple work items). Skill-layer expectation, not tool-enforced: a decision
+links to what it constrains; commentary may float free in its scope. Solo-operator contract: anyone transitions anything;
 the human is the confirmer for submitted → done.
 
 **Fields.** `outcome` — the what ("user can sign up with email").
@@ -152,6 +164,26 @@ worse.
 The standing test: when capture costs one call, JOURNAL.md retires into
 commentary. If markdown still wins on price after that, that is the product
 verdict, not a discipline failure.
+
+## Not a memory system
+
+things is the coordination layer for work in motion — not a memory manager,
+not a context store, not a knowledge base. Always-on project context lives in
+AGENTS.md / CLAUDE.md; the repo is the memory. The flow between them is the
+promotion gradient: a decision proves project-wide reach → promote it to
+AGENTS.md; AGENTS.md material may incubate as things decisions first.
+
+**Durable value drains out of things continuously.** A decision is enforced
+while its work is in flight, then embodied in the shipped artifact or
+promoted; commentary is consumed by the next direction-setting pass; evidence
+either grows addressing work or dies. The invariant: **nothing in things is
+the only home of something the project would die without.** Losing the db
+costs the in-flight window — coordination state, unshipped decisions, one
+cycle of learnings — never the correctness of the surviving project. If
+something precious has sat in things for months, that's a promotion failure
+to fix, not a durability gap to engineer around. (The allowed long-lived
+residents: the evidence pile, which holds "might matter later" cheaply, and
+decisions whose work hasn't shipped.)
 
 ## Rip list — cut or deferred until pain
 
