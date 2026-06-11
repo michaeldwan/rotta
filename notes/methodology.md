@@ -294,3 +294,111 @@ Honest take on which framings are most and least settled, because clean-sounding
 - Hollow milestones (misfit 4) — backfill task, not a methodology question.
 
 **Meta-finding on the handoff itself.** The 2026-05-21→23 NEXT doc offered four candidate sessions (a)–(d) with recommendations, but did not articulate an outcome+conditions for any of them. That mirrored the same gap the methodology is trying to close in `things` work items. Sessions should begin by declaring their own outcome+conditions, including methodology sessions. NEXT.md handoffs should hand forward a contract, not a menu of directions.
+
+---
+
+## Evidence-shape resolution 2026-05-27
+
+**Session contract.** Outcome: a recorded decision on how issues / bug reports / observations fit the one-primitive model. Conditions: pick one of (α/β/γ/δ), not defer; pressure-test against three real issues (`01ks0cjjc78ef`, `01ks0cyvg1zb`, `01ks0faemc`); articulate the relationship to the `addresses` edge; reaffirm or revise commentary; update calibration. Non-goals: no migrations, no name finalization, no solving the other three misfits.
+
+### Decision: edge-derived effective_status for evidence-shape and container-shape work
+
+The session opened with three named candidates: (α) evidence as work whose status mirrors the addressing item, (β) evidence as commentary, (γ) evidence as work with a fuzzy outcome resolved by the addressing edge. (α) was set aside early — mirroring status creates a shadow state nothing actually transitions through; status becomes an alias, not a progression. (β) and (γ) split on whether evidence belongs in the work spine at all.
+
+The fork dissolved in the interview rather than getting picked. The shape that emerged (call it (δ) for now, no name finalized):
+
+**Issues remain structurally in the work spine. They carry a `status` field for the unusual cases — `open`, `canceled` (won't-fix / duplicate). Their *effective_status* is computed from edge topology, not driven by an agent walking the progression.**
+
+Specifically:
+
+- An issue with an `addressed_by` edge pointing at a `done` work item has effective_status `closed_by_addressing` (or similar — name not final).
+- An issue with no addressing edge sits at effective_status `open` until either an addressing edge lands or it's manually closed (`status=canceled --message "..."`).
+- **Issues never appear in `things ready`. By design, no flag, no override.** The work that gets picked up is the *plan or task addressing the issue*, not the issue itself.
+
+This dissolves the (β)/(γ) argument by accepting the part of each that was load-bearing:
+
+- From (β): what we actually wanted was *issues out of the agent's pickup queue.* Edge-derived effective_status delivers that without removing them from the substrate.
+- From (γ): issues stay structurally in the work spine with a status field, addressing the case where someone needs to explicitly close an issue without a plan in between (won't-fix, duplicate).
+
+### Unification with milestones — one mechanism, two applications
+
+The same principle covers container-shape work (milestones, sprints, releases). A milestone's effective_status is derived from its `contributes_to` backlinks: in-progress when contributors are active, done when contributors all done (quorum rule TBD). Two applications of one rule: **container-shape state is derived from edge topology, not driven independently.** Issues are `addressed_by` containers; milestones are `contributed_to` containers.
+
+Corollary: "sprint" is not a new primitive — it's a milestone (work item with an outcome) plus contributors plus the focus query scoping `ready` to "things contributing to this." `contributes_to` + focus-as-query + planning sessions + the habit (below) compose into what SCRUM tries to manufacture with calendar cadence. No new shape needed.
+
+### The cycle — habit-driven, not ceremony-driven
+
+The methodology cycles through three named activities:
+
+1. **Direction-setting** — humans + agents. What matters now, what's done, what's next, processing learnings from the previous batch, acceptance of submitted work. *Bounded by human attention.* This is the project-management step that prior notes had not explicitly named.
+2. **Plan-authoring** — humans + agents (often agent-led with human review). Turning chosen direction into ready work items with outcomes + conditions. The substrate is *process-agnostic* — what's evaluated is the artifact (does it pass structural and semantic checks?), not how it got produced. Agent-only plan-authoring is fine; the planning notebook is throwaway scratch paper.
+3. **Execution** — agents only (design goal; humans may participate but aren't required). Autonomous against ready work. Halts cleanly on under-spec'd outcomes; captures commentary cheaply.
+
+These don't fire on a schedule. **The trigger is human presence at the keyboard.** When the human shows up, a tiny decision tree runs:
+
+1. Anything stuck (blocker, question, emergent plan)? Address it.
+2. No work in flight? Direction-setting → plan-authoring → execution.
+3. Otherwise: carry on.
+
+In the easy case this is a five-second triage. In the hard case it's a real planning session. No clock, no morning standup, no calendar cadence. The methodology is **time-invariant**: only direction-setting is bounded by human attention; plan-authoring scales with agent capability; execution scales with agent throughput. Doubling model speed doubles the work done per human-attention-unit. The structure stays the same.
+
+### SCRUM critique, made explicit
+
+The failure mode of SCRUM is indirectly time-related: the N-week box forces work to fit a calendar batch that has no relationship to the natural size of an objective. Pathologies follow — spikes never ship, slack between sprint boundaries, distorted scope, momentum tied to artificial rhythm rather than the work. SCRUM uses calendar cadence to *manufacture* momentum because human teams need rhythm to stay in motion.
+
+In a world of infinite parallel agents queued up, the metronome is unnecessary. **Batching is by objective/theme, with size whatever it needs to be.** Each milestone is its own train; it leaves when it's ready, arrives when it's done. The failure case to avoid is *mirroring broken human ritual cadence into the agent system.*
+
+### Commentary primitive — reaffirmed with sharper purpose
+
+Commentary is **the agent's export-learnings channel.** Agents lack continuous memory; commentary is how observations about process, tooling, and friction survive across sessions. It is the input to the next direction-setting cycle — the answer to "what did we learn?" If commentary capture is high-friction or noisy, the next direction-setting session is flying blind.
+
+What commentary is *not*: a home for bug reports about the artifact under construction. Those are issues in the work spine. The hero-image vs. hot-reload distinction is the clarifier: "the hero image styles are broken" is an issue; "wasted N turns before realizing styles weren't hot-reloading" is commentary about the process. They look the same in this project because the artifact under construction *is* the tooling, but that's project-specific contamination, not methodology-general truth.
+
+### Three-issue pressure-test
+
+Each issue evaluated under edge-derived effective_status:
+
+1. **`01ks0cjjc78ef`** (verified state dead-letters). Status `open`, has `addressed_by` → plan `01ks2x98xtr0`. Under the chosen shape: effective_status tracks the addressing plan; when the plan ships `done`, the issue's effective_status flips to closed_by_addressing. Never appears in `ready`. Closes via the addressing edge. ✓
+2. **`01ks0cyvg1zb`** (sync resiliency). Status `open`, no `addressed_by` yet. Effective_status `open` indefinitely. Body is plan-shaped — the GitHub analog is "long issue that's essentially a design doc"; no forced refile, someone files an addressing plan when the work is ready to start. Never appears in `ready`. Closes when an addressing plan completes, or stays open as evidence. ✓
+3. **`01ks0faemc`** (deferred watch on terminal-message rule). Status `open`, no `addressed_by`. May never get one — the entry is a re-trigger condition ("revisit when X has read pressure"), not a problem awaiting resolution. Effective_status `open`. Either closes via manual `status=canceled --message "rule held up, dropping the watch"` if the condition fails to materialize, or grows an addressing plan if the condition does fire. This is the case that broke (γ); under edge-derived status it sits cleanly with no contradiction. ✓
+
+All three fit. The pressure-test passes.
+
+### Meta-finding: self-reference distorts the methodology
+
+The bug-vs-commentary muddiness that motivated this session is largely a project-specific pathology. *This project's artifact is the tooling that supports agentic work*, so a complaint about the tool is simultaneously evidence about the artifact and meta-commentary about the process. On a non-tool project (the hero-image example), the distinction is clean: artifact bugs go to issues, process commentary goes to the export-learnings channel.
+
+**Methodology decisions should be derived from cases where the muddiness isn't self-referential.** When evaluating future ambiguities, ask: "would this be ambiguous on a project where the artifact isn't the agentic tooling itself?" If no, the ambiguity is contamination, not signal.
+
+### Calibration update
+
+**Promoted to most-confident:**
+
+- Issues live in the work spine structurally; effective_status is edge-derived, not agent-driven.
+- Issues never appear in `ready`.
+- Milestones derive effective_status from `contributes_to` backlinks. Same mechanism as issues.
+- "Sprint" is not a new primitive — it's milestone + contributors + focus query.
+- The methodology is time-invariant; only direction-setting is bounded by human attention.
+- Direction-setting is a named activity distinct from plan-authoring. Both are "planning" but they're different cognitive work.
+- Commentary's purpose is agent export-learnings, processed in direction-setting cycles. Not a home for bug reports.
+- The cycle is habit-driven (human-at-keyboard triage), not ceremony-driven (no clock).
+
+**Synthesized but should be re-confirmed:**
+
+- The exact mechanism for how a stale issue with no addressing edge dies — manual cancel? auto-decay after N days unaddressed? Sub-question, not blocker for this decision.
+- The quorum rule for milestone effective_status — all contributors done, or some threshold? Defer to milestone work.
+- Whether plan-authoring needs its own session-mode distinct from working-mode in the tool surface, or whether it sits inside direction-setting sessions. Defer to transition-contract session.
+
+**Remaining opens unchanged:**
+
+- Project scope and context resolution.
+- Full transition contract + verb surface.
+- Decision-vs-commentary boundary in practice (less urgent now that evidence-shape is settled).
+
+### What this session did NOT resolve
+
+- Names. Status values, edge types, the (δ) shape itself — all still subject to revision.
+- The umbrella restructure (`01ks5ht5sqt2y0dx1bxxkgtypq` from `child_of` → `contributes_to`). Mechanism is now clear; waits on tool support and a real session.
+- The size-signal question (does subtype carry "this is big" or does tree-shape suffice?). Independent.
+- Hollow milestone placeholders. Backfill task.
+- The remaining three misfits from 2026-05-27 pressure-test, except where this session subsumed them (the sprint=milestone unification partially addresses the umbrella-restructure question by confirming the mechanism).

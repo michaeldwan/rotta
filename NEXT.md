@@ -1,11 +1,12 @@
 # Pick up here
 
-Last touched: 2026-05-27. Methodology design pass continues. The five-state progression survived its pressure-test; the next session resolves evidence-shape.
+Last touched: 2026-05-27 (second session same day). Methodology design pass continues. Evidence-shape resolved; cycle/habit/time-invariance framing landed.
 
 ## TL;DR — what's landed
 
 - 2026-05-21 → 2026-05-23: primitive-axis pass. One work primitive, status carries progression `observed → ready → active → submitted → done`. Three substrate primitives: work, decisions, commentary. Outcome+conditions as first-class. Plan-vs-work session split. Tool validates structure; skills validate semantics. New edge `contributes_to`. Full detail in `notes/methodology.md`.
-- 2026-05-27: pressure-test against the current db (option (c) from the prior NEXT). Verdict: **progression survives.** Confidence on "five-state progression as the right number of cuts" promoted from synthesized → most-confident. Four adjacent misfits surfaced and named as follow-up sessions. Meta-finding: sessions should begin with a declared outcome+conditions, including methodology sessions. NEXT.md handoffs are contracts, not menus.
+- 2026-05-27 (morning): pressure-test against the current db. Verdict: **progression survives.** Five-state progression promoted to most-confident. Four adjacent misfits named.
+- 2026-05-27 (afternoon): evidence-shape resolved. **Edge-derived effective_status** for issues (from `addressed_by`) and milestones (from `contributes_to`). Issues never appear in `ready`. Sprint = milestone. The cycle named explicitly (direction-setting / plan-authoring / execution), habit-driven, time-invariant. SCRUM critique recorded. Commentary reaffirmed as agent export-learnings channel. Meta-finding: project-tool self-reference distorts the methodology; derive from non-self-referential cases.
 
 ## Methodology rule established this session
 
@@ -13,36 +14,38 @@ Last touched: 2026-05-27. Methodology design pass continues. The five-state prog
 
 ## Next session — declared contract
 
-**Topic: Evidence-shape resolution.** The strongest unresolved misfit from the pressure-test: how do issues / bug reports / observations fit the one-primitive model? They have no outcome of their own; their status tracks "is this still a live problem?" not "is the work done?"
+**Topic: Project scope and context resolution.** The biggest remaining methodology question. A project has a canonical identity; many heterogeneous contexts resolve to it (repo on disk, fast worktrees, an obsidian draft folder, related infra repo). Context boundary, not security boundary — agents in one project must not see things from another.
 
-**Outcome:** A decision recorded in `notes/methodology.md` on how evidence-shape work items fit the substrate. One of:
-- **(α)** Evidence is work in `observed` until the addressing work closes it; status mirrors the addressing item.
-- **(β)** Evidence is commentary, not work; bug reports become a commentary subtype; `addresses` dangles off the work they motivated.
-- **(γ)** Evidence is work with outcome "this problem is documented / closed by X"; flows ready → done via the addressing link.
-- **(δ)** Some other shape that emerges in the interview.
+Sub-questions to resolve:
+1. **What is a project, conceptually?** A `things` row (e.g. `type=project`, or a top-of-tree work item under the unified primitive)? A config file in the repo? Implicit resolution from cwd → git remote → known project map?
+2. **How does context resolve at runtime?** From obsidian, from a worktree, from a related repo — how does an agent know what scope it's in?
+3. **What's the cross-project boundary?** Sync, listing, search — where does isolation live?
+
+**Outcome:** A decision recorded in `notes/methodology.md` on (a) the conceptual definition of a project, (b) the runtime context-resolution mechanism, and (c) the cross-project boundary contract. Each is picked, not deferred.
 
 **Conditions for success:**
-1. The decision is one of (α)/(β)/(γ)/(δ) — picked, not deferred.
-2. The decision survives a pressure-test against at least three real issues in the current db (e.g. `01ks0cjjc78ef`, `01ks0cyvg1zb`, `01ks0faemc`). For each: what status does it carry under the chosen shape? What transitions are it eligible for? What closes it?
-3. The relationship between the resolved evidence-shape and the existing `addresses` edge is articulated explicitly.
-4. The commentary primitive (currently defined as decisions + descriptive observations) is either reaffirmed unchanged or revised based on what evidence-shape resolution implies.
-5. Calibration in `notes/methodology.md` updated accordingly.
+1. Definition of "project" is one shape, not a menu. If it's a `things` row, name the type/role. If it's a config file, name the file shape. If it's implicit resolution, name the resolution order.
+2. Runtime resolution survives at least three real scenarios: (a) agent in `agent-tasks.core/` repo, (b) agent invoked from `~/notes/obsidian/` with no repo, (c) agent in a worktree of a related repo. For each: what scope does the agent see?
+3. The cross-project boundary is articulated: which surfaces enforce it (sync? list? show?), what the failure mode looks like when the boundary is violated.
+4. Compatibility with already-settled methodology: edge-derived effective_status, focus-as-query, direction-setting/plan-authoring/execution cycle. Project shape must not break any of these.
+5. Calibration in `notes/methodology.md` updated.
 
 **Non-goals:**
-- No data migrations. No status flips on existing issues.
-- No name finalization for the chosen shape.
-- No solving the other three misfits (umbrella restructure, size signal, hollow milestones) in this session.
-- No tool/schema implementation.
+- No tool implementation. No schema changes. No migrations.
+- No name finalization (project, scope, context, etc. — all working names).
+- No solving the transition-contract or verb-surface questions.
+- No WORKFLOW.md rewrite — that waits until after this session.
 
-**Done when:** A new dated section in `notes/methodology.md` records the interview, the chosen shape, the three-item pressure-test, and the calibration update.
+**Done when:** A new dated section in `notes/methodology.md` records the interview, the three resolved sub-questions, the three-scenario pressure-test, and the calibration update.
 
 ## Other follow-ups (smaller, can session later)
 
-- **Umbrella restructure** — migrate `01ks5ht5sqt2y0dx1bxxkgtypq` and its children from `child_of` grouping to `contributes_to`. Probably waits on `contributes_to` shipping in the tool.
-- **Size signal** — does subtype carry "this is big" or does tree-shape suffice? Small design pass, can pair with subtype work.
-- **Hollow milestones** — backfill or delete the two empty milestone placeholders (`01krq0xhqv2r4xav1svtda0ntd`, `01krq0xhv0gbgap38bs11jnee1`). Task, not methodology.
-- **Project scope and context resolution** — still the biggest unresolved methodology question. Independent of evidence-shape; needs its own deep session with its own contract.
-- **Transition contract + verb surface** — sequence after evidence-shape; some transitions may differ for evidence vs deliverable work.
+- **Umbrella restructure** — migrate `01ks5ht5sqt2y0dx1bxxkgtypq` and its children from `child_of` grouping to `contributes_to`. Mechanism settled; waits on `contributes_to` shipping.
+- **Size signal** — does subtype carry "this is big" or does tree-shape suffice?
+- **Hollow milestones** — backfill or delete `01krq0xhqv2r4xav1svtda0ntd` and `01krq0xhv0gbgap38bs11jnee1`. Task, not methodology.
+- **Transition contract + verb surface** — who can transition at each step, what's enforced. Sequence after project scope.
+- **How stale issues with no addressing edge die** — manual cancel vs. auto-decay. Sub-question from this session; not a blocker.
+- **Milestone quorum rule** — effective_status `done` when all contributors done, or some threshold? Defer to milestone work.
 - **WORKFLOW.md rewrite** — waits for project scope.
 
 ## How to work this
@@ -53,7 +56,7 @@ If the user invokes the next session without declaring a contract, **prompt for 
 
 ## Files
 
-- `notes/methodology.md` — **canonical pickup, read this first.** Includes the 2026-05-27 pressure-test section.
+- `notes/methodology.md` — **canonical pickup, read this first.** Includes the 2026-05-27 pressure-test and evidence-shape resolution sections.
 - `WORKFLOW.md` — old framing, reference only
 - `ROADMAP.md` — old iteration sequence, reference only
 - `JOURNAL_DIGEST.md` — signal source from 2026-05-14 → 2026-05-20
