@@ -26,6 +26,12 @@ semantics.
   observations). The agent's export-learnings channel; input to the next
   direction-setting pass. Never work, never picked up.
 
+One disambiguation prime must state, because the vocabulary overlaps:
+"observation" spans two shapes. A maybe-actionable noticing about the
+artifact is **work at status=observed** ("the sink is in the wrong place");
+a process noticing is **commentary** and is never work ("I wasted four turns
+before realizing the sink moved"). Artifact → work; process → commentary.
+
 These are the top-level types. The old `issue | plan | task | note` taxonomy
 is gone: issues, plans, tasks, milestones, and questions are all `work`;
 `note` splits into `decision` and `commentary`. Subtypes (`bug`, `idea`,
