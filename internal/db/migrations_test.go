@@ -213,6 +213,7 @@ func TestMigration004TypeColumn(t *testing.T) {
 		read("006_facets.sql"),
 		read("007_scope_backfill.sql"),
 		read("009_subtype.sql"),
+		read("012_outcome_conditions.sql"),
 	}
 	upToOpts := make([]*sqlitemigration.MigrationOptions, len(upTo))
 	upToOpts[1] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}

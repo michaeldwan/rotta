@@ -149,7 +149,7 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
 		candidates = append(candidates, ReadyCandidate{
 			Thing:    scanThing(stmt),
-			Unblocks: int(stmt.ColumnInt64(9)),
+			Unblocks: int(stmt.ColumnInt64(11)),
 		})
 		return nil
 	}, args...)

@@ -561,6 +561,103 @@ func TestUpdateThingRejectsInvalidType(t *testing.T) {
 	assert.Equal(t, "type", ve.Field)
 }
 
+func TestCreateThingWithOutcomeAndConditions(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{
+		Title:      "x",
+		Type:       ThingTypeTask,
+		Outcome:    "tests pass",
+		Conditions: "no regressions",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "tests pass", created.Outcome)
+	assert.Equal(t, "no regressions", created.Conditions)
+
+	// Round-trips through a fresh read (stored as columns, not properties).
+	got, err := GetThing(conn, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "tests pass", got.Outcome)
+	assert.Equal(t, "no regressions", got.Conditions)
+}
+
+func TestCreateThingOmitsEmptyOutcomeConditions(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeTask})
+	require.NoError(t, err)
+	got, err := GetThing(conn, created.ID)
+	require.NoError(t, err)
+	assert.Empty(t, got.Outcome)
+	assert.Empty(t, got.Conditions)
+}
+
+func TestUpdateThingOutcomeAndConditions(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeTask})
+	require.NoError(t, err)
+
+	outcome := "shipped"
+	conditions := "review approved"
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Outcome: &outcome, Conditions: &conditions})
+	require.NoError(t, err)
+	assert.Equal(t, "shipped", updated.Outcome)
+	assert.Equal(t, "review approved", updated.Conditions)
+}
+
+func TestUpdateThingClearsOutcomeWithEmptyString(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeTask, Outcome: "set"})
+	require.NoError(t, err)
+
+	empty := ""
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Outcome: &empty})
+	require.NoError(t, err)
+	assert.Empty(t, updated.Outcome)
+}
+
+func TestCreateThingRejectsPropertiesOutcome(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title: "x",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"outcome": json.RawMessage(`"sneaky"`),
+		},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.outcome", ve.Field)
+	assert.Contains(t, ve.Message, "top-level")
+}
+
+func TestCreateThingRejectsPropertiesConditions(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
+		Title: "x",
+		Type:  ThingTypeTask,
+		Properties: map[string]json.RawMessage{
+			"conditions": json.RawMessage(`"sneaky"`),
+		},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.conditions", ve.Field)
+	assert.Contains(t, ve.Message, "top-level")
+}
+
+func TestUpdateThingRejectsPropertiesOutcome(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeTask})
+	require.NoError(t, err)
+	_, err = UpdateThing(conn, created.ID, UpdateParams{
+		Properties: map[string]json.RawMessage{
+			"outcome": json.RawMessage(`"sneaky"`),
+		},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.outcome", ve.Field)
+}
+
 func TestStatusVerifiedAccepted(t *testing.T) {
 	_, conn := connForTest(t)
 

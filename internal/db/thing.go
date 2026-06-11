@@ -28,6 +28,8 @@ type Thing struct {
 	EffectiveStatus string                     `json:"effective_status,omitempty"`
 	Type            string                     `json:"type"`
 	Subtype         string                     `json:"subtype,omitempty"`
+	Outcome         string                     `json:"outcome,omitempty"`
+	Conditions      string                     `json:"conditions,omitempty"`
 	CreatedAt       string                     `json:"created_at"`
 	UpdatedAt       string                     `json:"updated_at"`
 	UpdatedBy       string                     `json:"updated_by,omitempty"`
@@ -41,6 +43,8 @@ type CreateParams struct {
 	Status     string                     `json:"status"`
 	Type       string                     `json:"type"`
 	Subtype    string                     `json:"subtype,omitempty"`
+	Outcome    string                     `json:"outcome,omitempty"`
+	Conditions string                     `json:"conditions,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message is recorded on the auto-written change row. Not stored on the
 	// thing itself.
@@ -57,6 +61,8 @@ type UpdateParams struct {
 	Status     *string                    `json:"status"`
 	Type       *string                    `json:"type"`
 	Subtype    *string                    `json:"subtype,omitempty"`
+	Outcome    *string                    `json:"outcome,omitempty"`
+	Conditions *string                    `json:"conditions,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message is recorded on the auto-written change row.
 	Message string `json:"message,omitempty"`
@@ -240,11 +246,12 @@ func deriveScope(props map[string]json.RawMessage) (json.RawMessage, error) {
 	return b, nil
 }
 
-// rejectColumnProperties refuses `type` / `kind` keys inside properties at
-// create or update. Both moved to compiled top-level columns; accepting them
-// through properties would silently bypass per-type / per-subtype validation
-// and (post-011) land in a tombstoned-on-sight property row whose fresh
-// updated_at would outvote the migration's tombstone on sync.
+// rejectColumnProperties refuses keys inside properties that are really
+// top-level columns. `type` / `kind` moved to compiled columns; `outcome` /
+// `conditions` are first-class columns from the start. Accepting any of them
+// through properties would silently bypass column validation and storage —
+// for the migrated keys it would also land in a tombstoned-on-sight property
+// row whose fresh updated_at would outvote migration 011's tombstone on sync.
 func rejectColumnProperties(props map[string]json.RawMessage) error {
 	if _, ok := props["type"]; ok {
 		return &ValidationError{
@@ -256,6 +263,18 @@ func rejectColumnProperties(props map[string]json.RawMessage) error {
 		return &ValidationError{
 			Field:   "properties.kind",
 			Message: "kind must be supplied as top-level subtype field, not properties.kind",
+		}
+	}
+	if _, ok := props["outcome"]; ok {
+		return &ValidationError{
+			Field:   "properties.outcome",
+			Message: "outcome must be supplied as top-level field, not properties.outcome",
+		}
+	}
+	if _, ok := props["conditions"]; ok {
+		return &ValidationError{
+			Field:   "properties.conditions",
+			Message: "conditions must be supplied as top-level field, not properties.conditions",
 		}
 	}
 	return nil
@@ -288,27 +307,37 @@ func validateTitle(title string) error {
 	return nil
 }
 
-const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by"
+const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions"
 
 // thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
 // things as `t`. Keep in lockstep with thingColumns and scanThing.
-const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by"
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.outcome, t.conditions"
 
 func scanThing(stmt *sqlite.Stmt) Thing {
 	subtype := ""
 	if stmt.ColumnType(5) != sqlite.TypeNull {
 		subtype = stmt.ColumnText(5)
 	}
+	outcome := ""
+	if stmt.ColumnType(9) != sqlite.TypeNull {
+		outcome = stmt.ColumnText(9)
+	}
+	conditions := ""
+	if stmt.ColumnType(10) != sqlite.TypeNull {
+		conditions = stmt.ColumnText(10)
+	}
 	return Thing{
-		ID:        stmt.ColumnText(0),
-		Title:     stmt.ColumnText(1),
-		Body:      stmt.ColumnText(2),
-		Status:    stmt.ColumnText(3),
-		Type:      stmt.ColumnText(4),
-		Subtype:   subtype,
-		CreatedAt: FormatMS(stmt.ColumnInt64(6)),
-		UpdatedAt: FormatMS(stmt.ColumnInt64(7)),
-		UpdatedBy: stmt.ColumnText(8),
+		ID:         stmt.ColumnText(0),
+		Title:      stmt.ColumnText(1),
+		Body:       stmt.ColumnText(2),
+		Status:     stmt.ColumnText(3),
+		Type:       stmt.ColumnText(4),
+		Subtype:    subtype,
+		Outcome:    outcome,
+		Conditions: conditions,
+		CreatedAt:  FormatMS(stmt.ColumnInt64(6)),
+		UpdatedAt:  FormatMS(stmt.ColumnInt64(7)),
+		UpdatedBy:  stmt.ColumnText(8),
 	}
 }
 
@@ -410,14 +439,25 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 
 	thing.Subtype = p.Subtype
+	thing.Outcome = p.Outcome
+	thing.Conditions = p.Conditions
 	var subtypeArg any
 	if p.Subtype != "" {
 		subtypeArg = p.Subtype
 	}
+	// outcome / conditions store NULL when empty, keeping absence honest and
+	// distinguishable from a deliberately-empty string (mirrors subtype).
+	var outcomeArg, conditionsArg any
+	if p.Outcome != "" {
+		outcomeArg = p.Outcome
+	}
+	if p.Conditions != "" {
+		conditionsArg = p.Conditions
+	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor,
+			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, outcomeArg, conditionsArg,
 		); err != nil {
 			return err
 		}
@@ -611,7 +651,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 
 // UpdateThing applies a partial update and returns the full thing after.
 func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, error) {
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Properties == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Outcome == nil && p.Conditions == nil && p.Properties == nil {
 		return Thing{}, &EmptyUpdateError{}
 	}
 
@@ -695,6 +735,22 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 				args = append(args, nil)
 			} else {
 				args = append(args, *p.Subtype)
+			}
+		}
+		if p.Outcome != nil {
+			sets = append(sets, "outcome = ?")
+			if *p.Outcome == "" {
+				args = append(args, nil)
+			} else {
+				args = append(args, *p.Outcome)
+			}
+		}
+		if p.Conditions != nil {
+			sets = append(sets, "conditions = ?")
+			if *p.Conditions == "" {
+				args = append(args, nil)
+			} else {
+				args = append(args, *p.Conditions)
 			}
 		}
 		sets = append(sets, "updated_at = ?", "updated_by = ?")

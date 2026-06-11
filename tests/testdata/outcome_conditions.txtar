@@ -1,0 +1,54 @@
+# outcome and conditions are first-class top-level columns: accepted on
+# new/update, surfaced on show, projectable on list, rejected via properties.
+
+env THINGS_ACTOR=tester
+env AI_AGENT=
+env CLAUDECODE=
+
+# Both fields are accepted at create and echoed back.
+things new --body '{"title":"t","type":"task","outcome":"tests pass","conditions":"no regressions"}'
+stdout '"outcome":"tests pass"'
+stdout '"conditions":"no regressions"'
+
+# Capture an ID for show / update / list round-trips.
+things-id T new --body '{"title":"t2","type":"task","outcome":"tests pass","conditions":"no regressions"}'
+
+# show round-trips both fields (show defaults to --fields all).
+things show $T
+stdout '"outcome":"tests pass"'
+stdout '"conditions":"no regressions"'
+
+# update replaces them, like title/body.
+things update $T --body '{"outcome":"shipped","conditions":"review approved"}'
+stdout '"outcome":"shipped"'
+stdout '"conditions":"review approved"'
+
+# list surfaces them on request via --fields projection.
+things list --fields id,outcome,conditions
+stdout '"outcome":"shipped"'
+stdout '"conditions":"review approved"'
+
+# A thing created without them omits both fields (stored NULL, not "").
+things-id BARE new --body '{"title":"bare","type":"task"}'
+things show $BARE
+! stdout '"outcome"'
+! stdout '"conditions"'
+
+# Setting outcome to "" via update clears it back to absent.
+things update $T --body '{"outcome":""}'
+things show $T
+! stdout '"outcome"'
+
+# outcome via properties is rejected — it is a column, not a property.
+! things new --body '{"title":"x","type":"task","properties":{"outcome":"sneaky"}}'
+stdout '"field":"properties.outcome"'
+stdout 'top-level'
+
+# conditions via properties is likewise rejected.
+! things new --body '{"title":"x","type":"task","properties":{"conditions":"sneaky"}}'
+stdout '"field":"properties.conditions"'
+stdout 'top-level'
+
+# Unknown keys are still rejected (regression guard on strict decode).
+! things new --body '{"title":"x","type":"task","outcom":"typo"}'
+stdout 'outcom'

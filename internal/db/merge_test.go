@@ -640,6 +640,30 @@ func TestMergeAddressesEdgeRoundTrip(t *testing.T) {
 	assert.Equal(t, "addresses", typ, "addresses edge should be present locally")
 }
 
+// TestMergeCarriesOutcomeConditions confirms the new outcome/conditions columns
+// ride along under the same full-row LWW as the rest of the thing.
+func TestMergeCarriesOutcomeConditions(t *testing.T) {
+	fx := newMergeFixture(t)
+	err := sqlitex.ExecuteTransient(fx.remoteConn,
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, outcome, conditions) VALUES (?, 'A', '', 'open', 'task', 1000, 1000, '01actor-r', ?, ?)",
+		&sqlitex.ExecOptions{Args: []any{"01a", "tests pass", "no regressions"}})
+	require.NoError(t, err)
+
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 1, stats.Things.Inserted)
+
+	var outcome, conditions string
+	require.NoError(t, QueryRow(fx.localConn,
+		"SELECT outcome, conditions FROM things WHERE id = ?",
+		func(stmt *sqlite.Stmt) error {
+			outcome = stmt.ColumnText(0)
+			conditions = stmt.ColumnText(1)
+			return nil
+		}, "01a"))
+	assert.Equal(t, "tests pass", outcome)
+	assert.Equal(t, "no regressions", conditions)
+}
+
 // TestPushDeltaAllOutcomesAllTables mirrors TestMergeStatsAllOutcomesAllTables
 // for PushDelta: same four outcome cells per table, but counting from main
 // (= what's about to be pushed) against the parent snapshot. fx.local plays

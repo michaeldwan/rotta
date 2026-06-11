@@ -209,3 +209,65 @@ func TestCodecSubtypeRoundTrip(t *testing.T) {
 		t.Errorf("post-import subtype = %q, want question", got)
 	}
 }
+
+// TestCodecOutcomeConditionsRoundTrip exercises the nullable outcome/conditions
+// columns: a row with them carries both keys through export → import; a row
+// without them omits the keys on the wire and reads back as NULL.
+func TestCodecOutcomeConditionsRoundTrip(t *testing.T) {
+	src := openTestDB(t, "src.db")
+	conn, err := src.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("Conn: %v", err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}); err != nil {
+			t.Fatalf("exec %q: %v", q, err)
+		}
+	}
+	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, outcome, conditions) VALUES ('01a', 'a', '', 'open', 'task', 1000, 1500, '01actor-a', 'tests pass', 'no regressions')")
+	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('01b', 'b', '', 'open', 'task', 1000, 1500, '01actor-a')")
+	src.Put(conn)
+
+	files, err := Export(context.Background(), src, "01actor-a", "2026-05-15T20:00:00.000Z")
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if !bytes.Contains(files.Things, []byte(`"outcome":"tests pass"`)) {
+		t.Errorf("expected outcome on row 01a; got:\n%s", files.Things)
+	}
+	if !bytes.Contains(files.Things, []byte(`"conditions":"no regressions"`)) {
+		t.Errorf("expected conditions on row 01a; got:\n%s", files.Things)
+	}
+	// Row 01b has NULL outcome/conditions — keys must be omitted.
+	for _, line := range bytes.Split(files.Things, []byte{'\n'}) {
+		if bytes.Contains(line, []byte(`"id":"01b"`)) &&
+			(bytes.Contains(line, []byte(`"outcome"`)) || bytes.Contains(line, []byte(`"conditions"`))) {
+			t.Errorf("bare row should omit outcome/conditions keys: %s", line)
+		}
+	}
+
+	dst := openTestDB(t, "dst.db")
+	if err := Import(context.Background(), dst, files); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	dconn, err := dst.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("Conn: %v", err)
+	}
+	defer dst.Put(dconn)
+	var outcome, conditions string
+	err = sqlitex.ExecuteTransient(dconn,
+		"SELECT COALESCE(outcome,''), COALESCE(conditions,'') FROM things WHERE id = '01a'",
+		&sqlitex.ExecOptions{ResultFunc: func(stmt *sqlite.Stmt) error {
+			outcome = stmt.ColumnText(0)
+			conditions = stmt.ColumnText(1)
+			return nil
+		}})
+	if err != nil {
+		t.Fatalf("select: %v", err)
+	}
+	if outcome != "tests pass" || conditions != "no regressions" {
+		t.Errorf("post-import outcome/conditions = %q/%q, want tests pass/no regressions", outcome, conditions)
+	}
+}
