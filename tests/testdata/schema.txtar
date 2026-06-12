@@ -1,0 +1,50 @@
+# things schema — JSON Schema for command inputs and outputs.
+
+env THINGS_ACTOR=tester
+env AI_AGENT=
+env CLAUDECODE=
+
+# No arg: index of all command schemas, draft 2020-12.
+things schema
+stdout '"\$schema": "https://json-schema.org/draft/2020-12/schema"'
+stdout '"title": "things command schemas"'
+stdout '"commands":'
+stdout '"new":'
+stdout '"apply":'
+stdout '"facets":'
+
+# A command name: its input + output schema pair.
+things schema new
+stdout '"command": "new"'
+stdout '"\$id": "https://things.dev/schema/new/input.json"'
+stdout '"additionalProperties": false'
+# Status enum sourced from the validators.
+stdout '"observed"'
+stdout '"submitted"'
+# type enum is the collapsed taxonomy.
+stdout '"work"'
+stdout '"decision"'
+stdout '"commentary"'
+# Required fields and the outcome gate clause.
+stdout '"required":'
+stdout '"pattern": "\\\\S"'
+
+# apply describes the op-tagged union with $ref handles.
+things schema apply
+stdout '"oneOf":'
+stdout '"const": "new"'
+stdout '"const": "update"'
+stdout '"const": "link"'
+stdout '"const": "unlink"'
+
+# Unknown command: validation error, non-zero exit.
+! things schema bogus
+stderr '"code":"validation"'
+stderr '"field":"command"'
+stderr 'no schema for'
+
+# A query command exposes an output schema but no input.
+things schema show
+stdout '"command": "show"'
+stdout '"output":'
+! stdout '"input":'

@@ -24,6 +24,7 @@ Commands:
   things ready  [--scope <id>] [--fields ...] [--project <id> | --all-projects]
   things log    <id> [--fields ...]
   things facets [<key>]
+  things schema [<command>]   (JSON Schema for inputs/outputs; no arg = index of all)
 
 Input on mutations (new, update, link, unlink, apply) — pick one source:
   --body '{json literal}'       inline
