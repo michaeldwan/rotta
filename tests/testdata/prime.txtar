@@ -9,23 +9,27 @@ stdout 'things ready'
 stdout 'things log'
 stdout 'things facets'
 stdout 'things apply'
-stdout 'transactional batch with local refs'
+stdout 'one transaction, \$ref handles'
 stdout 'Current context:'
 stdout 'actor:      test-actor'
 # Resolved project boundary surfaces in the context block (global default).
 stdout 'project:    test-project'
 
 # Project boundary documented.
-stdout 'Projects \(query-time boundary\)'
+stdout 'Projects \(query-time boundary'
 stdout '--all-projects'
 
 # Vocabulary documented for the collapsed three-type spine.
 stdout 'work'
 stdout 'decision'
 stdout 'commentary'
-stdout 'Records'
+stdout 'RECORDS'
 stdout 'addresses'
 stdout 'addressed_by'
+
+# Observation disambiguation: artifact-noticing is work, process-noticing is commentary.
+stdout 'Artifact . work'
+stdout 'process . commentary'
 
 # Status progression documented.
 stdout 'observed'
@@ -35,13 +39,23 @@ stdout 'submitted'
 # Derived fields and audit.
 stdout 'effective_status'
 stdout 'blocked'
-stdout 'Audit log:'
+stdout 'Audit:'
 stdout 'kind="change"'
 stdout 'kind="note"'
 
-# Facets distribution + unset bucket.
-stdout 'Facets'
+# Facets distribution + unset bucket; schema command surfaced.
+stdout 'things facets'
 stdout 'unset bucket'
+stdout 'things schema'
 
 # Updated `things new` example shows the top-level type field.
 stdout '"type": "work"'
+
+# CI guard: retired vocabulary must not regress into prime. The collapse killed
+# the issue|plan|task|note|config types and the open/verified/unscoped statuses;
+# they may only appear as the parenthetical "old ... vocabulary errors" hint,
+# never as a live example. (issue|plan|task are still valid `subtype` values, so
+# we match the retired forms as JSON `"type":"..."` values, not bare words.)
+! stdout '"type": ?"(issue|plan|task|note|config)"'
+! stdout '"status": ?"(open|verified)"'
+! stdout 'unscoped'

@@ -513,8 +513,9 @@ landed.
 
 ### Things explicitly NOT in vocabulary
 
-- `epic`, `milestone`, `sprint`, `story`, `bug`, `feature` — express via `type`
-  property if useful; don't bake into the tool until usage demands.
+- `epic`, `milestone`, `sprint`, `story`, `bug`, `feature` — express via the
+  free-form `subtype` reading aid if useful (`type` is a compiled enum:
+  `work | decision | commentary`); don't bake into the tool until usage demands.
 - `assignee`, `reviewer`, `priority levels beyond 3` — not v1.
 - `due_date`, `scheduled`, `today` — not v1; defer until needed.
 

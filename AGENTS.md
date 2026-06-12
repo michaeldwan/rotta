@@ -41,11 +41,11 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 ## Working from a ticket
 
 - **Find work** with `things ready` — it lists `effective_status=ready` roots with at least one actionable descendant, with an `unblocks` count per item. No ranking is imposed; you pick based on context and judgment.
-- **`effective_status`** is a derived field on `show`/`list`: `ready` (actionable — status `planned`/`active` — with no unfinished `blocks` predecessors), `blocked` (unfinished `blocks` predecessors), or mirrors raw status otherwise (`observed`, `submitted`, `done`, `canceled`). Use it instead of re-deriving from `status`.
+- **`effective_status`** is a derived field on `show`/`list`/`ready`: `ready` (work, status `planned`/`active`, with an outcome, no unfinished `blocks` predecessor, no open `child_of` child, not a done-eligible container), `blocked` (unfinished `blocks` predecessor or open child), `done_eligible` (a `planned`/`active` container with ≥1 `contributes_to` contributor, all terminal — a human lands it), `addressed` (evidence whose addressing work all landed `done`), or mirrors raw status otherwise (`observed`, `submitted`, `done`, `canceled`). Use it instead of re-deriving from `status`.
 - **The ticket is the spec.** Read the full body before starting (`things show <id>`). If anything's ambiguous, that's a spec bug — flag it and update the ticket. Don't relitigate the design in chat, and don't guess.
 - **Landing terminal status (`done`/`canceled`) requires `--message` or `"message"` in the payload** — on update and on direct create (e.g. decision notes).
 - **`things log <id>`** returns chronological audit (`create`/`update`/`link`/`unlink` events) plus linked records (`decision`/`commentary` things attached via `addresses`/`child_of`/`relates_to`). Reach for it when reconstructing why a thing is in its current state.
-- **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references — AGENTS.md, DESIGN.md, tests. Plan bodies live in `things` (`type=plan`) and may also reference command surfaces — search them via `things list` + `things show` if the change is broad.
+- **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references — AGENTS.md, DESIGN.md, tests. Plan bodies live in `things` (`type=work subtype=plan`) and may also reference command surfaces — search them via `things list` + `things show` if the change is broad.
 - **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary. New behavior gets a script. Edge cases the ticket calls out get explicit coverage.
 
 ## Dogfooding — this tool manages its own work
@@ -81,6 +81,8 @@ Filing observations directly in `things` today costs heredoc-quoted JSON plus a 
 
 Separating capture from extraction also forces synthesis. Most "bugs" filed mid-flow are noisier and narrower than the same observation re-read 30 minutes later alongside two related ones. Extraction is where prioritization actually happens.
 
+**The capture-convergence test** (POSITION.md, "Call economics"): the journal exists because capture costs more than one call. When capture is genuinely one call — `things new` with the minimal required surface, or `commentary` for a process noticing — `JOURNAL.md` retires into `commentary` and this split collapses. If markdown still wins on price after capture is one call, that is the product verdict, not a discipline failure. Watch for it: the day journaling stops feeling cheaper than `things`, say so (in the journal).
+
 ### The reinforcement-signal rule
 
 A bug log alone biases the project toward removing pain and away from understanding what is already working. **Capture wins in the journal as deliberately as friction.** The signal is in the *contrast*: "this would have been 4 calls without X" is actionable; "this was nice" is not. When refactoring, scan the journal before changing surface area.
@@ -109,7 +111,7 @@ A bug report and the implementation that fixes it are **two different artifacts*
 
 When a report grows into a real design, do **not** overwrite the report's title/body with the spec. That erases the evidence that justified the priority and leaves no record of how the design relates to the original complaint. Instead:
 
-1. Leave the report in place (file it as `type=issue`). Optionally append a short `## Status (YYYY-MM-DD)` block at the bottom linking forward.
+1. Leave the report in place (file it as `type=work subtype=issue`). Optionally append a short `## Status (YYYY-MM-DD)` block at the bottom linking forward.
 2. File a new plan/task whose title describes the *fix*, not the *problem*.
 3. Use an `addresses` edge from the new plan → the issue. Reads as "Plan X addresses Issue Y." On the issue, the inverse surfaces as `addressed_by`.
 4. Hang implementation work off the plan (`child_of`), not the issue.

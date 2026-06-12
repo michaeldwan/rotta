@@ -1,11 +1,11 @@
 ---
 name: plan-authoring
-description: "File a plan into `things` as a parent `type=plan` with child tasks scoped tightly enough that another agent could implement them autonomously via `/goal`. Use when the user says 'plan this', 'file the plan', 'turn this into a plan', or hands off a design conversation that needs to land as executable work. Stacks with design skills (product-design, etc.) — those shape the design; this captures it. Hands off to plan-review before declaring complete."
+description: "File a plan into `things` as a parent `type=work subtype=plan` with child tasks scoped tightly enough that another agent could implement them autonomously via `/goal`. Use when the user says 'plan this', 'file the plan', 'turn this into a plan', or hands off a design conversation that needs to land as executable work. Stacks with design skills (product-design, etc.) — those shape the design; this captures it. Hands off to plan-review before declaring complete."
 ---
 
 # Plan Authoring: File an Autonomously-Executable Plan
 
-A plan in `things` is a `type=plan` parent whose body inherits to every child. The implementing agent picks up a leaf via `things ready` and gets the plan body attached for free. The plan succeeds when an agent who has never seen this conversation can pick up any leaf and ship it without asking questions.
+A plan in `things` is a `type=work` parent with `subtype=plan` whose body inherits to every child. The implementing agent picks up a leaf via `things ready` and gets the plan body attached for free. The plan succeeds when an agent who has never seen this conversation can pick up any leaf and ship it without asking questions.
 
 This skill is for the *filing* phase — after the design is shaped (in conversation, in a design doc, or via a design skill), turn it into a thing-tree.
 
@@ -33,12 +33,12 @@ Required sections, in this order:
 - **Canonical design** (if applicable). Path to the doc.
 - **v1 scope.** Bulleted list of what ships in this plan.
 - **Out of scope but immediate fast-follow.** Refer to "the fast-follows" as a category; do **not** inline IDs or titles. The `blocks` edges are the reference. Filing them as real `things` (step 5) plus the edge is the structured truth — duplicating titles in prose rots and breaks under rename.
-- **Deferred.** Things explicitly punted. File each as `type:idea` and link with `relates_to`. Same rule: edges, not prose references.
+- **Deferred.** Things explicitly punted. File each as `type=work subtype=idea` and link with `relates_to`. Same rule: edges, not prose references.
 - **Success criteria.** Numbered, observable. Each one is something you can demonstrate. "I can install X on a new machine and Y works" beats "X is robust."
 
 ### 3. Decompose into child tasks
 
-Each child is `type=task`, `child_of` the plan. A well-scoped child has:
+Each child is `type=work`, `child_of` the plan. A well-scoped child has:
 
 - **Motivation.** Why this task exists and how it fits the plan. One or two sentences.
 - **Reading list.** Paths the implementing agent should read before starting. Existing code to extend, the migration to mirror, the script whose plumbing you're porting. Skip when the task is genuinely greenfield.
@@ -56,16 +56,31 @@ things link <A> <B> --body '{"type": "blocks"}'
 
 `seq` is fine as a presentation hint among siblings of equal weight. Use both when they coexist.
 
+**File the whole tree in one `things apply` transaction.** The parent, every child, and all `child_of`/`blocks` edges land together or not at all — no manual ID capture between calls. Declare a `"ref":"$h"` on each `new` and reference `$h` from later `new`/`link` lines:
+
+```
+things apply <<'JSON'
+{"op":"new","ref":"$p","title":"<plan>","type":"work","subtype":"plan","status":"planned","outcome":"<plan outcome>"}
+{"op":"new","ref":"$a","title":"<task A>","type":"work","status":"planned","outcome":"<A outcome>"}
+{"op":"new","ref":"$b","title":"<task B>","type":"work","status":"planned","outcome":"<B outcome>"}
+{"op":"link","source":"$a","target":"$p","type":"child_of"}
+{"op":"link","source":"$b","target":"$p","type":"child_of"}
+{"op":"link","source":"$a","target":"$b","type":"blocks"}
+JSON
+```
+
+Every child carrying an `outcome` is what makes it pickable in `things ready` (the outcome gate); the parent reads `blocked` until its children land.
+
 ### 5. File fast-follows and ideas
 
 For every "fast-follow" item:
 
-- File it as a real `things` (usually `type=task`, or `type=issue` if it's a problem report rather than a unit of work).
+- File it as a real `things` (usually `type=work`, or `type=work subtype=issue` if it's a problem report rather than a unit of work).
 - Add a `blocks` edge from the plan to it.
 
 For every "deferred" item:
 
-- File it as `type=issue` (inbox for unscoped problem reports).
+- File it as `type=work subtype=idea` (matching step 2 — a punted idea, not a unit of work).
 - Add a `relates_to` edge from the plan.
 
 The edges are the truth. Do not duplicate titles or IDs into the plan body — that's structured data leaking into prose. If `things show` doesn't surface edge titles inline today, that is a tool gap to file, not a workaround to bake into every plan.
@@ -74,7 +89,7 @@ The edges are the truth. Do not duplicate titles or IDs into the plan body — t
 
 Set on the plan and inherit to children when relevant:
 
-- `type` — `plan` on the parent, `task` on children (use `issue` for child problem reports, `note` for questions/decisions). The compiled enum is `issue | plan | task | note`.
+- `subtype` — the free-form reading aid on `type=work`: `plan` on the parent, omitted on plain task children, `issue` for a child problem report, `question` for a question, `idea` for a punted/deferred item. (`type` itself is the compiled enum `work | decision | commentary`, set at create — not a conventional property; a question is `type=work subtype=question`, a decision is `type=decision`.)
 - `priority` — `critical`/`high`/`medium`/`low`.
 - `area` — free-form domain tag (e.g. `sync`, `auth`). Makes the whole plan tree queryable via `things list --filter '{"properties":{"area":"..."}}'`.
 - `seq` — integer, ordering among siblings.

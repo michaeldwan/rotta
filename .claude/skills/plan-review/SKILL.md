@@ -5,7 +5,7 @@ description: "Review a `things` plan for executability — could another agent p
 
 # Plan Review: Is This Plan Autonomously Executable?
 
-A plan is reviewable when a `type=plan` thing exists with child tasks. This skill walks the plan and every child against a checklist and returns findings. It is **read-only** — it does not modify the plan or file new tickets. Findings go back to the user (or to the invoking plan-authoring skill) for action.
+A plan is reviewable when a `type=work subtype=plan` thing exists with child tasks. This skill walks the plan and every child against a checklist and returns findings. It is **read-only** — it does not modify the plan or file new tickets. Findings go back to the user (or to the invoking plan-authoring skill) for action.
 
 ## When to use
 
@@ -50,14 +50,14 @@ Do not file tickets, do not modify the plan. The author owns the response.
 - [ ] **Motivation present.** First paragraph explains why this exists, what it enables, what it replaces.
 - [ ] **Scope explicit.** "v1 scope" or equivalent — bulleted list of what ships.
 - [ ] **Out-of-scope / fast-follows.** Either marked as such or absent because nothing applies. Fast-follows are filed as real `things` with `blocks` edges, not described in prose.
-- [ ] **Deferred items.** Filed as `type:idea` with `relates_to` edges, not described in prose.
+- [ ] **Deferred items.** Filed as `type=work subtype=idea` with `relates_to` edges, not described in prose.
 - [ ] **Success criteria numbered and observable.** Each one is something you can demonstrate. "I can do X and Y works" beats "X is robust" or "X is performant."
 - [ ] **Canonical design pointer if applicable.** If a design doc exists, the plan body points at it instead of duplicating shape and rationale.
 - [ ] **No unresolved decisions in prose.** Search for `probably`, `TBD`, `we'll see`, `maybe`, `etc.`, `?`, `should we`. Each hit is a spec bug — either resolve or mark explicitly as an open design question with an owner.
 
 ### Per child task
 
-- [ ] **`type=task`** (or `type=issue` for problem reports) and `child_of` the plan.
+- [ ] **`type=work`** (or `subtype=issue` for problem reports) and `child_of` the plan.
 - [ ] **Motivation.** Why this task, how it fits the plan. One or two sentences. (Inherited plan context covers the *plan's* motivation; this is the *task's*.)
 - [ ] **Reading list** for non-greenfield tasks. Paths the implementing agent should read first — existing code being extended, the migration being mirrored, the script being ported. Skip only when truly greenfield.
 - [ ] **Deliverables specific.** File paths, code sketches, interface signatures where the shape isn't obvious. Not full implementations.
