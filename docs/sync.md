@@ -248,7 +248,24 @@ The `engine_state` blob is opaque to the rest of `things` — engines own their 
 
 **Push race.** Plain `git push`. On non-fast-forward rejection, fetch + re-merge + retry once. Second rejection returns an error with both side's commit IDs in the message.
 
-**Schema-version mismatch.** Remote's `meta.json` carries `schema_version`. On pull, the engine refuses if the remote schema is *newer* than the local binary's. Error message names the version gap and tells the user to upgrade. Same-version-or-older is fine and gets migrated forward by the normal migration path on import.
+**Schema-version mismatch.** Two version axes are in play and must not be conflated:
+
+- *DB schema migrations* (`internal/db/migrations/001…`) — one-time, ordered transforms of the **local** SQLite DB. A binary runs them on open to build its own DB. Purely internal; they never cross the wire.
+- *Sync wire format version* (`WireSchemaVersion`, currently **5**) — the version of the NDJSON-on-git **protocol**: the shape and values of data as it crosses between machines. Stamped in `meta.json`.
+
+The two are independent. They moved together historically only because some migrations happened to change wire-visible values (the status enum at migration 013 → wire 4; the type collapse at 014 → wire 5). They are not the same number and must not be assumed equal: migration 016 normalized wire-visible `scope` values *without* a wire bump — the exact class of mistake the contract below exists to prevent.
+
+The wire invariant is one-directional: a newer binary reads an older remote; an older binary never reads a newer one. On pull the engine forks on the version gap:
+
+- `remote > local` → refuse (`ErrSchemaTooNew`). The local binary can't know what a future format means; the error names the gap and tells the user to upgrade.
+- `remote == local` → import unchanged.
+- `remote < local` → forward-map the decoded snapshot through the registered mapping chain before import.
+
+**The forward-mapping contract (from v5 on).** v5 is the baseline. Any change that alters the wire format — a value rewrite, a field reorder, a structural change — must, *in the same change*: (1) bump `WireSchemaVersion`, and (2) ship a forward mapping `v(N) → v(N+1)`: a pure function over the decoded wire snapshot (`Snapshot → Snapshot`), registered keyed by from-version, applied in sequence `for v := remote; v < local; v++ { mappings[v](snap) }`. An *additive*, omit-on-wire ↔ NULL field round-trips safely and needs no bump; a *value rewrite* of existing wire data always does. The bump trigger is wire-visibility, **decoupled from DB-migration numbering** — that is what makes the migration-016 mistake structurally unrepeatable. With exactly one real consumer (this repo), the contract guarantees every instance upgrades cleanly forward from v5 forever.
+
+This is a *contract*, not built infrastructure. There are no mappings today — v5 is the floor. The mapping machinery (decode-to-`Snapshot` seam, the registry, and the `remote < local` fork above) gets built at the first real bump (v5 → v6), together with that first mapping, proven by a real caller rather than stood up speculatively. Until then `remote < local` should not occur (every instance is at v5); the engine keeps `ErrSchemaTooOld` as a loud guard for it.
+
+**Recovering a stuck remote.** If a remote is left carrying a payload the current binary won't pull — e.g. the pre-baseline state that motivated this contract — `things sync --reset-remote` discards the remote's history and republishes the local DB as a fresh root commit at the current wire version. It is the deliberate "this side is authoritative, overwrite the other" escape hatch (a future `--reset-local` is the mirror). It skips pull/merge, force-pushes a parentless commit, and resets `LastCommit` so the next plain sync is a no-op.
 
 **Mid-merge crash.** The merge is wrapped in a transaction; SQLite rolls back on crash. `sync-state.json` is only updated after the merge commits and the push succeeds. No partial state.
 

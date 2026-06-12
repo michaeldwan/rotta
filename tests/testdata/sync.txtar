@@ -116,3 +116,50 @@ stdout '"facets":\{"inserted":0,"updated":0,"deleted_marked":0,"unchanged":'
 # pushed:null so the reader can tell push didn't happen.
 things sync
 stdout '"pushed":null'
+
+# --- Reset the remote: force-publish local as a fresh root, discarding history ---
+# The "local is authoritative" recovery path. Still on machine B, whose DB holds
+# the converged state. Before reset the branch is a multi-commit chain; after, a
+# single parentless root carrying the same data.
+exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
+stdout '^3$'
+
+things sync --reset-remote
+stdout '"sync":"reset-remote"'
+# Published counts are surfaced (map keys are JSON-sorted: changes first, things last).
+stdout '"published":\{"changes":'
+stdout '"things":1'
+stdout '"commit":"[0-9a-f]{40}"'
+stdout '"previous_commit":"[0-9a-f]{40}"'
+
+# The branch is now a single parentless commit at the current wire version —
+# prior history is gone, replaced by the fresh root.
+exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
+stdout '^1$'
+exec git --git-dir=$WORK/remote.git show refs/heads/main:meta.json
+stdout '"schema_version": 5'
+
+# A follow-up plain sync is a clean no-op: local already matches the fresh root,
+# and state.LastCommit was reset so the push short-circuits rather than racing.
+things sync
+stdout '"sync":"ok"'
+stdout '"pushed":null'
+
+# The data survived the reset: T1 is still present on the republished baseline.
+things show $T1
+stdout '"title":"Another from B"'
+
+# --- Empty-baseline floor: reset refuses to publish nothing over real history ---
+# A fresh machine C sets up (pulls the baseline), then loses its DB (a wrong
+# THINGS_DB / broken local). Reset must refuse rather than wipe the remote.
+env XDG_CONFIG_HOME=$WORK/c
+env THINGS_DB=$WORK/c/things.db
+things sync setup file://$WORK/remote.git --branch main
+stdout '"setup":"ok"'
+exec rm $WORK/c/things.db
+! things sync --reset-remote
+stderr 'empty baseline'
+
+# Remote is untouched — still the single root B published.
+exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
+stdout '^1$'

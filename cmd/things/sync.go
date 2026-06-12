@@ -30,7 +30,9 @@ type SyncSetupCmd struct {
 }
 
 type SyncStatusCmd struct{}
-type SyncRunCmd struct{}
+type SyncRunCmd struct {
+	ResetRemote bool `help:"Discard remote history and republish the local DB as a fresh root at the current wire version — the 'local is authoritative' recovery path. Skips pull/merge and force-pushes. Use to recover a remote left carrying a payload this binary won't pull."`
+}
 
 // pushSummary is the JSON shape emitted for the `pushed` block: commit/parent
 // SHAs plus per-table delta counts. Embeds MergeStats so the field tags stay
@@ -124,7 +126,75 @@ func (c *SyncRunCmd) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if c.ResetRemote {
+		return runResetRemote(ctx, env.configDir, env.cfg, env.st)
+	}
 	return runSync(ctx, env.configDir, env.cfg, env.st)
+}
+
+// runResetRemote discards the remote's history and republishes the local DB as
+// a fresh root at the current wire version — the "local is authoritative" reset
+// path. It skips pull+merge entirely and force-pushes. See docs/sync.md
+// ("Recovering a stuck remote").
+func runResetRemote(ctx context.Context, dir string, cfg *config.Config, st *state.State) error {
+	lock, err := state.AcquireSyncLock(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+
+	be := st.Backends["default"]
+	var es gitengine.State
+	if len(be.EngineState) > 0 {
+		_ = json.Unmarshal(be.EngineState, &es)
+	}
+	prev := es.LastCommit
+
+	gitDir := filepath.Join(dir, "sync.git")
+	eng, err := gitengine.New(gitengine.Config{Remote: cfg.Remote, Branch: cfg.Branch, GitDir: gitDir}, es, st.ActorID)
+	if err != nil {
+		return err
+	}
+
+	res, err := eng.ResetRemote(ctx, &engine.Snapshot{Path: syncDBPath(dir)})
+	if err != nil {
+		return fmt.Errorf("sync reset-remote: %w", err)
+	}
+
+	finalES := eng.State()
+	finalESBytes, _ := json.Marshal(finalES)
+	now := db.FormatMS(time.Now().UnixMilli())
+	st.Backends["default"] = state.Backend{LastSyncedAt: now, EngineState: finalESBytes}
+	if err := st.Save(dir); err != nil {
+		return fmt.Errorf("sync reset-remote: save state: %w", err)
+	}
+
+	emitJSON(map[string]any{
+		"sync":            "reset-remote",
+		"remote":          cfg.Remote,
+		"branch":          cfg.Branch,
+		"previous_commit": prev,
+		"commit":          res.Commit,
+		"published": map[string]any{
+			"things":     res.Things,
+			"properties": res.Properties,
+			"edges":      res.Edges,
+			"changes":    res.Changes,
+			"facets":     res.Facets,
+		},
+		"last_synced_at": now,
+	})
+	return nil
+}
+
+// syncDBPath resolves the local DB the sync engine operates on: $THINGS_DB if
+// set, else <configDir>/things.db. Matches the CLI's default --db resolution
+// (main.go defaultDBPath / the THINGS_DB env tag).
+func syncDBPath(dir string) string {
+	if p := os.Getenv("THINGS_DB"); p != "" {
+		return p
+	}
+	return filepath.Join(dir, "things.db")
 }
 
 func (c *SyncStatusCmd) Run(ctx context.Context) error {
@@ -175,10 +245,7 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 	}
 	defer os.RemoveAll(filepath.Dir(snap.Path))
 
-	dbPath := os.Getenv("THINGS_DB")
-	if dbPath == "" {
-		dbPath = filepath.Join(dir, "things.db")
-	}
+	dbPath := syncDBPath(dir)
 	local, err := db.Open(dbPath)
 	if err != nil {
 		return fmt.Errorf("sync: open local db: %w", err)

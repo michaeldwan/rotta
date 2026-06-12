@@ -157,6 +157,97 @@ func engineSnap(path string) *engine.Snapshot {
 	return &engine.Snapshot{Path: path}
 }
 
+func TestEngineResetRemoteForcePublishesParentlessRoot(t *testing.T) {
+	// The stuck-remote case: a remote left carrying an older, unpullable payload
+	// (schema_version=2, retired statuses). ResetRemote discards it and
+	// republishes local as a fresh parentless root at the current wire version.
+	ctx := context.Background()
+	remote := setupBareRemote(t)
+	stale := writeSyntheticCommit(t, remote, map[string][]byte{
+		"things.ndjson":     []byte(`{"id":"01stale","title":"stale","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-stale"}` + "\n"),
+		"properties.ndjson": nil,
+		"edges.ndjson":      nil,
+		"meta.json":         []byte(`{"schema_version":2}` + "\n"),
+	})
+
+	gitDir := filepath.Join(t.TempDir(), "reset-engine.git")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-reset")
+	require.NoError(t, err)
+	localPath := filepath.Join(t.TempDir(), "reset-local.db")
+	local, err := db.Open(localPath)
+	require.NoError(t, err)
+	defer local.Close()
+	populate(t, local)
+
+	// Precondition: a normal Pull genuinely refuses the stale remote — proving
+	// the remote is stuck and reset is the recovery path, not a convenience.
+	_, perr := eng.Pull(ctx)
+	require.ErrorIs(t, perr, ErrSchemaTooOld)
+
+	res, err := eng.ResetRemote(ctx, engineSnap(localPath))
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	commit := res.Commit
+	require.NotEmpty(t, commit)
+	assert.Positive(t, res.Things, "published row counts are surfaced")
+	assert.NotEqual(t, stale, commit, "reset must replace the stale commit")
+	assert.Equal(t, commit, eng.state.LastCommit, "LastCommit advances to the new root")
+
+	// The remote head is the new commit.
+	remoteHead, err := runGitOut(remote, "rev-parse", "refs/heads/main")
+	require.NoError(t, err)
+	assert.Equal(t, commit, strings.TrimSpace(remoteHead), "remote branch points at the reset commit")
+
+	// The reset commit is parentless (a root) — rev-parse of its first parent fails.
+	_, parentErr := runGitOut(remote, "rev-parse", commit+"^")
+	assert.Error(t, parentErr, "reset commit must be a parentless root")
+
+	// It carries the current wire version.
+	metaBytes, err := runGitOutBytes(remote, "show", commit+":meta.json")
+	require.NoError(t, err)
+	assert.Contains(t, string(metaBytes), fmt.Sprintf(`"schema_version": %d`, WireSchemaVersion))
+
+	// A follow-up plain Push of the same DB is a no-op: the tree matches
+	// LastCommit's tree, so Push short-circuits without advancing LastCommit.
+	require.NoError(t, eng.Push(ctx, engineSnap(localPath)))
+	assert.Equal(t, commit, eng.state.LastCommit, "follow-up push after reset is a no-op")
+}
+
+func TestEngineResetRemoteRefusesEmptyBaseline(t *testing.T) {
+	// The integrity floor: reset must never publish an empty baseline over a
+	// remote that holds real history — an empty local DB is almost always a
+	// wrong THINGS_DB, not an intentional wipe.
+	ctx := context.Background()
+	remote := setupBareRemote(t)
+	seeded := writeSyntheticCommit(t, remote, map[string][]byte{
+		"things.ndjson":     []byte(`{"id":"01keep","title":"keep me","status":"planned","outcome":"x","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
+		"properties.ndjson": nil,
+		"edges.ndjson":      nil,
+		"meta.json":         fmt.Appendf(nil, `{"schema_version":%d}`+"\n", WireSchemaVersion),
+	})
+
+	gitDir := filepath.Join(t.TempDir(), "empty-reset.git")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-empty")
+	require.NoError(t, err)
+
+	// A fresh, migrated-but-empty local DB (zero things).
+	emptyPath := filepath.Join(t.TempDir(), "empty.db")
+	emptyDB, err := db.Open(emptyPath)
+	require.NoError(t, err)
+	defer emptyDB.Close()
+
+	res, err := eng.ResetRemote(ctx, engineSnap(emptyPath))
+	require.Error(t, err)
+	assert.Nil(t, res)
+	assert.Contains(t, err.Error(), "empty baseline")
+
+	// The remote head is untouched — the refused reset never reached git.
+	head, herr := runGitOut(remote, "rev-parse", "refs/heads/main")
+	require.NoError(t, herr)
+	assert.Equal(t, seeded, strings.TrimSpace(head), "remote must be untouched after a refused reset")
+	assert.Empty(t, eng.state.LastCommit, "LastCommit must not advance on a refused reset")
+}
+
 // writeSyntheticCommit commits files as a parentless refs/heads/main in the
 // bare repo at remote — used for snapshots the engine itself wouldn't produce.
 func writeSyntheticCommit(t *testing.T, remote string, files map[string][]byte) string {
