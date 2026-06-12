@@ -1150,6 +1150,43 @@ func TestCreateThingCallerScopeStringNormalized(t *testing.T) {
 	assert.JSONEq(t, `["single-string"]`, string(thing.Properties["scope"]))
 }
 
+func TestListThingsScopeFilter(t *testing.T) {
+	_, conn := connForTest(t)
+	mk := func(title string, scope json.RawMessage) {
+		t.Helper()
+		_, err := CreateThing(conn, CreateParams{
+			Title:      title,
+			Type:       ThingTypeWork,
+			Properties: map[string]json.RawMessage{"scope": scope},
+		})
+		require.NoError(t, err)
+	}
+	mk("alpha", json.RawMessage(`["github.com/acme/alpha"]`))
+	mk("beta", json.RawMessage(`["github.com/acme/beta"]`))
+	mk("both", json.RawMessage(`["github.com/acme/alpha","github.com/acme/beta"]`))
+
+	titles := func(p ListParams) []string {
+		things, err := ListThings(conn, p)
+		require.NoError(t, err)
+		out := make([]string, len(things))
+		for i, th := range things {
+			out[i] = th.Title
+		}
+		return out
+	}
+
+	// Single project: any-of array-contains. "both" matches via membership.
+	assert.ElementsMatch(t, []string{"alpha", "both"}, titles(ListParams{Scope: []string{"github.com/acme/alpha"}}))
+	assert.ElementsMatch(t, []string{"beta", "both"}, titles(ListParams{Scope: []string{"github.com/acme/beta"}}))
+	// Multiple projects: union.
+	assert.ElementsMatch(t, []string{"alpha", "beta", "both"},
+		titles(ListParams{Scope: []string{"github.com/acme/alpha", "github.com/acme/beta"}}))
+	// No scope filter: all-projects view.
+	assert.ElementsMatch(t, []string{"alpha", "beta", "both"}, titles(ListParams{}))
+	// Unknown project: empty.
+	assert.Empty(t, titles(ListParams{Scope: []string{"github.com/acme/ghost"}}))
+}
+
 func TestCreateThingScopeEmptyArrayRejected(t *testing.T) {
 	_, conn := connForTest(t)
 	_, err := CreateThing(conn, CreateParams{

@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -570,7 +572,9 @@ func TestMigration007ScopeBackfill(t *testing.T) {
 			}, thingID))
 		return v
 	}
-	assert.JSONEq(t, `["git@github.com:michaeldwan/agent-tasks.git"]`, read1("thing-string"))
+	// 007 reshapes the legacy string scope to a single-element array; 016 (also
+	// applied by Open) then normalizes that array's raw remote to host/path.
+	assert.JSONEq(t, `["github.com/michaeldwan/agent-tasks"]`, read1("thing-string"))
 	assert.JSONEq(t, `["already","array"]`, read1("thing-array"))
 	// Tombstoned rows are left alone — they're not live data.
 	assert.JSONEq(t, `"tombstoned"`, read1("thing-tombstoned"))
@@ -876,4 +880,98 @@ func TestMigration014CollapseTypes(t *testing.T) {
 			return nil
 		}))
 	assert.Zero(t, stale, "no row left with an old type")
+}
+
+// migrationsBefore returns every embedded migration whose filename sorts before
+// `stop`, in order, with the 002 foreign-keys-disabled option positioned to
+// match. Lets a migration test stand up the schema state immediately prior to
+// the migration under test without listing two dozen filenames by hand.
+func migrationsBefore(t *testing.T, stop string) ([]string, []*sqlitemigration.MigrationOptions) {
+	t.Helper()
+	entries, err := migrationFiles.ReadDir("migrations")
+	require.NoError(t, err)
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < stop {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	migrations := make([]string, len(names))
+	opts := make([]*sqlitemigration.MigrationOptions, len(names))
+	for i, name := range names {
+		b, err := migrationFiles.ReadFile("migrations/" + name)
+		require.NoError(t, err)
+		migrations[i] = string(b)
+		if strings.HasPrefix(name, "002_") {
+			opts[i] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
+		}
+	}
+	return migrations, opts
+}
+
+// TestMigration016NormalizeScopeRemotes seeds raw-remote scope values under the
+// pre-016 schema and asserts 016 rewrites each array element to canonical
+// host/path, leaving opaque names and tombstoned rows untouched.
+func TestMigration016NormalizeScopeRemotes(t *testing.T) {
+	migrations, opts := migrationsBefore(t, "016_")
+
+	path := filepath.Join(t.TempDir(), "test.db")
+	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{
+		Migrations:       migrations,
+		MigrationOptions: opts,
+	}, sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
+
+	ctx := context.Background()
+	conn, err := pool.Get(ctx)
+	require.NoError(t, err)
+
+	const tsMs = int64(1735689600000)
+	mk := func(id, scopeJSON string) {
+		t.Helper()
+		require.NoError(t, sqlitex.ExecuteTransient(conn,
+			"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, ?, '', 'observed', 'work', ?, ?, 'legacy')",
+			&sqlitex.ExecOptions{Args: []any{id, "T-" + id, tsMs, tsMs}}))
+		require.NoError(t, sqlitex.ExecuteTransient(conn,
+			"INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, 'scope', ?, ?, 'legacy')",
+			&sqlitex.ExecOptions{Args: []any{id, scopeJSON, tsMs}}))
+	}
+	mk("scp", `["git@github.com:michaeldwan/agent-tasks.git"]`)
+	mk("https", `["https://github.com/michaeldwan/agent-tasks.git"]`)
+	mk("ssh", `["ssh://git@github.com/acme/widgets.git"]`)
+	mk("multi", `["git@github.com:acme/widgets.git","opaque-name"]`)
+	mk("opaque", `["my-notes"]`)
+	mk("canonical", `["github.com/already/canon"]`)
+	// A tombstoned scope row must be left alone.
+	require.NoError(t, sqlitex.ExecuteTransient(conn,
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('tomb', 'tomb', '', 'observed', 'work', ?, ?, 'legacy')",
+		&sqlitex.ExecOptions{Args: []any{tsMs, tsMs}}))
+	require.NoError(t, sqlitex.ExecuteTransient(conn,
+		"INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by) VALUES ('tomb', 'scope', ?, ?, 'legacy', ?, 'legacy')",
+		&sqlitex.ExecOptions{Args: []any{`["git@github.com:dead/repo.git"]`, tsMs, tsMs}}))
+
+	pool.Put(conn)
+	pool.Close()
+
+	db, err := Open(path)
+	require.NoError(t, err)
+	defer db.Close()
+	conn, err = db.Conn(ctx)
+	require.NoError(t, err)
+	defer db.Put(conn)
+
+	read := func(id string) string {
+		var v string
+		require.NoError(t, QueryRow(conn,
+			"SELECT value FROM properties WHERE thing_id = ? AND key = 'scope'",
+			func(stmt *sqlite.Stmt) error { v = stmt.ColumnText(0); return nil }, id))
+		return v
+	}
+	assert.JSONEq(t, `["github.com/michaeldwan/agent-tasks"]`, read("scp"))
+	assert.JSONEq(t, `["github.com/michaeldwan/agent-tasks"]`, read("https"))
+	assert.JSONEq(t, `["github.com/acme/widgets"]`, read("ssh"))
+	assert.JSONEq(t, `["github.com/acme/widgets","opaque-name"]`, read("multi"))
+	assert.JSONEq(t, `["my-notes"]`, read("opaque"))
+	assert.JSONEq(t, `["github.com/already/canon"]`, read("canonical"))
+	assert.JSONEq(t, `["git@github.com:dead/repo.git"]`, read("tomb"), "tombstoned row untouched")
 }

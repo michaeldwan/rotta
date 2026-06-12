@@ -11,6 +11,7 @@ import (
 type ReadyCmd struct {
 	Scope  string `help:"Restrict to descendants of this thing (ID or prefix)."`
 	Fields string `help:"Comma-separated dotted paths to project, or 'all' for full shape. Default is a compact set."`
+	projectFlags
 }
 
 func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
@@ -34,7 +35,12 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 		scopeID = scope.ID
 	}
 
-	candidates, err := db.ListReady(conn, scopeID)
+	projectScope, err := c.scope()
+	if err != nil {
+		return err
+	}
+
+	candidates, err := db.ListReady(conn, scopeID, projectScope)
 	if err != nil {
 		return err
 	}

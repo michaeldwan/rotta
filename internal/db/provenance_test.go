@@ -188,7 +188,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateThing orphan: %v", err)
 	}
-	ready, err := ListReady(conn, "")
+	ready, err := ListReady(conn, "", nil)
 	if err != nil {
 		t.Fatalf("ListReady: %v", err)
 	}

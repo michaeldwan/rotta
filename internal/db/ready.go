@@ -51,16 +51,29 @@ type ReadyCandidate struct {
 // active (they carry the "answer recorded" outcome).
 //
 // `--scope` restricts the result to descendants of scopeID (excluding scopeID
-// itself).
+// itself). `project` is the orthogonal axis: a non-empty list confines the
+// frontier to things whose scope facet contains one of the given projects (the
+// query-time project boundary); empty means all-projects.
 //
 // Ordering: siblings grouped by their primary_parent (lowest target_id among
 // child_of edges), then by properties.seq, then by created_at.
-func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
+func ListReady(conn *sqlite.Conn, scopeID string, project []string) ([]ReadyCandidate, error) {
 	var (
 		scopeCTE    string
 		scopeFilter string
 		args        []any
 	)
+
+	projectPred := ""
+	if len(project) > 0 {
+		// Bound before the scopeID arg: ready_things appears ahead of the
+		// descendants CTE in the final query string, so its params come first.
+		projectPred = " AND " + scopeMatchSQL("t.id", len(project))
+		for _, p := range project {
+			args = append(args, p)
+		}
+	}
+
 	if scopeID != "" {
 		scopeCTE = `,
 		descendants(id) AS (
@@ -124,7 +137,7 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		      AND COALESCE(t.outcome, '') <> ''
 		      AND t.id NOT IN (SELECT id FROM blocked_things)
 		      AND t.id NOT IN (SELECT id FROM open_children)
-		      AND t.id NOT IN (SELECT id FROM done_containers)
+		      AND t.id NOT IN (SELECT id FROM done_containers)` + projectPred + `
 		  )` + scopeCTE + `,
 		  -- ready_things IS the candidate set: every member is individually
 		  -- pickable (actionable, outcome, no open blocker, no open child, not

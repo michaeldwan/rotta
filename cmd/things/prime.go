@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/michaeldwan/things/internal/project"
 	"github.com/michaeldwan/things/internal/provenance"
 )
 
@@ -14,12 +15,12 @@ const primeHeader = `things — a structured task system for agents and humans.
 Commands:
   things new    --body '{"title": "...", "type": "work", "body": "...", "status": "observed", "properties": {...}}'
   things show   <id> [--fields id,title,...|all]
-  things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...]
+  things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...] [--project <id> | --all-projects]
   things update <id> --body '{"title": "...", "status": "done", ...}'
   things link   <source> <target> --body '{"type": "child_of"}'
   things unlink <source> <target> --body '{"type": "child_of"}'
-  things tree   <id> [--depth N] [--fields ...]
-  things ready  [--scope <id>] [--fields ...]
+  things tree   <id> [--depth N] [--fields ...] [--project <id> | --all-projects]
+  things ready  [--scope <id>] [--fields ...] [--project <id> | --all-projects]
   things log    <id> [--fields ...]
   things facets [<key>]
 
@@ -170,6 +171,23 @@ Facets (declared spine properties):
     provenance), priority, area. (type and subtype are top-level columns,
     not properties — filter them via the top-level fields below.)
 
+Projects (query-time boundary):
+  - A project is not a row — it is the multi-value 'scope' facet. The active
+    project is resolved in order: $THINGS_PROJECT → a .things.toml with
+    project = "..." found walking up from cwd → the normalized git origin
+    remote (ssh/https/scp forms of one repo resolve identically). If none
+    resolve, queries fail loudly — never guessing a boundary.
+  - list / ready / tree default-filter to the resolved project; new stamps it
+    into the created thing's scope. The current resolution is shown in this
+    block's 'project:' line.
+  - --project <id> selects a different project for that one query (a remote in
+    any form or a canonical id); --all-projects drops the boundary entirely.
+    These are mutually exclusive. This axis is distinct from ready's --scope,
+    which narrows to a thing's descendants within the active project — they
+    compose.
+  - tree guards on the root: it refuses a root outside the active project
+    unless you pass --project/--all-projects.
+
 Filtering:
   - list: defaults to the live set {observed, planned, active, submitted} when no --filter is given. Pass {"status":["observed","planned","active","submitted","done","canceled"]} to see all, including terminal.
   - Property filters accept a single value or an array (any-of): {"properties":{"priority":["high","critical"]}}.
@@ -206,11 +224,24 @@ func (c *PrimeCmd) Run() error {
 	fmt.Print(primeHeader)
 	props := provenance.Detect(provenance.Env{})
 	fmt.Println("Current context:")
+	fmt.Printf("  project:    %s\n", resolvedProjectLine())
 	fmt.Printf("  cwd:        %s\n", strOrDash(props["cwd"]))
 	fmt.Printf("  git_remote: %s\n", strOrDash(props["git_remote"]))
 	fmt.Printf("  worktree:   %s\n", strOrDash(props["worktree"]))
 	fmt.Printf("  actor:      %s\n", strOrDash(props["created_by"]))
 	return nil
+}
+
+// resolvedProjectLine renders the active project boundary for the prime
+// context block: the resolved id and how it was found, or the loud-failure
+// hint when nothing resolves (so the agent knows queries will error until a
+// project is configured).
+func resolvedProjectLine() string {
+	r, err := project.Resolve(project.Env{})
+	if err != nil {
+		return "UNRESOLVED — set THINGS_PROJECT, add a .things.toml, or run in a repo with an origin remote"
+	}
+	return fmt.Sprintf("%s (via %s)", r.Project, r.Source)
 }
 
 func strOrDash(raw json.RawMessage) string {

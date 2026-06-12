@@ -10,6 +10,12 @@ stdout 'things log'
 stdout 'things facets'
 stdout 'Current context:'
 stdout 'actor:      test-actor'
+# Resolved project boundary surfaces in the context block (global default).
+stdout 'project:    test-project'
+
+# Project boundary documented.
+stdout 'Projects \(query-time boundary\)'
+stdout '--all-projects'
 
 # Vocabulary documented for the collapsed three-type spine.
 stdout 'work'

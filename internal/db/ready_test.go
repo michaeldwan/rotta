@@ -22,7 +22,7 @@ func setStatus(t *testing.T, conn *sqlite.Conn, id, status string) {
 
 func readyIDs(t *testing.T, conn *sqlite.Conn, scopeID string) []string {
 	t.Helper()
-	cs, err := ListReady(conn, scopeID)
+	cs, err := ListReady(conn, scopeID, nil)
 	if err != nil {
 		t.Fatalf("ListReady: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestReadyUnblocksCount(t *testing.T) {
 	}
 	setStatus(t, conn, d.ID, "done")
 
-	cs, err := ListReady(conn, "")
+	cs, err := ListReady(conn, "", nil)
 	if err != nil {
 		t.Fatalf("ListReady: %v", err)
 	}
@@ -514,7 +514,7 @@ func TestReadyObservedPlanSurfacesViaChild(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 
-	cs, err := ListReady(conn, "")
+	cs, err := ListReady(conn, "", nil)
 	if err != nil {
 		t.Fatalf("ListReady: %v", err)
 	}
@@ -535,7 +535,7 @@ func TestReadyEffectiveStatusOpenChildPlanIsBlocked(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 
-	cs, err := ListReady(conn, "")
+	cs, err := ListReady(conn, "", nil)
 	require.NoError(t, err)
 	require.Len(t, cs, 1)
 	assert.Equal(t, a.ID, cs[0].ID, "the child is the frontier, not the plan")

@@ -76,6 +76,10 @@ type ListParams struct {
 	Type       []string            `json:"type,omitempty"`
 	Subtype    []string            `json:"subtype,omitempty"`
 	Properties map[string][]string `json:"properties,omitempty"`
+	// Scope is the project boundary: any-of match against the multi-value
+	// scope facet (a thing matches if its scope array contains any listed
+	// value). Empty means no project filter — the all-projects view.
+	Scope []string `json:"-"`
 }
 
 var likeEscaper = strings.NewReplacer("%", "\\%", "_", "\\_")
@@ -677,7 +681,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	}
 
 	statusPlaceholders := make([]string, len(p.Status))
-	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties)
+	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties) + len(p.Scope)
 	for _, vals := range p.Properties {
 		argCap += len(vals)
 	}
@@ -721,6 +725,13 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		q.WriteString(" AND EXISTS (SELECT 1 FROM properties WHERE properties.thing_id = things.id AND key = ? AND value IN (")
 		q.WriteString(strings.Join(valPh, ", "))
 		q.WriteString("))")
+	}
+	if len(p.Scope) > 0 {
+		q.WriteString(" AND ")
+		q.WriteString(scopeMatchSQL("things.id", len(p.Scope)))
+		for _, s := range p.Scope {
+			args = append(args, s)
+		}
 	}
 	q.WriteString(" ORDER BY created_at ASC")
 
