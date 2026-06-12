@@ -28,34 +28,33 @@ type ReadyCandidate struct {
 	Unblocks int `json:"unblocks"`
 }
 
-// ListReady returns the roots of subtrees that contain actionable work.
+// ListReady returns the actionable frontier: every thing that is individually
+// pickable right now.
 //
-// A thing is a "candidate" iff:
-//   - its own effective_status is `ready` (status in {planned,active}, not
-//     blocked by a not-done `blocks` predecessor), OR
-//   - its status is actionable AND it has a descendant (via child_of)
-//     whose effective_status is `ready`. The actionable gate on the
-//     ancestor branch keeps done/canceled/observed parents from collapsing
-//     their still-actionable children.
+// A thing is returned iff its own effective_status is `ready` — i.e. it is
+// actionable (status in {planned,active}), carries an outcome (evidence with no
+// outcome is excluded structurally), and is held open by nothing:
+//   - no not-done `blocks` predecessor (transitive), AND
+//   - no open `child_of` child — unfinished decomposition is not pickable;
+//     open questions are the motivating case, not a special case, AND
+//   - it is not a done-eligible container (all `contributes_to` contributors
+//     terminal — a human lands those, they aren't work to pick up).
 //
-// Among candidates, only roots are returned — a root is a candidate with
-// no candidate ancestor. This collapses big subtrees to the topmost
-// actionable entry (a plan with three ready children appears once as the
-// plan, not three times as the children).
+// There is no ancestor roll-up. A plan with three ready children surfaces the
+// three children, not the plan: the plan has open children, so it is not
+// pickable. The plan joins the frontier only once its children land, at which
+// point it has no open child. This is the inverse of the old roots-collapsing
+// model, which surfaced the plan and hid the children.
 //
-// Each returned row's `effective_status` is the row's own value (not the
-// subtree's). Decision notes and answered questions, both at status=done,
-// never appear because done is not actionable. Unanswered questions appear
-// once planned/active (they carry the "answer recorded" outcome).
+// Decision notes and answered questions, both at status=done, never appear
+// because done is not actionable. Unanswered questions appear once planned/
+// active (they carry the "answer recorded" outcome).
 //
-// `--scope` restricts the candidate set to descendants of scopeID
-// (excluding scopeID itself); the "no candidate ancestor" check then runs
-// against the scoped set, so the topmost in-scope candidate is a root
-// even when an out-of-scope ancestor would also be a candidate globally.
+// `--scope` restricts the result to descendants of scopeID (excluding scopeID
+// itself).
 //
-// Ordering (preserved from the prior implementation): siblings grouped by
-// their primary_parent (lowest target_id among child_of edges), then by
-// properties.seq, then by created_at.
+// Ordering: siblings grouped by their primary_parent (lowest target_id among
+// child_of edges), then by properties.seq, then by created_at.
 func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 	var (
 		scopeCTE    string
@@ -94,47 +93,47 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		    JOIN things bt ON bt.id = b.blocker
 		    WHERE bt.status NOT IN ('done', 'canceled')
 		  ),
+		  -- Parents with an open child_of child: unfinished decomposition is
+		  -- not pickable (open questions are the motivating case). Mirrors
+		  -- derivation.hasOpenChild.
+		  open_children(id) AS (
+		    SELECT DISTINCT e.target_id FROM edges e
+		    JOIN things c ON c.id = e.source_id
+		    WHERE e.type = 'child_of' AND e.deleted_at IS NULL
+		      AND c.status NOT IN ('done', 'canceled')
+		  ),
+		  -- Containers whose contributes_to contributors are all terminal:
+		  -- done_eligible (a human lands them), not pickable work. GROUP BY
+		  -- yields a row only for targets with ≥1 contributor, so the HAVING
+		  -- requires all-terminal. Mirrors derivation.containerDone.
+		  done_containers(id) AS (
+		    SELECT e.target_id FROM edges e
+		    JOIN things c ON c.id = e.source_id
+		    WHERE e.type = 'contributes_to' AND e.deleted_at IS NULL
+		    GROUP BY e.target_id
+		    HAVING SUM(CASE WHEN c.status NOT IN ('done', 'canceled') THEN 1 ELSE 0 END) = 0
+		  ),
 		  -- Things whose own effective_status is 'ready'. Mirrors
-		  -- deriveEffectiveStatus: status in (planned,active), not blocked.
-		  -- observed/submitted are not actionable, so they never qualify.
+		  -- deriveEffectiveStatus: actionable (planned,active), with an outcome
+		  -- (evidence is excluded structurally), not blocked, no open child, not
+		  -- a done-eligible container. observed/submitted aren't actionable, so
+		  -- they never qualify.
 		  ready_things(id) AS (
 		    SELECT t.id FROM things t
 		    WHERE t.status IN (` + actSQL + `)
+		      AND COALESCE(t.outcome, '') <> ''
 		      AND t.id NOT IN (SELECT id FROM blocked_things)
-		  ),
-		  -- Ancestors via child_of (any depth). (id, ancestor) means
-		  -- ancestor is reachable from id via child_of edges.
-		  ancestors(id, ancestor) AS (
-		    SELECT source_id, target_id FROM edges WHERE type = 'child_of' AND deleted_at IS NULL
-		    UNION
-		    SELECT a.id, e.target_id FROM ancestors a
-		      JOIN edges e ON e.source_id = a.ancestor AND e.type = 'child_of' AND e.deleted_at IS NULL
-		  ),
-		  -- Candidate set: own effective_status is ready, OR (status is
-		  -- actionable AND has a descendant whose status is ready). The
-		  -- actionable gate on the second branch keeps done/canceled/observed
-		  -- parents from collapsing their still-actionable children —
-		  -- a done plan with ready stragglers surfaces the stragglers,
-		  -- not the plan. "X has descendant Y" iff (Y, X) in ancestors.
-		  candidates(id) AS (
-		    SELECT id FROM ready_things
-		    UNION
-		    SELECT DISTINCT a.ancestor FROM ancestors a
-		    JOIN things at ON at.id = a.ancestor
-		    WHERE a.id IN (SELECT id FROM ready_things)
-		      AND at.status IN (` + actSQL + `)
+		      AND t.id NOT IN (SELECT id FROM open_children)
+		      AND t.id NOT IN (SELECT id FROM done_containers)
 		  )` + scopeCTE + `,
+		  -- ready_things IS the candidate set: every member is individually
+		  -- pickable (actionable, outcome, no open blocker, no open child, not
+		  -- a done container). No ancestor roll-up — a parent with an open child
+		  -- is excluded by open_children, so the actionable frontier (the leaves)
+		  -- surfaces directly. A parent becomes pickable only once its children
+		  -- land, at which point it has no open child and joins ready_things.
 		  scoped_candidates(id) AS (
-		    SELECT id FROM candidates ` + scopeFilter + `
-		  ),
-		  -- Non-roots: scoped candidates that have an ancestor also in
-		  -- scoped_candidates. The check runs against the scoped set so
-		  -- the topmost in-scope candidate becomes a root even when an
-		  -- out-of-scope ancestor would also be a candidate globally.
-		  non_roots(id) AS (
-		    SELECT DISTINCT a.id FROM ancestors a
-		    WHERE a.id IN (SELECT id FROM scoped_candidates)
-		      AND a.ancestor IN (SELECT id FROM scoped_candidates)
+		    SELECT id FROM ready_things ` + scopeFilter + `
 		  ),
 		  unblocks_count(id, n) AS (
 		    SELECT e.source_id, COUNT(*) FROM edges e
@@ -154,7 +153,6 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		LEFT JOIN unblocks_count u ON u.id = t.id
 		LEFT JOIN primary_parent pp ON pp.id = t.id
 		WHERE t.id IN (SELECT id FROM scoped_candidates)
-		  AND t.id NOT IN (SELECT id FROM non_roots)
 		ORDER BY
 		  CASE WHEN pp.parent IS NULL THEN 1 ELSE 0 END,
 		  pp.parent,

@@ -344,6 +344,32 @@ func TestAddressesEdgeSurfacing(t *testing.T) {
 	assert.Nil(t, planEdges)
 }
 
+func TestContributesToEdgeSurfacing(t *testing.T) {
+	_, conn := connForTest(t)
+	milestone, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "milestone"})
+	require.NoError(t, err)
+	task, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "task"})
+	require.NoError(t, err)
+
+	_, err = CreateEdge(conn, task.ID, milestone.ID, CreateEdgeParams{Type: "contributes_to"})
+	require.NoError(t, err)
+
+	taskEdges, err := GetEdges(conn, task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, taskEdges)
+	out := taskEdges.Outgoing["contributes_to"]
+	require.Len(t, out, 1)
+	assert.Equal(t, milestone.ID, out[0].ID)
+
+	milestoneEdges, err := GetEdges(conn, milestone.ID)
+	require.NoError(t, err)
+	require.NotNil(t, milestoneEdges)
+	assert.Empty(t, milestoneEdges.Incoming["contributes_to"], "incoming key should use inverse name")
+	in := milestoneEdges.Incoming["contributors"]
+	require.Len(t, in, 1)
+	assert.Equal(t, task.ID, in[0].ID)
+}
+
 func TestAddressesIsNotCycleChecked(t *testing.T) {
 	// addresses is intentionally absent from the cycle-checked set
 	// (child_of, blocks) — DB enforces no type pairing or directionality.

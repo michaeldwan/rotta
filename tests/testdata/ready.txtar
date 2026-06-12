@@ -13,15 +13,16 @@ things link $A $PLAN --body '{"type":"child_of"}'
 things link $B $PLAN --body '{"type":"child_of"}'
 things link $C $PLAN --body '{"type":"child_of"}'
 
-# Globally (no scope): the plan is the root, descendants collapse.
+# Globally (no scope): the plan has open children, so it is NOT pickable; the
+# three actionable children are the frontier.
 things ready
-stdout '"title":"plan"'
-! stdout '"title":"first"'
-! stdout '"title":"second"'
-! stdout '"title":"third"'
+! stdout '"title":"plan"'
+stdout '"title":"first"'
+stdout '"title":"second"'
+stdout '"title":"third"'
 
-# Within scope: the plan is excluded (scope root) and the three children
-# become the in-scope roots, in seq order.
+# Within scope: the plan is excluded (scope root) and the three children are the
+# in-scope frontier, in seq order.
 things ready --scope $PLAN
 stdout '"title":"first".*"unblocks":0'
 stdout '"title":"second"'
@@ -42,18 +43,23 @@ stdout '"title":"first"'
 stdout '"title":"second"'
 ! stdout '"title":"third"'
 
-# Set b active → b stays a candidate. Then make b parent of a new thing
-# → the descendant is collapsed under b (roots-only).
+# Set b active, then give b a planned child → b now has an open child, so b is
+# gated out and its child surfaces as the frontier instead.
 things update $B --body '{"status":"active"}'
 things-id D new --body '{"title":"under-active","body":"d body","type":"work","status":"planned","outcome":"o"}'
 things link $D $B --body '{"type":"child_of"}'
 things ready --scope $PLAN
-stdout '"title":"second"'
-! stdout '"title":"under-active"'
+! stdout '"title":"second"'
+stdout '"title":"under-active"'
 
-# Finish everything → ready is empty within scope, no output.
+# Finish the leaves → within scope ready is empty (PLAN itself is the scope root).
 things update $A --body '{"status":"done"}' --message 'a done'
 things update $B --body '{"status":"done"}' --message 'b done'
 things update $D --body '{"status":"done"}' --message 'd done'
 things ready --scope $PLAN
 ! stdout .
+
+# But globally PLAN now surfaces: with every child landed it has no open child,
+# so the parent becomes pickable — the handoff that the open-child rule promises.
+things ready
+stdout '"title":"plan"'

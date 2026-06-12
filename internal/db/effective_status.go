@@ -10,9 +10,15 @@ import (
 // Effective-status enum. Mirrors Status when no derivation applies, so
 // callers can rely on a single string field.
 const (
-	EffectiveStatusReady   = "ready"
-	EffectiveStatusBlocked = "blocked"
+	EffectiveStatusReady        = "ready"
+	EffectiveStatusBlocked      = "blocked"
+	EffectiveStatusAddressed    = "addressed"
+	EffectiveStatusDoneEligible = "done_eligible"
 )
+
+// isTerminal reports whether a status is closed (done or canceled). Terminal
+// contributors, addressers, and children no longer hold their target open.
+func isTerminal(status string) bool { return status == "done" || status == "canceled" }
 
 // actionableStatuses is the single source of truth for "pickable" statuses: a
 // thing in one of these, with no unfinished blocker, derives to `ready`. The
@@ -22,52 +28,113 @@ var actionableStatuses = []string{"planned", "active"}
 
 func isActionable(status string) bool { return slices.Contains(actionableStatuses, status) }
 
+// derivation carries the edge-topology signals deriveEffectiveStatus needs
+// beyond the thing's own columns. Each field is computed either from
+// already-loaded edges (single-thing paths) or a bulk SQL pass (list paths).
+type derivation struct {
+	hasOpenBlocker bool // a `blocks` predecessor is not terminal
+	hasOpenChild   bool // a `child_of` child is not terminal — decomposition unfinished
+	containerDone  bool // ≥1 `contributes_to` contributor, all terminal
+	evidenceClosed bool // evidence (no outcome) with ≥1 non-canceled addresser, all done
+}
+
 // Keep ready_things in internal/db/ready.go in sync with the rules below;
 // the CTE encodes the same predicate in SQL.
 //
 // deriveEffectiveStatus applies the derivation rules under the one-primitive
-// status model.
+// status model. Shape-state is derived from edge topology, never hand-driven.
 //
 // First match wins:
-//  1. blocked — actionable status AND a direct `blocks` predecessor is not done/canceled.
-//  2. ready   — actionable status (planned or active) with no open blocker.
-//  3. otherwise mirror status (observed, submitted, done, canceled).
+//  1. blocked       — actionable AND (a `blocks` predecessor is open OR a
+//     `child_of` child is open). Unfinished decomposition is not pickable;
+//     open questions are the motivating case, not a special case.
+//  2. done_eligible — actionable container: ≥1 `contributes_to` contributor,
+//     all terminal. The human lands it; closing it never closes contributors.
+//  3. ready         — actionable (planned or active) with none of the above.
+//  4. addressed     — non-actionable evidence (no outcome) whose addressing
+//     work has all landed done (canceled addressers don't count toward closure).
+//  5. otherwise mirror status (observed, submitted, done, canceled).
 //
-// The old `unscoped` derived state is retired: it described an open thing with
-// an empty body, which under the new model is just status=observed — stored, not
-// derived. observed (and submitted) mirror through; neither is actionable, so
-// outcome-less evidence never reads as ready.
+// observed/submitted are not actionable, so outcome-less evidence never reads
+// as ready; it sits at observed until its addressing work lands, then flips to
+// addressed.
 //
-// Only direct `blocks` edges contribute. addresses/relates_to/child_of do not.
-func deriveEffectiveStatus(t Thing, hasOpenBlocker bool) string {
-	actionable := isActionable(t.Status)
-	if actionable && hasOpenBlocker {
-		return EffectiveStatusBlocked
-	}
-	if actionable {
+// Only direct edges contribute, never transitively: `blocks` for blocked,
+// `child_of` for open-child, `contributes_to` for done_eligible, `addresses`
+// for addressed. relates_to never contributes.
+func deriveEffectiveStatus(t Thing, d derivation) string {
+	if isActionable(t.Status) {
+		if d.hasOpenBlocker || d.hasOpenChild {
+			return EffectiveStatusBlocked
+		}
+		if d.containerDone {
+			return EffectiveStatusDoneEligible
+		}
 		return EffectiveStatusReady
+	}
+	if d.evidenceClosed {
+		return EffectiveStatusAddressed
 	}
 	return t.Status
 }
 
-// hasOpenBlockerFromEdges scans already-loaded incoming `blocks` edges for a
-// predecessor not in {done, canceled}. Used by single-thing code paths that
-// have called loadEdges, avoiding a second SQL round-trip.
-func hasOpenBlockerFromEdges(t Thing) bool {
+// derivationFromEdges computes the derivation signals from a thing's
+// already-loaded incoming edges, avoiding a second SQL round-trip. Used by the
+// single-thing paths (GetThing / GetThingByPrefix) after loadEdges.
+func derivationFromEdges(t Thing) derivation {
+	var d derivation
 	if t.Edges == nil {
-		return false
+		return d
 	}
-	for _, ref := range t.Edges.Incoming["blocks"] {
-		if ref.Status != "done" && ref.Status != "canceled" {
-			return true
+	in := t.Edges.Incoming
+
+	for _, ref := range in["blocks"] {
+		if !isTerminal(ref.Status) {
+			d.hasOpenBlocker = true
+			break
 		}
 	}
-	return false
+	for _, ref := range in["child_of"] {
+		if !isTerminal(ref.Status) {
+			d.hasOpenChild = true
+			break
+		}
+	}
+	// contributes_to surfaces on the target under the inverse name `contributors`.
+	if contributors := in["contributors"]; len(contributors) > 0 {
+		d.containerDone = true
+		for _, ref := range contributors {
+			if !isTerminal(ref.Status) {
+				d.containerDone = false
+				break
+			}
+		}
+	}
+	// addresses surfaces on the target under the inverse name `addressed_by`.
+	// Closure ignores canceled addressers; it needs ≥1 non-canceled addresser,
+	// all done. Only evidence (no outcome) can read as addressed.
+	if t.Outcome == "" {
+		var nonCanceled, openNonCanceled int
+		for _, ref := range in["addressed_by"] {
+			if ref.Status == "canceled" {
+				continue
+			}
+			nonCanceled++
+			if ref.Status != "done" {
+				openNonCanceled++
+			}
+		}
+		d.evidenceClosed = nonCanceled > 0 && openNonCanceled == 0
+	}
+	return d
 }
 
 // attachEffectiveStatusBulk populates EffectiveStatus on each thing using a
-// single SQL query to identify ids with an open `blocks` predecessor.
-// Use this when callers haven't already loaded incoming edges (e.g. ListThings).
+// handful of bulk SQL passes over the edge table — one per derivation signal
+// (open blocker, open child, container rollup, evidence closure). Use this when
+// callers haven't already loaded incoming edges (e.g. ListThings); single-thing
+// paths use derivationFromEdges instead. The SQL mirrors derivationFromEdges
+// rule-for-rule.
 func attachEffectiveStatusBulk(conn *sqlite.Conn, things []Thing) error {
 	if len(things) == 0 {
 		return nil
@@ -79,22 +146,77 @@ func attachEffectiveStatusBulk(conn *sqlite.Conn, things []Thing) error {
 		placeholders[i] = "?"
 		args[i] = things[i].ID
 	}
+	in := strings.Join(placeholders, ", ")
 
+	// Open `blocks` predecessor.
 	blocked := make(map[string]bool, len(things))
-	q := `SELECT DISTINCT e.target_id FROM edges e
+	blockedQ := `SELECT DISTINCT e.target_id FROM edges e
 	      JOIN things src ON src.id = e.source_id
 	      WHERE e.type = 'blocks' AND e.deleted_at IS NULL
 	        AND src.status NOT IN ('done', 'canceled')
-	        AND e.target_id IN (` + strings.Join(placeholders, ", ") + `)`
-	if err := Query(conn, q, func(stmt *sqlite.Stmt) error {
+	        AND e.target_id IN (` + in + `)`
+	if err := Query(conn, blockedQ, func(stmt *sqlite.Stmt) error {
 		blocked[stmt.ColumnText(0)] = true
 		return nil
 	}, args...); err != nil {
 		return err
 	}
 
+	// Open `child_of` child — decomposition unfinished.
+	openChild := make(map[string]bool, len(things))
+	childQ := `SELECT DISTINCT e.target_id FROM edges e
+	      JOIN things c ON c.id = e.source_id
+	      WHERE e.type = 'child_of' AND e.deleted_at IS NULL
+	        AND c.status NOT IN ('done', 'canceled')
+	        AND e.target_id IN (` + in + `)`
+	if err := Query(conn, childQ, func(stmt *sqlite.Stmt) error {
+		openChild[stmt.ColumnText(0)] = true
+		return nil
+	}, args...); err != nil {
+		return err
+	}
+
+	// Container rollup: ≥1 `contributes_to` contributor, all terminal.
+	containerDone := make(map[string]bool, len(things))
+	contribQ := `SELECT e.target_id,
+	             SUM(CASE WHEN c.status NOT IN ('done', 'canceled') THEN 1 ELSE 0 END) AS open_n
+	      FROM edges e JOIN things c ON c.id = e.source_id
+	      WHERE e.type = 'contributes_to' AND e.deleted_at IS NULL
+	        AND e.target_id IN (` + in + `)
+	      GROUP BY e.target_id`
+	if err := Query(conn, contribQ, func(stmt *sqlite.Stmt) error {
+		containerDone[stmt.ColumnText(0)] = stmt.ColumnInt64(1) == 0
+		return nil
+	}, args...); err != nil {
+		return err
+	}
+
+	// Evidence closure: ≥1 non-canceled `addresses` addresser, all done.
+	evidenceClosed := make(map[string]bool, len(things))
+	addrQ := `SELECT e.target_id,
+	             SUM(CASE WHEN a.status != 'canceled' THEN 1 ELSE 0 END) AS noncanceled,
+	             SUM(CASE WHEN a.status NOT IN ('done', 'canceled') THEN 1 ELSE 0 END) AS open_noncanceled
+	      FROM edges e JOIN things a ON a.id = e.source_id
+	      WHERE e.type = 'addresses' AND e.deleted_at IS NULL
+	        AND e.target_id IN (` + in + `)
+	      GROUP BY e.target_id`
+	if err := Query(conn, addrQ, func(stmt *sqlite.Stmt) error {
+		evidenceClosed[stmt.ColumnText(0)] = stmt.ColumnInt64(1) > 0 && stmt.ColumnInt64(2) == 0
+		return nil
+	}, args...); err != nil {
+		return err
+	}
+
 	for i := range things {
-		things[i].EffectiveStatus = deriveEffectiveStatus(things[i], blocked[things[i].ID])
+		id := things[i].ID
+		d := derivation{
+			hasOpenBlocker: blocked[id],
+			hasOpenChild:   openChild[id],
+			containerDone:  containerDone[id],
+			// evidenceClosed is gated on no outcome — only evidence reads as addressed.
+			evidenceClosed: things[i].Outcome == "" && evidenceClosed[id],
+		}
+		things[i].EffectiveStatus = deriveEffectiveStatus(things[i], d)
 	}
 	return nil
 }

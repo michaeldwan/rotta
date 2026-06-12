@@ -53,3 +53,49 @@ stdout '"effective_status":"ready"'
 things list
 stdout '"effective_status":"observed"'
 stdout '"effective_status":"ready"'
+
+# --- Edge-derived states: open children, evidence closure, container rollup ---
+
+# A parent with an open child is blocked (decomposition unfinished); it flips to
+# ready once the child lands.
+things-id PARENT new --body '{"title":"parent","body":"x","type":"work","status":"planned","outcome":"o"}'
+things-id CHILD new --body '{"title":"child","body":"x","type":"work","status":"planned","outcome":"o"}'
+things link $CHILD $PARENT --body '{"type":"child_of"}'
+things show $PARENT --fields effective_status
+stdout '"effective_status":"blocked"'
+things update $CHILD --body '{"status":"done"}' --message 'child done'
+things show $PARENT --fields effective_status
+stdout '"effective_status":"ready"'
+
+# Evidence (outcome-less work) sits at observed and flips to addressed when all
+# of its addressing work lands done.
+things-id EVIDENCE new --body '{"title":"a complaint","body":"this hurts","type":"work"}'
+things-id FIX new --body '{"title":"the fix","body":"x","type":"work","status":"planned","outcome":"o"}'
+things link $FIX $EVIDENCE --body '{"type":"addresses"}'
+things show $EVIDENCE --fields effective_status
+stdout '"effective_status":"observed"'
+things update $FIX --body '{"status":"done"}' --message 'fix shipped'
+things show $EVIDENCE --fields effective_status
+stdout '"effective_status":"addressed"'
+
+# A container with contributes_to contributors rolls up to done_eligible only
+# once every contributor is terminal; landing it never touches the contributors.
+things-id MILESTONE new --body '{"title":"milestone","body":"x","type":"work","status":"planned","outcome":"o"}'
+things-id CONTRIB1 new --body '{"title":"contrib1","body":"x","type":"work","status":"planned","outcome":"o"}'
+things-id CONTRIB2 new --body '{"title":"contrib2","body":"x","type":"work","status":"planned","outcome":"o"}'
+things link $CONTRIB1 $MILESTONE --body '{"type":"contributes_to"}'
+things link $CONTRIB2 $MILESTONE --body '{"type":"contributes_to"}'
+# Both contributors open → the container is plain ready.
+things show $MILESTONE --fields effective_status
+stdout '"effective_status":"ready"'
+# One done, one still open → still ready (not all terminal).
+things update $CONTRIB1 --body '{"status":"done"}' --message 'c1 done'
+things show $MILESTONE --fields effective_status
+stdout '"effective_status":"ready"'
+# All contributors terminal → done_eligible.
+things update $CONTRIB2 --body '{"status":"done"}' --message 'c2 done'
+things show $MILESTONE --fields effective_status
+stdout '"effective_status":"done_eligible"'
+# Landing the container leaves the contributors done (it never reopened them).
+things show $CONTRIB1 --fields effective_status
+stdout '"effective_status":"done"'

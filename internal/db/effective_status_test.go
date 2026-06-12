@@ -108,12 +108,10 @@ func TestEffectiveStatus_AddressesEdgeDoesNotBlock(t *testing.T) {
 	_, err = CreateEdge(conn, plan.ID, motivation.ID, CreateEdgeParams{Type: "addresses"})
 	require.NoError(t, err)
 
-	// Open `relates_to` and `child_of` should also not contribute.
+	// An open `relates_to` is tangential and must not block. (child_of does
+	// block now — open children gate readiness; see the open-child tests.)
 	other := mkReady(t, conn, "other")
 	_, err = CreateEdge(conn, other.ID, motivation.ID, CreateEdgeParams{Type: "relates_to"})
-	require.NoError(t, err)
-	child := mkReady(t, conn, "child")
-	_, err = CreateEdge(conn, child.ID, motivation.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 
 	got, err := GetThing(conn, motivation.ID)
@@ -169,6 +167,192 @@ func TestEffectiveStatus_ListPopulates(t *testing.T) {
 	assert.Equal(t, EffectiveStatusReady, byID[blocker.ID])
 	assert.Equal(t, EffectiveStatusBlocked, byID[blocked.ID])
 	assert.Equal(t, "observed", byID[observed.ID])
+}
+
+// mkEvidence creates outcome-less work — the canonical "evidence" shape. It
+// rests at observed (the outcome gate bars any further status) and mirrors
+// through until its addressing work lands.
+func mkEvidence(t *testing.T, conn *sqlite.Conn, title string) Thing {
+	t.Helper()
+	th, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Body: "x"})
+	require.NoError(t, err)
+	return th
+}
+
+func TestEffectiveStatus_OpenChildBlocksParent(t *testing.T) {
+	_, conn := connForTest(t)
+
+	parent := mkReady(t, conn, "parent")
+	child := mkReady(t, conn, "child")
+	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+
+	got, err := GetThing(conn, parent.ID)
+	require.NoError(t, err)
+	assert.Equal(t, EffectiveStatusBlocked, got.EffectiveStatus, "parent with an open child is not pickable")
+}
+
+func TestEffectiveStatus_ClosedChildUnblocksParent(t *testing.T) {
+	_, conn := connForTest(t)
+
+	parent := mkReady(t, conn, "parent")
+	child := mkReady(t, conn, "child")
+	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+
+	done := "done"
+	_, err = UpdateThing(conn, child.ID, UpdateParams{Status: &done, Message: "shipped"})
+	require.NoError(t, err)
+
+	got, err := GetThing(conn, parent.ID)
+	require.NoError(t, err)
+	assert.Equal(t, EffectiveStatusReady, got.EffectiveStatus, "parent becomes pickable once its child lands")
+}
+
+func TestEffectiveStatus_EvidenceAddressedWhenWorkLands(t *testing.T) {
+	_, conn := connForTest(t)
+
+	evidence := mkEvidence(t, conn, "a complaint")
+	plan := mkReady(t, conn, "the fix")
+	// plan addresses evidence (evidence -> plan via incoming addressed_by).
+	_, err := CreateEdge(conn, plan.ID, evidence.ID, CreateEdgeParams{Type: "addresses"})
+	require.NoError(t, err)
+
+	// While the plan is open the evidence is not yet addressed; it mirrors observed.
+	got, err := GetThing(conn, evidence.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "observed", got.EffectiveStatus)
+
+	done := "done"
+	_, err = UpdateThing(conn, plan.ID, UpdateParams{Status: &done, Message: "shipped"})
+	require.NoError(t, err)
+
+	got, err = GetThing(conn, evidence.ID)
+	require.NoError(t, err)
+	assert.Equal(t, EffectiveStatusAddressed, got.EffectiveStatus, "evidence closes when all addressing work lands")
+}
+
+func TestEffectiveStatus_EvidenceNotAddressedWhileOneAddresserOpen(t *testing.T) {
+	_, conn := connForTest(t)
+
+	evidence := mkEvidence(t, conn, "a complaint")
+	done := mkReady(t, conn, "done fix")
+	open := mkReady(t, conn, "open fix")
+	for _, p := range []Thing{done, open} {
+		_, err := CreateEdge(conn, p.ID, evidence.ID, CreateEdgeParams{Type: "addresses"})
+		require.NoError(t, err)
+	}
+	d := "done"
+	_, err := UpdateThing(conn, done.ID, UpdateParams{Status: &d, Message: "shipped"})
+	require.NoError(t, err)
+
+	got, err := GetThing(conn, evidence.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "observed", got.EffectiveStatus, "one open addresser keeps evidence un-addressed")
+}
+
+func TestEffectiveStatus_CanceledAddresserDoesNotCount(t *testing.T) {
+	// Closure ignores canceled addressers: a canceled addresser alone never
+	// addresses evidence (nothing landed), and it doesn't hold evidence open
+	// once a real addresser lands done.
+	_, conn := connForTest(t)
+
+	evidence := mkEvidence(t, conn, "a complaint")
+	canceled := mkReady(t, conn, "abandoned fix")
+	_, err := CreateEdge(conn, canceled.ID, evidence.ID, CreateEdgeParams{Type: "addresses"})
+	require.NoError(t, err)
+	c := "canceled"
+	_, err = UpdateThing(conn, canceled.ID, UpdateParams{Status: &c, Message: "dropped"})
+	require.NoError(t, err)
+
+	got, err := GetThing(conn, evidence.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "observed", got.EffectiveStatus, "a canceled addresser doesn't address anything")
+
+	done := mkReady(t, conn, "real fix")
+	_, err = CreateEdge(conn, done.ID, evidence.ID, CreateEdgeParams{Type: "addresses"})
+	require.NoError(t, err)
+	d := "done"
+	_, err = UpdateThing(conn, done.ID, UpdateParams{Status: &d, Message: "shipped"})
+	require.NoError(t, err)
+
+	got, err = GetThing(conn, evidence.ID)
+	require.NoError(t, err)
+	assert.Equal(t, EffectiveStatusAddressed, got.EffectiveStatus, "the canceled addresser is ignored; the done one closes it")
+}
+
+func TestEffectiveStatus_WorkWithOutcomeNeverReadsAddressed(t *testing.T) {
+	// addressed is evidence-only. A normal work item with an outcome and a done
+	// addresser stays ready, not addressed.
+	_, conn := connForTest(t)
+
+	work := mkReady(t, conn, "real work")
+	fix := mkReady(t, conn, "fix")
+	_, err := CreateEdge(conn, fix.ID, work.ID, CreateEdgeParams{Type: "addresses"})
+	require.NoError(t, err)
+	d := "done"
+	_, err = UpdateThing(conn, fix.ID, UpdateParams{Status: &d, Message: "shipped"})
+	require.NoError(t, err)
+
+	got, err := GetThing(conn, work.ID)
+	require.NoError(t, err)
+	assert.Equal(t, EffectiveStatusReady, got.EffectiveStatus)
+}
+
+func TestEffectiveStatus_ContainerDoneEligible(t *testing.T) {
+	_, conn := connForTest(t)
+
+	milestone := mkReady(t, conn, "milestone")
+	c1 := mkReady(t, conn, "c1")
+	c2 := mkReady(t, conn, "c2")
+	for _, c := range []Thing{c1, c2} {
+		_, err := CreateEdge(conn, c.ID, milestone.ID, CreateEdgeParams{Type: "contributes_to"})
+		require.NoError(t, err)
+	}
+
+	// One contributor still open → the container is plain ready, not eligible.
+	d := "done"
+	_, err := UpdateThing(conn, c1.ID, UpdateParams{Status: &d, Message: "shipped"})
+	require.NoError(t, err)
+	got, err := GetThing(conn, milestone.ID)
+	require.NoError(t, err)
+	assert.Equal(t, EffectiveStatusReady, got.EffectiveStatus, "open contributor keeps the container short of done_eligible")
+
+	// All contributors terminal (one done, one canceled) → done_eligible.
+	c := "canceled"
+	_, err = UpdateThing(conn, c2.ID, UpdateParams{Status: &c, Message: "dropped"})
+	require.NoError(t, err)
+	got, err = GetThing(conn, milestone.ID)
+	require.NoError(t, err)
+	assert.Equal(t, EffectiveStatusDoneEligible, got.EffectiveStatus, "all contributors terminal → human lands the container")
+}
+
+func TestEffectiveStatus_DoneEligibleAndBulkAgree(t *testing.T) {
+	// The bulk (list) path must derive the same states as the single-thing path.
+	_, conn := connForTest(t)
+
+	milestone := mkReady(t, conn, "milestone")
+	contributor := mkReady(t, conn, "contributor")
+	_, err := CreateEdge(conn, contributor.ID, milestone.ID, CreateEdgeParams{Type: "contributes_to"})
+	require.NoError(t, err)
+	evidence := mkEvidence(t, conn, "evidence")
+	fix := mkReady(t, conn, "fix")
+	_, err = CreateEdge(conn, fix.ID, evidence.ID, CreateEdgeParams{Type: "addresses"})
+	require.NoError(t, err)
+	d := "done"
+	for _, id := range []string{contributor.ID, fix.ID} {
+		_, err = UpdateThing(conn, id, UpdateParams{Status: &d, Message: "shipped"})
+		require.NoError(t, err)
+	}
+
+	things, err := ListThings(conn, ListParams{Status: []string{"observed", "planned", "active", "submitted"}})
+	require.NoError(t, err)
+	byID := map[string]string{}
+	for _, th := range things {
+		byID[th.ID] = th.EffectiveStatus
+	}
+	assert.Equal(t, EffectiveStatusDoneEligible, byID[milestone.ID])
+	assert.Equal(t, EffectiveStatusAddressed, byID[evidence.ID])
 }
 
 func TestEffectiveStatus_MirrorsCanceled(t *testing.T) {

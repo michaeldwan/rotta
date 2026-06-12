@@ -78,11 +78,16 @@ Conventions:
       things new --body '{"title":"...","type":"work"}'
     The old issue|plan|task|note vocabulary is gone; supplying one errors with a
     migration hint.
-  - Edge types: child_of, blocks, duplicate_of, supersedes, relates_to, addresses.
+  - Edge types: child_of, contributes_to, blocks, duplicate_of, supersedes,
+    relates_to, addresses.
     addresses goes source→target (e.g. a plan addresses an issue); the incoming
     view on the target surfaces under the key 'addressed_by'. Use addresses
     for the motivation→implementation link (issue ← plan); use supersedes for
     true replacement (this thing replaces that thing).
+    contributes_to goes source→target (e.g. a task contributes to a milestone);
+    the incoming view on the target surfaces under the key 'contributors'. The
+    container's effective_status rolls up from its contributors (done_eligible);
+    landing the container never closes the contributors.
   - Statuses carry the progression: observed → planned → active → submitted →
     done | canceled.
       observed  — noticed, no commitment. Evidence (work that never declares an
@@ -126,18 +131,26 @@ Records (decision, commentary):
       things new --body '{"title":"...","type":"commentary","body":"..."}'
 
 things ready:
-  - Returns roots whose subtree contains at least one actionable descendant,
-    filtered to effective_status=ready. Records (decision, commentary) never
-    appear (they're created done); answered questions don't either, while
-    unanswered questions do once planned/active (real unresolved work).
+  - Returns the actionable frontier: every thing whose own effective_status is
+    'ready'. No roots roll-up — a parent with an open child is not pickable, so
+    its actionable children surface directly; the parent joins the frontier only
+    once its children land. Records (decision, commentary) never appear (created
+    done); answered questions don't either, while unanswered questions do once
+    planned/active (real unresolved work).
   - 'unblocks' per row counts downstream things that would become ready once
     this one lands.
 
 effective_status (derived field on show/list output):
-  - ready    — actionable (status planned|active) with no unfinished blocks
-               predecessors.
-  - blocked  — status planned|active with at least one unfinished 'blocks'
-               predecessor. addresses edges do NOT contribute.
+  - ready        — actionable (status planned|active) with an outcome, no
+                   unfinished blocks predecessor, no open child, not a
+                   done-eligible container.
+  - blocked      — actionable but held open: an unfinished 'blocks' predecessor
+                   OR an open child_of child (unfinished decomposition).
+                   addresses edges do NOT contribute.
+  - done_eligible — a container with ≥1 contributes_to contributor, all terminal.
+                   A human lands it; it is not pickable work.
+  - addressed    — evidence (outcome-less work) whose addressing work has all
+                   landed done (canceled addressers don't count toward closure).
   - otherwise mirrors the raw status (observed, submitted, done, canceled).
 
 Audit log:

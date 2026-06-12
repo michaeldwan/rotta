@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 )
 
@@ -48,17 +50,32 @@ func TestReadySeqOrderWithinParent(t *testing.T) {
 	}
 }
 
-func TestReadyPlanWithReadyChildAppearsAsPlan(t *testing.T) {
-	// Under the roots-only rule, a plan with at least one ready descendant
-	// surfaces *as* the plan; the children are collapsed underneath.
+func TestReadyPlanWithOpenChildSurfacesChild(t *testing.T) {
+	// Under the frontier model, a plan with an open child is NOT pickable (its
+	// decomposition is unfinished); the ready child surfaces instead of the plan.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "plan body")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 
 	got := readyIDs(t, conn, "")
+	if !contains(got, a.ID) || contains(got, plan.ID) {
+		t.Errorf("expected child-only, got %v (a=%s plan=%s)", got, a.ID, plan.ID)
+	}
+}
+
+func TestReadyPlanSurfacesOnceChildLands(t *testing.T) {
+	// The plan joins the frontier only after its child lands: with no open
+	// child it is itself pickable.
+	_, conn := connForTest(t)
+	plan := mkPlan(t, conn, "p", "plan body")
+	a := mkThing(t, conn, "a")
+	link(t, conn, a.ID, plan.ID, "child_of")
+	setStatus(t, conn, a.ID, "done")
+
+	got := readyIDs(t, conn, "")
 	if !contains(got, plan.ID) || contains(got, a.ID) {
-		t.Errorf("expected plan-only, got %v (a=%s plan=%s)", got, a.ID, plan.ID)
+		t.Errorf("expected plan-only after child landed, got %v (a=%s plan=%s)", got, a.ID, plan.ID)
 	}
 }
 
@@ -147,7 +164,10 @@ func TestReadyBlockedTransitively(t *testing.T) {
 	}
 }
 
-func TestReadySubtreeOfActiveParentExcluded(t *testing.T) {
+func TestReadyFrontierIsDeepestActionableLeaf(t *testing.T) {
+	// In a three-level all-actionable chain, only the leaf is pickable: parent
+	// and child each have an open child, so both are gated out. The frontier is
+	// the deepest actionable thing.
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "parent")
 	child := mkThing(t, conn, "child")
@@ -157,19 +177,17 @@ func TestReadySubtreeOfActiveParentExcluded(t *testing.T) {
 	setStatus(t, conn, parent.ID, "active")
 
 	got := readyIDs(t, conn, "")
-	// parent itself is active and thus ready (it has no active ancestor).
-	// child and grand have an active ancestor (parent) → excluded.
-	if !contains(got, parent.ID) {
-		t.Errorf("parent should be ready (active, no active ancestor); got %v", got)
+	if !contains(got, grand.ID) {
+		t.Errorf("the leaf grand should be the frontier; got %v", got)
 	}
-	if contains(got, child.ID) || contains(got, grand.ID) {
-		t.Errorf("descendants of active parent should be excluded; got %v", got)
+	if contains(got, parent.ID) || contains(got, child.ID) {
+		t.Errorf("ancestors with open children should be excluded; got %v", got)
 	}
 }
 
-func TestReadyActivePlanSurfacesAsRoot(t *testing.T) {
-	// An active plan with ready descendants surfaces as the root; its
-	// descendants are collapsed beneath it.
+func TestReadyActivePlanWithOpenChildExcluded(t *testing.T) {
+	// An active plan with a ready child is still gated by the open child; the
+	// child surfaces, not the plan.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "plan body")
 	a := mkThing(t, conn, "a")
@@ -177,11 +195,11 @@ func TestReadyActivePlanSurfacesAsRoot(t *testing.T) {
 	setStatus(t, conn, plan.ID, "active")
 
 	got := readyIDs(t, conn, "")
-	if !contains(got, plan.ID) {
-		t.Errorf("plan should be the root candidate; got %v", got)
+	if !contains(got, a.ID) {
+		t.Errorf("ready child should surface; got %v", got)
 	}
-	if contains(got, a.ID) {
-		t.Errorf("descendant should be collapsed under plan; got %v", got)
+	if contains(got, plan.ID) {
+		t.Errorf("plan with an open child should be excluded; got %v", got)
 	}
 }
 
@@ -236,13 +254,13 @@ func TestReadyScopeDeepDescendants(t *testing.T) {
 	link(t, conn, leaf.ID, mid.ID, "child_of")
 
 	got := readyIDs(t, conn, plan.ID)
-	// Under roots-only: mid is the topmost in-scope candidate; leaf is
-	// collapsed beneath it.
-	if !contains(got, mid.ID) {
-		t.Errorf("got %v, want mid (the in-scope root)", got)
+	// Under the frontier model: mid has an open child (leaf), so leaf is the
+	// pickable thing in scope; mid is gated out.
+	if !contains(got, leaf.ID) {
+		t.Errorf("got %v, want leaf (the actionable frontier in scope)", got)
 	}
-	if contains(got, leaf.ID) {
-		t.Errorf("got %v, leaf should be collapsed under mid", got)
+	if contains(got, mid.ID) {
+		t.Errorf("got %v, mid has an open child and should be excluded", got)
 	}
 }
 
@@ -433,8 +451,13 @@ func TestReadyDecisionNoteExcluded(t *testing.T) {
 	if contains(got, decision.ID) {
 		t.Errorf("decision note must not appear; got %v", got)
 	}
-	if !contains(got, plan.ID) {
-		t.Errorf("plan with ready task should be the root; got %v", got)
+	// The plan has an open child (a) so it is gated out; the ready task a is the
+	// frontier. The decision child is done and never counts as an open child.
+	if !contains(got, a.ID) {
+		t.Errorf("ready task should be the frontier; got %v", got)
+	}
+	if contains(got, plan.ID) {
+		t.Errorf("plan with an open child should be excluded; got %v", got)
 	}
 }
 
@@ -503,24 +526,24 @@ func TestReadyObservedPlanSurfacesViaChild(t *testing.T) {
 	}
 }
 
-func TestReadyEffectiveStatusReadyPlan(t *testing.T) {
-	// A plan with a body and a ready child surfaces with its own
-	// effective_status=ready.
+func TestReadyEffectiveStatusOpenChildPlanIsBlocked(t *testing.T) {
+	// A plan with a ready child is itself blocked by the open child (not
+	// pickable); the ready frontier is the child. The plan's own effective_status
+	// reports blocked.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "plan body")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 
 	cs, err := ListReady(conn, "")
-	if err != nil {
-		t.Fatalf("ListReady: %v", err)
-	}
-	if len(cs) != 1 || cs[0].ID != plan.ID {
-		t.Fatalf("got %v, want plan-only", cs)
-	}
-	if cs[0].EffectiveStatus != EffectiveStatusReady {
-		t.Errorf("plan with body + ready child should have eff=ready; got %s", cs[0].EffectiveStatus)
-	}
+	require.NoError(t, err)
+	require.Len(t, cs, 1)
+	assert.Equal(t, a.ID, cs[0].ID, "the child is the frontier, not the plan")
+	assert.Equal(t, EffectiveStatusReady, cs[0].EffectiveStatus)
+
+	got, err := GetThing(conn, plan.ID)
+	require.NoError(t, err)
+	assert.Equal(t, EffectiveStatusBlocked, got.EffectiveStatus, "plan with an open child is blocked")
 }
 
 func TestReadyObservedAloneDoesNotAppear(t *testing.T) {

@@ -608,7 +608,7 @@ func GetThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
-	thing.EffectiveStatus = deriveEffectiveStatus(thing, hasOpenBlockerFromEdges(thing))
+	thing.EffectiveStatus = deriveEffectiveStatus(thing, derivationFromEdges(thing))
 	return thing, nil
 }
 
@@ -643,7 +643,7 @@ func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
-	thing.EffectiveStatus = deriveEffectiveStatus(thing, hasOpenBlockerFromEdges(thing))
+	thing.EffectiveStatus = deriveEffectiveStatus(thing, derivationFromEdges(thing))
 	return thing, nil
 }
 
