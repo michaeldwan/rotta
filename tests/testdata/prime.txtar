@@ -8,6 +8,8 @@ stdout 'things new'
 stdout 'things ready'
 stdout 'things log'
 stdout 'things facets'
+stdout 'things apply'
+stdout 'transactional batch with local refs'
 stdout 'Current context:'
 stdout 'actor:      test-actor'
 # Resolved project boundary surfaces in the context block (global default).

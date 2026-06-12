@@ -26,6 +26,7 @@ type CLI struct {
 	Update  UpdateCmd  `cmd:"" help:"Update a thing."`
 	Link    LinkCmd    `cmd:"" help:"Create a typed edge between two things."`
 	Unlink  UnlinkCmd  `cmd:"" help:"Remove a typed edge between two things."`
+	Apply   ApplyCmd   `cmd:"" help:"Run a batch of op-tagged operations in one transaction, with $ref handles."`
 	Tree    TreeCmd    `cmd:"" help:"Show the child_of hierarchy rooted at a thing."`
 	Ready   ReadyCmd   `cmd:"" help:"List things eligible to be picked up right now."`
 	Log     LogCmd     `cmd:"" help:"Show chronological audit + linked notes for a thing."`

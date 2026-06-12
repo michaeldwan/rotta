@@ -148,7 +148,7 @@ planning *or* working, never both.
 | Intent | Budget |
 |---|---|
 | Capture an observation | 1 call (`new`, minimal required surface; heredoc) |
-| File a plan with N children, linked | ≤ 3 calls (batch with local refs) |
+| File a plan with N children, linked | 1 call (`apply`, batch with local refs) |
 | Record a decision against current work | 1 call |
 | Pick up work (full context) | 1 call (`show` with inherited context) |
 | Move status | 1 call |

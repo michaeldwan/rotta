@@ -19,12 +19,13 @@ Commands:
   things update <id> --body '{"title": "...", "status": "done", ...}'
   things link   <source> <target> --body '{"type": "child_of"}'
   things unlink <source> <target> --body '{"type": "child_of"}'
+  things apply  --body '<op-tagged NDJSON>'   (one transaction, $ref handles)
   things tree   <id> [--depth N] [--fields ...] [--project <id> | --all-projects]
   things ready  [--scope <id>] [--fields ...] [--project <id> | --all-projects]
   things log    <id> [--fields ...]
   things facets [<key>]
 
-Input on mutations (new, update, link, unlink) — pick one source:
+Input on mutations (new, update, link, unlink, apply) — pick one source:
   --body '{json literal}'       inline
   --body @/path/to/payload.json file
   --body -                      stdin
@@ -46,6 +47,25 @@ Singular fast path:
   - things update <id> --body '{...}' — positional id applies to the single line.
   - For multi-line bulk on update/link/unlink, put id (or source/target) in each payload line.
   - Both supplied (positional + in payload) → error, even if the values match.
+
+things apply (transactional batch with local refs):
+  - One call runs many op-tagged lines in a single all-or-nothing transaction.
+    Each line is {"op":"new"|"update"|"link"|"unlink", ...payload}, where the
+    payload is exactly what the matching command takes (new→title/type/...,
+    update→id/status/..., link/unlink→source/target/type/...).
+  - A 'new' line may declare "ref":"$name"; any LATER line uses $name anywhere
+    an id is accepted (update id, link/unlink source/target). Refs are
+    forward-only — using one before its 'new', or one never declared, errors and
+    names the op. Edges are link ops; 'new' payloads carry no inline edge fields.
+  - This is the one-call form of "file a plan + children + edges": no manual ID
+    capture between calls. A plan, its children, and their child_of/blocks edges
+    land together or not at all.
+  - Output is NDJSON aligned 1:1 with input ops (real ids substituted). A failing
+    op rolls back the whole batch, exits non-zero, and names the failing op.
+    Per-op "message" fields apply; there is no batch-level --message flag.
+      things apply --body '{"op":"new","ref":"$p","title":"plan","type":"work","subtype":"plan"}
+      {"op":"new","ref":"$c","title":"step 1","type":"work","status":"planned","outcome":"done when X"}
+      {"op":"link","source":"$c","target":"$p","type":"child_of"}'
 
 Provenance message:
   - Default form: include "message" in the payload (peer of title/status/etc.):
