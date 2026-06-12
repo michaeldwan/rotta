@@ -58,9 +58,11 @@ func TestUpdateThingAutoChange(t *testing.T) {
 	require.NoError(t, err)
 
 	status := "active"
+	outcome := "o" // active is gated: outcome required to advance past observed
 	pri := json.RawMessage(`"high"`)
 	_, err = UpdateThing(conn, thing.ID, UpdateParams{
 		Status:     &status,
+		Outcome:    &outcome,
 		Properties: map[string]json.RawMessage{"priority": pri},
 		Message:    "starting",
 	})
@@ -77,7 +79,7 @@ func TestUpdateThingAutoChange(t *testing.T) {
 	require.NoError(t, json.Unmarshal(up.Diff, &d))
 	fields := d["fields"].(map[string]any)
 	statusField := fields["status"].(map[string]any)
-	assert.Equal(t, "open", statusField["old"])
+	assert.Equal(t, "observed", statusField["old"])
 	assert.Equal(t, "active", statusField["new"])
 
 	props := d["properties"].(map[string]any)
@@ -94,7 +96,8 @@ func TestUpdateFieldsOnlyDiff(t *testing.T) {
 	require.NoError(t, err)
 
 	status := "active"
-	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &status})
+	outcome := "o" // active is gated; outcome travels in the same fields diff
+	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &status, Outcome: &outcome})
 	require.NoError(t, err)
 
 	changes, _ := GetChangesForThing(conn, thing.ID)

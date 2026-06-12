@@ -82,14 +82,50 @@ var likeEscaper = strings.NewReplacer("%", "\\%", "_", "\\_")
 
 // Status enum. Declaration order is canonical: it's the order rendered in
 // validation error messages and the natural lifecycle progression
-// (open → active → verified → done, with canceled as an exit).
+// (observed → planned → active → submitted → done, with canceled as an exit).
 //
-// verified is the missing acceptance step between author-says-done and
-// actually-done: the doer believes the work is complete and is asking for
-// confirmation. done means landed, no longer in flight.
-var validStatuses = []string{"open", "active", "verified", "done", "canceled"}
+//	observed  — noticed, no commitment. Evidence lives here forever (it never
+//	            declares an outcome, so it can never advance).
+//	planned   — outcome declared. The observed → planned transition is the
+//	            planning step, at any size.
+//	active    — claimed, in flight.
+//	submitted — doer claims complete against the stated outcome; awaiting
+//	            confirmation.
+//	done      — confirmer accepts. Terminal, requires a message.
+//	canceled  — closed without landing. Terminal, requires a message.
+var validStatuses = []string{"observed", "planned", "active", "submitted", "done", "canceled"}
 
 var validStatusesMsg = oxfordOr(validStatuses)
+
+// liveStatuses is the non-terminal subset — work still in flight. It's the
+// default filter for `list` (the closest analog to the old open-only default,
+// ported to the new enum).
+var liveStatuses = []string{"observed", "planned", "active", "submitted"}
+
+// statusesRequiringOutcome are the post-`observed` states. A thing may not
+// enter any of them without a non-empty outcome: outcome is the planned-gate's
+// payload, generalized to every advanced status so an agent can't slip
+// outcome-less work into `ready` by jumping observed → active directly. Recorded
+// as a design call on the status-progression ticket (gate scope: planned +
+// active + submitted, not planned-only).
+var statusesRequiringOutcome = []string{"planned", "active", "submitted"}
+
+func requiresOutcome(status string) bool { return slices.Contains(statusesRequiringOutcome, status) }
+
+// validateOutcomeGate enforces "outcome required to advance past observed": a
+// thing may not rest in a post-observed status without a non-empty outcome.
+// Shared by the create and update paths so the gate can't drift between them —
+// the same reason validateTerminalMessage is a shared helper. Whitespace-only
+// outcomes count as empty.
+func validateOutcomeGate(status, outcome string) error {
+	if requiresOutcome(status) && strings.TrimSpace(outcome) == "" {
+		return &ValidationError{
+			Field:   "outcome",
+			Message: fmt.Sprintf("required to enter status %q", status),
+		}
+	}
+	return nil
+}
 
 // terminalStatuses require a message on the operation landing the thing
 // there. done means landed; canceled means closed without landing. Both
@@ -151,9 +187,10 @@ func validateType(s string) error {
 }
 
 // Subtype enum values. Subtype is the per-type discriminator on `things`.
-// Notes (type=note) carry one driving their lifecycle: questions follow the
-// standard open→verified→done flow; decisions are immutable records created
-// at status=done. issue, plan, task have no subtype today.
+// Notes (type=note) carry one driving their lifecycle: questions are small work
+// items (outcome "answer recorded") that progress through the standard status
+// arc; decisions are immutable records created at status=done. issue, plan,
+// task have no subtype today.
 const (
 	SubtypeQuestion = "question"
 	SubtypeDecision = "decision"
@@ -366,9 +403,10 @@ func ParseMS(s string) (int64, error) {
 	return t.UnixMilli(), nil
 }
 
-// CreateThing inserts a new thing. Status defaults to "open". Type is
-// required (issue|plan|task|note); supplying type inside properties is
-// rejected — the top-level field is canonical.
+// CreateThing inserts a new thing. Status defaults to "observed" (captured, no
+// commitment, no outcome required). Type is required (issue|plan|task|note);
+// supplying type inside properties is rejected — the top-level field is
+// canonical.
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if p.Title == "" {
 		return Thing{}, &ValidationError{Field: "title", Message: "required"}
@@ -395,7 +433,7 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	case status == "" && p.Subtype == SubtypeDecision:
 		status = "done"
 	case status == "":
-		status = "open"
+		status = "observed"
 	default:
 		if err := validateStatus(status); err != nil {
 			return Thing{}, err
@@ -408,6 +446,9 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		}
 	}
 	if err := validateTerminalMessage(status, p.Message); err != nil {
+		return Thing{}, err
+	}
+	if err := validateOutcomeGate(status, p.Outcome); err != nil {
 		return Thing{}, err
 	}
 
@@ -553,10 +594,11 @@ func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
 	return thing, nil
 }
 
-// ListThings returns things matching the given filters. Defaults to open only.
+// ListThings returns things matching the given filters. Defaults to the live
+// (non-terminal) set — everything still in flight, excluding done/canceled.
 func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	if len(p.Status) == 0 {
-		p.Status = []string{"open"}
+		p.Status = slices.Clone(liveStatuses)
 	}
 
 	for _, s := range p.Status {
@@ -698,16 +740,28 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		if err := validateSubtype(resultType, resultSubtype); err != nil {
 			return err
 		}
-		if resultSubtype == SubtypeDecision {
-			resultStatus := before.Status
-			if p.Status != nil {
-				resultStatus = *p.Status
+		resultStatus := before.Status
+		if p.Status != nil {
+			resultStatus = *p.Status
+		}
+		if resultSubtype == SubtypeDecision && resultStatus != "done" {
+			return &ValidationError{
+				Field:   "status",
+				Message: "subtype=decision notes must be at status=done",
 			}
-			if resultStatus != "done" {
-				return &ValidationError{
-					Field:   "status",
-					Message: "subtype=decision notes must be at status=done",
-				}
+		}
+		// Outcome gate: a thing may not rest in a post-observed status without
+		// an outcome. Only fires when this update touches status or outcome, so
+		// an unrelated edit (e.g. a title fix) to a legacy outcome-less row is
+		// not retroactively blocked — the gate is on transitions, not a stored
+		// invariant swept over every write.
+		if p.Status != nil || p.Outcome != nil {
+			resultOutcome := before.Outcome
+			if p.Outcome != nil {
+				resultOutcome = *p.Outcome
+			}
+			if err := validateOutcomeGate(resultStatus, resultOutcome); err != nil {
+				return err
 			}
 		}
 

@@ -28,8 +28,9 @@ type Config struct {
 	// tree.
 	GitDir string
 
-	// SchemaVersion is the local binary's known schema version (default 3).
-	// Used to refuse pulls from a newer remote.
+	// SchemaVersion is the local binary's known schema version (default
+	// WireSchemaVersion). Used to refuse pulls from a remote on any other
+	// version — newer or older.
 	SchemaVersion int
 }
 
@@ -52,7 +53,7 @@ type Engine struct {
 // New constructs an Engine. Initializes the bare repo if not present.
 func New(cfg Config, state State, actorID string) (*Engine, error) {
 	if cfg.SchemaVersion == 0 {
-		cfg.SchemaVersion = 3
+		cfg.SchemaVersion = WireSchemaVersion
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.GitDir), 0o755); err != nil {
 		return nil, fmt.Errorf("git engine: parent dir: %w", err)
@@ -286,6 +287,14 @@ func IsPushRejected(err error) bool {
 // what this binary knows how to read.
 var ErrSchemaTooNew = errors.New("git engine: remote schema version is newer than this binary supports")
 
+// ErrSchemaTooOld is returned by Pull when the remote's schema_version is older
+// than this binary's. Once a breaking data migration lands (e.g. the status
+// enum at schema 4), an older snapshot carries enum values this binary rejects;
+// importing it would inject dead statuses. We fail loud rather than silently
+// merge incompatible data — forward migration of old snapshots is a separate,
+// not-yet-built capability (see the addressed sync-resiliency issue).
+var ErrSchemaTooOld = errors.New("git engine: remote schema version is older than this binary supports")
+
 func (e *Engine) checkSchemaVersion(metaRaw []byte) error {
 	var m Meta
 	if err := json.Unmarshal(metaRaw, &m); err != nil {
@@ -293,6 +302,9 @@ func (e *Engine) checkSchemaVersion(metaRaw []byte) error {
 	}
 	if m.SchemaVersion > e.cfg.SchemaVersion {
 		return fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooNew, m.SchemaVersion, e.cfg.SchemaVersion)
+	}
+	if m.SchemaVersion < e.cfg.SchemaVersion {
+		return fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooOld, m.SchemaVersion, e.cfg.SchemaVersion)
 	}
 	return nil
 }

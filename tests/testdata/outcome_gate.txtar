@@ -1,0 +1,54 @@
+# The outcome gate: a thing may not enter a post-observed status (planned,
+# active, submitted) without a non-empty outcome. observed and the terminal
+# statuses are ungated.
+
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+# Creating directly at planned without an outcome is rejected, with an error
+# naming the gate.
+! things new --body '{"title":"premature","type":"task","status":"planned"}'
+stdout '"field":"outcome"'
+stdout 'required to enter status'
+
+# active and submitted are gated too (outcome required to advance past observed).
+! things new --body '{"title":"premature2","type":"task","status":"active"}'
+stdout 'required to enter status'
+! things new --body '{"title":"premature3","type":"task","status":"submitted"}'
+stdout 'required to enter status'
+
+# With an outcome, the create succeeds.
+things new --body '{"title":"ok","type":"task","status":"planned","outcome":"ship it"}'
+stdout '"status":"planned"'
+stdout '"outcome":"ship it"'
+
+# A bare capture defaults to observed and needs no outcome.
+things-id OBS new --body '{"title":"captured","type":"task"}'
+things show $OBS
+stdout '"status":"observed"'
+
+# Transitioning observed → planned without an outcome is rejected.
+! things update $OBS --body '{"status":"planned"}'
+stdout '"field":"outcome"'
+stdout 'required to enter status'
+
+# observed → active is gated too (closes the observed→active bypass).
+! things update $OBS --body '{"status":"active"}'
+stdout 'required to enter status'
+
+# Supplying the outcome in the same call lets it through.
+things update $OBS --body '{"status":"planned","outcome":"do the thing"}'
+stdout '"status":"planned"'
+
+# Clearing the outcome out from under a planned thing is rejected.
+! things update $OBS --body '{"outcome":""}'
+stdout 'required to enter status'
+
+# A title-only edit on a planned thing does not re-trigger the gate.
+things update $OBS --body '{"title":"renamed"}'
+stdout '"title":"renamed"'
+
+# Terminal transitions never require an outcome.
+things update $OBS --body '{"status":"canceled"}' --message 'dropped'
+stdout '"status":"canceled"'

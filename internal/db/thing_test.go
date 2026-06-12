@@ -26,8 +26,8 @@ func TestCreateThing(t *testing.T) {
 	if thing.Body != "" {
 		t.Errorf("Body = %q, want empty", thing.Body)
 	}
-	if thing.Status != "open" {
-		t.Errorf("Status = %q, want %q", thing.Status, "open")
+	if thing.Status != "observed" {
+		t.Errorf("Status = %q, want %q", thing.Status, "observed")
 	}
 	if thing.CreatedAt == "" {
 		t.Error("CreatedAt is empty")
@@ -146,14 +146,14 @@ func TestGetThingByPrefixAmbiguous(t *testing.T) {
 	// Insert two things with known IDs sharing a prefix.
 	// We'll use Exec directly to control IDs.
 	err := Exec(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'open', 1735689600000, 1735689600000)",
+		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'observed', 1735689600000, 1735689600000)",
 		"01abc0000000000000000000aa", "Thing A",
 	)
 	if err != nil {
 		t.Fatalf("INSERT A: %v", err)
 	}
 	err = Exec(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'open', 1735689600000, 1735689600000)",
+		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'observed', 1735689600000, 1735689600000)",
 		"01abc0000000000000000000bb", "Thing B",
 	)
 	if err != nil {
@@ -173,7 +173,7 @@ func TestGetThingByPrefixAmbiguous(t *testing.T) {
 func TestListThingsDefaultsToOpen(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertThing(t, conn, "01aaa0000000000000000000aa", "Open Task", "open")
+	insertThing(t, conn, "01aaa0000000000000000000aa", "Open Task", "observed")
 	insertThing(t, conn, "01aab0000000000000000000bb", "Done Task", "done")
 
 	things, err := ListThings(conn, ListParams{})
@@ -191,7 +191,7 @@ func TestListThingsDefaultsToOpen(t *testing.T) {
 func TestListThingsFilterByStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertThing(t, conn, "01aaa0000000000000000000aa", "Open", "open")
+	insertThing(t, conn, "01aaa0000000000000000000aa", "Open", "observed")
 	insertThing(t, conn, "01aab0000000000000000000bb", "Done", "done")
 	insertThing(t, conn, "01aac0000000000000000000cc", "Active", "active")
 
@@ -287,9 +287,9 @@ func TestUpdateThingEmpty(t *testing.T) {
 func TestListThingsFilterByProperty(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertThing(t, conn, "01aaa0000000000000000000aa", "Task One", "open")
-	insertThing(t, conn, "01aab0000000000000000000bb", "Plan One", "open")
-	insertThing(t, conn, "01aac0000000000000000000cc", "Task Two", "open")
+	insertThing(t, conn, "01aaa0000000000000000000aa", "Task One", "observed")
+	insertThing(t, conn, "01aab0000000000000000000bb", "Plan One", "observed")
+	insertThing(t, conn, "01aac0000000000000000000cc", "Task Two", "observed")
 	insertProperty(t, conn, "01aaa0000000000000000000aa", "type", `"task"`)
 	insertProperty(t, conn, "01aab0000000000000000000bb", "type", `"plan"`)
 	insertProperty(t, conn, "01aac0000000000000000000cc", "type", `"task"`)
@@ -312,10 +312,10 @@ func TestListThingsFilterByProperty(t *testing.T) {
 func TestListThingsFilterByPropertyArray(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertThing(t, conn, "01aaa0000000000000000000aa", "A Task", "open")
-	insertThing(t, conn, "01aab0000000000000000000bb", "A Plan", "open")
-	insertThing(t, conn, "01aac0000000000000000000cc", "A Bug", "open")
-	insertThing(t, conn, "01aad0000000000000000000dd", "A Feature", "open")
+	insertThing(t, conn, "01aaa0000000000000000000aa", "A Task", "observed")
+	insertThing(t, conn, "01aab0000000000000000000bb", "A Plan", "observed")
+	insertThing(t, conn, "01aac0000000000000000000cc", "A Bug", "observed")
+	insertThing(t, conn, "01aad0000000000000000000dd", "A Feature", "observed")
 	insertProperty(t, conn, "01aaa0000000000000000000aa", "type", `"task"`)
 	insertProperty(t, conn, "01aab0000000000000000000bb", "type", `"plan"`)
 	insertProperty(t, conn, "01aac0000000000000000000cc", "type", `"bug"`)
@@ -339,7 +339,7 @@ func TestListThingsFilterByPropertyArray(t *testing.T) {
 func TestListThingsFilterByPropertyNoMatch(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertThing(t, conn, "01aaa0000000000000000000aa", "A Task", "open")
+	insertThing(t, conn, "01aaa0000000000000000000aa", "A Task", "observed")
 	insertProperty(t, conn, "01aaa0000000000000000000aa", "type", `"task"`)
 
 	things, err := ListThings(conn, ListParams{
@@ -658,13 +658,12 @@ func TestUpdateThingRejectsPropertiesOutcome(t *testing.T) {
 	assert.Equal(t, "properties.outcome", ve.Field)
 }
 
-func TestStatusVerifiedAccepted(t *testing.T) {
+func TestStatusSubmittedAccepted(t *testing.T) {
 	_, conn := connForTest(t)
 
-	verified := "verified"
-	created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: verified})
+	created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: "submitted", Outcome: "o"})
 	require.NoError(t, err)
-	assert.Equal(t, "verified", created.Status)
+	assert.Equal(t, "submitted", created.Status)
 
 	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: ptr("done"), Message: "shipped"})
 	require.NoError(t, err)
@@ -676,9 +675,14 @@ func TestStatusFullLifecycle(t *testing.T) {
 
 	created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask})
 	require.NoError(t, err)
-	assert.Equal(t, "open", created.Status)
+	assert.Equal(t, "observed", created.Status)
 
-	for _, s := range []string{"active", "verified", "done"} {
+	// observed → planned needs an outcome; the rest of the arc carries it forward.
+	planned := UpdateParams{Status: ptr("planned"), Outcome: ptr("ship it")}
+	_, err = UpdateThing(conn, created.ID, planned)
+	require.NoError(t, err)
+
+	for _, s := range []string{"active", "submitted", "done"} {
 		p := UpdateParams{Status: ptr(s)}
 		if isTerminalStatus(s) {
 			p.Message = "transition to " + s
@@ -690,35 +694,37 @@ func TestStatusFullLifecycle(t *testing.T) {
 }
 
 // The validator has no state machine; any valid status is reachable from any
-// other. Lock that in so a future ill-considered transition table doesn't
-// silently restrict the lifecycle.
-func TestStatusTransitionsFromVerifiedUnrestricted(t *testing.T) {
+// other (subject only to the two declared gates). Lock that in so a future
+// ill-considered transition table doesn't silently restrict the lifecycle.
+func TestStatusTransitionsUnrestricted(t *testing.T) {
 	_, conn := connForTest(t)
-	for _, target := range []string{"active", "canceled", "open"} {
-		created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: "verified"})
+	for _, target := range []string{"active", "canceled", "observed"} {
+		// Start at submitted (carries an outcome) so transitions that need one
+		// are satisfied; observed needs none.
+		created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeTask, Status: "submitted", Outcome: "o"})
 		require.NoError(t, err)
 		p := UpdateParams{Status: ptr(target)}
 		if isTerminalStatus(target) {
 			p.Message = "transition to " + target
 		}
 		updated, err := UpdateThing(conn, created.ID, p)
-		require.NoErrorf(t, err, "verified → %s", target)
+		require.NoErrorf(t, err, "submitted → %s", target)
 		assert.Equal(t, target, updated.Status)
 	}
 }
 
-func TestListThingsFilterByVerified(t *testing.T) {
+func TestListThingsFilterBySubmitted(t *testing.T) {
 	_, conn := connForTest(t)
-	open, err := CreateThing(conn, CreateParams{Title: "o", Type: ThingTypeTask})
+	observed, err := CreateThing(conn, CreateParams{Title: "o", Type: ThingTypeTask})
 	require.NoError(t, err)
-	ver, err := CreateThing(conn, CreateParams{Title: "v", Type: ThingTypeTask, Status: "verified"})
+	sub, err := CreateThing(conn, CreateParams{Title: "s", Type: ThingTypeTask, Status: "submitted", Outcome: "o"})
 	require.NoError(t, err)
 
-	got, err := ListThings(conn, ListParams{Status: []string{"verified"}})
+	got, err := ListThings(conn, ListParams{Status: []string{"submitted"}})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	assert.Equal(t, ver.ID, got[0].ID)
-	assert.NotEqual(t, open.ID, got[0].ID)
+	assert.Equal(t, sub.ID, got[0].ID)
+	assert.NotEqual(t, observed.ID, got[0].ID)
 }
 
 func TestStatusInvalidStillRejected(t *testing.T) {
@@ -727,7 +733,7 @@ func TestStatusInvalidStillRejected(t *testing.T) {
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve)
 	assert.Equal(t, "status", ve.Field)
-	assert.Contains(t, ve.Message, "verified")
+	assert.Contains(t, ve.Message, "submitted")
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -796,14 +802,15 @@ func TestUpdateNonTerminalSkipsMessageRule(t *testing.T) {
 	require.NoError(t, err)
 
 	// Transitioning back out of terminal also doesn't require a message.
-	active := "active"
-	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &active})
+	// (observed needs no outcome either, keeping this about the message rule.)
+	observed := "observed"
+	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &observed})
 	require.NoError(t, err)
 }
 
 // --- subtype validation ---
 
-func TestCreateNoteQuestionDefaultsOpen(t *testing.T) {
+func TestCreateNoteQuestionDefaultsObserved(t *testing.T) {
 	_, conn := connForTest(t)
 	got, err := CreateThing(conn, CreateParams{
 		Title:   "q",
@@ -811,7 +818,7 @@ func TestCreateNoteQuestionDefaultsOpen(t *testing.T) {
 		Subtype: SubtypeQuestion,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "open", got.Status)
+	assert.Equal(t, "observed", got.Status)
 	assert.Equal(t, "note", got.Type)
 	assert.Equal(t, SubtypeQuestion, got.Subtype)
 }
@@ -840,13 +847,14 @@ func TestCreateNoteDecisionWithoutMessageRejected(t *testing.T) {
 	assert.Equal(t, "message", ve.Field)
 }
 
-func TestCreateNoteDecisionWithOpenRejected(t *testing.T) {
+func TestCreateNoteDecisionWithNonDoneRejected(t *testing.T) {
 	_, conn := connForTest(t)
 	_, err := CreateThing(conn, CreateParams{
 		Title:   "d",
 		Type:    ThingTypeNote,
 		Subtype: SubtypeDecision,
-		Status:  "open",
+		Status:  "active",
+		Outcome: "o",
 	})
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve)
@@ -938,10 +946,16 @@ func TestQuestionLifecycle(t *testing.T) {
 		Subtype: SubtypeQuestion,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "open", q.Status)
+	assert.Equal(t, "observed", q.Status)
 
-	verified := "verified"
-	_, err = UpdateThing(conn, q.ID, UpdateParams{Status: &verified})
+	// Planning the question declares its outcome; it then advances to submitted
+	// (proposed answer) and done (answered).
+	planned := UpdateParams{Status: ptr("planned"), Outcome: ptr("answer recorded")}
+	_, err = UpdateThing(conn, q.ID, planned)
+	require.NoError(t, err)
+
+	submitted := "submitted"
+	_, err = UpdateThing(conn, q.ID, UpdateParams{Status: &submitted})
 	require.NoError(t, err)
 
 	done := "done"
@@ -1039,7 +1053,7 @@ func TestListFilterBySubtype(t *testing.T) {
 	require.NoError(t, err)
 	_ = d
 
-	got, err := ListThings(conn, ListParams{Status: []string{"open"}, Subtype: []string{SubtypeQuestion}})
+	got, err := ListThings(conn, ListParams{Status: []string{"observed"}, Subtype: []string{SubtypeQuestion}})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, q.ID, got[0].ID)
@@ -1052,7 +1066,7 @@ func TestListFilterByType(t *testing.T) {
 	q, err := CreateThing(conn, CreateParams{Title: "q", Type: ThingTypeNote, Subtype: SubtypeQuestion})
 	require.NoError(t, err)
 
-	got, err := ListThings(conn, ListParams{Status: []string{"open"}, Type: []string{ThingTypeNote}})
+	got, err := ListThings(conn, ListParams{Status: []string{"observed"}, Type: []string{ThingTypeNote}})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, q.ID, got[0].ID)
@@ -1188,7 +1202,7 @@ func TestCreateThingScopePersistsAsArray(t *testing.T) {
 	assert.JSONEq(t, `["/tmp/x"]`, string(got.Properties["scope"]))
 }
 
-func TestUpdatePromoteToDecisionAtOpenRejected(t *testing.T) {
+func TestUpdatePromoteToDecisionAtNonDoneRejected(t *testing.T) {
 	_, conn := connForTest(t)
 	q, err := CreateThing(conn, CreateParams{
 		Title:   "n",

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"slices"
 	"strings"
 
 	"zombiezen.com/go/sqlite"
@@ -9,30 +10,39 @@ import (
 // Effective-status enum. Mirrors Status when no derivation applies, so
 // callers can rely on a single string field.
 const (
-	EffectiveStatusReady    = "ready"
-	EffectiveStatusBlocked  = "blocked"
-	EffectiveStatusUnscoped = "unscoped"
+	EffectiveStatusReady   = "ready"
+	EffectiveStatusBlocked = "blocked"
 )
+
+// actionableStatuses is the single source of truth for "pickable" statuses: a
+// thing in one of these, with no unfinished blocker, derives to `ready`. The
+// ready CTE in ready.go builds its SQL `IN (...)` clauses from this same slice
+// (see sqlStatusList) so the Go derivation and the query can't drift.
+var actionableStatuses = []string{"planned", "active"}
+
+func isActionable(status string) bool { return slices.Contains(actionableStatuses, status) }
 
 // Keep ready_things in internal/db/ready.go in sync with the rules below;
 // the CTE encodes the same predicate in SQL.
 //
-// deriveEffectiveStatus applies the v1 derivation rules.
+// deriveEffectiveStatus applies the derivation rules under the one-primitive
+// status model.
 //
 // First match wins:
-//  1. blocked  — actionable status AND a direct `blocks` predecessor is not done/canceled.
-//  2. unscoped — status=open AND body is whitespace-only.
-//  3. ready    — actionable status (open or active) with neither of the above.
-//  4. otherwise mirror status (verified, done, canceled).
+//  1. blocked — actionable status AND a direct `blocks` predecessor is not done/canceled.
+//  2. ready   — actionable status (planned or active) with no open blocker.
+//  3. otherwise mirror status (observed, submitted, done, canceled).
+//
+// The old `unscoped` derived state is retired: it described an open thing with
+// an empty body, which under the new model is just status=observed — stored, not
+// derived. observed (and submitted) mirror through; neither is actionable, so
+// outcome-less evidence never reads as ready.
 //
 // Only direct `blocks` edges contribute. addresses/relates_to/child_of do not.
 func deriveEffectiveStatus(t Thing, hasOpenBlocker bool) string {
-	actionable := t.Status == "open" || t.Status == "active"
+	actionable := isActionable(t.Status)
 	if actionable && hasOpenBlocker {
 		return EffectiveStatusBlocked
-	}
-	if t.Status == "open" && strings.TrimSpace(t.Body) == "" {
-		return EffectiveStatusUnscoped
 	}
 	if actionable {
 		return EffectiveStatusReady

@@ -11,7 +11,7 @@ stdout '"tags":\["x","y"\]'
 stdout '"created_by":"test-actor"'
 
 # Capture the new thing's ID by listing.
-things list --filter '{"status":"open","properties":{"priority":"high"}}'
+things list --filter '{"status":"observed","properties":{"priority":"high"}}'
 stdout '"title":"a"'
 
 # Other things created without that property don't appear.

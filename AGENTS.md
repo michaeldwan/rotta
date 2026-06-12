@@ -41,7 +41,7 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 ## Working from a ticket
 
 - **Find work** with `things ready` — it lists `effective_status=ready` roots with at least one actionable descendant, with an `unblocks` count per item. No ranking is imposed; you pick based on context and judgment.
-- **`effective_status`** is a derived field on `show`/`list`: `ready`, `blocked` (unfinished `blocks` predecessors), `unscoped` (open with empty body), or mirrors raw status otherwise. Use it instead of re-deriving from `status`.
+- **`effective_status`** is a derived field on `show`/`list`: `ready` (actionable — status `planned`/`active` — with no unfinished `blocks` predecessors), `blocked` (unfinished `blocks` predecessors), or mirrors raw status otherwise (`observed`, `submitted`, `done`, `canceled`). Use it instead of re-deriving from `status`.
 - **The ticket is the spec.** Read the full body before starting (`things show <id>`). If anything's ambiguous, that's a spec bug — flag it and update the ticket. Don't relitigate the design in chat, and don't guess.
 - **Landing terminal status (`done`/`canceled`) requires `--message` or `"message"` in the payload** — on update and on direct create (e.g. decision notes).
 - **`things log <id>`** returns chronological audit (`create`/`update`/`link`/`unlink` events) plus linked notes (`type=note` things attached via `addresses`/`child_of`/`relates_to`). Reach for it when reconstructing why a thing is in its current state.

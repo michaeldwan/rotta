@@ -63,11 +63,13 @@ func TestReadyPlanWithReadyChildAppearsAsPlan(t *testing.T) {
 }
 
 func TestReadyPlanWithNoReadyDescendantsDoesNotAppear(t *testing.T) {
-	// A plan with no actionable descendant and no actionable body of its
-	// own has no business in ready. Empty body keeps the plan unscoped so
-	// it doesn't qualify on its own merits.
+	// A plan that is itself non-actionable (observed — no outcome) and has no
+	// actionable descendant has no business in ready.
 	_, conn := connForTest(t)
-	plan := mkPlan(t, conn, "p", "")
+	plan, err := CreateThing(conn, CreateParams{Type: ThingTypePlan, Title: "p", Body: "body"})
+	if err != nil {
+		t.Fatalf("create observed plan: %v", err)
+	}
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 	setStatus(t, conn, a.ID, "done")
@@ -440,14 +442,16 @@ func TestReadyDecisionNoteExcluded(t *testing.T) {
 }
 
 func TestReadyOpenQuestionIncluded(t *testing.T) {
-	// An open question is real unresolved work. It must appear in ready
-	// output when it has a body (i.e., is not unscoped).
+	// A question is real unresolved work (outcome "answer recorded"). Once
+	// planned it appears in ready output.
 	_, conn := connForTest(t)
 	q, err := CreateThing(conn, CreateParams{
 		Type:    ThingTypeNote,
 		Title:   "what about Y?",
 		Body:    "open question awaiting answer",
 		Subtype: SubtypeQuestion,
+		Status:  "planned",
+		Outcome: "answer recorded",
 	})
 	if err != nil {
 		t.Fatalf("create question: %v", err)
@@ -455,7 +459,7 @@ func TestReadyOpenQuestionIncluded(t *testing.T) {
 
 	got := readyIDs(t, conn, "")
 	if !contains(got, q.ID) {
-		t.Errorf("open question with body should appear; got %v", got)
+		t.Errorf("planned question should appear; got %v", got)
 	}
 }
 
@@ -477,12 +481,16 @@ func TestReadyDoneParentDoesNotCollapseLiveChild(t *testing.T) {
 	}
 }
 
-func TestReadyEffectiveStatusUnscopedPlan(t *testing.T) {
-	// A plan with empty body surfaces because of its ready child, but
-	// reports its OWN effective_status — unscoped — not the subtree's.
-	// This is the signal for an agent to flesh out the plan body.
+func TestReadyObservedPlanSurfacesViaChild(t *testing.T) {
+	// An observed plan (no outcome, not actionable) is not itself a candidate,
+	// but its ready child still surfaces — as the child, since the observed
+	// parent doesn't collapse it. Replaces the retired "unscoped plan" case:
+	// body-emptiness no longer drives a derived state; status does.
 	_, conn := connForTest(t)
-	plan := mkPlan(t, conn, "p", "")
+	plan, err := CreateThing(conn, CreateParams{Type: ThingTypePlan, Title: "p", Body: "body"})
+	if err != nil {
+		t.Fatalf("create observed plan: %v", err)
+	}
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 
@@ -490,11 +498,11 @@ func TestReadyEffectiveStatusUnscopedPlan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListReady: %v", err)
 	}
-	if len(cs) != 1 || cs[0].ID != plan.ID {
-		t.Fatalf("got %v, want plan-only", cs)
+	if len(cs) != 1 || cs[0].ID != a.ID {
+		t.Fatalf("got %v, want the child only (observed plan is not a candidate)", cs)
 	}
-	if cs[0].EffectiveStatus != EffectiveStatusUnscoped {
-		t.Errorf("plan (empty body, has ready child) should have eff=unscoped; got %s", cs[0].EffectiveStatus)
+	if cs[0].EffectiveStatus != EffectiveStatusReady {
+		t.Errorf("ready child should report eff=ready; got %s", cs[0].EffectiveStatus)
 	}
 }
 
@@ -518,10 +526,9 @@ func TestReadyEffectiveStatusReadyPlan(t *testing.T) {
 	}
 }
 
-func TestReadyUnscopedAloneDoesNotAppear(t *testing.T) {
-	// An open task with no body and no children is unscoped — it has
-	// neither own-readiness nor descendant-readiness, so it must not
-	// appear.
+func TestReadyObservedAloneDoesNotAppear(t *testing.T) {
+	// An observed task (no outcome) with no children has neither own-readiness
+	// nor descendant-readiness, so it must not appear.
 	_, conn := connForTest(t)
 	stub, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "stub"})
 	if err != nil {
@@ -529,7 +536,7 @@ func TestReadyUnscopedAloneDoesNotAppear(t *testing.T) {
 	}
 	got := readyIDs(t, conn, "")
 	if contains(got, stub.ID) {
-		t.Errorf("unscoped stub must not be ready; got %v", got)
+		t.Errorf("observed stub must not be ready; got %v", got)
 	}
 }
 

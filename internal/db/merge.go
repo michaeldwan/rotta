@@ -28,6 +28,16 @@ type TableStats struct {
 
 // Merge reconciles a remote snapshot into the local DB.
 //
+// PRECONDITION: the snapshot must be schema-compatible with this binary. Merge
+// is a DB↔DB row reconciliation — by the time it runs, the wire `schema_version`
+// (which lives in meta.json, not in the snapshot DB) is gone, so Merge cannot
+// re-check it and does NOT validate status/type values. The cross-version gate
+// is enforced upstream in git.Engine.Pull (checkSchemaVersion), which refuses an
+// off-version remote before its rows are ever imported into a snapshot DB. Any
+// future caller that builds a snapshot from an untrusted or off-version source
+// MUST gate it the same way before calling Merge, or retired enum values merge
+// straight in via the raw upsert below.
+//
 // All conflict resolution is encoded here, not in the engine. Per docs/sync.md:
 //   - things: LWW on (updated_at, updated_by) for the whole row.
 //   - properties: per-key LWW on MAX(updated_at, COALESCE(deleted_at, 0)),

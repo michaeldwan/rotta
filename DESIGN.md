@@ -113,13 +113,15 @@ Three core tables. Flat. No projects, areas, or hierarchies stored as columns.
 id          ulid, primary key
 title       text
 body        text          -- markdown; merged 3-way on sync conflict
-status      text          -- open | active | verified | done | canceled
+status      text          -- observed | planned | active | submitted | done | canceled
 created_at  timestamp
 updated_at  timestamp
 ```
 
-Status is small and stable. Other lifecycle nuance (deferred, blocked, in
-review) is expressed via properties, not by enlarging the status vocabulary.
+Status is small and stable, and it carries the full progression
+(observed → planned → active → submitted → done, with canceled as an exit).
+Other lifecycle nuance (deferred, blocked, in review) is expressed via edges and
+derivation (`effective_status`), not by enlarging the status vocabulary.
 
 ### `properties`
 
@@ -311,6 +313,26 @@ this tool worries about is the work/personal *firewall* (see below), not
 extensive offline time. The user is typically online when working. LWW is
 sufficient; CRDT overhead would be unjustified.
 
+### Cross-schema-version safety
+
+The git wire format carries a `schema_version` in `meta.json` (the live engine's
+value is a hand-maintained constant in `internal/sync/git/codec.go`; the default
+is mirrored in the engine `Config`). It is **not** the migration counter — it
+bumps only when a snapshot becomes semantically incompatible with an off-version
+binary, independent of how many DB migrations have run.
+
+Policy: a pull **refuses any cross-version snapshot** — newer *or* older — with a
+clear error (`ErrSchemaTooNew` / `ErrSchemaTooOld`), naming both versions. A
+newer remote may use wire keys this binary can't read; an older remote carries
+data this binary's validation rejects. The status-enum migration (schema 4) is
+the motivating case: a pre-4 snapshot's `open`/`verified` rows are dead values
+under the new enum, and a merge would silently inject them. Refusing is the
+"fail loud, no silent drops" half of the sync-resiliency goal; **migrating an
+older snapshot forward** on import is the remaining half, not yet built — both
+peers must run the same binary version to sync. Bump `schema_version` in lock-
+step whenever a migration changes stored *values* (not just additive columns,
+which round-trip safely across versions).
+
 ### Backends declared with filters
 
 Each sync backend in config has:
@@ -454,7 +476,7 @@ Start small. Add when earned.
 ### Top-level fields (compiled)
 
 - `type` — compiled enum: `issue | plan | task | note`. Set at create as a top-level field; `properties.type` at create is rejected. `list` filters route through the top-level `type` field (`{"type":["plan"]}`).
-- `status` — compiled enum: `open | active | verified | done | canceled`. Terminal transitions (`done`/`canceled`) require a message.
+- `status` — compiled enum: `observed | planned | active | submitted | done | canceled`. Two gates: advancing to any post-`observed` status (`planned`/`active`/`submitted`) requires a non-empty `outcome`; terminal transitions (`done`/`canceled`) require a message.
 
 ### Property keys (built-in)
 
@@ -469,7 +491,7 @@ Start small. Add when earned.
 
 `subtype` is a sparse top-level column on `things`, validated against a compiled per-type allowlist:
 
-- `note` requires one of `question | decision`. `question` follows `open → verified → done`; `decision` is created at `done` with a message.
+- `note` requires one of `question | decision`. `question` is a small work item (outcome "answer recorded") that progresses through the standard status arc; `decision` is created at `done` with a message.
 - `issue`, `plan`, `task` have an empty allowlist — `subtype` must be `NULL`.
 
 New top-level types can declare their own allowlist as a one-line addition (`subtypesByType[ThingTypeIssue] = []string{...}`) without a migration.
@@ -485,9 +507,13 @@ New top-level types can declare their own allowlist as a one-line addition (`sub
 
 ### Status values
 
-`open` → `active` → `verified` → `done` (or `canceled` from anywhere).
-`verified` is the acceptance step: the doer believes the work is complete and
-is asking for confirmation; `done` means landed.
+`observed` → `planned` → `active` → `submitted` → `done` (or `canceled` from
+anywhere). `observed` is "noticed, no commitment" — evidence that never declares
+an outcome lives here permanently and never becomes pickable. `planned` is where
+an outcome is declared (the observed → planned transition *is* the planning
+step). `submitted` is the acceptance step: the doer believes the work is
+complete against the stated outcome and is asking for confirmation; `done` means
+landed.
 
 ### Things explicitly NOT in vocabulary
 

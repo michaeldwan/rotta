@@ -14,9 +14,10 @@ stdout 'required for terminal status'
 things update $A --body '{"status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
-# Reset back to active (non-terminal transitions don't need a message).
-things update $A --body '{"status":"active"}'
-stdout '"status":"active"'
+# Reset back out of terminal (non-terminal transitions don't need a message).
+# observed needs no outcome, keeping this case about the message rule alone.
+things update $A --body '{"status":"observed"}'
+stdout '"status":"observed"'
 
 # Payload-field form also satisfies the rule.
 things update $A --body '{"status":"done","message":"shipped via payload"}'

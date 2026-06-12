@@ -5,12 +5,36 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"zombiezen.com/go/sqlite"
 )
 
-func TestEffectiveStatus_Ready(t *testing.T) {
+// mkReady creates a planned thing with an outcome — the canonical "ready" shape
+// under the status-progression model: planned (or active) with an outcome and
+// no unfinished blockers. Also serves as a generic non-terminal blocker.
+func mkReady(t *testing.T, conn *sqlite.Conn, title string) Thing {
+	t.Helper()
+	th, err := CreateThing(conn, CreateParams{
+		Type: ThingTypeTask, Title: title, Body: "x", Status: "planned", Outcome: "o",
+	})
+	require.NoError(t, err)
+	return th
+}
+
+func TestEffectiveStatus_PlannedIsReady(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "ready task", Body: "non-empty"})
+	thing := mkReady(t, conn, "planned task")
+	got, err := GetThing(conn, thing.ID)
+	require.NoError(t, err)
+	assert.Equal(t, EffectiveStatusReady, got.EffectiveStatus)
+}
+
+func TestEffectiveStatus_ActiveIsReady(t *testing.T) {
+	_, conn := connForTest(t)
+
+	thing := mkReady(t, conn, "active task")
+	active := "active"
+	_, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &active})
 	require.NoError(t, err)
 
 	got, err := GetThing(conn, thing.ID)
@@ -18,37 +42,31 @@ func TestEffectiveStatus_Ready(t *testing.T) {
 	assert.Equal(t, EffectiveStatusReady, got.EffectiveStatus)
 }
 
-func TestEffectiveStatus_UnscopedEmptyBody(t *testing.T) {
+func TestEffectiveStatus_ObservedMirrors(t *testing.T) {
+	// observed is the old `unscoped` state, now stored: a captured thing with no
+	// outcome. It mirrors through (not actionable), regardless of body content —
+	// emptiness no longer drives a derived state.
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "no body"})
+	noBody, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "no body"})
+	require.NoError(t, err)
+	withBody, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "with body", Body: "real body"})
 	require.NoError(t, err)
 
-	got, err := GetThing(conn, thing.ID)
-	require.NoError(t, err)
-	assert.Equal(t, EffectiveStatusUnscoped, got.EffectiveStatus)
-}
-
-func TestEffectiveStatus_UnscopedWhitespaceBody(t *testing.T) {
-	_, conn := connForTest(t)
-
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "whitespace", Body: "   \n\t  "})
-	require.NoError(t, err)
-
-	got, err := GetThing(conn, thing.ID)
-	require.NoError(t, err)
-	assert.Equal(t, EffectiveStatusUnscoped, got.EffectiveStatus)
+	for _, id := range []string{noBody.ID, withBody.ID} {
+		got, err := GetThing(conn, id)
+		require.NoError(t, err)
+		assert.Equal(t, "observed", got.EffectiveStatus)
+	}
 }
 
 func TestEffectiveStatus_BlockedByOpenBlocker(t *testing.T) {
 	_, conn := connForTest(t)
 
-	blocker, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocker", Body: "x"})
-	require.NoError(t, err)
-	blocked, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocked", Body: "x"})
-	require.NoError(t, err)
+	blocker := mkReady(t, conn, "blocker")
+	blocked := mkReady(t, conn, "blocked")
 
-	_, err = CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
+	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
 	got, err := GetThing(conn, blocked.ID)
@@ -59,12 +77,10 @@ func TestEffectiveStatus_BlockedByOpenBlocker(t *testing.T) {
 func TestEffectiveStatus_NotBlockedByDoneBlocker(t *testing.T) {
 	_, conn := connForTest(t)
 
-	blocker, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocker", Body: "x"})
-	require.NoError(t, err)
-	blocked, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocked", Body: "x"})
-	require.NoError(t, err)
+	blocker := mkReady(t, conn, "blocker")
+	blocked := mkReady(t, conn, "blocked")
 
-	_, err = CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
+	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
 	doneStatus := "done"
@@ -79,9 +95,13 @@ func TestEffectiveStatus_NotBlockedByDoneBlocker(t *testing.T) {
 func TestEffectiveStatus_AddressesEdgeDoesNotBlock(t *testing.T) {
 	_, conn := connForTest(t)
 
-	motivation, err := CreateThing(conn, CreateParams{Type: ThingTypeIssue, Title: "motivation", Body: "x"})
+	motivation, err := CreateThing(conn, CreateParams{
+		Type: ThingTypeIssue, Title: "motivation", Body: "x", Status: "planned", Outcome: "o",
+	})
 	require.NoError(t, err)
-	plan, err := CreateThing(conn, CreateParams{Type: ThingTypePlan, Title: "plan", Body: "x"})
+	plan, err := CreateThing(conn, CreateParams{
+		Type: ThingTypePlan, Title: "plan", Body: "x", Status: "planned", Outcome: "o",
+	})
 	require.NoError(t, err)
 
 	// Plan addresses motivation (motivation -> plan via incoming addresses).
@@ -89,12 +109,10 @@ func TestEffectiveStatus_AddressesEdgeDoesNotBlock(t *testing.T) {
 	require.NoError(t, err)
 
 	// Open `relates_to` and `child_of` should also not contribute.
-	other, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "other", Body: "x"})
-	require.NoError(t, err)
+	other := mkReady(t, conn, "other")
 	_, err = CreateEdge(conn, other.ID, motivation.ID, CreateEdgeParams{Type: "relates_to"})
 	require.NoError(t, err)
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "child", Body: "x"})
-	require.NoError(t, err)
+	child := mkReady(t, conn, "child")
 	_, err = CreateEdge(conn, child.ID, motivation.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 
@@ -117,65 +135,28 @@ func TestEffectiveStatus_MirrorsTerminalStatus(t *testing.T) {
 	assert.Equal(t, "done", got.EffectiveStatus)
 }
 
-func TestEffectiveStatus_MirrorsVerified(t *testing.T) {
+func TestEffectiveStatus_MirrorsSubmitted(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "v", Body: "x"})
-	require.NoError(t, err)
-
-	verified := "verified"
-	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &verified})
+	thing := mkReady(t, conn, "submitted thing")
+	submitted := "submitted"
+	_, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &submitted})
 	require.NoError(t, err)
 
 	got, err := GetThing(conn, thing.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "verified", got.EffectiveStatus)
-}
-
-func TestEffectiveStatus_ActiveWithEmptyBody_IsReady(t *testing.T) {
-	// unscoped only applies to status=open per spec. status=active with
-	// empty body should be ready, not unscoped.
-	_, conn := connForTest(t)
-
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "active-empty"})
-	require.NoError(t, err)
-
-	active := "active"
-	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &active})
-	require.NoError(t, err)
-
-	got, err := GetThing(conn, thing.ID)
-	require.NoError(t, err)
-	assert.Equal(t, EffectiveStatusReady, got.EffectiveStatus)
-}
-
-func TestEffectiveStatus_BlockedTakesPriorityOverUnscoped(t *testing.T) {
-	_, conn := connForTest(t)
-
-	blocker, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocker", Body: "x"})
-	require.NoError(t, err)
-	blocked, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "empty body, blocked"})
-	require.NoError(t, err)
-
-	_, err = CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
-	require.NoError(t, err)
-
-	got, err := GetThing(conn, blocked.ID)
-	require.NoError(t, err)
-	assert.Equal(t, EffectiveStatusBlocked, got.EffectiveStatus)
+	assert.Equal(t, "submitted", got.EffectiveStatus)
 }
 
 func TestEffectiveStatus_ListPopulates(t *testing.T) {
 	_, conn := connForTest(t)
 
-	blocker, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocker", Body: "x"})
-	require.NoError(t, err)
-	blocked, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocked", Body: "x"})
-	require.NoError(t, err)
-	_, err = CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
+	blocker := mkReady(t, conn, "blocker")
+	blocked := mkReady(t, conn, "blocked")
+	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
-	unscoped, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "no body"})
+	observed, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "no outcome"})
 	require.NoError(t, err)
 
 	things, err := ListThings(conn, ListParams{})
@@ -187,7 +168,7 @@ func TestEffectiveStatus_ListPopulates(t *testing.T) {
 	}
 	assert.Equal(t, EffectiveStatusReady, byID[blocker.ID])
 	assert.Equal(t, EffectiveStatusBlocked, byID[blocked.ID])
-	assert.Equal(t, EffectiveStatusUnscoped, byID[unscoped.ID])
+	assert.Equal(t, "observed", byID[observed.ID])
 }
 
 func TestEffectiveStatus_MirrorsCanceled(t *testing.T) {
@@ -206,11 +187,9 @@ func TestEffectiveStatus_MirrorsCanceled(t *testing.T) {
 func TestEffectiveStatus_ActiveBlockedByOpenBlocker(t *testing.T) {
 	_, conn := connForTest(t)
 
-	blocker, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocker", Body: "x"})
-	require.NoError(t, err)
-	blocked, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocked", Body: "x"})
-	require.NoError(t, err)
-	_, err = CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
+	blocker := mkReady(t, conn, "blocker")
+	blocked := mkReady(t, conn, "blocked")
+	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
 	active := "active"
@@ -225,11 +204,9 @@ func TestEffectiveStatus_ActiveBlockedByOpenBlocker(t *testing.T) {
 func TestEffectiveStatus_NotBlockedByCanceledBlocker(t *testing.T) {
 	_, conn := connForTest(t)
 
-	blocker, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocker", Body: "x"})
-	require.NoError(t, err)
-	blocked, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocked", Body: "x"})
-	require.NoError(t, err)
-	_, err = CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
+	blocker := mkReady(t, conn, "blocker")
+	blocked := mkReady(t, conn, "blocked")
+	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
 	canceled := "canceled"
@@ -244,9 +221,7 @@ func TestEffectiveStatus_NotBlockedByCanceledBlocker(t *testing.T) {
 func TestEffectiveStatus_GetThingByPrefix(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "p", Body: "x"})
-	require.NoError(t, err)
-
+	thing := mkReady(t, conn, "p")
 	got, err := GetThingByPrefix(conn, thing.ID[:8])
 	require.NoError(t, err)
 	assert.Equal(t, EffectiveStatusReady, got.EffectiveStatus)
@@ -258,13 +233,11 @@ func TestEffectiveStatus_ListBulkManyRows(t *testing.T) {
 	// attachEffectiveStatusBulk); this exercises the IN-list code path.
 	_, conn := connForTest(t)
 
-	blocker, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocker", Body: "x"})
-	require.NoError(t, err)
+	blocker := mkReady(t, conn, "blocker")
 
 	for range 100 {
-		thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "blocked", Body: "x"})
-		require.NoError(t, err)
-		_, err = CreateEdge(conn, blocker.ID, thing.ID, CreateEdgeParams{Type: "blocks"})
+		thing := mkReady(t, conn, "blocked")
+		_, err := CreateEdge(conn, blocker.ID, thing.ID, CreateEdgeParams{Type: "blocks"})
 		require.NoError(t, err)
 	}
 

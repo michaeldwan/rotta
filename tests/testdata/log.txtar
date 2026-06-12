@@ -30,7 +30,7 @@ stdout '"op":"link"'
 
 # Question note surfaces with its subtype and status.
 stdout '"note_subtype":"question"'
-stdout '"note_status":"open"'
+stdout '"note_status":"observed"'
 
 # Default projection omits diff/context/body.
 ! stdout '"diff"'

@@ -25,10 +25,10 @@ stdout 'task'
 stdout '"field":"properties.kind"'
 stdout 'subtype'
 
-# A question note lands at status=open by default.
+# A question note lands at status=observed by default.
 things-id Q new --body '{"title":"why?","type":"note","subtype":"question"}'
 things show $Q
-stdout '"status":"open"'
+stdout '"status":"observed"'
 stdout '"subtype":"question"'
 
 # A decision note with no status defaults to status=done and requires a message.
@@ -42,13 +42,16 @@ stdout '"status":"done"'
 stdout '"subtype":"decision"'
 
 # Decision created with an explicit non-done status is rejected.
-! things new --body '{"title":"d2","type":"note","status":"open","subtype":"decision"}'
+! things new --body '{"title":"d2","type":"note","status":"active","subtype":"decision"}'
 stdout 'decision'
 
-# --- Question lifecycle: open → verified → done ---
+# --- Question lifecycle: observed → planned → submitted → done ---
 
-things update $Q --body '{"status":"verified"}'
-stdout '"status":"verified"'
+things update $Q --body '{"status":"planned","outcome":"answer recorded"}'
+stdout '"status":"planned"'
+
+things update $Q --body '{"status":"submitted"}'
+stdout '"status":"submitted"'
 
 things update $Q --body '{"status":"done"}' --message 'answered: yes'
 stdout '"status":"done"'

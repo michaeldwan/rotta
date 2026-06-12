@@ -183,10 +183,13 @@ func writeSyntheticCommit(t *testing.T, remote string, files map[string][]byte) 
 	return commitSHA
 }
 
-func TestEnginePullPreV3MissingFilesTolerated(t *testing.T) {
+func TestEnginePullRefusesOlderSchema(t *testing.T) {
+	// A pre-4 snapshot carries the retired status enum (open/verified), which a
+	// schema-4 binary rejects. The cross-version gate refuses the older snapshot
+	// rather than importing dead statuses.
 	remote := setupBareRemote(t)
 	writeSyntheticCommit(t, remote, map[string][]byte{
-		"things.ndjson":     []byte(`{"id":"01preA","title":"pre-v3 thing","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-pre"}` + "\n"),
+		"things.ndjson":     []byte(`{"id":"01preA","title":"pre-v4 thing","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-pre"}` + "\n"),
 		"properties.ndjson": nil,
 		"edges.ndjson":      nil,
 		"meta.json":         []byte(`{"schema_version":2}` + "\n"),
@@ -196,19 +199,8 @@ func TestEnginePullPreV3MissingFilesTolerated(t *testing.T) {
 	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
 	require.NoError(t, err)
 
-	snap, err := eng.Pull(context.Background())
-	require.NoError(t, err)
-	require.NotNil(t, snap)
-
-	snapDB, err := db.Open(snap.Path)
-	require.NoError(t, err)
-	defer snapDB.Close()
-	conn, err := snapDB.Conn(context.Background())
-	require.NoError(t, err)
-	defer snapDB.Put(conn)
-
-	assert.Equal(t, 1, countRows(t, conn, "things"), "pre-v3 thing should import")
-	assert.Equal(t, 0, countRows(t, conn, "changes"), "no changes.ndjson -> no change rows")
+	_, err = eng.Pull(context.Background())
+	assert.ErrorIs(t, err, ErrSchemaTooOld)
 }
 
 func TestEnginePullRefusesNewerSchema(t *testing.T) {
@@ -226,6 +218,41 @@ func TestEnginePullRefusesNewerSchema(t *testing.T) {
 
 	_, err = eng.Pull(context.Background())
 	assert.ErrorIs(t, err, ErrSchemaTooNew)
+}
+
+func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
+	// A current-version snapshot that entirely omits the optional wire files
+	// (changes.ndjson, facets.ndjson) and carries empty properties/edges still
+	// imports cleanly. Guards the optional-file tolerance in Pull, which the
+	// version-refusal rewrite would otherwise leave untested. Uses the live
+	// WireSchemaVersion so it tracks the enum import actually accepts.
+	remote := setupBareRemote(t)
+	meta := fmt.Appendf(nil, `{"schema_version":%d}`+"\n", WireSchemaVersion)
+	writeSyntheticCommit(t, remote, map[string][]byte{
+		"things.ndjson":     []byte(`{"id":"01okA","title":"v4 thing","status":"planned","outcome":"ship","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
+		"properties.ndjson": nil,
+		"edges.ndjson":      nil,
+		// changes.ndjson and facets.ndjson omitted from the tree entirely.
+		"meta.json": meta,
+	})
+
+	gitDir := filepath.Join(t.TempDir(), "engine.git")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
+	require.NoError(t, err)
+
+	snap, err := eng.Pull(context.Background())
+	require.NoError(t, err)
+	require.NotNil(t, snap)
+
+	snapDB, err := db.Open(snap.Path)
+	require.NoError(t, err)
+	defer snapDB.Close()
+	conn, err := snapDB.Conn(context.Background())
+	require.NoError(t, err)
+	defer snapDB.Put(conn)
+
+	assert.Equal(t, 1, countRows(t, conn, "things"), "thing imports despite missing optional files")
+	assert.Equal(t, 0, countRows(t, conn, "changes"), "omitted changes.ndjson -> no change rows")
 }
 
 func countRows(t *testing.T, conn *sqlite.Conn, table string) int {

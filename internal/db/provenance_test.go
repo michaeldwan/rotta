@@ -10,7 +10,7 @@ import (
 // TestProvenanceStampedOnAllWrites locks in the contract that every write
 // path stamps updated_by (and deleted_by on soft-deletes) with the current
 // actor. The LWW merge in sync uses (updated_at, updated_by) as the tiebreak;
-// if any write path leaves updated_by as the schema default '', a same-ms
+// if any write path leaves updated_by as the empty-string schema default, a same-ms
 // collision becomes order-dependent on whichever row the merge SQL happens
 // to pick. Regression for things ticket 01krrsgeztpegcrvak67p364gs.
 func TestProvenanceStampedOnAllWrites(t *testing.T) {
@@ -184,7 +184,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	// --- ListReady (scanThing + extra column path) ---
 	// Use a standalone ready thing — child is collapsed beneath its parent
 	// under the roots-only rule, so it would not appear here.
-	orphan, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "orphan", Body: "orphan body"})
+	orphan, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "orphan", Body: "orphan body", Status: "planned", Outcome: "o"})
 	if err != nil {
 		t.Fatalf("CreateThing orphan: %v", err)
 	}

@@ -548,3 +548,175 @@ func TestMigration007ScopeBackfill(t *testing.T) {
 	// Tombstoned rows are left alone — they're not live data.
 	assert.JSONEq(t, `"tombstoned"`, read1("thing-tombstoned"))
 }
+
+// TestMigration013StatusProgression seeds the old status enum at schema 012 and
+// asserts the locked mapping after 013: open+whitespace→observed,
+// open+body→planned (outcome backfilled from title + marker, but never
+// clobbering a pre-existing outcome), active→active, verified→submitted,
+// done/canceled unchanged. Counts preserved; no old status survives.
+func TestMigration013StatusProgression(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		b, err := migrationFiles.ReadFile("migrations/" + name)
+		require.NoError(t, err)
+		return string(b)
+	}
+	// Stand up the schema through 012 so we can write legacy-status rows before
+	// 013 migrates them.
+	migrations := []string{
+		read("001_initial_schema.sql"),
+		read("002_sync_foundations.sql"),
+		read("003_changes.sql"),
+		read("004_types.sql"),
+		read("005_status_addresses.sql"),
+		read("006_facets.sql"),
+		read("007_scope_backfill.sql"),
+		read("008_backfill_types.sql"),
+		read("009_subtype.sql"),
+		read("010_subtype_backfill.sql"),
+		read("011_tombstone_legacy_type_property.sql"),
+		read("012_outcome_conditions.sql"),
+	}
+	opts := make([]*sqlitemigration.MigrationOptions, len(migrations))
+	opts[1] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
+
+	path := filepath.Join(t.TempDir(), "test.db")
+	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{
+		Migrations:       migrations,
+		MigrationOptions: opts,
+	}, sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
+
+	ctx := context.Background()
+	conn, err := pool.Get(ctx)
+	require.NoError(t, err)
+
+	const tsMs = int64(1735689600000)
+	insert := func(id, title, body, status, outcome string) {
+		t.Helper()
+		var outcomeArg any
+		if outcome != "" {
+			outcomeArg = outcome
+		}
+		require.NoError(t, sqlitex.ExecuteTransient(conn,
+			"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, outcome) VALUES (?, ?, ?, ?, 'task', ?, ?, 'legacy', ?)",
+			&sqlitex.ExecOptions{Args: []any{id, title, body, status, tsMs, tsMs, outcomeArg}}))
+	}
+
+	insert("obs-empty", "Obs Empty", "", "open", "")
+	insert("obs-ws", "Obs Whitespace", "   \n\t  ", "open", "")
+	insert("plan-backfill", "Plan One", "a real body", "open", "")
+	insert("plan-keep", "Plan Two", "has body", "open", "explicit outcome")
+	insert("act", "Active", "x", "active", "") // gated, no outcome → must be backfilled
+	insert("act-keep", "Active Kept", "x", "active", "had one")
+	insert("ver", "Verified", "x", "verified", "") // gated, no outcome → must be backfilled
+	insert("don", "Done", "x", "done", "shipped")
+	insert("can", "Canceled", "x", "canceled", "")
+
+	pool.Put(conn)
+	pool.Close()
+
+	// Open with the production schema — applies 013.
+	database, err := Open(path)
+	require.NoError(t, err)
+	defer database.Close()
+	conn, err = database.Conn(ctx)
+	require.NoError(t, err)
+	defer database.Put(conn)
+
+	getStatus := func(id string) string {
+		var s string
+		require.NoError(t, QueryRow(conn, "SELECT status FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
+			s = stmt.ColumnText(0)
+			return nil
+		}, id))
+		return s
+	}
+	getOutcome := func(id string) (string, bool) {
+		var s string
+		var present bool
+		require.NoError(t, QueryRow(conn, "SELECT outcome FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
+			if stmt.ColumnType(0) != sqlite.TypeNull {
+				s = stmt.ColumnText(0)
+				present = true
+			}
+			return nil
+		}, id))
+		return s, present
+	}
+	hasBackfillMarker := func(id string) bool {
+		var found bool
+		require.NoError(t, QueryRow(conn,
+			"SELECT value FROM properties WHERE thing_id = ? AND key = 'outcome_backfilled' AND deleted_at IS NULL",
+			func(stmt *sqlite.Stmt) error {
+				found = stmt.ColumnText(0) == "true"
+				return nil
+			}, id))
+		return found
+	}
+
+	// Status mapping.
+	assert.Equal(t, "observed", getStatus("obs-empty"))
+	assert.Equal(t, "observed", getStatus("obs-ws"), "whitespace-only body maps to observed")
+	assert.Equal(t, "planned", getStatus("plan-backfill"))
+	assert.Equal(t, "planned", getStatus("plan-keep"))
+	assert.Equal(t, "active", getStatus("act"))
+	assert.Equal(t, "active", getStatus("act-keep"))
+	assert.Equal(t, "submitted", getStatus("ver"), "verified maps to submitted")
+	assert.Equal(t, "done", getStatus("don"))
+	assert.Equal(t, "canceled", getStatus("can"))
+
+	// Outcome backfill from title, with marker, for every row landing in a
+	// gated status (planned/active/submitted) without one.
+	for _, id := range []string{"plan-backfill", "act", "ver"} {
+		o, present := getOutcome(id)
+		assert.Truef(t, present, "%s: gated row must have a backfilled outcome", id)
+		assert.NotEmptyf(t, o, "%s: backfilled outcome is the (non-empty) title", id)
+		assert.Truef(t, hasBackfillMarker(id), "%s: backfilled row gets the marker", id)
+	}
+	bo, _ := getOutcome("plan-backfill")
+	assert.Equal(t, "Plan One", bo, "outcome backfilled from title")
+
+	// Pre-existing outcomes are never clobbered and get no marker.
+	for _, tc := range []struct{ id, want string }{
+		{"plan-keep", "explicit outcome"},
+		{"act-keep", "had one"},
+	} {
+		o, present := getOutcome(tc.id)
+		assert.Truef(t, present, "%s: outcome present", tc.id)
+		assert.Equalf(t, tc.want, o, "%s: pre-existing outcome is never clobbered", tc.id)
+		assert.Falsef(t, hasBackfillMarker(tc.id), "%s: untouched outcome gets no marker", tc.id)
+	}
+
+	// observed rows never get a backfilled outcome.
+	_, present := getOutcome("obs-empty")
+	assert.False(t, present, "observed rows have no outcome")
+	assert.False(t, hasBackfillMarker("obs-empty"))
+
+	// Counts preserved and no old status survives.
+	var count, stale int
+	require.NoError(t, QueryRow(conn, "SELECT COUNT(*) FROM things", func(stmt *sqlite.Stmt) error {
+		count = int(stmt.ColumnInt64(0))
+		return nil
+	}))
+	assert.Equal(t, 9, count, "row count preserved")
+	require.NoError(t, QueryRow(conn,
+		"SELECT COUNT(*) FROM things WHERE status NOT IN ('observed','planned','active','submitted','done','canceled')",
+		func(stmt *sqlite.Stmt) error {
+			stale = int(stmt.ColumnInt64(0))
+			return nil
+		}))
+	assert.Zero(t, stale, "no row left with an old status")
+
+	// The invariant the gate assumes: no row rests in a gated status without an
+	// outcome. This is what finding #1 of the code review caught — the original
+	// migration backfilled only open+body rows, leaving migrated active/verified
+	// rows outcome-less and leaking into `ready`.
+	var ungated int
+	require.NoError(t, QueryRow(conn,
+		"SELECT COUNT(*) FROM things WHERE status IN ('planned','active','submitted') AND (outcome IS NULL OR trim(outcome) = '')",
+		func(stmt *sqlite.Stmt) error {
+			ungated = int(stmt.ColumnInt64(0))
+			return nil
+		}))
+	assert.Zero(t, ungated, "no gated-status row left without an outcome")
+}

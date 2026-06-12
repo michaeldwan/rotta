@@ -42,6 +42,18 @@ type Meta struct {
 	SchemaVersion int `json:"schema_version"`
 }
 
+// WireSchemaVersion is the one source of truth for the git wire-format version.
+// Export stamps it into meta.json and the engine defaults its Config to it; a
+// pull refuses any remote on a different version (see checkSchemaVersion). Bump
+// it in lockstep whenever a migration changes stored *values* (not just additive
+// columns, which round-trip safely across versions).
+//
+// 4: status enum migrated from open|active|verified to the
+// observed|planned|active|submitted progression (migration 013). The wire keys
+// are unchanged, but the status *values* are not interchangeable with a pre-4
+// binary, so cross-version merges are refused.
+const WireSchemaVersion = 4
+
 // rowKey lists fields in the canonical wire order for a table. Lock these in.
 var (
 	thingsKeys     = []string{"id", "updated_at", "updated_by", "title", "body", "status", "type", "subtype", "created_at", "outcome", "conditions"}
@@ -94,7 +106,7 @@ func Export(ctx context.Context, database *db.DB, actorID, exportedAt string) (*
 	}
 	_ = exportedAt
 	_ = actorID
-	meta := Meta{SchemaVersion: 3}
+	meta := Meta{SchemaVersion: WireSchemaVersion}
 	mb, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return nil, err

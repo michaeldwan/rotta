@@ -9,7 +9,7 @@
 # Single pretty-printed object via --body=@file.
 things new --body=@pretty_single.json
 stdout '"title":"pretty task"'
-stdout '"status":"open"'
+stdout '"status":"observed"'
 
 # Multiple pretty-printed objects via stdin (simulates heredoc).
 stdin pretty_multi.json

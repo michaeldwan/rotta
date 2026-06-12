@@ -41,8 +41,8 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 
 	// Question note linked twice (addresses + relates_to) — must dedupe.
 	note, err := CreateThing(conn, CreateParams{
-		Title:      "why?",
-		Type:       ThingTypeNote,
+		Title:   "why?",
+		Type:    ThingTypeNote,
 		Subtype: SubtypeQuestion,
 	})
 	require.NoError(t, err)
@@ -53,8 +53,8 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 
 	// Decision note linked via child_of, created at done with a message.
 	decision, err := CreateThing(conn, CreateParams{
-		Title:      "chose X",
-		Type:       ThingTypeNote,
+		Title:   "chose X",
+		Type:    ThingTypeNote,
 		Subtype: SubtypeDecision,
 		Message: "rationale",
 	})
@@ -95,7 +95,7 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	assert.Equal(t, "done", byID[decision.ID].NoteStatus)
 	assert.Equal(t, "rationale", byID[decision.ID].Message)
 	assert.Equal(t, SubtypeQuestion, byID[note.ID].NoteSubtype)
-	assert.Equal(t, "open", byID[note.ID].NoteStatus)
+	assert.Equal(t, "observed", byID[note.ID].NoteStatus)
 
 	var ops []string
 	linkCount := 0
@@ -124,8 +124,8 @@ func TestGetLogNoteDirectionAgnostic(t *testing.T) {
 	plan, err := CreateThing(conn, CreateParams{Title: "P", Type: ThingTypePlan})
 	require.NoError(t, err)
 	note, err := CreateThing(conn, CreateParams{
-		Title:      "n",
-		Type:       ThingTypeNote,
+		Title:   "n",
+		Type:    ThingTypeNote,
 		Subtype: SubtypeQuestion,
 	})
 	require.NoError(t, err)

@@ -12,9 +12,9 @@ type PrimeCmd struct{}
 const primeHeader = `things — a structured task system for agents and humans.
 
 Commands:
-  things new    --body '{"title": "...", "type": "task", "body": "...", "status": "open", "properties": {...}}'
+  things new    --body '{"title": "...", "type": "task", "body": "...", "status": "observed", "properties": {...}}'
   things show   <id> [--fields id,title,...|all]
-  things list   [--filter '{"status": ["open"], "properties": {...}}'] [--fields ...]
+  things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...]
   things update <id> --body '{"title": "...", "status": "done", ...}'
   things link   <source> <target> --body '{"type": "child_of"}'
   things unlink <source> <target> --body '{"type": "child_of"}'
@@ -75,9 +75,19 @@ Conventions:
     view on the target surfaces under the key 'addressed_by'. Use addresses
     for the motivation→implementation link (issue ← plan); use supersedes for
     true replacement (this thing replaces that thing).
-  - Statuses: open, active, verified, done, canceled. verified means "doer
-    believes the work is complete and is asking for confirmation"; done means
-    landed, no longer in flight.
+  - Statuses carry the progression: observed → planned → active → submitted →
+    done | canceled.
+      observed  — noticed, no commitment. Evidence (work that never declares an
+                  outcome) stays here forever and never becomes pickable.
+      planned   — outcome declared; the observed→planned step is planning.
+      active    — claimed, in flight.
+      submitted — doer believes the work is complete against the stated outcome
+                  and is asking for confirmation.
+      done      — confirmer accepts (terminal, message required).
+      canceled  — closed without landing (terminal, message required).
+  - Outcome gate: advancing to planned, active, or submitted requires a
+    non-empty top-level "outcome". Creating or transitioning into one of those
+    without an outcome fails loudly. observed needs none.
   - Use child_of to make work a real part of a plan; use relates_to for tangential discoveries that should not inherit plan context.
   - Unknown top-level JSON keys are rejected. Typos like {"tite":"x"} or {"priorty":"high"} fail loudly instead of being silently dropped. (Property keys inside "properties" are free-form.)
   - Titles must not contain control characters (tabs, newlines, null bytes, etc.). Bodies are unrestricted.
@@ -92,8 +102,8 @@ Notes (type=note):
   - Notes are things with type=note. They live alongside work, linked via
     addresses / child_of / relates_to, and surface in 'things log <id>'.
   - Notes require subtype (question | decision):
-      subtype=question — lifecycle open → verified → done. verified = "proposed
-        answer pending confirmation"; done = "answered".
+      subtype=question — a small work item (outcome "answer recorded") that
+        progresses through the standard status arc; done = "answered".
       subtype=decision — created directly at status=done as a permanent record.
         Requires a message at create (terminal-status rule).
   - Other categorizations (friction, win, observation, ...) live as freeform
@@ -106,17 +116,17 @@ Notes (type=note):
 things ready:
   - Returns roots whose subtree contains at least one actionable descendant,
     filtered to effective_status=ready. Decision notes and answered questions
-    never appear; open questions do (they're real unresolved work).
+    never appear; unanswered questions do once planned/active (real unresolved
+    work).
   - 'unblocks' per row counts downstream things that would become ready once
     this one lands.
 
 effective_status (derived field on show/list output):
-  - ready    — actionable (status open|active) with no unfinished blocks
-               predecessors and a non-empty body.
-  - blocked  — status open|active with at least one unfinished 'blocks'
+  - ready    — actionable (status planned|active) with no unfinished blocks
+               predecessors.
+  - blocked  — status planned|active with at least one unfinished 'blocks'
                predecessor. addresses edges do NOT contribute.
-  - unscoped — status open with a whitespace-only body.
-  - otherwise mirrors the raw status.
+  - otherwise mirrors the raw status (observed, submitted, done, canceled).
 
 Audit log:
   - Every create/update/link/unlink writes a row to a 'changes' table in the
@@ -136,12 +146,12 @@ Facets (declared spine properties):
     not properties — filter them via the top-level fields below.)
 
 Filtering:
-  - list: filters to status=open when no --filter is given. Pass {"status":["open","active","verified","done","canceled"]} to see all.
+  - list: defaults to the live set {observed, planned, active, submitted} when no --filter is given. Pass {"status":["observed","planned","active","submitted","done","canceled"]} to see all, including terminal.
   - Property filters accept a single value or an array (any-of): {"properties":{"priority":["high","critical"]}}.
   - Top-level type and subtype filter through dedicated fields: {"type":["plan"]}, {"subtype":["question"]}. Both accept a single value or array.
 
 Defaults:
-  - new: status defaults to "open" if omitted. Can be set explicitly.
+  - new: status defaults to "observed" if omitted. Can be set explicitly.
   - tree: --depth N shows N levels of children below the root. --depth 0 (default) is unlimited.
   - list / ready / tree: output is compact by default (id, title, status, a few
     high-signal properties, plus unblocks on ready and children on tree). No

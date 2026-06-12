@@ -8,10 +8,16 @@ import (
 
 func mkPlan(t *testing.T, conn *sqlite.Conn, title, body string) Thing {
 	t.Helper()
+	// Planned + outcome: an actionable container that collapses its ready
+	// children beneath it (the ancestor branch in ListReady requires status
+	// planned|active). Tests wanting a non-actionable container create an
+	// observed plan directly.
 	thing, err := CreateThing(conn, CreateParams{
-		Type:  ThingTypePlan,
-		Title: title,
-		Body:  body,
+		Type:    ThingTypePlan,
+		Title:   title,
+		Body:    body,
+		Status:  "planned",
+		Outcome: title + " outcome",
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

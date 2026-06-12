@@ -2,9 +2,23 @@ package db
 
 import (
 	"fmt"
+	"strings"
 
 	"zombiezen.com/go/sqlite"
 )
+
+// sqlStatusList renders a slice of status literals as a SQL value list:
+// {"planned","active"} -> "'planned', 'active'". Only for compile-time-known
+// status enums (never user input) — values are wrapped in single quotes with no
+// escaping. Lets the ready CTE share one source of truth with the Go derivation
+// (actionableStatuses) instead of hardcoding 'planned','active' in three places.
+func sqlStatusList(statuses []string) string {
+	quoted := make([]string, len(statuses))
+	for i, s := range statuses {
+		quoted[i] = "'" + s + "'"
+	}
+	return strings.Join(quoted, ", ")
+}
 
 // ReadyCandidate is a thing that is eligible to be picked up right now,
 // annotated with `unblocks`: how many not-done things have an incoming
@@ -17,12 +31,12 @@ type ReadyCandidate struct {
 // ListReady returns the roots of subtrees that contain actionable work.
 //
 // A thing is a "candidate" iff:
-//   - its own effective_status is `ready` (status in {open,active}, not
-//     blocked by a not-done `blocks` predecessor, and not unscoped), OR
+//   - its own effective_status is `ready` (status in {planned,active}, not
+//     blocked by a not-done `blocks` predecessor), OR
 //   - its status is actionable AND it has a descendant (via child_of)
 //     whose effective_status is `ready`. The actionable gate on the
-//     ancestor branch keeps done/canceled parents from collapsing their
-//     still-actionable children.
+//     ancestor branch keeps done/canceled/observed parents from collapsing
+//     their still-actionable children.
 //
 // Among candidates, only roots are returned — a root is a candidate with
 // no candidate ancestor. This collapses big subtrees to the topmost
@@ -31,8 +45,8 @@ type ReadyCandidate struct {
 //
 // Each returned row's `effective_status` is the row's own value (not the
 // subtree's). Decision notes and answered questions, both at status=done,
-// never appear because done is not actionable. Open questions with a body
-// can appear when otherwise actionable.
+// never appear because done is not actionable. Unanswered questions appear
+// once planned/active (they carry the "answer recorded" outcome).
 //
 // `--scope` restricts the candidate set to descendants of scopeID
 // (excluding scopeID itself); the "no candidate ancestor" check then runs
@@ -61,6 +75,10 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		args = append(args, scopeID)
 	}
 
+	// Built from actionableStatuses so the CTE's "pickable" predicate stays in
+	// lockstep with deriveEffectiveStatus (effective_status.go).
+	actSQL := sqlStatusList(actionableStatuses)
+
 	q := `
 		WITH RECURSIVE
 		  -- Transitive blockers: walk incoming blocks edges backwards.
@@ -77,13 +95,12 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		    WHERE bt.status NOT IN ('done', 'canceled')
 		  ),
 		  -- Things whose own effective_status is 'ready'. Mirrors
-		  -- deriveEffectiveStatus: status in (open,active), not blocked,
-		  -- not unscoped (open with whitespace-only body).
+		  -- deriveEffectiveStatus: status in (planned,active), not blocked.
+		  -- observed/submitted are not actionable, so they never qualify.
 		  ready_things(id) AS (
 		    SELECT t.id FROM things t
-		    WHERE t.status IN ('open', 'active')
+		    WHERE t.status IN (` + actSQL + `)
 		      AND t.id NOT IN (SELECT id FROM blocked_things)
-		      AND NOT (t.status = 'open' AND trim(t.body) = '')
 		  ),
 		  -- Ancestors via child_of (any depth). (id, ancestor) means
 		  -- ancestor is reachable from id via child_of edges.
@@ -95,7 +112,7 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		  ),
 		  -- Candidate set: own effective_status is ready, OR (status is
 		  -- actionable AND has a descendant whose status is ready). The
-		  -- actionable gate on the second branch keeps done/canceled
+		  -- actionable gate on the second branch keeps done/canceled/observed
 		  -- parents from collapsing their still-actionable children —
 		  -- a done plan with ready stragglers surfaces the stragglers,
 		  -- not the plan. "X has descendant Y" iff (Y, X) in ancestors.
@@ -105,7 +122,7 @@ func ListReady(conn *sqlite.Conn, scopeID string) ([]ReadyCandidate, error) {
 		    SELECT DISTINCT a.ancestor FROM ancestors a
 		    JOIN things at ON at.id = a.ancestor
 		    WHERE a.id IN (SELECT id FROM ready_things)
-		      AND at.status IN ('open', 'active')
+		      AND at.status IN (` + actSQL + `)
 		  )` + scopeCTE + `,
 		  scoped_candidates(id) AS (
 		    SELECT id FROM candidates ` + scopeFilter + `

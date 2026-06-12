@@ -13,10 +13,14 @@ import (
 
 func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
-	// Default body keeps the thing out of effective_status=unscoped so ready
-	// tests can rely on it being a viable candidate. Tests that care about
-	// unscoped behavior call CreateThing directly.
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: title, Body: title + " body"})
+	// Default to a planned thing with an outcome — the canonical "ready" leaf
+	// under the status-progression model, so ready tests can rely on it being a
+	// viable candidate. Tests that care about observed/blocked behavior set
+	// status explicitly or call CreateThing directly.
+	thing, err := CreateThing(conn, CreateParams{
+		Type: ThingTypeTask, Title: title, Body: title + " body",
+		Status: "planned", Outcome: title + " outcome",
+	})
 	require.NoErrorf(t, err, "CreateThing(%s)", title)
 	return thing
 }
@@ -255,7 +259,7 @@ func TestGetEdgesGrouping(t *testing.T) {
 	if edges == nil {
 		t.Fatal("expected edges, got nil")
 	}
-	if got := edges.Outgoing["child_of"]; len(got) != 1 || got[0].ID != b.ID || got[0].Title != "b" || got[0].Status != "open" {
+	if got := edges.Outgoing["child_of"]; len(got) != 1 || got[0].ID != b.ID || got[0].Title != "b" || got[0].Status != "planned" {
 		t.Errorf("outgoing child_of = %+v", got)
 	}
 	if got := edges.Outgoing["blocks"]; len(got) != 1 || got[0].ID != c.ID || got[0].Title != "c" {

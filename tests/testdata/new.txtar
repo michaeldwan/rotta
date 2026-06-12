@@ -1,7 +1,7 @@
 # Create a thing with title only.
 things new --body '{"title":"My first task","type":"task"}'
 stdout '"title":"My first task"'
-stdout '"status":"open"'
+stdout '"status":"observed"'
 stdout '"body":""'
 stdout '"id":'
 

@@ -17,11 +17,14 @@ stdout 'subtype=question'
 stdout 'subtype=decision'
 stdout 'addresses'
 stdout 'addressed_by'
-stdout 'verified'
+
+# Status progression documented.
+stdout 'observed'
+stdout 'planned'
+stdout 'submitted'
 
 # Derived fields and audit.
 stdout 'effective_status'
-stdout 'unscoped'
 stdout 'blocked'
 stdout 'Audit log:'
 stdout 'kind="change"'

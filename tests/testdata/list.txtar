@@ -16,5 +16,5 @@ things list --filter '{"status": "done"}'
 ! stdout .
 
 # Status as string (not array) works.
-things list --filter '{"status": "open"}'
+things list --filter '{"status": "observed"}'
 stdout '"Open task"'
