@@ -13,7 +13,7 @@ func mkPlan(t *testing.T, conn *sqlite.Conn, title, body string) Thing {
 	// planned|active). Tests wanting a non-actionable container create an
 	// observed plan directly.
 	thing, err := CreateThing(conn, CreateParams{
-		Type:    ThingTypePlan,
+		Type:    ThingTypeWork,
 		Title:   title,
 		Body:    body,
 		Status:  "planned",
@@ -55,12 +55,14 @@ func TestWalkPlanAncestorsMultiLevel(t *testing.T) {
 	link(t, conn, task.ID, plan.ID, "child_of")
 	link(t, conn, sub.ID, task.ID, "child_of")
 
+	// Both ancestors inherit, nearest-first: the intermediate task is itself a
+	// container (it has a child_of child), then the plan above it.
 	got, err := WalkPlanAncestors(conn, sub.ID)
 	if err != nil {
 		t.Fatalf("walk: %v", err)
 	}
-	if len(got) != 1 || got[0].ID != plan.ID {
-		t.Fatalf("got %+v", got)
+	if len(got) != 2 || got[0].ID != task.ID || got[1].ID != plan.ID {
+		t.Fatalf("got %+v, want [task, plan]", got)
 	}
 }
 
@@ -99,9 +101,12 @@ func TestWalkPlanAncestorsRelatesToIgnored(t *testing.T) {
 	}
 }
 
-func TestWalkPlanAncestorsSkipsNonPlanAncestors(t *testing.T) {
+func TestWalkPlanAncestorsIncludesAnyChildOfAncestor(t *testing.T) {
+	// Post type-collapse there is no "plan" type: any work with a child_of
+	// child is a container and its body inherits. A plain-work ancestor is
+	// therefore returned (the old type='plan' filter is gone).
 	_, conn := connForTest(t)
-	root := mkThing(t, conn, "root") // not a plan
+	root := mkThing(t, conn, "root") // ordinary work, no subtype
 	task := mkThing(t, conn, "task")
 	link(t, conn, task.ID, root.ID, "child_of")
 
@@ -109,8 +114,8 @@ func TestWalkPlanAncestorsSkipsNonPlanAncestors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("walk: %v", err)
 	}
-	if len(got) != 0 {
-		t.Errorf("got %+v, want empty (root is not a plan)", got)
+	if len(got) != 1 || got[0].ID != root.ID {
+		t.Errorf("got %+v, want [%s] (every child_of ancestor inherits)", got, root.ID)
 	}
 }
 

@@ -3,7 +3,7 @@
 ## What this is
 
 A structured, queryable, syncable task system for agents and humans.
-See `DESIGN.md` for the full design. Things have a compiled top-level `type` (`issue | plan | task | note`). Plans live in `things` as `type=plan` rows — list with `things list --filter '{"type":["plan"]}'`.
+See `DESIGN.md` for the full design and `POSITION.md` for the settled model. Things have a compiled top-level `type` (`work | decision | commentary`); behavior comes from status and edges, not type. A plan is just `work` with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
 
 ## Tooling
 
@@ -44,7 +44,7 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 - **`effective_status`** is a derived field on `show`/`list`: `ready` (actionable — status `planned`/`active` — with no unfinished `blocks` predecessors), `blocked` (unfinished `blocks` predecessors), or mirrors raw status otherwise (`observed`, `submitted`, `done`, `canceled`). Use it instead of re-deriving from `status`.
 - **The ticket is the spec.** Read the full body before starting (`things show <id>`). If anything's ambiguous, that's a spec bug — flag it and update the ticket. Don't relitigate the design in chat, and don't guess.
 - **Landing terminal status (`done`/`canceled`) requires `--message` or `"message"` in the payload** — on update and on direct create (e.g. decision notes).
-- **`things log <id>`** returns chronological audit (`create`/`update`/`link`/`unlink` events) plus linked notes (`type=note` things attached via `addresses`/`child_of`/`relates_to`). Reach for it when reconstructing why a thing is in its current state.
+- **`things log <id>`** returns chronological audit (`create`/`update`/`link`/`unlink` events) plus linked records (`decision`/`commentary` things attached via `addresses`/`child_of`/`relates_to`). Reach for it when reconstructing why a thing is in its current state.
 - **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references — AGENTS.md, DESIGN.md, tests. Plan bodies live in `things` (`type=plan`) and may also reference command surfaces — search them via `things list` + `things show` if the change is broad.
 - **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary. New behavior gets a script. Edge cases the ticket calls out get explicit coverage.
 

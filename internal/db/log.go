@@ -33,10 +33,10 @@ type LogEntry struct {
 	Diff         json.RawMessage `json:"diff,omitempty"`
 	Context      json.RawMessage `json:"context,omitempty"`
 
-	NoteSubtype string `json:"note_subtype,omitempty"`
-	NoteStatus  string `json:"note_status,omitempty"`
-	NoteTitle   string `json:"note_title,omitempty"`
-	NoteBody    string `json:"note_body,omitempty"`
+	NoteType   string `json:"note_type,omitempty"`
+	NoteStatus string `json:"note_status,omitempty"`
+	NoteTitle  string `json:"note_title,omitempty"`
+	NoteBody   string `json:"note_body,omitempty"`
 }
 
 // GetLog returns the merged chronological log for thingID:
@@ -90,14 +90,16 @@ func GetLog(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 	return entries, nil
 }
 
-// getLinkedNotes returns one entry per type=note thing reachable from
-// thingID via an addresses, child_of, or relates_to edge in either direction,
-// deduplicated. Unlinked (soft-deleted) edges drop the note-content row; the
-// link/unlink change events still surface via the changes query.
+// getLinkedNotes returns one entry per record thing (decision or commentary)
+// reachable from thingID via an addresses, child_of, or relates_to edge in
+// either direction, deduplicated. These are the records that live alongside
+// work — decisions that constrain it, commentary that comments on it. Unlinked
+// (soft-deleted) edges drop the record-content row; the link/unlink change
+// events still surface via the changes query.
 func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 	const q = `
 		SELECT DISTINCT
-			t.id, t.title, t.body, t.status, t.subtype, t.created_at,
+			t.id, t.title, t.body, t.status, t.type, t.created_at,
 			COALESCE(c.actor, ''), COALESCE(c.message, '')
 		FROM things t
 		JOIN edges e
@@ -105,33 +107,29 @@ func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 		   OR (e.target_id = t.id AND e.source_id = ?))
 		LEFT JOIN changes c
 		  ON c.thing_id = t.id AND c.op = ?
-		WHERE t.type = ?
+		WHERE t.type IN (?, ?)
 		  AND e.type IN ('addresses', 'child_of', 'relates_to')
 		  AND e.deleted_at IS NULL
 		ORDER BY t.created_at, t.id`
 
 	var entries []LogEntry
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
-		subtype := ""
-		if stmt.ColumnType(4) != sqlite.TypeNull {
-			subtype = stmt.ColumnText(4)
-		}
 		entry := LogEntry{
-			Kind:        LogEntryKindNote,
-			ID:          stmt.ColumnText(0),
-			NoteTitle:   stmt.ColumnText(1),
-			NoteBody:    stmt.ColumnText(2),
-			NoteStatus:  stmt.ColumnText(3),
-			NoteSubtype: subtype,
-			CreatedAt:   FormatMS(stmt.ColumnInt64(5)),
-			CreatedBy:   stmt.ColumnText(6),
-			Message:     stmt.ColumnText(7),
+			Kind:       LogEntryKindNote,
+			ID:         stmt.ColumnText(0),
+			NoteTitle:  stmt.ColumnText(1),
+			NoteBody:   stmt.ColumnText(2),
+			NoteStatus: stmt.ColumnText(3),
+			NoteType:   stmt.ColumnText(4),
+			CreatedAt:  FormatMS(stmt.ColumnInt64(5)),
+			CreatedBy:  stmt.ColumnText(6),
+			Message:    stmt.ColumnText(7),
 		}
 		entries = append(entries, entry)
 		return nil
-	}, thingID, thingID, ChangeOpCreate, ThingTypeNote)
+	}, thingID, thingID, ChangeOpCreate, ThingTypeDecision, ThingTypeCommentary)
 	if err != nil {
-		return nil, fmt.Errorf("log: query linked notes: %w", err)
+		return nil, fmt.Errorf("log: query linked records: %w", err)
 	}
 	return entries, nil
 }

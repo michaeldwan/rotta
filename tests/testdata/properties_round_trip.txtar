@@ -4,8 +4,8 @@ env AI_AGENT=
 env CLAUDECODE=
 
 # Create with explicit properties.
-things new --body '{"title":"a","properties":{"priority":"high","tags":["x","y"]},"type":"task"}'
-stdout '"type":"task"'
+things new --body '{"title":"a","properties":{"priority":"high","tags":["x","y"]},"type":"work"}'
+stdout '"type":"work"'
 stdout '"priority":"high"'
 stdout '"tags":\["x","y"\]'
 stdout '"created_by":"test-actor"'
@@ -15,12 +15,12 @@ things list --filter '{"status":"observed","properties":{"priority":"high"}}'
 stdout '"title":"a"'
 
 # Other things created without that property don't appear.
-things new --body '{"title":"b","type":"plan"}'
+things new --body '{"title":"b","type":"work"}'
 things list --filter '{"properties":{"priority":"high"}}'
 stdout '"title":"a"'
 ! stdout '"title":"b"'
 
 # Update with null deletes a key.
-things new --body '{"title":"c","properties":{"k":"v"},"type":"task"}'
+things new --body '{"title":"c","properties":{"k":"v"},"type":"work"}'
 things list --filter '{"properties":{"k":"v"}}'
 stdout '"title":"c"'

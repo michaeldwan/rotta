@@ -24,7 +24,7 @@ var logAllowed = fieldselect.AllowSet{
 		"edge_type":      true,
 		"diff":           true,
 		"context":        true,
-		"note_subtype":      true,
+		"note_type":      true,
 		"note_status":    true,
 		"note_title":     true,
 		"note_body":      true,
@@ -34,7 +34,7 @@ var logAllowed = fieldselect.AllowSet{
 var logDefaults = fieldselect.Paths(
 	"kind", "id", "created_at", "created_by",
 	"op", "edge_type", "message",
-	"note_subtype", "note_status", "note_title",
+	"note_type", "note_status", "note_title",
 )
 
 type LogCmd struct {

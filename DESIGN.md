@@ -198,11 +198,12 @@ for queries to use later.
 
 ### Plans are first-class via behavior, not schema
 
-A thing with top-level `type=plan` is treated specially: its body becomes inherited
-context for its `child_of` descendants. An agent working on a child task sees
-the plan's body as background context without restatement. This is the single
-most important workflow primitive in the tool — it dissolves the "every task
-is an island" problem of beads/beans.
+A "plan" is not a type — it's any `work` with children. The container
+relationship is the `child_of` edge, not a type: every ancestor's body becomes
+inherited context for its `child_of` descendants. An agent working on a child
+sees the ancestor bodies as background context without restatement. This is the
+single most important workflow primitive in the tool — it dissolves the "every
+task is an island" problem of beads/beans.
 
 Inheritance is unconditional under `child_of`. Tangential relationships
 (discovered-while, related-but-not-child) use `relates_to` instead. **Rule of
@@ -248,11 +249,11 @@ the same tag format on stdin.
 Example agent-mode `show`:
 
 ```xml
-<thing id="def" type="task" status="active">
+<thing id="def" type="work" status="active">
   <title>Implement OAuth callback</title>
   <body>Wire up /auth/callback to exchange code for token.</body>
   <inherited from="abc">
-    <thing id="abc" type="plan">
+    <thing id="abc" type="work" subtype="plan">
       <title>Auth refactor: session → JWT</title>
       <body>[the plan body]</body>
     </thing>
@@ -475,7 +476,7 @@ Start small. Add when earned.
 
 ### Top-level fields (compiled)
 
-- `type` — compiled enum: `issue | plan | task | note`. Set at create as a top-level field; `properties.type` at create is rejected. `list` filters route through the top-level `type` field (`{"type":["plan"]}`).
+- `type` — compiled enum: `work | decision | commentary`. Behavior comes from status and edges, not type. Set at create as a top-level field; `properties.type` at create is rejected, and the old `issue|plan|task|note` values are rejected with a migration hint. `list` filters route through the top-level `type` field (`{"type":["work"]}`).
 - `status` — compiled enum: `observed | planned | active | submitted | done | canceled`. Two gates: advancing to any post-`observed` status (`planned`/`active`/`submitted`) requires a non-empty `outcome`; terminal transitions (`done`/`canceled`) require a message.
 
 ### Property keys (built-in)
@@ -489,12 +490,7 @@ Start small. Add when earned.
 
 ### Subtype
 
-`subtype` is a sparse top-level column on `things`, validated against a compiled per-type allowlist:
-
-- `note` requires one of `question | decision`. `question` is a small work item (outcome "answer recorded") that progresses through the standard status arc; `decision` is created at `done` with a message.
-- `issue`, `plan`, `task` have an empty allowlist — `subtype` must be `NULL`.
-
-New top-level types can declare their own allowlist as a one-line addition (`subtypesByType[ThingTypeIssue] = []string{...}`) without a migration.
+`subtype` is a sparse top-level column on `things` — a free-form reading aid (`issue`, `plan`, `bug`, `idea`, `milestone`, `question`, …) carried only by `type=work`. It has **zero system behavior** (behavior comes from status and edges), so there is no allowlist: any non-blank string is accepted. The records — `decision` and `commentary` — carry no subtype; their identity is the top-level type. A `question` is just `work` with `subtype=question` (outcome "answer recorded") whose openness, as an open child, blocks its parent's readiness.
 
 ### Edge types
 

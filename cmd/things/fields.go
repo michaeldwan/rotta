@@ -84,7 +84,7 @@ var canonicalKeyOrder = []string{
 	// log entries
 	"kind", "created_by", "op", "subject_kind",
 	"thing_id", "edge_source_id", "edge_target_id", "edge_type",
-	"message", "note_subtype", "note_status", "note_title", "note_body",
+	"message", "note_type", "note_status", "note_title", "note_body",
 	"diff", "context",
 }
 

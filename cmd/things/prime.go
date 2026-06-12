@@ -12,7 +12,7 @@ type PrimeCmd struct{}
 const primeHeader = `things — a structured task system for agents and humans.
 
 Commands:
-  things new    --body '{"title": "...", "type": "task", "body": "...", "status": "observed", "properties": {...}}'
+  things new    --body '{"title": "...", "type": "work", "body": "...", "status": "observed", "properties": {...}}'
   things show   <id> [--fields id,title,...|all]
   things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...]
   things update <id> --body '{"title": "...", "status": "done", ...}'
@@ -61,15 +61,23 @@ Provenance message:
 
 Conventions:
   - List output is NDJSON, one thing per line.
-  - Types (top-level "type" on the thing, compiled enum):
-      issue — a problem report, bug, or motivation.
-      plan  — a parent that organizes work. Body inherits to descendants via
-              child_of; 'show' surfaces it as inherited_context.
-      task  — a unit of work. The default.
-      note  — a question or decision attached alongside work. See "Notes" below.
+  - Types (top-level "type" on the thing, compiled enum). Behavior comes from
+    status and edges, never from type:
+      work       — the thing-to-be-done: issues, plans, tasks, milestones, and
+                   questions are all work. Carries status, outcome, conditions,
+                   edges. A plan is just work with children: its body inherits
+                   to descendants via child_of ('show' surfaces it as
+                   inherited_context). The free-form "subtype" is a reading aid
+                   (see below).
+      decision   — an explicit choice that constrains forward action. A record:
+                   created at status=done, the body is the record.
+      commentary — wins, friction, observations about process. A record; never
+                   work, never picked up.
     Type is required at create as a top-level field; a "type" inside
     "properties" is rejected. Canonical form:
-      things new --body '{"title":"...","type":"task"}'
+      things new --body '{"title":"...","type":"work"}'
+    The old issue|plan|task|note vocabulary is gone; supplying one errors with a
+    migration hint.
   - Edge types: child_of, blocks, duplicate_of, supersedes, relates_to, addresses.
     addresses goes source→target (e.g. a plan addresses an issue); the incoming
     view on the target surfaces under the key 'addressed_by'. Use addresses
@@ -92,32 +100,36 @@ Conventions:
   - Unknown top-level JSON keys are rejected. Typos like {"tite":"x"} or {"priorty":"high"} fail loudly instead of being silently dropped. (Property keys inside "properties" are free-form.)
   - Titles must not contain control characters (tabs, newlines, null bytes, etc.). Bodies are unrestricted.
 
-Subtype (compiled per-type discriminator):
-  - 'subtype' is a top-level field, validated against a per-type allowlist.
-    Today only type=note declares subtypes: {question, decision}. issue,
-    plan, and task accept no subtype. Supplying one on those types — or
-    supplying 'kind' via properties on any type — is rejected.
+Subtype (free-form reading aid on work):
+  - 'subtype' is an optional top-level field on type=work — a label like
+    issue, plan, bug, idea, milestone, or question. It has zero system
+    behavior (it's a reading aid; behavior comes from status and edges), so any
+    non-blank string is accepted — no allowlist.
+  - decision and commentary are records: their identity is the top-level type,
+    so they carry no subtype. Supplying one on a record — or supplying 'kind'
+    via properties on any type — is rejected.
 
-Notes (type=note):
-  - Notes are things with type=note. They live alongside work, linked via
-    addresses / child_of / relates_to, and surface in 'things log <id>'.
-  - Notes require subtype (question | decision):
-      subtype=question — a small work item (outcome "answer recorded") that
-        progresses through the standard status arc; done = "answered".
-      subtype=decision — created directly at status=done as a permanent record.
-        Requires a message at create (terminal-status rule).
-  - Other categorizations (friction, win, observation, ...) live as freeform
-    properties, e.g. properties.tags=["friction"].
-  - Create a question:
-      things new --body '{"title":"...","type":"note","subtype":"question"}'
-  - Create a decision (terminal at create, message required):
-      things new --message "..." --body '{"title":"...","type":"note","status":"done","subtype":"decision"}'
+Records (decision, commentary):
+  - Records describe a choice or a state of the world; they are complete the
+    moment they're written, so they live outside the status progression:
+    created at status=done (canceled is available for retraction), they carry
+    no outcome and never appear in ready.
+  - No message required at create — the body IS the record (the terminal-message
+    rule applies only to type=work). A question, by contrast, is work: file it
+    as type=work subtype=question; its openness blocks its parent's readiness.
+  - Records live alongside work, linked via addresses / child_of / relates_to,
+    and surface in 'things log <id>'. Skill-layer expectation: a decision links
+    to what it constrains; commentary may float free in its scope.
+  - Record a decision (no message needed):
+      things new --body '{"title":"...","type":"decision"}'
+  - Capture commentary:
+      things new --body '{"title":"...","type":"commentary","body":"..."}'
 
 things ready:
   - Returns roots whose subtree contains at least one actionable descendant,
-    filtered to effective_status=ready. Decision notes and answered questions
-    never appear; unanswered questions do once planned/active (real unresolved
-    work).
+    filtered to effective_status=ready. Records (decision, commentary) never
+    appear (they're created done); answered questions don't either, while
+    unanswered questions do once planned/active (real unresolved work).
   - 'unblocks' per row counts downstream things that would become ready once
     this one lands.
 
@@ -133,8 +145,8 @@ Audit log:
     same transaction as the mutation.
   - 'things log <id>' returns a chronological NDJSON merge of:
       * change events on the target (kind="change")
-      * linked notes — type=note things linked via addresses, child_of, or
-        relates_to to the target (kind="note")
+      * linked records — decision / commentary things linked via addresses,
+        child_of, or relates_to to the target (kind="note")
     Default fields are compact; '--fields all' includes diff/context bodies.
 
 Facets (declared spine properties):
@@ -148,7 +160,7 @@ Facets (declared spine properties):
 Filtering:
   - list: defaults to the live set {observed, planned, active, submitted} when no --filter is given. Pass {"status":["observed","planned","active","submitted","done","canceled"]} to see all, including terminal.
   - Property filters accept a single value or an array (any-of): {"properties":{"priority":["high","critical"]}}.
-  - Top-level type and subtype filter through dedicated fields: {"type":["plan"]}, {"subtype":["question"]}. Both accept a single value or array.
+  - Top-level type and subtype filter through dedicated fields: {"type":["work"]}, {"subtype":["question"]}. Both accept a single value or array.
 
 Defaults:
   - new: status defaults to "observed" if omitted. Can be set explicitly.
@@ -174,7 +186,6 @@ Conventional properties (free-form, not enforced):
   - priority: critical, high, medium, low
   - area:     freeform string; declared as a facet (see 'things facets').
   - seq:      integer, controls ordering among siblings in tree/ready
-  - kind:     on notes only — question | decision (see Notes above).
 
 `
 

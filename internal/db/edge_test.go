@@ -18,7 +18,7 @@ func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	// viable candidate. Tests that care about observed/blocked behavior set
 	// status explicitly or call CreateThing directly.
 	thing, err := CreateThing(conn, CreateParams{
-		Type: ThingTypeTask, Title: title, Body: title + " body",
+		Type: ThingTypeWork, Title: title, Body: title + " body",
 		Status: "planned", Outcome: title + " outcome",
 	})
 	require.NoErrorf(t, err, "CreateThing(%s)", title)
@@ -314,9 +314,9 @@ func TestGetThingPopulatesEdges(t *testing.T) {
 
 func TestAddressesEdgeSurfacing(t *testing.T) {
 	_, conn := connForTest(t)
-	plan, err := CreateThing(conn, CreateParams{Type: ThingTypePlan, Title: "plan"})
+	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "plan"})
 	require.NoError(t, err)
-	issue, err := CreateThing(conn, CreateParams{Type: ThingTypeIssue, Title: "issue"})
+	issue, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "issue"})
 	require.NoError(t, err)
 
 	_, err = CreateEdge(conn, plan.ID, issue.ID, CreateEdgeParams{Type: "addresses"})

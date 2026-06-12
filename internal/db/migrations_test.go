@@ -242,9 +242,13 @@ func TestMigration004TypeColumn(t *testing.T) {
 	}, "legacy-plan"))
 	assert.Equal(t, "task", typ, "legacy plan defaults to task until backfill")
 
+	// WalkPlanAncestors is type-agnostic post-collapse: it returns every
+	// child_of ancestor regardless of (now-legacy) type, so legacy-plan is
+	// reachable from legacy-task even before any type backfill.
 	ancestors, err := WalkPlanAncestors(conn, "legacy-task")
 	require.NoError(t, err)
-	assert.Empty(t, ancestors, "without backfill, legacy plan isn't reachable as an ancestor")
+	require.Len(t, ancestors, 1)
+	assert.Equal(t, "legacy-plan", ancestors[0].ID)
 }
 
 // TestMigration008BackfillTypes verifies the locked T9 heuristic: things with a
@@ -334,13 +338,36 @@ func TestMigration008BackfillTypes(t *testing.T) {
 	pool.Put(conn)
 	pool.Close()
 
-	// Apply all remaining migrations including 008.
-	db, err := Open(path)
+	// Apply migrations through 013 (not 014) — this test verifies the 008
+	// backfill heuristic, which produces the pre-collapse type vocabulary.
+	// Migration 014 (type collapse) is verified separately in
+	// TestMigration014CollapseTypes; applying it here would rewrite every type
+	// to 'work' and erase the distinctions 008 draws.
+	through013 := []string{
+		read("001_initial_schema.sql"),
+		read("002_sync_foundations.sql"),
+		read("003_changes.sql"),
+		read("004_types.sql"),
+		read("005_status_addresses.sql"),
+		read("006_facets.sql"),
+		read("007_scope_backfill.sql"),
+		read("008_backfill_types.sql"),
+		read("009_subtype.sql"),
+		read("010_subtype_backfill.sql"),
+		read("011_tombstone_legacy_type_property.sql"),
+		read("012_outcome_conditions.sql"),
+		read("013_status_progression.sql"),
+	}
+	through013Opts := make([]*sqlitemigration.MigrationOptions, len(through013))
+	through013Opts[1] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
+	pool = sqlitemigration.NewPool(path, sqlitemigration.Schema{
+		Migrations:       through013,
+		MigrationOptions: through013Opts,
+	}, sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
+	defer pool.Close()
+	conn, err = pool.Get(ctx)
 	require.NoError(t, err)
-	defer db.Close()
-	conn, err = db.Conn(ctx)
-	require.NoError(t, err)
-	defer db.Put(conn)
+	defer pool.Put(conn)
 
 	getType := func(id string) string {
 		var typ string
@@ -719,4 +746,134 @@ func TestMigration013StatusProgression(t *testing.T) {
 			return nil
 		}))
 	assert.Zero(t, ungated, "no gated-status row left without an outcome")
+}
+
+// TestMigration014CollapseTypes seeds the old type vocabulary at schema 013 and
+// asserts the locked collapse after 014: task→work, issue→work(subtype issue),
+// plan→work(subtype plan), note+question→work(subtype question, outcome
+// "answer recorded"), note+decision→decision (subtype cleared), and a
+// subtypeless note swept to work. Counts preserved; no old type survives.
+func TestMigration014CollapseTypes(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		b, err := migrationFiles.ReadFile("migrations/" + name)
+		require.NoError(t, err)
+		return string(b)
+	}
+	// Stand up the schema through 013 so we can write old-type rows before 014.
+	migrations := []string{
+		read("001_initial_schema.sql"),
+		read("002_sync_foundations.sql"),
+		read("003_changes.sql"),
+		read("004_types.sql"),
+		read("005_status_addresses.sql"),
+		read("006_facets.sql"),
+		read("007_scope_backfill.sql"),
+		read("008_backfill_types.sql"),
+		read("009_subtype.sql"),
+		read("010_subtype_backfill.sql"),
+		read("011_tombstone_legacy_type_property.sql"),
+		read("012_outcome_conditions.sql"),
+		read("013_status_progression.sql"),
+	}
+	opts := make([]*sqlitemigration.MigrationOptions, len(migrations))
+	opts[1] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
+
+	path := filepath.Join(t.TempDir(), "test.db")
+	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{
+		Migrations:       migrations,
+		MigrationOptions: opts,
+	}, sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
+
+	ctx := context.Background()
+	conn, err := pool.Get(ctx)
+	require.NoError(t, err)
+
+	const tsMs = int64(1735689600000)
+	insert := func(id, typ, subtype, status, outcome string) {
+		t.Helper()
+		var subtypeArg, outcomeArg any
+		if subtype != "" {
+			subtypeArg = subtype
+		}
+		if outcome != "" {
+			outcomeArg = outcome
+		}
+		require.NoError(t, sqlitex.ExecuteTransient(conn,
+			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome) VALUES (?, ?, '', ?, ?, ?, ?, ?, 'legacy', ?)",
+			&sqlitex.ExecOptions{Args: []any{id, "T-" + id, status, typ, subtypeArg, tsMs, tsMs, outcomeArg}}))
+	}
+
+	insert("task", "task", "", "planned", "ship it")
+	insert("issue", "issue", "", "observed", "")
+	insert("plan", "plan", "", "planned", "organize")
+	insert("question", "note", "question", "planned", "title-backfilled outcome")
+	insert("decision", "note", "decision", "done", "")
+	// A decision note that carried an explicit outcome (the old create path
+	// never forbade it). The migration must clear outcome so the resulting
+	// record satisfies validateRecordFields.
+	insert("decision-outcome", "note", "decision", "done", "some lingering outcome")
+	insert("bare-note", "note", "", "done", "")
+	// A row with an unexpected type value the targeted branches don't match —
+	// the catch-all must still sweep it to a valid type.
+	insert("weird", "milestone", "", "observed", "")
+
+	pool.Put(conn)
+	pool.Close()
+
+	// Open with the production schema — applies 014.
+	database, err := Open(path)
+	require.NoError(t, err)
+	defer database.Close()
+	conn, err = database.Conn(ctx)
+	require.NoError(t, err)
+	defer database.Put(conn)
+
+	type row struct {
+		typ, subtype, outcome string
+		subtypeNull           bool
+	}
+	get := func(id string) row {
+		var r row
+		require.NoError(t, QueryRow(conn,
+			"SELECT type, subtype, outcome FROM things WHERE id = ?",
+			func(stmt *sqlite.Stmt) error {
+				r.typ = stmt.ColumnText(0)
+				r.subtypeNull = stmt.ColumnType(1) == sqlite.TypeNull
+				r.subtype = stmt.ColumnText(1)
+				r.outcome = stmt.ColumnText(2)
+				return nil
+			}, id))
+		return r
+	}
+
+	assert.Equal(t, row{typ: "work", subtypeNull: true, outcome: "ship it"}, get("task"))
+	assert.Equal(t, row{typ: "work", subtype: "issue"}, get("issue"))
+	assert.Equal(t, row{typ: "work", subtype: "plan", outcome: "organize"}, get("plan"))
+	// question: outcome overwritten authoritatively, subtype preserved.
+	assert.Equal(t, row{typ: "work", subtype: "question", outcome: "answer recorded"}, get("question"))
+	// decision: top-level type, subtype cleared, no outcome.
+	assert.Equal(t, row{typ: "decision", subtypeNull: true}, get("decision"))
+	// decision with a lingering outcome: outcome must be cleared so the record
+	// stays editable under validateRecordFields.
+	assert.Equal(t, row{typ: "decision", subtypeNull: true}, get("decision-outcome"))
+	// subtypeless note swept to plain work.
+	assert.Equal(t, row{typ: "work", subtypeNull: true}, get("bare-note"))
+	// unexpected type swept to work by the catch-all.
+	assert.Equal(t, row{typ: "work", subtypeNull: true}, get("weird"))
+
+	// Counts preserved; no old type survives.
+	var count, stale int
+	require.NoError(t, QueryRow(conn, "SELECT COUNT(*) FROM things", func(stmt *sqlite.Stmt) error {
+		count = int(stmt.ColumnInt64(0))
+		return nil
+	}))
+	assert.Equal(t, 8, count, "row count preserved")
+	require.NoError(t, QueryRow(conn,
+		"SELECT COUNT(*) FROM things WHERE type NOT IN ('work','decision','commentary')",
+		func(stmt *sqlite.Stmt) error {
+			stale = int(stmt.ColumnInt64(0))
+			return nil
+		}))
+	assert.Zero(t, stale, "no row left with an old type")
 }

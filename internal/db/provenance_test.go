@@ -17,11 +17,11 @@ func TestProvenanceStampedOnAllWrites(t *testing.T) {
 	t.Setenv("THINGS_ACTOR", "test-actor")
 	_, conn := connForTest(t)
 
-	parent, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "parent"})
+	parent, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "parent"})
 	if err != nil {
 		t.Fatalf("CreateThing parent: %v", err)
 	}
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "child", Body: "child body"})
+	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child", Body: "child body"})
 	if err != nil {
 		t.Fatalf("CreateThing child: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	_, conn := connForTest(t)
 
 	// --- Thing: Create and read back ---
-	created, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "round-trip"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "round-trip"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	}
 
 	// --- Edge: Create and read via struct ---
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "child", Body: "child body"})
+	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child", Body: "child body"})
 	if err != nil {
 		t.Fatalf("CreateThing child: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	// --- ListReady (scanThing + extra column path) ---
 	// Use a standalone ready thing — child is collapsed beneath its parent
 	// under the roots-only rule, so it would not appear here.
-	orphan, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "orphan", Body: "orphan body", Status: "planned", Outcome: "o"})
+	orphan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "orphan", Body: "orphan body", Status: "planned", Outcome: "o"})
 	if err != nil {
 		t.Fatalf("CreateThing orphan: %v", err)
 	}
@@ -218,13 +218,13 @@ func TestProvenanceRoundTrip(t *testing.T) {
 
 	// --- WalkPlanAncestors (scanThing path) ---
 	plan, err := CreateThing(conn, CreateParams{
-		Type:  ThingTypePlan,
+		Type:  ThingTypeWork,
 		Title: "plan",
 	})
 	if err != nil {
 		t.Fatalf("CreateThing plan: %v", err)
 	}
-	planChild, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "plan-child"})
+	planChild, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "plan-child"})
 	if err != nil {
 		t.Fatalf("CreateThing plan-child: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	}
 
 	// --- GetSiblings (scanThing path) ---
-	sibling, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "sibling"})
+	sibling, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "sibling"})
 	if err != nil {
 		t.Fatalf("CreateThing sibling: %v", err)
 	}

@@ -6,9 +6,11 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-// WalkPlanAncestors returns ancestors reachable via child_of edges whose
-// type is "plan". Order is nearest-plan-first. Multi-parent diamonds are
-// deduped via GROUP BY using the minimum depth.
+// WalkPlanAncestors returns every ancestor reachable via child_of edges,
+// nearest-first. Post type-collapse a "plan" is just work with children: the
+// container relationship is the child_of edge, not a type, so every ancestor's
+// body inherits to its descendants (the sink-toilet fix, generalized).
+// Multi-parent diamonds are deduped via GROUP BY using the minimum depth.
 func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 	var plans []Thing
 	err := Query(conn, `
@@ -22,7 +24,6 @@ func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 		SELECT `+thingColumnsT+`
 		FROM ancestors a
 		JOIN things t ON t.id = a.id
-		WHERE t.type = 'plan'
 		GROUP BY t.id
 		ORDER BY MIN(a.depth), t.created_at`,
 		func(stmt *sqlite.Stmt) error {

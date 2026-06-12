@@ -2,19 +2,19 @@ env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
 
-# Build a plan with: a title update, a linked child task (non-note), a
-# question note linked twice (dedup), and an addresses edge to an issue.
-things-id PLAN new --body '{"title":"P","type":"plan"}'
+# Build a plan with: a title update, a linked child work item (non-record), a
+# decision record linked twice (dedup), and an addresses edge to a work item.
+things-id PLAN new --body '{"title":"P","type":"work"}'
 things update $PLAN --body '{"title":"P v2"}'
 
-things-id TASK new --body '{"title":"t","type":"task"}'
+things-id TASK new --body '{"title":"t","type":"work"}'
 things link $TASK $PLAN --body '{"type":"child_of"}'
 
-things-id Q new --body '{"title":"why?","type":"note","subtype":"question"}'
-things link $Q $PLAN --body '{"type":"addresses"}'
-things link $Q $PLAN --body '{"type":"relates_to"}'
+things-id D new --body '{"title":"chose X","type":"decision"}'
+things link $D $PLAN --body '{"type":"addresses"}'
+things link $D $PLAN --body '{"type":"relates_to"}'
 
-things-id ISSUE new --body '{"title":"i","type":"issue"}'
+things-id ISSUE new --body '{"title":"i","type":"work"}'
 things link $PLAN $ISSUE --body '{"type":"addresses"}'
 
 # Default projection: compact, one row per event/note, with kind/op/etc.
@@ -25,12 +25,12 @@ stdout '"op":"create"'
 stdout '"op":"update"'
 stdout '"op":"link"'
 
-# Non-note child task does NOT surface as a kind:note row.
+# Non-record child work item does NOT surface as a kind:note row.
 ! stdout '"kind":"note","id":"'$TASK'"'
 
-# Question note surfaces with its subtype and status.
-stdout '"note_subtype":"question"'
-stdout '"note_status":"observed"'
+# The decision record surfaces with its type and status.
+stdout '"note_type":"decision"'
+stdout '"note_status":"done"'
 
 # Default projection omits diff/context/body.
 ! stdout '"diff"'
@@ -43,7 +43,7 @@ stdout '"diff"'
 stdout '"context"'
 
 # Bare thing: only the create change appears (no edge events, no notes).
-things-id BARE new --body '{"title":"b","type":"task"}'
+things-id BARE new --body '{"title":"b","type":"work"}'
 things log $BARE
 stdout '"kind":"change","created_by":"tester","op":"create"'
 ! stdout '"kind":"note"'

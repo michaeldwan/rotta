@@ -52,7 +52,11 @@ type Meta struct {
 // observed|planned|active|submitted progression (migration 013). The wire keys
 // are unchanged, but the status *values* are not interchangeable with a pre-4
 // binary, so cross-version merges are refused.
-const WireSchemaVersion = 4
+//
+// 5: type taxonomy collapsed from issue|plan|task|note to work|decision|
+// commentary (migration 014). type *values* (and the note→subtype remap) are
+// not interchangeable with a pre-5 binary, so cross-version merges are refused.
+const WireSchemaVersion = 5
 
 // rowKey lists fields in the canonical wire order for a table. Lock these in.
 var (
@@ -415,10 +419,12 @@ func insertThingRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	// type defaults to 'task' for rows from a pre-T2 wire format that omits it.
+	// type defaults to 'work' for a row that omits it. In practice every
+	// same-version (schema 5) wire row carries a type, and cross-version pulls
+	// are refused, so this is a belt-and-suspenders fallback to a valid type.
 	thingType := strField(row, "type")
 	if thingType == "" {
-		thingType = db.ThingTypeTask
+		thingType = db.ThingTypeWork
 	}
 	// subtype / outcome / conditions are nullable: omit-on-wire ↔ NULL.
 	nullableText := func(key string) any {

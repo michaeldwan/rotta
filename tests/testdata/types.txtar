@@ -1,31 +1,32 @@
-# type column is required, top-level only, and enumerated.
+# type column is required, top-level only, and enumerated:
+# work | decision | commentary.
 
 env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
 
-# All four enum values are accepted on create.
-things new --body '{"title":"i","type":"issue"}'
-stdout '"type":"issue"'
-things new --body '{"title":"p","type":"plan"}'
-stdout '"type":"plan"'
-things new --body '{"title":"t","type":"task"}'
-stdout '"type":"task"'
-things new --body '{"title":"n","type":"note","subtype":"question"}'
-stdout '"type":"note"'
+# All three enum values are accepted on create.
+things new --body '{"title":"w","type":"work"}'
+stdout '"type":"work"'
+things new --body '{"title":"d","type":"decision"}'
+stdout '"type":"decision"'
+things new --body '{"title":"c","type":"commentary"}'
+stdout '"type":"commentary"'
 
 # Capture IDs for show / update round-trips.
-things-id ISSUE new --body '{"title":"i2","type":"issue"}'
-things-id TASK new --body '{"title":"t2","type":"task"}'
+things-id W1 new --body '{"title":"w2","type":"work"}'
+things-id W2 new --body '{"title":"w3","type":"work"}'
 
 # show round-trips the type field.
-things show $ISSUE
-stdout '"type":"issue"'
+things show $W1
+stdout '"type":"work"'
 
-# list output includes type for every row.
-things list
-stdout '"type":"issue"'
-stdout '"type":"task"'
+# list output includes type for every row (decision/commentary are terminal,
+# so widen the status filter to see them).
+things list --filter '{"status":["observed","planned","active","submitted","done","canceled"]}'
+stdout '"type":"work"'
+stdout '"type":"decision"'
+stdout '"type":"commentary"'
 
 # Missing type is rejected with a validation error.
 ! things new --body '{"title":"x"}'
@@ -35,17 +36,29 @@ stdout '"message":"required"'
 # Invalid type values are rejected.
 ! things new --body '{"title":"x","type":"frob"}'
 stdout '"field":"type"'
-stdout 'must be issue, plan, task, or note'
+stdout 'must be work, decision, or commentary'
+
+# Legacy type values are rejected with a migration hint.
+! things new --body '{"title":"x","type":"issue"}'
+stdout '"field":"type"'
+stdout 'type collapse'
+stdout 'work'
+! things new --body '{"title":"x","type":"plan"}'
+stdout 'type collapse'
+! things new --body '{"title":"x","type":"task"}'
+stdout 'type collapse'
+! things new --body '{"title":"x","type":"note"}'
+stdout 'type collapse'
 
 # properties.type at create is rejected — top-level is canonical.
-! things new --body '{"title":"x","type":"task","properties":{"type":"task"}}'
+! things new --body '{"title":"x","type":"work","properties":{"type":"work"}}'
 stdout '"field":"properties.type"'
 stdout 'top-level'
 
 # update can change type.
-things update $TASK --body '{"type":"plan"}'
-stdout '"type":"plan"'
+things update $W2 --body '{"type":"commentary","status":"done"}'
+stdout '"type":"commentary"'
 
 # update rejects an invalid type.
-! things update $TASK --body '{"type":"frob"}'
+! things update $W2 --body '{"type":"frob"}'
 stdout '"field":"type"'

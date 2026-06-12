@@ -11,10 +11,11 @@ stdout 'things facets'
 stdout 'Current context:'
 stdout 'actor:      test-actor'
 
-# Vocabulary documented for the four-type spine.
-stdout 'type=note'
-stdout 'subtype=question'
-stdout 'subtype=decision'
+# Vocabulary documented for the collapsed three-type spine.
+stdout 'work'
+stdout 'decision'
+stdout 'commentary'
+stdout 'Records'
 stdout 'addresses'
 stdout 'addressed_by'
 
@@ -35,4 +36,4 @@ stdout 'Facets'
 stdout 'unset bucket'
 
 # Updated `things new` example shows the top-level type field.
-stdout '"type": "task"'
+stdout '"type": "work"'

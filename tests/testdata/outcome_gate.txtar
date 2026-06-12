@@ -8,23 +8,23 @@ env CLAUDECODE=
 
 # Creating directly at planned without an outcome is rejected, with an error
 # naming the gate.
-! things new --body '{"title":"premature","type":"task","status":"planned"}'
+! things new --body '{"title":"premature","type":"work","status":"planned"}'
 stdout '"field":"outcome"'
 stdout 'required to enter status'
 
 # active and submitted are gated too (outcome required to advance past observed).
-! things new --body '{"title":"premature2","type":"task","status":"active"}'
+! things new --body '{"title":"premature2","type":"work","status":"active"}'
 stdout 'required to enter status'
-! things new --body '{"title":"premature3","type":"task","status":"submitted"}'
+! things new --body '{"title":"premature3","type":"work","status":"submitted"}'
 stdout 'required to enter status'
 
 # With an outcome, the create succeeds.
-things new --body '{"title":"ok","type":"task","status":"planned","outcome":"ship it"}'
+things new --body '{"title":"ok","type":"work","status":"planned","outcome":"ship it"}'
 stdout '"status":"planned"'
 stdout '"outcome":"ship it"'
 
 # A bare capture defaults to observed and needs no outcome.
-things-id OBS new --body '{"title":"captured","type":"task"}'
+things-id OBS new --body '{"title":"captured","type":"work"}'
 things show $OBS
 stdout '"status":"observed"'
 

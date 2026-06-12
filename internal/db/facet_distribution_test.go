@@ -33,7 +33,7 @@ func TestFacetDistributionSingleValueAndUnset(t *testing.T) {
 	_, conn := connForTest(t)
 
 	mk := func(area string) {
-		thing, err := CreateThing(conn, CreateParams{Title: "t", Type: "task"})
+		thing, err := CreateThing(conn, CreateParams{Title: "t", Type: "work"})
 		require.NoError(t, err)
 		if area != "" {
 			require.NoError(t, SetProperty(conn, thing.ID, "area", json.RawMessage(`"`+area+`"`)))
@@ -63,7 +63,7 @@ func TestFacetDistributionSortTieBreaksOnValue(t *testing.T) {
 	_, conn := connForTest(t)
 
 	for _, v := range []string{"zebra", "apple", "mango"} {
-		thing, err := CreateThing(conn, CreateParams{Title: v, Type: "task"})
+		thing, err := CreateThing(conn, CreateParams{Title: v, Type: "work"})
 		require.NoError(t, err)
 		require.NoError(t, SetProperty(conn, thing.ID, "area", json.RawMessage(`"`+v+`"`)))
 	}
@@ -83,7 +83,7 @@ func TestFacetDistributionMultiValue(t *testing.T) {
 	mk := func(scope string) {
 		thing, err := CreateThing(conn, CreateParams{
 			Title:      "t",
-			Type:       "task",
+			Type:       "work",
 			Properties: map[string]json.RawMessage{"scope": json.RawMessage(scope)},
 		})
 		require.NoError(t, err)
@@ -108,7 +108,7 @@ func TestFacetDistributionMultiValue(t *testing.T) {
 
 	// Now add a fourth thing and explicitly remove its scope to verify the
 	// unset bucket counts things missing the facet entirely.
-	bare, err := CreateThing(conn, CreateParams{Title: "bare", Type: "task"})
+	bare, err := CreateThing(conn, CreateParams{Title: "bare", Type: "work"})
 	require.NoError(t, err)
 	require.NoError(t, DeleteProperty(conn, bare.ID, "scope"))
 
@@ -121,11 +121,11 @@ func TestFacetDistributionMultiValueNullAndEmpty(t *testing.T) {
 	_, conn := connForTest(t)
 
 	// Array of only nulls and an empty array both count as unset, not as buckets.
-	t1, err := CreateThing(conn, CreateParams{Title: "nulls", Type: "task"})
+	t1, err := CreateThing(conn, CreateParams{Title: "nulls", Type: "work"})
 	require.NoError(t, err)
 	require.NoError(t, SetProperty(conn, t1.ID, "scope", json.RawMessage(`[null, null]`)))
 
-	t2, err := CreateThing(conn, CreateParams{Title: "mixed", Type: "task"})
+	t2, err := CreateThing(conn, CreateParams{Title: "mixed", Type: "work"})
 	require.NoError(t, err)
 	require.NoError(t, SetProperty(conn, t2.ID, "scope", json.RawMessage(`[null, "a"]`)))
 
@@ -141,7 +141,7 @@ func TestFacetDistributionMultiValueNullAndEmpty(t *testing.T) {
 func TestFacetDistributionMultiValueMalformedSurfaces(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "bad", Type: "task"})
+	thing, err := CreateThing(conn, CreateParams{Title: "bad", Type: "work"})
 	require.NoError(t, err)
 	// Bypass write-path normalization by stuffing a string into a multi-value facet.
 	require.NoError(t, SetProperty(conn, thing.ID, "scope", json.RawMessage(`"not-an-array"`)))
@@ -156,7 +156,7 @@ func TestFacetDistributionNumericValues(t *testing.T) {
 
 	// Numeric facet values sort and bucket distinctly from strings.
 	for _, v := range []string{"1", "1", "2", "10"} {
-		thing, err := CreateThing(conn, CreateParams{Title: v, Type: "task"})
+		thing, err := CreateThing(conn, CreateParams{Title: v, Type: "work"})
 		require.NoError(t, err)
 		require.NoError(t, SetProperty(conn, thing.ID, "priority", json.RawMessage(v)))
 	}

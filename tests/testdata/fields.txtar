@@ -4,8 +4,8 @@ env CLAUDECODE=
 
 # Build a thing with body, properties, and an edge so projection has something
 # to chew on.
-things-id A new --body '{"title":"alpha","body":"some body","properties":{"priority":"high","seq":1000},"type":"task","status":"planned","outcome":"o"}'
-things-id B new --body '{"title":"bravo","body":"bravo body","type":"task","status":"planned","outcome":"o"}'
+things-id A new --body '{"title":"alpha","body":"some body","properties":{"priority":"high","seq":1000},"type":"work","status":"planned","outcome":"o"}'
+things-id B new --body '{"title":"bravo","body":"bravo body","type":"work","status":"planned","outcome":"o"}'
 # A relates_to B. relates_to does not affect ready candidacy, so both
 # alpha and bravo stay independent roots — alpha appears as itself with
 # an outgoing relates_to edge to bravo.

@@ -129,7 +129,7 @@ func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[s
 	for k, v := range props {
 		p[k] = json.RawMessage(v)
 	}
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: title, Properties: p})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Properties: p})
 	if err != nil {
 		t.Fatalf("CreateThing(%s): %v", title, err)
 	}

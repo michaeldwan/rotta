@@ -10,7 +10,7 @@ import (
 )
 
 type ListCmd struct {
-	Filter string `help:"JSON filter: {\"status\": \"planned\", \"type\": [\"plan\"], \"subtype\": [\"question\"], \"properties\": {\"priority\": \"high\"}}" optional:""`
+	Filter string `help:"JSON filter: {\"status\": \"planned\", \"type\": [\"work\"], \"subtype\": [\"question\"], \"properties\": {\"priority\": \"high\"}}" optional:""`
 	Fields string `help:"Comma-separated dotted paths to project, or 'all' for full shape. Default is a compact set."`
 }
 

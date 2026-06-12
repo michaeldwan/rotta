@@ -1,7 +1,7 @@
-things-id A new --body '{"title": "Update me", "body": "Original", "type": "task"}'
+things-id A new --body '{"title": "Update me", "body": "Original", "type": "work"}'
 
 # Update title, body unchanged.
-things update $A --body '{"title":"Updated title","type":"task"}'
+things update $A --body '{"title":"Updated title","type":"work"}'
 stdout '"title":"Updated title"'
 stdout '"body":"Original"'
 

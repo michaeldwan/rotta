@@ -24,8 +24,8 @@ func TestGetLogEmpty(t *testing.T) {
 func TestGetLogMergeAndOrder(t *testing.T) {
 	_, conn := connForTest(t)
 
-	// Target plan.
-	plan, err := CreateThing(conn, CreateParams{Title: "Plan", Type: ThingTypePlan})
+	// Target plan (work with children).
+	plan, err := CreateThing(conn, CreateParams{Title: "Plan", Type: ThingTypeWork, Subtype: "plan"})
 	require.NoError(t, err)
 
 	// Title update on the plan — second change on the thing itself.
@@ -33,17 +33,17 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	_, err = UpdateThing(conn, plan.ID, UpdateParams{Title: &newTitle})
 	require.NoError(t, err)
 
-	// Linked child task (non-note) — surfaces only as edge change rows.
-	task, err := CreateThing(conn, CreateParams{Title: "task", Type: ThingTypeTask})
+	// Linked child work (non-record) — surfaces only as edge change rows, never
+	// as a record row.
+	task, err := CreateThing(conn, CreateParams{Title: "task", Type: ThingTypeWork})
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, task.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 
-	// Question note linked twice (addresses + relates_to) — must dedupe.
+	// Commentary record linked twice (addresses + relates_to) — must dedupe.
 	note, err := CreateThing(conn, CreateParams{
-		Title:   "why?",
-		Type:    ThingTypeNote,
-		Subtype: SubtypeQuestion,
+		Title: "observed friction",
+		Type:  ThingTypeCommentary,
 	})
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, note.ID, plan.ID, CreateEdgeParams{Type: "addresses"})
@@ -51,11 +51,10 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	_, err = CreateEdge(conn, note.ID, plan.ID, CreateEdgeParams{Type: "relates_to"})
 	require.NoError(t, err)
 
-	// Decision note linked via child_of, created at done with a message.
+	// Decision record linked via child_of, created at done with a message.
 	decision, err := CreateThing(conn, CreateParams{
 		Title:   "chose X",
-		Type:    ThingTypeNote,
-		Subtype: SubtypeDecision,
+		Type:    ThingTypeDecision,
 		Message: "rationale",
 	})
 	require.NoError(t, err)
@@ -83,19 +82,19 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	for _, e := range noteEntries {
 		noteIDs[e.ID]++
 	}
-	assert.Equal(t, 1, noteIDs[note.ID], "question note must appear exactly once despite two edges")
-	assert.Equal(t, 1, noteIDs[decision.ID], "decision note must appear once")
-	assert.NotContains(t, noteIDs, task.ID, "non-note things must not surface as note rows")
+	assert.Equal(t, 1, noteIDs[note.ID], "commentary must appear exactly once despite two edges")
+	assert.Equal(t, 1, noteIDs[decision.ID], "decision must appear once")
+	assert.NotContains(t, noteIDs, task.ID, "non-record things must not surface as record rows")
 
 	byID := map[string]LogEntry{}
 	for _, e := range noteEntries {
 		byID[e.ID] = e
 	}
-	assert.Equal(t, SubtypeDecision, byID[decision.ID].NoteSubtype)
+	assert.Equal(t, ThingTypeDecision, byID[decision.ID].NoteType)
 	assert.Equal(t, "done", byID[decision.ID].NoteStatus)
 	assert.Equal(t, "rationale", byID[decision.ID].Message)
-	assert.Equal(t, SubtypeQuestion, byID[note.ID].NoteSubtype)
-	assert.Equal(t, "observed", byID[note.ID].NoteStatus)
+	assert.Equal(t, ThingTypeCommentary, byID[note.ID].NoteType)
+	assert.Equal(t, "done", byID[note.ID].NoteStatus)
 
 	var ops []string
 	linkCount := 0
@@ -121,12 +120,11 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 func TestGetLogNoteDirectionAgnostic(t *testing.T) {
 	_, conn := connForTest(t)
 
-	plan, err := CreateThing(conn, CreateParams{Title: "P", Type: ThingTypePlan})
+	plan, err := CreateThing(conn, CreateParams{Title: "P", Type: ThingTypeWork, Subtype: "plan"})
 	require.NoError(t, err)
 	note, err := CreateThing(conn, CreateParams{
-		Title:   "n",
-		Type:    ThingTypeNote,
-		Subtype: SubtypeQuestion,
+		Title: "n",
+		Type:  ThingTypeDecision,
 	})
 	require.NoError(t, err)
 
@@ -141,5 +139,5 @@ func TestGetLogNoteDirectionAgnostic(t *testing.T) {
 			got = true
 		}
 	}
-	assert.True(t, got, "note linked plan→note should surface in log")
+	assert.True(t, got, "record linked plan→record should surface in log")
 }

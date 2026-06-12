@@ -134,12 +134,17 @@ var terminalStatuses = []string{"done", "canceled"}
 
 func isTerminalStatus(s string) bool { return slices.Contains(terminalStatuses, s) }
 
-// validateTerminalMessage enforces "message required when status is being
-// set to a terminal value." Called from CreateThing (status always present)
-// and from UpdateThing only when p.Status is explicitly supplied — so a
-// title-fix on an already-done thing does not need a fresh message.
-// Whitespace-only messages count as empty.
-func validateTerminalMessage(status, message string) error {
+// validateTerminalMessage enforces "message required when work is being
+// landed at a terminal value." The rule is scoped to type=work: records
+// (decision, commentary) are created at done/canceled with no message, since
+// the body *is* the record and a separate message would be double-entry.
+// Called from CreateThing (status always present) and from UpdateThing only
+// when p.Status is explicitly supplied — so a title-fix on an already-done
+// thing does not need a fresh message. Whitespace-only messages count as empty.
+func validateTerminalMessage(thingType, status, message string) error {
+	if isRecordType(thingType) {
+		return nil
+	}
 	if !isTerminalStatus(status) {
 		return nil
 	}
@@ -162,72 +167,118 @@ func validateStatus(s string) error {
 	return nil
 }
 
-// Thing type enum. Declaration order is the canonical order used in
-// validation error messages.
+// Thing type enum — the collapsed taxonomy. Declaration order is the canonical
+// order used in validation error messages.
+//
+//	work       — the thing-to-be-done. Carries status, outcome, conditions,
+//	             edges, and an optional free-form subtype reading aid.
+//	decision   — an explicit choice that constrains forward action. A record:
+//	             created at status=done, no outcome, body is the record.
+//	commentary — describes past/present state (wins, friction, observations).
+//	             A record, never work, never picked up.
 const (
-	ThingTypeIssue = "issue"
-	ThingTypePlan  = "plan"
-	ThingTypeTask  = "task"
-	ThingTypeNote  = "note"
+	ThingTypeWork       = "work"
+	ThingTypeDecision   = "decision"
+	ThingTypeCommentary = "commentary"
 )
 
-var validThingTypes = []string{ThingTypeIssue, ThingTypePlan, ThingTypeTask, ThingTypeNote}
+var validThingTypes = []string{ThingTypeWork, ThingTypeDecision, ThingTypeCommentary}
 
 // validThingTypesMsg renders the enum for error messages with an Oxford "or".
 var validThingTypesMsg = oxfordOr(validThingTypes)
 
+// legacyThingTypes are the pre-collapse type values. They're rejected with a
+// migration hint rather than the generic "invalid value" message so an agent
+// (or a stale skill) hitting the old vocabulary learns where it went.
+var legacyTypeMigration = map[string]string{
+	"issue": "work (subtype \"issue\")",
+	"plan":  "work (subtype \"plan\")",
+	"task":  "work",
+	"note":  "work (subtype \"question\") or decision",
+}
+
 func validateType(s string) error {
-	if !slices.Contains(validThingTypes, s) {
+	if slices.Contains(validThingTypes, s) {
+		return nil
+	}
+	if hint, ok := legacyTypeMigration[s]; ok {
 		return &ValidationError{
 			Field:   "type",
-			Message: fmt.Sprintf("invalid value %q (must be %s)", s, validThingTypesMsg),
+			Message: fmt.Sprintf("type %q was removed in the type collapse; use %s (valid types: %s)", s, hint, validThingTypesMsg),
+		}
+	}
+	return &ValidationError{
+		Field:   "type",
+		Message: fmt.Sprintf("invalid value %q (must be %s)", s, validThingTypesMsg),
+	}
+}
+
+// isRecordType reports whether a type is a record (decision or commentary)
+// rather than work. Records are created at a terminal status, carry no
+// outcome, and never enter the progression — the body is the record. The
+// terminal-message rule and the outcome gate both branch on this.
+func isRecordType(thingType string) bool {
+	return thingType == ThingTypeDecision || thingType == ThingTypeCommentary
+}
+
+// validateSubtype enforces the post-collapse subtype rule: subtype is a
+// free-form reading aid (issue, plan, bug, idea, milestone, question, …)
+// carried only by type=work. It has zero system behavior, so there's no
+// allowlist — any non-blank string is accepted. Records (decision, commentary)
+// carry no subtype: their identity is the top-level type.
+func validateSubtype(thingType, subtype string) error {
+	if subtype == "" {
+		return nil
+	}
+	if thingType != ThingTypeWork {
+		return &ValidationError{
+			Field:   "subtype",
+			Message: fmt.Sprintf("type %q does not accept a subtype", thingType),
+		}
+	}
+	if strings.TrimSpace(subtype) == "" {
+		return &ValidationError{
+			Field:   "subtype",
+			Message: "must not be blank",
 		}
 	}
 	return nil
 }
 
-// Subtype enum values. Subtype is the per-type discriminator on `things`.
-// Notes (type=note) carry one driving their lifecycle: questions are small work
-// items (outcome "answer recorded") that progress through the standard status
-// arc; decisions are immutable records created at status=done. issue, plan,
-// task have no subtype today.
-const (
-	SubtypeQuestion = "question"
-	SubtypeDecision = "decision"
-)
-
-// subtypesByType maps a top-level type to its compiled allowlist of subtypes.
-// Types with no entry (or an empty slice) accept no subtype: a non-empty
-// subtype on such a row is a ValidationError. Types with a non-empty entry
-// require subtype to be one of the listed values.
-var subtypesByType = map[string][]string{
-	ThingTypeNote: {SubtypeQuestion, SubtypeDecision},
-}
-
-// validateSubtype enforces the per-type allowlist. Called against the merged
-// (type, subtype) pair after applying any update — same shape as how status
-// validation runs in UpdateThing.
-func validateSubtype(thingType, subtype string) error {
-	allowed := subtypesByType[thingType]
-	if len(allowed) == 0 {
-		if subtype != "" {
-			return &ValidationError{
-				Field:   "subtype",
-				Message: fmt.Sprintf("type %q does not accept a subtype", thingType),
-			}
-		}
+// validateRecordFields rejects work-lifecycle fields on record types. A
+// decision or commentary carries no outcome and no conditions — the body is
+// the record, and a separate success-criteria field would be meaningless. Work
+// is unconstrained here; its outcome is governed by the planned-gate instead.
+func validateRecordFields(thingType, outcome, conditions string) error {
+	if !isRecordType(thingType) {
 		return nil
 	}
-	if subtype == "" {
+	if strings.TrimSpace(outcome) != "" {
 		return &ValidationError{
-			Field:   "subtype",
-			Message: fmt.Sprintf("required for type %q: must be %s", thingType, oxfordOr(allowed)),
+			Field:   "outcome",
+			Message: fmt.Sprintf("type %q is a record and carries no outcome", thingType),
 		}
 	}
-	if !slices.Contains(allowed, subtype) {
+	if strings.TrimSpace(conditions) != "" {
 		return &ValidationError{
-			Field:   "subtype",
-			Message: fmt.Sprintf("invalid value %q for type %q (must be %s)", subtype, thingType, oxfordOr(allowed)),
+			Field:   "conditions",
+			Message: fmt.Sprintf("type %q is a record and carries no conditions", thingType),
+		}
+	}
+	return nil
+}
+
+// validateRecordStatus enforces that records rest only at a terminal status:
+// done (the record is written) or canceled (retraction). They never walk the
+// progression. Work is unconstrained by this check.
+func validateRecordStatus(thingType, status string) error {
+	if !isRecordType(thingType) {
+		return nil
+	}
+	if !isTerminalStatus(status) {
+		return &ValidationError{
+			Field:   "status",
+			Message: fmt.Sprintf("type %q is a record: must be at status done (or canceled for retraction), not %q", thingType, status),
 		}
 	}
 	return nil
@@ -403,10 +454,11 @@ func ParseMS(s string) (int64, error) {
 	return t.UnixMilli(), nil
 }
 
-// CreateThing inserts a new thing. Status defaults to "observed" (captured, no
-// commitment, no outcome required). Type is required (issue|plan|task|note);
-// supplying type inside properties is rejected — the top-level field is
-// canonical.
+// CreateThing inserts a new thing. Status defaults to "observed" for work
+// (captured, no commitment, no outcome required) and to "done" for records
+// (decision, commentary — complete the moment they're written). Type is
+// required (work|decision|commentary); supplying type inside properties is
+// rejected — the top-level field is canonical.
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if p.Title == "" {
 		return Thing{}, &ValidationError{Field: "title", Message: "required"}
@@ -430,7 +482,8 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 
 	status := p.Status
 	switch {
-	case status == "" && p.Subtype == SubtypeDecision:
+	case status == "" && isRecordType(p.Type):
+		// Records are complete the moment they're written: default to done.
 		status = "done"
 	case status == "":
 		status = "observed"
@@ -438,14 +491,14 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		if err := validateStatus(status); err != nil {
 			return Thing{}, err
 		}
-		if p.Subtype == SubtypeDecision && status != "done" {
-			return Thing{}, &ValidationError{
-				Field:   "status",
-				Message: "subtype=decision notes must be created at status=done",
-			}
+		if err := validateRecordStatus(p.Type, status); err != nil {
+			return Thing{}, err
 		}
 	}
-	if err := validateTerminalMessage(status, p.Message); err != nil {
+	if err := validateRecordFields(p.Type, p.Outcome, p.Conditions); err != nil {
+		return Thing{}, err
+	}
+	if err := validateTerminalMessage(p.Type, status, p.Message); err != nil {
 		return Thing{}, err
 	}
 	if err := validateOutcomeGate(status, p.Outcome); err != nil {
@@ -707,9 +760,9 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		if err := validateStatus(*p.Status); err != nil {
 			return Thing{}, err
 		}
-		if err := validateTerminalMessage(*p.Status, p.Message); err != nil {
-			return Thing{}, err
-		}
+		// Terminal-message validation needs the resulting type (the rule is
+		// scoped to work), which isn't known until we load `before` inside the
+		// transaction — see below.
 	}
 
 	if p.Type != nil {
@@ -744,10 +797,29 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		if p.Status != nil {
 			resultStatus = *p.Status
 		}
-		if resultSubtype == SubtypeDecision && resultStatus != "done" {
-			return &ValidationError{
-				Field:   "status",
-				Message: "subtype=decision notes must be at status=done",
+		// Records (decision, commentary) rest only at a terminal status and
+		// carry no outcome/conditions. Enforced against the merged result so a
+		// type change into a record validates the same as a fresh create.
+		if err := validateRecordStatus(resultType, resultStatus); err != nil {
+			return err
+		}
+		resultOutcome := before.Outcome
+		if p.Outcome != nil {
+			resultOutcome = *p.Outcome
+		}
+		resultConditions := before.Conditions
+		if p.Conditions != nil {
+			resultConditions = *p.Conditions
+		}
+		if err := validateRecordFields(resultType, resultOutcome, resultConditions); err != nil {
+			return err
+		}
+		// Terminal-message rule, scoped to work: only fires when this update
+		// supplies a status (a title-fix on an already-done thing needs no
+		// fresh message) and the resulting type is work.
+		if p.Status != nil {
+			if err := validateTerminalMessage(resultType, resultStatus, p.Message); err != nil {
+				return err
 			}
 		}
 		// Outcome gate: a thing may not rest in a post-observed status without
@@ -756,10 +828,6 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		// not retroactively blocked — the gate is on transitions, not a stored
 		// invariant swept over every write.
 		if p.Status != nil || p.Outcome != nil {
-			resultOutcome := before.Outcome
-			if p.Outcome != nil {
-				resultOutcome = *p.Outcome
-			}
 			if err := validateOutcomeGate(resultStatus, resultOutcome); err != nil {
 				return err
 			}

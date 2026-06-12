@@ -66,7 +66,7 @@ func TestReadyPlanWithNoReadyDescendantsDoesNotAppear(t *testing.T) {
 	// A plan that is itself non-actionable (observed — no outcome) and has no
 	// actionable descendant has no business in ready.
 	_, conn := connForTest(t)
-	plan, err := CreateThing(conn, CreateParams{Type: ThingTypePlan, Title: "p", Body: "body"})
+	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Subtype: "plan", Title: "p", Body: "body"})
 	if err != nil {
 		t.Fatalf("create observed plan: %v", err)
 	}
@@ -413,17 +413,14 @@ func TestReadyScopeExcludesRoot(t *testing.T) {
 }
 
 func TestReadyDecisionNoteExcluded(t *testing.T) {
-	// A decision note is created at status=done; it must never appear in
+	// A decision is a record created at status=done; it must never appear in
 	// ready output even if linked into actionable subtrees.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "plan body")
 	decision, err := CreateThing(conn, CreateParams{
-		Type:    ThingTypeNote,
-		Title:   "decided X",
-		Body:    "we picked X",
-		Status:  "done",
-		Subtype: SubtypeDecision,
-		Message: "decision recorded",
+		Type:  ThingTypeDecision,
+		Title: "decided X",
+		Body:  "we picked X",
 	})
 	if err != nil {
 		t.Fatalf("create decision: %v", err)
@@ -446,10 +443,10 @@ func TestReadyOpenQuestionIncluded(t *testing.T) {
 	// planned it appears in ready output.
 	_, conn := connForTest(t)
 	q, err := CreateThing(conn, CreateParams{
-		Type:    ThingTypeNote,
+		Type:    ThingTypeWork,
+		Subtype: "question",
 		Title:   "what about Y?",
 		Body:    "open question awaiting answer",
-		Subtype: SubtypeQuestion,
 		Status:  "planned",
 		Outcome: "answer recorded",
 	})
@@ -487,7 +484,7 @@ func TestReadyObservedPlanSurfacesViaChild(t *testing.T) {
 	// parent doesn't collapse it. Replaces the retired "unscoped plan" case:
 	// body-emptiness no longer drives a derived state; status does.
 	_, conn := connForTest(t)
-	plan, err := CreateThing(conn, CreateParams{Type: ThingTypePlan, Title: "p", Body: "body"})
+	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Subtype: "plan", Title: "p", Body: "body"})
 	if err != nil {
 		t.Fatalf("create observed plan: %v", err)
 	}
@@ -530,7 +527,7 @@ func TestReadyObservedAloneDoesNotAppear(t *testing.T) {
 	// An observed task (no outcome) with no children has neither own-readiness
 	// nor descendant-readiness, so it must not appear.
 	_, conn := connForTest(t)
-	stub, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: "stub"})
+	stub, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "stub"})
 	if err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}

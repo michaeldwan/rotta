@@ -1,51 +1,67 @@
-# Subtype validation and lifecycle rules for type=note.
+# Records (decision, commentary) and free-form subtypes on work.
 
 env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
 
-# --- Create-side rules ---
+# --- Subtype: free-form reading aid on work, no allowlist ---
 
-# type=note without subtype is rejected.
-! things new --body '{"title":"n","type":"note"}'
+# Any non-blank subtype is accepted on work.
+things new --body '{"title":"q","type":"work","subtype":"question"}'
+stdout '"subtype":"question"'
+things new --body '{"title":"b","type":"work","subtype":"bug"}'
+stdout '"subtype":"bug"'
+things new --body '{"title":"m","type":"work","subtype":"milestone"}'
+stdout '"subtype":"milestone"'
+
+# A blank/whitespace subtype is rejected.
+! things new --body '{"title":"x","type":"work","subtype":"   "}'
 stdout '"field":"subtype"'
-stdout 'must be question or decision'
 
-# Invalid subtype value is rejected.
-! things new --body '{"title":"n","type":"note","subtype":"frob"}'
+# Records carry no subtype.
+! things new --body '{"title":"d","type":"decision","subtype":"bug"}'
 stdout '"field":"subtype"'
+stdout 'decision'
 
-# Non-note types must not carry a subtype.
-! things new --body '{"title":"x","type":"task","subtype":"bug"}'
-stdout '"field":"subtype"'
-stdout 'task'
-
-# Supplying kind via properties is rejected — kind moved to top-level subtype.
-! things new --body '{"title":"n","type":"note","properties":{"kind":"question"}}'
+# Supplying kind via properties is rejected — kind is gone.
+! things new --body '{"title":"q","type":"work","properties":{"kind":"question"}}'
 stdout '"field":"properties.kind"'
 stdout 'subtype'
 
-# A question note lands at status=observed by default.
-things-id Q new --body '{"title":"why?","type":"note","subtype":"question"}'
+# --- Records: created at status=done, no message required ---
+
+# A decision with no status defaults to status=done; no message needed.
+things-id D new --body '{"title":"d","type":"decision","body":"we picked X"}'
+things show $D
+stdout '"status":"done"'
+stdout '"type":"decision"'
+
+# Commentary likewise defaults to done, no message.
+things-id C new --body '{"title":"c","type":"commentary","body":"wasted four turns"}'
+things show $C
+stdout '"status":"done"'
+stdout '"type":"commentary"'
+
+# canceled is available for retraction; still no message required.
+things new --body '{"title":"retracted","type":"decision","status":"canceled"}'
+stdout '"status":"canceled"'
+
+# A record created at a non-terminal status is rejected (it never progresses).
+! things new --body '{"title":"d2","type":"decision","status":"active","outcome":"o"}'
+stdout '"field":"status"'
+stdout 'record'
+
+# A record carrying an outcome is rejected — the body is the record.
+! things new --body '{"title":"d3","type":"decision","outcome":"nope"}'
+stdout '"field":"outcome"'
+stdout 'record'
+
+# --- Question lifecycle: a question is work (observed → planned → submitted → done) ---
+
+things-id Q new --body '{"title":"why?","type":"work","subtype":"question"}'
 things show $Q
 stdout '"status":"observed"'
 stdout '"subtype":"question"'
-
-# A decision note with no status defaults to status=done and requires a message.
-! things new --body '{"title":"d","type":"note","subtype":"decision"}'
-stdout '"field":"message"'
-
-# Decision with --message succeeds and lands at done.
-things-id D new --body '{"title":"d","type":"note","subtype":"decision"}' --message 'chose X'
-things show $D
-stdout '"status":"done"'
-stdout '"subtype":"decision"'
-
-# Decision created with an explicit non-done status is rejected.
-! things new --body '{"title":"d2","type":"note","status":"active","subtype":"decision"}'
-stdout 'decision'
-
-# --- Question lifecycle: observed → planned → submitted → done ---
 
 things update $Q --body '{"status":"planned","outcome":"answer recorded"}'
 stdout '"status":"planned"'
@@ -58,22 +74,23 @@ stdout '"status":"done"'
 
 # --- Update-side rules ---
 
-# Setting subtype to a bogus value on an existing note is rejected.
-things-id Q2 new --body '{"title":"q2","type":"note","subtype":"question"}'
-! things update $Q2 --body '{"subtype":"frob"}'
-stdout '"field":"subtype"'
+# A work subtype is free-form: relabeling to any non-blank string succeeds.
+things-id Q2 new --body '{"title":"q2","type":"work","subtype":"question"}'
+things update $Q2 --body '{"subtype":"spike"}'
+stdout '"subtype":"spike"'
 
-# Promoting a task to a note requires subtype in the same update.
-things-id T new --body '{"title":"t","type":"task"}'
-! things update $T --body '{"type":"note"}'
+# Promoting work to a record requires clearing the subtype and landing at a
+# terminal status in the same update.
+things-id T new --body '{"title":"t","type":"work","subtype":"bug"}'
+! things update $T --body '{"type":"decision"}'
 stdout '"field":"subtype"'
-things update $T --body '{"type":"note","subtype":"question"}'
-stdout '"type":"note"'
+things update $T --body '{"type":"decision","subtype":"","status":"done"}'
+stdout '"type":"decision"'
 
 # Filter by subtype routes through the column.
 things list --filter '{"subtype":["question"]}'
 stdout '"subtype":"question"'
 
 # Filter by type also routes through the column.
-things list --filter '{"type":["note"]}'
-stdout '"type":"note"'
+things list --filter '{"type":["commentary"],"status":["done"]}'
+stdout '"type":"commentary"'
