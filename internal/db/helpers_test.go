@@ -25,7 +25,7 @@ func TestExecAndQueryRow(t *testing.T) {
 	// Insert a thing.
 	err := Exec(conn,
 		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-		"thing-1", "Test Thing", "A body", "open", int64(1735689600000), int64(1735689600000),
+		"thing-1", "Test Thing", "A body", "observed", int64(1735689600000), int64(1735689600000),
 	)
 	if err != nil {
 		t.Fatalf("Exec INSERT: %v", err)
@@ -47,8 +47,8 @@ func TestExecAndQueryRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryRow: %v", err)
 	}
-	if id != "thing-1" || title != "Test Thing" || body != "A body" || status != "open" {
-		t.Errorf("got (%q, %q, %q, %q), want (thing-1, Test Thing, A body, open)", id, title, body, status)
+	if id != "thing-1" || title != "Test Thing" || body != "A body" || status != "observed" {
+		t.Errorf("got (%q, %q, %q, %q), want (thing-1, Test Thing, A body, observed)", id, title, body, status)
 	}
 }
 

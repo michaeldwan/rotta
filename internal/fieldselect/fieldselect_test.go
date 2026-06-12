@@ -48,7 +48,7 @@ func TestProject(t *testing.T) {
 		"id": "abc",
 		"title": "T",
 		"body": "B",
-		"status": "open",
+		"status": "observed",
 		"properties": {"priority": "high", "type": "task", "seq": 100},
 		"edges": {"outgoing": {"child_of": ["xyz"]}}
 	}`)

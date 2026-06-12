@@ -195,9 +195,9 @@ func TestMigration003PreservesRowCounts(t *testing.T) {
 		}
 	}
 	const tsMs = int64(1735689600000)
-	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'open', ?, ?, 'tester')",
+	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'observed', ?, ?, 'tester')",
 		"thing-a", "A", tsMs, tsMs)
-	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'open', ?, ?, 'tester')",
+	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'observed', ?, ?, 'tester')",
 		"thing-b", "B", tsMs, tsMs)
 	mustExec("INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, ?, ?, ?, 'tester')",
 		"thing-a", "priority", `"high"`, tsMs)

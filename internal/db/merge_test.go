@@ -74,7 +74,7 @@ func newMergeFixture(t *testing.T) *mergeFixture {
 func mergeInsertThing(t *testing.T, conn *sqlite.Conn, id, title string, updatedAt int64, updatedBy string) {
 	t.Helper()
 	err := sqlitex.ExecuteTransient(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'open', ?, ?, ?)",
+		"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'observed', ?, ?, ?)",
 		&sqlitex.ExecOptions{Args: []any{id, title, updatedAt, updatedAt, updatedBy}})
 	if err != nil {
 		t.Fatalf("insert thing %s: %v", id, err)
@@ -645,7 +645,7 @@ func TestMergeAddressesEdgeRoundTrip(t *testing.T) {
 func TestMergeCarriesOutcomeConditions(t *testing.T) {
 	fx := newMergeFixture(t)
 	err := sqlitex.ExecuteTransient(fx.remoteConn,
-		"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, outcome, conditions) VALUES (?, 'A', '', 'open', 'task', 1000, 1000, '01actor-r', ?, ?)",
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, outcome, conditions) VALUES (?, 'A', '', 'planned', 'task', 1000, 1000, '01actor-r', ?, ?)",
 		&sqlitex.ExecOptions{Args: []any{"01a", "tests pass", "no regressions"}})
 	require.NoError(t, err)
 

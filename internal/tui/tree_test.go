@@ -10,7 +10,7 @@ import (
 
 func mkNode(id, title string, children ...*db.TreeNode) *db.TreeNode {
 	return &db.TreeNode{
-		Thing:    db.Thing{ID: id, Title: title, Status: "open"},
+		Thing:    db.Thing{ID: id, Title: title, Status: "observed"},
 		Children: children,
 	}
 }

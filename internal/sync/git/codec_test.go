@@ -39,8 +39,8 @@ func populate(t *testing.T, d *db.DB) {
 		}
 	}
 	// Two things, one with a tombstoned property, one with a live edge.
-	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, 'Alpha', '', 'open', 1000, 1500, '01actor-a')", "01a")
-	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, 'Beta',  '', 'open', 1000, 1500, '01actor-a')", "01b")
+	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, 'Alpha', '', 'observed', 1000, 1500, '01actor-a')", "01a")
+	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, 'Beta',  '', 'observed', 1000, 1500, '01actor-a')", "01b")
 	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, 'priority', '"high"', 1500, '01actor-a', NULL, NULL)`, "01a")
 	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, 'seq',      '1',       1500, '01actor-a', 2000, '01actor-b')`, "01b")
 	exec("INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, ?, 'blocks', NULL, 1500, '01actor-a', 1500, '01actor-a', NULL, NULL)", "01a", "01b")
@@ -168,8 +168,8 @@ func TestCodecSubtypeRoundTrip(t *testing.T) {
 			t.Fatalf("exec %q: %v", q, err)
 		}
 	}
-	exec("INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES ('01n', 'q?', '', 'open', 'note', 'question', 1000, 1500, '01actor-a')")
-	exec("INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES ('01t', 't',  '', 'open', 'task', NULL,       1000, 1500, '01actor-a')")
+	exec("INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES ('01n', 'q?', '', 'observed', 'note', 'question', 1000, 1500, '01actor-a')")
+	exec("INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES ('01t', 't',  '', 'observed', 'task', NULL,       1000, 1500, '01actor-a')")
 	src.Put(conn)
 
 	files, err := Export(context.Background(), src, "01actor-a", "2026-05-15T20:00:00.000Z")
@@ -225,8 +225,8 @@ func TestCodecOutcomeConditionsRoundTrip(t *testing.T) {
 			t.Fatalf("exec %q: %v", q, err)
 		}
 	}
-	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, outcome, conditions) VALUES ('01a', 'a', '', 'open', 'task', 1000, 1500, '01actor-a', 'tests pass', 'no regressions')")
-	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('01b', 'b', '', 'open', 'task', 1000, 1500, '01actor-a')")
+	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, outcome, conditions) VALUES ('01a', 'a', '', 'planned', 'task', 1000, 1500, '01actor-a', 'tests pass', 'no regressions')")
+	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('01b', 'b', '', 'observed', 'task', 1000, 1500, '01actor-a')")
 	src.Put(conn)
 
 	files, err := Export(context.Background(), src, "01actor-a", "2026-05-15T20:00:00.000Z")

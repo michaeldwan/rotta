@@ -22,7 +22,7 @@ func TestDetailRendersTitleAndBody(t *testing.T) {
 	p.SetData(db.Thing{
 		ID:     "abc123",
 		Title:  "My ticket",
-		Status: "open",
+		Status: "observed",
 		Body:   "Some **markdown** body.",
 	}, nil)
 	out := p.View()
@@ -41,7 +41,7 @@ func TestDetailRendersInherits(t *testing.T) {
 	p := NewDetailPanel(DefaultStyles())
 	p.SetSize(80, 80)
 	plan := db.Thing{ID: "plan-id-xx", Title: "Plan: TUI"}
-	p.SetData(db.Thing{ID: "child", Title: "Subtask", Status: "open", Body: "x"},
+	p.SetData(db.Thing{ID: "child", Title: "Subtask", Status: "observed", Body: "x"},
 		[]db.Thing{plan})
 	out := p.View()
 	if !strings.Contains(out, "Inherits from") {
@@ -56,9 +56,9 @@ func TestDetailRendersEdges(t *testing.T) {
 	p := NewDetailPanel(DefaultStyles())
 	p.SetSize(80, 80)
 	thing := db.Thing{
-		ID: "t", Title: "T", Status: "open", Body: "x",
+		ID: "t", Title: "T", Status: "observed", Body: "x",
 		Edges: &db.EdgesByDirection{
-			Outgoing: map[string][]db.EdgeRef{"blocks": {{ID: "target-id-1", Title: "Blocked Thing", Status: "open"}}},
+			Outgoing: map[string][]db.EdgeRef{"blocks": {{ID: "target-id-1", Title: "Blocked Thing", Status: "observed"}}},
 		},
 	}
 	p.SetData(thing, nil)
@@ -75,7 +75,7 @@ func TestDetailTruncatesAtHeight(t *testing.T) {
 	p := NewDetailPanel(DefaultStyles())
 	p.SetSize(80, 6)
 	long := strings.Repeat("line of body content\n", 50)
-	p.SetData(db.Thing{ID: "x", Title: "T", Status: "open", Body: long}, nil)
+	p.SetData(db.Thing{ID: "x", Title: "T", Status: "observed", Body: long}, nil)
 	out := p.View()
 	if !strings.Contains(out, "truncated") {
 		t.Errorf("expected truncation indicator: %q", out)
