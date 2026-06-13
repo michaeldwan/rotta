@@ -476,7 +476,7 @@ Start small. Add when earned.
 
 ### Top-level fields (compiled)
 
-- `type` — compiled enum: `work | decision | commentary`. Behavior comes from status and edges, not type. Set at create as a top-level field; `properties.type` at create is rejected, and the old `issue|plan|task|note` values are rejected with a migration hint. `list` filters route through the top-level `type` field (`{"type":["work"]}`).
+- `type` — compiled enum: `work | decision | commentary`. Behavior comes from status and edges, not type. The create surface is **work-only**: `things new` and `apply` op=new accept `type` optionally (defaulting to `work`) and reject the record types `decision`/`commentary` with a hint to `things comment` — the one capture surface for a note (stored internally as a `commentary` row). Records also still arrive via an `update`-time type change. `properties.type` at create is rejected, and the old `issue|plan|task|note` values get a migration hint. `list` filters route through the top-level `type` field (`{"type":["work"]}`). (The decision/commentary type split is a deferred internals cleanup; the user-facing noun is "comment".)
 - `status` — compiled enum: `observed | planned | active | submitted | done | canceled`. Two gates: advancing to any post-`observed` status (`planned`/`active`/`submitted`) requires a non-empty `outcome`; terminal transitions (`done`/`canceled`) require a message.
 
 ### Property keys (built-in)

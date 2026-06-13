@@ -40,13 +40,20 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 	defer database.Put(conn)
 
 	// Resolve positional targets to full ids once, before the stream — a bad
-	// prefix should fail the whole call, not stream a per-line envelope.
+	// prefix should fail the whole call, not stream a per-line envelope. Dedup
+	// resolved ids: two prefixes can name the same thing (`01ab 01abcd`), and a
+	// repeated relates_to would otherwise fail the whole transaction.
 	targets := make([]string, 0, len(c.IDs))
+	seen := make(map[string]bool, len(c.IDs))
 	for _, raw := range c.IDs {
 		t, err := db.GetThingByPrefix(conn, raw)
 		if err != nil {
 			return err
 		}
+		if seen[t.ID] {
+			continue
+		}
+		seen[t.ID] = true
 		targets = append(targets, t.ID)
 	}
 
@@ -75,19 +82,8 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 		}
 
 		params := db.CreateParams{Title: line.Title, Body: line.Body, Properties: line.Properties}
-		if params.Properties == nil {
-			params.Properties = make(map[string]json.RawMessage, len(prov)+1)
-		}
-		for k, v := range prov {
-			if _, set := params.Properties[k]; !set {
-				params.Properties[k] = v
-			}
-		}
-		if _, set := params.Properties["scope"]; !set {
-			if resolveErr != nil {
-				return writeLineError(enc, resolveErr, raw)
-			}
-			params.Properties["scope"], _ = json.Marshal([]string{resolved.Project})
+		if err := stampProvenanceScope(&params, prov, resolved, resolveErr); err != nil {
+			return writeLineError(enc, err, raw)
 		}
 
 		thing, err := db.CreateComment(conn, params, lineTargets)

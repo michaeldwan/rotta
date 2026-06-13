@@ -38,6 +38,11 @@ stdout 'applies to both'
 things show $B --fields inherited_context
 stdout 'applies to both'
 
+# Repeated/aliased target ids dedup — one relates_to, not a duplicate-edge
+# rollback that would lose the whole comment.
+things comment $A $A --body '{"body":"deduped"}'
+stdout '"type":"commentary"'
+
 # Floating comment: no targets, lives in scope.
 things comment --body '{"body":"a process note with no home"}'
 stdout '"type":"commentary"'

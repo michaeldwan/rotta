@@ -202,21 +202,8 @@ func (a *applier) applyNew(line applyNewOp) (any, error) {
 	}
 
 	params := line.CreateParams
-	if params.Properties == nil {
-		params.Properties = make(map[string]json.RawMessage, len(a.prov)+1)
-	}
-	for k, v := range a.prov {
-		if _, set := params.Properties[k]; !set {
-			params.Properties[k] = v
-		}
-	}
-	// Stamp the resolved project unless the op carries an explicit scope. An
-	// unresolved project is a loud failure, never a guess — same rule as `new`.
-	if _, set := params.Properties["scope"]; !set {
-		if a.resolveErr != nil {
-			return nil, a.resolveErr
-		}
-		params.Properties["scope"], _ = json.Marshal([]string{a.resolved.Project})
+	if err := stampProvenanceScope(&params, a.prov, a.resolved, a.resolveErr); err != nil {
+		return nil, err
 	}
 
 	thing, err := db.CreateThing(a.conn, params)

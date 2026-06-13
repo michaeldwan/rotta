@@ -22,10 +22,13 @@ func connForTest(t *testing.T) (*DB, *sqlite.Conn) {
 // createRecord builds a record row (decision or commentary) for tests. The
 // public create surface, CreateThing, no longer accepts record types — they're
 // captured via `things comment` (CreateComment) or arrive via the update path —
-// so record-rule unit tests reach the shared worker directly. It still runs
-// every record validator (status, outcome, subtype), so a caller can pass an
-// invalid combination and assert the rejection.
+// so record-rule unit tests reach the shared worker directly. Records default
+// to done (complete the moment written); a caller may still pass an explicit
+// status (e.g. canceled, or an invalid one) to assert the rejection.
 func createRecord(conn *sqlite.Conn, p CreateParams) (Thing, error) {
+	if p.Status == "" {
+		p.Status = "done"
+	}
 	return createThing(conn, p, true)
 }
 

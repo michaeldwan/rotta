@@ -63,7 +63,7 @@ func GetInheritedComments(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 		JOIN things t ON t.id = e.source_id
 		WHERE t.type IN (?, ?)
 		GROUP BY t.id
-		ORDER BY MIN(ch.depth), t.created_at`,
+		ORDER BY MIN(ch.depth), t.created_at, t.id`,
 		func(stmt *sqlite.Stmt) error {
 			comments = append(comments, scanThing(stmt))
 			return nil

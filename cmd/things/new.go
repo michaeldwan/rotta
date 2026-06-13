@@ -37,22 +37,8 @@ func (c *NewCmd) Run(ctx context.Context, database *db.DB) error {
 			return writeLineError(enc, err, raw)
 		}
 		params.Message = msg
-		if params.Properties == nil {
-			params.Properties = make(map[string]json.RawMessage, len(prov)+1)
-		}
-		for k, v := range prov {
-			if _, set := params.Properties[k]; !set {
-				params.Properties[k] = v
-			}
-		}
-		// Stamp the resolved project into scope, replacing raw-provenance
-		// guessing. A caller-supplied scope always wins; absent one, an
-		// unresolved project is a loud per-line failure, never a guess.
-		if _, set := params.Properties["scope"]; !set {
-			if resolveErr != nil {
-				return writeLineError(enc, resolveErr, raw)
-			}
-			params.Properties["scope"], _ = json.Marshal([]string{resolved.Project})
+		if err := stampProvenanceScope(&params, prov, resolved, resolveErr); err != nil {
+			return writeLineError(enc, err, raw)
 		}
 		thing, err := db.CreateThing(conn, params)
 		if err != nil {

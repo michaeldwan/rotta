@@ -530,14 +530,13 @@ func createThing(conn *sqlite.Conn, p CreateParams, requireTitle bool) (Thing, e
 		return Thing{}, err
 	}
 
+	// Status defaults to observed (captured, no commitment). Records never reach
+	// this worker with an empty status — CreateThing rejects record types and
+	// CreateComment sets done explicitly — so there is no record default here.
 	status := p.Status
-	switch {
-	case status == "" && isRecordType(p.Type):
-		// Records are complete the moment they're written: default to done.
-		status = "done"
-	case status == "":
+	if status == "" {
 		status = "observed"
-	default:
+	} else {
 		if err := validateStatus(status); err != nil {
 			return Thing{}, err
 		}
