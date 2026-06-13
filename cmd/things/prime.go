@@ -90,6 +90,15 @@ Status carries the progression (work only):
   only — on both update transitions and direct creates at terminal status).
   Optional companion: "conditions" (success constraints, scales with size).
 
+  Done is a fresh-eyes gate, not a human gate: work lands done only once its
+  conditions are walked against the artifact and each holds — by fresh eyes (a
+  subagent or separate session, never the context that did the work), and that
+  walk IS the done message. A human-only condition (e.g. approval) halts it and
+  engages the user; otherwise the loop never blocks on human attention, which
+  owns direction-setting alone. Handoff is a pointer — a branch and an id: the
+  done/submitted message tells the story, the thing carries the context the next
+  agent needs; if a handoff needs explaining prose, the thing is defective.
+
   Evidence is work that never declares an outcome: a bug report or observation
   that motivates work without committing anyone. It can't reach planned, so it
   never appears in ready — no flag, the outcome gate does it. It closes when all

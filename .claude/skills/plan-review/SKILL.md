@@ -51,7 +51,7 @@ Do not file tickets, do not modify the plan. The author owns the response.
 - [ ] **Scope explicit.** "v1 scope" or equivalent — bulleted list of what ships.
 - [ ] **Out-of-scope / fast-follows.** Either marked as such or absent because nothing applies. Fast-follows are filed as real `things` with `blocks` edges, not described in prose.
 - [ ] **Deferred items.** Filed as `type=work subtype=idea` with `relates_to` edges, not described in prose.
-- [ ] **Success criteria numbered and observable.** Each one is something you can demonstrate. "I can do X and Y works" beats "X is robust" or "X is performant."
+- [ ] **Success criteria present, numbered, and walkable.** They live in the plan's `conditions` field (not only body prose), and each one is independently checkable by an agent with the artifact in front of it — mechanically (a command, a file, a passing test) or explicitly human-checkable (e.g. "the user approves the copy"). Absent conditions, or a condition no one can walk ("X is robust", "the schema is good"), is a **blocker** — the closing fresh-eyes walk has nothing to verify against. "I can do X and Y works" beats "X is robust" or "X is performant."
 - [ ] **Canonical design pointer if applicable.** If a design doc exists, the plan body points at it instead of duplicating shape and rationale.
 - [ ] **No unresolved decisions in prose.** Search for `probably`, `TBD`, `we'll see`, `maybe`, `etc.`, `?`, `should we`. Each hit is a spec bug — either resolve or mark explicitly as an open design question with an owner.
 
@@ -61,7 +61,7 @@ Do not file tickets, do not modify the plan. The author owns the response.
 - [ ] **Motivation.** Why this task, how it fits the plan. One or two sentences. (Inherited plan context covers the *plan's* motivation; this is the *task's*.)
 - [ ] **Reading list** for non-greenfield tasks. Paths the implementing agent should read first — existing code being extended, the migration being mirrored, the script being ported. Skip only when truly greenfield.
 - [ ] **Deliverables specific.** File paths, code sketches, interface signatures where the shape isn't obvious. Not full implementations.
-- [ ] **"Done when" criteria.** Observable, task-specific. Not the plan-level criteria. An agent should be able to read this and know what proves the task complete.
+- [ ] **"Done when" criteria, walkable.** Observable, task-specific. Not the plan-level criteria. An agent should be able to read this and know what proves the task complete. For non-trivial tasks these belong in the child's `conditions` field, each independently walkable; flag absent or unwalkable conditions on a non-trivial task as a concern.
 - [ ] **Verification path.** Unit test, contract test, project-appropriate integration test, or explicit manual checklist. Tasks without verification can be claimed done without proof.
 - [ ] **No unresolved decisions.** Same `probably`/`TBD`/`etc.` scan as the plan body.
 

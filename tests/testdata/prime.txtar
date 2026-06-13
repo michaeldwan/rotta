@@ -36,6 +36,11 @@ stdout 'observed'
 stdout 'planned'
 stdout 'submitted'
 
+# Work-discipline rules: done is a fresh-eyes conditions walk, and handoff is a pointer.
+stdout 'fresh-eyes gate'
+stdout 'walk IS the done message'
+stdout 'Handoff is a pointer'
+
 # Derived fields and audit.
 stdout 'effective_status'
 stdout 'blocked'

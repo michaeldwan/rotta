@@ -34,7 +34,7 @@ Required sections, in this order:
 - **v1 scope.** Bulleted list of what ships in this plan.
 - **Out of scope but immediate fast-follow.** Refer to "the fast-follows" as a category; do **not** inline IDs or titles. The `blocks` edges are the reference. Filing them as real `things` (step 5) plus the edge is the structured truth — duplicating titles in prose rots and breaks under rename.
 - **Deferred.** Things explicitly punted. File each as `type=work subtype=idea` and link with `relates_to`. Same rule: edges, not prose references.
-- **Success criteria.** Numbered, observable. Each one is something you can demonstrate. "I can install X on a new machine and Y works" beats "X is robust."
+- **Success criteria.** Write these into the plan's `conditions` field, not just body prose — that is the checklist the closing fresh-eyes walk verifies against (see below). Numbered, observable, and **independently checkable**: each condition is something an agent with the artifact in front of it can walk on its own, either mechanically (a command to run, a file to inspect, a test that passes) or explicitly human-checkable (e.g. "the user approves the copy"). "I can install X on a new machine and Y works" beats "X is robust." A condition no one can walk is a spec bug.
 
 ### 3. Decompose into child tasks
 
@@ -43,7 +43,7 @@ Each child is `type=work`, `child_of` the plan. A well-scoped child has:
 - **Motivation.** Why this task exists and how it fits the plan. One or two sentences.
 - **Reading list.** Paths the implementing agent should read before starting. Existing code to extend, the migration to mirror, the script whose plumbing you're porting. Skip when the task is genuinely greenfield.
 - **Deliverables.** File paths, code sketches, interface signatures where useful. Not a full implementation, but enough that an agent isn't guessing at shape.
-- **Done when.** Observable acceptance criteria specific to this task. Not the plan-level criteria; *this task's*. "Migration runs cleanly against fixture DB, indexes exist, row count preserved" — not "the schema is good."
+- **Done when.** Observable acceptance criteria specific to this task. Not the plan-level criteria; *this task's*. "Migration runs cleanly against fixture DB, indexes exist, row count preserved" — not "the schema is good." For any non-trivial task, put these in the child's `conditions` field, each independently walkable, so the closing fresh-eyes walk has a checklist instead of prose to parse.
 - **Verification.** How to know it works — a unit test, a contract test, an integration test using whatever convention the project uses, a manual checklist. Tasks without a verification path are tasks an agent can claim done without proof.
 
 ### 4. Wire dependencies with `blocks` edges
@@ -60,8 +60,8 @@ things link <A> <B> --body '{"type": "blocks"}'
 
 ```
 things apply <<'JSON'
-{"op":"new","ref":"$p","title":"<plan>","type":"work","subtype":"plan","status":"planned","outcome":"<plan outcome>"}
-{"op":"new","ref":"$a","title":"<task A>","type":"work","status":"planned","outcome":"<A outcome>"}
+{"op":"new","ref":"$p","title":"<plan>","type":"work","subtype":"plan","status":"planned","outcome":"<plan outcome>","conditions":"1. <walkable criterion>. 2. <walkable criterion>."}
+{"op":"new","ref":"$a","title":"<task A>","type":"work","status":"planned","outcome":"<A outcome>","conditions":"1. <task-A criterion an agent can walk>."}
 {"op":"new","ref":"$b","title":"<task B>","type":"work","status":"planned","outcome":"<B outcome>"}
 {"op":"link","source":"$a","target":"$p","type":"child_of"}
 {"op":"link","source":"$b","target":"$p","type":"child_of"}

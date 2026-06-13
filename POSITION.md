@@ -70,8 +70,14 @@ be double-entry. They live in the same substrate — same table, same edges,
 same sync — because their identity in the graph is load-bearing (commentary
 spawns evidence via relates_to; decisions get superseded; decisions constrain
 multiple work items). Skill-layer expectation, not tool-enforced: a decision
-links to what it constrains; commentary may float free in its scope. Solo-operator contract: anyone transitions anything;
-the human is the confirmer for submitted → done.
+links to what it constrains; commentary may float free in its scope.
+Solo-operator contract: anyone transitions anything, but `done` is a fresh-eyes
+gate, not a human gate. Work lands `done` only after its conditions are walked
+against the artifact by fresh eyes — a subagent or a separate session, never the
+context that did the work — and that walk is the done message. A condition only
+a human can check (explicit approval) halts the walk and engages the user;
+approval is part of verification, not a separate gate. Otherwise the execution
+loop does not block on human attention, which owns direction-setting alone.
 
 **Fields.** `outcome` — the what ("user can sign up with email").
 `conditions` — constraints defining success; optional, scales with size. Body
