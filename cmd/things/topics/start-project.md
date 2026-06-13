@@ -13,9 +13,17 @@ ZERO-CONFIG: in a repo with an origin remote you need nothing — the remote IS 
 boundary. `things prime` shows the current resolution in its context block (the `project:`
 line). Run it to confirm where you are before filing.
 
-SETUP: `things setup` installs the agent-tool plugins that wire `things` into your harness.
-To override the boundary for a non-git directory or a custom name, drop a `.things.toml` at
-the project root with `project = "<name>"`, or export `$THINGS_PROJECT`.
+SETUP: `things setup` installs the agent-tool plugins and the discovery skills (planning,
+working, triage, start-project) that wire `things` into your harness. Run it once from a
+clone of the agent-tasks repo; it installs into claude-code and opencode globally, so every
+project on the machine picks them up. To override the boundary for a non-git directory or a
+custom name, drop a `.things.toml` at the project root with `project = "<name>"`, or export
+`$THINGS_PROJECT`.
+
+RE-SYNC AFTER A REBUILD: the skills are thin pointers into these `things prime` topics, so
+the procedure they reach is always whatever the installed binary prints. After rebuilding
+the binary (`mise binstall`), re-run `mise dogfood` (= binstall + `things setup all`) to
+re-sync the installed skill files with the canonical `skills/` in the repo.
 
 OPTIONAL — SYNC: to share a project's things across machines, configure a remote and run
 `things sync`. See `docs/sync.md`.

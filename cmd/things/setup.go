@@ -15,6 +15,12 @@ type SetupCmd struct {
 	JSON   bool   `help:"Emit JSON status to stdout."`
 }
 
+// canonicalSkills are the thin discovery skills shipped to user harnesses. Each
+// is a one-line pointer to `things prime <name>`; the procedure itself lives in
+// the binary, so the installed copies never go stale. The top-level `skills/`
+// directory is the single source of truth.
+var canonicalSkills = []string{"planning", "working", "triage", "start-project"}
+
 func (c *SetupCmd) Run() error {
 	switch c.Target {
 	case "claude-code":
@@ -86,7 +92,7 @@ func ensureAssets() (string, error) {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return "", fmt.Errorf("creating plugin directory: %w", err)
 	}
-	for _, sub := range []string{".claude-plugin", "plugins"} {
+	for _, sub := range []string{".claude-plugin", "plugins", "skills"} {
 		target := filepath.Join(dest, sub)
 		if err := os.RemoveAll(target); err != nil {
 			return "", fmt.Errorf("removing old %s: %w", sub, err)
@@ -94,6 +100,18 @@ func ensureAssets() (string, error) {
 		if err := os.CopyFS(target, os.DirFS(filepath.Join(src, sub))); err != nil {
 			return "", err
 		}
+	}
+	// Stage the discovery skills into the claude-code plugin payload so
+	// `claude plugin install` ships them (plugins auto-discover skills/<name>/).
+	// We materialize real files rather than a symlink into the top-level
+	// skills/ — claude copies the plugin into its cache, and a relative
+	// symlink escaping the plugin root would dangle there.
+	pluginSkills := filepath.Join(dest, "plugins", "claude-code", "skills")
+	if err := os.RemoveAll(pluginSkills); err != nil {
+		return "", fmt.Errorf("removing old plugin skills: %w", err)
+	}
+	if err := os.CopyFS(pluginSkills, os.DirFS(filepath.Join(src, "skills"))); err != nil {
+		return "", fmt.Errorf("staging plugin skills: %w", err)
 	}
 	return dest, nil
 }
@@ -133,9 +151,19 @@ func setupClaudeCode(asJSON bool) error {
 	if err := runAllowingAlready(exec.Command("claude", "plugin", "marketplace", "add", root), "add marketplace"); err != nil {
 		return err
 	}
+	// Refresh the marketplace metadata from the local source so the reinstall
+	// below pulls the current payload (including freshly staged skills).
+	if err := runAllowingAlready(exec.Command("claude", "plugin", "marketplace", "update", "things"), "update marketplace"); err != nil {
+		return err
+	}
 	if !asJSON {
 		fmt.Fprintln(os.Stderr, "  installing plugin")
 	}
+	// claude keys its plugin cache by version, and ours is static, so a plain
+	// `install` no-ops when the plugin is already present and never re-copies
+	// edited skills. Uninstall first (best-effort — ignore "not installed") so
+	// the install always lands the current payload. Enabled state survives.
+	_, _ = exec.Command("claude", "plugin", "uninstall", "things@things", "--scope", "user", "-y").CombinedOutput()
 	if err := runAllowingAlready(exec.Command("claude", "plugin", "install", "things@things", "--scope", "user"), "install plugin"); err != nil {
 		return err
 	}
@@ -153,16 +181,17 @@ func setupOpencode(asJSON bool) error {
 
 	// Prefer the repo source directly — edits are live, no copy step.
 	// Fall back to the installed copy for binary-only installs.
-	var source string
+	var assetRoot string
 	if repoRoot, err := findRepoAssets(); err == nil {
-		source = filepath.Join(repoRoot, "plugins", "opencode", "src", "plugin.ts")
+		assetRoot = repoRoot
 	} else {
 		root, err := ensureAssets()
 		if err != nil {
 			return err
 		}
-		source = filepath.Join(root, "plugins", "opencode", "src", "plugin.ts")
+		assetRoot = root
 	}
+	source := filepath.Join(assetRoot, "plugins", "opencode", "src", "plugin.ts")
 	if !fileExists(source) {
 		return fmt.Errorf("opencode plugin not found at %s", source)
 	}
@@ -176,7 +205,44 @@ func setupOpencode(asJSON bool) error {
 		return err
 	}
 	link := filepath.Join(pluginsDir, "things.ts")
+	if err := replaceSymlink(link, source); err != nil {
+		return err
+	}
 
+	// Install the discovery skills into opencode's global skills location.
+	// opencode follows a symlink convention here too, so point each at the
+	// canonical skills/ source — edits stay live, no copy to re-sync.
+	skillsDir := filepath.Join(home, ".config", "opencode", "skills")
+	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
+		return err
+	}
+	for _, name := range canonicalSkills {
+		target := filepath.Join(assetRoot, "skills", name)
+		if !fileExists(filepath.Join(target, "SKILL.md")) {
+			return fmt.Errorf("skill %q not found at %s", name, target)
+		}
+		if err := replaceSymlink(filepath.Join(skillsDir, name), target); err != nil {
+			return err
+		}
+	}
+	if asJSON {
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{
+			"agent":   "opencode",
+			"status":  "ok",
+			"symlink": link,
+			"target":  source,
+			"skills":  skillsDir,
+		})
+	}
+	fmt.Fprintf(os.Stderr, "  symlinked %s -> %s\n", link, source)
+	fmt.Fprintf(os.Stderr, "  installed %d skills into %s\n", len(canonicalSkills), skillsDir)
+	fmt.Fprintln(os.Stderr, "  done. Restart opencode to activate.")
+	return nil
+}
+
+// replaceSymlink ensures link is a symlink pointing at target. It replaces an
+// existing symlink but refuses to clobber a real file.
+func replaceSymlink(link, target string) error {
 	info, err := os.Lstat(link)
 	switch {
 	case err == nil && info.Mode()&os.ModeSymlink != 0:
@@ -188,20 +254,7 @@ func setupOpencode(asJSON bool) error {
 	case !os.IsNotExist(err):
 		return err
 	}
-	if err := os.Symlink(source, link); err != nil {
-		return err
-	}
-	if asJSON {
-		return json.NewEncoder(os.Stdout).Encode(map[string]string{
-			"agent":   "opencode",
-			"status":  "ok",
-			"symlink": link,
-			"target":  source,
-		})
-	}
-	fmt.Fprintf(os.Stderr, "  symlinked %s -> %s\n", link, source)
-	fmt.Fprintln(os.Stderr, "  done. Restart opencode to activate.")
-	return nil
+	return os.Symlink(target, link)
 }
 
 func runAllowingAlready(cmd *exec.Cmd, label string) error {
