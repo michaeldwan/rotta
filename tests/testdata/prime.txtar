@@ -56,6 +56,10 @@ stdout 'things facets'
 stdout 'unset bucket'
 stdout 'things schema'
 
+# Procedure topic index line listing the five `things prime <topic>` topics. The
+# topicOrder/embedded-files/index-line invariant is enforced in prime_test.go.
+stdout 'things prime <topic> — planning . working . verifying . triage . start-project'
+
 # The `things comment` capture command is documented in the command list.
 stdout 'things comment'
 

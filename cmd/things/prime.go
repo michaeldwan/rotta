@@ -1,14 +1,31 @@
 package main
 
 import (
+	"embed"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/michaeldwan/things/internal/project"
 	"github.com/michaeldwan/things/internal/provenance"
+	"github.com/michaeldwan/things/internal/thingserr"
 )
 
-type PrimeCmd struct{}
+// topicFiles holds the per-activity procedure topics served by
+// `things prime <topic>`. They are embedded at build time so the procedure is
+// always current with the binary, reaches every harness, and needs no install
+// state. topicOrder fixes the index ordering; the bare-prime topic line and the
+// unknown-topic error both read from it.
+//
+//go:embed topics/*.md
+var topicFiles embed.FS
+
+var topicOrder = []string{"planning", "working", "verifying", "triage", "start-project"}
+
+type PrimeCmd struct {
+	Topic string `arg:"" optional:"" help:"Procedure topic to print. Omit for the model + context."`
+}
 
 const primeHeader = `things — a structured task system for agents and humans.
 
@@ -160,9 +177,27 @@ Other rules:
   - Conventional properties (free-form): priority (critical|high|medium|low),
     area (facet), seq (integer, sibling ordering in tree/ready).
 
+Procedure (boots-on-ground how-to, fetched when you're doing that activity):
+  things prime <topic> — planning · working · verifying · triage · start-project
+
 `
 
 func (c *PrimeCmd) Run() error {
+	if c.Topic != "" {
+		if !slices.Contains(topicOrder, c.Topic) {
+			return &thingserr.ValidationError{
+				Field:   "topic",
+				Message: fmt.Sprintf("no procedure topic %q (known: %s)", c.Topic, strings.Join(topicOrder, ", ")),
+			}
+		}
+		body, err := topicFiles.ReadFile("topics/" + c.Topic + ".md")
+		if err != nil {
+			return fmt.Errorf("read embedded topic %q: %w", c.Topic, err)
+		}
+		fmt.Print(string(body))
+		return nil
+	}
+
 	fmt.Print(primeHeader)
 	props := provenance.Detect(provenance.Env{})
 	fmt.Println("Current context:")
