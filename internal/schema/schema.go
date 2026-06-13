@@ -590,6 +590,7 @@ func logCmd() Command {
 			"id":             strSchema(),
 			"created_at":     strSchema(),
 			"created_by":     strSchema(),
+			"session":        strSchema(),
 			"message":        strSchema(),
 			"op":             strSchema(),
 			"subject_kind":   strSchema(),

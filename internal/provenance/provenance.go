@@ -66,6 +66,9 @@ func Detect(env Env) map[string]json.RawMessage {
 	if agent := resolveAgent(env); agent != "" {
 		out["agent"] = toJSON(agent)
 	}
+	if s := Session(env); s != "" {
+		out["session"] = toJSON(s)
+	}
 
 	return out
 }
@@ -83,6 +86,44 @@ func Actor(env Env) string {
 		}
 	}
 	return "unknown"
+}
+
+// CurrentSession is Session with the default Env. Use this from write paths.
+func CurrentSession() string { return Session(Env{}) }
+
+// Session returns the harness session identifier, or "" when no session signal
+// is present (provenance omits session rather than inventing one). Precedence:
+// $THINGS_SESSION (explicit override, any harness) → $CLAUDE_CODE_SESSION_ID.
+//
+// Claude Code is covered natively via CLAUDE_CODE_SESSION_ID. Any other harness
+// adopts session-scoped provenance by exporting THINGS_SESSION into the
+// environment its `things` invocations inherit — that is the documented
+// adoption point for codex, custom harnesses, and the opencode plugin. A
+// subagent inherits its parent's session id (observed: Claude Code reuses
+// CLAUDE_CODE_SESSION_ID across child sessions, marking them with
+// CLAUDE_CODE_CHILD_SESSION=1), so parent and subagent stamp the same session.
+//
+// The stored form is the first 8 hex chars of the source id — fixed-width, so
+// it is mechanically checkable, and compact. 8 hex chars ≈ 4 billion values;
+// collision risk is negligible at realistic concurrent-session counts. The full
+// id is preserved nowhere.
+func Session(env Env) string {
+	for _, k := range []string{"THINGS_SESSION", "CLAUDE_CODE_SESSION_ID"} {
+		if v := env.getenv(k); v != "" {
+			return shortSession(v)
+		}
+	}
+	return ""
+}
+
+// shortSession truncates a session id to its first 8 chars. Session ids are
+// UUIDs whose first 8 chars are hex (the hyphen falls at index 8); a shorter or
+// non-UUID override is returned as-is up to 8 chars.
+func shortSession(v string) string {
+	if len(v) > 8 {
+		return v[:8]
+	}
+	return v
 }
 
 // resolveAgent returns an AI agent identifier if one is detected.

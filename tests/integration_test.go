@@ -43,6 +43,7 @@ func newThingsCmd(ts *testscript.TestScript, args []string) *exec.Cmd {
 	for _, k := range []string{
 		"HOME", "PATH", "THINGS_DB", "THINGS_BIN",
 		"THINGS_ACTOR", "USER", "AI_AGENT", "CLAUDECODE",
+		"THINGS_SESSION", "CLAUDE_CODE_SESSION_ID",
 		"THINGS_PROJECT",
 		"XDG_CONFIG_HOME",
 		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL",

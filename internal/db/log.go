@@ -22,6 +22,7 @@ type LogEntry struct {
 	ID        string `json:"id"`
 	CreatedAt string `json:"created_at"`
 	CreatedBy string `json:"created_by,omitempty"`
+	Session   string `json:"session,omitempty"`
 	Message   string `json:"message,omitempty"`
 
 	Op           string          `json:"op,omitempty"`
@@ -66,6 +67,7 @@ func GetLog(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 			ID:           c.ID,
 			CreatedAt:    c.CreatedAt,
 			CreatedBy:    c.Actor,
+			Session:      c.Session,
 			Op:           c.Op,
 			SubjectKind:  c.SubjectKind,
 			ThingID:      c.ThingID,
@@ -100,7 +102,7 @@ func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 	const q = `
 		SELECT DISTINCT
 			t.id, t.title, t.body, t.status, t.type, t.created_at,
-			COALESCE(c.actor, ''), COALESCE(c.message, '')
+			COALESCE(c.actor, ''), COALESCE(c.message, ''), COALESCE(c.session, '')
 		FROM things t
 		JOIN edges e
 		  ON ((e.source_id = t.id AND e.target_id = ?)
@@ -124,6 +126,7 @@ func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 			CreatedAt:  FormatMS(stmt.ColumnInt64(5)),
 			CreatedBy:  stmt.ColumnText(6),
 			Message:    stmt.ColumnText(7),
+			Session:    stmt.ColumnText(8),
 		}
 		entries = append(entries, entry)
 		return nil

@@ -15,6 +15,7 @@ var logAllowed = fieldselect.AllowSet{
 		"id":             true,
 		"created_at":     true,
 		"created_by":     true,
+		"session":        true,
 		"message":        true,
 		"op":             true,
 		"subject_kind":   true,
@@ -32,7 +33,7 @@ var logAllowed = fieldselect.AllowSet{
 }
 
 var logDefaults = fieldselect.Paths(
-	"kind", "id", "created_at", "created_by",
+	"kind", "id", "created_at", "created_by", "session",
 	"op", "edge_type", "message",
 	"note_type", "note_status", "note_title",
 )

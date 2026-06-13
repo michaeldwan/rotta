@@ -156,3 +156,51 @@ func TestAgentAbsentWhenNoSignal(t *testing.T) {
 		t.Errorf("agent should be absent; got %s", got["agent"])
 	}
 }
+
+func TestSessionFromClaudeCode(t *testing.T) {
+	s := stubEnv{env: map[string]string{
+		"CLAUDE_CODE_SESSION_ID": "550e8400-e29b-41d4-a716-446655440000",
+	}}
+	// Truncated to the first 8 hex chars — fixed-width and mechanically checkable.
+	if got := Session(s.build()); got != "550e8400" {
+		t.Errorf("Session = %q, want 550e8400", got)
+	}
+}
+
+func TestSessionThingsSessionOverridesClaudeCode(t *testing.T) {
+	s := stubEnv{env: map[string]string{
+		"THINGS_SESSION":         "deadbeefcafe",
+		"CLAUDE_CODE_SESSION_ID": "550e8400-e29b-41d4-a716-446655440000",
+	}}
+	if got := Session(s.build()); got != "deadbeef" {
+		t.Errorf("Session = %q, want deadbeef (THINGS_SESSION wins)", got)
+	}
+}
+
+func TestSessionAbsentWhenNoSignal(t *testing.T) {
+	s := stubEnv{env: map[string]string{"USER": "alice"}}
+	if got := Session(s.build()); got != "" {
+		t.Errorf("Session = %q, want empty", got)
+	}
+	if _, ok := Detect(s.build())["session"]; ok {
+		t.Error("session property should be absent when no signal")
+	}
+}
+
+func TestDetectIncludesSession(t *testing.T) {
+	s := stubEnv{env: map[string]string{
+		"USER":                   "alice",
+		"CLAUDE_CODE_SESSION_ID": "abcdef0123456789",
+	}}
+	got := Detect(s.build())
+	if decodeString(t, got["session"]) != "abcdef01" {
+		t.Errorf("session = %s, want abcdef01", got["session"])
+	}
+}
+
+func TestSessionShorterThanEightPreserved(t *testing.T) {
+	s := stubEnv{env: map[string]string{"THINGS_SESSION": "abc"}}
+	if got := Session(s.build()); got != "abc" {
+		t.Errorf("Session = %q, want abc", got)
+	}
+}

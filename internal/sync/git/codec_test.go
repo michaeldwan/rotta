@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
 
@@ -46,7 +48,7 @@ func populate(t *testing.T, d *db.DB) {
 	exec("INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, ?, 'blocks', NULL, 1500, '01actor-a', 1500, '01actor-a', NULL, NULL)", "01a", "01b")
 	// One thing-subject change and one edge-subject change, to exercise both
 	// CHECK branches in the wire format.
-	exec(`INSERT INTO changes (id, subject_kind, thing_id, actor, op, diff, message, context, created_at) VALUES ('01chg-a', 'thing', '01a', '01actor-a', 'create', '{"fields":{"title":{"old":null,"new":"Alpha"}}}', '', '{}', 1500)`)
+	exec(`INSERT INTO changes (id, subject_kind, thing_id, actor, session, op, diff, message, context, created_at) VALUES ('01chg-a', 'thing', '01a', '01actor-a', 'deadbeef', 'create', '{"fields":{"title":{"old":null,"new":"Alpha"}}}', '', '{}', 1500)`)
 	exec(`INSERT INTO changes (id, subject_kind, edge_source_id, edge_target_id, edge_type, actor, op, diff, message, context, created_at) VALUES ('01chg-b', 'edge', '01a', '01b', 'blocks', '01actor-a', 'link', '{}', 'because reasons', '{}', 1500)`)
 	// Override one default facet to a non-default shape, plus tombstone another.
 	exec(`UPDATE facets SET updated_at = 2000, updated_by = '01actor-a' WHERE key = 'area'`)
@@ -86,6 +88,12 @@ func TestCodecRoundTrip(t *testing.T) {
 			t.Errorf("%s differs after round-trip:\n--- src\n%s\n--- dst\n%s", p.name, p.a, p.b)
 		}
 	}
+
+	// Session survives the wire: the seeded thing-change carries it, the
+	// edge-change (no session) does not leak an empty key.
+	require.Contains(t, string(files.Changes), `"session":"deadbeef"`)
+	assert.Equal(t, 1, bytes.Count(files.Changes, []byte(`"session"`)),
+		"only the session-bearing change should carry the key")
 }
 
 func TestCodecDeterminism(t *testing.T) {

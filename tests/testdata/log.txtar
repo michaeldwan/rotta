@@ -1,6 +1,8 @@
 env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
+env THINGS_SESSION=
+env CLAUDE_CODE_SESSION_ID=
 
 # Build a plan with: a title update, a linked child work item (non-comment), a
 # comment record linked twice (dedup), and an addresses edge to a work item.
@@ -53,3 +55,20 @@ stdout '"kind":"change","created_by":"tester","op":"create"'
 # Invalid prefix surfaces standard not-found error.
 ! things log zzznope
 stderr 'not found'
+
+# Session surfaces in the log so two concurrent sessions are distinguishable.
+# Same actor (tester), same worktree — only the session id tells them apart.
+env CLAUDE_CODE_SESSION_ID=aaaaaaaa-1111-2222-3333-444444444444
+things-id S1 new --body '{"title":"from session one","type":"work"}'
+env CLAUDE_CODE_SESSION_ID=bbbbbbbb-5555-6666-7777-888888888888
+things update $S1 --body '{"title":"touched by session two"}'
+
+things log $S1
+stdout '"op":"create","session":"aaaaaaaa"'
+stdout '"op":"update","session":"bbbbbbbb"'
+
+# No session signal → session is omitted from the row.
+env CLAUDE_CODE_SESSION_ID=
+things-id S2 new --body '{"title":"no session","type":"work"}'
+things log $S2
+! stdout '"session":'

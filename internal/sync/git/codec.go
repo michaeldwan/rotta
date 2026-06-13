@@ -63,7 +63,7 @@ var (
 	thingsKeys     = []string{"id", "updated_at", "updated_by", "title", "body", "status", "type", "subtype", "created_at", "outcome", "conditions"}
 	propertiesKeys = []string{"thing_id", "key", "updated_at", "updated_by", "deleted_at", "deleted_by", "value"}
 	edgesKeys      = []string{"source_id", "target_id", "type", "updated_at", "updated_by", "deleted_at", "deleted_by", "reason", "created_at", "created_by"}
-	changesKeys    = []string{"id", "created_at", "subject_kind", "thing_id", "edge_source_id", "edge_target_id", "edge_type", "actor", "op", "diff", "message", "context"}
+	changesKeys    = []string{"id", "created_at", "subject_kind", "thing_id", "edge_source_id", "edge_target_id", "edge_type", "actor", "session", "op", "diff", "message", "context"}
 	facetsKeys     = []string{"key", "updated_at", "updated_by", "deleted_at", "deleted_by", "multi_value", "auto_populate", "created_at"}
 )
 
@@ -99,7 +99,7 @@ func Export(ctx context.Context, database *db.DB, actorID, exportedAt string) (*
 		return nil, fmt.Errorf("export edges: %w", err)
 	}
 	if f.Changes, err = exportTable(conn,
-		`SELECT id, created_at, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type, actor, op, diff, message, context FROM changes ORDER BY created_at, id`,
+		`SELECT id, created_at, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type, actor, session, op, diff, message, context FROM changes ORDER BY created_at, id`,
 		changesKeys, scanChangesRow); err != nil {
 		return nil, fmt.Errorf("export changes: %w", err)
 	}
@@ -248,11 +248,17 @@ func scanChangesRow(stmt *sqlite.Stmt) map[string]any {
 		"edge_target_id": textOrNil(stmt, 5),
 		"edge_type":      textOrNil(stmt, 6),
 		"actor":          stmt.ColumnText(7),
-		"op":             stmt.ColumnText(8),
-		"diff":           json.RawMessage(stmt.ColumnText(9)),
-		"context":        json.RawMessage(stmt.ColumnText(11)),
+		"op":             stmt.ColumnText(9),
+		"diff":           json.RawMessage(stmt.ColumnText(10)),
+		"context":        json.RawMessage(stmt.ColumnText(12)),
 	}
-	if msg := stmt.ColumnText(10); msg != "" {
+	// session and message are omitted from the wire when empty, keeping the
+	// common no-session / no-message rows compact. strField defaults absent keys
+	// to "" on import.
+	if s := stmt.ColumnText(8); s != "" {
+		row["session"] = s
+	}
+	if msg := stmt.ColumnText(11); msg != "" {
 		row["message"] = msg
 	}
 	return row
@@ -511,11 +517,11 @@ func insertChangeRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {
 	// locally is the same row we already have.
 	return db.Exec(conn,
 		`INSERT INTO changes
-		   (id, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type, actor, op, diff, message, context, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   (id, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type, actor, session, op, diff, message, context, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO NOTHING`,
 		strField(row, "id"), subjectKind, thingArg, srcArg, tgtArg, typeArg,
-		strField(row, "actor"), strField(row, "op"), string(diff),
+		strField(row, "actor"), strField(row, "session"), strField(row, "op"), string(diff),
 		strField(row, "message"), string(ctxRaw), createdMs,
 	)
 }
