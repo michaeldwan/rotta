@@ -1,4 +1,4 @@
-# things — design
+# things — architecture
 
 A structured, queryable, syncable replacement for "markdown files in a repo,"
 built for agents and humans working together across machines, projects, and

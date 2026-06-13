@@ -31,8 +31,8 @@ This document is the design. The execution plan lives in `things` as a `type=wor
 
 - Multi-project context-awareness (scoping, default views, query ergonomics for using `things` across N projects simultaneously). The natural next forcing function after v1 sync lands.
 - Friends/sharing milestone (distribution polish, setup ceremony for strangers, sharing slices). Builds on v1 sync + multi-project.
-- Multi-backend + filters + work/personal firewall (the full DESIGN.md sync vision).
-- 3-way body merge (DESIGN.md spec; v1 uses row-level LWW on the whole `things` row, including body).
+- Multi-backend + filters + work/personal firewall (the full ARCHITECTURE.md sync vision).
+- 3-way body merge (ARCHITECTURE.md spec; v1 uses row-level LWW on the whole `things` row, including body).
 - Trash feature (restore deleted edges/properties; soft-delete makes this possible later).
 - Worker/HTTP transport as an alternative engine implementation.
 - HLC or vector clocks (only if LWW with `(updated_at, actor_id)` tiebreak proves insufficient).
@@ -293,7 +293,7 @@ These can be answered during implementation; flagging them so they don't get los
 
 Explicit so future readers know what was considered and rejected for v1:
 
-- **Filters / multi-backend / firewall.** The full DESIGN.md sync vision. v1 has one backend, one bucket, no slicing. Adding it is a future plan tied to the friends/sharing milestone.
+- **Filters / multi-backend / firewall.** The full ARCHITECTURE.md sync vision. v1 has one backend, one bucket, no slicing. Adding it is a future plan tied to the friends/sharing milestone.
 - **3-way body merge.** Row-level LWW on the whole `things` row in v1. Bodies that get simultaneously edited will lose one side's changes. Acceptable for single-user-multi-machine until it bites.
 - **HLC / vector clocks.** `(updated_at, actor_id)` tiebreak is enough for the target use case. Adding HLC adds clock-discipline and write-path complexity for a problem we don't have.
 - **Tombstones table.** Soft-delete columns on the live tables instead. Simpler, one-place state, no separate audit story. Audit lives in the message log feature (`01krpjn7g1`), not here.

@@ -1,4 +1,4 @@
-# Position — the settled model
+# things — the model
 
 This document states the model `things` implements. It is the surviving output
 of the 2026-05 design sessions (derivation archived in `notes/archive/`). It is
@@ -219,7 +219,7 @@ transition governance.
 
 Derivation, pressure-tests, and calibration history: `notes/archive/`
 (methodology.md, WORKFLOW.md, ROADMAP.md, JOURNAL_DIGEST.md). Tool
-architecture: `DESIGN.md` (update alongside the migration, not before).
+architecture: `ARCHITECTURE.md` (update alongside the migration, not before).
 Self-reference caveat: this project's artifact is the tooling itself, which
 blurs evidence-vs-commentary; derive future methodology calls from
 non-self-referential cases.

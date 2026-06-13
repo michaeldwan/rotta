@@ -3,7 +3,7 @@
 ## What this is
 
 A structured, queryable, syncable task system for agents and humans.
-See `DESIGN.md` for the full design and `POSITION.md` for the settled model. Things have a compiled top-level `type` (`work | decision | commentary`); behavior comes from status and edges, not type. A plan is just `work` with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
+See `ARCHITECTURE.md` for the full design and `MODEL.md` for the settled model. Things have a compiled top-level `type` (`work | decision | commentary`); behavior comes from status and edges, not type. A plan is just `work` with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
 
 ## Tooling
 
@@ -45,7 +45,7 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 - **The ticket is the spec.** Read the full body before starting (`things show <id>`). If anything's ambiguous, that's a spec bug — flag it and update the ticket. Don't relitigate the design in chat, and don't guess.
 - **Landing work at terminal status (`done`/`canceled`) requires `--message` or `"message"` in the payload** — on the update transition and on a direct create at terminal status. (Comments don't take a message: `things comment` captures a note in one call, no status reasoning.)
 - **`things log <id>`** returns chronological audit (`create`/`update`/`link`/`unlink` events) plus linked comments (the note rows attached via `addresses`/`child_of`/`relates_to`). Reach for it when reconstructing why a thing is in its current state.
-- **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references — AGENTS.md, DESIGN.md, tests. Plan bodies live in `things` (`type=work subtype=plan`) and may also reference command surfaces — search them via `things list` + `things show` if the change is broad.
+- **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references — AGENTS.md, ARCHITECTURE.md, tests. Plan bodies live in `things` (`type=work subtype=plan`) and may also reference command surfaces — search them via `things list` + `things show` if the change is broad.
 - **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary. New behavior gets a script. Edge cases the ticket calls out get explicit coverage.
 
 ## Dogfooding — this tool manages its own work
@@ -81,7 +81,7 @@ Filing observations directly in `things` today costs heredoc-quoted JSON plus a 
 
 Separating capture from extraction also forces synthesis. Most "bugs" filed mid-flow are noisier and narrower than the same observation re-read 30 minutes later alongside two related ones. Extraction is where prioritization actually happens.
 
-**The capture-convergence test** (POSITION.md, "Call economics"): the journal exists because capture costs more than one call. When capture is genuinely one call — `things new` with the minimal required surface, or `commentary` for a process noticing — `JOURNAL.md` retires into `commentary` and this split collapses. If markdown still wins on price after capture is one call, that is the product verdict, not a discipline failure. Watch for it: the day journaling stops feeling cheaper than `things`, say so (in the journal).
+**The capture-convergence test** (MODEL.md, "Call economics"): the journal exists because capture costs more than one call. When capture is genuinely one call — `things new` with the minimal required surface, or `commentary` for a process noticing — `JOURNAL.md` retires into `commentary` and this split collapses. If markdown still wins on price after capture is one call, that is the product verdict, not a discipline failure. Watch for it: the day journaling stops feeling cheaper than `things`, say so (in the journal).
 
 ### The reinforcement-signal rule
 
