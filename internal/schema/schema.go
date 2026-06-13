@@ -52,6 +52,7 @@ const titlePattern = `^[^\x00-\x1f\x7f-\x9f]*$`
 func Commands() []Command {
 	return []Command{
 		newCmd(),
+		commentCmd(),
 		showCmd(),
 		listCmd(),
 		updateCmd(),
@@ -180,47 +181,18 @@ func outcomeGateClause() any {
 	}
 }
 
-// recordClause: decision/commentary carry no outcome, conditions, or subtype,
-// and rest only at a terminal status. Mirrors validateRecordFields,
-// validateSubtype, and validateRecordStatus.
-func recordClause() any {
-	noText := map[string]any{"not": map[string]any{"type": "string", "pattern": nonWhitespace}}
-	return map[string]any{
-		"if": map[string]any{
-			"properties": map[string]any{
-				"type": map[string]any{"enum": toAny(db.RecordTypes())},
-			},
-			"required": []any{"type"},
-		},
-		"then": map[string]any{
-			"properties": map[string]any{
-				"outcome":    noText,
-				"conditions": noText,
-				"subtype":    noText,
-				"status":     enumSchema(db.TerminalStatuses()),
-			},
-		},
-	}
-}
-
-// terminalMessageClause: landing a type=work thing at a terminal status
-// requires a non-empty message in the payload. Mirrors validateTerminalMessage.
-// Faithful only on the create path, where the message must accompany the
-// payload; the CLI's --message flag merges into the same field before
-// validation, so the db-layer rule the parity test exercises matches.
+// terminalMessageClause: landing a thing at a terminal status requires a
+// non-empty message in the payload. Mirrors validateTerminalMessage. The create
+// path produces work only (records are captured via `things comment`, not
+// `new`), so the rule applies unconditionally here. Faithful only on the create
+// path, where the message must accompany the payload; the CLI's --message flag
+// merges into the same field before validation, so the db-layer rule the parity
+// test exercises matches.
 func terminalMessageClause() any {
 	return map[string]any{
 		"if": map[string]any{
-			"allOf": []any{
-				map[string]any{
-					"properties": map[string]any{"type": map[string]any{"const": db.ThingTypeWork}},
-					"required":   []any{"type"},
-				},
-				map[string]any{
-					"properties": map[string]any{"status": enumSchema(db.TerminalStatuses())},
-					"required":   []any{"status"},
-				},
-			},
+			"properties": map[string]any{"status": enumSchema(db.TerminalStatuses())},
+			"required":   []any{"status"},
 		},
 		"then": map[string]any{
 			"properties": map[string]any{
@@ -324,7 +296,7 @@ func createInputProps() map[string]any {
 		"title":      map[string]any{"type": "string", "minLength": 1, "pattern": titlePattern},
 		"body":       strSchema(),
 		"status":     enumSchema(db.ValidStatuses()),
-		"type":       enumSchema(db.ValidThingTypes()),
+		"type":       map[string]any{"const": db.ThingTypeWork},
 		"subtype":    strSchema(),
 		"outcome":    strSchema(),
 		"conditions": strSchema(),
@@ -336,16 +308,40 @@ func createInputProps() map[string]any {
 func newCmd() Command {
 	input := rootObject(
 		"https://things.dev/schema/new/input.json",
-		"Payload for `things new`. type and title are required; status defaults to observed for work and done for records.",
+		"Payload for `things new`. Creates work only; title is required, type optional and defaults to work. Records (decision/commentary) are captured with `things comment`. status defaults to observed.",
 		createInputProps(),
-		[]string{"title", "type"},
-		[]any{outcomeGateClause(), recordClause(), terminalMessageClause()},
+		[]string{"title"},
+		[]any{outcomeGateClause(), terminalMessageClause()},
 	)
 	return Command{
 		Name:        "new",
-		Description: "Create a new thing.",
+		Description: "Create a new work thing.",
 		Input:       input,
 		Output:      thingOutput("https://things.dev/schema/thing.json", "A thing.", nil),
+	}
+}
+
+// commentCmd schema describes the `things comment` payload: a note whose body
+// carries the content. status/outcome/subtype/message are absent by design — a
+// comment is complete when written — and additionalProperties:false rejects
+// them. Positional target ids (relates_to attach) are argv, not payload.
+func commentCmd() Command {
+	input := rootObject(
+		"https://things.dev/schema/comment/input.json",
+		"Payload for `things comment`. The body is the note's content; an optional title labels it. Positional ids (argv) attach it via relates_to; zero ids leaves it floating in scope. No status/outcome/subtype/message — a comment is complete when written.",
+		map[string]any{
+			"title":      map[string]any{"type": "string", "pattern": titlePattern},
+			"body":       strSchema(),
+			"properties": propertiesField(),
+		},
+		nil,
+		nil,
+	)
+	return Command{
+		Name:        "comment",
+		Description: "Capture a comment, optionally attached to things.",
+		Input:       input,
+		Output:      thingOutput("https://things.dev/schema/thing.json", "The created comment.", nil),
 	}
 }
 
@@ -454,8 +450,8 @@ func applyCmd() Command {
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties":           newOpProps,
-		"required":             []any{"op", "title", "type"},
-		"allOf":                []any{outcomeGateClause(), recordClause(), terminalMessageClause()},
+		"required":             []any{"op", "title"},
+		"allOf":                []any{outcomeGateClause(), terminalMessageClause()},
 	}
 
 	updateOpProps := updateInputProps()

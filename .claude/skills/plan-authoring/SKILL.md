@@ -89,7 +89,7 @@ The edges are the truth. Do not duplicate titles or IDs into the plan body — t
 
 Set on the plan and inherit to children when relevant:
 
-- `subtype` — the free-form reading aid on `type=work`: `plan` on the parent, omitted on plain task children, `issue` for a child problem report, `question` for a question, `idea` for a punted/deferred item. (`type` itself is the compiled enum `work | decision | commentary`, set at create — not a conventional property; a question is `type=work subtype=question`, a decision is `type=decision`.)
+- `subtype` — the free-form reading aid on `type=work`: `plan` on the parent, omitted on plain task children, `issue` for a child problem report, `question` for a question, `idea` for a punted/deferred item. (`things new` creates work only — `type` is optional and defaults to work, not a conventional property; a question is `type=work subtype=question`. To capture a note or a stated decision, use `things comment [<id> ...]`, not `new`.)
 - `priority` — `critical`/`high`/`medium`/`low`.
 - `area` — free-form domain tag (e.g. `sync`, `auth`). Makes the whole plan tree queryable via `things list --filter '{"properties":{"area":"..."}}'`.
 - `seq` — integer, ordering among siblings.

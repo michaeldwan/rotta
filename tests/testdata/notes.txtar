@@ -1,4 +1,5 @@
-# Records (decision, commentary) and free-form subtypes on work.
+# Free-form subtypes on work, the question lifecycle, and promoting work to a
+# record via update. Record *creation* lives in comment.txtar.
 
 env THINGS_ACTOR=tester
 env AI_AGENT=
@@ -18,45 +19,12 @@ stdout '"subtype":"milestone"'
 ! things new --body '{"title":"x","type":"work","subtype":"   "}'
 stdout '"field":"subtype"'
 
-# Records carry no subtype.
-! things new --body '{"title":"d","type":"decision","subtype":"bug"}'
-stdout '"field":"subtype"'
-stdout 'decision'
-
 # Supplying kind via properties is rejected — kind is gone.
 ! things new --body '{"title":"q","type":"work","properties":{"kind":"question"}}'
 stdout '"field":"properties.kind"'
 stdout 'subtype'
 
-# --- Records: created at status=done, no message required ---
-
-# A decision with no status defaults to status=done; no message needed.
-things-id D new --body '{"title":"d","type":"decision","body":"we picked X"}'
-things show $D
-stdout '"status":"done"'
-stdout '"type":"decision"'
-
-# Commentary likewise defaults to done, no message.
-things-id C new --body '{"title":"c","type":"commentary","body":"wasted four turns"}'
-things show $C
-stdout '"status":"done"'
-stdout '"type":"commentary"'
-
-# canceled is available for retraction; still no message required.
-things new --body '{"title":"retracted","type":"decision","status":"canceled"}'
-stdout '"status":"canceled"'
-
-# A record created at a non-terminal status is rejected (it never progresses).
-! things new --body '{"title":"d2","type":"decision","status":"active","outcome":"o"}'
-stdout '"field":"status"'
-stdout 'record'
-
-# A record carrying an outcome is rejected — the body is the record.
-! things new --body '{"title":"d3","type":"decision","outcome":"nope"}'
-stdout '"field":"outcome"'
-stdout 'record'
-
-# --- Question lifecycle: a question is work (observed → planned → submitted → done) ---
+# --- Question lifecycle: a question is work (observed -> planned -> submitted -> done) ---
 
 things-id Q new --body '{"title":"why?","type":"work","subtype":"question"}'
 things show $Q
@@ -82,10 +50,10 @@ stdout '"subtype":"spike"'
 # Promoting work to a record requires clearing the subtype and landing at a
 # terminal status in the same update.
 things-id T new --body '{"title":"t","type":"work","subtype":"bug"}'
-! things update $T --body '{"type":"decision"}'
+! things update $T --body '{"type":"commentary"}'
 stdout '"field":"subtype"'
-things update $T --body '{"type":"decision","subtype":"","status":"done"}'
-stdout '"type":"decision"'
+things update $T --body '{"type":"commentary","subtype":"","status":"done"}'
+stdout '"type":"commentary"'
 
 # Filter by subtype routes through the column.
 things list --filter '{"subtype":["question"]}'

@@ -41,7 +41,7 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	require.NoError(t, err)
 
 	// Commentary record linked twice (addresses + relates_to) — must dedupe.
-	note, err := CreateThing(conn, CreateParams{
+	note, err := createRecord(conn, CreateParams{
 		Title: "observed friction",
 		Type:  ThingTypeCommentary,
 	})
@@ -52,7 +52,7 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	require.NoError(t, err)
 
 	// Decision record linked via child_of, created at done with a message.
-	decision, err := CreateThing(conn, CreateParams{
+	decision, err := createRecord(conn, CreateParams{
 		Title:   "chose X",
 		Type:    ThingTypeDecision,
 		Message: "rationale",
@@ -122,7 +122,7 @@ func TestGetLogNoteDirectionAgnostic(t *testing.T) {
 
 	plan, err := CreateThing(conn, CreateParams{Title: "P", Type: ThingTypeWork, Subtype: "plan"})
 	require.NoError(t, err)
-	note, err := CreateThing(conn, CreateParams{
+	note, err := createRecord(conn, CreateParams{
 		Title: "n",
 		Type:  ThingTypeDecision,
 	})

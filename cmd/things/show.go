@@ -24,6 +24,10 @@ type inheritedEntry struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	Body  string `json:"body"`
+	// Kind marks an entry's origin: unset for an inherited ancestor body,
+	// "comment" for a note attached via `things comment` to this thing or an
+	// ancestor. Lets a consumer tell guidance from decomposition context.
+	Kind string `json:"kind,omitempty"`
 }
 
 type showResponse struct {
@@ -68,11 +72,20 @@ func buildShowResponse(conn *sqlite.Conn, thing *db.Thing) (showResponse, error)
 	if err != nil {
 		return showResponse{}, err
 	}
+	comments, err := db.GetInheritedComments(conn, thing.ID)
+	if err != nil {
+		return showResponse{}, err
+	}
 
 	resp := showResponse{Thing: thing}
 	for _, p := range plans {
 		resp.InheritedContext = append(resp.InheritedContext, inheritedEntry{
 			ID: p.ID, Title: p.Title, Body: p.Body,
+		})
+	}
+	for _, cm := range comments {
+		resp.InheritedContext = append(resp.InheritedContext, inheritedEntry{
+			ID: cm.ID, Title: cm.Title, Body: cm.Body, Kind: "comment",
 		})
 	}
 	for _, s := range sibs {

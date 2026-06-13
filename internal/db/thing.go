@@ -458,13 +458,62 @@ func ParseMS(s string) (int64, error) {
 	return t.UnixMilli(), nil
 }
 
-// CreateThing inserts a new thing. Status defaults to "observed" for work
-// (captured, no commitment, no outcome required) and to "done" for records
-// (decision, commentary — complete the moment they're written). Type is
-// required (work|decision|commentary); supplying type inside properties is
-// rejected — the top-level field is canonical.
+// CreateThing inserts a new work thing — the surface behind `things new` and
+// apply's `new` op. Type is optional and defaults to work; the record types
+// (decision, commentary) are no longer created here — `things comment` is their
+// one capture surface (see CreateComment). Status defaults to "observed".
+// Supplying type inside properties is rejected — the top-level field is
+// canonical.
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
-	if p.Title == "" {
+	// Records moved out of `new`: a comment is captured with `things comment`,
+	// never typed into `new`. Tombstone-style hint, like the reserved 'kind'.
+	if isRecordType(p.Type) {
+		return Thing{}, &ValidationError{
+			Field:   "type",
+			Message: fmt.Sprintf("type %q is not created with `things new`; use `things comment` to capture a note (a comment subsumes the old decision/commentary types)", p.Type),
+		}
+	}
+	if p.Type == "" {
+		p.Type = ThingTypeWork
+	}
+	return createThing(conn, p, true)
+}
+
+// CreateComment captures a comment — the one user-facing note primitive,
+// stored internally as a commentary record (status=done). It attaches via
+// relates_to to each target id (zero targets leaves it floating in scope), all
+// in one transaction. Title is optional: a comment's content is its body.
+func CreateComment(conn *sqlite.Conn, p CreateParams, targetIDs []string) (Thing, error) {
+	if strings.TrimSpace(p.Body) == "" && strings.TrimSpace(p.Title) == "" {
+		return Thing{}, &ValidationError{Field: "body", Message: "a comment requires a body (or title)"}
+	}
+	p.Type = ThingTypeCommentary
+	p.Status = "done"
+	var created Thing
+	err := WithTx(conn, func() error {
+		t, err := createThing(conn, p, false)
+		if err != nil {
+			return err
+		}
+		created = t
+		for _, tgt := range targetIDs {
+			if _, err := CreateEdge(conn, t.ID, tgt, CreateEdgeParams{Type: "relates_to"}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Thing{}, err
+	}
+	return created, nil
+}
+
+// createThing is the shared insert worker. requireTitle gates the title-present
+// check: work demands a title, a comment does not (its body is the content).
+// Callers set p.Type before calling.
+func createThing(conn *sqlite.Conn, p CreateParams, requireTitle bool) (Thing, error) {
+	if requireTitle && p.Title == "" {
 		return Thing{}, &ValidationError{Field: "title", Message: "required"}
 	}
 	if err := validateTitle(p.Title); err != nil {
@@ -473,9 +522,6 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 
 	if err := rejectColumnProperties(p.Properties); err != nil {
 		return Thing{}, err
-	}
-	if p.Type == "" {
-		return Thing{}, &ValidationError{Field: "type", Message: "required"}
 	}
 	if err := validateType(p.Type); err != nil {
 		return Thing{}, err

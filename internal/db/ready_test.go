@@ -435,7 +435,7 @@ func TestReadyDecisionNoteExcluded(t *testing.T) {
 	// ready output even if linked into actionable subtrees.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "plan body")
-	decision, err := CreateThing(conn, CreateParams{
+	decision, err := createRecord(conn, CreateParams{
 		Type:  ThingTypeDecision,
 		Title: "decided X",
 		Body:  "we picked X",

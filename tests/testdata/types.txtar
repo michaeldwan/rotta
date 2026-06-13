@@ -1,37 +1,44 @@
-# type column is required, top-level only, and enumerated:
-# work | decision | commentary.
+# The create surface is work-only: type is optional and defaults to work; the
+# record types (decision, commentary) are not typed into `new` — `things
+# comment` captures a note instead.
 
 env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
 
-# All three enum values are accepted on create.
+# work is accepted on create.
 things new --body '{"title":"w","type":"work"}'
 stdout '"type":"work"'
-things new --body '{"title":"d","type":"decision"}'
-stdout '"type":"decision"'
-things new --body '{"title":"c","type":"commentary"}'
-stdout '"type":"commentary"'
 
-# Capture IDs for show / update round-trips.
-things-id W1 new --body '{"title":"w2","type":"work"}'
-things-id W2 new --body '{"title":"w3","type":"work"}'
+# Type is optional: an omitted type defaults to work.
+things new --body '{"title":"w-default"}'
+stdout '"type":"work"'
+
+# `things comment` creates a record row (internally commentary), status=done.
+things comment --body '{"body":"a floating note"}'
+stdout '"type":"commentary"'
+stdout '"status":"done"'
+
+# Capture IDs for show round-trips.
+things-id W1 new --body '{"title":"w2"}'
 
 # show round-trips the type field.
 things show $W1
 stdout '"type":"work"'
 
-# list output includes type for every row (decision/commentary are terminal,
-# so widen the status filter to see them).
+# list output includes type for every row (comments are terminal, so widen the
+# status filter to see them).
 things list --filter '{"status":["observed","planned","active","submitted","done","canceled"]}'
 stdout '"type":"work"'
-stdout '"type":"decision"'
 stdout '"type":"commentary"'
 
-# Missing type is rejected with a validation error.
-! things new --body '{"title":"x"}'
+# decision/commentary are rejected on `new` with a tombstone hint to comment.
+! things new --body '{"title":"d","type":"decision"}'
 stdout '"field":"type"'
-stdout '"message":"required"'
+stdout 'things comment'
+! things new --body '{"title":"c","type":"commentary"}'
+stdout '"field":"type"'
+stdout 'things comment'
 
 # Invalid type values are rejected.
 ! things new --body '{"title":"x","type":"frob"}'
@@ -55,7 +62,9 @@ stdout 'type collapse'
 stdout '"field":"properties.type"'
 stdout 'top-level'
 
-# update can change type.
+# update can still change type (storage is untouched; the internals cleanup is
+# deferred), e.g. promoting work to a commentary record.
+things-id W2 new --body '{"title":"w3"}'
 things update $W2 --body '{"type":"commentary","status":"done"}'
 stdout '"type":"commentary"'
 

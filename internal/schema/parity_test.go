@@ -126,22 +126,21 @@ func newCases() []parityCase {
 	return []parityCase{
 		{"new/minimal_work", "new", `{"title":"x","type":"work"}`, true},
 		{"new/planned_with_outcome", "new", `{"title":"x","type":"work","status":"planned","outcome":"ship it"}`, true},
-		{"new/decision_default_done", "new", `{"title":"x","type":"decision"}`, true},
+		{"new/type_optional_defaults_work", "new", `{"title":"x"}`, true},
 		{"new/work_done_with_message", "new", `{"title":"x","type":"work","status":"done","message":"landed"}`, true},
 		{"new/work_with_subtype", "new", `{"title":"x","type":"work","subtype":"plan"}`, true},
 
 		{"new/missing_title", "new", `{"type":"work"}`, false},
 		{"new/empty_title", "new", `{"title":"","type":"work"}`, false},
-		{"new/missing_type", "new", `{"title":"x"}`, false},
 		{"new/bad_status", "new", `{"title":"x","type":"work","status":"bogus"}`, false},
 		{"new/legacy_type", "new", `{"title":"x","type":"task"}`, false},
+		{"new/record_type_rejected", "new", `{"title":"x","type":"decision"}`, false},
+		{"new/commentary_type_rejected", "new", `{"title":"x","type":"commentary"}`, false},
 		{"new/unknown_key", "new", `{"title":"x","type":"work","frobnicate":1}`, false},
 		{"new/planned_no_outcome", "new", `{"title":"x","type":"work","status":"planned"}`, false},
 		{"new/planned_whitespace_outcome", "new", `{"title":"x","type":"work","status":"planned","outcome":"   "}`, false},
-		{"new/decision_with_outcome", "new", `{"title":"x","type":"decision","outcome":"y"}`, false},
-		{"new/decision_at_active", "new", `{"title":"x","type":"decision","status":"active"}`, false},
-		{"new/decision_with_subtype", "new", `{"title":"x","type":"decision","subtype":"foo"}`, false},
 		{"new/work_terminal_no_message", "new", `{"title":"x","type":"work","status":"canceled","outcome":"y"}`, false},
+		{"new/terminal_no_message_no_type", "new", `{"title":"x","status":"canceled","outcome":"y"}`, false},
 		{"new/title_control_char", "new", `{"title":"a\u0001b","type":"work"}`, false},
 		{"new/reserved_property_key", "new", `{"title":"x","type":"work","properties":{"outcome":"z"}}`, false},
 	}
@@ -160,10 +159,12 @@ func linkCases(a, b string) []parityCase {
 func applyCases() []parityCase {
 	return []parityCase{
 		{"apply/valid_new_op", "apply", `{"op":"new","ref":"$p","title":"x","type":"work"}`, true},
+		{"apply/new_op_type_optional", "apply", `{"op":"new","title":"x"}`, true},
 		{"apply/unknown_op", "apply", `{"op":"frobnicate","title":"x"}`, false},
 		{"apply/missing_op", "apply", `{"title":"x","type":"work"}`, false},
 		{"apply/new_op_unknown_key", "apply", `{"op":"new","title":"x","type":"work","frob":1}`, false},
 		{"apply/new_op_bad_type", "apply", `{"op":"new","title":"x","type":"epic"}`, false},
+		{"apply/new_op_record_type", "apply", `{"op":"new","title":"x","type":"commentary"}`, false},
 	}
 }
 

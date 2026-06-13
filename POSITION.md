@@ -16,27 +16,35 @@ inherit, refuse — or it is ontology and gets cut. Prose conventions decay
 across sessions; schemas don't. The tool enforces structure; skills judge
 semantics.
 
-## Three primitives
+## Two nouns
 
 - **work** — the thing-to-be-done. Status, outcome, conditions, edges.
-- **decision** — an explicit choice tied to work or scope. Constrains forward
-  action. Exists because agents lack continuous memory; the choice must
-  outlive the session that made it.
-- **commentary** — describes past/present state (wins, friction,
-  observations). The agent's export-learnings channel; input to the next
-  direction-setting pass. Never work, never picked up.
+- **comment** — a note: helpful context or a stated choice, attached to work or
+  floating in scope. Complete the moment it's written — no status, no outcome,
+  never picked up — and captured in one call (`things comment`). Its body is the
+  content; it attaches via `relates_to` and inherits down `child_of` to every
+  descendant, so a note pinned to a plan reaches whoever picks up a leaf. The
+  agent's export-learnings and context channel; input to the next triage pass.
+
+Comment subsumes what were two types, `decision` and `commentary`. They
+collapsed because nothing in the tool treated them differently — both complete
+on write, link the same way, surface the same places. A separate `decide`
+primitive returns only when a real behavioral difference demands it: a decision
+that must *constrain* forward action (block work until honored, or be superseded
+as a tracked event), not merely record a choice. Until that difference exists, a
+decision is a comment that states one.
 
 One disambiguation prime must state, because the vocabulary overlaps:
-"observation" spans two shapes. A maybe-actionable noticing about the
-artifact is **work at status=observed** ("the sink is in the wrong place");
-a process noticing is **commentary** and is never work ("I wasted four turns
-before realizing the sink moved"). Artifact → work; process → commentary.
+"observation" spans two shapes. A maybe-actionable noticing about the artifact
+is **work at status=observed** ("the sink is in the wrong place"); a process
+noticing is a **comment** ("I wasted four turns before realizing the sink
+moved"). Artifact → work; process → comment.
 
-These are the top-level types. The old `issue | plan | task | note` taxonomy
-is gone: issues, plans, tasks, milestones, and questions are all `work`;
-`note` splits into `decision` and `commentary`. Subtypes (`bug`, `idea`,
-`milestone`, …) are reading aids with zero system behavior. Behavior comes
-from status and edges only.
+These are the surfaces. The old `issue | plan | task | note` taxonomy is gone:
+issues, plans, tasks, milestones, and questions are all `work`; notes are
+`comment`s. Subtypes (`bug`, `idea`, `milestone`, …) are reading aids with zero
+system behavior. Behavior comes from status and edges only. (A comment is still
+a record row internally; that storage cleanup is deferred and not user-visible.)
 
 ## Status carries the progression
 
@@ -106,12 +114,15 @@ status=planned (or active)
 AND no unfinished blocks predecessors
 AND no open children — unfinished decomposition is not pickable;
     open questions are the motivating case, not a special case
-AND in current focus, if one is declared
+AND within --scope <id>, when a workstream is named
 ```
 
-No stored status is named ready. Focus is session-level and lives at query
-time (`contributes_to` the focus target); changing a query is cheap,
-restructuring data is expensive.
+No stored status is named ready, and there is no stored focus. A session
+narrows the frontier with `ready --scope <id>`: the workstream is the ancestor
+chain — a thing is "within" its plan by `child_of` — and the binding to *this*
+session lives in the conversation, not a row. Claiming is just status=active
+(`things pickup`); the db stores nothing a session can lease. Changing a query
+is cheap; restructuring data is expensive.
 
 ## Edges
 
@@ -138,24 +149,24 @@ The boundary is a context boundary enforced at query time: `list` / `ready` /
 
 ## The cycle
 
-**Direction-setting** (human + agents: what matters, what's done, accept
-submitted work, process commentary) → **plan-authoring** (often agent-led:
-turn direction into planned work with outcomes; the artifact is judged, not
-the process) → **execution** (agents, autonomous; halt cleanly on
-under-specified work — reject or escalate, never re-plan in flight).
+**Triage** (human + agents: what matters, what's done, accept submitted work,
+process the comment pile) → **planning** (often agent-led: the intent→plan job —
+turn direction into planned work with outcomes and walkable conditions; the
+artifact is judged, not the process) → **execution** (agents, autonomous; halt
+cleanly on under-specified work — reject or escalate, never re-plan in flight).
 
-The trigger is human presence, not a calendar. Only direction-setting is
-bounded by human attention; everything else scales with agent throughput.
-Batching is by objective, sized as needed — no sprint metronome. Sessions are
-planning *or* working, never both.
+The trigger is human presence, not a calendar. Only triage is bounded by human
+attention; everything else scales with agent throughput. Batching is by
+objective, sized as needed — no sprint metronome. Sessions are planning *or*
+working, never both.
 
 ## Call economics — the spec that replaces further methodology
 
 | Intent | Budget |
 |---|---|
-| Capture an observation | 1 call (`new`, minimal required surface; heredoc) |
+| Capture an observation (artifact) | 1 call (`new`, minimal required surface; heredoc) |
+| Capture a note or decision against work | 1 call (`things comment`) |
 | File a plan with N children, linked | 1 call (`apply`, batch with local refs) |
-| Record a decision against current work | 1 call |
 | Pick up work (full context) | 1 call (`show` with inherited context) |
 | Move status | 1 call |
 
@@ -167,21 +178,24 @@ input/output gets a published JSON Schema; MCP waits until a non-shell client
 needs it. No flag-based capture surface — argv is unschema'd JSON, strictly
 worse.
 
-The standing test: when capture costs one call, JOURNAL.md retires into
-commentary. If markdown still wins on price after that, that is the product
-verdict, not a discipline failure.
+The standing test, now answerable: capture is one call (`things comment`) — the
+condition the journal split was built to wait out. So JOURNAL.md should retire
+into comments, and whether it actually does is a live verdict to read each
+session, not a future hypothetical. If markdown still wins on price now that
+capture costs one call, that is the product telling us something, not a
+discipline failure.
 
 ## Not a memory system
 
 things is the coordination layer for work in motion — not a memory manager,
 not a context store, not a knowledge base. Always-on project context lives in
 AGENTS.md / CLAUDE.md; the repo is the memory. The flow between them is the
-promotion gradient: a decision proves project-wide reach → promote it to
-AGENTS.md; AGENTS.md material may incubate as things decisions first.
+promotion gradient: a stated decision proves project-wide reach → promote it to
+AGENTS.md; AGENTS.md material may incubate as a things comment first.
 
-**Durable value drains out of things continuously.** A decision is enforced
-while its work is in flight, then embodied in the shipped artifact or
-promoted; commentary is consumed by the next direction-setting pass; evidence
+**Durable value drains out of things continuously.** A stated decision is
+enforced while its work is in flight, then embodied in the shipped artifact or
+promoted; a comment is consumed by the next triage pass; evidence
 either grows addressing work or dies. The invariant: **nothing in things is
 the only home of something the project would die without.** Losing the db
 costs the in-flight window — coordination state, unshipped decisions, one

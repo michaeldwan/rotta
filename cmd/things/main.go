@@ -20,7 +20,8 @@ import (
 type CLI struct {
 	DB string `help:"Path to database file." default:"${db_path}" env:"THINGS_DB"`
 
-	New     NewCmd     `cmd:"" help:"Create a new thing."`
+	New     NewCmd     `cmd:"" help:"Create a new work thing."`
+	Comment CommentCmd `cmd:"" help:"Capture a comment, optionally attached to things."`
 	Show    ShowCmd    `cmd:"" help:"Show a thing by ID or prefix."`
 	List    ListCmd    `cmd:"" help:"List things."`
 	Update  UpdateCmd  `cmd:"" help:"Update a thing."`

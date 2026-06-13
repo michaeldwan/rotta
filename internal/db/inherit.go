@@ -38,6 +38,44 @@ func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 	return plans, nil
 }
 
+// GetInheritedComments returns the comment records (decision or commentary)
+// attached via relates_to to thingID or any of its child_of ancestors. This is
+// the comment-inheritance path: a note pinned to a plan travels down to every
+// descendant, so an agent picking up a leaf sees the guidance pinned to the
+// whole workstream in the same show call as the ancestor bodies — no log
+// traversal. relates_to is the edge `things comment` writes; it inherits here
+// (and only here, for record sources) precisely because that is how a comment
+// reaches the work it annotates. Nearest-first: the thing's own comments, then
+// each ancestor's, then by creation time. Diamonds dedup via GROUP BY.
+func GetInheritedComments(conn *sqlite.Conn, thingID string) ([]Thing, error) {
+	var comments []Thing
+	err := Query(conn, `
+		WITH RECURSIVE chain(id, depth) AS (
+		  SELECT ?, 0
+		  UNION ALL
+		  SELECT e.target_id, c.depth + 1 FROM edges e
+		    JOIN chain c ON e.source_id = c.id
+		    WHERE e.type = 'child_of' AND e.deleted_at IS NULL
+		)
+		SELECT `+thingColumnsT+`
+		FROM chain ch
+		JOIN edges e ON e.target_id = ch.id AND e.type = 'relates_to' AND e.deleted_at IS NULL
+		JOIN things t ON t.id = e.source_id
+		WHERE t.type IN (?, ?)
+		GROUP BY t.id
+		ORDER BY MIN(ch.depth), t.created_at`,
+		func(stmt *sqlite.Stmt) error {
+			comments = append(comments, scanThing(stmt))
+			return nil
+		},
+		thingID, ThingTypeDecision, ThingTypeCommentary,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get inherited comments: %w", err)
+	}
+	return comments, nil
+}
+
 // GetSiblings returns other things sharing any child_of parent with thingID.
 // Excludes thingID itself. Ordered by seq property ascending (missing seq
 // sorts last), then created_at.

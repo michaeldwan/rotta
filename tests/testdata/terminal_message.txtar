@@ -53,8 +53,8 @@ stdout 'required for terminal status'
 things new --body '{"title":"w2","type":"work","status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
-# A record (decision) lands at done with NO message — the body IS the record.
-things new --body '{"title":"decision","type":"decision","body":"chose X over Y"}'
+# A comment lands at done with NO message — the body IS the record.
+things comment --body '{"title":"decision","body":"chose X over Y"}'
 stdout '"status":"done"'
 
 # --- Multi-line bulk: one error, others still process ---

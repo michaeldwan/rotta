@@ -13,7 +13,8 @@ type PrimeCmd struct{}
 const primeHeader = `things — a structured task system for agents and humans.
 
 Commands:
-  things new    --body '{"title": "...", "type": "work", "body": "...", "status": "observed", "properties": {...}}'
+  things new    --body '{"title": "...", "body": "...", "status": "observed", "properties": {...}}'  (creates work)
+  things comment [<id> ...] --body '{"body": "..."}'   (a note; attaches relates_to to each id)
   things show   <id> [--fields id,title,...|all]
   things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...] [--project <id> | --all-projects]
   things update <id> --body '{"title": "...", "status": "done", ...}'
@@ -26,14 +27,14 @@ Commands:
   things facets [<key>]
   things schema [<command>]   (JSON Schema for inputs/outputs; no arg = index of all)
 
-Input on mutations (new, update, link, unlink, apply) — pick one --body source:
+Input on mutations (new, comment, update, link, unlink, apply) — pick one --body source:
   '{json}' inline · @/path/to.json file · - stdin · (no flag) piped stdin · heredoc
   Heredoc is the zero-quoting form for bodies with quotes/backslashes/newlines:
     things new <<'JSON'
     {"title": "...", "body": "...\\nmulti-line is fine"}
     JSON
 
-NDJSON wire format (new, update, link, unlink):
+NDJSON wire format (new, comment, update, link, unlink):
   - stdin and stdout are NDJSON — one JSON object per line, no top-level arrays.
     N input lines → N output lines, positionally aligned. A per-line failure is
     {"error":...,"code":...,"input":{...}} on that line; others still process;
@@ -53,29 +54,25 @@ things apply — one transaction, the one-call "plan + children + edges" form:
       {"op":"new","ref":"$c","title":"step 1","type":"work","status":"planned","outcome":"done when X"}
       {"op":"link","source":"$c","target":"$p","type":"child_of"}'
 
-THE MODEL — behavior comes from status and edges, never from type.
-  Three top-level types (required at create as top-level "type"; rejected inside
-  "properties"; the old issue|plan|task|note vocabulary errors with a hint):
-    work       — the thing-to-be-done. Issues, plans, tasks, milestones, and
-                 questions are all work, distinguished only by the free-form
-                 "subtype" reading aid (any non-blank string; zero behavior). A
-                 plan is just work with children whose body inherits to
-                 descendants via child_of ('show' surfaces it as
-                 inherited_context).
-    decision   — an explicit choice that constrains forward action.
-    commentary — wins, friction, observations about process.
-  decision and commentary are RECORDS: complete the moment written, so they live
-  outside the progression — created at status=done (canceled retracts), carry no
-  outcome, take no terminal message (the body IS the record), never appear in
-  ready, carry no subtype. They link via addresses/child_of/relates_to and
-  surface in 'things log'.
+THE MODEL — two nouns; behavior comes from status and edges, never from a type tag.
+  work    — the thing-to-be-done. Issues, plans, tasks, milestones, and
+            questions are all work, distinguished only by the free-form
+            "subtype" reading aid (any non-blank string; zero behavior). A plan
+            is just work with children whose body inherits to descendants via
+            child_of ('show' surfaces it as inherited_context).
+  comment — a note, one call: 'things comment [<id> ...]'. The body is the
+            content; it attaches relates_to to each id (zero ids = floating in
+            scope), takes no status/outcome/subtype. Use it for context or a
+            stated decision ("use the 3 test files in X"; "Decision: one table").
+            A comment inherits down child_of to every descendant, landing in
+            inherited_context — how guidance reaches whoever picks up the work.
 
-  "Observation" splits two ways — state it before filing: a maybe-actionable
+  "Observation" splits two ways — say which before filing: a maybe-actionable
   noticing about the ARTIFACT is work at status=observed ("the sink is in the
-  wrong place"); a noticing about your own PROCESS is commentary, never work
-  ("I wasted four turns before realizing the sink moved"). Artifact → work;
-  process → commentary. A question is work, not a record: type=work
-  subtype=question, its openness blocks its parent's readiness.
+  wrong place"); a noticing about your own PROCESS is a comment ("I wasted four
+  turns before realizing the sink moved"). Artifact → work; process → comment. A
+  question is work: type=work subtype=question, its openness blocks its parent's
+  readiness.
 
 Status carries the progression (work only):
   observed → planned → active → submitted → done | canceled
@@ -123,7 +120,7 @@ effective_status (derived, on show/list/ready):
 
 things ready — the actionable frontier: every thing whose own effective_status
   is 'ready'. No roll-up: a parent with an open child surfaces the children, and
-  joins only once they land. Records and answered questions never appear;
+  joins only once they land. Comments and answered questions never appear;
   unanswered questions do. 'unblocks' counts what each row would free if landed.
 
 Projects (query-time boundary; a project is the multi-value 'scope' facet, not a
@@ -159,7 +156,7 @@ Other rules:
   - 'message' is a payload field; --message is an invocation-level fallback for
     bulk lines (per-line wins; supplying both for one op errors).
   - Audit: every mutation writes a 'changes' row; 'things log <id>' merges
-    change events (kind="change") with linked records (kind="note").
+    change events (kind="change") with linked comments (kind="note").
   - Conventional properties (free-form): priority (critical|high|medium|low),
     area (facet), seq (integer, sibling ordering in tree/ready).
 

@@ -470,29 +470,41 @@ func insertProperty(t *testing.T, conn *sqlite.Conn, thingID, key, jsonValue str
 
 // --- type column (T2) ---
 
-func TestCreateThingAcceptsAllValidTypes(t *testing.T) {
+// CreateThing is the work-only create surface: it accepts work, defaults a
+// missing type to work, and round-trips the type through persistence.
+func TestCreateThingAcceptsWork(t *testing.T) {
 	_, conn := connForTest(t)
-	for _, typ := range validThingTypes {
-		t.Run(typ, func(t *testing.T) {
-			p := CreateParams{Title: "x", Type: typ}
-			thing, err := CreateThing(conn, p)
-			require.NoError(t, err)
-			assert.Equal(t, typ, thing.Type)
+	thing, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
+	require.NoError(t, err)
+	assert.Equal(t, ThingTypeWork, thing.Type)
 
-			// Round-trip via GetThing to confirm persistence, not just return value.
-			got, err := GetThing(conn, thing.ID)
-			require.NoError(t, err)
-			assert.Equal(t, typ, got.Type)
-		})
-	}
+	got, err := GetThing(conn, thing.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ThingTypeWork, got.Type)
 }
 
-func TestCreateThingRejectsMissingType(t *testing.T) {
+// Type is optional on the create surface — an omitted type defaults to work.
+func TestCreateThingDefaultsTypeToWork(t *testing.T) {
 	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{Title: "x"})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "type", ve.Field)
+	thing, err := CreateThing(conn, CreateParams{Title: "x"})
+	require.NoError(t, err)
+	assert.Equal(t, ThingTypeWork, thing.Type)
+	assert.Equal(t, "observed", thing.Status)
+}
+
+// Records are no longer typed into `new`: CreateThing rejects decision and
+// commentary with a tombstone hint pointing at `things comment`.
+func TestCreateThingRejectsRecordTypes(t *testing.T) {
+	_, conn := connForTest(t)
+	for _, typ := range []string{ThingTypeDecision, ThingTypeCommentary} {
+		t.Run(typ, func(t *testing.T) {
+			_, err := CreateThing(conn, CreateParams{Title: "x", Type: typ})
+			var ve *ValidationError
+			require.ErrorAs(t, err, &ve)
+			assert.Equal(t, "type", ve.Field)
+			assert.Contains(t, ve.Message, "things comment")
+		})
+	}
 }
 
 func TestCreateThingRejectsInvalidType(t *testing.T) {
@@ -839,7 +851,7 @@ func TestCreateWorkQuestionDefaultsObserved(t *testing.T) {
 
 func TestCreateDecisionDefaultsDoneNoMessage(t *testing.T) {
 	_, conn := connForTest(t)
-	got, err := CreateThing(conn, CreateParams{
+	got, err := createRecord(conn, CreateParams{
 		Title: "d",
 		Type:  ThingTypeDecision,
 		Body:  "we picked X",
@@ -850,7 +862,7 @@ func TestCreateDecisionDefaultsDoneNoMessage(t *testing.T) {
 
 func TestCreateCommentaryDefaultsDoneNoMessage(t *testing.T) {
 	_, conn := connForTest(t)
-	got, err := CreateThing(conn, CreateParams{
+	got, err := createRecord(conn, CreateParams{
 		Title: "c",
 		Type:  ThingTypeCommentary,
 		Body:  "wasted four turns before realizing the sink moved",
@@ -861,7 +873,7 @@ func TestCreateCommentaryDefaultsDoneNoMessage(t *testing.T) {
 
 func TestCreateRecordCanceledForRetraction(t *testing.T) {
 	_, conn := connForTest(t)
-	got, err := CreateThing(conn, CreateParams{
+	got, err := createRecord(conn, CreateParams{
 		Title:  "retracted",
 		Type:   ThingTypeDecision,
 		Status: "canceled",
@@ -877,7 +889,7 @@ func TestCreateRecordAtNonTerminalRejected(t *testing.T) {
 		{ThingTypeCommentary, "planned"},
 	} {
 		t.Run(tc.typ+"/"+tc.status, func(t *testing.T) {
-			_, err := CreateThing(conn, CreateParams{
+			_, err := createRecord(conn, CreateParams{
 				Title:   "x",
 				Type:    tc.typ,
 				Status:  tc.status,
@@ -893,7 +905,7 @@ func TestCreateRecordAtNonTerminalRejected(t *testing.T) {
 
 func TestCreateRecordWithOutcomeRejected(t *testing.T) {
 	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{
+	_, err := createRecord(conn, CreateParams{
 		Title:   "d",
 		Type:    ThingTypeDecision,
 		Outcome: "this should not be allowed",
@@ -906,7 +918,7 @@ func TestCreateRecordWithOutcomeRejected(t *testing.T) {
 
 func TestCreateRecordWithSubtypeRejected(t *testing.T) {
 	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{
+	_, err := createRecord(conn, CreateParams{
 		Title:   "d",
 		Type:    ThingTypeDecision,
 		Subtype: "bug",
@@ -1051,7 +1063,7 @@ func TestUpdateWorkSubtypeClearAllowed(t *testing.T) {
 
 func TestUpdateRecordToNonTerminalRejected(t *testing.T) {
 	_, conn := connForTest(t)
-	d, err := CreateThing(conn, CreateParams{Title: "d", Type: ThingTypeDecision})
+	d, err := createRecord(conn, CreateParams{Title: "d", Type: ThingTypeDecision})
 	require.NoError(t, err)
 
 	active := "active"
@@ -1080,7 +1092,7 @@ func TestListFilterByType(t *testing.T) {
 	_, conn := connForTest(t)
 	_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork})
 	require.NoError(t, err)
-	d, err := CreateThing(conn, CreateParams{Title: "d", Type: ThingTypeDecision})
+	d, err := createRecord(conn, CreateParams{Title: "d", Type: ThingTypeDecision})
 	require.NoError(t, err)
 
 	got, err := ListThings(conn, ListParams{Status: []string{"done"}, Type: []string{ThingTypeDecision}})

@@ -19,17 +19,20 @@ stdout 'project:    test-project'
 stdout 'Projects \(query-time boundary'
 stdout '--all-projects'
 
-# Vocabulary documented for the collapsed three-type spine.
+# Vocabulary documented for the two-noun spine: work and comment.
 stdout 'work'
-stdout 'decision'
-stdout 'commentary'
-stdout 'RECORDS'
+stdout 'comment'
+stdout 'things comment'
 stdout 'addresses'
 stdout 'addressed_by'
 
-# Observation disambiguation: artifact-noticing is work, process-noticing is commentary.
+# The retired type/category vocabulary does not appear.
+! stdout 'commentary'
+! stdout '[Rr]ecords'
+
+# Observation disambiguation: artifact-noticing is work, process-noticing is a comment.
 stdout 'Artifact . work'
-stdout 'process . commentary'
+stdout 'process . comment'
 
 # Status progression documented.
 stdout 'observed'
@@ -53,8 +56,8 @@ stdout 'things facets'
 stdout 'unset bucket'
 stdout 'things schema'
 
-# Updated `things new` example shows the top-level type field.
-stdout '"type": "work"'
+# The `things comment` capture command is documented in the command list.
+stdout 'things comment'
 
 # CI guard: retired vocabulary must not regress into prime. The collapse killed
 # the issue|plan|task|note|config types and the open/verified/unscoped statuses;
