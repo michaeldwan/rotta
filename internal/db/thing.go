@@ -138,17 +138,13 @@ var terminalStatuses = []string{"done", "canceled"}
 
 func isTerminalStatus(s string) bool { return slices.Contains(terminalStatuses, s) }
 
-// validateTerminalMessage enforces "message required when work is being
-// landed at a terminal value." The rule is scoped to type=work: records
-// (comments) are created at done/canceled with no message, since
-// the body *is* the record and a separate message would be double-entry.
-// Called from CreateThing (status always present) and from UpdateThing only
-// when p.Status is explicitly supplied — so a title-fix on an already-done
-// thing does not need a fresh message. Whitespace-only messages count as empty.
-func validateTerminalMessage(thingType, status, message string) error {
-	if isRecordType(thingType) {
-		return nil
-	}
+// validateTerminalMessage enforces "message required when a thing is being
+// landed at a terminal value." Every thing is now work; a terminal landing
+// (done/canceled) must carry a message. Called from CreateThing (status always
+// present) and from UpdateThing only when p.Status is explicitly supplied — so
+// a title-fix on an already-done thing does not need a fresh message.
+// Whitespace-only messages count as empty.
+func validateTerminalMessage(status, message string) error {
 	if !isTerminalStatus(status) {
 		return nil
 	}
@@ -171,20 +167,17 @@ func validateStatus(s string) error {
 	return nil
 }
 
-// Thing type enum — the collapsed taxonomy. Declaration order is the canonical
-// order used in validation error messages.
-//
-//	work    — the thing-to-be-done. Carries status, outcome, conditions,
-//	          edges, and an optional free-form subtype reading aid.
-//	comment — a note. A record: created at status=done, no outcome, body is the
-//	          record. Never work, never picked up. A stated decision is just a
-//	          comment whose body records the choice.
+// Thing type enum — collapsed to a single value. A comment is no longer a
+// things row (it lives in the standalone comments table), so `work` is the only
+// type a things row can carry. The column is kept (frozen to this constant)
+// rather than dropped, to avoid a things-table rebuild + wire/codec churn
+// entangled with the separate sync-decoupling work (01ks0cyvg); fully dropping
+// it is a fast-follow gated on that.
 const (
-	ThingTypeWork    = "work"
-	ThingTypeComment = "comment"
+	ThingTypeWork = "work"
 )
 
-var validThingTypes = []string{ThingTypeWork, ThingTypeComment}
+var validThingTypes = []string{ThingTypeWork}
 
 // validThingTypesMsg renders the enum for error messages with an Oxford "or".
 var validThingTypesMsg = oxfordOr(validThingTypes)
@@ -203,6 +196,12 @@ func validateType(s string) error {
 	if slices.Contains(validThingTypes, s) {
 		return nil
 	}
+	if s == "comment" {
+		return &ValidationError{
+			Field:   "type",
+			Message: fmt.Sprintf("comment is no longer a thing type; use `things comment` to capture a note (must be %s)", validThingTypesMsg),
+		}
+	}
 	if hint, ok := legacyTypeMigration[s]; ok {
 		return &ValidationError{
 			Field:   "type",
@@ -215,72 +214,18 @@ func validateType(s string) error {
 	}
 }
 
-// isRecordType reports whether a type is a record (a comment) rather than work.
-// Records are created at a terminal status, carry no outcome, and never enter
-// the progression — the body is the record. The terminal-message rule and the
-// outcome gate both branch on this.
-func isRecordType(thingType string) bool {
-	return thingType == ThingTypeComment
-}
-
-// validateSubtype enforces the post-collapse subtype rule: subtype is a
-// free-form reading aid (issue, plan, bug, idea, milestone, question, …)
-// carried only by type=work. It has zero system behavior, so there's no
-// allowlist — any non-blank string is accepted. Records (comments)
-// carry no subtype: their identity is the top-level type.
-func validateSubtype(thingType, subtype string) error {
+// validateSubtype enforces the subtype rule: subtype is a free-form reading aid
+// (issue, plan, bug, idea, milestone, question, …) carried by a work thing. It
+// has zero system behavior, so there's no allowlist — any non-blank string is
+// accepted; an explicit all-whitespace value is rejected.
+func validateSubtype(subtype string) error {
 	if subtype == "" {
 		return nil
-	}
-	if thingType != ThingTypeWork {
-		return &ValidationError{
-			Field:   "subtype",
-			Message: fmt.Sprintf("type %q does not accept a subtype", thingType),
-		}
 	}
 	if strings.TrimSpace(subtype) == "" {
 		return &ValidationError{
 			Field:   "subtype",
 			Message: "must not be blank",
-		}
-	}
-	return nil
-}
-
-// validateRecordFields rejects work-lifecycle fields on record types. A
-// comment carries no outcome and no conditions — the body is
-// the record, and a separate success-criteria field would be meaningless. Work
-// is unconstrained here; its outcome is governed by the planned-gate instead.
-func validateRecordFields(thingType, outcome, conditions string) error {
-	if !isRecordType(thingType) {
-		return nil
-	}
-	if strings.TrimSpace(outcome) != "" {
-		return &ValidationError{
-			Field:   "outcome",
-			Message: fmt.Sprintf("type %q is a record and carries no outcome", thingType),
-		}
-	}
-	if strings.TrimSpace(conditions) != "" {
-		return &ValidationError{
-			Field:   "conditions",
-			Message: fmt.Sprintf("type %q is a record and carries no conditions", thingType),
-		}
-	}
-	return nil
-}
-
-// validateRecordStatus enforces that records rest only at a terminal status:
-// done (the record is written) or canceled (retraction). They never walk the
-// progression. Work is unconstrained by this check.
-func validateRecordStatus(thingType, status string) error {
-	if !isRecordType(thingType) {
-		return nil
-	}
-	if !isTerminalStatus(status) {
-		return &ValidationError{
-			Field:   "status",
-			Message: fmt.Sprintf("type %q is a record: must be at status done (or canceled for retraction), not %q", thingType, status),
 		}
 	}
 	return nil
@@ -457,61 +402,22 @@ func ParseMS(s string) (int64, error) {
 }
 
 // CreateThing inserts a new work thing — the surface behind `things new` and
-// apply's `new` op. Type is optional and defaults to work; the record type
-// (comment) is no longer created here — `things comment` is its one capture
-// surface (see CreateComment). Status defaults to "observed".
-// Supplying type inside properties is rejected — the top-level field is
-// canonical.
+// apply's `new` op. Type is optional and defaults to work, the only type a
+// things row can carry; a comment is captured with `things comment` (see
+// CreateComment), never typed into `new` — validateType rejects it with that
+// pointer. Status defaults to "observed". Supplying type inside properties is
+// rejected — the top-level field is canonical.
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
-	// Records moved out of `new`: a comment is captured with `things comment`,
-	// never typed into `new`. Tombstone-style hint, like the reserved 'kind'.
-	if isRecordType(p.Type) {
-		return Thing{}, &ValidationError{
-			Field:   "type",
-			Message: fmt.Sprintf("type %q is not created with `things new`; use `things comment` to capture a note", p.Type),
-		}
-	}
 	if p.Type == "" {
 		p.Type = ThingTypeWork
 	}
-	return createThing(conn, p, true)
+	return createThing(conn, p)
 }
 
-// CreateComment captures a comment — the one user-facing note primitive,
-// stored as a comment record (status=done). It attaches via relates_to to each
-// target id (zero targets leaves it floating in scope), all in one
-// transaction. Title is optional: a comment's content is its body.
-func CreateComment(conn *sqlite.Conn, p CreateParams, targetIDs []string) (Thing, error) {
-	if strings.TrimSpace(p.Body) == "" && strings.TrimSpace(p.Title) == "" {
-		return Thing{}, &ValidationError{Field: "body", Message: "a comment requires a body (or title)"}
-	}
-	p.Type = ThingTypeComment
-	p.Status = "done"
-	var created Thing
-	err := WithTx(conn, func() error {
-		t, err := createThing(conn, p, false)
-		if err != nil {
-			return err
-		}
-		created = t
-		for _, tgt := range targetIDs {
-			if _, err := CreateEdge(conn, t.ID, tgt, CreateEdgeParams{Type: "relates_to"}); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return Thing{}, err
-	}
-	return created, nil
-}
-
-// createThing is the shared insert worker. requireTitle gates the title-present
-// check: work demands a title, a comment does not (its body is the content).
-// Callers set p.Type before calling.
-func createThing(conn *sqlite.Conn, p CreateParams, requireTitle bool) (Thing, error) {
-	if requireTitle && p.Title == "" {
+// createThing is the shared insert worker. A title is always required (every
+// thing is work). Callers set p.Type before calling.
+func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
+	if p.Title == "" {
 		return Thing{}, &ValidationError{Field: "title", Message: "required"}
 	}
 	if err := validateTitle(p.Title); err != nil {
@@ -524,13 +430,11 @@ func createThing(conn *sqlite.Conn, p CreateParams, requireTitle bool) (Thing, e
 	if err := validateType(p.Type); err != nil {
 		return Thing{}, err
 	}
-	if err := validateSubtype(p.Type, p.Subtype); err != nil {
+	if err := validateSubtype(p.Subtype); err != nil {
 		return Thing{}, err
 	}
 
-	// Status defaults to observed (captured, no commitment). Records never reach
-	// this worker with an empty status — CreateThing rejects record types and
-	// CreateComment sets done explicitly — so there is no record default here.
+	// Status defaults to observed (captured, no commitment).
 	status := p.Status
 	if status == "" {
 		status = "observed"
@@ -538,14 +442,8 @@ func createThing(conn *sqlite.Conn, p CreateParams, requireTitle bool) (Thing, e
 		if err := validateStatus(status); err != nil {
 			return Thing{}, err
 		}
-		if err := validateRecordStatus(p.Type, status); err != nil {
-			return Thing{}, err
-		}
 	}
-	if err := validateRecordFields(p.Type, p.Outcome, p.Conditions); err != nil {
-		return Thing{}, err
-	}
-	if err := validateTerminalMessage(p.Type, status, p.Message); err != nil {
+	if err := validateTerminalMessage(status, p.Message); err != nil {
 		return Thing{}, err
 	}
 	if err := validateOutcomeGate(status, p.Outcome); err != nil {
@@ -836,43 +734,25 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 			return err
 		}
 
-		resultType := before.Type
-		if p.Type != nil {
-			resultType = *p.Type
-		}
 		resultSubtype := before.Subtype
 		if p.Subtype != nil {
 			resultSubtype = *p.Subtype
 		}
-		if err := validateSubtype(resultType, resultSubtype); err != nil {
+		if err := validateSubtype(resultSubtype); err != nil {
 			return err
 		}
 		resultStatus := before.Status
 		if p.Status != nil {
 			resultStatus = *p.Status
 		}
-		// Records (comments) rest only at a terminal status and
-		// carry no outcome/conditions. Enforced against the merged result so a
-		// type change into a record validates the same as a fresh create.
-		if err := validateRecordStatus(resultType, resultStatus); err != nil {
-			return err
-		}
 		resultOutcome := before.Outcome
 		if p.Outcome != nil {
 			resultOutcome = *p.Outcome
 		}
-		resultConditions := before.Conditions
-		if p.Conditions != nil {
-			resultConditions = *p.Conditions
-		}
-		if err := validateRecordFields(resultType, resultOutcome, resultConditions); err != nil {
-			return err
-		}
-		// Terminal-message rule, scoped to work: only fires when this update
-		// supplies a status (a title-fix on an already-done thing needs no
-		// fresh message) and the resulting type is work.
+		// Terminal-message rule: only fires when this update supplies a status (a
+		// title-fix on an already-done thing needs no fresh message).
 		if p.Status != nil {
-			if err := validateTerminalMessage(resultType, resultStatus, p.Message); err != nil {
+			if err := validateTerminalMessage(resultStatus, p.Message); err != nil {
 				return err
 			}
 		}

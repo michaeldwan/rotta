@@ -37,10 +37,9 @@ things link $MID $PLAN --body '{"type":"child_of"}'
 things link $A $MID --body '{"type":"child_of"}'
 things link $B $MID --body '{"type":"child_of"}'
 
-# comment record (done) and planned question (work).
-things-id DECISION comment --body '{"title":"decided","body":"we picked X"}'
+# a comment homed on the plan (never a ready item) and a planned question (work).
+things comment $PLAN --body '{"title":"decided","body":"we picked X"}'
 things-id QUESTION new --body '{"title":"open-q","body":"what about Y?","type":"work","subtype":"question","status":"planned","outcome":"answer recorded"}'
-things link $DECISION $PLAN --body '{"type":"child_of"}'
 things link $QUESTION $PLAN --body '{"type":"child_of"}'
 
 # blocked task — has an open blocks predecessor.

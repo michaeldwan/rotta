@@ -179,6 +179,7 @@ func runResetRemote(ctx context.Context, dir string, cfg *config.Config, st *sta
 			"things":     res.Things,
 			"properties": res.Properties,
 			"edges":      res.Edges,
+			"comments":   res.Comments,
 			"changes":    res.Changes,
 			"facets":     res.Facets,
 		},

@@ -14,6 +14,10 @@ const (
 	LogEntryKindNote   = "note"
 )
 
+// noteType is the constant note_type a comment log entry carries. A comment is
+// no longer a typed things row, so this label is derived, not stored.
+const noteType = "comment"
+
 // LogEntry is one row in `things log` output. Two shapes share the struct,
 // discriminated by Kind: change-only fields and note-only fields stay zero
 // in the other shape and are omitted via json tags.
@@ -92,27 +96,19 @@ func GetLog(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 	return entries, nil
 }
 
-// getLinkedNotes returns one entry per record thing (a comment) reachable from
-// thingID via an addresses, child_of, or relates_to edge in either direction,
-// deduplicated. These are the comments that live alongside work — context and
-// stated decisions attached to it. Unlinked (soft-deleted) edges drop the
-// record-content row; the link/unlink change events still surface via the
-// changes query.
+// getLinkedNotes returns one entry per comment homed on thingID — the comments
+// that live alongside this work. Post the standalone-table move a comment has a
+// single home (comments.thing_id), so the old either-direction edge walk
+// collapses to a thing_id lookup; provenance comes from the comment's own
+// columns. A comment is immutable note content, so its log entry carries the
+// constant note_type "comment" and note_status "done". Soft-deleted (retracted)
+// comments are omitted.
 func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 	const q = `
-		SELECT DISTINCT
-			t.id, t.title, t.body, t.status, t.type, t.created_at,
-			COALESCE(c.actor, ''), COALESCE(c.message, ''), COALESCE(c.session, '')
-		FROM things t
-		JOIN edges e
-		  ON ((e.source_id = t.id AND e.target_id = ?)
-		   OR (e.target_id = t.id AND e.source_id = ?))
-		LEFT JOIN changes c
-		  ON c.thing_id = t.id AND c.op = ?
-		WHERE t.type = ?
-		  AND e.type IN ('addresses', 'child_of', 'relates_to')
-		  AND e.deleted_at IS NULL
-		ORDER BY t.created_at, t.id`
+		SELECT id, title, body, CAST(created_at AS INTEGER), created_by, session
+		FROM comments
+		WHERE thing_id = ? AND deleted_at IS NULL
+		ORDER BY created_at, id`
 
 	var entries []LogEntry
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
@@ -121,18 +117,17 @@ func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 			ID:         stmt.ColumnText(0),
 			NoteTitle:  stmt.ColumnText(1),
 			NoteBody:   stmt.ColumnText(2),
-			NoteStatus: stmt.ColumnText(3),
-			NoteType:   stmt.ColumnText(4),
-			CreatedAt:  FormatMS(stmt.ColumnInt64(5)),
-			CreatedBy:  stmt.ColumnText(6),
-			Message:    stmt.ColumnText(7),
-			Session:    stmt.ColumnText(8),
+			NoteStatus: "done",
+			NoteType:   noteType,
+			CreatedAt:  FormatMS(stmt.ColumnInt64(3)),
+			CreatedBy:  stmt.ColumnText(4),
+			Session:    stmt.ColumnText(5),
 		}
 		entries = append(entries, entry)
 		return nil
-	}, thingID, thingID, ChangeOpCreate, ThingTypeComment)
+	}, thingID)
 	if err != nil {
-		return nil, fmt.Errorf("log: query linked records: %w", err)
+		return nil, fmt.Errorf("log: query linked comments: %w", err)
 	}
 	return entries, nil
 }

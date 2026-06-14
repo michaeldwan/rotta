@@ -136,8 +136,8 @@ func TestWalkPlanAncestorsNoParent(t *testing.T) {
 
 // A comment partitions by child_of depth: a thing's OWN comment (depth 0) is
 // returned by GetOwnComments; an ancestor's comment (depth >= 1) inherits down
-// to every descendant via GetAncestorComments. Properties are hydrated on both
-// so provenance survives.
+// to every descendant via GetAncestorComments. Provenance rides in the comment's
+// typed columns (created_by/session) on both paths.
 func TestGetOwnAndAncestorComments(t *testing.T) {
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "plan body")
@@ -157,7 +157,8 @@ func TestGetOwnAndAncestorComments(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, planOwn, 1)
 	assert.Equal(t, planNote.ID, planOwn[0].ID)
-	assert.JSONEq(t, `"tester"`, string(planOwn[0].Properties["created_by"]), "provenance hydrated on own comments")
+	assert.Equal(t, "tester", planOwn[0].CreatedBy, "provenance carried on own comments")
+	assert.Equal(t, "sess1234", planOwn[0].Session, "session carried on own comments")
 	planAncestors, err := GetAncestorComments(conn, plan.ID)
 	require.NoError(t, err)
 	assert.Empty(t, planAncestors)
@@ -172,7 +173,7 @@ func TestGetOwnAndAncestorComments(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, taskAncestors, 1)
 	assert.Equal(t, planNote.ID, taskAncestors[0].ID, "ancestor comment inherits down child_of")
-	assert.JSONEq(t, `"tester"`, string(taskAncestors[0].Properties["created_by"]), "provenance hydrated on inherited comments")
+	assert.Equal(t, "tester", taskAncestors[0].CreatedBy, "provenance carried on inherited comments")
 }
 
 // A floating comment (no targets) is neither own nor inherited anywhere.

@@ -1,5 +1,5 @@
-# Free-form subtypes on work, the question lifecycle, and promoting work to a
-# record via update. Record *creation* lives in comment.txtar.
+# Free-form subtypes on work, the question lifecycle, and the work-only type
+# rule on update. Comment capture lives in comment.txtar.
 
 env THINGS_ACTOR=tester
 env AI_AGENT=
@@ -47,18 +47,17 @@ things-id Q2 new --body '{"title":"q2","type":"work","subtype":"question"}'
 things update $Q2 --body '{"subtype":"spike"}'
 stdout '"subtype":"spike"'
 
-# Promoting work to a record requires clearing the subtype and landing at a
-# terminal status in the same update.
+# A thing's type is work-only: update cannot turn one into a comment (a comment
+# is captured with `things comment`, not by retyping a thing).
 things-id T new --body '{"title":"t","type":"work","subtype":"bug"}'
 ! things update $T --body '{"type":"comment"}'
-stdout '"field":"subtype"'
-things update $T --body '{"type":"comment","subtype":"","status":"done"}'
-stdout '"type":"comment"'
+stdout '"field":"type"'
+stdout 'things comment'
 
 # Filter by subtype routes through the column.
 things list --filter '{"subtype":["question"]}'
 stdout '"subtype":"question"'
 
-# Filter by type also routes through the column.
-things list --filter '{"type":["comment"],"status":["done"]}'
-stdout '"type":"comment"'
+# Filter by type routes through the column; work is the only thing type.
+things list --filter '{"type":["work"],"status":["observed"]}'
+stdout '"type":"work"'

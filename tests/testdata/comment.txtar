@@ -5,11 +5,14 @@ env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
 
-# A comment attached to a thing: comment type, done status, one call.
+# A comment homed on a thing: one call, body round-trips, and the home id is
+# echoed back. A comment is not a work thing — no type/status fields.
 things-id PLAN new --body '{"title":"plan","body":"plan body","type":"work"}'
 things comment $PLAN --body '{"body":"use the 3 test files in internal/foo"}'
-stdout '"type":"comment"'
-stdout '"status":"done"'
+stdout '"body":"use the 3 test files in internal/foo"'
+stdout '"thing_id":"'$PLAN'"'
+! stdout '"type":'
+! stdout '"status":'
 
 # The plan surfaces its own comment in comments[], NOT in edges (a comment is
 # never a work-relation — the edges.relates_to leak is killed).
@@ -27,24 +30,20 @@ stdout '"body":"plan body"'
 stdout 'use the 3 test files'
 stdout '"kind":"comment"'
 
-# Multiple targets in one call: relates_to each, surfacing in each target's
-# comments[].
+# A comment has a single home: two distinct targets in one call is rejected.
 things-id A new --body '{"title":"a","type":"work"}'
 things-id B new --body '{"title":"b","type":"work"}'
-things comment $A $B --body '{"body":"applies to both"}'
-things show $A --fields comments
-stdout 'applies to both'
-things show $B --fields comments
-stdout 'applies to both'
+! things comment $A $B --body '{"body":"applies to both"}'
+stdout 'at most one home'
 
-# Repeated/aliased target ids dedup — one relates_to, not a duplicate-edge
-# rollback that would lose the whole comment.
+# Repeated/aliased target ids dedup to one home — not a rejection.
 things comment $A $A --body '{"body":"deduped"}'
-stdout '"type":"comment"'
+stdout '"thing_id":"'$A'"'
 
-# Floating comment: no targets, lives in scope.
+# Floating comment: no target, lives in scope (no home id).
 things comment --body '{"body":"a process note with no home"}'
-stdout '"type":"comment"'
+stdout '"body":"a process note with no home"'
+! stdout '"thing_id":'
 
 # A comment is complete on write: status/outcome/subtype/message are rejected
 # as unknown payload keys.

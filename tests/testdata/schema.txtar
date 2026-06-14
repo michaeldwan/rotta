@@ -21,9 +21,9 @@ stdout '"additionalProperties": false'
 # Status enum sourced from the validators.
 stdout '"observed"'
 stdout '"submitted"'
-# type enum is the collapsed taxonomy.
+# type enum collapsed to work-only (a comment is no longer a thing type).
 stdout '"work"'
-stdout '"comment"'
+! stdout '"comment"'
 # Required fields and the outcome gate clause.
 stdout '"required":'
 stdout '"pattern": "\\\\S"'

@@ -53,6 +53,10 @@ func populate(t *testing.T, d *db.DB) {
 	// Override one default facet to a non-default shape, plus tombstone another.
 	exec(`UPDATE facets SET updated_at = 2000, updated_by = '01actor-a' WHERE key = 'area'`)
 	exec(`UPDATE facets SET deleted_at = 3000, deleted_by = '01actor-a', updated_at = 3000, updated_by = '01actor-a' WHERE key = 'priority'`)
+	// One live comment homed on 01a (with provenance), one floating + retracted —
+	// exercising thing_id NULL and the deleted_at tombstone on the wire.
+	exec(`INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES ('01cmt-a', '01a', '', 'a homed note', '["github.com/acme/widgets"]', 1500, '01author', 'deadbeef', 1500, '01author', NULL)`)
+	exec(`INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES ('01cmt-b', NULL, '', 'a retracted floating note', '[]', 1500, '01author', '', 1500, '01author', 4000)`)
 }
 
 func TestCodecRoundTrip(t *testing.T) {
@@ -81,11 +85,23 @@ func TestCodecRoundTrip(t *testing.T) {
 		{"things", files.Things, files2.Things},
 		{"properties", files.Properties, files2.Properties},
 		{"edges", files.Edges, files2.Edges},
+		{"comments", files.Comments, files2.Comments},
 		{"changes", files.Changes, files2.Changes},
 		{"facets", files.Facets, files2.Facets},
 	} {
 		if !bytes.Equal(p.a, p.b) {
 			t.Errorf("%s differs after round-trip:\n--- src\n%s\n--- dst\n%s", p.name, p.a, p.b)
+		}
+	}
+
+	// The comment survives the wire: homed row carries thing_id + provenance, the
+	// floating retracted row omits thing_id and carries its deleted_at tombstone.
+	require.Contains(t, string(files.Comments), `"thing_id":"01a"`)
+	require.Contains(t, string(files.Comments), `"body":"a homed note"`)
+	require.Contains(t, string(files.Comments), `"deleted_at":"1970-01-01T00:00:04.000Z"`)
+	for _, line := range bytes.Split(files.Comments, []byte{'\n'}) {
+		if bytes.Contains(line, []byte(`"id":"01cmt-b"`)) {
+			assert.NotContains(t, string(line), `"thing_id"`, "a floating comment omits thing_id on the wire")
 		}
 	}
 

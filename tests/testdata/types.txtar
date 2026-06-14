@@ -14,10 +14,12 @@ stdout '"type":"work"'
 things new --body '{"title":"w-default"}'
 stdout '"type":"work"'
 
-# `things comment` creates a record row of type comment, status=done.
+# `things comment` captures a note in the standalone comments table — its body
+# round-trips, and it carries none of a work thing's type/status fields.
 things comment --body '{"body":"a floating note"}'
-stdout '"type":"comment"'
-stdout '"status":"done"'
+stdout '"body":"a floating note"'
+! stdout '"type":'
+! stdout '"status":'
 
 # Capture IDs for show round-trips.
 things-id W1 new --body '{"title":"w2"}'
@@ -26,11 +28,11 @@ things-id W1 new --body '{"title":"w2"}'
 things show $W1
 stdout '"type":"work"'
 
-# list output includes type for every row (comments are terminal, so widen the
-# status filter to see them).
+# list returns work things; comments are not things and never appear, even with
+# the status filter widened to every terminal state.
 things list --filter '{"status":["observed","planned","active","submitted","done","canceled"]}'
 stdout '"type":"work"'
-stdout '"type":"comment"'
+! stdout '"type":"comment"'
 
 # The record type (comment) is rejected on `new` with a tombstone hint to comment.
 ! things new --body '{"title":"c","type":"comment"}'
@@ -40,15 +42,15 @@ stdout 'things comment'
 # The old record-type names are now plain invalid values.
 ! things new --body '{"title":"d","type":"decision"}'
 stdout '"field":"type"'
-stdout 'must be work or comment'
+stdout 'must be work'
 ! things new --body '{"title":"c","type":"commentary"}'
 stdout '"field":"type"'
-stdout 'must be work or comment'
+stdout 'must be work'
 
 # Invalid type values are rejected.
 ! things new --body '{"title":"x","type":"frob"}'
 stdout '"field":"type"'
-stdout 'must be work or comment'
+stdout 'must be work'
 
 # Legacy type values are rejected with a migration hint.
 ! things new --body '{"title":"x","type":"issue"}'
@@ -67,11 +69,12 @@ stdout 'type collapse'
 stdout '"field":"properties.type"'
 stdout 'top-level'
 
-# update can still change type, e.g. promoting work to a comment record (landed
-# at a terminal status in the same call).
+# update cannot turn a thing into a comment: type is work-only, and a comment is
+# captured with `things comment`, not by retyping a thing.
 things-id W2 new --body '{"title":"w3"}'
-things update $W2 --body '{"type":"comment","status":"done"}'
-stdout '"type":"comment"'
+! things update $W2 --body '{"type":"comment","status":"done","message":"m"}'
+stdout '"field":"type"'
+stdout 'things comment'
 
 # update rejects an invalid type.
 ! things update $W2 --body '{"type":"frob"}'

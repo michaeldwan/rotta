@@ -31,7 +31,7 @@ const primeHeader = `things — a structured task system for agents and humans.
 
 Commands:
   things new    --body '{"title": "...", "body": "...", "status": "observed", "properties": {...}}'  (creates work)
-  things comment [<id> ...] --body '{"body": "..."}'   (a note; attaches relates_to to each id)
+  things comment [<id>] --body '{"body": "..."}'   (a note; homes on the id, or floats if omitted)
   things show   <id> [--fields id,title,...|all]
   things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...] [--project <id> | --all-projects]
   things update <id> --body '{"title": "...", "status": "done", ...}'
@@ -77,9 +77,10 @@ THE MODEL — two nouns; behavior comes from status and edges, never from a type
             "subtype" reading aid (any non-blank string; zero behavior). A plan
             is just work with children whose body inherits to descendants via
             child_of ('show' surfaces it as inherited_context).
-  comment — a note, one call: 'things comment [<id> ...]'. The body is the
-            content; it attaches relates_to to each id (zero ids = floating in
-            scope), takes no status/outcome/subtype. A comment is an utterance
+  comment — a note, one call: 'things comment [<id>]'. The body is the
+            content; it lives in a standalone comments table with a single home
+            (the id, looked up by thing_id; no id = floating in scope), takes no
+            status/outcome/subtype. A comment is an utterance
             ABOUT a thing — attributed, append-only — versus the body, which is
             what the thing IS; reach for it rather than bolting a dated, signed
             section into a body. Use it for context or a stated decision ("use

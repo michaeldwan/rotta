@@ -53,9 +53,10 @@ stdout 'required for terminal status'
 things new --body '{"title":"w2","type":"work","status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
-# A comment lands at done with NO message — the body IS the record.
+# A comment is captured with NO message — the body IS the note. It is not a
+# work thing, so it has no terminal-status message gate to satisfy.
 things comment --body '{"title":"decision","body":"chose X over Y"}'
-stdout '"status":"done"'
+stdout '"body":"chose X over Y"'
 
 # --- Multi-line bulk: one error, others still process ---
 

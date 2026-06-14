@@ -22,8 +22,9 @@ semantics.
 - **comment** — a note: helpful context or a stated choice, attached to work or
   floating in scope. Complete the moment it's written — no status, no outcome,
   never picked up — and captured in one call (`things comment`). Its body is the
-  content; it attaches via `relates_to` and inherits down `child_of` to every
-  descendant, so a note pinned to a plan reaches whoever picks up a leaf. The
+  content; it homes on a single thing (or floats in scope) and inherits down
+  `child_of` to every descendant, so a note pinned to a plan reaches whoever
+  picks up a leaf. The
   agent's export-learnings and context channel; input to the next triage pass.
 
 A comment is an utterance *about* a thing at a point in time — attributed and
@@ -77,12 +78,14 @@ record, not a process — it is complete the moment it's written, so it's create
 at `done` and never transitions (`canceled` remains available for retraction,
 paired with a superseding comment where one exists). It carries no outcome and
 never appears in ready. The terminal-message rule does not apply: the body *is*
-the record, and a separate message would be double-entry. Comments live in the
-same substrate — same table, same edges, same sync — because their identity in
-the graph is load-bearing (a comment can spawn evidence via relates_to, be
-superseded, or constrain several work items at once). Skill-layer expectation,
-not tool-enforced: a comment that states a decision links to what it constrains;
-a free-standing note may float in its scope.
+the record, and a separate message would be double-entry. A comment lives in a
+standalone `comments` table — not a `things` row — with exactly one home
+(`thing_id`, or NULL when floating); it syncs as its own last-write-wins table
+(a retraction is a `deleted_at` tombstone). It is never a work-relation: no
+edge carries a comment, so it can't leak into `edges` or be mistaken for a
+dependency. Skill-layer expectation, not tool-enforced: a comment that states a
+decision is homed on what it constrains; a free-standing note may float in its
+scope.
 Solo-operator contract: anyone transitions anything, but `done` is a fresh-eyes
 gate, not a human gate. Work lands `done` only after its conditions are walked
 against the artifact by fresh eyes — a subagent or a separate session, never the

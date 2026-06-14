@@ -492,19 +492,15 @@ func TestCreateThingDefaultsTypeToWork(t *testing.T) {
 	assert.Equal(t, "observed", thing.Status)
 }
 
-// Records are no longer typed into `new`: CreateThing rejects the comment type
-// with a tombstone hint pointing at `things comment`.
-func TestCreateThingRejectsRecordTypes(t *testing.T) {
+// `comment` is no longer a thing type: CreateThing rejects it with a hint
+// pointing at `things comment`.
+func TestCreateThingRejectsCommentType(t *testing.T) {
 	_, conn := connForTest(t)
-	for _, typ := range []string{ThingTypeComment} {
-		t.Run(typ, func(t *testing.T) {
-			_, err := CreateThing(conn, CreateParams{Title: "x", Type: typ})
-			var ve *ValidationError
-			require.ErrorAs(t, err, &ve)
-			assert.Equal(t, "type", ve.Field)
-			assert.Contains(t, ve.Message, "things comment")
-		})
-	}
+	_, err := CreateThing(conn, CreateParams{Title: "x", Type: "comment"})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "type", ve.Field)
+	assert.Contains(t, ve.Message, "things comment")
 }
 
 func TestCreateThingRejectsInvalidType(t *testing.T) {
@@ -515,7 +511,6 @@ func TestCreateThingRejectsInvalidType(t *testing.T) {
 	assert.Equal(t, "type", ve.Field)
 	assert.Contains(t, ve.Message, "must be")
 	assert.Contains(t, ve.Message, ThingTypeWork)
-	assert.Contains(t, ve.Message, ThingTypeComment)
 }
 
 // Legacy type values get a migration hint rather than the generic message.
@@ -562,17 +557,19 @@ func TestGetThingIncludesType(t *testing.T) {
 	assert.Equal(t, "question", got.Subtype)
 }
 
-func TestUpdateThingChangesType(t *testing.T) {
+// A thing's type is work-only; converting one to a comment is rejected — a
+// comment is not a things row, it is captured with `things comment`.
+func TestUpdateThingRejectsCommentType(t *testing.T) {
 	_, conn := connForTest(t)
 	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
 	require.NoError(t, err)
 
-	// Converting work to a record requires landing it at a terminal status in
-	// the same call (records never rest at observed/planned/active/submitted).
-	newType := ThingTypeComment
-	updated, err := UpdateThing(conn, created.ID, UpdateParams{Type: &newType, Status: ptr("done")})
-	require.NoError(t, err)
-	assert.Equal(t, ThingTypeComment, updated.Type)
+	comment := "comment"
+	_, err = UpdateThing(conn, created.ID, UpdateParams{Type: &comment, Status: ptr("done"), Message: "m"})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "type", ve.Field)
+	assert.Contains(t, ve.Message, "things comment")
 }
 
 func TestUpdateThingRejectsInvalidType(t *testing.T) {
@@ -849,75 +846,6 @@ func TestCreateWorkQuestionDefaultsObserved(t *testing.T) {
 	assert.Equal(t, "question", got.Subtype)
 }
 
-func TestCreateCommentDefaultsDoneNoMessage(t *testing.T) {
-	_, conn := connForTest(t)
-	got, err := createRecord(conn, CreateParams{
-		Title: "c",
-		Type:  ThingTypeComment,
-		Body:  "we picked X",
-	})
-	require.NoError(t, err, "a comment is a record: no message required, the body is the record")
-	assert.Equal(t, "done", got.Status, "records default to status=done")
-}
-
-func TestCreateRecordCanceledForRetraction(t *testing.T) {
-	_, conn := connForTest(t)
-	got, err := createRecord(conn, CreateParams{
-		Title:  "retracted",
-		Type:   ThingTypeComment,
-		Status: "canceled",
-	})
-	require.NoError(t, err, "canceled is the retraction status for a record; no message required")
-	assert.Equal(t, "canceled", got.Status)
-}
-
-func TestCreateRecordAtNonTerminalRejected(t *testing.T) {
-	_, conn := connForTest(t)
-	for _, tc := range []struct{ typ, status string }{
-		{ThingTypeComment, "active"},
-		{ThingTypeComment, "planned"},
-	} {
-		t.Run(tc.typ+"/"+tc.status, func(t *testing.T) {
-			_, err := createRecord(conn, CreateParams{
-				Title:   "x",
-				Type:    tc.typ,
-				Status:  tc.status,
-				Outcome: "o",
-			})
-			var ve *ValidationError
-			require.ErrorAs(t, err, &ve)
-			assert.Equal(t, "status", ve.Field)
-			assert.Contains(t, ve.Message, "record")
-		})
-	}
-}
-
-func TestCreateRecordWithOutcomeRejected(t *testing.T) {
-	_, conn := connForTest(t)
-	_, err := createRecord(conn, CreateParams{
-		Title:   "d",
-		Type:    ThingTypeComment,
-		Outcome: "this should not be allowed",
-	})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "outcome", ve.Field)
-	assert.Contains(t, ve.Message, "record")
-}
-
-func TestCreateRecordWithSubtypeRejected(t *testing.T) {
-	_, conn := connForTest(t)
-	_, err := createRecord(conn, CreateParams{
-		Title:   "d",
-		Type:    ThingTypeComment,
-		Subtype: "bug",
-	})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "subtype", ve.Field)
-	assert.Contains(t, ve.Message, "comment")
-}
-
 // Subtype is a free-form reading aid on work — any non-blank string goes.
 func TestCreateWorkAcceptsArbitrarySubtype(t *testing.T) {
 	_, conn := connForTest(t)
@@ -1017,28 +945,7 @@ func TestUpdateWorkSubtypeFreeForm(t *testing.T) {
 	assert.Equal(t, "spike", got.Subtype)
 }
 
-// Changing a work item's type to a record rejects a lingering subtype:
-// records carry none.
-func TestUpdateWorkToRecordRejectsSubtype(t *testing.T) {
-	_, conn := connForTest(t)
-	w, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork, Subtype: "bug"})
-	require.NoError(t, err)
-
-	dec := ThingTypeComment
-	_, err = UpdateThing(conn, w.ID, UpdateParams{Type: &dec})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "subtype", ve.Field)
-
-	// Clearing the subtype and landing at a terminal status in the same call
-	// lets the type change through. The row carries no outcome, so the
-	// record-fields guard is satisfied too.
-	empty := ""
-	_, err = UpdateThing(conn, w.ID, UpdateParams{Type: &dec, Subtype: &empty, Status: ptr("done")})
-	require.NoError(t, err)
-}
-
-// A work subtype may be cleared (records aside, subtype is optional on work).
+// A work subtype may be cleared (subtype is optional on work).
 func TestUpdateWorkSubtypeClearAllowed(t *testing.T) {
 	_, conn := connForTest(t)
 	w, err := CreateThing(conn, CreateParams{Title: "q", Type: ThingTypeWork, Subtype: "question"})
@@ -1048,19 +955,6 @@ func TestUpdateWorkSubtypeClearAllowed(t *testing.T) {
 	got, err := UpdateThing(conn, w.ID, UpdateParams{Subtype: &empty})
 	require.NoError(t, err)
 	assert.Empty(t, got.Subtype)
-}
-
-func TestUpdateRecordToNonTerminalRejected(t *testing.T) {
-	_, conn := connForTest(t)
-	d, err := createRecord(conn, CreateParams{Title: "d", Type: ThingTypeComment})
-	require.NoError(t, err)
-
-	active := "active"
-	_, err = UpdateThing(conn, d.ID, UpdateParams{Status: &active})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "status", ve.Field)
-	assert.Contains(t, ve.Message, "record")
 }
 
 func TestListFilterBySubtype(t *testing.T) {
@@ -1079,15 +973,20 @@ func TestListFilterBySubtype(t *testing.T) {
 
 func TestListFilterByType(t *testing.T) {
 	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork})
-	require.NoError(t, err)
-	d, err := createRecord(conn, CreateParams{Title: "d", Type: ThingTypeComment})
+	w, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork})
 	require.NoError(t, err)
 
-	got, err := ListThings(conn, ListParams{Status: []string{"done"}, Type: []string{ThingTypeComment}})
+	// `work` is the only thing type, so a type filter on it returns the row; a
+	// filter on the now-defunct `comment` type returns nothing (comments are not
+	// things).
+	got, err := ListThings(conn, ListParams{Status: []string{"observed"}, Type: []string{ThingTypeWork}})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	assert.Equal(t, d.ID, got[0].ID)
+	assert.Equal(t, w.ID, got[0].ID)
+
+	none, err := ListThings(conn, ListParams{Status: []string{"observed", "done"}, Type: []string{"comment"}})
+	require.NoError(t, err)
+	assert.Empty(t, none)
 }
 
 func TestCreateThingScopeFromGitRemote(t *testing.T) {
@@ -1257,22 +1156,3 @@ func TestCreateThingScopePersistsAsArray(t *testing.T) {
 	assert.JSONEq(t, `["/tmp/x"]`, string(got.Properties["scope"]))
 }
 
-// Promoting a non-terminal work item to a record type is rejected: a record
-// rests only at done/canceled. The subtype is cleared in the same call so the
-// failure is the record-status guard, not the subtype guard.
-func TestUpdatePromoteToRecordAtNonTerminalRejected(t *testing.T) {
-	_, conn := connForTest(t)
-	w, err := CreateThing(conn, CreateParams{
-		Title:   "n",
-		Type:    ThingTypeWork,
-		Subtype: "question",
-	})
-	require.NoError(t, err)
-
-	comment := ThingTypeComment
-	empty := ""
-	_, err = UpdateThing(conn, w.ID, UpdateParams{Type: &comment, Subtype: &empty})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "status", ve.Field)
-}

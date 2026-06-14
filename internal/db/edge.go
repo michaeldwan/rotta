@@ -275,12 +275,9 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 	for i := range things {
 		args = append(args, things[i].ID)
 	}
-	// Comments attach via relates_to and are surfaced through the dedicated
-	// comments[]/inherited_context projection, never as work-relations — so an
-	// edge with a comment on either end is excluded here. Without this, a
-	// `things comment` note leaks into `edges.relates_to` as a blank-title ref
-	// that reads like a real dependency.
-	args = append(args, ThingTypeComment, ThingTypeComment)
+	// A comment is no longer a things row, so no edge can carry one on either end
+	// — the comments[]/inherited_context projection is the only comment surface,
+	// and the old type-exclusion leak filter on endpoints is now structurally moot.
 	ph := strings.Join(placeholders, ", ")
 	q := `SELECT e.type, e.source_id, e.target_id,
 	             src.title, src.status,
@@ -290,7 +287,6 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 	      JOIN things src ON src.id = e.source_id
 	      JOIN things tgt ON tgt.id = e.target_id
 	      WHERE (e.source_id IN (` + ph + `) OR e.target_id IN (` + ph + `)) AND e.deleted_at IS NULL
-	            AND src.type != ? AND tgt.type != ?
 	      ORDER BY e.type, e.created_at`
 	return Query(conn, q, func(stmt *sqlite.Stmt) error {
 		etype := stmt.ColumnText(0)

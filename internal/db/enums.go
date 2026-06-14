@@ -23,12 +23,6 @@ func TerminalStatuses() []string { return slices.Clone(terminalStatuses) }
 // ValidThingTypes returns the collapsed type enum in canonical order.
 func ValidThingTypes() []string { return slices.Clone(validThingTypes) }
 
-// RecordTypes returns the type values that are records (never walk the
-// progression): comment.
-func RecordTypes() []string {
-	return []string{ThingTypeComment}
-}
-
 // ValidEdgeTypes returns the edge type enum in canonical order.
 func ValidEdgeTypes() []string { return slices.Clone(validEdgeTypes) }
 

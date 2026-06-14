@@ -5,17 +5,16 @@ env THINGS_SESSION=
 env CLAUDE_CODE_SESSION_ID=
 
 # Build a plan with: a title update, a linked child work item (non-comment), a
-# comment record linked twice (dedup), and an addresses edge to a work item.
+# comment homed on the plan, and an addresses edge to a work item.
 things-id PLAN new --body '{"title":"P","type":"work"}'
 things update $PLAN --body '{"title":"P v2"}'
 
 things-id TASK new --body '{"title":"t","type":"work"}'
 things link $TASK $PLAN --body '{"type":"child_of"}'
 
-# `things comment` attaches the record via relates_to; add an addresses edge so
-# it's linked twice and the log must dedupe to one note row.
-things-id D comment $PLAN --body '{"title":"chose X","body":"we picked X"}'
-things link $D $PLAN --body '{"type":"addresses"}'
+# `things comment` homes the note on the plan; it surfaces as one note row in
+# the plan's log, sourced from the comments table.
+things comment $PLAN --body '{"title":"chose X","body":"we picked X"}'
 
 things-id ISSUE new --body '{"title":"i","type":"work"}'
 things link $PLAN $ISSUE --body '{"type":"addresses"}'

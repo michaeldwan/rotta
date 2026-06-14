@@ -816,8 +816,8 @@ func TestMigration014CollapseTypes(t *testing.T) {
 	insert("question", "note", "question", "planned", "title-backfilled outcome")
 	insert("decision", "note", "decision", "done", "")
 	// A decision note that carried an explicit outcome (the old create path
-	// never forbade it). The migration must clear outcome so the resulting
-	// record satisfies validateRecordFields.
+	// never forbade it). Migration 014 clears the outcome when collapsing it to
+	// the record type, so the migrated row was valid under the rules of its day.
 	insert("decision-outcome", "note", "decision", "done", "some lingering outcome")
 	insert("bare-note", "note", "", "done", "")
 	// A row with an unexpected type value the targeted branches don't match —
@@ -858,25 +858,38 @@ func TestMigration014CollapseTypes(t *testing.T) {
 	assert.Equal(t, row{typ: "work", subtype: "plan", outcome: "organize"}, get("plan"))
 	// question: outcome overwritten authoritatively, subtype preserved.
 	assert.Equal(t, row{typ: "work", subtype: "question", outcome: "answer recorded"}, get("question"))
-	// decision: top-level type, subtype cleared, no outcome. 014 maps it to the
-	// `decision` record; migration 018 then renames that record type to `comment`
-	// (Open applies every migration), so the final stored type is `comment`.
-	assert.Equal(t, row{typ: "comment", subtypeNull: true}, get("decision"))
-	// decision with a lingering outcome: outcome must be cleared so the record
-	// stays editable under validateRecordFields.
-	assert.Equal(t, row{typ: "comment", subtypeNull: true}, get("decision-outcome"))
+	// decision: 014 maps it to the `decision` record; 018 renames that to
+	// `comment`; 019 then relocates every comment out of `things` into the
+	// standalone comments table (Open applies every migration). So both decision
+	// rows end up in comments, gone from things — with their lingering outcome
+	// dropped (the comments table carries no outcome column at all).
+	inComments := func(id string) bool {
+		var n int
+		require.NoError(t, QueryRow(conn,
+			"SELECT COUNT(*) FROM comments WHERE id = ?",
+			func(stmt *sqlite.Stmt) error { n = int(stmt.ColumnInt64(0)); return nil }, id))
+		return n == 1
+	}
+	assert.True(t, inComments("decision"), "decision → comment → comments table")
+	assert.True(t, inComments("decision-outcome"), "decision w/ outcome → comments table")
 	// subtypeless note swept to plain work.
 	assert.Equal(t, row{typ: "work", subtypeNull: true}, get("bare-note"))
 	// unexpected type swept to work by the catch-all.
 	assert.Equal(t, row{typ: "work", subtypeNull: true}, get("weird"))
 
-	// Counts preserved; no old type survives.
-	var count, stale int
+	// All eight rows accounted for: six work rows in things, two relocated to
+	// comments; no old type survives.
+	var count, comments, stale int
 	require.NoError(t, QueryRow(conn, "SELECT COUNT(*) FROM things", func(stmt *sqlite.Stmt) error {
 		count = int(stmt.ColumnInt64(0))
 		return nil
 	}))
-	assert.Equal(t, 8, count, "row count preserved")
+	assert.Equal(t, 6, count, "six work rows remain in things")
+	require.NoError(t, QueryRow(conn, "SELECT COUNT(*) FROM comments", func(stmt *sqlite.Stmt) error {
+		comments = int(stmt.ColumnInt64(0))
+		return nil
+	}))
+	assert.Equal(t, 2, comments, "two decision rows relocated to comments")
 	require.NoError(t, QueryRow(conn,
 		"SELECT COUNT(*) FROM things WHERE type NOT IN ('work','comment')",
 		func(stmt *sqlite.Stmt) error {
@@ -1026,16 +1039,211 @@ func TestMigration018RenameComment(t *testing.T) {
 			func(stmt *sqlite.Stmt) error { typ = stmt.ColumnText(0); return nil }, id))
 		return typ
 	}
-	assert.Equal(t, "comment", typeOf("dec"), "decision → comment")
-	assert.Equal(t, "comment", typeOf("com"), "commentary → comment")
+	inComments := func(id string) bool {
+		var n int
+		require.NoError(t, QueryRow(conn,
+			"SELECT COUNT(*) FROM comments WHERE id = ?",
+			func(stmt *sqlite.Stmt) error { n = int(stmt.ColumnInt64(0)); return nil }, id))
+		return n == 1
+	}
+	// 018 collapsed decision/commentary → comment; the later 019 then relocated
+	// every comment out of `things` into the standalone comments table. So under
+	// the full production schema the dec/com rows land in comments (floating, no
+	// targets) and the work row is untouched.
+	assert.True(t, inComments("dec"), "decision → comment → comments table")
+	assert.True(t, inComments("com"), "commentary → comment → comments table")
 	assert.Equal(t, "work", typeOf("wrk"), "work untouched")
+	var stale int
+	require.NoError(t, QueryRow(conn,
+		"SELECT COUNT(*) FROM things WHERE type = 'comment'",
+		func(stmt *sqlite.Stmt) error { stale = int(stmt.ColumnInt64(0)); return nil }))
+	assert.Zero(t, stale, "no comment rows remain in things")
 
-	// Idempotent: a second application is a no-op (the filter is on the old type
-	// values, which no longer exist).
+	// Idempotent: a second application of 018 is a no-op (its filter is on the old
+	// type values, none of which remain).
 	b, err := migrationFiles.ReadFile("migrations/018_rename_comment.sql")
 	require.NoError(t, err)
 	require.NoError(t, sqlitex.ExecuteScript(conn, string(b), nil))
-	assert.Equal(t, "comment", typeOf("dec"))
-	assert.Equal(t, "comment", typeOf("com"))
+	assert.True(t, inComments("dec"))
+	assert.True(t, inComments("com"))
 	assert.Equal(t, "work", typeOf("wrk"))
+}
+
+// TestMigration019CommentsTable seeds the three real comment shapes — single
+// target, plan + descendants, and a sibling pair — plus a floating comment under
+// the pre-019 schema, then asserts 019 relocates each to the standalone comments
+// table homed by the lowest-common-ancestor rule, carries body/provenance, drops
+// the old rows + relates_to edges, and is idempotent.
+func TestMigration019CommentsTable(t *testing.T) {
+	migrations, opts := migrationsBefore(t, "019_")
+
+	path := filepath.Join(t.TempDir(), "test.db")
+	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{
+		Migrations:       migrations,
+		MigrationOptions: opts,
+	}, sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
+
+	ctx := context.Background()
+	conn, err := pool.Get(ctx)
+	require.NoError(t, err)
+
+	const tsMs = int64(1735689600000)
+	mustExec := func(sql string, args ...any) {
+		t.Helper()
+		require.NoError(t, sqlitex.ExecuteTransient(conn, sql, &sqlitex.ExecOptions{Args: args}))
+	}
+	// work item (plan or child); status/subtype don't matter to the migration.
+	work := func(id string) {
+		t.Helper()
+		mustExec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, ?, '', 'planned', 'work', ?, ?, 'legacy')",
+			id, "T-"+id, tsMs, tsMs)
+	}
+	// comment row + its provenance properties, exactly as the old create path stored them.
+	comment := func(id, body string) {
+		t.Helper()
+		mustExec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, '', ?, 'done', 'comment', ?, ?, 'author')",
+			id, body, tsMs, tsMs)
+		mustExec("INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, 'created_by', '\"alice\"', ?, 'legacy')", id, tsMs)
+		mustExec("INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, 'session', '\"s1\"', ?, 'legacy')", id, tsMs)
+		mustExec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, 'scope', '["github.com/acme/widgets"]', ?, 'legacy')`, id, tsMs)
+	}
+	relatesTo := func(commentID, targetID string) {
+		t.Helper()
+		mustExec("INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by) VALUES (?, ?, 'relates_to', NULL, ?, 'author', ?, 'author')",
+			commentID, targetID, tsMs, tsMs)
+	}
+	childOf := func(childID, parentID string) {
+		t.Helper()
+		mustExec("INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by) VALUES (?, ?, 'child_of', NULL, ?, '', ?, 'legacy')",
+			childID, parentID, tsMs, tsMs)
+	}
+
+	// Tree: plan P with three children A, B, C.
+	work("P")
+	work("A")
+	work("B")
+	work("C")
+	childOf("A", "P")
+	childOf("B", "P")
+	childOf("C", "P")
+
+	// (a) single target -> homes on the target.
+	comment("c_single", "single body")
+	relatesTo("c_single", "A")
+	// (b) plan + two of its descendants -> homes on the plan (LCA, lossless).
+	comment("c_plan_desc", "plan+desc body")
+	relatesTo("c_plan_desc", "P")
+	relatesTo("c_plan_desc", "A")
+	relatesTo("c_plan_desc", "B")
+	// (c) sibling pair (neither an ancestor of the other) -> homes on parent plan
+	//     (the LCA, which is NOT a target).
+	comment("c_siblings", "sibling body")
+	relatesTo("c_siblings", "A")
+	relatesTo("c_siblings", "B")
+	// (d) floating (zero targets) -> thing_id NULL.
+	comment("c_float", "floating body")
+	// (e) disjoint targets (two roots with no common ancestor) -> fallback to the
+	//     lowest target id. R1 < R2, so the comment homes on R1.
+	work("R1")
+	work("R2")
+	comment("c_disjoint", "disjoint body")
+	relatesTo("c_disjoint", "R2")
+	relatesTo("c_disjoint", "R1")
+	// (f) a comment with a NON-relates_to edge (child_of) on top of its relates_to.
+	//     The live command never wrote this, but the cleanup must drop EVERY edge
+	//     touching a former comment id — not just relates_to — or the child_of edge
+	//     survives as an orphan endpoint that codec.go would sync to peers.
+	comment("c_childof", "child-of body")
+	relatesTo("c_childof", "A")
+	childOf("c_childof", "P")
+
+	pool.Put(conn)
+	pool.Close()
+
+	// Open with the production schema — applies 019.
+	database, err := Open(path)
+	require.NoError(t, err)
+	defer database.Close()
+	conn, err = database.Conn(ctx)
+	require.NoError(t, err)
+	defer database.Put(conn)
+
+	type row struct {
+		thingID                                             string
+		thingNull                                           bool
+		body, createdBy, session, scope, created, updatedBy string
+		updated                                             string
+	}
+	read := func(id string) row {
+		t.Helper()
+		var r row
+		require.NoError(t, QueryRow(conn,
+			"SELECT thing_id, body, created_by, session, scope, created_at, updated_at, updated_by FROM comments WHERE id = ?",
+			func(stmt *sqlite.Stmt) error {
+				r.thingNull = stmt.ColumnType(0) == sqlite.TypeNull
+				r.thingID = stmt.ColumnText(0)
+				r.body = stmt.ColumnText(1)
+				r.createdBy = stmt.ColumnText(2)
+				r.session = stmt.ColumnText(3)
+				r.scope = stmt.ColumnText(4)
+				r.created = stmt.ColumnText(5)
+				r.updated = stmt.ColumnText(6)
+				r.updatedBy = stmt.ColumnText(7)
+				return nil
+			}, id))
+		return r
+	}
+
+	a := read("c_single")
+	assert.Equal(t, "A", a.thingID, "single target homes on its target")
+	assert.Equal(t, "single body", a.body)
+	assert.Equal(t, "alice", a.createdBy, "created_by copied from properties")
+	assert.Equal(t, "s1", a.session, "session copied from properties")
+	assert.JSONEq(t, `["github.com/acme/widgets"]`, a.scope)
+	assert.Equal(t, "1735689600000", a.created, "created_at copied")
+	// updated_at/updated_by ride along from the things row — they feed sync LWW,
+	// so a wrong value would mis-resolve a post-migration merge.
+	assert.Equal(t, "1735689600000", a.updated, "updated_at copied from the things row")
+	assert.Equal(t, "author", a.updatedBy, "updated_by copied from the things row")
+
+	b := read("c_plan_desc")
+	assert.Equal(t, "P", b.thingID, "plan + descendants home on the plan (LCA)")
+
+	c := read("c_siblings")
+	assert.Equal(t, "P", c.thingID, "sibling pair homes on the parent plan (LCA, not a target)")
+
+	f := read("c_float")
+	assert.True(t, f.thingNull, "floating comment has NULL thing_id")
+	assert.Equal(t, "floating body", f.body)
+
+	d := read("c_disjoint")
+	assert.Equal(t, "R1", d.thingID, "disjoint targets fall back to the lowest target id, never dropped")
+
+	// No type='comment' rows and no relates_to edges from any former comment id survive.
+	count := func(sql string, args ...any) int {
+		var n int
+		require.NoError(t, QueryRow(conn, sql, func(stmt *sqlite.Stmt) error {
+			n = int(stmt.ColumnInt64(0))
+			return nil
+		}, args...))
+		return n
+	}
+	assert.Zero(t, count("SELECT COUNT(*) FROM things WHERE type = 'comment'"), "no comment rows left in things")
+	formerComments := "('c_single','c_plan_desc','c_siblings','c_float','c_disjoint','c_childof')"
+	assert.Zero(t, count("SELECT COUNT(*) FROM edges WHERE source_id IN "+formerComments+" OR target_id IN "+formerComments),
+		"every edge touching a former comment id is dropped, any type, either endpoint")
+	assert.Equal(t, 6, count("SELECT COUNT(*) FROM comments"), "all six comments relocated")
+
+	// Idempotent: re-applying the migration script is a clean no-op.
+	raw, err := migrationFiles.ReadFile("migrations/019_comments_table.sql")
+	require.NoError(t, err)
+	require.NoError(t, sqlitex.ExecuteScript(conn, string(raw), nil))
+	assert.Equal(t, 6, count("SELECT COUNT(*) FROM comments"), "re-run inserts no duplicates")
+	assert.Equal(t, "A", read("c_single").thingID, "re-run leaves homes unchanged")
+
+	// thing_id's ON DELETE CASCADE makes a dangling home unrepresentable: hard-
+	// delete the home thing A and the comment homed on it (c_single) goes with it.
+	require.NoError(t, Exec(conn, "DELETE FROM things WHERE id = 'A'"))
+	assert.Zero(t, count("SELECT COUNT(*) FROM comments WHERE id = 'c_single'"),
+		"comment cascades when its home thing is hard-deleted")
 }

@@ -431,19 +431,12 @@ func TestReadyScopeExcludesRoot(t *testing.T) {
 }
 
 func TestReadyCommentExcluded(t *testing.T) {
-	// A comment is a record created at status=done; it must never appear in
-	// ready output even if linked into actionable subtrees.
+	// A comment is not a things row, so it can never appear in ready output and
+	// never counts as an open child gating its home.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "plan body")
-	decision, err := createRecord(conn, CreateParams{
-		Type:  ThingTypeComment,
-		Title: "Decision: picked X",
-		Body:  "we picked X",
-	})
-	if err != nil {
-		t.Fatalf("create comment: %v", err)
-	}
-	link(t, conn, decision.ID, plan.ID, "child_of")
+	decision, err := CreateComment(conn, CreateParams{Title: "Decision: picked X", Body: "we picked X"}, []string{plan.ID})
+	require.NoError(t, err)
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 
@@ -452,7 +445,7 @@ func TestReadyCommentExcluded(t *testing.T) {
 		t.Errorf("comment must not appear; got %v", got)
 	}
 	// The plan has an open child (a) so it is gated out; the ready task a is the
-	// frontier. The comment child is done and never counts as an open child.
+	// frontier. The comment homed on the plan is not a child at all.
 	if !contains(got, a.ID) {
 		t.Errorf("ready task should be the frontier; got %v", got)
 	}

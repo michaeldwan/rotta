@@ -163,6 +163,36 @@ plan that addresses an issue shows as `outgoing.addresses` on the plan and
 direction reverses the natural reading ("X addresses Y" vs "Y is addressed by
 X"); they're a presentation concern, not a second row in the table.
 
+### `comments`
+
+```
+id          ulid
+thing_id    ulid nullable -- the single home; NULL = floating in scope
+                          -- FK -> things(id) ON DELETE CASCADE
+title       text          -- optional label; a comment's content is its body
+body        text
+scope       text          -- JSON array, mirrors properties.scope
+created_at  timestamp     -- INTEGER epoch-ms, like every other table
+created_by  text          -- provenance, typed columns (not a properties bag)
+session     text
+updated_at  timestamp
+updated_by  text
+deleted_at  timestamp nullable -- retraction tombstone
+```
+
+A comment is a note — helpful context or a stated decision — and a **standalone
+table**, not a `things` row. It has **exactly one home** (`thing_id`), enforced
+by a `REFERENCES things(id) ON DELETE CASCADE` foreign key — a dangling home is
+unrepresentable, and a hard-deleted thing takes its comments with it. So a
+comment can never be a work-relation: no edge carries a comment, which is what
+makes the double-surface and edge-leak bugs of the old polymorphic model
+structurally impossible. `things comment <id>` homes a comment on a thing (one id, or none to
+float); `show` surfaces a thing's own comments under `comments[]` and an
+ancestor's under `inherited_context` (resolved by a `thing_id` lookup walking
+`child_of`, not an edge walk). It syncs as its own last-write-wins table keyed on
+`id`, with `deleted_at` as the retraction tombstone (`comments.ndjson`, wire
+version 7).
+
 ### Derived view
 
 ```
@@ -476,7 +506,7 @@ Start small. Add when earned.
 
 ### Top-level fields (compiled)
 
-- `type` — compiled enum: `work | comment`. Behavior comes from status and edges, not type. The create surface is **work-only**: `things new` and `apply` op=new accept `type` optionally (defaulting to `work`) and reject the record type `comment` with a hint to `things comment` — the one capture surface for a note. A comment also still arrives via an `update`-time type change. `properties.type` at create is rejected, and the old `issue|plan|task|note` values get a migration hint. `list` filters route through the top-level `type` field (`{"type":["work"]}`).
+- `type` — compiled enum, now **`work` only**. A comment is no longer a `things` row (it lives in the standalone `comments` table — see above), so the column is frozen to the single value `work`. `things new` and `apply` op=new accept `type` optionally (defaulting to `work`); `type: "comment"` is rejected with a hint to `things comment` (the one capture surface for a note), as is an `update`-time change to `comment`. `properties.type` at create is rejected, and the old `issue|plan|task|note` values get a migration hint. `list` filters route through the top-level `type` field (`{"type":["work"]}`).
 - `status` — compiled enum: `observed | planned | active | submitted | done | canceled`. Two gates: advancing to any post-`observed` status (`planned`/`active`/`submitted`) requires a non-empty `outcome`; terminal transitions (`done`/`canceled`) require a message.
 
 ### Property keys (built-in)
@@ -514,8 +544,8 @@ landed.
 ### Things explicitly NOT in vocabulary
 
 - `epic`, `milestone`, `sprint`, `story`, `bug`, `feature` — express via the
-  free-form `subtype` reading aid if useful (`type` is a compiled enum:
-  `work | comment`); don't bake into the tool until usage demands.
+  free-form `subtype` reading aid if useful (`type` is a compiled enum, now
+  `work`-only); don't bake into the tool until usage demands.
 - `assignee`, `reviewer`, `priority levels beyond 3` — not v1.
 - `due_date`, `scheduled`, `today` — not v1; defer until needed.
 

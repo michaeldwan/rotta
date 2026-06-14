@@ -113,6 +113,31 @@ func mergeInsertEdge(t *testing.T, conn *sqlite.Conn, src, tgt, typ string, upda
 	}
 }
 
+// mergeInsertComment writes a comment row directly. Timestamps land in the
+// comments TEXT columns as epoch-ms (binding int64 stores the text form);
+// deletedAt==0 leaves the tombstone NULL.
+func mergeInsertComment(t *testing.T, conn *sqlite.Conn, id, thingID, body string, updatedAt int64, updatedBy string, deletedAt int64) {
+	t.Helper()
+	var dat any
+	if deletedAt > 0 {
+		dat = deletedAt
+	}
+	// thing_id carries a FK to things(id); seed the home thing so the comment can
+	// reference it. INSERT OR IGNORE keeps both sides' seed identical and idempotent
+	// across the local/remote calls, so it never perturbs the things merge stats.
+	if thingID != "" {
+		require.NoError(t, sqlitex.ExecuteTransient(conn,
+			"INSERT OR IGNORE INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, '', '', 'planned', 'work', 1, 1, '01actor')",
+			&sqlitex.ExecOptions{Args: []any{thingID}}))
+	}
+	err := sqlitex.ExecuteTransient(conn,
+		"INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES (?, ?, '', ?, '[]', ?, '01actor', '', ?, ?, ?)",
+		&sqlitex.ExecOptions{Args: []any{id, thingID, body, updatedAt, updatedAt, updatedBy, dat}})
+	if err != nil {
+		t.Fatalf("insert comment %s: %v", id, err)
+	}
+}
+
 func mergeNow(t *testing.T, fx *mergeFixture) MergeStats {
 	t.Helper()
 	// Detach the remote conn so its WAL is fully flushed before we ATTACH it
@@ -284,6 +309,70 @@ func TestMergePropertyUpdateWinsOverOlderDelete(t *testing.T) {
 	if value != `"high"` || !deletedIsNull {
 		t.Errorf("value=%q, deleted_at_null=%v, want value=\"high\", deleted_at NULL", value, deletedIsNull)
 	}
+}
+
+// A fresh comment on the remote merges in as its own LWW table row, homed on
+// its thing_id — the round-trip that keeps comments replicating now that they
+// no longer ride the things table.
+func TestMergeCommentInsertsFromRemote(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertComment(t, fx.remoteConn, "01c", "01a", "a note", 1000, "01actor-r", 0)
+
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 1, stats.Comments.Inserted, "remote comment is inserted")
+
+	got, err := GetOwnComments(fx.localConn, "01a")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "01c", got[0].ID)
+	assert.Equal(t, "a note", got[0].Body)
+	assert.Equal(t, "01a", got[0].ThingID)
+}
+
+// The LWW proof: a retraction (deleted_at set later than the local live row's
+// updated_at) wins on merge, so the tombstone propagates and the comment stops
+// surfacing on the other side.
+// TestMergeCommentTombstoneWins and TestMergeCommentUpdateWinsOverOlderTombstone
+// exercise the retract/edit LWW semantics the comments table is BUILT TOWARD —
+// the edit/retract command surface is deferred and not yet wired, so no live
+// code path sets a comment's deleted_at or bumps updated_at today. These tests
+// pin the merge behavior so it stays correct for when that surface lands; they
+// insert the tombstone/update directly rather than through a (nonexistent) API.
+func TestMergeCommentTombstoneWins(t *testing.T) {
+	fx := newMergeFixture(t)
+	// Both sides hold the live comment; the remote then retracts it at T=2000.
+	mergeInsertComment(t, fx.localConn, "01c", "01a", "a note", 1000, "01actor-l", 0)
+	mergeInsertComment(t, fx.remoteConn, "01c", "01a", "a note", 1000, "01actor-r", 2000)
+
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 1, stats.Comments.DeletedMarked, "remote tombstone wins")
+
+	// The tombstone landed locally, so the comment no longer surfaces.
+	got, err := GetOwnComments(fx.localConn, "01a")
+	require.NoError(t, err)
+	assert.Empty(t, got, "a retracted comment does not surface")
+
+	var deletedAt int64
+	require.NoError(t, QueryRow(fx.localConn,
+		"SELECT deleted_at FROM comments WHERE id = ?",
+		func(stmt *sqlite.Stmt) error { deletedAt = stmt.ColumnInt64(0); return nil }, "01c"))
+	assert.Equal(t, int64(2000), deletedAt, "the retraction timestamp propagated")
+}
+
+// The inverse: a local live update newer than a remote tombstone wins, so the
+// comment resurrects rather than staying retracted.
+func TestMergeCommentUpdateWinsOverOlderTombstone(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertComment(t, fx.localConn, "01c", "01a", "live again", 3000, "01actor-l", 0)
+	mergeInsertComment(t, fx.remoteConn, "01c", "01a", "stale", 1000, "01actor-r", 2000)
+
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 1, stats.Comments.Unchanged, "older remote tombstone loses, local untouched")
+
+	got, err := GetOwnComments(fx.localConn, "01a")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "live again", got[0].Body)
 }
 
 func TestMergeEdgeResurrection(t *testing.T) {

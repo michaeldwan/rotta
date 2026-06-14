@@ -104,8 +104,8 @@ func buildShowResponse(conn *sqlite.Conn, thing *db.Thing) (showResponse, error)
 			ID:        cm.ID,
 			Body:      cm.Body,
 			CreatedAt: cm.CreatedAt,
-			CreatedBy: propString(cm.Properties, "created_by"),
-			Session:   propString(cm.Properties, "session"),
+			CreatedBy: cm.CreatedBy,
+			Session:   cm.Session,
 		})
 	}
 	for _, p := range plans {
@@ -117,8 +117,8 @@ func buildShowResponse(conn *sqlite.Conn, thing *db.Thing) (showResponse, error)
 		resp.InheritedContext = append(resp.InheritedContext, inheritedEntry{
 			ID: cm.ID, Title: cm.Title, Body: cm.Body, Kind: "comment",
 			CreatedAt: cm.CreatedAt,
-			CreatedBy: propString(cm.Properties, "created_by"),
-			Session:   propString(cm.Properties, "session"),
+			CreatedBy: cm.CreatedBy,
+			Session:   cm.Session,
 		})
 	}
 	for _, s := range sibs {
@@ -127,19 +127,4 @@ func buildShowResponse(conn *sqlite.Conn, thing *db.Thing) (showResponse, error)
 		})
 	}
 	return resp, nil
-}
-
-// propString reads a string-valued property, returning "" when the key is
-// absent or not a JSON string. Used to lift comment provenance (created_by,
-// session) out of the properties bag onto the flat projection.
-func propString(props map[string]json.RawMessage, key string) string {
-	raw, ok := props[key]
-	if !ok {
-		return ""
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return ""
-	}
-	return s
 }

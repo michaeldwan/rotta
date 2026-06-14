@@ -33,40 +33,25 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	_, err = UpdateThing(conn, plan.ID, UpdateParams{Title: &newTitle})
 	require.NoError(t, err)
 
-	// Linked child work (non-record) — surfaces only as edge change rows, never
-	// as a record row.
+	// Linked child work (non-comment) — surfaces only as edge change rows, never
+	// as a note row.
 	task, err := CreateThing(conn, CreateParams{Title: "task", Type: ThingTypeWork})
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, task.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 
-	// Comment record linked twice (addresses + relates_to) — must dedupe.
-	note, err := createRecord(conn, CreateParams{
-		Title: "observed friction",
-		Type:  ThingTypeComment,
-	})
+	// Two comments homed on the plan — each surfaces once as a note row, sourced
+	// from the comments table (no edges involved).
+	note, err := CreateComment(conn, CreateParams{Body: "observed friction"}, []string{plan.ID})
 	require.NoError(t, err)
-	_, err = CreateEdge(conn, note.ID, plan.ID, CreateEdgeParams{Type: "addresses"})
-	require.NoError(t, err)
-	_, err = CreateEdge(conn, note.ID, plan.ID, CreateEdgeParams{Type: "relates_to"})
-	require.NoError(t, err)
-
-	// A second comment (a stated decision) linked via child_of, created at done
-	// with a message.
-	decision, err := createRecord(conn, CreateParams{
-		Title:   "Decision: chose X",
-		Type:    ThingTypeComment,
-		Message: "rationale",
-	})
-	require.NoError(t, err)
-	_, err = CreateEdge(conn, decision.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
+	decision, err := CreateComment(conn, CreateParams{Title: "Decision: chose X", Body: "we picked X"}, []string{plan.ID})
 	require.NoError(t, err)
 
 	entries, err := GetLog(conn, plan.ID)
 	require.NoError(t, err)
 	require.NotEmpty(t, entries)
 
-	// Count by kind / verify dedup.
+	// Count by kind.
 	var noteEntries, changeEntries []LogEntry
 	for _, e := range entries {
 		switch e.Kind {
@@ -83,18 +68,17 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	for _, e := range noteEntries {
 		noteIDs[e.ID]++
 	}
-	assert.Equal(t, 1, noteIDs[note.ID], "comment must appear exactly once despite two edges")
+	assert.Equal(t, 1, noteIDs[note.ID], "comment must appear exactly once")
 	assert.Equal(t, 1, noteIDs[decision.ID], "stated-decision comment must appear once")
-	assert.NotContains(t, noteIDs, task.ID, "non-record things must not surface as record rows")
+	assert.NotContains(t, noteIDs, task.ID, "non-comment things must not surface as note rows")
 
 	byID := map[string]LogEntry{}
 	for _, e := range noteEntries {
 		byID[e.ID] = e
 	}
-	assert.Equal(t, ThingTypeComment, byID[decision.ID].NoteType)
+	assert.Equal(t, "comment", byID[decision.ID].NoteType)
 	assert.Equal(t, "done", byID[decision.ID].NoteStatus)
-	assert.Equal(t, "rationale", byID[decision.ID].Message)
-	assert.Equal(t, ThingTypeComment, byID[note.ID].NoteType)
+	assert.Equal(t, "comment", byID[note.ID].NoteType)
 	assert.Equal(t, "done", byID[note.ID].NoteStatus)
 
 	var ops []string
@@ -107,7 +91,7 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	}
 	assert.Contains(t, ops, ChangeOpCreate+"/"+SubjectKindThing)
 	assert.Contains(t, ops, ChangeOpUpdate+"/"+SubjectKindThing)
-	assert.Equal(t, 4, linkCount, "one link change per CreateEdge call")
+	assert.Equal(t, 1, linkCount, "one link change for the child_of edge")
 
 	for i := 1; i < len(entries); i++ {
 		prev, cur := entries[i-1], entries[i]
@@ -118,18 +102,12 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	}
 }
 
-func TestGetLogNoteDirectionAgnostic(t *testing.T) {
+func TestGetLogComesFromCommentHome(t *testing.T) {
 	_, conn := connForTest(t)
 
 	plan, err := CreateThing(conn, CreateParams{Title: "P", Type: ThingTypeWork, Subtype: "plan"})
 	require.NoError(t, err)
-	note, err := createRecord(conn, CreateParams{
-		Title: "n",
-		Type:  ThingTypeComment,
-	})
-	require.NoError(t, err)
-
-	_, err = CreateEdge(conn, plan.ID, note.ID, CreateEdgeParams{Type: "relates_to"})
+	note, err := CreateComment(conn, CreateParams{Body: "n"}, []string{plan.ID})
 	require.NoError(t, err)
 
 	entries, err := GetLog(conn, plan.ID)
@@ -140,5 +118,5 @@ func TestGetLogNoteDirectionAgnostic(t *testing.T) {
 			got = true
 		}
 	}
-	assert.True(t, got, "record linked plan→record should surface in log")
+	assert.True(t, got, "a comment homed on the plan should surface in its log")
 }

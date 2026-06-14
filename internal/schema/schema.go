@@ -324,11 +324,12 @@ func newCmd() Command {
 // commentCmd schema describes the `things comment` payload: a note whose body
 // carries the content. status/outcome/subtype/message are absent by design — a
 // comment is complete when written — and additionalProperties:false rejects
-// them. Positional target ids (relates_to attach) are argv, not payload.
+// them. A single positional id (argv, not payload) homes the comment on that
+// thing; zero ids leaves it floating in scope.
 func commentCmd() Command {
 	input := rootObject(
 		"https://things.dev/schema/comment/input.json",
-		"Payload for `things comment`. The body is the note's content; an optional title labels it. Positional ids (argv) attach it via relates_to; zero ids leaves it floating in scope. No status/outcome/subtype/message — a comment is complete when written.",
+		"Payload for `things comment`. The body is the note's content; an optional title labels it. A single positional id (argv) homes the comment on that thing; zero ids leaves it floating in scope. No status/outcome/subtype/message — a comment is complete when written.",
 		map[string]any{
 			"title":      map[string]any{"type": "string", "pattern": titlePattern},
 			"body":       strSchema(),
@@ -339,9 +340,34 @@ func commentCmd() Command {
 	)
 	return Command{
 		Name:        "comment",
-		Description: "Capture a comment, optionally attached to things.",
+		Description: "Capture a comment, optionally homed on a thing.",
 		Input:       input,
-		Output:      thingOutput("https://things.dev/schema/thing.json", "The created comment.", nil),
+		Output:      commentOutput(),
+	}
+}
+
+// commentOutput describes a row of the standalone comments table — a comment is
+// not a things row. thing_id is its single home (omitted when floating);
+// provenance (created_by/session) and timestamps are typed columns.
+func commentOutput() map[string]any {
+	return map[string]any{
+		"$schema":              Dialect,
+		"$id":                  "https://things.dev/schema/comment/output.json",
+		"description":          "The created comment — a row in the standalone comments table.",
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"id":         strSchema(),
+			"thing_id":   strSchema(),
+			"title":      strSchema(),
+			"body":       strSchema(),
+			"scope":      map[string]any{"type": "array", "items": strSchema()},
+			"created_at": strSchema(),
+			"created_by": strSchema(),
+			"session":    strSchema(),
+			"updated_at": strSchema(),
+			"updated_by": strSchema(),
+		},
 	}
 }
 

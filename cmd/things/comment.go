@@ -12,13 +12,13 @@ import (
 )
 
 // CommentCmd captures a comment — the one note primitive. The body carries the
-// content (via the standard --body sources); positional ids attach it via
-// relates_to, and zero ids leaves it floating in the current project scope. A
-// comment is complete the moment it's written, so the payload accepts no
-// status, outcome, message, or subtype — those keys are rejected by the strict
-// decode of commentLine below.
+// content (via the standard --body sources); a single positional id homes the
+// comment on that thing (stored as comments.thing_id), and zero ids leaves it
+// floating in the current project scope. A comment is complete the moment it's
+// written, so the payload accepts no status, outcome, message, or subtype —
+// those keys are rejected by the strict decode of commentLine below.
 type CommentCmd struct {
-	IDs []string `arg:"" optional:"" name:"id" help:"Thing IDs or prefixes to attach the comment to (relates_to). Omit to leave it floating in scope."`
+	IDs []string `arg:"" optional:"" name:"id" help:"Thing ID or prefix to home the comment on (a comment has one home). Omit to leave it floating in scope."`
 	Payload
 }
 
@@ -41,8 +41,8 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 
 	// Resolve positional targets to full ids once, before the stream — a bad
 	// prefix should fail the whole call, not stream a per-line envelope. Dedup
-	// resolved ids: two prefixes can name the same thing (`01ab 01abcd`), and a
-	// repeated relates_to would otherwise fail the whole transaction.
+	// resolved ids: two prefixes can name the same thing (`01ab 01abcd`), and
+	// that is one home, not two — CreateComment rejects two *distinct* homes.
 	targets := make([]string, 0, len(c.IDs))
 	seen := make(map[string]bool, len(c.IDs))
 	for _, raw := range c.IDs {
