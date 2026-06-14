@@ -756,7 +756,9 @@ func TestMigration013StatusProgression(t *testing.T) {
 // asserts the locked collapse after 014: task→work, issue→work(subtype issue),
 // plan→work(subtype plan), note+question→work(subtype question, outcome
 // "answer recorded"), note+decision→decision (subtype cleared), and a
-// subtypeless note swept to work. Counts preserved; no old type survives.
+// subtypeless note swept to work. Open applies every later migration too, so the
+// decision rows surface here as `comment` (migration 018's record-type rename).
+// Counts preserved; no old type survives.
 func TestMigration014CollapseTypes(t *testing.T) {
 	read := func(name string) string {
 		t.Helper()
@@ -856,11 +858,13 @@ func TestMigration014CollapseTypes(t *testing.T) {
 	assert.Equal(t, row{typ: "work", subtype: "plan", outcome: "organize"}, get("plan"))
 	// question: outcome overwritten authoritatively, subtype preserved.
 	assert.Equal(t, row{typ: "work", subtype: "question", outcome: "answer recorded"}, get("question"))
-	// decision: top-level type, subtype cleared, no outcome.
-	assert.Equal(t, row{typ: "decision", subtypeNull: true}, get("decision"))
+	// decision: top-level type, subtype cleared, no outcome. 014 maps it to the
+	// `decision` record; migration 018 then renames that record type to `comment`
+	// (Open applies every migration), so the final stored type is `comment`.
+	assert.Equal(t, row{typ: "comment", subtypeNull: true}, get("decision"))
 	// decision with a lingering outcome: outcome must be cleared so the record
 	// stays editable under validateRecordFields.
-	assert.Equal(t, row{typ: "decision", subtypeNull: true}, get("decision-outcome"))
+	assert.Equal(t, row{typ: "comment", subtypeNull: true}, get("decision-outcome"))
 	// subtypeless note swept to plain work.
 	assert.Equal(t, row{typ: "work", subtypeNull: true}, get("bare-note"))
 	// unexpected type swept to work by the catch-all.
@@ -874,7 +878,7 @@ func TestMigration014CollapseTypes(t *testing.T) {
 	}))
 	assert.Equal(t, 8, count, "row count preserved")
 	require.NoError(t, QueryRow(conn,
-		"SELECT COUNT(*) FROM things WHERE type NOT IN ('work','decision','commentary')",
+		"SELECT COUNT(*) FROM things WHERE type NOT IN ('work','comment')",
 		func(stmt *sqlite.Stmt) error {
 			stale = int(stmt.ColumnInt64(0))
 			return nil
@@ -974,4 +978,64 @@ func TestMigration016NormalizeScopeRemotes(t *testing.T) {
 	assert.JSONEq(t, `["my-notes"]`, read("opaque"))
 	assert.JSONEq(t, `["github.com/already/canon"]`, read("canonical"))
 	assert.JSONEq(t, `["git@github.com:dead/repo.git"]`, read("tomb"), "tombstoned row untouched")
+}
+
+// TestMigration018RenameComment seeds both legacy record types (decision and
+// commentary) under the pre-018 schema and asserts 018 collapses both to the
+// single stored type `comment`, leaves work untouched, and is idempotent on a
+// second application.
+func TestMigration018RenameComment(t *testing.T) {
+	migrations, opts := migrationsBefore(t, "018_")
+
+	path := filepath.Join(t.TempDir(), "test.db")
+	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{
+		Migrations:       migrations,
+		MigrationOptions: opts,
+	}, sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
+
+	ctx := context.Background()
+	conn, err := pool.Get(ctx)
+	require.NoError(t, err)
+
+	const tsMs = int64(1735689600000)
+	insert := func(id, typ string) {
+		t.Helper()
+		require.NoError(t, sqlitex.ExecuteTransient(conn,
+			"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, ?, '', 'done', ?, ?, ?, 'legacy')",
+			&sqlitex.ExecOptions{Args: []any{id, "T-" + id, typ, tsMs, tsMs}}))
+	}
+	insert("dec", "decision")
+	insert("com", "commentary")
+	insert("wrk", "work")
+
+	pool.Put(conn)
+	pool.Close()
+
+	// Open with the production schema — applies 018.
+	database, err := Open(path)
+	require.NoError(t, err)
+	defer database.Close()
+	conn, err = database.Conn(ctx)
+	require.NoError(t, err)
+	defer database.Put(conn)
+
+	typeOf := func(id string) string {
+		var typ string
+		require.NoError(t, QueryRow(conn,
+			"SELECT type FROM things WHERE id = ?",
+			func(stmt *sqlite.Stmt) error { typ = stmt.ColumnText(0); return nil }, id))
+		return typ
+	}
+	assert.Equal(t, "comment", typeOf("dec"), "decision → comment")
+	assert.Equal(t, "comment", typeOf("com"), "commentary → comment")
+	assert.Equal(t, "work", typeOf("wrk"), "work untouched")
+
+	// Idempotent: a second application is a no-op (the filter is on the old type
+	// values, which no longer exist).
+	b, err := migrationFiles.ReadFile("migrations/018_rename_comment.sql")
+	require.NoError(t, err)
+	require.NoError(t, sqlitex.ExecuteScript(conn, string(b), nil))
+	assert.Equal(t, "comment", typeOf("dec"))
+	assert.Equal(t, "comment", typeOf("com"))
+	assert.Equal(t, "work", typeOf("wrk"))
 }

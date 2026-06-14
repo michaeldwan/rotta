@@ -56,7 +56,11 @@ type Meta struct {
 // 5: type taxonomy collapsed from issue|plan|task|note to work|decision|
 // commentary (migration 014). type *values* (and the note→subtype remap) are
 // not interchangeable with a pre-5 binary, so cross-version merges are refused.
-const WireSchemaVersion = 5
+//
+// 6: record types collapsed to a single `comment` — decision|commentary both
+// rewritten to comment (migration 018). type *values* are not interchangeable
+// with a pre-6 binary, so cross-version merges are refused.
+const WireSchemaVersion = 6
 
 // rowKey lists fields in the canonical wire order for a table. Lock these in.
 var (

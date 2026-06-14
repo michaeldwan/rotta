@@ -1,6 +1,6 @@
 # The create surface is work-only: type is optional and defaults to work; the
-# record types (decision, commentary) are not typed into `new` — `things
-# comment` captures a note instead.
+# record type (comment) is not typed into `new` — `things comment` captures a
+# note instead.
 
 env THINGS_ACTOR=tester
 env AI_AGENT=
@@ -14,9 +14,9 @@ stdout '"type":"work"'
 things new --body '{"title":"w-default"}'
 stdout '"type":"work"'
 
-# `things comment` creates a record row (internally commentary), status=done.
+# `things comment` creates a record row of type comment, status=done.
 things comment --body '{"body":"a floating note"}'
-stdout '"type":"commentary"'
+stdout '"type":"comment"'
 stdout '"status":"done"'
 
 # Capture IDs for show round-trips.
@@ -30,20 +30,25 @@ stdout '"type":"work"'
 # status filter to see them).
 things list --filter '{"status":["observed","planned","active","submitted","done","canceled"]}'
 stdout '"type":"work"'
-stdout '"type":"commentary"'
+stdout '"type":"comment"'
 
-# decision/commentary are rejected on `new` with a tombstone hint to comment.
+# The record type (comment) is rejected on `new` with a tombstone hint to comment.
+! things new --body '{"title":"c","type":"comment"}'
+stdout '"field":"type"'
+stdout 'things comment'
+
+# The old record-type names are now plain invalid values.
 ! things new --body '{"title":"d","type":"decision"}'
 stdout '"field":"type"'
-stdout 'things comment'
+stdout 'must be work or comment'
 ! things new --body '{"title":"c","type":"commentary"}'
 stdout '"field":"type"'
-stdout 'things comment'
+stdout 'must be work or comment'
 
 # Invalid type values are rejected.
 ! things new --body '{"title":"x","type":"frob"}'
 stdout '"field":"type"'
-stdout 'must be work, decision, or commentary'
+stdout 'must be work or comment'
 
 # Legacy type values are rejected with a migration hint.
 ! things new --body '{"title":"x","type":"issue"}'
@@ -62,11 +67,11 @@ stdout 'type collapse'
 stdout '"field":"properties.type"'
 stdout 'top-level'
 
-# update can still change type (storage is untouched; the internals cleanup is
-# deferred), e.g. promoting work to a commentary record.
+# update can still change type, e.g. promoting work to a comment record (landed
+# at a terminal status in the same call).
 things-id W2 new --body '{"title":"w3"}'
-things update $W2 --body '{"type":"commentary","status":"done"}'
-stdout '"type":"commentary"'
+things update $W2 --body '{"type":"comment","status":"done"}'
+stdout '"type":"comment"'
 
 # update rejects an invalid type.
 ! things update $W2 --body '{"type":"frob"}'

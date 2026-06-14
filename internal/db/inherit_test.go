@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -133,44 +134,60 @@ func TestWalkPlanAncestorsNoParent(t *testing.T) {
 	}
 }
 
-// A comment attached to a plan inherits down child_of to every descendant, and
-// surfaces on the plan itself. Nearest-first: the leaf's own comment precedes
-// the ancestor's.
-func TestGetInheritedComments(t *testing.T) {
+// A comment partitions by child_of depth: a thing's OWN comment (depth 0) is
+// returned by GetOwnComments; an ancestor's comment (depth >= 1) inherits down
+// to every descendant via GetAncestorComments. Properties are hydrated on both
+// so provenance survives.
+func TestGetOwnAndAncestorComments(t *testing.T) {
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "plan body")
 	task := mkThing(t, conn, "task")
 	link(t, conn, task.ID, plan.ID, "child_of")
 
-	planNote, err := CreateComment(conn, CreateParams{Body: "use the 3 test files"}, []string{plan.ID})
+	// Seed provenance the CLI layer would normally stamp, so we can assert the
+	// queries hydrate properties (created_by/session) onto the returned rows.
+	prov := map[string]json.RawMessage{"created_by": json.RawMessage(`"tester"`), "session": json.RawMessage(`"sess1234"`)}
+	planNote, err := CreateComment(conn, CreateParams{Body: "use the 3 test files", Properties: prov}, []string{plan.ID})
 	require.NoError(t, err)
-	taskNote, err := CreateComment(conn, CreateParams{Body: "xyz blocks abc"}, []string{task.ID})
+	taskNote, err := CreateComment(conn, CreateParams{Body: "xyz blocks abc", Properties: prov}, []string{task.ID})
 	require.NoError(t, err)
 
-	// Plan sees only its own comment.
-	planComments, err := GetInheritedComments(conn, plan.ID)
+	// Plan: its own comment, no ancestors.
+	planOwn, err := GetOwnComments(conn, plan.ID)
 	require.NoError(t, err)
-	require.Len(t, planComments, 1)
-	assert.Equal(t, planNote.ID, planComments[0].ID)
+	require.Len(t, planOwn, 1)
+	assert.Equal(t, planNote.ID, planOwn[0].ID)
+	assert.JSONEq(t, `"tester"`, string(planOwn[0].Properties["created_by"]), "provenance hydrated on own comments")
+	planAncestors, err := GetAncestorComments(conn, plan.ID)
+	require.NoError(t, err)
+	assert.Empty(t, planAncestors)
 
-	// Task sees its own comment first, then the inherited plan comment.
-	taskComments, err := GetInheritedComments(conn, task.ID)
+	// Task: its own comment via GetOwnComments; the plan's comment inherits via
+	// GetAncestorComments (not in own).
+	taskOwn, err := GetOwnComments(conn, task.ID)
 	require.NoError(t, err)
-	require.Len(t, taskComments, 2)
-	assert.Equal(t, taskNote.ID, taskComments[0].ID, "nearest-first: own comment before ancestor's")
-	assert.Equal(t, planNote.ID, taskComments[1].ID)
+	require.Len(t, taskOwn, 1)
+	assert.Equal(t, taskNote.ID, taskOwn[0].ID)
+	taskAncestors, err := GetAncestorComments(conn, task.ID)
+	require.NoError(t, err)
+	require.Len(t, taskAncestors, 1)
+	assert.Equal(t, planNote.ID, taskAncestors[0].ID, "ancestor comment inherits down child_of")
+	assert.JSONEq(t, `"tester"`, string(taskAncestors[0].Properties["created_by"]), "provenance hydrated on inherited comments")
 }
 
-// A floating comment (no targets) inherits to nothing.
-func TestGetInheritedCommentsFloatingExcluded(t *testing.T) {
+// A floating comment (no targets) is neither own nor inherited anywhere.
+func TestGetCommentsFloatingExcluded(t *testing.T) {
 	_, conn := connForTest(t)
 	task := mkThing(t, conn, "task")
 	_, err := CreateComment(conn, CreateParams{Body: "a floating process note"}, nil)
 	require.NoError(t, err)
 
-	got, err := GetInheritedComments(conn, task.ID)
+	own, err := GetOwnComments(conn, task.ID)
 	require.NoError(t, err)
-	assert.Empty(t, got)
+	assert.Empty(t, own)
+	ancestors, err := GetAncestorComments(conn, task.ID)
+	require.NoError(t, err)
+	assert.Empty(t, ancestors)
 }
 
 func TestGetSiblings(t *testing.T) {

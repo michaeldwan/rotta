@@ -26,13 +26,18 @@ semantics.
   descendant, so a note pinned to a plan reaches whoever picks up a leaf. The
   agent's export-learnings and context channel; input to the next triage pass.
 
-Comment subsumes what were two types, `decision` and `commentary`. They
-collapsed because nothing in the tool treated them differently — both complete
-on write, link the same way, surface the same places. A separate `decide`
-primitive returns only when a real behavioral difference demands it: a decision
-that must *constrain* forward action (block work until honored, or be superseded
-as a tracked event), not merely record a choice. Until that difference exists, a
-decision is a comment that states one.
+A comment is an utterance *about* a thing at a point in time — attributed and
+append-only — as opposed to the body, which is what the thing *is*. When you
+want to say something about a thing (context for whoever picks it up, a stated
+decision, a process noticing) reach for `things comment`, not a dated, signed
+section bolted into the body. The body is edited in place and reads as the
+current state; comments accrete and carry their own provenance (who, when, which
+session). `things show` surfaces them first-class: a thing's own comments under
+`comments[]`, an ancestor's under `inherited_context` — each with its provenance.
+
+Comment subsumes what used to be two separate record types: nothing in the tool
+treated them differently, so they are one noun. A stated decision is just a
+comment whose body says so ("Decision: one table").
 
 One disambiguation prime must state, because the vocabulary overlaps:
 "observation" spans two shapes. A maybe-actionable noticing about the artifact
@@ -43,8 +48,7 @@ moved"). Artifact → work; process → comment.
 These are the surfaces. The old `issue | plan | task | note` taxonomy is gone:
 issues, plans, tasks, milestones, and questions are all `work`; notes are
 `comment`s. Subtypes (`bug`, `idea`, `milestone`, …) are reading aids with zero
-system behavior. Behavior comes from status and edges only. (A comment is still
-a record row internally; that storage cleanup is deferred and not user-visible.)
+system behavior. Behavior comes from status and edges only.
 
 ## Status carries the progression
 
@@ -68,17 +72,17 @@ Tool-enforced gates, exactly two: `outcome` non-empty at `planned`; message at
 terminal status **on work**. Everything else (who transitions, quality of
 outcomes) is skill/judgment territory.
 
-**Records vs. processes.** The progression is work's lifecycle. Decisions and
-commentary are records, not processes — they are complete the moment they're
-written, so they're created at `done` and never transition (`canceled` remains
-available for retraction, paired with a superseding record where one exists).
-They carry no outcome and never appear in ready. The terminal-message rule
-does not apply to them: the body *is* the record, and a separate message would
-be double-entry. They live in the same substrate — same table, same edges,
-same sync — because their identity in the graph is load-bearing (commentary
-spawns evidence via relates_to; decisions get superseded; decisions constrain
-multiple work items). Skill-layer expectation, not tool-enforced: a decision
-links to what it constrains; commentary may float free in its scope.
+**Records vs. processes.** The progression is work's lifecycle. A comment is a
+record, not a process — it is complete the moment it's written, so it's created
+at `done` and never transitions (`canceled` remains available for retraction,
+paired with a superseding comment where one exists). It carries no outcome and
+never appears in ready. The terminal-message rule does not apply: the body *is*
+the record, and a separate message would be double-entry. Comments live in the
+same substrate — same table, same edges, same sync — because their identity in
+the graph is load-bearing (a comment can spawn evidence via relates_to, be
+superseded, or constrain several work items at once). Skill-layer expectation,
+not tool-enforced: a comment that states a decision links to what it constrains;
+a free-standing note may float in its scope.
 Solo-operator contract: anyone transitions anything, but `done` is a fresh-eyes
 gate, not a human gate. Work lands `done` only after its conditions are walked
 against the artifact by fresh eyes — a subagent or a separate session, never the
@@ -221,5 +225,5 @@ Derivation, pressure-tests, and calibration history: `notes/archive/`
 (methodology.md, WORKFLOW.md, ROADMAP.md, JOURNAL_DIGEST.md). Tool
 architecture: `ARCHITECTURE.md` (update alongside the migration, not before).
 Self-reference caveat: this project's artifact is the tooling itself, which
-blurs evidence-vs-commentary; derive future methodology calls from
+blurs evidence-vs-comment; derive future methodology calls from
 non-self-referential cases.

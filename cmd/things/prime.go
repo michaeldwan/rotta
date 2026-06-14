@@ -79,9 +79,13 @@ THE MODEL — two nouns; behavior comes from status and edges, never from a type
             child_of ('show' surfaces it as inherited_context).
   comment — a note, one call: 'things comment [<id> ...]'. The body is the
             content; it attaches relates_to to each id (zero ids = floating in
-            scope), takes no status/outcome/subtype. Use it for context or a
-            stated decision ("use the 3 test files in X"; "Decision: one table").
-            A comment inherits down child_of to every descendant, landing in
+            scope), takes no status/outcome/subtype. A comment is an utterance
+            ABOUT a thing — attributed, append-only — versus the body, which is
+            what the thing IS; reach for it rather than bolting a dated, signed
+            section into a body. Use it for context or a stated decision ("use
+            the 3 test files in X"; "Decision: one table"). 'show' surfaces a
+            thing's OWN comments under comments[] (each with provenance:
+            created_at/created_by/session) and an ancestor's under
             inherited_context — how guidance reaches whoever picks up the work.
 
   "Observation" splits two ways — say which before filing: a maybe-actionable

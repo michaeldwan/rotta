@@ -134,8 +134,8 @@ func newCases() []parityCase {
 		{"new/empty_title", "new", `{"title":"","type":"work"}`, false},
 		{"new/bad_status", "new", `{"title":"x","type":"work","status":"bogus"}`, false},
 		{"new/legacy_type", "new", `{"title":"x","type":"task"}`, false},
-		{"new/record_type_rejected", "new", `{"title":"x","type":"decision"}`, false},
-		{"new/commentary_type_rejected", "new", `{"title":"x","type":"commentary"}`, false},
+		{"new/record_type_rejected", "new", `{"title":"x","type":"comment"}`, false},
+		{"new/unknown_type_rejected", "new", `{"title":"x","type":"frob"}`, false},
 		{"new/unknown_key", "new", `{"title":"x","type":"work","frobnicate":1}`, false},
 		{"new/planned_no_outcome", "new", `{"title":"x","type":"work","status":"planned"}`, false},
 		{"new/planned_whitespace_outcome", "new", `{"title":"x","type":"work","status":"planned","outcome":"   "}`, false},
@@ -164,7 +164,7 @@ func applyCases() []parityCase {
 		{"apply/missing_op", "apply", `{"title":"x","type":"work"}`, false},
 		{"apply/new_op_unknown_key", "apply", `{"op":"new","title":"x","type":"work","frob":1}`, false},
 		{"apply/new_op_bad_type", "apply", `{"op":"new","title":"x","type":"epic"}`, false},
-		{"apply/new_op_record_type", "apply", `{"op":"new","title":"x","type":"commentary"}`, false},
+		{"apply/new_op_record_type", "apply", `{"op":"new","title":"x","type":"comment"}`, false},
 	}
 }
 

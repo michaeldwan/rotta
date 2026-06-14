@@ -92,12 +92,12 @@ func GetLog(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 	return entries, nil
 }
 
-// getLinkedNotes returns one entry per record thing (decision or commentary)
-// reachable from thingID via an addresses, child_of, or relates_to edge in
-// either direction, deduplicated. These are the records that live alongside
-// work — decisions that constrain it, commentary that comments on it. Unlinked
-// (soft-deleted) edges drop the record-content row; the link/unlink change
-// events still surface via the changes query.
+// getLinkedNotes returns one entry per record thing (a comment) reachable from
+// thingID via an addresses, child_of, or relates_to edge in either direction,
+// deduplicated. These are the comments that live alongside work — context and
+// stated decisions attached to it. Unlinked (soft-deleted) edges drop the
+// record-content row; the link/unlink change events still surface via the
+// changes query.
 func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 	const q = `
 		SELECT DISTINCT
@@ -109,7 +109,7 @@ func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 		   OR (e.target_id = t.id AND e.source_id = ?))
 		LEFT JOIN changes c
 		  ON c.thing_id = t.id AND c.op = ?
-		WHERE t.type IN (?, ?)
+		WHERE t.type = ?
 		  AND e.type IN ('addresses', 'child_of', 'relates_to')
 		  AND e.deleted_at IS NULL
 		ORDER BY t.created_at, t.id`
@@ -130,7 +130,7 @@ func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 		}
 		entries = append(entries, entry)
 		return nil
-	}, thingID, thingID, ChangeOpCreate, ThingTypeDecision, ThingTypeCommentary)
+	}, thingID, thingID, ChangeOpCreate, ThingTypeComment)
 	if err != nil {
 		return nil, fmt.Errorf("log: query linked records: %w", err)
 	}

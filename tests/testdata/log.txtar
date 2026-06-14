@@ -31,8 +31,8 @@ stdout '"op":"link"'
 # Non-record child work item does NOT surface as a kind:note row.
 ! stdout '"kind":"note","id":"'$TASK'"'
 
-# The comment record surfaces with its (internal) type and status.
-stdout '"note_type":"commentary"'
+# The comment record surfaces with its type and status.
+stdout '"note_type":"comment"'
 stdout '"note_status":"done"'
 
 # Default projection omits diff/context/body.

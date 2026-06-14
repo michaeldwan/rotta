@@ -5,15 +5,18 @@ env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
 
-# A comment attached to a thing: commentary type, done status, one call.
+# A comment attached to a thing: comment type, done status, one call.
 things-id PLAN new --body '{"title":"plan","body":"plan body","type":"work"}'
 things comment $PLAN --body '{"body":"use the 3 test files in internal/foo"}'
-stdout '"type":"commentary"'
+stdout '"type":"comment"'
 stdout '"status":"done"'
 
-# It attaches via a relates_to edge (surfaces on the plan).
+# The plan surfaces its own comment in comments[], NOT in edges (a comment is
+# never a work-relation — the edges.relates_to leak is killed).
+things show $PLAN --fields comments
+stdout 'use the 3 test files'
 things show $PLAN --fields edges
-stdout '"relates_to"'
+! stdout 'relates_to'
 
 # Inheritance: a child sees the ancestor body AND the ancestor's comment in
 # inherited_context, the comment tagged kind=comment.
@@ -24,28 +27,24 @@ stdout '"body":"plan body"'
 stdout 'use the 3 test files'
 stdout '"kind":"comment"'
 
-# The plan itself surfaces its own attached comment on show.
-things show $PLAN --fields inherited_context
-stdout 'use the 3 test files'
-stdout '"kind":"comment"'
-
-# Multiple targets in one call: relates_to each.
+# Multiple targets in one call: relates_to each, surfacing in each target's
+# comments[].
 things-id A new --body '{"title":"a","type":"work"}'
 things-id B new --body '{"title":"b","type":"work"}'
 things comment $A $B --body '{"body":"applies to both"}'
-things show $A --fields inherited_context
+things show $A --fields comments
 stdout 'applies to both'
-things show $B --fields inherited_context
+things show $B --fields comments
 stdout 'applies to both'
 
 # Repeated/aliased target ids dedup — one relates_to, not a duplicate-edge
 # rollback that would lose the whole comment.
 things comment $A $A --body '{"body":"deduped"}'
-stdout '"type":"commentary"'
+stdout '"type":"comment"'
 
 # Floating comment: no targets, lives in scope.
 things comment --body '{"body":"a process note with no home"}'
-stdout '"type":"commentary"'
+stdout '"type":"comment"'
 
 # A comment is complete on write: status/outcome/subtype/message are rejected
 # as unknown payload keys.
@@ -66,4 +65,4 @@ stderr '"code":"not_found"'
 
 # Comments never appear in the default live list (they rest at done).
 things list
-! stdout '"type":"commentary"'
+! stdout '"type":"comment"'

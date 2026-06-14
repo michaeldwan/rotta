@@ -46,7 +46,7 @@ type ReadyCandidate struct {
 // point it has no open child. This is the inverse of the old roots-collapsing
 // model, which surfaced the plan and hid the children.
 //
-// Decision notes and answered questions, both at status=done, never appear
+// Comments and answered questions, both at status=done, never appear
 // because done is not actionable. Unanswered questions appear once planned/
 // active (they carry the "answer recorded" outcome).
 //

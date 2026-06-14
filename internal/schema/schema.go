@@ -308,7 +308,7 @@ func createInputProps() map[string]any {
 func newCmd() Command {
 	input := rootObject(
 		"https://things.dev/schema/new/input.json",
-		"Payload for `things new`. Creates work only; title is required, type optional and defaults to work. Records (decision/commentary) are captured with `things comment`. status defaults to observed.",
+		"Payload for `things new`. Creates work only; title is required, type optional and defaults to work. Comments are captured with `things comment`. status defaults to observed.",
 		createInputProps(),
 		[]string{"title"},
 		[]any{outcomeGateClause(), terminalMessageClause()},

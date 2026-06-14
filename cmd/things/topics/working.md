@@ -22,6 +22,12 @@ THE LOOP. Given "do <plan-id>":
        `things update <id> --body '{"status":"done","message":"<the walk>"}'`. Terminal
        status requires a message.
 
+  REGISTER. Done-messages, outcomes, and comments say what happened in plain terms a
+  human can skim — "built the thneads for the test-project fixture", not jargon-dense
+  self-congratulation ("built 11 thneads, validated against 6 rules"). State the
+  what-happened, name what's load-bearing, skip the scorekeeping. A reader landing cold
+  should grasp it in one pass.
+
   when all children land:
     - Walk the PLAN's own conditions (fresh eyes again) and land the plan.
     - For a plan whose why outlives it — judgment, not ceremony — distill an as-built

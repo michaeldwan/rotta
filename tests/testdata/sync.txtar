@@ -137,7 +137,7 @@ stdout '"previous_commit":"[0-9a-f]{40}"'
 exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
 stdout '^1$'
 exec git --git-dir=$WORK/remote.git show refs/heads/main:meta.json
-stdout '"schema_version": 5'
+stdout '"schema_version": 6'
 
 # A follow-up plain sync is a clean no-op: local already matches the fresh root,
 # and state.LastCommit was reset so the push short-circuits rather than racing.

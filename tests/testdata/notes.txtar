@@ -50,15 +50,15 @@ stdout '"subtype":"spike"'
 # Promoting work to a record requires clearing the subtype and landing at a
 # terminal status in the same update.
 things-id T new --body '{"title":"t","type":"work","subtype":"bug"}'
-! things update $T --body '{"type":"commentary"}'
+! things update $T --body '{"type":"comment"}'
 stdout '"field":"subtype"'
-things update $T --body '{"type":"commentary","subtype":"","status":"done"}'
-stdout '"type":"commentary"'
+things update $T --body '{"type":"comment","subtype":"","status":"done"}'
+stdout '"type":"comment"'
 
 # Filter by subtype routes through the column.
 things list --filter '{"subtype":["question"]}'
 stdout '"subtype":"question"'
 
 # Filter by type also routes through the column.
-things list --filter '{"type":["commentary"],"status":["done"]}'
-stdout '"type":"commentary"'
+things list --filter '{"type":["comment"],"status":["done"]}'
+stdout '"type":"comment"'

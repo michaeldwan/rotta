@@ -3,7 +3,7 @@
 ## What this is
 
 A structured, queryable, syncable task system for agents and humans.
-See `ARCHITECTURE.md` for the full design and `MODEL.md` for the settled model. Things have a compiled top-level `type` (`work | decision | commentary`); behavior comes from status and edges, not type. A plan is just `work` with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
+See `ARCHITECTURE.md` for the full design and `MODEL.md` for the settled model. Things have a compiled top-level `type` (`work | comment`); behavior comes from status and edges, not type. A plan is just `work` with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
 
 ## Tooling
 
@@ -81,7 +81,7 @@ Filing observations directly in `things` today costs heredoc-quoted JSON plus a 
 
 Separating capture from extraction also forces synthesis. Most "bugs" filed mid-flow are noisier and narrower than the same observation re-read 30 minutes later alongside two related ones. Extraction is where prioritization actually happens.
 
-**The capture-convergence test** (MODEL.md, "Call economics"): the journal exists because capture costs more than one call. When capture is genuinely one call — `things new` with the minimal required surface, or `commentary` for a process noticing — `JOURNAL.md` retires into `commentary` and this split collapses. If markdown still wins on price after capture is one call, that is the product verdict, not a discipline failure. Watch for it: the day journaling stops feeling cheaper than `things`, say so (in the journal).
+**The capture-convergence test** (MODEL.md, "Call economics"): the journal exists because capture costs more than one call. When capture is genuinely one call — `things new` with the minimal required surface, or `things comment` for a process noticing — `JOURNAL.md` retires into comments and this split collapses. If markdown still wins on price after capture is one call, that is the product verdict, not a discipline failure. Watch for it: the day journaling stops feeling cheaper than `things`, say so (in the journal).
 
 ### The reinforcement-signal rule
 

@@ -476,7 +476,7 @@ Start small. Add when earned.
 
 ### Top-level fields (compiled)
 
-- `type` — compiled enum: `work | decision | commentary`. Behavior comes from status and edges, not type. The create surface is **work-only**: `things new` and `apply` op=new accept `type` optionally (defaulting to `work`) and reject the record types `decision`/`commentary` with a hint to `things comment` — the one capture surface for a note (stored internally as a `commentary` row). Records also still arrive via an `update`-time type change. `properties.type` at create is rejected, and the old `issue|plan|task|note` values get a migration hint. `list` filters route through the top-level `type` field (`{"type":["work"]}`). (The decision/commentary type split is a deferred internals cleanup; the user-facing noun is "comment".)
+- `type` — compiled enum: `work | comment`. Behavior comes from status and edges, not type. The create surface is **work-only**: `things new` and `apply` op=new accept `type` optionally (defaulting to `work`) and reject the record type `comment` with a hint to `things comment` — the one capture surface for a note. A comment also still arrives via an `update`-time type change. `properties.type` at create is rejected, and the old `issue|plan|task|note` values get a migration hint. `list` filters route through the top-level `type` field (`{"type":["work"]}`).
 - `status` — compiled enum: `observed | planned | active | submitted | done | canceled`. Two gates: advancing to any post-`observed` status (`planned`/`active`/`submitted`) requires a non-empty `outcome`; terminal transitions (`done`/`canceled`) require a message.
 
 ### Property keys (built-in)
@@ -490,7 +490,7 @@ Start small. Add when earned.
 
 ### Subtype
 
-`subtype` is a sparse top-level column on `things` — a free-form reading aid (`issue`, `plan`, `bug`, `idea`, `milestone`, `question`, …) carried only by `type=work`. It has **zero system behavior** (behavior comes from status and edges), so there is no allowlist: any non-blank string is accepted. The records — `decision` and `commentary` — carry no subtype; their identity is the top-level type. A `question` is just `work` with `subtype=question` (outcome "answer recorded") whose openness, as an open child, blocks its parent's readiness.
+`subtype` is a sparse top-level column on `things` — a free-form reading aid (`issue`, `plan`, `bug`, `idea`, `milestone`, `question`, …) carried only by `type=work`. It has **zero system behavior** (behavior comes from status and edges), so there is no allowlist: any non-blank string is accepted. The record type — `comment` — carries no subtype; its identity is the top-level type. A `question` is just `work` with `subtype=question` (outcome "answer recorded") whose openness, as an open child, blocks its parent's readiness.
 
 ### Edge types
 
@@ -515,7 +515,7 @@ landed.
 
 - `epic`, `milestone`, `sprint`, `story`, `bug`, `feature` — express via the
   free-form `subtype` reading aid if useful (`type` is a compiled enum:
-  `work | decision | commentary`); don't bake into the tool until usage demands.
+  `work | comment`); don't bake into the tool until usage demands.
 - `assignee`, `reviewer`, `priority levels beyond 3` — not v1.
 - `due_date`, `scheduled`, `today` — not v1; defer until needed.
 

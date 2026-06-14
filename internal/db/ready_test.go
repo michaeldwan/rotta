@@ -430,18 +430,18 @@ func TestReadyScopeExcludesRoot(t *testing.T) {
 	}
 }
 
-func TestReadyDecisionNoteExcluded(t *testing.T) {
-	// A decision is a record created at status=done; it must never appear in
+func TestReadyCommentExcluded(t *testing.T) {
+	// A comment is a record created at status=done; it must never appear in
 	// ready output even if linked into actionable subtrees.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "plan body")
 	decision, err := createRecord(conn, CreateParams{
-		Type:  ThingTypeDecision,
-		Title: "decided X",
+		Type:  ThingTypeComment,
+		Title: "Decision: picked X",
 		Body:  "we picked X",
 	})
 	if err != nil {
-		t.Fatalf("create decision: %v", err)
+		t.Fatalf("create comment: %v", err)
 	}
 	link(t, conn, decision.ID, plan.ID, "child_of")
 	a := mkThing(t, conn, "a")
@@ -449,10 +449,10 @@ func TestReadyDecisionNoteExcluded(t *testing.T) {
 
 	got := readyIDs(t, conn, "")
 	if contains(got, decision.ID) {
-		t.Errorf("decision note must not appear; got %v", got)
+		t.Errorf("comment must not appear; got %v", got)
 	}
 	// The plan has an open child (a) so it is gated out; the ready task a is the
-	// frontier. The decision child is done and never counts as an open child.
+	// frontier. The comment child is done and never counts as an open child.
 	if !contains(got, a.ID) {
 		t.Errorf("ready task should be the frontier; got %v", got)
 	}

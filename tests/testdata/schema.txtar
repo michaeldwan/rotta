@@ -23,8 +23,7 @@ stdout '"observed"'
 stdout '"submitted"'
 # type enum is the collapsed taxonomy.
 stdout '"work"'
-stdout '"decision"'
-stdout '"commentary"'
+stdout '"comment"'
 # Required fields and the outcome gate clause.
 stdout '"required":'
 stdout '"pattern": "\\\\S"'

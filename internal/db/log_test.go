@@ -40,10 +40,10 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	_, err = CreateEdge(conn, task.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 
-	// Commentary record linked twice (addresses + relates_to) — must dedupe.
+	// Comment record linked twice (addresses + relates_to) — must dedupe.
 	note, err := createRecord(conn, CreateParams{
 		Title: "observed friction",
-		Type:  ThingTypeCommentary,
+		Type:  ThingTypeComment,
 	})
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, note.ID, plan.ID, CreateEdgeParams{Type: "addresses"})
@@ -51,10 +51,11 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	_, err = CreateEdge(conn, note.ID, plan.ID, CreateEdgeParams{Type: "relates_to"})
 	require.NoError(t, err)
 
-	// Decision record linked via child_of, created at done with a message.
+	// A second comment (a stated decision) linked via child_of, created at done
+	// with a message.
 	decision, err := createRecord(conn, CreateParams{
-		Title:   "chose X",
-		Type:    ThingTypeDecision,
+		Title:   "Decision: chose X",
+		Type:    ThingTypeComment,
 		Message: "rationale",
 	})
 	require.NoError(t, err)
@@ -82,18 +83,18 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	for _, e := range noteEntries {
 		noteIDs[e.ID]++
 	}
-	assert.Equal(t, 1, noteIDs[note.ID], "commentary must appear exactly once despite two edges")
-	assert.Equal(t, 1, noteIDs[decision.ID], "decision must appear once")
+	assert.Equal(t, 1, noteIDs[note.ID], "comment must appear exactly once despite two edges")
+	assert.Equal(t, 1, noteIDs[decision.ID], "stated-decision comment must appear once")
 	assert.NotContains(t, noteIDs, task.ID, "non-record things must not surface as record rows")
 
 	byID := map[string]LogEntry{}
 	for _, e := range noteEntries {
 		byID[e.ID] = e
 	}
-	assert.Equal(t, ThingTypeDecision, byID[decision.ID].NoteType)
+	assert.Equal(t, ThingTypeComment, byID[decision.ID].NoteType)
 	assert.Equal(t, "done", byID[decision.ID].NoteStatus)
 	assert.Equal(t, "rationale", byID[decision.ID].Message)
-	assert.Equal(t, ThingTypeCommentary, byID[note.ID].NoteType)
+	assert.Equal(t, ThingTypeComment, byID[note.ID].NoteType)
 	assert.Equal(t, "done", byID[note.ID].NoteStatus)
 
 	var ops []string
@@ -124,7 +125,7 @@ func TestGetLogNoteDirectionAgnostic(t *testing.T) {
 	require.NoError(t, err)
 	note, err := createRecord(conn, CreateParams{
 		Title: "n",
-		Type:  ThingTypeDecision,
+		Type:  ThingTypeComment,
 	})
 	require.NoError(t, err)
 

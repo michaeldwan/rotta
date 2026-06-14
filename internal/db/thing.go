@@ -140,7 +140,7 @@ func isTerminalStatus(s string) bool { return slices.Contains(terminalStatuses, 
 
 // validateTerminalMessage enforces "message required when work is being
 // landed at a terminal value." The rule is scoped to type=work: records
-// (decision, commentary) are created at done/canceled with no message, since
+// (comments) are created at done/canceled with no message, since
 // the body *is* the record and a separate message would be double-entry.
 // Called from CreateThing (status always present) and from UpdateThing only
 // when p.Status is explicitly supplied — so a title-fix on an already-done
@@ -174,19 +174,17 @@ func validateStatus(s string) error {
 // Thing type enum — the collapsed taxonomy. Declaration order is the canonical
 // order used in validation error messages.
 //
-//	work       — the thing-to-be-done. Carries status, outcome, conditions,
-//	             edges, and an optional free-form subtype reading aid.
-//	decision   — an explicit choice that constrains forward action. A record:
-//	             created at status=done, no outcome, body is the record.
-//	commentary — describes past/present state (wins, friction, observations).
-//	             A record, never work, never picked up.
+//	work    — the thing-to-be-done. Carries status, outcome, conditions,
+//	          edges, and an optional free-form subtype reading aid.
+//	comment — a note. A record: created at status=done, no outcome, body is the
+//	          record. Never work, never picked up. A stated decision is just a
+//	          comment whose body records the choice.
 const (
-	ThingTypeWork       = "work"
-	ThingTypeDecision   = "decision"
-	ThingTypeCommentary = "commentary"
+	ThingTypeWork    = "work"
+	ThingTypeComment = "comment"
 )
 
-var validThingTypes = []string{ThingTypeWork, ThingTypeDecision, ThingTypeCommentary}
+var validThingTypes = []string{ThingTypeWork, ThingTypeComment}
 
 // validThingTypesMsg renders the enum for error messages with an Oxford "or".
 var validThingTypesMsg = oxfordOr(validThingTypes)
@@ -198,7 +196,7 @@ var legacyTypeMigration = map[string]string{
 	"issue": "work (subtype \"issue\")",
 	"plan":  "work (subtype \"plan\")",
 	"task":  "work",
-	"note":  "work (subtype \"question\") or decision",
+	"note":  "work (subtype \"question\") or a comment",
 }
 
 func validateType(s string) error {
@@ -217,18 +215,18 @@ func validateType(s string) error {
 	}
 }
 
-// isRecordType reports whether a type is a record (decision or commentary)
-// rather than work. Records are created at a terminal status, carry no
-// outcome, and never enter the progression — the body is the record. The
-// terminal-message rule and the outcome gate both branch on this.
+// isRecordType reports whether a type is a record (a comment) rather than work.
+// Records are created at a terminal status, carry no outcome, and never enter
+// the progression — the body is the record. The terminal-message rule and the
+// outcome gate both branch on this.
 func isRecordType(thingType string) bool {
-	return thingType == ThingTypeDecision || thingType == ThingTypeCommentary
+	return thingType == ThingTypeComment
 }
 
 // validateSubtype enforces the post-collapse subtype rule: subtype is a
 // free-form reading aid (issue, plan, bug, idea, milestone, question, …)
 // carried only by type=work. It has zero system behavior, so there's no
-// allowlist — any non-blank string is accepted. Records (decision, commentary)
+// allowlist — any non-blank string is accepted. Records (comments)
 // carry no subtype: their identity is the top-level type.
 func validateSubtype(thingType, subtype string) error {
 	if subtype == "" {
@@ -250,7 +248,7 @@ func validateSubtype(thingType, subtype string) error {
 }
 
 // validateRecordFields rejects work-lifecycle fields on record types. A
-// decision or commentary carries no outcome and no conditions — the body is
+// comment carries no outcome and no conditions — the body is
 // the record, and a separate success-criteria field would be meaningless. Work
 // is unconstrained here; its outcome is governed by the planned-gate instead.
 func validateRecordFields(thingType, outcome, conditions string) error {
@@ -459,9 +457,9 @@ func ParseMS(s string) (int64, error) {
 }
 
 // CreateThing inserts a new work thing — the surface behind `things new` and
-// apply's `new` op. Type is optional and defaults to work; the record types
-// (decision, commentary) are no longer created here — `things comment` is their
-// one capture surface (see CreateComment). Status defaults to "observed".
+// apply's `new` op. Type is optional and defaults to work; the record type
+// (comment) is no longer created here — `things comment` is its one capture
+// surface (see CreateComment). Status defaults to "observed".
 // Supplying type inside properties is rejected — the top-level field is
 // canonical.
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
@@ -470,7 +468,7 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if isRecordType(p.Type) {
 		return Thing{}, &ValidationError{
 			Field:   "type",
-			Message: fmt.Sprintf("type %q is not created with `things new`; use `things comment` to capture a note (a comment subsumes the old decision/commentary types)", p.Type),
+			Message: fmt.Sprintf("type %q is not created with `things new`; use `things comment` to capture a note", p.Type),
 		}
 	}
 	if p.Type == "" {
@@ -480,14 +478,14 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 }
 
 // CreateComment captures a comment — the one user-facing note primitive,
-// stored internally as a commentary record (status=done). It attaches via
-// relates_to to each target id (zero targets leaves it floating in scope), all
-// in one transaction. Title is optional: a comment's content is its body.
+// stored as a comment record (status=done). It attaches via relates_to to each
+// target id (zero targets leaves it floating in scope), all in one
+// transaction. Title is optional: a comment's content is its body.
 func CreateComment(conn *sqlite.Conn, p CreateParams, targetIDs []string) (Thing, error) {
 	if strings.TrimSpace(p.Body) == "" && strings.TrimSpace(p.Title) == "" {
 		return Thing{}, &ValidationError{Field: "body", Message: "a comment requires a body (or title)"}
 	}
-	p.Type = ThingTypeCommentary
+	p.Type = ThingTypeComment
 	p.Status = "done"
 	var created Thing
 	err := WithTx(conn, func() error {
@@ -853,7 +851,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		if p.Status != nil {
 			resultStatus = *p.Status
 		}
-		// Records (decision, commentary) rest only at a terminal status and
+		// Records (comments) rest only at a terminal status and
 		// carry no outcome/conditions. Enforced against the merged result so a
 		// type change into a record validates the same as a fresh create.
 		if err := validateRecordStatus(resultType, resultStatus); err != nil {

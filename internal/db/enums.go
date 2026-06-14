@@ -24,9 +24,9 @@ func TerminalStatuses() []string { return slices.Clone(terminalStatuses) }
 func ValidThingTypes() []string { return slices.Clone(validThingTypes) }
 
 // RecordTypes returns the type values that are records (never walk the
-// progression): decision and commentary.
+// progression): comment.
 func RecordTypes() []string {
-	return []string{ThingTypeDecision, ThingTypeCommentary}
+	return []string{ThingTypeComment}
 }
 
 // ValidEdgeTypes returns the edge type enum in canonical order.

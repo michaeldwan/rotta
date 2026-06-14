@@ -11,6 +11,10 @@ THE WALK. For the thing under review (`things show <id>` gives its outcome and c
   2. Record what you observed for each: pass (with the evidence) or fail (with what's
      missing).
 
+Write the walk in plain terms a human can skim — what you checked and what you saw, not
+jargon-dense self-congratulation. The close message is read cold by the next person; make
+it land in one pass.
+
 THREE OUTCOMES:
   - All conditions hold → land it `done`, the walk as the message.
   - A condition fails → BOUNCE: the thing goes back with exactly what failed. No partial
