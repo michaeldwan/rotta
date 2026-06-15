@@ -1,20 +1,17 @@
-# Journal
+# Journal — frozen bootstrap log
 
-Dogfooding feedback on the `things` tool itself. Append-only, chronological. This is a user interview log from a power user who knows exactly what they want.
+**Frozen 2026-06-15. Read-only.** This is the historical record of building
+`things` with `things` — the design story, warts and all. It is no longer a live
+capture surface.
 
-**What belongs here:** Wins (what worked well, what to protect in refactors), friction (what was painful, what took too many steps), and feature wants (what you reached for and it wasn't there). Anything about *using the tool* that should inform what we build next.
+Why it existed and why it's done: the journal was the cheap-capture channel back
+when filing in `things` cost heredoc-JSON plus a `link` call and markdown was one
+append. That gap closed (`things new` is one call; `things comment` homes a raw
+process noticing), and the log had begun to rot — append was free, draining never
+happened. Tool feedback now goes straight into `things`: `subtype=issue` for
+friction, `subtype=idea` for a want. Don't append below.
 
-**What doesn't belong:** General engineering observations, notes about other tools, testing methodology lessons, abstract design decisions. If it wouldn't inform a change to `things`, it doesn't belong here.
-
-This is the *input* to prioritization, not the prioritized list. `things` is the curated backlog; this is where observations live before (and sometimes instead of) becoming `things` entries. See AGENTS.md → Dogfooding for the full workflow.
-
-**During a session:** append entries to the end of this file as you hit friction or wins with the tool. Don't stop to decide whether it's "really" a bug. Don't dedupe. The cost of capture must stay near zero.
-
-**End of session:** re-read this session's entries. Synthesize. Three friction entries on the same theme become one well-scoped `things` bug. A vague gripe becomes a concrete feature with an intent shape, or stays here until the shape is clear. Wins stay here as reinforcement signal. Some entries stay here forever — context, not work.
-
-**Format:** append to the end. Each entry: `## YYYY-MM-DD — short title`, followed by **Win** / **Friction** / **Feature want** tag, the observation, and optional `Related:` line with `things` IDs.
-
-Keep entries short and specific. The signal is in the *contrast* — what was easy that would have been hard, or vice versa — not in a generic "this was fine."
+The entries below are preserved as-is.
 
 ---
 

@@ -157,17 +157,32 @@ func engineSnap(path string) *engine.Snapshot {
 	return &engine.Snapshot{Path: path}
 }
 
+// currentSchemaVersion is the local binary's wire version: the PRAGMA
+// user_version a freshly-migrated DB reports. Tests stamp their fixtures with it
+// so they track the schema rather than a hard-coded constant.
+func currentSchemaVersion(t *testing.T) int {
+	t.Helper()
+	d := openTestDB(t, "ver.db")
+	conn, err := d.Conn(context.Background())
+	require.NoError(t, err)
+	defer d.Put(conn)
+	v, err := db.SchemaVersion(conn)
+	require.NoError(t, err)
+	return v
+}
+
 func TestEngineResetRemoteForcePublishesParentlessRoot(t *testing.T) {
 	// The stuck-remote case: a remote left carrying an older, unpullable payload
-	// (schema_version=2, retired statuses). ResetRemote discards it and
-	// republishes local as a fresh parentless root at the current wire version.
+	// (a pre-squash version below the local baseline of 1, with retired statuses).
+	// ResetRemote discards it and republishes local as a fresh parentless root at
+	// the current wire version.
 	ctx := context.Background()
 	remote := setupBareRemote(t)
 	stale := writeSyntheticCommit(t, remote, map[string][]byte{
 		"things.ndjson":     []byte(`{"id":"01stale","title":"stale","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-stale"}` + "\n"),
 		"properties.ndjson": nil,
 		"edges.ndjson":      nil,
-		"meta.json":         []byte(`{"schema_version":2}` + "\n"),
+		"meta.json":         []byte(`{"schema_version":0}` + "\n"),
 	})
 
 	gitDir := filepath.Join(t.TempDir(), "reset-engine.git")
@@ -205,7 +220,7 @@ func TestEngineResetRemoteForcePublishesParentlessRoot(t *testing.T) {
 	// It carries the current wire version.
 	metaBytes, err := runGitOutBytes(remote, "show", commit+":meta.json")
 	require.NoError(t, err)
-	assert.Contains(t, string(metaBytes), fmt.Sprintf(`"schema_version": %d`, WireSchemaVersion))
+	assert.Contains(t, string(metaBytes), fmt.Sprintf(`"schema_version": %d`, currentSchemaVersion(t)))
 
 	// A follow-up plain Push of the same DB is a no-op: the tree matches
 	// LastCommit's tree, so Push short-circuits without advancing LastCommit.
@@ -223,7 +238,7 @@ func TestEngineResetRemoteRefusesEmptyBaseline(t *testing.T) {
 		"things.ndjson":     []byte(`{"id":"01keep","title":"keep me","status":"planned","outcome":"x","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
 		"properties.ndjson": nil,
 		"edges.ndjson":      nil,
-		"meta.json":         fmt.Appendf(nil, `{"schema_version":%d}`+"\n", WireSchemaVersion),
+		"meta.json":         fmt.Appendf(nil, `{"schema_version":%d}`+"\n", currentSchemaVersion(t)),
 	})
 
 	gitDir := filepath.Join(t.TempDir(), "empty-reset.git")
@@ -275,15 +290,15 @@ func writeSyntheticCommit(t *testing.T, remote string, files map[string][]byte) 
 }
 
 func TestEnginePullRefusesOlderSchema(t *testing.T) {
-	// A pre-4 snapshot carries the retired status enum (open/verified), which a
-	// schema-4 binary rejects. The cross-version gate refuses the older snapshot
-	// rather than importing dead statuses.
+	// A pre-squash snapshot carries a version below the local baseline of 1 (and
+	// the retired status enum). The cross-version gate refuses the older snapshot
+	// rather than importing dead data.
 	remote := setupBareRemote(t)
 	writeSyntheticCommit(t, remote, map[string][]byte{
-		"things.ndjson":     []byte(`{"id":"01preA","title":"pre-v4 thing","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-pre"}` + "\n"),
+		"things.ndjson":     []byte(`{"id":"01preA","title":"pre-squash thing","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-pre"}` + "\n"),
 		"properties.ndjson": nil,
 		"edges.ndjson":      nil,
-		"meta.json":         []byte(`{"schema_version":2}` + "\n"),
+		"meta.json":         []byte(`{"schema_version":0}` + "\n"),
 	})
 
 	gitDir := filepath.Join(t.TempDir(), "engine.git")
@@ -292,6 +307,7 @@ func TestEnginePullRefusesOlderSchema(t *testing.T) {
 
 	_, err = eng.Pull(context.Background())
 	assert.ErrorIs(t, err, ErrSchemaTooOld)
+	assert.Contains(t, err.Error(), "upgrade", "refusal must guide the user to upgrade")
 }
 
 func TestEnginePullRefusesNewerSchema(t *testing.T) {
@@ -309,6 +325,7 @@ func TestEnginePullRefusesNewerSchema(t *testing.T) {
 
 	_, err = eng.Pull(context.Background())
 	assert.ErrorIs(t, err, ErrSchemaTooNew)
+	assert.Contains(t, err.Error(), "upgrade", "refusal must guide the user to upgrade")
 }
 
 func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
@@ -316,9 +333,9 @@ func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
 	// (changes.ndjson, facets.ndjson) and carries empty properties/edges still
 	// imports cleanly. Guards the optional-file tolerance in Pull, which the
 	// version-refusal rewrite would otherwise leave untested. Uses the live
-	// WireSchemaVersion so it tracks the enum import actually accepts.
+	// schema version so it tracks the enum import actually accepts.
 	remote := setupBareRemote(t)
-	meta := fmt.Appendf(nil, `{"schema_version":%d}`+"\n", WireSchemaVersion)
+	meta := fmt.Appendf(nil, `{"schema_version":%d}`+"\n", currentSchemaVersion(t))
 	writeSyntheticCommit(t, remote, map[string][]byte{
 		"things.ndjson":     []byte(`{"id":"01okA","title":"v4 thing","status":"planned","outcome":"ship","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
 		"properties.ndjson": nil,

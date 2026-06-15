@@ -133,11 +133,12 @@ stdout '"commit":"[0-9a-f]{40}"'
 stdout '"previous_commit":"[0-9a-f]{40}"'
 
 # The branch is now a single parentless commit at the current wire version —
-# prior history is gone, replaced by the fresh root.
+# prior history is gone, replaced by the fresh root. The wire version is the
+# DB's PRAGMA user_version, which the squashed init baselines at 1.
 exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
 stdout '^1$'
 exec git --git-dir=$WORK/remote.git show refs/heads/main:meta.json
-stdout '"schema_version": 7'
+stdout '"schema_version": 1'
 
 # A follow-up plain sync is a clean no-op: local already matches the fresh root,
 # and state.LastCommit was reset so the push short-circuits rather than racing.

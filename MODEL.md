@@ -185,12 +185,11 @@ input/output gets a published JSON Schema; MCP waits until a non-shell client
 needs it. No flag-based capture surface — argv is unschema'd JSON, strictly
 worse.
 
-The standing test, now answerable: capture is one call (`things comment`) — the
-condition the journal split was built to wait out. So JOURNAL.md should retire
-into comments, and whether it actually does is a live verdict to read each
-session, not a future hypothetical. If markdown still wins on price now that
-capture costs one call, that is the product telling us something, not a
-discipline failure.
+The standing test is now resolved (2026-06-15): capture is one call, so the
+journal split has retired. `JOURNAL.md` is frozen as the bootstrap log, and tool
+feedback files directly into `things` — `subtype=issue` for friction,
+`subtype=idea` for a want. Markdown stopped winning on price once capture cost
+one call, and the undrained log had begun to rot; that settled it.
 
 ## Not a memory system
 
