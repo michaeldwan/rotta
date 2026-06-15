@@ -5,6 +5,15 @@
 A structured, queryable, syncable task system for agents and humans.
 See `ARCHITECTURE.md` for the full design and `MODEL.md` for the settled model. A `things` row is always `work` (the compiled top-level `type` is `work`-only); behavior comes from status and edges, not type. A comment is the other noun, but it is *not* a `things` row — it lives in the standalone `comments` table with one home (`thing_id`), captured via `things comment`. A plan is just `work` with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
 
+## Philosophy: the DB is a scratchpad, not an archive
+
+`things` is a scratchpad for getting work done. **Source and docs are the artifact.** When work lands terminal (`done`/`canceled`), the durable signal — design rationale, the "why we chose X over Y," the "why we rejected Z" — belongs in source, docs (`MODEL.md`, `ARCHITECTURE.md`, `docs/`), and commit messages, not as sediment in the task DB. A shipped plan's artifact is the code it produced; a canceled plan's artifact, if any, is a line in a decisions doc. The record itself is ephemeral once its durable signal has landed.
+
+Consequences:
+- **Terminal records are purgeable.** Don't treat the DB as the permanent ledger of everything ever considered. `git log` is the audit trail of *doing*; docs are the record of *deciding*. The DB holds *active* work.
+- **Extract before you purge.** Before clearing terminal records, promote any decision rationale that has no durable home (often the "why-not" on a superseded plan) into docs — then delete. This mirrors the triage rule for draining comments off shipped work (`things prime triage`): promote to durable home, then prune.
+- **If a decision is worth remembering, it lives in a doc** — not as a canceled ticket you have to `--filter` for.
+
 ## Tooling
 
 - **mise** manages tool versions and task runner. See `mise.toml`.
@@ -14,6 +23,8 @@ See `ARCHITECTURE.md` for the full design and `MODEL.md` for the settled model. 
 ## Running
 
 Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` against the latest source — no build step, always current.
+
+**Never test against the live DB.** Bare `things` reads/writes the real store at `$THINGS_DB` (default `~/.config/things/things.db`), which is *this project's actual backlog* and syncs to a remote. Manual experiments, scratch records, repro steps, and "let me just try the command" all belong in a throwaway DB — every such invocation must set `THINGS_DB` to a temp path, e.g. `THINGS_DB=$(mktemp -d)/t.db things new ...`. Test records in the live store are not free to undo: a `things` row has no tombstone, so a hard delete is re-inserted from the sync remote on the next pull (see `internal/db/merge.go` `mergeThings`). The only sync-safe purge rewrites local *and* remote together — expensive, manual, ruthless. Don't create the mess: isolate the DB.
 
 ## Code style
 
