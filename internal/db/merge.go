@@ -14,6 +14,7 @@ type MergeStats struct {
 	Things     TableStats `json:"things"`
 	Properties TableStats `json:"properties"`
 	Edges      TableStats `json:"edges"`
+	Comments   TableStats `json:"comments"`
 	Changes    TableStats `json:"changes"`
 	Facets     TableStats `json:"facets"`
 }
@@ -28,11 +29,25 @@ type TableStats struct {
 
 // Merge reconciles a remote snapshot into the local DB.
 //
+// PRECONDITION: the snapshot must be schema-compatible with this binary. Merge
+// is a DB↔DB row reconciliation — by the time it runs, the wire `schema_version`
+// (which lives in meta.json, not in the snapshot DB) is gone, so Merge cannot
+// re-check it and does NOT validate status/type values. The cross-version gate
+// is enforced upstream in git.Engine.Pull (checkSchemaVersion), which refuses an
+// off-version remote before its rows are ever imported into a snapshot DB. Any
+// future caller that builds a snapshot from an untrusted or off-version source
+// MUST gate it the same way before calling Merge, or retired enum values merge
+// straight in via the raw upsert below.
+//
 // All conflict resolution is encoded here, not in the engine. Per docs/sync.md:
 //   - things: LWW on (updated_at, updated_by) for the whole row.
 //   - properties: per-key LWW on MAX(updated_at, COALESCE(deleted_at, 0)),
 //     (updated_by) tiebreak.
 //   - edges: same as properties.
+//   - comments: same tombstone-aware LWW as properties, keyed on the single id
+//     PK (timestamps stored as TEXT, so CAST to INTEGER for the comparison).
+//   - facets: same tombstone-aware LWW, keyed on key.
+//   - changes: append-only, insert-if-missing by id (never overwrite).
 //
 // The whole merge runs in a single write transaction. ATTACH'ing the snapshot
 // requires a dedicated connection, so we acquire one from the pool here.
@@ -63,6 +78,9 @@ func Merge(ctx context.Context, db *DB, snapshotPath string, actorID string) (Me
 			return err
 		}
 		if stats.Edges, err = mergeEdges(conn); err != nil {
+			return err
+		}
+		if stats.Comments, err = mergeComments(conn); err != nil {
 			return err
 		}
 		if stats.Changes, err = mergeChanges(conn); err != nil {
@@ -105,6 +123,9 @@ func PushDelta(ctx context.Context, db *DB, parentSnapshotPath string) (MergeSta
 		return MergeStats{}, fmt.Errorf("push delta: %w", err)
 	}
 	if stats.Edges, err = deltaEdges(conn); err != nil {
+		return MergeStats{}, fmt.Errorf("push delta: %w", err)
+	}
+	if stats.Comments, err = deltaComments(conn); err != nil {
 		return MergeStats{}, fmt.Errorf("push delta: %w", err)
 	}
 	if stats.Changes, err = deltaChanges(conn); err != nil {
@@ -150,6 +171,23 @@ func deltaProperties(conn *sqlite.Conn) (TableStats, error) {
 	stats, err := countTombstoneAware(conn, "main.properties l "+join, "p.thing_id", "l.deleted_at", winPred)
 	if err != nil {
 		return stats, fmt.Errorf("count properties: %w", err)
+	}
+	return stats, nil
+}
+
+// deltaComments mirrors deltaProperties for the standalone comments table: a
+// single-id PK with tombstone-aware LWW. Timestamps are INTEGER epoch-ms like
+// every other LWW table, so the MAX/compare is direct — no CAST.
+func deltaComments(conn *sqlite.Conn) (TableStats, error) {
+	const join = "LEFT JOIN parent.comments p ON p.id = l.id"
+	const winPred = `
+	  p.id IS NULL
+	  OR MAX(l.updated_at, COALESCE(l.deleted_at, 0)) > MAX(p.updated_at, COALESCE(p.deleted_at, 0))
+	  OR (MAX(l.updated_at, COALESCE(l.deleted_at, 0)) = MAX(p.updated_at, COALESCE(p.deleted_at, 0))
+	      AND l.updated_by > p.updated_by)`
+	stats, err := countTombstoneAware(conn, "main.comments l "+join, "p.id", "l.deleted_at", winPred)
+	if err != nil {
+		return stats, fmt.Errorf("count comments: %w", err)
 	}
 	return stats, nil
 }
@@ -247,8 +285,8 @@ func mergeThings(conn *sqlite.Conn) (TableStats, error) {
 	}
 
 	upsert := `
-		INSERT INTO main.things (id, title, body, status, type, subtype, created_at, updated_at, updated_by)
-		SELECT r.id, r.title, r.body, r.status, r.type, r.subtype, r.created_at, r.updated_at, r.updated_by
+		INSERT INTO main.things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions)
+		SELECT r.id, r.title, r.body, r.status, r.type, r.subtype, r.created_at, r.updated_at, r.updated_by, r.outcome, r.conditions
 		FROM remote.things r
 		LEFT JOIN main.things l ON l.id = r.id
 		WHERE ` + thingsWinPredicate + `
@@ -260,7 +298,9 @@ func mergeThings(conn *sqlite.Conn) (TableStats, error) {
 		  subtype = excluded.subtype,
 		  created_at = excluded.created_at,
 		  updated_at = excluded.updated_at,
-		  updated_by = excluded.updated_by`
+		  updated_by = excluded.updated_by,
+		  outcome = excluded.outcome,
+		  conditions = excluded.conditions`
 	if err := Exec(conn, upsert); err != nil {
 		return stats, fmt.Errorf("upsert things: %w", err)
 	}
@@ -327,6 +367,49 @@ func mergeEdges(conn *sqlite.Conn) (TableStats, error) {
 		  deleted_by = excluded.deleted_by`
 	if err := Exec(conn, upsert); err != nil {
 		return stats, fmt.Errorf("upsert edges: %w", err)
+	}
+	return stats, nil
+}
+
+// mergeComments merges the standalone comments table with the same tombstone-
+// aware LWW rule as properties/edges, keyed on the single id PK. Timestamps are
+// INTEGER epoch-ms, so the numeric MAX/compare is direct — a retraction
+// (deleted_at set, later than updated_at) wins by LWW and propagates as a
+// tombstone. The retraction path is forward-compat scaffolding: comments are
+// not editable yet (no UpdateComment/RetractComment surface), so today every
+// live comment has deleted_at NULL and updated_at == created_at.
+func mergeComments(conn *sqlite.Conn) (TableStats, error) {
+	const join = "LEFT JOIN main.comments l ON l.id = r.id"
+	const winPred = `
+	  l.id IS NULL
+	  OR MAX(r.updated_at, COALESCE(r.deleted_at, 0)) > MAX(l.updated_at, COALESCE(l.deleted_at, 0))
+	  OR (MAX(r.updated_at, COALESCE(r.deleted_at, 0)) = MAX(l.updated_at, COALESCE(l.deleted_at, 0))
+	      AND r.updated_by > l.updated_by)`
+
+	stats, err := countTombstoneAware(conn, "remote.comments r "+join, "l.id", "r.deleted_at", winPred)
+	if err != nil {
+		return stats, fmt.Errorf("count comments: %w", err)
+	}
+
+	upsert := `
+		INSERT INTO main.comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at)
+		SELECT r.id, r.thing_id, r.title, r.body, r.scope, r.created_at, r.created_by, r.session, r.updated_at, r.updated_by, r.deleted_at
+		FROM remote.comments r
+		` + join + `
+		WHERE ` + winPred + `
+		ON CONFLICT(id) DO UPDATE SET
+		  thing_id = excluded.thing_id,
+		  title = excluded.title,
+		  body = excluded.body,
+		  scope = excluded.scope,
+		  created_at = excluded.created_at,
+		  created_by = excluded.created_by,
+		  session = excluded.session,
+		  updated_at = excluded.updated_at,
+		  updated_by = excluded.updated_by,
+		  deleted_at = excluded.deleted_at`
+	if err := Exec(conn, upsert); err != nil {
+		return stats, fmt.Errorf("upsert comments: %w", err)
 	}
 	return stats, nil
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/project"
 	"github.com/michaeldwan/things/internal/provenance"
 )
 
@@ -21,6 +22,10 @@ func (c *NewCmd) Run(ctx context.Context, database *db.DB) error {
 	defer database.Put(conn)
 
 	prov := provenance.Detect(provenance.Env{})
+	// Resolve the project once for the whole stream. A failure is not fatal
+	// here — it only bites a line that doesn't carry an explicit scope, where
+	// stamping the resolved project is the alternative to guessing.
+	resolved, resolveErr := project.Resolve(project.Env{})
 
 	return runStream(c.Reader, os.Stdout, "new", func(enc *json.Encoder, raw []byte) bool {
 		var params db.CreateParams
@@ -32,13 +37,8 @@ func (c *NewCmd) Run(ctx context.Context, database *db.DB) error {
 			return writeLineError(enc, err, raw)
 		}
 		params.Message = msg
-		if params.Properties == nil {
-			params.Properties = make(map[string]json.RawMessage, len(prov))
-		}
-		for k, v := range prov {
-			if _, set := params.Properties[k]; !set {
-				params.Properties[k] = v
-			}
+		if err := stampProvenanceScope(&params, prov, resolved, resolveErr); err != nil {
+			return writeLineError(enc, err, raw)
 		}
 		thing, err := db.CreateThing(conn, params)
 		if err != nil {

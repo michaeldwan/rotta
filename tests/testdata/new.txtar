@@ -1,17 +1,17 @@
 # Create a thing with title only.
-things new --body '{"title":"My first task","type":"task"}'
+things new --body '{"title":"My first task","type":"work"}'
 stdout '"title":"My first task"'
-stdout '"status":"open"'
+stdout '"status":"observed"'
 stdout '"body":""'
 stdout '"id":'
 
 # Create a thing with title and body.
-things new --body '{"title": "Second task", "body": "Some details", "type": "task"}'
+things new --body '{"title": "Second task", "body": "Some details", "type": "work"}'
 stdout '"title":"Second task"'
 stdout '"body":"Some details"'
 
 # Status is honored on create.
-things new --body '{"title": "Imported done item", "status": "done", "type": "task"}' --message 'historical import'
+things new --body '{"title": "Imported done item", "status": "done", "type": "work"}' --message 'historical import'
 stdout '"status":"done"'
 
 # --- Wire format: --body sources ---
@@ -38,10 +38,10 @@ stdout '"title":"b"'
 stdout '"title":"c"'
 
 -- payload.json --
-{"title": "from file", "type": "task"}
+{"title": "from file", "type": "work"}
 -- one.ndjson --
-{"title":"piped","type":"task"}
+{"title":"piped","type":"work"}
 -- three.ndjson --
-{"title":"a","type":"task"}
-{"title":"b","type":"task"}
-{"title":"c","type":"task"}
+{"title":"a","type":"work"}
+{"title":"b","type":"work"}
+{"title":"c","type":"work"}

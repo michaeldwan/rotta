@@ -28,6 +28,8 @@ type Thing struct {
 	EffectiveStatus string                     `json:"effective_status,omitempty"`
 	Type            string                     `json:"type"`
 	Subtype         string                     `json:"subtype,omitempty"`
+	Outcome         string                     `json:"outcome,omitempty"`
+	Conditions      string                     `json:"conditions,omitempty"`
 	CreatedAt       string                     `json:"created_at"`
 	UpdatedAt       string                     `json:"updated_at"`
 	UpdatedBy       string                     `json:"updated_by,omitempty"`
@@ -41,6 +43,8 @@ type CreateParams struct {
 	Status     string                     `json:"status"`
 	Type       string                     `json:"type"`
 	Subtype    string                     `json:"subtype,omitempty"`
+	Outcome    string                     `json:"outcome,omitempty"`
+	Conditions string                     `json:"conditions,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message is recorded on the auto-written change row. Not stored on the
 	// thing itself.
@@ -57,6 +61,8 @@ type UpdateParams struct {
 	Status     *string                    `json:"status"`
 	Type       *string                    `json:"type"`
 	Subtype    *string                    `json:"subtype,omitempty"`
+	Outcome    *string                    `json:"outcome,omitempty"`
+	Conditions *string                    `json:"conditions,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message is recorded on the auto-written change row.
 	Message string `json:"message,omitempty"`
@@ -70,20 +76,60 @@ type ListParams struct {
 	Type       []string            `json:"type,omitempty"`
 	Subtype    []string            `json:"subtype,omitempty"`
 	Properties map[string][]string `json:"properties,omitempty"`
+	// Scope is the project boundary: any-of match against the multi-value
+	// scope facet (a thing matches if its scope array contains any listed
+	// value). Empty means no project filter — the all-projects view.
+	Scope []string `json:"-"`
 }
 
 var likeEscaper = strings.NewReplacer("%", "\\%", "_", "\\_")
 
 // Status enum. Declaration order is canonical: it's the order rendered in
 // validation error messages and the natural lifecycle progression
-// (open → active → verified → done, with canceled as an exit).
+// (observed → planned → active → submitted → done, with canceled as an exit).
 //
-// verified is the missing acceptance step between author-says-done and
-// actually-done: the doer believes the work is complete and is asking for
-// confirmation. done means landed, no longer in flight.
-var validStatuses = []string{"open", "active", "verified", "done", "canceled"}
+//	observed  — noticed, no commitment. Evidence lives here forever (it never
+//	            declares an outcome, so it can never advance).
+//	planned   — outcome declared. The observed → planned transition is the
+//	            planning step, at any size.
+//	active    — claimed, in flight.
+//	submitted — doer claims complete against the stated outcome; awaiting
+//	            confirmation.
+//	done      — confirmer accepts. Terminal, requires a message.
+//	canceled  — closed without landing. Terminal, requires a message.
+var validStatuses = []string{"observed", "planned", "active", "submitted", "done", "canceled"}
 
 var validStatusesMsg = oxfordOr(validStatuses)
+
+// liveStatuses is the non-terminal subset — work still in flight. It's the
+// default filter for `list` (the closest analog to the old open-only default,
+// ported to the new enum).
+var liveStatuses = []string{"observed", "planned", "active", "submitted"}
+
+// statusesRequiringOutcome are the post-`observed` states. A thing may not
+// enter any of them without a non-empty outcome: outcome is the planned-gate's
+// payload, generalized to every advanced status so an agent can't slip
+// outcome-less work into `ready` by jumping observed → active directly. Recorded
+// as a design call on the status-progression ticket (gate scope: planned +
+// active + submitted, not planned-only).
+var statusesRequiringOutcome = []string{"planned", "active", "submitted"}
+
+func requiresOutcome(status string) bool { return slices.Contains(statusesRequiringOutcome, status) }
+
+// validateOutcomeGate enforces "outcome required to advance past observed": a
+// thing may not rest in a post-observed status without a non-empty outcome.
+// Shared by the create and update paths so the gate can't drift between them —
+// the same reason validateTerminalMessage is a shared helper. Whitespace-only
+// outcomes count as empty.
+func validateOutcomeGate(status, outcome string) error {
+	if requiresOutcome(status) && strings.TrimSpace(outcome) == "" {
+		return &ValidationError{
+			Field:   "outcome",
+			Message: fmt.Sprintf("required to enter status %q", status),
+		}
+	}
+	return nil
+}
 
 // terminalStatuses require a message on the operation landing the thing
 // there. done means landed; canceled means closed without landing. Both
@@ -92,10 +138,11 @@ var terminalStatuses = []string{"done", "canceled"}
 
 func isTerminalStatus(s string) bool { return slices.Contains(terminalStatuses, s) }
 
-// validateTerminalMessage enforces "message required when status is being
-// set to a terminal value." Called from CreateThing (status always present)
-// and from UpdateThing only when p.Status is explicitly supplied — so a
-// title-fix on an already-done thing does not need a fresh message.
+// validateTerminalMessage enforces "message required when a thing is being
+// landed at a terminal value." Every thing is now work; a terminal landing
+// (done/canceled) must carry a message. Called from CreateThing (status always
+// present) and from UpdateThing only when p.Status is explicitly supplied — so
+// a title-fix on an already-done thing does not need a fresh message.
 // Whitespace-only messages count as empty.
 func validateTerminalMessage(status, message string) error {
 	if !isTerminalStatus(status) {
@@ -120,71 +167,65 @@ func validateStatus(s string) error {
 	return nil
 }
 
-// Thing type enum. Declaration order is the canonical order used in
-// validation error messages.
+// Thing type enum — collapsed to a single value. A comment is no longer a
+// things row (it lives in the standalone comments table), so `work` is the only
+// type a things row can carry. The column is kept (frozen to this constant)
+// rather than dropped, to avoid a things-table rebuild + wire/codec churn
+// entangled with the separate sync-decoupling work (01ks0cyvg); fully dropping
+// it is a fast-follow gated on that.
 const (
-	ThingTypeIssue = "issue"
-	ThingTypePlan  = "plan"
-	ThingTypeTask  = "task"
-	ThingTypeNote  = "note"
+	ThingTypeWork = "work"
 )
 
-var validThingTypes = []string{ThingTypeIssue, ThingTypePlan, ThingTypeTask, ThingTypeNote}
+var validThingTypes = []string{ThingTypeWork}
 
 // validThingTypesMsg renders the enum for error messages with an Oxford "or".
 var validThingTypesMsg = oxfordOr(validThingTypes)
 
+// legacyThingTypes are the pre-collapse type values. They're rejected with a
+// migration hint rather than the generic "invalid value" message so an agent
+// (or a stale skill) hitting the old vocabulary learns where it went.
+var legacyTypeMigration = map[string]string{
+	"issue": "work (subtype \"issue\")",
+	"plan":  "work (subtype \"plan\")",
+	"task":  "work",
+	"note":  "work (subtype \"question\") or a comment",
+}
+
 func validateType(s string) error {
-	if !slices.Contains(validThingTypes, s) {
-		return &ValidationError{
-			Field:   "type",
-			Message: fmt.Sprintf("invalid value %q (must be %s)", s, validThingTypesMsg),
-		}
-	}
-	return nil
-}
-
-// Subtype enum values. Subtype is the per-type discriminator on `things`.
-// Notes (type=note) carry one driving their lifecycle: questions follow the
-// standard open→verified→done flow; decisions are immutable records created
-// at status=done. issue, plan, task have no subtype today.
-const (
-	SubtypeQuestion = "question"
-	SubtypeDecision = "decision"
-)
-
-// subtypesByType maps a top-level type to its compiled allowlist of subtypes.
-// Types with no entry (or an empty slice) accept no subtype: a non-empty
-// subtype on such a row is a ValidationError. Types with a non-empty entry
-// require subtype to be one of the listed values.
-var subtypesByType = map[string][]string{
-	ThingTypeNote: {SubtypeQuestion, SubtypeDecision},
-}
-
-// validateSubtype enforces the per-type allowlist. Called against the merged
-// (type, subtype) pair after applying any update — same shape as how status
-// validation runs in UpdateThing.
-func validateSubtype(thingType, subtype string) error {
-	allowed := subtypesByType[thingType]
-	if len(allowed) == 0 {
-		if subtype != "" {
-			return &ValidationError{
-				Field:   "subtype",
-				Message: fmt.Sprintf("type %q does not accept a subtype", thingType),
-			}
-		}
+	if slices.Contains(validThingTypes, s) {
 		return nil
 	}
-	if subtype == "" {
+	if s == "comment" {
 		return &ValidationError{
-			Field:   "subtype",
-			Message: fmt.Sprintf("required for type %q: must be %s", thingType, oxfordOr(allowed)),
+			Field:   "type",
+			Message: fmt.Sprintf("comment is no longer a thing type; use `things comment` to capture a note (must be %s)", validThingTypesMsg),
 		}
 	}
-	if !slices.Contains(allowed, subtype) {
+	if hint, ok := legacyTypeMigration[s]; ok {
+		return &ValidationError{
+			Field:   "type",
+			Message: fmt.Sprintf("type %q was removed in the type collapse; use %s (valid types: %s)", s, hint, validThingTypesMsg),
+		}
+	}
+	return &ValidationError{
+		Field:   "type",
+		Message: fmt.Sprintf("invalid value %q (must be %s)", s, validThingTypesMsg),
+	}
+}
+
+// validateSubtype enforces the subtype rule: subtype is a free-form reading aid
+// (issue, plan, bug, idea, milestone, question, …) carried by a work thing. It
+// has zero system behavior, so there's no allowlist — any non-blank string is
+// accepted; an explicit all-whitespace value is rejected.
+func validateSubtype(subtype string) error {
+	if subtype == "" {
+		return nil
+	}
+	if strings.TrimSpace(subtype) == "" {
 		return &ValidationError{
 			Field:   "subtype",
-			Message: fmt.Sprintf("invalid value %q for type %q (must be %s)", subtype, thingType, oxfordOr(allowed)),
+			Message: "must not be blank",
 		}
 	}
 	return nil
@@ -240,11 +281,12 @@ func deriveScope(props map[string]json.RawMessage) (json.RawMessage, error) {
 	return b, nil
 }
 
-// rejectColumnProperties refuses `type` / `kind` keys inside properties at
-// create or update. Both moved to compiled top-level columns; accepting them
-// through properties would silently bypass per-type / per-subtype validation
-// and (post-011) land in a tombstoned-on-sight property row whose fresh
-// updated_at would outvote the migration's tombstone on sync.
+// rejectColumnProperties refuses keys inside properties that are really
+// top-level columns. `type` / `kind` moved to compiled columns; `outcome` /
+// `conditions` are first-class columns from the start. Accepting any of them
+// through properties would silently bypass column validation and storage —
+// for the migrated keys it would also land in a tombstoned-on-sight property
+// row whose fresh updated_at would outvote migration 011's tombstone on sync.
 func rejectColumnProperties(props map[string]json.RawMessage) error {
 	if _, ok := props["type"]; ok {
 		return &ValidationError{
@@ -256,6 +298,18 @@ func rejectColumnProperties(props map[string]json.RawMessage) error {
 		return &ValidationError{
 			Field:   "properties.kind",
 			Message: "kind must be supplied as top-level subtype field, not properties.kind",
+		}
+	}
+	if _, ok := props["outcome"]; ok {
+		return &ValidationError{
+			Field:   "properties.outcome",
+			Message: "outcome must be supplied as top-level field, not properties.outcome",
+		}
+	}
+	if _, ok := props["conditions"]; ok {
+		return &ValidationError{
+			Field:   "properties.conditions",
+			Message: "conditions must be supplied as top-level field, not properties.conditions",
 		}
 	}
 	return nil
@@ -288,27 +342,37 @@ func validateTitle(title string) error {
 	return nil
 }
 
-const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by"
+const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions"
 
 // thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
 // things as `t`. Keep in lockstep with thingColumns and scanThing.
-const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by"
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.outcome, t.conditions"
 
 func scanThing(stmt *sqlite.Stmt) Thing {
 	subtype := ""
 	if stmt.ColumnType(5) != sqlite.TypeNull {
 		subtype = stmt.ColumnText(5)
 	}
+	outcome := ""
+	if stmt.ColumnType(9) != sqlite.TypeNull {
+		outcome = stmt.ColumnText(9)
+	}
+	conditions := ""
+	if stmt.ColumnType(10) != sqlite.TypeNull {
+		conditions = stmt.ColumnText(10)
+	}
 	return Thing{
-		ID:        stmt.ColumnText(0),
-		Title:     stmt.ColumnText(1),
-		Body:      stmt.ColumnText(2),
-		Status:    stmt.ColumnText(3),
-		Type:      stmt.ColumnText(4),
-		Subtype:   subtype,
-		CreatedAt: FormatMS(stmt.ColumnInt64(6)),
-		UpdatedAt: FormatMS(stmt.ColumnInt64(7)),
-		UpdatedBy: stmt.ColumnText(8),
+		ID:         stmt.ColumnText(0),
+		Title:      stmt.ColumnText(1),
+		Body:       stmt.ColumnText(2),
+		Status:     stmt.ColumnText(3),
+		Type:       stmt.ColumnText(4),
+		Subtype:    subtype,
+		Outcome:    outcome,
+		Conditions: conditions,
+		CreatedAt:  FormatMS(stmt.ColumnInt64(6)),
+		UpdatedAt:  FormatMS(stmt.ColumnInt64(7)),
+		UpdatedBy:  stmt.ColumnText(8),
 	}
 }
 
@@ -337,10 +401,22 @@ func ParseMS(s string) (int64, error) {
 	return t.UnixMilli(), nil
 }
 
-// CreateThing inserts a new thing. Status defaults to "open". Type is
-// required (issue|plan|task|note); supplying type inside properties is
+// CreateThing inserts a new work thing — the surface behind `things new` and
+// apply's `new` op. Type is optional and defaults to work, the only type a
+// things row can carry; a comment is captured with `things comment` (see
+// CreateComment), never typed into `new` — validateType rejects it with that
+// pointer. Status defaults to "observed". Supplying type inside properties is
 // rejected — the top-level field is canonical.
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
+	if p.Type == "" {
+		p.Type = ThingTypeWork
+	}
+	return createThing(conn, p)
+}
+
+// createThing is the shared insert worker. A title is always required (every
+// thing is work). Callers set p.Type before calling.
+func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if p.Title == "" {
 		return Thing{}, &ValidationError{Field: "title", Message: "required"}
 	}
@@ -351,34 +427,26 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if err := rejectColumnProperties(p.Properties); err != nil {
 		return Thing{}, err
 	}
-	if p.Type == "" {
-		return Thing{}, &ValidationError{Field: "type", Message: "required"}
-	}
 	if err := validateType(p.Type); err != nil {
 		return Thing{}, err
 	}
-	if err := validateSubtype(p.Type, p.Subtype); err != nil {
+	if err := validateSubtype(p.Subtype); err != nil {
 		return Thing{}, err
 	}
 
+	// Status defaults to observed (captured, no commitment).
 	status := p.Status
-	switch {
-	case status == "" && p.Subtype == SubtypeDecision:
-		status = "done"
-	case status == "":
-		status = "open"
-	default:
+	if status == "" {
+		status = "observed"
+	} else {
 		if err := validateStatus(status); err != nil {
 			return Thing{}, err
 		}
-		if p.Subtype == SubtypeDecision && status != "done" {
-			return Thing{}, &ValidationError{
-				Field:   "status",
-				Message: "subtype=decision notes must be created at status=done",
-			}
-		}
 	}
 	if err := validateTerminalMessage(status, p.Message); err != nil {
+		return Thing{}, err
+	}
+	if err := validateOutcomeGate(status, p.Outcome); err != nil {
 		return Thing{}, err
 	}
 
@@ -410,14 +478,25 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 
 	thing.Subtype = p.Subtype
+	thing.Outcome = p.Outcome
+	thing.Conditions = p.Conditions
 	var subtypeArg any
 	if p.Subtype != "" {
 		subtypeArg = p.Subtype
 	}
+	// outcome / conditions store NULL when empty, keeping absence honest and
+	// distinguishable from a deliberately-empty string (mirrors subtype).
+	var outcomeArg, conditionsArg any
+	if p.Outcome != "" {
+		outcomeArg = p.Outcome
+	}
+	if p.Conditions != "" {
+		conditionsArg = p.Conditions
+	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor,
+			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, outcomeArg, conditionsArg,
 		); err != nil {
 			return err
 		}
@@ -474,7 +553,7 @@ func GetThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
-	thing.EffectiveStatus = deriveEffectiveStatus(thing, hasOpenBlockerFromEdges(thing))
+	thing.EffectiveStatus = deriveEffectiveStatus(thing, derivationFromEdges(thing))
 	return thing, nil
 }
 
@@ -509,14 +588,15 @@ func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
-	thing.EffectiveStatus = deriveEffectiveStatus(thing, hasOpenBlockerFromEdges(thing))
+	thing.EffectiveStatus = deriveEffectiveStatus(thing, derivationFromEdges(thing))
 	return thing, nil
 }
 
-// ListThings returns things matching the given filters. Defaults to open only.
+// ListThings returns things matching the given filters. Defaults to the live
+// (non-terminal) set — everything still in flight, excluding done/canceled.
 func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	if len(p.Status) == 0 {
-		p.Status = []string{"open"}
+		p.Status = slices.Clone(liveStatuses)
 	}
 
 	for _, s := range p.Status {
@@ -542,7 +622,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	}
 
 	statusPlaceholders := make([]string, len(p.Status))
-	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties)
+	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties) + len(p.Scope)
 	for _, vals := range p.Properties {
 		argCap += len(vals)
 	}
@@ -587,6 +667,13 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		q.WriteString(strings.Join(valPh, ", "))
 		q.WriteString("))")
 	}
+	if len(p.Scope) > 0 {
+		q.WriteString(" AND ")
+		q.WriteString(scopeMatchSQL("things.id", len(p.Scope)))
+		for _, s := range p.Scope {
+			args = append(args, s)
+		}
+	}
 	q.WriteString(" ORDER BY created_at ASC")
 
 	var things []Thing
@@ -611,7 +698,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 
 // UpdateThing applies a partial update and returns the full thing after.
 func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, error) {
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Properties == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Outcome == nil && p.Conditions == nil && p.Properties == nil {
 		return Thing{}, &EmptyUpdateError{}
 	}
 
@@ -625,9 +712,9 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		if err := validateStatus(*p.Status); err != nil {
 			return Thing{}, err
 		}
-		if err := validateTerminalMessage(*p.Status, p.Message); err != nil {
-			return Thing{}, err
-		}
+		// Terminal-message validation needs the resulting type (the rule is
+		// scoped to work), which isn't known until we load `before` inside the
+		// transaction — see below.
 	}
 
 	if p.Type != nil {
@@ -647,27 +734,36 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 			return err
 		}
 
-		resultType := before.Type
-		if p.Type != nil {
-			resultType = *p.Type
-		}
 		resultSubtype := before.Subtype
 		if p.Subtype != nil {
 			resultSubtype = *p.Subtype
 		}
-		if err := validateSubtype(resultType, resultSubtype); err != nil {
+		if err := validateSubtype(resultSubtype); err != nil {
 			return err
 		}
-		if resultSubtype == SubtypeDecision {
-			resultStatus := before.Status
-			if p.Status != nil {
-				resultStatus = *p.Status
+		resultStatus := before.Status
+		if p.Status != nil {
+			resultStatus = *p.Status
+		}
+		resultOutcome := before.Outcome
+		if p.Outcome != nil {
+			resultOutcome = *p.Outcome
+		}
+		// Terminal-message rule: only fires when this update supplies a status (a
+		// title-fix on an already-done thing needs no fresh message).
+		if p.Status != nil {
+			if err := validateTerminalMessage(resultStatus, p.Message); err != nil {
+				return err
 			}
-			if resultStatus != "done" {
-				return &ValidationError{
-					Field:   "status",
-					Message: "subtype=decision notes must be at status=done",
-				}
+		}
+		// Outcome gate: a thing may not rest in a post-observed status without
+		// an outcome. Only fires when this update touches status or outcome, so
+		// an unrelated edit (e.g. a title fix) to a legacy outcome-less row is
+		// not retroactively blocked — the gate is on transitions, not a stored
+		// invariant swept over every write.
+		if p.Status != nil || p.Outcome != nil {
+			if err := validateOutcomeGate(resultStatus, resultOutcome); err != nil {
+				return err
 			}
 		}
 
@@ -695,6 +791,22 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 				args = append(args, nil)
 			} else {
 				args = append(args, *p.Subtype)
+			}
+		}
+		if p.Outcome != nil {
+			sets = append(sets, "outcome = ?")
+			if *p.Outcome == "" {
+				args = append(args, nil)
+			} else {
+				args = append(args, *p.Outcome)
+			}
+		}
+		if p.Conditions != nil {
+			sets = append(sets, "conditions = ?")
+			if *p.Conditions == "" {
+				args = append(args, nil)
+			} else {
+				args = append(args, *p.Conditions)
 			}
 		}
 		sets = append(sets, "updated_at = ?", "updated_by = ?")

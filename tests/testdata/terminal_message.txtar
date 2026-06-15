@@ -2,7 +2,7 @@ env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-things-id A new --body '{"title":"Land me","type":"task"}'
+things-id A new --body '{"title":"Land me","type":"work"}'
 
 # --- Update path ---
 
@@ -14,9 +14,10 @@ stdout 'required for terminal status'
 things update $A --body '{"status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
-# Reset back to active (non-terminal transitions don't need a message).
-things update $A --body '{"status":"active"}'
-stdout '"status":"active"'
+# Reset back out of terminal (non-terminal transitions don't need a message).
+# observed needs no outcome, keeping this case about the message rule alone.
+things update $A --body '{"status":"observed"}'
+stdout '"status":"observed"'
 
 # Payload-field form also satisfies the rule.
 things update $A --body '{"status":"done","message":"shipped via payload"}'
@@ -31,25 +32,31 @@ things update $A --body '{"title":"Landed (renamed)"}'
 stdout '"title":"Landed \(renamed\)"'
 
 # Canceled is also terminal.
-things-id B new --body '{"title":"Drop me","type":"task"}'
+things-id B new --body '{"title":"Drop me","type":"work"}'
 ! things update $B --body '{"status":"canceled"}'
 stdout 'required for terminal status'
 things update $B --body '{"status":"canceled"}' --message 'no longer relevant'
 stdout '"status":"canceled"'
 
 # --- Create path ---
+# The terminal-message rule is scoped to type=work.
 
-# Decision-style note that lands directly at done — no message → rejected.
-! things new --body '{"title":"decision","type":"note","status":"done","subtype":"decision"}'
+# Work landing directly at done with no message → rejected.
+! things new --body '{"title":"w","type":"work","status":"done"}'
 stdout 'required for terminal status'
-
-# With message → succeeds.
-things new --body '{"title":"decision","type":"note","status":"done","subtype":"decision"}' --message 'chose X over Y'
-stdout '"status":"done"'
 
 # Whitespace-only message is treated as empty.
-! things new --body '{"title":"d","type":"task","status":"done"}' --message '   '
+! things new --body '{"title":"d","type":"work","status":"done"}' --message '   '
 stdout 'required for terminal status'
+
+# With a real message → succeeds.
+things new --body '{"title":"w2","type":"work","status":"done"}' --message 'shipped'
+stdout '"status":"done"'
+
+# A comment is captured with NO message — the body IS the note. It is not a
+# work thing, so it has no terminal-status message gate to satisfy.
+things comment --body '{"title":"decision","body":"chose X over Y"}'
+stdout '"body":"chose X over Y"'
 
 # --- Multi-line bulk: one error, others still process ---
 
@@ -75,8 +82,8 @@ stdout '"title":"clean2"'
 
 # --- link/unlink accept --message but do not require it ---
 
-things-id P new --body '{"title":"plan","type":"plan"}'
-things-id I new --body '{"title":"issue","type":"issue"}'
+things-id P new --body '{"title":"plan","type":"work"}'
+things-id I new --body '{"title":"issue","type":"work"}'
 things link $P $I --body '{"type":"addresses"}'
 stdout '"type":"addresses"'
 
@@ -92,13 +99,13 @@ stdout '"type":"addresses"'
 stdout 'message specified twice'
 
 -- bulk.ndjson --
-{"title":"good1","type":"task"}
-{"title":"bad","type":"task","status":"done"}
-{"title":"good2","type":"task"}
+{"title":"good1","type":"work"}
+{"title":"bad","type":"work","status":"done"}
+{"title":"good2","type":"work"}
 -- broadcast.ndjson --
-{"title":"imp1","type":"task","status":"done"}
-{"title":"imp2","type":"task","status":"canceled"}
+{"title":"imp1","type":"work","status":"done"}
+{"title":"imp2","type":"work","status":"canceled"}
 -- broadcast_conflict.ndjson --
-{"title":"clean1","type":"task"}
-{"title":"bad","type":"task","status":"done","message":"per-line"}
-{"title":"clean2","type":"task"}
+{"title":"clean1","type":"work"}
+{"title":"bad","type":"work","status":"done","message":"per-line"}
+{"title":"clean2","type":"work"}

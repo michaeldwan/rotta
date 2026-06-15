@@ -1,84 +1,85 @@
-# Roots-only ready over a realistic tree:
-# - PLAN
-#   ├── DONE_PARENT (done) — must not collapse its live grandchild
-#   │   └── LIVE_GRAND (ready)
-#   ├── MID (open, no body) — unscoped parent collapses children
-#   │   ├── A (ready)
-#   │   └── B (ready)
-#   ├── DECISION (note, kind=decision, done) — never appears
-#   ├── QUESTION (note, kind=question, open) — appears (own work)
-#   └── BLOCKED (open, body, but has open blocks predecessor) — eff=blocked
+# Frontier `ready` over a realistic tree. `ready` returns every individually
+# pickable thing — the actionable frontier — not collapsed plan roots. A parent
+# with an open child is gated out until its children land.
 #
-# Globally: PLAN is the topmost root (has ready descendants).
-# Within scope=PLAN: MID surfaces (collapses A,B); LIVE_GRAND surfaces
-# under DONE_PARENT (DONE_PARENT not a candidate); QUESTION surfaces;
-# decision is never present; BLOCKED is not ready and not an ancestor of
-# anything ready, so it doesn't appear.
+# - PLAN (planned) — has open children, so NOT pickable
+#   ├── DONE_PARENT (done) — terminal, not an open child
+#   │   └── LIVE_GRAND (ready) — pickable (its parent being done is irrelevant)
+#   ├── MID (planned) — has open children A,B, so NOT pickable
+#   │   ├── A (ready) — pickable
+#   │   └── B (ready) — pickable
+#   ├── DECISION (comment, done) — never appears
+#   ├── QUESTION (question, planned) — pickable (own work, no children)
+#   └── BLOCKED (planned, open blocks predecessor) — eff=blocked, NOT pickable
+# - BLOCKER (planned, ready) — pickable, sibling of PLAN
+#
+# Globally the frontier is: LIVE_GRAND, A, B, QUESTION, BLOCKER.
+# PLAN and MID are excluded (open children); DONE_PARENT (done), DECISION (done),
+# and BLOCKED (blocked) are excluded too.
 
 env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
 
-things-id PLAN new --body '{"title":"plan","body":"plan body","type":"plan"}'
+things-id PLAN new --body '{"title":"plan","body":"plan body","type":"work","status":"planned","outcome":"o"}'
 
 # done parent with a live grandchild.
-things-id DONE_PARENT new --body '{"title":"done-parent","body":"x","type":"task","status":"done","message":"shipped"}'
-things-id LIVE_GRAND new --body '{"title":"live-grand","body":"still actionable","type":"task"}'
+things-id DONE_PARENT new --body '{"title":"done-parent","body":"x","type":"work","status":"done","message":"shipped"}'
+things-id LIVE_GRAND new --body '{"title":"live-grand","body":"still actionable","type":"work","status":"planned","outcome":"o"}'
 things link $DONE_PARENT $PLAN --body '{"type":"child_of"}'
 things link $LIVE_GRAND $DONE_PARENT --body '{"type":"child_of"}'
 
-# unscoped middle parent with two ready children.
-things-id MID new --body '{"title":"mid","type":"task"}'
-things-id A new --body '{"title":"a","body":"a body","type":"task"}'
-things-id B new --body '{"title":"b","body":"b body","type":"task"}'
+# planned middle parent with two ready children.
+things-id MID new --body '{"title":"mid","body":"mid body","type":"work","status":"planned","outcome":"o"}'
+things-id A new --body '{"title":"a","body":"a body","type":"work","status":"planned","outcome":"o"}'
+things-id B new --body '{"title":"b","body":"b body","type":"work","status":"planned","outcome":"o"}'
 things link $MID $PLAN --body '{"type":"child_of"}'
 things link $A $MID --body '{"type":"child_of"}'
 things link $B $MID --body '{"type":"child_of"}'
 
-# decision note (done) and open question (must appear).
-things-id DECISION new --body '{"title":"decided","body":"we picked X","type":"note","subtype":"decision"}' --message 'recorded'
-things-id QUESTION new --body '{"title":"open-q","body":"what about Y?","type":"note","subtype":"question"}'
-things link $DECISION $PLAN --body '{"type":"child_of"}'
+# a comment homed on the plan (never a ready item) and a planned question (work).
+things comment $PLAN --body '{"title":"decided","body":"we picked X"}'
+things-id QUESTION new --body '{"title":"open-q","body":"what about Y?","type":"work","subtype":"question","status":"planned","outcome":"answer recorded"}'
 things link $QUESTION $PLAN --body '{"type":"child_of"}'
 
 # blocked task — has an open blocks predecessor.
-things-id BLOCKER new --body '{"title":"blocker","body":"upstream","type":"task"}'
-things-id BLOCKED new --body '{"title":"blocked","body":"downstream","type":"task"}'
+things-id BLOCKER new --body '{"title":"blocker","body":"upstream","type":"work","status":"planned","outcome":"o"}'
+things-id BLOCKED new --body '{"title":"blocked","body":"downstream","type":"work","status":"planned","outcome":"o"}'
 things link $BLOCKED $PLAN --body '{"type":"child_of"}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
 # Confirm the eff_status the header comment claims for BLOCKED.
 things show $BLOCKED --fields effective_status
 stdout '"effective_status":"blocked"'
 
-# Globally: only PLAN is a root. Everything else is collapsed underneath.
-# (BLOCKER is a sibling root because it isn't under PLAN.)
+# Globally the frontier is LIVE_GRAND, A, B, QUESTION, BLOCKER. Every parent with
+# an open child (PLAN, MID) is excluded, as are the done/blocked nodes.
 things ready
-stdout '"title":"plan"'
-stdout '"title":"blocker"'
-! stdout '"title":"a"'
-! stdout '"title":"b"'
-! stdout '"title":"mid"'
-! stdout '"title":"live-grand"'
-! stdout '"title":"done-parent"'
-! stdout '"title":"decided"'
-! stdout '"title":"blocked"'
-# Question is collapsed under PLAN globally; appears only within scope.
-! stdout '"title":"open-q"'
-
-# Within scope=PLAN: MID and QUESTION and LIVE_GRAND are roots.
-things ready --scope $PLAN
-stdout '"title":"mid"'
 stdout '"title":"live-grand"'
+stdout '"title":"a"'
+stdout '"title":"b"'
 stdout '"title":"open-q"'
-! stdout '"title":"a"'
-! stdout '"title":"b"'
+stdout '"title":"blocker"'
+! stdout '"title":"plan"'
+! stdout '"title":"mid"'
 ! stdout '"title":"decided"'
 ! stdout '"title":"done-parent"'
 ! stdout '"title":"blocked"'
+
+# Within scope=PLAN: the frontier is LIVE_GRAND, A, B, QUESTION (BLOCKER is not
+# under PLAN; BLOCKED is blocked; PLAN/MID have open children).
+things ready --scope $PLAN
+stdout '"title":"live-grand"'
+stdout '"title":"a"'
+stdout '"title":"b"'
+stdout '"title":"open-q"'
+! stdout '"title":"blocker"'
+! stdout '"title":"decided"'
+! stdout '"title":"done-parent"'
+! stdout '"title":"blocked"'
+! stdout '"title":"mid"'
 ! stdout '"title":"plan"'
 
-# The QUESTION row reports its own effective_status (ready), not the
-# subtree's.
+# The QUESTION row reports its own effective_status (ready).
 things ready --scope $PLAN --fields id,title,effective_status
 stdout '"title":"open-q","effective_status":"ready"'
 

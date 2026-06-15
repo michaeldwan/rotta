@@ -8,28 +8,66 @@ stdout 'things new'
 stdout 'things ready'
 stdout 'things log'
 stdout 'things facets'
+stdout 'things apply'
+stdout 'one transaction, \$ref handles'
 stdout 'Current context:'
 stdout 'actor:      test-actor'
+# Resolved project boundary surfaces in the context block (global default).
+stdout 'project:    test-project'
 
-# Vocabulary documented for the four-type spine.
-stdout 'type=note'
-stdout 'subtype=question'
-stdout 'subtype=decision'
+# Project boundary documented.
+stdout 'Projects \(query-time boundary'
+stdout '--all-projects'
+
+# Vocabulary documented for the two-noun spine: work and comment.
+stdout 'work'
+stdout 'comment'
+stdout 'things comment'
 stdout 'addresses'
 stdout 'addressed_by'
-stdout 'verified'
+
+# The retired type/category vocabulary does not appear.
+! stdout 'commentary'
+! stdout '[Rr]ecords'
+
+# Observation disambiguation: artifact-noticing is work, process-noticing is a comment.
+stdout 'Artifact . work'
+stdout 'process . comment'
+
+# Status progression documented.
+stdout 'observed'
+stdout 'planned'
+stdout 'submitted'
+
+# Work-discipline rules: done is a fresh-eyes conditions walk, and handoff is a pointer.
+stdout 'fresh-eyes gate'
+stdout 'walk IS the done message'
+stdout 'Handoff is a pointer'
 
 # Derived fields and audit.
 stdout 'effective_status'
-stdout 'unscoped'
 stdout 'blocked'
-stdout 'Audit log:'
+stdout 'Audit:'
 stdout 'kind="change"'
 stdout 'kind="note"'
 
-# Facets distribution + unset bucket.
-stdout 'Facets'
+# Facets distribution + unset bucket; schema command surfaced.
+stdout 'things facets'
 stdout 'unset bucket'
+stdout 'things schema'
 
-# Updated `things new` example shows the top-level type field.
-stdout '"type": "task"'
+# Procedure topic index line listing the five `things prime <topic>` topics. The
+# topicOrder/embedded-files/index-line invariant is enforced in prime_test.go.
+stdout 'things prime <topic> — planning . working . verifying . triage . start-project'
+
+# The `things comment` capture command is documented in the command list.
+stdout 'things comment'
+
+# CI guard: retired vocabulary must not regress into prime. The collapse killed
+# the issue|plan|task|note|config types and the open/verified/unscoped statuses;
+# they may only appear as the parenthetical "old ... vocabulary errors" hint,
+# never as a live example. (issue|plan|task are still valid `subtype` values, so
+# we match the retired forms as JSON `"type":"..."` values, not bare words.)
+! stdout '"type": ?"(issue|plan|task|note|config)"'
+! stdout '"status": ?"(open|verified)"'
+! stdout 'unscoped'

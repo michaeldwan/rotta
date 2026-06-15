@@ -52,14 +52,27 @@ func Query(conn *sqlite.Conn, query string, scan ScanFunc, args ...any) error {
 	return nil
 }
 
-// WithTx executes fn inside a transaction. If fn returns an error, the
-// transaction is rolled back. Otherwise it is committed.
-func WithTx(conn *sqlite.Conn, fn func() error) error {
-	endFn, err := sqlitex.ImmediateTransaction(conn)
-	if err != nil {
-		return fmt.Errorf("db begin tx: %w", err)
+// WithTx executes fn inside a transaction. If fn returns an error, the work is
+// rolled back; otherwise it is committed.
+//
+// WithTx is reentrant. At the top level it opens an IMMEDIATE transaction. When
+// already inside one — e.g. a `things apply` batch wrapping the per-op CRUD
+// functions, which each call WithTx — it nests with a SAVEPOINT instead.
+// A nested failure rolls back only its own savepoint; the outer transaction
+// decides the batch's fate. This lets the singular CRUD functions compose into
+// one all-or-nothing batch without duplicating their bodies.
+func WithTx(conn *sqlite.Conn, fn func() error) (err error) {
+	if conn.AutocommitEnabled() {
+		endFn, beginErr := sqlitex.ImmediateTransaction(conn)
+		if beginErr != nil {
+			return fmt.Errorf("db begin tx: %w", beginErr)
+		}
+		defer endFn(&err)
+		err = fn()
+		return err
 	}
-	defer endFn(&err)
+	release := sqlitex.Save(conn)
+	defer release(&err)
 	err = fn()
 	return err
 }

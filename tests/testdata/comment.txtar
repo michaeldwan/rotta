@@ -1,0 +1,67 @@
+# `things comment` — one-call note capture, and comment inheritance down
+# child_of into a descendant's inherited_context.
+
+env THINGS_ACTOR=tester
+env AI_AGENT=
+env CLAUDECODE=
+
+# A comment homed on a thing: one call, body round-trips, and the home id is
+# echoed back. A comment is not a work thing — no type/status fields.
+things-id PLAN new --body '{"title":"plan","body":"plan body","type":"work"}'
+things comment $PLAN --body '{"body":"use the 3 test files in internal/foo"}'
+stdout '"body":"use the 3 test files in internal/foo"'
+stdout '"thing_id":"'$PLAN'"'
+! stdout '"type":'
+! stdout '"status":'
+
+# The plan surfaces its own comment in comments[], NOT in edges (a comment is
+# never a work-relation — the edges.relates_to leak is killed).
+things show $PLAN --fields comments
+stdout 'use the 3 test files'
+things show $PLAN --fields edges
+! stdout 'relates_to'
+
+# Inheritance: a child sees the ancestor body AND the ancestor's comment in
+# inherited_context, the comment tagged kind=comment.
+things-id CHILD new --body '{"title":"child","type":"work"}'
+things link $CHILD $PLAN --body '{"type":"child_of"}'
+things show $CHILD --fields inherited_context
+stdout '"body":"plan body"'
+stdout 'use the 3 test files'
+stdout '"kind":"comment"'
+
+# A comment has a single home: two distinct targets in one call is rejected.
+things-id A new --body '{"title":"a","type":"work"}'
+things-id B new --body '{"title":"b","type":"work"}'
+! things comment $A $B --body '{"body":"applies to both"}'
+stdout 'at most one home'
+
+# Repeated/aliased target ids dedup to one home — not a rejection.
+things comment $A $A --body '{"body":"deduped"}'
+stdout '"thing_id":"'$A'"'
+
+# Floating comment: no target, lives in scope (no home id).
+things comment --body '{"body":"a process note with no home"}'
+stdout '"body":"a process note with no home"'
+! stdout '"thing_id":'
+
+# A comment is complete on write: status/outcome/subtype/message are rejected
+# as unknown payload keys.
+! things comment $PLAN --body '{"body":"x","status":"active"}'
+stdout 'unknown field'
+! things comment $PLAN --body '{"body":"x","outcome":"y"}'
+stdout 'unknown field'
+! things comment $PLAN --body '{"body":"x","subtype":"bug"}'
+stdout 'unknown field'
+
+# An empty comment (no body, no title) is rejected.
+! things comment $PLAN --body '{}'
+stdout '"field":"body"'
+
+# A bad target prefix fails the whole call (no partial comment created).
+! things comment zzzznope --body '{"body":"x"}'
+stderr '"code":"not_found"'
+
+# Comments never appear in the default live list (they rest at done).
+things list
+! stdout '"type":"comment"'

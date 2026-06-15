@@ -83,7 +83,14 @@ const seqOrderBy = `
 // addresses is the motivation→plan relationship: source addresses target,
 // e.g. a plan addresses an issue. The DB doesn't enforce type pairings on
 // either end — review tooling is the right place for that.
-var validEdgeTypes = []string{"child_of", "blocks", "duplicate_of", "supersedes", "relates_to", "addresses"}
+//
+// contributes_to is the grouping relationship: source contributes to target,
+// e.g. a task contributes to a milestone/release. The container's
+// effective_status rolls up from its contributors (see done_eligible in
+// effective_status.go); closing the container never closes contributors. Like
+// addresses, it's a direct backlink — not cycle-checked, since the rollup never
+// walks transitively.
+var validEdgeTypes = []string{"child_of", "contributes_to", "blocks", "duplicate_of", "supersedes", "relates_to", "addresses"}
 
 var validEdgeTypesMsg = oxfordOr(validEdgeTypes)
 
@@ -93,7 +100,8 @@ var validEdgeTypesMsg = oxfordOr(validEdgeTypes)
 // Other edge types (child_of, blocks, etc.) surface the type name in both
 // directions today.
 var edgeInverseNames = map[string]string{
-	"addresses": "addressed_by",
+	"addresses":      "addressed_by",
+	"contributes_to": "contributors",
 }
 
 func incomingName(edgeType string) string {
@@ -267,6 +275,9 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 	for i := range things {
 		args = append(args, things[i].ID)
 	}
+	// A comment is no longer a things row, so no edge can carry one on either end
+	// — the comments[]/inherited_context projection is the only comment surface,
+	// and the old type-exclusion leak filter on endpoints is now structurally moot.
 	ph := strings.Join(placeholders, ", ")
 	q := `SELECT e.type, e.source_id, e.target_id,
 	             src.title, src.status,

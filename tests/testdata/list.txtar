@@ -3,8 +3,8 @@ things list
 ! stdout .
 
 # Create some things in different states.
-things new --body '{"title":"Open task","type":"task"}'
-things new --body '{"title":"Another open","type":"task"}'
+things new --body '{"title":"Open task","type":"work"}'
+things new --body '{"title":"Another open","type":"work"}'
 
 # List defaults to open.
 things list
@@ -16,5 +16,5 @@ things list --filter '{"status": "done"}'
 ! stdout .
 
 # Status as string (not array) works.
-things list --filter '{"status": "open"}'
+things list --filter '{"status": "observed"}'
 stdout '"Open task"'

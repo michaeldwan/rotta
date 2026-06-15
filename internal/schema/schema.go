@@ -1,0 +1,668 @@
+// Package schema emits JSON Schema (draft 2020-12) for every things command's
+// input payload and output line shape. The schemas are the agent-facing
+// self-documentation and validation surface, and the substrate any future
+// surface (MCP, code-mode) compiles from.
+//
+// Enum value lists are sourced from the db package's exported accessors, so a
+// new status or edge type flows into the schemas without a second edit. The
+// structural and cross-field rules a static schema can express (required
+// fields, enum membership, unknown-key rejection, the outcome gate, record
+// field/status rules, the terminal-message rule on create) are encoded here and
+// pinned to the real validators by the parity test in this package.
+//
+// Rules a static schema cannot express are documented inline and left to the
+// CLI: title control-character scanning beyond the BMP, edge self-loop
+// rejection (value equality across two fields), cycle detection, $ref
+// resolution in apply (stateful/runtime), and every update-path cross-field
+// gate (outcome/terminal-message depend on the merged row state, not the
+// payload alone).
+package schema
+
+import (
+	"maps"
+
+	"github.com/michaeldwan/things/internal/db"
+)
+
+// Dialect is the JSON Schema dialect every emitted schema declares.
+const Dialect = "https://json-schema.org/draft/2020-12/schema"
+
+// Command is one command's published input/output schema pair.
+type Command struct {
+	Name        string `json:"command"`
+	Description string `json:"description"`
+	// Input is the JSON Schema for the command's payload, or nil for
+	// query-only commands that take no JSON body.
+	Input map[string]any `json:"input,omitempty"`
+	// Output is the JSON Schema for one output line (NDJSON commands emit one
+	// such value per line).
+	Output map[string]any `json:"output,omitempty"`
+}
+
+// nonWhitespace matches any string containing at least one non-whitespace
+// character — the schema analog of strings.TrimSpace(s) != "", used wherever a
+// validator treats a whitespace-only string as empty.
+const nonWhitespace = `\S`
+
+// titlePattern forbids C0, DEL, and C1 control characters, mirroring
+// validateTitle for the codepoints expressible in an ECMA-262 pattern.
+const titlePattern = `^[^\x00-\x1f\x7f-\x9f]*$`
+
+// Commands returns every command's schema, in a stable order.
+func Commands() []Command {
+	return []Command{
+		newCmd(),
+		commentCmd(),
+		showCmd(),
+		listCmd(),
+		updateCmd(),
+		linkCmd(),
+		unlinkCmd(),
+		applyCmd(),
+		treeCmd(),
+		readyCmd(),
+		logCmd(),
+		facetsCmd(),
+	}
+}
+
+// For returns the schema for a single command by name.
+func For(name string) (Command, bool) {
+	for _, c := range Commands() {
+		if c.Name == name {
+			return c, true
+		}
+	}
+	return Command{}, false
+}
+
+// Names returns the command names in stable order, for error messages.
+func Names() []string {
+	cmds := Commands()
+	out := make([]string, len(cmds))
+	for i, c := range cmds {
+		out[i] = c.Name
+	}
+	return out
+}
+
+// Index returns the full document emitted by `things schema` with no argument:
+// every command's schema keyed by name.
+func Index() map[string]any {
+	commands := map[string]any{}
+	for _, c := range Commands() {
+		commands[c.Name] = c
+	}
+	return map[string]any{
+		"$schema":     Dialect,
+		"title":       "things command schemas",
+		"description": "JSON Schema (draft 2020-12) for each command's input payload and output line shape. Run `things schema <command>` for one.",
+		"commands":    commands,
+	}
+}
+
+// --- small schema constructors -------------------------------------------
+
+func strSchema() map[string]any { return map[string]any{"type": "string"} }
+
+func enumSchema(vals []string) map[string]any {
+	out := make([]any, len(vals))
+	for i, v := range vals {
+		out[i] = v
+	}
+	return map[string]any{"type": "string", "enum": out}
+}
+
+// rootObject wraps a property set into a draft-2020-12 root schema with an $id,
+// strict additional-property rejection, and any cross-field allOf clauses.
+func rootObject(id, desc string, props map[string]any, required []string, allOf []any) map[string]any {
+	s := map[string]any{
+		"$schema":              Dialect,
+		"$id":                  id,
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           props,
+	}
+	if desc != "" {
+		s["description"] = desc
+	}
+	if len(required) > 0 {
+		s["required"] = toAny(required)
+	}
+	if len(allOf) > 0 {
+		s["allOf"] = allOf
+	}
+	return s
+}
+
+func toAny(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, s := range ss {
+		out[i] = s
+	}
+	return out
+}
+
+// propertiesField is the schema for a thing's free-form properties bag: an
+// object that rejects the keys reclaimed as top-level columns (mirrors
+// rejectColumnProperties) but accepts any other key.
+func propertiesField() map[string]any {
+	return map[string]any{
+		"type":        "object",
+		"description": "Free-form property bag. Keys type, kind, outcome, conditions are reserved as top-level fields and rejected here.",
+		"properties": map[string]any{
+			"type":       false,
+			"kind":       false,
+			"outcome":    false,
+			"conditions": false,
+		},
+		"additionalProperties": true,
+	}
+}
+
+// --- shared cross-field clauses (create path) -----------------------------
+
+// outcomeGateClause: a status in the post-observed set requires a non-empty
+// outcome. Mirrors validateOutcomeGate.
+func outcomeGateClause() any {
+	return map[string]any{
+		"if": map[string]any{
+			"properties": map[string]any{
+				"status": map[string]any{"enum": toAny(db.StatusesRequiringOutcome())},
+			},
+			"required": []any{"status"},
+		},
+		"then": map[string]any{
+			"properties": map[string]any{
+				"outcome": map[string]any{"type": "string", "pattern": nonWhitespace},
+			},
+			"required": []any{"outcome"},
+		},
+	}
+}
+
+// terminalMessageClause: landing a thing at a terminal status requires a
+// non-empty message in the payload. Mirrors validateTerminalMessage. The create
+// path produces work only (records are captured via `things comment`, not
+// `new`), so the rule applies unconditionally here. Faithful only on the create
+// path, where the message must accompany the payload; the CLI's --message flag
+// merges into the same field before validation, so the db-layer rule the parity
+// test exercises matches.
+func terminalMessageClause() any {
+	return map[string]any{
+		"if": map[string]any{
+			"properties": map[string]any{"status": enumSchema(db.TerminalStatuses())},
+			"required":   []any{"status"},
+		},
+		"then": map[string]any{
+			"properties": map[string]any{
+				"message": map[string]any{"type": "string", "pattern": nonWhitespace},
+			},
+			"required": []any{"message"},
+		},
+	}
+}
+
+// --- output shapes --------------------------------------------------------
+
+func edgeRefSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"id":         strSchema(),
+			"title":      strSchema(),
+			"status":     strSchema(),
+			"updated_at": strSchema(),
+			"updated_by": strSchema(),
+		},
+	}
+}
+
+func edgesField() map[string]any {
+	byType := map[string]any{
+		"type":                 "object",
+		"additionalProperties": map[string]any{"type": "array", "items": edgeRefSchema()},
+	}
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"outgoing": byType,
+			"incoming": byType,
+		},
+	}
+}
+
+// thingProperties is the full property set of an output Thing. Query commands
+// project a subset via --fields, so output schemas mark nothing required and
+// reuse this set.
+func thingProperties() map[string]any {
+	return map[string]any{
+		"id":               strSchema(),
+		"title":            strSchema(),
+		"body":             strSchema(),
+		"status":           enumSchema(db.ValidStatuses()),
+		"effective_status": enumSchema(db.EffectiveStatuses()),
+		"type":             enumSchema(db.ValidThingTypes()),
+		"subtype":          strSchema(),
+		"outcome":          strSchema(),
+		"conditions":       strSchema(),
+		"created_at":       strSchema(),
+		"updated_at":       strSchema(),
+		"updated_by":       strSchema(),
+		"properties":       map[string]any{"type": "object"},
+		"edges":            edgesField(),
+	}
+}
+
+func thingOutput(id, desc string, extra map[string]any) map[string]any {
+	props := thingProperties()
+	maps.Copy(props, extra)
+	return map[string]any{
+		"$schema":              Dialect,
+		"$id":                  id,
+		"description":          desc,
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           props,
+	}
+}
+
+func edgeOutput(id, desc string) map[string]any {
+	return map[string]any{
+		"$schema":              Dialect,
+		"$id":                  id,
+		"description":          desc,
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"source_id":  strSchema(),
+			"target_id":  strSchema(),
+			"type":       enumSchema(db.ValidEdgeTypes()),
+			"reason":     strSchema(),
+			"created_at": strSchema(),
+			"created_by": strSchema(),
+			"updated_at": strSchema(),
+			"updated_by": strSchema(),
+		},
+	}
+}
+
+// --- per-command schemas --------------------------------------------------
+
+func createInputProps() map[string]any {
+	return map[string]any{
+		"title":      map[string]any{"type": "string", "minLength": 1, "pattern": titlePattern},
+		"body":       strSchema(),
+		"status":     enumSchema(db.ValidStatuses()),
+		"type":       map[string]any{"const": db.ThingTypeWork},
+		"subtype":    strSchema(),
+		"outcome":    strSchema(),
+		"conditions": strSchema(),
+		"properties": propertiesField(),
+		"message":    strSchema(),
+	}
+}
+
+func newCmd() Command {
+	input := rootObject(
+		"https://things.dev/schema/new/input.json",
+		"Payload for `things new`. Creates work only; title is required, type optional and defaults to work. Comments are captured with `things comment`. status defaults to observed.",
+		createInputProps(),
+		[]string{"title"},
+		[]any{outcomeGateClause(), terminalMessageClause()},
+	)
+	return Command{
+		Name:        "new",
+		Description: "Create a new work thing.",
+		Input:       input,
+		Output:      thingOutput("https://things.dev/schema/thing.json", "A thing.", nil),
+	}
+}
+
+// commentCmd schema describes the `things comment` payload: a note whose body
+// carries the content. status/outcome/subtype/message are absent by design — a
+// comment is complete when written — and additionalProperties:false rejects
+// them. A single positional id (argv, not payload) homes the comment on that
+// thing; zero ids leaves it floating in scope.
+func commentCmd() Command {
+	input := rootObject(
+		"https://things.dev/schema/comment/input.json",
+		"Payload for `things comment`. The body is the note's content; an optional title labels it. A single positional id (argv) homes the comment on that thing; zero ids leaves it floating in scope. No status/outcome/subtype/message — a comment is complete when written.",
+		map[string]any{
+			"title":      map[string]any{"type": "string", "pattern": titlePattern},
+			"body":       strSchema(),
+			"properties": propertiesField(),
+		},
+		nil,
+		nil,
+	)
+	return Command{
+		Name:        "comment",
+		Description: "Capture a comment, optionally homed on a thing.",
+		Input:       input,
+		Output:      commentOutput(),
+	}
+}
+
+// commentOutput describes a row of the standalone comments table — a comment is
+// not a things row. thing_id is its single home (omitted when floating);
+// provenance (created_by/session) and timestamps are typed columns.
+func commentOutput() map[string]any {
+	return map[string]any{
+		"$schema":              Dialect,
+		"$id":                  "https://things.dev/schema/comment/output.json",
+		"description":          "The created comment — a row in the standalone comments table.",
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"id":         strSchema(),
+			"thing_id":   strSchema(),
+			"title":      strSchema(),
+			"body":       strSchema(),
+			"scope":      map[string]any{"type": "array", "items": strSchema()},
+			"created_at": strSchema(),
+			"created_by": strSchema(),
+			"session":    strSchema(),
+			"updated_at": strSchema(),
+			"updated_by": strSchema(),
+		},
+	}
+}
+
+// updateInputProps mirrors UpdateParams: every field optional, the row's
+// existing state supplies anything the patch omits. Cross-field gates
+// (outcome, terminal-message) depend on the merged row and are CLI-only here.
+func updateInputProps() map[string]any {
+	return map[string]any{
+		"id":         strSchema(),
+		"title":      map[string]any{"type": "string", "minLength": 1, "pattern": titlePattern},
+		"body":       strSchema(),
+		"status":     enumSchema(db.ValidStatuses()),
+		"type":       enumSchema(db.ValidThingTypes()),
+		"subtype":    strSchema(),
+		"outcome":    strSchema(),
+		"conditions": strSchema(),
+		"properties": map[string]any{
+			"type":        "object",
+			"description": "Merged into existing properties; a JSON null value deletes that key. Reserved column keys are rejected.",
+			"properties": map[string]any{
+				"type": false, "kind": false, "outcome": false, "conditions": false,
+			},
+			"additionalProperties": true,
+		},
+		"message": strSchema(),
+	}
+}
+
+func updateCmd() Command {
+	input := rootObject(
+		"https://things.dev/schema/update/input.json",
+		"Payload for `things update`. All fields optional (a patch). id may be positional instead. Cross-field gates (outcome required to advance, message required to land terminal) depend on the merged row state and are enforced by the CLI, not this schema.",
+		updateInputProps(),
+		nil,
+		nil,
+	)
+	return Command{
+		Name:        "update",
+		Description: "Update a thing.",
+		Input:       input,
+		Output:      thingOutput("https://things.dev/schema/thing.json", "The updated thing.", nil),
+	}
+}
+
+func linkInputProps() map[string]any {
+	return map[string]any{
+		"source":  strSchema(),
+		"target":  strSchema(),
+		"type":    enumSchema(db.ValidEdgeTypes()),
+		"reason":  strSchema(),
+		"message": strSchema(),
+	}
+}
+
+func linkCmd() Command {
+	input := rootObject(
+		"https://things.dev/schema/link/input.json",
+		"Payload for `things link`. source/target may be positional. Self-edges (source == target) are rejected by the CLI.",
+		linkInputProps(),
+		[]string{"type"},
+		nil,
+	)
+	return Command{
+		Name:        "link",
+		Description: "Create a typed edge between two things.",
+		Input:       input,
+		Output:      edgeOutput("https://things.dev/schema/edge.json", "The created edge."),
+	}
+}
+
+func unlinkCmd() Command {
+	input := rootObject(
+		"https://things.dev/schema/unlink/input.json",
+		"Payload for `things unlink`. source/target may be positional.",
+		map[string]any{
+			"source":  strSchema(),
+			"target":  strSchema(),
+			"type":    enumSchema(db.ValidEdgeTypes()),
+			"message": strSchema(),
+		},
+		[]string{"type"},
+		nil,
+	)
+	return Command{
+		Name:        "unlink",
+		Description: "Remove a typed edge between two things.",
+		Input:       input,
+		Output:      edgeOutput("https://things.dev/schema/edge.json", "The removed edge."),
+	}
+}
+
+// applyCmd schema describes one op in the NDJSON stream: a discriminated union
+// over op. $ref handles ($name) appear as ordinary strings in id/source/target
+// positions; their forward-only resolution is a runtime rule the CLI enforces.
+func applyCmd() Command {
+	refField := map[string]any{
+		"type":        "string",
+		"pattern":     `^\$.+`,
+		"description": "Optional handle, e.g. $plan, usable as an id in any later op.",
+	}
+
+	newOpProps := createInputProps()
+	newOpProps["op"] = map[string]any{"const": "new"}
+	newOpProps["ref"] = refField
+	newOp := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           newOpProps,
+		"required":             []any{"op", "title"},
+		"allOf":                []any{outcomeGateClause(), terminalMessageClause()},
+	}
+
+	updateOpProps := updateInputProps()
+	updateOpProps["op"] = map[string]any{"const": "update"}
+	updateOp := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           updateOpProps,
+		"required":             []any{"op", "id"},
+	}
+
+	linkOpProps := linkInputProps()
+	linkOpProps["op"] = map[string]any{"const": "link"}
+	linkOp := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           linkOpProps,
+		"required":             []any{"op", "source", "target", "type"},
+	}
+
+	unlinkOpProps := linkInputProps()
+	unlinkOpProps["op"] = map[string]any{"const": "unlink"}
+	unlinkOp := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           unlinkOpProps,
+		"required":             []any{"op", "source", "target", "type"},
+	}
+
+	input := map[string]any{
+		"$schema":     Dialect,
+		"$id":         "https://things.dev/schema/apply/input.json",
+		"description": "One op in the `things apply` NDJSON stream (one JSON value per line, all in one transaction). $ref handles resolve forward-only at runtime.",
+		"oneOf":       []any{newOp, updateOp, linkOp, unlinkOp},
+	}
+	output := map[string]any{
+		"$schema":     Dialect,
+		"$id":         "https://things.dev/schema/apply/output.json",
+		"description": "Per-op result, aligned 1:1 with input: a thing (new/update) or an edge (link/unlink).",
+		"oneOf": []any{
+			thingOutput("https://things.dev/schema/thing.json", "A thing.", nil),
+			edgeOutput("https://things.dev/schema/edge.json", "An edge."),
+		},
+	}
+	return Command{
+		Name:        "apply",
+		Description: "Run a batch of op-tagged operations in one transaction, with $ref handles.",
+		Input:       input,
+		Output:      output,
+	}
+}
+
+// --- query commands (no input payload) ------------------------------------
+
+func showCmd() Command {
+	out := thingOutput(
+		"https://things.dev/schema/show/output.json",
+		"A thing with its full edge hydration, inherited context, and siblings.",
+		map[string]any{
+			"inherited_context": map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+			"siblings":          map[string]any{"type": "array", "items": edgeRefSchema()},
+		},
+	)
+	return Command{Name: "show", Description: "Show a thing by ID or prefix.", Output: out}
+}
+
+func listCmd() Command {
+	filter := map[string]any{
+		"$schema":              Dialect,
+		"$id":                  "https://things.dev/schema/list/filter.json",
+		"description":          "Value of --filter. status/type/subtype accept a string or array of strings (any-of). properties maps each key to a value or array of values (any-of).",
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"status":  stringOrArray(),
+			"type":    stringOrArray(),
+			"subtype": stringOrArray(),
+			"properties": map[string]any{
+				"type":                 "object",
+				"additionalProperties": true,
+			},
+		},
+	}
+	return Command{
+		Name:        "list",
+		Description: "List things. Input schema describes the --filter JSON, not a stdin payload.",
+		Input:       filter,
+		Output:      thingOutput("https://things.dev/schema/thing.json", "A thing (projected to the selected --fields).", nil),
+	}
+}
+
+func stringOrArray() map[string]any {
+	return map[string]any{
+		"oneOf": []any{
+			map[string]any{"type": "string"},
+			map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		},
+	}
+}
+
+func treeCmd() Command {
+	out := map[string]any{
+		"$schema":              Dialect,
+		"$id":                  "https://things.dev/schema/tree/output.json",
+		"description":          "A thing with its child_of subtree under `children` (recursive).",
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": withExtra(thingProperties(), map[string]any{
+			"children": map[string]any{
+				"type":  "array",
+				"items": map[string]any{"$ref": "#"},
+			},
+		}),
+	}
+	return Command{Name: "tree", Description: "Show the child_of hierarchy rooted at a thing.", Output: out}
+}
+
+func readyCmd() Command {
+	out := thingOutput(
+		"https://things.dev/schema/ready/output.json",
+		"A ready-to-pick-up thing plus an unblocks count.",
+		map[string]any{"unblocks": map[string]any{"type": "integer"}},
+	)
+	return Command{Name: "ready", Description: "List things eligible to be picked up right now.", Output: out}
+}
+
+func logCmd() Command {
+	out := map[string]any{
+		"$schema":              Dialect,
+		"$id":                  "https://things.dev/schema/log/output.json",
+		"description":          "One audit entry: a change row (kind=change) or a linked record (kind=note).",
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"kind":           strSchema(),
+			"id":             strSchema(),
+			"created_at":     strSchema(),
+			"created_by":     strSchema(),
+			"session":        strSchema(),
+			"message":        strSchema(),
+			"op":             strSchema(),
+			"subject_kind":   strSchema(),
+			"thing_id":       strSchema(),
+			"edge_source_id": strSchema(),
+			"edge_target_id": strSchema(),
+			"edge_type":      strSchema(),
+			"diff":           map[string]any{},
+			"context":        map[string]any{},
+			"note_type":      strSchema(),
+			"note_status":    strSchema(),
+			"note_title":     strSchema(),
+			"note_body":      strSchema(),
+		},
+	}
+	return Command{Name: "log", Description: "Show chronological audit + linked notes for a thing.", Output: out}
+}
+
+func facetsCmd() Command {
+	listRow := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"key":            strSchema(),
+			"multi_value":    map[string]any{"type": "boolean"},
+			"declared_count": map[string]any{"type": "integer"},
+		},
+	}
+	bucket := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"value": map[string]any{},
+			"count": map[string]any{"type": "integer"},
+		},
+	}
+	out := map[string]any{
+		"$schema":     Dialect,
+		"$id":         "https://things.dev/schema/facets/output.json",
+		"description": "No-arg: one declared-facet row per line. With a key: one value-distribution bucket per line.",
+		"oneOf":       []any{listRow, bucket},
+	}
+	return Command{Name: "facets", Description: "Show declared facets, or the value distribution for one.", Output: out}
+}
+
+func withExtra(base, extra map[string]any) map[string]any {
+	maps.Copy(base, extra)
+	return base
+}

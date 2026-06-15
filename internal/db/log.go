@@ -14,6 +14,10 @@ const (
 	LogEntryKindNote   = "note"
 )
 
+// noteType is the constant note_type a comment log entry carries. A comment is
+// no longer a typed things row, so this label is derived, not stored.
+const noteType = "comment"
+
 // LogEntry is one row in `things log` output. Two shapes share the struct,
 // discriminated by Kind: change-only fields and note-only fields stay zero
 // in the other shape and are omitted via json tags.
@@ -22,6 +26,7 @@ type LogEntry struct {
 	ID        string `json:"id"`
 	CreatedAt string `json:"created_at"`
 	CreatedBy string `json:"created_by,omitempty"`
+	Session   string `json:"session,omitempty"`
 	Message   string `json:"message,omitempty"`
 
 	Op           string          `json:"op,omitempty"`
@@ -33,10 +38,10 @@ type LogEntry struct {
 	Diff         json.RawMessage `json:"diff,omitempty"`
 	Context      json.RawMessage `json:"context,omitempty"`
 
-	NoteSubtype string `json:"note_subtype,omitempty"`
-	NoteStatus  string `json:"note_status,omitempty"`
-	NoteTitle   string `json:"note_title,omitempty"`
-	NoteBody    string `json:"note_body,omitempty"`
+	NoteType   string `json:"note_type,omitempty"`
+	NoteStatus string `json:"note_status,omitempty"`
+	NoteTitle  string `json:"note_title,omitempty"`
+	NoteBody   string `json:"note_body,omitempty"`
 }
 
 // GetLog returns the merged chronological log for thingID:
@@ -66,6 +71,7 @@ func GetLog(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 			ID:           c.ID,
 			CreatedAt:    c.CreatedAt,
 			CreatedBy:    c.Actor,
+			Session:      c.Session,
 			Op:           c.Op,
 			SubjectKind:  c.SubjectKind,
 			ThingID:      c.ThingID,
@@ -90,48 +96,38 @@ func GetLog(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 	return entries, nil
 }
 
-// getLinkedNotes returns one entry per type=note thing reachable from
-// thingID via an addresses, child_of, or relates_to edge in either direction,
-// deduplicated. Unlinked (soft-deleted) edges drop the note-content row; the
-// link/unlink change events still surface via the changes query.
+// getLinkedNotes returns one entry per comment homed on thingID — the comments
+// that live alongside this work. Post the standalone-table move a comment has a
+// single home (comments.thing_id), so the old either-direction edge walk
+// collapses to a thing_id lookup; provenance comes from the comment's own
+// columns. A comment is immutable note content, so its log entry carries the
+// constant note_type "comment" and note_status "done". Soft-deleted (retracted)
+// comments are omitted.
 func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 	const q = `
-		SELECT DISTINCT
-			t.id, t.title, t.body, t.status, t.subtype, t.created_at,
-			COALESCE(c.actor, ''), COALESCE(c.message, '')
-		FROM things t
-		JOIN edges e
-		  ON ((e.source_id = t.id AND e.target_id = ?)
-		   OR (e.target_id = t.id AND e.source_id = ?))
-		LEFT JOIN changes c
-		  ON c.thing_id = t.id AND c.op = ?
-		WHERE t.type = ?
-		  AND e.type IN ('addresses', 'child_of', 'relates_to')
-		  AND e.deleted_at IS NULL
-		ORDER BY t.created_at, t.id`
+		SELECT id, title, body, CAST(created_at AS INTEGER), created_by, session
+		FROM comments
+		WHERE thing_id = ? AND deleted_at IS NULL
+		ORDER BY created_at, id`
 
 	var entries []LogEntry
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
-		subtype := ""
-		if stmt.ColumnType(4) != sqlite.TypeNull {
-			subtype = stmt.ColumnText(4)
-		}
 		entry := LogEntry{
-			Kind:        LogEntryKindNote,
-			ID:          stmt.ColumnText(0),
-			NoteTitle:   stmt.ColumnText(1),
-			NoteBody:    stmt.ColumnText(2),
-			NoteStatus:  stmt.ColumnText(3),
-			NoteSubtype: subtype,
-			CreatedAt:   FormatMS(stmt.ColumnInt64(5)),
-			CreatedBy:   stmt.ColumnText(6),
-			Message:     stmt.ColumnText(7),
+			Kind:       LogEntryKindNote,
+			ID:         stmt.ColumnText(0),
+			NoteTitle:  stmt.ColumnText(1),
+			NoteBody:   stmt.ColumnText(2),
+			NoteStatus: "done",
+			NoteType:   noteType,
+			CreatedAt:  FormatMS(stmt.ColumnInt64(3)),
+			CreatedBy:  stmt.ColumnText(4),
+			Session:    stmt.ColumnText(5),
 		}
 		entries = append(entries, entry)
 		return nil
-	}, thingID, thingID, ChangeOpCreate, ThingTypeNote)
+	}, thingID)
 	if err != nil {
-		return nil, fmt.Errorf("log: query linked notes: %w", err)
+		return nil, fmt.Errorf("log: query linked comments: %w", err)
 	}
 	return entries, nil
 }

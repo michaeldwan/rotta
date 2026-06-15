@@ -5,6 +5,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type stubEnv struct {
@@ -29,9 +32,7 @@ func (s stubEnv) build() Env {
 func decodeString(t *testing.T, raw json.RawMessage) string {
 	t.Helper()
 	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		t.Fatalf("decode %s: %v", raw, err)
-	}
+	require.NoError(t, json.Unmarshal(raw, &s), "decode %s", raw)
 	return s
 }
 
@@ -57,17 +58,13 @@ func TestDetectInGitRepo(t *testing.T) {
 	}
 	for k, v := range want {
 		raw, ok := got[k]
-		if !ok {
-			t.Errorf("missing key %q", k)
+		if !assert.True(t, ok, "missing key %q", k) {
 			continue
 		}
-		if decodeString(t, raw) != v {
-			t.Errorf("%s = %s, want %q", k, raw, v)
-		}
+		assert.Equal(t, v, decodeString(t, raw), "%s = %s", k, raw)
 	}
-	if _, ok := got["agent"]; ok {
-		t.Errorf("agent should be absent when no AI env set; got %s", got["agent"])
-	}
+	_, ok := got["agent"]
+	assert.False(t, ok, "agent should be absent when no AI env set; got %s", got["agent"])
 }
 
 func TestDetectNotInGitRepo(t *testing.T) {
@@ -78,16 +75,11 @@ func TestDetectNotInGitRepo(t *testing.T) {
 	got := Detect(s.build())
 
 	for _, k := range []string{"git_remote", "git_dir", "worktree"} {
-		if _, ok := got[k]; ok {
-			t.Errorf("expected %q absent outside git repo, got %s", k, got[k])
-		}
+		_, ok := got[k]
+		assert.False(t, ok, "expected %q absent outside git repo, got %s", k, got[k])
 	}
-	if decodeString(t, got["cwd"]) != "/tmp" {
-		t.Errorf("cwd = %s, want /tmp", got["cwd"])
-	}
-	if decodeString(t, got["created_by"]) != "bob" {
-		t.Errorf("created_by = %s, want bob", got["created_by"])
-	}
+	assert.Equal(t, "/tmp", decodeString(t, got["cwd"]), "cwd")
+	assert.Equal(t, "bob", decodeString(t, got["created_by"]), "created_by")
 }
 
 func TestActorPriorityThingsActor(t *testing.T) {
@@ -97,9 +89,7 @@ func TestActorPriorityThingsActor(t *testing.T) {
 		"USER":         "alice",
 	}}
 	got := Detect(s.build())
-	if decodeString(t, got["created_by"]) != "explicit" {
-		t.Errorf("created_by = %s, want explicit", got["created_by"])
-	}
+	assert.Equal(t, "explicit", decodeString(t, got["created_by"]), "created_by")
 }
 
 func TestActorPriorityAIAgent(t *testing.T) {
@@ -108,17 +98,13 @@ func TestActorPriorityAIAgent(t *testing.T) {
 		"USER":     "alice",
 	}}
 	got := Detect(s.build())
-	if decodeString(t, got["created_by"]) != "claude-code_2-1-140_agent" {
-		t.Errorf("created_by = %s, want claude-code_2-1-140_agent", got["created_by"])
-	}
+	assert.Equal(t, "claude-code_2-1-140_agent", decodeString(t, got["created_by"]), "created_by")
 }
 
 func TestActorFallbackUnknown(t *testing.T) {
 	s := stubEnv{env: map[string]string{}}
 	got := Detect(s.build())
-	if decodeString(t, got["created_by"]) != "unknown" {
-		t.Errorf("created_by = %s, want unknown", got["created_by"])
-	}
+	assert.Equal(t, "unknown", decodeString(t, got["created_by"]), "created_by")
 }
 
 func TestAgentDetectionClaudeCode(t *testing.T) {
@@ -128,31 +114,61 @@ func TestAgentDetectionClaudeCode(t *testing.T) {
 		"USER":       "alice",
 	}}
 	got := Detect(s.build())
-	if decodeString(t, got["agent"]) != "claude-code_2-1-140_agent" {
-		t.Errorf("agent = %s, want claude-code_2-1-140_agent", got["agent"])
-	}
+	assert.Equal(t, "claude-code_2-1-140_agent", decodeString(t, got["agent"]), "agent")
 }
 
 func TestAgentDetectionClaudeCodeFallbackName(t *testing.T) {
 	s := stubEnv{env: map[string]string{"CLAUDECODE": "1"}}
 	got := Detect(s.build())
-	if decodeString(t, got["agent"]) != "claude-code" {
-		t.Errorf("agent = %s, want claude-code", got["agent"])
-	}
+	assert.Equal(t, "claude-code", decodeString(t, got["agent"]), "agent")
 }
 
 func TestAgentDetectionAIAgentOnly(t *testing.T) {
 	s := stubEnv{env: map[string]string{"AI_AGENT": "some-agent"}}
 	got := Detect(s.build())
-	if decodeString(t, got["agent"]) != "some-agent" {
-		t.Errorf("agent = %s, want some-agent", got["agent"])
-	}
+	assert.Equal(t, "some-agent", decodeString(t, got["agent"]), "agent")
 }
 
 func TestAgentAbsentWhenNoSignal(t *testing.T) {
 	s := stubEnv{env: map[string]string{"USER": "alice"}}
 	got := Detect(s.build())
-	if _, ok := got["agent"]; ok {
-		t.Errorf("agent should be absent; got %s", got["agent"])
-	}
+	_, ok := got["agent"]
+	assert.False(t, ok, "agent should be absent; got %s", got["agent"])
+}
+
+func TestSessionFromClaudeCode(t *testing.T) {
+	s := stubEnv{env: map[string]string{
+		"CLAUDE_CODE_SESSION_ID": "550e8400-e29b-41d4-a716-446655440000",
+	}}
+	// Truncated to the first 8 hex chars — fixed-width and mechanically checkable.
+	assert.Equal(t, "550e8400", Session(s.build()), "Session")
+}
+
+func TestSessionThingsSessionOverridesClaudeCode(t *testing.T) {
+	s := stubEnv{env: map[string]string{
+		"THINGS_SESSION":         "deadbeefcafe",
+		"CLAUDE_CODE_SESSION_ID": "550e8400-e29b-41d4-a716-446655440000",
+	}}
+	assert.Equal(t, "deadbeef", Session(s.build()), "Session (THINGS_SESSION wins)")
+}
+
+func TestSessionAbsentWhenNoSignal(t *testing.T) {
+	s := stubEnv{env: map[string]string{"USER": "alice"}}
+	assert.Empty(t, Session(s.build()), "Session")
+	_, ok := Detect(s.build())["session"]
+	assert.False(t, ok, "session property should be absent when no signal")
+}
+
+func TestDetectIncludesSession(t *testing.T) {
+	s := stubEnv{env: map[string]string{
+		"USER":                   "alice",
+		"CLAUDE_CODE_SESSION_ID": "abcdef0123456789",
+	}}
+	got := Detect(s.build())
+	assert.Equal(t, "abcdef01", decodeString(t, got["session"]), "session")
+}
+
+func TestSessionShorterThanEightPreserved(t *testing.T) {
+	s := stubEnv{env: map[string]string{"THINGS_SESSION": "abc"}}
+	assert.Equal(t, "abc", Session(s.build()), "Session")
 }

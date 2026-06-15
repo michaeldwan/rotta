@@ -36,11 +36,15 @@ func newThingsCmd(ts *testscript.TestScript, args []string) *exec.Cmd {
 		ts.Fatalf("things binary: %v", err)
 	}
 	cmd := exec.Command(bin, args...)
-	cmd.Dir = ts.Getenv("WORK")
+	// Run in the script's current directory (honors `cd`), not the static
+	// $WORK root — project resolution walks up from cwd for .things.toml.
+	cmd.Dir = ts.MkAbs(".")
 	cmd.Stderr = ts.Stderr()
 	for _, k := range []string{
 		"HOME", "PATH", "THINGS_DB", "THINGS_BIN",
 		"THINGS_ACTOR", "USER", "AI_AGENT", "CLAUDECODE",
+		"THINGS_SESSION", "CLAUDE_CODE_SESSION_ID",
+		"THINGS_PROJECT",
 		"XDG_CONFIG_HOME",
 		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL",
 		"GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
@@ -62,6 +66,10 @@ func TestScript(t *testing.T) {
 			}
 			env.Setenv("HOME", home)
 			env.Setenv("THINGS_DB", filepath.Join(env.WorkDir, "test.db"))
+			// Default project boundary for scripts that don't exercise
+			// resolution. Tests that do (project.txtar, scope.txtar) clear it
+			// with `env THINGS_PROJECT=` and set up a .things.toml or git remote.
+			env.Setenv("THINGS_PROJECT", "test-project")
 			bin, err := thingsPath()
 			if err != nil {
 				return err

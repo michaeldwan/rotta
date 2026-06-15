@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 )
 
@@ -14,24 +16,17 @@ func TestListRootThingsExcludesChildren(t *testing.T) {
 	child := mkThing(t, conn, "child")
 	other := mkThing(t, conn, "other")
 
-	if _, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
-		t.Fatalf("link child_of: %v", err)
-	}
+	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err, "link child_of")
 
 	roots, err := ListRootThings(conn)
-	if err != nil {
-		t.Fatalf("ListRootThings: %v", err)
-	}
-	if len(roots) != 2 {
-		t.Fatalf("got %d roots, want 2: %+v", len(roots), roots)
-	}
+	require.NoError(t, err, "ListRootThings")
+	require.Len(t, roots, 2, "got %d roots, want 2: %+v", len(roots), roots)
 	ids := map[string]bool{}
 	for _, r := range roots {
 		ids[r.ID] = true
 	}
-	if !ids[parent.ID] || !ids[other.ID] || ids[child.ID] {
-		t.Errorf("roots = %v; want parent + other only", ids)
-	}
+	assert.True(t, ids[parent.ID] && ids[other.ID] && !ids[child.ID], "roots = %v; want parent + other only", ids)
 }
 
 func TestListRootThingsTreatsUnlinkedChildAsRoot(t *testing.T) {
@@ -39,24 +34,18 @@ func TestListRootThingsTreatsUnlinkedChildAsRoot(t *testing.T) {
 	parent := mkThing(t, conn, "parent")
 	child := mkThing(t, conn, "child")
 
-	if _, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
-		t.Fatalf("link: %v", err)
-	}
-	if _, err := DeleteEdge(conn, child.ID, parent.ID, "child_of", ""); err != nil {
-		t.Fatalf("unlink: %v", err)
-	}
+	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err, "link")
+	_, err = DeleteEdge(conn, child.ID, parent.ID, "child_of", "")
+	require.NoError(t, err, "unlink")
 
 	roots, err := ListRootThings(conn)
-	if err != nil {
-		t.Fatalf("ListRootThings: %v", err)
-	}
+	require.NoError(t, err, "ListRootThings")
 	ids := map[string]bool{}
 	for _, r := range roots {
 		ids[r.ID] = true
 	}
-	if !ids[parent.ID] || !ids[child.ID] {
-		t.Errorf("roots = %v; want parent + child both present", ids)
-	}
+	assert.True(t, ids[parent.ID] && ids[child.ID], "roots = %v; want parent + child both present", ids)
 }
 
 func TestListRootThingsOrderByPriority(t *testing.T) {
@@ -68,18 +57,14 @@ func TestListRootThingsOrderByPriority(t *testing.T) {
 	med := mkThingWithProps(t, conn, "med", map[string]string{"priority": `"medium"`})
 
 	roots, err := ListRootThings(conn)
-	if err != nil {
-		t.Fatalf("ListRootThings: %v", err)
-	}
+	require.NoError(t, err, "ListRootThings")
 	gotIDs := make([]string, len(roots))
 	for i, r := range roots {
 		gotIDs[i] = r.ID
 	}
 	want := []string{crit.ID, high.ID, med.ID, low.ID, none.ID}
 	for i := range want {
-		if gotIDs[i] != want[i] {
-			t.Errorf("position %d: got %s, want %s (titles: %s)", i, gotIDs[i], want[i], titles(roots))
-		}
+		assert.Equal(t, want[i], gotIDs[i], "position %d (titles: %s)", i, titles(roots))
 	}
 }
 
@@ -90,14 +75,10 @@ func TestListRootThingsOrderBySeqWithinPriority(t *testing.T) {
 	c := mkThingWithProps(t, conn, "c", map[string]string{"priority": `"high"`, "seq": "2000"})
 
 	roots, err := ListRootThings(conn)
-	if err != nil {
-		t.Fatalf("ListRootThings: %v", err)
-	}
+	require.NoError(t, err, "ListRootThings")
 	want := []string{b.ID, c.ID, a.ID}
 	for i := range want {
-		if roots[i].ID != want[i] {
-			t.Errorf("position %d: got %s, want %s", i, roots[i].ID, want[i])
-		}
+		assert.Equal(t, want[i], roots[i].ID, "position %d", i)
 	}
 }
 
@@ -106,21 +87,11 @@ func TestListRootThingsAttachesProperties(t *testing.T) {
 	mkThingWithProps(t, conn, "a", map[string]string{"priority": `"high"`, "area": `"spine"`})
 
 	roots, err := ListRootThings(conn)
-	if err != nil {
-		t.Fatalf("ListRootThings: %v", err)
-	}
-	if len(roots) != 1 {
-		t.Fatalf("got %d roots", len(roots))
-	}
-	if roots[0].Properties == nil {
-		t.Fatal("properties not attached")
-	}
-	if string(roots[0].Properties["priority"]) != `"high"` {
-		t.Errorf("priority = %s", roots[0].Properties["priority"])
-	}
-	if string(roots[0].Properties["area"]) != `"spine"` {
-		t.Errorf("area = %s", roots[0].Properties["area"])
-	}
+	require.NoError(t, err, "ListRootThings")
+	require.Len(t, roots, 1, "got %d roots", len(roots))
+	require.NotNil(t, roots[0].Properties, "properties not attached")
+	assert.Equal(t, `"high"`, string(roots[0].Properties["priority"]), "priority = %s", roots[0].Properties["priority"])
+	assert.Equal(t, `"spine"`, string(roots[0].Properties["area"]), "area = %s", roots[0].Properties["area"])
 }
 
 func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[string]string) Thing {
@@ -129,10 +100,8 @@ func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[s
 	for k, v := range props {
 		p[k] = json.RawMessage(v)
 	}
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: title, Properties: p})
-	if err != nil {
-		t.Fatalf("CreateThing(%s): %v", title, err)
-	}
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Properties: p})
+	require.NoError(t, err, "CreateThing(%s)", title)
 	return thing
 }
 

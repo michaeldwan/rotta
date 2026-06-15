@@ -20,16 +20,19 @@ import (
 type CLI struct {
 	DB string `help:"Path to database file." default:"${db_path}" env:"THINGS_DB"`
 
-	New     NewCmd     `cmd:"" help:"Create a new thing."`
+	New     NewCmd     `cmd:"" help:"Create a new work thing."`
+	Comment CommentCmd `cmd:"" help:"Capture a comment, optionally attached to things."`
 	Show    ShowCmd    `cmd:"" help:"Show a thing by ID or prefix."`
 	List    ListCmd    `cmd:"" help:"List things."`
 	Update  UpdateCmd  `cmd:"" help:"Update a thing."`
 	Link    LinkCmd    `cmd:"" help:"Create a typed edge between two things."`
 	Unlink  UnlinkCmd  `cmd:"" help:"Remove a typed edge between two things."`
+	Apply   ApplyCmd   `cmd:"" help:"Run a batch of op-tagged operations in one transaction, with $ref handles."`
 	Tree    TreeCmd    `cmd:"" help:"Show the child_of hierarchy rooted at a thing."`
 	Ready   ReadyCmd   `cmd:"" help:"List things eligible to be picked up right now."`
 	Log     LogCmd     `cmd:"" help:"Show chronological audit + linked notes for a thing."`
 	Facets  FacetsCmd  `cmd:"" help:"Show declared facets, or the value distribution for one."`
+	Schema  SchemaCmd  `cmd:"" help:"Print JSON Schema for command inputs and outputs."`
 	Tui     TuiCmd     `cmd:"" help:"Launch the read-only terminal UI."`
 	Prime   PrimeCmd   `cmd:"" help:"Print session-stable context for an agent."`
 	Setup   SetupCmd   `cmd:"" help:"Install plugins that wire things into agent tools."`

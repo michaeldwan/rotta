@@ -2,10 +2,10 @@ env THINGS_ACTOR=test
 env AI_AGENT=
 env CLAUDECODE=
 
-things new --body '{"title":"task one","type":"task","properties":{"priority":"high"}}'
-things new --body '{"title":"plan one","type":"plan","properties":{"priority":"medium"}}'
-things new --body '{"title":"task two","type":"task","properties":{"priority":"high"}}'
-things new --body '{"title":"task three","type":"task","properties":{"priority":"low"}}'
+things new --body '{"title":"task one","type":"work","properties":{"priority":"high"}}'
+things new --body '{"title":"plan one","type":"work","properties":{"priority":"medium"}}'
+things new --body '{"title":"task two","type":"work","properties":{"priority":"high"}}'
+things new --body '{"title":"task three","type":"work","properties":{"priority":"low"}}'
 
 # Filter to priority=medium (single value).
 things list --filter '{"properties":{"priority":"medium"}}'

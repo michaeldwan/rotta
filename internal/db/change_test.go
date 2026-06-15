@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitemigration"
 	"zombiezen.com/go/sqlite/sqlitex"
@@ -23,30 +25,21 @@ func TestAppendChangeThingRoundTrip(t *testing.T) {
 		Message:     "spawned",
 		Context:     json.RawMessage(`{"cwd":"/tmp"}`),
 	}
-	if err := WithTx(conn, func() error { return AppendChange(conn, c) }); err != nil {
-		t.Fatalf("AppendChange: %v", err)
-	}
+	require.NoError(t, WithTx(conn, func() error { return AppendChange(conn, c) }), "AppendChange")
 
 	got, err := GetChangesForThing(conn, "01abc")
-	if err != nil {
-		t.Fatalf("GetChangesForThing: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("len = %d, want 1", len(got))
-	}
+	require.NoError(t, err, "GetChangesForThing")
+	require.Len(t, got, 1)
 	g := got[0]
-	if g.SubjectKind != "thing" || g.ThingID != "01abc" || g.Op != "create" || g.Actor != "tester" || g.Message != "spawned" {
-		t.Errorf("scan mismatch: %+v", g)
-	}
-	if string(g.Diff) != string(c.Diff) {
-		t.Errorf("diff = %s, want %s", g.Diff, c.Diff)
-	}
-	if string(g.Context) != string(c.Context) {
-		t.Errorf("context = %s, want %s", g.Context, c.Context)
-	}
-	if g.ID == "" || g.CreatedAt == "" {
-		t.Errorf("expected auto-filled ID and CreatedAt, got %+v", g)
-	}
+	assert.Equal(t, "thing", g.SubjectKind, "scan mismatch: %+v", g)
+	assert.Equal(t, "01abc", g.ThingID, "scan mismatch: %+v", g)
+	assert.Equal(t, "create", g.Op, "scan mismatch: %+v", g)
+	assert.Equal(t, "tester", g.Actor, "scan mismatch: %+v", g)
+	assert.Equal(t, "spawned", g.Message, "scan mismatch: %+v", g)
+	assert.Equal(t, string(c.Diff), string(g.Diff))
+	assert.Equal(t, string(c.Context), string(g.Context))
+	assert.NotEmpty(t, g.ID, "expected auto-filled ID and CreatedAt, got %+v", g)
+	assert.NotEmpty(t, g.CreatedAt, "expected auto-filled ID and CreatedAt, got %+v", g)
 }
 
 func TestAppendChangeEdgeRoundTrip(t *testing.T) {
@@ -60,24 +53,18 @@ func TestAppendChangeEdgeRoundTrip(t *testing.T) {
 		Actor:        "tester",
 		Op:           "link",
 	}
-	if err := WithTx(conn, func() error { return AppendChange(conn, c) }); err != nil {
-		t.Fatalf("AppendChange: %v", err)
-	}
+	require.NoError(t, WithTx(conn, func() error { return AppendChange(conn, c) }), "AppendChange")
 
 	got, err := GetChangesForEdge(conn, "src", "tgt", "child_of")
-	if err != nil {
-		t.Fatalf("GetChangesForEdge: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("len = %d, want 1", len(got))
-	}
+	require.NoError(t, err, "GetChangesForEdge")
+	require.Len(t, got, 1)
 	g := got[0]
-	if g.SubjectKind != "edge" || g.EdgeSourceID != "src" || g.EdgeTargetID != "tgt" || g.EdgeType != "child_of" || g.Op != "link" {
-		t.Errorf("scan mismatch: %+v", g)
-	}
-	if g.ThingID != "" {
-		t.Errorf("ThingID should be empty for edge subject, got %q", g.ThingID)
-	}
+	assert.Equal(t, "edge", g.SubjectKind, "scan mismatch: %+v", g)
+	assert.Equal(t, "src", g.EdgeSourceID, "scan mismatch: %+v", g)
+	assert.Equal(t, "tgt", g.EdgeTargetID, "scan mismatch: %+v", g)
+	assert.Equal(t, "child_of", g.EdgeType, "scan mismatch: %+v", g)
+	assert.Equal(t, "link", g.Op, "scan mismatch: %+v", g)
+	assert.Empty(t, g.ThingID, "ThingID should be empty for edge subject, got %q", g.ThingID)
 }
 
 func TestAppendChangeValidation(t *testing.T) {
@@ -99,9 +86,7 @@ func TestAppendChangeValidation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := WithTx(conn, func() error { return AppendChange(conn, tc.c) })
-			if err == nil {
-				t.Errorf("expected error, got nil")
-			}
+			assert.Error(t, err, "expected error, got nil")
 		})
 	}
 }
@@ -116,9 +101,7 @@ func TestAppendChangeCheckConstraint(t *testing.T) {
 		"INSERT INTO changes (id, subject_kind, thing_id, edge_source_id, actor, op, diff, message, context, created_at) "+
 			"VALUES ('x', 'thing', 'tid', 'src-not-allowed', '', 'create', '{}', '', '{}', 0)",
 		nil)
-	if err == nil {
-		t.Fatal("expected CHECK constraint violation, got nil")
-	}
+	require.Error(t, err, "expected CHECK constraint violation, got nil")
 }
 
 func TestGetChangesOrdering(t *testing.T) {
@@ -128,7 +111,7 @@ func TestGetChangesOrdering(t *testing.T) {
 	// a millisecond timestamp; ULID monotonicity within a process must provide
 	// stable ordering.
 	const n = 50
-	if err := WithTx(conn, func() error {
+	require.NoError(t, WithTx(conn, func() error {
 		for range n {
 			if err := AppendChange(conn, Change{
 				SubjectKind: "thing", ThingID: "ord", Op: "update",
@@ -137,25 +120,17 @@ func TestGetChangesOrdering(t *testing.T) {
 			}
 		}
 		return nil
-	}); err != nil {
-		t.Fatalf("AppendChange loop: %v", err)
-	}
+	}), "AppendChange loop")
 
 	got, err := GetChangesForThing(conn, "ord")
-	if err != nil {
-		t.Fatalf("GetChangesForThing: %v", err)
-	}
-	if len(got) != n {
-		t.Fatalf("len = %d, want %d", len(got), n)
-	}
+	require.NoError(t, err, "GetChangesForThing")
+	require.Len(t, got, n)
 	for i := 1; i < n; i++ {
 		// (created_at, id) lex-order: created_at strings are fixed-width ISO8601,
 		// so a string compare matches numeric order. IDs are ULIDs, lex-sortable.
-		if got[i-1].CreatedAt > got[i].CreatedAt {
-			t.Fatalf("created_at out of order at %d: %q > %q", i, got[i-1].CreatedAt, got[i].CreatedAt)
-		}
-		if got[i-1].CreatedAt == got[i].CreatedAt && got[i-1].ID >= got[i].ID {
-			t.Fatalf("id tiebreak failed at %d: %q >= %q", i, got[i-1].ID, got[i].ID)
+		require.LessOrEqual(t, got[i-1].CreatedAt, got[i].CreatedAt, "created_at out of order at %d: %q > %q", i, got[i-1].CreatedAt, got[i].CreatedAt)
+		if got[i-1].CreatedAt == got[i].CreatedAt {
+			require.Less(t, got[i-1].ID, got[i].ID, "id tiebreak failed at %d: %q >= %q", i, got[i-1].ID, got[i].ID)
 		}
 	}
 }
@@ -167,9 +142,7 @@ func TestMigration003PreservesRowCounts(t *testing.T) {
 	var migs []string
 	for _, n := range migrationNames {
 		b, err := migrationFiles.ReadFile(n)
-		if err != nil {
-			t.Fatalf("read %s: %v", n, err)
-		}
+		require.NoError(t, err, "read %s", n)
 		migs = append(migs, string(b))
 	}
 
@@ -184,20 +157,16 @@ func TestMigration003PreservesRowCounts(t *testing.T) {
 
 	ctx := context.Background()
 	conn, err := pool.Get(ctx)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
+	require.NoError(t, err, "Get")
 
 	mustExec := func(q string, args ...any) {
 		t.Helper()
-		if err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}); err != nil {
-			t.Fatalf("exec %q: %v", q, err)
-		}
+		require.NoError(t, sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}), "exec %q", q)
 	}
 	const tsMs = int64(1735689600000)
-	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'open', ?, ?, 'tester')",
+	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'observed', ?, ?, 'tester')",
 		"thing-a", "A", tsMs, tsMs)
-	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'open', ?, ?, 'tester')",
+	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'observed', ?, ?, 'tester')",
 		"thing-b", "B", tsMs, tsMs)
 	mustExec("INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, ?, ?, ?, 'tester')",
 		"thing-a", "priority", `"high"`, tsMs)
@@ -209,28 +178,20 @@ func TestMigration003PreservesRowCounts(t *testing.T) {
 
 	// Re-open with the full production schema (applies 003).
 	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open after 003: %v", err)
-	}
+	require.NoError(t, err, "Open after 003")
 	defer db.Close()
 	conn, err = db.Conn(ctx)
-	if err != nil {
-		t.Fatalf("Conn: %v", err)
-	}
+	require.NoError(t, err, "Conn")
 	defer db.Put(conn)
 
 	assertCount := func(table string, want int) {
 		t.Helper()
 		var got int
-		if err := QueryRow(conn, "SELECT COUNT(*) FROM "+table, func(stmt *sqlite.Stmt) error {
+		require.NoError(t, QueryRow(conn, "SELECT COUNT(*) FROM "+table, func(stmt *sqlite.Stmt) error {
 			got = int(stmt.ColumnInt64(0))
 			return nil
-		}); err != nil {
-			t.Fatalf("count %s: %v", table, err)
-		}
-		if got != want {
-			t.Errorf("count(%s) = %d, want %d", table, got, want)
-		}
+		}), "count %s", table)
+		assert.Equal(t, want, got, "count(%s) = %d, want %d", table, got, want)
 	}
 	assertCount("things", 2)
 	assertCount("properties", 1)

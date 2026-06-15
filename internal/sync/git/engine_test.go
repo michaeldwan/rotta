@@ -157,6 +157,97 @@ func engineSnap(path string) *engine.Snapshot {
 	return &engine.Snapshot{Path: path}
 }
 
+func TestEngineResetRemoteForcePublishesParentlessRoot(t *testing.T) {
+	// The stuck-remote case: a remote left carrying an older, unpullable payload
+	// (schema_version=2, retired statuses). ResetRemote discards it and
+	// republishes local as a fresh parentless root at the current wire version.
+	ctx := context.Background()
+	remote := setupBareRemote(t)
+	stale := writeSyntheticCommit(t, remote, map[string][]byte{
+		"things.ndjson":     []byte(`{"id":"01stale","title":"stale","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-stale"}` + "\n"),
+		"properties.ndjson": nil,
+		"edges.ndjson":      nil,
+		"meta.json":         []byte(`{"schema_version":2}` + "\n"),
+	})
+
+	gitDir := filepath.Join(t.TempDir(), "reset-engine.git")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-reset")
+	require.NoError(t, err)
+	localPath := filepath.Join(t.TempDir(), "reset-local.db")
+	local, err := db.Open(localPath)
+	require.NoError(t, err)
+	defer local.Close()
+	populate(t, local)
+
+	// Precondition: a normal Pull genuinely refuses the stale remote — proving
+	// the remote is stuck and reset is the recovery path, not a convenience.
+	_, perr := eng.Pull(ctx)
+	require.ErrorIs(t, perr, ErrSchemaTooOld)
+
+	res, err := eng.ResetRemote(ctx, engineSnap(localPath))
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	commit := res.Commit
+	require.NotEmpty(t, commit)
+	assert.Positive(t, res.Things, "published row counts are surfaced")
+	assert.NotEqual(t, stale, commit, "reset must replace the stale commit")
+	assert.Equal(t, commit, eng.state.LastCommit, "LastCommit advances to the new root")
+
+	// The remote head is the new commit.
+	remoteHead, err := runGitOut(remote, "rev-parse", "refs/heads/main")
+	require.NoError(t, err)
+	assert.Equal(t, commit, strings.TrimSpace(remoteHead), "remote branch points at the reset commit")
+
+	// The reset commit is parentless (a root) — rev-parse of its first parent fails.
+	_, parentErr := runGitOut(remote, "rev-parse", commit+"^")
+	assert.Error(t, parentErr, "reset commit must be a parentless root")
+
+	// It carries the current wire version.
+	metaBytes, err := runGitOutBytes(remote, "show", commit+":meta.json")
+	require.NoError(t, err)
+	assert.Contains(t, string(metaBytes), fmt.Sprintf(`"schema_version": %d`, WireSchemaVersion))
+
+	// A follow-up plain Push of the same DB is a no-op: the tree matches
+	// LastCommit's tree, so Push short-circuits without advancing LastCommit.
+	require.NoError(t, eng.Push(ctx, engineSnap(localPath)))
+	assert.Equal(t, commit, eng.state.LastCommit, "follow-up push after reset is a no-op")
+}
+
+func TestEngineResetRemoteRefusesEmptyBaseline(t *testing.T) {
+	// The integrity floor: reset must never publish an empty baseline over a
+	// remote that holds real history — an empty local DB is almost always a
+	// wrong THINGS_DB, not an intentional wipe.
+	ctx := context.Background()
+	remote := setupBareRemote(t)
+	seeded := writeSyntheticCommit(t, remote, map[string][]byte{
+		"things.ndjson":     []byte(`{"id":"01keep","title":"keep me","status":"planned","outcome":"x","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
+		"properties.ndjson": nil,
+		"edges.ndjson":      nil,
+		"meta.json":         fmt.Appendf(nil, `{"schema_version":%d}`+"\n", WireSchemaVersion),
+	})
+
+	gitDir := filepath.Join(t.TempDir(), "empty-reset.git")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-empty")
+	require.NoError(t, err)
+
+	// A fresh, migrated-but-empty local DB (zero things).
+	emptyPath := filepath.Join(t.TempDir(), "empty.db")
+	emptyDB, err := db.Open(emptyPath)
+	require.NoError(t, err)
+	defer emptyDB.Close()
+
+	res, err := eng.ResetRemote(ctx, engineSnap(emptyPath))
+	require.Error(t, err)
+	assert.Nil(t, res)
+	assert.Contains(t, err.Error(), "empty baseline")
+
+	// The remote head is untouched — the refused reset never reached git.
+	head, herr := runGitOut(remote, "rev-parse", "refs/heads/main")
+	require.NoError(t, herr)
+	assert.Equal(t, seeded, strings.TrimSpace(head), "remote must be untouched after a refused reset")
+	assert.Empty(t, eng.state.LastCommit, "LastCommit must not advance on a refused reset")
+}
+
 // writeSyntheticCommit commits files as a parentless refs/heads/main in the
 // bare repo at remote — used for snapshots the engine itself wouldn't produce.
 func writeSyntheticCommit(t *testing.T, remote string, files map[string][]byte) string {
@@ -183,10 +274,13 @@ func writeSyntheticCommit(t *testing.T, remote string, files map[string][]byte) 
 	return commitSHA
 }
 
-func TestEnginePullPreV3MissingFilesTolerated(t *testing.T) {
+func TestEnginePullRefusesOlderSchema(t *testing.T) {
+	// A pre-4 snapshot carries the retired status enum (open/verified), which a
+	// schema-4 binary rejects. The cross-version gate refuses the older snapshot
+	// rather than importing dead statuses.
 	remote := setupBareRemote(t)
 	writeSyntheticCommit(t, remote, map[string][]byte{
-		"things.ndjson":     []byte(`{"id":"01preA","title":"pre-v3 thing","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-pre"}` + "\n"),
+		"things.ndjson":     []byte(`{"id":"01preA","title":"pre-v4 thing","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-pre"}` + "\n"),
 		"properties.ndjson": nil,
 		"edges.ndjson":      nil,
 		"meta.json":         []byte(`{"schema_version":2}` + "\n"),
@@ -196,19 +290,8 @@ func TestEnginePullPreV3MissingFilesTolerated(t *testing.T) {
 	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
 	require.NoError(t, err)
 
-	snap, err := eng.Pull(context.Background())
-	require.NoError(t, err)
-	require.NotNil(t, snap)
-
-	snapDB, err := db.Open(snap.Path)
-	require.NoError(t, err)
-	defer snapDB.Close()
-	conn, err := snapDB.Conn(context.Background())
-	require.NoError(t, err)
-	defer snapDB.Put(conn)
-
-	assert.Equal(t, 1, countRows(t, conn, "things"), "pre-v3 thing should import")
-	assert.Equal(t, 0, countRows(t, conn, "changes"), "no changes.ndjson -> no change rows")
+	_, err = eng.Pull(context.Background())
+	assert.ErrorIs(t, err, ErrSchemaTooOld)
 }
 
 func TestEnginePullRefusesNewerSchema(t *testing.T) {
@@ -226,6 +309,41 @@ func TestEnginePullRefusesNewerSchema(t *testing.T) {
 
 	_, err = eng.Pull(context.Background())
 	assert.ErrorIs(t, err, ErrSchemaTooNew)
+}
+
+func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
+	// A current-version snapshot that entirely omits the optional wire files
+	// (changes.ndjson, facets.ndjson) and carries empty properties/edges still
+	// imports cleanly. Guards the optional-file tolerance in Pull, which the
+	// version-refusal rewrite would otherwise leave untested. Uses the live
+	// WireSchemaVersion so it tracks the enum import actually accepts.
+	remote := setupBareRemote(t)
+	meta := fmt.Appendf(nil, `{"schema_version":%d}`+"\n", WireSchemaVersion)
+	writeSyntheticCommit(t, remote, map[string][]byte{
+		"things.ndjson":     []byte(`{"id":"01okA","title":"v4 thing","status":"planned","outcome":"ship","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
+		"properties.ndjson": nil,
+		"edges.ndjson":      nil,
+		// changes.ndjson and facets.ndjson omitted from the tree entirely.
+		"meta.json": meta,
+	})
+
+	gitDir := filepath.Join(t.TempDir(), "engine.git")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
+	require.NoError(t, err)
+
+	snap, err := eng.Pull(context.Background())
+	require.NoError(t, err)
+	require.NotNil(t, snap)
+
+	snapDB, err := db.Open(snap.Path)
+	require.NoError(t, err)
+	defer snapDB.Close()
+	conn, err := snapDB.Conn(context.Background())
+	require.NoError(t, err)
+	defer snapDB.Put(conn)
+
+	assert.Equal(t, 1, countRows(t, conn, "things"), "thing imports despite missing optional files")
+	assert.Equal(t, 0, countRows(t, conn, "changes"), "omitted changes.ndjson -> no change rows")
 }
 
 func countRows(t *testing.T, conn *sqlite.Conn, table string) int {

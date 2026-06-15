@@ -22,13 +22,13 @@ things facets area
 cmp stdout expected-empty.txt
 
 # Populate single-value facet.
-things new --body '{"title":"a1","type":"task","properties":{"area":"sync"}}'
-things new --body '{"title":"a2","type":"task","properties":{"area":"sync"}}'
-things new --body '{"title":"a3","type":"task","properties":{"area":"sync"}}'
-things new --body '{"title":"b1","type":"task","properties":{"area":"cli"}}'
-things new --body '{"title":"b2","type":"task","properties":{"area":"cli"}}'
-things new --body '{"title":"c1","type":"task","properties":{"area":"tui"}}'
-things new --body '{"title":"none","type":"task"}'
+things new --body '{"title":"a1","type":"work","properties":{"area":"sync"}}'
+things new --body '{"title":"a2","type":"work","properties":{"area":"sync"}}'
+things new --body '{"title":"a3","type":"work","properties":{"area":"sync"}}'
+things new --body '{"title":"b1","type":"work","properties":{"area":"cli"}}'
+things new --body '{"title":"b2","type":"work","properties":{"area":"cli"}}'
+things new --body '{"title":"c1","type":"work","properties":{"area":"tui"}}'
+things new --body '{"title":"none","type":"work"}'
 
 # Distribution: sorted count desc, then value asc; unset row last.
 things facets area
@@ -40,9 +40,9 @@ stdout '"key":"area","multi_value":false,"declared_count":3'
 
 # Multi-value facet: each element counted separately.
 # Use caller-supplied scope to avoid relying on auto-populate.
-things new --body '{"title":"m1","type":"task","properties":{"scope":["x","y"]}}'
-things new --body '{"title":"m2","type":"task","properties":{"scope":["x"]}}'
-things new --body '{"title":"m3","type":"task","properties":{"scope":["z"]}}'
+things new --body '{"title":"m1","type":"work","properties":{"scope":["x","y"]}}'
+things new --body '{"title":"m2","type":"work","properties":{"scope":["x"]}}'
+things new --body '{"title":"m3","type":"work","properties":{"scope":["z"]}}'
 
 # Each multi-value element gets its own bucket; thing m1 with ["x","y"]
 # contributes once each. Auto-populated scope on the single-value things

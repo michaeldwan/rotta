@@ -9,11 +9,11 @@ env CLAUDECODE=
 #   └── c (linked third, seq=3000)
 #         └── c1 (linked under c, seq=1000)
 
-things-id PLAN new --body '{"title":"plan","type":"plan"}'
-things-id A new --body '{"title":"a","type":"task"}'
-things-id B new --body '{"title":"b","type":"task"}'
-things-id C new --body '{"title":"c","type":"task"}'
-things-id C1 new --body '{"title":"c1","type":"task"}'
+things-id PLAN new --body '{"title":"plan","type":"work"}'
+things-id A new --body '{"title":"a","type":"work"}'
+things-id B new --body '{"title":"b","type":"work"}'
+things-id C new --body '{"title":"c","type":"work"}'
+things-id C1 new --body '{"title":"c1","type":"work"}'
 
 things link $A $PLAN --body '{"type":"child_of"}'
 things link $B $PLAN --body '{"type":"child_of"}'
@@ -46,7 +46,7 @@ things tree --depth 2 $PLAN
 stdout '"title":"c1"'
 
 # Regression: unlinking child_of must remove the child from the tree.
-things-id D new --body '{"title":"d","type":"task"}'
+things-id D new --body '{"title":"d","type":"work"}'
 things link $D $PLAN --body '{"type":"child_of"}'
 things tree $PLAN
 stdout '"title":"d"'

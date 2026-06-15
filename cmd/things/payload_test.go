@@ -4,10 +4,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/alecthomas/kong"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // withStdin temporarily swaps os.Stdin to a pipe carrying content and a TTY
@@ -16,9 +17,7 @@ func withStdin(t *testing.T, content string) func() {
 	t.Helper()
 	orig := os.Stdin
 	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	os.Stdin = r
 	go func() {
 		_, _ = w.Write([]byte(content))
@@ -38,9 +37,7 @@ func TestPayloadAfterApply(t *testing.T) {
 
 	dir := t.TempDir()
 	filePath := filepath.Join(dir, "p.json")
-	if err := os.WriteFile(filePath, []byte(`{"k":"v"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filePath, []byte(`{"k":"v"}`), 0o644))
 
 	tests := []struct {
 		name    string
@@ -62,27 +59,18 @@ func TestPayloadAfterApply(t *testing.T) {
 
 			c := cmd{}
 			parser, err := kong.New(&c)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			_, err = parser.Parse(tc.args)
 			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("err=%v, want substring %q", err, tc.wantErr)
-				}
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
 				return
 			}
-			if err != nil {
-				t.Fatalf("parse: %v", err)
-			}
-			if c.Reader == nil {
-				t.Fatal("Reader nil after AfterApply")
-			}
+			require.NoError(t, err, "parse")
+			require.NotNil(t, c.Reader, "Reader nil after AfterApply")
 			defer c.Reader.Close()
 			got, _ := io.ReadAll(c.Reader)
-			if string(got) != tc.want {
-				t.Errorf("body=%q want %q", got, tc.want)
-			}
+			assert.Equal(t, tc.want, string(got))
 		})
 	}
 }

@@ -2,8 +2,8 @@ env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-things-id A new --body '{"title":"a","type":"task"}'
-things-id B new --body '{"title":"b","type":"task"}'
+things-id A new --body '{"title":"a","type":"work"}'
+things-id B new --body '{"title":"b","type":"work"}'
 
 # Invalid edge type: code=validation, field=type.
 ! things link $A $B --body '{"type":"nonsense"}'

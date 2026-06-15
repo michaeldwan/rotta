@@ -1,0 +1,85 @@
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+# --- A full plan tree files in ONE call: plan + children + edges + a status move ---
+stdin plan_tree.json
+exec $THINGS_BIN apply
+# 7 input ops -> 7 NDJSON result lines, real ids substituted.
+stdout '"title":"plan: auth"'
+stdout '"title":"add jwt lib"'
+stdout '"type":"child_of"'
+stdout '"type":"blocks"'
+# The final update result reflects the committed state.
+stdout '"status":"active".*"outcome":"auth shipped"'
+
+# The graph persisted: a forward $ref really wired the child_of edges.
+things-id PLAN list --filter '{"subtype":["plan"]}'
+things show $PLAN
+stdout '"incoming":\{"child_of":\['
+stdout '"subtype":"plan"'
+
+# --- A failing middle op rolls back the entire batch ---
+stdin rollback.json
+! exec $THINGS_BIN apply
+stderr 'op 2 .*type: invalid value'
+stderr '"code":"validation"'
+
+# alpha never landed — the batch was atomic.
+! things show alpha
+! stdout '"title":"alpha"'
+
+# --- Forward-only refs: using a ref before its declaring op names the op ---
+stdin forward_ref.json
+! exec $THINGS_BIN apply
+stderr 'op 1 .*unknown ref'
+stderr 'forward-only'
+
+# --- Unknown op tag names the op and lists the valid set ---
+stdin unknown_op.json
+! exec $THINGS_BIN apply
+stderr 'unknown op.*frobnicate.*must be new, update, link, or unlink'
+
+# --- A re-declared ref is rejected ---
+stdin dup_ref.json
+! exec $THINGS_BIN apply
+stderr 'ref .*dup.* already declared'
+
+# --- Literal ids (not just $refs) work for update targets ---
+things-id STANDALONE new --body '{"title":"standalone","type":"work"}'
+things apply --body '{"op":"update","id":"'$STANDALONE'","title":"renamed standalone"}'
+stdout '"title":"renamed standalone"'
+
+# --- A --message flag is rejected; messages are per-op ---
+! things apply --body '{"op":"new","title":"x","type":"work"}' --message 'whole batch'
+stderr 'apply takes per-op'
+
+# --- Empty input is a missing-payload error ---
+! things apply --body ''
+stderr 'no payload provided'
+
+-- plan_tree.json --
+{"op":"new","ref":"$plan","title":"plan: auth","type":"work","subtype":"plan"}
+{"op":"new","ref":"$c1","title":"add jwt lib","type":"work","status":"planned","outcome":"lib added"}
+{"op":"new","ref":"$c2","title":"wire middleware","type":"work"}
+{"op":"link","source":"$c1","target":"$plan","type":"child_of"}
+{"op":"link","source":"$c2","target":"$plan","type":"child_of"}
+{"op":"link","source":"$c2","target":"$c1","type":"blocks"}
+{"op":"update","id":"$plan","status":"active","outcome":"auth shipped"}
+
+-- rollback.json --
+{"op":"new","ref":"$a","title":"alpha","type":"work"}
+{"op":"new","ref":"$b","title":"beta","type":"bogustype"}
+{"op":"link","source":"$a","target":"$b","type":"child_of"}
+
+-- forward_ref.json --
+{"op":"link","source":"$x","target":"$y","type":"child_of"}
+{"op":"new","ref":"$x","title":"x","type":"work"}
+{"op":"new","ref":"$y","title":"y","type":"work"}
+
+-- unknown_op.json --
+{"op":"frobnicate","title":"nope"}
+
+-- dup_ref.json --
+{"op":"new","ref":"$dup","title":"one","type":"work"}
+{"op":"new","ref":"$dup","title":"two","type":"work"}

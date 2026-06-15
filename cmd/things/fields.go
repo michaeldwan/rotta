@@ -19,6 +19,8 @@ var thingAllowed = fieldselect.AllowSet{
 		"effective_status": true,
 		"type":             true,
 		"subtype":          true,
+		"outcome":          true,
+		"conditions":       true,
 		"created_at":       true,
 		"updated_at":       true,
 		"updated_by":       true,
@@ -74,14 +76,15 @@ func toJSONMap(v any) (map[string]any, error) {
 // first when an agent scans NDJSON. Keys not listed sort alphabetically after.
 var canonicalKeyOrder = []string{
 	"id", "title", "status", "effective_status", "type", "subtype", "body",
+	"outcome", "conditions",
 	"properties", "edges",
 	"created_at", "updated_at", "updated_by",
 	"unblocks", "children",
-	"inherited_context", "siblings",
+	"comments", "inherited_context", "siblings",
 	// log entries
 	"kind", "created_by", "op", "subject_kind",
 	"thing_id", "edge_source_id", "edge_target_id", "edge_type",
-	"message", "note_subtype", "note_status", "note_title", "note_body",
+	"message", "note_type", "note_status", "note_title", "note_body",
 	"diff", "context",
 }
 

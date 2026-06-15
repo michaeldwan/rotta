@@ -2,7 +2,6 @@ package db
 
 import (
 	"encoding/json"
-	"errors"
 	"strconv"
 	"testing"
 
@@ -13,10 +12,14 @@ import (
 
 func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
-	// Default body keeps the thing out of effective_status=unscoped so ready
-	// tests can rely on it being a viable candidate. Tests that care about
-	// unscoped behavior call CreateThing directly.
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeTask, Title: title, Body: title + " body"})
+	// Default to a planned thing with an outcome — the canonical "ready" leaf
+	// under the status-progression model, so ready tests can rely on it being a
+	// viable candidate. Tests that care about observed/blocked behavior set
+	// status explicitly or call CreateThing directly.
+	thing, err := CreateThing(conn, CreateParams{
+		Type: ThingTypeWork, Title: title, Body: title + " body",
+		Status: "planned", Outcome: title + " outcome",
+	})
 	require.NoErrorf(t, err, "CreateThing(%s)", title)
 	return thing
 }
@@ -27,18 +30,12 @@ func TestCreateEdge(t *testing.T) {
 	b := mkThing(t, conn, "b")
 
 	edge, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks", Reason: "needs b first"})
-	if err != nil {
-		t.Fatalf("CreateEdge: %v", err)
-	}
-	if edge.SourceID != a.ID || edge.TargetID != b.ID || edge.Type != "blocks" {
-		t.Errorf("edge = %+v", edge)
-	}
-	if edge.Reason != "needs b first" {
-		t.Errorf("reason = %q", edge.Reason)
-	}
-	if edge.CreatedAt == "" {
-		t.Error("created_at empty")
-	}
+	require.NoError(t, err)
+	assert.Equal(t, a.ID, edge.SourceID)
+	assert.Equal(t, b.ID, edge.TargetID)
+	assert.Equal(t, "blocks", edge.Type)
+	assert.Equal(t, "needs b first", edge.Reason)
+	assert.NotEmpty(t, edge.CreatedAt, "created_at empty")
 }
 
 func TestCreateEdgeInvalidType(t *testing.T) {
@@ -46,46 +43,33 @@ func TestCreateEdgeInvalidType(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
 	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "bogus"})
-	if err == nil {
-		t.Fatal("expected error for invalid edge type")
-	}
+	require.Error(t, err, "expected error for invalid edge type")
 }
 
 func TestCreateEdgeSelfLoop(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	_, err := CreateEdge(conn, a.ID, a.ID, CreateEdgeParams{Type: "relates_to"})
-	if err == nil {
-		t.Fatal("expected error for self-edge")
-	}
+	require.Error(t, err, "expected error for self-edge")
 }
 
 func TestCreateEdgeMissingThing(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	_, err := CreateEdge(conn, a.ID, "does-not-exist", CreateEdgeParams{Type: "blocks"})
-	if err == nil {
-		t.Fatal("expected FK violation")
-	}
+	require.Error(t, err, "expected FK violation")
 }
 
 func TestEdgeCascadeOnThingDelete(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
-	if _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"}); err != nil {
-		t.Fatalf("CreateEdge: %v", err)
-	}
-	if err := Exec(conn, "DELETE FROM things WHERE id = ?", b.ID); err != nil {
-		t.Fatalf("DELETE: %v", err)
-	}
+	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err)
+	require.NoError(t, Exec(conn, "DELETE FROM things WHERE id = ?", b.ID))
 	edges, err := GetEdges(conn, a.ID)
-	if err != nil {
-		t.Fatalf("GetEdges: %v", err)
-	}
-	if edges != nil {
-		t.Errorf("expected no edges after cascade; got %+v", edges)
-	}
+	require.NoError(t, err)
+	assert.Nil(t, edges, "expected no edges after cascade")
 }
 
 func TestCycleRejectChildOf(t *testing.T) {
@@ -94,41 +78,32 @@ func TestCycleRejectChildOf(t *testing.T) {
 	b := mkThing(t, conn, "b")
 	c := mkThing(t, conn, "c")
 
-	if _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
-		t.Fatalf("a child_of b: %v", err)
-	}
-	if _, err := CreateEdge(conn, b.ID, c.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
-		t.Fatalf("b child_of c: %v", err)
-	}
-	_, err := CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "child_of"})
-	if err == nil {
-		t.Fatal("expected cycle rejection")
-	}
+	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err, "a child_of b")
+	_, err = CreateEdge(conn, b.ID, c.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err, "b child_of c")
+	_, err = CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "child_of"})
+	require.Error(t, err, "expected cycle rejection")
 }
 
 func TestCycleRejectBlocks(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
-	if _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"}); err != nil {
-		t.Fatalf("a blocks b: %v", err)
-	}
-	_, err := CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
-	if err == nil {
-		t.Fatal("expected cycle rejection for blocks")
-	}
+	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err, "a blocks b")
+	_, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	require.Error(t, err, "expected cycle rejection for blocks")
 }
 
 func TestCycleAllowedRelatesTo(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
-	if _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "relates_to"}); err != nil {
-		t.Fatalf("a relates_to b: %v", err)
-	}
-	if _, err := CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "relates_to"}); err != nil {
-		t.Fatalf("b relates_to a: %v", err)
-	}
+	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "relates_to"})
+	require.NoError(t, err, "a relates_to b")
+	_, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "relates_to"})
+	require.NoError(t, err, "b relates_to a")
 }
 
 func TestSeqAutoAssigned(t *testing.T) {
@@ -139,21 +114,16 @@ func TestSeqAutoAssigned(t *testing.T) {
 	c3 := mkThing(t, conn, "c3")
 
 	for _, c := range []string{c1.ID, c2.ID, c3.ID} {
-		if _, err := CreateEdge(conn, c, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
-			t.Fatalf("link %s: %v", c, err)
-		}
+		_, err := CreateEdge(conn, c, parent.ID, CreateEdgeParams{Type: "child_of"})
+		require.NoErrorf(t, err, "link %s", c)
 	}
 
 	check := func(thingID string, want int) {
 		t.Helper()
 		props, _ := GetProperties(conn, thingID)
 		got, err := strconv.Atoi(string(props["seq"]))
-		if err != nil {
-			t.Fatalf("seq for %s = %s: %v", thingID, props["seq"], err)
-		}
-		if got != want {
-			t.Errorf("%s seq = %d, want %d", thingID, got, want)
-		}
+		require.NoErrorf(t, err, "seq for %s = %s", thingID, props["seq"])
+		assert.Equalf(t, want, got, "%s seq", thingID)
 	}
 	check(c1.ID, 1000)
 	check(c2.ID, 2000)
@@ -165,16 +135,11 @@ func TestSeqNotClobbered(t *testing.T) {
 	parent := mkThing(t, conn, "p")
 	child := mkThing(t, conn, "c")
 
-	if err := SetProperty(conn, child.ID, "seq", json.RawMessage("42")); err != nil {
-		t.Fatalf("SetProperty: %v", err)
-	}
-	if _, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
-		t.Fatalf("CreateEdge: %v", err)
-	}
+	require.NoError(t, SetProperty(conn, child.ID, "seq", json.RawMessage("42")))
+	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
 	props, _ := GetProperties(conn, child.ID)
-	if string(props["seq"]) != "42" {
-		t.Errorf("seq = %s, want 42", props["seq"])
-	}
+	assert.Equal(t, "42", string(props["seq"]))
 }
 
 func TestGetChildrenOrdering(t *testing.T) {
@@ -189,23 +154,16 @@ func TestGetChildrenOrdering(t *testing.T) {
 	_ = SetProperty(conn, c3.ID, "seq", json.RawMessage("100"))
 
 	for _, c := range []string{c1.ID, c2.ID, c3.ID} {
-		if _, err := CreateEdge(conn, c, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
-			t.Fatalf("link: %v", err)
-		}
+		_, err := CreateEdge(conn, c, parent.ID, CreateEdgeParams{Type: "child_of"})
+		require.NoError(t, err, "link")
 	}
 
 	got, err := GetChildren(conn, parent.ID)
-	if err != nil {
-		t.Fatalf("GetChildren: %v", err)
-	}
-	if len(got) != 3 {
-		t.Fatalf("got %d children, want 3", len(got))
-	}
+	require.NoError(t, err)
+	require.Len(t, got, 3)
 	want := []string{c3.ID, c1.ID, c2.ID}
 	for i, w := range want {
-		if got[i].ID != w {
-			t.Errorf("child[%d] = %s, want %s", i, got[i].ID, w)
-		}
+		assert.Equalf(t, w, got[i].ID, "child[%d]", i)
 	}
 }
 
@@ -215,27 +173,17 @@ func TestGetChildrenExcludesDeletedEdges(t *testing.T) {
 	c1 := mkThing(t, conn, "c1")
 	c2 := mkThing(t, conn, "c2")
 
-	if _, err := CreateEdge(conn, c1.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
-		t.Fatalf("link c1: %v", err)
-	}
-	if _, err := CreateEdge(conn, c2.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
-		t.Fatalf("link c2: %v", err)
-	}
-	if _, err := DeleteEdge(conn, c1.ID, parent.ID, "child_of", ""); err != nil {
-		t.Fatalf("unlink c1: %v", err)
-	}
+	_, err := CreateEdge(conn, c1.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err, "link c1")
+	_, err = CreateEdge(conn, c2.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err, "link c2")
+	_, err = DeleteEdge(conn, c1.ID, parent.ID, "child_of", "")
+	require.NoError(t, err, "unlink c1")
 
 	got, err := GetChildren(conn, parent.ID)
-	if err != nil {
-		t.Fatalf("GetChildren: %v", err)
-	}
-	if len(got) != 1 || got[0].ID != c2.ID {
-		ids := make([]string, len(got))
-		for i, g := range got {
-			ids[i] = g.ID
-		}
-		t.Errorf("children = %v, want [%s]", ids, c2.ID)
-	}
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, c2.ID, got[0].ID)
 }
 
 func TestGetEdgesGrouping(t *testing.T) {
@@ -249,21 +197,24 @@ func TestGetEdgesGrouping(t *testing.T) {
 	_, _ = CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "relates_to"})
 
 	edges, err := GetEdges(conn, a.ID)
-	if err != nil {
-		t.Fatalf("GetEdges: %v", err)
-	}
-	if edges == nil {
-		t.Fatal("expected edges, got nil")
-	}
-	if got := edges.Outgoing["child_of"]; len(got) != 1 || got[0].ID != b.ID || got[0].Title != "b" || got[0].Status != "open" {
-		t.Errorf("outgoing child_of = %+v", got)
-	}
-	if got := edges.Outgoing["blocks"]; len(got) != 1 || got[0].ID != c.ID || got[0].Title != "c" {
-		t.Errorf("outgoing blocks = %+v", got)
-	}
-	if got := edges.Incoming["relates_to"]; len(got) != 1 || got[0].ID != c.ID || got[0].Title != "c" {
-		t.Errorf("incoming relates_to = %+v", got)
-	}
+	require.NoError(t, err)
+	require.NotNil(t, edges, "expected edges, got nil")
+
+	gotChildOf := edges.Outgoing["child_of"]
+	require.Len(t, gotChildOf, 1, "outgoing child_of")
+	assert.Equal(t, b.ID, gotChildOf[0].ID, "outgoing child_of")
+	assert.Equal(t, "b", gotChildOf[0].Title, "outgoing child_of")
+	assert.Equal(t, "planned", gotChildOf[0].Status, "outgoing child_of")
+
+	gotBlocks := edges.Outgoing["blocks"]
+	require.Len(t, gotBlocks, 1, "outgoing blocks")
+	assert.Equal(t, c.ID, gotBlocks[0].ID, "outgoing blocks")
+	assert.Equal(t, "c", gotBlocks[0].Title, "outgoing blocks")
+
+	gotRelates := edges.Incoming["relates_to"]
+	require.Len(t, gotRelates, 1, "incoming relates_to")
+	assert.Equal(t, c.ID, gotRelates[0].ID, "incoming relates_to")
+	assert.Equal(t, "c", gotRelates[0].Title, "incoming relates_to")
 }
 
 func TestDeleteEdge(t *testing.T) {
@@ -273,24 +224,16 @@ func TestDeleteEdge(t *testing.T) {
 	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 
 	edge, err := DeleteEdge(conn, a.ID, b.ID, "blocks", "")
-	if err != nil {
-		t.Fatalf("DeleteEdge: %v", err)
-	}
-	if edge.SourceID != a.ID || edge.TargetID != b.ID || edge.Type != "blocks" {
-		t.Errorf("returned edge = %+v, want source=%s target=%s type=blocks", edge, a.ID, b.ID)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, a.ID, edge.SourceID)
+	assert.Equal(t, b.ID, edge.TargetID)
+	assert.Equal(t, "blocks", edge.Type)
 	edges, _ := GetEdges(conn, a.ID)
-	if edges != nil {
-		t.Errorf("expected no edges, got %+v", edges)
-	}
+	assert.Nil(t, edges, "expected no edges")
 	_, err = DeleteEdge(conn, a.ID, b.ID, "blocks", "")
-	if err == nil {
-		t.Error("delete absent edge: expected error, got nil")
-	}
+	assert.Error(t, err, "delete absent edge: expected error, got nil")
 	var enfe *EdgeNotFoundError
-	if !errors.As(err, &enfe) {
-		t.Errorf("expected EdgeNotFoundError, got %T: %v", err, err)
-	}
+	assert.ErrorAs(t, err, &enfe)
 }
 
 func TestGetThingPopulatesEdges(t *testing.T) {
@@ -300,19 +243,16 @@ func TestGetThingPopulatesEdges(t *testing.T) {
 	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 
 	got, err := GetThing(conn, a.ID)
-	if err != nil {
-		t.Fatalf("GetThing: %v", err)
-	}
-	if got.Edges == nil || len(got.Edges.Outgoing["blocks"]) != 1 {
-		t.Errorf("edges not populated: %+v", got.Edges)
-	}
+	require.NoError(t, err)
+	require.NotNil(t, got.Edges, "edges not populated")
+	assert.Len(t, got.Edges.Outgoing["blocks"], 1, "edges not populated")
 }
 
 func TestAddressesEdgeSurfacing(t *testing.T) {
 	_, conn := connForTest(t)
-	plan, err := CreateThing(conn, CreateParams{Type: ThingTypePlan, Title: "plan"})
+	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "plan"})
 	require.NoError(t, err)
-	issue, err := CreateThing(conn, CreateParams{Type: ThingTypeIssue, Title: "issue"})
+	issue, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "issue"})
 	require.NoError(t, err)
 
 	_, err = CreateEdge(conn, plan.ID, issue.ID, CreateEdgeParams{Type: "addresses"})
@@ -338,6 +278,32 @@ func TestAddressesEdgeSurfacing(t *testing.T) {
 	planEdges, err = GetEdges(conn, plan.ID)
 	require.NoError(t, err)
 	assert.Nil(t, planEdges)
+}
+
+func TestContributesToEdgeSurfacing(t *testing.T) {
+	_, conn := connForTest(t)
+	milestone, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "milestone"})
+	require.NoError(t, err)
+	task, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "task"})
+	require.NoError(t, err)
+
+	_, err = CreateEdge(conn, task.ID, milestone.ID, CreateEdgeParams{Type: "contributes_to"})
+	require.NoError(t, err)
+
+	taskEdges, err := GetEdges(conn, task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, taskEdges)
+	out := taskEdges.Outgoing["contributes_to"]
+	require.Len(t, out, 1)
+	assert.Equal(t, milestone.ID, out[0].ID)
+
+	milestoneEdges, err := GetEdges(conn, milestone.ID)
+	require.NoError(t, err)
+	require.NotNil(t, milestoneEdges)
+	assert.Empty(t, milestoneEdges.Incoming["contributes_to"], "incoming key should use inverse name")
+	in := milestoneEdges.Incoming["contributors"]
+	require.Len(t, in, 1)
+	assert.Equal(t, task.ID, in[0].ID)
 }
 
 func TestAddressesIsNotCycleChecked(t *testing.T) {
@@ -369,12 +335,8 @@ func TestListThingsLeavesEdgesNil(t *testing.T) {
 	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 
 	got, err := ListThings(conn, ListParams{})
-	if err != nil {
-		t.Fatalf("ListThings: %v", err)
-	}
+	require.NoError(t, err)
 	for _, th := range got {
-		if th.Edges != nil {
-			t.Errorf("list thing %s has edges populated: %+v", th.ID, th.Edges)
-		}
+		assert.Nilf(t, th.Edges, "list thing %s has edges populated", th.ID)
 	}
 }

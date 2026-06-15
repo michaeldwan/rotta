@@ -3,10 +3,10 @@ env AI_AGENT=
 env CLAUDECODE=
 
 # plan body inherits to children of children.
-things-id PLAN new --body '{"title":"plan: auth","body":"the canonical plan body","type":"plan"}'
-things-id A new --body '{"title":"add jwt lib","type":"task"}'
-things-id B new --body '{"title":"migrate sessions","type":"task"}'
-things-id SUB new --body '{"title":"backfill table","type":"task"}'
+things-id PLAN new --body '{"title":"plan: auth","body":"the canonical plan body","type":"work"}'
+things-id A new --body '{"title":"add jwt lib","type":"work"}'
+things-id B new --body '{"title":"migrate sessions","type":"work"}'
+things-id SUB new --body '{"title":"backfill table","type":"work"}'
 
 things link $A $PLAN --body '{"type":"child_of"}'
 things link $B $PLAN --body '{"type":"child_of"}'
@@ -29,7 +29,7 @@ things show $PLAN
 ! stdout '"siblings"'
 
 # relates_to does NOT inherit.
-things-id T new --body '{"title":"tangential","type":"task"}'
+things-id T new --body '{"title":"tangential","type":"work"}'
 things link $T $PLAN --body '{"type":"relates_to"}'
 things show $T
 ! stdout '"inherited_context"'

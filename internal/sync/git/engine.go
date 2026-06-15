@@ -28,8 +28,9 @@ type Config struct {
 	// tree.
 	GitDir string
 
-	// SchemaVersion is the local binary's known schema version (default 3).
-	// Used to refuse pulls from a newer remote.
+	// SchemaVersion is the local binary's known schema version (default
+	// WireSchemaVersion). Used to refuse pulls from a remote on any other
+	// version — newer or older.
 	SchemaVersion int
 }
 
@@ -52,7 +53,7 @@ type Engine struct {
 // New constructs an Engine. Initializes the bare repo if not present.
 func New(cfg Config, state State, actorID string) (*Engine, error) {
 	if cfg.SchemaVersion == 0 {
-		cfg.SchemaVersion = 3
+		cfg.SchemaVersion = WireSchemaVersion
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.GitDir), 0o755); err != nil {
 		return nil, fmt.Errorf("git engine: parent dir: %w", err)
@@ -118,11 +119,12 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 		{"properties.ndjson", &files.Properties, false},
 		{"edges.ndjson", &files.Edges, false},
 		{"meta.json", &files.Meta, false},
-		// changes.ndjson and facets.ndjson are absent from pre-v3 snapshots.
-		// Missing files are tolerated; schema-version gating handles the
-		// other direction (newer remote → refuse).
+		// changes.ndjson, facets.ndjson, comments.ndjson are absent from older
+		// snapshots (pre-v3 / pre-v7). Missing files are tolerated; schema-version
+		// gating handles the other direction (newer remote → refuse).
 		{"changes.ndjson", &files.Changes, true},
 		{"facets.ndjson", &files.Facets, true},
+		{"comments.ndjson", &files.Comments, true},
 	} {
 		data, gerr := runGitOutBytes(e.cfg.GitDir, "show", commitSHA+":"+p.name)
 		if gerr != nil {
@@ -170,38 +172,10 @@ func (e *Engine) Push(ctx context.Context, s *engine.Snapshot) error {
 		return fmt.Errorf("push: export: %w", err)
 	}
 
-	// hash each file into the engine's object DB.
-	blobs := map[string]string{}
-	for _, f := range []struct {
-		name string
-		data []byte
-	}{
-		{"things.ndjson", files.Things},
-		{"properties.ndjson", files.Properties},
-		{"edges.ndjson", files.Edges},
-		{"changes.ndjson", files.Changes},
-		{"facets.ndjson", files.Facets},
-		{"meta.json", files.Meta},
-	} {
-		sha, err := hashObject(e.cfg.GitDir, f.data)
-		if err != nil {
-			return fmt.Errorf("push: hash %s: %w", f.name, err)
-		}
-		blobs[f.name] = sha
-	}
-
-	// Build tree.
-	var tree bytes.Buffer
-	// Sort for determinism (mktree wants any order, but deterministic input
-	// makes debugging easier).
-	for _, n := range []string{"changes.ndjson", "edges.ndjson", "facets.ndjson", "meta.json", "properties.ndjson", "things.ndjson"} {
-		fmt.Fprintf(&tree, "100644 blob %s\t%s\n", blobs[n], n)
-	}
-	treeSHA, err := runGitInOut(e.cfg.GitDir, tree.Bytes(), "mktree")
+	treeSHA, err := e.hashTree(files)
 	if err != nil {
-		return fmt.Errorf("push: mktree: %w", err)
+		return fmt.Errorf("push: %w", err)
 	}
-	treeSHA = strings.TrimSpace(treeSHA)
 
 	// If we already pushed this exact tree, short-circuit.
 	if e.state.LastCommit != "" {
@@ -211,16 +185,10 @@ func (e *Engine) Push(ctx context.Context, s *engine.Snapshot) error {
 		}
 	}
 
-	msg := e.commitMessage(files)
-	args := []string{"commit-tree", treeSHA}
-	if e.state.LastCommit != "" {
-		args = append(args, "-p", e.state.LastCommit)
-	}
-	commitSHA, err := runGitInOut(e.cfg.GitDir, []byte(msg), args...)
+	commitSHA, err := e.commitTree(treeSHA, e.state.LastCommit, files)
 	if err != nil {
-		return fmt.Errorf("push: commit-tree: %w", err)
+		return fmt.Errorf("push: %w", err)
 	}
-	commitSHA = strings.TrimSpace(commitSHA)
 
 	pushSpec := commitSHA + ":refs/heads/" + e.cfg.Branch
 	if err := runGit(e.cfg.GitDir, "push", e.cfg.Remote, pushSpec); err != nil {
@@ -251,14 +219,129 @@ func (e *Engine) commitMessage(files *Files) string {
 	if host == "" {
 		host = "unknown"
 	}
-	return fmt.Sprintf("sync: snapshot %s from %s@%s (actor %s) — %d things, %d props, %d edges, %d changes, %d facets",
+	return fmt.Sprintf("sync: snapshot %s from %s@%s (actor %s) — %d things, %d props, %d edges, %d comments, %d changes, %d facets",
 		ts, who, host, e.actor,
 		countLines(files.Things), countLines(files.Properties), countLines(files.Edges),
-		countLines(files.Changes), countLines(files.Facets),
+		countLines(files.Comments), countLines(files.Changes), countLines(files.Facets),
 	)
 }
 
 func countLines(b []byte) int { return bytes.Count(b, []byte{'\n'}) }
+
+// hashTree hashes the seven wire files into the engine's object DB and writes a
+// tree object, returning its SHA. The file order is fixed so mktree input is
+// deterministic. Shared by Push and ResetRemote.
+func (e *Engine) hashTree(files *Files) (string, error) {
+	blobs := map[string]string{}
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{
+		{"things.ndjson", files.Things},
+		{"properties.ndjson", files.Properties},
+		{"edges.ndjson", files.Edges},
+		{"comments.ndjson", files.Comments},
+		{"changes.ndjson", files.Changes},
+		{"facets.ndjson", files.Facets},
+		{"meta.json", files.Meta},
+	} {
+		sha, err := hashObject(e.cfg.GitDir, f.data)
+		if err != nil {
+			return "", fmt.Errorf("hash %s: %w", f.name, err)
+		}
+		blobs[f.name] = sha
+	}
+	var tree bytes.Buffer
+	for _, n := range []string{"changes.ndjson", "comments.ndjson", "edges.ndjson", "facets.ndjson", "meta.json", "properties.ndjson", "things.ndjson"} {
+		fmt.Fprintf(&tree, "100644 blob %s\t%s\n", blobs[n], n)
+	}
+	treeSHA, err := runGitInOut(e.cfg.GitDir, tree.Bytes(), "mktree")
+	if err != nil {
+		return "", fmt.Errorf("mktree: %w", err)
+	}
+	return strings.TrimSpace(treeSHA), nil
+}
+
+// commitTree writes a commit object for treeSHA carrying the standard provenance
+// message. parent is the parent commit SHA, or "" for a parentless root commit
+// (used by ResetRemote). Shared by Push and ResetRemote.
+func (e *Engine) commitTree(treeSHA, parent string, files *Files) (string, error) {
+	args := []string{"commit-tree", treeSHA}
+	if parent != "" {
+		args = append(args, "-p", parent)
+	}
+	commitSHA, err := runGitInOut(e.cfg.GitDir, []byte(e.commitMessage(files)), args...)
+	if err != nil {
+		return "", fmt.Errorf("commit-tree: %w", err)
+	}
+	return strings.TrimSpace(commitSHA), nil
+}
+
+// ResetResult reports what ResetRemote published: the new root commit and the
+// per-table row counts that went over the wire. Surfaced to the user so a reset
+// is never silent about how much state it just made authoritative.
+type ResetResult struct {
+	Commit     string
+	Things     int
+	Properties int
+	Edges      int
+	Comments   int
+	Changes    int
+	Facets     int
+}
+
+// ResetRemote republishes the given DB as a fresh, parentless root commit on the
+// sync branch, force-pushing over whatever history the remote holds. It is the
+// deliberate "local is authoritative, overwrite the remote" recovery path for a
+// remote left carrying a payload this binary won't pull (e.g. an older wire
+// format). Unlike Push it does not pull, does not parent on state.LastCommit,
+// and force-pushes. On success state.LastCommit is the new commit, so a
+// subsequent plain Push is a no-op.
+func (e *Engine) ResetRemote(ctx context.Context, s *engine.Snapshot) (*ResetResult, error) {
+	src, err := db.Open(s.Path)
+	if err != nil {
+		return nil, fmt.Errorf("reset-remote: open snapshot: %w", err)
+	}
+	defer src.Close()
+
+	files, err := Export(ctx, src, e.actor, time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
+	if err != nil {
+		return nil, fmt.Errorf("reset-remote: export: %w", err)
+	}
+
+	// Integrity floor: never publish an empty baseline. A reset makes the local
+	// DB the sole source of truth by force; doing that with zero things would
+	// overwrite remote history with nothing — almost always a wrong THINGS_DB or
+	// a broken local DB, not an intentional wipe. Refuse before touching git.
+	things := countLines(files.Things)
+	if things == 0 {
+		return nil, fmt.Errorf("reset-remote: refusing to publish an empty baseline (local DB has 0 things) — check THINGS_DB and the local DB before overwriting the remote")
+	}
+
+	treeSHA, err := e.hashTree(files)
+	if err != nil {
+		return nil, fmt.Errorf("reset-remote: %w", err)
+	}
+	commitSHA, err := e.commitTree(treeSHA, "", files)
+	if err != nil {
+		return nil, fmt.Errorf("reset-remote: %w", err)
+	}
+
+	pushSpec := commitSHA + ":refs/heads/" + e.cfg.Branch
+	if err := runGit(e.cfg.GitDir, "push", "--force", e.cfg.Remote, pushSpec); err != nil {
+		return nil, fmt.Errorf("reset-remote: force push: %w", err)
+	}
+	e.state.LastCommit = commitSHA
+	return &ResetResult{
+		Commit:     commitSHA,
+		Things:     things,
+		Properties: countLines(files.Properties),
+		Edges:      countLines(files.Edges),
+		Comments:   countLines(files.Comments),
+		Changes:    countLines(files.Changes),
+		Facets:     countLines(files.Facets),
+	}, nil
+}
 
 // PushRejectedError is returned when the remote rejects a push as
 // non-fast-forward (another machine pushed concurrently). Callers should
@@ -286,6 +369,14 @@ func IsPushRejected(err error) bool {
 // what this binary knows how to read.
 var ErrSchemaTooNew = errors.New("git engine: remote schema version is newer than this binary supports")
 
+// ErrSchemaTooOld is returned by Pull when the remote's schema_version is older
+// than this binary's. Once a breaking data migration lands (e.g. the status
+// enum at schema 4), an older snapshot carries enum values this binary rejects;
+// importing it would inject dead statuses. We fail loud rather than silently
+// merge incompatible data — forward migration of old snapshots is a separate,
+// not-yet-built capability (see the addressed sync-resiliency issue).
+var ErrSchemaTooOld = errors.New("git engine: remote schema version is older than this binary supports")
+
 func (e *Engine) checkSchemaVersion(metaRaw []byte) error {
 	var m Meta
 	if err := json.Unmarshal(metaRaw, &m); err != nil {
@@ -293,6 +384,9 @@ func (e *Engine) checkSchemaVersion(metaRaw []byte) error {
 	}
 	if m.SchemaVersion > e.cfg.SchemaVersion {
 		return fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooNew, m.SchemaVersion, e.cfg.SchemaVersion)
+	}
+	if m.SchemaVersion < e.cfg.SchemaVersion {
+		return fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooOld, m.SchemaVersion, e.cfg.SchemaVersion)
 	}
 	return nil
 }

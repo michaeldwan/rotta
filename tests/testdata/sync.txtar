@@ -13,7 +13,7 @@ exec git init --bare remote.git
 env XDG_CONFIG_HOME=$WORK/a
 env THINGS_DB=$WORK/a/things.db
 
-things-id T1 new --body '{"title":"From A","type":"plan"}'
+things-id T1 new --body '{"title":"From A","type":"work"}'
 
 things sync setup file://$WORK/remote.git --branch main
 stdout '"setup":"ok"'
@@ -40,7 +40,7 @@ stdout '"setup":"ok"'
 # Verify T1 is visible on machine B with its type intact.
 things show $T1
 stdout '"title":"From A"'
-stdout '"type":"plan"'
+stdout '"type":"work"'
 
 # A's create-change for T1 arrived on B via the changes.ndjson wire file.
 # The audit row appears in `things log`; --fields all surfaces the diff so
@@ -52,7 +52,7 @@ things log $T1 --fields all
 stdout '"new":"From A"'
 
 # --- Mutate on B and sync; A should see the change ---
-things update $T1 --body '{"title":"Updated on B","type":"task"}'
+things update $T1 --body '{"title":"Updated on B","type":"work"}'
 things sync
 stdout '"sync":"ok"'
 
@@ -92,7 +92,7 @@ stdout 'from .*@.* \(actor 01.* things,.* props,.* edges'
 # commit. The legacy `merge` key is gone in favor of `pulled`.
 env XDG_CONFIG_HOME=$WORK/b
 env THINGS_DB=$WORK/b/things.db
-things update $T1 --body '{"title":"Another from B","type":"task"}'
+things update $T1 --body '{"title":"Another from B","type":"work"}'
 things sync
 stdout '"sync":"ok"'
 stdout '"pulled":'
@@ -116,3 +116,77 @@ stdout '"facets":\{"inserted":0,"updated":0,"deleted_marked":0,"unchanged":'
 # pushed:null so the reader can tell push didn't happen.
 things sync
 stdout '"pushed":null'
+
+# --- Reset the remote: force-publish local as a fresh root, discarding history ---
+# The "local is authoritative" recovery path. Still on machine B, whose DB holds
+# the converged state. Before reset the branch is a multi-commit chain; after, a
+# single parentless root carrying the same data.
+exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
+stdout '^3$'
+
+things sync --reset-remote
+stdout '"sync":"reset-remote"'
+# Published counts are surfaced (map keys are JSON-sorted: changes first, things last).
+stdout '"published":\{"changes":'
+stdout '"things":1'
+stdout '"commit":"[0-9a-f]{40}"'
+stdout '"previous_commit":"[0-9a-f]{40}"'
+
+# The branch is now a single parentless commit at the current wire version —
+# prior history is gone, replaced by the fresh root.
+exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
+stdout '^1$'
+exec git --git-dir=$WORK/remote.git show refs/heads/main:meta.json
+stdout '"schema_version": 7'
+
+# A follow-up plain sync is a clean no-op: local already matches the fresh root,
+# and state.LastCommit was reset so the push short-circuits rather than racing.
+things sync
+stdout '"sync":"ok"'
+stdout '"pushed":null'
+
+# The data survived the reset: T1 is still present on the republished baseline.
+things show $T1
+stdout '"title":"Another from B"'
+
+# --- Empty-baseline floor: reset refuses to publish nothing over real history ---
+# A fresh machine C sets up (pulls the baseline), then loses its DB (a wrong
+# THINGS_DB / broken local). Reset must refuse rather than wipe the remote.
+env XDG_CONFIG_HOME=$WORK/c
+env THINGS_DB=$WORK/c/things.db
+things sync setup file://$WORK/remote.git --branch main
+stdout '"setup":"ok"'
+exec rm $WORK/c/things.db
+! things sync --reset-remote
+stderr 'empty baseline'
+
+# Remote is untouched — still the single root B published.
+exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
+stdout '^1$'
+
+# --- Comments round-trip through sync as their own LWW table ---
+# A comment lives in the standalone comments table, not as a things row. Home one
+# on T1 on machine B, push it, and a fresh machine D pulling the baseline must see
+# it under T1's comments[] with its home (thing_id) and provenance intact.
+env XDG_CONFIG_HOME=$WORK/b
+env THINGS_DB=$WORK/b/things.db
+things comment $T1 --body '{"body":"a synced note"}'
+stdout '"thing_id":"'$T1'"'
+things sync
+stdout '"sync":"ok"'
+# The push delta counts the new comment row as inserted against the parent.
+stdout '"comments":\{"inserted":1,'
+
+env XDG_CONFIG_HOME=$WORK/d
+env THINGS_DB=$WORK/d/things.db
+things sync setup file://$WORK/remote.git --branch main
+stdout '"setup":"ok"'
+# The comment arrived via comments.ndjson and surfaces under its home with body
+# and provenance — never as a things row or an edge.
+things show $T1 --fields comments
+stdout 'a synced note'
+stdout '"created_by":'
+things show $T1 --fields edges
+! stdout 'a synced note'
+things list
+! stdout 'a synced note'

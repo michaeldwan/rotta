@@ -38,6 +38,7 @@ type Change struct {
 	EdgeTargetID string          `json:"edge_target_id,omitempty"`
 	EdgeType     string          `json:"edge_type,omitempty"`
 	Actor        string          `json:"actor,omitempty"`
+	Session      string          `json:"session,omitempty"`
 	Op           string          `json:"op"`
 	Diff         json.RawMessage `json:"diff,omitempty"`
 	Message      string          `json:"message,omitempty"`
@@ -45,7 +46,7 @@ type Change struct {
 	CreatedAt    string          `json:"created_at"`
 }
 
-const changeColumns = "id, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type, actor, op, diff, message, context, created_at"
+const changeColumns = "id, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type, actor, session, op, diff, message, context, created_at"
 
 func scanChange(stmt *sqlite.Stmt) Change {
 	return Change{
@@ -56,11 +57,12 @@ func scanChange(stmt *sqlite.Stmt) Change {
 		EdgeTargetID: stmt.ColumnText(4),
 		EdgeType:     stmt.ColumnText(5),
 		Actor:        stmt.ColumnText(6),
-		Op:           stmt.ColumnText(7),
-		Diff:         json.RawMessage(stmt.ColumnText(8)),
-		Message:      stmt.ColumnText(9),
-		Context:      json.RawMessage(stmt.ColumnText(10)),
-		CreatedAt:    FormatMS(stmt.ColumnInt64(11)),
+		Session:      stmt.ColumnText(7),
+		Op:           stmt.ColumnText(8),
+		Diff:         json.RawMessage(stmt.ColumnText(9)),
+		Message:      stmt.ColumnText(10),
+		Context:      json.RawMessage(stmt.ColumnText(11)),
+		CreatedAt:    FormatMS(stmt.ColumnInt64(12)),
 	}
 }
 
@@ -113,6 +115,13 @@ func AppendChange(conn *sqlite.Conn, c Change) error {
 	if c.Actor == "" {
 		c.Actor = provenance.CurrentActor()
 	}
+	// Session is process-uniform like Context, so it's resolved here rather than
+	// threaded through every call site. Empty is a valid value (no signal in the
+	// environment); CurrentSession returns "" in that case and the column keeps
+	// its default.
+	if c.Session == "" {
+		c.Session = provenance.CurrentSession()
+	}
 	var createdMs int64
 	if c.CreatedAt == "" {
 		createdMs = time.Now().UnixMilli()
@@ -135,9 +144,9 @@ func AppendChange(conn *sqlite.Conn, c Change) error {
 	}
 
 	return Exec(conn,
-		"INSERT INTO changes ("+changeColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		"INSERT INTO changes ("+changeColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		c.ID, c.SubjectKind, thingArg, srcArg, tgtArg, typeArg,
-		c.Actor, c.Op, string(diff), c.Message, string(ctx), createdMs,
+		c.Actor, c.Session, c.Op, string(diff), c.Message, string(ctx), createdMs,
 	)
 }
 

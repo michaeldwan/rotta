@@ -2,8 +2,10 @@ package fieldselect
 
 import (
 	"encoding/json"
-	"reflect"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParse(t *testing.T) {
@@ -27,18 +29,13 @@ func TestParse(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			sel, err := Parse(tt.in)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("Parse(%q) err=%v wantErr=%v", tt.in, err, tt.wantErr)
-			}
-			if err != nil {
+			if tt.wantErr {
+				require.Error(t, err, "Parse(%q)", tt.in)
 				return
 			}
-			if sel.All != tt.wantAll {
-				t.Errorf("All=%v want %v", sel.All, tt.wantAll)
-			}
-			if !reflect.DeepEqual(sel.Paths, tt.want) {
-				t.Errorf("Paths=%v want %v", sel.Paths, tt.want)
-			}
+			require.NoError(t, err, "Parse(%q)", tt.in)
+			assert.Equal(t, tt.wantAll, sel.All, "All")
+			assert.Equal(t, tt.want, sel.Paths, "Paths")
 		})
 	}
 }
@@ -48,7 +45,7 @@ func TestProject(t *testing.T) {
 		"id": "abc",
 		"title": "T",
 		"body": "B",
-		"status": "open",
+		"status": "observed",
 		"properties": {"priority": "high", "type": "task", "seq": 100},
 		"edges": {"outgoing": {"child_of": ["xyz"]}}
 	}`)
@@ -69,16 +66,9 @@ func TestProject(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			sel, err := Parse(tt.sel)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			got := sel.Project(src)
-			gotJSON, _ := json.Marshal(got)
-			want := mustJSON(tt.want)
-			wantJSON, _ := json.Marshal(want)
-			if string(gotJSON) != string(wantJSON) {
-				t.Errorf("got %s\nwant %s", gotJSON, wantJSON)
-			}
+			assert.Equal(t, mustJSON(tt.want), got)
 		})
 	}
 }
@@ -87,9 +77,7 @@ func TestProjectAll(t *testing.T) {
 	src := mustJSON(`{"id":"a","title":"t"}`)
 	sel := Selector{All: true}
 	got := sel.Project(src)
-	if !reflect.DeepEqual(got, src) {
-		t.Errorf("All projection must return input unchanged; got %v", got)
-	}
+	assert.Equal(t, src, got, "All projection must return input unchanged")
 }
 
 func TestValidate(t *testing.T) {
@@ -117,12 +105,12 @@ func TestValidate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			sel, err := Parse(tt.in)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			err = sel.Validate(allowed)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("Validate(%q) err=%v wantErr=%v", tt.in, err, tt.wantErr)
+			if tt.wantErr {
+				assert.Error(t, err, "Validate(%q)", tt.in)
+			} else {
+				assert.NoError(t, err, "Validate(%q)", tt.in)
 			}
 		})
 	}
@@ -131,12 +119,10 @@ func TestValidate(t *testing.T) {
 func TestAllowSetWith(t *testing.T) {
 	base := AllowSet{Top: map[string]bool{"id": true}, Prefixes: []string{"properties."}}
 	extended := base.With("unblocks", "children")
-	if !extended.Top["id"] || !extended.Top["unblocks"] || !extended.Top["children"] {
-		t.Errorf("With did not preserve+extend Top: %v", extended.Top)
-	}
-	if base.Top["unblocks"] {
-		t.Error("With mutated base AllowSet")
-	}
+	assert.True(t, extended.Top["id"], "With did not preserve+extend Top: %v", extended.Top)
+	assert.True(t, extended.Top["unblocks"], "With did not preserve+extend Top: %v", extended.Top)
+	assert.True(t, extended.Top["children"], "With did not preserve+extend Top: %v", extended.Top)
+	assert.False(t, base.Top["unblocks"], "With mutated base AllowSet")
 }
 
 func mustJSON(s string) map[string]any {

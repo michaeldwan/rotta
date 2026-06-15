@@ -1,4 +1,4 @@
-# things — design
+# things — architecture
 
 A structured, queryable, syncable replacement for "markdown files in a repo,"
 built for agents and humans working together across machines, projects, and
@@ -113,13 +113,15 @@ Three core tables. Flat. No projects, areas, or hierarchies stored as columns.
 id          ulid, primary key
 title       text
 body        text          -- markdown; merged 3-way on sync conflict
-status      text          -- open | active | verified | done | canceled
+status      text          -- observed | planned | active | submitted | done | canceled
 created_at  timestamp
 updated_at  timestamp
 ```
 
-Status is small and stable. Other lifecycle nuance (deferred, blocked, in
-review) is expressed via properties, not by enlarging the status vocabulary.
+Status is small and stable, and it carries the full progression
+(observed → planned → active → submitted → done, with canceled as an exit).
+Other lifecycle nuance (deferred, blocked, in review) is expressed via edges and
+derivation (`effective_status`), not by enlarging the status vocabulary.
 
 ### `properties`
 
@@ -161,6 +163,36 @@ plan that addresses an issue shows as `outgoing.addresses` on the plan and
 direction reverses the natural reading ("X addresses Y" vs "Y is addressed by
 X"); they're a presentation concern, not a second row in the table.
 
+### `comments`
+
+```
+id          ulid
+thing_id    ulid nullable -- the single home; NULL = floating in scope
+                          -- FK -> things(id) ON DELETE CASCADE
+title       text          -- optional label; a comment's content is its body
+body        text
+scope       text          -- JSON array, mirrors properties.scope
+created_at  timestamp     -- INTEGER epoch-ms, like every other table
+created_by  text          -- provenance, typed columns (not a properties bag)
+session     text
+updated_at  timestamp
+updated_by  text
+deleted_at  timestamp nullable -- retraction tombstone
+```
+
+A comment is a note — helpful context or a stated decision — and a **standalone
+table**, not a `things` row. It has **exactly one home** (`thing_id`), enforced
+by a `REFERENCES things(id) ON DELETE CASCADE` foreign key — a dangling home is
+unrepresentable, and a hard-deleted thing takes its comments with it. So a
+comment can never be a work-relation: no edge carries a comment, which is what
+makes the double-surface and edge-leak bugs of the old polymorphic model
+structurally impossible. `things comment <id>` homes a comment on a thing (one id, or none to
+float); `show` surfaces a thing's own comments under `comments[]` and an
+ancestor's under `inherited_context` (resolved by a `thing_id` lookup walking
+`child_of`, not an edge walk). It syncs as its own last-write-wins table keyed on
+`id`, with `deleted_at` as the retraction tombstone (`comments.ndjson`, wire
+version 7).
+
 ### Derived view
 
 ```
@@ -196,11 +228,12 @@ for queries to use later.
 
 ### Plans are first-class via behavior, not schema
 
-A thing with top-level `type=plan` is treated specially: its body becomes inherited
-context for its `child_of` descendants. An agent working on a child task sees
-the plan's body as background context without restatement. This is the single
-most important workflow primitive in the tool — it dissolves the "every task
-is an island" problem of beads/beans.
+A "plan" is not a type — it's any `work` with children. The container
+relationship is the `child_of` edge, not a type: every ancestor's body becomes
+inherited context for its `child_of` descendants. An agent working on a child
+sees the ancestor bodies as background context without restatement. This is the
+single most important workflow primitive in the tool — it dissolves the "every
+task is an island" problem of beads/beans.
 
 Inheritance is unconditional under `child_of`. Tangential relationships
 (discovered-while, related-but-not-child) use `relates_to` instead. **Rule of
@@ -246,11 +279,11 @@ the same tag format on stdin.
 Example agent-mode `show`:
 
 ```xml
-<thing id="def" type="task" status="active">
+<thing id="def" type="work" status="active">
   <title>Implement OAuth callback</title>
   <body>Wire up /auth/callback to exchange code for token.</body>
   <inherited from="abc">
-    <thing id="abc" type="plan">
+    <thing id="abc" type="work" subtype="plan">
       <title>Auth refactor: session → JWT</title>
       <body>[the plan body]</body>
     </thing>
@@ -310,6 +343,26 @@ Concurrent edits to the same thing are rare in this workflow — the air-gap
 this tool worries about is the work/personal *firewall* (see below), not
 extensive offline time. The user is typically online when working. LWW is
 sufficient; CRDT overhead would be unjustified.
+
+### Cross-schema-version safety
+
+The git wire format carries a `schema_version` in `meta.json` (the live engine's
+value is a hand-maintained constant in `internal/sync/git/codec.go`; the default
+is mirrored in the engine `Config`). It is **not** the migration counter — it
+bumps only when a snapshot becomes semantically incompatible with an off-version
+binary, independent of how many DB migrations have run.
+
+Policy: a pull **refuses any cross-version snapshot** — newer *or* older — with a
+clear error (`ErrSchemaTooNew` / `ErrSchemaTooOld`), naming both versions. A
+newer remote may use wire keys this binary can't read; an older remote carries
+data this binary's validation rejects. The status-enum migration (schema 4) is
+the motivating case: a pre-4 snapshot's `open`/`verified` rows are dead values
+under the new enum, and a merge would silently inject them. Refusing is the
+"fail loud, no silent drops" half of the sync-resiliency goal; **migrating an
+older snapshot forward** on import is the remaining half, not yet built — both
+peers must run the same binary version to sync. Bump `schema_version` in lock-
+step whenever a migration changes stored *values* (not just additive columns,
+which round-trip safely across versions).
 
 ### Backends declared with filters
 
@@ -453,8 +506,8 @@ Start small. Add when earned.
 
 ### Top-level fields (compiled)
 
-- `type` — compiled enum: `issue | plan | task | note`. Set at create as a top-level field; `properties.type` at create is rejected. `list` filters route through the top-level `type` field (`{"type":["plan"]}`).
-- `status` — compiled enum: `open | active | verified | done | canceled`. Terminal transitions (`done`/`canceled`) require a message.
+- `type` — compiled enum, now **`work` only**. A comment is no longer a `things` row (it lives in the standalone `comments` table — see above), so the column is frozen to the single value `work`. `things new` and `apply` op=new accept `type` optionally (defaulting to `work`); `type: "comment"` is rejected with a hint to `things comment` (the one capture surface for a note), as is an `update`-time change to `comment`. `properties.type` at create is rejected, and the old `issue|plan|task|note` values get a migration hint. `list` filters route through the top-level `type` field (`{"type":["work"]}`).
+- `status` — compiled enum: `observed | planned | active | submitted | done | canceled`. Two gates: advancing to any post-`observed` status (`planned`/`active`/`submitted`) requires a non-empty `outcome`; terminal transitions (`done`/`canceled`) require a message.
 
 ### Property keys (built-in)
 
@@ -467,12 +520,7 @@ Start small. Add when earned.
 
 ### Subtype
 
-`subtype` is a sparse top-level column on `things`, validated against a compiled per-type allowlist:
-
-- `note` requires one of `question | decision`. `question` follows `open → verified → done`; `decision` is created at `done` with a message.
-- `issue`, `plan`, `task` have an empty allowlist — `subtype` must be `NULL`.
-
-New top-level types can declare their own allowlist as a one-line addition (`subtypesByType[ThingTypeIssue] = []string{...}`) without a migration.
+`subtype` is a sparse top-level column on `things` — a free-form reading aid (`issue`, `plan`, `bug`, `idea`, `milestone`, `question`, …) carried only by `type=work`. It has **zero system behavior** (behavior comes from status and edges), so there is no allowlist: any non-blank string is accepted. The record type — `comment` — carries no subtype; its identity is the top-level type. A `question` is just `work` with `subtype=question` (outcome "answer recorded") whose openness, as an open child, blocks its parent's readiness.
 
 ### Edge types
 
@@ -485,14 +533,19 @@ New top-level types can declare their own allowlist as a one-line addition (`sub
 
 ### Status values
 
-`open` → `active` → `verified` → `done` (or `canceled` from anywhere).
-`verified` is the acceptance step: the doer believes the work is complete and
-is asking for confirmation; `done` means landed.
+`observed` → `planned` → `active` → `submitted` → `done` (or `canceled` from
+anywhere). `observed` is "noticed, no commitment" — evidence that never declares
+an outcome lives here permanently and never becomes pickable. `planned` is where
+an outcome is declared (the observed → planned transition *is* the planning
+step). `submitted` is the acceptance step: the doer believes the work is
+complete against the stated outcome and is asking for confirmation; `done` means
+landed.
 
 ### Things explicitly NOT in vocabulary
 
-- `epic`, `milestone`, `sprint`, `story`, `bug`, `feature` — express via `type`
-  property if useful; don't bake into the tool until usage demands.
+- `epic`, `milestone`, `sprint`, `story`, `bug`, `feature` — express via the
+  free-form `subtype` reading aid if useful (`type` is a compiled enum, now
+  `work`-only); don't bake into the tool until usage demands.
 - `assignee`, `reviewer`, `priority levels beyond 3` — not v1.
 - `due_date`, `scheduled`, `today` — not v1; defer until needed.
 

@@ -3,7 +3,16 @@
 ## What this is
 
 A structured, queryable, syncable task system for agents and humans.
-See `DESIGN.md` for the full design. Things have a compiled top-level `type` (`issue | plan | task | note`). Plans live in `things` as `type=plan` rows — list with `things list --filter '{"type":["plan"]}'`.
+See `ARCHITECTURE.md` for the full design and `MODEL.md` for the settled model. A `things` row is always `work` (the compiled top-level `type` is `work`-only); behavior comes from status and edges, not type. A comment is the other noun, but it is *not* a `things` row — it lives in the standalone `comments` table with one home (`thing_id`), captured via `things comment`. A plan is just `work` with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
+
+## Philosophy: the DB is a scratchpad, not an archive
+
+`things` is a scratchpad for getting work done. **Source and docs are the artifact.** When work lands terminal (`done`/`canceled`), the durable signal — design rationale, the "why we chose X over Y," the "why we rejected Z" — belongs in source, docs (`MODEL.md`, `ARCHITECTURE.md`, `docs/`), and commit messages, not as sediment in the task DB. A shipped plan's artifact is the code it produced; a canceled plan's artifact, if any, is a line in a decisions doc. The record itself is ephemeral once its durable signal has landed.
+
+Consequences:
+- **Terminal records are purgeable.** Don't treat the DB as the permanent ledger of everything ever considered. `git log` is the audit trail of *doing*; docs are the record of *deciding*. The DB holds *active* work.
+- **Extract before you purge.** Before clearing terminal records, promote any decision rationale that has no durable home (often the "why-not" on a superseded plan) into docs — then delete. This mirrors the triage rule for draining comments off shipped work (`things prime triage`): promote to durable home, then prune.
+- **If a decision is worth remembering, it lives in a doc** — not as a canceled ticket you have to `--filter` for.
 
 ## Tooling
 
@@ -14,6 +23,8 @@ See `DESIGN.md` for the full design. Things have a compiled top-level `type` (`i
 ## Running
 
 Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` against the latest source — no build step, always current.
+
+**Never test against the live DB.** Bare `things` reads/writes the real store at `$THINGS_DB` (default `~/.config/things/things.db`), which is *this project's actual backlog* and syncs to a remote. Manual experiments, scratch records, repro steps, and "let me just try the command" all belong in a throwaway DB — every such invocation must set `THINGS_DB` to a temp path, e.g. `THINGS_DB=$(mktemp -d)/t.db things new ...`. Test records in the live store are not free to undo: a `things` row has no tombstone, so a hard delete is re-inserted from the sync remote on the next pull (see `internal/db/merge.go` `mergeThings`). The only sync-safe purge rewrites local *and* remote together — expensive, manual, ruthless. Don't create the mess: isolate the DB.
 
 ## Code style
 
@@ -41,11 +52,11 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 ## Working from a ticket
 
 - **Find work** with `things ready` — it lists `effective_status=ready` roots with at least one actionable descendant, with an `unblocks` count per item. No ranking is imposed; you pick based on context and judgment.
-- **`effective_status`** is a derived field on `show`/`list`: `ready`, `blocked` (unfinished `blocks` predecessors), `unscoped` (open with empty body), or mirrors raw status otherwise. Use it instead of re-deriving from `status`.
+- **`effective_status`** is a derived field on `show`/`list`/`ready`: `ready` (work, status `planned`/`active`, with an outcome, no unfinished `blocks` predecessor, no open `child_of` child, not a done-eligible container), `blocked` (unfinished `blocks` predecessor or open child), `done_eligible` (a `planned`/`active` container with ≥1 `contributes_to` contributor, all terminal — a human lands it), `addressed` (evidence whose addressing work all landed `done`), or mirrors raw status otherwise (`observed`, `submitted`, `done`, `canceled`). Use it instead of re-deriving from `status`.
 - **The ticket is the spec.** Read the full body before starting (`things show <id>`). If anything's ambiguous, that's a spec bug — flag it and update the ticket. Don't relitigate the design in chat, and don't guess.
-- **Landing terminal status (`done`/`canceled`) requires `--message` or `"message"` in the payload** — on update and on direct create (e.g. decision notes).
-- **`things log <id>`** returns chronological audit (`create`/`update`/`link`/`unlink` events) plus linked notes (`type=note` things attached via `addresses`/`child_of`/`relates_to`). Reach for it when reconstructing why a thing is in its current state.
-- **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references — AGENTS.md, DESIGN.md, tests. Plan bodies live in `things` (`type=plan`) and may also reference command surfaces — search them via `things list` + `things show` if the change is broad.
+- **Landing work at terminal status (`done`/`canceled`) requires `--message` or `"message"` in the payload** — on the update transition and on a direct create at terminal status. (Comments don't take a message: `things comment` captures a note in one call, no status reasoning.)
+- **`things log <id>`** returns chronological audit (`create`/`update`/`link`/`unlink` events) plus the comments homed on the thing (the note rows whose `thing_id` is this thing). Reach for it when reconstructing why a thing is in its current state.
+- **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references — AGENTS.md, ARCHITECTURE.md, tests. Plan bodies live in `things` (`type=work subtype=plan`) and may also reference command surfaces — search them via `things list` + `things show` if the change is broad.
 - **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary. New behavior gets a script. Edge cases the ticket calls out get explicit coverage.
 
 ## Dogfooding — this tool manages its own work
@@ -81,6 +92,8 @@ Filing observations directly in `things` today costs heredoc-quoted JSON plus a 
 
 Separating capture from extraction also forces synthesis. Most "bugs" filed mid-flow are noisier and narrower than the same observation re-read 30 minutes later alongside two related ones. Extraction is where prioritization actually happens.
 
+**The capture-convergence test** (MODEL.md, "Call economics"): the journal exists because capture costs more than one call. When capture is genuinely one call — `things new` with the minimal required surface, or `things comment` for a process noticing — `JOURNAL.md` retires into comments and this split collapses. If markdown still wins on price after capture is one call, that is the product verdict, not a discipline failure. Watch for it: the day journaling stops feeling cheaper than `things`, say so (in the journal).
+
 ### The reinforcement-signal rule
 
 A bug log alone biases the project toward removing pain and away from understanding what is already working. **Capture wins in the journal as deliberately as friction.** The signal is in the *contrast*: "this would have been 4 calls without X" is actionable; "this was nice" is not. When refactoring, scan the journal before changing surface area.
@@ -109,7 +122,7 @@ A bug report and the implementation that fixes it are **two different artifacts*
 
 When a report grows into a real design, do **not** overwrite the report's title/body with the spec. That erases the evidence that justified the priority and leaves no record of how the design relates to the original complaint. Instead:
 
-1. Leave the report in place (file it as `type=issue`). Optionally append a short `## Status (YYYY-MM-DD)` block at the bottom linking forward.
+1. Leave the report in place (file it as `type=work subtype=issue`). Optionally append a short `## Status (YYYY-MM-DD)` block at the bottom linking forward.
 2. File a new plan/task whose title describes the *fix*, not the *problem*.
 3. Use an `addresses` edge from the new plan → the issue. Reads as "Plan X addresses Issue Y." On the issue, the inverse surfaces as `addressed_by`.
 4. Hang implementation work off the plan (`child_of`), not the issue.

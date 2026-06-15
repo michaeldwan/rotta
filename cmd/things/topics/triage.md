@@ -1,0 +1,22 @@
+TRIAGE — "what's the state of everything?"
+
+Triage is gardening the pile, not setting direction. "What matters next" is human judgment
+that ends in planning; triage keeps the substrate honest so that judgment has clean inputs.
+The human surface is one prompt: "let's triage."
+
+PROCESS THE PILE:
+  - NEW OBSERVATIONS (`status=observed`, no commitment): each becomes `planned` (declare an
+    outcome — the observed→planned step IS planning) or `canceled` (with a message). Nothing
+    stays an undecided observation forever.
+  - ESCALATIONS: accept the ones agents bounced up; route each to planning or close it.
+  - DRAIN COMMENTS off shipped work. A comment whose content is project-wide — a convention,
+    a lesson, a decision that should bind future work — gets promoted to its durable home
+    (AGENTS.md, prime, or a skill) via a ticket, not left buried on a closed thing. Then
+    prune the consumed and the stale: data does not live forever, and a pile of dead comments
+    is noise.
+  - SHARPEN BACKFILLED OUTCOMES: work that landed with a vague or after-the-fact outcome gets
+    its outcome tightened, so the audit trail means something.
+
+Triage ENDS by asking "what's next?" — which is a planning question, so it loops back to
+`things prime planning`. Triage never sets direction itself; it hands a clean board to the
+human who does.

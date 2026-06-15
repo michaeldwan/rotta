@@ -7,7 +7,7 @@
 
 # Literal --body plus piped stdin = two sources → error.
 stdin payload.json
-! exec $THINGS_BIN new --body '{"title":"x","type":"task"}'
+! exec $THINGS_BIN new --body '{"title":"x","type":"work"}'
 stderr 'pick one source'
 
 # No --body, no piped data → missing-payload error names every input form.

@@ -4,13 +4,15 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/michaeldwan/things/internal/db"
 )
 
 func mkNode(id, title string, children ...*db.TreeNode) *db.TreeNode {
 	return &db.TreeNode{
-		Thing:    db.Thing{ID: id, Title: title, Status: "open"},
+		Thing:    db.Thing{ID: id, Title: title, Status: "observed"},
 		Children: children,
 	}
 }
@@ -50,14 +52,10 @@ func TestTreeFlattenSimple(t *testing.T) {
 		mkNode("b", "B"),
 	}
 	p := newTree(t, forest)
-	if len(p.rows) != 4 {
-		t.Fatalf("rows=%d, want 4", len(p.rows))
-	}
+	require.Len(t, p.rows, 4)
 	wantIDs := []string{"a", "a1", "a2", "b"}
 	for i, want := range wantIDs {
-		if p.rows[i].thing.ID != want {
-			t.Errorf("row %d = %s, want %s", i, p.rows[i].thing.ID, want)
-		}
+		assert.Equal(t, want, p.rows[i].thing.ID, "row %d", i)
 	}
 }
 
@@ -68,22 +66,14 @@ func TestTreeCursorMovement(t *testing.T) {
 		mkNode("c", "C"),
 	}
 	p := newTree(t, forest)
-	if p.SelectedID() != "a" {
-		t.Fatalf("initial selection = %s, want a", p.SelectedID())
-	}
+	require.Equal(t, "a", p.SelectedID(), "initial selection")
 	p, _ = p.Update(keypress("j"))
-	if p.SelectedID() != "b" {
-		t.Errorf("after j: %s, want b", p.SelectedID())
-	}
+	assert.Equal(t, "b", p.SelectedID(), "after j")
 	p, _ = p.Update(keypress("j"))
 	p, _ = p.Update(keypress("j")) // bottom, no overflow
-	if p.SelectedID() != "c" {
-		t.Errorf("at bottom: %s, want c", p.SelectedID())
-	}
+	assert.Equal(t, "c", p.SelectedID(), "at bottom")
 	p, _ = p.Update(keypress("k"))
-	if p.SelectedID() != "b" {
-		t.Errorf("after k: %s, want b", p.SelectedID())
-	}
+	assert.Equal(t, "b", p.SelectedID(), "after k")
 }
 
 func TestTreeExpandCollapse(t *testing.T) {
@@ -93,19 +83,13 @@ func TestTreeExpandCollapse(t *testing.T) {
 		),
 	}
 	p := newTree(t, forest)
-	if len(p.rows) != 2 {
-		t.Fatalf("initial rows=%d, want 2 (expanded by default)", len(p.rows))
-	}
+	require.Len(t, p.rows, 2, "initial rows (expanded by default)")
 	// Collapse "a".
 	p, _ = p.Update(keypress("h"))
-	if len(p.rows) != 1 {
-		t.Errorf("after h on parent: rows=%d, want 1", len(p.rows))
-	}
+	assert.Len(t, p.rows, 1, "after h on parent")
 	// Expand again with enter.
 	p, _ = p.Update(keypress("enter"))
-	if len(p.rows) != 2 {
-		t.Errorf("after enter: rows=%d, want 2", len(p.rows))
-	}
+	assert.Len(t, p.rows, 2, "after enter")
 }
 
 func TestTreeHAscendsToParent(t *testing.T) {
@@ -116,13 +100,9 @@ func TestTreeHAscendsToParent(t *testing.T) {
 	}
 	p := newTree(t, forest)
 	p, _ = p.Update(keypress("j")) // cursor on a1
-	if p.SelectedID() != "a1" {
-		t.Fatalf("setup: cursor=%s", p.SelectedID())
-	}
+	require.Equal(t, "a1", p.SelectedID(), "setup: cursor")
 	p, _ = p.Update(keypress("h")) // h on leaf ascends to parent
-	if p.SelectedID() != "a" {
-		t.Errorf("after h on leaf: %s, want a", p.SelectedID())
-	}
+	assert.Equal(t, "a", p.SelectedID(), "after h on leaf")
 }
 
 func TestTreePreservesSelectionAcrossRefresh(t *testing.T) {
@@ -131,19 +111,13 @@ func TestTreePreservesSelectionAcrossRefresh(t *testing.T) {
 	}
 	p := newTree(t, forest)
 	p, _ = p.Update(keypress("j"))
-	if p.SelectedID() != "b" {
-		t.Fatalf("setup: %s", p.SelectedID())
-	}
+	require.Equal(t, "b", p.SelectedID(), "setup")
 	// Simulate data refresh: same forest replayed.
 	p.SetForest(forest)
-	if p.SelectedID() != "b" {
-		t.Errorf("selection lost across refresh: %s", p.SelectedID())
-	}
+	assert.Equal(t, "b", p.SelectedID(), "selection lost across refresh")
 	// Now refresh with b removed; selection should fall back to a.
 	p.SetForest([]*db.TreeNode{mkNode("a", "A")})
-	if p.SelectedID() != "a" {
-		t.Errorf("after deletion of selected: %s, want a", p.SelectedID())
-	}
+	assert.Equal(t, "a", p.SelectedID(), "after deletion of selected")
 }
 
 func TestTreeEmitsSelectionChanged(t *testing.T) {
@@ -152,15 +126,9 @@ func TestTreeEmitsSelectionChanged(t *testing.T) {
 	}
 	p := newTree(t, forest)
 	_, cmd := p.Update(keypress("j"))
-	if cmd == nil {
-		t.Fatal("expected SelectionChangedMsg command")
-	}
+	require.NotNil(t, cmd, "expected SelectionChangedMsg command")
 	msg := cmd()
 	sc, ok := msg.(SelectionChangedMsg)
-	if !ok {
-		t.Fatalf("got %T, want SelectionChangedMsg", msg)
-	}
-	if sc.ID != "b" {
-		t.Errorf("emitted ID = %s, want b", sc.ID)
-	}
+	require.True(t, ok, "got %T, want SelectionChangedMsg", msg)
+	assert.Equal(t, "b", sc.ID, "emitted ID")
 }

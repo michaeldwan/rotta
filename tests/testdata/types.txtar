@@ -1,51 +1,81 @@
-# type column is required, top-level only, and enumerated.
+# The create surface is work-only: type is optional and defaults to work; the
+# record type (comment) is not typed into `new` — `things comment` captures a
+# note instead.
 
 env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
 
-# All four enum values are accepted on create.
-things new --body '{"title":"i","type":"issue"}'
-stdout '"type":"issue"'
-things new --body '{"title":"p","type":"plan"}'
-stdout '"type":"plan"'
-things new --body '{"title":"t","type":"task"}'
-stdout '"type":"task"'
-things new --body '{"title":"n","type":"note","subtype":"question"}'
-stdout '"type":"note"'
+# work is accepted on create.
+things new --body '{"title":"w","type":"work"}'
+stdout '"type":"work"'
 
-# Capture IDs for show / update round-trips.
-things-id ISSUE new --body '{"title":"i2","type":"issue"}'
-things-id TASK new --body '{"title":"t2","type":"task"}'
+# Type is optional: an omitted type defaults to work.
+things new --body '{"title":"w-default"}'
+stdout '"type":"work"'
+
+# `things comment` captures a note in the standalone comments table — its body
+# round-trips, and it carries none of a work thing's type/status fields.
+things comment --body '{"body":"a floating note"}'
+stdout '"body":"a floating note"'
+! stdout '"type":'
+! stdout '"status":'
+
+# Capture IDs for show round-trips.
+things-id W1 new --body '{"title":"w2"}'
 
 # show round-trips the type field.
-things show $ISSUE
-stdout '"type":"issue"'
+things show $W1
+stdout '"type":"work"'
 
-# list output includes type for every row.
-things list
-stdout '"type":"issue"'
-stdout '"type":"task"'
+# list returns work things; comments are not things and never appear, even with
+# the status filter widened to every terminal state.
+things list --filter '{"status":["observed","planned","active","submitted","done","canceled"]}'
+stdout '"type":"work"'
+! stdout '"type":"comment"'
 
-# Missing type is rejected with a validation error.
-! things new --body '{"title":"x"}'
+# The record type (comment) is rejected on `new` with a tombstone hint to comment.
+! things new --body '{"title":"c","type":"comment"}'
 stdout '"field":"type"'
-stdout '"message":"required"'
+stdout 'things comment'
+
+# The old record-type names are now plain invalid values.
+! things new --body '{"title":"d","type":"decision"}'
+stdout '"field":"type"'
+stdout 'must be work'
+! things new --body '{"title":"c","type":"commentary"}'
+stdout '"field":"type"'
+stdout 'must be work'
 
 # Invalid type values are rejected.
 ! things new --body '{"title":"x","type":"frob"}'
 stdout '"field":"type"'
-stdout 'must be issue, plan, task, or note'
+stdout 'must be work'
+
+# Legacy type values are rejected with a migration hint.
+! things new --body '{"title":"x","type":"issue"}'
+stdout '"field":"type"'
+stdout 'type collapse'
+stdout 'work'
+! things new --body '{"title":"x","type":"plan"}'
+stdout 'type collapse'
+! things new --body '{"title":"x","type":"task"}'
+stdout 'type collapse'
+! things new --body '{"title":"x","type":"note"}'
+stdout 'type collapse'
 
 # properties.type at create is rejected — top-level is canonical.
-! things new --body '{"title":"x","type":"task","properties":{"type":"task"}}'
+! things new --body '{"title":"x","type":"work","properties":{"type":"work"}}'
 stdout '"field":"properties.type"'
 stdout 'top-level'
 
-# update can change type.
-things update $TASK --body '{"type":"plan"}'
-stdout '"type":"plan"'
+# update cannot turn a thing into a comment: type is work-only, and a comment is
+# captured with `things comment`, not by retyping a thing.
+things-id W2 new --body '{"title":"w3"}'
+! things update $W2 --body '{"type":"comment","status":"done","message":"m"}'
+stdout '"field":"type"'
+stdout 'things comment'
 
 # update rejects an invalid type.
-! things update $TASK --body '{"type":"frob"}'
+! things update $W2 --body '{"type":"frob"}'
 stdout '"field":"type"'

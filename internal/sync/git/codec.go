@@ -1,9 +1,10 @@
 // Package git is the v1 sync engine: git transport with NDJSON wire format.
 //
-// The codec converts between a SQLite DB and six canonical files:
+// The codec converts between a SQLite DB and seven canonical files:
 //
 //	things.ndjson      properties.ndjson      edges.ndjson
-//	changes.ndjson     facets.ndjson          meta.json
+//	comments.ndjson    changes.ndjson         facets.ndjson
+//	meta.json
 //
 // All NDJSON rows are byte-deterministic: sorted by PK, fixed key order per
 // table, ISO8601 ms timestamps, NULL keys omitted, no internal whitespace,
@@ -13,6 +14,8 @@
 // changes.ndjson carries the append-only audit trail; it merges by ID
 // (insert-if-missing, never overwrite). facets.ndjson carries spine-key
 // declarations and merges LWW on key, same rule as properties/edges.
+// comments.ndjson carries the standalone comments table and merges LWW on id
+// with a deleted_at tombstone — same rule as properties, keyed by id.
 package git
 
 import (
@@ -42,19 +45,46 @@ type Meta struct {
 	SchemaVersion int `json:"schema_version"`
 }
 
+// WireSchemaVersion is the one source of truth for the git wire-format version.
+// Export stamps it into meta.json and the engine defaults its Config to it; a
+// pull refuses any remote on a different version (see checkSchemaVersion). Bump
+// it in lockstep whenever a migration changes stored *values* (not just additive
+// columns, which round-trip safely across versions).
+//
+// 4: status enum migrated from open|active|verified to the
+// observed|planned|active|submitted progression (migration 013). The wire keys
+// are unchanged, but the status *values* are not interchangeable with a pre-4
+// binary, so cross-version merges are refused.
+//
+// 5: type taxonomy collapsed from issue|plan|task|note to work|decision|
+// commentary (migration 014). type *values* (and the note→subtype remap) are
+// not interchangeable with a pre-5 binary, so cross-version merges are refused.
+//
+// 6: record types collapsed to a single `comment` — decision|commentary both
+// rewritten to comment (migration 018). type *values* are not interchangeable
+// with a pre-6 binary, so cross-version merges are refused.
+//
+// 7: comments moved out of `things` into a standalone `comments` table
+// (migration 019). A pre-7 binary stores comments as type='comment' things rows
+// that a v7 binary no longer recognizes, and vice versa, so cross-version merges
+// are refused. comments.ndjson is the new synced file.
+const WireSchemaVersion = 7
+
 // rowKey lists fields in the canonical wire order for a table. Lock these in.
+// commentsKeys mirrors the comments-table DDL column order (migration 019).
 var (
-	thingsKeys     = []string{"id", "updated_at", "updated_by", "title", "body", "status", "type", "subtype", "created_at"}
+	thingsKeys     = []string{"id", "updated_at", "updated_by", "title", "body", "status", "type", "subtype", "created_at", "outcome", "conditions"}
 	propertiesKeys = []string{"thing_id", "key", "updated_at", "updated_by", "deleted_at", "deleted_by", "value"}
 	edgesKeys      = []string{"source_id", "target_id", "type", "updated_at", "updated_by", "deleted_at", "deleted_by", "reason", "created_at", "created_by"}
-	changesKeys    = []string{"id", "created_at", "subject_kind", "thing_id", "edge_source_id", "edge_target_id", "edge_type", "actor", "op", "diff", "message", "context"}
+	changesKeys    = []string{"id", "created_at", "subject_kind", "thing_id", "edge_source_id", "edge_target_id", "edge_type", "actor", "session", "op", "diff", "message", "context"}
 	facetsKeys     = []string{"key", "updated_at", "updated_by", "deleted_at", "deleted_by", "multi_value", "auto_populate", "created_at"}
+	commentsKeys   = []string{"id", "thing_id", "title", "body", "scope", "created_at", "created_by", "session", "updated_at", "updated_by", "deleted_at"}
 )
 
 // Files is the in-memory result of an export.
 type Files struct {
-	Things, Properties, Edges, Changes, Facets []byte
-	Meta                                       []byte
+	Things, Properties, Edges, Comments, Changes, Facets []byte
+	Meta                                                 []byte
 }
 
 // Export reads the DB and produces the four wire files. actorID is recorded
@@ -68,7 +98,7 @@ func Export(ctx context.Context, database *db.DB, actorID, exportedAt string) (*
 
 	var f Files
 	if f.Things, err = exportTable(conn,
-		`SELECT id, title, body, status, type, subtype, created_at, updated_at, updated_by FROM things ORDER BY id`,
+		`SELECT id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions FROM things ORDER BY id`,
 		thingsKeys, scanThingsRow); err != nil {
 		return nil, fmt.Errorf("export things: %w", err)
 	}
@@ -82,8 +112,13 @@ func Export(ctx context.Context, database *db.DB, actorID, exportedAt string) (*
 		edgesKeys, scanEdgesRow); err != nil {
 		return nil, fmt.Errorf("export edges: %w", err)
 	}
+	if f.Comments, err = exportTable(conn,
+		`SELECT id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at FROM comments ORDER BY id`,
+		commentsKeys, scanCommentsRow); err != nil {
+		return nil, fmt.Errorf("export comments: %w", err)
+	}
 	if f.Changes, err = exportTable(conn,
-		`SELECT id, created_at, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type, actor, op, diff, message, context FROM changes ORDER BY created_at, id`,
+		`SELECT id, created_at, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type, actor, session, op, diff, message, context FROM changes ORDER BY created_at, id`,
 		changesKeys, scanChangesRow); err != nil {
 		return nil, fmt.Errorf("export changes: %w", err)
 	}
@@ -94,7 +129,7 @@ func Export(ctx context.Context, database *db.DB, actorID, exportedAt string) (*
 	}
 	_ = exportedAt
 	_ = actorID
-	meta := Meta{SchemaVersion: 3}
+	meta := Meta{SchemaVersion: WireSchemaVersion}
 	mb, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return nil, err
@@ -203,6 +238,9 @@ func scanThingsRow(stmt *sqlite.Stmt) map[string]any {
 		"created_at": db.FormatMS(stmt.ColumnInt64(6)),
 		"updated_at": db.FormatMS(stmt.ColumnInt64(7)),
 		"updated_by": stmt.ColumnText(8),
+		// outcome / conditions are nullable: omit-on-wire ↔ NULL, same as subtype.
+		"outcome":    textOrNil(stmt, 9),
+		"conditions": textOrNil(stmt, 10),
 	}
 }
 
@@ -219,6 +257,25 @@ func scanPropertiesRow(stmt *sqlite.Stmt) map[string]any {
 	return row
 }
 
+func scanCommentsRow(stmt *sqlite.Stmt) map[string]any {
+	// created_at/updated_at/deleted_at are INTEGER epoch-ms; ColumnInt64 reads
+	// them so they wire as the same ISO ms strings every other table uses.
+	// thing_id (floating) and deleted_at (live) are nullable.
+	return map[string]any{
+		"id":         stmt.ColumnText(0),
+		"thing_id":   textOrNil(stmt, 1),
+		"title":      stmt.ColumnText(2),
+		"body":       stmt.ColumnText(3),
+		"scope":      json.RawMessage(stmt.ColumnText(4)),
+		"created_at": db.FormatMS(stmt.ColumnInt64(5)),
+		"created_by": stmt.ColumnText(6),
+		"session":    stmt.ColumnText(7),
+		"updated_at": db.FormatMS(stmt.ColumnInt64(8)),
+		"updated_by": stmt.ColumnText(9),
+		"deleted_at": msStringOrNil(stmt, 10),
+	}
+}
+
 func scanChangesRow(stmt *sqlite.Stmt) map[string]any {
 	row := map[string]any{
 		"id":             stmt.ColumnText(0),
@@ -229,11 +286,17 @@ func scanChangesRow(stmt *sqlite.Stmt) map[string]any {
 		"edge_target_id": textOrNil(stmt, 5),
 		"edge_type":      textOrNil(stmt, 6),
 		"actor":          stmt.ColumnText(7),
-		"op":             stmt.ColumnText(8),
-		"diff":           json.RawMessage(stmt.ColumnText(9)),
-		"context":        json.RawMessage(stmt.ColumnText(11)),
+		"op":             stmt.ColumnText(9),
+		"diff":           json.RawMessage(stmt.ColumnText(10)),
+		"context":        json.RawMessage(stmt.ColumnText(12)),
 	}
-	if msg := stmt.ColumnText(10); msg != "" {
+	// session and message are omitted from the wire when empty, keeping the
+	// common no-session / no-message rows compact. strField defaults absent keys
+	// to "" on import.
+	if s := stmt.ColumnText(8); s != "" {
+		row["session"] = s
+	}
+	if msg := stmt.ColumnText(11); msg != "" {
 		row["message"] = msg
 	}
 	return row
@@ -290,6 +353,9 @@ func Import(ctx context.Context, database *db.DB, files *Files) error {
 		}
 		if err := importTable(conn, files.Edges, "edges", edgesKeys, insertEdgeRow); err != nil {
 			return fmt.Errorf("import edges: %w", err)
+		}
+		if err := importTable(conn, files.Comments, "comments", commentsKeys, insertCommentRow); err != nil {
+			return fmt.Errorf("import comments: %w", err)
 		}
 		if err := importTable(conn, files.Changes, "changes", changesKeys, insertChangeRow); err != nil {
 			return fmt.Errorf("import changes: %w", err)
@@ -400,23 +466,30 @@ func insertThingRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	// type defaults to 'task' for rows from a pre-T2 wire format that omits it.
+	// type defaults to 'work' for a row that omits it. In practice every
+	// same-version (schema 5) wire row carries a type, and cross-version pulls
+	// are refused, so this is a belt-and-suspenders fallback to a valid type.
 	thingType := strField(row, "type")
 	if thingType == "" {
-		thingType = db.ThingTypeTask
+		thingType = db.ThingTypeWork
 	}
-	// subtype is nullable: omit-on-wire ↔ NULL in the column.
-	var subtypeArg any
-	if raw, ok := row["subtype"]; ok && string(raw) != "null" {
+	// subtype / outcome / conditions are nullable: omit-on-wire ↔ NULL.
+	nullableText := func(key string) any {
+		raw, ok := row[key]
+		if !ok || string(raw) == "null" {
+			return nil
+		}
 		var s string
 		if err := json.Unmarshal(raw, &s); err == nil && s != "" {
-			subtypeArg = s
+			return s
 		}
+		return nil
 	}
 	return db.Exec(conn,
-		"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		strField(row, "id"), strField(row, "title"), strField(row, "body"),
-		strField(row, "status"), thingType, subtypeArg, createdMs, updatedMs, strField(row, "updated_by"))
+		strField(row, "status"), thingType, nullableText("subtype"), createdMs, updatedMs, strField(row, "updated_by"),
+		nullableText("outcome"), nullableText("conditions"))
 }
 
 func insertPropertyRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {
@@ -458,6 +531,31 @@ func insertEdgeRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {
 		updatedMs, strField(row, "updated_by"), deletedMs, optStrField(row, "deleted_by"))
 }
 
+func insertCommentRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {
+	createdMs, err := msField(row, "created_at")
+	if err != nil {
+		return err
+	}
+	updatedMs, err := msField(row, "updated_at")
+	if err != nil {
+		return err
+	}
+	deletedMs, err := optMSField(row, "deleted_at")
+	if err != nil {
+		return err
+	}
+	scopeRaw := row["scope"]
+	if len(scopeRaw) == 0 {
+		scopeRaw = json.RawMessage(`[]`)
+	}
+	// thing_id is nullable (a floating comment omits it). created_at/updated_at/
+	// deleted_at are INTEGER epoch-ms; binding the int64 stores them directly.
+	return db.Exec(conn,
+		"INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		strField(row, "id"), optStrField(row, "thing_id"), strField(row, "title"), strField(row, "body"), string(scopeRaw),
+		createdMs, strField(row, "created_by"), strField(row, "session"), updatedMs, strField(row, "updated_by"), deletedMs)
+}
+
 func insertChangeRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {
 	createdMs, err := msField(row, "created_at")
 	if err != nil {
@@ -485,11 +583,11 @@ func insertChangeRow(conn *sqlite.Conn, row map[string]json.RawMessage) error {
 	// locally is the same row we already have.
 	return db.Exec(conn,
 		`INSERT INTO changes
-		   (id, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type, actor, op, diff, message, context, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   (id, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type, actor, session, op, diff, message, context, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO NOTHING`,
 		strField(row, "id"), subjectKind, thingArg, srcArg, tgtArg, typeArg,
-		strField(row, "actor"), strField(row, "op"), string(diff),
+		strField(row, "actor"), strField(row, "session"), strField(row, "op"), string(diff),
 		strField(row, "message"), string(ctxRaw), createdMs,
 	)
 }
@@ -545,6 +643,7 @@ func (f *Files) WriteFiles(dir string) error {
 		{"things.ndjson", f.Things},
 		{"properties.ndjson", f.Properties},
 		{"edges.ndjson", f.Edges},
+		{"comments.ndjson", f.Comments},
 		{"changes.ndjson", f.Changes},
 		{"facets.ndjson", f.Facets},
 		{"meta.json", f.Meta},

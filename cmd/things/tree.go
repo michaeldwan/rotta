@@ -15,6 +15,7 @@ type TreeCmd struct {
 	ID     string `arg:"" help:"Root thing ID or prefix."`
 	Depth  int    `help:"Max depth to walk (0 = unlimited)." default:"0"`
 	Fields string `help:"Comma-separated dotted paths to project, or 'all' for full shape. Default is a compact set."`
+	projectFlags
 }
 
 func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
@@ -33,6 +34,15 @@ func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
 	if err != nil {
 		return err
 	}
+
+	scope, err := c.scope()
+	if err != nil {
+		return err
+	}
+	if err := guardProjectBoundary(root, scope); err != nil {
+		return err
+	}
+
 	node, err := buildTree(conn, root, 0, c.Depth, sel)
 	if err != nil {
 		return err

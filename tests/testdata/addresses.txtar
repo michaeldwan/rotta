@@ -3,8 +3,8 @@ env AI_AGENT=
 env CLAUDECODE=
 
 # Realistic flow: an issue captures the motivation; a plan addresses it.
-things-id ISSUE new --body '{"title":"login fails on safari","type":"issue"}'
-things-id PLAN new --body '{"title":"plan: rework auth","type":"plan"}'
+things-id ISSUE new --body '{"title":"login fails on safari","type":"work"}'
+things-id PLAN new --body '{"title":"plan: rework auth","type":"work"}'
 
 things link $PLAN $ISSUE --body '{"type":"addresses","reason":"captured the safari report"}'
 stdout '"type":"addresses"'
@@ -19,17 +19,17 @@ things show $ISSUE
 stdout '"incoming":\{"addressed_by":\['
 ! stdout '"incoming":\{"addresses"'
 
-# verified is the new acceptance step between active and done.
-things-id T new --body '{"title":"t","type":"task"}'
+# submitted is the acceptance step between active and done.
+things-id T new --body '{"title":"t","type":"work","status":"planned","outcome":"o"}'
 things update $T --body '{"status":"active"}'
-things update $T --body '{"status":"verified"}'
-stdout '"status":"verified"'
+things update $T --body '{"status":"submitted"}'
+stdout '"status":"submitted"'
 things update $T --body '{"status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
-# Create directly at verified also works.
-things new --body '{"title":"v","type":"task","status":"verified"}'
-stdout '"status":"verified"'
+# Create directly at submitted also works (outcome required past observed).
+things new --body '{"title":"v","type":"work","status":"submitted","outcome":"o"}'
+stdout '"status":"submitted"'
 
 # Unlink removes the addresses edge.
 things unlink $PLAN $ISSUE --body '{"type":"addresses"}'
@@ -38,7 +38,7 @@ things show $PLAN
 
 # Invalid status still rejected with the new vocabulary in the error.
 ! things update $T --body '{"status":"bogus"}'
-stdout 'verified'
+stdout 'submitted'
 
 # Invalid edge type still rejected with the new vocabulary in the error.
 ! things link $T $ISSUE --body '{"type":"bogus"}'

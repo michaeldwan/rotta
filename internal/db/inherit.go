@@ -6,23 +6,32 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-// WalkPlanAncestors returns ancestors reachable via child_of edges whose
-// type is "plan". Order is nearest-plan-first. Multi-parent diamonds are
-// deduped via GROUP BY using the minimum depth.
+// ancestorsCTE is the recursive child_of walk shared by every
+// inheritance/ancestor query: it binds one parameter (the start thing id) and
+// yields (id, depth) for each strict ancestor, nearest at depth 1. Callers
+// append their own SELECT that joins `ancestors`. Keeping it in one place stops
+// the walk from drifting between WalkPlanAncestors and GetAncestorComments.
+const ancestorsCTE = `
+	WITH RECURSIVE ancestors(id, depth) AS (
+	  SELECT target_id, 1 FROM edges WHERE source_id = ? AND type = 'child_of' AND deleted_at IS NULL
+	  UNION ALL
+	  SELECT e.target_id, a.depth + 1 FROM edges e
+	    JOIN ancestors a ON e.source_id = a.id
+	    WHERE e.type = 'child_of' AND e.deleted_at IS NULL
+	)`
+
+// WalkPlanAncestors returns every ancestor reachable via child_of edges,
+// nearest-first. Post type-collapse a "plan" is just work with children: the
+// container relationship is the child_of edge, not a type, so every ancestor's
+// body inherits to its descendants (the sink-toilet fix, generalized).
+// Multi-parent diamonds are deduped via GROUP BY using the minimum depth.
 func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 	var plans []Thing
-	err := Query(conn, `
-		WITH RECURSIVE ancestors(id, depth) AS (
-		  SELECT target_id, 1 FROM edges WHERE source_id = ? AND type = 'child_of' AND deleted_at IS NULL
-		  UNION ALL
-		  SELECT e.target_id, a.depth + 1 FROM edges e
-		    JOIN ancestors a ON e.source_id = a.id
-		    WHERE e.type = 'child_of' AND e.deleted_at IS NULL
-		)
+	err := Query(conn,
+		ancestorsCTE+`
 		SELECT `+thingColumnsT+`
 		FROM ancestors a
 		JOIN things t ON t.id = a.id
-		WHERE t.type = 'plan'
 		GROUP BY t.id
 		ORDER BY MIN(a.depth), t.created_at`,
 		func(stmt *sqlite.Stmt) error {

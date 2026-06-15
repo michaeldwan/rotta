@@ -1,182 +1,229 @@
 package main
 
 import (
+	"embed"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 
+	"github.com/michaeldwan/things/internal/project"
 	"github.com/michaeldwan/things/internal/provenance"
+	"github.com/michaeldwan/things/internal/thingserr"
 )
 
-type PrimeCmd struct{}
+// topicFiles holds the per-activity procedure topics served by
+// `things prime <topic>`. They are embedded at build time so the procedure is
+// always current with the binary, reaches every harness, and needs no install
+// state. topicOrder fixes the index ordering; the bare-prime topic line and the
+// unknown-topic error both read from it.
+//
+//go:embed topics/*.md
+var topicFiles embed.FS
+
+var topicOrder = []string{"planning", "working", "verifying", "triage", "start-project"}
+
+type PrimeCmd struct {
+	Topic string `arg:"" optional:"" help:"Procedure topic to print. Omit for the model + context."`
+}
 
 const primeHeader = `things — a structured task system for agents and humans.
 
 Commands:
-  things new    --body '{"title": "...", "type": "task", "body": "...", "status": "open", "properties": {...}}'
+  things new    --body '{"title": "...", "body": "...", "status": "observed", "properties": {...}}'  (creates work)
+  things comment [<id>] --body '{"body": "..."}'   (a note; homes on the id, or floats if omitted)
   things show   <id> [--fields id,title,...|all]
-  things list   [--filter '{"status": ["open"], "properties": {...}}'] [--fields ...]
+  things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...] [--project <id> | --all-projects]
   things update <id> --body '{"title": "...", "status": "done", ...}'
   things link   <source> <target> --body '{"type": "child_of"}'
   things unlink <source> <target> --body '{"type": "child_of"}'
-  things tree   <id> [--depth N] [--fields ...]
-  things ready  [--scope <id>] [--fields ...]
+  things apply  --body '<op-tagged NDJSON>'   (one transaction, $ref handles)
+  things tree   <id> [--depth N] [--fields ...] [--project <id> | --all-projects]
+  things ready  [--scope <id>] [--fields ...] [--project <id> | --all-projects]
   things log    <id> [--fields ...]
   things facets [<key>]
+  things schema [<command>]   (JSON Schema for inputs/outputs; no arg = index of all)
 
-Input on mutations (new, update, link, unlink) — pick one source:
-  --body '{json literal}'       inline
-  --body @/path/to/payload.json file
-  --body -                      stdin
-  (no flag) + piped stdin       implicit stdin
-  heredoc                       the zero-quoting form (see below)
+Input on mutations (new, comment, update, link, unlink, apply) — pick one --body source:
+  '{json}' inline · @/path/to.json file · - stdin · (no flag) piped stdin · heredoc
+  Heredoc is the zero-quoting form for bodies with quotes/backslashes/newlines:
+    things new <<'JSON'
+    {"title": "...", "body": "...\\nmulti-line is fine"}
+    JSON
 
-Heredoc (canonical for bodies with quotes, backslashes, newlines):
-  things new <<'JSON'
-  {"title": "...", "body": "...\\nmulti-line is fine"}
-  JSON
+NDJSON wire format (new, comment, update, link, unlink):
+  - stdin and stdout are NDJSON — one JSON object per line, no top-level arrays.
+    N input lines → N output lines, positionally aligned. A per-line failure is
+    {"error":...,"code":...,"input":{...}} on that line; others still process;
+    the process exits non-zero if any line errored.
+  - Singular fast path: a positional id (update) or source/target (link/unlink)
+    applies to a single payload line. Supplying both positional and in-payload
+    is an error. For multi-line bulk, put the id(s) in each payload line.
 
-NDJSON wire format on mutations:
-  - stdin is NDJSON: one JSON object per line. No top-level arrays.
-  - stdout is NDJSON: N input lines → N output lines, positionally aligned.
-  - per-line failure → {"error":"...", "code":"...", "input":{...}} on that line;
-    other lines still process. Process exits non-zero if any line errored.
+things apply — one transaction, the one-call "plan + children + edges" form:
+  - Each line is {"op":"new"|"update"|"link"|"unlink", ...payload}, the payload
+    being exactly what that command takes. A 'new' may declare "ref":"$name";
+    any LATER line uses $name wherever an id is accepted. Refs are forward-only.
+    Edges are link ops; 'new' carries no inline edge fields.
+  - All-or-nothing: a failing op rolls back the whole batch, exits non-zero, and
+    names it. Output is NDJSON aligned 1:1 with input (real ids substituted).
+      things apply --body '{"op":"new","ref":"$p","title":"plan","type":"work","subtype":"plan"}
+      {"op":"new","ref":"$c","title":"step 1","type":"work","status":"planned","outcome":"done when X"}
+      {"op":"link","source":"$c","target":"$p","type":"child_of"}'
 
-Singular fast path:
-  - things update <id> --body '{...}' — positional id applies to the single line.
-  - For multi-line bulk on update/link/unlink, put id (or source/target) in each payload line.
-  - Both supplied (positional + in payload) → error, even if the values match.
+THE MODEL — two nouns; behavior comes from status and edges, never from a type tag.
+  work    — the thing-to-be-done. Issues, plans, tasks, milestones, and
+            questions are all work, distinguished only by the free-form
+            "subtype" reading aid (any non-blank string; zero behavior). A plan
+            is just work with children whose body inherits to descendants via
+            child_of ('show' surfaces it as inherited_context).
+  comment — a note, one call: 'things comment [<id>]'. The body is the
+            content; it lives in a standalone comments table with a single home
+            (the id, looked up by thing_id; no id = floating in scope), takes no
+            status/outcome/subtype. A comment is an utterance
+            ABOUT a thing — attributed, append-only — versus the body, which is
+            what the thing IS; reach for it rather than bolting a dated, signed
+            section into a body. Use it for context or a stated decision ("use
+            the 3 test files in X"; "Decision: one table"). 'show' surfaces a
+            thing's OWN comments under comments[] (each with provenance:
+            created_at/created_by/session) and an ancestor's under
+            inherited_context — how guidance reaches whoever picks up the work.
 
-Provenance message:
-  - Default form: include "message" in the payload (peer of title/status/etc.):
-      things update <id> --body '{"status":"done","message":"shipped"}'
-  - --message "..." is an invocation-level fallback that applies to every
-    operation in the call. Useful for bulk NDJSON where one reason covers
-    many lines. Per-line "message" wins when present.
-  - Required when landing a thing at status done or canceled — applies to
-    both transitions (update) and direct creates at terminal status.
-  - Supplying both --message and a payload "message" field for one operation
-    is an error (two sources of truth).
-  - Optional otherwise — link/unlink and non-terminal updates accept it but
-    don't require it.
+  "Observation" splits two ways — say which before filing: a maybe-actionable
+  noticing about the ARTIFACT is work at status=observed ("the sink is in the
+  wrong place"); a noticing about your own PROCESS is a comment ("I wasted four
+  turns before realizing the sink moved"). Artifact → work; process → comment. A
+  question is work: type=work subtype=question, its openness blocks its parent's
+  readiness.
 
-Conventions:
-  - List output is NDJSON, one thing per line.
-  - Types (top-level "type" on the thing, compiled enum):
-      issue — a problem report, bug, or motivation.
-      plan  — a parent that organizes work. Body inherits to descendants via
-              child_of; 'show' surfaces it as inherited_context.
-      task  — a unit of work. The default.
-      note  — a question or decision attached alongside work. See "Notes" below.
-    Type is required at create as a top-level field; a "type" inside
-    "properties" is rejected. Canonical form:
-      things new --body '{"title":"...","type":"task"}'
-  - Edge types: child_of, blocks, duplicate_of, supersedes, relates_to, addresses.
-    addresses goes source→target (e.g. a plan addresses an issue); the incoming
-    view on the target surfaces under the key 'addressed_by'. Use addresses
-    for the motivation→implementation link (issue ← plan); use supersedes for
-    true replacement (this thing replaces that thing).
-  - Statuses: open, active, verified, done, canceled. verified means "doer
-    believes the work is complete and is asking for confirmation"; done means
-    landed, no longer in flight.
-  - Use child_of to make work a real part of a plan; use relates_to for tangential discoveries that should not inherit plan context.
-  - Unknown top-level JSON keys are rejected. Typos like {"tite":"x"} or {"priorty":"high"} fail loudly instead of being silently dropped. (Property keys inside "properties" are free-form.)
-  - Titles must not contain control characters (tabs, newlines, null bytes, etc.). Bodies are unrestricted.
+Status carries the progression (work only):
+  observed → planned → active → submitted → done | canceled
+    observed  — noticed, no commitment. The default when new omits status.
+    planned   — outcome declared; the observed→planned step IS planning.
+    active    — claimed, in flight.
+    submitted — doer believes it's done against the outcome, asking to confirm.
+    done      — confirmer accepts (terminal).
+    canceled  — closed without landing (terminal).
+  Two tool-enforced gates, nothing else: a non-empty top-level "outcome" to
+  reach planned/active/submitted; a "message" to land at done/canceled (work
+  only — on both update transitions and direct creates at terminal status).
+  Optional companion: "conditions" (success constraints, scales with size).
 
-Subtype (compiled per-type discriminator):
-  - 'subtype' is a top-level field, validated against a per-type allowlist.
-    Today only type=note declares subtypes: {question, decision}. issue,
-    plan, and task accept no subtype. Supplying one on those types — or
-    supplying 'kind' via properties on any type — is rejected.
+  Done is a fresh-eyes gate, not a human gate: work lands done only once its
+  conditions are walked against the artifact and each holds — by fresh eyes (a
+  subagent or separate session, never the context that did the work), and that
+  walk IS the done message. A human-only condition (e.g. approval) halts it and
+  engages the user; otherwise the loop never blocks on human attention, which
+  owns direction-setting alone. Handoff is a pointer — a branch and an id: the
+  done/submitted message tells the story, the thing carries the context the next
+  agent needs; if a handoff needs explaining prose, the thing is defective.
 
-Notes (type=note):
-  - Notes are things with type=note. They live alongside work, linked via
-    addresses / child_of / relates_to, and surface in 'things log <id>'.
-  - Notes require subtype (question | decision):
-      subtype=question — lifecycle open → verified → done. verified = "proposed
-        answer pending confirmation"; done = "answered".
-      subtype=decision — created directly at status=done as a permanent record.
-        Requires a message at create (terminal-status rule).
-  - Other categorizations (friction, win, observation, ...) live as freeform
-    properties, e.g. properties.tags=["friction"].
-  - Create a question:
-      things new --body '{"title":"...","type":"note","subtype":"question"}'
-  - Create a decision (terminal at create, message required):
-      things new --message "..." --body '{"title":"...","type":"note","status":"done","subtype":"decision"}'
+  Evidence is work that never declares an outcome: a bug report or observation
+  that motivates work without committing anyone. It can't reach planned, so it
+  never appears in ready — no flag, the outcome gate does it. It closes when all
+  work addressing it lands done; stale evidence dies by manual cancel.
 
-things ready:
-  - Returns roots whose subtree contains at least one actionable descendant,
-    filtered to effective_status=ready. Decision notes and answered questions
-    never appear; open questions do (they're real unresolved work).
-  - 'unblocks' per row counts downstream things that would become ready once
-    this one lands.
+Edges (source→target): child_of (decomposition; body inherits), contributes_to
+  (grouping toward a container; surfaces on target as 'contributors'; landing
+  the container never closes contributors), blocks (sequencing), addresses
+  (motivation→implementation, e.g. plan addresses issue; surfaces as
+  'addressed_by'), supersedes (true replacement), duplicate_of, relates_to
+  (tangential — no context inheritance).
 
-effective_status (derived field on show/list output):
-  - ready    — actionable (status open|active) with no unfinished blocks
-               predecessors and a non-empty body.
-  - blocked  — status open|active with at least one unfinished 'blocks'
-               predecessor. addresses edges do NOT contribute.
-  - unscoped — status open with a whitespace-only body.
-  - otherwise mirrors the raw status.
+effective_status (derived, on show/list/ready):
+  ready         — work, planned|active, has outcome, no unfinished blocks
+                  predecessor, no open child, not a done-eligible container.
+  blocked       — held open by an unfinished blocks predecessor OR an open
+                  child_of child. addresses edges do NOT block.
+  done_eligible — a planned|active container, ≥1 contributor, all terminal. A
+                  human lands it.
+  addressed     — evidence whose addressing work all landed done.
+  else mirrors raw status (observed, submitted, done, canceled).
 
-Audit log:
-  - Every create/update/link/unlink writes a row to a 'changes' table in the
-    same transaction as the mutation.
-  - 'things log <id>' returns a chronological NDJSON merge of:
-      * change events on the target (kind="change")
-      * linked notes — type=note things linked via addresses, child_of, or
-        relates_to to the target (kind="note")
-    Default fields are compact; '--fields all' includes diff/context bodies.
+things ready — the actionable frontier: every thing whose own effective_status
+  is 'ready'. No roll-up: a parent with an open child surfaces the children, and
+  joins only once they land. Comments and answered questions never appear;
+  unanswered questions do. 'unblocks' counts what each row would free if landed.
 
-Facets (declared spine properties):
-  - 'things facets'        — list declared facets.
-  - 'things facets <key>'  — distribution of values for one facet, plus an
-    unset bucket (value=null) for things missing that key.
-  - Default declared facets: scope (multi-value, auto-populated from
-    provenance), priority, area. (type and subtype are top-level columns,
-    not properties — filter them via the top-level fields below.)
+Projects (query-time boundary; a project is the multi-value 'scope' facet, not a
+  row). Resolved in order: $THINGS_PROJECT → a .things.toml (project = "...")
+  walking up from cwd → the normalized git origin remote. None resolve → queries
+  fail loudly. list/ready/tree default-filter to it and new stamps it into
+  scope; the 'project:' line below shows the current resolution. --project <id>
+  retargets one query; --all-projects drops the boundary (mutually exclusive).
+  Distinct from ready's --scope, which narrows to a thing's descendants.
 
-Filtering:
-  - list: filters to status=open when no --filter is given. Pass {"status":["open","active","verified","done","canceled"]} to see all.
-  - Property filters accept a single value or an array (any-of): {"properties":{"priority":["high","critical"]}}.
-  - Top-level type and subtype filter through dedicated fields: {"type":["plan"]}, {"subtype":["question"]}. Both accept a single value or array.
+Querying:
+  - list defaults to the live set {observed,planned,active,submitted}; pass an
+    explicit "status" array to include terminal. Filter shape:
+    {"status":[...], "type":[...], "subtype":[...], "properties":{"priority":["high"]}}.
+    type/subtype are top-level columns; property values take a single value or
+    any-of array.
+  - --fields: comma-separated dotted paths replacing the default selection
+    (--fields id,title,properties.priority,unblocks); --fields all is the full
+    shape. list/ready/tree are compact by default; show defaults to all.
+  - tree: --depth N (0=unlimited); refuses a root outside the active project
+    unless --project/--all-projects. ready: --scope <id> narrows to descendants.
+  - facets: 'things facets' lists declared facets (scope, priority, area);
+    'things facets <key>' shows the value distribution plus an unset bucket.
+  - schema: 'things schema [<command>]' emits JSON Schema for inputs/outputs.
 
-Defaults:
-  - new: status defaults to "open" if omitted. Can be set explicitly.
-  - tree: --depth N shows N levels of children below the root. --depth 0 (default) is unlimited.
-  - list / ready / tree: output is compact by default (id, title, status, a few
-    high-signal properties, plus unblocks on ready and children on tree). No
-    body, no edge maps, no timestamps. Use --fields to opt in.
+Other rules:
+  - Unknown top-level JSON keys are rejected ({"tite":"x"} fails loudly); keys
+    inside "properties" are free-form (except the reserved "kind", a tombstone
+    that errors and points you to top-level "subtype"). Titles forbid control
+    characters. An unknown --fields path errors; a missing value is omitted.
+  - update: title/body/status replace (omit to leave); properties merge (null
+    deletes a key).
+  - 'message' is a payload field; --message is an invocation-level fallback for
+    bulk lines (per-line wins; supplying both for one op errors).
+  - Audit: every mutation writes a 'changes' row; 'things log <id>' merges
+    change events (kind="change") with linked comments (kind="note").
+  - Conventional properties (free-form): priority (critical|high|medium|low),
+    area (facet), seq (integer, sibling ordering in tree/ready).
 
-Output projection (--fields):
-  - Comma-separated dotted paths. Replace the default selection.
-    --fields id,title,properties.priority,unblocks
-  - --fields all returns the full thing shape (body, all properties, edges,
-    timestamps). Use this when you'd reach for jq to expand the output.
-  - Unknown top-level fields error explicitly. Missing values (e.g. a property
-    a particular thing doesn't have) are silently omitted.
-  - show defaults to --fields all; --fields slims it down.
-
-Update semantics:
-  - title, body, status: replace (omit to leave unchanged).
-  - properties: merge. Set a key to null to delete it.
-
-Conventional properties (free-form, not enforced):
-  - priority: critical, high, medium, low
-  - area:     freeform string; declared as a facet (see 'things facets').
-  - seq:      integer, controls ordering among siblings in tree/ready
-  - kind:     on notes only — question | decision (see Notes above).
+Procedure (boots-on-ground how-to, fetched when you're doing that activity):
+  things prime <topic> — planning · working · verifying · triage · start-project
 
 `
 
 func (c *PrimeCmd) Run() error {
+	if c.Topic != "" {
+		if !slices.Contains(topicOrder, c.Topic) {
+			return &thingserr.ValidationError{
+				Field:   "topic",
+				Message: fmt.Sprintf("no procedure topic %q (known: %s)", c.Topic, strings.Join(topicOrder, ", ")),
+			}
+		}
+		body, err := topicFiles.ReadFile("topics/" + c.Topic + ".md")
+		if err != nil {
+			return fmt.Errorf("read embedded topic %q: %w", c.Topic, err)
+		}
+		fmt.Print(string(body))
+		return nil
+	}
+
 	fmt.Print(primeHeader)
 	props := provenance.Detect(provenance.Env{})
 	fmt.Println("Current context:")
+	fmt.Printf("  project:    %s\n", resolvedProjectLine())
 	fmt.Printf("  cwd:        %s\n", strOrDash(props["cwd"]))
 	fmt.Printf("  git_remote: %s\n", strOrDash(props["git_remote"]))
 	fmt.Printf("  worktree:   %s\n", strOrDash(props["worktree"]))
 	fmt.Printf("  actor:      %s\n", strOrDash(props["created_by"]))
 	return nil
+}
+
+// resolvedProjectLine renders the active project boundary for the prime
+// context block: the resolved id and how it was found, or the loud-failure
+// hint when nothing resolves (so the agent knows queries will error until a
+// project is configured).
+func resolvedProjectLine() string {
+	r, err := project.Resolve(project.Env{})
+	if err != nil {
+		return "UNRESOLVED — set THINGS_PROJECT, add a .things.toml, or run in a repo with an origin remote"
+	}
+	return fmt.Sprintf("%s (via %s)", r.Project, r.Source)
 }
 
 func strOrDash(raw json.RawMessage) string {

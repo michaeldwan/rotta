@@ -4,13 +4,13 @@ stdout '"code":"validation"'
 stdout '"field":"title"'
 
 # Invalid status: code=validation, field=status.
-! things new --body '{"title": "x", "status": "bogus", "type": "task"}'
+! things new --body '{"title": "x", "status": "bogus", "type": "work"}'
 stdout '"code":"validation"'
 stdout '"field":"status"'
 
 # Control character in title: code=validation, field=title.
 # JSON \t is decoded to a real tab (U+0009) which is a control character.
-! things new --body '{"title":"hello\tworld","type":"task"}'
+! things new --body '{"title":"hello\tworld","type":"work"}'
 stdout '"code":"validation"'
 stdout '"field":"title"'
 stdout 'control character'
@@ -20,10 +20,10 @@ stdout 'control character'
 stderr '"code":"invalid_json"'
 
 # Unknown top-level key (typo protection): code=invalid_json.
-! things new --body '{"title": "x", "tags": ["foo"], "type": "task"}'
+! things new --body '{"title": "x", "tags": ["foo"], "type": "work"}'
 stdout '"code":"invalid_json"'
 stdout 'unknown field'
 
-! things new --body '{"title": "x", "priorty": "high", "type": "task"}'
+! things new --body '{"title": "x", "priorty": "high", "type": "work"}'
 stdout '"code":"invalid_json"'
 stdout 'unknown field'
