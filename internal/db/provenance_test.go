@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 )
 
@@ -18,67 +20,43 @@ func TestProvenanceStampedOnAllWrites(t *testing.T) {
 	_, conn := connForTest(t)
 
 	parent, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "parent"})
-	if err != nil {
-		t.Fatalf("CreateThing parent: %v", err)
-	}
+	require.NoError(t, err, "CreateThing parent")
 	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child", Body: "child body"})
-	if err != nil {
-		t.Fatalf("CreateThing child: %v", err)
-	}
+	require.NoError(t, err, "CreateThing child")
 
-	if got := updatedBy(t, conn, "things", "id", parent.ID); got != "test-actor" {
-		t.Errorf("CreateThing updated_by = %q, want test-actor", got)
-	}
+	assert.Equal(t, "test-actor", updatedBy(t, conn, "things", "id", parent.ID), "CreateThing updated_by")
 
 	newTitle := "renamed"
-	if _, err := UpdateThing(conn, parent.ID, UpdateParams{Title: &newTitle}); err != nil {
-		t.Fatalf("UpdateThing: %v", err)
-	}
-	if got := updatedBy(t, conn, "things", "id", parent.ID); got != "test-actor" {
-		t.Errorf("UpdateThing updated_by = %q, want test-actor", got)
-	}
+	_, err = UpdateThing(conn, parent.ID, UpdateParams{Title: &newTitle})
+	require.NoError(t, err, "UpdateThing")
+	assert.Equal(t, "test-actor", updatedBy(t, conn, "things", "id", parent.ID), "UpdateThing updated_by")
 
-	if err := SetProperty(conn, parent.ID, "type", json.RawMessage(`"task"`)); err != nil {
-		t.Fatalf("SetProperty: %v", err)
-	}
-	if got := propertyUpdatedBy(t, conn, parent.ID, "type"); got != "test-actor" {
-		t.Errorf("SetProperty updated_by = %q, want test-actor", got)
-	}
+	require.NoError(t, SetProperty(conn, parent.ID, "type", json.RawMessage(`"task"`)), "SetProperty")
+	assert.Equal(t, "test-actor", propertyUpdatedBy(t, conn, parent.ID, "type"), "SetProperty updated_by")
 
-	if err := DeleteProperty(conn, parent.ID, "type"); err != nil {
-		t.Fatalf("DeleteProperty: %v", err)
-	}
+	require.NoError(t, DeleteProperty(conn, parent.ID, "type"), "DeleteProperty")
 	upd, del := propertyDeletionStamps(t, conn, parent.ID, "type")
-	if upd != "test-actor" || del != "test-actor" {
-		t.Errorf("DeleteProperty (updated_by, deleted_by) = (%q, %q), want both test-actor", upd, del)
-	}
+	assert.Equal(t, "test-actor", upd, "DeleteProperty updated_by")
+	assert.Equal(t, "test-actor", del, "DeleteProperty deleted_by")
 
 	edge, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
-	if err != nil {
-		t.Fatalf("CreateEdge: %v", err)
-	}
-	if got := edgeUpdatedBy(t, conn, edge.SourceID, edge.TargetID, edge.Type); got != "test-actor" {
-		t.Errorf("CreateEdge updated_by = %q, want test-actor", got)
-	}
+	require.NoError(t, err, "CreateEdge")
+	assert.Equal(t, "test-actor", edgeUpdatedBy(t, conn, edge.SourceID, edge.TargetID, edge.Type), "CreateEdge updated_by")
 
-	if _, err := DeleteEdge(conn, edge.SourceID, edge.TargetID, edge.Type, ""); err != nil {
-		t.Fatalf("DeleteEdge: %v", err)
-	}
+	_, err = DeleteEdge(conn, edge.SourceID, edge.TargetID, edge.Type, "")
+	require.NoError(t, err, "DeleteEdge")
 	upd, del = edgeDeletionStamps(t, conn, edge.SourceID, edge.TargetID, edge.Type)
-	if upd != "test-actor" || del != "test-actor" {
-		t.Errorf("DeleteEdge (updated_by, deleted_by) = (%q, %q), want both test-actor", upd, del)
-	}
+	assert.Equal(t, "test-actor", upd, "DeleteEdge updated_by")
+	assert.Equal(t, "test-actor", del, "DeleteEdge deleted_by")
 
 	// Resurrect path: a CreateEdge that hits the ON CONFLICT branch must
 	// re-stamp updated_by with the resurrecting actor and clear deleted_by.
 	t.Setenv("THINGS_ACTOR", "second-actor")
-	if _, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
-		t.Fatalf("CreateEdge resurrect: %v", err)
-	}
+	_, err = CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err, "CreateEdge resurrect")
 	upd, del = edgeDeletionStamps(t, conn, edge.SourceID, edge.TargetID, edge.Type)
-	if upd != "second-actor" || del != "" {
-		t.Errorf("resurrect (updated_by, deleted_by) = (%q, %q), want (second-actor, \"\")", upd, del)
-	}
+	assert.Equal(t, "second-actor", upd, "resurrect updated_by")
+	assert.Equal(t, "", del, "resurrect deleted_by")
 }
 
 // TestProvenanceRoundTrip verifies that updated_by survives the DB→struct
@@ -93,126 +71,76 @@ func TestProvenanceRoundTrip(t *testing.T) {
 
 	// --- Thing: Create and read back ---
 	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "round-trip"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
-	if created.UpdatedBy != "alice" {
-		t.Errorf("CreateThing.UpdatedBy = %q, want alice", created.UpdatedBy)
-	}
+	require.NoError(t, err, "CreateThing")
+	assert.Equal(t, "alice", created.UpdatedBy, "CreateThing.UpdatedBy")
 
 	got, err := GetThing(conn, created.ID)
-	if err != nil {
-		t.Fatalf("GetThing: %v", err)
-	}
-	if got.UpdatedBy != "alice" {
-		t.Errorf("GetThing.UpdatedBy = %q, want alice", got.UpdatedBy)
-	}
+	require.NoError(t, err, "GetThing")
+	assert.Equal(t, "alice", got.UpdatedBy, "GetThing.UpdatedBy")
 
 	gotByPrefix, err := GetThingByPrefix(conn, created.ID[:8])
-	if err != nil {
-		t.Fatalf("GetThingByPrefix: %v", err)
-	}
-	if gotByPrefix.UpdatedBy != "alice" {
-		t.Errorf("GetThingByPrefix.UpdatedBy = %q, want alice", gotByPrefix.UpdatedBy)
-	}
+	require.NoError(t, err, "GetThingByPrefix")
+	assert.Equal(t, "alice", gotByPrefix.UpdatedBy, "GetThingByPrefix.UpdatedBy")
 
 	// --- Thing: Update changes updated_by ---
 	t.Setenv("THINGS_ACTOR", "bob")
 	newTitle := "renamed"
 	updated, err := UpdateThing(conn, created.ID, UpdateParams{Title: &newTitle})
-	if err != nil {
-		t.Fatalf("UpdateThing: %v", err)
-	}
-	if updated.UpdatedBy != "bob" {
-		t.Errorf("UpdateThing.UpdatedBy = %q, want bob", updated.UpdatedBy)
-	}
+	require.NoError(t, err, "UpdateThing")
+	assert.Equal(t, "bob", updated.UpdatedBy, "UpdateThing.UpdatedBy")
 
 	// --- ListThings ---
 	t.Setenv("THINGS_ACTOR", "alice")
 	listed, err := ListThings(conn, ListParams{})
-	if err != nil {
-		t.Fatalf("ListThings: %v", err)
-	}
-	if len(listed) == 0 {
-		t.Fatal("ListThings returned 0 things")
-	}
-	if listed[0].UpdatedBy != "bob" {
-		t.Errorf("ListThings[0].UpdatedBy = %q, want bob", listed[0].UpdatedBy)
-	}
+	require.NoError(t, err, "ListThings")
+	require.NotEmpty(t, listed, "ListThings returned 0 things")
+	assert.Equal(t, "bob", listed[0].UpdatedBy, "ListThings[0].UpdatedBy")
 
 	// --- Edge: Create and read via struct ---
 	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child", Body: "child body"})
-	if err != nil {
-		t.Fatalf("CreateThing child: %v", err)
-	}
+	require.NoError(t, err, "CreateThing child")
 	edge, err := CreateEdge(conn, child.ID, created.ID, CreateEdgeParams{Type: "child_of"})
-	if err != nil {
-		t.Fatalf("CreateEdge: %v", err)
-	}
-	if edge.UpdatedBy != "alice" {
-		t.Errorf("CreateEdge.UpdatedBy = %q, want alice", edge.UpdatedBy)
-	}
-	if edge.UpdatedAt == "" {
-		t.Error("CreateEdge.UpdatedAt is empty")
-	}
+	require.NoError(t, err, "CreateEdge")
+	assert.Equal(t, "alice", edge.UpdatedBy, "CreateEdge.UpdatedBy")
+	assert.NotEmpty(t, edge.UpdatedAt, "CreateEdge.UpdatedAt is empty")
 
 	// --- EdgeRef: read via GetEdges (attachEdgesBulk path) ---
 	edges, err := GetEdges(conn, created.ID)
-	if err != nil {
-		t.Fatalf("GetEdges: %v", err)
-	}
-	if edges == nil || len(edges.Incoming["child_of"]) == 0 {
-		t.Fatal("expected incoming child_of edge ref")
-	}
+	require.NoError(t, err, "GetEdges")
+	require.NotNil(t, edges, "expected incoming child_of edge ref")
+	require.NotEmpty(t, edges.Incoming["child_of"], "expected incoming child_of edge ref")
 	ref := edges.Incoming["child_of"][0]
-	if ref.UpdatedBy != "alice" {
-		t.Errorf("EdgeRef.UpdatedBy = %q, want alice", ref.UpdatedBy)
-	}
-	if ref.UpdatedAt == "" {
-		t.Error("EdgeRef.UpdatedAt is empty")
-	}
+	assert.Equal(t, "alice", ref.UpdatedBy, "EdgeRef.UpdatedBy")
+	assert.NotEmpty(t, ref.UpdatedAt, "EdgeRef.UpdatedAt is empty")
 
 	// --- GetChildren (scanThing path) ---
 	children, err := GetChildren(conn, created.ID)
-	if err != nil {
-		t.Fatalf("GetChildren: %v", err)
-	}
-	if len(children) != 1 || children[0].UpdatedBy != "alice" {
-		t.Errorf("GetChildren[0].UpdatedBy = %q, want alice", children[0].UpdatedBy)
-	}
+	require.NoError(t, err, "GetChildren")
+	require.Len(t, children, 1)
+	assert.Equal(t, "alice", children[0].UpdatedBy, "GetChildren[0].UpdatedBy")
 
 	// --- ListReady (scanThing + extra column path) ---
 	// Use a standalone ready thing — child is collapsed beneath its parent
 	// under the roots-only rule, so it would not appear here.
 	orphan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "orphan", Body: "orphan body", Status: "planned", Outcome: "o"})
-	if err != nil {
-		t.Fatalf("CreateThing orphan: %v", err)
-	}
+	require.NoError(t, err, "CreateThing orphan")
 	ready, err := ListReady(conn, "", nil)
-	if err != nil {
-		t.Fatalf("ListReady: %v", err)
-	}
+	require.NoError(t, err, "ListReady")
 	found := false
 	for _, r := range ready {
 		if r.ID == orphan.ID {
 			found = true
-			if r.UpdatedBy != "alice" {
-				t.Errorf("ListReady orphan.UpdatedBy = %q, want alice", r.UpdatedBy)
-			}
+			assert.Equal(t, "alice", r.UpdatedBy, "ListReady orphan.UpdatedBy")
 		}
 	}
-	if !found {
-		t.Error("orphan not found in ListReady output")
-	}
+	assert.True(t, found, "orphan not found in ListReady output")
 
 	// --- ListRootThings (scanThing path) ---
 	roots, err := ListRootThings(conn)
-	if err != nil {
-		t.Fatalf("ListRootThings: %v", err)
-	}
+	require.NoError(t, err, "ListRootThings")
 	for _, r := range roots {
-		if r.ID == created.ID && r.UpdatedBy != "bob" {
-			t.Errorf("ListRootThings root.UpdatedBy = %q, want bob", r.UpdatedBy)
+		if r.ID == created.ID {
+			assert.Equal(t, "bob", r.UpdatedBy, "ListRootThings root.UpdatedBy")
 		}
 	}
 
@@ -221,69 +149,53 @@ func TestProvenanceRoundTrip(t *testing.T) {
 		Type:  ThingTypeWork,
 		Title: "plan",
 	})
-	if err != nil {
-		t.Fatalf("CreateThing plan: %v", err)
-	}
+	require.NoError(t, err, "CreateThing plan")
 	planChild, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "plan-child"})
-	if err != nil {
-		t.Fatalf("CreateThing plan-child: %v", err)
-	}
-	if _, err := CreateEdge(conn, planChild.ID, plan.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
-		t.Fatalf("link plan-child: %v", err)
-	}
+	require.NoError(t, err, "CreateThing plan-child")
+	_, err = CreateEdge(conn, planChild.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err, "link plan-child")
 	ancestors, err := WalkPlanAncestors(conn, planChild.ID)
-	if err != nil {
-		t.Fatalf("WalkPlanAncestors: %v", err)
-	}
-	if len(ancestors) != 1 || ancestors[0].UpdatedBy != "alice" {
-		t.Errorf("WalkPlanAncestors[0].UpdatedBy = %q, want alice", ancestors[0].UpdatedBy)
-	}
+	require.NoError(t, err, "WalkPlanAncestors")
+	require.Len(t, ancestors, 1)
+	assert.Equal(t, "alice", ancestors[0].UpdatedBy, "WalkPlanAncestors[0].UpdatedBy")
 
 	// --- GetSiblings (scanThing path) ---
 	sibling, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "sibling"})
-	if err != nil {
-		t.Fatalf("CreateThing sibling: %v", err)
-	}
-	if _, err := CreateEdge(conn, sibling.ID, plan.ID, CreateEdgeParams{Type: "child_of"}); err != nil {
-		t.Fatalf("link sibling: %v", err)
-	}
+	require.NoError(t, err, "CreateThing sibling")
+	_, err = CreateEdge(conn, sibling.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err, "link sibling")
 	siblings, err := GetSiblings(conn, planChild.ID)
-	if err != nil {
-		t.Fatalf("GetSiblings: %v", err)
-	}
-	if len(siblings) != 1 || siblings[0].UpdatedBy != "alice" {
-		t.Errorf("GetSiblings[0].UpdatedBy = %q, want alice", siblings[0].UpdatedBy)
-	}
+	require.NoError(t, err, "GetSiblings")
+	require.Len(t, siblings, 1)
+	assert.Equal(t, "alice", siblings[0].UpdatedBy, "GetSiblings[0].UpdatedBy")
 }
 
 func updatedBy(t *testing.T, conn *sqlite.Conn, table, idCol, id string) string {
 	t.Helper()
 	var v string
-	if err := QueryRow(conn, "SELECT updated_by FROM "+table+" WHERE "+idCol+" = ?",
+	err := QueryRow(conn, "SELECT updated_by FROM "+table+" WHERE "+idCol+" = ?",
 		func(stmt *sqlite.Stmt) error { v = stmt.ColumnText(0); return nil }, id,
-	); err != nil {
-		t.Fatalf("read updated_by: %v", err)
-	}
+	)
+	require.NoError(t, err, "read updated_by")
 	return v
 }
 
 func propertyUpdatedBy(t *testing.T, conn *sqlite.Conn, thingID, key string) string {
 	t.Helper()
 	var v string
-	if err := QueryRow(conn,
+	err := QueryRow(conn,
 		"SELECT updated_by FROM properties WHERE thing_id = ? AND key = ?",
 		func(stmt *sqlite.Stmt) error { v = stmt.ColumnText(0); return nil },
 		thingID, key,
-	); err != nil {
-		t.Fatalf("read property updated_by: %v", err)
-	}
+	)
+	require.NoError(t, err, "read property updated_by")
 	return v
 }
 
 func propertyDeletionStamps(t *testing.T, conn *sqlite.Conn, thingID, key string) (string, string) {
 	t.Helper()
 	var upd, del string
-	if err := QueryRow(conn,
+	err := QueryRow(conn,
 		"SELECT updated_by, COALESCE(deleted_by, '') FROM properties WHERE thing_id = ? AND key = ?",
 		func(stmt *sqlite.Stmt) error {
 			upd = stmt.ColumnText(0)
@@ -291,29 +203,27 @@ func propertyDeletionStamps(t *testing.T, conn *sqlite.Conn, thingID, key string
 			return nil
 		},
 		thingID, key,
-	); err != nil {
-		t.Fatalf("read property stamps: %v", err)
-	}
+	)
+	require.NoError(t, err, "read property stamps")
 	return upd, del
 }
 
 func edgeUpdatedBy(t *testing.T, conn *sqlite.Conn, src, tgt, etype string) string {
 	t.Helper()
 	var v string
-	if err := QueryRow(conn,
+	err := QueryRow(conn,
 		"SELECT updated_by FROM edges WHERE source_id = ? AND target_id = ? AND type = ?",
 		func(stmt *sqlite.Stmt) error { v = stmt.ColumnText(0); return nil },
 		src, tgt, etype,
-	); err != nil {
-		t.Fatalf("read edge updated_by: %v", err)
-	}
+	)
+	require.NoError(t, err, "read edge updated_by")
 	return v
 }
 
 func edgeDeletionStamps(t *testing.T, conn *sqlite.Conn, src, tgt, etype string) (string, string) {
 	t.Helper()
 	var upd, del string
-	if err := QueryRow(conn,
+	err := QueryRow(conn,
 		"SELECT updated_by, COALESCE(deleted_by, '') FROM edges WHERE source_id = ? AND target_id = ? AND type = ?",
 		func(stmt *sqlite.Stmt) error {
 			upd = stmt.ColumnText(0)
@@ -321,8 +231,7 @@ func edgeDeletionStamps(t *testing.T, conn *sqlite.Conn, src, tgt, etype string)
 			return nil
 		},
 		src, tgt, etype,
-	); err != nil {
-		t.Fatalf("read edge stamps: %v", err)
-	}
+	)
+	require.NoError(t, err, "read edge stamps")
 	return upd, del
 }

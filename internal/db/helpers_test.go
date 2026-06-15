@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 )
 
@@ -12,9 +14,7 @@ func connForTest(t *testing.T) (*DB, *sqlite.Conn) {
 	t.Helper()
 	db := openTestDB(t)
 	conn, err := db.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("Conn: %v", err)
-	}
+	require.NoError(t, err, "Conn")
 	t.Cleanup(func() { db.Put(conn) })
 	return db, conn
 }
@@ -27,9 +27,7 @@ func TestExecAndQueryRow(t *testing.T) {
 		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
 		"thing-1", "Test Thing", "A body", "observed", int64(1735689600000), int64(1735689600000),
 	)
-	if err != nil {
-		t.Fatalf("Exec INSERT: %v", err)
-	}
+	require.NoError(t, err, "Exec INSERT")
 
 	// Read it back.
 	var id, title, body, status string
@@ -44,12 +42,11 @@ func TestExecAndQueryRow(t *testing.T) {
 		},
 		"thing-1",
 	)
-	if err != nil {
-		t.Fatalf("QueryRow: %v", err)
-	}
-	if id != "thing-1" || title != "Test Thing" || body != "A body" || status != "observed" {
-		t.Errorf("got (%q, %q, %q, %q), want (thing-1, Test Thing, A body, observed)", id, title, body, status)
-	}
+	require.NoError(t, err, "QueryRow")
+	assert.Equal(t, "thing-1", id)
+	assert.Equal(t, "Test Thing", title)
+	assert.Equal(t, "A body", body)
+	assert.Equal(t, "observed", status)
 }
 
 func TestQueryRowNoRows(t *testing.T) {
@@ -64,12 +61,8 @@ func TestQueryRowNoRows(t *testing.T) {
 		},
 		"nonexistent",
 	)
-	if err != nil {
-		t.Fatalf("QueryRow: %v", err)
-	}
-	if called {
-		t.Error("scan was called for nonexistent row")
-	}
+	require.NoError(t, err, "QueryRow")
+	assert.False(t, called, "scan was called for nonexistent row")
 }
 
 func TestQueryMultipleRows(t *testing.T) {
@@ -81,9 +74,7 @@ func TestQueryMultipleRows(t *testing.T) {
 			"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
 			id, "Title "+id, int64(1735689600000), int64(1735689600000),
 		)
-		if err != nil {
-			t.Fatalf("Exec INSERT %s: %v", id, err)
-		}
+		require.NoError(t, err, "Exec INSERT %s", id)
 	}
 
 	// Query all things.
@@ -95,12 +86,8 @@ func TestQueryMultipleRows(t *testing.T) {
 			return nil
 		},
 	)
-	if err != nil {
-		t.Fatalf("Query: %v", err)
-	}
-	if len(ids) != 2 || ids[0] != "thing-1" || ids[1] != "thing-2" {
-		t.Errorf("got %v, want [thing-1, thing-2]", ids)
-	}
+	require.NoError(t, err, "Query")
+	assert.Equal(t, []string{"thing-1", "thing-2"}, ids)
 }
 
 func TestExecUpdate(t *testing.T) {
@@ -111,14 +98,10 @@ func TestExecUpdate(t *testing.T) {
 		"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
 		"thing-1", "Original", int64(1735689600000), int64(1735689600000),
 	)
-	if err != nil {
-		t.Fatalf("Exec INSERT: %v", err)
-	}
+	require.NoError(t, err, "Exec INSERT")
 
 	err = Exec(conn, "UPDATE things SET title = ? WHERE id = ?", "Updated", "thing-1")
-	if err != nil {
-		t.Fatalf("Exec UPDATE: %v", err)
-	}
+	require.NoError(t, err, "Exec UPDATE")
 
 	var title string
 	err = QueryRow(conn, "SELECT title FROM things WHERE id = ?",
@@ -128,12 +111,8 @@ func TestExecUpdate(t *testing.T) {
 		},
 		"thing-1",
 	)
-	if err != nil {
-		t.Fatalf("QueryRow: %v", err)
-	}
-	if title != "Updated" {
-		t.Errorf("title = %q, want %q", title, "Updated")
-	}
+	require.NoError(t, err, "QueryRow")
+	assert.Equal(t, "Updated", title)
 }
 
 func TestExecDelete(t *testing.T) {
@@ -143,14 +122,10 @@ func TestExecDelete(t *testing.T) {
 		"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
 		"thing-1", "To Delete", int64(1735689600000), int64(1735689600000),
 	)
-	if err != nil {
-		t.Fatalf("Exec INSERT: %v", err)
-	}
+	require.NoError(t, err, "Exec INSERT")
 
 	err = Exec(conn, "DELETE FROM things WHERE id = ?", "thing-1")
-	if err != nil {
-		t.Fatalf("Exec DELETE: %v", err)
-	}
+	require.NoError(t, err, "Exec DELETE")
 
 	called := false
 	err = QueryRow(conn, "SELECT id FROM things WHERE id = ?",
@@ -160,12 +135,8 @@ func TestExecDelete(t *testing.T) {
 		},
 		"thing-1",
 	)
-	if err != nil {
-		t.Fatalf("QueryRow: %v", err)
-	}
-	if called {
-		t.Error("thing still exists after DELETE")
-	}
+	require.NoError(t, err, "QueryRow")
+	assert.False(t, called, "thing still exists after DELETE")
 }
 
 func TestForeignKeyCascade(t *testing.T) {
@@ -176,23 +147,17 @@ func TestForeignKeyCascade(t *testing.T) {
 		"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
 		"thing-1", "Parent", int64(1735689600000), int64(1735689600000),
 	)
-	if err != nil {
-		t.Fatalf("INSERT thing: %v", err)
-	}
+	require.NoError(t, err, "INSERT thing")
 
 	err = Exec(conn,
 		"INSERT INTO properties (thing_id, key, value) VALUES (?, ?, ?)",
 		"thing-1", "type", `"task"`,
 	)
-	if err != nil {
-		t.Fatalf("INSERT property: %v", err)
-	}
+	require.NoError(t, err, "INSERT property")
 
 	// Delete the thing — property should cascade.
 	err = Exec(conn, "DELETE FROM things WHERE id = ?", "thing-1")
-	if err != nil {
-		t.Fatalf("DELETE thing: %v", err)
-	}
+	require.NoError(t, err, "DELETE thing")
 
 	called := false
 	err = QueryRow(conn, "SELECT key FROM properties WHERE thing_id = ?",
@@ -202,12 +167,8 @@ func TestForeignKeyCascade(t *testing.T) {
 		},
 		"thing-1",
 	)
-	if err != nil {
-		t.Fatalf("QueryRow: %v", err)
-	}
-	if called {
-		t.Error("property still exists after parent thing deleted (cascade failed)")
-	}
+	require.NoError(t, err, "QueryRow")
+	assert.False(t, called, "property still exists after parent thing deleted (cascade failed)")
 }
 
 func TestWithTxCommit(t *testing.T) {
@@ -219,9 +180,7 @@ func TestWithTxCommit(t *testing.T) {
 			"thing-tx", "Transactional", int64(1735689600000), int64(1735689600000),
 		)
 	})
-	if err != nil {
-		t.Fatalf("WithTx: %v", err)
-	}
+	require.NoError(t, err, "WithTx")
 
 	// Should be visible after commit.
 	var title string
@@ -232,12 +191,8 @@ func TestWithTxCommit(t *testing.T) {
 		},
 		"thing-tx",
 	)
-	if err != nil {
-		t.Fatalf("QueryRow: %v", err)
-	}
-	if title != "Transactional" {
-		t.Errorf("title = %q, want %q", title, "Transactional")
-	}
+	require.NoError(t, err, "QueryRow")
+	assert.Equal(t, "Transactional", title)
 }
 
 func TestWithTxRollback(t *testing.T) {
@@ -253,9 +208,7 @@ func TestWithTxRollback(t *testing.T) {
 		}
 		return testErr
 	})
-	if !errors.Is(err, testErr) {
-		t.Fatalf("WithTx error = %v, want %v", err, testErr)
-	}
+	require.ErrorIs(t, err, testErr, "WithTx error")
 
 	// Should not be visible after rollback.
 	called := false
@@ -266,10 +219,6 @@ func TestWithTxRollback(t *testing.T) {
 		},
 		"thing-rb",
 	)
-	if err != nil {
-		t.Fatalf("QueryRow: %v", err)
-	}
-	if called {
-		t.Error("thing exists after transaction rollback")
-	}
+	require.NoError(t, err, "QueryRow")
+	assert.False(t, called, "thing exists after transaction rollback")
 }

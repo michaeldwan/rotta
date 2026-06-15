@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
 )
@@ -15,9 +17,7 @@ func openTestDB(t *testing.T) *DB {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.db")
 	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open(%s): %v", path, err)
-	}
+	require.NoError(t, err, "Open(%s)", path)
 	t.Cleanup(func() { db.Close() })
 	return db
 }
@@ -31,14 +31,11 @@ func TestOpenCreatesDirectory(t *testing.T) {
 	path := filepath.Join(dir, "sub", "nested", "test.db")
 
 	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open(%s): %v", path, err)
-	}
+	require.NoError(t, err, "Open(%s)", path)
 	defer db.Close()
 
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("database file not created: %v", err)
-	}
+	_, err = os.Stat(path)
+	require.NoError(t, err, "database file not created")
 }
 
 func TestOpenIdempotent(t *testing.T) {
@@ -47,16 +44,12 @@ func TestOpenIdempotent(t *testing.T) {
 
 	// Open, migrate, close.
 	db1, err := Open(path)
-	if err != nil {
-		t.Fatalf("first Open: %v", err)
-	}
+	require.NoError(t, err, "first Open")
 	db1.Close()
 
 	// Open again — migrations should not fail on re-run.
 	db2, err := Open(path)
-	if err != nil {
-		t.Fatalf("second Open: %v", err)
-	}
+	require.NoError(t, err, "second Open")
 	defer db2.Close()
 }
 
@@ -64,9 +57,7 @@ func TestPragmas(t *testing.T) {
 	db := openTestDB(t)
 
 	conn, err := db.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("Conn: %v", err)
-	}
+	require.NoError(t, err, "Conn")
 	defer db.Put(conn)
 
 	for _, p := range connPragmas {
@@ -77,13 +68,10 @@ func TestPragmas(t *testing.T) {
 				return nil
 			},
 		})
-		if err != nil {
-			t.Errorf("%s: %v", p.query, err)
+		if !assert.NoError(t, err, p.query) {
 			continue
 		}
-		if got != p.want {
-			t.Errorf("%s = %q, want %q", p.query, got, p.want)
-		}
+		assert.Equal(t, p.want, got, p.query)
 	}
 }
 
@@ -91,9 +79,7 @@ func TestMigrationCreatesSchema(t *testing.T) {
 	db := openTestDB(t)
 
 	conn, err := db.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("Conn: %v", err)
-	}
+	require.NoError(t, err, "Conn")
 	defer db.Put(conn)
 
 	// Verify all three tables exist by querying sqlite_master.
@@ -110,13 +96,9 @@ func TestMigrationCreatesSchema(t *testing.T) {
 				return nil
 			},
 		})
-	if err != nil {
-		t.Fatalf("query sqlite_master: %v", err)
-	}
+	require.NoError(t, err, "query sqlite_master")
 
 	for table, found := range want {
-		if !found {
-			t.Errorf("table %q not created by migration", table)
-		}
+		assert.True(t, found, "table %q not created by migration", table)
 	}
 }

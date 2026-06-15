@@ -18,9 +18,7 @@ import (
 // populated under the 001 schema and asserts the ticket's acceptance criteria.
 func TestMigration002SyncFoundations(t *testing.T) {
 	migrations, err := migrationFiles.ReadFile("migrations/001_initial_schema.sql")
-	if err != nil {
-		t.Fatalf("read 001: %v", err)
-	}
+	require.NoError(t, err)
 	// Open with only 001 applied so we can populate legacy-shape rows.
 	path := filepath.Join(t.TempDir(), "test.db")
 	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{
@@ -30,9 +28,7 @@ func TestMigration002SyncFoundations(t *testing.T) {
 
 	ctx := context.Background()
 	conn, err := pool.Get(ctx)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
+	require.NoError(t, err)
 
 	// Populate with seconds-precision RFC3339 timestamps and a couple of edges
 	// + properties referencing the things.
@@ -41,9 +37,7 @@ func TestMigration002SyncFoundations(t *testing.T) {
 
 	mustExec := func(q string, args ...any) {
 		t.Helper()
-		if err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}); err != nil {
-			t.Fatalf("exec %q: %v", q, err)
-		}
+		require.NoError(t, sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}))
 	}
 	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'open', ?, ?)",
 		"thing-a", "A", ts, ts)
@@ -59,29 +53,21 @@ func TestMigration002SyncFoundations(t *testing.T) {
 
 	// Re-open with both migrations using the production schema(). This applies 002.
 	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open after 002: %v", err)
-	}
+	require.NoError(t, err)
 	defer db.Close()
 	conn, err = db.Conn(ctx)
-	if err != nil {
-		t.Fatalf("Conn: %v", err)
-	}
+	require.NoError(t, err)
 	defer db.Put(conn)
 
 	// Row counts unchanged.
 	assertCount := func(table string, want int) {
 		t.Helper()
 		var got int
-		if err := QueryRow(conn, "SELECT COUNT(*) FROM "+table, func(stmt *sqlite.Stmt) error {
+		require.NoError(t, QueryRow(conn, "SELECT COUNT(*) FROM "+table, func(stmt *sqlite.Stmt) error {
 			got = int(stmt.ColumnInt64(0))
 			return nil
-		}); err != nil {
-			t.Fatalf("count %s: %v", table, err)
-		}
-		if got != want {
-			t.Errorf("count(%s) = %d, want %d", table, got, want)
-		}
+		}))
+		assert.Equal(t, want, got, "count(%s)", table)
 	}
 	assertCount("things", 2)
 	assertCount("properties", 1)
@@ -89,20 +75,16 @@ func TestMigration002SyncFoundations(t *testing.T) {
 
 	// schema_version recorded.
 	var version string
-	if err := QueryRow(conn, "SELECT value FROM meta WHERE key = 'schema_version'", func(stmt *sqlite.Stmt) error {
+	require.NoError(t, QueryRow(conn, "SELECT value FROM meta WHERE key = 'schema_version'", func(stmt *sqlite.Stmt) error {
 		version = stmt.ColumnText(0)
 		return nil
-	}); err != nil {
-		t.Fatalf("meta read: %v", err)
-	}
-	if version != "2" {
-		t.Errorf("schema_version = %q, want %q", version, "2")
-	}
+	}))
+	assert.Equal(t, "2", version, "schema_version")
 
 	// Timestamps converted to INTEGER ms.
 	var gotCreated, gotUpdated int64
 	var createdType, updatedType string
-	if err := QueryRow(conn,
+	err = QueryRow(conn,
 		"SELECT created_at, updated_at, typeof(created_at), typeof(updated_at) FROM things WHERE id = ?",
 		func(stmt *sqlite.Stmt) error {
 			gotCreated = stmt.ColumnInt64(0)
@@ -110,15 +92,12 @@ func TestMigration002SyncFoundations(t *testing.T) {
 			createdType = stmt.ColumnText(2)
 			updatedType = stmt.ColumnText(3)
 			return nil
-		}, "thing-a"); err != nil {
-		t.Fatalf("things read: %v", err)
-	}
-	if createdType != "integer" || updatedType != "integer" {
-		t.Errorf("typeof timestamps = (%s, %s), want (integer, integer)", createdType, updatedType)
-	}
-	if gotCreated != tsMs || gotUpdated != tsMs {
-		t.Errorf("timestamps = (%d, %d), want (%d, %d)", gotCreated, gotUpdated, tsMs, tsMs)
-	}
+		}, "thing-a")
+	require.NoError(t, err)
+	assert.Equal(t, "integer", createdType, "typeof(created_at)")
+	assert.Equal(t, "integer", updatedType, "typeof(updated_at)")
+	assert.Equal(t, tsMs, gotCreated, "created_at")
+	assert.Equal(t, tsMs, gotUpdated, "updated_at")
 
 	// updated_by = 'legacy' on every row.
 	for _, q := range []string{
@@ -127,33 +106,25 @@ func TestMigration002SyncFoundations(t *testing.T) {
 		"SELECT COUNT(*) FROM edges       WHERE updated_by != 'legacy'",
 	} {
 		var n int
-		if err := QueryRow(conn, q, func(stmt *sqlite.Stmt) error {
+		require.NoError(t, QueryRow(conn, q, func(stmt *sqlite.Stmt) error {
 			n = int(stmt.ColumnInt64(0))
 			return nil
-		}); err != nil {
-			t.Fatalf("query %q: %v", q, err)
-		}
-		if n != 0 {
-			t.Errorf("non-legacy rows in %q: %d", q, n)
-		}
+		}))
+		assert.Zero(t, n, "non-legacy rows in %q", q)
 	}
 
 	// Partial indexes exist.
 	wantIdx := map[string]bool{"idx_properties_live": false, "idx_edges_live": false}
-	if err := Query(conn,
+	require.NoError(t, Query(conn,
 		"SELECT name FROM sqlite_master WHERE type = 'index'",
 		func(stmt *sqlite.Stmt) error {
 			if _, ok := wantIdx[stmt.ColumnText(0)]; ok {
 				wantIdx[stmt.ColumnText(0)] = true
 			}
 			return nil
-		}); err != nil {
-		t.Fatalf("indexes: %v", err)
-	}
+		}))
 	for name, found := range wantIdx {
-		if !found {
-			t.Errorf("index %s missing", name)
-		}
+		assert.True(t, found, "index %s missing", name)
 	}
 }
 

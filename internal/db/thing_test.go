@@ -2,7 +2,6 @@ package db
 
 import (
 	"encoding/json"
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,130 +13,85 @@ func TestCreateThing(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "My Task"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
-	if thing.ID == "" {
-		t.Error("ID is empty")
-	}
-	if thing.Title != "My Task" {
-		t.Errorf("Title = %q, want %q", thing.Title, "My Task")
-	}
-	if thing.Body != "" {
-		t.Errorf("Body = %q, want empty", thing.Body)
-	}
-	if thing.Status != "observed" {
-		t.Errorf("Status = %q, want %q", thing.Status, "observed")
-	}
-	if thing.CreatedAt == "" {
-		t.Error("CreatedAt is empty")
-	}
-	if thing.UpdatedAt == "" {
-		t.Error("UpdatedAt is empty")
-	}
+	require.NoError(t, err)
+	assert.NotEmpty(t, thing.ID, "ID is empty")
+	assert.Equal(t, "My Task", thing.Title)
+	assert.Empty(t, thing.Body, "Body should be empty")
+	assert.Equal(t, "observed", thing.Status)
+	assert.NotEmpty(t, thing.CreatedAt, "CreatedAt is empty")
+	assert.NotEmpty(t, thing.UpdatedAt, "UpdatedAt is empty")
 }
 
 func TestCreateThingWithBody(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Task", Body: "Details here"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
-	if thing.Body != "Details here" {
-		t.Errorf("Body = %q, want %q", thing.Body, "Details here")
-	}
+	require.NoError(t, err)
+	assert.Equal(t, "Details here", thing.Body)
 }
 
 func TestCreateThingMissingTitle(t *testing.T) {
 	_, conn := connForTest(t)
 
 	_, err := CreateThing(conn, CreateParams{})
-	if err == nil {
-		t.Fatal("expected error for missing title")
-	}
+	require.Error(t, err, "expected error for missing title")
 }
 
 func TestGetThing(t *testing.T) {
 	_, conn := connForTest(t)
 
 	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Find Me"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
+	require.NoError(t, err)
 
 	got, err := GetThing(conn, created.ID)
-	if err != nil {
-		t.Fatalf("GetThing: %v", err)
-	}
-	if got.ID != created.ID || got.Title != created.Title {
-		t.Errorf("got %+v, want %+v", got, created)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, created.ID, got.ID)
+	assert.Equal(t, created.Title, got.Title)
 }
 
 func TestGetThingNotFound(t *testing.T) {
 	_, conn := connForTest(t)
 
 	_, err := GetThing(conn, "nonexistent")
-	if err == nil {
-		t.Fatal("expected error for nonexistent thing")
-	}
+	require.Error(t, err, "expected error for nonexistent thing")
 	var nfe *NotFoundError
-	if !errors.As(err, &nfe) {
-		t.Errorf("expected NotFoundError, got %T: %v", err, err)
-	}
+	assert.ErrorAs(t, err, &nfe)
 }
 
 func TestGetThingByPrefix(t *testing.T) {
 	_, conn := connForTest(t)
 
 	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Prefix Test"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
+	require.NoError(t, err)
 
 	// Use first 8 chars as prefix.
 	prefix := created.ID[:8]
 	got, err := GetThingByPrefix(conn, prefix)
-	if err != nil {
-		t.Fatalf("GetThingByPrefix(%q): %v", prefix, err)
-	}
-	if got.ID != created.ID {
-		t.Errorf("got ID %q, want %q", got.ID, created.ID)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, created.ID, got.ID)
 }
 
 func TestGetThingByPrefixCaseInsensitive(t *testing.T) {
 	_, conn := connForTest(t)
 
 	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Case Test"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
+	require.NoError(t, err)
 
 	// ULIDs are lowercase; search with uppercase prefix.
 	prefix := created.ID[:8]
 	// LIKE is case-insensitive for ASCII in SQLite by default.
 	got, err := GetThingByPrefix(conn, prefix)
-	if err != nil {
-		t.Fatalf("GetThingByPrefix(%q): %v", prefix, err)
-	}
-	if got.ID != created.ID {
-		t.Errorf("got ID %q, want %q", got.ID, created.ID)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, created.ID, got.ID)
 }
 
 func TestGetThingByPrefixNotFound(t *testing.T) {
 	_, conn := connForTest(t)
 
 	_, err := GetThingByPrefix(conn, "zzzzz")
-	if err == nil {
-		t.Fatal("expected error for nonexistent prefix")
-	}
+	require.Error(t, err, "expected error for nonexistent prefix")
 	var nfe *NotFoundError
-	if !errors.As(err, &nfe) {
-		t.Errorf("expected NotFoundError, got %T: %v", err, err)
-	}
+	assert.ErrorAs(t, err, &nfe)
 }
 
 func TestGetThingByPrefixAmbiguous(t *testing.T) {
@@ -149,25 +103,17 @@ func TestGetThingByPrefixAmbiguous(t *testing.T) {
 		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'observed', 1735689600000, 1735689600000)",
 		"01abc0000000000000000000aa", "Thing A",
 	)
-	if err != nil {
-		t.Fatalf("INSERT A: %v", err)
-	}
+	require.NoError(t, err)
 	err = Exec(conn,
 		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'observed', 1735689600000, 1735689600000)",
 		"01abc0000000000000000000bb", "Thing B",
 	)
-	if err != nil {
-		t.Fatalf("INSERT B: %v", err)
-	}
+	require.NoError(t, err)
 
 	_, err = GetThingByPrefix(conn, "01abc")
-	if err == nil {
-		t.Fatal("expected error for ambiguous prefix")
-	}
+	require.Error(t, err, "expected error for ambiguous prefix")
 	var ape *AmbiguousPrefixError
-	if !errors.As(err, &ape) {
-		t.Errorf("expected AmbiguousPrefixError, got %T: %v", err, err)
-	}
+	assert.ErrorAs(t, err, &ape)
 }
 
 func TestListThingsDefaultsToOpen(t *testing.T) {
@@ -177,15 +123,9 @@ func TestListThingsDefaultsToOpen(t *testing.T) {
 	insertThing(t, conn, "01aab0000000000000000000bb", "Done Task", "done")
 
 	things, err := ListThings(conn, ListParams{})
-	if err != nil {
-		t.Fatalf("ListThings: %v", err)
-	}
-	if len(things) != 1 {
-		t.Fatalf("got %d things, want 1", len(things))
-	}
-	if things[0].Title != "Open Task" {
-		t.Errorf("Title = %q, want %q", things[0].Title, "Open Task")
-	}
+	require.NoError(t, err)
+	require.Len(t, things, 1)
+	assert.Equal(t, "Open Task", things[0].Title)
 }
 
 func TestListThingsFilterByStatus(t *testing.T) {
@@ -196,92 +136,62 @@ func TestListThingsFilterByStatus(t *testing.T) {
 	insertThing(t, conn, "01aac0000000000000000000cc", "Active", "active")
 
 	things, err := ListThings(conn, ListParams{Status: []string{"done", "active"}})
-	if err != nil {
-		t.Fatalf("ListThings: %v", err)
-	}
-	if len(things) != 2 {
-		t.Fatalf("got %d things, want 2", len(things))
-	}
+	require.NoError(t, err)
+	require.Len(t, things, 2)
 }
 
 func TestListThingsInvalidStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
 	_, err := ListThings(conn, ListParams{Status: []string{"bogus"}})
-	if err == nil {
-		t.Fatal("expected error for invalid status")
-	}
+	require.Error(t, err, "expected error for invalid status")
 }
 
 func TestUpdateThingTitle(t *testing.T) {
 	_, conn := connForTest(t)
 
 	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Original", Body: "Keep this"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
+	require.NoError(t, err)
 
 	newTitle := "Updated"
 	updated, err := UpdateThing(conn, created.ID, UpdateParams{Title: &newTitle})
-	if err != nil {
-		t.Fatalf("UpdateThing: %v", err)
-	}
-	if updated.Title != "Updated" {
-		t.Errorf("Title = %q, want %q", updated.Title, "Updated")
-	}
-	if updated.Body != "Keep this" {
-		t.Errorf("Body changed: got %q, want %q", updated.Body, "Keep this")
-	}
+	require.NoError(t, err)
+	assert.Equal(t, "Updated", updated.Title)
+	assert.Equal(t, "Keep this", updated.Body)
 }
 
 func TestUpdateThingStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
 	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Task"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
+	require.NoError(t, err)
 
 	newStatus := "done"
 	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: &newStatus, Message: "shipped"})
-	if err != nil {
-		t.Fatalf("UpdateThing: %v", err)
-	}
-	if updated.Status != "done" {
-		t.Errorf("Status = %q, want %q", updated.Status, "done")
-	}
-	if updated.Title != "Task" {
-		t.Errorf("Title changed: got %q, want %q", updated.Title, "Task")
-	}
+	require.NoError(t, err)
+	assert.Equal(t, "done", updated.Status)
+	assert.Equal(t, "Task", updated.Title)
 }
 
 func TestUpdateThingInvalidStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
 	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Task"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
+	require.NoError(t, err)
 
 	bad := "invalid"
 	_, err = UpdateThing(conn, created.ID, UpdateParams{Status: &bad})
-	if err == nil {
-		t.Fatal("expected error for invalid status")
-	}
+	require.Error(t, err, "expected error for invalid status")
 }
 
 func TestUpdateThingEmpty(t *testing.T) {
 	_, conn := connForTest(t)
 
 	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Task"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
+	require.NoError(t, err)
 
 	_, err = UpdateThing(conn, created.ID, UpdateParams{})
-	if err == nil {
-		t.Fatal("expected error for empty update")
-	}
+	require.Error(t, err, "expected error for empty update")
 }
 
 func TestListThingsFilterByProperty(t *testing.T) {
@@ -298,15 +208,10 @@ func TestListThingsFilterByProperty(t *testing.T) {
 	things, err := ListThings(conn, ListParams{
 		Properties: map[string][]string{"type": {`"task"`}},
 	})
-	if err != nil {
-		t.Fatalf("ListThings: %v", err)
-	}
-	if len(things) != 2 {
-		t.Fatalf("got %d things, want 2", len(things))
-	}
-	if things[0].Title != "Task One" || things[1].Title != "Task Two" {
-		t.Errorf("got titles %q, %q; want Task One, Task Two", things[0].Title, things[1].Title)
-	}
+	require.NoError(t, err)
+	require.Len(t, things, 2)
+	assert.Equal(t, "Task One", things[0].Title)
+	assert.Equal(t, "Task Two", things[1].Title)
 }
 
 func TestListThingsFilterByPropertyArray(t *testing.T) {
@@ -325,15 +230,10 @@ func TestListThingsFilterByPropertyArray(t *testing.T) {
 	things, err := ListThings(conn, ListParams{
 		Properties: map[string][]string{"type": {`"task"`, `"bug"`}},
 	})
-	if err != nil {
-		t.Fatalf("ListThings: %v", err)
-	}
-	if len(things) != 2 {
-		t.Fatalf("got %d things, want 2", len(things))
-	}
-	if things[0].Title != "A Task" || things[1].Title != "A Bug" {
-		t.Errorf("got titles %q, %q; want A Task, A Bug", things[0].Title, things[1].Title)
-	}
+	require.NoError(t, err)
+	require.Len(t, things, 2)
+	assert.Equal(t, "A Task", things[0].Title)
+	assert.Equal(t, "A Bug", things[1].Title)
 }
 
 func TestListThingsFilterByPropertyNoMatch(t *testing.T) {
@@ -345,12 +245,8 @@ func TestListThingsFilterByPropertyNoMatch(t *testing.T) {
 	things, err := ListThings(conn, ListParams{
 		Properties: map[string][]string{"type": {`"nonexistent"`}},
 	})
-	if err != nil {
-		t.Fatalf("ListThings: %v", err)
-	}
-	if len(things) != 0 {
-		t.Fatalf("got %d things, want 0", len(things))
-	}
+	require.NoError(t, err)
+	assert.Empty(t, things)
 }
 
 func TestCreateThingRejectsControlCharsInTitle(t *testing.T) {
@@ -373,16 +269,10 @@ func TestCreateThingRejectsControlCharsInTitle(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: tt.title})
-			if err == nil {
-				t.Fatal("expected error for control char in title")
-			}
+			require.Error(t, err, "expected error for control char in title")
 			var ve *ValidationError
-			if !errors.As(err, &ve) {
-				t.Fatalf("expected ValidationError, got %T: %v", err, err)
-			}
-			if ve.Field != "title" {
-				t.Errorf("field = %q, want %q", ve.Field, "title")
-			}
+			require.ErrorAs(t, err, &ve)
+			assert.Equal(t, "title", ve.Field)
 		})
 	}
 }
@@ -403,12 +293,8 @@ func TestCreateThingAcceptsValidTitles(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: tt.title})
-			if err != nil {
-				t.Fatalf("CreateThing: %v", err)
-			}
-			if thing.Title != tt.title {
-				t.Errorf("Title = %q, want %q", thing.Title, tt.title)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.title, thing.Title)
 		})
 	}
 }
@@ -417,31 +303,19 @@ func TestUpdateThingRejectsControlCharsInTitle(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Valid"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
+	require.NoError(t, err)
 
 	bad := "hello\x00world"
 	_, err = UpdateThing(conn, thing.ID, UpdateParams{Title: &bad})
-	if err == nil {
-		t.Fatal("expected error for control char in title")
-	}
+	require.Error(t, err, "expected error for control char in title")
 	var ve *ValidationError
-	if !errors.As(err, &ve) {
-		t.Fatalf("expected ValidationError, got %T: %v", err, err)
-	}
-	if ve.Field != "title" {
-		t.Errorf("field = %q, want %q", ve.Field, "title")
-	}
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "title", ve.Field)
 
 	// Verify original title unchanged.
 	got, err := GetThing(conn, thing.ID)
-	if err != nil {
-		t.Fatalf("GetThing: %v", err)
-	}
-	if got.Title != "Valid" {
-		t.Errorf("Title changed to %q after failed update", got.Title)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, "Valid", got.Title)
 }
 
 // insertThing is a test helper for inserting things with known IDs.
@@ -451,9 +325,7 @@ func insertThing(t *testing.T, conn *sqlite.Conn, thingID, title, status string)
 		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', ?, 1735689600000, 1735689600000)",
 		thingID, title, status,
 	)
-	if err != nil {
-		t.Fatalf("insertThing(%s): %v", thingID, err)
-	}
+	require.NoErrorf(t, err, "insertThing(%s)", thingID)
 }
 
 // insertProperty is a test helper for setting a property on a thing.
@@ -463,9 +335,7 @@ func insertProperty(t *testing.T, conn *sqlite.Conn, thingID, key, jsonValue str
 		"INSERT INTO properties (thing_id, key, value) VALUES (?, ?, ?)",
 		thingID, key, jsonValue,
 	)
-	if err != nil {
-		t.Fatalf("insertProperty(%s, %s): %v", thingID, key, err)
-	}
+	require.NoErrorf(t, err, "insertProperty(%s, %s)", thingID, key)
 }
 
 // --- type column (T2) ---
@@ -1155,4 +1025,3 @@ func TestCreateThingScopePersistsAsArray(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `["/tmp/x"]`, string(got.Properties["scope"]))
 }
-

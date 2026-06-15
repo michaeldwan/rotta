@@ -1,7 +1,6 @@
 package db
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,17 +14,14 @@ func setStatus(t *testing.T, conn *sqlite.Conn, id, status string) {
 	if isTerminalStatus(status) {
 		p.Message = "test fixture: " + status
 	}
-	if _, err := UpdateThing(conn, id, p); err != nil {
-		t.Fatalf("set status %s on %s: %v", status, id, err)
-	}
+	_, err := UpdateThing(conn, id, p)
+	require.NoError(t, err, "set status %s on %s", status, id)
 }
 
 func readyIDs(t *testing.T, conn *sqlite.Conn, scopeID string) []string {
 	t.Helper()
 	cs, err := ListReady(conn, scopeID, nil)
-	if err != nil {
-		t.Fatalf("ListReady: %v", err)
-	}
+	require.NoError(t, err, "ListReady")
 	out := make([]string, len(cs))
 	for i, c := range cs {
 		out[i] = c.ID
@@ -45,9 +41,7 @@ func TestReadySeqOrderWithinParent(t *testing.T) {
 
 	got := readyIDs(t, conn, plan.ID)
 	want := []string{a.ID, b.ID, c.ID}
-	if !equal(got, want) {
-		t.Errorf("got %v, want %v", got, want)
-	}
+	assert.Equal(t, want, got)
 }
 
 func TestReadyPlanWithOpenChildSurfacesChild(t *testing.T) {
@@ -59,9 +53,8 @@ func TestReadyPlanWithOpenChildSurfacesChild(t *testing.T) {
 	link(t, conn, a.ID, plan.ID, "child_of")
 
 	got := readyIDs(t, conn, "")
-	if !contains(got, a.ID) || contains(got, plan.ID) {
-		t.Errorf("expected child-only, got %v (a=%s plan=%s)", got, a.ID, plan.ID)
-	}
+	assert.Contains(t, got, a.ID, "expected child-only, got %v (a=%s plan=%s)", got, a.ID, plan.ID)
+	assert.NotContains(t, got, plan.ID, "expected child-only, got %v (a=%s plan=%s)", got, a.ID, plan.ID)
 }
 
 func TestReadyPlanSurfacesOnceChildLands(t *testing.T) {
@@ -74,9 +67,8 @@ func TestReadyPlanSurfacesOnceChildLands(t *testing.T) {
 	setStatus(t, conn, a.ID, "done")
 
 	got := readyIDs(t, conn, "")
-	if !contains(got, plan.ID) || contains(got, a.ID) {
-		t.Errorf("expected plan-only after child landed, got %v (a=%s plan=%s)", got, a.ID, plan.ID)
-	}
+	assert.Contains(t, got, plan.ID, "expected plan-only after child landed, got %v (a=%s plan=%s)", got, a.ID, plan.ID)
+	assert.NotContains(t, got, a.ID, "expected plan-only after child landed, got %v (a=%s plan=%s)", got, a.ID, plan.ID)
 }
 
 func TestReadyPlanWithNoReadyDescendantsDoesNotAppear(t *testing.T) {
@@ -84,17 +76,14 @@ func TestReadyPlanWithNoReadyDescendantsDoesNotAppear(t *testing.T) {
 	// actionable descendant has no business in ready.
 	_, conn := connForTest(t)
 	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Subtype: "plan", Title: "p", Body: "body"})
-	if err != nil {
-		t.Fatalf("create observed plan: %v", err)
-	}
+	require.NoError(t, err, "create observed plan")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 	setStatus(t, conn, a.ID, "done")
 
 	got := readyIDs(t, conn, "")
-	if contains(got, plan.ID) || contains(got, a.ID) {
-		t.Errorf("expected no candidates, got %v", got)
-	}
+	assert.NotContains(t, got, plan.ID, "expected no candidates, got %v", got)
+	assert.NotContains(t, got, a.ID, "expected no candidates, got %v", got)
 }
 
 func TestReadyIncludesActive(t *testing.T) {
@@ -102,9 +91,8 @@ func TestReadyIncludesActive(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	setStatus(t, conn, a.ID, "active")
 	got := readyIDs(t, conn, "")
-	if len(got) != 1 || got[0] != a.ID {
-		t.Errorf("got %v, want [%s]", got, a.ID)
-	}
+	require.Len(t, got, 1, "got %v, want [%s]", got, a.ID)
+	assert.Equal(t, a.ID, got[0], "got %v, want [%s]", got, a.ID)
 }
 
 func TestReadyExcludesDoneAndCanceled(t *testing.T) {
@@ -115,9 +103,8 @@ func TestReadyExcludesDoneAndCanceled(t *testing.T) {
 	setStatus(t, conn, a.ID, "done")
 	setStatus(t, conn, b.ID, "canceled")
 	got := readyIDs(t, conn, "")
-	if len(got) != 1 || got[0] != c.ID {
-		t.Errorf("got %v, want [%s]", got, c.ID)
-	}
+	require.Len(t, got, 1, "got %v, want [%s]", got, c.ID)
+	assert.Equal(t, c.ID, got[0], "got %v, want [%s]", got, c.ID)
 }
 
 func TestReadyBlockedByDirectBlocker(t *testing.T) {
@@ -125,19 +112,15 @@ func TestReadyBlockedByDirectBlocker(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
 	// b blocks a → a not ready, b still ready.
-	if _, err := CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"}); err != nil {
-		t.Fatalf("blocks: %v", err)
-	}
+	_, err := CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err, "blocks")
 	got := readyIDs(t, conn, "")
-	if !contains(got, b.ID) || contains(got, a.ID) {
-		t.Errorf("got %v, expected b ready and a not", got)
-	}
+	assert.Contains(t, got, b.ID, "got %v, expected b ready and a not", got)
+	assert.NotContains(t, got, a.ID, "got %v, expected b ready and a not", got)
 
 	setStatus(t, conn, b.ID, "done")
 	got = readyIDs(t, conn, "")
-	if !contains(got, a.ID) {
-		t.Errorf("got %v, expected a ready after blocker done", got)
-	}
+	assert.Contains(t, got, a.ID, "got %v, expected a ready after blocker done", got)
 }
 
 func TestReadyBlockedTransitively(t *testing.T) {
@@ -147,21 +130,15 @@ func TestReadyBlockedTransitively(t *testing.T) {
 	c := mkThing(t, conn, "c")
 	// c blocks b, b blocks a. b is done. c is open. a should still be blocked
 	// transitively via c → b → a.
-	if _, err := CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"}); err != nil {
-		t.Fatalf("c blocks b: %v", err)
-	}
-	if _, err := CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"}); err != nil {
-		t.Fatalf("b blocks a: %v", err)
-	}
+	_, err := CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err, "c blocks b")
+	_, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err, "b blocks a")
 	setStatus(t, conn, b.ID, "done")
 
 	got := readyIDs(t, conn, "")
-	if contains(got, a.ID) {
-		t.Errorf("got %v, a should be blocked transitively by c", got)
-	}
-	if !contains(got, c.ID) {
-		t.Errorf("got %v, c should be ready", got)
-	}
+	assert.NotContains(t, got, a.ID, "got %v, a should be blocked transitively by c", got)
+	assert.Contains(t, got, c.ID, "got %v, c should be ready", got)
 }
 
 func TestReadyFrontierIsDeepestActionableLeaf(t *testing.T) {
@@ -177,12 +154,9 @@ func TestReadyFrontierIsDeepestActionableLeaf(t *testing.T) {
 	setStatus(t, conn, parent.ID, "active")
 
 	got := readyIDs(t, conn, "")
-	if !contains(got, grand.ID) {
-		t.Errorf("the leaf grand should be the frontier; got %v", got)
-	}
-	if contains(got, parent.ID) || contains(got, child.ID) {
-		t.Errorf("ancestors with open children should be excluded; got %v", got)
-	}
+	assert.Contains(t, got, grand.ID, "the leaf grand should be the frontier; got %v", got)
+	assert.NotContains(t, got, parent.ID, "ancestors with open children should be excluded; got %v", got)
+	assert.NotContains(t, got, child.ID, "ancestors with open children should be excluded; got %v", got)
 }
 
 func TestReadyActivePlanWithOpenChildExcluded(t *testing.T) {
@@ -195,12 +169,8 @@ func TestReadyActivePlanWithOpenChildExcluded(t *testing.T) {
 	setStatus(t, conn, plan.ID, "active")
 
 	got := readyIDs(t, conn, "")
-	if !contains(got, a.ID) {
-		t.Errorf("ready child should surface; got %v", got)
-	}
-	if contains(got, plan.ID) {
-		t.Errorf("plan with an open child should be excluded; got %v", got)
-	}
+	assert.Contains(t, got, a.ID, "ready child should surface; got %v", got)
+	assert.NotContains(t, got, plan.ID, "plan with an open child should be excluded; got %v", got)
 }
 
 func TestReadyMutualBlockDeadlockExcludesBoth(t *testing.T) {
@@ -211,19 +181,14 @@ func TestReadyMutualBlockDeadlockExcludesBoth(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
 	c := mkThing(t, conn, "c")
-	if _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"}); err != nil {
-		t.Fatalf("a blocks b: %v", err)
-	}
-	if _, err := CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "blocks"}); err != nil {
-		t.Fatalf("c blocks a: %v", err)
-	}
+	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err, "a blocks b")
+	_, err = CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err, "c blocks a")
 	got := readyIDs(t, conn, "")
-	if contains(got, a.ID) || contains(got, b.ID) {
-		t.Errorf("a and b should be blocked; got %v", got)
-	}
-	if !contains(got, c.ID) {
-		t.Errorf("c should be ready; got %v", got)
-	}
+	assert.NotContains(t, got, a.ID, "a and b should be blocked; got %v", got)
+	assert.NotContains(t, got, b.ID, "a and b should be blocked; got %v", got)
+	assert.Contains(t, got, c.ID, "c should be ready; got %v", got)
 }
 
 func TestReadyScopeFilter(t *testing.T) {
@@ -236,13 +201,11 @@ func TestReadyScopeFilter(t *testing.T) {
 	link(t, conn, b.ID, plan2.ID, "child_of")
 
 	got := readyIDs(t, conn, plan1.ID)
-	if len(got) != 1 || got[0] != a.ID {
-		t.Errorf("scope plan1: got %v, want [%s]", got, a.ID)
-	}
+	require.Len(t, got, 1, "scope plan1: got %v, want [%s]", got, a.ID)
+	assert.Equal(t, a.ID, got[0], "scope plan1: got %v, want [%s]", got, a.ID)
 	got = readyIDs(t, conn, plan2.ID)
-	if len(got) != 1 || got[0] != b.ID {
-		t.Errorf("scope plan2: got %v, want [%s]", got, b.ID)
-	}
+	require.Len(t, got, 1, "scope plan2: got %v, want [%s]", got, b.ID)
+	assert.Equal(t, b.ID, got[0], "scope plan2: got %v, want [%s]", got, b.ID)
 }
 
 func TestReadyScopeDeepDescendants(t *testing.T) {
@@ -256,12 +219,8 @@ func TestReadyScopeDeepDescendants(t *testing.T) {
 	got := readyIDs(t, conn, plan.ID)
 	// Under the frontier model: mid has an open child (leaf), so leaf is the
 	// pickable thing in scope; mid is gated out.
-	if !contains(got, leaf.ID) {
-		t.Errorf("got %v, want leaf (the actionable frontier in scope)", got)
-	}
-	if contains(got, mid.ID) {
-		t.Errorf("got %v, mid has an open child and should be excluded", got)
-	}
+	assert.Contains(t, got, leaf.ID, "got %v, want leaf (the actionable frontier in scope)", got)
+	assert.NotContains(t, got, mid.ID, "got %v, mid has an open child and should be excluded", got)
 }
 
 func TestReadyUnblocksCount(t *testing.T) {
@@ -272,25 +231,20 @@ func TestReadyUnblocksCount(t *testing.T) {
 	d := mkThing(t, conn, "d")
 	// a blocks b, a blocks c, a blocks d. d is done → unblocks(a) = 2.
 	for _, target := range []string{b.ID, c.ID, d.ID} {
-		if _, err := CreateEdge(conn, a.ID, target, CreateEdgeParams{Type: "blocks"}); err != nil {
-			t.Fatalf("a blocks %s: %v", target, err)
-		}
+		_, err := CreateEdge(conn, a.ID, target, CreateEdgeParams{Type: "blocks"})
+		require.NoError(t, err, "a blocks %s", target)
 	}
 	setStatus(t, conn, d.ID, "done")
 
 	cs, err := ListReady(conn, "", nil)
-	if err != nil {
-		t.Fatalf("ListReady: %v", err)
-	}
+	require.NoError(t, err, "ListReady")
 	var aCount int = -1
 	for _, c := range cs {
 		if c.ID == a.ID {
 			aCount = c.Unblocks
 		}
 	}
-	if aCount != 2 {
-		t.Errorf("unblocks(a) = %d, want 2", aCount)
-	}
+	assert.Equal(t, 2, aCount, "unblocks(a)")
 }
 
 func TestReadyEmpty(t *testing.T) {
@@ -298,9 +252,7 @@ func TestReadyEmpty(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	setStatus(t, conn, a.ID, "done")
 	got := readyIDs(t, conn, "")
-	if len(got) != 0 {
-		t.Errorf("got %v, want empty", got)
-	}
+	assert.Empty(t, got, "got %v, want empty", got)
 }
 
 func TestReadyGroupsBySiblingsByParent(t *testing.T) {
@@ -335,12 +287,8 @@ func TestReadyGroupsBySiblingsByParent(t *testing.T) {
 	// Expect a1,a2 contiguous (grouped under g1) and b1,b2 contiguous.
 	// done parents drop out as candidates so the four leaves are the
 	// scoped roots; primary_parent still groups them.
-	if !contiguous(got, []string{a1.ID, a2.ID}) {
-		t.Errorf("a1/a2 not contiguous in %v", got)
-	}
-	if !contiguous(got, []string{b1.ID, b2.ID}) {
-		t.Errorf("b1/b2 not contiguous in %v", got)
-	}
+	assert.True(t, contiguous(got, []string{a1.ID, a2.ID}), "a1/a2 not contiguous in %v", got)
+	assert.True(t, contiguous(got, []string{b1.ID, b2.ID}), "b1/b2 not contiguous in %v", got)
 }
 
 func TestReadyMultiParentGroupingDeterministic(t *testing.T) {
@@ -368,9 +316,8 @@ func TestReadyMultiParentGroupingDeterministic(t *testing.T) {
 	_ = winningParent
 
 	got := readyIDs(t, conn, "")
-	if !contiguous(got, []string{shared.ID, winningSib}) && !contiguous(got, []string{winningSib, shared.ID}) {
-		t.Errorf("shared should group with the sib whose parent has the lowest ID; got %v", got)
-	}
+	assert.True(t, contiguous(got, []string{shared.ID, winningSib}) || contiguous(got, []string{winningSib, shared.ID}),
+		"shared should group with the sib whose parent has the lowest ID; got %v", got)
 }
 
 func TestReadyDeepTransitiveBlockerChain(t *testing.T) {
@@ -381,36 +328,26 @@ func TestReadyDeepTransitiveBlockerChain(t *testing.T) {
 	b := mkThing(t, conn, "b")
 	c := mkThing(t, conn, "c")
 	d := mkThing(t, conn, "d")
-	if _, err := CreateEdge(conn, d.ID, c.ID, CreateEdgeParams{Type: "blocks"}); err != nil {
-		t.Fatalf("d blocks c: %v", err)
-	}
-	if _, err := CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"}); err != nil {
-		t.Fatalf("c blocks b: %v", err)
-	}
-	if _, err := CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"}); err != nil {
-		t.Fatalf("b blocks a: %v", err)
-	}
+	_, err := CreateEdge(conn, d.ID, c.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err, "d blocks c")
+	_, err = CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err, "c blocks b")
+	_, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err, "b blocks a")
 
 	got := readyIDs(t, conn, "")
-	if !contains(got, d.ID) {
-		t.Errorf("d (chain root) should be ready; got %v", got)
-	}
+	assert.Contains(t, got, d.ID, "d (chain root) should be ready; got %v", got)
 	for _, id := range []string{a.ID, b.ID, c.ID} {
-		if contains(got, id) {
-			t.Errorf("%s is transitively blocked and should be excluded; got %v", id, got)
-		}
+		assert.NotContains(t, got, id, "%s is transitively blocked and should be excluded; got %v", id, got)
 	}
 
 	// Finishing d unblocks the whole chain, but only c becomes immediately
 	// ready (b is still blocked by c, a by b).
 	setStatus(t, conn, d.ID, "done")
 	got = readyIDs(t, conn, "")
-	if !contains(got, c.ID) {
-		t.Errorf("c should be ready after d done; got %v", got)
-	}
-	if contains(got, a.ID) || contains(got, b.ID) {
-		t.Errorf("a and b still blocked transitively; got %v", got)
-	}
+	assert.Contains(t, got, c.ID, "c should be ready after d done; got %v", got)
+	assert.NotContains(t, got, a.ID, "a and b still blocked transitively; got %v", got)
+	assert.NotContains(t, got, b.ID, "a and b still blocked transitively; got %v", got)
 }
 
 func TestReadyScopeExcludesRoot(t *testing.T) {
@@ -422,12 +359,8 @@ func TestReadyScopeExcludesRoot(t *testing.T) {
 	link(t, conn, child.ID, root.ID, "child_of")
 
 	got := readyIDs(t, conn, root.ID)
-	if contains(got, root.ID) {
-		t.Errorf("scope root should be excluded; got %v", got)
-	}
-	if !contains(got, child.ID) {
-		t.Errorf("child should be ready under scope; got %v", got)
-	}
+	assert.NotContains(t, got, root.ID, "scope root should be excluded; got %v", got)
+	assert.Contains(t, got, child.ID, "child should be ready under scope; got %v", got)
 }
 
 func TestReadyCommentExcluded(t *testing.T) {
@@ -441,17 +374,11 @@ func TestReadyCommentExcluded(t *testing.T) {
 	link(t, conn, a.ID, plan.ID, "child_of")
 
 	got := readyIDs(t, conn, "")
-	if contains(got, decision.ID) {
-		t.Errorf("comment must not appear; got %v", got)
-	}
+	assert.NotContains(t, got, decision.ID, "comment must not appear; got %v", got)
 	// The plan has an open child (a) so it is gated out; the ready task a is the
 	// frontier. The comment homed on the plan is not a child at all.
-	if !contains(got, a.ID) {
-		t.Errorf("ready task should be the frontier; got %v", got)
-	}
-	if contains(got, plan.ID) {
-		t.Errorf("plan with an open child should be excluded; got %v", got)
-	}
+	assert.Contains(t, got, a.ID, "ready task should be the frontier; got %v", got)
+	assert.NotContains(t, got, plan.ID, "plan with an open child should be excluded; got %v", got)
 }
 
 func TestReadyOpenQuestionIncluded(t *testing.T) {
@@ -466,14 +393,10 @@ func TestReadyOpenQuestionIncluded(t *testing.T) {
 		Status:  "planned",
 		Outcome: "answer recorded",
 	})
-	if err != nil {
-		t.Fatalf("create question: %v", err)
-	}
+	require.NoError(t, err, "create question")
 
 	got := readyIDs(t, conn, "")
-	if !contains(got, q.ID) {
-		t.Errorf("planned question should appear; got %v", got)
-	}
+	assert.Contains(t, got, q.ID, "planned question should appear; got %v", got)
 }
 
 func TestReadyDoneParentDoesNotCollapseLiveChild(t *testing.T) {
@@ -486,12 +409,8 @@ func TestReadyDoneParentDoesNotCollapseLiveChild(t *testing.T) {
 	setStatus(t, conn, parent.ID, "done")
 
 	got := readyIDs(t, conn, "")
-	if !contains(got, child.ID) {
-		t.Errorf("child should be ready; got %v", got)
-	}
-	if contains(got, parent.ID) {
-		t.Errorf("done parent must not appear; got %v", got)
-	}
+	assert.Contains(t, got, child.ID, "child should be ready; got %v", got)
+	assert.NotContains(t, got, parent.ID, "done parent must not appear; got %v", got)
 }
 
 func TestReadyObservedPlanSurfacesViaChild(t *testing.T) {
@@ -501,22 +420,15 @@ func TestReadyObservedPlanSurfacesViaChild(t *testing.T) {
 	// body-emptiness no longer drives a derived state; status does.
 	_, conn := connForTest(t)
 	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Subtype: "plan", Title: "p", Body: "body"})
-	if err != nil {
-		t.Fatalf("create observed plan: %v", err)
-	}
+	require.NoError(t, err, "create observed plan")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 
 	cs, err := ListReady(conn, "", nil)
-	if err != nil {
-		t.Fatalf("ListReady: %v", err)
-	}
-	if len(cs) != 1 || cs[0].ID != a.ID {
-		t.Fatalf("got %v, want the child only (observed plan is not a candidate)", cs)
-	}
-	if cs[0].EffectiveStatus != EffectiveStatusReady {
-		t.Errorf("ready child should report eff=ready; got %s", cs[0].EffectiveStatus)
-	}
+	require.NoError(t, err, "ListReady")
+	require.Len(t, cs, 1, "got %v, want the child only (observed plan is not a candidate)", cs)
+	require.Equal(t, a.ID, cs[0].ID, "got %v, want the child only (observed plan is not a candidate)", cs)
+	assert.Equal(t, EffectiveStatusReady, cs[0].EffectiveStatus, "ready child should report eff=ready")
 }
 
 func TestReadyEffectiveStatusOpenChildPlanIsBlocked(t *testing.T) {
@@ -544,29 +456,9 @@ func TestReadyObservedAloneDoesNotAppear(t *testing.T) {
 	// nor descendant-readiness, so it must not appear.
 	_, conn := connForTest(t)
 	stub, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "stub"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
+	require.NoError(t, err, "CreateThing")
 	got := readyIDs(t, conn, "")
-	if contains(got, stub.ID) {
-		t.Errorf("observed stub must not be ready; got %v", got)
-	}
-}
-
-func contains(xs []string, x string) bool {
-	return slices.Contains(xs, x)
-}
-
-func equal(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	assert.NotContains(t, got, stub.ID, "observed stub must not be ready; got %v", got)
 }
 
 func contiguous(xs, sub []string) bool {

@@ -28,23 +28,15 @@ func newMergeFixture(t *testing.T) *mergeFixture {
 	remotePath := filepath.Join(dir, "remote.db")
 
 	local, err := Open(localPath)
-	if err != nil {
-		t.Fatalf("open local: %v", err)
-	}
+	require.NoError(t, err, "open local")
 	t.Cleanup(func() { local.Close() })
 	remote, err := Open(remotePath)
-	if err != nil {
-		t.Fatalf("open remote: %v", err)
-	}
+	require.NoError(t, err, "open remote")
 
 	lc, err := local.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("local conn: %v", err)
-	}
+	require.NoError(t, err, "local conn")
 	rc, err := remote.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("remote conn: %v", err)
-	}
+	require.NoError(t, err, "remote conn")
 
 	closed := false
 	fx := &mergeFixture{
@@ -76,9 +68,7 @@ func mergeInsertThing(t *testing.T, conn *sqlite.Conn, id, title string, updated
 	err := sqlitex.ExecuteTransient(conn,
 		"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'observed', ?, ?, ?)",
 		&sqlitex.ExecOptions{Args: []any{id, title, updatedAt, updatedAt, updatedBy}})
-	if err != nil {
-		t.Fatalf("insert thing %s: %v", id, err)
-	}
+	require.NoError(t, err, "insert thing %s", id)
 }
 
 func mergeInsertProperty(t *testing.T, conn *sqlite.Conn, thingID, key, value string, updatedAt int64, updatedBy string, deletedAt int64, deletedBy string) {
@@ -92,9 +82,7 @@ func mergeInsertProperty(t *testing.T, conn *sqlite.Conn, thingID, key, value st
 	err := sqlitex.ExecuteTransient(conn,
 		"INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		&sqlitex.ExecOptions{Args: []any{thingID, key, value, updatedAt, updatedBy, dat, dby}})
-	if err != nil {
-		t.Fatalf("insert property %s.%s: %v", thingID, key, err)
-	}
+	require.NoError(t, err, "insert property %s.%s", thingID, key)
 }
 
 func mergeInsertEdge(t *testing.T, conn *sqlite.Conn, src, tgt, typ string, updatedAt int64, updatedBy string, deletedAt int64, deletedBy string) {
@@ -108,9 +96,7 @@ func mergeInsertEdge(t *testing.T, conn *sqlite.Conn, src, tgt, typ string, upda
 	err := sqlitex.ExecuteTransient(conn,
 		"INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
 		&sqlitex.ExecOptions{Args: []any{src, tgt, typ, updatedAt, updatedBy, updatedAt, updatedBy, dat, dby}})
-	if err != nil {
-		t.Fatalf("insert edge %s-%s-%s: %v", src, tgt, typ, err)
-	}
+	require.NoError(t, err, "insert edge %s-%s-%s", src, tgt, typ)
 }
 
 // mergeInsertComment writes a comment row directly. Timestamps land in the
@@ -133,9 +119,7 @@ func mergeInsertComment(t *testing.T, conn *sqlite.Conn, id, thingID, body strin
 	err := sqlitex.ExecuteTransient(conn,
 		"INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES (?, ?, '', ?, '[]', ?, '01actor', '', ?, ?, ?)",
 		&sqlitex.ExecOptions{Args: []any{id, thingID, body, updatedAt, updatedAt, updatedBy, dat}})
-	if err != nil {
-		t.Fatalf("insert comment %s: %v", id, err)
-	}
+	require.NoError(t, err, "insert comment %s", id)
 }
 
 func mergeNow(t *testing.T, fx *mergeFixture) MergeStats {
@@ -144,9 +128,7 @@ func mergeNow(t *testing.T, fx *mergeFixture) MergeStats {
 	// from the local conn. Close the conn but keep the file.
 	fx.remoteClose()
 	stats, err := Merge(context.Background(), fx.local, fx.remotePath, "01actor-merger")
-	if err != nil {
-		t.Fatalf("Merge: %v", err)
-	}
+	require.NoError(t, err, "Merge")
 	return stats
 }
 
@@ -156,9 +138,7 @@ func pushDeltaNow(t *testing.T, fx *mergeFixture) MergeStats {
 	t.Helper()
 	fx.remoteClose()
 	stats, err := PushDelta(context.Background(), fx.local, fx.remotePath)
-	if err != nil {
-		t.Fatalf("PushDelta: %v", err)
-	}
+	require.NoError(t, err, "PushDelta")
 	return stats
 }
 
@@ -168,17 +148,16 @@ func TestMergeEmptyLocalPopulatedRemote(t *testing.T) {
 	mergeInsertProperty(t, fx.remoteConn, "01a", "priority", `"high"`, 1000, "01actor-r", 0, "")
 
 	stats := mergeNow(t, fx)
-	if stats.Things.Inserted != 1 || stats.Properties.Inserted != 1 {
-		t.Errorf("stats = %+v, want Things.Inserted=1, Properties.Inserted=1", stats)
-	}
+	assert.Equal(t, 1, stats.Things.Inserted, "Things.Inserted")
+	assert.Equal(t, 1, stats.Properties.Inserted, "Properties.Inserted")
 
 	var title string
-	if err := QueryRow(fx.localConn, "SELECT title FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
+	err := QueryRow(fx.localConn, "SELECT title FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
 		title = stmt.ColumnText(0)
 		return nil
-	}, "01a"); err != nil || title != "A" {
-		t.Errorf("local title = %q, err = %v", title, err)
-	}
+	}, "01a")
+	require.NoError(t, err)
+	assert.Equal(t, "A", title, "local title")
 }
 
 func TestMergePopulatedLocalEmptyRemote(t *testing.T) {
@@ -186,18 +165,15 @@ func TestMergePopulatedLocalEmptyRemote(t *testing.T) {
 	mergeInsertThing(t, fx.localConn, "01a", "A", 1000, "01actor-l")
 
 	stats := mergeNow(t, fx)
-	if stats.Things.Inserted != 0 || stats.Things.Updated != 0 {
-		t.Errorf("stats = %+v, want all zero", stats)
-	}
+	assert.Equal(t, 0, stats.Things.Inserted, "Things.Inserted")
+	assert.Equal(t, 0, stats.Things.Updated, "Things.Updated")
 
 	var title string
 	QueryRow(fx.localConn, "SELECT title FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
 		title = stmt.ColumnText(0)
 		return nil
 	}, "01a")
-	if title != "A" {
-		t.Errorf("local should be unchanged, got %q", title)
-	}
+	assert.Equal(t, "A", title, "local should be unchanged")
 }
 
 func TestMergeRemoteNewerWins(t *testing.T) {
@@ -206,18 +182,15 @@ func TestMergeRemoteNewerWins(t *testing.T) {
 	mergeInsertThing(t, fx.remoteConn, "01a", "remote-A", 2000, "01actor-r")
 
 	stats := mergeNow(t, fx)
-	if stats.Things.Updated != 1 || stats.Things.Unchanged != 0 {
-		t.Errorf("stats = %+v, want Updated=1", stats)
-	}
+	assert.Equal(t, 1, stats.Things.Updated, "Things.Updated")
+	assert.Equal(t, 0, stats.Things.Unchanged, "Things.Unchanged")
 
 	var title string
 	QueryRow(fx.localConn, "SELECT title FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
 		title = stmt.ColumnText(0)
 		return nil
 	}, "01a")
-	if title != "remote-A" {
-		t.Errorf("title = %q, want remote-A", title)
-	}
+	assert.Equal(t, "remote-A", title)
 }
 
 func TestMergeLocalNewerWins(t *testing.T) {
@@ -226,18 +199,15 @@ func TestMergeLocalNewerWins(t *testing.T) {
 	mergeInsertThing(t, fx.remoteConn, "01a", "remote-A", 1000, "01actor-r")
 
 	stats := mergeNow(t, fx)
-	if stats.Things.Updated != 0 || stats.Things.Unchanged != 1 {
-		t.Errorf("stats = %+v, want Unchanged=1", stats)
-	}
+	assert.Equal(t, 0, stats.Things.Updated, "Things.Updated")
+	assert.Equal(t, 1, stats.Things.Unchanged, "Things.Unchanged")
 
 	var title string
 	QueryRow(fx.localConn, "SELECT title FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
 		title = stmt.ColumnText(0)
 		return nil
 	}, "01a")
-	if title != "local-A" {
-		t.Errorf("title = %q, want local-A", title)
-	}
+	assert.Equal(t, "local-A", title)
 }
 
 func TestMergeTieActorBreak(t *testing.T) {
@@ -252,9 +222,7 @@ func TestMergeTieActorBreak(t *testing.T) {
 		title = stmt.ColumnText(0)
 		return nil
 	}, "01a")
-	if title != "remote-A" {
-		t.Errorf("title = %q, want remote-A (lexically-larger actor wins)", title)
-	}
+	assert.Equal(t, "remote-A", title, "lexically-larger actor wins")
 }
 
 func TestMergePropertyDeleteWinsOverOlderUpdate(t *testing.T) {
@@ -266,9 +234,7 @@ func TestMergePropertyDeleteWinsOverOlderUpdate(t *testing.T) {
 	mergeInsertProperty(t, fx.remoteConn, "01a", "priority", `"high"`, 1000, "01actor-r", 2000, "01actor-r")
 
 	stats := mergeNow(t, fx)
-	if stats.Properties.DeletedMarked != 1 {
-		t.Errorf("stats = %+v, want Properties.DeletedMarked=1", stats)
-	}
+	assert.Equal(t, 1, stats.Properties.DeletedMarked, "Properties.DeletedMarked")
 
 	var deletedAt int64
 	var hasDeleted bool
@@ -280,9 +246,8 @@ func TestMergePropertyDeleteWinsOverOlderUpdate(t *testing.T) {
 		hasDeleted = true
 		return nil
 	}, "01a", "priority")
-	if !hasDeleted || deletedAt != 2000 {
-		t.Errorf("deleted_at = %d (has=%v), want 2000", deletedAt, hasDeleted)
-	}
+	assert.True(t, hasDeleted, "deleted_at should be set")
+	assert.Equal(t, int64(2000), deletedAt, "deleted_at")
 }
 
 func TestMergePropertyUpdateWinsOverOlderDelete(t *testing.T) {
@@ -295,9 +260,7 @@ func TestMergePropertyUpdateWinsOverOlderDelete(t *testing.T) {
 	mergeInsertProperty(t, fx.remoteConn, "01a", "priority", `"high"`, 2000, "01actor-r", 0, "")
 
 	stats := mergeNow(t, fx)
-	if stats.Properties.Updated != 1 {
-		t.Errorf("stats = %+v, want Properties.Updated=1", stats)
-	}
+	assert.Equal(t, 1, stats.Properties.Updated, "Properties.Updated")
 
 	var value string
 	var deletedIsNull bool
@@ -306,9 +269,8 @@ func TestMergePropertyUpdateWinsOverOlderDelete(t *testing.T) {
 		deletedIsNull = stmt.ColumnInt64(1) == 1
 		return nil
 	}, "01a", "priority")
-	if value != `"high"` || !deletedIsNull {
-		t.Errorf("value=%q, deleted_at_null=%v, want value=\"high\", deleted_at NULL", value, deletedIsNull)
-	}
+	assert.Equal(t, `"high"`, value)
+	assert.True(t, deletedIsNull, "deleted_at should be NULL")
 }
 
 // A fresh comment on the remote merges in as its own LWW table row, homed on
@@ -392,9 +354,7 @@ func TestMergeEdgeResurrection(t *testing.T) {
 		"SELECT COUNT(*) FROM edges WHERE source_id = ? AND target_id = ? AND type = ? AND deleted_at IS NULL",
 		func(stmt *sqlite.Stmt) error { aliveCount = int(stmt.ColumnInt64(0)); return nil },
 		"01a", "01b", "blocks")
-	if aliveCount != 1 {
-		t.Errorf("alive edge count = %d, want 1 (resurrection)", aliveCount)
-	}
+	assert.Equal(t, 1, aliveCount, "alive edge count (resurrection)")
 }
 
 func TestMergeStatsCoverAllOutcomes(t *testing.T) {
@@ -409,9 +369,9 @@ func TestMergeStatsCoverAllOutcomes(t *testing.T) {
 	mergeInsertThing(t, fx.remoteConn, "01c", "old-C", 1000, "01actor-r")
 
 	stats := mergeNow(t, fx)
-	if stats.Things.Inserted != 1 || stats.Things.Updated != 1 || stats.Things.Unchanged != 1 {
-		t.Errorf("Things stats = %+v, want Inserted=1 Updated=1 Unchanged=1", stats.Things)
-	}
+	assert.Equal(t, 1, stats.Things.Inserted, "Things.Inserted")
+	assert.Equal(t, 1, stats.Things.Updated, "Things.Updated")
+	assert.Equal(t, 1, stats.Things.Unchanged, "Things.Unchanged")
 }
 
 // Same-ms tiebreak on a property row: when (updated_at, deleted_at) are
@@ -434,9 +394,7 @@ func TestMergePropertyTieActorBreak(t *testing.T) {
 		"SELECT value FROM properties WHERE thing_id = ? AND key = ?",
 		func(stmt *sqlite.Stmt) error { value = stmt.ColumnText(0); return nil },
 		"01a", "priority")
-	if value != `"high"` {
-		t.Errorf("value = %q, want \"high\" (lexically-larger actor wins)", value)
-	}
+	assert.Equal(t, `"high"`, value, "lexically-larger actor wins")
 }
 
 // Same-ms tiebreak on an edge: identical (updated_at, deleted_at), differing
@@ -460,9 +418,7 @@ func TestMergeEdgeTieActorBreak(t *testing.T) {
 		"SELECT COUNT(*) FROM edges WHERE source_id = ? AND target_id = ? AND type = ? AND deleted_at IS NULL",
 		func(stmt *sqlite.Stmt) error { aliveCount = int(stmt.ColumnInt64(0)); return nil },
 		"01a", "01b", "blocks")
-	if aliveCount != 0 {
-		t.Errorf("alive edge count = %d, want 0 (remote tombstone wins on actor tiebreak)", aliveCount)
-	}
+	assert.Equal(t, 0, aliveCount, "remote tombstone wins on actor tiebreak")
 }
 
 // Cross-table stats: one fixture exercises Inserted, Updated, DeletedMarked,
@@ -510,19 +466,19 @@ func TestMergeStatsAllOutcomesAllTables(t *testing.T) {
 
 	// 01t-ins inserted, 01t-upd updated, 01t-keep + the two owner rows unchanged.
 	// (Things has no deleted_at column, so DeletedMarked doesn't apply here.)
-	if stats.Things.Inserted != 1 || stats.Things.Updated != 1 || stats.Things.Unchanged != 3 {
-		t.Errorf("Things stats = %+v, want Inserted=1 Updated=1 Unchanged=3", stats.Things)
-	}
+	assert.Equal(t, 1, stats.Things.Inserted, "Things.Inserted")
+	assert.Equal(t, 1, stats.Things.Updated, "Things.Updated")
+	assert.Equal(t, 3, stats.Things.Unchanged, "Things.Unchanged")
 
-	if stats.Properties.Inserted != 1 || stats.Properties.Updated != 1 ||
-		stats.Properties.DeletedMarked != 1 || stats.Properties.Unchanged != 1 {
-		t.Errorf("Properties stats = %+v, want each of Inserted/Updated/DeletedMarked/Unchanged = 1", stats.Properties)
-	}
+	assert.Equal(t, 1, stats.Properties.Inserted, "Properties.Inserted")
+	assert.Equal(t, 1, stats.Properties.Updated, "Properties.Updated")
+	assert.Equal(t, 1, stats.Properties.DeletedMarked, "Properties.DeletedMarked")
+	assert.Equal(t, 1, stats.Properties.Unchanged, "Properties.Unchanged")
 
-	if stats.Edges.Inserted != 1 || stats.Edges.Updated != 1 ||
-		stats.Edges.DeletedMarked != 1 || stats.Edges.Unchanged != 1 {
-		t.Errorf("Edges stats = %+v, want each of Inserted/Updated/DeletedMarked/Unchanged = 1", stats.Edges)
-	}
+	assert.Equal(t, 1, stats.Edges.Inserted, "Edges.Inserted")
+	assert.Equal(t, 1, stats.Edges.Updated, "Edges.Updated")
+	assert.Equal(t, 1, stats.Edges.DeletedMarked, "Edges.DeletedMarked")
+	assert.Equal(t, 1, stats.Edges.Unchanged, "Edges.Unchanged")
 }
 
 func mergeInsertChange(t *testing.T, conn *sqlite.Conn, id, thingID string, createdAt int64, op string) {
@@ -798,19 +754,19 @@ func TestPushDeltaAllOutcomesAllTables(t *testing.T) {
 	stats := pushDeltaNow(t, fx)
 
 	// 01t-ins inserted, 01t-upd updated, 01t-keep + the two owner rows unchanged.
-	if stats.Things.Inserted != 1 || stats.Things.Updated != 1 || stats.Things.Unchanged != 3 {
-		t.Errorf("Things stats = %+v, want Inserted=1 Updated=1 Unchanged=3", stats.Things)
-	}
+	assert.Equal(t, 1, stats.Things.Inserted, "Things.Inserted")
+	assert.Equal(t, 1, stats.Things.Updated, "Things.Updated")
+	assert.Equal(t, 3, stats.Things.Unchanged, "Things.Unchanged")
 
-	if stats.Properties.Inserted != 1 || stats.Properties.Updated != 1 ||
-		stats.Properties.DeletedMarked != 1 || stats.Properties.Unchanged != 1 {
-		t.Errorf("Properties stats = %+v, want each of Inserted/Updated/DeletedMarked/Unchanged = 1", stats.Properties)
-	}
+	assert.Equal(t, 1, stats.Properties.Inserted, "Properties.Inserted")
+	assert.Equal(t, 1, stats.Properties.Updated, "Properties.Updated")
+	assert.Equal(t, 1, stats.Properties.DeletedMarked, "Properties.DeletedMarked")
+	assert.Equal(t, 1, stats.Properties.Unchanged, "Properties.Unchanged")
 
-	if stats.Edges.Inserted != 1 || stats.Edges.Updated != 1 ||
-		stats.Edges.DeletedMarked != 1 || stats.Edges.Unchanged != 1 {
-		t.Errorf("Edges stats = %+v, want each of Inserted/Updated/DeletedMarked/Unchanged = 1", stats.Edges)
-	}
+	assert.Equal(t, 1, stats.Edges.Inserted, "Edges.Inserted")
+	assert.Equal(t, 1, stats.Edges.Updated, "Edges.Updated")
+	assert.Equal(t, 1, stats.Edges.DeletedMarked, "Edges.DeletedMarked")
+	assert.Equal(t, 1, stats.Edges.Unchanged, "Edges.Unchanged")
 }
 
 // TestPushDeltaEmptyParent — first sync from an empty remote: every local row
@@ -824,15 +780,13 @@ func TestPushDeltaEmptyParent(t *testing.T) {
 	mergeInsertEdge(t, fx.localConn, "01a", "01b", "blocks", 1000, "01actor-l", 0, "")
 
 	stats := pushDeltaNow(t, fx)
-	if stats.Things.Inserted != 2 || stats.Things.Updated != 0 || stats.Things.Unchanged != 0 {
-		t.Errorf("Things = %+v, want Inserted=2", stats.Things)
-	}
-	if stats.Properties.Inserted != 1 || stats.Properties.Unchanged != 0 {
-		t.Errorf("Properties = %+v, want Inserted=1", stats.Properties)
-	}
-	if stats.Edges.Inserted != 1 || stats.Edges.Unchanged != 0 {
-		t.Errorf("Edges = %+v, want Inserted=1", stats.Edges)
-	}
+	assert.Equal(t, 2, stats.Things.Inserted, "Things.Inserted")
+	assert.Equal(t, 0, stats.Things.Updated, "Things.Updated")
+	assert.Equal(t, 0, stats.Things.Unchanged, "Things.Unchanged")
+	assert.Equal(t, 1, stats.Properties.Inserted, "Properties.Inserted")
+	assert.Equal(t, 0, stats.Properties.Unchanged, "Properties.Unchanged")
+	assert.Equal(t, 1, stats.Edges.Inserted, "Edges.Inserted")
+	assert.Equal(t, 0, stats.Edges.Unchanged, "Edges.Unchanged")
 }
 
 // Changes are append-only by ID: rows in main but not in parent count as

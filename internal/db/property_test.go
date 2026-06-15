@@ -3,43 +3,32 @@ package db
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSetGetProperty(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "t"})
-	if err != nil {
-		t.Fatalf("CreateThing: %v", err)
-	}
+	require.NoError(t, err, "CreateThing")
 
-	if err := SetProperty(conn, thing.ID, "type", json.RawMessage(`"task"`)); err != nil {
-		t.Fatalf("SetProperty: %v", err)
-	}
+	require.NoError(t, SetProperty(conn, thing.ID, "type", json.RawMessage(`"task"`)), "SetProperty")
 
 	props, err := GetProperties(conn, thing.ID)
-	if err != nil {
-		t.Fatalf("GetProperties: %v", err)
-	}
-	if string(props["type"]) != `"task"` {
-		t.Errorf("type = %s, want \"task\"", props["type"])
-	}
+	require.NoError(t, err, "GetProperties")
+	assert.Equal(t, `"task"`, string(props["type"]))
 }
 
 func TestSetPropertyOverwrites(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, _ := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "t"})
 
-	if err := SetProperty(conn, thing.ID, "priority", json.RawMessage(`"low"`)); err != nil {
-		t.Fatalf("SetProperty: %v", err)
-	}
-	if err := SetProperty(conn, thing.ID, "priority", json.RawMessage(`"high"`)); err != nil {
-		t.Fatalf("SetProperty overwrite: %v", err)
-	}
+	require.NoError(t, SetProperty(conn, thing.ID, "priority", json.RawMessage(`"low"`)), "SetProperty")
+	require.NoError(t, SetProperty(conn, thing.ID, "priority", json.RawMessage(`"high"`)), "SetProperty overwrite")
 	props, _ := GetProperties(conn, thing.ID)
-	if string(props["priority"]) != `"high"` {
-		t.Errorf("priority = %s, want \"high\"", props["priority"])
-	}
+	assert.Equal(t, `"high"`, string(props["priority"]))
 }
 
 func TestDeleteProperty(t *testing.T) {
@@ -47,17 +36,12 @@ func TestDeleteProperty(t *testing.T) {
 	thing, _ := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "t"})
 	_ = SetProperty(conn, thing.ID, "tmp", json.RawMessage(`"x"`))
 
-	if err := DeleteProperty(conn, thing.ID, "tmp"); err != nil {
-		t.Fatalf("DeleteProperty: %v", err)
-	}
+	require.NoError(t, DeleteProperty(conn, thing.ID, "tmp"), "DeleteProperty")
 	props, _ := GetProperties(conn, thing.ID)
-	if _, ok := props["tmp"]; ok {
-		t.Errorf("property still present after delete")
-	}
+	_, ok := props["tmp"]
+	assert.False(t, ok, "property still present after delete")
 	// Deleting an absent key is a no-op.
-	if err := DeleteProperty(conn, thing.ID, "tmp"); err != nil {
-		t.Errorf("delete absent key returned error: %v", err)
-	}
+	assert.NoError(t, DeleteProperty(conn, thing.ID, "tmp"), "delete absent key returned error")
 }
 
 func TestPropertyJSONRoundTrip(t *testing.T) {
@@ -73,19 +57,13 @@ func TestPropertyJSONRoundTrip(t *testing.T) {
 		"an_obj":   `{"nested":{"k":"v"},"n":1}`,
 	}
 	for k, v := range cases {
-		if err := SetProperty(conn, thing.ID, k, json.RawMessage(v)); err != nil {
-			t.Fatalf("SetProperty %s: %v", k, err)
-		}
+		require.NoError(t, SetProperty(conn, thing.ID, k, json.RawMessage(v)), "SetProperty %s", k)
 	}
 
 	props, err := GetProperties(conn, thing.ID)
-	if err != nil {
-		t.Fatalf("GetProperties: %v", err)
-	}
+	require.NoError(t, err, "GetProperties")
 	for k, want := range cases {
-		if string(props[k]) != want {
-			t.Errorf("%s = %s, want %s", k, props[k], want)
-		}
+		assert.Equal(t, want, string(props[k]), "%s", k)
 	}
 }
 
@@ -99,29 +77,20 @@ func TestSetPropertiesNullDeletes(t *testing.T) {
 		"b": json.RawMessage(`null`),
 		"c": json.RawMessage(`"added"`),
 	})
-	if err != nil {
-		t.Fatalf("SetProperties: %v", err)
-	}
+	require.NoError(t, err, "SetProperties")
 
 	props, _ := GetProperties(conn, thing.ID)
-	if string(props["a"]) != `"keep"` {
-		t.Errorf("a = %s, want \"keep\"", props["a"])
-	}
-	if _, ok := props["b"]; ok {
-		t.Errorf("b should be deleted by null; got %s", props["b"])
-	}
-	if string(props["c"]) != `"added"` {
-		t.Errorf("c = %s, want \"added\"", props["c"])
-	}
+	assert.Equal(t, `"keep"`, string(props["a"]))
+	_, ok := props["b"]
+	assert.False(t, ok, "b should be deleted by null; got %s", props["b"])
+	assert.Equal(t, `"added"`, string(props["c"]))
 }
 
 func TestSetPropertyInvalidJSON(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, _ := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "t"})
 	err := SetProperty(conn, thing.ID, "bad", json.RawMessage(`not-json`))
-	if err == nil {
-		t.Fatal("expected error for invalid JSON")
-	}
+	require.Error(t, err, "expected error for invalid JSON")
 }
 
 func TestPropertiesCascadeOnThingDelete(t *testing.T) {
@@ -129,14 +98,8 @@ func TestPropertiesCascadeOnThingDelete(t *testing.T) {
 	thing, _ := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "t"})
 	_ = SetProperty(conn, thing.ID, "k", json.RawMessage(`"v"`))
 
-	if err := Exec(conn, "DELETE FROM things WHERE id = ?", thing.ID); err != nil {
-		t.Fatalf("DELETE: %v", err)
-	}
+	require.NoError(t, Exec(conn, "DELETE FROM things WHERE id = ?", thing.ID), "DELETE")
 	props, err := GetProperties(conn, thing.ID)
-	if err != nil {
-		t.Fatalf("GetProperties: %v", err)
-	}
-	if len(props) != 0 {
-		t.Errorf("expected no properties after cascade; got %v", props)
-	}
+	require.NoError(t, err, "GetProperties")
+	assert.Empty(t, props, "expected no properties after cascade; got %v", props)
 }

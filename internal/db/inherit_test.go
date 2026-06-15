@@ -22,17 +22,14 @@ func mkPlan(t *testing.T, conn *sqlite.Conn, title, body string) Thing {
 		Status:  "planned",
 		Outcome: title + " outcome",
 	})
-	if err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
+	require.NoError(t, err, "create plan")
 	return thing
 }
 
 func link(t *testing.T, conn *sqlite.Conn, source, target, edgeType string) {
 	t.Helper()
-	if _, err := CreateEdge(conn, source, target, CreateEdgeParams{Type: edgeType}); err != nil {
-		t.Fatalf("link %s -%s-> %s: %v", source, edgeType, target, err)
-	}
+	_, err := CreateEdge(conn, source, target, CreateEdgeParams{Type: edgeType})
+	require.NoError(t, err, "link %s -%s-> %s", source, edgeType, target)
 }
 
 func TestWalkPlanAncestorsDirect(t *testing.T) {
@@ -42,12 +39,10 @@ func TestWalkPlanAncestorsDirect(t *testing.T) {
 	link(t, conn, task.ID, plan.ID, "child_of")
 
 	got, err := WalkPlanAncestors(conn, task.ID)
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	if len(got) != 1 || got[0].ID != plan.ID || got[0].Body != "plan body" {
-		t.Fatalf("got %+v", got)
-	}
+	require.NoError(t, err, "walk")
+	require.Len(t, got, 1)
+	assert.Equal(t, plan.ID, got[0].ID)
+	assert.Equal(t, "plan body", got[0].Body)
 }
 
 func TestWalkPlanAncestorsMultiLevel(t *testing.T) {
@@ -61,12 +56,10 @@ func TestWalkPlanAncestorsMultiLevel(t *testing.T) {
 	// Both ancestors inherit, nearest-first: the intermediate task is itself a
 	// container (it has a child_of child), then the plan above it.
 	got, err := WalkPlanAncestors(conn, sub.ID)
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	if len(got) != 2 || got[0].ID != task.ID || got[1].ID != plan.ID {
-		t.Fatalf("got %+v, want [task, plan]", got)
-	}
+	require.NoError(t, err, "walk")
+	require.Len(t, got, 2, "want [task, plan]")
+	assert.Equal(t, task.ID, got[0].ID, "want [task, plan]")
+	assert.Equal(t, plan.ID, got[1].ID, "want [task, plan]")
 }
 
 func TestWalkPlanAncestorsTwoPlans(t *testing.T) {
@@ -78,15 +71,10 @@ func TestWalkPlanAncestorsTwoPlans(t *testing.T) {
 	link(t, conn, task.ID, inner.ID, "child_of")
 
 	got, err := WalkPlanAncestors(conn, task.ID)
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("got %d, want 2: %+v", len(got), got)
-	}
-	if got[0].ID != inner.ID || got[1].ID != outer.ID {
-		t.Errorf("order = [%s, %s], want [%s, %s]", got[0].ID, got[1].ID, inner.ID, outer.ID)
-	}
+	require.NoError(t, err, "walk")
+	require.Len(t, got, 2)
+	assert.Equal(t, inner.ID, got[0].ID, "order")
+	assert.Equal(t, outer.ID, got[1].ID, "order")
 }
 
 func TestWalkPlanAncestorsRelatesToIgnored(t *testing.T) {
@@ -96,12 +84,8 @@ func TestWalkPlanAncestorsRelatesToIgnored(t *testing.T) {
 	link(t, conn, task.ID, plan.ID, "relates_to")
 
 	got, err := WalkPlanAncestors(conn, task.ID)
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	if len(got) != 0 {
-		t.Errorf("got %+v, want empty (relates_to should not inherit)", got)
-	}
+	require.NoError(t, err, "walk")
+	assert.Empty(t, got, "want empty (relates_to should not inherit)")
 }
 
 func TestWalkPlanAncestorsIncludesAnyChildOfAncestor(t *testing.T) {
@@ -114,24 +98,17 @@ func TestWalkPlanAncestorsIncludesAnyChildOfAncestor(t *testing.T) {
 	link(t, conn, task.ID, root.ID, "child_of")
 
 	got, err := WalkPlanAncestors(conn, task.ID)
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	if len(got) != 1 || got[0].ID != root.ID {
-		t.Errorf("got %+v, want [%s] (every child_of ancestor inherits)", got, root.ID)
-	}
+	require.NoError(t, err, "walk")
+	require.Len(t, got, 1, "want [%s] (every child_of ancestor inherits)", root.ID)
+	assert.Equal(t, root.ID, got[0].ID, "every child_of ancestor inherits")
 }
 
 func TestWalkPlanAncestorsNoParent(t *testing.T) {
 	_, conn := connForTest(t)
 	task := mkThing(t, conn, "task")
 	got, err := WalkPlanAncestors(conn, task.ID)
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	if len(got) != 0 {
-		t.Errorf("got %+v, want empty", got)
-	}
+	require.NoError(t, err, "walk")
+	assert.Empty(t, got, "want empty")
 }
 
 // A comment partitions by child_of depth: a thing's OWN comment (depth 0) is
@@ -202,27 +179,18 @@ func TestGetSiblings(t *testing.T) {
 	link(t, conn, c.ID, plan.ID, "child_of") // seq 3000
 
 	got, err := GetSiblings(conn, b.ID)
-	if err != nil {
-		t.Fatalf("siblings: %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("got %d, want 2: %+v", len(got), got)
-	}
-	if got[0].ID != a.ID || got[1].ID != c.ID {
-		t.Errorf("order = [%s, %s], want [%s, %s]", got[0].ID, got[1].ID, a.ID, c.ID)
-	}
+	require.NoError(t, err, "siblings")
+	require.Len(t, got, 2)
+	assert.Equal(t, a.ID, got[0].ID, "order")
+	assert.Equal(t, c.ID, got[1].ID, "order")
 }
 
 func TestGetSiblingsNoParent(t *testing.T) {
 	_, conn := connForTest(t)
 	task := mkThing(t, conn, "task")
 	got, err := GetSiblings(conn, task.ID)
-	if err != nil {
-		t.Fatalf("siblings: %v", err)
-	}
-	if len(got) != 0 {
-		t.Errorf("got %+v, want empty", got)
-	}
+	require.NoError(t, err, "siblings")
+	assert.Empty(t, got, "want empty")
 }
 
 func TestGetSiblingsDedupAcrossParents(t *testing.T) {
@@ -237,10 +205,7 @@ func TestGetSiblingsDedupAcrossParents(t *testing.T) {
 	link(t, conn, shared.ID, p2.ID, "child_of")
 
 	got, err := GetSiblings(conn, self.ID)
-	if err != nil {
-		t.Fatalf("siblings: %v", err)
-	}
-	if len(got) != 1 || got[0].ID != shared.ID {
-		t.Errorf("got %+v, want one entry %s", got, shared.ID)
-	}
+	require.NoError(t, err, "siblings")
+	require.Len(t, got, 1, "want one entry %s", shared.ID)
+	assert.Equal(t, shared.ID, got[0].ID, "want one entry %s", shared.ID)
 }
