@@ -1,0 +1,93 @@
+index idx_changes_edge_exact
+  CREATE INDEX idx_changes_edge_exact ON changes(edge_source_id, edge_target_id, edge_type, created_at, id) WHERE edge_source_id IS NOT NULL
+index idx_changes_edge_target
+  CREATE INDEX idx_changes_edge_target ON changes(edge_target_id, created_at, id) WHERE edge_target_id IS NOT NULL
+index idx_changes_thing
+  CREATE INDEX idx_changes_thing ON changes(thing_id, created_at, id) WHERE thing_id IS NOT NULL
+index idx_comments_thing_id
+  CREATE INDEX idx_comments_thing_id ON comments(thing_id, created_at) WHERE deleted_at IS NULL
+index idx_edges_live
+  CREATE INDEX idx_edges_live ON edges(source_id, target_id, type) WHERE deleted_at IS NULL
+index idx_facets_live
+  CREATE INDEX idx_facets_live ON facets(key) WHERE deleted_at IS NULL
+index idx_properties_live
+  CREATE INDEX idx_properties_live ON properties(thing_id, key) WHERE deleted_at IS NULL
+table changes
+  CREATE TABLE changes (id TEXT PRIMARY KEY NOT NULL, subject_kind TEXT NOT NULL CHECK (subject_kind IN ('thing', 'edge')), thing_id TEXT, edge_source_id TEXT, edge_target_id TEXT, edge_type TEXT, actor TEXT NOT NULL DEFAULT '', op TEXT NOT NULL CHECK (op IN ('create', 'update', 'link', 'unlink')), diff TEXT NOT NULL DEFAULT '{}', message TEXT NOT NULL DEFAULT '', context TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL, session TEXT NOT NULL DEFAULT '', CHECK ((subject_kind = 'thing' AND thing_id IS NOT NULL AND edge_source_id IS NULL AND edge_target_id IS NULL AND edge_type IS NULL) OR (subject_kind = 'edge' AND thing_id IS NULL AND edge_source_id IS NOT NULL AND edge_target_id IS NOT NULL AND edge_type IS NOT NULL))) STRICT
+table comments
+  CREATE TABLE comments (id TEXT PRIMARY KEY NOT NULL, thing_id TEXT REFERENCES things(id) ON DELETE CASCADE, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', session TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL DEFAULT '', deleted_at INTEGER) STRICT
+table edges
+  CREATE TABLE edges (source_id TEXT NOT NULL REFERENCES things(id) ON DELETE CASCADE, target_id TEXT NOT NULL REFERENCES things(id) ON DELETE CASCADE, type TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0, updated_by TEXT NOT NULL DEFAULT '', deleted_at INTEGER, deleted_by TEXT, PRIMARY KEY (source_id, target_id, type)) STRICT, WITHOUT ROWID
+table facets
+  CREATE TABLE facets (key TEXT PRIMARY KEY NOT NULL, multi_value INTEGER NOT NULL DEFAULT 0, auto_populate TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0, updated_by TEXT NOT NULL DEFAULT '', deleted_at INTEGER, deleted_by TEXT) STRICT, WITHOUT ROWID
+table properties
+  CREATE TABLE properties (thing_id TEXT NOT NULL REFERENCES things(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL DEFAULT '{}', updated_at INTEGER NOT NULL DEFAULT 0, updated_by TEXT NOT NULL DEFAULT '', deleted_at INTEGER, deleted_by TEXT, PRIMARY KEY (thing_id, key)) STRICT, WITHOUT ROWID
+table things
+  CREATE TABLE things (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT 'task', subtype TEXT, outcome TEXT, conditions TEXT) STRICT
+
+table_info changes
+  0 id TEXT notnull=1 default=<null> pk=1
+  1 subject_kind TEXT notnull=1 default=<null> pk=0
+  2 thing_id TEXT notnull=0 default=<null> pk=0
+  3 edge_source_id TEXT notnull=0 default=<null> pk=0
+  4 edge_target_id TEXT notnull=0 default=<null> pk=0
+  5 edge_type TEXT notnull=0 default=<null> pk=0
+  6 actor TEXT notnull=1 default='' pk=0
+  7 op TEXT notnull=1 default=<null> pk=0
+  8 diff TEXT notnull=1 default='{}' pk=0
+  9 message TEXT notnull=1 default='' pk=0
+  10 context TEXT notnull=1 default='{}' pk=0
+  11 created_at INTEGER notnull=1 default=<null> pk=0
+  12 session TEXT notnull=1 default='' pk=0
+table_info comments
+  0 id TEXT notnull=1 default=<null> pk=1
+  1 thing_id TEXT notnull=0 default=<null> pk=0
+  2 title TEXT notnull=1 default='' pk=0
+  3 body TEXT notnull=1 default='' pk=0
+  4 scope TEXT notnull=1 default='[]' pk=0
+  5 created_at INTEGER notnull=1 default=<null> pk=0
+  6 created_by TEXT notnull=1 default='' pk=0
+  7 session TEXT notnull=1 default='' pk=0
+  8 updated_at INTEGER notnull=1 default=<null> pk=0
+  9 updated_by TEXT notnull=1 default='' pk=0
+  10 deleted_at INTEGER notnull=0 default=<null> pk=0
+table_info edges
+  0 source_id TEXT notnull=1 default=<null> pk=1
+  1 target_id TEXT notnull=1 default=<null> pk=2
+  2 type TEXT notnull=1 default=<null> pk=3
+  3 reason TEXT notnull=0 default=<null> pk=0
+  4 created_at INTEGER notnull=1 default=<null> pk=0
+  5 created_by TEXT notnull=1 default='' pk=0
+  6 updated_at INTEGER notnull=1 default=0 pk=0
+  7 updated_by TEXT notnull=1 default='' pk=0
+  8 deleted_at INTEGER notnull=0 default=<null> pk=0
+  9 deleted_by TEXT notnull=0 default=<null> pk=0
+table_info facets
+  0 key TEXT notnull=1 default=<null> pk=1
+  1 multi_value INTEGER notnull=1 default=0 pk=0
+  2 auto_populate TEXT notnull=0 default=<null> pk=0
+  3 created_at INTEGER notnull=1 default=<null> pk=0
+  4 updated_at INTEGER notnull=1 default=0 pk=0
+  5 updated_by TEXT notnull=1 default='' pk=0
+  6 deleted_at INTEGER notnull=0 default=<null> pk=0
+  7 deleted_by TEXT notnull=0 default=<null> pk=0
+table_info properties
+  0 thing_id TEXT notnull=1 default=<null> pk=1
+  1 key TEXT notnull=1 default=<null> pk=2
+  2 value TEXT notnull=1 default='{}' pk=0
+  3 updated_at INTEGER notnull=1 default=0 pk=0
+  4 updated_by TEXT notnull=1 default='' pk=0
+  5 deleted_at INTEGER notnull=0 default=<null> pk=0
+  6 deleted_by TEXT notnull=0 default=<null> pk=0
+table_info things
+  0 id TEXT notnull=1 default=<null> pk=1
+  1 title TEXT notnull=1 default=<null> pk=0
+  2 body TEXT notnull=1 default='' pk=0
+  3 status TEXT notnull=1 default='open' pk=0
+  4 created_at INTEGER notnull=1 default=<null> pk=0
+  5 updated_at INTEGER notnull=1 default=<null> pk=0
+  6 updated_by TEXT notnull=1 default='' pk=0
+  7 type TEXT notnull=1 default='task' pk=0
+  8 subtype TEXT notnull=0 default=<null> pk=0
+  9 outcome TEXT notnull=0 default=<null> pk=0
+  10 conditions TEXT notnull=0 default=<null> pk=0

@@ -34,20 +34,21 @@ func schema() sqlitemigration.Schema {
 	sort.Strings(names)
 
 	migrations := make([]string, len(names))
+	// A table-rebuild migration (CREATE new / DROP old / RENAME) must run with
+	// foreign keys disabled, or the INSERT…SELECT re-checks every row's outbound
+	// FKs and a pre-existing orphan row aborts the whole migration. Such a
+	// migration declares itself with the marker comment on its first line; the
+	// migration is a type change, not an integrity sweep, so it carries rows
+	// through as-is.
+	const fkOffMarker = "-- migrate:no-foreign-keys"
+	migrationOpts := make([]*sqlitemigration.MigrationOptions, len(names))
 	for i, name := range names {
 		data, err := migrationFiles.ReadFile("migrations/" + name)
 		if err != nil {
 			panic("db: failed to read migration " + name + ": " + err.Error())
 		}
 		migrations[i] = string(data)
-	}
-
-	// Per-migration options. Index i corresponds to migrations[i].
-	// 002_sync_foundations rebuilds `things` (column-type change), which requires
-	// foreign keys disabled so DROP TABLE doesn't cascade-delete properties/edges.
-	migrationOpts := make([]*sqlitemigration.MigrationOptions, len(migrations))
-	for i, name := range names {
-		if strings.HasPrefix(name, "002_") {
+		if strings.HasPrefix(string(data), fkOffMarker) {
 			migrationOpts[i] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
 		}
 	}
@@ -56,6 +57,23 @@ func schema() sqlitemigration.Schema {
 		Migrations:       migrations,
 		MigrationOptions: migrationOpts,
 	}
+}
+
+// SchemaVersion returns the DB's PRAGMA user_version. The migration runner sets
+// it to the number of applied migrations, so it is the single version the sync
+// wire is stamped with and gated on (one number, not a separate wire constant).
+func SchemaVersion(conn *sqlite.Conn) (int, error) {
+	var v int
+	err := sqlitex.ExecuteTransient(conn, "PRAGMA user_version;", &sqlitex.ExecOptions{
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			v = int(stmt.ColumnInt64(0))
+			return nil
+		},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("db: read user_version: %w", err)
+	}
+	return v, nil
 }
 
 // pragma defines a connection pragma to set and how to verify it.

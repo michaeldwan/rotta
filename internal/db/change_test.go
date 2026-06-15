@@ -1,15 +1,11 @@
 package db
 
 import (
-	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitemigration"
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
@@ -133,68 +129,4 @@ func TestGetChangesOrdering(t *testing.T) {
 			require.Less(t, got[i-1].ID, got[i].ID, "id tiebreak failed at %d: %q >= %q", i, got[i-1].ID, got[i].ID)
 		}
 	}
-}
-
-func TestMigration003PreservesRowCounts(t *testing.T) {
-	// Open with only 001+002 applied, populate, then re-open with full schema
-	// (which adds 003) and check row counts on existing tables are unchanged.
-	migrationNames := []string{"migrations/001_initial_schema.sql", "migrations/002_sync_foundations.sql"}
-	var migs []string
-	for _, n := range migrationNames {
-		b, err := migrationFiles.ReadFile(n)
-		require.NoError(t, err, "read %s", n)
-		migs = append(migs, string(b))
-	}
-
-	path := filepath.Join(t.TempDir(), "test.db")
-	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{
-		Migrations: migs,
-		MigrationOptions: []*sqlitemigration.MigrationOptions{
-			nil,
-			{DisableForeignKeys: true},
-		},
-	}, sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
-
-	ctx := context.Background()
-	conn, err := pool.Get(ctx)
-	require.NoError(t, err, "Get")
-
-	mustExec := func(q string, args ...any) {
-		t.Helper()
-		require.NoError(t, sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}), "exec %q", q)
-	}
-	const tsMs = int64(1735689600000)
-	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'observed', ?, ?, 'tester')",
-		"thing-a", "A", tsMs, tsMs)
-	mustExec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, ?, '', 'observed', ?, ?, 'tester')",
-		"thing-b", "B", tsMs, tsMs)
-	mustExec("INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, ?, ?, ?, 'tester')",
-		"thing-a", "priority", `"high"`, tsMs)
-	mustExec("INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by) VALUES (?, ?, 'child_of', NULL, ?, 'tester', ?, 'tester')",
-		"thing-a", "thing-b", tsMs, tsMs)
-
-	pool.Put(conn)
-	pool.Close()
-
-	// Re-open with the full production schema (applies 003).
-	db, err := Open(path)
-	require.NoError(t, err, "Open after 003")
-	defer db.Close()
-	conn, err = db.Conn(ctx)
-	require.NoError(t, err, "Conn")
-	defer db.Put(conn)
-
-	assertCount := func(table string, want int) {
-		t.Helper()
-		var got int
-		require.NoError(t, QueryRow(conn, "SELECT COUNT(*) FROM "+table, func(stmt *sqlite.Stmt) error {
-			got = int(stmt.ColumnInt64(0))
-			return nil
-		}), "count %s", table)
-		assert.Equal(t, want, got, "count(%s) = %d, want %d", table, got, want)
-	}
-	assertCount("things", 2)
-	assertCount("properties", 1)
-	assertCount("edges", 1)
-	assertCount("changes", 0)
 }

@@ -1,4 +1,0 @@
--- Bump schema version for the verified status and addresses edge type.
--- Both enums are validated in Go (no CHECK constraints reference them), so no
--- table change is needed. This file exists to record the version change and
--- keep migration ownership 1:1 with the ticket that introduced it.

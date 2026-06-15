@@ -27,11 +27,6 @@ type Config struct {
 	// uses it as GIT_DIR for fetch/push plumbing without requiring a working
 	// tree.
 	GitDir string
-
-	// SchemaVersion is the local binary's known schema version (default
-	// WireSchemaVersion). Used to refuse pulls from a remote on any other
-	// version — newer or older.
-	SchemaVersion int
 }
 
 // State is the engine's slice of the sync-state.json (`engine_state` blob).
@@ -52,9 +47,6 @@ type Engine struct {
 
 // New constructs an Engine. Initializes the bare repo if not present.
 func New(cfg Config, state State, actorID string) (*Engine, error) {
-	if cfg.SchemaVersion == 0 {
-		cfg.SchemaVersion = WireSchemaVersion
-	}
 	if err := os.MkdirAll(filepath.Dir(cfg.GitDir), 0o755); err != nil {
 		return nil, fmt.Errorf("git engine: parent dir: %w", err)
 	}
@@ -138,7 +130,13 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 		*p.into = data
 	}
 
-	if err := e.checkSchemaVersion(files.Meta); err != nil {
+	localVer, err := snapshotSchemaVersion(ctx, snap)
+	if err != nil {
+		snap.Close()
+		os.RemoveAll(tmpDir)
+		return nil, err
+	}
+	if err := e.checkSchemaVersion(files.Meta, localVer); err != nil {
 		snap.Close()
 		os.RemoveAll(tmpDir)
 		return nil, err
@@ -366,29 +364,46 @@ func IsPushRejected(err error) bool {
 }
 
 // ErrSchemaTooNew is returned by Pull when the remote's schema_version exceeds
-// what this binary knows how to read.
-var ErrSchemaTooNew = errors.New("git engine: remote schema version is newer than this binary supports")
+// what this binary knows how to read. The remediation is to upgrade this binary
+// so both machines run the same schema version (see docs/sync.md).
+var ErrSchemaTooNew = errors.New("git engine: remote schema version is newer than this binary supports — upgrade this binary so both machines run the same schema version")
 
 // ErrSchemaTooOld is returned by Pull when the remote's schema_version is older
-// than this binary's. Once a breaking data migration lands (e.g. the status
-// enum at schema 4), an older snapshot carries enum values this binary rejects;
-// importing it would inject dead statuses. We fail loud rather than silently
-// merge incompatible data — forward migration of old snapshots is a separate,
-// not-yet-built capability (see the addressed sync-resiliency issue).
-var ErrSchemaTooOld = errors.New("git engine: remote schema version is older than this binary supports")
+// than this binary's. An older snapshot carries data shapes this binary's
+// migrations have moved past; importing it would inject stale values. We fail
+// loud rather than silently merge incompatible data — forward migration of old
+// snapshots is a separate, not-yet-built capability. The remediation is to
+// upgrade the other machine's binary (or re-baseline the remote) so both run
+// the same schema version (see docs/sync.md).
+var ErrSchemaTooOld = errors.New("git engine: remote schema version is older than this binary supports — upgrade the other machine's binary (or re-baseline the remote) so both run the same schema version")
 
-func (e *Engine) checkSchemaVersion(metaRaw []byte) error {
+// checkSchemaVersion refuses a remote whose wire version differs from the local
+// DB's, in either direction. localVer is the snapshot DB's PRAGMA user_version —
+// the version this binary's migrations produce — so the gate needs no separate
+// constant to track.
+func (e *Engine) checkSchemaVersion(metaRaw []byte, localVer int) error {
 	var m Meta
 	if err := json.Unmarshal(metaRaw, &m); err != nil {
 		return fmt.Errorf("decode meta.json: %w", err)
 	}
-	if m.SchemaVersion > e.cfg.SchemaVersion {
-		return fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooNew, m.SchemaVersion, e.cfg.SchemaVersion)
+	if m.SchemaVersion > localVer {
+		return fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooNew, m.SchemaVersion, localVer)
 	}
-	if m.SchemaVersion < e.cfg.SchemaVersion {
-		return fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooOld, m.SchemaVersion, e.cfg.SchemaVersion)
+	if m.SchemaVersion < localVer {
+		return fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooOld, m.SchemaVersion, localVer)
 	}
 	return nil
+}
+
+// snapshotSchemaVersion reads the freshly-migrated snapshot DB's PRAGMA
+// user_version — the local binary's schema version.
+func snapshotSchemaVersion(ctx context.Context, d *db.DB) (int, error) {
+	conn, err := d.Conn(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer d.Put(conn)
+	return db.SchemaVersion(conn)
 }
 
 // --- git plumbing helpers ---

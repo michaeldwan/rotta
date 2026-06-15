@@ -211,11 +211,12 @@ backend. `docs/sync.md` is the canonical design; the mechanics in brief:
   merge as their own LWW table with `deleted_at` as the tombstone.
 - **Deletion is a sync fact**, carried by the `deleted_at`/`deleted_by` columns
   rather than by row removal — see Schema above for why.
-- **Cross-version safety.** A `schema_version` rides in `meta.json`; the single
-  source of truth is `WireSchemaVersion` in `internal/sync/git/codec.go`
-  (currently 7). A pull refuses any remote on a different version with a clear
-  error. Bump the constant whenever a change alters stored *values* on the wire
-  (not for additive columns that round-trip).
+- **Cross-version safety.** A `schema_version` rides in `meta.json`; it is the
+  DB's `PRAGMA user_version` (the number of applied migrations), read live via
+  `db.SchemaVersion` — there is no separate wire-version constant. A pull refuses
+  any remote whose version differs from the local DB's `user_version`, in either
+  direction, with an error that tells the user which binary to upgrade. Every
+  migration bumps the version; see `docs/sync.md` for the one-version model.
 
 ---
 

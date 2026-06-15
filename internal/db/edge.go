@@ -33,7 +33,7 @@ func scanEdge(stmt *sqlite.Stmt) Edge {
 		TargetID:  stmt.ColumnText(1),
 		Type:      stmt.ColumnText(2),
 		Reason:    stmt.ColumnText(3),
-		CreatedAt: stmt.ColumnText(4),
+		CreatedAt: FormatMS(stmt.ColumnInt64(4)),
 		CreatedBy: stmt.ColumnText(5),
 		UpdatedAt: FormatMS(stmt.ColumnInt64(6)),
 		UpdatedBy: stmt.ColumnText(7),
@@ -162,7 +162,7 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 			   deleted_at = NULL,
 			   deleted_by = NULL
 			 WHERE edges.deleted_at IS NOT NULL`,
-			edge.SourceID, edge.TargetID, edge.Type, edge.Reason, edge.CreatedAt, edge.CreatedBy, nowMs, edge.UpdatedBy,
+			edge.SourceID, edge.TargetID, edge.Type, edge.Reason, nowMs, edge.CreatedBy, nowMs, edge.UpdatedBy,
 		); err != nil {
 			return err
 		}

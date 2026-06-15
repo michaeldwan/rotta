@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -98,6 +99,74 @@ func TestCodecRoundTrip(t *testing.T) {
 	require.Contains(t, string(files.Changes), `"session":"deadbeef"`)
 	assert.Equal(t, 1, bytes.Count(files.Changes, []byte(`"session"`)),
 		"only the session-bearing change should carry the key")
+}
+
+// TestCodecMetaVersionMatchesUserVersion proves meta.json's schema_version is
+// the DB's live PRAGMA user_version, not a hard-coded constant or a stale
+// meta-table row.
+func TestCodecMetaVersionMatchesUserVersion(t *testing.T) {
+	d := openTestDB(t, "m.db")
+	populate(t, d)
+
+	files, err := Export(context.Background(), d, "01actor-a", "2026-05-15T20:00:00.000Z")
+	require.NoError(t, err)
+
+	var meta Meta
+	require.NoError(t, json.Unmarshal(files.Meta, &meta))
+
+	conn, err := d.Conn(context.Background())
+	require.NoError(t, err)
+	defer d.Put(conn)
+	want, err := db.SchemaVersion(conn)
+	require.NoError(t, err)
+
+	assert.Equal(t, want, meta.SchemaVersion, "meta.json version must equal PRAGMA user_version")
+	assert.Positive(t, meta.SchemaVersion, "a migrated DB reports a non-zero version")
+}
+
+// TestCodecEdgeCreatedAtRoundTripsRealTimestamp guards the edges.created_at fix:
+// the column is INTEGER epoch-ms now, so a real recent timestamp survives
+// export→import→export instead of being coerced to a 1970 garbage value the way
+// the old TEXT column was.
+func TestCodecEdgeCreatedAtRoundTripsRealTimestamp(t *testing.T) {
+	const createdMs = int64(1781612580000) // a 2026 timestamp
+	want := db.FormatMS(createdMs)
+	require.Equal(t, "2026", want[:4], "fixture should be a 2026 timestamp")
+
+	src := openTestDB(t, "src.db")
+	conn, err := src.Conn(context.Background())
+	require.NoError(t, err)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		require.NoError(t, sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}), "exec %q", q)
+	}
+	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES ('e1','A','','observed',1000,1500,'01actor-a')")
+	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES ('e2','B','','observed',1000,1500,'01actor-a')")
+	exec("INSERT INTO edges (source_id, target_id, type, created_at, created_by, updated_at, updated_by) VALUES ('e1','e2','blocks',?,'01actor-a',1500,'01actor-a')", createdMs)
+	src.Put(conn)
+
+	files, err := Export(context.Background(), src, "01actor-a", "2026-05-15T20:00:00.000Z")
+	require.NoError(t, err, "Export")
+	assert.Contains(t, string(files.Edges), `"created_at":"`+want+`"`,
+		"real edge created_at must survive export; got:\n%s", files.Edges)
+
+	dst := openTestDB(t, "dst.db")
+	require.NoError(t, Import(context.Background(), dst, files), "Import")
+	files2, err := Export(context.Background(), dst, "01actor-a", "2026-05-15T20:00:00.000Z")
+	require.NoError(t, err, "Export dst")
+	assert.True(t, bytes.Equal(files.Edges, files2.Edges), "edges must round-trip byte-identical")
+
+	dconn, err := dst.Conn(context.Background())
+	require.NoError(t, err)
+	defer dst.Put(dconn)
+	var gotMs int64
+	require.NoError(t, sqlitex.ExecuteTransient(dconn,
+		"SELECT created_at FROM edges WHERE source_id = 'e1'",
+		&sqlitex.ExecOptions{ResultFunc: func(stmt *sqlite.Stmt) error {
+			gotMs = stmt.ColumnInt64(0)
+			return nil
+		}}))
+	assert.Equal(t, createdMs, gotMs, "imported edge created_at must equal the original ms")
 }
 
 func TestCodecDeterminism(t *testing.T) {
