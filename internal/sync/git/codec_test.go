@@ -18,9 +18,7 @@ func openTestDB(t *testing.T, name string) *db.DB {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
 	d, err := db.Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
+	require.NoError(t, err, "Open")
 	t.Cleanup(func() { d.Close() })
 	return d
 }
@@ -29,16 +27,13 @@ func openTestDB(t *testing.T, name string) *db.DB {
 func populate(t *testing.T, d *db.DB) {
 	t.Helper()
 	conn, err := d.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("Conn: %v", err)
-	}
+	require.NoError(t, err, "Conn")
 	defer d.Put(conn)
 
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}); err != nil {
-			t.Fatalf("exec %q: %v", q, err)
-		}
+		err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args})
+		require.NoError(t, err, "exec %q", q)
 	}
 	// Two things, one with a tombstoned property, one with a live edge.
 	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, 'Alpha', '', 'observed', 1000, 1500, '01actor-a')", "01a")
@@ -64,20 +59,14 @@ func TestCodecRoundTrip(t *testing.T) {
 	populate(t, src)
 
 	files, err := Export(context.Background(), src, "01actor-a", "2026-05-15T20:00:00.000Z")
-	if err != nil {
-		t.Fatalf("Export: %v", err)
-	}
+	require.NoError(t, err, "Export")
 
 	dst := openTestDB(t, "dst.db")
-	if err := Import(context.Background(), dst, files); err != nil {
-		t.Fatalf("Import: %v", err)
-	}
+	require.NoError(t, Import(context.Background(), dst, files), "Import")
 
 	// Re-export from dst and compare bytes — round-trip must be stable.
 	files2, err := Export(context.Background(), dst, "01actor-a", "2026-05-15T20:00:00.000Z")
-	if err != nil {
-		t.Fatalf("Export dst: %v", err)
-	}
+	require.NoError(t, err, "Export dst")
 	for _, p := range []struct {
 		name string
 		a, b []byte
@@ -89,9 +78,8 @@ func TestCodecRoundTrip(t *testing.T) {
 		{"changes", files.Changes, files2.Changes},
 		{"facets", files.Facets, files2.Facets},
 	} {
-		if !bytes.Equal(p.a, p.b) {
-			t.Errorf("%s differs after round-trip:\n--- src\n%s\n--- dst\n%s", p.name, p.a, p.b)
-		}
+		assert.True(t, bytes.Equal(p.a, p.b),
+			"%s differs after round-trip:\n--- src\n%s\n--- dst\n%s", p.name, p.a, p.b)
 	}
 
 	// The comment survives the wire: homed row carries thing_id + provenance, the
@@ -119,22 +107,15 @@ func TestCodecDeterminism(t *testing.T) {
 	populate(t, b)
 
 	fa, err := Export(context.Background(), a, "01actor-a", "2026-05-15T20:00:00.000Z")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	fb, err := Export(context.Background(), b, "01actor-a", "2026-05-15T20:00:00.000Z")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(fa.Things, fb.Things) {
-		t.Errorf("things not byte-identical across DBs:\n%s\n%s", fa.Things, fb.Things)
-	}
-	if !bytes.Equal(fa.Properties, fb.Properties) {
-		t.Errorf("properties not byte-identical across DBs")
-	}
-	if !bytes.Equal(fa.Edges, fb.Edges) {
-		t.Errorf("edges not byte-identical across DBs")
-	}
+	require.NoError(t, err)
+	assert.True(t, bytes.Equal(fa.Things, fb.Things),
+		"things not byte-identical across DBs:\n%s\n%s", fa.Things, fb.Things)
+	assert.True(t, bytes.Equal(fa.Properties, fb.Properties),
+		"properties not byte-identical across DBs")
+	assert.True(t, bytes.Equal(fa.Edges, fb.Edges),
+		"edges not byte-identical across DBs")
 }
 
 func TestCodecOmitsNullKeys(t *testing.T) {
@@ -142,19 +123,15 @@ func TestCodecOmitsNullKeys(t *testing.T) {
 	populate(t, d)
 
 	files, err := Export(context.Background(), d, "01actor-a", "2026-05-15T20:00:00.000Z")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	// Live property (no deleted_at) must not emit "deleted_at" or "deleted_by" keys.
-	if bytes.Contains(files.Properties, []byte(`"thing_id":"01a","key":"priority"`)) == false {
-		t.Errorf("priority property missing or wrong key order:\n%s", files.Properties)
-	}
+	assert.True(t, bytes.Contains(files.Properties, []byte(`"thing_id":"01a","key":"priority"`)),
+		"priority property missing or wrong key order:\n%s", files.Properties)
 	// Find the live priority row and ensure no deleted_* on it.
 	for _, line := range bytes.Split(files.Properties, []byte{'\n'}) {
 		if bytes.Contains(line, []byte(`"key":"priority"`)) {
-			if bytes.Contains(line, []byte(`"deleted_at"`)) || bytes.Contains(line, []byte(`"deleted_by"`)) {
-				t.Errorf("live property has deleted_* keys: %s", line)
-			}
+			assert.False(t, bytes.Contains(line, []byte(`"deleted_at"`)) || bytes.Contains(line, []byte(`"deleted_by"`)),
+				"live property has deleted_* keys: %s", line)
 		}
 	}
 }
@@ -164,17 +141,13 @@ func TestCodecValueIsRawJSON(t *testing.T) {
 	populate(t, d)
 
 	files, err := Export(context.Background(), d, "01actor-a", "2026-05-15T20:00:00.000Z")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	// `value` should be the unquoted raw JSON ("high"), not double-encoded.
-	if !bytes.Contains(files.Properties, []byte(`"value":"high"`)) {
-		t.Errorf("expected raw value passthrough; got:\n%s", files.Properties)
-	}
+	assert.Contains(t, string(files.Properties), `"value":"high"`,
+		"expected raw value passthrough; got:\n%s", files.Properties)
 	// integer values also pass through as numbers
-	if !bytes.Contains(files.Properties, []byte(`"value":1`)) {
-		t.Errorf("expected numeric value 1; got:\n%s", files.Properties)
-	}
+	assert.Contains(t, string(files.Properties), `"value":1`,
+		"expected numeric value 1; got:\n%s", files.Properties)
 }
 
 // TestCodecSubtypeRoundTrip exercises the nullable subtype column: a row
@@ -183,41 +156,31 @@ func TestCodecValueIsRawJSON(t *testing.T) {
 func TestCodecSubtypeRoundTrip(t *testing.T) {
 	src := openTestDB(t, "src.db")
 	conn, err := src.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("Conn: %v", err)
-	}
+	require.NoError(t, err, "Conn")
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}); err != nil {
-			t.Fatalf("exec %q: %v", q, err)
-		}
+		err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args})
+		require.NoError(t, err, "exec %q", q)
 	}
 	exec("INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES ('01n', 'q?', '', 'observed', 'note', 'question', 1000, 1500, '01actor-a')")
 	exec("INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES ('01t', 't',  '', 'observed', 'task', NULL,       1000, 1500, '01actor-a')")
 	src.Put(conn)
 
 	files, err := Export(context.Background(), src, "01actor-a", "2026-05-15T20:00:00.000Z")
-	if err != nil {
-		t.Fatalf("Export: %v", err)
-	}
-	if !bytes.Contains(files.Things, []byte(`"subtype":"question"`)) {
-		t.Errorf("expected subtype on note row; got:\n%s", files.Things)
-	}
+	require.NoError(t, err, "Export")
+	assert.Contains(t, string(files.Things), `"subtype":"question"`,
+		"expected subtype on note row; got:\n%s", files.Things)
 	// Task row has NULL subtype — key must be omitted.
 	for _, line := range bytes.Split(files.Things, []byte{'\n'}) {
-		if bytes.Contains(line, []byte(`"id":"01t"`)) && bytes.Contains(line, []byte(`"subtype"`)) {
-			t.Errorf("task row should omit subtype key: %s", line)
+		if bytes.Contains(line, []byte(`"id":"01t"`)) {
+			assert.NotContains(t, string(line), `"subtype"`, "task row should omit subtype key: %s", line)
 		}
 	}
 
 	dst := openTestDB(t, "dst.db")
-	if err := Import(context.Background(), dst, files); err != nil {
-		t.Fatalf("Import: %v", err)
-	}
+	require.NoError(t, Import(context.Background(), dst, files), "Import")
 	dconn, err := dst.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("Conn: %v", err)
-	}
+	require.NoError(t, err, "Conn")
 	defer dst.Put(dconn)
 	var got string
 	err = sqlitex.ExecuteTransient(dconn,
@@ -226,12 +189,8 @@ func TestCodecSubtypeRoundTrip(t *testing.T) {
 			got = stmt.ColumnText(0)
 			return nil
 		}})
-	if err != nil {
-		t.Fatalf("select: %v", err)
-	}
-	if got != "question" {
-		t.Errorf("post-import subtype = %q, want question", got)
-	}
+	require.NoError(t, err, "select")
+	assert.Equal(t, "question", got, "post-import subtype")
 }
 
 // TestCodecOutcomeConditionsRoundTrip exercises the nullable outcome/conditions
@@ -240,45 +199,34 @@ func TestCodecSubtypeRoundTrip(t *testing.T) {
 func TestCodecOutcomeConditionsRoundTrip(t *testing.T) {
 	src := openTestDB(t, "src.db")
 	conn, err := src.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("Conn: %v", err)
-	}
+	require.NoError(t, err, "Conn")
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}); err != nil {
-			t.Fatalf("exec %q: %v", q, err)
-		}
+		err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args})
+		require.NoError(t, err, "exec %q", q)
 	}
 	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, outcome, conditions) VALUES ('01a', 'a', '', 'planned', 'task', 1000, 1500, '01actor-a', 'tests pass', 'no regressions')")
 	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('01b', 'b', '', 'observed', 'task', 1000, 1500, '01actor-a')")
 	src.Put(conn)
 
 	files, err := Export(context.Background(), src, "01actor-a", "2026-05-15T20:00:00.000Z")
-	if err != nil {
-		t.Fatalf("Export: %v", err)
-	}
-	if !bytes.Contains(files.Things, []byte(`"outcome":"tests pass"`)) {
-		t.Errorf("expected outcome on row 01a; got:\n%s", files.Things)
-	}
-	if !bytes.Contains(files.Things, []byte(`"conditions":"no regressions"`)) {
-		t.Errorf("expected conditions on row 01a; got:\n%s", files.Things)
-	}
+	require.NoError(t, err, "Export")
+	assert.Contains(t, string(files.Things), `"outcome":"tests pass"`,
+		"expected outcome on row 01a; got:\n%s", files.Things)
+	assert.Contains(t, string(files.Things), `"conditions":"no regressions"`,
+		"expected conditions on row 01a; got:\n%s", files.Things)
 	// Row 01b has NULL outcome/conditions — keys must be omitted.
 	for _, line := range bytes.Split(files.Things, []byte{'\n'}) {
-		if bytes.Contains(line, []byte(`"id":"01b"`)) &&
-			(bytes.Contains(line, []byte(`"outcome"`)) || bytes.Contains(line, []byte(`"conditions"`))) {
-			t.Errorf("bare row should omit outcome/conditions keys: %s", line)
+		if bytes.Contains(line, []byte(`"id":"01b"`)) {
+			assert.False(t, bytes.Contains(line, []byte(`"outcome"`)) || bytes.Contains(line, []byte(`"conditions"`)),
+				"bare row should omit outcome/conditions keys: %s", line)
 		}
 	}
 
 	dst := openTestDB(t, "dst.db")
-	if err := Import(context.Background(), dst, files); err != nil {
-		t.Fatalf("Import: %v", err)
-	}
+	require.NoError(t, Import(context.Background(), dst, files), "Import")
 	dconn, err := dst.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("Conn: %v", err)
-	}
+	require.NoError(t, err, "Conn")
 	defer dst.Put(dconn)
 	var outcome, conditions string
 	err = sqlitex.ExecuteTransient(dconn,
@@ -288,10 +236,7 @@ func TestCodecOutcomeConditionsRoundTrip(t *testing.T) {
 			conditions = stmt.ColumnText(1)
 			return nil
 		}})
-	if err != nil {
-		t.Fatalf("select: %v", err)
-	}
-	if outcome != "tests pass" || conditions != "no regressions" {
-		t.Errorf("post-import outcome/conditions = %q/%q, want tests pass/no regressions", outcome, conditions)
-	}
+	require.NoError(t, err, "select")
+	assert.Equal(t, "tests pass", outcome, "post-import outcome")
+	assert.Equal(t, "no regressions", conditions, "post-import conditions")
 }

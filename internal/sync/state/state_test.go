@@ -5,32 +5,26 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLoadNoState(t *testing.T) {
 	dir := t.TempDir()
 	_, err := Load(dir)
-	if !errors.Is(err, ErrNoState) {
-		t.Fatalf("Load fresh dir: err = %v, want ErrNoState", err)
-	}
+	require.ErrorIs(t, err, ErrNoState, "Load fresh dir")
 }
 
 func TestLoadMalformed(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, stateFile), []byte("{not json"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, stateFile), []byte("{not json"), 0o644), "write")
 	_, err := Load(dir)
 	var pe *ParseError
-	if !errors.As(err, &pe) {
-		t.Fatalf("Load malformed: err = %v, want *ParseError", err)
-	}
-	if !strings.Contains(pe.Path, stateFile) {
-		t.Errorf("ParseError.Path = %q, want to contain %q", pe.Path, stateFile)
-	}
+	require.ErrorAs(t, err, &pe, "Load malformed: want *ParseError")
+	assert.Contains(t, pe.Path, stateFile, "ParseError.Path should contain %q", stateFile)
 }
 
 func TestSaveLoadRoundTrip(t *testing.T) {
@@ -41,57 +35,35 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 			"default": {LastSyncedAt: "2026-05-15T20:07:30.123Z"},
 		},
 	}
-	if err := want.Save(dir); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
+	require.NoError(t, want.Save(dir), "Save")
 	got, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if got.ActorID != want.ActorID {
-		t.Errorf("ActorID = %q, want %q", got.ActorID, want.ActorID)
-	}
-	if got.Backends["default"].LastSyncedAt != want.Backends["default"].LastSyncedAt {
-		t.Errorf("LastSyncedAt = %q, want %q", got.Backends["default"].LastSyncedAt, want.Backends["default"].LastSyncedAt)
-	}
+	require.NoError(t, err, "Load")
+	assert.Equal(t, want.ActorID, got.ActorID, "ActorID")
+	assert.Equal(t, want.Backends["default"].LastSyncedAt, got.Backends["default"].LastSyncedAt, "LastSyncedAt")
 }
 
 func TestSaveAtomic(t *testing.T) {
 	dir := t.TempDir()
 	first := &State{ActorID: "01first"}
-	if err := first.Save(dir); err != nil {
-		t.Fatalf("Save first: %v", err)
-	}
+	require.NoError(t, first.Save(dir), "Save first")
 	// No temp files left behind after a successful save.
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
-		if strings.Contains(e.Name(), ".tmp-") {
-			t.Errorf("leftover temp file: %s", e.Name())
-		}
+		assert.NotContains(t, e.Name(), ".tmp-", "leftover temp file: %s", e.Name())
 	}
 	// A subsequent Save replaces the file in place.
 	second := &State{ActorID: "01second"}
-	if err := second.Save(dir); err != nil {
-		t.Fatalf("Save second: %v", err)
-	}
+	require.NoError(t, second.Save(dir), "Save second")
 	got, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if got.ActorID != "01second" {
-		t.Errorf("ActorID = %q, want 01second", got.ActorID)
-	}
+	require.NoError(t, err, "Load")
+	assert.Equal(t, "01second", got.ActorID, "ActorID")
 }
 
 func TestNewActorIDDistinct(t *testing.T) {
 	a := NewActorID()
 	b := NewActorID()
-	if a == b {
-		t.Errorf("NewActorID returned same value twice: %q", a)
-	}
-	if len(a) != 26 {
-		t.Errorf("len = %d, want 26 (ULID)", len(a))
-	}
+	assert.NotEqual(t, a, b, "NewActorID returned same value twice: %q", a)
+	assert.Len(t, a, 26, "want 26 (ULID)")
 }
 
 // TestAcquireSyncLockContention spawns a helper subprocess that holds the
@@ -123,9 +95,7 @@ func TestAcquireSyncLockContention(t *testing.T) {
 	dir := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-test.run", "TestAcquireSyncLockContention")
 	cmd.Env = append(os.Environ(), "THINGS_LOCK_HELPER=1", "THINGS_LOCK_DIR="+dir)
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start helper: %v", err)
-	}
+	require.NoError(t, cmd.Start(), "start helper")
 	defer func() {
 		os.Remove(filepath.Join(dir, "helper.ready"))
 		cmd.Wait()
@@ -139,31 +109,22 @@ func TestAcquireSyncLockContention(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if _, err := os.Stat(signal); err != nil {
-		t.Fatalf("helper never acquired lock: %v", err)
-	}
+	_, err := os.Stat(signal)
+	require.NoError(t, err, "helper never acquired lock")
 
 	got, err := AcquireSyncLock(dir)
 	if got != nil {
 		got.Release()
 	}
-	if !errors.Is(err, ErrLockHeld) {
-		t.Fatalf("AcquireSyncLock contended: err = %v, want ErrLockHeld", err)
-	}
+	require.ErrorIs(t, err, ErrLockHeld, "AcquireSyncLock contended")
 }
 
 func TestAcquireSyncLockReleaseAllowsReacquire(t *testing.T) {
 	dir := t.TempDir()
 	first, err := AcquireSyncLock(dir)
-	if err != nil {
-		t.Fatalf("first acquire: %v", err)
-	}
-	if err := first.Release(); err != nil {
-		t.Fatalf("release: %v", err)
-	}
+	require.NoError(t, err, "first acquire")
+	require.NoError(t, first.Release(), "release")
 	second, err := AcquireSyncLock(dir)
-	if err != nil {
-		t.Fatalf("reacquire: %v", err)
-	}
+	require.NoError(t, err, "reacquire")
 	second.Release()
 }

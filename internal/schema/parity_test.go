@@ -97,7 +97,7 @@ func TestSchemaValidatorParity(t *testing.T) {
 		case "apply":
 			return runApplyOp(conn, []byte(c.payload)) == nil
 		default:
-			t.Fatalf("no CLI runner for command %q", c.command)
+			require.Fail(t, "no CLI runner", "command %q", c.command)
 			return false
 		}
 	}

@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func readAll(t *testing.T, r io.ReadCloser) string {
@@ -15,18 +18,14 @@ func readAll(t *testing.T, r io.ReadCloser) string {
 	}
 	defer r.Close()
 	b, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
+	require.NoError(t, err, "read")
 	return string(b)
 }
 
 func TestResolve(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "p.json")
-	if err := os.WriteFile(file, []byte(`{"k":"v"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(file, []byte(`{"k":"v"}`), 0o644))
 
 	tests := []struct {
 		name      string
@@ -52,26 +51,18 @@ func TestResolve(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r, err := Resolve(tc.flag, strings.NewReader(tc.stdin), tc.tty)
 			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("expected error")
-				}
-				if tc.errSubstr != "" && !strings.Contains(err.Error(), tc.errSubstr) {
-					t.Fatalf("error %q does not contain %q", err.Error(), tc.errSubstr)
+				require.Error(t, err)
+				if tc.errSubstr != "" {
+					assert.Contains(t, err.Error(), tc.errSubstr)
 				}
 				return
 			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
+			require.NoError(t, err)
 			if tc.wantNil {
-				if r != nil {
-					t.Errorf("expected nil reader")
-				}
+				assert.Nil(t, r, "expected nil reader")
 				return
 			}
-			if got := readAll(t, r); got != tc.wantBody {
-				t.Errorf("body=%q want %q", got, tc.wantBody)
-			}
+			assert.Equal(t, tc.wantBody, readAll(t, r))
 		})
 	}
 }
