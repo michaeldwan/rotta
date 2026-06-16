@@ -15,6 +15,11 @@ type KeyMap struct {
 	ClearFind key.Binding
 	Help      key.Binding
 	Quit      key.Binding
+	// ScrollUp/ScrollDown drive the detail viewport. They live on keys distinct
+	// from Up/Down so j/k keep moving the tree cursor while the detail pane
+	// scrolls on its own bindings.
+	ScrollUp   key.Binding
+	ScrollDown key.Binding
 }
 
 // DefaultKeyMap is the v1 vim-flavored key layout from the plan.
@@ -55,6 +60,14 @@ func DefaultKeyMap() KeyMap {
 		Quit: key.NewBinding(
 			key.WithKeys("q", "ctrl+c"),
 			key.WithHelp("q", "quit"),
+		),
+		ScrollUp: key.NewBinding(
+			key.WithKeys("ctrl+u", "pgup", "b"),
+			key.WithHelp("ctrl+u/pgup", "scroll detail up"),
+		),
+		ScrollDown: key.NewBinding(
+			key.WithKeys("ctrl+d", "pgdown", " "),
+			key.WithHelp("ctrl+d/pgdn", "scroll detail down"),
 		),
 	}
 }

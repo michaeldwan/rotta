@@ -95,6 +95,19 @@ func (p *TreePanel) snapCursorToVisible() {
 
 func (p TreePanel) SelectedID() string { return p.cursorID }
 
+// SelectedProgress returns the child_of-descendant rollup for the selected row:
+// how many descendants are done, the total, and whether the row has any
+// children at all. The detail pane reuses this instead of recomputing the
+// "N/M done" progress the tree already folds in during rebuild.
+func (p TreePanel) SelectedProgress() (done, total int, hasChildren bool) {
+	for _, r := range p.rows {
+		if r.thing.ID == p.cursorID {
+			return r.doneDesc, r.totalDesc, r.hasChildren
+		}
+	}
+	return 0, 0, false
+}
+
 // Finding reports whether the find overlay is open. app.go consults this so a
 // single-rune "q" feeds the query rather than quitting the app.
 func (p TreePanel) Finding() bool { return p.finding }

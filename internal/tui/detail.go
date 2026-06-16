@@ -5,103 +5,228 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/michaeldwan/things/internal/db"
 )
 
-// DetailPanel renders the currently selected thing. It is stateless aside
-// from inputs set by the parent model: thing, ancestor plans, and dimensions.
+// inheritedItem is one entry of inherited context: an ancestor plan's body
+// (Kind == "") or a comment pinned to an ancestor (Kind == "comment").
+// Mirrors cmd/things/show.go's inheritedEntry so the pane renders the same
+// surface the CLI's `things show` assembles.
+type inheritedItem struct {
+	ID        string
+	Title     string
+	Body      string
+	Kind      string // "" for an ancestor body, "comment" for an ancestor note
+	CreatedAt string
+	CreatedBy string
+	Session   string
+}
+
+// commentItem is a comment homed directly on the selected thing — the agent's
+// narration channel, rendered as the thread at the bottom of the pane.
+type commentItem struct {
+	ID        string
+	Body      string
+	CreatedAt string
+	CreatedBy string
+	Session   string
+}
+
+// detailData is everything the pane renders for one selection. The parent model
+// assembles it off the main goroutine (mirroring buildShowResponse) and hands it
+// over via SetData.
+type detailData struct {
+	thing     db.Thing
+	comments  []commentItem
+	inherited []inheritedItem
+	doneDesc  int
+	totalDesc int
+	// hasChildren distinguishes a leaf (no progress line) from a plan whose
+	// children roll up to "N/M done".
+	hasChildren bool
+}
+
+// DetailPanel renders the currently selected thing as an opinionated view atop
+// `things show`: outcome headline, state block, body, inherited context, edges,
+// and the comment thread. Content lives in a scrollable viewport so the pane can
+// run taller than the screen.
 type DetailPanel struct {
-	thing    db.Thing
+	data     detailData
 	hasThing bool
-	plans    []db.Thing
+	vp       viewport.Model
 	width    int
 	height   int
 	styles   Styles
 }
 
 func NewDetailPanel(styles Styles) DetailPanel {
-	return DetailPanel{styles: styles}
+	return NewDetailPanelWithKeys(styles, DefaultKeyMap())
+}
+
+// NewDetailPanelWithKeys builds a panel whose viewport scrolls on the given
+// keymap's ScrollUp/ScrollDown bindings rather than the viewport's default
+// j/k/h/l (which the tree owns).
+func NewDetailPanelWithKeys(styles Styles, keys KeyMap) DetailPanel {
+	vp := viewport.New(0, 0)
+	vp.KeyMap.Up = keys.ScrollUp
+	vp.KeyMap.Down = keys.ScrollDown
+	vp.KeyMap.PageUp = keys.ScrollUp
+	vp.KeyMap.PageDown = keys.ScrollDown
+	vp.KeyMap.HalfPageUp = keys.ScrollUp
+	vp.KeyMap.HalfPageDown = keys.ScrollDown
+	return DetailPanel{styles: styles, vp: vp}
 }
 
 func (p *DetailPanel) SetSize(width, height int) {
 	p.width = width
 	p.height = height
+	p.vp.Width = width
+	p.vp.Height = height
+	if p.hasThing {
+		p.vp.SetContent(p.render())
+	}
 }
 
-// SetData replaces the rendered content.
-func (p *DetailPanel) SetData(thing db.Thing, plans []db.Thing) {
-	p.thing = thing
+// SetData replaces the rendered content and resets the scroll to the top so a
+// new selection always opens at the headline.
+func (p *DetailPanel) SetData(data detailData) {
+	p.data = data
 	p.hasThing = true
-	p.plans = plans
+	p.vp.SetContent(p.render())
+	p.vp.GotoTop()
 }
 
 // Clear empties the panel.
 func (p *DetailPanel) Clear() {
-	p.thing = db.Thing{}
+	p.data = detailData{}
 	p.hasThing = false
-	p.plans = nil
+	p.vp.SetContent("")
+	p.vp.GotoTop()
+}
+
+// Update forwards scroll keys to the viewport. The parent routes input here only
+// when it isn't consumed by the tree or app-level bindings.
+func (p DetailPanel) Update(msg tea.Msg) (DetailPanel, tea.Cmd) {
+	var cmd tea.Cmd
+	p.vp, cmd = p.vp.Update(msg)
+	return p, cmd
 }
 
 func (p DetailPanel) View() string {
 	if !p.hasThing {
 		return p.styles.Dim.Render("(no selection)")
 	}
-	t := p.thing
-	bodyWidth := p.width
-	if bodyWidth < 1 {
-		bodyWidth = 80
-	}
-
-	var b strings.Builder
-	b.WriteString(p.styles.Title.Render(t.Title))
-	b.WriteByte('\n')
-	b.WriteString(p.styles.ID.Render(t.ID))
-	b.WriteByte('\n')
-	b.WriteString(p.propertiesLine(t))
-	b.WriteString("\n\n")
-	b.WriteString(p.styles.Separator.Render(strings.Repeat("─", bodyWidth)))
-	b.WriteByte('\n')
-	b.WriteString(p.renderBody(t.Body, bodyWidth))
-
-	if edges := p.renderEdges(t); edges != "" {
-		b.WriteString("\n\n")
-		b.WriteString(edges)
-	}
-	if inherits := p.renderInherits(); inherits != "" {
-		b.WriteString("\n\n")
-		b.WriteString(inherits)
-	}
-
-	full := b.String()
-	return p.clipHeight(full)
+	return p.vp.View()
 }
 
-func (p DetailPanel) propertiesLine(t db.Thing) string {
+// contentWidth is the wrap width for rendered sections. The viewport reserves no
+// horizontal frame, so it matches the panel width (min 1).
+func (p DetailPanel) contentWidth() int {
+	if p.width < 1 {
+		return 80
+	}
+	return p.width
+}
+
+// render assembles the full pane content as a single string for the viewport.
+// Order matches the spec: headline (outcome + title + id), state block, body,
+// inherited context, edges, comment thread.
+func (p DetailPanel) render() string {
+	t := p.data.thing
+	w := p.contentWidth()
+	// One Glamour renderer for the whole pass — every markdown block (body,
+	// comments, inherited bodies) shares the same width, so building it once
+	// avoids reconstructing a TermRenderer per block. A nil renderer (build
+	// error) makes md fall back to raw text.
+	md, _ := NewMarkdownRenderer(w)
+
+	var sections []string
+	sections = append(sections, p.renderHeadline(t, w))
+	sections = append(sections, p.renderState(t))
+	sections = append(sections, p.renderBodySection(t.Body, md))
+	if s := p.renderInherits(md); s != "" {
+		sections = append(sections, s)
+	}
+	if s := p.renderEdges(t); s != "" {
+		sections = append(sections, s)
+	}
+	sections = append(sections, p.renderComments(md))
+
+	sep := "\n" + p.styles.Separator.Render(strings.Repeat("─", w)) + "\n\n"
+	return strings.Join(sections, sep)
+}
+
+// renderHeadline puts the outcome up top as the prominent answer to "what are my
+// tokens buying," with the title and full ID beneath it. Falls back to the title
+// as the headline when no outcome is declared.
+func (p DetailPanel) renderHeadline(t db.Thing, w int) string {
+	var b strings.Builder
+	if strings.TrimSpace(t.Outcome) != "" {
+		b.WriteString(p.styles.Dim.Render("OUTCOME"))
+		b.WriteByte('\n')
+		b.WriteString(p.styles.Title.Render(wrap(t.Outcome, w)))
+		b.WriteString("\n\n")
+		b.WriteString(t.Title)
+	} else {
+		b.WriteString(p.styles.Title.Render(t.Title))
+	}
+	b.WriteByte('\n')
+	b.WriteString(p.styles.ID.Render(t.ID))
+	return b.String()
+}
+
+// renderState is the colored at-a-glance line: status + effective_status, then
+// priority/area, then the plan progress rollup, then the conditions block.
+func (p DetailPanel) renderState(t db.Thing) string {
+	var b strings.Builder
+
 	parts := []string{"status: " + p.styles.Status(t.Status).Render(t.Status)}
+	if t.EffectiveStatus != "" && t.EffectiveStatus != t.Status {
+		parts = append(parts, "effective: "+p.styles.Status(t.EffectiveStatus).Render(t.EffectiveStatus))
+	}
 	if pri := propString(t, "priority"); pri != "" {
 		parts = append(parts, "priority: "+p.styles.Priority(pri).Render(pri))
 	}
-	if t.Type != "" {
-		parts = append(parts, "type: "+t.Type)
+	if area := propString(t, "area"); area != "" {
+		parts = append(parts, "area: "+area)
 	}
-	return p.styles.Dim.Render(strings.Join(parts, "  "))
+	if p.data.hasChildren {
+		parts = append(parts, "progress: "+progressRollup(p.data.doneDesc, p.data.totalDesc))
+	}
+	b.WriteString(strings.Join(parts, p.styles.Dim.Render("  ·  ")))
+
+	if strings.TrimSpace(t.Conditions) != "" {
+		b.WriteString("\n\n")
+		b.WriteString(p.styles.Dim.Render("CONDITIONS"))
+		b.WriteByte('\n')
+		b.WriteString(wrap(t.Conditions, p.contentWidth()))
+	}
+	return b.String()
 }
 
-func (p DetailPanel) renderBody(body string, width int) string {
+func (p DetailPanel) renderBodySection(body string, md *glamour.TermRenderer) string {
 	if strings.TrimSpace(body) == "" {
 		return p.styles.Dim.Render("(no body)")
 	}
-	r, err := NewMarkdownRenderer(width)
-	if err != nil {
-		return body
+	return strings.TrimRight(renderMarkdown(md, body), "\n")
+}
+
+// renderMarkdown renders s with the shared renderer, returning the raw input
+// when the renderer is nil or errors so content is never dropped.
+func renderMarkdown(md *glamour.TermRenderer, s string) string {
+	if md == nil {
+		return s
 	}
-	out, err := r.Render(body)
+	out, err := md.Render(s)
 	if err != nil {
-		return body
+		return s
 	}
-	return strings.TrimRight(out, "\n")
+	return out
 }
 
 func (p DetailPanel) renderEdges(t db.Thing) string {
@@ -134,16 +259,96 @@ func (p DetailPanel) renderEdges(t db.Thing) string {
 	return b.String()
 }
 
-func (p DetailPanel) renderInherits() string {
-	if len(p.plans) == 0 {
+// renderInherits shows inherited context with provenance: ancestor plan BODIES
+// (the framing a leaf inherits) and comments pinned to ancestors. Each entry is
+// labeled with its source thing's title and full ID so the provenance is plain.
+func (p DetailPanel) renderInherits(md *glamour.TermRenderer) string {
+	if len(p.data.inherited) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(p.styles.Title.Render("Inherits from"))
-	for _, pl := range p.plans {
-		b.WriteString(fmt.Sprintf("\n  %s (%s)", pl.Title, shortID(pl.ID)))
+	b.WriteString(p.styles.Title.Render("Inherited context"))
+	for _, e := range p.data.inherited {
+		b.WriteString("\n\n")
+		if e.Kind == "comment" {
+			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("comment on %s (%s)%s", e.Title, shortID(e.ID), provenanceSuffix(e.CreatedBy, e.Session, e.CreatedAt))))
+		} else {
+			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("from %s (%s)", e.Title, shortID(e.ID))))
+		}
+		if strings.TrimSpace(e.Body) != "" {
+			b.WriteByte('\n')
+			b.WriteString(strings.TrimRight(renderMarkdown(md, e.Body), "\n"))
+		}
 	}
 	return b.String()
+}
+
+// renderComments is the social-feed thread: each comment with author / session /
+// time, then its rendered body. This is the agent's narration channel and the
+// main event for "watch agents."
+func (p DetailPanel) renderComments(md *glamour.TermRenderer) string {
+	var b strings.Builder
+	b.WriteString(p.styles.Title.Render(fmt.Sprintf("Comments (%d)", len(p.data.comments))))
+	if len(p.data.comments) == 0 {
+		b.WriteByte('\n')
+		b.WriteString(p.styles.Dim.Render("(no comments yet)"))
+		return b.String()
+	}
+	for _, c := range p.data.comments {
+		b.WriteString("\n\n")
+		b.WriteString(p.styles.Dim.Render(commentByline(c.CreatedBy, c.Session, c.CreatedAt)))
+		if strings.TrimSpace(c.Body) != "" {
+			b.WriteByte('\n')
+			b.WriteString(strings.TrimRight(renderMarkdown(md, c.Body), "\n"))
+		}
+	}
+	return b.String()
+}
+
+// bylineParts collects the non-empty author / session / time fields in feed
+// order. Both the comment-thread byline and the ancestor-comment provenance
+// suffix build on this so their formatting can't drift apart.
+func bylineParts(author, session, createdAt string) []string {
+	var parts []string
+	if author != "" {
+		parts = append(parts, author)
+	}
+	if session != "" {
+		parts = append(parts, "session "+session)
+	}
+	if createdAt != "" {
+		parts = append(parts, createdAt)
+	}
+	return parts
+}
+
+// commentByline formats a comment's author / session / time as the feed header.
+// An empty author shows as "unknown" so the line is always identifiable.
+func commentByline(author, session, createdAt string) string {
+	parts := bylineParts(author, session, createdAt)
+	if author == "" {
+		parts = append([]string{"unknown"}, parts...)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// provenanceSuffix appends "— author · session · time" to an ancestor comment's
+// label, omitting empty fields. Returns "" when nothing is known.
+func provenanceSuffix(author, session, createdAt string) string {
+	parts := bylineParts(author, session, createdAt)
+	if len(parts) == 0 {
+		return ""
+	}
+	return " — " + strings.Join(parts, " · ")
+}
+
+// wrap soft-wraps plain text (used for the non-markdown outcome headline) to the
+// given width with lipgloss so the headline never overflows the pane.
+func wrap(s string, w int) string {
+	if w < 1 {
+		return s
+	}
+	return lipgloss.NewStyle().Width(w).Render(s)
 }
 
 func shortID(id string) string {
@@ -151,24 +356,4 @@ func shortID(id string) string {
 		return id[:10]
 	}
 	return id
-}
-
-// clipHeight pins the rendered detail to exactly p.height lines. Truncates
-// taller content (with an ellipsis indicator on the last line) and pads
-// shorter content with empty lines. The fixed output prevents lipgloss
-// JoinHorizontal from adding blank lines beneath the tree panel when the
-// detail happens to be taller.
-func (p DetailPanel) clipHeight(content string) string {
-	if p.height < 1 {
-		return content
-	}
-	lines := strings.Split(content, "\n")
-	if len(lines) > p.height {
-		lines = lines[:p.height-1]
-		lines = append(lines, p.styles.Dim.Render("… (truncated)"))
-	}
-	for len(lines) < p.height {
-		lines = append(lines, "")
-	}
-	return lipgloss.NewStyle().MaxWidth(p.width).Render(strings.Join(lines, "\n"))
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
@@ -24,9 +25,8 @@ type dataMsg struct {
 type errMsg struct{ err error }
 
 type detailMsg struct {
-	id    string
-	thing db.Thing
-	plans []db.Thing
+	id   string
+	data detailData
 }
 
 // Model is the root Bubble Tea model.
@@ -52,7 +52,7 @@ func New(ctx context.Context, database *db.DB) Model {
 		ctx:      ctx,
 		database: database,
 		tree:     NewTreePanel(styles, keys),
-		detail:   NewDetailPanel(styles),
+		detail:   NewDetailPanelWithKeys(styles, keys),
 		styles:   styles,
 		keys:     keys,
 	}
@@ -111,6 +111,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Quit
 			}
 		}
+		// Detail scroll keys drive the right pane; everything else drives the tree.
+		// While the find overlay is open, keystrokes belong to the query, so the
+		// detail must not steal them.
+		if !m.tree.Finding() && (key.Matches(msg, m.keys.ScrollUp) || key.Matches(msg, m.keys.ScrollDown)) {
+			var cmd tea.Cmd
+			m.detail, cmd = m.detail.Update(msg)
+			return m, cmd
+		}
 		var cmd tea.Cmd
 		m.tree, cmd = m.tree.Update(msg)
 		return m, cmd
@@ -124,10 +132,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.tree.SetForest(msg.forest)
 		newID := m.tree.SelectedID()
 		var cmd tea.Cmd
-		if newID != "" && newID != m.selID {
-			cmd = m.loadDetail(newID)
-		} else if newID != "" {
-			// Same selection but data changed; refresh detail with latest thing.
+		// Reload the detail whenever a selection exists: either it changed, or the
+		// data did. loadDetail reads the tree's rollup for the row, so call it
+		// after SetForest has rebuilt the rows.
+		if newID != "" {
 			cmd = m.loadDetail(newID)
 		}
 		m.selID = newID
@@ -144,7 +152,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.id != m.selID {
 			return m, nil // selection moved on; ignore stale load
 		}
-		m.detail.SetData(msg.thing, msg.plans)
+		m.detail.SetData(msg.data)
 		return m, nil
 
 	case errMsg:
@@ -154,9 +162,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// loadDetail fetches thing + ancestor plans for the given ID off the main
-// goroutine; result arrives as a detailMsg.
+// loadDetail assembles the full detail view for the given ID off the main
+// goroutine; result arrives as a detailMsg. It mirrors cmd/things/show.go's
+// buildShowResponse — GetThing, GetOwnComments, GetAncestorComments,
+// WalkPlanAncestors — so the pane is a view atop `things show`. The child
+// progress rollup is read from the tree here (on the main goroutine) and carried
+// into the async fetch, reusing the count the tree already computed.
 func (m Model) loadDetail(id string) tea.Cmd {
+	done, total, hasChildren := m.tree.SelectedProgress()
 	return func() tea.Msg {
 		conn, err := m.database.Conn(m.ctx)
 		if err != nil {
@@ -172,7 +185,41 @@ func (m Model) loadDetail(id string) tea.Cmd {
 		if err != nil {
 			return errMsg{err}
 		}
-		return detailMsg{id: id, thing: thing, plans: plans}
+		ownComments, err := db.GetOwnComments(conn, id)
+		if err != nil {
+			return errMsg{err}
+		}
+		ancestorComments, err := db.GetAncestorComments(conn, id)
+		if err != nil {
+			return errMsg{err}
+		}
+
+		data := detailData{
+			thing:       thing,
+			doneDesc:    done,
+			totalDesc:   total,
+			hasChildren: hasChildren,
+		}
+		for _, c := range ownComments {
+			data.comments = append(data.comments, commentItem{
+				ID: c.ID, Body: c.Body,
+				CreatedAt: c.CreatedAt, CreatedBy: c.CreatedBy, Session: c.Session,
+			})
+		}
+		// Ancestor plan bodies first (the inherited framing), then ancestor
+		// comments — same ordering buildShowResponse uses for inherited_context.
+		for _, pl := range plans {
+			data.inherited = append(data.inherited, inheritedItem{
+				ID: pl.ID, Title: pl.Title, Body: pl.Body,
+			})
+		}
+		for _, c := range ancestorComments {
+			data.inherited = append(data.inherited, inheritedItem{
+				ID: c.ID, Title: c.Title, Body: c.Body, Kind: "comment",
+				CreatedAt: c.CreatedAt, CreatedBy: c.CreatedBy, Session: c.Session,
+			})
+		}
+		return detailMsg{id: id, data: data}
 	}
 }
 
@@ -210,6 +257,6 @@ func (m Model) View() string {
 		leftStyle.Render(m.tree.View()),
 		rightStyle.Render(m.detail.View()),
 	)
-	statusBar := m.styles.Dim.Render("j/k move  enter/l expand  h collapse  a show done/canceled  / find  q quit  ? help")
+	statusBar := m.styles.Dim.Render("j/k move  enter/l expand  h collapse  ctrl+d/ctrl+u scroll  a show done/canceled  / find  q quit  ? help")
 	return lipgloss.JoinVertical(lipgloss.Left, body, statusBar)
 }

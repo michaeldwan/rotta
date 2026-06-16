@@ -4,64 +4,203 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func TestDetailEmptyShowsPlaceholder(t *testing.T) {
+func newDetailPanel(w, h int) DetailPanel {
 	p := NewDetailPanel(DefaultStyles())
-	p.SetSize(80, 20)
+	p.SetSize(w, h)
+	return p
+}
+
+func TestDetailEmptyShowsPlaceholder(t *testing.T) {
+	p := newDetailPanel(80, 20)
 	out := p.View()
 	assert.Contains(t, out, "no selection", "empty view = %q", out)
 }
 
 func TestDetailRendersTitleAndBody(t *testing.T) {
-	p := NewDetailPanel(DefaultStyles())
-	p.SetSize(80, 50)
-	p.SetData(db.Thing{
+	p := newDetailPanel(80, 50)
+	p.SetData(detailData{thing: db.Thing{
 		ID:     "abc123",
 		Title:  "My ticket",
 		Status: "observed",
 		Body:   "Some **markdown** body.",
-	}, nil)
+	}})
 	out := p.View()
 	assert.Contains(t, out, "My ticket", "title missing: %q", out)
 	assert.Contains(t, out, "abc123", "id missing: %q", out)
 	assert.Contains(t, out, "markdown", "body missing: %q", out)
 }
 
-func TestDetailRendersInherits(t *testing.T) {
-	p := NewDetailPanel(DefaultStyles())
-	p.SetSize(80, 80)
-	plan := db.Thing{ID: "plan-id-xx", Title: "Plan: TUI"}
-	p.SetData(db.Thing{ID: "child", Title: "Subtask", Status: "observed", Body: "x"},
-		[]db.Thing{plan})
+// Condition 1: outcome renders as the pane headline.
+func TestDetailOutcomeIsHeadline(t *testing.T) {
+	p := newDetailPanel(80, 80)
+	p.SetData(detailData{thing: db.Thing{
+		ID:      "abc123",
+		Title:   "My ticket",
+		Status:  "planned",
+		Outcome: "Ship the detail pane.",
+		Body:    "body text",
+	}})
 	out := p.View()
-	assert.Contains(t, out, "Inherits from", "inherits header missing: %q", out)
-	assert.Contains(t, out, "Plan: TUI", "plan title missing: %q", out)
+	assert.Contains(t, out, "OUTCOME", "outcome label missing: %q", out)
+	assert.Contains(t, out, "Ship the detail pane.", "outcome text missing: %q", out)
+	// The outcome appears before the title in the rendered output.
+	assert.Less(t, strings.Index(out, "Ship the detail pane."), strings.Index(out, "My ticket"),
+		"outcome should precede title: %q", out)
+}
+
+func TestDetailHeadlineFallsBackToTitle(t *testing.T) {
+	p := newDetailPanel(80, 80)
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "No outcome here", Status: "observed"}})
+	out := p.View()
+	assert.NotContains(t, out, "OUTCOME", "should not show outcome label when unset: %q", out)
+	assert.Contains(t, out, "No outcome here")
+}
+
+// Condition 2: status + effective_status + conditions + N/M progress are visible.
+func TestDetailStateBlock(t *testing.T) {
+	p := newDetailPanel(100, 200)
+	p.SetData(detailData{
+		thing: db.Thing{
+			ID:              "abc123",
+			Title:           "Plan: TUI",
+			Status:          "planned",
+			EffectiveStatus: db.EffectiveStatusReady,
+			Conditions:      "Pane scrolls past one screenful.",
+		},
+		doneDesc:    3,
+		totalDesc:   5,
+		hasChildren: true,
+	})
+	out := p.View()
+	assert.Contains(t, out, "status:", "status missing: %q", out)
+	assert.Contains(t, out, "planned", "raw status missing: %q", out)
+	assert.Contains(t, out, db.EffectiveStatusReady, "effective_status missing: %q", out)
+	assert.Contains(t, out, "CONDITIONS", "conditions header missing: %q", out)
+	assert.Contains(t, out, "Pane scrolls past one screenful.", "conditions text missing: %q", out)
+	assert.Contains(t, out, "3/5 done", "N/M progress missing: %q", out)
+}
+
+func TestDetailNoProgressForLeaf(t *testing.T) {
+	p := newDetailPanel(80, 80)
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "Leaf", Status: "active"}})
+	out := p.View()
+	assert.NotContains(t, out, "progress:", "a leaf has no progress rollup: %q", out)
+}
+
+// Condition 3: inherited context shows ancestor plan BODIES (not just titles)
+// and ancestor comments with provenance.
+func TestDetailInheritedBodiesAndComments(t *testing.T) {
+	p := newDetailPanel(100, 400)
+	p.SetData(detailData{
+		thing: db.Thing{ID: "child", Title: "Subtask", Status: "active", Body: "leaf body"},
+		inherited: []inheritedItem{
+			// Single-word bodies so substring matching survives Glamour's per-word
+			// ANSI styling of the rendered markdown.
+			{ID: "plan-id-xx", Title: "Plan: TUI", Body: "planframing"},
+			{
+				ID: "cmt-id-001", Title: "Plan: TUI", Body: "pinnedguidance",
+				Kind: "comment", CreatedBy: "agent-7", Session: "sess-abc", CreatedAt: "2026-06-16T10:00:00Z",
+			},
+		},
+	})
+	out := p.View()
+	assert.Contains(t, out, "Inherited context", "inherited header missing: %q", out)
+	// Ancestor plan BODY, not just the title.
+	assert.Contains(t, out, "planframing", "ancestor body missing: %q", out)
+	assert.Contains(t, out, "Plan: TUI", "ancestor title/provenance missing: %q", out)
+	// Ancestor comment body + provenance.
+	assert.Contains(t, out, "pinnedguidance", "ancestor comment body missing: %q", out)
+	assert.Contains(t, out, "agent-7", "ancestor comment author provenance missing: %q", out)
+	assert.Contains(t, out, "sess-abc", "ancestor comment session provenance missing: %q", out)
+}
+
+// Condition 4: the comment thread renders each comment with author/session/time.
+func TestDetailCommentThread(t *testing.T) {
+	p := newDetailPanel(100, 400)
+	p.SetData(detailData{
+		thing: db.Thing{ID: "t", Title: "T", Status: "active", Body: "x"},
+		comments: []commentItem{
+			// Single-word bodies so substring matching survives Glamour's per-word
+			// ANSI styling of the rendered markdown.
+			{ID: "c1", Body: "firstnarration", CreatedBy: "agent-1", Session: "s1", CreatedAt: "2026-06-16T09:00:00Z"},
+			{ID: "c2", Body: "secondnarration", CreatedBy: "agent-2", Session: "s2", CreatedAt: "2026-06-16T09:05:00Z"},
+		},
+	})
+	out := p.View()
+	assert.Contains(t, out, "Comments (2)", "comment count header missing: %q", out)
+	assert.Contains(t, out, "agent-1", "comment author missing: %q", out)
+	assert.Contains(t, out, "session s1", "comment session missing: %q", out)
+	assert.Contains(t, out, "2026-06-16T09:00:00Z", "comment time missing: %q", out)
+	assert.Contains(t, out, "firstnarration", "comment body missing: %q", out)
+	assert.Contains(t, out, "secondnarration", "second comment body missing: %q", out)
+}
+
+func TestDetailNoCommentsPlaceholder(t *testing.T) {
+	p := newDetailPanel(80, 80)
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "T", Status: "active"}})
+	out := p.View()
+	assert.Contains(t, out, "Comments (0)", "empty comment header missing: %q", out)
+	assert.Contains(t, out, "no comments yet", "empty comment placeholder missing: %q", out)
 }
 
 func TestDetailRendersEdges(t *testing.T) {
-	p := NewDetailPanel(DefaultStyles())
-	p.SetSize(80, 80)
+	p := newDetailPanel(80, 200)
 	thing := db.Thing{
 		ID: "t", Title: "T", Status: "observed", Body: "x",
 		Edges: &db.EdgesByDirection{
 			Outgoing: map[string][]db.EdgeRef{"blocks": {{ID: "target-id-1", Title: "Blocked Thing", Status: "observed"}}},
 		},
 	}
-	p.SetData(thing, nil)
+	p.SetData(detailData{thing: thing})
 	out := p.View()
 	assert.Contains(t, out, "Edges", "edges header missing: %q", out)
 	assert.Contains(t, out, "Blocked Thing", "edge target title missing: %q", out)
 }
 
-func TestDetailTruncatesAtHeight(t *testing.T) {
-	p := NewDetailPanel(DefaultStyles())
-	p.SetSize(80, 6)
+// Condition 5: the pane scrolls past one screenful — content taller than the
+// viewport is reachable by scrolling (no clipHeight truncation indicator), and
+// scrolling down reveals content that the top view hid.
+func TestDetailViewportScrolls(t *testing.T) {
+	p := newDetailPanel(80, 6)
+	// A long body pushes the comment thread well below the 6-line viewport.
 	long := strings.Repeat("line of body content\n", 50)
-	p.SetData(db.Thing{ID: "x", Title: "T", Status: "observed", Body: long}, nil)
-	out := p.View()
-	assert.Contains(t, out, "truncated", "expected truncation indicator: %q", out)
-	assert.LessOrEqual(t, strings.Count(out, "\n"), 6, "output has %d newlines, exceeds height", strings.Count(out, "\n"))
+	p.SetData(detailData{
+		thing:    db.Thing{ID: "x", Title: "T", Status: "active", Body: long},
+		comments: []commentItem{{ID: "c1", Body: "bottommarker", CreatedBy: "agent-z", CreatedAt: "t"}},
+	})
+
+	top := p.View()
+	require.NotContains(t, top, "truncated", "viewport must not use clipHeight truncation: %q", top)
+	require.LessOrEqual(t, strings.Count(top, "\n"), 6, "view exceeds viewport height: %d", strings.Count(top, "\n"))
+	// The bottom marker is below the fold at the top of the pane.
+	require.NotContains(t, top, "bottommarker", "marker should be off-screen at top: %q", top)
+
+	// Scroll to the bottom; the marker becomes visible.
+	p2, _ := p.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
+	for range 60 {
+		p2, _ = p2.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
+	}
+	bottom := p2.View()
+	assert.Contains(t, bottom, "bottommarker", "scrolling should reveal the bottom: %q", bottom)
+}
+
+// Selecting a new thing resets the scroll to the top.
+func TestDetailNewSelectionResetsScroll(t *testing.T) {
+	p := newDetailPanel(80, 6)
+	long := strings.Repeat("line\n", 50)
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "First", Status: "active", Body: long}})
+	for range 30 {
+		p, _ = p.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
+	}
+	require.Positive(t, p.vp.YOffset, "precondition: scrolled down")
+
+	p.SetData(detailData{thing: db.Thing{ID: "y", Title: "Second selection", Status: "active", Body: long}})
+	assert.Equal(t, 0, p.vp.YOffset, "new selection should reset scroll to top")
+	assert.Contains(t, p.View(), "Second selection", "headline of new selection should be visible at top")
 }
