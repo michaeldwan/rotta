@@ -75,27 +75,25 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 		return nil, err
 	}
 	snapDBPath := filepath.Join(tmpDir, "snapshot.db")
-	snap, err := db.Open(snapDBPath)
-	if err != nil {
-		os.RemoveAll(tmpDir)
-		return nil, err
-	}
 
 	// Best-effort fetch. Missing branch is not an error — first sync from an
-	// empty remote returns an empty snapshot.
+	// empty remote returns an empty, freshly-migrated snapshot.
 	if _, err := runGitOut(e.cfg.GitDir, "fetch", e.cfg.Remote, e.cfg.Branch); err != nil {
 		if !looksLikeMissingRef(err.Error()) {
-			snap.Close()
 			os.RemoveAll(tmpDir)
 			return nil, fmt.Errorf("git fetch: %w", err)
 		}
-		snap.Close()
+		empty, oerr := db.Open(snapDBPath)
+		if oerr != nil {
+			os.RemoveAll(tmpDir)
+			return nil, oerr
+		}
+		empty.Close()
 		return &engine.Snapshot{Path: snapDBPath}, nil
 	}
 
 	commitSHA, err := runGitOut(e.cfg.GitDir, "rev-parse", "FETCH_HEAD")
 	if err != nil {
-		snap.Close()
 		os.RemoveAll(tmpDir)
 		return nil, fmt.Errorf("rev-parse FETCH_HEAD: %w", err)
 	}
@@ -112,8 +110,8 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 		{"edges.ndjson", &files.Edges, false},
 		{"meta.json", &files.Meta, false},
 		// changes.ndjson, facets.ndjson, comments.ndjson are absent from older
-		// snapshots (pre-v3 / pre-v7). Missing files are tolerated; schema-version
-		// gating handles the other direction (newer remote → refuse).
+		// snapshots (pre-v3 / pre-v7). Missing files are tolerated; an older
+		// remote is forward-migrated, a newer one is refused.
 		{"changes.ndjson", &files.Changes, true},
 		{"facets.ndjson", &files.Facets, true},
 		{"comments.ndjson", &files.Comments, true},
@@ -123,31 +121,58 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 			if p.optional {
 				continue
 			}
-			snap.Close()
 			os.RemoveAll(tmpDir)
 			return nil, fmt.Errorf("git show %s: %w", p.name, gerr)
 		}
 		*p.into = data
 	}
 
-	localVer, err := snapshotSchemaVersion(ctx, snap)
-	if err != nil {
-		snap.Close()
+	var meta Meta
+	if err := json.Unmarshal(files.Meta, &meta); err != nil {
 		os.RemoveAll(tmpDir)
-		return nil, err
+		return nil, fmt.Errorf("decode meta.json: %w", err)
 	}
-	if err := e.checkSchemaVersion(files.Meta, localVer); err != nil {
-		snap.Close()
+	localVer := db.MigrationCount()
+	if meta.SchemaVersion > localVer {
 		os.RemoveAll(tmpDir)
-		return nil, err
+		return nil, fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooNew, meta.SchemaVersion, localVer)
+	}
+	// The baseline is version 1 (001_init). A remote below it predates the schema
+	// entirely — there is nothing to migrate forward into, so OpenAtVersion would
+	// build a table-less DB and Import would fail with an opaque "no such table".
+	// Refuse with an actionable message instead. A version this low can only come
+	// from a corrupt or unstamped meta.json (the field defaults to 0), never from
+	// a binary that shipped the squash.
+	if meta.SchemaVersion < 1 {
+		os.RemoveAll(tmpDir)
+		return nil, fmt.Errorf("git engine: remote snapshot has no usable schema version (meta.json schema_version=%d) — it predates the schema baseline or is unstamped, and cannot be pulled", meta.SchemaVersion)
 	}
 
-	if err := Import(ctx, snap, files); err != nil {
-		snap.Close()
+	// Open the snapshot at the remote's version, import its NDJSON (whose column
+	// shapes match that version), then — if the remote is older — reopen at the
+	// full schema so the migration runner forward-migrates the imported rows to
+	// the local version before they reach Merge.
+	atRemote, err := db.OpenAtVersion(snapDBPath, meta.SchemaVersion)
+	if err != nil {
+		os.RemoveAll(tmpDir)
+		return nil, err
+	}
+	if err := Import(ctx, atRemote, files); err != nil {
+		atRemote.Close()
 		os.RemoveAll(tmpDir)
 		return nil, fmt.Errorf("import snapshot: %w", err)
 	}
-	snap.Close()
+	atRemote.Close()
+
+	if meta.SchemaVersion < localVer {
+		migrated, err := db.Open(snapDBPath)
+		if err != nil {
+			os.RemoveAll(tmpDir)
+			return nil, fmt.Errorf("forward-migrate snapshot: %w", err)
+		}
+		migrated.Close()
+	}
+
 	e.state.LastCommit = commitSHA
 	return &engine.Snapshot{Path: snapDBPath}, nil
 }
@@ -228,7 +253,7 @@ func countLines(b []byte) int { return bytes.Count(b, []byte{'\n'}) }
 
 // hashTree hashes the seven wire files into the engine's object DB and writes a
 // tree object, returning its SHA. The file order is fixed so mktree input is
-// deterministic. Shared by Push and ResetRemote.
+// deterministic.
 func (e *Engine) hashTree(files *Files) (string, error) {
 	blobs := map[string]string{}
 	for _, f := range []struct {
@@ -262,7 +287,7 @@ func (e *Engine) hashTree(files *Files) (string, error) {
 
 // commitTree writes a commit object for treeSHA carrying the standard provenance
 // message. parent is the parent commit SHA, or "" for a parentless root commit
-// (used by ResetRemote). Shared by Push and ResetRemote.
+// (the genesis push to a branchless remote).
 func (e *Engine) commitTree(treeSHA, parent string, files *Files) (string, error) {
 	args := []string{"commit-tree", treeSHA}
 	if parent != "" {
@@ -273,72 +298,6 @@ func (e *Engine) commitTree(treeSHA, parent string, files *Files) (string, error
 		return "", fmt.Errorf("commit-tree: %w", err)
 	}
 	return strings.TrimSpace(commitSHA), nil
-}
-
-// ResetResult reports what ResetRemote published: the new root commit and the
-// per-table row counts that went over the wire. Surfaced to the user so a reset
-// is never silent about how much state it just made authoritative.
-type ResetResult struct {
-	Commit     string
-	Things     int
-	Properties int
-	Edges      int
-	Comments   int
-	Changes    int
-	Facets     int
-}
-
-// ResetRemote republishes the given DB as a fresh, parentless root commit on the
-// sync branch, force-pushing over whatever history the remote holds. It is the
-// deliberate "local is authoritative, overwrite the remote" recovery path for a
-// remote left carrying a payload this binary won't pull (e.g. an older wire
-// format). Unlike Push it does not pull, does not parent on state.LastCommit,
-// and force-pushes. On success state.LastCommit is the new commit, so a
-// subsequent plain Push is a no-op.
-func (e *Engine) ResetRemote(ctx context.Context, s *engine.Snapshot) (*ResetResult, error) {
-	src, err := db.Open(s.Path)
-	if err != nil {
-		return nil, fmt.Errorf("reset-remote: open snapshot: %w", err)
-	}
-	defer src.Close()
-
-	files, err := Export(ctx, src, e.actor, time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
-	if err != nil {
-		return nil, fmt.Errorf("reset-remote: export: %w", err)
-	}
-
-	// Integrity floor: never publish an empty baseline. A reset makes the local
-	// DB the sole source of truth by force; doing that with zero things would
-	// overwrite remote history with nothing — almost always a wrong THINGS_DB or
-	// a broken local DB, not an intentional wipe. Refuse before touching git.
-	things := countLines(files.Things)
-	if things == 0 {
-		return nil, fmt.Errorf("reset-remote: refusing to publish an empty baseline (local DB has 0 things) — check THINGS_DB and the local DB before overwriting the remote")
-	}
-
-	treeSHA, err := e.hashTree(files)
-	if err != nil {
-		return nil, fmt.Errorf("reset-remote: %w", err)
-	}
-	commitSHA, err := e.commitTree(treeSHA, "", files)
-	if err != nil {
-		return nil, fmt.Errorf("reset-remote: %w", err)
-	}
-
-	pushSpec := commitSHA + ":refs/heads/" + e.cfg.Branch
-	if err := runGit(e.cfg.GitDir, "push", "--force", e.cfg.Remote, pushSpec); err != nil {
-		return nil, fmt.Errorf("reset-remote: force push: %w", err)
-	}
-	e.state.LastCommit = commitSHA
-	return &ResetResult{
-		Commit:     commitSHA,
-		Things:     things,
-		Properties: countLines(files.Properties),
-		Edges:      countLines(files.Edges),
-		Comments:   countLines(files.Comments),
-		Changes:    countLines(files.Changes),
-		Facets:     countLines(files.Facets),
-	}, nil
 }
 
 // PushRejectedError is returned when the remote rejects a push as
@@ -367,44 +326,6 @@ func IsPushRejected(err error) bool {
 // what this binary knows how to read. The remediation is to upgrade this binary
 // so both machines run the same schema version (see docs/sync.md).
 var ErrSchemaTooNew = errors.New("git engine: remote schema version is newer than this binary supports — upgrade this binary so both machines run the same schema version")
-
-// ErrSchemaTooOld is returned by Pull when the remote's schema_version is older
-// than this binary's. An older snapshot carries data shapes this binary's
-// migrations have moved past; importing it would inject stale values. We fail
-// loud rather than silently merge incompatible data — forward migration of old
-// snapshots is a separate, not-yet-built capability. The remediation is to
-// upgrade the other machine's binary (or re-baseline the remote) so both run
-// the same schema version (see docs/sync.md).
-var ErrSchemaTooOld = errors.New("git engine: remote schema version is older than this binary supports — upgrade the other machine's binary (or re-baseline the remote) so both run the same schema version")
-
-// checkSchemaVersion refuses a remote whose wire version differs from the local
-// DB's, in either direction. localVer is the snapshot DB's PRAGMA user_version —
-// the version this binary's migrations produce — so the gate needs no separate
-// constant to track.
-func (e *Engine) checkSchemaVersion(metaRaw []byte, localVer int) error {
-	var m Meta
-	if err := json.Unmarshal(metaRaw, &m); err != nil {
-		return fmt.Errorf("decode meta.json: %w", err)
-	}
-	if m.SchemaVersion > localVer {
-		return fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooNew, m.SchemaVersion, localVer)
-	}
-	if m.SchemaVersion < localVer {
-		return fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooOld, m.SchemaVersion, localVer)
-	}
-	return nil
-}
-
-// snapshotSchemaVersion reads the freshly-migrated snapshot DB's PRAGMA
-// user_version — the local binary's schema version.
-func snapshotSchemaVersion(ctx context.Context, d *db.DB) (int, error) {
-	conn, err := d.Conn(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer d.Put(conn)
-	return db.SchemaVersion(conn)
-}
 
 // --- git plumbing helpers ---
 

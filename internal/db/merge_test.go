@@ -122,7 +122,7 @@ func mergeInsertComment(t *testing.T, conn *sqlite.Conn, id, thingID, body strin
 	require.NoError(t, err, "insert comment %s", id)
 }
 
-func mergeNow(t *testing.T, fx *mergeFixture) MergeStats {
+func mergeNow(t *testing.T, fx *mergeFixture) SyncStats {
 	t.Helper()
 	// Detach the remote conn so its WAL is fully flushed before we ATTACH it
 	// from the local conn. Close the conn but keep the file.
@@ -132,13 +132,13 @@ func mergeNow(t *testing.T, fx *mergeFixture) MergeStats {
 	return stats
 }
 
-// pushDeltaNow runs PushDelta against the fixture, treating fx.local as main
+// pushStatsNow runs PushStats against the fixture, treating fx.local as main
 // (what would be pushed) and fx.remotePath as the parent snapshot.
-func pushDeltaNow(t *testing.T, fx *mergeFixture) MergeStats {
+func pushStatsNow(t *testing.T, fx *mergeFixture) SyncStats {
 	t.Helper()
 	fx.remoteClose()
-	stats, err := PushDelta(context.Background(), fx.local, fx.remotePath)
-	require.NoError(t, err, "PushDelta")
+	stats, err := PushStats(context.Background(), fx.local, fx.remotePath)
+	require.NoError(t, err, "PushStats")
 	return stats
 }
 
@@ -148,8 +148,8 @@ func TestMergeEmptyLocalPopulatedRemote(t *testing.T) {
 	mergeInsertProperty(t, fx.remoteConn, "01a", "priority", `"high"`, 1000, "01actor-r", 0, "")
 
 	stats := mergeNow(t, fx)
-	assert.Equal(t, 1, stats.Things.Inserted, "Things.Inserted")
-	assert.Equal(t, 1, stats.Properties.Inserted, "Properties.Inserted")
+	assert.Equal(t, 1, stats.Things.Added, "Things.Added")
+	assert.Equal(t, 1, stats.Properties.Added, "Properties.Added")
 
 	var title string
 	err := QueryRow(fx.localConn, "SELECT title FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
@@ -165,7 +165,7 @@ func TestMergePopulatedLocalEmptyRemote(t *testing.T) {
 	mergeInsertThing(t, fx.localConn, "01a", "A", 1000, "01actor-l")
 
 	stats := mergeNow(t, fx)
-	assert.Equal(t, 0, stats.Things.Inserted, "Things.Inserted")
+	assert.Equal(t, 0, stats.Things.Added, "Things.Added")
 	assert.Equal(t, 0, stats.Things.Updated, "Things.Updated")
 
 	var title string
@@ -234,7 +234,7 @@ func TestMergePropertyDeleteWinsOverOlderUpdate(t *testing.T) {
 	mergeInsertProperty(t, fx.remoteConn, "01a", "priority", `"high"`, 1000, "01actor-r", 2000, "01actor-r")
 
 	stats := mergeNow(t, fx)
-	assert.Equal(t, 1, stats.Properties.DeletedMarked, "Properties.DeletedMarked")
+	assert.Equal(t, 1, stats.Properties.Removed, "Properties.Removed")
 
 	var deletedAt int64
 	var hasDeleted bool
@@ -281,7 +281,7 @@ func TestMergeCommentInsertsFromRemote(t *testing.T) {
 	mergeInsertComment(t, fx.remoteConn, "01c", "01a", "a note", 1000, "01actor-r", 0)
 
 	stats := mergeNow(t, fx)
-	assert.Equal(t, 1, stats.Comments.Inserted, "remote comment is inserted")
+	assert.Equal(t, 1, stats.Comments.Added, "remote comment is inserted")
 
 	got, err := GetOwnComments(fx.localConn, "01a")
 	require.NoError(t, err)
@@ -307,7 +307,7 @@ func TestMergeCommentTombstoneWins(t *testing.T) {
 	mergeInsertComment(t, fx.remoteConn, "01c", "01a", "a note", 1000, "01actor-r", 2000)
 
 	stats := mergeNow(t, fx)
-	assert.Equal(t, 1, stats.Comments.DeletedMarked, "remote tombstone wins")
+	assert.Equal(t, 1, stats.Comments.Removed, "remote tombstone wins")
 
 	// The tombstone landed locally, so the comment no longer surfaces.
 	got, err := GetOwnComments(fx.localConn, "01a")
@@ -357,7 +357,7 @@ func TestMergeEdgeResurrection(t *testing.T) {
 	assert.Equal(t, 1, aliveCount, "alive edge count (resurrection)")
 }
 
-func TestMergeStatsCoverAllOutcomes(t *testing.T) {
+func TestSyncStatsCoverAllOutcomes(t *testing.T) {
 	fx := newMergeFixture(t)
 	// 1 inserted (only in remote): 01a
 	// 1 updated (remote newer): 01b
@@ -369,7 +369,7 @@ func TestMergeStatsCoverAllOutcomes(t *testing.T) {
 	mergeInsertThing(t, fx.remoteConn, "01c", "old-C", 1000, "01actor-r")
 
 	stats := mergeNow(t, fx)
-	assert.Equal(t, 1, stats.Things.Inserted, "Things.Inserted")
+	assert.Equal(t, 1, stats.Things.Added, "Things.Added")
 	assert.Equal(t, 1, stats.Things.Updated, "Things.Updated")
 	assert.Equal(t, 1, stats.Things.Unchanged, "Things.Unchanged")
 }
@@ -421,10 +421,10 @@ func TestMergeEdgeTieActorBreak(t *testing.T) {
 	assert.Equal(t, 0, aliveCount, "remote tombstone wins on actor tiebreak")
 }
 
-// Cross-table stats: one fixture exercises Inserted, Updated, DeletedMarked,
+// Cross-table stats: one fixture exercises added, updated, removed,
 // and Unchanged on all three tables in one Merge call. Pins the contract
 // emitted by `things sync` JSON output.
-func TestMergeStatsAllOutcomesAllTables(t *testing.T) {
+func TestSyncStatsAllOutcomesAllTables(t *testing.T) {
 	fx := newMergeFixture(t)
 
 	// Things: same four-outcome shape across all tables.
@@ -433,8 +433,8 @@ func TestMergeStatsAllOutcomesAllTables(t *testing.T) {
 	mergeInsertThing(t, fx.remoteConn, "01t-upd", "remote-new", 2000, "01actor-r")
 	mergeInsertThing(t, fx.localConn, "01t-keep", "local-new", 2000, "01actor-l")
 	mergeInsertThing(t, fx.remoteConn, "01t-keep", "remote-old", 1000, "01actor-r")
-	// Things have no deleted_at column; the DeletedMarked outcome doesn't apply
-	// at the things level (see merge.MergeStats doc).
+	// Things have no deleted_at column; the removed outcome doesn't apply
+	// at the things level (see merge.SyncStats doc).
 
 	// Owner rows for the property and edge rows below. Identical on both
 	// sides (same updated_at AND updated_by) so they don't drift into the
@@ -465,19 +465,19 @@ func TestMergeStatsAllOutcomesAllTables(t *testing.T) {
 	stats := mergeNow(t, fx)
 
 	// 01t-ins inserted, 01t-upd updated, 01t-keep + the two owner rows unchanged.
-	// (Things has no deleted_at column, so DeletedMarked doesn't apply here.)
-	assert.Equal(t, 1, stats.Things.Inserted, "Things.Inserted")
+	// (Things has no deleted_at column, so removed doesn't apply here.)
+	assert.Equal(t, 1, stats.Things.Added, "Things.Added")
 	assert.Equal(t, 1, stats.Things.Updated, "Things.Updated")
 	assert.Equal(t, 3, stats.Things.Unchanged, "Things.Unchanged")
 
-	assert.Equal(t, 1, stats.Properties.Inserted, "Properties.Inserted")
+	assert.Equal(t, 1, stats.Properties.Added, "Properties.Added")
 	assert.Equal(t, 1, stats.Properties.Updated, "Properties.Updated")
-	assert.Equal(t, 1, stats.Properties.DeletedMarked, "Properties.DeletedMarked")
+	assert.Equal(t, 1, stats.Properties.Removed, "Properties.Removed")
 	assert.Equal(t, 1, stats.Properties.Unchanged, "Properties.Unchanged")
 
-	assert.Equal(t, 1, stats.Edges.Inserted, "Edges.Inserted")
+	assert.Equal(t, 1, stats.Edges.Added, "Edges.Added")
 	assert.Equal(t, 1, stats.Edges.Updated, "Edges.Updated")
-	assert.Equal(t, 1, stats.Edges.DeletedMarked, "Edges.DeletedMarked")
+	assert.Equal(t, 1, stats.Edges.Removed, "Edges.Removed")
 	assert.Equal(t, 1, stats.Edges.Unchanged, "Edges.Unchanged")
 }
 
@@ -490,7 +490,7 @@ func mergeInsertChange(t *testing.T, conn *sqlite.Conn, id, thingID string, crea
 }
 
 // Changes merge by ID: insert-if-missing, immutable. A row that exists on
-// both sides counts as Unchanged; only the remote-only row is Inserted.
+// both sides counts as unchanged; only the remote-only row is added.
 func TestMergeChangesAppendOnly(t *testing.T) {
 	fx := newMergeFixture(t)
 	mergeInsertThing(t, fx.localConn, "01a", "A", 500, "01actor-l")
@@ -505,7 +505,7 @@ func TestMergeChangesAppendOnly(t *testing.T) {
 	mergeInsertChange(t, fx.localConn, "01chg-local", "01a", 1500, "update")
 
 	stats := mergeNow(t, fx)
-	assert.Equal(t, 1, stats.Changes.Inserted, "Changes.Inserted")
+	assert.Equal(t, 1, stats.Changes.Added, "Changes.Added")
 	assert.Equal(t, 1, stats.Changes.Unchanged, "Changes.Unchanged")
 
 	var total int
@@ -558,7 +558,7 @@ func TestMergeChangesEdgeSubject(t *testing.T) {
 	assert.Equal(t, "because reasons", msg)
 }
 
-// Re-merging the same remote is a no-op for changes — Inserted goes to 0,
+// Re-merging the same remote is a no-op for changes — added goes to 0,
 // Unchanged to the full count. Locks in append-only idempotency.
 func TestMergeChangesIdempotent(t *testing.T) {
 	fx := newMergeFixture(t)
@@ -568,11 +568,11 @@ func TestMergeChangesIdempotent(t *testing.T) {
 	mergeInsertChange(t, fx.remoteConn, "01chg-2", "01a", 2000, "update")
 
 	stats := mergeNow(t, fx)
-	require.Equal(t, 2, stats.Changes.Inserted, "first merge inserts both")
+	require.Equal(t, 2, stats.Changes.Added, "first merge inserts both")
 
 	stats2, err := Merge(context.Background(), fx.local, fx.remotePath, "01actor-merger")
 	require.NoError(t, err)
-	assert.Equal(t, 0, stats2.Changes.Inserted, "second merge inserts nothing")
+	assert.Equal(t, 0, stats2.Changes.Added, "second merge inserts nothing")
 	assert.Equal(t, 2, stats2.Changes.Unchanged, "second merge marks both unchanged")
 }
 
@@ -603,7 +603,7 @@ func TestMergeFacetsLWWTombstoneWins(t *testing.T) {
 	mergeInsertFacet(t, fx.remoteConn, "area", 2000, "01actor-r", 2000, "01actor-r")
 
 	stats := mergeNow(t, fx)
-	assert.Equal(t, 1, stats.Facets.DeletedMarked, "Facets.DeletedMarked")
+	assert.Equal(t, 1, stats.Facets.Removed, "Facets.Removed")
 
 	var deletedNotNull bool
 	require.NoError(t, QueryRow(fx.localConn, "SELECT deleted_at IS NOT NULL FROM facets WHERE key = ?", func(stmt *sqlite.Stmt) error {
@@ -622,7 +622,7 @@ func TestMergeFacetsMultiValueRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	stats := mergeNow(t, fx)
-	assert.Equal(t, 1, stats.Facets.Inserted)
+	assert.Equal(t, 1, stats.Facets.Added)
 
 	var multi int
 	var auto string
@@ -662,7 +662,7 @@ func TestMergeChangesAndThingsIndependent(t *testing.T) {
 
 	stats := mergeNow(t, fx)
 	assert.Equal(t, 1, stats.Things.Unchanged, "local thing newer; LWW keeps local")
-	assert.Equal(t, 1, stats.Changes.Inserted, "change row inserts despite thing LWW")
+	assert.Equal(t, 1, stats.Changes.Added, "change row inserts despite thing LWW")
 }
 
 // addresses edges sync with the same LWW path as any other edge type.
@@ -675,7 +675,7 @@ func TestMergeAddressesEdgeRoundTrip(t *testing.T) {
 	mergeInsertEdge(t, fx.remoteConn, "01a", "01b", "addresses", 1000, "01actor-r", 0, "")
 
 	stats := mergeNow(t, fx)
-	assert.Equal(t, 1, stats.Edges.Inserted)
+	assert.Equal(t, 1, stats.Edges.Added)
 
 	var typ string
 	require.NoError(t, QueryRow(fx.localConn,
@@ -695,7 +695,7 @@ func TestMergeCarriesOutcomeConditions(t *testing.T) {
 	require.NoError(t, err)
 
 	stats := mergeNow(t, fx)
-	assert.Equal(t, 1, stats.Things.Inserted)
+	assert.Equal(t, 1, stats.Things.Added)
 
 	var outcome, conditions string
 	require.NoError(t, QueryRow(fx.localConn,
@@ -709,11 +709,11 @@ func TestMergeCarriesOutcomeConditions(t *testing.T) {
 	assert.Equal(t, "no regressions", conditions)
 }
 
-// TestPushDeltaAllOutcomesAllTables mirrors TestMergeStatsAllOutcomesAllTables
-// for PushDelta: same four outcome cells per table, but counting from main
+// TestPushStatsAllOutcomesAllTables mirrors TestSyncStatsAllOutcomesAllTables
+// for PushStats: same four outcome cells per table, but counting from main
 // (= what's about to be pushed) against the parent snapshot. fx.local plays
 // "main"; fx.remote plays "parent".
-func TestPushDeltaAllOutcomesAllTables(t *testing.T) {
+func TestPushStatsAllOutcomesAllTables(t *testing.T) {
 	fx := newMergeFixture(t)
 
 	// Things.
@@ -751,47 +751,47 @@ func TestPushDeltaAllOutcomesAllTables(t *testing.T) {
 	mergeInsertEdge(t, fx.localConn, "01p-owner", "01p-owner2", "supersedes", 1000, "01actor-l", 2000, "01actor-l")
 	mergeInsertEdge(t, fx.remoteConn, "01p-owner", "01p-owner2", "supersedes", 1000, "01actor-r", 0, "")
 
-	stats := pushDeltaNow(t, fx)
+	stats := pushStatsNow(t, fx)
 
 	// 01t-ins inserted, 01t-upd updated, 01t-keep + the two owner rows unchanged.
-	assert.Equal(t, 1, stats.Things.Inserted, "Things.Inserted")
+	assert.Equal(t, 1, stats.Things.Added, "Things.Added")
 	assert.Equal(t, 1, stats.Things.Updated, "Things.Updated")
 	assert.Equal(t, 3, stats.Things.Unchanged, "Things.Unchanged")
 
-	assert.Equal(t, 1, stats.Properties.Inserted, "Properties.Inserted")
+	assert.Equal(t, 1, stats.Properties.Added, "Properties.Added")
 	assert.Equal(t, 1, stats.Properties.Updated, "Properties.Updated")
-	assert.Equal(t, 1, stats.Properties.DeletedMarked, "Properties.DeletedMarked")
+	assert.Equal(t, 1, stats.Properties.Removed, "Properties.Removed")
 	assert.Equal(t, 1, stats.Properties.Unchanged, "Properties.Unchanged")
 
-	assert.Equal(t, 1, stats.Edges.Inserted, "Edges.Inserted")
+	assert.Equal(t, 1, stats.Edges.Added, "Edges.Added")
 	assert.Equal(t, 1, stats.Edges.Updated, "Edges.Updated")
-	assert.Equal(t, 1, stats.Edges.DeletedMarked, "Edges.DeletedMarked")
+	assert.Equal(t, 1, stats.Edges.Removed, "Edges.Removed")
 	assert.Equal(t, 1, stats.Edges.Unchanged, "Edges.Unchanged")
 }
 
-// TestPushDeltaEmptyParent — first sync from an empty remote: every local row
+// TestPushStatsEmptyParent — first sync from an empty remote: every local row
 // appears as inserted in the delta. The seeding case is what the user sees on
 // `things sync setup` against a fresh remote.
-func TestPushDeltaEmptyParent(t *testing.T) {
+func TestPushStatsEmptyParent(t *testing.T) {
 	fx := newMergeFixture(t)
 	mergeInsertThing(t, fx.localConn, "01a", "A", 1000, "01actor-l")
 	mergeInsertThing(t, fx.localConn, "01b", "B", 1000, "01actor-l")
 	mergeInsertProperty(t, fx.localConn, "01a", "priority", `"high"`, 1000, "01actor-l", 0, "")
 	mergeInsertEdge(t, fx.localConn, "01a", "01b", "blocks", 1000, "01actor-l", 0, "")
 
-	stats := pushDeltaNow(t, fx)
-	assert.Equal(t, 2, stats.Things.Inserted, "Things.Inserted")
+	stats := pushStatsNow(t, fx)
+	assert.Equal(t, 2, stats.Things.Added, "Things.Added")
 	assert.Equal(t, 0, stats.Things.Updated, "Things.Updated")
 	assert.Equal(t, 0, stats.Things.Unchanged, "Things.Unchanged")
-	assert.Equal(t, 1, stats.Properties.Inserted, "Properties.Inserted")
+	assert.Equal(t, 1, stats.Properties.Added, "Properties.Added")
 	assert.Equal(t, 0, stats.Properties.Unchanged, "Properties.Unchanged")
-	assert.Equal(t, 1, stats.Edges.Inserted, "Edges.Inserted")
+	assert.Equal(t, 1, stats.Edges.Added, "Edges.Added")
 	assert.Equal(t, 0, stats.Edges.Unchanged, "Edges.Unchanged")
 }
 
 // Changes are append-only by ID: rows in main but not in parent count as
 // inserted, rows in both count as unchanged. Mirror of TestMergeChangesAppendOnly.
-func TestPushDeltaChangesAppendOnly(t *testing.T) {
+func TestPushStatsChangesAppendOnly(t *testing.T) {
 	fx := newMergeFixture(t)
 	mergeInsertThing(t, fx.localConn, "01a", "A", 500, "01actor-l")
 	mergeInsertThing(t, fx.remoteConn, "01a", "A", 500, "01actor-r")
@@ -800,18 +800,18 @@ func TestPushDeltaChangesAppendOnly(t *testing.T) {
 	// Main has a change row the parent doesn't — outbound insert.
 	mergeInsertChange(t, fx.localConn, "01chg-new", "01a", 2000, "update")
 
-	stats := pushDeltaNow(t, fx)
-	assert.Equal(t, 1, stats.Changes.Inserted, "Changes.Inserted")
+	stats := pushStatsNow(t, fx)
+	assert.Equal(t, 1, stats.Changes.Added, "Changes.Added")
 	assert.Equal(t, 1, stats.Changes.Unchanged, "Changes.Unchanged")
 }
 
 // Facets follow LWW like properties/edges. Main's tombstone wins over the
-// parent's older live row → DeletedMarked.
-func TestPushDeltaFacetsLWWTombstoneWins(t *testing.T) {
+// parent's older live row → removed.
+func TestPushStatsFacetsLWWTombstoneWins(t *testing.T) {
 	fx := newMergeFixture(t)
 	mergeInsertFacet(t, fx.localConn, "area", 2000, "01actor-l", 2000, "01actor-l")
 	mergeInsertFacet(t, fx.remoteConn, "area", 1000, "01actor-r", 0, "")
 
-	stats := pushDeltaNow(t, fx)
-	assert.Equal(t, 1, stats.Facets.DeletedMarked, "Facets.DeletedMarked")
+	stats := pushStatsNow(t, fx)
+	assert.Equal(t, 1, stats.Facets.Removed, "Facets.Removed")
 }

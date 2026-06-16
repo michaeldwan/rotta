@@ -26,8 +26,8 @@
 // tombstone — same rule as properties, keyed by id.
 //
 // The wire schema version is the DB's PRAGMA user_version (see db.SchemaVersion);
-// Export stamps it into meta.json and Pull refuses a remote on a different
-// version (see Engine.checkSchemaVersion).
+// Export stamps it into meta.json. On Pull an older remote is forward-migrated
+// to the local version and a newer one is refused (see Engine.Pull).
 package git
 
 import (

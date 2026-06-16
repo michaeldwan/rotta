@@ -30,17 +30,15 @@ type SyncSetupCmd struct {
 }
 
 type SyncStatusCmd struct{}
-type SyncRunCmd struct {
-	ResetRemote bool `help:"Discard remote history and republish the local DB as a fresh root at the current wire version — the 'local is authoritative' recovery path. Skips pull/merge and force-pushes. Use to recover a remote left carrying a payload this binary won't pull."`
-}
+type SyncRunCmd struct{}
 
 // pushSummary is the JSON shape emitted for the `pushed` block: commit/parent
-// SHAs plus per-table delta counts. Embeds MergeStats so the field tags stay
-// the single source of truth.
+// SHAs plus the push-direction classifier summary. Embeds SyncStats so the
+// field tags stay the single source of truth.
 type pushSummary struct {
 	Commit string `json:"commit"`
 	Parent string `json:"parent"`
-	db.MergeStats
+	db.SyncStats
 }
 
 // syncEnv bundles the per-install paths used by every sync sub-command.
@@ -126,66 +124,7 @@ func (c *SyncRunCmd) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if c.ResetRemote {
-		return runResetRemote(ctx, env.configDir, env.cfg, env.st)
-	}
 	return runSync(ctx, env.configDir, env.cfg, env.st)
-}
-
-// runResetRemote discards the remote's history and republishes the local DB as
-// a fresh root at the current wire version — the "local is authoritative" reset
-// path. It skips pull+merge entirely and force-pushes. See docs/sync.md
-// ("Recovering a stuck remote").
-func runResetRemote(ctx context.Context, dir string, cfg *config.Config, st *state.State) error {
-	lock, err := state.AcquireSyncLock(dir)
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-
-	be := st.Backends["default"]
-	var es gitengine.State
-	if len(be.EngineState) > 0 {
-		_ = json.Unmarshal(be.EngineState, &es)
-	}
-	prev := es.LastCommit
-
-	gitDir := filepath.Join(dir, "sync.git")
-	eng, err := gitengine.New(gitengine.Config{Remote: cfg.Remote, Branch: cfg.Branch, GitDir: gitDir}, es, st.ActorID)
-	if err != nil {
-		return err
-	}
-
-	res, err := eng.ResetRemote(ctx, &engine.Snapshot{Path: syncDBPath(dir)})
-	if err != nil {
-		return fmt.Errorf("sync reset-remote: %w", err)
-	}
-
-	finalES := eng.State()
-	finalESBytes, _ := json.Marshal(finalES)
-	now := db.FormatMS(time.Now().UnixMilli())
-	st.Backends["default"] = state.Backend{LastSyncedAt: now, EngineState: finalESBytes}
-	if err := st.Save(dir); err != nil {
-		return fmt.Errorf("sync reset-remote: save state: %w", err)
-	}
-
-	emitJSON(map[string]any{
-		"sync":            "reset-remote",
-		"remote":          cfg.Remote,
-		"branch":          cfg.Branch,
-		"previous_commit": prev,
-		"commit":          res.Commit,
-		"published": map[string]any{
-			"things":     res.Things,
-			"properties": res.Properties,
-			"edges":      res.Edges,
-			"comments":   res.Comments,
-			"changes":    res.Changes,
-			"facets":     res.Facets,
-		},
-		"last_synced_at": now,
-	})
-	return nil
 }
 
 // syncDBPath resolves the local DB the sync engine operates on: $THINGS_DB if
@@ -302,14 +241,14 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 		"pushed":         nil,
 	}
 	if finalES.LastCommit != prePushCommit {
-		delta, err := db.PushDelta(ctx, local, parentSnapPath)
+		pushed, err := db.PushStats(ctx, local, parentSnapPath)
 		if err != nil {
-			return fmt.Errorf("sync: push delta: %w", err)
+			return fmt.Errorf("sync: push stats: %w", err)
 		}
 		out["pushed"] = pushSummary{
-			Commit:     finalES.LastCommit,
-			Parent:     prePushCommit,
-			MergeStats: delta,
+			Commit:    finalES.LastCommit,
+			Parent:    prePushCommit,
+			SyncStats: pushed,
 		}
 	}
 	emitJSON(out)

@@ -171,98 +171,6 @@ func currentSchemaVersion(t *testing.T) int {
 	return v
 }
 
-func TestEngineResetRemoteForcePublishesParentlessRoot(t *testing.T) {
-	// The stuck-remote case: a remote left carrying an older, unpullable payload
-	// (a pre-squash version below the local baseline of 1, with retired statuses).
-	// ResetRemote discards it and republishes local as a fresh parentless root at
-	// the current wire version.
-	ctx := context.Background()
-	remote := setupBareRemote(t)
-	stale := writeSyntheticCommit(t, remote, map[string][]byte{
-		"things.ndjson":     []byte(`{"id":"01stale","title":"stale","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-stale"}` + "\n"),
-		"properties.ndjson": nil,
-		"edges.ndjson":      nil,
-		"meta.json":         []byte(`{"schema_version":0}` + "\n"),
-	})
-
-	gitDir := filepath.Join(t.TempDir(), "reset-engine.git")
-	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-reset")
-	require.NoError(t, err)
-	localPath := filepath.Join(t.TempDir(), "reset-local.db")
-	local, err := db.Open(localPath)
-	require.NoError(t, err)
-	defer local.Close()
-	populate(t, local)
-
-	// Precondition: a normal Pull genuinely refuses the stale remote — proving
-	// the remote is stuck and reset is the recovery path, not a convenience.
-	_, perr := eng.Pull(ctx)
-	require.ErrorIs(t, perr, ErrSchemaTooOld)
-
-	res, err := eng.ResetRemote(ctx, engineSnap(localPath))
-	require.NoError(t, err)
-	require.NotNil(t, res)
-	commit := res.Commit
-	require.NotEmpty(t, commit)
-	assert.Positive(t, res.Things, "published row counts are surfaced")
-	assert.NotEqual(t, stale, commit, "reset must replace the stale commit")
-	assert.Equal(t, commit, eng.state.LastCommit, "LastCommit advances to the new root")
-
-	// The remote head is the new commit.
-	remoteHead, err := runGitOut(remote, "rev-parse", "refs/heads/main")
-	require.NoError(t, err)
-	assert.Equal(t, commit, strings.TrimSpace(remoteHead), "remote branch points at the reset commit")
-
-	// The reset commit is parentless (a root) — rev-parse of its first parent fails.
-	_, parentErr := runGitOut(remote, "rev-parse", commit+"^")
-	assert.Error(t, parentErr, "reset commit must be a parentless root")
-
-	// It carries the current wire version.
-	metaBytes, err := runGitOutBytes(remote, "show", commit+":meta.json")
-	require.NoError(t, err)
-	assert.Contains(t, string(metaBytes), fmt.Sprintf(`"schema_version": %d`, currentSchemaVersion(t)))
-
-	// A follow-up plain Push of the same DB is a no-op: the tree matches
-	// LastCommit's tree, so Push short-circuits without advancing LastCommit.
-	require.NoError(t, eng.Push(ctx, engineSnap(localPath)))
-	assert.Equal(t, commit, eng.state.LastCommit, "follow-up push after reset is a no-op")
-}
-
-func TestEngineResetRemoteRefusesEmptyBaseline(t *testing.T) {
-	// The integrity floor: reset must never publish an empty baseline over a
-	// remote that holds real history — an empty local DB is almost always a
-	// wrong THINGS_DB, not an intentional wipe.
-	ctx := context.Background()
-	remote := setupBareRemote(t)
-	seeded := writeSyntheticCommit(t, remote, map[string][]byte{
-		"things.ndjson":     []byte(`{"id":"01keep","title":"keep me","status":"planned","outcome":"x","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
-		"properties.ndjson": nil,
-		"edges.ndjson":      nil,
-		"meta.json":         fmt.Appendf(nil, `{"schema_version":%d}`+"\n", currentSchemaVersion(t)),
-	})
-
-	gitDir := filepath.Join(t.TempDir(), "empty-reset.git")
-	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-empty")
-	require.NoError(t, err)
-
-	// A fresh, migrated-but-empty local DB (zero things).
-	emptyPath := filepath.Join(t.TempDir(), "empty.db")
-	emptyDB, err := db.Open(emptyPath)
-	require.NoError(t, err)
-	defer emptyDB.Close()
-
-	res, err := eng.ResetRemote(ctx, engineSnap(emptyPath))
-	require.Error(t, err)
-	assert.Nil(t, res)
-	assert.Contains(t, err.Error(), "empty baseline")
-
-	// The remote head is untouched — the refused reset never reached git.
-	head, herr := runGitOut(remote, "rev-parse", "refs/heads/main")
-	require.NoError(t, herr)
-	assert.Equal(t, seeded, strings.TrimSpace(head), "remote must be untouched after a refused reset")
-	assert.Empty(t, eng.state.LastCommit, "LastCommit must not advance on a refused reset")
-}
-
 // writeSyntheticCommit commits files as a parentless refs/heads/main in the
 // bare repo at remote — used for snapshots the engine itself wouldn't produce.
 func writeSyntheticCommit(t *testing.T, remote string, files map[string][]byte) string {
@@ -289,25 +197,73 @@ func writeSyntheticCommit(t *testing.T, remote string, files map[string][]byte) 
 	return commitSHA
 }
 
-func TestEnginePullRefusesOlderSchema(t *testing.T) {
-	// A pre-squash snapshot carries a version below the local baseline of 1 (and
-	// the retired status enum). The cross-version gate refuses the older snapshot
-	// rather than importing dead data.
+func TestEnginePullForwardMigratesOlderSchema(t *testing.T) {
+	ctx := context.Background()
+	// Build a v1-shaped dump: open a DB at the baseline schema (001 only, before
+	// the edges.created_at INTEGER conversion in 002), seed a thing pair and an
+	// edge with known LWW stamps, and export it. Export stamps meta with the v1
+	// wire version, and edges.created_at is the v1 TEXT/ISO shape.
+	v1Path := filepath.Join(t.TempDir(), "v1.db")
+	v1, err := db.OpenAtVersion(v1Path, 1)
+	require.NoError(t, err)
+	conn, err := v1.Conn(ctx)
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(conn, "INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES ('01a','A','','observed',1000,1500,'01actor-a')"))
+	require.NoError(t, db.Exec(conn, "INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES ('01b','B','','observed',1000,1500,'01actor-a')"))
+	require.NoError(t, db.Exec(conn, "INSERT INTO edges (source_id, target_id, type, created_at, created_by, updated_at, updated_by) VALUES ('01a','01b','blocks','2026-01-01T00:00:00.000Z','01actor-a',1500,'01actor-a')"))
+	files, err := Export(ctx, v1, "01actor-a", "2026-05-15T20:00:00.000Z")
+	require.NoError(t, err)
+	v1.Put(conn)
+	require.NoError(t, v1.Close())
+	require.Contains(t, string(files.Meta), `"schema_version": 1`, "dump is stamped at the v1 wire version")
+
 	remote := setupBareRemote(t)
 	writeSyntheticCommit(t, remote, map[string][]byte{
-		"things.ndjson":     []byte(`{"id":"01preA","title":"pre-squash thing","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-pre"}` + "\n"),
-		"properties.ndjson": nil,
-		"edges.ndjson":      nil,
-		"meta.json":         []byte(`{"schema_version":0}` + "\n"),
+		"things.ndjson":     files.Things,
+		"properties.ndjson": files.Properties,
+		"edges.ndjson":      files.Edges,
+		"comments.ndjson":   files.Comments,
+		"changes.ndjson":    files.Changes,
+		"facets.ndjson":     files.Facets,
+		"meta.json":         files.Meta,
 	})
 
-	gitDir := filepath.Join(t.TempDir(), "engine.git")
+	gitDir := filepath.Join(t.TempDir(), "fwd-engine.git")
 	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
 	require.NoError(t, err)
 
-	_, err = eng.Pull(context.Background())
-	assert.ErrorIs(t, err, ErrSchemaTooOld)
-	assert.Contains(t, err.Error(), "upgrade", "refusal must guide the user to upgrade")
+	snap, err := eng.Pull(ctx)
+	require.NoError(t, err, "pull forward-migrates an older remote instead of refusing it")
+	require.NotNil(t, snap)
+
+	snapDB, err := db.Open(snap.Path)
+	require.NoError(t, err)
+	defer snapDB.Close()
+	sconn, err := snapDB.Conn(ctx)
+	require.NoError(t, err)
+	defer snapDB.Put(sconn)
+
+	// The snapshot was carried forward to the local schema version (currently 2).
+	ver, err := db.SchemaVersion(sconn)
+	require.NoError(t, err)
+	assert.Equal(t, db.MigrationCount(), ver, "snapshot forward-migrated to the local schema version")
+
+	// The edge rode through the 001->002 rebuild: created_at is now INTEGER, and
+	// its LWW stamps are untouched (002 copies updated_at/updated_by through, so
+	// no migrated row looks freshly edited to the merge LWW).
+	var createdType, updatedBy string
+	var updatedAt int64
+	require.NoError(t, db.QueryRow(sconn,
+		"SELECT typeof(created_at), updated_at, updated_by FROM edges WHERE source_id='01a' AND target_id='01b' AND type='blocks'",
+		func(stmt *sqlite.Stmt) error {
+			createdType = stmt.ColumnText(0)
+			updatedAt = stmt.ColumnInt64(1)
+			updatedBy = stmt.ColumnText(2)
+			return nil
+		}))
+	assert.Equal(t, "integer", createdType, "002 converted edges.created_at to INTEGER")
+	assert.Equal(t, int64(1500), updatedAt, "updated_at preserved through the forward migration")
+	assert.Equal(t, "01actor-a", updatedBy, "updated_by preserved through the forward migration")
 }
 
 func TestEnginePullRefusesNewerSchema(t *testing.T) {
@@ -326,6 +282,29 @@ func TestEnginePullRefusesNewerSchema(t *testing.T) {
 	_, err = eng.Pull(context.Background())
 	assert.ErrorIs(t, err, ErrSchemaTooNew)
 	assert.Contains(t, err.Error(), "upgrade", "refusal must guide the user to upgrade")
+}
+
+func TestEnginePullRefusesSubBaselineSchema(t *testing.T) {
+	// A remote stamped below the version-1 baseline (or with an unstamped
+	// meta.json, which decodes schema_version to 0) has no schema to migrate
+	// forward into. Pull must refuse with an actionable message rather than open a
+	// table-less snapshot and fail deep inside Import with "no such table".
+	remote := setupBareRemote(t)
+	writeSyntheticCommit(t, remote, map[string][]byte{
+		"things.ndjson":     []byte(`{"id":"01pre","title":"pre-baseline","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
+		"properties.ndjson": nil,
+		"edges.ndjson":      nil,
+		"meta.json":         []byte(`{"schema_version":0}` + "\n"),
+	})
+
+	gitDir := filepath.Join(t.TempDir(), "engine.git")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
+	require.NoError(t, err)
+
+	_, err = eng.Pull(context.Background())
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "no such table", "must not leak the raw import failure")
+	assert.Contains(t, err.Error(), "schema baseline", "refusal must explain the snapshot predates the baseline")
 }
 
 func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {

@@ -21,7 +21,7 @@ This document is the design. The execution plan lives in `things` as a `type=wor
 - Row-level NDJSON merge engine for v1
 - `actor_id` per install + ms-precision `updated_at` + `updated_by`
 - Soft-delete columns on `edges` and `properties` (deletion is a sync correctness requirement)
-- Cross-version negotiation keyed on the DB's `PRAGMA user_version` (an early design used a `meta` table for this; the squash dropped it — the version is now sourced directly from `user_version`)
+- Cross-version handling keyed on the DB's `PRAGMA user_version`: an older remote is forward-migrated on pull, a newer one is refused (an early design used a `meta` table for the version; the squash dropped it — the version is now sourced directly from `user_version`)
 
 **Out for v1, but immediate fast-follow (filed as a separate thing, blocks-edge from this plan):**
 
@@ -108,17 +108,28 @@ row, read nowhere) was dropped in the squash.
 
 ### One version: PRAGMA user_version
 
-There is exactly one version number. The migration runner sets `PRAGMA user_version` to the number of applied migrations; `db.SchemaVersion` reads it; `Export` stamps it into `meta.json`; and `Pull` refuses any remote whose version differs from the freshly-migrated snapshot DB's `user_version` (in either direction, with an error that names the version pair and tells the user to upgrade the lagging binary). No separate wire-format constant, no `meta`-table row — the schema version *is* the wire version.
+There is exactly one version number. The migration runner sets `PRAGMA user_version` to the number of applied migrations; `db.SchemaVersion` reads it; `Export` stamps it into `meta.json`. No separate wire-format constant, no `meta`-table row — the schema version *is* the wire version.
 
-This replaced an earlier two-axis design (a hand-maintained `WireSchemaVersion` bumped only on wire-visible value changes, separate from the DB schema), which had already produced one silent-miss bug class. Collapsing to one number means every migration bumps the version; cross-version sync simply refuses until both binaries match.
+This replaced an earlier two-axis design (a hand-maintained `WireSchemaVersion` bumped only on wire-visible value changes, separate from the DB schema), which had already produced one silent-miss bug class. Collapsing to one number means every migration bumps the version.
 
-The 19 historical migrations were squashed into a single `001_init.sql` (baseline `user_version = 1`); future schema changes are forward delta migrations (`002+`). `internal/db/schema_test.go` proves the squashed init builds the same schema the old migrations did (normalized `sqlite_master` + `table_info` against a captured golden), so the squash is faithful, not a rewrite.
+The 19 historical migrations were squashed into a single `001_init.sql` (baseline `user_version = 1`); future schema changes are forward delta migrations (`002+`).
 
-Because each machine runs its migrations locally (there is no migrate-on-pull), two structural guards keep peers from silently diverging (`internal/db/migration_guard_test.go`): a static lint forbids non-deterministic SQLite builtins (`unixepoch`, `random`/`randomblob`, `current_*`, the `'now'` time-string) in migration SQL, and a test proves a delta migration never bumps an existing row's `updated_at`/`updated_by` (which would clobber the peer in the LWW merge).
+### Migrate-on-pull
 
-### The two-machine story
+A pull reconciles the remote's `meta.json` version against the local binary's (`db.MigrationCount()`):
 
-This is two machines, one user — deliberately not the general distributed-migration problem. The one-time squash re-baseline: the authoritative machine (which already holds the other machine's synced-in data) resets its local DB and the remote to version 1, then the second machine discards its local DB and re-pulls — zero loss. Future schema bumps: upgrade machine A, which bumps and re-baselines the remote; the version gate refuses the lagging machine B until its binary is upgraded too (its own local migrations then bring its DB forward); sync resumes. If the machines ever drift far enough that this hurts, build forward-migrate-on-pull *then* — not now.
+- `remote == local` → import directly.
+- `remote < local` → forward-migrate the snapshot before merge: open it with `db.OpenAtVersion(path, remoteVer)` so its schema matches the remote's wire shape, import the NDJSON (whose columns line up at that version), then reopen with `db.Open` so the migration runner applies `migrations[remoteVer:]` and advances `user_version` to local. The merge then sees a snapshot already at the local schema. (The equal-version case is the same code path with no remaining migrations to apply.)
+- `remote > local` → refuse with `ErrSchemaTooNew`: the remote was written by a newer binary; upgrade *this* one.
+
+This is two machines, one user, so a newer binary can always pull an older remote and carry it forward — a schema change never strands the remote, and no machine ever has to republish it from scratch. The only unpullable case is a remote newer than this binary.
+
+### Migration discipline
+
+Forward migration is only correct if every machine's migrations produce identical rows and never disturb the LWW key. Two rules, now held by hand (the guard tests that enforced them were removed with the rest of the compatibility scaffolding — see `git log`):
+
+1. **A delta migration never writes `updated_at`/`updated_by` on existing rows.** Bumping them makes every migrated row look freshly edited and clobber the peer in the LWW merge (keyed on `updated_at, updated_by`). Copy those columns through untouched. `002_edges_created_at_integer.sql` is the worked example: it backfills `created_at` from `updated_at` but carries `updated_at`/`updated_by` straight across, so no migrated row looks edited.
+2. **No non-deterministic SQL in a migration.** No `'now'`/`now()`, `unixepoch`, `random`/`randomblob`, or `current_*` builtins — two machines running the same migration must produce byte-identical rows, or they diverge.
 
 ### Timestamp format
 
@@ -208,6 +219,17 @@ On push, the engine:
 3. Commits the tree parented on the last commit observed by Pull (parentless only for the genesis push to a branchless remote). The commit subject carries provenance: `sync: snapshot <ts> from <user>@<host> (actor <id>) — N things, M props, K edges`.
 4. Pushes (regular, non-force). On non-fast-forward rejection (race with another machine), re-Pulls, re-Merges, and retries once. After the second rejection, returns an error.
 
+### Sync output
+
+`things sync` reports both directions as JSON on stdout:
+
+- `pulled` — what the remote brought into local.
+- `pushed` — what local published, or `null` when nothing changed and no commit was made.
+
+Both summaries come from one generic SQL classifier (`db.classify`), run over the same ATTACH'd pair of DBs in opposite directions: the pull summary classifies the remote against local *before* the merge upserts (so it reflects what the remote actually changed); the push summary classifies local against the parent snapshot *after* the merge. Each row pair is labeled `added` / `updated` / `removed` / `unchanged` by the same LWW rule the merge upserts apply, so the counts are exactly what the merge did — there is no second code path that can drift from the merge.
+
+Each summary carries per-table counts plus a `changelog`: the things that changed, by `id` and `title`, capped at 20 entries with a `more` count for the rest. The named changelog prints by default — syncing with no feedback about what moved is the friction it removes. Only `things` (the user-visible nouns) populate the changelog; the other tables contribute to the counts.
+
 ## Trigger model
 
 v1: manual. The user runs `things sync` when they want a sync.
@@ -258,15 +280,13 @@ The `engine_state` blob is opaque to the rest of `things` — engines own their 
 
 **Push race.** Plain `git push`. On non-fast-forward rejection, fetch + re-merge + retry once. Second rejection returns an error with both side's commit IDs in the message.
 
-**Schema-version mismatch.** There is one version: the DB's `PRAGMA user_version` (= the number of applied migrations), stamped into `meta.json` on export. On pull the engine compares the remote's `meta.json` version to the local snapshot DB's `user_version` and refuses any mismatch in either direction:
+**Schema-version mismatch.** There is one version: the DB's `PRAGMA user_version` (= the number of applied migrations), stamped into `meta.json` on export. On pull the engine compares the remote's `meta.json` version to this binary's:
 
-- `remote > local` → `ErrSchemaTooNew`: upgrade *this* binary.
+- `remote > local` → `ErrSchemaTooNew`: the remote was written by a newer binary; upgrade *this* one. The error names the version pair.
 - `remote == local` → import.
-- `remote < local` → `ErrSchemaTooOld`: upgrade the *other* machine's binary (or re-baseline the remote).
+- `remote < local` → forward-migrate the snapshot to the local version, then merge (see "Migrate-on-pull" above).
 
-Either error names the version pair and tells the user which binary to upgrade. There is deliberately no migrate-on-pull machinery: this is two machines, one user, so a cross-version state is resolved by upgrading the lagging binary (whose own local migrations bring its DB forward) and re-syncing — not by mapping old wire data forward in the engine. Build forward-migrate-on-pull only if the machines ever drift far enough that coordinated upgrades hurt. See the "One version" and "two-machine story" sections above for the full model.
-
-**Recovering a stuck remote.** If a remote is left carrying a payload the current binary won't pull — e.g. a pre-baseline state — `things sync --reset-remote` discards the remote's history and republishes the local DB as a fresh root commit at the current version. It is the deliberate "this side is authoritative, overwrite the other" escape hatch. It skips pull/merge, force-pushes a parentless commit, and resets `LastCommit` so the next plain sync is a no-op.
+A newer binary always carries an older remote forward, so a cross-version state is self-healing as long as the machine that wrote the remote is not ahead of the one reading it. There is no force-republish recovery path: a too-new remote is the only thing a pull refuses.
 
 **Mid-merge crash.** The merge is wrapped in a transaction; SQLite rolls back on crash. `sync-state.json` is only updated after the merge commits and the push succeeds. No partial state.
 

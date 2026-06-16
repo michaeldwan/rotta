@@ -18,8 +18,9 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-// schema returns the sqlitemigration.Schema built from embedded SQL files.
-func schema() sqlitemigration.Schema {
+// loadMigrations reads the embedded SQL files in order, returning the migration
+// bodies and their per-migration options (the foreign-key toggle).
+func loadMigrations() ([]string, []*sqlitemigration.MigrationOptions) {
 	entries, err := migrationFiles.ReadDir("migrations")
 	if err != nil {
 		panic("db: failed to read embedded migrations: " + err.Error())
@@ -52,11 +53,22 @@ func schema() sqlitemigration.Schema {
 			migrationOpts[i] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
 		}
 	}
+	return migrations, migrationOpts
+}
 
-	return sqlitemigration.Schema{
-		Migrations:       migrations,
-		MigrationOptions: migrationOpts,
-	}
+// schema returns the sqlitemigration.Schema built from embedded SQL files.
+func schema() sqlitemigration.Schema {
+	migrations, opts := loadMigrations()
+	return sqlitemigration.Schema{Migrations: migrations, MigrationOptions: opts}
+}
+
+// MigrationCount is the number of embedded migrations, which equals the
+// PRAGMA user_version a fully-migrated DB reports. The sync layer compares a
+// remote's wire version against this to decide the pull direction (forward-
+// migrate an older remote, refuse a newer one).
+func MigrationCount() int {
+	migrations, _ := loadMigrations()
+	return len(migrations)
 }
 
 // SchemaVersion returns the DB's PRAGMA user_version. The migration runner sets
@@ -107,14 +119,38 @@ type DB struct {
 }
 
 // Open creates or opens the SQLite database at path. It creates parent
-// directories as needed, runs migrations, and sets connection pragmas.
+// directories as needed, runs migrations to the current schema version, and
+// sets connection pragmas.
 func Open(path string) (*DB, error) {
+	return openWithSchema(path, schema())
+}
+
+// OpenAtVersion opens the DB applying only the first n migrations, leaving
+// PRAGMA user_version at n. migrate-on-pull uses it to build a snapshot whose
+// schema matches an older remote's wire version before importing that remote's
+// NDJSON; the caller then reopens with Open to forward-migrate the snapshot to
+// the current version. n is clamped to [0, MigrationCount()].
+func OpenAtVersion(path string, n int) (*DB, error) {
+	migrations, opts := loadMigrations()
+	if n > len(migrations) {
+		n = len(migrations)
+	}
+	if n < 0 {
+		n = 0
+	}
+	return openWithSchema(path, sqlitemigration.Schema{
+		Migrations:       migrations[:n],
+		MigrationOptions: opts[:n],
+	})
+}
+
+func openWithSchema(path string, s sqlitemigration.Schema) (*DB, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("db: create directory %s: %w", dir, err)
 	}
 
-	pool := sqlitemigration.NewPool(path, schema(), sqlitemigration.Options{
+	pool := sqlitemigration.NewPool(path, s, sqlitemigration.Options{
 		PoolSize:    10,
 		PrepareConn: prepareConn,
 	})

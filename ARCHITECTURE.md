@@ -213,10 +213,12 @@ backend. `docs/sync.md` is the canonical design; the mechanics in brief:
   rather than by row removal — see Schema above for why.
 - **Cross-version safety.** A `schema_version` rides in `meta.json`; it is the
   DB's `PRAGMA user_version` (the number of applied migrations), read live via
-  `db.SchemaVersion` — there is no separate wire-version constant. A pull refuses
-  any remote whose version differs from the local DB's `user_version`, in either
-  direction, with an error that tells the user which binary to upgrade. Every
-  migration bumps the version; see `docs/sync.md` for the one-version model.
+  `db.SchemaVersion` — there is no separate wire-version constant. On pull an
+  older remote is forward-migrated to the local version before merge (open the
+  snapshot at the remote's version, import its rows, reopen to run the remaining
+  migrations); a newer remote is refused (`ErrSchemaTooNew`) with an error
+  telling the user to upgrade this binary. Every migration bumps the version;
+  see `docs/sync.md` for the migrate-on-pull model.
 
 ---
 

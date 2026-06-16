@@ -17,10 +17,12 @@ things-id T1 new --body '{"title":"From A","type":"work"}'
 
 things sync setup file://$WORK/remote.git --branch main
 stdout '"setup":"ok"'
-# Seeding push against an empty remote: every local row appears in the delta
-# as `inserted` against the empty parent snapshot.
+# Seeding push against an empty remote: every local row appears in the classifier
+# as `added` against the empty parent snapshot, and the new thing shows up by name
+# in the changelog.
 stdout '"pushed":\{'
-stdout '"things":\{"inserted":1,'
+stdout '"things":\{"added":1,'
+stdout '"changelog":\[\{"kind":"added","id":"'$T1'","title":"From A"\}\]'
 
 # sync-state.json + config exist on machine A.
 exists $WORK/a/things/sync-state.json
@@ -36,6 +38,10 @@ env THINGS_DB=$WORK/b/things.db
 
 things sync setup file://$WORK/remote.git --branch main
 stdout '"setup":"ok"'
+# The initial pull classifies A's thing as `added` against B's empty DB and names
+# it in the pull-direction changelog — the other half of the both-directions report.
+stdout '"pulled":\{"things":\{"added":1,'
+stdout '"changelog":\[\{"kind":"added","id":"'$T1'","title":"From A"\}\]'
 
 # Verify T1 is visible on machine B with its type intact.
 things show $T1
@@ -99,71 +105,25 @@ stdout '"pulled":'
 stdout '"pushed":\{'
 stdout '"commit":"[0-9a-f]{40}"'
 stdout '"parent":"[0-9a-f]{40}"'
-# Push block carries per-table delta counts (same shape as pulled): a title
+# Push block carries per-table classifier counts (same shape as pulled): a title
 # update on B touches the things row, not its properties, so things.updated=1
 # while properties/edges are all unchanged. Without these counts, `things sync`
 # is a status line that can't be sanity-checked while iterating on the engine.
-stdout '"things":\{"inserted":0,"updated":1,"deleted_marked":0,"unchanged":0\}'
-stdout '"properties":\{"inserted":0,"updated":0,"deleted_marked":0,"unchanged":3\}'
-stdout '"edges":\{"inserted":0,"updated":0,"deleted_marked":0,"unchanged":0\}'
+stdout '"things":\{"added":0,"updated":1,"removed":0,"unchanged":0\}'
+stdout '"properties":\{"added":0,"updated":0,"removed":0,"unchanged":3\}'
+stdout '"edges":\{"added":0,"updated":0,"removed":0,"unchanged":0\}'
 # The update emits one changes row and touches no facets — pin both so the
-# PushDelta mirrors of mergeChanges/mergeFacets stay honest.
-stdout '"changes":\{"inserted":1,"updated":0,"deleted_marked":0,"unchanged":'
-stdout '"facets":\{"inserted":0,"updated":0,"deleted_marked":0,"unchanged":'
+# push-direction classifier over changes/facets stays honest.
+stdout '"changes":\{"added":1,"updated":0,"removed":0,"unchanged":'
+stdout '"facets":\{"added":0,"updated":0,"removed":0,"unchanged":'
+# The changed thing is named in the changelog by id + new title.
+stdout '"changelog":\[\{"kind":"updated","id":"'$T1'","title":"Another from B"\}\]'
 ! stdout '"merge":'
 
 # A no-op sync (nothing changed locally, remote already up to date) reports
 # pushed:null so the reader can tell push didn't happen.
 things sync
 stdout '"pushed":null'
-
-# --- Reset the remote: force-publish local as a fresh root, discarding history ---
-# The "local is authoritative" recovery path. Still on machine B, whose DB holds
-# the converged state. Before reset the branch is a multi-commit chain; after, a
-# single parentless root carrying the same data.
-exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
-stdout '^3$'
-
-things sync --reset-remote
-stdout '"sync":"reset-remote"'
-# Published counts are surfaced (map keys are JSON-sorted: changes first, things last).
-stdout '"published":\{"changes":'
-stdout '"things":1'
-stdout '"commit":"[0-9a-f]{40}"'
-stdout '"previous_commit":"[0-9a-f]{40}"'
-
-# The branch is now a single parentless commit at the current wire version —
-# prior history is gone, replaced by the fresh root. The wire version is the
-# DB's PRAGMA user_version, which the squashed init baselines at 1.
-exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
-stdout '^1$'
-exec git --git-dir=$WORK/remote.git show refs/heads/main:meta.json
-stdout '"schema_version": 1'
-
-# A follow-up plain sync is a clean no-op: local already matches the fresh root,
-# and state.LastCommit was reset so the push short-circuits rather than racing.
-things sync
-stdout '"sync":"ok"'
-stdout '"pushed":null'
-
-# The data survived the reset: T1 is still present on the republished baseline.
-things show $T1
-stdout '"title":"Another from B"'
-
-# --- Empty-baseline floor: reset refuses to publish nothing over real history ---
-# A fresh machine C sets up (pulls the baseline), then loses its DB (a wrong
-# THINGS_DB / broken local). Reset must refuse rather than wipe the remote.
-env XDG_CONFIG_HOME=$WORK/c
-env THINGS_DB=$WORK/c/things.db
-things sync setup file://$WORK/remote.git --branch main
-stdout '"setup":"ok"'
-exec rm $WORK/c/things.db
-! things sync --reset-remote
-stderr 'empty baseline'
-
-# Remote is untouched — still the single root B published.
-exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
-stdout '^1$'
 
 # --- Comments round-trip through sync as their own LWW table ---
 # A comment lives in the standalone comments table, not as a things row. Home one
@@ -175,8 +135,9 @@ things comment $T1 --body '{"body":"a synced note"}'
 stdout '"thing_id":"'$T1'"'
 things sync
 stdout '"sync":"ok"'
-# The push delta counts the new comment row as inserted against the parent.
-stdout '"comments":\{"inserted":1,'
+# The push-direction classifier counts the new comment row as added against the
+# parent. A comment is not a thing, so it moves no changelog entry.
+stdout '"comments":\{"added":1,'
 
 env XDG_CONFIG_HOME=$WORK/d
 env THINGS_DB=$WORK/d/things.db
