@@ -204,6 +204,6 @@ func (m Model) View() string {
 		leftStyle.Render(m.tree.View()),
 		rightStyle.Render(m.detail.View()),
 	)
-	statusBar := m.styles.Dim.Render("j/k move  enter/l expand  h collapse  q quit  ? help")
+	statusBar := m.styles.Dim.Render("j/k move  enter/l expand  h collapse  a show done/canceled  q quit  ? help")
 	return lipgloss.JoinVertical(lipgloss.Left, body, statusBar)
 }

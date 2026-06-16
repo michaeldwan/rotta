@@ -6,12 +6,13 @@ import "github.com/charmbracelet/bubbles/key"
 // struct (rather than scattered key.Binding constants) lets a future help
 // view enumerate them, and gives tests a single place to assert behavior.
 type KeyMap struct {
-	Up       key.Binding
-	Down     key.Binding
-	Expand   key.Binding
-	Collapse key.Binding
-	Help     key.Binding
-	Quit     key.Binding
+	Up        key.Binding
+	Down      key.Binding
+	Expand    key.Binding
+	Collapse  key.Binding
+	ToggleAll key.Binding
+	Help      key.Binding
+	Quit      key.Binding
 }
 
 // DefaultKeyMap is the v1 vim-flavored key layout from the plan.
@@ -33,6 +34,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("h"),
 			key.WithHelp("h", "collapse"),
 		),
+		ToggleAll: key.NewBinding(
+			key.WithKeys("a"),
+			key.WithHelp("a", "show done/canceled"),
+		),
 		Help: key.NewBinding(
 			key.WithKeys("?"),
 			key.WithHelp("?", "help"),
@@ -46,5 +51,5 @@ func DefaultKeyMap() KeyMap {
 
 // ShortHelp returns the bindings shown in the always-visible status bar.
 func (k KeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Expand, k.Collapse, k.Help, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.Expand, k.Collapse, k.ToggleAll, k.Help, k.Quit}
 }

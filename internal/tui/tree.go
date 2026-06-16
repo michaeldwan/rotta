@@ -1,7 +1,11 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
+	"math"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -39,10 +43,13 @@ type TreePanel struct {
 	rows      []treeRow
 	collapsed map[string]bool
 	cursorID  string
-	width     int
-	height    int
-	styles    Styles
-	keys      KeyMap
+	// showAll flips the default filter off, revealing done/canceled rows.
+	// Toggled by the ToggleAll key.
+	showAll bool
+	width   int
+	height  int
+	styles  Styles
+	keys    KeyMap
 }
 
 func NewTreePanel(styles Styles, keys KeyMap) TreePanel {
@@ -59,12 +66,20 @@ func (p *TreePanel) SetSize(width, height int) {
 func (p *TreePanel) SetForest(forest []*db.TreeNode) {
 	p.forest = forest
 	p.rebuild()
-	if p.cursorID == "" || !p.cursorVisible() {
-		if len(p.rows) > 0 {
-			p.cursorID = p.rows[0].thing.ID
-		} else {
-			p.cursorID = ""
-		}
+	p.snapCursorToVisible()
+}
+
+// snapCursorToVisible keeps the cursor on a real row: if it points at nothing
+// or a row the current filter hides, move it to the first visible row (or clear
+// it when there are none).
+func (p *TreePanel) snapCursorToVisible() {
+	if p.cursorVisible() {
+		return
+	}
+	if len(p.rows) > 0 {
+		p.cursorID = p.rows[0].thing.ID
+	} else {
+		p.cursorID = ""
 	}
 }
 
@@ -87,6 +102,11 @@ func (p TreePanel) Update(msg tea.Msg) (TreePanel, tea.Cmd) {
 		p.toggleExpand()
 	case key.Matches(keyMsg, p.keys.Collapse):
 		p.collapseOrAscend()
+	case key.Matches(keyMsg, p.keys.ToggleAll):
+		p.showAll = !p.showAll
+		p.rebuild()
+		// Toggling the filter may have hidden the row the cursor was on.
+		p.snapCursorToVisible()
 	default:
 		return p, nil
 	}
@@ -137,7 +157,10 @@ func (p TreePanel) padToHeight(content string) string {
 
 func (p *TreePanel) rebuild() {
 	p.rows = p.rows[:0]
-	for _, n := range p.forest {
+	// Sort siblings (at every level) by subtree-max-actionability so active
+	// work floats up with its group intact, then flatten the visible rows.
+	roots := sortNodes(p.forest)
+	for _, n := range roots {
 		p.appendNode(n, 0)
 	}
 }
@@ -147,33 +170,170 @@ func (p *TreePanel) rebuild() {
 // "done", for the plan rollup. Descendants are counted whether or not the node
 // is expanded, but only expanded nodes' rows are appended. Counting folds into
 // this single traversal so the rollup costs nothing beyond building the rows.
+//
+// Filtering: when showAll is off, nodes whose status is done/canceled are
+// hidden — unless they have a visible descendant, in which case the node is
+// kept as a structural ancestor so the visible descendant still sits under its
+// group. The rollup counts every child_of descendant regardless of the filter,
+// so "N/M done" is unaffected by what's hidden.
 func (p *TreePanel) appendNode(n *db.TreeNode, depth int) (done, total int) {
 	hasChildren := len(n.Children) > 0
 	expanded := hasChildren && !p.collapsed[n.Thing.ID]
-	rowIdx := len(p.rows)
-	p.rows = append(p.rows, treeRow{
-		thing:       n.Thing,
-		depth:       depth,
-		hasChildren: hasChildren,
-		expanded:    expanded,
-	})
-	for _, c := range n.Children {
+	visible := p.nodeVisible(n)
+
+	rowIdx := -1
+	if visible {
+		rowIdx = len(p.rows)
+		p.rows = append(p.rows, treeRow{
+			thing:       n.Thing,
+			depth:       depth,
+			hasChildren: hasChildren,
+			expanded:    expanded,
+		})
+	}
+
+	// Children appear only when the node itself is shown and expanded; sort
+	// them by subtree-max-actionability before recursing so the group's order
+	// holds at every level.
+	childDepth := depth + 1
+	emitChildren := visible && expanded
+	children := n.Children
+	if emitChildren {
+		children = sortNodes(children)
+	}
+	for _, c := range children {
 		total++
 		if c.Thing.Status == "done" {
 			done++
 		}
 		var cDone, cTotal int
-		if expanded {
-			cDone, cTotal = p.appendNode(c, depth+1)
+		if emitChildren {
+			cDone, cTotal = p.appendNode(c, childDepth)
 		} else {
 			cDone, cTotal = subtreeProgress(c)
 		}
 		done += cDone
 		total += cTotal
 	}
-	p.rows[rowIdx].doneDesc = done
-	p.rows[rowIdx].totalDesc = total
+	if rowIdx >= 0 {
+		p.rows[rowIdx].doneDesc = done
+		p.rows[rowIdx].totalDesc = total
+	}
 	return done, total
+}
+
+// nodeVisible reports whether n's own row should render under the active
+// filter. With showAll on, everything shows. Otherwise done/canceled nodes are
+// hidden — but a hidden-status node is kept if any descendant is visible, so an
+// active task under a done plan still appears beneath its group.
+func (p *TreePanel) nodeVisible(n *db.TreeNode) bool {
+	if p.showAll {
+		return true
+	}
+	if !hiddenStatus(n.Thing) {
+		return true
+	}
+	return p.hasVisibleDescendant(n)
+}
+
+func (p *TreePanel) hasVisibleDescendant(n *db.TreeNode) bool {
+	for _, c := range n.Children {
+		if !hiddenStatus(c.Thing) {
+			return true
+		}
+		if p.hasVisibleDescendant(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// terminalStatuses is the done/canceled set the default filter hides, captured
+// once so the per-node hiddenStatus check doesn't re-clone db's slice.
+var terminalStatuses = db.TerminalStatuses()
+
+// hiddenStatus reports whether a thing is filtered out by default: terminal
+// (done/canceled) by raw status or effective_status.
+func hiddenStatus(t db.Thing) bool {
+	return slices.Contains(terminalStatuses, t.Status) || slices.Contains(terminalStatuses, t.EffectiveStatus)
+}
+
+// actionabilityRank ranks a thing for the tree-aware default sort: 0 active,
+// 1 planned/ready, 2 everything else. Lower floats to the top. The bucket keys
+// off raw status (active/planned) and the derived effective_status (ready),
+// since a planned thing with no open blocker reads as ready.
+func actionabilityRank(t db.Thing) int {
+	switch t.Status {
+	case "active":
+		return 0
+	case "planned":
+		return 1
+	}
+	if t.EffectiveStatus == db.EffectiveStatusReady {
+		return 1
+	}
+	return 2
+}
+
+// subtreeRank is the max actionability of a node's whole subtree, expressed as
+// the minimum actionabilityRank over the node and all its child_of descendants.
+// A plan inherits its most-actionable task's rank so it floats up with its
+// children intact.
+func subtreeRank(n *db.TreeNode) int {
+	r := actionabilityRank(n.Thing)
+	for _, c := range n.Children {
+		r = min(r, subtreeRank(c))
+	}
+	return r
+}
+
+// sortNodes returns a copy of nodes ordered by the tree-aware default sort:
+// subtree-max-actionability bucket, then today's priority desc, seq asc,
+// created_at asc. It returns a new slice so the underlying forest order (and
+// the rollup traversal, which walks the original children) is left untouched.
+func sortNodes(nodes []*db.TreeNode) []*db.TreeNode {
+	out := make([]*db.TreeNode, len(nodes))
+	copy(out, nodes)
+	slices.SortStableFunc(out, func(a, b *db.TreeNode) int {
+		return cmp.Or(
+			cmp.Compare(subtreeRank(a), subtreeRank(b)),
+			cmp.Compare(priorityRank(a.Thing), priorityRank(b.Thing)),
+			cmp.Compare(seqRank(a.Thing), seqRank(b.Thing)),
+			cmp.Compare(a.Thing.CreatedAt, b.Thing.CreatedAt),
+		)
+	})
+	return out
+}
+
+// priorityRank mirrors ListRootThings' SQL ordering: critical > high > medium >
+// low > unset, as an ascending rank (lower sorts first).
+func priorityRank(t db.Thing) int {
+	switch propString(t, "priority") {
+	case "critical":
+		return 0
+	case "high":
+		return 1
+	case "medium":
+		return 2
+	case "low":
+		return 3
+	default:
+		return 4
+	}
+}
+
+// seqRank returns the thing's seq as an int for the asc tiebreak; a missing or
+// unparseable seq sorts last, matching ListRootThings' NULL-last ordering.
+func seqRank(t db.Thing) int {
+	s := propString(t, "seq")
+	if s == "" {
+		return math.MaxInt
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return math.MaxInt
+	}
+	return n
 }
 
 // subtreeProgress counts a collapsed node's child_of descendants and how many

@@ -31,19 +31,10 @@ func newTree(t *testing.T, forest []*db.TreeNode) TreePanel {
 func keypress(s string) tea.KeyMsg {
 	// Use the simplest constructor: KeyMsg behavior depends on String(), and
 	// for single runes the Type and Runes encoding is enough.
-	switch s {
-	case "j":
-		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}}
-	case "k":
-		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}}
-	case "h":
-		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}}
-	case "l":
-		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}}
-	case "enter":
+	if s == "enter" {
 		return tea.KeyMsg{Type: tea.KeyEnter}
 	}
-	return tea.KeyMsg{}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
 }
 
 func TestTreeFlattenSimple(t *testing.T) {
@@ -240,7 +231,12 @@ func TestTreeRollupCountsHiddenDescendantsWhenCollapsed(t *testing.T) {
 	gc.Thing.Status = "done"
 	mid := mkNode("mid", "Mid", gc)
 	root := mkNode("root", "Root", mid)
-	p := newTree(t, []*db.TreeNode{root})
+	// gc is done, which the default filter would hide; this test is about the
+	// rollup count while collapsed, so show everything to isolate that.
+	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
+	p.SetSize(80, 100)
+	p.showAll = true
+	p.SetForest([]*db.TreeNode{root})
 	require.Len(t, p.rows, 3, "expanded: root + mid + gc visible")
 
 	p, _ = p.Update(keypress("h")) // collapse the root plan
@@ -249,6 +245,181 @@ func TestTreeRollupCountsHiddenDescendantsWhenCollapsed(t *testing.T) {
 	assert.Equal(t, 2, p.rows[0].totalDesc, "total descendants still counted while collapsed")
 	row := stripANSI(p.renderRow(p.rows[0]))
 	assert.Contains(t, row, "1/2 done", "collapsed plan still shows its rollup; row=%q", row)
+}
+
+// withStatus sets a node's raw status and returns it, for terser test setup.
+func withStatus(n *db.TreeNode, status string) *db.TreeNode {
+	n.Thing.Status = status
+	return n
+}
+
+func rowIDs(p TreePanel) []string {
+	ids := make([]string, len(p.rows))
+	for i, r := range p.rows {
+		ids[i] = r.thing.ID
+	}
+	return ids
+}
+
+func TestTreeSortBuckets(t *testing.T) {
+	// active sorts above planned, which sorts above everything else (here:
+	// observed). Source order is deliberately scrambled.
+	forest := []*db.TreeNode{
+		withStatus(mkNode("obs", "Obs"), "observed"),
+		withStatus(mkNode("act", "Act"), "active"),
+		withStatus(mkNode("pln", "Pln"), "planned"),
+	}
+	p := newTree(t, forest)
+	assert.Equal(t, []string{"act", "pln", "obs"}, rowIDs(p), "active > planned > other")
+}
+
+func TestTreeSortReadyJoinsPlannedBucket(t *testing.T) {
+	// A thing whose effective_status is "ready" sits in the planned/ready
+	// bucket even when its raw status isn't planned.
+	ready := withStatus(mkNode("rdy", "Ready"), "submitted") // raw status is "other"
+	ready.Thing.EffectiveStatus = db.EffectiveStatusReady
+	forest := []*db.TreeNode{
+		withStatus(mkNode("obs", "Obs"), "observed"),
+		ready,
+	}
+	p := newTree(t, forest)
+	assert.Equal(t, []string{"rdy", "obs"}, rowIDs(p), "ready floats above observed")
+}
+
+func TestTreeSortPlanFloatsByActiveChild(t *testing.T) {
+	// A plan whose only actionable signal is a deeply nested active task must
+	// float above a standalone planned thing — and keep its children intact
+	// (no flattening): the plan row leads, its subtree follows.
+	deepActive := withStatus(mkNode("task", "Task"), "active")
+	mid := withStatus(mkNode("mid", "Mid"), "observed")
+	mid.Children = []*db.TreeNode{deepActive}
+	plan := withStatus(mkNode("plan", "Plan"), "observed")
+	plan.Children = []*db.TreeNode{mid}
+
+	forest := []*db.TreeNode{
+		withStatus(mkNode("solo", "Solo"), "planned"),
+		plan,
+	}
+	p := newTree(t, forest)
+	// Plan's subtree (rank 0 from the active grandchild) outranks the planned
+	// solo (rank 1), so the whole group leads.
+	assert.Equal(t, []string{"plan", "mid", "task", "solo"}, rowIDs(p),
+		"plan floats with children intact, ahead of the standalone planned thing")
+}
+
+func TestTreeSortSiblingsWithinBucket(t *testing.T) {
+	// Within the same actionability bucket, priority desc then seq asc breaks
+	// ties. Both children are planned (same bucket).
+	hi := withStatus(mkNode("hi", "Hi"), "planned")
+	hi.Thing.Properties = map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)}
+	lo := withStatus(mkNode("lo", "Lo"), "planned")
+	lo.Thing.Properties = map[string]json.RawMessage{"priority": json.RawMessage(`"low"`)}
+	forest := []*db.TreeNode{lo, hi}
+	p := newTree(t, forest)
+	assert.Equal(t, []string{"hi", "lo"}, rowIDs(p), "higher priority sorts first within bucket")
+}
+
+func TestTreeSortSeqTiebreak(t *testing.T) {
+	// Same bucket and priority: lower seq sorts first, and a thing with no seq
+	// sorts last (math.MaxInt sentinel).
+	two := withStatus(mkNode("two", "Two"), "planned")
+	two.Thing.Properties = map[string]json.RawMessage{"seq": json.RawMessage(`2`)}
+	one := withStatus(mkNode("one", "One"), "planned")
+	one.Thing.Properties = map[string]json.RawMessage{"seq": json.RawMessage(`1`)}
+	noSeq := withStatus(mkNode("none", "None"), "planned")
+	forest := []*db.TreeNode{noSeq, two, one}
+	p := newTree(t, forest)
+	assert.Equal(t, []string{"one", "two", "none"}, rowIDs(p), "seq asc, missing seq last")
+}
+
+func TestTreeSortCreatedAtTiebreak(t *testing.T) {
+	// Same bucket, no priority, no seq: created_at asc is the final tiebreak.
+	late := withStatus(mkNode("late", "Late"), "planned")
+	late.Thing.CreatedAt = "2026-06-16T00:00:00Z"
+	early := withStatus(mkNode("early", "Early"), "planned")
+	early.Thing.CreatedAt = "2026-06-15T00:00:00Z"
+	forest := []*db.TreeNode{late, early}
+	p := newTree(t, forest)
+	assert.Equal(t, []string{"early", "late"}, rowIDs(p), "created_at asc breaks the final tie")
+}
+
+func TestTreeDefaultHidesTerminalEffectiveStatus(t *testing.T) {
+	// A row whose raw status is live but whose effective_status is terminal is
+	// hidden by default — exercises hiddenStatus's effective_status branch.
+	doneEff := withStatus(mkNode("de", "DoneEff"), "submitted")
+	doneEff.Thing.EffectiveStatus = "done"
+	forest := []*db.TreeNode{
+		withStatus(mkNode("act", "Act"), "active"),
+		doneEff,
+	}
+	p := newTree(t, forest)
+	assert.Equal(t, []string{"act"}, rowIDs(p), "terminal effective_status hidden by default")
+}
+
+func TestTreeDefaultHidesDoneAndCanceled(t *testing.T) {
+	forest := []*db.TreeNode{
+		withStatus(mkNode("act", "Act"), "active"),
+		withStatus(mkNode("dn", "Done"), "done"),
+		withStatus(mkNode("cn", "Canceled"), "canceled"),
+	}
+	p := newTree(t, forest)
+	assert.Equal(t, []string{"act"}, rowIDs(p), "done and canceled hidden by default")
+}
+
+func TestTreeToggleShowsDoneAndCanceled(t *testing.T) {
+	forest := []*db.TreeNode{
+		withStatus(mkNode("act", "Act"), "active"),
+		withStatus(mkNode("dn", "Done"), "done"),
+	}
+	p := newTree(t, forest)
+	require.Equal(t, []string{"act"}, rowIDs(p), "setup: done hidden")
+	p, _ = p.Update(keypress("a")) // toggle on
+	assert.ElementsMatch(t, []string{"act", "dn"}, rowIDs(p), "toggle reveals done")
+	p, _ = p.Update(keypress("a")) // toggle back off
+	assert.Equal(t, []string{"act"}, rowIDs(p), "toggle hides done again")
+}
+
+func TestTreeKeepsDoneAncestorOfVisibleChild(t *testing.T) {
+	// A done plan with an active child: the child must still show, so the done
+	// parent is kept as a structural ancestor even though its own status is
+	// hidden by default.
+	child := withStatus(mkNode("kid", "Kid"), "active")
+	plan := withStatus(mkNode("plan", "Plan"), "done")
+	plan.Children = []*db.TreeNode{child}
+	forest := []*db.TreeNode{plan}
+	p := newTree(t, forest)
+	assert.Equal(t, []string{"plan", "kid"}, rowIDs(p),
+		"done ancestor kept so its visible child stays under its group")
+}
+
+func TestTreeDoneLeafUnderVisibleParentHidden(t *testing.T) {
+	// The inverse: a done leaf under a visible parent is hidden, but the parent
+	// stays (it's visible on its own merit).
+	doneKid := withStatus(mkNode("dk", "DoneKid"), "done")
+	activeKid := withStatus(mkNode("ak", "ActiveKid"), "active")
+	plan := withStatus(mkNode("plan", "Plan"), "active")
+	plan.Children = []*db.TreeNode{doneKid, activeKid}
+	forest := []*db.TreeNode{plan}
+	p := newTree(t, forest)
+	assert.Equal(t, []string{"plan", "ak"}, rowIDs(p), "done leaf hidden, parent and active sibling kept")
+}
+
+func TestTreeToggleSnapsCursorOffHiddenRow(t *testing.T) {
+	// Reveal done, move the cursor onto the done row, toggle back off: the
+	// cursor must snap to a still-visible row.
+	forest := []*db.TreeNode{
+		withStatus(mkNode("act", "Act"), "active"),
+		withStatus(mkNode("dn", "Done"), "done"),
+	}
+	p := newTree(t, forest)
+	p, _ = p.Update(keypress("a")) // show all
+	// Move cursor to the done row (it sorts after active).
+	for p.SelectedID() != "dn" {
+		p, _ = p.Update(keypress("j"))
+	}
+	require.Equal(t, "dn", p.SelectedID(), "setup: cursor on done row")
+	p, _ = p.Update(keypress("a")) // hide done again
+	assert.Equal(t, "act", p.SelectedID(), "cursor snapped to a visible row")
 }
 
 func TestTreeEmitsSelectionChanged(t *testing.T) {
