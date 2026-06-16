@@ -13,11 +13,11 @@ import (
 // the walk from drifting between WalkPlanAncestors and GetAncestorComments.
 const ancestorsCTE = `
 	WITH RECURSIVE ancestors(id, depth) AS (
-	  SELECT target_id, 1 FROM edges WHERE source_id = ? AND type = 'child_of' AND deleted_at IS NULL
+	  SELECT target_id, 1 FROM edges_live WHERE source_id = ? AND type = 'child_of'
 	  UNION ALL
-	  SELECT e.target_id, a.depth + 1 FROM edges e
+	  SELECT e.target_id, a.depth + 1 FROM edges_live e
 	    JOIN ancestors a ON e.source_id = a.id
-	    WHERE e.type = 'child_of' AND e.deleted_at IS NULL
+	    WHERE e.type = 'child_of'
 	)`
 
 // WalkPlanAncestors returns every ancestor reachable via child_of edges,
@@ -31,7 +31,7 @@ func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 		ancestorsCTE+`
 		SELECT `+thingColumnsT+`
 		FROM ancestors a
-		JOIN things t ON t.id = a.id
+		JOIN things_live t ON t.id = a.id
 		GROUP BY t.id
 		ORDER BY MIN(a.depth), t.created_at`,
 		func(stmt *sqlite.Stmt) error {
@@ -53,15 +53,14 @@ func GetSiblings(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 	var siblings []Thing
 	err := Query(conn, `
 		SELECT `+thingColumnsT+`
-		FROM things t
+		FROM things_live t
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
 		WHERE t.id IN (
-		  SELECT DISTINCT e.source_id FROM edges e
+		  SELECT DISTINCT e.source_id FROM edges_live e
 		  WHERE e.type = 'child_of'
-		    AND e.deleted_at IS NULL
 		    AND e.source_id != ?
 		    AND e.target_id IN (
-		      SELECT target_id FROM edges WHERE source_id = ? AND type = 'child_of' AND deleted_at IS NULL
+		      SELECT target_id FROM edges_live WHERE source_id = ? AND type = 'child_of'
 		    )
 		)`+seqOrderBy,
 		func(stmt *sqlite.Stmt) error {

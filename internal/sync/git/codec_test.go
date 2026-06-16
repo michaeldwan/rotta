@@ -55,6 +55,84 @@ func populate(t *testing.T, d *db.DB) {
 	exec(`INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES ('01cmt-b', NULL, '', 'a retracted floating note', '[]', 1500, '01author', '', 1500, '01author', 4000)`)
 }
 
+// seedThing inserts one thing directly, optionally tombstoned. deletedAt == 0
+// leaves it live. updatedAt doubles as created_at; for a tombstone it is the
+// deletion time so the row's effective LWW timestamp is the delete.
+func seedThing(t *testing.T, d *db.DB, id string, updatedAt, deletedAt int64, actor string) {
+	t.Helper()
+	conn, err := d.Conn(context.Background())
+	require.NoError(t, err)
+	defer d.Put(conn)
+	var dat, dby any
+	if deletedAt > 0 {
+		dat, dby = deletedAt, actor
+	}
+	require.NoError(t, sqlitex.ExecuteTransient(conn,
+		"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, 'T', '', 'observed', ?, ?, ?, ?, ?)",
+		&sqlitex.ExecOptions{Args: []any{id, updatedAt, updatedAt, actor, dat, dby}}))
+}
+
+// thingTombstoned reads a thing's deleted_at directly (bypassing read filters).
+func thingTombstoned(t *testing.T, d *db.DB, id string) bool {
+	t.Helper()
+	conn, err := d.Conn(context.Background())
+	require.NoError(t, err)
+	defer d.Put(conn)
+	var deleted bool
+	require.NoError(t, db.QueryRow(conn, "SELECT deleted_at FROM things WHERE id = ?",
+		func(stmt *sqlite.Stmt) error {
+			deleted = stmt.ColumnType(0) != sqlite.TypeNull
+			return nil
+		}, id))
+	return deleted
+}
+
+// snapshotOf exports `from` through the NDJSON codec into a fresh on-disk DB and
+// returns its path (closed, WAL flushed) — the shape db.Merge ATTACHes as a peer
+// snapshot. This is the real pull path: codec out, codec in, then merge.
+func snapshotOf(t *testing.T, from *db.DB) string {
+	t.Helper()
+	files, err := Export(context.Background(), from, "01actor-x", "2026-05-15T20:00:00.000Z")
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "snapshot.db")
+	snap, err := db.Open(path)
+	require.NoError(t, err)
+	require.NoError(t, Import(context.Background(), snap, files))
+	require.NoError(t, snap.Close()) // flush WAL before Merge ATTACHes the file
+	return path
+}
+
+// The motivating bug, end to end through the codec: a deletion must propagate on
+// pull, and a peer that still holds the thing live with an older timestamp must
+// not resurrect a local delete.
+func TestRoundTripThingDeletePropagatesAndDoesNotResurrect(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("delete propagates to a lagging peer", func(t *testing.T) {
+		peer := openTestDB(t, "peer.db") // up to date: thing deleted at T=2000
+		seedThing(t, peer, "01a", 2000, 2000, "01actor-peer")
+		local := openTestDB(t, "local.db") // lagging: still holds it live at T=1000
+		seedThing(t, local, "01a", 1000, 0, "01actor-local")
+
+		_, err := db.Merge(ctx, local, snapshotOf(t, peer), "01actor-local")
+		require.NoError(t, err)
+		assert.True(t, thingTombstoned(t, local, "01a"),
+			"the pulled deletion must tombstone the local live copy")
+	})
+
+	t.Run("stale live peer does not resurrect a local delete", func(t *testing.T) {
+		local := openTestDB(t, "local2.db") // deleted the thing at T=2000
+		seedThing(t, local, "01a", 2000, 2000, "01actor-local")
+		peer := openTestDB(t, "peer2.db") // lagging: still holds it live at T=1000
+		seedThing(t, peer, "01a", 1000, 0, "01actor-peer")
+
+		_, err := db.Merge(ctx, local, snapshotOf(t, peer), "01actor-local")
+		require.NoError(t, err)
+		assert.True(t, thingTombstoned(t, local, "01a"),
+			"a stale live peer must not undo the local delete")
+	})
+}
+
 func TestCodecRoundTrip(t *testing.T) {
 	src := openTestDB(t, "src.db")
 	populate(t, src)

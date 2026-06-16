@@ -35,6 +35,7 @@ Commands:
   things show   <id> [--fields id,title,...|all]
   things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...] [--project <id> | --all-projects]
   things update <id> --body '{"title": "...", "status": "done", ...}'
+  things delete <id>   (tombstone the thing + rows it owns; distinct from status:canceled)
   things link   <source> <target> --body '{"type": "child_of"}'
   things unlink <source> <target> --body '{"type": "child_of"}'
   things apply  --body '<op-tagged NDJSON>'   (one transaction, $ref handles)

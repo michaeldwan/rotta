@@ -1,0 +1,42 @@
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+things-id PLAN new --body '{"title":"plan: ship it","type":"work","properties":{"priority":"high"}}'
+things-id CHILD new --body '{"title":"a leaf","type":"work"}'
+
+things link $CHILD $PLAN --body '{"type":"child_of"}'
+things comment $PLAN --body '{"body":"a note on the plan"}'
+
+# --- delete returns the pre-deletion thing as JSON ---
+things delete $PLAN
+stdout '"id":"'$PLAN'"'
+stdout '"title":"plan: ship it"'
+
+# --- a deleted thing has no log: delete removes its audit trail outright and
+# the thing itself no longer resolves, so `things log` is a plain not-found ---
+! things log $PLAN
+stderr 'not found'
+
+# --- child things are untouched: the leaf still resolves on its own ---
+things show $CHILD
+stdout '"title":"a leaf"'
+
+# --- re-deleting a tombstoned thing is not-found (per-line error on stdout) ---
+! things delete $PLAN
+stdout '"code":"not_found"'
+
+# --- delete with no id and no payload is a usage error ---
+! things delete
+stderr 'no payload provided'
+
+# --- regression: a positional delete works with empty piped (non-TTY) stdin,
+# not only an interactive terminal — agents and scripts run non-TTY, where
+# stdin is a non-nil empty reader rather than absent. ---
+things-id SOLO new --body '{"title":"pipe delete","type":"work"}'
+stdin empty.txt
+exec $THINGS_BIN delete $SOLO
+stdout '"id":"'$SOLO'"'
+
+-- empty.txt --
+

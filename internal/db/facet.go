@@ -143,7 +143,7 @@ func FacetDistribution(conn *sqlite.Conn, key string) (buckets []FacetBucket, un
 	}
 
 	var totalThings int
-	if err := QueryRow(conn, "SELECT COUNT(*) FROM things", func(stmt *sqlite.Stmt) error {
+	if err := QueryRow(conn, "SELECT COUNT(*) FROM things_live", func(stmt *sqlite.Stmt) error {
 		totalThings = int(stmt.ColumnInt64(0))
 		return nil
 	}); err != nil {
@@ -164,7 +164,9 @@ func FacetDistribution(conn *sqlite.Conn, key string) (buckets []FacetBucket, un
 	}
 
 	err = Query(conn,
-		"SELECT thing_id, value FROM properties WHERE key = ? AND deleted_at IS NULL",
+		`SELECT p.thing_id, p.value FROM properties p
+		 JOIN things_live t ON t.id = p.thing_id
+		 WHERE p.key = ? AND p.deleted_at IS NULL`,
 		func(stmt *sqlite.Stmt) error {
 			tid := stmt.ColumnText(0)
 			raw := json.RawMessage(stmt.ColumnText(1))

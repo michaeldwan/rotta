@@ -25,6 +25,7 @@ type CLI struct {
 	Show    ShowCmd    `cmd:"" help:"Show a thing by ID or prefix."`
 	List    ListCmd    `cmd:"" help:"List things."`
 	Update  UpdateCmd  `cmd:"" help:"Update a thing."`
+	Delete  DeleteCmd  `cmd:"" help:"Delete a thing and the rows it owns (sync-safe tombstone)."`
 	Link    LinkCmd    `cmd:"" help:"Create a typed edge between two things."`
 	Unlink  UnlinkCmd  `cmd:"" help:"Remove a typed edge between two things."`
 	Apply   ApplyCmd   `cmd:"" help:"Run a batch of op-tagged operations in one transaction, with $ref handles."`

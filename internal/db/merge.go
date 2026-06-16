@@ -66,13 +66,17 @@ const changelogCap = 20
 // retired enum values merge straight in via the raw upsert below.
 //
 // All conflict resolution is encoded here, not in the engine. Per docs/sync.md:
-//   - things: LWW on (updated_at, updated_by) for the whole row.
+//   - things: tombstone-aware LWW on MAX(updated_at, COALESCE(deleted_at, 0)),
+//     (updated_by) tiebreak, for the whole row.
 //   - properties: per-key LWW on MAX(updated_at, COALESCE(deleted_at, 0)),
 //     (updated_by) tiebreak.
 //   - edges: same as properties.
 //   - comments: same tombstone-aware LWW as properties, keyed on the single id PK.
 //   - facets: same tombstone-aware LWW, keyed on key.
-//   - changes: append-only, insert-if-missing by id (never overwrite).
+//   - changes: append-only, insert-if-missing by id (never overwrite), then
+//     purge any change row belonging to a tombstoned thing — a deleted thing
+//     leaves no log, and the propagating tombstone is what enforces that on
+//     every peer (see purgeTombstonedChanges).
 //
 // The whole merge runs in a single write transaction. ATTACH'ing the snapshot
 // requires a dedicated connection, so we acquire one from the pool here.
@@ -105,6 +109,7 @@ func Merge(ctx context.Context, db *DB, snapshotPath string, actorID string) (Sy
 		for _, upsert := range []func(*sqlite.Conn) error{
 			upsertThings, upsertProperties, upsertEdges,
 			upsertComments, insertChanges, upsertFacets,
+			purgeTombstonedChanges,
 		} {
 			if err := upsert(conn); err != nil {
 				return err
@@ -159,7 +164,6 @@ type classTable struct {
 	hasUpdatedBy bool
 }
 
-func updatedAtLWW(a string) string { return a + ".updated_at" }
 func createdAtLWW(a string) string { return a + ".created_at" }
 func tombstoneLWW(a string) string {
 	return "MAX(" + a + ".updated_at, COALESCE(" + a + ".deleted_at, 0))"
@@ -170,7 +174,7 @@ func tombstoneLWW(a string) string {
 // table. changes is append-only: its lww is the immutable created_at and it has
 // no updated_by, so the comparison only ever yields added/unchanged.
 var (
-	tblThings     = classTable{"things", []string{"id"}, updatedAtLWW, false, true}
+	tblThings     = classTable{"things", []string{"id"}, tombstoneLWW, true, true}
 	tblProperties = classTable{"properties", []string{"thing_id", "key"}, tombstoneLWW, true, true}
 	tblEdges      = classTable{"edges", []string{"source_id", "target_id", "type"}, tombstoneLWW, true, true}
 	tblComments   = classTable{"comments", []string{"id"}, tombstoneLWW, true, true}
@@ -334,8 +338,8 @@ func quoteLiteral(s string) string {
 
 func upsertThings(conn *sqlite.Conn) error {
 	upsert := `
-		INSERT INTO main.things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions)
-		SELECT r.id, r.title, r.body, r.status, r.type, r.subtype, r.created_at, r.updated_at, r.updated_by, r.outcome, r.conditions
+		INSERT INTO main.things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, deleted_at, deleted_by)
+		SELECT r.id, r.title, r.body, r.status, r.type, r.subtype, r.created_at, r.updated_at, r.updated_by, r.outcome, r.conditions, r.deleted_at, r.deleted_by
 		FROM remote.things r
 		LEFT JOIN main.things l ON l.id = r.id
 		WHERE ` + tblThings.upsertWinPred("r", "l") + `
@@ -349,7 +353,9 @@ func upsertThings(conn *sqlite.Conn) error {
 		  updated_at = excluded.updated_at,
 		  updated_by = excluded.updated_by,
 		  outcome = excluded.outcome,
-		  conditions = excluded.conditions`
+		  conditions = excluded.conditions,
+		  deleted_at = excluded.deleted_at,
+		  deleted_by = excluded.deleted_by`
 	if err := Exec(conn, upsert); err != nil {
 		return fmt.Errorf("upsert things: %w", err)
 	}
@@ -444,6 +450,48 @@ func insertChanges(conn *sqlite.Conn) error {
 		WHERE l.id IS NULL`
 	if err := Exec(conn, insert); err != nil {
 		return fmt.Errorf("insert changes: %w", err)
+	}
+	return nil
+}
+
+// purgeTombstonedChanges deletes every change row whose subject is a tombstoned
+// thing — the thing itself, or an edge with a tombstoned endpoint. It runs after
+// the upserts so the thing tombstones are already applied, and it makes the
+// "delete removes the log" rule sync-safe: insertChanges may have re-inserted a
+// lagging peer's change rows for a since-deleted thing, and a local thing the
+// merge just tombstoned still has its old change rows; both are swept here. The
+// thing tombstone propagates, so on every peer this purge keeps the deleted
+// thing's log from coming back.
+//
+// An edge with one deleted and one surviving endpoint is gone (the edge is
+// tombstoned with its endpoint), so its change rows go too — which also drops
+// that edge event from the surviving endpoint's `things log`. That is the
+// intended outcome: keeping the row would leave the live thing's log pointing at
+// a deleted thing. Same rule as DeleteThing applies locally; this is its merge
+// half.
+//
+// Cost: runs every merge over the whole tombstone set, not scoped to the rows
+// this pull touched. The changes side is indexed — SQLite's OR-union plan
+// searches changes via idx_changes_thing / idx_changes_edge_exact /
+// idx_changes_edge_target, one lookup per tombstoned id — so the only scan is
+// the `SELECT id FROM things WHERE deleted_at IS NOT NULL` subquery (the live
+// partial indexes cover the complement, not the tombstoned rows). The merge
+// already full-scans things in classify, so this extra scan is marginal. If it
+// ever matters, a partial index on tombstoned things turns it into an index
+// scan, or scope the purge to ids touched this pull.
+//
+// One cosmetic effect: the changes classifier runs before the upserts and counts
+// a lagging peer's change rows for a since-deleted thing as added, even though
+// this purge then removes them. The over-count is transient — it clears once
+// that peer pulls the tombstone — and the count is only a sync-summary stat.
+func purgeTombstonedChanges(conn *sqlite.Conn) error {
+	const del = `
+		DELETE FROM main.changes
+		WHERE thing_id       IN (SELECT id FROM main.things WHERE deleted_at IS NOT NULL)
+		   OR edge_source_id IN (SELECT id FROM main.things WHERE deleted_at IS NOT NULL)
+		   OR edge_target_id IN (SELECT id FROM main.things WHERE deleted_at IS NOT NULL)`
+	if err := Exec(conn, del); err != nil {
+		return fmt.Errorf("purge tombstoned changes: %w", err)
 	}
 	return nil
 }

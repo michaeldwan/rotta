@@ -73,6 +73,20 @@ Tool-enforced gates, exactly two: `outcome` non-empty at `planned`; message at
 terminal status **on work**. Everything else (who transitions, quality of
 outcomes) is skill/judgment territory.
 
+**Delete vs. canceled.** Two separate live concepts, on different axes.
+`canceled` is a *work disposition*: a decision not to ship that stays visible and
+queryable — the record and its history remain, you just won't do it. Delete
+(`things delete <id>`) is about *record existence*: the row should not exist
+anywhere — an accidentally-filed secret, a mistaken entry, a test record. Delete
+tombstones the thing and the rows it owns (properties, comments, incident edges)
+and removes it from every read surface; the tombstone syncs, so the deletion
+propagates and never resurrects from a lagging peer. A delete also removes the
+thing's audit trail — its change rows are deleted, so `things log <id>` returns
+not-found like every other surface; the merge re-applies that purge against the
+propagating tombstone, so the log never resurrects either. There is no undelete.
+Reach for canceled when the work was real but won't happen; reach for delete when
+the record should never have existed.
+
 **Records vs. processes.** The progression is work's lifecycle. A comment is a
 record, not a process — it is complete the moment it's written, so it's created
 at `done` and never transitions (`canceled` remains available for retraction,

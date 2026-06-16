@@ -86,13 +86,14 @@ indexes that make a row syncable:
 
 ```sql
 -- Things, properties, edges, facets, comments carry ms-precision INTEGER
--- timestamps and last-writer attribution; properties/edges/facets/comments
--- also carry soft-delete columns so deletes propagate as tombstones rather
--- than vanishing on a peer that still holds the row.
+-- timestamps and last-writer attribution, plus soft-delete columns so deletes
+-- propagate as tombstones rather than vanishing on a peer that still holds the
+-- row.
 --   updated_at INTEGER, updated_by TEXT          -- LWW key
 --   deleted_at INTEGER, deleted_by TEXT          -- tombstone (comments: deleted_at only)
 
 -- Partial indexes so live-row queries stay fast as tombstones accumulate.
+CREATE INDEX idx_things_live      ON things(status) WHERE deleted_at IS NULL;
 CREATE INDEX idx_properties_live ON properties(thing_id, key) WHERE deleted_at IS NULL;
 CREATE INDEX idx_edges_live      ON edges(source_id, target_id, type) WHERE deleted_at IS NULL;
 CREATE INDEX idx_facets_live     ON facets(key) WHERE deleted_at IS NULL;
@@ -104,7 +105,7 @@ sync-state.json (see the Actor ID section). The squashed init sets the DB's
 `PRAGMA user_version` to 1; the vestigial `meta` table (a stale `schema_version`
 row, read nowhere) was dropped in the squash.
 
-`things` does not get `deleted_at` in v1 — there's no hard delete path, and `status:canceled` does the work. If `things` ever needs hard-delete (GDPR, accidentally-filed secret), it gets the columns at that time.
+`things` carries `deleted_at` / `deleted_by` like the other synced tables, and `things delete <id>` is the hard-delete verb (it tombstones the thing and the rows it owns). Delete and `status:canceled` are separate, both live: delete means the row should not exist anywhere (an accidentally-filed secret, a mistaken entry); canceled is a work decision that stays visible and queryable. There is no undelete.
 
 ### One version: PRAGMA user_version
 
@@ -149,7 +150,7 @@ The DB schema does not store actor_id. The sync layer reads it from `sync-state.
 
 All conflict resolution happens in `Merge()` inside the consumer/db layer. Engines never resolve conflicts — they only produce snapshots.
 
-**`things` rows** — LWW on `(updated_at, actor_id)`. The whole row replaces; body is included in this. 3-way body merge is deferred until simultaneous body edits actually bite.
+**`things` rows** — tombstone-aware LWW, same rule as `properties`. The effective timestamp is `MAX(updated_at, COALESCE(deleted_at, 0))`; the whole row replaces, body included. A `things delete <id>` sets `deleted_at`, so a delete competes with a concurrent edit on the same clock and an absent row never resurrects a delete. 3-way body merge is deferred until simultaneous body edits actually bite.
 
 **`properties`** — per-key LWW on `(updated_at, actor_id)`. Soft-delete via `deleted_at`. The effective LWW timestamp is `MAX(updated_at, COALESCE(deleted_at, 0))` — whichever event happened most recently determines the row's state. Re-setting a property after deletion is an upsert that clears `deleted_at`.
 
@@ -175,7 +176,7 @@ Every NDJSON file is sorted by its table's primary key. `meta.json` carries only
 
 No separate tombstones file — `deleted_at` is a column in `properties.ndjson`, `edges.ndjson`, `facets.ndjson`, and `comments.ndjson`.
 
-`changes.ndjson` is append-only: rows are immutable, and merge inserts any id the receiver doesn't already have. `facets.ndjson` follows the same LWW rule as properties/edges (max(updated_at, deleted_at), actor tiebreak). Pre-v3 snapshots are missing `changes.ndjson` and `facets.ndjson`; the engine tolerates them by treating the data as empty for that pull.
+`changes.ndjson` is append-only: rows are immutable, and merge inserts any id the receiver doesn't already have — with one exception. After the inserts, merge purges every change row belonging to a tombstoned thing (the thing itself, or an edge with a tombstoned endpoint), because a deleted thing leaves no log. That hard delete is sync-safe: the thing tombstone propagates, so the purge re-runs on every peer and the deleted thing's history can't resurrect even from a lagging peer that still carries its change rows. `facets.ndjson` follows the same LWW rule as properties/edges (max(updated_at, deleted_at), actor tiebreak). Pre-v3 snapshots are missing `changes.ndjson` and `facets.ndjson`; the engine tolerates them by treating the data as empty for that pull.
 
 ### Determinism rules
 

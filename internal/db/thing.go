@@ -533,7 +533,7 @@ func GetThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 	var thing Thing
 	var found bool
 	err := QueryRow(conn,
-		"SELECT "+thingColumns+" FROM things WHERE id = ?",
+		"SELECT "+thingColumns+" FROM things_live WHERE id = ?",
 		func(stmt *sqlite.Stmt) error {
 			thing = scanThing(stmt)
 			found = true
@@ -557,7 +557,7 @@ func GetThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 	return thing, nil
 }
 
-// GetThingByPrefix resolves a prefix to a single thing.
+// GetThingByPrefix resolves a prefix to a single live thing.
 // Returns an error if the prefix is ambiguous or matches nothing.
 func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
 	prefix = strings.ToLower(prefix) // IDs are always lowercase
@@ -565,7 +565,7 @@ func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
 	var things []Thing
 	escaped := likeEscaper.Replace(prefix)
 	err := Query(conn,
-		"SELECT "+thingColumns+" FROM things WHERE id LIKE ? || '%' ESCAPE '\\' LIMIT 2",
+		"SELECT "+thingColumns+" FROM things_live WHERE id LIKE ? || '%' ESCAPE '\\' LIMIT 2",
 		func(stmt *sqlite.Stmt) error {
 			things = append(things, scanThing(stmt))
 			return nil
@@ -633,7 +633,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	}
 
 	var q strings.Builder
-	q.WriteString("SELECT " + thingColumns + " FROM things WHERE status IN (")
+	q.WriteString("SELECT " + thingColumns + " FROM things_live WHERE status IN (")
 	q.WriteString(strings.Join(statusPlaceholders, ", "))
 	q.WriteString(")")
 	if len(p.Type) > 0 {
@@ -663,13 +663,13 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 			valPh[i] = "?"
 			args = append(args, v)
 		}
-		q.WriteString(" AND EXISTS (SELECT 1 FROM properties WHERE properties.thing_id = things.id AND key = ? AND value IN (")
+		q.WriteString(" AND EXISTS (SELECT 1 FROM properties WHERE properties.thing_id = things_live.id AND key = ? AND value IN (")
 		q.WriteString(strings.Join(valPh, ", "))
 		q.WriteString("))")
 	}
 	if len(p.Scope) > 0 {
 		q.WriteString(" AND ")
-		q.WriteString(scopeMatchSQL("things.id", len(p.Scope)))
+		q.WriteString(scopeMatchSQL("things_live.id", len(p.Scope)))
 		for _, s := range p.Scope {
 			args = append(args, s)
 		}
@@ -835,6 +835,106 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 	}
 
 	return GetThing(conn, thingID)
+}
+
+// DeleteThing hard-deletes a thing by stamping a deleted_at tombstone on it and
+// on every row it owns — its properties, its homed comments, and every edge
+// where it is the source or the target — all in one transaction. Returns the
+// pre-deletion thing, or NotFoundError if it does not exist or is already
+// deleted.
+//
+// The cascade is explicit because a soft-delete is an UPDATE, not a SQL DELETE,
+// so the schema's ON DELETE CASCADE never fires; without the explicit tombstone
+// writes the owned rows would resurrect orphaned on a peer's next pull. Child
+// things are deliberately left alone: they depend on this thing only through
+// child_of edges (which are tombstoned), not through ownership.
+//
+// Delete is distinct from canceled. Canceled is a work decision that stays
+// visible and queryable; delete means the row should not exist anywhere, so it
+// is filtered from every read path. The tombstone (rather than a hard DELETE)
+// is what lets the deletion win the sync merge — an absent row always loses to
+// a peer that still holds the thing live.
+//
+// A delete also removes the thing's audit trail: its own change rows and the
+// change rows of its incident edges are deleted outright, so `things log` has
+// nothing left to show. That hard delete is sync-safe because the merge purges
+// change rows for any tombstoned thing on every pull (see purgeTombstonedChanges
+// in merge.go) — the propagating tombstone, not the absence of the rows, is what
+// stops the log from resurrecting from a lagging peer.
+func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, error) {
+	nowMs := time.Now().UnixMilli()
+	actor := provenance.CurrentActor()
+	var thing Thing
+	err := WithTx(conn, func() error {
+		// Tombstone the thing, detecting a live row via RETURNING — independent
+		// of read-path filtering, so an already-tombstoned thing matches no row
+		// and reads as not found. updated_at moves with deleted_at so the
+		// deletion is the row's effective LWW timestamp (MAX of the two).
+		var found bool
+		if err := QueryRow(conn,
+			`UPDATE things SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
+			 WHERE id = ? AND deleted_at IS NULL
+			 RETURNING `+thingColumns,
+			func(stmt *sqlite.Stmt) error {
+				thing = scanThing(stmt)
+				found = true
+				return nil
+			},
+			nowMs, actor, nowMs, actor, thingID); err != nil {
+			return err
+		}
+		if !found {
+			return &NotFoundError{Kind: KindThing, ID: thingID}
+		}
+		// Load the still-live properties before they are tombstoned, so the
+		// returned pre-deletion snapshot is complete (the CLI echoes it).
+		// loadProperties returns only non-deleted rows, so it must run first.
+		if err := loadProperties(conn, &thing); err != nil {
+			return err
+		}
+
+		// Tombstone owned properties.
+		if err := Exec(conn,
+			`UPDATE properties SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
+			 WHERE thing_id = ? AND deleted_at IS NULL`,
+			nowMs, actor, nowMs, actor, thing.ID); err != nil {
+			return fmt.Errorf("tombstone properties: %w", err)
+		}
+		// Tombstone homed comments. The comments table carries deleted_at but no
+		// deleted_by column, so the actor rides only on updated_by.
+		if err := Exec(conn,
+			`UPDATE comments SET deleted_at = ?, updated_at = ?, updated_by = ?
+			 WHERE thing_id = ? AND deleted_at IS NULL`,
+			nowMs, nowMs, actor, thing.ID); err != nil {
+			return fmt.Errorf("tombstone comments: %w", err)
+		}
+		// Tombstone every incident edge (source or target).
+		if err := Exec(conn,
+			`UPDATE edges SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
+			 WHERE (source_id = ? OR target_id = ?) AND deleted_at IS NULL`,
+			nowMs, actor, nowMs, actor, thing.ID, thing.ID); err != nil {
+			return fmt.Errorf("tombstone edges: %w", err)
+		}
+
+		// Delete the audit trail: a deleted thing leaves no history. Remove its
+		// own change rows and the change rows of its incident edges. Dropping the
+		// edge rows also clears those edge events from a surviving neighbor's
+		// `things log` — intended, since the edge is gone and a kept row would
+		// point the live thing's log at a deleted one. Sync-safe: the merge
+		// re-applies this purge against the propagating tombstone, so the log
+		// cannot resurrect from a lagging peer (see purgeTombstonedChanges).
+		if err := Exec(conn,
+			`DELETE FROM changes
+			 WHERE thing_id = ? OR edge_source_id = ? OR edge_target_id = ?`,
+			thing.ID, thing.ID, thing.ID); err != nil {
+			return fmt.Errorf("delete change history: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return Thing{}, fmt.Errorf("delete thing: %w", err)
+	}
+	return thing, nil
 }
 
 func loadEdges(conn *sqlite.Conn, t *Thing) error {

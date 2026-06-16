@@ -56,6 +56,7 @@ func Commands() []Command {
 		showCmd(),
 		listCmd(),
 		updateCmd(),
+		deleteCmd(),
 		linkCmd(),
 		unlinkCmd(),
 		applyCmd(),
@@ -409,6 +410,24 @@ func updateCmd() Command {
 		Description: "Update a thing.",
 		Input:       input,
 		Output:      thingOutput("https://things.dev/schema/thing.json", "The updated thing.", nil),
+	}
+}
+
+func deleteCmd() Command {
+	input := rootObject(
+		"https://things.dev/schema/delete/input.json",
+		"Payload for `things delete`. id may be positional instead. No required fields — delete tombstones the thing and the rows it owns (properties, comments, incident edges) and removes its audit trail (`things log` returns not-found). Distinct from status:canceled, which stays visible and queryable.",
+		map[string]any{
+			"id": strSchema(),
+		},
+		nil,
+		nil,
+	)
+	return Command{
+		Name:        "delete",
+		Description: "Delete a thing and the rows it owns (sync-safe tombstone).",
+		Input:       input,
+		Output:      thingOutput("https://things.dev/schema/thing.json", "The deleted thing (pre-deletion snapshot).", nil),
 	}
 }
 

@@ -77,11 +77,11 @@ func ListReady(conn *sqlite.Conn, scopeID string, project []string) ([]ReadyCand
 	if scopeID != "" {
 		scopeCTE = `,
 		descendants(id) AS (
-		  SELECT source_id FROM edges WHERE target_id = ? AND type = 'child_of' AND deleted_at IS NULL
+		  SELECT source_id FROM edges_live WHERE target_id = ? AND type = 'child_of'
 		  UNION
-		  SELECT e.source_id FROM edges e
+		  SELECT e.source_id FROM edges_live e
 		    JOIN descendants d ON e.target_id = d.id
-		    WHERE e.type = 'child_of' AND e.deleted_at IS NULL
+		    WHERE e.type = 'child_of'
 		)`
 		scopeFilter = `WHERE id IN (SELECT id FROM descendants)`
 		args = append(args, scopeID)
@@ -96,23 +96,23 @@ func ListReady(conn *sqlite.Conn, scopeID string, project []string) ([]ReadyCand
 		  -- Transitive blockers: walk incoming blocks edges backwards.
 		  -- UNION (not UNION ALL) bounds the walk; blocks graph is acyclic.
 		  blockers(blocked, blocker) AS (
-		    SELECT e.target_id, e.source_id FROM edges e WHERE e.type = 'blocks' AND e.deleted_at IS NULL
+		    SELECT e.target_id, e.source_id FROM edges_live e WHERE e.type = 'blocks'
 		    UNION
 		    SELECT b.blocked, e.source_id FROM blockers b
-		      JOIN edges e ON e.target_id = b.blocker AND e.type = 'blocks' AND e.deleted_at IS NULL
+		      JOIN edges_live e ON e.target_id = b.blocker AND e.type = 'blocks'
 		  ),
 		  blocked_things(id) AS (
 		    SELECT DISTINCT b.blocked FROM blockers b
-		    JOIN things bt ON bt.id = b.blocker
+		    JOIN things_live bt ON bt.id = b.blocker
 		    WHERE bt.status NOT IN ('done', 'canceled')
 		  ),
 		  -- Parents with an open child_of child: unfinished decomposition is
 		  -- not pickable (open questions are the motivating case). Mirrors
 		  -- derivation.hasOpenChild.
 		  open_children(id) AS (
-		    SELECT DISTINCT e.target_id FROM edges e
-		    JOIN things c ON c.id = e.source_id
-		    WHERE e.type = 'child_of' AND e.deleted_at IS NULL
+		    SELECT DISTINCT e.target_id FROM edges_live e
+		    JOIN things_live c ON c.id = e.source_id
+		    WHERE e.type = 'child_of'
 		      AND c.status NOT IN ('done', 'canceled')
 		  ),
 		  -- Containers whose contributes_to contributors are all terminal:
@@ -120,9 +120,9 @@ func ListReady(conn *sqlite.Conn, scopeID string, project []string) ([]ReadyCand
 		  -- yields a row only for targets with ≥1 contributor, so the HAVING
 		  -- requires all-terminal. Mirrors derivation.containerDone.
 		  done_containers(id) AS (
-		    SELECT e.target_id FROM edges e
-		    JOIN things c ON c.id = e.source_id
-		    WHERE e.type = 'contributes_to' AND e.deleted_at IS NULL
+		    SELECT e.target_id FROM edges_live e
+		    JOIN things_live c ON c.id = e.source_id
+		    WHERE e.type = 'contributes_to'
 		    GROUP BY e.target_id
 		    HAVING SUM(CASE WHEN c.status NOT IN ('done', 'canceled') THEN 1 ELSE 0 END) = 0
 		  ),
@@ -132,7 +132,7 @@ func ListReady(conn *sqlite.Conn, scopeID string, project []string) ([]ReadyCand
 		  -- a done-eligible container. observed/submitted aren't actionable, so
 		  -- they never qualify.
 		  ready_things(id) AS (
-		    SELECT t.id FROM things t
+		    SELECT t.id FROM things_live t
 		    WHERE t.status IN (` + actSQL + `)
 		      AND COALESCE(t.outcome, '') <> ''
 		      AND t.id NOT IN (SELECT id FROM blocked_things)
@@ -149,19 +149,19 @@ func ListReady(conn *sqlite.Conn, scopeID string, project []string) ([]ReadyCand
 		    SELECT id FROM ready_things ` + scopeFilter + `
 		  ),
 		  unblocks_count(id, n) AS (
-		    SELECT e.source_id, COUNT(*) FROM edges e
-		    JOIN things bt ON bt.id = e.target_id
-		    WHERE e.type = 'blocks' AND e.deleted_at IS NULL AND bt.status NOT IN ('done', 'canceled')
+		    SELECT e.source_id, COUNT(*) FROM edges_live e
+		    JOIN things_live bt ON bt.id = e.target_id
+		    WHERE e.type = 'blocks' AND bt.status NOT IN ('done', 'canceled')
 		    GROUP BY e.source_id
 		  ),
 		  -- Multi-parent ties resolve deterministically via MIN(target_id).
 		  primary_parent(id, parent) AS (
-		    SELECT source_id, MIN(target_id) FROM edges
-		    WHERE type = 'child_of' AND deleted_at IS NULL GROUP BY source_id
+		    SELECT source_id, MIN(target_id) FROM edges_live
+		    WHERE type = 'child_of' GROUP BY source_id
 		  )
 		SELECT ` + thingColumnsT + `,
 		       COALESCE(u.n, 0)
-		FROM things t
+		FROM things_live t
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
 		LEFT JOIN unblocks_count u ON u.id = t.id
 		LEFT JOIN primary_parent pp ON pp.id = t.id

@@ -43,7 +43,7 @@ re-inserted by the next pull).
 
 ```
 id, title, body, status, created_at, updated_at, updated_by,
-type, subtype, outcome, conditions
+type, subtype, outcome, conditions, deleted_at, deleted_by
 ```
 
 The one work table. `status` is the progression enum
@@ -104,7 +104,13 @@ session, created_at
 The append-only audit log. Every mutation writes a row; `things log <id>`
 reconstructs a thing's history from it (plus the comments homed on the thing). A
 `CHECK` constraint enforces that thing-changes and edge-changes populate disjoint
-column sets.
+column sets. The one non-append operation is delete: `things delete` removes a
+thing's change rows outright (a deleted thing leaves no log), along with the
+change rows of its incident edges — which also drops those edge events from a
+surviving neighbor's log, since the edge is gone and a kept row would point a
+live thing's log at a deleted one. The merge re-applies that purge for any
+tombstoned thing so it propagates and never resurrects — see
+`purgeTombstonedChanges` and docs/sync.md.
 
 ### `facets`
 
@@ -207,10 +213,14 @@ backend. `docs/sync.md` is the canonical design; the mechanics in brief:
   or multi-backend (those are the deferred ARCHITECTURE vision, not current).
 - **Row-level NDJSON merge.** Each table serializes to NDJSON; merge is
   last-writer-wins per row, tiebroken on `(updated_at, actor_id)`. v1 LWWs the
-  whole `things` row including body (the 3-way body merge is deferred). Comments
-  merge as their own LWW table with `deleted_at` as the tombstone.
+  whole `things` row including body (the 3-way body merge is deferred). The
+  effective timestamp on every tombstone-bearing table — `things`, `properties`,
+  `edges`, `comments`, `facets` — is `MAX(updated_at, COALESCE(deleted_at, 0))`,
+  so a delete competes with an edit on the same clock.
 - **Deletion is a sync fact**, carried by the `deleted_at`/`deleted_by` columns
-  rather than by row removal — see Schema above for why.
+  rather than by row removal — see Schema above for why. `things delete <id>`
+  tombstones the thing and the rows it owns; an absent row would simply be
+  re-inserted by a peer that still holds it live.
 - **Cross-version safety.** A `schema_version` rides in `meta.json`; it is the
   DB's `PRAGMA user_version` (the number of applied migrations), read live via
   `db.SchemaVersion` — there is no separate wire-version constant. On pull an

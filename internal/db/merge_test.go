@@ -71,6 +71,17 @@ func mergeInsertThing(t *testing.T, conn *sqlite.Conn, id, title string, updated
 	require.NoError(t, err, "insert thing %s", id)
 }
 
+// mergeInsertThingTombstoned writes a thing already carrying a deleted_at
+// tombstone, the state DeleteThing produces. updatedAt is the row's last edit;
+// the deletion's effective LWW timestamp is MAX(updatedAt, deletedAt).
+func mergeInsertThingTombstoned(t *testing.T, conn *sqlite.Conn, id, title string, updatedAt int64, updatedBy string, deletedAt int64, deletedBy string) {
+	t.Helper()
+	err := sqlitex.ExecuteTransient(conn,
+		"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, ?, '', 'observed', ?, ?, ?, ?, ?)",
+		&sqlitex.ExecOptions{Args: []any{id, title, updatedAt, updatedAt, updatedBy, deletedAt, deletedBy}})
+	require.NoError(t, err, "insert tombstoned thing %s", id)
+}
+
 func mergeInsertProperty(t *testing.T, conn *sqlite.Conn, thingID, key, value string, updatedAt int64, updatedBy string, deletedAt int64, deletedBy string) {
 	t.Helper()
 	var dat any
@@ -273,6 +284,49 @@ func TestMergePropertyUpdateWinsOverOlderDelete(t *testing.T) {
 	assert.True(t, deletedIsNull, "deleted_at should be NULL")
 }
 
+func TestMergeThingDeleteWinsOverOlderUpdate(t *testing.T) {
+	fx := newMergeFixture(t)
+	// Local holds the thing live; remote tombstoned it later -> remote wins.
+	mergeInsertThing(t, fx.localConn, "01a", "A", 500, "01actor-l")
+	mergeInsertThingTombstoned(t, fx.remoteConn, "01a", "A", 500, "01actor-r", 2000, "01actor-r")
+
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 1, stats.Things.Removed, "Things.Removed")
+
+	var deletedAt int64
+	var hasDeleted bool
+	QueryRow(fx.localConn, "SELECT deleted_at FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
+		if stmt.ColumnType(0) == sqlite.TypeNull {
+			return nil
+		}
+		deletedAt = stmt.ColumnInt64(0)
+		hasDeleted = true
+		return nil
+	}, "01a")
+	assert.True(t, hasDeleted, "local live thing should be tombstoned")
+	assert.Equal(t, int64(2000), deletedAt, "deleted_at")
+}
+
+// The resurrection this whole feature exists to prevent: a peer weeks behind
+// still holds the thing live, but its older timestamp must not undo the delete.
+func TestMergeThingDeleteNotResurrectedByOlderLiveRemote(t *testing.T) {
+	fx := newMergeFixture(t)
+	// Local: deleted at T=2000. Remote: stale live copy at T=500 -> local wins.
+	mergeInsertThingTombstoned(t, fx.localConn, "01a", "A", 2000, "01actor-l", 2000, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01a", "A", 500, "01actor-r")
+
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 0, stats.Things.Removed, "Things.Removed")
+	assert.Equal(t, 0, stats.Things.Updated, "Things.Updated")
+
+	var deletedIsNull bool
+	QueryRow(fx.localConn, "SELECT deleted_at IS NULL FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
+		deletedIsNull = stmt.ColumnInt64(0) == 1
+		return nil
+	}, "01a")
+	assert.False(t, deletedIsNull, "stale live remote must not resurrect the deleted thing")
+}
+
 // A fresh comment on the remote merges in as its own LWW table row, homed on
 // its thing_id — the round-trip that keeps comments replicating now that they
 // no longer ride the things table.
@@ -433,8 +487,10 @@ func TestSyncStatsAllOutcomesAllTables(t *testing.T) {
 	mergeInsertThing(t, fx.remoteConn, "01t-upd", "remote-new", 2000, "01actor-r")
 	mergeInsertThing(t, fx.localConn, "01t-keep", "local-new", 2000, "01actor-l")
 	mergeInsertThing(t, fx.remoteConn, "01t-keep", "remote-old", 1000, "01actor-r")
-	// Things have no deleted_at column; the removed outcome doesn't apply
-	// at the things level (see merge.SyncStats doc).
+	// Things now carry a tombstone, so removed applies here too: local live,
+	// remote tombstoned later -> the merge classifies it removed.
+	mergeInsertThing(t, fx.localConn, "01t-del", "local-live", 1000, "01actor-l")
+	mergeInsertThingTombstoned(t, fx.remoteConn, "01t-del", "remote-del", 2000, "01actor-r", 2000, "01actor-r")
 
 	// Owner rows for the property and edge rows below. Identical on both
 	// sides (same updated_at AND updated_by) so they don't drift into the
@@ -464,10 +520,11 @@ func TestSyncStatsAllOutcomesAllTables(t *testing.T) {
 
 	stats := mergeNow(t, fx)
 
-	// 01t-ins inserted, 01t-upd updated, 01t-keep + the two owner rows unchanged.
-	// (Things has no deleted_at column, so removed doesn't apply here.)
+	// 01t-ins inserted, 01t-upd updated, 01t-del removed, 01t-keep + the two
+	// owner rows unchanged.
 	assert.Equal(t, 1, stats.Things.Added, "Things.Added")
 	assert.Equal(t, 1, stats.Things.Updated, "Things.Updated")
+	assert.Equal(t, 1, stats.Things.Removed, "Things.Removed")
 	assert.Equal(t, 3, stats.Things.Unchanged, "Things.Unchanged")
 
 	assert.Equal(t, 1, stats.Properties.Added, "Properties.Added")
@@ -524,6 +581,59 @@ func TestMergeChangesAppendOnly(t *testing.T) {
 	}))
 	assert.Equal(t, []string{"01chg-shared", "01chg-local", "01chg-remote"}, ids,
 		"changes should sort by (created_at, id) regardless of which side inserted them")
+}
+
+// A deleted thing's log must not resurrect from a lagging peer. Local has the
+// thing tombstoned (and, like DeleteThing, no change rows left for it); the peer
+// still holds it live and carries its change rows. After merge the delete wins
+// and the peer's change rows are purged, not inserted — so `things log` stays
+// empty for the deleted thing across the cluster.
+func TestMergePurgesChangesForTombstonedThing(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertThingTombstoned(t, fx.localConn, "01a", "deleted-local", 2000, "01actor-l", 2000, "01actor-l")
+	mergeInsertThing(t, fx.remoteConn, "01a", "still-live-remote", 1000, "01actor-r")
+	mergeInsertChange(t, fx.remoteConn, "01chg-r", "01a", 1500, "update")
+
+	mergeNow(t, fx)
+
+	assert.True(t, tombstoned(t, fx.localConn, "SELECT deleted_at FROM things WHERE id = ?", "01a"),
+		"the local delete wins")
+	var count int
+	require.NoError(t, QueryRow(fx.localConn, "SELECT COUNT(*) FROM changes WHERE thing_id = ?", func(stmt *sqlite.Stmt) error {
+		count = int(stmt.ColumnInt64(0))
+		return nil
+	}, "01a"))
+	assert.Zero(t, count, "the peer's change rows for the deleted thing are purged, not resurrected")
+}
+
+// The purge also covers edge-subject change rows: an edge with a tombstoned
+// endpoint is gone, so its change rows must not survive (or resurrect) even
+// though the edge's other endpoint is still live. Without the edge_source_id /
+// edge_target_id clauses a lagging peer's link rows would persist for a deleted
+// thing's edges.
+func TestMergePurgesEdgeChangesForTombstonedEndpoint(t *testing.T) {
+	fx := newMergeFixture(t)
+	// Local: 01a deleted, 01b still live.
+	mergeInsertThingTombstoned(t, fx.localConn, "01a", "deleted-local", 2000, "01actor-l", 2000, "01actor-l")
+	mergeInsertThing(t, fx.localConn, "01b", "survivor", 500, "01actor-l")
+	// Remote (lagging): both live, and an edge change row between them.
+	mergeInsertThing(t, fx.remoteConn, "01a", "still-live", 1000, "01actor-r")
+	mergeInsertThing(t, fx.remoteConn, "01b", "survivor", 500, "01actor-r")
+	require.NoError(t, sqlitex.ExecuteTransient(fx.remoteConn,
+		`INSERT INTO changes (id, subject_kind, edge_source_id, edge_target_id, edge_type, actor, op, diff, message, context, created_at)
+		 VALUES ('01chg-edge', 'edge', '01a', '01b', 'child_of', 'actor', 'link', '{}', '', '{}', 1500)`,
+		nil))
+
+	mergeNow(t, fx)
+
+	var count int
+	require.NoError(t, QueryRow(fx.localConn,
+		"SELECT COUNT(*) FROM changes WHERE edge_source_id = ? OR edge_target_id = ?",
+		func(stmt *sqlite.Stmt) error {
+			count = int(stmt.ColumnInt64(0))
+			return nil
+		}, "01a", "01a"))
+	assert.Zero(t, count, "edge change rows touching the tombstoned endpoint are purged, not resurrected")
 }
 
 // Edge-subject change row round-trips through merge: the CHECK constraint

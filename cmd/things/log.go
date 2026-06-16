@@ -55,6 +55,9 @@ func (c *LogCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
+	// A deleted thing has no log: delete removes its audit trail outright, and
+	// the live-only resolver hides the thing itself, so its history is gone from
+	// every surface.
 	thing, err := db.GetThingByPrefix(conn, c.ID)
 	if err != nil {
 		return err

@@ -8,6 +8,10 @@ import (
 
 // MaxUpdatedAt returns the latest updated_at across all things, or "" if the
 // table is empty. Used by the TUI as a cheap change-detection watermark.
+//
+// Intentionally the base table, not things_live: a delete bumps updated_at on
+// the row it tombstones, so including tombstoned rows in this MAX is what lets
+// the watermark advance on a delete and the TUI notice the thing vanish.
 func MaxUpdatedAt(conn *sqlite.Conn) (string, error) {
 	var max string
 	err := QueryRow(conn,
@@ -72,11 +76,11 @@ func loadSubtree(conn *sqlite.Conn, t Thing) (*TreeNode, error) {
 func ListRootThings(conn *sqlite.Conn) ([]Thing, error) {
 	q := `
 		SELECT ` + thingColumnsT + `
-		FROM things t
+		FROM things_live t
 		LEFT JOIN properties pp ON pp.thing_id = t.id AND pp.key = 'priority'
 		LEFT JOIN properties p  ON p.thing_id = t.id AND p.key = 'seq'
 		WHERE NOT EXISTS (
-		  SELECT 1 FROM edges e WHERE e.source_id = t.id AND e.type = 'child_of' AND e.deleted_at IS NULL
+		  SELECT 1 FROM edges_live e WHERE e.source_id = t.id AND e.type = 'child_of'
 		)
 		ORDER BY
 		  CASE pp.value

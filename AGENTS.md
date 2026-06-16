@@ -19,7 +19,7 @@ See `ARCHITECTURE.md` for the full design and `MODEL.md` for the settled model. 
 
 Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` against the latest source — no build step, always current.
 
-**Never test against the live DB.** Bare `things` reads/writes the real store at `$THINGS_DB` (default `~/.config/things/things.db`), which is *this project's actual backlog* and syncs to a remote. Manual experiments, scratch records, repro steps, and "let me just try the command" all belong in a throwaway DB — every such invocation must set `THINGS_DB` to a temp path, e.g. `THINGS_DB=$(mktemp -d)/t.db things new ...`. Test records in the live store are not free to undo: a `things` row has no tombstone, so a hard delete is re-inserted from the sync remote on the next pull (see `internal/db/merge.go` `upsertThings`). The only sync-safe purge rewrites local *and* remote together — expensive, manual, ruthless. Don't create the mess: isolate the DB.
+**Never test against the live DB.** Bare `things` reads/writes the real store at `$THINGS_DB` (default `~/.config/things/things.db`), which is *this project's actual backlog* and syncs to a remote. Manual experiments, scratch records, repro steps, and "let me just try the command" all belong in a throwaway DB — every such invocation must set `THINGS_DB` to a temp path, e.g. `THINGS_DB=$(mktemp -d)/t.db things new ...`. Test records in the live store are not free to undo: `things delete <id>` exists and is sync-safe (it tombstones the row via `deleted_at`), but the tombstone also syncs to the remote and there is no undelete — so cleaning up a mistaken write is itself a destructive, irreversible change to the shared backlog. Don't create the mess: isolate the DB.
 
 ## Code style
 
@@ -30,7 +30,7 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 
 ## Project structure
 
-- `cmd/things/` — CLI entry point. Kong for arg parsing. Commands: `new`, `show`, `list`, `update`, `link`, `unlink`, `tree`, `ready`, `log`, `facets`, `prime`, `sync`, `setup`, `version`. All output is JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material. `tui` is a human-only command (read-only terminal UI) and is intentionally absent from `prime`.
+- `cmd/things/` — CLI entry point. Kong for arg parsing. Commands: `new`, `show`, `list`, `update`, `delete`, `link`, `unlink`, `tree`, `ready`, `log`, `facets`, `prime`, `sync`, `setup`, `version`. All output is JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material. `tui` is a human-only command (read-only terminal UI) and is intentionally absent from `prime`.
 - `internal/tui/` — Read-only terminal UI (`things tui`). Bubble Tea root model with side-by-side tree + detail panels and 500ms watermark-based polling. Human-facing; agents should keep using the JSON CLI.
 - `internal/db/` — SQLite database layer. `sqlitemigration.Pool` for connection pooling and migrations. Query helpers (`Exec`, `Query`, `QueryRow`, `WithTx`) accept `*sqlite.Conn`. CRUD functions (`CreateThing`, `GetThing`, etc.) are free functions taking a connection. Migrations are embedded SQL files in `internal/db/migrations/`.
 - `internal/id/` — ULID generation. Lowercase, monotonic.

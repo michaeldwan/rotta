@@ -199,9 +199,9 @@ func wouldCycle(conn *sqlite.Conn, sourceID, targetID, edgeType string) (bool, e
 	found := false
 	err := QueryRow(conn, `
 		WITH RECURSIVE reachable(id) AS (
-		  SELECT target_id FROM edges WHERE source_id = ? AND type = ? AND deleted_at IS NULL
+		  SELECT target_id FROM edges_live WHERE source_id = ? AND type = ?
 		  UNION
-		  SELECT e.target_id FROM edges e JOIN reachable r ON e.source_id = r.id WHERE e.type = ? AND e.deleted_at IS NULL
+		  SELECT e.target_id FROM edges_live e JOIN reachable r ON e.source_id = r.id WHERE e.type = ?
 		)
 		SELECT 1 FROM reachable WHERE id = ? LIMIT 1`,
 		func(stmt *sqlite.Stmt) error {
@@ -236,8 +236,8 @@ func assignSeqIfAbsent(conn *sqlite.Conn, sourceID, parentID string) error {
 	maxSeq := 0
 	err = QueryRow(conn, `
 		SELECT COALESCE(MAX(CAST(p.value AS INTEGER)), 0) FROM properties p
-		JOIN edges e ON e.source_id = p.thing_id
-		WHERE e.target_id = ? AND e.type = 'child_of' AND e.deleted_at IS NULL AND p.key = 'seq' AND p.thing_id != ?`,
+		JOIN edges_live e ON e.source_id = p.thing_id
+		WHERE e.target_id = ? AND e.type = 'child_of' AND p.key = 'seq' AND p.thing_id != ?`,
 		func(stmt *sqlite.Stmt) error { maxSeq = stmt.ColumnInt(0); return nil },
 		parentID, sourceID,
 	)
@@ -283,10 +283,10 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 	             src.title, src.status,
 	             tgt.title, tgt.status,
 	             e.updated_at, e.updated_by
-	      FROM edges e
-	      JOIN things src ON src.id = e.source_id
-	      JOIN things tgt ON tgt.id = e.target_id
-	      WHERE (e.source_id IN (` + ph + `) OR e.target_id IN (` + ph + `)) AND e.deleted_at IS NULL
+	      FROM edges_live e
+	      JOIN things_live src ON src.id = e.source_id
+	      JOIN things_live tgt ON tgt.id = e.target_id
+	      WHERE (e.source_id IN (` + ph + `) OR e.target_id IN (` + ph + `))
 	      ORDER BY e.type, e.created_at`
 	return Query(conn, q, func(stmt *sqlite.Stmt) error {
 		etype := stmt.ColumnText(0)
@@ -328,10 +328,10 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	var things []Thing
 	err := Query(conn, `
 		SELECT `+thingColumnsT+`
-		FROM things t
-		JOIN edges e ON e.source_id = t.id
+		FROM things_live t
+		JOIN edges_live e ON e.source_id = t.id
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
-		WHERE e.target_id = ? AND e.type = 'child_of' AND e.deleted_at IS NULL`+seqOrderBy,
+		WHERE e.target_id = ? AND e.type = 'child_of'`+seqOrderBy,
 		func(stmt *sqlite.Stmt) error {
 			things = append(things, scanThing(stmt))
 			return nil
