@@ -177,26 +177,48 @@ var classTables = []classTable{
 	{"facets", []string{"key"}, tombstoneLWW, true, true},
 }
 
-// winPred is the "source wins over destination" LWW predicate: a later effective
-// timestamp, or an equal one broken by the lexically-larger updated_by.
-func (t classTable) winPred() string {
-	p := t.lww("src") + " > " + t.lww("dst")
+// classTableFor returns the descriptor for a synced table by name. The table
+// set is the static list above, so an unknown name is a programmer error.
+func classTableFor(name string) classTable {
+	for _, t := range classTables {
+		if t.name == name {
+			return t
+		}
+	}
+	panic("db: no classTable for " + name)
+}
+
+// winPred is the "src wins over dst" LWW predicate for two table aliases: a
+// later effective timestamp, or an equal one broken by the lexically-larger
+// updated_by. src/dst are SQL aliases — "src"/"dst" in the classifier,
+// "r"/"l" in the merge upserts — so the one rule serves both call sites.
+func (t classTable) winPred(src, dst string) string {
+	p := t.lww(src) + " > " + t.lww(dst)
 	if t.hasUpdatedBy {
-		p += " OR (" + t.lww("src") + " = " + t.lww("dst") + " AND src.updated_by > dst.updated_by)"
+		p += " OR (" + t.lww(src) + " = " + t.lww(dst) + " AND " + src + ".updated_by > " + dst + ".updated_by)"
 	}
 	return "(" + p + ")"
 }
 
+// upsertWinPred is the WHERE clause each merge upsert gates on: take the src row
+// when dst is absent (the LEFT JOIN left dst NULL), or when src wins the LWW. It
+// is winPred plus the absent-dst case the classifier scores separately as
+// "added" — same rule, the shape the INSERT…SELECT needs.
+func (t classTable) upsertWinPred(src, dst string) string {
+	return dst + "." + t.pk[0] + " IS NULL OR " + t.winPred(src, dst)
+}
+
 // kindCase is the CASE expression that labels a (src, dst) row pair as
-// added/updated/removed/unchanged. It mirrors the merge upserts' win rules so
+// added/updated/removed/unchanged. It shares winPred with the merge upserts so
 // the count is what the merge would actually do.
 func (t classTable) kindCase() string {
+	win := t.winPred("src", "dst")
 	var b strings.Builder
 	b.WriteString("CASE WHEN dst." + t.pk[0] + " IS NULL THEN 'added' ")
 	if t.tombstone {
-		b.WriteString("WHEN " + t.winPred() + " AND src.deleted_at IS NOT NULL THEN 'removed' ")
+		b.WriteString("WHEN " + win + " AND src.deleted_at IS NOT NULL THEN 'removed' ")
 	}
-	b.WriteString("WHEN " + t.winPred() + " THEN 'updated' ")
+	b.WriteString("WHEN " + win + " THEN 'updated' ")
 	b.WriteString("ELSE 'unchanged' END")
 	return b.String()
 }
@@ -310,16 +332,10 @@ func quoteLiteral(s string) string {
 
 // --- the merge upserts ---
 //
-// Each upsert applies the same LWW win rule the classifier counts, mutating
-// main from the ATTACH'd remote. The classifier already reported what these
-// will do, so the upserts no longer count — they only write.
-
-// thingsWinPredicate is the row-level LWW for things. l.* is the local row;
-// r.* is the remote row.
-const thingsWinPredicate = `
-  l.id IS NULL
-  OR r.updated_at > l.updated_at
-  OR (r.updated_at = l.updated_at AND r.updated_by > l.updated_by)`
+// Each upsert gates its WHERE on classTable.upsertWinPred — the same LWW rule
+// the classifier counts, in the upsert's r (remote) / l (local) aliases — then
+// mutates main from the ATTACH'd remote. The classifier already reported what
+// these will do, so the upserts no longer count; they only write.
 
 func upsertThings(conn *sqlite.Conn) error {
 	upsert := `
@@ -327,7 +343,7 @@ func upsertThings(conn *sqlite.Conn) error {
 		SELECT r.id, r.title, r.body, r.status, r.type, r.subtype, r.created_at, r.updated_at, r.updated_by, r.outcome, r.conditions
 		FROM remote.things r
 		LEFT JOIN main.things l ON l.id = r.id
-		WHERE ` + thingsWinPredicate + `
+		WHERE ` + classTableFor("things").upsertWinPred("r", "l") + `
 		ON CONFLICT(id) DO UPDATE SET
 		  title = excluded.title,
 		  body = excluded.body,
@@ -347,17 +363,12 @@ func upsertThings(conn *sqlite.Conn) error {
 
 func upsertProperties(conn *sqlite.Conn) error {
 	const join = "LEFT JOIN main.properties l ON l.thing_id = r.thing_id AND l.key = r.key"
-	const winPred = `
-	  l.thing_id IS NULL
-	  OR MAX(r.updated_at, COALESCE(r.deleted_at, 0)) > MAX(l.updated_at, COALESCE(l.deleted_at, 0))
-	  OR (MAX(r.updated_at, COALESCE(r.deleted_at, 0)) = MAX(l.updated_at, COALESCE(l.deleted_at, 0))
-	      AND r.updated_by > l.updated_by)`
 	upsert := `
 		INSERT INTO main.properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by)
 		SELECT r.thing_id, r.key, r.value, r.updated_at, r.updated_by, r.deleted_at, r.deleted_by
 		FROM remote.properties r
 		` + join + `
-		WHERE ` + winPred + `
+		WHERE ` + classTableFor("properties").upsertWinPred("r", "l") + `
 		ON CONFLICT(thing_id, key) DO UPDATE SET
 		  value = excluded.value,
 		  updated_at = excluded.updated_at,
@@ -372,11 +383,6 @@ func upsertProperties(conn *sqlite.Conn) error {
 
 func upsertEdges(conn *sqlite.Conn) error {
 	const join = "LEFT JOIN main.edges l ON l.source_id = r.source_id AND l.target_id = r.target_id AND l.type = r.type"
-	const winPred = `
-	  l.source_id IS NULL
-	  OR MAX(r.updated_at, COALESCE(r.deleted_at, 0)) > MAX(l.updated_at, COALESCE(l.deleted_at, 0))
-	  OR (MAX(r.updated_at, COALESCE(r.deleted_at, 0)) = MAX(l.updated_at, COALESCE(l.deleted_at, 0))
-	      AND r.updated_by > l.updated_by)`
 	upsert := `
 		INSERT INTO main.edges (source_id, target_id, type, reason, created_at, created_by,
 		                        updated_at, updated_by, deleted_at, deleted_by)
@@ -384,7 +390,7 @@ func upsertEdges(conn *sqlite.Conn) error {
 		       r.updated_at, r.updated_by, r.deleted_at, r.deleted_by
 		FROM remote.edges r
 		` + join + `
-		WHERE ` + winPred + `
+		WHERE ` + classTableFor("edges").upsertWinPred("r", "l") + `
 		ON CONFLICT(source_id, target_id, type) DO UPDATE SET
 		  reason = excluded.reason,
 		  updated_at = excluded.updated_at,
@@ -406,17 +412,12 @@ func upsertEdges(conn *sqlite.Conn) error {
 // live comment has deleted_at NULL and updated_at == created_at.
 func upsertComments(conn *sqlite.Conn) error {
 	const join = "LEFT JOIN main.comments l ON l.id = r.id"
-	const winPred = `
-	  l.id IS NULL
-	  OR MAX(r.updated_at, COALESCE(r.deleted_at, 0)) > MAX(l.updated_at, COALESCE(l.deleted_at, 0))
-	  OR (MAX(r.updated_at, COALESCE(r.deleted_at, 0)) = MAX(l.updated_at, COALESCE(l.deleted_at, 0))
-	      AND r.updated_by > l.updated_by)`
 	upsert := `
 		INSERT INTO main.comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at)
 		SELECT r.id, r.thing_id, r.title, r.body, r.scope, r.created_at, r.created_by, r.session, r.updated_at, r.updated_by, r.deleted_at
 		FROM remote.comments r
 		` + join + `
-		WHERE ` + winPred + `
+		WHERE ` + classTableFor("comments").upsertWinPred("r", "l") + `
 		ON CONFLICT(id) DO UPDATE SET
 		  thing_id = excluded.thing_id,
 		  title = excluded.title,
@@ -456,17 +457,12 @@ func insertChanges(conn *sqlite.Conn) error {
 // properties: max(updated_at, deleted_at), actor tiebreak.
 func upsertFacets(conn *sqlite.Conn) error {
 	const join = "LEFT JOIN main.facets l ON l.key = r.key"
-	const winPred = `
-	  l.key IS NULL
-	  OR MAX(r.updated_at, COALESCE(r.deleted_at, 0)) > MAX(l.updated_at, COALESCE(l.deleted_at, 0))
-	  OR (MAX(r.updated_at, COALESCE(r.deleted_at, 0)) = MAX(l.updated_at, COALESCE(l.deleted_at, 0))
-	      AND r.updated_by > l.updated_by)`
 	upsert := `
 		INSERT INTO main.facets (key, multi_value, auto_populate, created_at, updated_at, updated_by, deleted_at, deleted_by)
 		SELECT r.key, r.multi_value, r.auto_populate, r.created_at, r.updated_at, r.updated_by, r.deleted_at, r.deleted_by
 		FROM remote.facets r
 		` + join + `
-		WHERE ` + winPred + `
+		WHERE ` + classTableFor("facets").upsertWinPred("r", "l") + `
 		ON CONFLICT(key) DO UPDATE SET
 		  multi_value   = excluded.multi_value,
 		  auto_populate = excluded.auto_populate,
