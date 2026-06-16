@@ -15,6 +15,12 @@ type Styles struct {
 	PanelBorder lipgloss.Style
 	Separator   lipgloss.Style
 
+	// Header is the full-width top bar: project/scope on the left, filter state
+	// and key hints filling the rest. Reversed so it reads as chrome distinct
+	// from the panes below it.
+	Header      lipgloss.Style
+	HeaderScope lipgloss.Style
+
 	// Row presentation.
 	SelectedRow lipgloss.Style
 	Title       lipgloss.Style
@@ -39,6 +45,11 @@ func DefaultStyles() Styles {
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(lipgloss.AdaptiveColor{Light: "240", Dark: "238"}),
 		Separator: dim,
+
+		Header: lipgloss.NewStyle().
+			Background(lipgloss.AdaptiveColor{Light: "252", Dark: "236"}).
+			Foreground(lipgloss.AdaptiveColor{Light: "236", Dark: "252"}),
+		HeaderScope: lipgloss.NewStyle().Bold(true),
 
 		SelectedRow: lipgloss.NewStyle().Reverse(true).Bold(true),
 		Title:       lipgloss.NewStyle().Bold(true),

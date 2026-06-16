@@ -1,0 +1,81 @@
+package tui
+
+import (
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+// allProjectsScope is the scope label shown when the view is not filtered to a
+// single project. LoadForest loads every project's things, so this is the
+// honest default — the header must not claim a single-project scope the data
+// doesn't reflect.
+const allProjectsScope = "all projects"
+
+// header renders the full-width top chrome: the project/scope on the left and
+// the active filter state plus key hints filling the rest. It is the home for
+// global, always-visible state, replacing the old bottom status bar.
+//
+// scopeLabel is the project the CLI would resolve from cwd/config/git remote;
+// it's shown as context. The view itself is all projects (LoadForest is
+// unscoped), so the scope segment always reads "all projects" — the project is
+// labeled as where you are, not as a filter that's applied.
+func header(s Styles, k KeyMap, width int, scopeLabel string, showAll bool) string {
+	if width < 1 {
+		width = 1
+	}
+
+	// Left holds the always-relevant state — project/scope and the active filter
+	// — so it stays visible first. Hints fill the rest and are the first to clip
+	// on a narrow terminal.
+	left := scopeSegment(s, scopeLabel) + "  ·  " + s.Dim.Render(filterState(showAll))
+	right := s.Dim.Render(keyHints(k))
+
+	gap := width - lipgloss.Width(left) - lipgloss.Width(right)
+	var line string
+	if gap >= 1 {
+		line = left + strings.Repeat(" ", gap) + right
+	} else {
+		// Too narrow for both: lay them adjacent and let the whole line clip to
+		// width below, so the left state survives and the hints truncate.
+		line = left + "  " + right
+	}
+	// MaxWidth clips to one physical line; Width pads to the full terminal width
+	// so the bar's background spans edge to edge.
+	clipped := lipgloss.NewStyle().MaxWidth(width).Render(line)
+	return s.Header.Width(width).Render(clipped)
+}
+
+// scopeSegment renders the left segment: the resolved project (when one
+// resolves) as context, then the scope actually in view. When no project
+// resolves, only the scope is shown.
+func scopeSegment(s Styles, scopeLabel string) string {
+	scope := "scope: " + s.HeaderScope.Render(allProjectsScope)
+	if scopeLabel == "" {
+		return scope
+	}
+	return "project: " + s.HeaderScope.Render(scopeLabel) + "  ·  " + scope
+}
+
+// filterState describes the active default filter in plain terms, flipping with
+// the show-all toggle.
+func filterState(showAll bool) string {
+	if showAll {
+		return "showing: all"
+	}
+	return "showing: active+planned · hidden: done/canceled"
+}
+
+// keyHints joins the keymap's short-help bindings into a single hint string, so
+// the header tracks the real bindings instead of a hardcoded copy that drifts.
+func keyHints(k KeyMap) string {
+	var parts []string
+	for _, b := range k.ShortHelp() {
+		h := b.Help()
+		if h.Key == "" {
+			continue
+		}
+		parts = append(parts, h.Key+" "+h.Desc)
+	}
+	return strings.Join(parts, "  ")
+}

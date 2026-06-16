@@ -108,6 +108,10 @@ func (p TreePanel) SelectedProgress() (done, total int, hasChildren bool) {
 	return 0, 0, false
 }
 
+// ShowAll reports whether the default done/canceled filter is off (all rows
+// shown). The header reads this to describe the active filter state.
+func (p TreePanel) ShowAll() bool { return p.showAll }
+
 // Finding reports whether the find overlay is open. app.go consults this so a
 // single-rune "q" feeds the query rather than quitting the app.
 func (p TreePanel) Finding() bool { return p.finding }

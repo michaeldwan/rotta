@@ -72,7 +72,7 @@ func DefaultKeyMap() KeyMap {
 	}
 }
 
-// ShortHelp returns the bindings shown in the always-visible status bar.
+// ShortHelp returns the bindings shown in the always-visible header bar.
 func (k KeyMap) ShortHelp() []key.Binding {
 	return []key.Binding{k.Up, k.Down, k.Expand, k.Collapse, k.ToggleAll, k.Find, k.Help, k.Quit}
 }

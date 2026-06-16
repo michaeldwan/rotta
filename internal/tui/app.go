@@ -43,18 +43,25 @@ type Model struct {
 	err       error
 	styles    Styles
 	keys      KeyMap
+	// scopeLabel is the project the CLI resolves from cwd/config/git remote,
+	// shown in the header as context. It does not filter the view — LoadForest
+	// loads every project — so the header labels the in-view scope separately.
+	scopeLabel string
 }
 
-func New(ctx context.Context, database *db.DB) Model {
+// New builds the root model. scopeLabel is the resolved project shown in the
+// header for context; pass "" when no project resolves.
+func New(ctx context.Context, database *db.DB, scopeLabel string) Model {
 	styles := DefaultStyles()
 	keys := DefaultKeyMap()
 	return Model{
-		ctx:      ctx,
-		database: database,
-		tree:     NewTreePanel(styles, keys),
-		detail:   NewDetailPanelWithKeys(styles, keys),
-		styles:   styles,
-		keys:     keys,
+		ctx:        ctx,
+		database:   database,
+		tree:       NewTreePanel(styles, keys),
+		detail:     NewDetailPanelWithKeys(styles, keys),
+		styles:     styles,
+		keys:       keys,
+		scopeLabel: scopeLabel,
 	}
 }
 
@@ -231,6 +238,8 @@ func (m Model) leftWidth() int {
 	return w
 }
 
+// contentHeight is the height left for the tree/detail panes after the
+// full-width header (1 line) is subtracted, so the panes fit within the window.
 func (m Model) contentHeight() int {
 	h := m.height - 1
 	if h < 1 {
@@ -257,6 +266,6 @@ func (m Model) View() string {
 		leftStyle.Render(m.tree.View()),
 		rightStyle.Render(m.detail.View()),
 	)
-	statusBar := m.styles.Dim.Render("j/k move  enter/l expand  h collapse  ctrl+d/ctrl+u scroll  a show done/canceled  / find  q quit  ? help")
-	return lipgloss.JoinVertical(lipgloss.Left, body, statusBar)
+	head := header(m.styles, m.keys, m.width, m.scopeLabel, m.tree.ShowAll())
+	return lipgloss.JoinVertical(lipgloss.Left, head, body)
 }
