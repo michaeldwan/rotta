@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
@@ -46,6 +47,12 @@ type TreePanel struct {
 	// showAll flips the default filter off, revealing done/canceled rows.
 	// Toggled by the ToggleAll key.
 	showAll bool
+	// finding is true while the find overlay is open; find holds its text input.
+	// query mirrors find.Value() and drives fuzzy title filtering, composing on
+	// top of the showAll filter. Esc clears query and closes the overlay.
+	finding bool
+	find    textinput.Model
+	query   string
 	width   int
 	height  int
 	styles  Styles
@@ -53,7 +60,10 @@ type TreePanel struct {
 }
 
 func NewTreePanel(styles Styles, keys KeyMap) TreePanel {
-	return TreePanel{collapsed: map[string]bool{}, styles: styles, keys: keys}
+	ti := textinput.New()
+	ti.Prompt = "/"
+	ti.Placeholder = "fuzzy title…"
+	return TreePanel{collapsed: map[string]bool{}, find: ti, styles: styles, keys: keys}
 }
 
 func (p *TreePanel) SetSize(width, height int) {
@@ -85,12 +95,28 @@ func (p *TreePanel) snapCursorToVisible() {
 
 func (p TreePanel) SelectedID() string { return p.cursorID }
 
+// Finding reports whether the find overlay is open. app.go consults this so a
+// single-rune "q" feeds the query rather than quitting the app.
+func (p TreePanel) Finding() bool { return p.finding }
+
 // Update handles key input. Returns a SelectionChangedMsg when the cursor
 // moves to a different thing.
 func (p TreePanel) Update(msg tea.Msg) (TreePanel, tea.Cmd) {
 	keyMsg, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return p, nil
+	}
+	// While the find overlay is open, keystrokes feed the text input rather than
+	// driving the tree, so the user can type a query containing j/k/h/a/etc. Esc
+	// clears the query and closes the overlay; everything else edits the query
+	// and re-filters live.
+	if p.finding {
+		return p.updateFinding(keyMsg)
+	}
+	if key.Matches(keyMsg, p.keys.Find) {
+		p.finding = true
+		cmd := p.find.Focus()
+		return p, cmd
 	}
 	prev := p.cursorID
 	switch {
@@ -117,17 +143,60 @@ func (p TreePanel) Update(msg tea.Msg) (TreePanel, tea.Cmd) {
 	return p, nil
 }
 
+// updateFinding handles key input while the find overlay is open. Esc clears
+// the query and closes the overlay; every other key edits the query, after
+// which the tree rebuilds against the new fuzzy filter and the cursor snaps to
+// a still-visible row. A cursor move emits a SelectionChangedMsg.
+func (p TreePanel) updateFinding(keyMsg tea.KeyMsg) (TreePanel, tea.Cmd) {
+	if key.Matches(keyMsg, p.keys.ClearFind) {
+		p.finding = false
+		p.find.Reset()
+		p.find.Blur()
+		p.query = ""
+		prev := p.cursorID
+		p.rebuild()
+		p.snapCursorToVisible()
+		return p, p.selectionChanged(prev)
+	}
+	prev := p.cursorID
+	var cmd tea.Cmd
+	p.find, cmd = p.find.Update(keyMsg)
+	if v := p.find.Value(); v != p.query {
+		p.query = v
+		p.rebuild()
+		p.snapCursorToVisible()
+	}
+	return p, tea.Batch(cmd, p.selectionChanged(prev))
+}
+
+// selectionChanged returns a SelectionChangedMsg command when the cursor moved
+// off prev, else nil.
+func (p TreePanel) selectionChanged(prev string) tea.Cmd {
+	if p.cursorID == prev {
+		return nil
+	}
+	id := p.cursorID
+	return func() tea.Msg { return SelectionChangedMsg{ID: id} }
+}
+
 func (p TreePanel) View() string {
-	rendered := p.renderRows()
+	if p.finding {
+		// The find overlay occupies the top line, so the rows get one less to
+		// keep the whole panel at exactly p.height lines.
+		rows := p.renderRows(p.height - 1)
+		body := lipgloss.JoinVertical(lipgloss.Left, p.find.View(), rows)
+		return p.padToHeight(body)
+	}
+	rendered := p.renderRows(p.height)
 	return p.padToHeight(rendered)
 }
 
-func (p TreePanel) renderRows() string {
+func (p TreePanel) renderRows(height int) string {
 	if len(p.rows) == 0 {
 		return p.styles.Dim.Render("(no things)")
 	}
 	cursorIdx := p.cursorIndex()
-	first, last := visibleWindow(cursorIdx, len(p.rows), p.height)
+	first, last := visibleWindow(cursorIdx, len(p.rows), height)
 	var b strings.Builder
 	for i := first; i < last; i++ {
 		row := p.renderRow(p.rows[i])
@@ -223,22 +292,31 @@ func (p *TreePanel) appendNode(n *db.TreeNode, depth int) (done, total int) {
 }
 
 // nodeVisible reports whether n's own row should render under the active
-// filter. With showAll on, everything shows. Otherwise done/canceled nodes are
-// hidden — but a hidden-status node is kept if any descendant is visible, so an
-// active task under a done plan still appears beneath its group.
+// filters. Two filters compose: the showAll filter hides done/canceled rows
+// unless showAll is on, and the find query fuzzy-matches on title. A node shows
+// when it passes both on its own merit, or when any descendant does — so a
+// matching child keeps its ancestor chain visible and a hidden-status ancestor
+// is kept structurally for a visible descendant beneath it.
 func (p *TreePanel) nodeVisible(n *db.TreeNode) bool {
-	if p.showAll {
-		return true
-	}
-	if !hiddenStatus(n.Thing) {
+	if p.nodeMatches(n) {
 		return true
 	}
 	return p.hasVisibleDescendant(n)
 }
 
+// nodeMatches reports whether n passes both filters on its own merit, ignoring
+// descendants: it isn't hidden by the showAll filter and its title fuzzy-matches
+// the find query. An empty query matches every title.
+func (p *TreePanel) nodeMatches(n *db.TreeNode) bool {
+	if !p.showAll && hiddenStatus(n.Thing) {
+		return false
+	}
+	return fuzzyMatch(p.query, n.Thing.Title)
+}
+
 func (p *TreePanel) hasVisibleDescendant(n *db.TreeNode) bool {
 	for _, c := range n.Children {
-		if !hiddenStatus(c.Thing) {
+		if p.nodeMatches(c) {
 			return true
 		}
 		if p.hasVisibleDescendant(c) {
@@ -520,6 +598,24 @@ func visibleWindow(cursor, total, height int) (int, int) {
 		first = last - height
 	}
 	return first, last
+}
+
+// fuzzyMatch reports whether query is a case-insensitive subsequence of title:
+// every query rune appears in title in order, not necessarily contiguously. An
+// empty query matches everything (the find overlay is inert until typed into).
+func fuzzyMatch(query, title string) bool {
+	if query == "" {
+		return true
+	}
+	q := []rune(strings.ToLower(query))
+	t := []rune(strings.ToLower(title))
+	qi := 0
+	for _, r := range t {
+		if qi < len(q) && r == q[qi] {
+			qi++
+		}
+	}
+	return qi == len(q)
 }
 
 func propString(t db.Thing, k string) string {

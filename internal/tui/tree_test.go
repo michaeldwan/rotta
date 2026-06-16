@@ -422,6 +422,96 @@ func TestTreeToggleSnapsCursorOffHiddenRow(t *testing.T) {
 	assert.Equal(t, "act", p.SelectedID(), "cursor snapped to a visible row")
 }
 
+func TestFuzzyMatch(t *testing.T) {
+	// Subsequence, case-insensitive; empty query matches everything.
+	assert.True(t, fuzzyMatch("", "anything"), "empty query matches")
+	assert.True(t, fuzzyMatch("ftf", "fuzzy title find"), "subsequence across words")
+	assert.True(t, fuzzyMatch("TITLE", "fuzzy title find"), "case-insensitive")
+	assert.True(t, fuzzyMatch("find", "fuzzy title find"), "contiguous tail")
+	assert.False(t, fuzzyMatch("xyz", "fuzzy title find"), "non-subsequence rejected")
+	assert.False(t, fuzzyMatch("dnif", "fuzzy title find"), "out-of-order rejected")
+}
+
+// typeFind opens the find overlay (via "/") then sends each rune of query.
+func typeFind(p TreePanel, query string) TreePanel {
+	p, _ = p.Update(keypress("/"))
+	for _, r := range query {
+		p, _ = p.Update(keypress(string(r)))
+	}
+	return p
+}
+
+func TestTreeFindFiltersByTitle(t *testing.T) {
+	forest := []*db.TreeNode{
+		mkNode("a", "alpha"),
+		mkNode("b", "bravo"),
+		mkNode("c", "charlie"),
+	}
+	p := newTree(t, forest)
+	p = typeFind(p, "brv")
+	assert.Equal(t, []string{"b"}, rowIDs(p), "only the fuzzy-matching title remains")
+}
+
+func TestTreeFindKeepsAncestorsOfMatch(t *testing.T) {
+	// A deep leaf matches; its parent and grandparent stay visible as ancestors
+	// even though their own titles don't match the query.
+	leaf := mkNode("leaf", "needle")
+	mid := mkNode("mid", "Mid", leaf)
+	root := mkNode("root", "Root", mid)
+	p := newTree(t, []*db.TreeNode{root})
+	p = typeFind(p, "needle")
+	assert.Equal(t, []string{"root", "mid", "leaf"}, rowIDs(p),
+		"ancestor chain of a match stays visible")
+}
+
+func TestTreeFindEscClears(t *testing.T) {
+	forest := []*db.TreeNode{
+		mkNode("a", "alpha"),
+		mkNode("b", "bravo"),
+	}
+	p := newTree(t, forest)
+	p = typeFind(p, "alpha")
+	require.Equal(t, []string{"a"}, rowIDs(p), "setup: filtered to alpha")
+	require.True(t, p.Finding(), "setup: overlay open")
+	p, _ = p.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	assert.False(t, p.Finding(), "esc closes the overlay")
+	assert.ElementsMatch(t, []string{"a", "b"}, rowIDs(p), "esc clears the filter")
+}
+
+func TestTreeFindComposesWithShowDoneToggle(t *testing.T) {
+	// "alpha" matches both a live and a done row. By default the done row is
+	// hidden; toggling show-all reveals it while the find query still applies.
+	forest := []*db.TreeNode{
+		withStatus(mkNode("live", "alpha live"), "active"),
+		withStatus(mkNode("dead", "alpha done"), "done"),
+		withStatus(mkNode("other", "bravo"), "active"),
+	}
+	p := newTree(t, forest)
+	p = typeFind(p, "alpha")
+	assert.Equal(t, []string{"live"}, rowIDs(p),
+		"find composes with default filter: done match hidden")
+	// Clear find, toggle show-all, then re-run the query: the done match now
+	// appears. (While the overlay is open, "a" is a query rune, not the toggle.)
+	p, _ = p.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	p, _ = p.Update(keypress("a")) // show-all on
+	p = typeFind(p, "alpha")
+	assert.ElementsMatch(t, []string{"live", "dead"}, rowIDs(p),
+		"show-all reveals the done match, find still excludes bravo")
+}
+
+func TestTreeFindConsumesNavKeysAsQuery(t *testing.T) {
+	// While the overlay is open, j/k/h/a feed the query rather than driving the
+	// tree. A title made of those letters must still be reachable.
+	forest := []*db.TreeNode{
+		mkNode("a", "jkha"),
+		mkNode("b", "other"),
+	}
+	p := newTree(t, forest)
+	p = typeFind(p, "jkha")
+	assert.Equal(t, "jkha", p.find.Value(), "nav keys typed into the query")
+	assert.Equal(t, []string{"a"}, rowIDs(p), "query filters to the matching title")
+}
+
 func TestTreeEmitsSelectionChanged(t *testing.T) {
 	forest := []*db.TreeNode{
 		mkNode("a", "A"), mkNode("b", "B"),

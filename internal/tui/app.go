@@ -100,10 +100,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		// App-level keys first; tree gets everything else.
+		// App-level keys first; tree gets everything else. While the tree's find
+		// overlay is open, the single-rune "q" must reach the text input instead
+		// of quitting — only ctrl+c quits unconditionally.
 		switch msg.String() {
-		case "q", "ctrl+c":
+		case "ctrl+c":
 			return m, tea.Quit
+		case "q":
+			if !m.tree.Finding() {
+				return m, tea.Quit
+			}
 		}
 		var cmd tea.Cmd
 		m.tree, cmd = m.tree.Update(msg)
@@ -204,6 +210,6 @@ func (m Model) View() string {
 		leftStyle.Render(m.tree.View()),
 		rightStyle.Render(m.detail.View()),
 	)
-	statusBar := m.styles.Dim.Render("j/k move  enter/l expand  h collapse  a show done/canceled  q quit  ? help")
+	statusBar := m.styles.Dim.Render("j/k move  enter/l expand  h collapse  a show done/canceled  / find  q quit  ? help")
 	return lipgloss.JoinVertical(lipgloss.Left, body, statusBar)
 }

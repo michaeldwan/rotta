@@ -11,6 +11,8 @@ type KeyMap struct {
 	Expand    key.Binding
 	Collapse  key.Binding
 	ToggleAll key.Binding
+	Find      key.Binding
+	ClearFind key.Binding
 	Help      key.Binding
 	Quit      key.Binding
 }
@@ -38,6 +40,14 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("a"),
 			key.WithHelp("a", "show done/canceled"),
 		),
+		Find: key.NewBinding(
+			key.WithKeys("/"),
+			key.WithHelp("/", "find by title"),
+		),
+		ClearFind: key.NewBinding(
+			key.WithKeys("esc"),
+			key.WithHelp("esc", "clear find"),
+		),
 		Help: key.NewBinding(
 			key.WithKeys("?"),
 			key.WithHelp("?", "help"),
@@ -51,5 +61,5 @@ func DefaultKeyMap() KeyMap {
 
 // ShortHelp returns the bindings shown in the always-visible status bar.
 func (k KeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Expand, k.Collapse, k.ToggleAll, k.Help, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.Expand, k.Collapse, k.ToggleAll, k.Find, k.Help, k.Quit}
 }
