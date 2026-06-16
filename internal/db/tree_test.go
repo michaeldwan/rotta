@@ -94,6 +94,27 @@ func TestListRootThingsAttachesProperties(t *testing.T) {
 	assert.Equal(t, `"spine"`, string(roots[0].Properties["area"]), "area = %s", roots[0].Properties["area"])
 }
 
+func TestLoadForestDerivesEffectiveStatus(t *testing.T) {
+	_, conn := connForTest(t)
+	// mkThing makes a planned thing with an outcome. The parent then has one open
+	// planned child via child_of, so it derives to blocked (unfinished
+	// decomposition); the leaf child derives to ready.
+	parent := mkThing(t, conn, "parent")
+	child := mkThing(t, conn, "child")
+	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err, "link child_of")
+
+	forest, err := LoadForest(conn)
+	require.NoError(t, err, "LoadForest")
+	require.Len(t, forest, 1, "got %d roots", len(forest))
+
+	root := forest[0]
+	require.Equal(t, parent.ID, root.Thing.ID, "root is parent")
+	assert.Equal(t, EffectiveStatusBlocked, root.Thing.EffectiveStatus, "parent with open child is blocked")
+	require.Len(t, root.Children, 1, "parent has one child")
+	assert.Equal(t, EffectiveStatusReady, root.Children[0].Thing.EffectiveStatus, "leaf child is ready")
+}
+
 func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[string]string) Thing {
 	t.Helper()
 	p := map[string]json.RawMessage{}

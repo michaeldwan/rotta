@@ -323,7 +323,8 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 
 // GetChildren returns things with `child_of` edge → parentID, ordered by
 // the `seq` property ascending (missing or non-numeric seq sorts last),
-// then by created_at.
+// then by created_at. Properties and edges are attached, so callers can
+// derive effective_status from the loaded edges without another query.
 func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	var things []Thing
 	err := Query(conn, `
@@ -341,6 +342,9 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 		return nil, fmt.Errorf("get children: %w", err)
 	}
 	if err := attachPropertiesBulk(conn, things); err != nil {
+		return nil, err
+	}
+	if err := attachEdgesBulk(conn, things); err != nil {
 		return nil, err
 	}
 	return things, nil

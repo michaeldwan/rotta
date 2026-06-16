@@ -54,6 +54,11 @@ func LoadForest(conn *sqlite.Conn) ([]*TreeNode, error) {
 }
 
 func loadSubtree(conn *sqlite.Conn, t Thing) (*TreeNode, error) {
+	// ListRootThings (for roots) and GetChildren (for descendants) both attach
+	// incoming edges with neighbor status, which is everything
+	// derivationFromEdges needs. Deriving here keeps the forest self-describing
+	// without a per-node round-trip.
+	t.EffectiveStatus = deriveEffectiveStatus(t, derivationFromEdges(t))
 	node := &TreeNode{Thing: t}
 	children, err := GetChildren(conn, t.ID)
 	if err != nil {

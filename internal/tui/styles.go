@@ -3,6 +3,8 @@ package tui
 import (
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/michaeldwan/things/internal/db"
 )
 
 // Styles is the central palette and component-style registry for the TUI.
@@ -44,12 +46,18 @@ func DefaultStyles() Styles {
 		ID:          dim,
 
 		statusByName: map[string]lipgloss.Style{
+			// Raw statuses (also the effective_status mirrors).
 			"observed":  lipgloss.NewStyle().Faint(true),                      // dim — captured, no commitment
 			"planned":   lipgloss.NewStyle(),                                  // default
 			"active":    lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green
 			"submitted": lipgloss.NewStyle().Foreground(lipgloss.Color("14")), // cyan — awaiting confirmation
 			"done":      lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green
 			"canceled":  lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Faint(true),
+			// Derived effective_status values.
+			db.EffectiveStatusReady:        lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green — pickable
+			db.EffectiveStatusBlocked:      lipgloss.NewStyle().Foreground(lipgloss.Color("9")),  // red — held open
+			db.EffectiveStatusDoneEligible: lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — human lands it
+			db.EffectiveStatusAddressed:    lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green — evidence closed
 		},
 		priorityByName: map[string]lipgloss.Style{
 			"critical": lipgloss.NewStyle().Foreground(lipgloss.Color("9")),  // red
@@ -75,27 +83,6 @@ func (s Styles) Priority(name string) lipgloss.Style {
 		return st
 	}
 	return lipgloss.NewStyle()
-}
-
-// StatusIcon returns the single-character glyph for a status. Unknown statuses
-// render as a placeholder; valid set today is
-// observed/planned/active/submitted/done/canceled.
-func StatusIcon(name string) string {
-	switch name {
-	case "active":
-		return "●"
-	case "observed":
-		return "·"
-	case "planned":
-		return "○"
-	case "submitted":
-		return "◐"
-	case "done":
-		return "✓"
-	case "canceled":
-		return "✗"
-	}
-	return "·"
 }
 
 // NewMarkdownRenderer builds a Glamour renderer constrained to the given

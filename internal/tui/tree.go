@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -24,6 +25,10 @@ type treeRow struct {
 	depth       int
 	hasChildren bool
 	expanded    bool
+	// doneDesc/totalDesc count the row's child_of descendants for the plan
+	// progress rollup ("N/M done"). Only meaningful when hasChildren.
+	doneDesc  int
+	totalDesc int
 }
 
 // TreePanel is the left pane. It owns expand/collapse state by ID so the
@@ -137,20 +142,54 @@ func (p *TreePanel) rebuild() {
 	}
 }
 
-func (p *TreePanel) appendNode(n *db.TreeNode, depth int) {
+// appendNode appends n's row (and its visible descendants') and returns n's
+// subtree progress: the count of child_of descendants and how many are status
+// "done", for the plan rollup. Descendants are counted whether or not the node
+// is expanded, but only expanded nodes' rows are appended. Counting folds into
+// this single traversal so the rollup costs nothing beyond building the rows.
+func (p *TreePanel) appendNode(n *db.TreeNode, depth int) (done, total int) {
 	hasChildren := len(n.Children) > 0
 	expanded := hasChildren && !p.collapsed[n.Thing.ID]
+	rowIdx := len(p.rows)
 	p.rows = append(p.rows, treeRow{
 		thing:       n.Thing,
 		depth:       depth,
 		hasChildren: hasChildren,
 		expanded:    expanded,
 	})
-	if expanded {
-		for _, c := range n.Children {
-			p.appendNode(c, depth+1)
+	for _, c := range n.Children {
+		total++
+		if c.Thing.Status == "done" {
+			done++
 		}
+		var cDone, cTotal int
+		if expanded {
+			cDone, cTotal = p.appendNode(c, depth+1)
+		} else {
+			cDone, cTotal = subtreeProgress(c)
+		}
+		done += cDone
+		total += cTotal
 	}
+	p.rows[rowIdx].doneDesc = done
+	p.rows[rowIdx].totalDesc = total
+	return done, total
+}
+
+// subtreeProgress counts a collapsed node's child_of descendants and how many
+// are status "done", without appending rows. appendNode handles the expanded
+// case inline so it visits each node only once.
+func subtreeProgress(n *db.TreeNode) (done, total int) {
+	for _, c := range n.Children {
+		total++
+		if c.Thing.Status == "done" {
+			done++
+		}
+		cDone, cTotal := subtreeProgress(c)
+		done += cDone
+		total += cTotal
+	}
+	return done, total
 }
 
 func (p *TreePanel) cursorIndex() int {
@@ -222,23 +261,85 @@ func (p *TreePanel) collapseOrAscend() {
 	}
 }
 
+// Column widths for the aligned tree row: STATUS · TITLE · PRIORITY · AREA.
+// TITLE flexes to fill the remaining width; the rest are fixed so the rails
+// line up across rows.
+const (
+	priorityColWidth = 8
+	areaColWidth     = 10
+	colGap           = "  "
+)
+
+// statusColWidth fits the longest word the STATUS column can show.
+// db.EffectiveStatuses() is the full set rendered there (the four derived
+// names plus the raw statuses they fall back to), so widening that enum widens
+// the column automatically.
+var statusColWidth = maxStatusWidth()
+
+func maxStatusWidth() int {
+	w := 0
+	for _, s := range db.EffectiveStatuses() {
+		w = max(w, len(s))
+	}
+	return w
+}
+
 func (p TreePanel) renderRow(r treeRow) string {
 	indent := strings.Repeat(" ", r.depth*indentPerLevel)
-	icon := p.styles.Status(r.thing.Status).Render(StatusIcon(r.thing.Status))
-	id := r.thing.ID
-	if len(id) > 10 {
-		id = id[:10]
+
+	// STATUS column: effective_status as a colored word, falling back to raw
+	// status if the derivation didn't run.
+	status := r.thing.EffectiveStatus
+	if status == "" {
+		status = r.thing.Status
 	}
-	priority := propString(r.thing, "priority")
-	priRendered := ""
-	if priority != "" {
-		priRendered = "  " + p.styles.Priority(priority).Render(priority)
+	statusCol := padCol(p.styles.Status(status).Render(status), statusColWidth)
+
+	// PRIORITY / AREA right-rail facets: dim "—" when unset.
+	priorityCol := padCol(p.facet(propString(r.thing, "priority"), p.styles.Priority), priorityColWidth)
+	areaCol := padCol(p.facet(propString(r.thing, "area"), nil), areaColWidth)
+
+	// TITLE column flexes to the remaining width. Plans carry an N/M-done rollup.
+	title := indent + r.thing.Title
+	if r.hasChildren {
+		title += " " + p.styles.Dim.Render(progressRollup(r.doneDesc, r.totalDesc))
 	}
-	line := indent + icon + " " + r.thing.Title +
-		"  " + p.styles.ID.Render(id) +
-		"  " + p.styles.Dim.Render(r.thing.Status) +
-		priRendered
-	return lipgloss.NewStyle().MaxWidth(p.width).Render(line)
+	fixed := statusColWidth + priorityColWidth + areaColWidth + 3*len(colGap)
+	titleWidth := max(p.width-fixed, 1)
+	titleCol := padCol(title, titleWidth)
+
+	row := statusCol + colGap + titleCol + colGap + priorityCol + colGap + areaCol
+	// On a narrow panel the fixed columns alone exceed p.width; clip to one
+	// physical line so the row never wraps, which would break the viewport's
+	// one-line-per-row invariant.
+	return lipgloss.NewStyle().MaxWidth(p.width).Render(row)
+}
+
+// padCol fits content to exactly width display cells on a single line: it
+// truncates over-length content (MaxWidth, which clips to one line) and pads
+// shorter content (Width). Using Width alone would wrap over-length content
+// onto extra physical lines, which breaks both column alignment and the
+// one-line-per-row invariant the tree viewport depends on.
+func padCol(content string, width int) string {
+	truncated := lipgloss.NewStyle().MaxWidth(width).Render(content)
+	return lipgloss.NewStyle().Width(width).Render(truncated)
+}
+
+// facet renders a right-rail facet value, styling it via style(value) when a
+// styler is given, or dim "—" when the value is unset.
+func (p TreePanel) facet(value string, style func(string) lipgloss.Style) string {
+	if value == "" {
+		return p.styles.Dim.Render("—")
+	}
+	if style != nil {
+		return style(value).Render(value)
+	}
+	return value
+}
+
+// progressRollup formats a plan's descendant progress as "N/M done".
+func progressRollup(done, total int) string {
+	return fmt.Sprintf("%d/%d done", done, total)
 }
 
 // visibleWindow returns [first, last) keeping the cursor in view.
