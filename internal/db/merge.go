@@ -165,28 +165,18 @@ func tombstoneLWW(a string) string {
 	return "MAX(" + a + ".updated_at, COALESCE(" + a + ".deleted_at, 0))"
 }
 
-// classTables is the per-table classifier configuration, in the same order as
-// the wire format. changes is append-only: its lww is the immutable created_at
-// and it has no updated_by, so the comparison only ever yields added/unchanged.
-var classTables = []classTable{
-	{"things", []string{"id"}, updatedAtLWW, false, true},
-	{"properties", []string{"thing_id", "key"}, tombstoneLWW, true, true},
-	{"edges", []string{"source_id", "target_id", "type"}, tombstoneLWW, true, true},
-	{"comments", []string{"id"}, tombstoneLWW, true, true},
-	{"changes", []string{"id"}, createdAtLWW, false, false},
-	{"facets", []string{"key"}, tombstoneLWW, true, true},
-}
-
-// classTableFor returns the descriptor for a synced table by name. The table
-// set is the static list above, so an unknown name is a programmer error.
-func classTableFor(name string) classTable {
-	for _, t := range classTables {
-		if t.name == name {
-			return t
-		}
-	}
-	panic("db: no classTable for " + name)
-}
+// The per-table classifier configuration. Each merge upsert and the classifier
+// reference these descriptors directly, so the LWW rule has one definition per
+// table. changes is append-only: its lww is the immutable created_at and it has
+// no updated_by, so the comparison only ever yields added/unchanged.
+var (
+	tblThings     = classTable{"things", []string{"id"}, updatedAtLWW, false, true}
+	tblProperties = classTable{"properties", []string{"thing_id", "key"}, tombstoneLWW, true, true}
+	tblEdges      = classTable{"edges", []string{"source_id", "target_id", "type"}, tombstoneLWW, true, true}
+	tblComments   = classTable{"comments", []string{"id"}, tombstoneLWW, true, true}
+	tblChanges    = classTable{"changes", []string{"id"}, createdAtLWW, false, false}
+	tblFacets     = classTable{"facets", []string{"key"}, tombstoneLWW, true, true}
+)
 
 // winPred is the "src wins over dst" LWW predicate for two table aliases: a
 // later effective timestamp, or an equal one broken by the lexically-larger
@@ -240,16 +230,22 @@ func (t classTable) from(srcDB, dstDB string) string {
 // pull, "main"/"parent" for push).
 func classify(conn *sqlite.Conn, srcDB, dstDB string) (SyncStats, error) {
 	var stats SyncStats
-	dest := map[string]*KindCounts{
-		"things": &stats.Things, "properties": &stats.Properties, "edges": &stats.Edges,
-		"comments": &stats.Comments, "changes": &stats.Changes, "facets": &stats.Facets,
-	}
-	for _, t := range classTables {
-		counts, err := classifyCounts(conn, srcDB, dstDB, t)
+	for _, e := range []struct {
+		t    classTable
+		into *KindCounts
+	}{
+		{tblThings, &stats.Things},
+		{tblProperties, &stats.Properties},
+		{tblEdges, &stats.Edges},
+		{tblComments, &stats.Comments},
+		{tblChanges, &stats.Changes},
+		{tblFacets, &stats.Facets},
+	} {
+		counts, err := classifyCounts(conn, srcDB, dstDB, e.t)
 		if err != nil {
-			return SyncStats{}, fmt.Errorf("classify %s: %w", t.name, err)
+			return SyncStats{}, fmt.Errorf("classify %s: %w", e.t.name, err)
 		}
-		*dest[t.name] = counts
+		*e.into = counts
 	}
 
 	changelog, err := classifyChangelog(conn, srcDB, dstDB)
@@ -289,11 +285,10 @@ func classifyCounts(conn *sqlite.Conn, srcDB, dstDB string, t classTable) (KindC
 // human skims), capped at changelogCap+1 rows so the caller can tell whether the
 // cap was exceeded. Other tables contribute only to the counts.
 func classifyChangelog(conn *sqlite.Conn, srcDB, dstDB string) ([]ChangeEntry, error) {
-	things := classTables[0] // things is the first descriptor
 	q := fmt.Sprintf(`SELECT id, title, k FROM (
 		SELECT src.id AS id, src.title AS title, %s AS k FROM %s)
 		WHERE k <> 'unchanged' ORDER BY k, id LIMIT %d`,
-		things.kindCase(), things.from(srcDB, dstDB), changelogCap+1)
+		tblThings.kindCase(), tblThings.from(srcDB, dstDB), changelogCap+1)
 
 	var entries []ChangeEntry
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
@@ -343,7 +338,7 @@ func upsertThings(conn *sqlite.Conn) error {
 		SELECT r.id, r.title, r.body, r.status, r.type, r.subtype, r.created_at, r.updated_at, r.updated_by, r.outcome, r.conditions
 		FROM remote.things r
 		LEFT JOIN main.things l ON l.id = r.id
-		WHERE ` + classTableFor("things").upsertWinPred("r", "l") + `
+		WHERE ` + tblThings.upsertWinPred("r", "l") + `
 		ON CONFLICT(id) DO UPDATE SET
 		  title = excluded.title,
 		  body = excluded.body,
@@ -368,7 +363,7 @@ func upsertProperties(conn *sqlite.Conn) error {
 		SELECT r.thing_id, r.key, r.value, r.updated_at, r.updated_by, r.deleted_at, r.deleted_by
 		FROM remote.properties r
 		` + join + `
-		WHERE ` + classTableFor("properties").upsertWinPred("r", "l") + `
+		WHERE ` + tblProperties.upsertWinPred("r", "l") + `
 		ON CONFLICT(thing_id, key) DO UPDATE SET
 		  value = excluded.value,
 		  updated_at = excluded.updated_at,
@@ -390,7 +385,7 @@ func upsertEdges(conn *sqlite.Conn) error {
 		       r.updated_at, r.updated_by, r.deleted_at, r.deleted_by
 		FROM remote.edges r
 		` + join + `
-		WHERE ` + classTableFor("edges").upsertWinPred("r", "l") + `
+		WHERE ` + tblEdges.upsertWinPred("r", "l") + `
 		ON CONFLICT(source_id, target_id, type) DO UPDATE SET
 		  reason = excluded.reason,
 		  updated_at = excluded.updated_at,
@@ -417,7 +412,7 @@ func upsertComments(conn *sqlite.Conn) error {
 		SELECT r.id, r.thing_id, r.title, r.body, r.scope, r.created_at, r.created_by, r.session, r.updated_at, r.updated_by, r.deleted_at
 		FROM remote.comments r
 		` + join + `
-		WHERE ` + classTableFor("comments").upsertWinPred("r", "l") + `
+		WHERE ` + tblComments.upsertWinPred("r", "l") + `
 		ON CONFLICT(id) DO UPDATE SET
 		  thing_id = excluded.thing_id,
 		  title = excluded.title,
@@ -462,7 +457,7 @@ func upsertFacets(conn *sqlite.Conn) error {
 		SELECT r.key, r.multi_value, r.auto_populate, r.created_at, r.updated_at, r.updated_by, r.deleted_at, r.deleted_by
 		FROM remote.facets r
 		` + join + `
-		WHERE ` + classTableFor("facets").upsertWinPred("r", "l") + `
+		WHERE ` + tblFacets.upsertWinPred("r", "l") + `
 		ON CONFLICT(key) DO UPDATE SET
 		  multi_value   = excluded.multi_value,
 		  auto_populate = excluded.auto_populate,
