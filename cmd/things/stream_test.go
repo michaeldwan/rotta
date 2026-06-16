@@ -33,8 +33,8 @@ func TestRunStream(t *testing.T) {
 	tests := []struct {
 		name        string
 		input       io.ReadCloser
-		wantErrIs   error  // errors.Is target; nil = no error
-		wantErrCode string // thingserr structured error code
+		wantErrIs   error    // errors.Is target; nil = no error
+		wantErrCode string   // thingserr structured error code
 		wantStdout  []string // substrings expected on stdout
 		notStdout   []string // substrings that must NOT appear
 	}{
