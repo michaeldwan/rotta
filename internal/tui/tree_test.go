@@ -384,29 +384,33 @@ func TestTreeToggleShowsDoneAndCanceled(t *testing.T) {
 	assert.Equal(t, []string{"act"}, rowIDs(p), "toggle hides done again")
 }
 
-func TestTreeKeepsDoneAncestorOfVisibleChild(t *testing.T) {
-	// A done plan with an active child: the child must still show, so the done
-	// parent is kept as a structural ancestor even though its own status is
-	// hidden by default.
+func TestTreeTerminalRootHiddenUntilToggle(t *testing.T) {
+	// The status filter is root-only: a done root (even with an active child) is
+	// a terminal forest root, so it and its whole subtree are hidden by default.
+	// ToggleAll reveals them.
 	child := withStatus(mkNode("kid", "Kid"), "active")
 	plan := withStatus(mkNode("plan", "Plan"), "done")
 	plan.Children = []*db.TreeNode{child}
 	forest := []*db.TreeNode{plan}
 	p := newTree(t, forest)
-	assert.Equal(t, []string{"plan", "kid"}, rowIDs(p),
-		"done ancestor kept so its visible child stays under its group")
+	assert.Empty(t, rowIDs(p), "terminal root and its subtree hidden by default")
+	p, _ = p.Update(keypress("a")) // ToggleAll reveals terminal roots
+	assert.Equal(t, []string{"plan", "kid"}, rowIDs(p), "show-all reveals the terminal root and subtree")
 }
 
-func TestTreeDoneLeafUnderVisibleParentHidden(t *testing.T) {
-	// The inverse: a done leaf under a visible parent is hidden, but the parent
-	// stays (it's visible on its own merit).
+func TestTreeNonTerminalRootShowsDoneLeaf(t *testing.T) {
+	// A done leaf under an active (non-terminal) root is now visible: a shown
+	// root renders its whole subtree regardless of child status.
 	doneKid := withStatus(mkNode("dk", "DoneKid"), "done")
 	activeKid := withStatus(mkNode("ak", "ActiveKid"), "active")
 	plan := withStatus(mkNode("plan", "Plan"), "active")
 	plan.Children = []*db.TreeNode{doneKid, activeKid}
 	forest := []*db.TreeNode{plan}
 	p := newTree(t, forest)
-	assert.Equal(t, []string{"plan", "ak"}, rowIDs(p), "done leaf hidden, parent and active sibling kept")
+	ids := rowIDs(p)
+	require.Equal(t, "plan", ids[0], "plan leads its subtree")
+	assert.ElementsMatch(t, []string{"plan", "dk", "ak"}, ids,
+		"non-terminal root shows its whole subtree including the done leaf")
 }
 
 func TestTreeToggleSnapsCursorOffHiddenRow(t *testing.T) {
@@ -483,25 +487,49 @@ func TestTreeFindEscClears(t *testing.T) {
 	assert.ElementsMatch(t, []string{"a", "b"}, rowIDs(p), "esc clears the filter")
 }
 
-func TestTreeFindComposesWithShowDoneToggle(t *testing.T) {
-	// "alpha" matches both a live and a done row. By default the done row is
-	// hidden; toggling show-all reveals it while the find query still applies.
+func TestTreeFindBypassesStatusFilter(t *testing.T) {
+	// "alpha" matches both a live and a done root. An active find query searches
+	// everything and bypasses the done/canceled filter, so the done match
+	// surfaces even with show-all off; the non-matching "bravo" is excluded.
 	forest := []*db.TreeNode{
 		withStatus(mkNode("live", "alpha live"), "active"),
 		withStatus(mkNode("dead", "alpha done"), "done"),
 		withStatus(mkNode("other", "bravo"), "active"),
 	}
 	p := newTree(t, forest)
-	p = typeFind(p, "alpha")
-	assert.Equal(t, []string{"live"}, rowIDs(p),
-		"find composes with default filter: done match hidden")
-	// Clear find, toggle show-all, then re-run the query: the done match now
-	// appears. (While the overlay is open, "a" is a query rune, not the toggle.)
-	p, _ = p.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	p, _ = p.Update(keypress("a")) // show-all on
+	require.False(t, p.ShowAll(), "setup: show-all off")
 	p = typeFind(p, "alpha")
 	assert.ElementsMatch(t, []string{"live", "dead"}, rowIDs(p),
-		"show-all reveals the done match, find still excludes bravo")
+		"find surfaces the done match regardless of status, excludes bravo")
+}
+
+func TestTreeFindSurfacesMatchInsideClosedRoot(t *testing.T) {
+	// Branch 3: a match buried inside a closed (done) root surfaces under an
+	// active query with its full ancestor chain, even with show-all off.
+	leaf := mkNode("leaf", "needle")
+	mid := withStatus(mkNode("mid", "Mid"), "active")
+	mid.Children = []*db.TreeNode{leaf}
+	root := withStatus(mkNode("root", "Root"), "done")
+	root.Children = []*db.TreeNode{mid}
+	p := newTree(t, []*db.TreeNode{root})
+	require.Empty(t, rowIDs(p), "setup: closed root hidden with no query")
+	p = typeFind(p, "needle")
+	assert.Equal(t, []string{"root", "mid", "leaf"}, rowIDs(p),
+		"match inside a closed root surfaces with its ancestor chain")
+}
+
+func TestTreeStatusFilterNotAppliedToDescendants(t *testing.T) {
+	// Branch 4: the done/canceled filter gates roots only. A done child and a
+	// done grandchild under an active root all render — descendant status is
+	// never consulted in the default empty-query view.
+	gc := withStatus(mkNode("gc", "GC"), "canceled")
+	doneChild := withStatus(mkNode("dc", "DoneChild"), "done")
+	doneChild.Children = []*db.TreeNode{gc}
+	root := withStatus(mkNode("root", "Root"), "active")
+	root.Children = []*db.TreeNode{doneChild}
+	p := newTree(t, []*db.TreeNode{root})
+	assert.ElementsMatch(t, []string{"root", "dc", "gc"}, rowIDs(p),
+		"done/canceled descendants of an active root all render")
 }
 
 func TestTreeFindConsumesNavKeysAsQuery(t *testing.T) {

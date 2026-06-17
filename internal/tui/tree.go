@@ -247,7 +247,13 @@ func (p *TreePanel) rebuild() {
 	// work floats up with its group intact, then flatten the visible rows.
 	roots := sortNodes(p.forest)
 	for _, n := range roots {
-		p.appendNode(n, 0)
+		// The default done/canceled filter applies to forest roots only: a
+		// terminal root (and its whole subtree) is hidden unless showAll is on or
+		// a find query is active. A shown root renders its entire subtree
+		// regardless of child status. rootHidden is computed once here and
+		// threaded down so descendants never consult their own status.
+		rootHidden := !p.showAll && p.query == "" && hiddenStatus(n.Thing)
+		p.appendNode(n, 0, rootHidden)
 	}
 }
 
@@ -257,15 +263,15 @@ func (p *TreePanel) rebuild() {
 // is expanded, but only expanded nodes' rows are appended. Counting folds into
 // this single traversal so the rollup costs nothing beyond building the rows.
 //
-// Filtering: when showAll is off, nodes whose status is done/canceled are
-// hidden — unless they have a visible descendant, in which case the node is
-// kept as a structural ancestor so the visible descendant still sits under its
-// group. The rollup counts every child_of descendant regardless of the filter,
-// so "N/M done" is unaffected by what's hidden.
-func (p *TreePanel) appendNode(n *db.TreeNode, depth int) (done, total int) {
+// Filtering: rootHidden is decided once at the forest root (terminal status +
+// no showAll + no query) and threaded down unchanged. When it's set, the whole
+// subtree is suppressed; otherwise only the find query gates rows. The rollup
+// counts every child_of descendant regardless of the filter, so "N/M done" is
+// unaffected by what's hidden.
+func (p *TreePanel) appendNode(n *db.TreeNode, depth int, rootHidden bool) (done, total int) {
 	hasChildren := len(n.Children) > 0
 	expanded := hasChildren && !p.collapsed[n.Thing.ID]
-	visible := p.nodeVisible(n)
+	visible := !rootHidden && p.nodeVisible(n)
 
 	rowIdx := -1
 	if visible {
@@ -294,7 +300,7 @@ func (p *TreePanel) appendNode(n *db.TreeNode, depth int) (done, total int) {
 		}
 		var cDone, cTotal int
 		if emitChildren {
-			cDone, cTotal = p.appendNode(c, childDepth)
+			cDone, cTotal = p.appendNode(c, childDepth, rootHidden)
 		} else {
 			cDone, cTotal = subtreeProgress(c)
 		}
@@ -308,12 +314,11 @@ func (p *TreePanel) appendNode(n *db.TreeNode, depth int) (done, total int) {
 	return done, total
 }
 
-// nodeVisible reports whether n's own row should render under the active
-// filters. Two filters compose: the showAll filter hides done/canceled rows
-// unless showAll is on, and the find query fuzzy-matches on title. A node shows
-// when it passes both on its own merit, or when any descendant does — so a
-// matching child keeps its ancestor chain visible and a hidden-status ancestor
-// is kept structurally for a visible descendant beneath it.
+// nodeVisible reports whether n's own row should render under the find query.
+// The done/canceled status filter is applied at the forest root only (see
+// rebuild/appendNode's rootHidden), so it isn't consulted here. A node shows
+// when its title matches the query, or when any descendant matches — so a
+// matching child keeps its ancestor chain visible. An empty query matches all.
 func (p *TreePanel) nodeVisible(n *db.TreeNode) bool {
 	if p.nodeMatches(n) {
 		return true
@@ -321,13 +326,10 @@ func (p *TreePanel) nodeVisible(n *db.TreeNode) bool {
 	return p.hasVisibleDescendant(n)
 }
 
-// nodeMatches reports whether n passes both filters on its own merit, ignoring
-// descendants: it isn't hidden by the showAll filter and its title fuzzy-matches
-// the find query. An empty query matches every title.
+// nodeMatches reports whether n's title fuzzy-matches the find query, ignoring
+// descendants. An empty query matches every title. Status is not consulted: the
+// done/canceled filter is a root-only gate handled in appendNode.
 func (p *TreePanel) nodeMatches(n *db.TreeNode) bool {
-	if !p.showAll && hiddenStatus(n.Thing) {
-		return false
-	}
 	return fuzzyMatch(p.query, n.Thing.Title)
 }
 
