@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/glamour"
@@ -62,6 +63,10 @@ type DetailPanel struct {
 	width    int
 	height   int
 	styles   Styles
+	// curID is the ID of the currently rendered selection. SetData resets the
+	// scroll to the top only when this changes, so a background poll refresh of
+	// the same selection keeps the reader's scroll position.
+	curID string
 }
 
 func NewDetailPanel(styles Styles) DetailPanel {
@@ -73,8 +78,14 @@ func NewDetailPanel(styles Styles) DetailPanel {
 // j/k/h/l (which the tree owns).
 func NewDetailPanelWithKeys(styles Styles, keys KeyMap) DetailPanel {
 	vp := viewport.New(0, 0)
-	vp.KeyMap.Up = keys.ScrollUp
-	vp.KeyMap.Down = keys.ScrollDown
+	// The dedicated scroll keys (ctrl+u/d, pgup/pgdn, b, space) scroll the detail
+	// in both focus states. Up/Down also bind j/k and the arrows so that when the
+	// detail is focused those keys scroll the viewport; the parent only routes
+	// them here while focus is on the detail, so the tree keeps them otherwise.
+	up := mergeBindings(keys.ScrollUp, keys.Up)
+	down := mergeBindings(keys.ScrollDown, keys.Down)
+	vp.KeyMap.Up = up
+	vp.KeyMap.Down = down
 	vp.KeyMap.PageUp = keys.ScrollUp
 	vp.KeyMap.PageDown = keys.ScrollDown
 	vp.KeyMap.HalfPageUp = keys.ScrollUp
@@ -92,19 +103,37 @@ func (p *DetailPanel) SetSize(width, height int) {
 	}
 }
 
-// SetData replaces the rendered content and resets the scroll to the top so a
-// new selection always opens at the headline.
+// mergeBindings returns one binding carrying the union of every input binding's
+// keys, used to overlay the tree's Up/Down keys onto the detail's scroll keys so
+// j/k and the arrows scroll the viewport when the detail is focused.
+func mergeBindings(bindings ...key.Binding) key.Binding {
+	var keys []string
+	for _, b := range bindings {
+		keys = append(keys, b.Keys()...)
+	}
+	return key.NewBinding(key.WithKeys(keys...))
+}
+
+// SetData replaces the rendered content. It resets the scroll to the top only
+// when the selection ID changes, so a new selection opens at the headline while
+// a background poll refresh of the same selection preserves the reader's scroll
+// position.
 func (p *DetailPanel) SetData(data detailData) {
+	changed := data.thing.ID != p.curID
 	p.data = data
 	p.hasThing = true
+	p.curID = data.thing.ID
 	p.vp.SetContent(p.render())
-	p.vp.GotoTop()
+	if changed {
+		p.vp.GotoTop()
+	}
 }
 
 // Clear empties the panel.
 func (p *DetailPanel) Clear() {
 	p.data = detailData{}
 	p.hasThing = false
+	p.curID = ""
 	p.vp.SetContent("")
 	p.vp.GotoTop()
 }

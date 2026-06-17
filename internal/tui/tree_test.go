@@ -31,8 +31,13 @@ func newTree(t *testing.T, forest []*db.TreeNode) TreePanel {
 func keypress(s string) tea.KeyMsg {
 	// Use the simplest constructor: KeyMsg behavior depends on String(), and
 	// for single runes the Type and Runes encoding is enough.
-	if s == "enter" {
+	switch s {
+	case "enter":
 		return tea.KeyMsg{Type: tea.KeyEnter}
+	case "tab":
+		return tea.KeyMsg{Type: tea.KeyTab}
+	case "esc":
+		return tea.KeyMsg{Type: tea.KeyEsc}
 	}
 	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
 }
@@ -81,9 +86,9 @@ func TestTreeExpandCollapse(t *testing.T) {
 	// Collapse "a".
 	p, _ = p.Update(keypress("h"))
 	assert.Len(t, p.rows, 1, "after h on parent")
-	// Expand again with enter.
-	p, _ = p.Update(keypress("enter"))
-	assert.Len(t, p.rows, 2, "after enter")
+	// Expand again with l.
+	p, _ = p.Update(keypress("l"))
+	assert.Len(t, p.rows, 2, "after l")
 }
 
 func TestTreeHAscendsToParent(t *testing.T) {

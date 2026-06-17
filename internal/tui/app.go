@@ -15,6 +15,15 @@ import (
 
 const pollInterval = 500 * time.Millisecond
 
+// focusTarget identifies which pane owns directional keys. The tree is focused
+// on startup; Enter/Tab move focus to the detail, Esc/Tab return it to the tree.
+type focusTarget int
+
+const (
+	focusTree focusTarget = iota
+	focusDetail
+)
+
 type tickMsg struct{}
 
 type dataMsg struct {
@@ -43,6 +52,9 @@ type Model struct {
 	err       error
 	styles    Styles
 	keys      KeyMap
+	// focus selects which pane owns directional keys (j/k/arrows). focusTree on
+	// startup; Enter/Tab move it to focusDetail, Esc/Tab return it to focusTree.
+	focus focusTarget
 	// scopeLabel is the project the CLI resolves from cwd/config/git remote,
 	// shown in the header as context. It does not filter the view — LoadForest
 	// loads every project — so the header labels the in-view scope separately.
@@ -107,28 +119,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		// App-level keys first; tree gets everything else. While the tree's find
-		// overlay is open, the single-rune "q" must reach the text input instead
-		// of quitting — only ctrl+c quits unconditionally.
-		switch msg.String() {
-		case "ctrl+c":
-			return m, tea.Quit
-		case "q":
-			if !m.tree.Finding() {
-				return m, tea.Quit
-			}
-		}
-		// Detail scroll keys drive the right pane; everything else drives the tree.
-		// While the find overlay is open, keystrokes belong to the query, so the
-		// detail must not steal them.
-		if !m.tree.Finding() && (key.Matches(msg, m.keys.ScrollUp) || key.Matches(msg, m.keys.ScrollDown)) {
-			var cmd tea.Cmd
-			m.detail, cmd = m.detail.Update(msg)
-			return m, cmd
-		}
-		var cmd tea.Cmd
-		m.tree, cmd = m.tree.Update(msg)
-		return m, cmd
+		return m.handleKey(msg)
 
 	case tickMsg:
 		return m, tea.Batch(m.refresh(), tickCmd())
@@ -167,6 +158,80 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m, nil
+}
+
+// handleKey routes a keystroke. Quit and the focus keys (Enter/Tab/Esc) are
+// resolved first, gated on the find overlay being closed; what's left is
+// dispatched to the focused pane — the tree when focusTree, the detail when
+// focusDetail.
+func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// App-level keys first. While the tree's find overlay is open, the single-rune
+	// "q" must reach the text input instead of quitting — only ctrl+c quits
+	// unconditionally.
+	switch msg.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "q":
+		if !m.tree.Finding() {
+			return m, tea.Quit
+		}
+	}
+
+	// Focus keys (Enter/Tab/Esc) are inert while the find overlay is open: Esc is
+	// owned by the find (clear), and Enter/Tab must not change focus mid-query.
+	if !m.tree.Finding() {
+		if key.Matches(msg, m.keys.Focus) {
+			m.focus = focusDetail
+			return m, nil
+		}
+		if key.Matches(msg, m.keys.ToggleFocus) {
+			m.focus = m.toggleFocus()
+			return m, nil
+		}
+		if key.Matches(msg, m.keys.Back) {
+			return m.handleBack()
+		}
+	}
+
+	// The dedicated scroll keys drive the detail pane in both focus states. While
+	// the find overlay is open, keystrokes belong to the query, so the detail must
+	// not steal them.
+	if !m.tree.Finding() && (key.Matches(msg, m.keys.ScrollUp) || key.Matches(msg, m.keys.ScrollDown)) {
+		var cmd tea.Cmd
+		m.detail, cmd = m.detail.Update(msg)
+		return m, cmd
+	}
+
+	// Directional keys go to the focused pane: the tree when focusTree (cursor
+	// moves), the detail when focusDetail (viewport scrolls; the tree is frozen).
+	if m.focus == focusDetail && !m.tree.Finding() {
+		var cmd tea.Cmd
+		m.detail, cmd = m.detail.Update(msg)
+		return m, cmd
+	}
+	var cmd tea.Cmd
+	m.tree, cmd = m.tree.Update(msg)
+	return m, cmd
+}
+
+// handleBack resolves the Back key (Esc). Precedence: an open find overlay
+// claims it (handled by routing Esc to the tree, which clears the find); a
+// focused detail returns focus to the tree; otherwise it's a no-op. A later task
+// extends this to first pop a navigation stack before returning focus.
+func (m Model) handleBack() (tea.Model, tea.Cmd) {
+	if m.focus == focusDetail {
+		m.focus = focusTree
+		return m, nil
+	}
+	return m, nil
+}
+
+// toggleFocus flips focus between the two panes.
+func (m Model) toggleFocus() focusTarget {
+	if m.focus == focusTree {
+		return focusDetail
+	}
+	return focusTree
 }
 
 // loadDetail assembles the full detail view for the given ID off the main
@@ -231,21 +296,15 @@ func (m Model) loadDetail(id string) tea.Cmd {
 }
 
 func (m Model) leftWidth() int {
-	w := m.width * 6 / 10
-	if w < 1 {
-		w = 1
-	}
-	return w
+	return max(m.width*6/10, 1)
 }
 
 // contentHeight is the height left for the tree/detail panes after the
-// full-width header (1 line) is subtracted, so the panes fit within the window.
+// full-width header (1 line) and each pane's title row (1 line) are subtracted,
+// so the panes fit within the window. The viewport and tree are sized to this,
+// so the title bar never clips their content.
 func (m Model) contentHeight() int {
-	h := m.height - 1
-	if h < 1 {
-		h = 1
-	}
-	return h
+	return max(m.height-2, 1)
 }
 
 func (m Model) View() string {
@@ -262,10 +321,26 @@ func (m Model) View() string {
 	leftStyle := lipgloss.NewStyle().Width(leftW).Height(h)
 	rightStyle := lipgloss.NewStyle().Width(rightW).Height(h)
 
-	body := lipgloss.JoinHorizontal(lipgloss.Top,
+	left := lipgloss.JoinVertical(lipgloss.Left,
+		m.paneTitle("TREE", leftW, m.focus == focusTree),
 		leftStyle.Render(m.tree.View()),
+	)
+	right := lipgloss.JoinVertical(lipgloss.Left,
+		m.paneTitle("DETAIL", rightW, m.focus == focusDetail),
 		rightStyle.Render(m.detail.View()),
 	)
+	body := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
 	head := header(m.styles, m.keys, m.width, m.scopeLabel, m.tree.ShowAll())
 	return lipgloss.JoinVertical(lipgloss.Left, head, body)
+}
+
+// paneTitle renders a pane's one-line title bar, padded to the pane width. The
+// focused pane gets the accent style; the unfocused pane the dim one, so the
+// active pane is visually distinct without a border that would shift layout.
+func (m Model) paneTitle(label string, width int, focused bool) string {
+	style := m.styles.PaneTitle
+	if focused {
+		style = m.styles.PaneTitleFocused
+	}
+	return lipgloss.NewStyle().Width(width).MaxWidth(width).Render(style.Render(label))
 }

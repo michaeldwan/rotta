@@ -21,6 +21,13 @@ type Styles struct {
 	Header      lipgloss.Style
 	HeaderScope lipgloss.Style
 
+	// PaneTitle / PaneTitleFocused label each pane (TREE / DETAIL) on a one-line
+	// bar. The focused pane's title gets an accent the unfocused one lacks, so the
+	// active pane is visually distinct without any border that would shift the
+	// column math or clip the viewport.
+	PaneTitle        lipgloss.Style
+	PaneTitleFocused lipgloss.Style
+
 	// Row presentation.
 	SelectedRow lipgloss.Style
 	Title       lipgloss.Style
@@ -50,6 +57,13 @@ func DefaultStyles() Styles {
 			Background(lipgloss.AdaptiveColor{Light: "252", Dark: "236"}).
 			Foreground(lipgloss.AdaptiveColor{Light: "236", Dark: "252"}),
 		HeaderScope: lipgloss.NewStyle().Bold(true),
+
+		// Unfocused: dim label. Focused: accent foreground + bold so the active
+		// pane reads at a glance.
+		PaneTitle: lipgloss.NewStyle().Faint(true),
+		PaneTitleFocused: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("12")), // blue — accent for the active pane
 
 		SelectedRow: lipgloss.NewStyle().Reverse(true).Bold(true),
 		Title:       lipgloss.NewStyle().Bold(true),

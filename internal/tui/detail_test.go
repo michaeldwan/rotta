@@ -204,3 +204,34 @@ func TestDetailNewSelectionResetsScroll(t *testing.T) {
 	assert.Equal(t, 0, p.vp.YOffset, "new selection should reset scroll to top")
 	assert.Contains(t, p.View(), "Second selection", "headline of new selection should be visible at top")
 }
+
+// j scrolls the detail viewport (net-new Up/Down wiring), so a focused detail
+// pane moves past one screenful on j/k as well as the dedicated scroll keys.
+func TestDetailJScrollsViewport(t *testing.T) {
+	p := newDetailPanel(80, 6)
+	long := strings.Repeat("line\n", 50)
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "T", Status: "active", Body: long}})
+	require.Equal(t, 0, p.vp.YOffset, "precondition: at top")
+
+	for range 10 {
+		p, _ = p.Update(keypress("j"))
+	}
+	assert.Positive(t, p.vp.YOffset, "j scrolls the viewport down")
+}
+
+// A background data refresh of the same selection (same ID) preserves the
+// reader's scroll position rather than jumping back to the top.
+func TestDetailSameSelectionRefreshPreservesScroll(t *testing.T) {
+	p := newDetailPanel(80, 6)
+	long := strings.Repeat("line\n", 50)
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "Dwelt", Status: "active", Body: long}})
+	for range 30 {
+		p, _ = p.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
+	}
+	scrolled := p.vp.YOffset
+	require.Positive(t, scrolled, "precondition: scrolled down")
+
+	// Same ID, refreshed body (e.g. a poll picked up an edit): scroll must hold.
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "Dwelt", Status: "active", Body: long + "more\n"}})
+	assert.Equal(t, scrolled, p.vp.YOffset, "same-selection refresh preserves scroll")
+}

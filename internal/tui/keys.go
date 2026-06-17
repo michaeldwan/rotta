@@ -15,6 +15,12 @@ type KeyMap struct {
 	ClearFind key.Binding
 	Help      key.Binding
 	Quit      key.Binding
+	// Focus moves focus from the tree to the detail pane (Enter). ToggleFocus
+	// (Tab) flips focus in both directions, and Back (Esc) returns focus to the
+	// tree. They drive the master-detail focus model in app.go.
+	Focus       key.Binding
+	ToggleFocus key.Binding
+	Back        key.Binding
 	// ScrollUp/ScrollDown drive the detail viewport. They live on keys distinct
 	// from Up/Down so j/k keep moving the tree cursor while the detail pane
 	// scrolls on its own bindings.
@@ -34,12 +40,24 @@ func DefaultKeyMap() KeyMap {
 			key.WithHelp("j/↓", "down"),
 		),
 		Expand: key.NewBinding(
-			key.WithKeys("enter", "l"),
-			key.WithHelp("enter/l", "expand"),
+			key.WithKeys("l"),
+			key.WithHelp("l", "expand"),
 		),
 		Collapse: key.NewBinding(
 			key.WithKeys("h"),
 			key.WithHelp("h", "collapse"),
+		),
+		Focus: key.NewBinding(
+			key.WithKeys("enter"),
+			key.WithHelp("enter", "focus detail"),
+		),
+		ToggleFocus: key.NewBinding(
+			key.WithKeys("tab"),
+			key.WithHelp("tab", "toggle pane"),
+		),
+		Back: key.NewBinding(
+			key.WithKeys("esc"),
+			key.WithHelp("esc", "back to tree"),
 		),
 		ToggleAll: key.NewBinding(
 			key.WithKeys("a"),
@@ -74,5 +92,5 @@ func DefaultKeyMap() KeyMap {
 
 // ShortHelp returns the bindings shown in the always-visible header bar.
 func (k KeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Expand, k.Collapse, k.ToggleAll, k.Find, k.Help, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.Expand, k.Collapse, k.Focus, k.ToggleAll, k.Find, k.Help, k.Quit}
 }
