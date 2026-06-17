@@ -67,6 +67,21 @@ type DetailPanel struct {
 	// scroll to the top only when this changes, so a background poll refresh of
 	// the same selection keeps the reader's scroll position.
 	curID string
+	// focusables are the structured-edge rows the up/down motion can land on, in
+	// top-to-bottom content order. Each carries the edge target's id and the
+	// absolute content line where its row begins. Rebuilt on every render so the
+	// line positions stay in sync with the rendered content.
+	focusables []focusableEdge
+	// focusIdx indexes focusables for the currently highlighted edge, or -1 when
+	// no edge is focused (the motion is scrolling plain content).
+	focusIdx int
+}
+
+// focusableEdge is one structured-edge row the detail's up/down motion can land
+// on: a dive target id and the content line where the row is rendered.
+type focusableEdge struct {
+	targetID string
+	line     int
 }
 
 func NewDetailPanel(styles Styles) DetailPanel {
@@ -90,7 +105,7 @@ func NewDetailPanelWithKeys(styles Styles, keys KeyMap) DetailPanel {
 	vp.KeyMap.PageDown = keys.ScrollDown
 	vp.KeyMap.HalfPageUp = keys.ScrollUp
 	vp.KeyMap.HalfPageDown = keys.ScrollDown
-	return DetailPanel{styles: styles, vp: vp}
+	return DetailPanel{styles: styles, vp: vp, focusIdx: -1}
 }
 
 func (p *DetailPanel) SetSize(width, height int) {
@@ -99,7 +114,7 @@ func (p *DetailPanel) SetSize(width, height int) {
 	p.vp.Width = width
 	p.vp.Height = height
 	if p.hasThing {
-		p.vp.SetContent(p.render())
+		p.rebuild()
 	}
 }
 
@@ -117,25 +132,85 @@ func mergeBindings(bindings ...key.Binding) key.Binding {
 // SetData replaces the rendered content. It resets the scroll to the top only
 // when the selection ID changes, so a new selection opens at the headline while
 // a background poll refresh of the same selection preserves the reader's scroll
-// position.
+// position. A changed subject also drops any edge focus, since the focusable
+// rows belong to the previous subject.
 func (p *DetailPanel) SetData(data detailData) {
 	changed := data.thing.ID != p.curID
+	if changed {
+		p.focusIdx = -1
+	}
 	p.data = data
 	p.hasThing = true
 	p.curID = data.thing.ID
-	p.vp.SetContent(p.render())
+	p.rebuild()
 	if changed {
 		p.vp.GotoTop()
 	}
 }
+
+// SetDataAtOffset replaces the rendered content for a popped-back subject and
+// restores a saved scroll offset instead of resetting to the top. Used when an
+// Esc-pop's async reload lands: the back-stack saved the offset on push, and it
+// is re-applied here so the reader returns to where they left the parent. Edge
+// focus is cleared because the focusable rows are rebuilt for this subject.
+func (p *DetailPanel) SetDataAtOffset(data detailData, offset int) {
+	p.focusIdx = -1
+	p.data = data
+	p.hasThing = true
+	p.curID = data.thing.ID
+	p.rebuild()
+	p.vp.SetYOffset(offset)
+}
+
+// Offset returns the current vertical scroll offset, read when a dive pushes the
+// current subject onto the back-stack so the position can be restored on pop.
+func (p DetailPanel) Offset() int { return p.vp.YOffset }
 
 // Clear empties the panel.
 func (p *DetailPanel) Clear() {
 	p.data = detailData{}
 	p.hasThing = false
 	p.curID = ""
+	p.focusIdx = -1
+	p.focusables = nil
 	p.vp.SetContent("")
 	p.vp.GotoTop()
+}
+
+// rebuild renders the content and recomputes the focusable-edge positions,
+// preserving any active edge focus by IDENTITY: the focused edge's target id is
+// re-found in the rebuilt list, not its old index. A background poll that adds
+// or removes edges would otherwise leave focusIdx pointing at a different edge,
+// silently changing the Enter dive target; when the focused edge is gone, focus
+// drops. Pointer receiver because it mutates p.focusables and the viewport.
+//
+// Edge highlight (renderEdges reads focusIdx) doesn't change line counts, so the
+// positions are stable across a re-resolve. The common keypress path resolves to
+// the same index and renders once; only a poll that actually reorders/removes
+// edges triggers a corrective second render.
+func (p *DetailPanel) rebuild() {
+	var focusedID string
+	if p.focusIdx >= 0 && p.focusIdx < len(p.focusables) {
+		focusedID = p.focusables[p.focusIdx].targetID
+	}
+	content, focusables := p.renderContent()
+	p.focusables = focusables
+	resolved := -1
+	if focusedID != "" {
+		for i, e := range focusables {
+			if e.targetID == focusedID {
+				resolved = i
+				break
+			}
+		}
+	}
+	if resolved != p.focusIdx {
+		// The focused edge moved index (or vanished): re-render so the highlight
+		// matches the resolved row.
+		p.focusIdx = resolved
+		content, _ = p.renderContent()
+	}
+	p.vp.SetContent(content)
 }
 
 // Update forwards scroll keys to the viewport. The parent routes input here only
@@ -144,6 +219,118 @@ func (p DetailPanel) Update(msg tea.Msg) (DetailPanel, tea.Cmd) {
 	var cmd tea.Cmd
 	p.vp, cmd = p.vp.Update(msg)
 	return p, cmd
+}
+
+// edgeVisible reports whether the focusable edge at content line `line` is fully
+// visible in the viewport — its single row sits within [YOffset, YOffset+Height).
+func (p DetailPanel) edgeVisible(line int) bool {
+	return line >= p.vp.YOffset && line < p.vp.YOffset+p.vp.Height
+}
+
+// MoveFocus drives the unified up/down motion: a single press either lands focus
+// on the next structured edge in the press direction (when that edge is already
+// fully visible) or scrolls the viewport one line toward it. One press never both
+// lands focus and steps past it. Down is the press direction when down is true,
+// up otherwise. With no focusable edges the motion is pure scrolling. The panel
+// re-renders after a focus change so the highlight moves with it.
+func (p DetailPanel) MoveFocus(down bool) DetailPanel {
+	if len(p.focusables) == 0 {
+		p.scroll(down)
+		return p
+	}
+	if down {
+		return p.moveDown()
+	}
+	return p.moveUp()
+}
+
+func (p DetailPanel) moveDown() DetailPanel {
+	cand := -1
+	if p.focusIdx >= 0 {
+		// Already focused: the next edge in the down direction is the following one.
+		if p.focusIdx+1 < len(p.focusables) {
+			cand = p.focusIdx + 1
+		} else {
+			// On the last edge: this press steps past it into the content below.
+			p.focusIdx = -1
+			p.rebuild()
+			p.scroll(true)
+			return p
+		}
+	} else {
+		// Unfocused: the next edge down is the first one not yet scrolled past above.
+		for i, e := range p.focusables {
+			if e.line >= p.vp.YOffset {
+				cand = i
+				break
+			}
+		}
+	}
+	if cand < 0 {
+		// No edge remains below; just scroll.
+		p.scroll(true)
+		return p
+	}
+	if p.edgeVisible(p.focusables[cand].line) {
+		p.focusIdx = cand
+		p.rebuild()
+		return p
+	}
+	p.scroll(true)
+	return p
+}
+
+func (p DetailPanel) moveUp() DetailPanel {
+	cand := -1
+	if p.focusIdx >= 0 {
+		if p.focusIdx-1 >= 0 {
+			cand = p.focusIdx - 1
+		} else {
+			// On the first edge: this press steps past it into the content above.
+			p.focusIdx = -1
+			p.rebuild()
+			p.scroll(false)
+			return p
+		}
+	} else {
+		// Unfocused: the next edge up is the last one not yet scrolled past below.
+		for i := len(p.focusables) - 1; i >= 0; i-- {
+			if p.focusables[i].line < p.vp.YOffset+p.vp.Height {
+				cand = i
+				break
+			}
+		}
+	}
+	if cand < 0 {
+		p.scroll(false)
+		return p
+	}
+	if p.edgeVisible(p.focusables[cand].line) {
+		p.focusIdx = cand
+		p.rebuild()
+		return p
+	}
+	p.scroll(false)
+	return p
+}
+
+// scroll moves the viewport one line in the press direction.
+func (p *DetailPanel) scroll(down bool) {
+	if down {
+		p.vp.SetYOffset(p.vp.YOffset + 1)
+	} else {
+		p.vp.SetYOffset(p.vp.YOffset - 1)
+	}
+}
+
+// FocusedTarget returns the dive target id of the currently focused structured
+// edge and whether an edge is focused. Enter on a focused edge dives into this
+// target.
+func (p DetailPanel) FocusedTarget() (string, bool) {
+	if p.focusIdx < 0 || p.focusIdx >= len(p.focusables) {
+		return "", false
+	}
+	return p.focusables[p.focusIdx].targetID, true
 }
 
 func (p DetailPanel) View() string {
@@ -162,10 +349,13 @@ func (p DetailPanel) contentWidth() int {
 	return p.width
 }
 
-// render assembles the full pane content as a single string for the viewport.
-// Order matches the spec: headline (outcome + title + id), state block, body,
-// inherited context, edges, comment thread.
-func (p DetailPanel) render() string {
+// renderContent assembles the full pane content as a single string for the
+// viewport and returns the focusable structured-edge rows with their absolute
+// content line positions. Order matches the spec: headline (outcome + title +
+// id), state block, body, inherited context, edges, comment thread. Only the
+// edges section contributes focusables; everything else is plain content the
+// up/down motion scrolls past.
+func (p DetailPanel) renderContent() (string, []focusableEdge) {
 	t := p.data.thing
 	w := p.contentWidth()
 	// One Glamour renderer for the whole pass — every markdown block (body,
@@ -174,20 +364,46 @@ func (p DetailPanel) render() string {
 	// error) makes md fall back to raw text.
 	md, _ := NewMarkdownRenderer(w)
 
-	var sections []string
-	sections = append(sections, p.renderHeadline(t, w))
-	sections = append(sections, p.renderState(t))
-	sections = append(sections, p.renderBodySection(t.Body, md))
-	if s := p.renderInherits(md); s != "" {
-		sections = append(sections, s)
+	type section struct {
+		text  string
+		edges []focusableEdge // edge rows, lines relative to this section's start
 	}
-	if s := p.renderEdges(t); s != "" {
-		sections = append(sections, s)
+	var sections []section
+	add := func(s string) {
+		if s != "" {
+			sections = append(sections, section{text: s})
+		}
 	}
-	sections = append(sections, p.renderComments(md))
+	add(p.renderHeadline(t, w))
+	add(p.renderState(t))
+	add(p.renderBodySection(t.Body, md))
+	add(p.renderInherits(md))
+	if text, edges := p.renderEdges(t); text != "" {
+		sections = append(sections, section{text: text, edges: edges})
+	}
+	add(p.renderComments(md))
 
+	// The separator joins sections with a leading newline, the rule line, then a
+	// blank line: three lines between one section's last line and the next
+	// section's first line.
+	const sepLines = 3
 	sep := "\n" + p.styles.Separator.Render(strings.Repeat("─", w)) + "\n\n"
-	return strings.Join(sections, sep)
+
+	var b strings.Builder
+	var focusables []focusableEdge
+	line := 0 // absolute content line where the next section starts
+	for i, s := range sections {
+		if i > 0 {
+			b.WriteString(sep)
+			line += sepLines
+		}
+		for _, e := range s.edges {
+			focusables = append(focusables, focusableEdge{targetID: e.targetID, line: line + e.line})
+		}
+		b.WriteString(s.text)
+		line += strings.Count(s.text, "\n")
+	}
+	return b.String(), focusables
 }
 
 // renderHeadline puts the outcome up top as the prominent answer to "what are my
@@ -258,13 +474,20 @@ func renderMarkdown(md *glamour.TermRenderer, s string) string {
 	return out
 }
 
-func (p DetailPanel) renderEdges(t db.Thing) string {
+// renderEdges emits the structured-edge section as a header line followed by one
+// row per edge, returning the section text and each row's focusable descriptor
+// (dive target id + section-relative line). These edge rows are the only
+// focusable content in the pane; the row at index p.focusIdx is highlighted.
+// The line counter tracks the section-relative position of each row so the
+// caller can offset them to absolute content lines.
+func (p DetailPanel) renderEdges(t db.Thing) (string, []focusableEdge) {
 	if t.Edges == nil {
-		return ""
+		return "", nil
 	}
 	var b strings.Builder
 	b.WriteString(p.styles.Title.Render("Edges"))
-	any := false
+	line := 0 // section-relative line; the header is line 0
+	var focusables []focusableEdge
 	writeGroup := func(arrow string, byType map[string][]db.EdgeRef) {
 		types := make([]string, 0, len(byType))
 		for k := range byType {
@@ -275,17 +498,24 @@ func (p DetailPanel) renderEdges(t db.Thing) string {
 			refs := append([]db.EdgeRef(nil), byType[typ]...)
 			sort.Slice(refs, func(i, j int) bool { return refs[i].ID < refs[j].ID })
 			for _, r := range refs {
-				fmt.Fprintf(&b, "\n  %s %s %s (%s)", typ, arrow, r.Title, shortID(r.ID))
-				any = true
+				line++
+				idx := len(focusables)
+				row := fmt.Sprintf("  %s %s %s (%s)", typ, arrow, r.Title, shortID(r.ID))
+				if idx == p.focusIdx {
+					row = p.styles.EdgeFocused.Render(row)
+				}
+				b.WriteByte('\n')
+				b.WriteString(row)
+				focusables = append(focusables, focusableEdge{targetID: r.ID, line: line})
 			}
 		}
 	}
 	writeGroup("→", t.Edges.Outgoing)
 	writeGroup("←", t.Edges.Incoming)
-	if !any {
-		return ""
+	if len(focusables) == 0 {
+		return "", nil
 	}
-	return b.String()
+	return b.String(), focusables
 }
 
 // renderInherits shows inherited context with provenance: ancestor plan BODIES

@@ -34,6 +34,11 @@ type Styles struct {
 	Dim         lipgloss.Style
 	ID          lipgloss.Style
 
+	// EdgeFocused highlights the structured-edge row the detail pane's up/down
+	// motion has landed on, so the dive target is visually distinct from the
+	// other (non-focusable) rows.
+	EdgeFocused lipgloss.Style
+
 	// Status icon colors keyed by status string ("observed", "planned",
 	// "active", "submitted", "done", "canceled"). Use Status(s) to look up
 	// safely.
@@ -69,6 +74,7 @@ func DefaultStyles() Styles {
 		Title:       lipgloss.NewStyle().Bold(true),
 		Dim:         dim,
 		ID:          dim,
+		EdgeFocused: lipgloss.NewStyle().Reverse(true),
 
 		statusByName: map[string]lipgloss.Style{
 			// Raw statuses (also the effective_status mirrors).

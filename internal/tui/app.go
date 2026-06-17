@@ -3,6 +3,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -36,6 +37,23 @@ type errMsg struct{ err error }
 type detailMsg struct {
 	id   string
 	data detailData
+	// restoreOffset, when set, carries a scroll offset to re-apply when this
+	// load lands — used by an Esc-pop to restore the popped subject's position.
+	// The pointer distinguishes "restore to this offset" (a pop) from "leave
+	// scroll as-is" (a fresh dive or background refresh).
+	restoreOffset *int
+}
+
+// detailGoneMsg reports that a detail load found no such thing — the subject was
+// deleted (or synced away) before its load ran. The pane abandons the dive back
+// to the tree selection rather than surfacing a full-screen error.
+type detailGoneMsg struct{ id string }
+
+// diveFrame is one entry of the detail-pane back-stack: the subject the dive
+// stepped away from and its scroll offset, captured on push and restored on pop.
+type diveFrame struct {
+	thingID      string
+	scrollOffset int
 }
 
 // Model is the root Bubble Tea model.
@@ -48,6 +66,16 @@ type Model struct {
 	tree      TreePanel
 	detail    DetailPanel
 	selID     string
+	// detailID is the detail pane's subject — the thing the pane is showing.
+	// It equals the tree selection (selID) when the dive stack is empty, and
+	// becomes the dived target while diving. The detailMsg stale-guard keys on
+	// detailID (not selID) so a dived load — whose subject is off the tree
+	// cursor — is not dropped as stale.
+	detailID string
+	// diveStack is the detail-pane back-stack. Enter on a focused edge pushes the
+	// current subject + scroll; Esc pops back to it. Empty stack means the pane
+	// tracks the tree selection; a non-empty stack means a dive is active.
+	diveStack []diveFrame
 	forest    []*db.TreeNode
 	err       error
 	styles    Styles
@@ -129,29 +157,58 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.watermark = msg.watermark
 		m.tree.SetForest(msg.forest)
 		newID := m.tree.SelectedID()
-		var cmd tea.Cmd
+		m.selID = newID
+		// While a dive is active the pane's subject is off the tree cursor: reload
+		// the current subject (detailID), not the selection, and never reset its
+		// scroll. With an empty stack the subject tracks the cursor as before.
+		if len(m.diveStack) > 0 {
+			if m.detailID != "" {
+				return m, m.loadDetail(m.detailID)
+			}
+			return m, nil
+		}
+		m.detailID = newID
+		if newID == "" {
+			m.detail.Clear()
+			return m, nil
+		}
 		// Reload the detail whenever a selection exists: either it changed, or the
 		// data did. loadDetail reads the tree's rollup for the row, so call it
 		// after SetForest has rebuilt the rows.
-		if newID != "" {
-			cmd = m.loadDetail(newID)
-		}
-		m.selID = newID
-		if newID == "" {
-			m.detail.Clear()
-		}
-		return m, cmd
+		return m, m.loadDetail(newID)
 
 	case SelectionChangedMsg:
 		m.selID = msg.ID
+		// Moving the tree cursor abandons any active dive and re-roots the pane on
+		// the new selection.
+		m.diveStack = nil
+		m.detailID = msg.ID
 		return m, m.loadDetail(msg.ID)
 
 	case detailMsg:
-		if msg.id != m.selID {
-			return m, nil // selection moved on; ignore stale load
+		if msg.id != m.detailID {
+			return m, nil // subject moved on; ignore stale load
 		}
-		m.detail.SetData(msg.data)
+		if msg.restoreOffset != nil {
+			m.detail.SetDataAtOffset(msg.data, *msg.restoreOffset)
+		} else {
+			m.detail.SetData(msg.data)
+		}
 		return m, nil
+
+	case detailGoneMsg:
+		if msg.id != m.detailID {
+			return m, nil // subject moved on; the gone load is stale
+		}
+		// The subject vanished. Abandon any dive and fall back to the tree cursor:
+		// re-root on it and reload, or clear the pane when nothing is selected.
+		m.diveStack = nil
+		m.detailID = m.selID
+		if m.selID == "" {
+			m.detail.Clear()
+			return m, nil
+		}
+		return m, m.loadDetail(m.selID)
 
 	case errMsg:
 		m.err = msg.err
@@ -181,6 +238,13 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// owned by the find (clear), and Enter/Tab must not change focus mid-query.
 	if !m.tree.Finding() {
 		if key.Matches(msg, m.keys.Focus) {
+			// Enter on a focused structured edge dives into its target; otherwise it
+			// just moves focus from the tree to the detail pane.
+			if m.focus == focusDetail {
+				if target, ok := m.detail.FocusedTarget(); ok {
+					return m.dive(target)
+				}
+			}
 			m.focus = focusDetail
 			return m, nil
 		}
@@ -203,8 +267,18 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// Directional keys go to the focused pane: the tree when focusTree (cursor
-	// moves), the detail when focusDetail (viewport scrolls; the tree is frozen).
+	// moves), the detail when focusDetail. In the detail, up/down drive the unified
+	// motion — scroll plain content, land focus on structured edges as they come
+	// into reach — via MoveFocus; the tree cursor is frozen.
 	if m.focus == focusDetail && !m.tree.Finding() {
+		if key.Matches(msg, m.keys.Up) {
+			m.detail = m.detail.MoveFocus(false)
+			return m, nil
+		}
+		if key.Matches(msg, m.keys.Down) {
+			m.detail = m.detail.MoveFocus(true)
+			return m, nil
+		}
 		var cmd tea.Cmd
 		m.detail, cmd = m.detail.Update(msg)
 		return m, cmd
@@ -221,6 +295,17 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // default list. A later task inserts a navigation stack ahead of the
 // filter-clear so a stack pop wins first.
 func (m Model) handleBack() (tea.Model, tea.Cmd) {
+	// A non-empty dive stack pops first: Esc steps back one dive level, restoring
+	// the previous subject and its scroll offset. The restore is async — popping
+	// triggers a reload of the previous subject, and SetDataAtOffset re-applies
+	// the saved offset when that subject's detailMsg lands.
+	if len(m.diveStack) > 0 {
+		frame := m.diveStack[len(m.diveStack)-1]
+		m.diveStack = m.diveStack[:len(m.diveStack)-1]
+		m.detailID = frame.thingID
+		offset := frame.scrollOffset
+		return m, m.loadDetailRestoring(frame.thingID, &offset)
+	}
 	if m.focus == focusDetail {
 		m.focus = focusTree
 		return m, nil
@@ -230,6 +315,20 @@ func (m Model) handleBack() (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+// dive pushes the current detail subject and its scroll offset onto the back-
+// stack, then re-roots the pane on the edge target. The target loads fresh
+// (scroll resets to top via SetData, since its ID differs from the prior
+// subject). The tree cursor does not move — Esc-ing all the way out lands the
+// reader exactly where they started.
+func (m Model) dive(target string) (tea.Model, tea.Cmd) {
+	m.diveStack = append(m.diveStack, diveFrame{
+		thingID:      m.detailID,
+		scrollOffset: m.detail.Offset(),
+	})
+	m.detailID = target
+	return m, m.loadDetail(target)
 }
 
 // toggleFocus flips focus between the two panes.
@@ -247,7 +346,21 @@ func (m Model) toggleFocus() focusTarget {
 // progress rollup is read from the tree here (on the main goroutine) and carried
 // into the async fetch, reusing the count the tree already computed.
 func (m Model) loadDetail(id string) tea.Cmd {
-	done, total, hasChildren := m.tree.SelectedProgress()
+	return m.loadDetailRestoring(id, nil)
+}
+
+// loadDetailRestoring is loadDetail with an optional scroll offset to re-apply
+// when the load lands (an Esc-pop carries the popped subject's saved offset).
+// The child-progress rollup is only stitched on when the subject is the tree
+// cursor; for a dived (off-cursor) subject the tree's rollup keys off the cursor
+// and would describe a different thing, so the dived subject's progress line is
+// omitted (v1-acceptable).
+func (m Model) loadDetailRestoring(id string, restoreOffset *int) tea.Cmd {
+	var done, total int
+	var hasChildren bool
+	if id == m.tree.SelectedID() {
+		done, total, hasChildren = m.tree.SelectedProgress()
+	}
 	return func() tea.Msg {
 		conn, err := m.database.Conn(m.ctx)
 		if err != nil {
@@ -257,6 +370,13 @@ func (m Model) loadDetail(id string) tea.Cmd {
 
 		thing, err := db.GetThing(conn, id)
 		if err != nil {
+			// A subject that no longer exists (deleted/synced away mid-dive) is not
+			// a fatal UI error — it's a signal to abandon the dive, not paint the
+			// whole screen as an error. Other errors still surface as errMsg.
+			var nf *db.NotFoundError
+			if errors.As(err, &nf) {
+				return detailGoneMsg{id: id}
+			}
 			return errMsg{err}
 		}
 		plans, err := db.WalkPlanAncestors(conn, id)
@@ -297,7 +417,7 @@ func (m Model) loadDetail(id string) tea.Cmd {
 				CreatedAt: c.CreatedAt, CreatedBy: c.CreatedBy, Session: c.Session,
 			})
 		}
-		return detailMsg{id: id, data: data}
+		return detailMsg{id: id, data: data, restoreOffset: restoreOffset}
 	}
 }
 
