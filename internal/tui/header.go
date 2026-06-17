@@ -20,15 +20,26 @@ const allProjectsScope = "all projects"
 // it's shown as context. The view itself is all projects (LoadForest is
 // unscoped), so the scope segment always reads "all projects" — the project is
 // labeled as where you are, not as a filter that's applied.
-func header(s Styles, k KeyMap, width int, scopeLabel string, showAll bool) string {
+// finding reveals the filter input on the line (k9s-style); findView is its
+// rendered text input. query is the committed find filter, shown as a persistent
+// indicator while one is active and the input is blurred. Both share the single
+// header line — the clip-hints-first logic below absorbs the overflow rather than
+// growing to a second line.
+func header(s Styles, k KeyMap, width int, scopeLabel string, showAll, finding bool, findView, query string) string {
 	if width < 1 {
 		width = 1
 	}
 
 	// Left holds the always-relevant state — project/scope and the active filter
-	// — so it stays visible first. Hints fill the rest and are the first to clip
-	// on a narrow terminal.
+	// — so it stays visible first. While finding, the input rides here too;
+	// otherwise a committed query shows as a persistent indicator. Hints fill the
+	// rest and are the first to clip on a narrow terminal.
 	left := scopeSegment(s, scopeLabel) + "  ·  " + s.Dim.Render(filterState(showAll))
+	if finding {
+		left += "  ·  " + findView
+	} else if query != "" {
+		left += "  ·  " + s.Dim.Render("find: ") + s.HeaderScope.Render(query)
+	}
 	right := s.Dim.Render(keyHints(k))
 
 	gap := width - lipgloss.Width(left) - lipgloss.Width(right)

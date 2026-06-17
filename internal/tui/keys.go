@@ -6,15 +6,16 @@ import "github.com/charmbracelet/bubbles/key"
 // struct (rather than scattered key.Binding constants) lets a future help
 // view enumerate them, and gives tests a single place to assert behavior.
 type KeyMap struct {
-	Up        key.Binding
-	Down      key.Binding
-	Expand    key.Binding
-	Collapse  key.Binding
-	ToggleAll key.Binding
-	Find      key.Binding
-	ClearFind key.Binding
-	Help      key.Binding
-	Quit      key.Binding
+	Up         key.Binding
+	Down       key.Binding
+	Expand     key.Binding
+	Collapse   key.Binding
+	ToggleAll  key.Binding
+	Find       key.Binding
+	CommitFind key.Binding
+	ClearFind  key.Binding
+	Help       key.Binding
+	Quit       key.Binding
 	// Focus moves focus from the tree to the detail pane (Enter). ToggleFocus
 	// (Tab) flips focus in both directions, and Back (Esc) returns focus to the
 	// tree. They drive the master-detail focus model in app.go.
@@ -66,6 +67,10 @@ func DefaultKeyMap() KeyMap {
 		Find: key.NewBinding(
 			key.WithKeys("/"),
 			key.WithHelp("/", "find by title"),
+		),
+		CommitFind: key.NewBinding(
+			key.WithKeys("enter"),
+			key.WithHelp("enter", "commit find"),
 		),
 		ClearFind: key.NewBinding(
 			key.WithKeys("esc"),

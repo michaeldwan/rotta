@@ -521,6 +521,104 @@ func TestTreeFindEscClears(t *testing.T) {
 	assert.ElementsMatch(t, []string{"a", "b"}, rowIDs(p), "esc clears the filter")
 }
 
+func TestTreeFindCommitKeepsFilterAndExitsFinding(t *testing.T) {
+	// Enter commits: the input blurs (Finding false) but the filtered tree and the
+	// committed query persist, so the result stays narrowed.
+	forest := []*db.TreeNode{
+		mkNode("a", "alpha"),
+		mkNode("b", "bravo"),
+		mkNode("c", "charlie"),
+	}
+	p := newTree(t, forest)
+	p = typeFind(p, "brv")
+	require.True(t, p.Finding(), "setup: input focused while typing")
+	p, _ = p.Update(keypress("enter"))
+	assert.False(t, p.Finding(), "enter blurs the input")
+	assert.Equal(t, "brv", p.Query(), "committed query persists")
+	assert.Equal(t, []string{"b"}, rowIDs(p), "filtered tree persists after commit")
+}
+
+func TestTreeNavigatesAfterCommit(t *testing.T) {
+	// After commit, arrows/j/k drive the tree cursor over the matches rather than
+	// editing the (now blurred) query.
+	forest := []*db.TreeNode{
+		mkNode("a", "alpha one"),
+		mkNode("b", "alpha two"),
+		mkNode("c", "bravo"),
+	}
+	p := newTree(t, forest)
+	p = typeFind(p, "alpha")
+	p, _ = p.Update(keypress("enter"))
+	require.Equal(t, []string{"a", "b"}, rowIDs(p), "setup: two matches committed")
+	require.Equal(t, "a", p.SelectedID(), "cursor on first match")
+	p, _ = p.Update(keypress("j"))
+	assert.Equal(t, "b", p.SelectedID(), "j navigates the committed matches")
+}
+
+func TestTreeCommitEmptyQueryLeavesUnfiltered(t *testing.T) {
+	// Committing an empty query matches everything: no indicator, full tree.
+	forest := []*db.TreeNode{
+		mkNode("a", "alpha"),
+		mkNode("b", "bravo"),
+	}
+	p := newTree(t, forest)
+	p, _ = p.Update(keypress("/")) // open, type nothing
+	p, _ = p.Update(keypress("enter"))
+	assert.False(t, p.Finding(), "input blurred")
+	assert.Equal(t, "", p.Query(), "no committed query")
+	assert.ElementsMatch(t, []string{"a", "b"}, rowIDs(p), "tree unfiltered")
+}
+
+func TestTreeClearQueryRestoresDefaultList(t *testing.T) {
+	// ClearQuery drops a committed filter and restores the unfiltered list.
+	forest := []*db.TreeNode{
+		mkNode("a", "alpha"),
+		mkNode("b", "bravo"),
+	}
+	p := newTree(t, forest)
+	p = typeFind(p, "alpha")
+	p, _ = p.Update(keypress("enter"))
+	require.Equal(t, "alpha", p.Query(), "setup: committed filter")
+	p.ClearQuery()
+	assert.Equal(t, "", p.Query(), "query cleared")
+	assert.ElementsMatch(t, []string{"a", "b"}, rowIDs(p), "default list restored")
+}
+
+func TestTreeCommitPreservesShape(t *testing.T) {
+	// Committing a deep-leaf match keeps the ancestor chain (tree shape), never a
+	// flat match list.
+	leaf := mkNode("leaf", "needle")
+	mid := mkNode("mid", "Mid", leaf)
+	root := mkNode("root", "Root", mid)
+	p := newTree(t, []*db.TreeNode{root})
+	p = typeFind(p, "needle")
+	p, _ = p.Update(keypress("enter"))
+	assert.Equal(t, []string{"root", "mid", "leaf"}, rowIDs(p),
+		"committed filter keeps the match's ancestor chain")
+}
+
+func TestTreeViewNeverShowsFilterInput(t *testing.T) {
+	// The filter input lives in the header; the tree pane must not render it, so
+	// result rows are never shifted or obscured.
+	forest := []*db.TreeNode{mkNode("a", "alpha"), mkNode("b", "bravo")}
+	p := newTree(t, forest)
+	p, _ = p.Update(keypress("/")) // input focused
+	view := stripANSI(p.View())
+	assert.NotContains(t, view, "fuzzy title", "tree pane does not render the input placeholder")
+	assert.NotContains(t, view, "/", "tree pane does not render the input prompt")
+}
+
+func TestTreeZeroMatchRendersCalmly(t *testing.T) {
+	// A query matching nothing leaves zero rows; View must render the empty-state
+	// placeholder, not crash. (Full empty-state polish is a separate ticket.)
+	forest := []*db.TreeNode{mkNode("a", "alpha"), mkNode("b", "bravo")}
+	p := newTree(t, forest)
+	p = typeFind(p, "zzz")
+	require.Empty(t, rowIDs(p), "no rows match the query")
+	assert.NotPanics(t, func() { _ = p.View() }, "zero-match view must not crash")
+	assert.Contains(t, stripANSI(p.View()), "(no things)", "empty state placeholder renders")
+}
+
 func TestTreeFindBypassesStatusFilter(t *testing.T) {
 	// "alpha" matches both a live and a done root. An active find query searches
 	// everything and bypasses the done/canceled filter, so the done match

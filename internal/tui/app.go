@@ -214,14 +214,20 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// handleBack resolves the Back key (Esc). Precedence: an open find overlay
-// claims it (handled by routing Esc to the tree, which clears the find); a
-// focused detail returns focus to the tree; otherwise it's a no-op. A later task
-// extends this to first pop a navigation stack before returning focus.
+// handleBack resolves the Back key (Esc) as "step out one layer". Precedence: an
+// open filter input claims it (handled upstream by routing Esc to the tree,
+// which clears the input); a focused detail returns focus to the tree; otherwise,
+// with no other layer active, a committed find filter is cleared back to the
+// default list. A later task inserts a navigation stack ahead of the
+// filter-clear so a stack pop wins first.
 func (m Model) handleBack() (tea.Model, tea.Cmd) {
 	if m.focus == focusDetail {
 		m.focus = focusTree
 		return m, nil
+	}
+	if m.tree.Query() != "" {
+		cmd := m.tree.ClearQuery()
+		return m, cmd
 	}
 	return m, nil
 }
@@ -330,7 +336,8 @@ func (m Model) View() string {
 		rightStyle.Render(m.detail.View()),
 	)
 	body := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
-	head := header(m.styles, m.keys, m.width, m.scopeLabel, m.tree.ShowAll())
+	head := header(m.styles, m.keys, m.width, m.scopeLabel, m.tree.ShowAll(),
+		m.tree.Finding(), m.tree.FindView(), m.tree.Query())
 	return lipgloss.JoinVertical(lipgloss.Left, head, body)
 }
 

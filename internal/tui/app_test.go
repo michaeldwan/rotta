@@ -121,6 +121,66 @@ func TestFocusKeysInertWhileFinding(t *testing.T) {
 	assert.Equal(t, focusTree, m.focus, "focus stays on the tree")
 }
 
+// findInModel opens the filter input via "/" then types each rune of query.
+func findInModel(t *testing.T, m Model, query string) Model {
+	t.Helper()
+	updated, _ := m.Update(keypress("/"))
+	m = updated.(Model)
+	for _, r := range query {
+		updated, _ = m.Update(keypress(string(r)))
+		m = updated.(Model)
+	}
+	return m
+}
+
+func TestModelCommitThenNavigateThenEscClears(t *testing.T) {
+	// The whole commit-and-browse flow at the app level: / focuses the input,
+	// Enter commits (filter persists, focus on tree), j navigates the matches, and
+	// Esc clears back to the default list since no other nav layer is active.
+	m := newSizedModel(t, 120, 24, "proj")
+	m.tree.SetForest([]*db.TreeNode{
+		{Thing: db.Thing{ID: "a", Title: "alpha one", Status: "active"}},
+		{Thing: db.Thing{ID: "b", Title: "alpha two", Status: "active"}},
+		{Thing: db.Thing{ID: "c", Title: "bravo", Status: "active"}},
+	})
+
+	m = findInModel(t, m, "alpha")
+	require.True(t, m.tree.Finding(), "setup: input focused while typing")
+
+	updated, _ := m.Update(keypress("enter"))
+	m = updated.(Model)
+	require.False(t, m.tree.Finding(), "enter commits and blurs the input")
+	require.Equal(t, "alpha", m.tree.Query(), "filter persists after commit")
+	require.Equal(t, focusTree, m.focus, "focus stays on the tree after commit")
+	require.Equal(t, []string{"a", "b"}, rowIDs(m.tree), "filtered to the matches")
+
+	updated, _ = m.Update(keypress("j"))
+	m = updated.(Model)
+	assert.Equal(t, "b", m.tree.SelectedID(), "j navigates the committed matches")
+
+	updated, _ = m.Update(keypress("esc"))
+	m = updated.(Model)
+	assert.Equal(t, "", m.tree.Query(), "esc clears the committed filter")
+	assert.ElementsMatch(t, []string{"a", "b", "c"}, rowIDs(m.tree),
+		"esc restores the default list")
+}
+
+func TestViewShowsPersistentFilterIndicatorAfterCommit(t *testing.T) {
+	m := newSizedModel(t, 220, 24, "proj")
+	m.tree.SetForest([]*db.TreeNode{
+		{Thing: db.Thing{ID: "a", Title: "alpha", Status: "active"}},
+		{Thing: db.Thing{ID: "b", Title: "bravo", Status: "active"}},
+	})
+	m = findInModel(t, m, "alpha")
+	updated, _ := m.Update(keypress("enter"))
+	m = updated.(Model)
+
+	out := stripANSI(m.View())
+	header, _, _ := strings.Cut(out, "\n")
+	assert.Contains(t, header, "find: ", "header shows the persistent filter indicator")
+	assert.Contains(t, header, "alpha", "indicator shows the committed query")
+}
+
 func TestViewHeaderFilterStateReflectsShowAllToggle(t *testing.T) {
 	m := newSizedModel(t, 120, 24, "proj")
 

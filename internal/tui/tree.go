@@ -47,9 +47,11 @@ type TreePanel struct {
 	// showAll flips the default filter off, revealing done/canceled rows.
 	// Toggled by the ToggleAll key.
 	showAll bool
-	// finding is true while the find overlay is open; find holds its text input.
-	// query mirrors find.Value() and drives fuzzy title filtering, composing on
-	// top of the showAll filter. Esc clears query and closes the overlay.
+	// finding is true while the filter input is focused (the header reveals it
+	// then); find holds the text input. query drives fuzzy title filtering,
+	// composing on top of the showAll filter, and persists after a commit so the
+	// filtered tree stays put while the input is blurred. Enter commits (blur,
+	// keep query); Esc clears query and blurs.
 	finding bool
 	find    textinput.Model
 	query   string
@@ -112,9 +114,37 @@ func (p TreePanel) SelectedProgress() (done, total int, hasChildren bool) {
 // shown). The header reads this to describe the active filter state.
 func (p TreePanel) ShowAll() bool { return p.showAll }
 
-// Finding reports whether the find overlay is open. app.go consults this so a
-// single-rune "q" feeds the query rather than quitting the app.
+// Query reports the committed find query (empty when no filter is active). The
+// header reads this to render the persistent active-filter indicator, mirroring
+// how it reads ShowAll().
+func (p TreePanel) Query() string { return p.query }
+
+// Finding reports whether the filter input is focused. app.go consults this so
+// a single-rune "q" feeds the query rather than quitting the app, and so the
+// header reveals the input.
 func (p TreePanel) Finding() bool { return p.finding }
+
+// FindView renders the filter text input. The header places it on its line
+// while finding; the tree pane itself never shows it.
+func (p TreePanel) FindView() string { return p.find.View() }
+
+// ClearQuery drops a committed filter and rebuilds the unfiltered tree, snapping
+// the cursor to a visible row. It returns a SelectionChangedMsg command when the
+// cursor moved. app.go calls this for Esc-clears once no other nav layer claims
+// the key.
+func (p *TreePanel) ClearQuery() tea.Cmd {
+	if p.query == "" && !p.finding {
+		return nil
+	}
+	p.finding = false
+	p.find.Reset()
+	p.find.Blur()
+	p.query = ""
+	prev := p.cursorID
+	p.rebuild()
+	p.snapCursorToVisible()
+	return p.selectionChanged(prev)
+}
 
 // Update handles key input. Returns a SelectionChangedMsg when the cursor
 // moves to a different thing.
@@ -160,10 +190,14 @@ func (p TreePanel) Update(msg tea.Msg) (TreePanel, tea.Cmd) {
 	return p, nil
 }
 
-// updateFinding handles key input while the find overlay is open. Esc clears
-// the query and closes the overlay; every other key edits the query, after
-// which the tree rebuilds against the new fuzzy filter and the cursor snaps to
-// a still-visible row. A cursor move emits a SelectionChangedMsg.
+// updateFinding handles key input while the filter input is focused. Esc clears
+// the query and blurs the input; Enter commits — it blurs the input but keeps
+// the query so the filtered tree persists and focus returns to the tree (the
+// caller routes arrows/j/k there). An empty query commits too: it matches
+// everything, so committing leaves the unfiltered tree with no indicator. Every
+// other key edits the query, after which the tree rebuilds against the new fuzzy
+// filter and the cursor snaps to a still-visible row. A cursor move emits a
+// SelectionChangedMsg.
 func (p TreePanel) updateFinding(keyMsg tea.KeyMsg) (TreePanel, tea.Cmd) {
 	if key.Matches(keyMsg, p.keys.ClearFind) {
 		p.finding = false
@@ -174,6 +208,13 @@ func (p TreePanel) updateFinding(keyMsg tea.KeyMsg) (TreePanel, tea.Cmd) {
 		p.rebuild()
 		p.snapCursorToVisible()
 		return p, p.selectionChanged(prev)
+	}
+	if key.Matches(keyMsg, p.keys.CommitFind) {
+		p.finding = false
+		p.find.Blur()
+		// query already mirrors find.Value() from prior keystrokes; keep it so the
+		// filtered tree stays put. An empty query leaves the tree unfiltered.
+		return p, nil
 	}
 	prev := p.cursorID
 	var cmd tea.Cmd
@@ -197,13 +238,8 @@ func (p TreePanel) selectionChanged(prev string) tea.Cmd {
 }
 
 func (p TreePanel) View() string {
-	if p.finding {
-		// The find overlay occupies the top line, so the rows get one less to
-		// keep the whole panel at exactly p.height lines.
-		rows := p.renderRows(p.height - 1)
-		body := lipgloss.JoinVertical(lipgloss.Left, p.find.View(), rows)
-		return p.padToHeight(body)
-	}
+	// The filter input lives in the header (app.go renders FindView there), so the
+	// tree pane is rows only — never covered, shifted, or obscured by the input.
 	rendered := p.renderRows(p.height)
 	return p.padToHeight(rendered)
 }
