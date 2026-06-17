@@ -161,6 +161,40 @@ func TestTreeRowFacetsDimWhenUnset(t *testing.T) {
 	assert.Equal(t, 2, strings.Count(row, "—"), "unset priority + area render as —; row=%q", row)
 }
 
+func TestTreeRowPriorityRendersAsGlyph(t *testing.T) {
+	cases := map[string]string{
+		"critical": "P0",
+		"high":     "P1",
+		"medium":   "P2",
+		"low":      "P3",
+	}
+	for word, glyph := range cases {
+		node := mkNode("a", "Title A")
+		node.Thing.EffectiveStatus = "ready"
+		node.Thing.Properties = map[string]json.RawMessage{
+			"priority": json.RawMessage(`"` + word + `"`),
+		}
+		p := newTree(t, []*db.TreeNode{node})
+		row := stripANSI(p.renderRow(p.rows[0]))
+		assert.Contains(t, row, glyph, "%s renders as %s; row=%q", word, glyph, row)
+		assert.NotContains(t, row, word, "the priority word must not appear; row=%q", row)
+	}
+}
+
+func TestTreeRowUnknownPriorityPassesThrough(t *testing.T) {
+	// A non-empty value outside the four known ones renders as-is — no "P?"
+	// glyph, mirroring Priority()'s NewStyle() fallback. Two chars so it isn't
+	// truncated by the 2-wide column.
+	node := mkNode("a", "Title A")
+	node.Thing.EffectiveStatus = "ready"
+	node.Thing.Properties = map[string]json.RawMessage{
+		"priority": json.RawMessage(`"xx"`),
+	}
+	p := newTree(t, []*db.TreeNode{node})
+	row := stripANSI(p.renderRow(p.rows[0]))
+	assert.Contains(t, row, "xx", "unknown priority passes through; row=%q", row)
+}
+
 func TestTreeRowsAreColumnAligned(t *testing.T) {
 	short := mkNode("a", "A")
 	short.Thing.EffectiveStatus = "ready"

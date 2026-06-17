@@ -522,7 +522,7 @@ func (p *TreePanel) collapseOrAscend() {
 // TITLE flexes to fill the remaining width; the rest are fixed so the rails
 // line up across rows.
 const (
-	priorityColWidth = 8
+	priorityColWidth = 2
 	areaColWidth     = 10
 	colGap           = "  "
 )
@@ -553,7 +553,7 @@ func (p TreePanel) renderRow(r treeRow) string {
 	statusCol := padCol(p.styles.Status(status).Render(status), statusColWidth)
 
 	// PRIORITY / AREA right-rail facets: dim "—" when unset.
-	priorityCol := padCol(p.facet(propString(r.thing, "priority"), p.styles.Priority), priorityColWidth)
+	priorityCol := padCol(p.priorityFacet(propString(r.thing, "priority")), priorityColWidth)
 	areaCol := padCol(p.facet(propString(r.thing, "area"), nil), areaColWidth)
 
 	// TITLE column flexes to the remaining width. Plans carry an N/M-done rollup.
@@ -590,6 +590,34 @@ func (p TreePanel) facet(value string, style func(string) lipgloss.Style) string
 	}
 	if style != nil {
 		return style(value).Render(value)
+	}
+	return value
+}
+
+// priorityFacet renders the priority right-rail facet as a condensed P0–P3
+// glyph, keeping the per-priority color. Unset renders the dim "—" placeholder;
+// an unknown non-empty value passes through rendered as-is/unstyled, mirroring
+// Priority()'s NewStyle() fallback. This is render-only — the stored "priority"
+// property (and priorityRank's sort) is untouched.
+func (p TreePanel) priorityFacet(value string) string {
+	if value == "" {
+		return p.styles.Dim.Render("—")
+	}
+	return p.styles.Priority(value).Render(priorityGlyph(value))
+}
+
+// priorityGlyph condenses a priority word to its P0–P3 token: critical→P0,
+// high→P1, medium→P2, low→P3. Any other value is returned unchanged.
+func priorityGlyph(value string) string {
+	switch value {
+	case "critical":
+		return "P0"
+	case "high":
+		return "P1"
+	case "medium":
+		return "P2"
+	case "low":
+		return "P3"
 	}
 	return value
 }
