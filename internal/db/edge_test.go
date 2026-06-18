@@ -186,6 +186,27 @@ func TestGetChildrenExcludesDeletedEdges(t *testing.T) {
 	assert.Equal(t, c2.ID, got[0].ID)
 }
 
+func TestGetChildrenPopulatesEdges(t *testing.T) {
+	_, conn := connForTest(t)
+	parent := mkThing(t, conn, "p")
+	c1 := mkThing(t, conn, "c1")
+	c2 := mkThing(t, conn, "c2")
+
+	_, err := CreateEdge(conn, c1.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err, "link c1")
+	_, err = CreateEdge(conn, c2.ID, c1.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err, "c2 blocks c1")
+
+	children, err := GetChildren(conn, parent.ID)
+	require.NoError(t, err)
+	require.Len(t, children, 1)
+
+	child := children[0]
+	require.NotNil(t, child.Edges, "child edges not populated")
+	require.Len(t, child.Edges.Incoming["blocks"], 1, "expected incoming blocks edge")
+	assert.Equal(t, c2.ID, child.Edges.Incoming["blocks"][0].ID)
+}
+
 func TestGetEdgesGrouping(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")

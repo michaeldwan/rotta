@@ -118,20 +118,20 @@ func (m Model) refresh() tea.Cmd {
 	return func() tea.Msg {
 		conn, err := m.database.Conn(m.ctx)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{fmt.Errorf("refresh: %w", err)}
 		}
 		defer m.database.Put(conn)
 
 		wm, err := db.MaxUpdatedAt(conn)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{fmt.Errorf("refresh: %w", err)}
 		}
 		if wm == m.watermark {
 			return nil
 		}
 		forest, err := db.LoadForest(conn)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{fmt.Errorf("refresh: %w", err)}
 		}
 		return dataMsg{forest: forest, watermark: wm}
 	}
@@ -288,12 +288,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// handleBack resolves the Back key (Esc) as "step out one layer". Precedence: an
-// open filter input claims it (handled upstream by routing Esc to the tree,
-// which clears the input); a focused detail returns focus to the tree; otherwise,
-// with no other layer active, a committed find filter is cleared back to the
-// default list. A later task inserts a navigation stack ahead of the
-// filter-clear so a stack pop wins first.
+// handleBack resolves the Back key (Esc) as "step out one layer". Precedence: a
+// non-empty dive stack pops first (Esc steps back one dive level), then a
+// focused detail returns focus to the tree, then a committed find filter is
+// cleared back to the default list. An open filter input claims Esc upstream
+// by routing it to the tree, which clears the query.
 func (m Model) handleBack() (tea.Model, tea.Cmd) {
 	// A non-empty dive stack pops first: Esc steps back one dive level, restoring
 	// the previous subject and its scroll offset. The restore is async — popping
@@ -364,7 +363,7 @@ func (m Model) loadDetailRestoring(id string, restoreOffset *int) tea.Cmd {
 	return func() tea.Msg {
 		conn, err := m.database.Conn(m.ctx)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
 		}
 		defer m.database.Put(conn)
 
@@ -377,19 +376,19 @@ func (m Model) loadDetailRestoring(id string, restoreOffset *int) tea.Cmd {
 			if errors.As(err, &nf) {
 				return detailGoneMsg{id: id}
 			}
-			return errMsg{err}
+			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
 		}
 		plans, err := db.WalkPlanAncestors(conn, id)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
 		}
 		ownComments, err := db.GetOwnComments(conn, id)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
 		}
 		ancestorComments, err := db.GetAncestorComments(conn, id)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
 		}
 
 		data := detailData{

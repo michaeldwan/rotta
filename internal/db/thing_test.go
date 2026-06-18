@@ -728,6 +728,18 @@ func TestCreateWorkAcceptsArbitrarySubtype(t *testing.T) {
 	}
 }
 
+func TestCreateWorkRejectsControlCharsInSubtype(t *testing.T) {
+	_, conn := connForTest(t)
+	for _, sub := range []string{"is\x1bsue", "bug\n", "plan\x00", "idea"} {
+		t.Run(sub, func(t *testing.T) {
+			_, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork, Subtype: sub})
+			var ve *ValidationError
+			require.ErrorAs(t, err, &ve)
+			assert.Equal(t, "subtype", ve.Field)
+		})
+	}
+}
+
 func TestCreateWorkBlankSubtypeRejected(t *testing.T) {
 	_, conn := connForTest(t)
 	_, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork, Subtype: "   "})

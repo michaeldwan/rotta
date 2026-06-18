@@ -200,14 +200,7 @@ func (p TreePanel) Update(msg tea.Msg) (TreePanel, tea.Cmd) {
 // SelectionChangedMsg.
 func (p TreePanel) updateFinding(keyMsg tea.KeyMsg) (TreePanel, tea.Cmd) {
 	if key.Matches(keyMsg, p.keys.ClearFind) {
-		p.finding = false
-		p.find.Reset()
-		p.find.Blur()
-		p.query = ""
-		prev := p.cursorID
-		p.rebuild()
-		p.snapCursorToVisible()
-		return p, p.selectionChanged(prev)
+		return p, p.ClearQuery()
 	}
 	if key.Matches(keyMsg, p.keys.CommitFind) {
 		p.finding = false
@@ -280,7 +273,13 @@ func (p TreePanel) padToHeight(content string) string {
 func (p *TreePanel) rebuild() {
 	p.rows = p.rows[:0]
 	// Sort siblings (at every level) by subtree-max-actionability so active
-	// work floats up with its group intact, then flatten the visible rows.
+	// work floats up with its group intact, then flatten the visible rows. The
+	// find-visibility map is built only when a query is active; with no query
+	// every node is visible and appendNode short-circuits the lookup.
+	var visible map[*db.TreeNode]bool
+	if p.query != "" {
+		visible = p.computeVisibleMap(p.forest)
+	}
 	roots := sortNodes(p.forest)
 	for _, n := range roots {
 		// The default done/canceled filter applies to forest roots only: a
@@ -289,8 +288,33 @@ func (p *TreePanel) rebuild() {
 		// regardless of child status. rootHidden is computed once here and
 		// threaded down so descendants never consult their own status.
 		rootHidden := !p.showAll && p.query == "" && hiddenStatus(n.Thing)
-		p.appendNode(n, 0, rootHidden)
+		p.appendNode(n, 0, rootHidden, visible)
 	}
+}
+
+// computeVisibleMap walks the forest once and records, per node, whether its
+// own title matches the find query or any descendant does — making appendNode's
+// visibility check constant time instead of O(N²). It keys on *db.TreeNode, not
+// Thing.ID: the forest is a DAG flattened to a tree, so one thing can appear at
+// several positions with its own node, and each occurrence's match state must
+// stay independent.
+func (p *TreePanel) computeVisibleMap(nodes []*db.TreeNode) map[*db.TreeNode]bool {
+	visible := make(map[*db.TreeNode]bool)
+	var walk func(*db.TreeNode)
+	walk = func(n *db.TreeNode) {
+		matches := p.nodeMatches(n)
+		for _, c := range n.Children {
+			walk(c)
+			if visible[c] {
+				matches = true
+			}
+		}
+		visible[n] = matches
+	}
+	for _, n := range nodes {
+		walk(n)
+	}
+	return visible
 }
 
 // appendNode appends n's row (and its visible descendants') and returns n's
@@ -304,10 +328,11 @@ func (p *TreePanel) rebuild() {
 // subtree is suppressed; otherwise only the find query gates rows. The rollup
 // counts every child_of descendant regardless of the filter, so "N/M done" is
 // unaffected by what's hidden.
-func (p *TreePanel) appendNode(n *db.TreeNode, depth int, rootHidden bool) (done, total int) {
+func (p *TreePanel) appendNode(n *db.TreeNode, depth int, rootHidden bool, visibleMap map[*db.TreeNode]bool) (done, total int) {
 	hasChildren := len(n.Children) > 0
 	expanded := hasChildren && !p.collapsed[n.Thing.ID]
-	visible := !rootHidden && p.nodeVisible(n)
+	// A nil visibleMap means no active query: every node is visible.
+	visible := !rootHidden && (visibleMap == nil || visibleMap[n])
 
 	rowIdx := -1
 	if visible {
@@ -336,7 +361,7 @@ func (p *TreePanel) appendNode(n *db.TreeNode, depth int, rootHidden bool) (done
 		}
 		var cDone, cTotal int
 		if emitChildren {
-			cDone, cTotal = p.appendNode(c, childDepth, rootHidden)
+			cDone, cTotal = p.appendNode(c, childDepth, rootHidden, visibleMap)
 		} else {
 			cDone, cTotal = subtreeProgress(c)
 		}
@@ -350,35 +375,11 @@ func (p *TreePanel) appendNode(n *db.TreeNode, depth int, rootHidden bool) (done
 	return done, total
 }
 
-// nodeVisible reports whether n's own row should render under the find query.
-// The done/canceled status filter is applied at the forest root only (see
-// rebuild/appendNode's rootHidden), so it isn't consulted here. A node shows
-// when its title matches the query, or when any descendant matches — so a
-// matching child keeps its ancestor chain visible. An empty query matches all.
-func (p *TreePanel) nodeVisible(n *db.TreeNode) bool {
-	if p.nodeMatches(n) {
-		return true
-	}
-	return p.hasVisibleDescendant(n)
-}
-
 // nodeMatches reports whether n's title fuzzy-matches the find query, ignoring
 // descendants. An empty query matches every title. Status is not consulted: the
 // done/canceled filter is a root-only gate handled in appendNode.
 func (p *TreePanel) nodeMatches(n *db.TreeNode) bool {
 	return fuzzyMatch(p.query, n.Thing.Title)
-}
-
-func (p *TreePanel) hasVisibleDescendant(n *db.TreeNode) bool {
-	for _, c := range n.Children {
-		if p.nodeMatches(c) {
-			return true
-		}
-		if p.hasVisibleDescendant(c) {
-			return true
-		}
-	}
-	return false
 }
 
 // terminalStatuses is the done/canceled set the default filter hides, captured
@@ -408,15 +409,19 @@ func actionabilityRank(t db.Thing) int {
 	return 2
 }
 
-// subtreeRank is the max actionability of a node's whole subtree, expressed as
-// the minimum actionabilityRank over the node and all its child_of descendants.
-// A plan inherits its most-actionable task's rank so it floats up with its
-// children intact.
-func subtreeRank(n *db.TreeNode) int {
+// cachedSubtreeRank returns the max actionability of a node's whole subtree,
+// expressed as the minimum actionabilityRank over the node and all its child_of
+// descendants. Results are memoized so sorting does not re-walk subtrees on
+// every comparison.
+func cachedSubtreeRank(n *db.TreeNode, memo map[*db.TreeNode]int) int {
+	if r, ok := memo[n]; ok {
+		return r
+	}
 	r := actionabilityRank(n.Thing)
 	for _, c := range n.Children {
-		r = min(r, subtreeRank(c))
+		r = min(r, cachedSubtreeRank(c, memo))
 	}
+	memo[n] = r
 	return r
 }
 
@@ -427,9 +432,10 @@ func subtreeRank(n *db.TreeNode) int {
 func sortNodes(nodes []*db.TreeNode) []*db.TreeNode {
 	out := make([]*db.TreeNode, len(nodes))
 	copy(out, nodes)
+	memo := make(map[*db.TreeNode]int)
 	slices.SortStableFunc(out, func(a, b *db.TreeNode) int {
 		return cmp.Or(
-			cmp.Compare(subtreeRank(a), subtreeRank(b)),
+			cmp.Compare(cachedSubtreeRank(a, memo), cachedSubtreeRank(b, memo)),
 			cmp.Compare(priorityRank(a.Thing), priorityRank(b.Thing)),
 			cmp.Compare(seqRank(a.Thing), seqRank(b.Thing)),
 			cmp.Compare(a.Thing.CreatedAt, b.Thing.CreatedAt),
@@ -586,14 +592,16 @@ func (p TreePanel) renderRow(r treeRow) string {
 	if status == "" {
 		status = r.thing.Status
 	}
+	status = sanitizeInline(status)
 	statusCol := padCol(p.styles.Status(status).Render(status), statusColWidth)
 
-	// PRIORITY / AREA right-rail facets: dim "—" when unset.
-	priorityCol := padCol(p.priorityFacet(propString(r.thing, "priority")), priorityColWidth)
-	areaCol := padCol(p.facet(propString(r.thing, "area"), nil), areaColWidth)
+	// PRIORITY / AREA right-rail facets: dim "—" when unset. Facet values are
+	// free-form properties, so sanitize them before styling.
+	priorityCol := padCol(p.priorityFacet(sanitizeInline(propString(r.thing, "priority"))), priorityColWidth)
+	areaCol := padCol(p.facet(sanitizeInline(propString(r.thing, "area")), nil), areaColWidth)
 
 	// TITLE column flexes to the remaining width. Plans carry an N/M-done rollup.
-	title := indent + r.thing.Title
+	title := indent + sanitizeInline(r.thing.Title)
 	if r.hasChildren {
 		title += " " + p.styles.Dim.Render(progressRollup(r.doneDesc, r.totalDesc))
 	}
@@ -612,7 +620,9 @@ func (p TreePanel) renderRow(r treeRow) string {
 // truncates over-length content (MaxWidth, which clips to one line) and pads
 // shorter content (Width). Using Width alone would wrap over-length content
 // onto extra physical lines, which breaks both column alignment and the
-// one-line-per-row invariant the tree viewport depends on.
+// one-line-per-row invariant the tree viewport depends on. content is expected
+// to be single-line already (renderRow runs raw values through sanitizeInline
+// before styling); padCol only sizes it.
 func padCol(content string, width int) string {
 	truncated := lipgloss.NewStyle().MaxWidth(width).Render(content)
 	return lipgloss.NewStyle().Width(width).Render(truncated)

@@ -228,7 +228,9 @@ func validateSubtype(subtype string) error {
 			Message: "must not be blank",
 		}
 	}
-	return nil
+	// Single-line label like title: reject control chars so a synced subtype
+	// can't carry escapes into a future facet column.
+	return rejectControlChars("subtype", subtype)
 }
 
 // deriveScope returns the JSON value to store for properties.scope on a new
@@ -327,19 +329,26 @@ func oxfordOr(items []string) string {
 	return strings.Join(items[:len(items)-1], ", ") + ", or " + items[len(items)-1]
 }
 
-// validateTitle rejects titles containing control characters (C0: U+0000–U+001F,
-// DEL: U+007F, C1: U+0080–U+009F). Titles are single-line display text; control
-// characters cause rendering and parsing problems for agents and terminals.
-func validateTitle(title string) error {
-	for _, r := range title {
+// rejectControlChars rejects single-line display fields carrying control
+// characters (C0: U+0000–U+001F, DEL: U+007F, C1: U+0080–U+009F). These cause
+// rendering and parsing problems for agents and terminals, and unlike multi-line
+// body text these fields have no legitimate use for tabs or newlines.
+func rejectControlChars(field, s string) error {
+	for _, r := range s {
 		if unicode.IsControl(r) {
 			return &ValidationError{
-				Field:   "title",
+				Field:   field,
 				Message: fmt.Sprintf("contains control character U+%04X", r),
 			}
 		}
 	}
 	return nil
+}
+
+// validateTitle rejects titles containing control characters. Titles are
+// single-line display text.
+func validateTitle(title string) error {
+	return rejectControlChars("title", title)
 }
 
 const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions"

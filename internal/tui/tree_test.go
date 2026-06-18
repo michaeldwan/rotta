@@ -507,6 +507,22 @@ func TestTreeFindKeepsAncestorsOfMatch(t *testing.T) {
 		"ancestor chain of a match stays visible")
 }
 
+func TestTreeFindKeepsDiamondOccurrencesIndependent(t *testing.T) {
+	// The forest is a DAG flattened to a tree: one thing can appear under two
+	// parents as separate nodes sharing a Thing.ID. A match under one occurrence
+	// must not make the other occurrence visible. (Regression guard: a visibility
+	// map keyed on Thing.ID instead of *TreeNode would let one position's match
+	// bleed into the other.)
+	sharedA := mkNode("shared", "Shared", mkNode("x", "needle"))
+	sharedB := mkNode("shared", "Shared", mkNode("y", "haystack"))
+	rootA := mkNode("a", "Root A", sharedA)
+	rootB := mkNode("b", "Root B", sharedB)
+	p := newTree(t, []*db.TreeNode{rootA, rootB})
+	p = typeFind(p, "needle")
+	assert.Equal(t, []string{"a", "shared", "x"}, rowIDs(p),
+		"only the occurrence whose descendant matches stays visible")
+}
+
 func TestTreeFindEscClears(t *testing.T) {
 	forest := []*db.TreeNode{
 		mkNode("a", "alpha"),
@@ -688,4 +704,52 @@ func TestTreeEmitsSelectionChanged(t *testing.T) {
 	sc, ok := msg.(SelectionChangedMsg)
 	require.True(t, ok, "got %T, want SelectionChangedMsg", msg)
 	assert.Equal(t, "b", sc.ID, "emitted ID")
+}
+
+func TestVisibleWindow(t *testing.T) {
+	cases := []struct {
+		name   string
+		cursor int
+		total  int
+		height int
+		first  int
+		last   int
+	}{
+		{"empty", 0, 0, 5, 0, 0},
+		{"height zero", 3, 10, 0, 0, 0},
+		{"fits entirely", 1, 3, 5, 0, 3},
+		{"cursor at top", 0, 10, 5, 0, 5},
+		{"cursor near bottom", 8, 10, 5, 5, 10},
+		{"cursor at end", 9, 10, 5, 5, 10},
+		{"cursor middle", 5, 20, 6, 2, 8},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			first, last := visibleWindow(tc.cursor, tc.total, tc.height)
+			assert.Equal(t, tc.first, first)
+			assert.Equal(t, tc.last, last)
+		})
+	}
+}
+
+func TestPadToHeight(t *testing.T) {
+	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
+	p.height = 0
+	assert.Equal(t, "content", p.padToHeight("content"), "height<1 returns content unchanged")
+
+	p.height = 5
+	assert.Equal(t, "a\nb\n\n\n", p.padToHeight("a\nb"))
+	assert.Equal(t, "content\n\n\n\n", p.padToHeight("content"))
+}
+
+// renderRow must keep a row on a single physical line even when the title or a
+// facet carries a newline/tab/CR — renderRow runs raw values through
+// sanitizeInline before styling, holding the viewport's one-line-per-row
+// invariant. (The escape-stripping itself is covered in sanitize_test.go.)
+func TestTreeRowKeepsTitleOnOneLine(t *testing.T) {
+	node := mkNode("a", "ops\nINJECTED\ttail")
+	node.Thing.EffectiveStatus = "ready"
+	p := newTree(t, []*db.TreeNode{node})
+	row := p.renderRow(p.rows[0])
+	assert.Equal(t, 1, strings.Count(row, "\n")+1, "a multi-line title must still render on one row")
 }

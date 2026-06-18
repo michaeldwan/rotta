@@ -139,10 +139,7 @@ func (p *DetailPanel) SetData(data detailData) {
 	if changed {
 		p.focusIdx = -1
 	}
-	p.data = data
-	p.hasThing = true
-	p.curID = data.thing.ID
-	p.rebuild()
+	p.applyData(data)
 	if changed {
 		p.vp.GotoTop()
 	}
@@ -155,11 +152,17 @@ func (p *DetailPanel) SetData(data detailData) {
 // focus is cleared because the focusable rows are rebuilt for this subject.
 func (p *DetailPanel) SetDataAtOffset(data detailData, offset int) {
 	p.focusIdx = -1
+	p.applyData(data)
+	p.vp.SetYOffset(offset)
+}
+
+// applyData performs the common data swap and rebuild shared by SetData and
+// SetDataAtOffset.
+func (p *DetailPanel) applyData(data detailData) {
 	p.data = data
 	p.hasThing = true
 	p.curID = data.thing.ID
 	p.rebuild()
-	p.vp.SetYOffset(offset)
 }
 
 // Offset returns the current vertical scroll offset, read when a dive pushes the
@@ -414,14 +417,14 @@ func (p DetailPanel) renderHeadline(t db.Thing, w int) string {
 	if strings.TrimSpace(t.Outcome) != "" {
 		b.WriteString(p.styles.Dim.Render("OUTCOME"))
 		b.WriteByte('\n')
-		b.WriteString(p.styles.Title.Render(wrap(t.Outcome, w)))
+		b.WriteString(p.styles.Title.Render(wrap(sanitizeMultiline(t.Outcome), w)))
 		b.WriteString("\n\n")
-		b.WriteString(t.Title)
+		b.WriteString(p.styles.Title.Render(sanitizeInline(t.Title)))
 	} else {
-		b.WriteString(p.styles.Title.Render(t.Title))
+		b.WriteString(p.styles.Title.Render(sanitizeInline(t.Title)))
 	}
 	b.WriteByte('\n')
-	b.WriteString(p.styles.ID.Render(t.ID))
+	b.WriteString(p.styles.ID.Render(sanitizeInline(t.ID)))
 	return b.String()
 }
 
@@ -430,14 +433,16 @@ func (p DetailPanel) renderHeadline(t db.Thing, w int) string {
 func (p DetailPanel) renderState(t db.Thing) string {
 	var b strings.Builder
 
-	parts := []string{"status: " + p.styles.Status(t.Status).Render(t.Status)}
+	status := sanitizeInline(t.Status)
+	parts := []string{"status: " + p.styles.Status(status).Render(status)}
 	if t.EffectiveStatus != "" && t.EffectiveStatus != t.Status {
-		parts = append(parts, "effective: "+p.styles.Status(t.EffectiveStatus).Render(t.EffectiveStatus))
+		eff := sanitizeInline(t.EffectiveStatus)
+		parts = append(parts, "effective: "+p.styles.Status(eff).Render(eff))
 	}
-	if pri := propString(t, "priority"); pri != "" {
+	if pri := sanitizeInline(propString(t, "priority")); pri != "" {
 		parts = append(parts, "priority: "+p.styles.Priority(pri).Render(pri))
 	}
-	if area := propString(t, "area"); area != "" {
+	if area := sanitizeInline(propString(t, "area")); area != "" {
 		parts = append(parts, "area: "+area)
 	}
 	if p.data.hasChildren {
@@ -449,7 +454,7 @@ func (p DetailPanel) renderState(t db.Thing) string {
 		b.WriteString("\n\n")
 		b.WriteString(p.styles.Dim.Render("CONDITIONS"))
 		b.WriteByte('\n')
-		b.WriteString(wrap(t.Conditions, p.contentWidth()))
+		b.WriteString(wrap(sanitizeMultiline(t.Conditions), p.contentWidth()))
 	}
 	return b.String()
 }
@@ -458,12 +463,21 @@ func (p DetailPanel) renderBodySection(body string, md *glamour.TermRenderer) st
 	if strings.TrimSpace(body) == "" {
 		return p.styles.Dim.Render("(no body)")
 	}
+	return renderBodyBlock(md, body)
+}
+
+// renderBodyBlock renders a markdown body and trims trailing newlines so it
+// sits cleanly between separators and other blocks.
+func renderBodyBlock(md *glamour.TermRenderer, body string) string {
 	return strings.TrimRight(renderMarkdown(md, body), "\n")
 }
 
 // renderMarkdown renders s with the shared renderer, returning the raw input
-// when the renderer is nil or errors so content is never dropped.
+// when the renderer is nil or errors so content is never dropped. s is stripped
+// of terminal control chars first — it's the single funnel for every body
+// (thing body, inherited bodies, comment bodies) reaching the pane.
 func renderMarkdown(md *glamour.TermRenderer, s string) string {
+	s = sanitizeMultiline(s)
 	if md == nil {
 		return s
 	}
@@ -500,7 +514,7 @@ func (p DetailPanel) renderEdges(t db.Thing) (string, []focusableEdge) {
 			for _, r := range refs {
 				line++
 				idx := len(focusables)
-				row := fmt.Sprintf("  %s %s %s (%s)", typ, arrow, r.Title, shortID(r.ID))
+				row := fmt.Sprintf("  %s %s %s (%s)", typ, arrow, sanitizeInline(r.Title), shortID(r.ID))
 				if idx == p.focusIdx {
 					row = p.styles.EdgeFocused.Render(row)
 				}
@@ -530,13 +544,13 @@ func (p DetailPanel) renderInherits(md *glamour.TermRenderer) string {
 	for _, e := range p.data.inherited {
 		b.WriteString("\n\n")
 		if e.Kind == "comment" {
-			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("comment on %s (%s)%s", e.Title, shortID(e.ID), provenanceSuffix(e.CreatedBy, e.Session, e.CreatedAt))))
+			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("comment on %s (%s)%s", sanitizeInline(e.Title), shortID(e.ID), provenanceSuffix(e.CreatedBy, e.Session, e.CreatedAt))))
 		} else {
-			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("from %s (%s)", e.Title, shortID(e.ID))))
+			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("from %s (%s)", sanitizeInline(e.Title), shortID(e.ID))))
 		}
 		if strings.TrimSpace(e.Body) != "" {
 			b.WriteByte('\n')
-			b.WriteString(strings.TrimRight(renderMarkdown(md, e.Body), "\n"))
+			b.WriteString(renderBodyBlock(md, e.Body))
 		}
 	}
 	return b.String()
@@ -558,7 +572,7 @@ func (p DetailPanel) renderComments(md *glamour.TermRenderer) string {
 		b.WriteString(p.styles.Dim.Render(commentByline(c.CreatedBy, c.Session, c.CreatedAt)))
 		if strings.TrimSpace(c.Body) != "" {
 			b.WriteByte('\n')
-			b.WriteString(strings.TrimRight(renderMarkdown(md, c.Body), "\n"))
+			b.WriteString(renderBodyBlock(md, c.Body))
 		}
 	}
 	return b.String()
@@ -566,8 +580,10 @@ func (p DetailPanel) renderComments(md *glamour.TermRenderer) string {
 
 // bylineParts collects the non-empty author / session / time fields in feed
 // order. Both the comment-thread byline and the ancestor-comment provenance
-// suffix build on this so their formatting can't drift apart.
+// suffix build on this so their formatting can't drift apart — and so it's the
+// single place that sanitizes the provenance fields for the single-line byline.
 func bylineParts(author, session, createdAt string) []string {
+	author, session, createdAt = sanitizeInline(author), sanitizeInline(session), sanitizeInline(createdAt)
 	var parts []string
 	if author != "" {
 		parts = append(parts, author)
@@ -610,7 +626,11 @@ func wrap(s string, w int) string {
 	return lipgloss.NewStyle().Width(w).Render(s)
 }
 
+// shortID truncates an id for display and sanitizes it: ids are internally
+// generated ULIDs, but a sync-merged row could carry an arbitrary one, and this
+// is a single-line label like any other rendered db string.
 func shortID(id string) string {
+	id = sanitizeInline(id)
 	if len(id) > 10 {
 		return id[:10]
 	}

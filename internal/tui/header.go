@@ -38,7 +38,7 @@ func header(s Styles, k KeyMap, width int, scopeLabel string, showAll, finding b
 	if finding {
 		left += "  ·  " + findView
 	} else if query != "" {
-		left += "  ·  " + s.Dim.Render("find: ") + s.HeaderScope.Render(query)
+		left += "  ·  " + s.Dim.Render("find: ") + s.HeaderScope.Render(sanitizeInline(query))
 	}
 	right := s.Dim.Render(keyHints(k))
 
@@ -65,7 +65,7 @@ func scopeSegment(s Styles, scopeLabel string) string {
 	if scopeLabel == "" {
 		return scope
 	}
-	return "project: " + s.HeaderScope.Render(scopeLabel) + "  ·  " + scope
+	return "project: " + s.HeaderScope.Render(sanitizeInline(scopeLabel)) + "  ·  " + scope
 }
 
 // filterState describes the active default filter in plain terms, flipping with

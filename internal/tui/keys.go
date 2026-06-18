@@ -14,7 +14,6 @@ type KeyMap struct {
 	Find       key.Binding
 	CommitFind key.Binding
 	ClearFind  key.Binding
-	Help       key.Binding
 	Quit       key.Binding
 	// Focus moves focus from the tree to the detail pane (Enter). ToggleFocus
 	// (Tab) flips focus in both directions, and Back (Esc) returns focus to the
@@ -76,10 +75,6 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("esc"),
 			key.WithHelp("esc", "clear find"),
 		),
-		Help: key.NewBinding(
-			key.WithKeys("?"),
-			key.WithHelp("?", "help"),
-		),
 		Quit: key.NewBinding(
 			key.WithKeys("q", "ctrl+c"),
 			key.WithHelp("q", "quit"),
@@ -97,5 +92,5 @@ func DefaultKeyMap() KeyMap {
 
 // ShortHelp returns the bindings shown in the always-visible header bar.
 func (k KeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Expand, k.Collapse, k.Focus, k.ToggleAll, k.Find, k.Help, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.Expand, k.Collapse, k.Focus, k.ToggleAll, k.Find, k.Quit}
 }
