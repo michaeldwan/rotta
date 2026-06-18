@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/viewport"
@@ -13,6 +14,10 @@ import (
 
 	"github.com/michaeldwan/things/internal/db"
 )
+
+// dotSep separates inline fields in the detail pane (status parts, provenance
+// fields). Rendered dim by the caller where it isn't already inside a dim block.
+const dotSep = "  ·  "
 
 // inheritedItem is one entry of inherited context: an ancestor plan's body
 // (Kind == "") or a comment pinned to an ancestor (Kind == "comment").
@@ -448,13 +453,43 @@ func (p DetailPanel) renderState(t db.Thing) string {
 	if p.data.hasChildren {
 		parts = append(parts, "progress: "+progressRollup(p.data.doneDesc, p.data.totalDesc))
 	}
-	b.WriteString(strings.Join(parts, p.styles.Dim.Render("  ·  ")))
+	b.WriteString(strings.Join(parts, p.styles.Dim.Render(dotSep)))
+
+	if prov := provenanceBlock(t, time.Now(), time.Local); prov != "" {
+		b.WriteByte('\n')
+		b.WriteString(p.styles.Dim.Render(prov))
+	}
 
 	if strings.TrimSpace(t.Conditions) != "" {
 		b.WriteString("\n\n")
 		b.WriteString(p.styles.Dim.Render("CONDITIONS"))
 		b.WriteByte('\n')
 		b.WriteString(wrap(sanitizeMultiline(t.Conditions), p.contentWidth()))
+	}
+	return b.String()
+}
+
+// provenanceBlock is the dim "created / updated / by" block beneath the status
+// line: aligned labels with each time in the shared adaptive format. Returns ""
+// when neither timestamp is present. now/loc are injected so tests can pin them.
+func provenanceBlock(t db.Thing, now time.Time, loc *time.Location) string {
+	created := strings.TrimSpace(t.CreatedAt)
+	updated := strings.TrimSpace(t.UpdatedAt)
+	if created == "" && updated == "" {
+		return ""
+	}
+	var b strings.Builder
+	if created != "" {
+		b.WriteString("created  " + formatTime(created, now, loc))
+	}
+	if updated != "" {
+		if b.Len() > 0 {
+			b.WriteString(dotSep)
+		}
+		b.WriteString("updated  " + formatTime(updated, now, loc))
+	}
+	if by := sanitizeInline(t.UpdatedBy); by != "" {
+		b.WriteString(dotSep + "by  " + by)
 	}
 	return b.String()
 }

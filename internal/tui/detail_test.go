@@ -62,6 +62,26 @@ func TestDetailHeadlineFallsBackToTitle(t *testing.T) {
 	assert.Contains(t, out, "No outcome here")
 }
 
+// The provenance block is wired into the rendered pane beneath the status line.
+// created_at is pinned to a fixed past date so the absolute branch ("YYYY-MM-DD
+// HH:MM") renders independently of the real wall clock the View path reads.
+func TestDetailProvenanceBlockRendered(t *testing.T) {
+	p := newDetailPanel(100, 80)
+	p.SetData(detailData{thing: db.Thing{
+		ID:        "abc123",
+		Title:     "Aged ticket",
+		Status:    "planned",
+		CreatedAt: "2020-01-02T08:30:00.000Z",
+		UpdatedBy: "claude",
+	}})
+	out := p.View()
+	assert.Contains(t, out, "created", "provenance label missing: %q", out)
+	// 2020 is years old regardless of the local zone, so the absolute
+	// "YYYY-MM-DD" date branch renders; assert on the year to stay zone-robust.
+	assert.Contains(t, out, "2020-01-0", "absolute created date missing: %q", out)
+	assert.Contains(t, out, "by  claude", "updated_by missing: %q", out)
+}
+
 // Condition 2: status + effective_status + conditions + N/M progress are visible.
 func TestDetailStateBlock(t *testing.T) {
 	p := newDetailPanel(100, 200)

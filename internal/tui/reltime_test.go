@@ -1,0 +1,81 @@
+package tui
+
+import (
+	"testing"
+	"time"
+
+	"github.com/michaeldwan/things/internal/db"
+	"github.com/stretchr/testify/assert"
+)
+
+// iso renders a time as the canonical ISO-ms string formatTime parses.
+func iso(t time.Time) string {
+	return db.FormatMS(t.UnixMilli())
+}
+
+func TestFormatTime(t *testing.T) {
+	loc := time.UTC
+	// A reference "now" with room above and below within the same day so the
+	// same-day branch is reachable from both relative and absolute neighbors.
+	now := time.Date(2026, 6, 18, 15, 30, 0, 0, loc)
+
+	cases := []struct {
+		name string
+		at   time.Time
+		want string
+	}{
+		{"just now under a minute", now.Add(-30 * time.Second), "just now"},
+		{"exactly 60s is one minute", now.Add(-60 * time.Second), "1m ago"},
+		{"minutes", now.Add(-45 * time.Minute), "45m ago"},
+		{"just under an hour", now.Add(-59 * time.Minute), "59m ago"},
+		{"exactly 60m is one hour", now.Add(-60 * time.Minute), "1h ago"},
+		{"hours under six", now.Add(-5 * time.Hour), "5h ago"},
+		{"exactly 6h crosses to absolute, same day", now.Add(-6 * time.Hour), "today 09:30"},
+		{"same day older than six hours", now.Add(-7 * time.Hour), "today 08:30"},
+		{"prior day is date plus time", now.Add(-25 * time.Hour), "2026-06-17 14:30"},
+		// A future timestamp (clock skew / a sync-merged updated_at ahead of the
+		// local clock) must not collapse to "just now"; it renders absolute.
+		{"future same day is today HH:MM", now.Add(2 * time.Hour), "today 17:30"},
+		{"future on a later day is date plus time", now.Add(25 * time.Hour), "2026-06-19 16:30"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, formatTime(iso(c.at), now, loc))
+		})
+	}
+}
+
+func TestFormatTimeRawFallback(t *testing.T) {
+	now := time.Date(2026, 6, 18, 15, 30, 0, 0, time.UTC)
+	assert.Equal(t, "", formatTime("", now, time.UTC), "empty stays empty")
+	assert.Equal(t, "not-a-time", formatTime("not-a-time", now, time.UTC), "unparseable returned verbatim")
+}
+
+func TestFormatTimeUsesLocation(t *testing.T) {
+	// 2026-06-18T02:00:00Z is the prior calendar day in a UTC-5 zone, so the
+	// same-day branch must depend on the injected location, not UTC.
+	at := time.Date(2026, 6, 18, 2, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 6, 18, 20, 0, 0, 0, time.UTC)
+	loc := time.FixedZone("UTC-5", -5*60*60)
+	got := formatTime(iso(at), now, loc)
+	assert.Equal(t, "2026-06-17 21:00", got, "local-zone date crosses midnight")
+}
+
+func TestProvenanceBlock(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 6, 18, 15, 30, 0, 0, loc)
+	thing := db.Thing{
+		CreatedAt: iso(now.Add(-25 * time.Hour)),
+		UpdatedAt: iso(now.Add(-2 * time.Hour)),
+		UpdatedBy: "claude",
+	}
+	got := provenanceBlock(thing, now, loc)
+	assert.Contains(t, got, "created  2026-06-17 14:30")
+	assert.Contains(t, got, "updated  2h ago")
+	assert.Contains(t, got, "by  claude")
+}
+
+func TestProvenanceBlockEmpty(t *testing.T) {
+	now := time.Now()
+	assert.Empty(t, provenanceBlock(db.Thing{}, now, time.UTC), "no timestamps = no block")
+}
