@@ -1,0 +1,36 @@
+{
+  "name": "pi-things",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A pi extension that integrates the things task tracker (context injection + bundled discovery skills).",
+  "author": "Michael Dwan",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/michaeldwan/agent-tasks"
+  },
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-coding-agent",
+    "extension",
+    "things",
+    "agent",
+    "ai"
+  ],
+  "files": ["index.ts"],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "~5.9.3"
+  },
+  "pi": {
+    "extensions": ["./index.ts"],
+    "skills": ["./skills"]
+  }
+}
