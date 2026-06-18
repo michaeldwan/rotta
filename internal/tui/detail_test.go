@@ -16,6 +16,35 @@ func newDetailPanel(w, h int) DetailPanel {
 	return p
 }
 
+// RefreshTimes re-renders in place to advance relative timestamps without a data
+// load. With an absolute (years-old) timestamp the formatted output is
+// time-invariant, so a refresh must leave both the scroll offset and the rendered
+// content untouched — proving it preserves position and doesn't reload.
+func TestDetailRefreshTimesPreservesScrollAndContent(t *testing.T) {
+	p := newDetailPanel(100, 8) // short viewport so the body scrolls
+	p.SetData(detailData{thing: db.Thing{
+		ID:        "abc123",
+		Title:     "Aged ticket",
+		Status:    "active",
+		Body:      strings.Repeat("body line\n\n", 40),
+		CreatedAt: "2020-01-02T08:30:00.000Z",
+	}})
+	p.vp.SetYOffset(4)
+	off := p.Offset()
+	require.Positive(t, off, "setup: viewport scrolled")
+	before := p.View()
+
+	p.RefreshTimes()
+
+	assert.Equal(t, off, p.Offset(), "refresh preserves scroll offset")
+	assert.Equal(t, before, p.View(), "static-time content is unchanged by a refresh")
+}
+
+func TestDetailRefreshTimesNoopWhenEmpty(t *testing.T) {
+	p := newDetailPanel(100, 8)
+	assert.NotPanics(t, func() { p.RefreshTimes() }, "refresh on an empty pane is a no-op")
+}
+
 func TestDetailEmptyShowsPlaceholder(t *testing.T) {
 	p := newDetailPanel(80, 20)
 	out := p.View()

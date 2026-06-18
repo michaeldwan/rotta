@@ -4,11 +4,13 @@ package db
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitemigration"
@@ -116,6 +118,16 @@ func prepareConn(conn *sqlite.Conn) error {
 // DB is the database handle for things.
 type DB struct {
 	pool *sqlitemigration.Pool
+
+	// wmMu guards wmConn and wmClosed, the state for change-detection polling.
+	// PRAGMA data_version is a per-connection counter: it only advances, and is
+	// only comparable, across reads taken on the same connection. So the watermark
+	// probe must reuse one connection rather than borrow a fresh pool connection
+	// each poll. wmConn is acquired lazily on the first DataVersion call and held
+	// out of the pool until Close.
+	wmMu     sync.Mutex
+	wmConn   *sqlite.Conn
+	wmClosed bool
 }
 
 // Open creates or opens the SQLite database at path. It creates parent
@@ -179,6 +191,55 @@ func (db *DB) Put(conn *sqlite.Conn) {
 	db.pool.Put(conn)
 }
 
+// DataVersion returns SQLite's PRAGMA data_version, read on a connection pinned
+// for this purpose. The value advances whenever *another* connection commits to
+// the database — including a sync merge that imports rows carrying older
+// updated_at timestamps — so it detects every local dataset change regardless of
+// which table changed or what row timestamps it carries, which a MAX(updated_at)
+// watermark cannot. The read-only TUI polls this to decide when to reload.
+//
+// The pinned connection is required, not an optimization: data_version is a
+// per-connection counter, so two reads are only comparable when taken on the
+// same connection.
+func (db *DB) DataVersion(ctx context.Context) (int64, error) {
+	db.wmMu.Lock()
+	defer db.wmMu.Unlock()
+	// Guard against a poll goroutine that outlived the program: Bubble Tea does
+	// not join in-flight tea.Cmd goroutines, so a refresh() can reach here after
+	// Close has begun. Without this, the lazy pool.Get below could check out a
+	// connection during pool.Close() and hang its drain loop. The caller routes
+	// this error to a harmless post-quit errMsg.
+	if db.wmClosed {
+		return 0, errors.New("db: closed")
+	}
+	if db.wmConn == nil {
+		conn, err := db.pool.Get(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("db: data_version connection: %w", err)
+		}
+		db.wmConn = conn
+	}
+	var v int64
+	if err := QueryRow(db.wmConn, "PRAGMA data_version", func(stmt *sqlite.Stmt) error {
+		v = stmt.ColumnInt64(0)
+		return nil
+	}); err != nil {
+		return 0, fmt.Errorf("db: data_version: %w", err)
+	}
+	return v, nil
+}
+
+// Close returns the pinned data_version connection to the pool, then closes the
+// pool. wmClosed is set under the lock first so any concurrent DataVersion (a
+// poll goroutine that outlived the program) errors out instead of checking out a
+// connection mid-close. Call once; the DB must not be used afterward.
 func (db *DB) Close() error {
+	db.wmMu.Lock()
+	db.wmClosed = true
+	if db.wmConn != nil {
+		db.pool.Put(db.wmConn)
+		db.wmConn = nil
+	}
+	db.wmMu.Unlock()
 	return db.pool.Close()
 }

@@ -199,7 +199,7 @@ func TestPollDoesNotClobberDive(t *testing.T) {
 	// A poll picks up new data. SetForest puts the cursor back on "subj".
 	updated, cmd := m.Update(dataMsg{
 		forest:    []*db.TreeNode{{Thing: db.Thing{ID: "subj", Title: "Subject", Status: "active"}}},
-		watermark: "w2",
+		watermark: 2,
 	})
 	m = updated.(Model)
 

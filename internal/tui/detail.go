@@ -221,6 +221,18 @@ func (p *DetailPanel) rebuild() {
 	p.vp.SetContent(content)
 }
 
+// RefreshTimes re-renders the pane from its retained data against the current
+// clock, so relative timestamps ("2m ago") advance while the underlying data is
+// unchanged. This is a draw, not a load: it reads no DB, only re-formats what is
+// already in p.data. rebuild preserves scroll position and edge focus. No-op when
+// the pane is empty, so a redraw tick with nothing selected costs nothing.
+func (p *DetailPanel) RefreshTimes() {
+	if !p.hasThing {
+		return
+	}
+	p.rebuild()
+}
+
 // Update forwards scroll keys to the viewport. The parent routes input here only
 // when it isn't consumed by the tree or app-level bindings.
 func (p DetailPanel) Update(msg tea.Msg) (DetailPanel, tea.Cmd) {

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,6 +25,32 @@ func newSizedModel(t *testing.T, w, h int, scopeLabel string) Model {
 		{Thing: db.Thing{ID: "b", Title: "Beta", Status: "done"}},
 	})
 	return m
+}
+
+// The redraw tick must re-arm itself, or relative timestamps would refresh once
+// and then freeze. It carries no DB dependency, so it works on the nil-DB model.
+func TestRedrawMsgRearmsItsTick(t *testing.T) {
+	m := newSizedModel(t, 120, 24, "proj")
+	_, cmd := m.Update(redrawMsg{})
+	require.NotNil(t, cmd, "redraw must re-arm its own tick")
+}
+
+// The watermark gate is the point of the poll: when data_version hasn't advanced
+// since the last load, refresh must short-circuit to nil — no conn, no
+// LoadForest, no dataMsg. Seed the model's watermark to the live value and assert
+// the poll is a no-op.
+func TestRefreshSkipsLoadWhenWatermarkUnchanged(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	require.NoError(t, err, "Open")
+	t.Cleanup(func() { database.Close() })
+	ctx := context.Background()
+
+	m := New(ctx, database, "")
+	wm, err := database.DataVersion(ctx)
+	require.NoError(t, err, "DataVersion")
+	m.watermark = wm // as if we already loaded at the current version
+
+	assert.Nil(t, m.refresh()(), "unchanged watermark must not reload")
 }
 
 func TestViewRendersHeaderWithScopeAndHints(t *testing.T) {
