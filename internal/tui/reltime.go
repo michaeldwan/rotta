@@ -22,8 +22,8 @@ const absLayout = "2006-01-02 15:04"
 //   - otherwise: "2006-01-02 15:04".
 //
 // An empty or unparseable input is returned verbatim so a time is never dropped.
-// The detail pane's provenance block formats through this; Leaf D routes the
-// comment/provenance bylines through it too so the formatting can't drift apart.
+// The detail pane's provenance block and the comment/provenance bylines both
+// format through this, so every timestamp in the pane reads identically.
 func formatTime(iso string, now time.Time, loc *time.Location) string {
 	ms, err := db.ParseMS(iso)
 	if err != nil || ms == 0 {

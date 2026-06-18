@@ -79,3 +79,47 @@ func TestProvenanceBlockEmpty(t *testing.T) {
 	now := time.Now()
 	assert.Empty(t, provenanceBlock(db.Thing{}, now, time.UTC), "no timestamps = no block")
 }
+
+// A comment byline's time must render through the same adaptive formatter as the
+// thing's own provenance, in the injected local zone — not the raw UTC ISO. The
+// comment is a same-day, ≥6h-old timestamp viewed from a non-UTC zone, so the
+// "today HH:MM" must read on the local clock, proving the location is applied.
+func TestCommentBylineFormatsTimeInLocalZone(t *testing.T) {
+	loc := time.FixedZone("+05", 5*3600)
+	// now is 18:00 local (13:00Z); the comment is 09:00 local (04:00Z) the same
+	// local day, 9h earlier — past the 6h relative window, so it shows the local
+	// wall-clock time, not the UTC 04:00.
+	now := time.Date(2026, 6, 18, 13, 0, 0, 0, time.UTC)
+	createdAt := iso(time.Date(2026, 6, 18, 4, 0, 0, 0, time.UTC))
+
+	got := commentByline("agent-1", "s1", createdAt, now, loc)
+	assert.Contains(t, got, "today 09:00", "byline time should be local-zone adaptive, not UTC: %q", got)
+	assert.NotContains(t, got, "04:00", "byline must not leak the UTC wall clock: %q", got)
+	assert.NotContains(t, got, createdAt, "byline must not leak the raw ISO string: %q", got)
+	assert.Contains(t, got, "agent-1", "author missing: %q", got)
+	assert.Contains(t, got, "session s1", "session missing: %q", got)
+}
+
+// provenanceSuffix shares bylineParts, so it formats the time the same way.
+func TestProvenanceSuffixFormatsTime(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 6, 18, 15, 30, 0, 0, loc)
+	createdAt := iso(now.Add(-2 * time.Hour))
+
+	got := provenanceSuffix("agent-7", "sess-abc", createdAt, now, loc)
+	assert.Contains(t, got, "2h ago", "provenance time should be adaptive: %q", got)
+	assert.NotContains(t, got, createdAt, "provenance must not leak the raw ISO string: %q", got)
+}
+
+// An empty or unparseable timestamp falls back to the raw string and is never
+// dropped, in both byline call paths.
+func TestBylineUnparseableTimeFallsBack(t *testing.T) {
+	now := time.Date(2026, 6, 18, 15, 30, 0, 0, time.UTC)
+
+	got := commentByline("agent-1", "s1", "not-a-time", now, time.UTC)
+	assert.Contains(t, got, "not-a-time", "unparseable time must survive verbatim: %q", got)
+
+	// An empty time drops only that field — author and session still render.
+	got = commentByline("agent-1", "s1", "", now, time.UTC)
+	assert.Equal(t, "agent-1 · session s1", got, "empty time leaves no trailing separator: %q", got)
+}

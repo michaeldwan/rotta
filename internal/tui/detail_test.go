@@ -125,7 +125,7 @@ func TestDetailInheritedBodiesAndComments(t *testing.T) {
 			{ID: "plan-id-xx", Title: "Plan: TUI", Body: "planframing"},
 			{
 				ID: "cmt-id-001", Title: "Plan: TUI", Body: "pinnedguidance",
-				Kind: "comment", CreatedBy: "agent-7", Session: "sess-abc", CreatedAt: "2026-06-16T10:00:00Z",
+				Kind: "comment", CreatedBy: "agent-7", Session: "sess-abc", CreatedAt: "2026-06-16T10:00:00.000Z",
 			},
 		},
 	})
@@ -148,15 +148,21 @@ func TestDetailCommentThread(t *testing.T) {
 		comments: []commentItem{
 			// Single-word bodies so substring matching survives Glamour's per-word
 			// ANSI styling of the rendered markdown.
-			{ID: "c1", Body: "firstnarration", CreatedBy: "agent-1", Session: "s1", CreatedAt: "2026-06-16T09:00:00Z"},
-			{ID: "c2", Body: "secondnarration", CreatedBy: "agent-2", Session: "s2", CreatedAt: "2026-06-16T09:05:00Z"},
+			// Canonical ISO-ms (the form db.FormatMS emits), so the shared
+			// formatter parses it instead of falling back to the raw string.
+			{ID: "c1", Body: "firstnarration", CreatedBy: "agent-1", Session: "s1", CreatedAt: "2026-06-16T09:00:00.000Z"},
+			{ID: "c2", Body: "secondnarration", CreatedBy: "agent-2", Session: "s2", CreatedAt: "2026-06-16T09:05:00.000Z"},
 		},
 	})
 	out := p.View()
 	assert.Contains(t, out, "Comments (2)", "comment count header missing: %q", out)
 	assert.Contains(t, out, "agent-1", "comment author missing: %q", out)
 	assert.Contains(t, out, "session s1", "comment session missing: %q", out)
-	assert.Contains(t, out, "2026-06-16T09:00:00Z", "comment time missing: %q", out)
+	// The time renders through the shared adaptive formatter (local-zone, now
+	// injected at the View call site), so the byline carries a formatted time —
+	// never the raw fixture ISO. commentByline's exact formatting is pinned in
+	// reltime_test.go where now/loc can be injected deterministically.
+	assert.NotContains(t, out, "2026-06-16T09:00:00.000Z", "comment time should be formatted, not raw UTC ISO: %q", out)
 	assert.Contains(t, out, "firstnarration", "comment body missing: %q", out)
 	assert.Contains(t, out, "secondnarration", "second comment body missing: %q", out)
 }
