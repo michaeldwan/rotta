@@ -616,9 +616,11 @@ const (
 	colGap           = "  "
 )
 
-// freshnessGlyphs are the 8 block heights for the freshness column, indexed by
-// level 0..7: shortest (oldest) to full (newest).
-var freshnessGlyphs = [8]string{"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"}
+// freshnessGlyphs are the 8 left-block widths for the freshness column, indexed
+// by level 0..7: thinnest (oldest) to full (newest). They share the left cell
+// edge so the column reads as one continuous vertical line that thickens with
+// freshness, rather than a stack of bottom-anchored bars.
+var freshnessGlyphs = [8]string{"▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"}
 
 // freshnessLevel maps a row's lastTouchedMS into a 0..7 level by linear
 // interpolation across the visible span [freshMin, freshMax]: newest (max) → 7,

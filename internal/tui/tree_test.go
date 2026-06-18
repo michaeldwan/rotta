@@ -788,8 +788,8 @@ func TestTreeSubtreeLastTouchedAgreesWhenCollapsed(t *testing.T) {
 }
 
 func TestTreeFreshnessLerpMapsVisibleSpan(t *testing.T) {
-	// Across the visible set, the oldest row maps to level 0 (▁) and the newest
-	// to level 7 (█); the lerp is proportional to the timestamp span.
+	// Across the visible set, the oldest row maps to level 0 (thinnest glyph) and
+	// the newest to level 7 (█); the lerp is proportional to the timestamp span.
 	const day = int64(24 * 60 * 60 * 1000)
 	oldest := touchedAt(mkNode("a", "A"), 1*day)
 	newest := touchedAt(mkNode("b", "B"), 10*day)
@@ -799,7 +799,7 @@ func TestTreeFreshnessLerpMapsVisibleSpan(t *testing.T) {
 	newestRow := p.rows[rowIndex(p, "b")]
 	assert.Equal(t, 0, p.freshnessLevel(oldestRow.lastTouchedMS), "oldest visible row is level 0")
 	assert.Equal(t, len(freshnessGlyphs)-1, p.freshnessLevel(newestRow.lastTouchedMS), "newest visible row is the top level")
-	assert.Contains(t, stripANSI(p.renderRow(oldestRow)), "▁", "oldest renders the shortest glyph")
+	assert.Contains(t, stripANSI(p.renderRow(oldestRow)), freshnessGlyphs[0], "oldest renders the thinnest glyph")
 	assert.Contains(t, stripANSI(p.renderRow(newestRow)), "█", "newest renders the full glyph")
 }
 
