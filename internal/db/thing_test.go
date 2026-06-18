@@ -147,6 +147,124 @@ func TestListThingsInvalidStatus(t *testing.T) {
 	require.Error(t, err, "expected error for invalid status")
 }
 
+func TestListThingsSearch(t *testing.T) {
+	// addComment sets a non-deleted comment on a thing.
+	addComment := func(conn *sqlite.Conn, thingID, title, body string) {
+		t.Helper()
+		_, err := CreateComment(conn, CreateParams{Title: title, Body: body}, []string{thingID})
+		require.NoError(t, err)
+	}
+
+	t.Run("matches a term in the thing's own prose", func(t *testing.T) {
+		_, conn := connForTest(t)
+		_, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Extension support"})
+		require.NoError(t, err)
+		_, err = CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Unrelated"})
+		require.NoError(t, err)
+
+		things, err := ListThings(conn, ListParams{Search: "extension"})
+		require.NoError(t, err)
+		require.Len(t, things, 1)
+		assert.Equal(t, "Extension support", things[0].Title)
+	})
+
+	t.Run("matches across outcome and conditions", func(t *testing.T) {
+		_, conn := connForTest(t)
+		_, err := CreateThing(conn, CreateParams{
+			Type: ThingTypeWork, Title: "Task", Status: "planned",
+			Outcome: "the plugin loads cleanly", Conditions: "no panics",
+		})
+		require.NoError(t, err)
+
+		things, err := ListThings(conn, ListParams{Search: "plugin"})
+		require.NoError(t, err)
+		require.Len(t, things, 1)
+	})
+
+	t.Run("matches a term only present in a comment", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Opaque title"})
+		require.NoError(t, err)
+		addComment(conn, thing.ID, "", "this discusses the marshaling bug")
+
+		things, err := ListThings(conn, ListParams{Search: "marshaling"})
+		require.NoError(t, err)
+		require.Len(t, things, 1)
+		assert.Equal(t, thing.ID, things[0].ID)
+	})
+
+	t.Run("matches a comment's title too", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Opaque"})
+		require.NoError(t, err)
+		addComment(conn, thing.ID, "Decision: use widgets", "body text")
+
+		things, err := ListThings(conn, ListParams{Search: "widgets"})
+		require.NoError(t, err)
+		require.Len(t, things, 1)
+	})
+
+	t.Run("ORs across whitespace-separated terms", func(t *testing.T) {
+		_, conn := connForTest(t)
+		_, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "alpha thing"})
+		require.NoError(t, err)
+		_, err = CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "beta thing"})
+		require.NoError(t, err)
+		_, err = CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "gamma thing"})
+		require.NoError(t, err)
+
+		things, err := ListThings(conn, ListParams{Search: "alpha beta"})
+		require.NoError(t, err)
+		require.Len(t, things, 2, "matches either term")
+	})
+
+	t.Run("is case-insensitive", func(t *testing.T) {
+		_, conn := connForTest(t)
+		_, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "MixedCase Widget"})
+		require.NoError(t, err)
+
+		things, err := ListThings(conn, ListParams{Search: "wIdGeT"})
+		require.NoError(t, err)
+		require.Len(t, things, 1)
+	})
+
+	t.Run("excludes tombstoned comments", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Opaque title"})
+		require.NoError(t, err)
+		comment, err := CreateComment(conn, CreateParams{Body: "mentions zebra"}, []string{thing.ID})
+		require.NoError(t, err)
+		require.NoError(t, Exec(conn, "UPDATE comments SET deleted_at = 1735689600000 WHERE id = ?", comment.ID))
+
+		things, err := ListThings(conn, ListParams{Search: "zebra"})
+		require.NoError(t, err)
+		require.Empty(t, things, "a tombstoned comment is not searched")
+	})
+
+	t.Run("composes with a status filter", func(t *testing.T) {
+		_, conn := connForTest(t)
+		insertThing(t, conn, "01aaa0000000000000000000aa", "shared keyword open", "observed")
+		insertThing(t, conn, "01aab0000000000000000000bb", "shared keyword closed", "done")
+
+		things, err := ListThings(conn, ListParams{Status: []string{"done"}, Search: "shared"})
+		require.NoError(t, err)
+		require.Len(t, things, 1, "search ANDs with the status filter")
+		assert.Equal(t, "shared keyword closed", things[0].Title)
+	})
+
+	t.Run("empty and whitespace-only search add no predicate", func(t *testing.T) {
+		_, conn := connForTest(t)
+		_, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "anything"})
+		require.NoError(t, err)
+
+		for _, q := range []string{"", "   ", "\t\n"} {
+			things, err := ListThings(conn, ListParams{Search: q})
+			require.NoError(t, err)
+			require.Len(t, things, 1, "search %q is a no-op", q)
+		}
+	})
+}
+
 func TestUpdateThingTitle(t *testing.T) {
 	_, conn := connForTest(t)
 

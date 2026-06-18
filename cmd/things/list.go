@@ -86,6 +86,7 @@ func parseListJSON(raw string, params *db.ListParams) error {
 		Type       json.RawMessage            `json:"type"`
 		Subtype    json.RawMessage            `json:"subtype"`
 		Properties map[string]json.RawMessage `json:"properties"`
+		Search     json.RawMessage            `json:"search"`
 	}
 	if err := strictDecode([]byte(raw), &parsed); err != nil {
 		return err
@@ -125,6 +126,14 @@ func parseListJSON(raw string, params *db.ListParams) error {
 			return err
 		}
 		params.Subtype = vals
+	}
+
+	if parsed.Search != nil {
+		var search string
+		if err := json.Unmarshal(parsed.Search, &search); err != nil {
+			return &thingserr.ValidationError{Field: "search", Message: "must be a string"}
+		}
+		params.Search = search
 	}
 
 	if len(parsed.Properties) > 0 {
