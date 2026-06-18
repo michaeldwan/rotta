@@ -112,12 +112,12 @@ func DefaultStyles() Styles {
 	}
 }
 
-// freshnessRamp is the 8-step single-hue brightness ramp for the tree's
-// leftmost freshness column, indexed by level 0..7: newest (level 7) is bright
-// white, fading monotonically to a faint gray at the oldest (level 0) — height
-// and brightness together encode freshness. The values are xterm-256 grayscale
-// codes (255 = near-white down to 240 = dim gray), one per block glyph ▁▂▃▄▅▆▇█.
-var freshnessRamp = [8]lipgloss.Style{
+// freshnessRamp is the single-hue brightness ramp for the tree's leftmost
+// freshness column, indexed by level 0..7: newest (level 7) is bright white,
+// fading monotonically to a faint gray at the oldest (level 0) — glyph width and
+// brightness together encode freshness. The values are xterm-256 grayscale codes
+// (255 = near-white down to 240 = dim gray), one per block glyph ▏▎▍▌▋▊▉█.
+var freshnessRamp = [freshnessLevels]lipgloss.Style{
 	lipgloss.NewStyle().Foreground(lipgloss.Color("240")),
 	lipgloss.NewStyle().Foreground(lipgloss.Color("242")),
 	lipgloss.NewStyle().Foreground(lipgloss.Color("244")),

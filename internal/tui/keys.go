@@ -121,8 +121,10 @@ func (sc helpScope) shownFor(focus focusTarget) bool {
 		return true
 	case scopeDetail:
 		return focus == focusDetail
-	default:
+	case scopeTree:
 		return focus == focusTree
+	default:
+		return false
 	}
 }
 

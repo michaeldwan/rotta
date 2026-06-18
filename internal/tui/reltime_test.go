@@ -80,6 +80,24 @@ func TestProvenanceBlockEmpty(t *testing.T) {
 	assert.Empty(t, provenanceBlock(db.Thing{}, now, time.UTC), "no timestamps = no block")
 }
 
+// Only created_at present: the block shows "created" with no "updated" segment
+// and no leading separator.
+func TestProvenanceBlockCreatedOnly(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 6, 18, 15, 30, 0, 0, loc)
+	got := provenanceBlock(db.Thing{CreatedAt: iso(now.Add(-2 * time.Hour))}, now, loc)
+	assert.Equal(t, "created  2h ago", got, "created-only renders without an updated segment")
+}
+
+// Only updated_at (plus updated_by) present: the "updated" segment must not be
+// prefixed by the dot separator, since nothing precedes it.
+func TestProvenanceBlockUpdatedOnly(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 6, 18, 15, 30, 0, 0, loc)
+	got := provenanceBlock(db.Thing{UpdatedAt: iso(now.Add(-2 * time.Hour)), UpdatedBy: "claude"}, now, loc)
+	assert.Equal(t, "updated  2h ago"+dotSep+"by  claude", got, "updated-only has no stray leading separator")
+}
+
 // A comment byline's time must render through the same adaptive formatter as the
 // thing's own provenance, in the injected local zone — not the raw UTC ISO. The
 // comment is a same-day, ≥6h-old timestamp viewed from a non-UTC zone, so the

@@ -15,8 +15,8 @@ import (
 // never reach back into it. This guards that the stored/JSON timestamp stays UTC
 // even when the process runs in a non-UTC local zone.
 func TestFormatMSStaysUTC(t *testing.T) {
-	// A moment that is the prior local day in a +05 zone, so a zone leak would
-	// show a different wall clock or date.
+	// A small-hours UTC moment, so any leak of the local zone into FormatMS would
+	// shift the wall clock (and, near midnight, the date) away from the UTC value.
 	ms := time.Date(2026, 6, 18, 2, 0, 0, 0, time.UTC).UnixMilli()
 	assert.Equal(t, "2026-06-18T02:00:00.000Z", FormatMS(ms), "FormatMS must emit canonical UTC ISO with Z")
 

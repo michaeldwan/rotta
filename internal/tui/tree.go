@@ -616,11 +616,17 @@ const (
 	colGap           = "  "
 )
 
-// freshnessGlyphs are the 8 left-block widths for the freshness column, indexed
-// by level 0..7: thinnest (oldest) to full (newest). They share the left cell
-// edge so the column reads as one continuous vertical line that thickens with
+// freshnessLevels is the number of steps in the freshness ramp. Both
+// freshnessGlyphs (here) and freshnessRamp (styles.go) are sized by it, so the
+// glyph and brightness arrays that freshnessLevel indexes into can't drift out
+// of lockstep.
+const freshnessLevels = 8
+
+// freshnessGlyphs are the left-block widths for the freshness column, indexed by
+// level 0..7: thinnest (oldest) to full (newest). They share the left cell edge
+// so the column reads as one continuous vertical line that thickens with
 // freshness, rather than a stack of bottom-anchored bars.
-var freshnessGlyphs = [8]string{"▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"}
+var freshnessGlyphs = [freshnessLevels]string{"▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"}
 
 // freshnessLevel maps a row's lastTouchedMS into a 0..7 level by linear
 // interpolation across the visible span [freshMin, freshMax]: newest (max) → 7,

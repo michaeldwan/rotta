@@ -813,6 +813,23 @@ func TestTreeFreshnessZeroSpanRendersNewest(t *testing.T) {
 	assert.Contains(t, stripANSI(p.renderRow(p.rows[0])), "█", "single row renders the full glyph")
 }
 
+func TestTreeFreshnessLevelClampsOutOfSpan(t *testing.T) {
+	// freshnessLevel is the sole index origin for both the glyph and brightness
+	// arrays, so it must clamp inputs outside the visible [freshMin, freshMax]
+	// span — a timestamp below min or above max can't render an out-of-bounds
+	// level. The lerp landing exactly on 0 and 7 can't exercise the clamp arms,
+	// so drive them directly with values past each end of the span.
+	const day = int64(24 * 60 * 60 * 1000)
+	p := newTree(t, []*db.TreeNode{
+		touchedAt(mkNode("a", "A"), 2*day),
+		touchedAt(mkNode("b", "B"), 8*day),
+	})
+	require.Equal(t, 2*day, p.freshMin)
+	require.Equal(t, 8*day, p.freshMax)
+	assert.Equal(t, 0, p.freshnessLevel(1*day), "below freshMin clamps to level 0")
+	assert.Equal(t, len(freshnessGlyphs)-1, p.freshnessLevel(99*day), "above freshMax clamps to the top level")
+}
+
 func rowIndex(p TreePanel, id string) int {
 	for i, r := range p.rows {
 		if r.thing.ID == id {
