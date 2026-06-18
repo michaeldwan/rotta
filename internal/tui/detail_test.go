@@ -16,6 +16,35 @@ func newDetailPanel(w, h int) DetailPanel {
 	return p
 }
 
+// RefreshTimes re-renders in place to advance relative timestamps without a data
+// load. With an absolute (years-old) timestamp the formatted output is
+// time-invariant, so a refresh must leave both the scroll offset and the rendered
+// content untouched — proving it preserves position and doesn't reload.
+func TestDetailRefreshTimesPreservesScrollAndContent(t *testing.T) {
+	p := newDetailPanel(100, 8) // short viewport so the body scrolls
+	p.SetData(detailData{thing: db.Thing{
+		ID:        "abc123",
+		Title:     "Aged ticket",
+		Status:    "active",
+		Body:      strings.Repeat("body line\n\n", 40),
+		CreatedAt: "2020-01-02T08:30:00.000Z",
+	}})
+	p.vp.SetYOffset(4)
+	off := p.Offset()
+	require.Positive(t, off, "setup: viewport scrolled")
+	before := p.View()
+
+	p.RefreshTimes()
+
+	assert.Equal(t, off, p.Offset(), "refresh preserves scroll offset")
+	assert.Equal(t, before, p.View(), "static-time content is unchanged by a refresh")
+}
+
+func TestDetailRefreshTimesNoopWhenEmpty(t *testing.T) {
+	p := newDetailPanel(100, 8)
+	assert.NotPanics(t, func() { p.RefreshTimes() }, "refresh on an empty pane is a no-op")
+}
+
 func TestDetailEmptyShowsPlaceholder(t *testing.T) {
 	p := newDetailPanel(80, 20)
 	out := p.View()
@@ -62,6 +91,26 @@ func TestDetailHeadlineFallsBackToTitle(t *testing.T) {
 	assert.Contains(t, out, "No outcome here")
 }
 
+// The provenance block is wired into the rendered pane beneath the status line.
+// created_at is pinned to a fixed past date so the absolute branch ("YYYY-MM-DD
+// HH:MM") renders independently of the real wall clock the View path reads.
+func TestDetailProvenanceBlockRendered(t *testing.T) {
+	p := newDetailPanel(100, 80)
+	p.SetData(detailData{thing: db.Thing{
+		ID:        "abc123",
+		Title:     "Aged ticket",
+		Status:    "planned",
+		CreatedAt: "2020-01-02T08:30:00.000Z",
+		UpdatedBy: "claude",
+	}})
+	out := p.View()
+	assert.Contains(t, out, "created", "provenance label missing: %q", out)
+	// 2020 is years old regardless of the local zone, so the absolute
+	// "YYYY-MM-DD" date branch renders; assert on the year to stay zone-robust.
+	assert.Contains(t, out, "2020-01-0", "absolute created date missing: %q", out)
+	assert.Contains(t, out, "by  claude", "updated_by missing: %q", out)
+}
+
 // Condition 2: status + effective_status + conditions + N/M progress are visible.
 func TestDetailStateBlock(t *testing.T) {
 	p := newDetailPanel(100, 200)
@@ -105,7 +154,7 @@ func TestDetailInheritedBodiesAndComments(t *testing.T) {
 			{ID: "plan-id-xx", Title: "Plan: TUI", Body: "planframing"},
 			{
 				ID: "cmt-id-001", Title: "Plan: TUI", Body: "pinnedguidance",
-				Kind: "comment", CreatedBy: "agent-7", Session: "sess-abc", CreatedAt: "2026-06-16T10:00:00Z",
+				Kind: "comment", CreatedBy: "agent-7", Session: "sess-abc", CreatedAt: "2026-06-16T10:00:00.000Z",
 			},
 		},
 	})
@@ -128,15 +177,21 @@ func TestDetailCommentThread(t *testing.T) {
 		comments: []commentItem{
 			// Single-word bodies so substring matching survives Glamour's per-word
 			// ANSI styling of the rendered markdown.
-			{ID: "c1", Body: "firstnarration", CreatedBy: "agent-1", Session: "s1", CreatedAt: "2026-06-16T09:00:00Z"},
-			{ID: "c2", Body: "secondnarration", CreatedBy: "agent-2", Session: "s2", CreatedAt: "2026-06-16T09:05:00Z"},
+			// Canonical ISO-ms (the form db.FormatMS emits), so the shared
+			// formatter parses it instead of falling back to the raw string.
+			{ID: "c1", Body: "firstnarration", CreatedBy: "agent-1", Session: "s1", CreatedAt: "2026-06-16T09:00:00.000Z"},
+			{ID: "c2", Body: "secondnarration", CreatedBy: "agent-2", Session: "s2", CreatedAt: "2026-06-16T09:05:00.000Z"},
 		},
 	})
 	out := p.View()
 	assert.Contains(t, out, "Comments (2)", "comment count header missing: %q", out)
 	assert.Contains(t, out, "agent-1", "comment author missing: %q", out)
 	assert.Contains(t, out, "session s1", "comment session missing: %q", out)
-	assert.Contains(t, out, "2026-06-16T09:00:00Z", "comment time missing: %q", out)
+	// The time renders through the shared adaptive formatter (local-zone, now
+	// injected at the View call site), so the byline carries a formatted time —
+	// never the raw fixture ISO. commentByline's exact formatting is pinned in
+	// reltime_test.go where now/loc can be injected deterministically.
+	assert.NotContains(t, out, "2026-06-16T09:00:00.000Z", "comment time should be formatted, not raw UTC ISO: %q", out)
 	assert.Contains(t, out, "firstnarration", "comment body missing: %q", out)
 	assert.Contains(t, out, "secondnarration", "second comment body missing: %q", out)
 }

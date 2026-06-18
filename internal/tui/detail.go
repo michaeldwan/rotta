@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/viewport"
@@ -13,6 +14,10 @@ import (
 
 	"github.com/michaeldwan/things/internal/db"
 )
+
+// dotSep separates inline fields in the detail pane (status parts, provenance
+// fields). Rendered dim by the caller where it isn't already inside a dim block.
+const dotSep = "  ·  "
 
 // inheritedItem is one entry of inherited context: an ancestor plan's body
 // (Kind == "") or a comment pinned to an ancestor (Kind == "comment").
@@ -216,6 +221,18 @@ func (p *DetailPanel) rebuild() {
 	p.vp.SetContent(content)
 }
 
+// RefreshTimes re-renders the pane from its retained data against the current
+// clock, so relative timestamps ("2m ago") advance while the underlying data is
+// unchanged. This is a draw, not a load: it reads no DB, only re-formats what is
+// already in p.data. rebuild preserves scroll position and edge focus. No-op when
+// the pane is empty, so a redraw tick with nothing selected costs nothing.
+func (p *DetailPanel) RefreshTimes() {
+	if !p.hasThing {
+		return
+	}
+	p.rebuild()
+}
+
 // Update forwards scroll keys to the viewport. The parent routes input here only
 // when it isn't consumed by the tree or app-level bindings.
 func (p DetailPanel) Update(msg tea.Msg) (DetailPanel, tea.Cmd) {
@@ -367,6 +384,11 @@ func (p DetailPanel) renderContent() (string, []focusableEdge) {
 	// error) makes md fall back to raw text.
 	md, _ := NewMarkdownRenderer(w)
 
+	// One clock read for the whole pass so every timestamp in the frame — the
+	// provenance block, comment bylines, and inherited-comment provenance — is
+	// computed against the same now and renders identically.
+	now, loc := time.Now(), time.Local
+
 	type section struct {
 		text  string
 		edges []focusableEdge // edge rows, lines relative to this section's start
@@ -378,13 +400,13 @@ func (p DetailPanel) renderContent() (string, []focusableEdge) {
 		}
 	}
 	add(p.renderHeadline(t, w))
-	add(p.renderState(t))
+	add(p.renderState(t, now, loc))
 	add(p.renderBodySection(t.Body, md))
-	add(p.renderInherits(md))
+	add(p.renderInherits(md, now, loc))
 	if text, edges := p.renderEdges(t); text != "" {
 		sections = append(sections, section{text: text, edges: edges})
 	}
-	add(p.renderComments(md))
+	add(p.renderComments(md, now, loc))
 
 	// The separator joins sections with a leading newline, the rule line, then a
 	// blank line: three lines between one section's last line and the next
@@ -430,7 +452,7 @@ func (p DetailPanel) renderHeadline(t db.Thing, w int) string {
 
 // renderState is the colored at-a-glance line: status + effective_status, then
 // priority/area, then the plan progress rollup, then the conditions block.
-func (p DetailPanel) renderState(t db.Thing) string {
+func (p DetailPanel) renderState(t db.Thing, now time.Time, loc *time.Location) string {
 	var b strings.Builder
 
 	status := sanitizeInline(t.Status)
@@ -448,13 +470,43 @@ func (p DetailPanel) renderState(t db.Thing) string {
 	if p.data.hasChildren {
 		parts = append(parts, "progress: "+progressRollup(p.data.doneDesc, p.data.totalDesc))
 	}
-	b.WriteString(strings.Join(parts, p.styles.Dim.Render("  ·  ")))
+	b.WriteString(strings.Join(parts, p.styles.Dim.Render(dotSep)))
+
+	if prov := provenanceBlock(t, now, loc); prov != "" {
+		b.WriteByte('\n')
+		b.WriteString(p.styles.Dim.Render(prov))
+	}
 
 	if strings.TrimSpace(t.Conditions) != "" {
 		b.WriteString("\n\n")
 		b.WriteString(p.styles.Dim.Render("CONDITIONS"))
 		b.WriteByte('\n')
 		b.WriteString(wrap(sanitizeMultiline(t.Conditions), p.contentWidth()))
+	}
+	return b.String()
+}
+
+// provenanceBlock is the dim "created / updated / by" block beneath the status
+// line: aligned labels with each time in the shared adaptive format. Returns ""
+// when neither timestamp is present. now/loc are injected so tests can pin them.
+func provenanceBlock(t db.Thing, now time.Time, loc *time.Location) string {
+	created := strings.TrimSpace(t.CreatedAt)
+	updated := strings.TrimSpace(t.UpdatedAt)
+	if created == "" && updated == "" {
+		return ""
+	}
+	var b strings.Builder
+	if created != "" {
+		b.WriteString("created  " + formatTime(created, now, loc))
+	}
+	if updated != "" {
+		if b.Len() > 0 {
+			b.WriteString(dotSep)
+		}
+		b.WriteString("updated  " + formatTime(updated, now, loc))
+	}
+	if by := sanitizeInline(t.UpdatedBy); by != "" {
+		b.WriteString(dotSep + "by  " + by)
 	}
 	return b.String()
 }
@@ -535,7 +587,7 @@ func (p DetailPanel) renderEdges(t db.Thing) (string, []focusableEdge) {
 // renderInherits shows inherited context with provenance: ancestor plan BODIES
 // (the framing a leaf inherits) and comments pinned to ancestors. Each entry is
 // labeled with its source thing's title and full ID so the provenance is plain.
-func (p DetailPanel) renderInherits(md *glamour.TermRenderer) string {
+func (p DetailPanel) renderInherits(md *glamour.TermRenderer, now time.Time, loc *time.Location) string {
 	if len(p.data.inherited) == 0 {
 		return ""
 	}
@@ -544,7 +596,7 @@ func (p DetailPanel) renderInherits(md *glamour.TermRenderer) string {
 	for _, e := range p.data.inherited {
 		b.WriteString("\n\n")
 		if e.Kind == "comment" {
-			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("comment on %s (%s)%s", sanitizeInline(e.Title), shortID(e.ID), provenanceSuffix(e.CreatedBy, e.Session, e.CreatedAt))))
+			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("comment on %s (%s)%s", sanitizeInline(e.Title), shortID(e.ID), provenanceSuffix(e.CreatedBy, e.Session, e.CreatedAt, now, loc))))
 		} else {
 			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("from %s (%s)", sanitizeInline(e.Title), shortID(e.ID))))
 		}
@@ -559,7 +611,7 @@ func (p DetailPanel) renderInherits(md *glamour.TermRenderer) string {
 // renderComments is the social-feed thread: each comment with author / session /
 // time, then its rendered body. This is the agent's narration channel and the
 // main event for "watch agents."
-func (p DetailPanel) renderComments(md *glamour.TermRenderer) string {
+func (p DetailPanel) renderComments(md *glamour.TermRenderer, now time.Time, loc *time.Location) string {
 	var b strings.Builder
 	b.WriteString(p.styles.Title.Render(fmt.Sprintf("Comments (%d)", len(p.data.comments))))
 	if len(p.data.comments) == 0 {
@@ -569,7 +621,7 @@ func (p DetailPanel) renderComments(md *glamour.TermRenderer) string {
 	}
 	for _, c := range p.data.comments {
 		b.WriteString("\n\n")
-		b.WriteString(p.styles.Dim.Render(commentByline(c.CreatedBy, c.Session, c.CreatedAt)))
+		b.WriteString(p.styles.Dim.Render(commentByline(c.CreatedBy, c.Session, c.CreatedAt, now, loc)))
 		if strings.TrimSpace(c.Body) != "" {
 			b.WriteByte('\n')
 			b.WriteString(renderBodyBlock(md, c.Body))
@@ -579,11 +631,12 @@ func (p DetailPanel) renderComments(md *glamour.TermRenderer) string {
 }
 
 // bylineParts collects the non-empty author / session / time fields in feed
-// order. Both the comment-thread byline and the ancestor-comment provenance
-// suffix build on this so their formatting can't drift apart — and so it's the
-// single place that sanitizes the provenance fields for the single-line byline.
-func bylineParts(author, session, createdAt string) []string {
-	author, session, createdAt = sanitizeInline(author), sanitizeInline(session), sanitizeInline(createdAt)
+// order, sanitizing them for the single-line byline. Both the comment-thread
+// byline and the ancestor-comment provenance suffix build on this, and the time
+// renders through the shared formatTime so it matches the rest of the pane.
+func bylineParts(author, session, createdAt string, now time.Time, loc *time.Location) []string {
+	author, session = sanitizeInline(author), sanitizeInline(session)
+	createdAt = sanitizeInline(formatTime(strings.TrimSpace(createdAt), now, loc))
 	var parts []string
 	if author != "" {
 		parts = append(parts, author)
@@ -599,8 +652,8 @@ func bylineParts(author, session, createdAt string) []string {
 
 // commentByline formats a comment's author / session / time as the feed header.
 // An empty author shows as "unknown" so the line is always identifiable.
-func commentByline(author, session, createdAt string) string {
-	parts := bylineParts(author, session, createdAt)
+func commentByline(author, session, createdAt string, now time.Time, loc *time.Location) string {
+	parts := bylineParts(author, session, createdAt, now, loc)
 	if author == "" {
 		parts = append([]string{"unknown"}, parts...)
 	}
@@ -609,8 +662,8 @@ func commentByline(author, session, createdAt string) string {
 
 // provenanceSuffix appends "— author · session · time" to an ancestor comment's
 // label, omitting empty fields. Returns "" when nothing is known.
-func provenanceSuffix(author, session, createdAt string) string {
-	parts := bylineParts(author, session, createdAt)
+func provenanceSuffix(author, session, createdAt string, now time.Time, loc *time.Location) string {
+	parts := bylineParts(author, session, createdAt, now, loc)
 	if len(parts) == 0 {
 		return ""
 	}

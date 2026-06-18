@@ -753,3 +753,88 @@ func TestTreeRowKeepsTitleOnOneLine(t *testing.T) {
 	row := p.renderRow(p.rows[0])
 	assert.Equal(t, 1, strings.Count(row, "\n")+1, "a multi-line title must still render on one row")
 }
+
+// touchedAt sets a node's updated_at from epoch ms and returns it, for terser
+// freshness test setup.
+func touchedAt(n *db.TreeNode, ms int64) *db.TreeNode {
+	n.Thing.UpdatedAt = db.FormatMS(ms)
+	return n
+}
+
+func TestTreeSubtreeLastTouchedPicksMaxDescendant(t *testing.T) {
+	// A row's lastTouchedMS is the MAX updated_at over itself and all child_of
+	// descendants — here the grandchild is the most recently touched, so the
+	// root carries its timestamp even though the root and mid are older.
+	const day = int64(24 * 60 * 60 * 1000)
+	gc := touchedAt(mkNode("gc", "GC"), 3*day)
+	mid := touchedAt(mkNode("mid", "Mid", gc), 2*day)
+	root := touchedAt(mkNode("root", "Root", mid), 1*day)
+	p := newTree(t, []*db.TreeNode{root})
+	require.Equal(t, "root", p.rows[0].thing.ID, "first row is the root")
+	assert.Equal(t, 3*day, p.rows[0].lastTouchedMS, "root folds in the freshest descendant")
+}
+
+func TestTreeSubtreeLastTouchedAgreesWhenCollapsed(t *testing.T) {
+	// Collapsing hides descendants from the rows, but the subtreeProgress path
+	// must fold the same MAX updated_at as the expanded appendNode path.
+	const day = int64(24 * 60 * 60 * 1000)
+	gc := touchedAt(mkNode("gc", "GC"), 3*day)
+	mid := touchedAt(mkNode("mid", "Mid", gc), 2*day)
+	root := touchedAt(mkNode("root", "Root", mid), 1*day)
+	p := newTree(t, []*db.TreeNode{root})
+	p, _ = p.Update(keypress("h")) // collapse the root
+	require.Len(t, p.rows, 1, "collapsed: only the root row is visible")
+	assert.Equal(t, 3*day, p.rows[0].lastTouchedMS, "collapsed root still folds the freshest descendant")
+}
+
+func TestTreeFreshnessLerpMapsVisibleSpan(t *testing.T) {
+	// Across the visible set, the oldest row maps to level 0 (thinnest glyph) and
+	// the newest to level 7 (█); the lerp is proportional to the timestamp span.
+	const day = int64(24 * 60 * 60 * 1000)
+	oldest := touchedAt(mkNode("a", "A"), 1*day)
+	newest := touchedAt(mkNode("b", "B"), 10*day)
+	p := newTree(t, []*db.TreeNode{oldest, newest})
+
+	oldestRow := p.rows[rowIndex(p, "a")]
+	newestRow := p.rows[rowIndex(p, "b")]
+	assert.Equal(t, 0, p.freshnessLevel(oldestRow.lastTouchedMS), "oldest visible row is level 0")
+	assert.Equal(t, len(freshnessGlyphs)-1, p.freshnessLevel(newestRow.lastTouchedMS), "newest visible row is the top level")
+	assert.Contains(t, stripANSI(p.renderRow(oldestRow)), freshnessGlyphs[0], "oldest renders the thinnest glyph")
+	assert.Contains(t, stripANSI(p.renderRow(newestRow)), "█", "newest renders the full glyph")
+}
+
+func TestTreeFreshnessZeroSpanRendersNewest(t *testing.T) {
+	// A single-row set has min == max (zero span); every row renders at the
+	// newest level (█) rather than being drawn as the stalest.
+	const day = int64(24 * 60 * 60 * 1000)
+	p := newTree(t, []*db.TreeNode{touchedAt(mkNode("a", "A"), 5*day)})
+	require.Len(t, p.rows, 1)
+	assert.Equal(t, len(freshnessGlyphs)-1, p.freshnessLevel(p.rows[0].lastTouchedMS), "zero span clamps to the newest level")
+	assert.Contains(t, stripANSI(p.renderRow(p.rows[0])), "█", "single row renders the full glyph")
+}
+
+func TestTreeFreshnessLevelClampsOutOfSpan(t *testing.T) {
+	// freshnessLevel is the sole index origin for both the glyph and brightness
+	// arrays, so it must clamp inputs outside the visible [freshMin, freshMax]
+	// span — a timestamp below min or above max can't render an out-of-bounds
+	// level. The lerp landing exactly on 0 and 7 can't exercise the clamp arms,
+	// so drive them directly with values past each end of the span.
+	const day = int64(24 * 60 * 60 * 1000)
+	p := newTree(t, []*db.TreeNode{
+		touchedAt(mkNode("a", "A"), 2*day),
+		touchedAt(mkNode("b", "B"), 8*day),
+	})
+	require.Equal(t, 2*day, p.freshMin)
+	require.Equal(t, 8*day, p.freshMax)
+	assert.Equal(t, 0, p.freshnessLevel(1*day), "below freshMin clamps to level 0")
+	assert.Equal(t, len(freshnessGlyphs)-1, p.freshnessLevel(99*day), "above freshMax clamps to the top level")
+}
+
+func rowIndex(p TreePanel, id string) int {
+	for i, r := range p.rows {
+		if r.thing.ID == id {
+			return i
+		}
+	}
+	return -1
+}

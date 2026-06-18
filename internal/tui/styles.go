@@ -39,6 +39,11 @@ type Styles struct {
 	// other (non-focusable) rows.
 	EdgeFocused lipgloss.Style
 
+	// HelpOverlay frames the `?` key-help modal; HelpGroupTitle accents each
+	// group heading within it.
+	HelpOverlay    lipgloss.Style
+	HelpGroupTitle lipgloss.Style
+
 	// Status icon colors keyed by status string ("observed", "planned",
 	// "active", "submitted", "done", "canceled"). Use Status(s) to look up
 	// safely.
@@ -76,6 +81,14 @@ func DefaultStyles() Styles {
 		ID:          dim,
 		EdgeFocused: lipgloss.NewStyle().Reverse(true),
 
+		HelpOverlay: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color("12")).
+			Padding(0, 2),
+		HelpGroupTitle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("12")),
+
 		statusByName: map[string]lipgloss.Style{
 			// Raw statuses (also the effective_status mirrors).
 			"observed":  lipgloss.NewStyle().Faint(true),                      // dim — captured, no commitment
@@ -97,6 +110,30 @@ func DefaultStyles() Styles {
 			"low":      lipgloss.NewStyle().Faint(true),                      // dim
 		},
 	}
+}
+
+// freshnessRamp is the single-hue brightness ramp for the tree's leftmost
+// freshness column, indexed by level 0..7: newest (level 7) is bright white,
+// fading monotonically to a faint gray at the oldest (level 0) — glyph width and
+// brightness together encode freshness. The values are xterm-256 grayscale codes
+// (255 = near-white down to 240 = dim gray), one per block glyph ▏▎▍▌▋▊▉█.
+var freshnessRamp = [freshnessLevels]lipgloss.Style{
+	lipgloss.NewStyle().Foreground(lipgloss.Color("240")),
+	lipgloss.NewStyle().Foreground(lipgloss.Color("242")),
+	lipgloss.NewStyle().Foreground(lipgloss.Color("244")),
+	lipgloss.NewStyle().Foreground(lipgloss.Color("246")),
+	lipgloss.NewStyle().Foreground(lipgloss.Color("248")),
+	lipgloss.NewStyle().Foreground(lipgloss.Color("250")),
+	lipgloss.NewStyle().Foreground(lipgloss.Color("252")),
+	lipgloss.NewStyle().Foreground(lipgloss.Color("255")),
+}
+
+// Freshness returns the brightness style for a freshness level 0..7 (oldest to
+// newest). The level must be in range; freshnessLevel is the sole index origin
+// and clamps there, so both this ramp and the parallel glyph array are always
+// addressed in bounds.
+func (s Styles) Freshness(level int) lipgloss.Style {
+	return freshnessRamp[level]
 }
 
 // Status returns the style for a status name, or an unstyled default if

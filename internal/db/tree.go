@@ -6,27 +6,6 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-// MaxUpdatedAt returns the latest updated_at across all things, or "" if the
-// table is empty. Used by the TUI as a cheap change-detection watermark.
-//
-// Intentionally the base table, not things_live: a delete bumps updated_at on
-// the row it tombstones, so including tombstoned rows in this MAX is what lets
-// the watermark advance on a delete and the TUI notice the thing vanish.
-func MaxUpdatedAt(conn *sqlite.Conn) (string, error) {
-	var max string
-	err := QueryRow(conn,
-		"SELECT COALESCE(CAST(MAX(updated_at) AS TEXT), '') FROM things",
-		func(stmt *sqlite.Stmt) error {
-			max = stmt.ColumnText(0)
-			return nil
-		},
-	)
-	if err != nil {
-		return "", fmt.Errorf("max updated_at: %w", err)
-	}
-	return max, nil
-}
-
 // TreeNode is a thing plus its ordered child_of subtree. Returned by
 // LoadForest for consumers that need to render the full hierarchy in one go.
 type TreeNode struct {

@@ -14,7 +14,17 @@ import (
 	"github.com/michaeldwan/things/internal/db"
 )
 
+// pollInterval is how often the data poll checks the change-detection watermark,
+// so a committed change (local or synced) reaches the view within ~500ms. This is
+// a load cadence: it only touches the DB and reloads when the watermark advanced.
 const pollInterval = 500 * time.Millisecond
+
+// redrawInterval is how often the view re-renders to keep relative timestamps
+// ("2m ago") current while the data is unchanged. This is a draw cadence: it
+// touches no DB, only re-formats in-memory data. Bubble Tea is retained-mode, so
+// without this tick the displayed times freeze between data changes. Relative
+// times step by the minute, so this stays well under a minute.
+const redrawInterval = 30 * time.Second
 
 // focusTarget identifies which pane owns directional keys. The tree is focused
 // on startup; Enter/Tab move focus to the detail, Esc/Tab return it to the tree.
@@ -25,11 +35,16 @@ const (
 	focusDetail
 )
 
+// tickMsg drives the data poll (watermark check, load on change). redrawMsg
+// drives the time-refresh redraw (re-render in place, no DB). They run on
+// separate ticks because loading and drawing are independent: a load always
+// redraws, but a redraw must also fire on its own when only the clock advanced.
 type tickMsg struct{}
+type redrawMsg struct{}
 
 type dataMsg struct {
 	forest    []*db.TreeNode
-	watermark string
+	watermark int64
 }
 
 type errMsg struct{ err error }
@@ -62,7 +77,7 @@ type Model struct {
 	database  *db.DB
 	width     int
 	height    int
-	watermark string
+	watermark int64
 	tree      TreePanel
 	detail    DetailPanel
 	selID     string
@@ -87,6 +102,9 @@ type Model struct {
 	// shown in the header as context. It does not filter the view — LoadForest
 	// loads every project — so the header labels the in-view scope separately.
 	scopeLabel string
+	// showHelp toggles the `?` key-help overlay, scoped to the focused pane.
+	// While it's open Esc closes it ahead of the Back chain.
+	showHelp bool
 }
 
 // New builds the root model. scopeLabel is the resolved project shown in the
@@ -102,33 +120,49 @@ func New(ctx context.Context, database *db.DB, scopeLabel string) Model {
 		styles:     styles,
 		keys:       keys,
 		scopeLabel: scopeLabel,
+		// -1 can't equal any real PRAGMA data_version, so the first refresh always
+		// loads the forest even before any change has been observed.
+		watermark: -1,
 	}
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.refresh(), tickCmd())
+	return tea.Batch(m.refresh(), tickCmd(), redrawCmd())
 }
 
 func tickCmd() tea.Cmd {
 	return tea.Tick(pollInterval, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
-// refresh checks the watermark and re-queries the forest only if changed.
-func (m Model) refresh() tea.Cmd {
-	return func() tea.Msg {
-		conn, err := m.database.Conn(m.ctx)
-		if err != nil {
-			return errMsg{fmt.Errorf("refresh: %w", err)}
-		}
-		defer m.database.Put(conn)
+func redrawCmd() tea.Cmd {
+	return tea.Tick(redrawInterval, func(time.Time) tea.Msg { return redrawMsg{} })
+}
 
-		wm, err := db.MaxUpdatedAt(conn)
+// refresh polls the change-detection watermark and reloads the forest only when
+// it advances. The watermark is SQLite's data_version (see db.DB.DataVersion): it
+// moves on any other-connection commit — including a sync merge that imports rows
+// with older updated_at timestamps — so a reload fires for every local dataset
+// change across every table the view reads, which a MAX(updated_at) watermark
+// could not detect.
+func (m Model) refresh() tea.Cmd {
+	// The closure captures m.watermark by value, so two ticks ~500ms apart can
+	// both load before the first dataMsg is applied. That's harmless: dataMsg
+	// handling is idempotent (SetForest re-selects by ID) and LoadForest returns
+	// the whole current forest, so an out-of-order landing can't show stale data.
+	return func() tea.Msg {
+		wm, err := m.database.DataVersion(m.ctx)
 		if err != nil {
 			return errMsg{fmt.Errorf("refresh: %w", err)}
 		}
 		if wm == m.watermark {
 			return nil
 		}
+		conn, err := m.database.Conn(m.ctx)
+		if err != nil {
+			return errMsg{fmt.Errorf("refresh: %w", err)}
+		}
+		defer m.database.Put(conn)
+
 		forest, err := db.LoadForest(conn)
 		if err != nil {
 			return errMsg{fmt.Errorf("refresh: %w", err)}
@@ -151,6 +185,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tickMsg:
 		return m, tea.Batch(m.refresh(), tickCmd())
+
+	case redrawMsg:
+		// Re-render the time-bearing pane so relative timestamps advance even when
+		// no data changed; Bubble Tea won't repaint retained content on its own.
+		// Re-arm regardless. When no minute has rolled over the re-rendered string
+		// is identical and the renderer skips the terminal write — only the cheap
+		// in-memory re-format is paid.
+		m.detail.RefreshTimes()
+		return m, redrawCmd()
 
 	case dataMsg:
 		m.forest = msg.forest
@@ -232,6 +275,22 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if !m.tree.Finding() {
 			return m, tea.Quit
 		}
+	}
+
+	// The help overlay claims `?` and Esc above the rest of the chain so Esc
+	// doesn't pop a dive or clear a filter while the reader is just reading keys.
+	// `?` is inert while finding — the rune belongs to the query, like the `q` guard.
+	if m.showHelp {
+		if key.Matches(msg, m.keys.Help) || key.Matches(msg, m.keys.Back) {
+			m.showHelp = false
+			return m, nil
+		}
+		// While help is up, swallow other keys so the view underneath stays put.
+		return m, nil
+	}
+	if !m.tree.Finding() && key.Matches(msg, m.keys.Help) {
+		m.showHelp = true
+		return m, nil
 	}
 
 	// Focus keys (Enter/Tab/Esc) are inert while the find overlay is open: Esc is
@@ -443,18 +502,24 @@ func (m Model) View() string {
 	rightW := m.width - leftW
 	h := m.contentHeight()
 
-	leftStyle := lipgloss.NewStyle().Width(leftW).Height(h)
-	rightStyle := lipgloss.NewStyle().Width(rightW).Height(h)
-
-	left := lipgloss.JoinVertical(lipgloss.Left,
-		m.paneTitle("TREE", leftW, m.focus == focusTree),
-		leftStyle.Render(m.tree.View()),
-	)
-	right := lipgloss.JoinVertical(lipgloss.Left,
-		m.paneTitle("DETAIL", rightW, m.focus == focusDetail),
-		rightStyle.Render(m.detail.View()),
-	)
-	body := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	// The help overlay replaces the body, so skip the tree/detail render entirely
+	// when it's open rather than building panes that get discarded.
+	var body string
+	if m.showHelp {
+		body = renderHelpOverlay(m.styles, m.keys, m.focus, m.width, h)
+	} else {
+		leftStyle := lipgloss.NewStyle().Width(leftW).Height(h)
+		rightStyle := lipgloss.NewStyle().Width(rightW).Height(h)
+		left := lipgloss.JoinVertical(lipgloss.Left,
+			m.paneTitle("TREE", leftW, m.focus == focusTree),
+			leftStyle.Render(m.tree.View()),
+		)
+		right := lipgloss.JoinVertical(lipgloss.Left,
+			m.paneTitle("DETAIL", rightW, m.focus == focusDetail),
+			rightStyle.Render(m.detail.View()),
+		)
+		body = lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	}
 	head := header(m.styles, m.keys, m.width, m.scopeLabel, m.tree.ShowAll(),
 		m.tree.Finding(), m.tree.FindView(), m.tree.Query())
 	return lipgloss.JoinVertical(lipgloss.Left, head, body)

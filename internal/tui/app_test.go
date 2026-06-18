@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,6 +25,32 @@ func newSizedModel(t *testing.T, w, h int, scopeLabel string) Model {
 		{Thing: db.Thing{ID: "b", Title: "Beta", Status: "done"}},
 	})
 	return m
+}
+
+// The redraw tick must re-arm itself, or relative timestamps would refresh once
+// and then freeze. It carries no DB dependency, so it works on the nil-DB model.
+func TestRedrawMsgRearmsItsTick(t *testing.T) {
+	m := newSizedModel(t, 120, 24, "proj")
+	_, cmd := m.Update(redrawMsg{})
+	require.NotNil(t, cmd, "redraw must re-arm its own tick")
+}
+
+// The watermark gate is the point of the poll: when data_version hasn't advanced
+// since the last load, refresh must short-circuit to nil — no conn, no
+// LoadForest, no dataMsg. Seed the model's watermark to the live value and assert
+// the poll is a no-op.
+func TestRefreshSkipsLoadWhenWatermarkUnchanged(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	require.NoError(t, err, "Open")
+	t.Cleanup(func() { database.Close() })
+	ctx := context.Background()
+
+	m := New(ctx, database, "")
+	wm, err := database.DataVersion(ctx)
+	require.NoError(t, err, "DataVersion")
+	m.watermark = wm // as if we already loaded at the current version
+
+	assert.Nil(t, m.refresh()(), "unchanged watermark must not reload")
 }
 
 func TestViewRendersHeaderWithScopeAndHints(t *testing.T) {
@@ -179,6 +206,77 @@ func TestViewShowsPersistentFilterIndicatorAfterCommit(t *testing.T) {
 	header, _, _ := strings.Cut(out, "\n")
 	assert.Contains(t, header, "find: ", "header shows the persistent filter indicator")
 	assert.Contains(t, header, "alpha", "indicator shows the committed query")
+}
+
+// helpVisible reports whether the rendered view shows the help overlay, keyed on
+// its title and close hint.
+func helpVisible(out string) bool {
+	return strings.Contains(out, "? or esc to close")
+}
+
+func TestHelpOverlayOpensAndCloses(t *testing.T) {
+	m := newSizedModel(t, 120, 24, "proj")
+	require.False(t, m.showHelp, "setup: help closed on startup")
+	require.NotContains(t, stripANSI(m.View()), "? or esc to close",
+		"setup: overlay not rendered initially")
+
+	updated, _ := m.Update(keypress("?"))
+	m = updated.(Model)
+	assert.True(t, m.showHelp, "? opens the help overlay")
+	assert.True(t, helpVisible(stripANSI(m.View())), "overlay is rendered when open")
+
+	updated, _ = m.Update(keypress("esc"))
+	m = updated.(Model)
+	assert.False(t, m.showHelp, "esc closes the help overlay")
+	assert.False(t, helpVisible(stripANSI(m.View())), "overlay is gone after esc")
+
+	// ? also closes it (toggle).
+	updated, _ = m.Update(keypress("?"))
+	m = updated.(Model)
+	require.True(t, m.showHelp, "? reopens")
+	updated, _ = m.Update(keypress("?"))
+	m = updated.(Model)
+	assert.False(t, m.showHelp, "? toggles the overlay closed")
+}
+
+func TestHelpOverlayScopedToFocus(t *testing.T) {
+	// Tree-focus help lists Navigation + Filter; detail-focus help lists the
+	// Detail pane group. The two renders must differ.
+	tree := newSizedModel(t, 120, 30, "proj")
+	updated, _ := tree.Update(keypress("?"))
+	tree = updated.(Model)
+	treeOut := stripANSI(tree.View())
+
+	detail := newSizedModel(t, 120, 30, "proj")
+	updated, _ = detail.Update(keypress("enter")) // focus the detail pane
+	detail = updated.(Model)
+	require.Equal(t, focusDetail, detail.focus, "setup: detail focused")
+	updated, _ = detail.Update(keypress("?"))
+	detail = updated.(Model)
+	detailOut := stripANSI(detail.View())
+
+	assert.Contains(t, treeOut, "Keys — tree", "tree overlay titled for the tree")
+	assert.Contains(t, treeOut, "Navigation", "tree overlay lists Navigation")
+	assert.Contains(t, treeOut, "Filter", "tree overlay lists Filter")
+	assert.NotContains(t, treeOut, "Detail pane", "tree overlay omits the detail group")
+
+	assert.Contains(t, detailOut, "Keys — detail", "detail overlay titled for the detail")
+	assert.Contains(t, detailOut, "Detail pane", "detail overlay lists the Detail pane group")
+	assert.NotContains(t, detailOut, "Navigation", "detail overlay omits Navigation")
+
+	assert.NotEqual(t, treeOut, detailOut, "tree and detail help render differently")
+}
+
+func TestHelpInertWhileFinding(t *testing.T) {
+	m := newSizedModel(t, 120, 24, "proj")
+	updated, _ := m.Update(keypress("/"))
+	m = updated.(Model)
+	require.True(t, m.tree.Finding(), "setup: find overlay open")
+
+	updated, _ = m.Update(keypress("?"))
+	m = updated.(Model)
+	assert.False(t, m.showHelp, "? does not open help while finding")
+	assert.False(t, helpVisible(stripANSI(m.View())), "no overlay rendered while finding")
 }
 
 func TestViewHeaderFilterStateReflectsShowAllToggle(t *testing.T) {
