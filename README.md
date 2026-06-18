@@ -57,6 +57,15 @@ $ things update 01ktya2nrb --body '{"status":"done","message":"migration applied
 `ready` only ever shows work that's genuinely pickable — it hides anything with an
 unfinished blocker or an open child. The queue tells the truth.
 
+To run an entire plan end-to-end without babysitting it, the local `/execute` skill
+drives the loop autonomously inside an isolated [`wt`](https://worktrunk.dev)
+worktree — implementing each ready leaf, reviewing it, verifying it with fresh eyes,
+committing, then stopping at a `wt merge` hand-off:
+
+```console
+$ wt switch --create -y -x claude execute-<id> -- '/execute <id>'
+```
+
 ### "let's triage"
 
 When you've got a minute, you process the pile: new observations become planned
