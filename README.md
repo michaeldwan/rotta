@@ -63,7 +63,7 @@ worktree — implementing each ready leaf, reviewing it, verifying it with fresh
 committing, then stopping at a `wt merge` hand-off:
 
 ```console
-$ wt switch --create -y -x claude execute-<id> -- '/execute <id>'
+$ wt switch --create -y -x claude branch-name -- --permission-mode auto --effort medium '/execute <id>'
 ```
 
 ### "let's triage"
