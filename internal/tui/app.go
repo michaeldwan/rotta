@@ -3,9 +3,11 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
@@ -13,6 +15,15 @@ import (
 )
 
 const pollInterval = 500 * time.Millisecond
+
+// focusTarget identifies which pane owns directional keys. The tree is focused
+// on startup; Enter/Tab move focus to the detail, Esc/Tab return it to the tree.
+type focusTarget int
+
+const (
+	focusTree focusTarget = iota
+	focusDetail
+)
 
 type tickMsg struct{}
 
@@ -24,9 +35,25 @@ type dataMsg struct {
 type errMsg struct{ err error }
 
 type detailMsg struct {
-	id    string
-	thing db.Thing
-	plans []db.Thing
+	id   string
+	data detailData
+	// restoreOffset, when set, carries a scroll offset to re-apply when this
+	// load lands — used by an Esc-pop to restore the popped subject's position.
+	// The pointer distinguishes "restore to this offset" (a pop) from "leave
+	// scroll as-is" (a fresh dive or background refresh).
+	restoreOffset *int
+}
+
+// detailGoneMsg reports that a detail load found no such thing — the subject was
+// deleted (or synced away) before its load ran. The pane abandons the dive back
+// to the tree selection rather than surfacing a full-screen error.
+type detailGoneMsg struct{ id string }
+
+// diveFrame is one entry of the detail-pane back-stack: the subject the dive
+// stepped away from and its scroll offset, captured on push and restored on pop.
+type diveFrame struct {
+	thingID      string
+	scrollOffset int
 }
 
 // Model is the root Bubble Tea model.
@@ -39,22 +66,42 @@ type Model struct {
 	tree      TreePanel
 	detail    DetailPanel
 	selID     string
+	// detailID is the detail pane's subject — the thing the pane is showing.
+	// It equals the tree selection (selID) when the dive stack is empty, and
+	// becomes the dived target while diving. The detailMsg stale-guard keys on
+	// detailID (not selID) so a dived load — whose subject is off the tree
+	// cursor — is not dropped as stale.
+	detailID string
+	// diveStack is the detail-pane back-stack. Enter on a focused edge pushes the
+	// current subject + scroll; Esc pops back to it. Empty stack means the pane
+	// tracks the tree selection; a non-empty stack means a dive is active.
+	diveStack []diveFrame
 	forest    []*db.TreeNode
 	err       error
 	styles    Styles
 	keys      KeyMap
+	// focus selects which pane owns directional keys (j/k/arrows). focusTree on
+	// startup; Enter/Tab move it to focusDetail, Esc/Tab return it to focusTree.
+	focus focusTarget
+	// scopeLabel is the project the CLI resolves from cwd/config/git remote,
+	// shown in the header as context. It does not filter the view — LoadForest
+	// loads every project — so the header labels the in-view scope separately.
+	scopeLabel string
 }
 
-func New(ctx context.Context, database *db.DB) Model {
+// New builds the root model. scopeLabel is the resolved project shown in the
+// header for context; pass "" when no project resolves.
+func New(ctx context.Context, database *db.DB, scopeLabel string) Model {
 	styles := DefaultStyles()
 	keys := DefaultKeyMap()
 	return Model{
-		ctx:      ctx,
-		database: database,
-		tree:     NewTreePanel(styles, keys),
-		detail:   NewDetailPanel(styles),
-		styles:   styles,
-		keys:     keys,
+		ctx:        ctx,
+		database:   database,
+		tree:       NewTreePanel(styles, keys),
+		detail:     NewDetailPanelWithKeys(styles, keys),
+		styles:     styles,
+		keys:       keys,
+		scopeLabel: scopeLabel,
 	}
 }
 
@@ -71,20 +118,20 @@ func (m Model) refresh() tea.Cmd {
 	return func() tea.Msg {
 		conn, err := m.database.Conn(m.ctx)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{fmt.Errorf("refresh: %w", err)}
 		}
 		defer m.database.Put(conn)
 
 		wm, err := db.MaxUpdatedAt(conn)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{fmt.Errorf("refresh: %w", err)}
 		}
 		if wm == m.watermark {
 			return nil
 		}
 		forest, err := db.LoadForest(conn)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{fmt.Errorf("refresh: %w", err)}
 		}
 		return dataMsg{forest: forest, watermark: wm}
 	}
@@ -100,14 +147,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		// App-level keys first; tree gets everything else.
-		switch msg.String() {
-		case "q", "ctrl+c":
-			return m, tea.Quit
-		}
-		var cmd tea.Cmd
-		m.tree, cmd = m.tree.Update(msg)
-		return m, cmd
+		return m.handleKey(msg)
 
 	case tickMsg:
 		return m, tea.Batch(m.refresh(), tickCmd())
@@ -117,29 +157,58 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.watermark = msg.watermark
 		m.tree.SetForest(msg.forest)
 		newID := m.tree.SelectedID()
-		var cmd tea.Cmd
-		if newID != "" && newID != m.selID {
-			cmd = m.loadDetail(newID)
-		} else if newID != "" {
-			// Same selection but data changed; refresh detail with latest thing.
-			cmd = m.loadDetail(newID)
-		}
 		m.selID = newID
+		// While a dive is active the pane's subject is off the tree cursor: reload
+		// the current subject (detailID), not the selection, and never reset its
+		// scroll. With an empty stack the subject tracks the cursor as before.
+		if len(m.diveStack) > 0 {
+			if m.detailID != "" {
+				return m, m.loadDetail(m.detailID)
+			}
+			return m, nil
+		}
+		m.detailID = newID
 		if newID == "" {
 			m.detail.Clear()
+			return m, nil
 		}
-		return m, cmd
+		// Reload the detail whenever a selection exists: either it changed, or the
+		// data did. loadDetail reads the tree's rollup for the row, so call it
+		// after SetForest has rebuilt the rows.
+		return m, m.loadDetail(newID)
 
 	case SelectionChangedMsg:
 		m.selID = msg.ID
+		// Moving the tree cursor abandons any active dive and re-roots the pane on
+		// the new selection.
+		m.diveStack = nil
+		m.detailID = msg.ID
 		return m, m.loadDetail(msg.ID)
 
 	case detailMsg:
-		if msg.id != m.selID {
-			return m, nil // selection moved on; ignore stale load
+		if msg.id != m.detailID {
+			return m, nil // subject moved on; ignore stale load
 		}
-		m.detail.SetData(msg.thing, msg.plans)
+		if msg.restoreOffset != nil {
+			m.detail.SetDataAtOffset(msg.data, *msg.restoreOffset)
+		} else {
+			m.detail.SetData(msg.data)
+		}
 		return m, nil
+
+	case detailGoneMsg:
+		if msg.id != m.detailID {
+			return m, nil // subject moved on; the gone load is stale
+		}
+		// The subject vanished. Abandon any dive and fall back to the tree cursor:
+		// re-root on it and reload, or clear the pane when nothing is selected.
+		m.diveStack = nil
+		m.detailID = m.selID
+		if m.selID == "" {
+			m.detail.Clear()
+			return m, nil
+		}
+		return m, m.loadDetail(m.selID)
 
 	case errMsg:
 		m.err = msg.err
@@ -148,42 +217,219 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// loadDetail fetches thing + ancestor plans for the given ID off the main
-// goroutine; result arrives as a detailMsg.
+// handleKey routes a keystroke. Quit and the focus keys (Enter/Tab/Esc) are
+// resolved first, gated on the find overlay being closed; what's left is
+// dispatched to the focused pane — the tree when focusTree, the detail when
+// focusDetail.
+func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// App-level keys first. While the tree's find overlay is open, the single-rune
+	// "q" must reach the text input instead of quitting — only ctrl+c quits
+	// unconditionally.
+	switch msg.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "q":
+		if !m.tree.Finding() {
+			return m, tea.Quit
+		}
+	}
+
+	// Focus keys (Enter/Tab/Esc) are inert while the find overlay is open: Esc is
+	// owned by the find (clear), and Enter/Tab must not change focus mid-query.
+	if !m.tree.Finding() {
+		if key.Matches(msg, m.keys.Focus) {
+			// Enter on a focused structured edge dives into its target; otherwise it
+			// just moves focus from the tree to the detail pane.
+			if m.focus == focusDetail {
+				if target, ok := m.detail.FocusedTarget(); ok {
+					return m.dive(target)
+				}
+			}
+			m.focus = focusDetail
+			return m, nil
+		}
+		if key.Matches(msg, m.keys.ToggleFocus) {
+			m.focus = m.toggleFocus()
+			return m, nil
+		}
+		if key.Matches(msg, m.keys.Back) {
+			return m.handleBack()
+		}
+	}
+
+	// The dedicated scroll keys drive the detail pane in both focus states. While
+	// the find overlay is open, keystrokes belong to the query, so the detail must
+	// not steal them.
+	if !m.tree.Finding() && (key.Matches(msg, m.keys.ScrollUp) || key.Matches(msg, m.keys.ScrollDown)) {
+		var cmd tea.Cmd
+		m.detail, cmd = m.detail.Update(msg)
+		return m, cmd
+	}
+
+	// Directional keys go to the focused pane: the tree when focusTree (cursor
+	// moves), the detail when focusDetail. In the detail, up/down drive the unified
+	// motion — scroll plain content, land focus on structured edges as they come
+	// into reach — via MoveFocus; the tree cursor is frozen.
+	if m.focus == focusDetail && !m.tree.Finding() {
+		if key.Matches(msg, m.keys.Up) {
+			m.detail = m.detail.MoveFocus(false)
+			return m, nil
+		}
+		if key.Matches(msg, m.keys.Down) {
+			m.detail = m.detail.MoveFocus(true)
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.detail, cmd = m.detail.Update(msg)
+		return m, cmd
+	}
+	var cmd tea.Cmd
+	m.tree, cmd = m.tree.Update(msg)
+	return m, cmd
+}
+
+// handleBack resolves the Back key (Esc) as "step out one layer". Precedence: a
+// non-empty dive stack pops first (Esc steps back one dive level), then a
+// focused detail returns focus to the tree, then a committed find filter is
+// cleared back to the default list. An open filter input claims Esc upstream
+// by routing it to the tree, which clears the query.
+func (m Model) handleBack() (tea.Model, tea.Cmd) {
+	// A non-empty dive stack pops first: Esc steps back one dive level, restoring
+	// the previous subject and its scroll offset. The restore is async — popping
+	// triggers a reload of the previous subject, and SetDataAtOffset re-applies
+	// the saved offset when that subject's detailMsg lands.
+	if len(m.diveStack) > 0 {
+		frame := m.diveStack[len(m.diveStack)-1]
+		m.diveStack = m.diveStack[:len(m.diveStack)-1]
+		m.detailID = frame.thingID
+		offset := frame.scrollOffset
+		return m, m.loadDetailRestoring(frame.thingID, &offset)
+	}
+	if m.focus == focusDetail {
+		m.focus = focusTree
+		return m, nil
+	}
+	if m.tree.Query() != "" {
+		cmd := m.tree.ClearQuery()
+		return m, cmd
+	}
+	return m, nil
+}
+
+// dive pushes the current detail subject and its scroll offset onto the back-
+// stack, then re-roots the pane on the edge target. The target loads fresh
+// (scroll resets to top via SetData, since its ID differs from the prior
+// subject). The tree cursor does not move — Esc-ing all the way out lands the
+// reader exactly where they started.
+func (m Model) dive(target string) (tea.Model, tea.Cmd) {
+	m.diveStack = append(m.diveStack, diveFrame{
+		thingID:      m.detailID,
+		scrollOffset: m.detail.Offset(),
+	})
+	m.detailID = target
+	return m, m.loadDetail(target)
+}
+
+// toggleFocus flips focus between the two panes.
+func (m Model) toggleFocus() focusTarget {
+	if m.focus == focusTree {
+		return focusDetail
+	}
+	return focusTree
+}
+
+// loadDetail assembles the full detail view for the given ID off the main
+// goroutine; result arrives as a detailMsg. It mirrors cmd/things/show.go's
+// buildShowResponse — GetThing, GetOwnComments, GetAncestorComments,
+// WalkPlanAncestors — so the pane is a view atop `things show`. The child
+// progress rollup is read from the tree here (on the main goroutine) and carried
+// into the async fetch, reusing the count the tree already computed.
 func (m Model) loadDetail(id string) tea.Cmd {
+	return m.loadDetailRestoring(id, nil)
+}
+
+// loadDetailRestoring is loadDetail with an optional scroll offset to re-apply
+// when the load lands (an Esc-pop carries the popped subject's saved offset).
+// The child-progress rollup is only stitched on when the subject is the tree
+// cursor; for a dived (off-cursor) subject the tree's rollup keys off the cursor
+// and would describe a different thing, so the dived subject's progress line is
+// omitted (v1-acceptable).
+func (m Model) loadDetailRestoring(id string, restoreOffset *int) tea.Cmd {
+	var done, total int
+	var hasChildren bool
+	if id == m.tree.SelectedID() {
+		done, total, hasChildren = m.tree.SelectedProgress()
+	}
 	return func() tea.Msg {
 		conn, err := m.database.Conn(m.ctx)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
 		}
 		defer m.database.Put(conn)
 
 		thing, err := db.GetThing(conn, id)
 		if err != nil {
-			return errMsg{err}
+			// A subject that no longer exists (deleted/synced away mid-dive) is not
+			// a fatal UI error — it's a signal to abandon the dive, not paint the
+			// whole screen as an error. Other errors still surface as errMsg.
+			var nf *db.NotFoundError
+			if errors.As(err, &nf) {
+				return detailGoneMsg{id: id}
+			}
+			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
 		}
 		plans, err := db.WalkPlanAncestors(conn, id)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
 		}
-		return detailMsg{id: id, thing: thing, plans: plans}
+		ownComments, err := db.GetOwnComments(conn, id)
+		if err != nil {
+			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
+		}
+		ancestorComments, err := db.GetAncestorComments(conn, id)
+		if err != nil {
+			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
+		}
+
+		data := detailData{
+			thing:       thing,
+			doneDesc:    done,
+			totalDesc:   total,
+			hasChildren: hasChildren,
+		}
+		for _, c := range ownComments {
+			data.comments = append(data.comments, commentItem{
+				ID: c.ID, Body: c.Body,
+				CreatedAt: c.CreatedAt, CreatedBy: c.CreatedBy, Session: c.Session,
+			})
+		}
+		// Ancestor plan bodies first (the inherited framing), then ancestor
+		// comments — same ordering buildShowResponse uses for inherited_context.
+		for _, pl := range plans {
+			data.inherited = append(data.inherited, inheritedItem{
+				ID: pl.ID, Title: pl.Title, Body: pl.Body,
+			})
+		}
+		for _, c := range ancestorComments {
+			data.inherited = append(data.inherited, inheritedItem{
+				ID: c.ID, Title: c.Title, Body: c.Body, Kind: "comment",
+				CreatedAt: c.CreatedAt, CreatedBy: c.CreatedBy, Session: c.Session,
+			})
+		}
+		return detailMsg{id: id, data: data, restoreOffset: restoreOffset}
 	}
 }
 
 func (m Model) leftWidth() int {
-	w := m.width * 6 / 10
-	if w < 1 {
-		w = 1
-	}
-	return w
+	return max(m.width*6/10, 1)
 }
 
+// contentHeight is the height left for the tree/detail panes after the
+// full-width header (1 line) and each pane's title row (1 line) are subtracted,
+// so the panes fit within the window. The viewport and tree are sized to this,
+// so the title bar never clips their content.
 func (m Model) contentHeight() int {
-	h := m.height - 1
-	if h < 1 {
-		h = 1
-	}
-	return h
+	return max(m.height-2, 1)
 }
 
 func (m Model) View() string {
@@ -200,10 +446,27 @@ func (m Model) View() string {
 	leftStyle := lipgloss.NewStyle().Width(leftW).Height(h)
 	rightStyle := lipgloss.NewStyle().Width(rightW).Height(h)
 
-	body := lipgloss.JoinHorizontal(lipgloss.Top,
+	left := lipgloss.JoinVertical(lipgloss.Left,
+		m.paneTitle("TREE", leftW, m.focus == focusTree),
 		leftStyle.Render(m.tree.View()),
+	)
+	right := lipgloss.JoinVertical(lipgloss.Left,
+		m.paneTitle("DETAIL", rightW, m.focus == focusDetail),
 		rightStyle.Render(m.detail.View()),
 	)
-	statusBar := m.styles.Dim.Render("j/k move  enter/l expand  h collapse  q quit  ? help")
-	return lipgloss.JoinVertical(lipgloss.Left, body, statusBar)
+	body := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	head := header(m.styles, m.keys, m.width, m.scopeLabel, m.tree.ShowAll(),
+		m.tree.Finding(), m.tree.FindView(), m.tree.Query())
+	return lipgloss.JoinVertical(lipgloss.Left, head, body)
+}
+
+// paneTitle renders a pane's one-line title bar, padded to the pane width. The
+// focused pane gets the accent style; the unfocused pane the dim one, so the
+// active pane is visually distinct without a border that would shift layout.
+func (m Model) paneTitle(label string, width int, focused bool) string {
+	style := m.styles.PaneTitle
+	if focused {
+		style = m.styles.PaneTitleFocused
+	}
+	return lipgloss.NewStyle().Width(width).MaxWidth(width).Render(style.Render(label))
 }

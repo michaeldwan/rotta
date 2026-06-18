@@ -3,6 +3,8 @@ package tui
 import (
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/michaeldwan/things/internal/db"
 )
 
 // Styles is the central palette and component-style registry for the TUI.
@@ -13,11 +15,29 @@ type Styles struct {
 	PanelBorder lipgloss.Style
 	Separator   lipgloss.Style
 
+	// Header is the full-width top bar: project/scope on the left, filter state
+	// and key hints filling the rest. Reversed so it reads as chrome distinct
+	// from the panes below it.
+	Header      lipgloss.Style
+	HeaderScope lipgloss.Style
+
+	// PaneTitle / PaneTitleFocused label each pane (TREE / DETAIL) on a one-line
+	// bar. The focused pane's title gets an accent the unfocused one lacks, so the
+	// active pane is visually distinct without any border that would shift the
+	// column math or clip the viewport.
+	PaneTitle        lipgloss.Style
+	PaneTitleFocused lipgloss.Style
+
 	// Row presentation.
 	SelectedRow lipgloss.Style
 	Title       lipgloss.Style
 	Dim         lipgloss.Style
 	ID          lipgloss.Style
+
+	// EdgeFocused highlights the structured-edge row the detail pane's up/down
+	// motion has landed on, so the dive target is visually distinct from the
+	// other (non-focusable) rows.
+	EdgeFocused lipgloss.Style
 
 	// Status icon colors keyed by status string ("observed", "planned",
 	// "active", "submitted", "done", "canceled"). Use Status(s) to look up
@@ -38,18 +58,37 @@ func DefaultStyles() Styles {
 			BorderForeground(lipgloss.AdaptiveColor{Light: "240", Dark: "238"}),
 		Separator: dim,
 
+		Header: lipgloss.NewStyle().
+			Background(lipgloss.AdaptiveColor{Light: "252", Dark: "236"}).
+			Foreground(lipgloss.AdaptiveColor{Light: "236", Dark: "252"}),
+		HeaderScope: lipgloss.NewStyle().Bold(true),
+
+		// Unfocused: dim label. Focused: accent foreground + bold so the active
+		// pane reads at a glance.
+		PaneTitle: lipgloss.NewStyle().Faint(true),
+		PaneTitleFocused: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("12")), // blue — accent for the active pane
+
 		SelectedRow: lipgloss.NewStyle().Reverse(true).Bold(true),
 		Title:       lipgloss.NewStyle().Bold(true),
 		Dim:         dim,
 		ID:          dim,
+		EdgeFocused: lipgloss.NewStyle().Reverse(true),
 
 		statusByName: map[string]lipgloss.Style{
+			// Raw statuses (also the effective_status mirrors).
 			"observed":  lipgloss.NewStyle().Faint(true),                      // dim — captured, no commitment
 			"planned":   lipgloss.NewStyle(),                                  // default
 			"active":    lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green
 			"submitted": lipgloss.NewStyle().Foreground(lipgloss.Color("14")), // cyan — awaiting confirmation
 			"done":      lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green
 			"canceled":  lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Faint(true),
+			// Derived effective_status values.
+			db.EffectiveStatusReady:        lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green — pickable
+			db.EffectiveStatusBlocked:      lipgloss.NewStyle().Foreground(lipgloss.Color("9")),  // red — held open
+			db.EffectiveStatusDoneEligible: lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — human lands it
+			db.EffectiveStatusAddressed:    lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green — evidence closed
 		},
 		priorityByName: map[string]lipgloss.Style{
 			"critical": lipgloss.NewStyle().Foreground(lipgloss.Color("9")),  // red
@@ -75,27 +114,6 @@ func (s Styles) Priority(name string) lipgloss.Style {
 		return st
 	}
 	return lipgloss.NewStyle()
-}
-
-// StatusIcon returns the single-character glyph for a status. Unknown statuses
-// render as a placeholder; valid set today is
-// observed/planned/active/submitted/done/canceled.
-func StatusIcon(name string) string {
-	switch name {
-	case "active":
-		return "●"
-	case "observed":
-		return "·"
-	case "planned":
-		return "○"
-	case "submitted":
-		return "◐"
-	case "done":
-		return "✓"
-	case "canceled":
-		return "✗"
-	}
-	return "·"
 }
 
 // NewMarkdownRenderer builds a Glamour renderer constrained to the given

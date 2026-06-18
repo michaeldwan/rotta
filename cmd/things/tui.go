@@ -9,6 +9,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/project"
 	"github.com/michaeldwan/things/internal/tui"
 )
 
@@ -21,7 +22,15 @@ func (c *TuiCmd) Run(ctx context.Context, database *db.DB) error {
 		fmt.Fprintln(os.Stderr, "things tui requires a terminal (stdout is not a TTY)")
 		return nil
 	}
-	p := tea.NewProgram(tui.New(ctx, database),
+	// Resolve the project for the header's context label only. The TUI view is
+	// unscoped (LoadForest loads every project), so an unresolved project is not
+	// fatal here — the header just omits the label and shows the all-projects
+	// scope.
+	var scopeLabel string
+	if r, err := project.Resolve(project.Env{}); err == nil {
+		scopeLabel = r.Project
+	}
+	p := tea.NewProgram(tui.New(ctx, database, scopeLabel),
 		tea.WithAltScreen(),
 		tea.WithContext(ctx),
 	)
