@@ -34,6 +34,10 @@ type treeRow struct {
 	// progress rollup ("N/M done"). Only meaningful when hasChildren.
 	doneDesc  int
 	totalDesc int
+	// lastTouchedMS is the MAX updated_at (epoch ms) over the row and its whole
+	// child_of subtree — every descendant, regardless of filter or expand state.
+	// It drives the leftmost freshness heat glyph.
+	lastTouchedMS int64
 }
 
 // TreePanel is the left pane. It owns expand/collapse state by ID so the
@@ -56,9 +60,15 @@ type TreePanel struct {
 	find    textinput.Model
 	query   string
 	width   int
-	height  int
-	styles  Styles
-	keys    KeyMap
+	// freshMin/freshMax bound the lastTouchedMS values across the visible rows,
+	// computed once per rebuild. renderRow lerps each row's lastTouchedMS into
+	// this span to pick its freshness level. A zero span (one row, or all rows
+	// share a timestamp) renders every row at the newest level.
+	freshMin int64
+	freshMax int64
+	height   int
+	styles   Styles
+	keys     KeyMap
 }
 
 func NewTreePanel(styles Styles, keys KeyMap) TreePanel {
@@ -290,6 +300,23 @@ func (p *TreePanel) rebuild() {
 		rootHidden := !p.showAll && p.query == "" && hiddenStatus(n.Thing)
 		p.appendNode(n, 0, rootHidden, visible)
 	}
+	p.computeFreshnessSpan()
+}
+
+// computeFreshnessSpan records the min and max lastTouchedMS across the visible
+// rows so renderRow can lerp each row into that span. With no rows the span is
+// zeroed; a single row (or rows that all share a timestamp) yields min == max,
+// which renderRow treats as a zero span and renders at the newest level.
+func (p *TreePanel) computeFreshnessSpan() {
+	p.freshMin, p.freshMax = 0, 0
+	for i, r := range p.rows {
+		if i == 0 {
+			p.freshMin, p.freshMax = r.lastTouchedMS, r.lastTouchedMS
+			continue
+		}
+		p.freshMin = min(p.freshMin, r.lastTouchedMS)
+		p.freshMax = max(p.freshMax, r.lastTouchedMS)
+	}
 }
 
 // computeVisibleMap walks the forest once and records, per node, whether its
@@ -328,11 +355,12 @@ func (p *TreePanel) computeVisibleMap(nodes []*db.TreeNode) map[*db.TreeNode]boo
 // subtree is suppressed; otherwise only the find query gates rows. The rollup
 // counts every child_of descendant regardless of the filter, so "N/M done" is
 // unaffected by what's hidden.
-func (p *TreePanel) appendNode(n *db.TreeNode, depth int, rootHidden bool, visibleMap map[*db.TreeNode]bool) (done, total int) {
+func (p *TreePanel) appendNode(n *db.TreeNode, depth int, rootHidden bool, visibleMap map[*db.TreeNode]bool) (done, total int, lastTouchedMS int64) {
 	hasChildren := len(n.Children) > 0
 	expanded := hasChildren && !p.collapsed[n.Thing.ID]
 	// A nil visibleMap means no active query: every node is visible.
 	visible := !rootHidden && (visibleMap == nil || visibleMap[n])
+	lastTouchedMS = touchedMS(n.Thing)
 
 	rowIdx := -1
 	if visible {
@@ -360,19 +388,22 @@ func (p *TreePanel) appendNode(n *db.TreeNode, depth int, rootHidden bool, visib
 			done++
 		}
 		var cDone, cTotal int
+		var cTouched int64
 		if emitChildren {
-			cDone, cTotal = p.appendNode(c, childDepth, rootHidden, visibleMap)
+			cDone, cTotal, cTouched = p.appendNode(c, childDepth, rootHidden, visibleMap)
 		} else {
-			cDone, cTotal = subtreeProgress(c)
+			cDone, cTotal, cTouched = subtreeProgress(c)
 		}
 		done += cDone
 		total += cTotal
+		lastTouchedMS = max(lastTouchedMS, cTouched)
 	}
 	if rowIdx >= 0 {
 		p.rows[rowIdx].doneDesc = done
 		p.rows[rowIdx].totalDesc = total
+		p.rows[rowIdx].lastTouchedMS = lastTouchedMS
 	}
-	return done, total
+	return done, total, lastTouchedMS
 }
 
 // nodeMatches reports whether n's title fuzzy-matches the find query, ignoring
@@ -475,20 +506,35 @@ func seqRank(t db.Thing) int {
 	return n
 }
 
-// subtreeProgress counts a collapsed node's child_of descendants and how many
-// are status "done", without appending rows. appendNode handles the expanded
-// case inline so it visits each node only once.
-func subtreeProgress(n *db.TreeNode) (done, total int) {
+// subtreeProgress counts a collapsed node's child_of descendants, how many are
+// status "done", and the MAX updated_at (epoch ms) over the whole subtree
+// including n itself — without appending rows. appendNode handles the expanded
+// case inline so it visits each node only once; both paths fold the same three
+// values so the rollup and freshness glyph agree regardless of expand state.
+func subtreeProgress(n *db.TreeNode) (done, total int, lastTouchedMS int64) {
+	lastTouchedMS = touchedMS(n.Thing)
 	for _, c := range n.Children {
 		total++
 		if c.Thing.Status == "done" {
 			done++
 		}
-		cDone, cTotal := subtreeProgress(c)
+		cDone, cTotal, cTouched := subtreeProgress(c)
 		done += cDone
 		total += cTotal
+		lastTouchedMS = max(lastTouchedMS, cTouched)
 	}
-	return done, total
+	return done, total, lastTouchedMS
+}
+
+// touchedMS parses a thing's updated_at into epoch ms for the freshness rollup.
+// An empty or unparseable timestamp folds in as 0, the same sentinel ParseMS
+// uses, so a row missing updated_at simply never lifts its subtree's max.
+func touchedMS(t db.Thing) int64 {
+	ms, err := db.ParseMS(t.UpdatedAt)
+	if err != nil {
+		return 0
+	}
+	return ms
 }
 
 func (p *TreePanel) cursorIndex() int {
@@ -560,14 +606,41 @@ func (p *TreePanel) collapseOrAscend() {
 	}
 }
 
-// Column widths for the aligned tree row: STATUS · TITLE · PRIORITY · AREA.
-// TITLE flexes to fill the remaining width; the rest are fixed so the rails
-// line up across rows.
+// Column widths for the aligned tree row: FRESH · STATUS · TITLE · PRIORITY ·
+// AREA. TITLE flexes to fill the remaining width; the rest are fixed so the
+// rails line up across rows.
 const (
+	freshColWidth    = 1
 	priorityColWidth = 2
 	areaColWidth     = 10
 	colGap           = "  "
 )
+
+// freshnessGlyphs are the 8 block heights for the freshness column, indexed by
+// level 0..7: shortest (oldest) to full (newest).
+var freshnessGlyphs = [8]string{"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"}
+
+// freshnessLevel maps a row's lastTouchedMS into a 0..7 level by linear
+// interpolation across the visible span [freshMin, freshMax]: newest (max) → 7,
+// oldest (min) → 0. A zero span (one row, or every row sharing a timestamp)
+// renders at the newest level so a single-row tree isn't drawn as "stalest".
+// The result is clamped here, at the single index origin, so both the glyph and
+// the brightness arrays it feeds are always addressed in range.
+func (p TreePanel) freshnessLevel(touchedMS int64) int {
+	last := len(freshnessGlyphs) - 1
+	span := p.freshMax - p.freshMin
+	if span <= 0 {
+		return last
+	}
+	level := int(math.Round(float64(touchedMS-p.freshMin) / float64(span) * float64(last)))
+	if level < 0 {
+		return 0
+	}
+	if level > last {
+		return last
+	}
+	return level
+}
 
 // statusColWidth fits the longest word the STATUS column can show.
 // db.EffectiveStatuses() is the full set rendered there (the four derived
@@ -585,6 +658,11 @@ func maxStatusWidth() int {
 
 func (p TreePanel) renderRow(r treeRow) string {
 	indent := strings.Repeat(" ", r.depth*indentPerLevel)
+
+	// FRESH column: glyph height + brightness both encode this row's freshness
+	// rank. It leads the row so the gradient reads as a left rail.
+	level := p.freshnessLevel(r.lastTouchedMS)
+	freshCol := padCol(p.styles.Freshness(level).Render(freshnessGlyphs[level]), freshColWidth)
 
 	// STATUS column: effective_status as a colored word, falling back to raw
 	// status if the derivation didn't run.
@@ -605,11 +683,11 @@ func (p TreePanel) renderRow(r treeRow) string {
 	if r.hasChildren {
 		title += " " + p.styles.Dim.Render(progressRollup(r.doneDesc, r.totalDesc))
 	}
-	fixed := statusColWidth + priorityColWidth + areaColWidth + 3*len(colGap)
+	fixed := freshColWidth + statusColWidth + priorityColWidth + areaColWidth + 4*len(colGap)
 	titleWidth := max(p.width-fixed, 1)
 	titleCol := padCol(title, titleWidth)
 
-	row := statusCol + colGap + titleCol + colGap + priorityCol + colGap + areaCol
+	row := freshCol + colGap + statusCol + colGap + titleCol + colGap + priorityCol + colGap + areaCol
 	// On a narrow panel the fixed columns alone exceed p.width; clip to one
 	// physical line so the row never wraps, which would break the viewport's
 	// one-line-per-row invariant.
