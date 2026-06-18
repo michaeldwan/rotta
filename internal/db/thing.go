@@ -80,6 +80,11 @@ type ListParams struct {
 	// scope facet (a thing matches if its scope array contains any listed
 	// value). Empty means no project filter — the all-projects view.
 	Scope []string `json:"-"`
+	// Search is a free-text query. Parsed from the filter JSON in the CLI
+	// (like Scope). Split on whitespace; a thing matches when ANY term is a
+	// case-insensitive substring of its title/body/outcome/conditions or any
+	// non-deleted comment's title/body. Empty means no search predicate.
+	Search string `json:"-"`
 }
 
 var likeEscaper = strings.NewReplacer("%", "\\%", "_", "\\_")
@@ -601,6 +606,26 @@ func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
 	return thing, nil
 }
 
+// searchMatchSQL renders one term's predicate for the free-text search filter: a
+// case-insensitive substring match (instr(lower(col), lower(?)) > 0) against a
+// thing's own prose and its non-deleted comments. tbl is the things table/view
+// alias (e.g. "things_live"). It emits 6 positional placeholders in this order —
+// title, body, outcome, conditions, comment-title, comment-body — so the caller
+// must append the term 6 times, once per placeholder. Mirrors scopeMatchSQL.
+func searchMatchSQL(tbl string) string {
+	return "instr(lower(" + tbl + ".title), lower(?)) > 0" +
+		" OR instr(lower(" + tbl + ".body), lower(?)) > 0" +
+		" OR instr(lower(" + tbl + ".outcome), lower(?)) > 0" +
+		" OR instr(lower(" + tbl + ".conditions), lower(?)) > 0" +
+		" OR EXISTS (SELECT 1 FROM comments c WHERE c.thing_id = " + tbl + ".id" +
+		" AND c.deleted_at IS NULL" +
+		" AND (instr(lower(c.title), lower(?)) > 0 OR instr(lower(c.body), lower(?)) > 0))"
+}
+
+// searchTermArgs is the count of positional placeholders searchMatchSQL emits per
+// term; the caller appends the term this many times.
+const searchTermArgs = 6
+
 // ListThings returns things matching the given filters. Defaults to the live
 // (non-terminal) set — everything still in flight, excluding done/canceled.
 func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
@@ -630,8 +655,9 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		}
 	}
 
+	searchTerms := strings.Fields(p.Search)
 	statusPlaceholders := make([]string, len(p.Status))
-	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties) + len(p.Scope)
+	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties) + len(p.Scope) + searchTermArgs*len(searchTerms)
 	for _, vals := range p.Properties {
 		argCap += len(vals)
 	}
@@ -682,6 +708,24 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		for _, s := range p.Scope {
 			args = append(args, s)
 		}
+	}
+	if len(searchTerms) > 0 {
+		// OR across terms (recall over precision): a thing matches if any term
+		// is an ASCII case-insensitive substring of its own prose or any
+		// non-deleted comment's prose. The whole block ANDs with the rest of
+		// the filter. searchMatchSQL owns the per-term predicate and its
+		// positional-arg contract.
+		q.WriteString(" AND (")
+		for i, term := range searchTerms {
+			if i > 0 {
+				q.WriteString(" OR ")
+			}
+			q.WriteString(searchMatchSQL("things_live"))
+			for range searchTermArgs {
+				args = append(args, term)
+			}
+		}
+		q.WriteString(")")
 	}
 	q.WriteString(" ORDER BY created_at ASC")
 
