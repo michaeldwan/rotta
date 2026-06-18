@@ -19,11 +19,11 @@ things show $CHILD
 things show $PLAN
 ! stdout '"incoming"'
 
-# --- Wire format: piped stdin proves the source-polymorphism wiring ---
+# --- Wire format: explicit @- stdin proves the source-polymorphism wiring ---
 
 things link $CHILD $PLAN --body '{"type":"child_of"}'
 stdin payload.json
-exec $THINGS_BIN unlink $CHILD $PLAN
+exec $THINGS_BIN unlink $CHILD $PLAN --body=@-
 stdout '"type":"child_of"'
 
 -- payload.json --

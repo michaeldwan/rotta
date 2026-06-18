@@ -31,25 +31,23 @@ func TestResolve(t *testing.T) {
 		name      string
 		flag      string
 		stdin     string
-		tty       bool
 		wantBody  string
 		wantNil   bool
 		wantErr   bool
 		errSubstr string
 	}{
-		{name: "literal_with_tty_stdin", flag: `{"a":1}`, tty: true, wantBody: `{"a":1}`},
-		{name: "literal_with_piped_stdin_errors", flag: `{"a":1}`, stdin: "junk", tty: false, wantErr: true, errSubstr: "pick one source"},
-		{name: "explicit_stdin", flag: "-", stdin: "line1\nline2\n", tty: false, wantBody: "line1\nline2\n"},
-		{name: "explicit_stdin_even_when_tty", flag: "-", stdin: "x", tty: true, wantBody: "x"},
-		{name: "file", flag: "@" + file, tty: true, wantBody: `{"k":"v"}`},
-		{name: "file_missing_path", flag: "@", tty: true, wantErr: true, errSubstr: "empty"},
-		{name: "file_missing", flag: "@/nope/nonexistent.json", tty: true, wantErr: true, errSubstr: "open"},
-		{name: "implicit_stdin_when_piped", flag: "", stdin: "hello", tty: false, wantBody: "hello"},
-		{name: "absent_with_tty_returns_nil", flag: "", tty: true, wantNil: true},
+		{name: "literal_always_wins_ignoring_stdin", flag: `{"a":1}`, stdin: "junk", wantBody: `{"a":1}`},
+		{name: "literal_with_empty_stdin", flag: `{"a":1}`, wantBody: `{"a":1}`},
+		{name: "canonical_stdin_at_dash", flag: "@-", stdin: "line1\nline2\n", wantBody: "line1\nline2\n"},
+		{name: "stdin_dash_alias", flag: "-", stdin: "x", wantBody: "x"},
+		{name: "file", flag: "@" + file, wantBody: `{"k":"v"}`},
+		{name: "file_missing_path", flag: "@", wantErr: true, errSubstr: "empty"},
+		{name: "file_missing", flag: "@/nope/nonexistent.json", wantErr: true, errSubstr: "open"},
+		{name: "absent_returns_nil_even_when_piped", flag: "", stdin: "hello", wantNil: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			r, err := Resolve(tc.flag, strings.NewReader(tc.stdin), tc.tty)
+			r, err := Resolve(tc.flag, strings.NewReader(tc.stdin))
 			if tc.wantErr {
 				require.Error(t, err)
 				if tc.errSubstr != "" {

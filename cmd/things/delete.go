@@ -28,16 +28,11 @@ func (c *DeleteCmd) Run(ctx context.Context, database *db.DB) error {
 
 	// `things delete <id>` is complete from the positional id alone — no payload
 	// needed. When an id is given and no --body was passed, drive one delete from
-	// the id and ignore stdin. Keying off reader == nil would miss the common
-	// non-TTY case: with no --body and a piped (even empty) stdin, input.Resolve
-	// returns a non-nil reader over stdin, so a bare `things delete <id>` in a
-	// script or agent shell would otherwise read zero lines and error. Bulk
-	// delete (no positional id) still flows through stdin as NDJSON.
+	// the id. c.Reader is nil here: AfterApply only sets it from --body, and with
+	// no --body input.Resolve returns no reader. Bulk delete (no positional id)
+	// reads NDJSON from stdin via an explicit `--body @-` (or -).
 	reader := c.Reader
 	if c.ID != "" && c.Body == "" {
-		if reader != nil {
-			reader.Close()
-		}
 		reader = io.NopCloser(strings.NewReader("{}"))
 	}
 

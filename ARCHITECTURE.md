@@ -166,9 +166,11 @@ keep outcome-less work out of `ready` and force a reason onto every close.
   material. `tui` is a human-only read-only terminal UI and is absent from
   `prime`.
 - **Mutations** (`new`, `comment`, `update`, `link`, `unlink`, `apply`) take a
-  JSON payload via `--body`, whose source is one of: inline literal, `@file`,
-  `-`/piped stdin, or a heredoc. Heredoc is the zero-quoting path for bodies with
-  quotes or newlines.
+  JSON payload via `--body`, whose source is one of: inline literal, `@file`, or
+  `@-` (stdin). stdin is read only when named explicitly — a
+  literal `--body` always wins and never inspects stdin, so an agent shell's
+  empty stdin pipe can't trip a source collision. A heredoc piped to `@-` is the
+  zero-quoting path for bodies with quotes or newlines.
 - **Stdin and stdout are NDJSON** — one object per line, N input lines → N output
   lines, positionally aligned. A per-line failure is emitted as
   `{"error":…,"input":{…}}` on that line; the others still process and the

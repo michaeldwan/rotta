@@ -4,7 +4,7 @@ env CLAUDECODE=
 
 # --- A full plan tree files in ONE call: plan + children + edges + a status move ---
 stdin plan_tree.json
-exec $THINGS_BIN apply
+exec $THINGS_BIN apply --body=@-
 # 7 input ops -> 7 NDJSON result lines, real ids substituted.
 stdout '"title":"plan: auth"'
 stdout '"title":"add jwt lib"'
@@ -21,7 +21,7 @@ stdout '"subtype":"plan"'
 
 # --- A failing middle op rolls back the entire batch ---
 stdin rollback.json
-! exec $THINGS_BIN apply
+! exec $THINGS_BIN apply --body=@-
 stderr 'op 2 .*type: invalid value'
 stderr '"code":"validation"'
 
@@ -31,18 +31,18 @@ stderr '"code":"validation"'
 
 # --- Forward-only refs: using a ref before its declaring op names the op ---
 stdin forward_ref.json
-! exec $THINGS_BIN apply
+! exec $THINGS_BIN apply --body=@-
 stderr 'op 1 .*unknown ref'
 stderr 'forward-only'
 
 # --- Unknown op tag names the op and lists the valid set ---
 stdin unknown_op.json
-! exec $THINGS_BIN apply
+! exec $THINGS_BIN apply --body=@-
 stderr 'unknown op.*frobnicate.*must be new, update, link, or unlink'
 
 # --- A re-declared ref is rejected ---
 stdin dup_ref.json
-! exec $THINGS_BIN apply
+! exec $THINGS_BIN apply --body=@-
 stderr 'ref .*dup.* already declared'
 
 # --- Literal ids (not just $refs) work for update targets ---

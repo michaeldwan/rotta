@@ -13,7 +13,7 @@ import (
 // Run() is invoked. Reader is nil when no source was supplied; runStream
 // uses that to emit a missing-payload error.
 type Payload struct {
-	Body    string `help:"JSON payload. Sources: literal string, @file, - (stdin), or piped stdin. Heredoc is the canonical zero-quoting form."`
+	Body    string `help:"JSON payload. Sources: literal string, @file, or @- (stdin). stdin is read only when named explicitly. Heredoc piped to @- is the zero-quoting form."`
 	Message string `help:"Provenance message recorded on the change row. Required when landing a thing at status done or canceled. Equivalent to a per-line \"message\" field in the payload; supplying both for one operation is an error."`
 
 	Reader io.ReadCloser `kong:"-"`
@@ -38,7 +38,7 @@ func (p *Payload) resolveMessage(lineMessage string) (string, error) {
 // AfterApply is a kong hook fired after flag parsing and before Run.
 // Promoted into every command that embeds Payload.
 func (p *Payload) AfterApply() error {
-	r, err := input.Resolve(p.Body, os.Stdin, input.IsTerminal(os.Stdin))
+	r, err := input.Resolve(p.Body, os.Stdin)
 	if err != nil {
 		return err
 	}

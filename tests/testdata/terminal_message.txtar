@@ -61,7 +61,7 @@ stdout '"body":"chose X over Y"'
 # --- Multi-line bulk: one error, others still process ---
 
 stdin bulk.ndjson
-! exec $THINGS_BIN new
+! exec $THINGS_BIN new --body=@-
 stdout '"title":"good1"'
 stdout '"title":"good2"'
 stdout '"error":"message: required for terminal status'
@@ -69,13 +69,13 @@ stdout '"error":"message: required for terminal status'
 # --- Multi-line bulk: --message broadcasts to every line ---
 
 stdin broadcast.ndjson
-exec $THINGS_BIN new --message 'imported batch'
+exec $THINGS_BIN new --body=@- --message 'imported batch'
 stdout '"title":"imp1".*"status":"done"'
 stdout '"title":"imp2".*"status":"canceled"'
 
 # Dual-source still fires per-line when one line embeds its own message.
 stdin broadcast_conflict.ndjson
-! exec $THINGS_BIN new --message 'batch'
+! exec $THINGS_BIN new --body=@- --message 'batch'
 stdout '"title":"clean1"'
 stdout '"error":"message: message specified twice'
 stdout '"title":"clean2"'

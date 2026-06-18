@@ -45,10 +45,12 @@ Commands:
   things facets [<key>]
   things schema [<command>]   (JSON Schema for inputs/outputs; no arg = index of all)
 
-Input on mutations (new, comment, update, link, unlink, apply) — pick one --body source:
-  '{json}' inline · @/path/to.json file · - stdin · (no flag) piped stdin · heredoc
-  Heredoc is the zero-quoting form for bodies with quotes/backslashes/newlines:
-    things new <<'JSON'
+Input on mutations (new, comment, update, link, unlink, apply) — choose a --body source:
+  '{json}' inline · @/path/to.json file · @- stdin
+  stdin is read only when named explicitly (@-); a literal --body always wins and
+  never inspects stdin, so an agent shell's empty stdin pipe can't trip a collision.
+  Heredoc piped to @- is the zero-quoting form for bodies with quotes/backslashes/newlines:
+    things new --body @- <<'JSON'
     {"title": "...", "body": "...\\nmulti-line is fine"}
     JSON
 

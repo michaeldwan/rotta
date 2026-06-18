@@ -1,10 +1,17 @@
 // Package input resolves a structured-payload flag value into an io.ReadCloser.
 //
+// stdin is never an implicit source: it is read only when the flag value names
+// it explicitly. Agent shells wire an (often empty) stdin pipe to every call,
+// so inferring "piped stdin = payload" guessed wrong nearly every time and
+// produced a per-invocation-flaky collision error. Making the source explicit
+// removes the guess.
+//
 // Sources, in flag-value form:
 //
+//	"@-"          stdin (canonical)
+//	"-"           stdin (alias)
 //	"@/path"      file
-//	"-"           explicit stdin
-//	""            implicit stdin if non-TTY, otherwise no input
+//	""            no input
 //	anything else literal payload
 package input
 
@@ -16,15 +23,16 @@ import (
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
-// Resolve returns a reader for the given flag value, or (nil, nil) when no
-// input is available (flag absent and stdin is a TTY). Callers close the
-// reader on success.
+// Resolve returns a reader for the given flag value, or (nil, nil) when the
+// flag is absent. Callers close the reader on success.
 //
-// User-facing errors (bad file path, "literal + piped stdin" collision)
-// are returned as *thingserr.ValidationError so the CLI surfaces them
-// with code:"validation" rather than code:"internal".
-func Resolve(flagValue string, stdin io.Reader, stdinIsTTY bool) (io.ReadCloser, error) {
+// A bad file path is returned as a *thingserr.ValidationError so the CLI
+// surfaces it with code:"validation" rather than code:"internal".
+func Resolve(flagValue string, stdin io.Reader) (io.ReadCloser, error) {
 	switch {
+	case flagValue == "@-", flagValue == "-":
+		return io.NopCloser(stdin), nil
+
 	case strings.HasPrefix(flagValue, "@"):
 		path := flagValue[1:]
 		if path == "" {
@@ -36,30 +44,10 @@ func Resolve(flagValue string, stdin io.Reader, stdinIsTTY bool) (io.ReadCloser,
 		}
 		return f, nil
 
-	case flagValue == "-":
-		return io.NopCloser(stdin), nil
-
 	case flagValue != "":
-		if !stdinIsTTY {
-			return nil, &thingserr.ValidationError{
-				Message: "payload flag has a literal value and stdin is piped: pick one source",
-			}
-		}
 		return io.NopCloser(strings.NewReader(flagValue)), nil
 
 	default:
-		if stdinIsTTY {
-			return nil, nil
-		}
-		return io.NopCloser(stdin), nil
+		return nil, nil
 	}
-}
-
-// IsTerminal reports whether f refers to a terminal.
-func IsTerminal(f *os.File) bool {
-	fi, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return (fi.Mode() & os.ModeCharDevice) != 0
 }

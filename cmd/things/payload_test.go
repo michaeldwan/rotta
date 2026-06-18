@@ -47,9 +47,9 @@ func TestPayloadAfterApply(t *testing.T) {
 		wantErr string
 	}{
 		{name: "file", args: []string{"--body=@" + filePath}, want: `{"k":"v"}`},
-		{name: "explicit_stdin", args: []string{"--body=-"}, stdin: `{"piped":1}`, want: `{"piped":1}`},
-		{name: "implicit_stdin", args: nil, stdin: `{"piped":2}`, want: `{"piped":2}`},
-		{name: "literal_plus_piped_errors", args: []string{"--body", `{"x":1}`}, stdin: "junk", wantErr: "pick one source"},
+		{name: "canonical_stdin_at_dash", args: []string{"--body=@-"}, stdin: `{"piped":1}`, want: `{"piped":1}`},
+		{name: "stdin_dash_alias", args: []string{"--body=-"}, stdin: `{"piped":1}`, want: `{"piped":1}`},
+		{name: "literal_ignores_piped_stdin", args: []string{"--body", `{"x":1}`}, stdin: "junk", want: `{"x":1}`},
 		{name: "missing_file", args: []string{"--body=@/nope/missing.json"}, wantErr: "open "},
 	}
 	for _, tc := range tests {

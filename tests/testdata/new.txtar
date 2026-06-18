@@ -20,19 +20,19 @@ stdout '"status":"done"'
 things new --body=@payload.json
 stdout '"title":"from file"'
 
-# Piped stdin (implicit) — uses exec because testscript wires stdin to exec.
+# Canonical stdin via --body=@- — uses exec because testscript wires stdin to exec.
 stdin one.ndjson
-exec $THINGS_BIN new
+exec $THINGS_BIN new --body=@-
 stdout '"title":"piped"'
 
-# Explicit --body=- with stdin.
+# --body=- alias for stdin.
 stdin one.ndjson
 exec $THINGS_BIN new --body=-
 stdout '"title":"piped"'
 
-# NDJSON multi-line: 3 lines in → 3 lines out.
+# NDJSON multi-line via @-: 3 lines in → 3 lines out.
 stdin three.ndjson
-exec $THINGS_BIN new
+exec $THINGS_BIN new --body=@-
 stdout '"title":"a"'
 stdout '"title":"b"'
 stdout '"title":"c"'

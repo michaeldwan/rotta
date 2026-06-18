@@ -13,20 +13,20 @@ stdout '"status":"observed"'
 
 # Multiple pretty-printed objects via stdin (simulates heredoc).
 stdin pretty_multi.json
-exec $THINGS_BIN new
+exec $THINGS_BIN new --body=@-
 stdout '"title":"first"'
 stdout '"title":"second"'
 
 # Mixed: minified NDJSON alongside pretty-printed objects.
 stdin mixed.json
-exec $THINGS_BIN new
+exec $THINGS_BIN new --body=@-
 stdout '"title":"min"'
 stdout '"title":"pretty"'
 stdout '"title":"also min"'
 
 # Pretty-printed with nested objects and arrays.
 stdin nested.json
-exec $THINGS_BIN new
+exec $THINGS_BIN new --body=@-
 stdout '"title":"nested"'
 
 -- pretty_single.json --

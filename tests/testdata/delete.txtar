@@ -30,9 +30,10 @@ stdout '"code":"not_found"'
 ! things delete
 stderr 'no payload provided'
 
-# --- regression: a positional delete works with empty piped (non-TTY) stdin,
-# not only an interactive terminal — agents and scripts run non-TTY, where
-# stdin is a non-nil empty reader rather than absent. ---
+# --- regression: a positional delete works with an open piped stdin and no
+# --body. stdin is never an implicit source, so the bare pipe is ignored and
+# the positional id alone drives the delete (agents and scripts run with stdin
+# wired to a pipe). ---
 things-id SOLO new --body '{"title":"pipe delete","type":"work"}'
 stdin empty.txt
 exec $THINGS_BIN delete $SOLO

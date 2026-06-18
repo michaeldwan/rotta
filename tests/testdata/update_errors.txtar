@@ -38,7 +38,7 @@ stdout 'pick one'
 
 # Bulk requires id in payload when no positional given.
 stdin two.ndjson
-! exec $THINGS_BIN update
+! exec $THINGS_BIN update --body=@-
 stdout '"code":"validation"'
 stdout 'required'
 

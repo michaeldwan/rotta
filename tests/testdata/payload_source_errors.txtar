@@ -1,29 +1,31 @@
-# Errors specific to the --body source-resolution layer.
+# Errors and behavior specific to the --body source-resolution layer.
 #
 # These rules are implemented in internal/input and apply uniformly to
 # every mutation command. Coverage of the resolver itself lives in
 # internal/input/input_test.go and cmd/things/stream_test.go; this script
 # exists to prove the wire-up at the CLI boundary, exercised through `new`.
 
-# Literal --body plus piped stdin = two sources → error.
+# Literal --body always wins and never inspects stdin: an open (here, populated)
+# stdin pipe alongside a literal --body is NOT a collision — the literal is used.
 stdin payload.json
-! exec $THINGS_BIN new --body '{"title":"x","type":"work"}'
-stderr 'pick one source'
+exec $THINGS_BIN new --body '{"title":"from literal","type":"work"}'
+stdout '"title":"from literal"'
 
-# No --body, no piped data → missing-payload error names every input form.
+# No --body, no explicit stdin → missing-payload error names every input form.
 ! things new
 stderr 'no payload provided'
 stderr '--body'
-stderr 'heredoc'
+stderr 'stdin'
 
 # --body=@/missing-file → file-open error to stderr (top-level, not per-line).
 ! things new --body=@/nope/missing.json
 stderr 'open '
 
-# Per-line failure on stdin: exit nonzero, error envelope to stdout, other lines still emit.
-# Crucially: no top-level error dump to stderr — partial failures are stdout-only.
+# Explicit stdin via @- (and its - alias) reads NDJSON. Per-line failure: exit
+# nonzero, error envelope to stdout, other lines still emit. Crucially: no
+# top-level error dump to stderr — partial failures are stdout-only.
 stdin partial.ndjson
-! exec $THINGS_BIN new
+! exec $THINGS_BIN new --body @-
 stdout '"title":"first"'
 stdout '"error":'
 stdout '"code":"validation"'

@@ -17,7 +17,7 @@ var errSilentExit = errors.New("silent exit")
 func missingPayloadError(cmd string) error {
 	return &thingserr.ValidationError{
 		Message: fmt.Sprintf(
-			"%s: no payload provided. pass JSON via --body='{...}', --body=@/path/to/file.json, --body=- (stdin), piped stdin, or a heredoc",
+			"%s: no payload provided. pass JSON via --body='{...}', --body=@/path/to/file.json, or --body=@- (stdin, e.g. a heredoc piped to @-)",
 			cmd,
 		),
 	}
