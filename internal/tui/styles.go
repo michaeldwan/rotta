@@ -39,6 +39,11 @@ type Styles struct {
 	// other (non-focusable) rows.
 	EdgeFocused lipgloss.Style
 
+	// HelpOverlay frames the `?` key-help modal; HelpGroupTitle accents each
+	// group heading within it.
+	HelpOverlay    lipgloss.Style
+	HelpGroupTitle lipgloss.Style
+
 	// Status icon colors keyed by status string ("observed", "planned",
 	// "active", "submitted", "done", "canceled"). Use Status(s) to look up
 	// safely.
@@ -75,6 +80,14 @@ func DefaultStyles() Styles {
 		Dim:         dim,
 		ID:          dim,
 		EdgeFocused: lipgloss.NewStyle().Reverse(true),
+
+		HelpOverlay: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color("12")).
+			Padding(0, 2),
+		HelpGroupTitle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("12")),
 
 		statusByName: map[string]lipgloss.Style{
 			// Raw statuses (also the effective_status mirrors).

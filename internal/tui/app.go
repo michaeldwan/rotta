@@ -87,6 +87,9 @@ type Model struct {
 	// shown in the header as context. It does not filter the view — LoadForest
 	// loads every project — so the header labels the in-view scope separately.
 	scopeLabel string
+	// showHelp toggles the `?` key-help overlay, scoped to the focused pane.
+	// While it's open Esc closes it ahead of the Back chain.
+	showHelp bool
 }
 
 // New builds the root model. scopeLabel is the resolved project shown in the
@@ -232,6 +235,22 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if !m.tree.Finding() {
 			return m, tea.Quit
 		}
+	}
+
+	// The help overlay claims `?` and Esc above the rest of the chain so Esc
+	// doesn't pop a dive or clear a filter while the reader is just reading keys.
+	// `?` is inert while finding — the rune belongs to the query, like the `q` guard.
+	if m.showHelp {
+		if key.Matches(msg, m.keys.Help) || key.Matches(msg, m.keys.Back) {
+			m.showHelp = false
+			return m, nil
+		}
+		// While help is up, swallow other keys so the view underneath stays put.
+		return m, nil
+	}
+	if !m.tree.Finding() && key.Matches(msg, m.keys.Help) {
+		m.showHelp = true
+		return m, nil
 	}
 
 	// Focus keys (Enter/Tab/Esc) are inert while the find overlay is open: Esc is
@@ -443,18 +462,24 @@ func (m Model) View() string {
 	rightW := m.width - leftW
 	h := m.contentHeight()
 
-	leftStyle := lipgloss.NewStyle().Width(leftW).Height(h)
-	rightStyle := lipgloss.NewStyle().Width(rightW).Height(h)
-
-	left := lipgloss.JoinVertical(lipgloss.Left,
-		m.paneTitle("TREE", leftW, m.focus == focusTree),
-		leftStyle.Render(m.tree.View()),
-	)
-	right := lipgloss.JoinVertical(lipgloss.Left,
-		m.paneTitle("DETAIL", rightW, m.focus == focusDetail),
-		rightStyle.Render(m.detail.View()),
-	)
-	body := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	// The help overlay replaces the body, so skip the tree/detail render entirely
+	// when it's open rather than building panes that get discarded.
+	var body string
+	if m.showHelp {
+		body = renderHelpOverlay(m.styles, m.keys, m.focus, m.width, h)
+	} else {
+		leftStyle := lipgloss.NewStyle().Width(leftW).Height(h)
+		rightStyle := lipgloss.NewStyle().Width(rightW).Height(h)
+		left := lipgloss.JoinVertical(lipgloss.Left,
+			m.paneTitle("TREE", leftW, m.focus == focusTree),
+			leftStyle.Render(m.tree.View()),
+		)
+		right := lipgloss.JoinVertical(lipgloss.Left,
+			m.paneTitle("DETAIL", rightW, m.focus == focusDetail),
+			rightStyle.Render(m.detail.View()),
+		)
+		body = lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	}
 	head := header(m.styles, m.keys, m.width, m.scopeLabel, m.tree.ShowAll(),
 		m.tree.Finding(), m.tree.FindView(), m.tree.Query())
 	return lipgloss.JoinVertical(lipgloss.Left, head, body)
