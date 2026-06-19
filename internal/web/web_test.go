@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +42,150 @@ func linkChildOf(t *testing.T, database *db.DB, childID, parentID string) {
 	defer database.Put(conn)
 	_, err = db.CreateEdge(conn, childID, parentID, db.CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
+}
+
+// postStatus drives the status-write endpoint and returns the recorder.
+func postStatus(t *testing.T, srv *Server, id string, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/things/"+id+"/status", strings.NewReader(body))
+	srv.handler().ServeHTTP(rec, req)
+	return rec
+}
+
+// planned creates a thing already advanced to "planned" (with the outcome the
+// gate requires), so a status write has a non-observed `from` to guard on.
+func planned(t *testing.T, database *db.DB, title string) db.Thing {
+	t.Helper()
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	defer database.Put(conn)
+	thing, err := db.CreateThing(conn, db.CreateParams{Title: title, Status: "planned", Outcome: "land it"})
+	require.NoError(t, err)
+	return thing
+}
+
+func TestStatusWriteFlipsOnMatchingFrom(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := planned(t, database, "advance me")
+
+	rec := postStatus(t, srv, thing.ID, `{"status":"active","from":"planned"}`)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got db.Thing
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Equal(t, "active", got.Status, "a matching from flips the status")
+}
+
+func TestStatusWriteStaleFromIs409(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := planned(t, database, "moved underneath")
+
+	// The row holds "planned"; the client thinks it's still "observed".
+	rec := postStatus(t, srv, thing.ID, `{"status":"active","from":"observed"}`)
+
+	require.Equal(t, http.StatusConflict, rec.Code)
+	var body struct {
+		Code   string `json:"code"`
+		Detail struct {
+			Current string `json:"current"`
+		} `json:"detail"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, "conflict", body.Code)
+	assert.Equal(t, "planned", body.Detail.Current, "409 carries the live status")
+
+	// No write happened: the row still holds its original status.
+	getRec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/things/"+thing.ID, nil))
+	var after db.Thing
+	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &after))
+	assert.Equal(t, "planned", after.Status, "a 409 leaves the row unchanged")
+}
+
+func TestStatusWriteTerminalNeedsMessage(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := planned(t, database, "finish me")
+
+	// done is terminal; without a message the db gate rejects it as a 400 — the
+	// same outcome `things update` produces for a missing terminal message.
+	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"planned"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	var body struct {
+		Code string `json:"code"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, "validation", body.Code)
+
+	// With a message the same terminal transition succeeds.
+	ok := postStatus(t, srv, thing.ID, `{"status":"done","from":"planned","message":"landed"}`)
+	require.Equal(t, http.StatusOK, ok.Code)
+	var got db.Thing
+	require.NoError(t, json.Unmarshal(ok.Body.Bytes(), &got))
+	assert.Equal(t, "done", got.Status)
+}
+
+// errorCode posts a status write and asserts it failed with the given HTTP
+// status and structured error code — the rejection paths that don't reach the
+// db mutation.
+func errorCode(t *testing.T, srv *Server, id, body string, wantStatus int, wantCode string) {
+	t.Helper()
+	rec := postStatus(t, srv, id, body)
+	require.Equal(t, wantStatus, rec.Code)
+	var got struct {
+		Code string `json:"code"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Equal(t, wantCode, got.Code)
+}
+
+func TestStatusWriteMissingIDIs404(t *testing.T) {
+	srv, _ := newTestServer(t)
+	errorCode(t, srv, "nope", `{"status":"active","from":"observed"}`, http.StatusNotFound, "not_found")
+}
+
+// from is mandatory: it's the status the compare-and-swap guards on. An omitted
+// from is a missing-field 400, not a stale-view 409 against an empty guard.
+func TestStatusWriteMissingFromIs400(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := planned(t, database, "no from")
+	errorCode(t, srv, thing.ID, `{"status":"active"}`, http.StatusBadRequest, "validation")
+}
+
+func TestStatusWriteMissingStatusIs400(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := planned(t, database, "no status")
+	errorCode(t, srv, thing.ID, `{"from":"planned"}`, http.StatusBadRequest, "validation")
+}
+
+// DisallowUnknownFields rejects junk payloads as invalid_json (400), the same as
+// malformed JSON — distinct from the validation path the missing-field cases hit.
+func TestStatusWriteUnknownFieldIs400(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := planned(t, database, "junk field")
+	errorCode(t, srv, thing.ID, `{"status":"active","from":"planned","bogus":1}`, http.StatusBadRequest, "invalid_json")
+}
+
+func TestStatusWriteMalformedJSONIs400(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := planned(t, database, "malformed")
+	errorCode(t, srv, thing.ID, `{not json`, http.StatusBadRequest, "invalid_json")
+}
+
+// An invalid status value flows through to the db's validateStatus, which the
+// handler surfaces as a 400 validation error — the same outcome as the CLI.
+func TestStatusWriteInvalidStatusIs400(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := planned(t, database, "bad target")
+	errorCode(t, srv, thing.ID, `{"status":"frobbed","from":"planned"}`, http.StatusBadRequest, "validation")
+}
+
+func TestStatusWriteOversizeBodyIs413(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := planned(t, database, "too big")
+	// A valid-JSON body past the 64 KiB cap: oversized, not malformed, so 413.
+	big := `{"status":"active","from":"planned","message":"` + strings.Repeat("x", 70<<10) + `"}`
+	errorCode(t, srv, thing.ID, big, http.StatusRequestEntityTooLarge, "too_large")
 }
 
 func TestForestNestsChildrenUnderRoots(t *testing.T) {

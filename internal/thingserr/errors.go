@@ -32,6 +32,8 @@ var (
 	_ Structured = (*InvalidJSONError)(nil)
 	_ Structured = (*EmptyUpdateError)(nil)
 	_ Structured = (*EdgeNotFoundError)(nil)
+	_ Structured = (*StatusConflictError)(nil)
+	_ Structured = (*RequestTooLargeError)(nil)
 	_ Structured = (*InternalError)(nil)
 )
 
@@ -209,6 +211,43 @@ func (e *EdgeNotFoundError) ErrorDetail() map[string]any {
 		"target_id": e.TargetID,
 		"edge_type": e.EdgeType,
 	}
+}
+
+// StatusConflictError is returned when a guarded status update finds the row no
+// longer holding the status the caller observed (the compare-and-swap miss). It
+// carries the current stored status so the caller can show the human what the
+// row actually holds. Distinct from a validation error: the input was valid, the
+// row just moved underneath it.
+type StatusConflictError struct {
+	Expected string // the status the caller observed (the `from` guard)
+	Current  string // the status the row actually holds now
+}
+
+func (e *StatusConflictError) Error() string {
+	return fmt.Sprintf("status conflict: expected %q, current is %q", e.Expected, e.Current)
+}
+
+func (e *StatusConflictError) ErrorCode() string { return "conflict" }
+
+func (e *StatusConflictError) ErrorDetail() map[string]any {
+	return map[string]any{"expected": e.Expected, "current": e.Current}
+}
+
+// RequestTooLargeError is returned when a request body exceeds the server's
+// size cap. Distinct from InvalidJSONError: the body may be perfectly valid
+// JSON, just too big — so it maps to 413, not the malformed-input 400.
+type RequestTooLargeError struct {
+	Limit int64 // the byte cap that was exceeded
+}
+
+func (e *RequestTooLargeError) Error() string {
+	return fmt.Sprintf("request body exceeds %d-byte limit", e.Limit)
+}
+
+func (e *RequestTooLargeError) ErrorCode() string { return "too_large" }
+
+func (e *RequestTooLargeError) ErrorDetail() map[string]any {
+	return map[string]any{"limit": e.Limit}
 }
 
 // InternalError wraps an unexpected error that doesn't implement Structured.

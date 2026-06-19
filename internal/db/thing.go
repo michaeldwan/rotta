@@ -66,6 +66,13 @@ type UpdateParams struct {
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message is recorded on the auto-written change row.
 	Message string `json:"message,omitempty"`
+	// IfStatus, when non-nil, guards the update on the row still holding this
+	// status: a compare-and-swap on the status value. The check runs in-tx
+	// against the freshly-read `before` row, so it's conditional on the live
+	// status, not a stale read outside the transaction. A mismatch returns
+	// StatusConflictError and rolls the update back. nil means no guard
+	// (last-writer-wins, the CLI default). Not a stored field.
+	IfStatus *string `json:"-"`
 }
 
 // ListParams: Type and Subtype route to dedicated columns. Properties filter
@@ -785,6 +792,13 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		before, err := GetThing(conn, thingID)
 		if err != nil {
 			return err
+		}
+
+		// IfStatus guard (see UpdateParams.IfStatus). Guarding on the status value
+		// here — not updated_at or data_version — gives disjoint-field semantics: a
+		// concurrent edit to an unrelated field doesn't trip it.
+		if p.IfStatus != nil && before.Status != *p.IfStatus {
+			return &StatusConflictError{Expected: *p.IfStatus, Current: before.Status}
 		}
 
 		resultSubtype := before.Subtype

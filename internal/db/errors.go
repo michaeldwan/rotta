@@ -21,3 +21,4 @@ type DuplicateEdgeError = thingserr.DuplicateEdgeError
 type InvalidJSONError = thingserr.InvalidJSONError
 type EdgeNotFoundError = thingserr.EdgeNotFoundError
 type EmptyUpdateError = thingserr.EmptyUpdateError
+type StatusConflictError = thingserr.StatusConflictError

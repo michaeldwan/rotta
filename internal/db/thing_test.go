@@ -765,6 +765,60 @@ func TestStatusInvalidStillRejected(t *testing.T) {
 
 func ptr[T any](v T) *T { return &v }
 
+// The IfStatus guard is a compare-and-swap on the status value: the update lands
+// only when the row still holds the observed status. A match writes; a mismatch
+// returns StatusConflictError carrying the current status and leaves the row
+// untouched.
+func TestUpdateThingIfStatusGuardHit(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "guard hit", Outcome: "land it"})
+	require.NoError(t, err)
+	require.Equal(t, "observed", created.Status)
+
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{
+		Status:   ptr("planned"),
+		IfStatus: ptr("observed"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "planned", updated.Status, "matching guard lets the status flip")
+}
+
+func TestUpdateThingIfStatusGuardMiss(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "guard miss", Outcome: "land it"})
+	require.NoError(t, err)
+
+	_, err = UpdateThing(conn, created.ID, UpdateParams{
+		Status:   ptr("active"),
+		IfStatus: ptr("planned"), // row actually holds "observed"
+	})
+	var conflict *StatusConflictError
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, "planned", conflict.Expected)
+	assert.Equal(t, "observed", conflict.Current, "conflict carries the live status")
+
+	// The guard miss rolled back: the row still holds its original status.
+	after, err := GetThing(conn, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "observed", after.Status, "a missed guard leaves the row untouched")
+}
+
+// A guarded no-op transition (target == current == the guard) passes the guard
+// and writes the status to its current value — a success, not an empty update.
+// The endpoint can produce exactly this input, so pin it.
+func TestUpdateThingIfStatusGuardNoOp(t *testing.T) {
+	_, conn := connForTest(t)
+	created, err := CreateThing(conn, CreateParams{Title: "no-op", Status: "planned", Outcome: "land it"})
+	require.NoError(t, err)
+
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{
+		Status:   ptr("planned"),
+		IfStatus: ptr("planned"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "planned", updated.Status)
+}
+
 // Terminal-status transitions require a non-empty message on both create
 // and update. Non-terminal updates and creates remain free of the rule.
 func TestCreateAtTerminalRequiresMessage(t *testing.T) {

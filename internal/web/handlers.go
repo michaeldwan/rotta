@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/michaeldwan/things/internal/db"
@@ -33,6 +34,69 @@ func (s *Server) handleThing(w http.ResponseWriter, r *http.Request) {
 	defer s.database.Put(conn)
 
 	thing, err := db.GetThing(conn, r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, thing)
+}
+
+// statusWriteRequest is the body of POST /api/things/{id}/status. From is the
+// status the client observed (the compare-and-swap guard); Status is the target.
+// Message rides onto the change row and is required for terminal targets
+// (done/canceled), enforced by the same db gate the CLI hits.
+type statusWriteRequest struct {
+	Status  string `json:"status"`
+	From    string `json:"from"`
+	Message string `json:"message"`
+}
+
+func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
+	var req statusWriteRequest
+	// Cap the body: a status write is a few short fields, so 64 KiB is generous.
+	// Without this the JSON decoder streams an arbitrarily large body into memory.
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		// An over-cap body is a distinct fault from malformed JSON — surface it as
+		// 413, not a misleading "invalid_json" 400.
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, &thingserr.RequestTooLargeError{Limit: tooLarge.Limit})
+			return
+		}
+		writeError(w, &thingserr.InvalidJSONError{Detail: err.Error()})
+		return
+	}
+	// from is the observed status the compare-and-swap guards on; without it there
+	// is nothing to compare, so it's required. Reject the empty case explicitly
+	// rather than let an empty-string guard 409 against every real row.
+	if req.From == "" {
+		writeError(w, &thingserr.ValidationError{Field: "from", Message: "required"})
+		return
+	}
+	if req.Status == "" {
+		writeError(w, &thingserr.ValidationError{Field: "status", Message: "required"})
+		return
+	}
+
+	conn, err := s.database.Conn(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer s.database.Put(conn)
+
+	// IfStatus carries the observed status into the in-tx compare-and-swap guard;
+	// a mismatch comes back as StatusConflictError and maps to 409. All other
+	// validation and gates (valid status, terminal-message, outcome) are the db
+	// layer's, identical to `things update`.
+	thing, err := db.UpdateThing(conn, r.PathValue("id"), db.UpdateParams{
+		Status:   &req.Status,
+		IfStatus: &req.From,
+		Message:  req.Message,
+	})
 	if err != nil {
 		writeError(w, err)
 		return
@@ -86,6 +150,12 @@ func statusForCode(code string) int {
 		return http.StatusNotFound
 	case "validation", "invalid_json", "ambiguous_prefix", "empty_update":
 		return http.StatusBadRequest
+	case "conflict":
+		// The status compare-and-swap missed: the row moved since the client read
+		// it. 409 is the human-facing "your view is stale" signal.
+		return http.StatusConflict
+	case "too_large":
+		return http.StatusRequestEntityTooLarge
 	default:
 		return http.StatusInternalServerError
 	}

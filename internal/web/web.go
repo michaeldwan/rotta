@@ -118,6 +118,7 @@ func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/forest", s.handleForest)
 	mux.HandleFunc("GET /api/things/{id}", s.handleThing)
+	mux.HandleFunc("POST /api/things/{id}/status", s.handleStatusWrite)
 	mux.HandleFunc("GET /api/version", s.handleVersion)
 	// Anything not under /api/ serves the embedded SPA. http.FileServerFS 404s
 	// unknown paths; SPA-route fallback (rewriting deep links to index.html) is
