@@ -1,0 +1,104 @@
+import { describe, it, expect } from "vitest";
+import { isTerminal, classifyError, reactionOf, asConflict } from "./status";
+import { ApiRequestError } from "./api";
+
+describe("isTerminal", () => {
+  const terminal = ["done", "canceled"];
+
+  it("is true for a terminal status", () => {
+    expect(isTerminal("done", terminal)).toBe(true);
+    expect(isTerminal("canceled", terminal)).toBe(true);
+  });
+
+  it("is false for a live status", () => {
+    expect(isTerminal("active", terminal)).toBe(false);
+    expect(isTerminal("planned", terminal)).toBe(false);
+  });
+
+  it("never hardcodes — an empty terminal set makes nothing terminal", () => {
+    expect(isTerminal("done", [])).toBe(false);
+  });
+});
+
+describe("classifyError", () => {
+  it("maps a 409 conflict to the live current status for reconciliation", () => {
+    const err = new ApiRequestError(
+      'status conflict: expected "planned", current is "active"',
+      "conflict",
+      { expected: "planned", current: "active" },
+      409,
+    );
+    const outcome = classifyError(err);
+    expect(outcome).toEqual({
+      kind: "conflict",
+      current: "active",
+      message: 'status conflict: expected "planned", current is "active"',
+    });
+  });
+
+  it("tolerates a conflict missing detail by recovering to an empty current", () => {
+    const err = new ApiRequestError("status conflict", "conflict", undefined, 409);
+    const outcome = classifyError(err);
+    expect(outcome).toEqual({ kind: "conflict", current: "", message: "status conflict" });
+  });
+
+  it("maps a validation gate error (missing terminal message) to a readable error", () => {
+    const err = new ApiRequestError("message required to close", "validation", {}, 400);
+    const outcome = classifyError(err);
+    expect(outcome).toEqual({ kind: "error", message: "message required to close" });
+  });
+
+  it("maps a non-API error to its message", () => {
+    const outcome = classifyError(new Error("network down"));
+    expect(outcome).toEqual({ kind: "error", message: "network down" });
+  });
+
+  it("stringifies a non-Error throw", () => {
+    const outcome = classifyError("boom");
+    expect(outcome).toEqual({ kind: "error", message: "boom" });
+  });
+});
+
+describe("reactionOf", () => {
+  it("success reconciles: no notice, reload so props.current catches up", () => {
+    expect(reactionOf({ ok: true })).toEqual({ notice: null, reload: true });
+  });
+
+  it("conflict recovers: shows the changed-under-you notice and reloads to the live value", () => {
+    const error = new ApiRequestError(
+      'status conflict: expected "planned", current is "active"',
+      "conflict",
+      { expected: "planned", current: "active" },
+      409,
+    );
+    const reaction = reactionOf({ ok: false, error });
+    expect(reaction.reload).toBe(true);
+    expect(reaction.notice).toEqual({
+      kind: "conflict",
+      current: "active",
+      message: 'status conflict: expected "planned", current is "active"',
+    });
+  });
+
+  it("gate error surfaces without reloading: the row is unchanged, nothing to reconcile", () => {
+    const error = new ApiRequestError("message required to close", "validation", {}, 400);
+    const reaction = reactionOf({ ok: false, error });
+    expect(reaction.reload).toBe(false);
+    expect(reaction.notice).toEqual({ kind: "error", message: "message required to close" });
+  });
+});
+
+describe("asConflict", () => {
+  it("narrows a conflict to the typed conflict object", () => {
+    expect(asConflict({ kind: "conflict", current: "active", message: "x" })).toEqual({
+      kind: "conflict",
+      current: "active",
+      message: "x",
+    });
+  });
+
+  it("returns undefined for an error notice or null", () => {
+    expect(asConflict({ kind: "error", message: "x" })).toBeUndefined();
+    expect(asConflict(null)).toBeUndefined();
+  });
+});

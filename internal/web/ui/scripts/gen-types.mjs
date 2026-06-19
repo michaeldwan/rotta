@@ -77,6 +77,29 @@ export interface ApiError {
   code: string;
   detail?: unknown;
 }
+
+/** GET /api/meta payload — the status vocabulary the status control reads,
+ * sourced from db.ValidStatuses / db.TerminalStatuses (web/handlers.go handleMeta). */
+export interface Meta {
+  statuses: string[];
+  terminal: string[];
+}
+
+/** POST /api/things/{id}/status body. from is the observed status the
+ * compare-and-swap guards on; message rides the change row and is required for
+ * terminal targets (done/canceled). */
+export interface StatusWriteRequest {
+  status: string;
+  from: string;
+  message?: string;
+}
+
+/** detail of a 409 conflict from the status write: expected is the from the
+ * client sent, current is the live status the row actually holds. */
+export interface StatusConflictDetail {
+  expected: string;
+  current: string;
+}
 `;
 
 writeFileSync(outFile, header + thingTs.trimEnd() + "\n" + handWritten);

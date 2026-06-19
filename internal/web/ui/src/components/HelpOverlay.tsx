@@ -24,6 +24,10 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
     ],
   },
   {
+    title: "Detail",
+    keys: [["status select", "change status (detail pane)"]],
+  },
+  {
     title: "Global",
     keys: [["?", "show keys"]],
   },

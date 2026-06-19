@@ -77,6 +77,20 @@ func TestStatusWriteFlipsOnMatchingFrom(t *testing.T) {
 	assert.Equal(t, "active", got.Status, "a matching from flips the status")
 }
 
+func TestStatusWriteAcceptsMessageOnLiveTransition(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := planned(t, database, "note the move")
+
+	// A message rides every write, not just terminal ones; a non-terminal target
+	// carrying one must still succeed (the message lands on the change row).
+	rec := postStatus(t, srv, thing.ID, `{"status":"active","from":"planned","message":"picking this up"}`)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got db.Thing
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Equal(t, "active", got.Status, "a live transition with a message succeeds")
+}
+
 func TestStatusWriteStaleFromIs409(t *testing.T) {
 	srv, database := newTestServer(t)
 	thing := planned(t, database, "moved underneath")
@@ -186,6 +200,24 @@ func TestStatusWriteOversizeBodyIs413(t *testing.T) {
 	// A valid-JSON body past the 64 KiB cap: oversized, not malformed, so 413.
 	big := `{"status":"active","from":"planned","message":"` + strings.Repeat("x", 70<<10) + `"}`
 	errorCode(t, srv, thing.ID, big, http.StatusRequestEntityTooLarge, "too_large")
+}
+
+func TestMetaServesStatusVocabularyFromEnums(t *testing.T) {
+	srv, _ := newTestServer(t)
+
+	rec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/meta", nil))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body struct {
+		Statuses []string `json:"statuses"`
+		Terminal []string `json:"terminal"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	// The control's options and terminal set come straight from the db enums — not
+	// a curated subset — so the UI can never drift from the validators.
+	assert.Equal(t, db.ValidStatuses(), body.Statuses)
+	assert.Equal(t, db.TerminalStatuses(), body.Terminal)
 }
 
 func TestForestNestsChildrenUnderRoots(t *testing.T) {

@@ -52,6 +52,12 @@
   --priority-medium: var(--fg); /* default */
   --priority-low: var(--fg-dim); /* dim */
 
+  /* Semantic UI feedback colors — for in-app notices (warnings, errors), distinct
+   * from the status-of-a-thing colors above so a status hue retune doesn't drag
+   * the notice colors with it. */
+  --warn: #ffd75f; /* yellow */
+  --danger: #ff5f5f; /* red */
+
   /* Spacing scale */
   --sp-1: 4px;
   --sp-2: 8px;

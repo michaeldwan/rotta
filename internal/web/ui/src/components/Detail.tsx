@@ -4,6 +4,7 @@ import type { TreeRow } from "../forest";
 import { fetchThing } from "../api";
 import { prop, progressRollup } from "../forest";
 import { formatTime } from "../time";
+import { StatusControl } from "./StatusControl";
 import styles from "./Detail.module.css";
 
 interface DetailProps {
@@ -18,6 +19,9 @@ interface DetailProps {
   // changed under a held selection — not only when the selection moves
   // (acceptance condition 3: a CLI edit updates the view).
   version: number;
+  // onChanged is invoked after a status write so the parent reloads now, letting
+  // the optimistic status reconcile with the server value without waiting out the poll.
+  onChanged: () => void;
 }
 
 // Detail is the right pane: an opinionated view atop the thing's full shape from
@@ -39,7 +43,9 @@ export function Detail(props: DetailProps) {
     <div class={styles.detail}>
       <Show when={props.id} fallback={<div class={styles.empty}>(no selection)</div>}>
         <Show when={thing()} fallback={<div class={styles.empty}>loading…</div>}>
-          {(t) => <DetailBody thing={t()} row={props.row} clock={props.clock} />}
+          {(t) => (
+            <DetailBody thing={t()} row={props.row} clock={props.clock} onChanged={props.onChanged} />
+          )}
         </Show>
         <Show when={thing.error}>
           <div class={styles.error}>{String(thing.error)}</div>
@@ -49,7 +55,12 @@ export function Detail(props: DetailProps) {
   );
 }
 
-function DetailBody(props: { thing: Thing; row: TreeRow | undefined; clock: number }) {
+function DetailBody(props: {
+  thing: Thing;
+  row: TreeRow | undefined;
+  clock: number;
+  onChanged: () => void;
+}) {
   const t = () => props.thing;
   const priority = () => prop(t(), "priority");
   const area = () => prop(t(), "area");
@@ -105,6 +116,9 @@ function DetailBody(props: { thing: Thing; row: TreeRow | undefined; clock: numb
         </div>
         <Show when={provenance()}>
           <div class={styles.provenance}>{provenance()}</div>
+        </Show>
+        <Show when={t().id} keyed>
+          {(id) => <StatusControl id={id} current={t().status} onChanged={props.onChanged} />}
         </Show>
         <Show when={t().conditions?.trim()}>
           <div class={styles.label}>CONDITIONS</div>

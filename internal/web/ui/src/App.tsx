@@ -171,6 +171,9 @@ export function App() {
       }
       return;
     }
+    // A focused <select> (the status control) owns its own arrow/typeahead keys;
+    // don't let tree-nav hijack them.
+    if (e.target instanceof HTMLSelectElement) return;
     switch (e.key) {
       case "j":
       case "ArrowDown":
@@ -258,7 +261,13 @@ export function App() {
         <section class={styles.detailPane}>
           <div class={styles.paneTitle}>DETAIL</div>
           <Show when={loaded()} fallback={<div class={styles.empty}>loading…</div>}>
-            <Detail id={selectedRow()?.thing.id ?? ""} row={selectedRow()} clock={clock()} version={dataVersion()} />
+            <Detail
+              id={selectedRow()?.thing.id ?? ""}
+              row={selectedRow()}
+              clock={clock()}
+              version={dataVersion()}
+              onChanged={poll}
+            />
           </Show>
         </section>
       </div>

@@ -104,6 +104,17 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, thing)
 }
 
+// handleMeta serves the status vocabulary the UI's status control needs, sourced
+// from the db enums at request time so the front-end never hardcodes a curated
+// subset: statuses is the full lifecycle list (db.ValidStatuses), terminal is the
+// subset whose write requires a message (db.TerminalStatuses). It reads no DB.
+func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"statuses": db.ValidStatuses(),
+		"terminal": db.TerminalStatuses(),
+	})
+}
+
 func (s *Server) handleVersion(w http.ResponseWriter, _ *http.Request) {
 	// Read on the server-lifetime context, not the request's: DataVersion pins
 	// one connection whose interrupt binds to the acquiring call's context, so a
