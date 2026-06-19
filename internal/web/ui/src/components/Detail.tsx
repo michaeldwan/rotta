@@ -16,8 +16,8 @@ interface DetailProps {
   clock: number;
   // version is the applied data_version; it changes on every forest reload, so
   // keying the fetch on it refetches the selected thing when its own fields
-  // changed under a held selection — not only when the selection moves
-  // (acceptance condition 3: a CLI edit updates the view).
+  // changed under a held selection (e.g. a CLI edit), not only when the
+  // selection moves.
   version: number;
   // onChanged is invoked after a status write so the parent reloads now, letting
   // the optimistic status reconcile with the server value without waiting out the poll.

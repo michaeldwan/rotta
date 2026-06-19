@@ -337,6 +337,11 @@ func TestRunServesThenStopsOnContextCancel(t *testing.T) {
 		return srv.addr() != ""
 	}, time.Second, 5*time.Millisecond)
 
+	// The bind must stay loopback-only — a regression to 0.0.0.0 would expose
+	// the dashboard on every interface.
+	assert.True(t, strings.HasPrefix(srv.addr(), "127.0.0.1:"),
+		"server must bind loopback only, got %q", srv.addr())
+
 	resp, err := http.Get("http://" + srv.addr() + "/api/version")
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode)

@@ -6,8 +6,8 @@
     "gen:types": "node scripts/gen-types.mjs",
     "dev": "vite",
     "build": "npm run gen:types && tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "typecheck": "npm run gen:types && tsc --noEmit",
+    "test": "npm run gen:types && vitest run"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",
