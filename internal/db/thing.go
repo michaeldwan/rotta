@@ -698,7 +698,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 			valPh[i] = "?"
 			args = append(args, v)
 		}
-		q.WriteString(" AND EXISTS (SELECT 1 FROM properties WHERE properties.thing_id = things_live.id AND key = ? AND value IN (")
+		q.WriteString(" AND EXISTS (SELECT 1 FROM properties WHERE properties.thing_id = things_live.id AND properties.deleted_at IS NULL AND key = ? AND value IN (")
 		q.WriteString(strings.Join(valPh, ", "))
 		q.WriteString("))")
 	}

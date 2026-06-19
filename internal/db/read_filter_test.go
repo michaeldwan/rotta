@@ -105,6 +105,27 @@ func TestListThingsExcludesTombstoned(t *testing.T) {
 	assert.NotContains(t, thingTitles(got), "drop")
 }
 
+func TestListThingsPropertyFilterExcludesTombstonedValue(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "keep"})
+	require.NoError(t, err)
+	require.NoError(t, SetProperty(conn, thing.ID, "junk", json.RawMessage(`"here"`)))
+
+	filter := ListParams{Status: []string{"observed"}, Properties: map[string][]string{"junk": {`"here"`}}}
+
+	// Sanity: the filter matches while the value is live.
+	got, err := ListThings(conn, filter)
+	require.NoError(t, err)
+	require.Equal(t, []string{"keep"}, thingTitles(got))
+
+	// Tombstone the value via SetProperties(null); the row stays with deleted_at set.
+	require.NoError(t, SetProperties(conn, thing.ID, map[string]json.RawMessage{"junk": json.RawMessage(`null`)}))
+
+	got, err = ListThings(conn, filter)
+	require.NoError(t, err)
+	assert.NotContains(t, thingTitles(got), "keep", "tombstoned property value must not satisfy the filter")
+}
+
 func TestListRootThingsExcludesTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
 	readyThing(t, conn, "root-keep")
