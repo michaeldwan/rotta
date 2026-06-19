@@ -12,7 +12,7 @@ import (
 )
 
 type SetupCmd struct {
-	Target string `arg:"" enum:"all,claude-code,opencode" help:"Which agent to set up: all, claude-code, or opencode."`
+	Target string `arg:"" enum:"all,claude-code,opencode,pi" help:"Which agent to set up: all, claude-code, opencode, or pi."`
 	JSON   bool   `help:"Emit JSON status to stdout."`
 }
 
@@ -33,6 +33,8 @@ func (c *SetupCmd) Run() error {
 		return setupClaudeCode(c.JSON)
 	case "opencode":
 		return setupOpencode(c.JSON)
+	case "pi":
+		return setupPi(c.JSON)
 	case "all":
 		return setupAll(c.JSON)
 	}
@@ -47,6 +49,7 @@ func setupAll(asJSON bool) error {
 	agents := []agentSetup{
 		{"claude-code", setupClaudeCode},
 		{"opencode", setupOpencode},
+		{"pi", setupPi},
 	}
 	var errs []error
 	succeeded := 0
@@ -177,6 +180,46 @@ func setupClaudeCode(asJSON bool) error {
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"agent": "claude-code", "status": "ok"})
 	}
 	fmt.Fprintln(os.Stderr, "  done. Restart Claude Code to activate.")
+	return nil
+}
+
+func setupPi(asJSON bool) error {
+	if !asJSON {
+		fmt.Fprintln(os.Stderr, "==> pi")
+	}
+	if _, err := exec.LookPath("pi"); err != nil {
+		return fmt.Errorf("pi CLI not found. Install it from https://pi.dev")
+	}
+
+	// pi install -l writes to .pi/settings.json in the project root.
+	// It needs an absolute path to the plugin directory so the reference
+	// works regardless of the working directory.
+	repoRoot, err := findRepoAssets()
+	if err != nil {
+		return fmt.Errorf("pi setup requires running from the agent-tasks repo")
+	}
+	pluginDir := filepath.Join(repoRoot, "plugins", "pi")
+	if !fileExists(filepath.Join(pluginDir, "package.json")) {
+		return fmt.Errorf("pi plugin not found at %s", pluginDir)
+	}
+
+	if !asJSON {
+		fmt.Fprintf(os.Stderr, "  installing package from %s\n", pluginDir)
+	}
+	cmd := exec.Command("pi", "install", "-l", pluginDir, "--approve")
+	cmd.Dir = repoRoot
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("pi install: %s", strings.TrimSpace(string(out)))
+	}
+	if asJSON {
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{
+			"agent":  "pi",
+			"status": "ok",
+			"plugin": pluginDir,
+		})
+	}
+	fmt.Fprintln(os.Stderr, "  done. Restart pi to activate.")
 	return nil
 }
 
