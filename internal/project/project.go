@@ -17,9 +17,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/michaeldwan/things/internal/repoenv"
 )
 
 // ConfigFileName is the per-project config read while walking up from cwd.
@@ -35,39 +36,11 @@ var ErrUnresolved = errors.New(
 	"project: cannot resolve a project — set " + EnvVar + ", create a " +
 		ConfigFileName + ` with project = "...", or run inside a git repo with an origin remote`)
 
-// Env holds injectable dependencies. Nil fields default to real
-// implementations. Mirrors provenance.Env so the two can share a caller's
-// wiring without coupling the packages.
-type Env struct {
-	Getenv func(string) string
-	Getwd  func() (string, error)
-	RunGit func(args ...string) (string, error)
-}
-
-func (e Env) getenv(k string) string {
-	if e.Getenv != nil {
-		return e.Getenv(k)
-	}
-	return os.Getenv(k)
-}
-
-func (e Env) getwd() (string, error) {
-	if e.Getwd != nil {
-		return e.Getwd()
-	}
-	return os.Getwd()
-}
-
-func (e Env) runGit(args ...string) (string, error) {
-	if e.RunGit != nil {
-		return e.RunGit(args...)
-	}
-	out, err := exec.Command("git", args...).Output()
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
-}
+// Env holds injectable dependencies for reading local git/repo and OS context.
+// It is an alias for repoenv.Env, the single shared home for that wiring, so
+// project resolution and provenance detection accept the same caller-supplied
+// hooks. Nil fields default to real implementations.
+type Env = repoenv.Env
 
 // Resolution names how the active project was determined, for surfaces (prime)
 // that explain the boundary to the user.
@@ -78,17 +51,17 @@ type Resolution struct {
 
 // Resolve returns the active project and how it was found, or ErrUnresolved.
 func Resolve(env Env) (Resolution, error) {
-	if v := strings.TrimSpace(env.getenv(EnvVar)); v != "" {
+	if v := strings.TrimSpace(env.LookupEnv(EnvVar)); v != "" {
 		return Resolution{Project: NormalizeRemote(v), Source: "env"}, nil
 	}
-	if cwd, err := env.getwd(); err == nil && cwd != "" {
+	if cwd, err := env.WorkDir(); err == nil && cwd != "" {
 		if p, ok, err := configWalkUp(cwd); err != nil {
 			return Resolution{}, err
 		} else if ok {
 			return Resolution{Project: p, Source: "config"}, nil
 		}
 	}
-	if v, err := env.runGit("remote", "get-url", "origin"); err == nil && v != "" {
+	if v, err := env.Git("remote", "get-url", "origin"); err == nil && v != "" {
 		return Resolution{Project: NormalizeRemote(v), Source: "remote"}, nil
 	}
 	return Resolution{}, ErrUnresolved

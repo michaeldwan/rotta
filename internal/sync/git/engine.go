@@ -327,6 +327,17 @@ func IsPushRejected(err error) bool {
 // so both machines run the same schema version (see docs/sync.md).
 var ErrSchemaTooNew = errors.New("git engine: remote schema version is newer than this binary supports — upgrade this binary so both machines run the same schema version")
 
+// CheckRemote verifies that the git remote at url is reachable. It is the
+// connectivity probe `things sync setup` runs before writing config, kept in
+// this package so every git invocation goes through the same plumbing and error
+// wrapping rather than a one-off exec at the command layer.
+func CheckRemote(url string) error {
+	if err := runGit("", "ls-remote", url); err != nil {
+		return fmt.Errorf("git ls-remote %s: %w", url, err)
+	}
+	return nil
+}
+
 // --- git plumbing helpers ---
 
 func runGit(gitDir string, args ...string) error {
