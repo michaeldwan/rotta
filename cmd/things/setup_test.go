@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -57,8 +58,9 @@ func TestCanonicalSkillsAreThinPointers(t *testing.T) {
 			dirs = append(dirs, e.Name())
 		}
 	}
-	assert.ElementsMatch(t, canonicalSkills, dirs,
-		"skills/ must hold exactly the canonical skills (no journal, no extras)")
+	allSkills := slices.Concat(canonicalSkills, extraSkills)
+	assert.ElementsMatch(t, allSkills, dirs,
+		"skills/ must hold exactly the canonical + extra skills")
 
 	for _, name := range canonicalSkills {
 		body, err := os.ReadFile(filepath.Join(skillsDir, name, "SKILL.md"))
