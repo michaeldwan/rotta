@@ -43,7 +43,7 @@ func TestProvenanceStampedOnAllWrites(t *testing.T) {
 	require.NoError(t, err, "CreateEdge")
 	assert.Equal(t, "test-actor", edgeUpdatedBy(t, conn, edge.SourceID, edge.TargetID, edge.Type), "CreateEdge updated_by")
 
-	_, err = DeleteEdge(conn, edge.SourceID, edge.TargetID, edge.Type, "")
+	_, err = DeleteEdge(conn, edge.SourceID, edge.TargetID, DeleteEdgeParams{Type: edge.Type})
 	require.NoError(t, err, "DeleteEdge")
 	upd, del = edgeDeletionStamps(t, conn, edge.SourceID, edge.TargetID, edge.Type)
 	assert.Equal(t, "test-actor", upd, "DeleteEdge updated_by")
@@ -124,7 +124,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	// under the roots-only rule, so it would not appear here.
 	orphan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "orphan", Body: "orphan body", Status: "planned", Outcome: "o"})
 	require.NoError(t, err, "CreateThing orphan")
-	ready, err := ListReady(conn, "", nil)
+	ready, err := ListReady(conn, ListReadyParams{})
 	require.NoError(t, err, "ListReady")
 	found := false
 	for _, r := range ready {

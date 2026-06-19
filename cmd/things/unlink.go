@@ -24,7 +24,7 @@ func (c *UnlinkCmd) Run(ctx context.Context, database *db.DB) error {
 					Field: "type", Message: "required",
 				}, raw)
 			}
-			edge, err := db.DeleteEdge(conn, sourceID, targetID, line.Type, line.Message)
+			edge, err := db.DeleteEdge(conn, sourceID, targetID, db.DeleteEdgeParams{Type: line.Type, Message: line.Message})
 			if err != nil {
 				return writeLineError(enc, err, raw)
 			}

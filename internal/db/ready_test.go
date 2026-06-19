@@ -20,7 +20,7 @@ func setStatus(t *testing.T, conn *sqlite.Conn, id, status string) {
 
 func readyIDs(t *testing.T, conn *sqlite.Conn, scopeID string) []string {
 	t.Helper()
-	cs, err := ListReady(conn, scopeID, nil)
+	cs, err := ListReady(conn, ListReadyParams{ScopeID: scopeID})
 	require.NoError(t, err, "ListReady")
 	out := make([]string, len(cs))
 	for i, c := range cs {
@@ -236,7 +236,7 @@ func TestReadyUnblocksCount(t *testing.T) {
 	}
 	setStatus(t, conn, d.ID, "done")
 
-	cs, err := ListReady(conn, "", nil)
+	cs, err := ListReady(conn, ListReadyParams{})
 	require.NoError(t, err, "ListReady")
 	var aCount int = -1
 	for _, c := range cs {
@@ -368,7 +368,7 @@ func TestReadyCommentExcluded(t *testing.T) {
 	// never counts as an open child gating its home.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "plan body")
-	decision, err := CreateComment(conn, CreateParams{Title: "Decision: picked X", Body: "we picked X"}, []string{plan.ID})
+	decision, err := CreateComment(conn, CreateCommentParams{Title: "Decision: picked X", Body: "we picked X"}, []string{plan.ID})
 	require.NoError(t, err)
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
@@ -424,7 +424,7 @@ func TestReadyObservedPlanSurfacesViaChild(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 
-	cs, err := ListReady(conn, "", nil)
+	cs, err := ListReady(conn, ListReadyParams{})
 	require.NoError(t, err, "ListReady")
 	require.Len(t, cs, 1, "got %v, want the child only (observed plan is not a candidate)", cs)
 	require.Equal(t, a.ID, cs[0].ID, "got %v, want the child only (observed plan is not a candidate)", cs)
@@ -440,7 +440,7 @@ func TestReadyEffectiveStatusOpenChildPlanIsBlocked(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 
-	cs, err := ListReady(conn, "", nil)
+	cs, err := ListReady(conn, ListReadyParams{})
 	require.NoError(t, err)
 	require.Len(t, cs, 1)
 	assert.Equal(t, a.ID, cs[0].ID, "the child is the frontier, not the plan")

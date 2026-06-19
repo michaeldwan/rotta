@@ -36,7 +36,7 @@ func TestListRootThingsTreatsUnlinkedChildAsRoot(t *testing.T) {
 
 	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link")
-	_, err = DeleteEdge(conn, child.ID, parent.ID, "child_of", "")
+	_, err = DeleteEdge(conn, child.ID, parent.ID, DeleteEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "unlink")
 
 	roots, err := ListRootThings(conn)

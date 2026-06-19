@@ -177,7 +177,7 @@ func TestGetChildrenExcludesDeletedEdges(t *testing.T) {
 	require.NoError(t, err, "link c1")
 	_, err = CreateEdge(conn, c2.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link c2")
-	_, err = DeleteEdge(conn, c1.ID, parent.ID, "child_of", "")
+	_, err = DeleteEdge(conn, c1.ID, parent.ID, DeleteEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "unlink c1")
 
 	got, err := GetChildren(conn, parent.ID)
@@ -244,14 +244,14 @@ func TestDeleteEdge(t *testing.T) {
 	b := mkThing(t, conn, "b")
 	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 
-	edge, err := DeleteEdge(conn, a.ID, b.ID, "blocks", "")
+	edge, err := DeleteEdge(conn, a.ID, b.ID, DeleteEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 	assert.Equal(t, a.ID, edge.SourceID)
 	assert.Equal(t, b.ID, edge.TargetID)
 	assert.Equal(t, "blocks", edge.Type)
 	edges, _ := GetEdges(conn, a.ID)
 	assert.Nil(t, edges, "expected no edges")
-	_, err = DeleteEdge(conn, a.ID, b.ID, "blocks", "")
+	_, err = DeleteEdge(conn, a.ID, b.ID, DeleteEdgeParams{Type: "blocks"})
 	assert.Error(t, err, "delete absent edge: expected error, got nil")
 	var enfe *EdgeNotFoundError
 	assert.ErrorAs(t, err, &enfe)
@@ -294,7 +294,7 @@ func TestAddressesEdgeSurfacing(t *testing.T) {
 	require.Len(t, in, 1)
 	assert.Equal(t, plan.ID, in[0].ID)
 
-	_, err = DeleteEdge(conn, plan.ID, issue.ID, "addresses", "")
+	_, err = DeleteEdge(conn, plan.ID, issue.ID, DeleteEdgeParams{Type: "addresses"})
 	require.NoError(t, err)
 	planEdges, err = GetEdges(conn, plan.ID)
 	require.NoError(t, err)

@@ -45,3 +45,6 @@ Thumbs.db
 # Session transcripts (local only)
 session-*.md
 
+# desloppify local state (not committed)
+.desloppify/
+

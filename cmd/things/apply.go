@@ -251,7 +251,7 @@ func (a *applier) applyEdge(line applyEdgeOp, unlink bool) (any, error) {
 		if line.Type == "" {
 			return nil, &thingserr.ValidationError{Field: "type", Message: "required"}
 		}
-		return db.DeleteEdge(a.conn, sThing.ID, tThing.ID, line.Type, line.Message)
+		return db.DeleteEdge(a.conn, sThing.ID, tThing.ID, db.DeleteEdgeParams{Type: line.Type, Message: line.Message})
 	}
 	return db.CreateEdge(a.conn, sThing.ID, tThing.ID, line.CreateEdgeParams)
 }

@@ -226,7 +226,7 @@ func TestDeleteEdgeAutoChange(t *testing.T) {
 
 	_, err = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks", Reason: "because"})
 	require.NoError(t, err)
-	_, err = DeleteEdge(conn, a.ID, b.ID, "blocks", "removing")
+	_, err = DeleteEdge(conn, a.ID, b.ID, DeleteEdgeParams{Type: "blocks", Message: "removing"})
 	require.NoError(t, err)
 
 	changes, err := GetChangesForEdge(conn, a.ID, b.ID, "blocks")

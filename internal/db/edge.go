@@ -262,19 +262,11 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 	if len(things) == 0 {
 		return nil
 	}
-	byID := make(map[string]*Thing, len(things))
-	placeholders := make([]string, len(things))
+	byID, placeholders, singleArgs := bulkKeys(things)
+	// edges query uses source_id IN (...) OR target_id IN (...) so args appear twice
 	args := make([]any, 0, 2*len(things))
-	for i := range things {
-		byID[things[i].ID] = &things[i]
-		placeholders[i] = "?"
-	}
-	for i := range things {
-		args = append(args, things[i].ID)
-	}
-	for i := range things {
-		args = append(args, things[i].ID)
-	}
+	args = append(args, singleArgs...)
+	args = append(args, singleArgs...)
 	// A comment is no longer a things row, so no edge can carry one on either end
 	// — the comments[]/inherited_context projection is the only comment surface,
 	// and the old type-exclusion leak filter on endpoints is now structurally moot.
@@ -353,7 +345,7 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 // DeleteEdge soft-deletes one edge by stamping deleted_at and returns the
 // pre-deletion row. Returns EdgeNotFoundError if the edge does not exist or
 // is already tombstoned. Writes an unlink change row in the same tx.
-func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType, message string) (Edge, error) {
+func DeleteEdge(conn *sqlite.Conn, sourceID, targetID string, p DeleteEdgeParams) (Edge, error) {
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
 	var edge Edge
@@ -368,12 +360,12 @@ func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType, message string)
 				found = true
 				return nil
 			},
-			nowMs, actor, nowMs, actor, sourceID, targetID, edgeType,
+			nowMs, actor, nowMs, actor, sourceID, targetID, p.Type,
 		); err != nil {
 			return err
 		}
 		if !found {
-			return &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: edgeType}
+			return &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: p.Type}
 		}
 		return AppendChange(conn, Change{
 			SubjectKind:  SubjectKindEdge,
@@ -383,7 +375,7 @@ func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType, message string)
 			Actor:        actor,
 			Op:           ChangeOpUnlink,
 			Diff:         buildEdgeDiff(edge, "unlink"),
-			Message:      message,
+			Message:      p.Message,
 			Context:      provenance.CurrentContext(),
 		})
 	})

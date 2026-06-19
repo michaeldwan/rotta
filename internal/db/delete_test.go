@@ -43,7 +43,7 @@ func TestDeleteThingCascade(t *testing.T) {
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, thing.ID, peer.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
-	_, err = CreateComment(conn, CreateParams{Body: "a note"}, []string{thing.ID})
+	_, err = CreateComment(conn, CreateCommentParams{Body: "a note"}, []string{thing.ID})
 	require.NoError(t, err)
 
 	deleted, err := DeleteThing(conn, thing.ID)

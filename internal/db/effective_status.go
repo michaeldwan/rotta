@@ -140,12 +140,7 @@ func attachEffectiveStatusBulk(conn *sqlite.Conn, things []Thing) error {
 		return nil
 	}
 
-	placeholders := make([]string, len(things))
-	args := make([]any, len(things))
-	for i := range things {
-		placeholders[i] = "?"
-		args[i] = things[i].ID
-	}
+	_, placeholders, args := bulkKeys(things)
 	in := strings.Join(placeholders, ", ")
 
 	// Open `blocks` predecessor.

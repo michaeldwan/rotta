@@ -124,9 +124,9 @@ func TestGetOwnAndAncestorComments(t *testing.T) {
 	// Seed provenance the CLI layer would normally stamp, so we can assert the
 	// queries hydrate properties (created_by/session) onto the returned rows.
 	prov := map[string]json.RawMessage{"created_by": json.RawMessage(`"tester"`), "session": json.RawMessage(`"sess1234"`)}
-	planNote, err := CreateComment(conn, CreateParams{Body: "use the 3 test files", Properties: prov}, []string{plan.ID})
+	planNote, err := CreateComment(conn, CreateCommentParams{Body: "use the 3 test files", Properties: prov}, []string{plan.ID})
 	require.NoError(t, err)
-	taskNote, err := CreateComment(conn, CreateParams{Body: "xyz blocks abc", Properties: prov}, []string{task.ID})
+	taskNote, err := CreateComment(conn, CreateCommentParams{Body: "xyz blocks abc", Properties: prov}, []string{task.ID})
 	require.NoError(t, err)
 
 	// Plan: its own comment, no ancestors.
@@ -157,7 +157,7 @@ func TestGetOwnAndAncestorComments(t *testing.T) {
 func TestGetCommentsFloatingExcluded(t *testing.T) {
 	_, conn := connForTest(t)
 	task := mkThing(t, conn, "task")
-	_, err := CreateComment(conn, CreateParams{Body: "a floating process note"}, nil)
+	_, err := CreateComment(conn, CreateCommentParams{Body: "a floating process note"}, nil)
 	require.NoError(t, err)
 
 	own, err := GetOwnComments(conn, task.ID)

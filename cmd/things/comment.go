@@ -81,12 +81,12 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 			targetsUsed = true
 		}
 
-		params := db.CreateParams{Title: line.Title, Body: line.Body, Properties: line.Properties}
-		if err := stampProvenanceScope(&params, prov, resolved, resolveErr); err != nil {
+		tmpParams := db.CreateParams{Title: line.Title, Body: line.Body, Properties: line.Properties}
+		if err := stampProvenanceScope(&tmpParams, prov, resolved, resolveErr); err != nil {
 			return writeLineError(enc, err, raw)
 		}
-
-		thing, err := db.CreateComment(conn, params, lineTargets)
+		commentParams := db.CreateCommentParams{Title: tmpParams.Title, Body: tmpParams.Body, Properties: tmpParams.Properties}
+		thing, err := db.CreateComment(conn, commentParams, lineTargets)
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}

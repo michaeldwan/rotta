@@ -167,7 +167,7 @@ func TestListThingsSearch(t *testing.T) {
 	// addComment sets a non-deleted comment on a thing.
 	addComment := func(conn *sqlite.Conn, thingID, title, body string) {
 		t.Helper()
-		_, err := CreateComment(conn, CreateParams{Title: title, Body: body}, []string{thingID})
+		_, err := CreateComment(conn, CreateCommentParams{Title: title, Body: body}, []string{thingID})
 		require.NoError(t, err)
 	}
 
@@ -248,7 +248,7 @@ func TestListThingsSearch(t *testing.T) {
 		_, conn := connForTest(t)
 		thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Opaque title"})
 		require.NoError(t, err)
-		comment, err := CreateComment(conn, CreateParams{Body: "mentions zebra"}, []string{thing.ID})
+		comment, err := CreateComment(conn, CreateCommentParams{Body: "mentions zebra"}, []string{thing.ID})
 		require.NoError(t, err)
 		require.NoError(t, Exec(conn, "UPDATE comments SET deleted_at = 1735689600000 WHERE id = ?", comment.ID))
 

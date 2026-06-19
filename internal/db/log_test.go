@@ -42,9 +42,9 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 
 	// Two comments homed on the plan — each surfaces once as a note row, sourced
 	// from the comments table (no edges involved).
-	note, err := CreateComment(conn, CreateParams{Body: "observed friction"}, []string{plan.ID})
+	note, err := CreateComment(conn, CreateCommentParams{Body: "observed friction"}, []string{plan.ID})
 	require.NoError(t, err)
-	decision, err := CreateComment(conn, CreateParams{Title: "Decision: chose X", Body: "we picked X"}, []string{plan.ID})
+	decision, err := CreateComment(conn, CreateCommentParams{Title: "Decision: chose X", Body: "we picked X"}, []string{plan.ID})
 	require.NoError(t, err)
 
 	entries, err := GetLog(conn, plan.ID)
@@ -107,7 +107,7 @@ func TestGetLogComesFromCommentHome(t *testing.T) {
 
 	plan, err := CreateThing(conn, CreateParams{Title: "P", Type: ThingTypeWork, Subtype: "plan"})
 	require.NoError(t, err)
-	note, err := CreateComment(conn, CreateParams{Body: "n"}, []string{plan.ID})
+	note, err := CreateComment(conn, CreateCommentParams{Body: "n"}, []string{plan.ID})
 	require.NoError(t, err)
 
 	entries, err := GetLog(conn, plan.ID)

@@ -40,7 +40,7 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
-	candidates, err := db.ListReady(conn, scopeID, projectScope)
+	candidates, err := db.ListReady(conn, db.ListReadyParams{ScopeID: scopeID, Project: projectScope})
 	if err != nil {
 		return err
 	}
