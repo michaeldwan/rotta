@@ -68,18 +68,6 @@ func Paths(paths ...string) Selector {
 	return out
 }
 
-// Includes reports whether the selector requests the given top-level field
-// (or all fields). Used by callers that need to conditionally compute a
-// field — e.g. tree's children, which is structural and not a thing field.
-func (s Selector) Includes(field string) bool {
-	if s.All {
-		return true
-	}
-	return slices.ContainsFunc(s.Paths, func(p []string) bool {
-		return len(p) == 1 && p[0] == field
-	})
-}
-
 // Project copies the selected paths from src into a new map. Missing paths
 // are silently skipped. When s.All is true the input is returned unchanged.
 func (s Selector) Project(src map[string]any) map[string]any {

@@ -14,7 +14,7 @@ import (
 type TreeCmd struct {
 	ID     string `arg:"" help:"Root thing ID or prefix."`
 	Depth  int    `help:"Max depth to walk (0 = unlimited)." default:"0"`
-	Fields string `help:"Comma-separated dotted paths to project, or 'all' for full shape. Default is a compact set."`
+	Fields string `help:"Comma-separated dotted paths to project per node, or 'all' for full shape. Default is a compact set. The children subtree is always rendered regardless of this flag."`
 	projectFlags
 }
 
@@ -53,6 +53,10 @@ func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
 // buildTree walks `child_of` downward from t, projecting each node through
 // sel. children are emitted as an empty array when no children exist (or when
 // the depth cap is hit), to keep the field's presence stable for consumers.
+//
+// children is structural, not a projectable field: sel narrows what each node
+// shows, never whether the tree recurses. The subtree is always walked and
+// attached, regardless of sel.
 func buildTree(conn *sqlite.Conn, t db.Thing, depth, maxDepth int, sel fieldselect.Selector) (map[string]any, error) {
 	m, err := toJSONMap(t)
 	if err != nil {
@@ -60,9 +64,6 @@ func buildTree(conn *sqlite.Conn, t db.Thing, depth, maxDepth int, sel fieldsele
 	}
 	node := sel.Project(m)
 
-	if !sel.Includes("children") {
-		return node, nil
-	}
 	if maxDepth > 0 && depth >= maxDepth {
 		node["children"] = []map[string]any{}
 		return node, nil

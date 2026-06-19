@@ -32,7 +32,9 @@ var thingAllowed = fieldselect.AllowSet{
 
 var (
 	readyAllowed = thingAllowed.With("unblocks")
-	treeAllowed  = thingAllowed.With("children")
+	// tree's --fields narrows per-node fields only; children is structural and
+	// always rendered, so it's deliberately not a selectable field here.
+	treeAllowed = thingAllowed
 
 	// baseDefaults is the compact field set every list-shaped command starts
 	// from. Per-command defaults extend it with their synthetic fields.
@@ -41,7 +43,7 @@ var (
 	baseDefaults  = []string{"id", "title", "status", "type", "subtype", "properties.priority", "properties.area"}
 	listDefaults  = fieldselect.Paths(append(append([]string{}, baseDefaults...), "effective_status")...)
 	readyDefaults = fieldselect.Paths(append(append([]string{}, baseDefaults...), "effective_status", "unblocks")...)
-	treeDefaults  = fieldselect.Paths(append(append([]string{}, baseDefaults...), "children")...)
+	treeDefaults  = fieldselect.Paths(baseDefaults...)
 )
 
 func resolveSelector(flagValue string, allowed fieldselect.AllowSet, def fieldselect.Selector) (fieldselect.Selector, error) {

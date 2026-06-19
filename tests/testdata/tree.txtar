@@ -25,6 +25,25 @@ things tree $PLAN
 stdout '"title":"plan"'
 stdout '"title":"a".*"title":"b".*"title":"c".*"title":"c1"'
 
+# Regression: --fields narrows per-node fields but must NOT flatten the tree.
+# A field list that omits the (former) "children" field still recurses.
+things tree $PLAN --fields id,title
+stdout '"title":"plan"'
+stdout '"title":"a".*"title":"b".*"title":"c".*"title":"c1"'
+stdout '"children":'
+# Narrowed nodes really are narrowed: status is dropped from each node.
+! stdout '"status":'
+
+# "children" is structural, not a selectable field: asking for it errors loudly
+# rather than silently accepting it as a no-op field.
+! things tree $PLAN --fields id,children
+stderr 'unknown field: children'
+
+# --fields all still renders the full recursive tree.
+things tree $PLAN --fields all
+stdout '"title":"c1"'
+stdout '"children":'
+
 # Reorder: bump a's seq to 5000 so it sorts last.
 things update $A --body '{"properties":{"seq":5000}}'
 things tree $PLAN
@@ -44,6 +63,15 @@ stdout '"title":"c"'
 # Depth=2 → includes grandchildren (c1).
 things tree --depth 2 $PLAN
 stdout '"title":"c1"'
+
+# Regression: the depth cap and --fields narrowing must compose. The boundary
+# node (c at depth 1) carries an empty children array — the depth-cap branch now
+# runs for every field set, where it used to be skipped when children wasn't
+# selected — while per-node fields are still narrowed (no status).
+things tree --depth 1 --fields id,title $PLAN
+stdout '"title":"c","children":\[\]'
+! stdout '"title":"c1"'
+! stdout '"status":'
 
 # Regression: unlinking child_of must remove the child from the tree.
 things-id D new --body '{"title":"d","type":"work"}'

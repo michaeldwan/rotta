@@ -166,7 +166,9 @@ Querying:
     (--fields id,title,properties.priority,unblocks); --fields all is the full
     shape. list/ready/tree are compact by default; show defaults to all.
   - tree: --depth N (0=unlimited); refuses a root outside the active project
-    unless --project/--all-projects. ready: --scope <id> narrows to descendants.
+    unless --project/--all-projects. --fields narrows per-node fields only; the
+    children subtree is always rendered, so a field list can't flatten the tree.
+    ready: --scope <id> narrows to descendants.
   - facets: 'things facets' lists declared facets (scope, priority, area);
     'things facets <key>' shows the value distribution plus an unset bucket.
   - schema: 'things schema [<command>]' emits JSON Schema for inputs/outputs.

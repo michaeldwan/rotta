@@ -68,17 +68,19 @@ stdout '"unblocks":0'
 things ready --fields id,title,status,unblocks
 stdout '^\{"id":"[^"]+","title":"[^"]+","status":"planned","unblocks":0\}$'
 
-# tree's children field is structural; it must remain present (as []) even
-# when other fields are filtered out.
-things tree $A --fields id,title,children
+# tree's children subtree is structural and always rendered. --fields narrows
+# per-node fields only, so a field list that omits everything else still keeps
+# children present (as []) and can't flatten the tree.
+things tree $A --fields id,title
 stdout '"id":"'
 stdout '"title":"alpha"'
 stdout '"children":\['
 ! stdout '"status"'
 
-# tree --fields without children strips the subtree entirely.
-things tree $A --fields id,title
-! stdout '"children"'
+# children is not a selectable field: naming it errors loudly rather than being
+# accepted as a no-op.
+! things tree $A --fields id,title,children
+stderr 'unknown field: children'
 
 # show defaults to full shape (it's the inspection command).
 things show $A
