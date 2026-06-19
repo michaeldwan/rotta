@@ -31,4 +31,5 @@ depends = ["binstall"]
 run = """
 bun install --cwd plugins/opencode
 ./bin/things setup all
+command -v pi >/dev/null && pi install -l ./plugins/pi --approve || true
 """

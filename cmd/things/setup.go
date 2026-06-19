@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -20,6 +21,11 @@ type SetupCmd struct {
 // the binary, so the installed copies never go stale. The top-level `skills/`
 // directory is the single source of truth.
 var canonicalSkills = []string{"planning", "working", "triage", "start-project"}
+
+// extraSkills are skills shipped to user harnesses that are NOT thin pointers
+// to `things prime <topic>`. They carry their own procedure and don't require
+// a matching prime topic. Installed alongside canonicalSkills by setup.
+var extraSkills = []string{"execute"}
 
 func (c *SetupCmd) Run() error {
 	switch c.Target {
@@ -216,7 +222,8 @@ func setupOpencode(asJSON bool) error {
 	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
 		return err
 	}
-	for _, name := range canonicalSkills {
+	allSkills := slices.Concat(canonicalSkills, extraSkills)
+	for _, name := range allSkills {
 		target := filepath.Join(assetRoot, "skills", name)
 		if !fileExists(filepath.Join(target, "SKILL.md")) {
 			return fmt.Errorf("skill %q not found at %s", name, target)
@@ -235,7 +242,7 @@ func setupOpencode(asJSON bool) error {
 		})
 	}
 	fmt.Fprintf(os.Stderr, "  symlinked %s -> %s\n", link, source)
-	fmt.Fprintf(os.Stderr, "  installed %d skills into %s\n", len(canonicalSkills), skillsDir)
+	fmt.Fprintf(os.Stderr, "  installed %d skills into %s\n", len(allSkills), skillsDir)
 	fmt.Fprintln(os.Stderr, "  done. Restart opencode to activate.")
 	return nil
 }
