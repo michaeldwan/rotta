@@ -21,9 +21,10 @@ import (
 	"github.com/michaeldwan/things/internal/db"
 )
 
-// uiFS embeds the built frontend. A placeholder index.html is committed so
-// `go build` works before the SolidJS app exists; the Vite build replaces the
-// dist tree.
+// uiFS embeds the built frontend. The dist tree is generated, not committed:
+// the `web-build` mise task runs the Vite build that populates it, and it's a
+// prerequisite of `mise run lint`/`build`/`binstall`/`test`. Build via mise; a
+// bare `go build` without a populated dist fails with "no matching files found".
 //
 //go:embed ui/dist
 var uiFS embed.FS

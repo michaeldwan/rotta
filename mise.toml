@@ -6,10 +6,14 @@ node = "24"
 description = "Build the web dashboard frontend (vite) into the embedded dist tree"
 dir = "internal/web/ui"
 run = """
-# The SolidJS app is scaffolded by a later leaf. Until package.json exists the
-# committed placeholder dist/index.html stands in, so this step no-ops rather
-# than failing the build.
+# Builds the frontend into dist/, the tree the binary embeds. dist/ is not
+# committed, so seed a placeholder first: the build's gen:types step runs
+# `go run ./cmd/things`, which compiles the //go:embed ui/dist and fails if the
+# dir is empty. vite then replaces the placeholder with the real build.
+# A prerequisite of lint/build/binstall/test. No package.json (pre-scaffold) -> no-op.
 if [ -f package.json ]; then
+  mkdir -p dist
+  [ -e dist/index.html ] || echo '<!doctype html><div id="root"></div>' > dist/index.html
   npm install
   npm run build
 else
@@ -35,11 +39,13 @@ depends = ["web-build"]
 run = "go build -o dist/things ./cmd/things"
 
 [tasks.test]
-description = "Run all tests"
+description = "Run all tests (frontend first, so the embedded-SPA test runs)"
+depends = ["web-build"]
 run = "go test ./..."
 
 [tasks.lint]
-description = "Run linters"
+description = "Run linters (frontend first, so the embedded-SPA pkg compiles)"
+depends = ["web-build"]
 run = "go vet ./..."
 
 [tasks.fmt]
@@ -51,7 +57,8 @@ description = "Full check: vet + test"
 depends = ["lint", "test"]
 
 [tasks.binstall]
-description = "Install the things binary to ~/bin"
+description = "Install the things binary to ~/bin (frontend first, then embed into the binary)"
+depends = ["web-build"]
 run = "go build -o ~/bin/things ./cmd/things"
 
 [tasks.dogfood]

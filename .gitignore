@@ -1,7 +1,9 @@
-# Build output (the CLI binary). Anchored to the repo root so it does not also
-# ignore internal/web/ui/dist, whose placeholder index.html must be committed
-# for the go:embed to build before the frontend exists.
+# Build output (the CLI binary).
 /dist/
+
+# Generated frontend build output (vite). Built by the `web-build` mise task
+# before `go build` embeds it; never committed.
+internal/web/ui/dist/
 
 # Go
 *.exe
