@@ -191,9 +191,9 @@ func setupPi(asJSON bool) error {
 		return fmt.Errorf("pi CLI not found. Install it from https://pi.dev")
 	}
 
-	// pi install -l writes to .pi/settings.json in the project root.
-	// It needs an absolute path to the plugin directory so the reference
-	// works regardless of the working directory.
+	// Global install (no -l) writes to the user's pi settings so things is
+	// available across every project, not just this repo. An absolute path to
+	// the plugin directory keeps the reference valid regardless of cwd.
 	repoRoot, err := findRepoAssets()
 	if err != nil {
 		return fmt.Errorf("pi setup requires running from the agent-tasks repo")
@@ -206,8 +206,7 @@ func setupPi(asJSON bool) error {
 	if !asJSON {
 		fmt.Fprintf(os.Stderr, "  installing package from %s\n", pluginDir)
 	}
-	cmd := exec.Command("pi", "install", "-l", pluginDir, "--approve")
-	cmd.Dir = repoRoot
+	cmd := exec.Command("pi", "install", pluginDir, "--approve")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("pi install: %s", strings.TrimSpace(string(out)))
