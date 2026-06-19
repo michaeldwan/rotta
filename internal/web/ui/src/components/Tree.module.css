@@ -1,0 +1,84 @@
+.list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 3px 7rem 1fr 2.5rem 8rem;
+  align-items: baseline;
+  gap: var(--sp-2);
+  padding: 2px var(--sp-3) 2px 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* Fixed-width recency bar; color (not width) carries freshness, GitHub-blame
+ * style. align-self stretches it to the row height so adjacent rows' bars read
+ * as one continuous left rail. */
+.fresh {
+  align-self: stretch;
+  border-radius: 1px;
+}
+.row:hover {
+  background: var(--bg-panel);
+}
+
+.selected {
+  background: var(--bg-selected);
+}
+.selected .titleText {
+  font-weight: 700;
+}
+
+.status {
+  color: var(--status-color, var(--fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-1);
+  overflow: hidden;
+}
+
+.twisty {
+  display: inline-block;
+  width: 1ch;
+  color: var(--fg-dim);
+  flex: 0 0 auto;
+}
+
+.titleText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rollup {
+  color: var(--fg-dim);
+  flex: 0 0 auto;
+}
+
+.priority {
+  color: var(--priority-color, var(--fg-dim));
+  text-align: right;
+}
+
+.area {
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dim {
+  color: var(--fg-dim);
+}
+
+.empty {
+  padding: var(--sp-3);
+  color: var(--fg-dim);
+}

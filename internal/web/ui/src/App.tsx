@@ -1,0 +1,270 @@
+import { createSignal, createMemo, createEffect, onMount, onCleanup, Show, batch } from "solid-js";
+import type { Forest } from "./types.gen";
+import { fetchForest, fetchVersion } from "./api";
+import { flattenForest, type TreeRow } from "./forest";
+import type { FlattenResult } from "./forest";
+import { Tree } from "./components/Tree";
+import { Detail } from "./components/Detail";
+import { HelpOverlay } from "./components/HelpOverlay";
+import styles from "./App.module.css";
+
+// Poll cadence — internal/tui/app.go's pollInterval. A committed change (local or
+// synced) reaches the view within ~500ms.
+const POLL_MS = 500;
+// Redraw cadence so relative timestamps ("2m ago") advance while data is
+// unchanged — internal/tui/app.go's redrawInterval (30s).
+const REDRAW_MS = 30_000;
+
+export function App() {
+  const [forest, setForest] = createSignal<Forest>([]);
+  const [error, setError] = createSignal<string | null>(null);
+  const [loaded, setLoaded] = createSignal(false);
+  // -1 can't equal any real data_version, so the first poll always loads
+  // (app.go's watermark: -1 sentinel).
+  let watermark = -1;
+
+  const [selID, setSelID] = createSignal<string>("");
+  const [collapsed, setCollapsed] = createSignal<Set<string>>(new Set());
+  const [showAll, setShowAll] = createSignal(false);
+  const [query, setQuery] = createSignal("");
+  const [showHelp, setShowHelp] = createSignal(false);
+  // Bumped on the redraw tick to re-evaluate relative-time memos without a reload.
+  const [clock, setClock] = createSignal(0);
+  // The last applied watermark, exposed reactively so the detail pane refetches
+  // the selected thing when the data changes (not only when the selection moves).
+  const [dataVersion, setDataVersion] = createSignal(0);
+
+  const flat = createMemo<FlattenResult>(() =>
+    flattenForest(forest(), { collapsed: collapsed(), showAll: showAll(), query: query() }),
+  );
+  const rows = createMemo<TreeRow[]>(() => flat().rows);
+
+  // selectedRow tracks the selection by ID across reloads; when the selection
+  // falls out of the visible set (filtered out, deleted), it snaps to the first
+  // visible row — TreePanel.snapCursorToVisible.
+  const selectedRow = createMemo<TreeRow | undefined>(() => {
+    const list = rows();
+    const found = list.find((r) => r.thing.id === selID());
+    if (found) return found;
+    return list[0];
+  });
+
+  // Keep selID pinned to a real visible row after every rebuild, so the cursor
+  // never points at a hidden/gone thing (TreePanel.snapCursorToVisible). This is
+  // a side effect — write selID to follow the resolved row — so it's a
+  // createEffect, not a memo.
+  createEffect(() => {
+    const id = selectedRow()?.thing.id ?? "";
+    if (id !== selID()) setSelID(id);
+  });
+
+  function reportError(e: unknown) {
+    setError(e instanceof Error ? e.message : String(e));
+  }
+
+  function load(version: number) {
+    fetchForest()
+      .then((f) => {
+        batch(() => {
+          setForest(f);
+          setLoaded(true);
+          setError(null);
+          // Publish the applied version so the detail pane refetches the selected
+          // thing when its underlying data changed (not only on selection move).
+          setDataVersion(version);
+        });
+      })
+      .catch(reportError);
+  }
+
+  // poll mirrors app.go's refresh: read the watermark, reload the forest only
+  // when it advanced. Selection and scroll survive because the load only swaps
+  // the data — selID and collapsed are independent signals.
+  function poll() {
+    fetchVersion()
+      .then((v) => {
+        if (v === watermark) return;
+        watermark = v;
+        load(v);
+      })
+      .catch(reportError);
+  }
+
+  // toggleCollapsed flips a node's expand state by id — the one mutation the tree
+  // twisty, the `l` key, and collapseOrAscend all route through.
+  function toggleCollapsed(id: string) {
+    const next = new Set(collapsed());
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setCollapsed(next);
+  }
+
+  onMount(() => {
+    poll();
+    const pollTimer = setInterval(poll, POLL_MS);
+    const redrawTimer = setInterval(() => setClock((c) => c + 1), REDRAW_MS);
+    window.addEventListener("keydown", onKeyDown);
+    onCleanup(() => {
+      clearInterval(pollTimer);
+      clearInterval(redrawTimer);
+      window.removeEventListener("keydown", onKeyDown);
+    });
+  });
+
+  // --- selection movement (TreePanel cursor) ---
+  function moveCursor(delta: number) {
+    const list = rows();
+    if (list.length === 0) return;
+    const idx = Math.max(0, list.findIndex((r) => r.thing.id === selID()));
+    const next = Math.min(Math.max(idx + delta, 0), list.length - 1);
+    setSelID(list[next].thing.id);
+  }
+
+  function toggleExpand() {
+    const row = selectedRow();
+    if (!row?.hasChildren) return;
+    toggleCollapsed(row.thing.id);
+  }
+
+  // collapseOrAscend: on an expanded node, collapse it; otherwise move to the
+  // parent (the nearest shallower row above) — tree.go collapseOrAscend.
+  function collapseOrAscend() {
+    const list = rows();
+    const idx = list.findIndex((r) => r.thing.id === selID());
+    if (idx < 0) return;
+    const row = list[idx];
+    if (row.hasChildren && !collapsed().has(row.thing.id)) {
+      toggleCollapsed(row.thing.id);
+      return;
+    }
+    for (let i = idx - 1; i >= 0; i--) {
+      if (list[i].depth < row.depth) {
+        setSelID(list[i].thing.id);
+        return;
+      }
+    }
+  }
+
+  // --- keyboard routing (app.go handleKey + tree.go Update) ---
+  function onKeyDown(e: KeyboardEvent) {
+    // While the help overlay is up, ? and Esc close it and everything else is
+    // swallowed (app.go).
+    if (showHelp()) {
+      if (e.key === "?" || e.key === "Escape") {
+        e.preventDefault();
+        setShowHelp(false);
+      }
+      return;
+    }
+    // While a text input is focused, keystrokes belong to it: Enter commits the
+    // find (blur, keep query), Esc clears, everything else edits the field
+    // natively. Gating on the focused element (not a separate `finding` signal)
+    // keeps the one source of truth the DOM already holds, so nav keys can't fire
+    // against the tree while the user is typing.
+    if (e.target instanceof HTMLInputElement) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        blurFind();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        clearFind();
+      }
+      return;
+    }
+    switch (e.key) {
+      case "j":
+      case "ArrowDown":
+        e.preventDefault();
+        moveCursor(1);
+        break;
+      case "k":
+      case "ArrowUp":
+        e.preventDefault();
+        moveCursor(-1);
+        break;
+      case "l":
+      case "ArrowRight":
+        e.preventDefault();
+        toggleExpand();
+        break;
+      case "h":
+      case "ArrowLeft":
+        e.preventDefault();
+        collapseOrAscend();
+        break;
+      case "a":
+        e.preventDefault();
+        setShowAll((s) => !s);
+        break;
+      case "/":
+        e.preventDefault();
+        focusFind();
+        break;
+      case "?":
+        e.preventDefault();
+        setShowHelp(true);
+        break;
+    }
+  }
+
+  let findInput: HTMLInputElement | undefined;
+  function focusFind() {
+    queueMicrotask(() => findInput?.focus());
+  }
+  function blurFind() {
+    findInput?.blur();
+  }
+  function clearFind() {
+    setQuery("");
+    blurFind();
+  }
+
+  return (
+    <div class={styles.app}>
+      <header class={styles.header}>
+        <span class={styles.brand}>things</span>
+        <div class={styles.filters}>
+          <input
+            ref={findInput}
+            class={styles.find}
+            placeholder="/ fuzzy title…"
+            value={query()}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+          />
+          <label class={styles.toggle}>
+            <input type="checkbox" checked={showAll()} onChange={(e) => setShowAll(e.currentTarget.checked)} />
+            done/canceled
+          </label>
+          <button class={styles.helpBtn} onClick={() => setShowHelp(true)} title="show keys">
+            ?
+          </button>
+        </div>
+        <Show when={error()}>
+          <span class={styles.error}>{error()}</span>
+        </Show>
+      </header>
+      <div class={styles.body}>
+        <section class={styles.treePane}>
+          <div class={styles.paneTitle}>TREE</div>
+          <Tree
+            rows={rows()}
+            selID={selectedRow()?.thing.id ?? ""}
+            freshMin={flat().freshMin}
+            freshMax={flat().freshMax}
+            onSelect={setSelID}
+            onToggle={toggleCollapsed}
+          />
+        </section>
+        <section class={styles.detailPane}>
+          <div class={styles.paneTitle}>DETAIL</div>
+          <Show when={loaded()} fallback={<div class={styles.empty}>loading…</div>}>
+            <Detail id={selectedRow()?.thing.id ?? ""} row={selectedRow()} clock={clock()} version={dataVersion()} />
+          </Show>
+        </section>
+      </div>
+      <Show when={showHelp()}>
+        <HelpOverlay onClose={() => setShowHelp(false)} />
+      </Show>
+    </div>
+  );
+}

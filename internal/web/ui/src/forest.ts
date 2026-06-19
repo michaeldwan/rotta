@@ -1,0 +1,284 @@
+import type { Forest, TreeNode, Thing } from "./types.gen";
+
+// Forest flattening, sorting, and filtering — the web port of internal/tui/tree.go.
+// The TUI is the parity bar: same sort (subtree-max-actionability, then priority,
+// seq, created_at), same default done/canceled root filter, same fuzzy title find,
+// same N/M-done plan rollup.
+
+// Terminal statuses the default filter hides (db.TerminalStatuses()).
+const TERMINAL = new Set(["done", "canceled"]);
+
+// A flattened, currently-visible tree row.
+export interface TreeRow {
+  thing: Thing;
+  depth: number;
+  hasChildren: boolean;
+  expanded: boolean;
+  // Done/total child_of descendants for the plan progress rollup.
+  doneDesc: number;
+  totalDesc: number;
+  // MAX(updated_at) epoch-ms over the row and its whole child_of subtree — every
+  // descendant, regardless of filter/expand state. Drives the freshness heat rail
+  // (tree.go treeRow.lastTouchedMS).
+  lastTouchedMS: number;
+}
+
+// FlattenResult carries the rows plus the freshness span (min/max lastTouchedMS
+// over the visible rows). freshnessLevel lerps a row into [min,max] for its rail
+// glyph — tree.go's computeFreshnessSpan + freshnessLevel.
+export interface FlattenResult {
+  rows: TreeRow[];
+  freshMin: number;
+  freshMax: number;
+}
+
+export interface FlattenOptions {
+  // collapsed ids — a node here renders without its subtree.
+  collapsed: Set<string>;
+  // showAll turns off the default done/canceled root filter (TUI's `a` toggle).
+  showAll: boolean;
+  // query is the fuzzy title filter (TUI's `/` find); empty matches everything.
+  query: string;
+}
+
+// rawProp reads a property's JSON value from the bag. Properties are JSON values
+// (Go's map[string]json.RawMessage), so a value comes through already parsed:
+// a string as a JS string, a number as a JS number.
+function rawProp(thing: Thing, key: string): unknown {
+  const props = thing.properties as Record<string, unknown> | undefined;
+  return props?.[key];
+}
+
+// prop reads a string-valued property. Mirrors tree.go's propString, which is
+// used for the string facets (priority, area). A non-string value reads as "".
+export function prop(thing: Thing, key: string): string {
+  const v = rawProp(thing, key);
+  return typeof v === "string" ? v : "";
+}
+
+// effective returns the status word the row shows: effective_status, falling
+// back to raw status — same as the tree's STATUS column.
+export function effective(thing: Thing): string {
+  return thing.effective_status || thing.status;
+}
+
+function isTerminal(thing: Thing): boolean {
+  return TERMINAL.has(thing.status) || TERMINAL.has(thing.effective_status ?? "");
+}
+
+// fuzzyMatch reports whether query is a case-insensitive subsequence of title —
+// every query char appears in order, not necessarily contiguously (tree.go's
+// fuzzyMatch). An empty query matches everything.
+export function fuzzyMatch(query: string, title: string): boolean {
+  if (!query) return true;
+  const q = query.toLowerCase();
+  const t = title.toLowerCase();
+  let qi = 0;
+  for (const ch of t) {
+    if (qi < q.length && ch === q[qi]) qi++;
+  }
+  return qi === q.length;
+}
+
+// actionabilityRank: 0 active, 1 planned/ready, 2 everything else — lower floats
+// up (tree.go actionabilityRank).
+function actionabilityRank(thing: Thing): number {
+  if (thing.status === "active") return 0;
+  if (thing.status === "planned") return 1;
+  if (thing.effective_status === "ready") return 1;
+  return 2;
+}
+
+// subtreeRank: the minimum actionabilityRank over the node and all descendants,
+// so a group sorts by its most-actionable member (tree.go cachedSubtreeRank).
+function subtreeRank(node: TreeNode, memo: Map<TreeNode, number>): number {
+  const cached = memo.get(node);
+  if (cached !== undefined) return cached;
+  let r = actionabilityRank(node.thing);
+  for (const c of node.children ?? []) r = Math.min(r, subtreeRank(c, memo));
+  memo.set(node, r);
+  return r;
+}
+
+const PRIORITY_RANK: Record<string, number> = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+};
+
+function priorityRank(thing: Thing): number {
+  const p = prop(thing, "priority");
+  return p in PRIORITY_RANK ? PRIORITY_RANK[p] : 4;
+}
+
+// seqRank returns the thing's seq for the asc tiebreak; a missing or
+// unparseable seq sorts last (tree.go seqRank). seq is auto-assigned as a JSON
+// number (db.CreateEdge writes json.RawMessage(strconv.Itoa(...))), so it comes
+// through as a JS number — a string-only read would always miss it and kill the
+// tiebreak. A numeric string is accepted too for robustness.
+function seqRank(thing: Thing): number {
+  const v = rawProp(thing, "seq");
+  const n = typeof v === "number" ? v : Number.parseInt(typeof v === "string" ? v : "", 10);
+  return Number.isNaN(n) ? Number.MAX_SAFE_INTEGER : n;
+}
+
+// sortNodes orders siblings by the tree-aware default sort: subtree-max-
+// actionability, then priority desc, seq asc, created_at asc (tree.go sortNodes).
+function sortNodes(nodes: TreeNode[], memo: Map<TreeNode, number>): TreeNode[] {
+  return [...nodes].sort((a, b) => {
+    return (
+      subtreeRank(a, memo) - subtreeRank(b, memo) ||
+      priorityRank(a.thing) - priorityRank(b.thing) ||
+      seqRank(a.thing) - seqRank(b.thing) ||
+      a.thing.created_at.localeCompare(b.thing.created_at)
+    );
+  });
+}
+
+// nodeVisible builds the find-visibility map: a node is visible when its own
+// title matches the query or any descendant does (tree.go computeVisibleMap).
+function buildVisibleMap(roots: Forest, query: string): Map<TreeNode, boolean> {
+  const visible = new Map<TreeNode, boolean>();
+  const walk = (n: TreeNode): boolean => {
+    let matches = fuzzyMatch(query, n.thing.title);
+    for (const c of n.children ?? []) {
+      if (walk(c)) matches = true;
+    }
+    visible.set(n, matches);
+    return matches;
+  };
+  for (const n of roots) walk(n);
+  return visible;
+}
+
+// touchedMS parses a thing's updated_at into epoch ms for the freshness rollup;
+// an empty or unparseable timestamp folds in as 0 (tree.go touchedMS).
+function touchedMS(thing: Thing): number {
+  const ms = Date.parse(thing.updated_at);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+// Subtree fold result: descendant done/total counts and the MAX updated_at over
+// the node and its whole subtree.
+interface SubtreeFold {
+  done: number;
+  total: number;
+  lastTouchedMS: number;
+}
+
+// subtreeProgress folds a node's child_of descendants — done/total counts and the
+// MAX updated_at (incl. the node itself) — regardless of expand/filter state
+// (tree.go subtreeProgress). Used for collapsed/hidden subtrees that the flatten
+// fold doesn't descend into.
+function subtreeProgress(node: TreeNode): SubtreeFold {
+  let done = 0;
+  let total = 0;
+  let last = touchedMS(node.thing);
+  for (const c of node.children ?? []) {
+    total++;
+    if (c.thing.status === "done") done++;
+    const sub = subtreeProgress(c);
+    done += sub.done;
+    total += sub.total;
+    last = Math.max(last, sub.lastTouchedMS);
+  }
+  return { done, total, lastTouchedMS: last };
+}
+
+// flattenForest turns the nested forest into the ordered, filtered, visible rows
+// the tree renders — the web equivalent of TreePanel.rebuild. The N/M-done plan
+// rollup is folded into this single traversal (tree.go appendNode): each child's
+// counts accumulate inline as the recursion descends, so the rollup costs nothing
+// beyond building the rows. Children that aren't descended into (a collapsed or
+// hidden subtree) are counted with the standalone subtreeProgress walk.
+export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResult {
+  const rows: TreeRow[] = [];
+  const memo = new Map<TreeNode, number>();
+  const visibleMap = opts.query ? buildVisibleMap(forest, opts.query) : null;
+
+  // append emits node's row (and its descendants') and returns node's subtree
+  // fold (done/total counts + MAX updated_at). Counts and freshness cover every
+  // child_of descendant regardless of filter/expand state, so they're unaffected
+  // by what's hidden.
+  const append = (node: TreeNode, depth: number, rootHidden: boolean): SubtreeFold => {
+    const children = node.children ?? [];
+    const hasChildren = children.length > 0;
+    const expanded = hasChildren && !opts.collapsed.has(node.thing.id);
+    const visible = !rootHidden && (visibleMap === null || !!visibleMap.get(node));
+
+    const rowIdx = visible ? rows.length : -1;
+    if (visible) {
+      rows.push({ thing: node.thing, depth, hasChildren, expanded, doneDesc: 0, totalDesc: 0, lastTouchedMS: 0 });
+    }
+
+    const emitChildren = visible && expanded;
+    const ordered = emitChildren ? sortNodes(children, memo) : children;
+    let done = 0;
+    let total = 0;
+    let last = touchedMS(node.thing);
+    for (const c of ordered) {
+      total++;
+      if (c.thing.status === "done") done++;
+      const sub = emitChildren ? append(c, depth + 1, rootHidden) : subtreeProgress(c);
+      done += sub.done;
+      total += sub.total;
+      last = Math.max(last, sub.lastTouchedMS);
+    }
+    if (rowIdx >= 0) {
+      rows[rowIdx].doneDesc = done;
+      rows[rowIdx].totalDesc = total;
+      rows[rowIdx].lastTouchedMS = last;
+    }
+    return { done, total, lastTouchedMS: last };
+  };
+
+  for (const root of sortNodes(forest, memo)) {
+    // The default done/canceled filter is a forest-root gate: a terminal root
+    // (and its whole subtree) is hidden unless showAll or a query is active.
+    const rootHidden = !opts.showAll && !opts.query && isTerminal(root.thing);
+    append(root, 0, rootHidden);
+  }
+
+  // Freshness span over the visible rows; freshnessLevel lerps into it.
+  let freshMin = 0;
+  let freshMax = 0;
+  rows.forEach((r, i) => {
+    if (i === 0) {
+      freshMin = freshMax = r.lastTouchedMS;
+    } else {
+      freshMin = Math.min(freshMin, r.lastTouchedMS);
+      freshMax = Math.max(freshMax, r.lastTouchedMS);
+    }
+  });
+  return { rows, freshMin, freshMax };
+}
+
+// FRESHNESS_LEVELS is the number of steps in the freshness ramp (tree.go
+// freshnessLevels): 0 oldest … 7 newest.
+export const FRESHNESS_LEVELS = 8;
+
+// freshnessLevel maps a row's lastTouchedMS into a 0..7 level by linear
+// interpolation across [freshMin, freshMax]: newest → 7, oldest → 0. A zero span
+// (one row, or all rows sharing a timestamp) renders at the newest level
+// (tree.go freshnessLevel).
+export function freshnessLevel(touched: number, freshMin: number, freshMax: number): number {
+  const last = FRESHNESS_LEVELS - 1;
+  const span = freshMax - freshMin;
+  if (span <= 0) return last;
+  const level = Math.round(((touched - freshMin) / span) * last);
+  return Math.min(Math.max(level, 0), last);
+}
+
+// progressRollup formats a plan's descendant progress as "N/M done" (tree.go).
+export function progressRollup(done: number, total: number): string {
+  return `${done}/${total} done`;
+}
+
+// priorityGlyph condenses a priority word to its P0–P3 token (tree.go), derived
+// from PRIORITY_RANK so the ordering has one source. An unknown value passes
+// through unchanged.
+export function priorityGlyph(value: string): string {
+  const rank = PRIORITY_RANK[value];
+  return rank === undefined ? value : `P${rank}`;
+}

@@ -22,6 +22,10 @@
 # Dependencies
 node_modules/
 
+# Generated frontend TS types — regenerated from `things schema` by the
+# web-build step (scripts/gen-types.mjs); not a durable source artifact.
+internal/web/ui/src/types.gen.ts
+
 # OS
 .DS_Store
 Thumbs.db

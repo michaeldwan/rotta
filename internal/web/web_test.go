@@ -326,5 +326,10 @@ func TestServesEmbeddedSPA(t *testing.T) {
 	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), "things web")
+	// The embedded shell is the built SPA's index.html: the #root mount the app
+	// renders into, plus a module script. Asserting the structure (not a copy
+	// string) keeps the test stable across rebuilds, whose asset hashes change.
+	body := rec.Body.String()
+	assert.Contains(t, body, `<div id="root">`)
+	assert.Contains(t, body, "<script")
 }
