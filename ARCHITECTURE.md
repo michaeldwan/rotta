@@ -3,8 +3,8 @@
 How `things` is built: storage, schema, derivation, the CLI contract, project
 resolution, sync, and config. This is the *mechanics* doc.
 
-- **What `things` is and why** → `README.md` (overview) and `MODEL.md` (the
-  settled model — nouns, status, edges, the cycle). Vocabulary and semantics live
+- **What `things` is and why** → `VISION.md` (why it exists) and `WORKFLOW.md`
+  (the model and the cycle — nouns, status, edges). Vocabulary and semantics live
   there; this doc does not restate them.
 - **Sync design in depth** → `docs/sync.md` is canonical. The section below is a
   summary.
@@ -48,7 +48,7 @@ type, subtype, outcome, conditions, deleted_at, deleted_by
 
 The one work table. `status` is the progression enum
 (`observed → planned → active → submitted → done`, `canceled` as exit). `type`
-is frozen to `work` (the column survives for a future drop; see MODEL.md).
+is frozen to `work` (the column survives for a future drop; see WORKFLOW.md).
 `subtype` is a free-form reading aid with zero system behavior. `outcome` and
 `conditions` carry the spec that gates advancement and verification. Body is
 markdown.
@@ -76,7 +76,7 @@ PRIMARY KEY (source_id, target_id, type)
 ```
 
 Directed relationships. `type` carries semantics (including whether context
-inherits across the edge — see MODEL.md "Edges" for the set and meanings);
+inherits across the edge — see WORKFLOW.md for the set and meanings);
 `reason` is an informational annotation, never read for semantics.
 
 ### `comments`
@@ -141,8 +141,7 @@ time, not stored.
 raw status, its edges, and its children — `ready`, `blocked`, `done_eligible`,
 `addressed`, or a pass-through of the raw status. It is the single source of
 "what state is this really in"; nothing re-derives pickability from `status`
-directly. (Full rules: AGENTS.md "Working from a ticket"; MODEL.md "ready is a
-query.")
+directly. (Full rules: WORKFLOW.md.)
 
 **Context inheritance** is the core primitive. A "plan" is not a type — it is any
 work with `child_of` children. An agent on a leaf sees every ancestor's body and

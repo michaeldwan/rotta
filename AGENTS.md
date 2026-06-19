@@ -3,11 +3,11 @@
 ## What this is
 
 A structured, queryable, syncable task system for agents and humans.
-See `ARCHITECTURE.md` for the full design and `MODEL.md` for the settled model. A `things` row is always `work` (the compiled top-level `type` is `work`-only); behavior comes from status and edges, not type. A comment is the other noun, but it is *not* a `things` row — it lives in the standalone `comments` table with one home (`thing_id`), captured via `things comment`. A plan is just `work` with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
+See `VISION.md` for why `things` exists, `WORKFLOW.md` for the model and the cycle, and `ARCHITECTURE.md` for the full design. A `things` row is always `work` (the compiled top-level `type` is `work`-only); behavior comes from status and edges, not type. A comment is the other noun, but it is *not* a `things` row — it lives in the standalone `comments` table with one home (`thing_id`), captured via `things comment`. A plan is just `work` with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
 
 ## The DB is a scratchpad, not an archive
 
-`things` holds *active* work. Source, docs (`MODEL.md`, `ARCHITECTURE.md`, `docs/`), and `git log` are the durable record. Terminal (`done`/`canceled`) records are purgeable — if a closed ticket holds rationale with no other home, promote it to a doc, then delete. A decision worth remembering lives in a doc, not as a canceled ticket you have to `--filter` for.
+`things` holds *active* work. Source, docs (`VISION.md`, `WORKFLOW.md`, `ARCHITECTURE.md`, `docs/`), and `git log` are the durable record. Terminal (`done`/`canceled`) records are purgeable — if a closed ticket holds rationale with no other home, promote it to a doc, then delete. A decision worth remembering lives in a doc, not as a canceled ticket you have to `--filter` for.
 
 ## Tooling
 
@@ -50,7 +50,9 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 `things prime` — and `things prime <topic>` (planning · working · verifying ·
 triage · start-project) — is the canonical, always-current guide to using the
 tool: commands, the model, `effective_status`, the gates, `ready`, `log`. It's
-generated from the code, so it can't drift. If usage guidance is missing or
+generated from the code, so it can't drift, and it's installed into other
+projects' harnesses — so it stays self-contained: never point `prime` at this
+repo's docs, only at the tool's own output. If usage guidance is missing or
 wrong, fix `prime`.
 
 ## Changing the tool

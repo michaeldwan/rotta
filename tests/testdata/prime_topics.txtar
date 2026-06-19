@@ -12,7 +12,8 @@ stdout 'PLANNING'
 stdout 'things apply'
 stdout 'SETTLED-SURFACE CHECK'
 stdout 'SIBLING-FIELD CHECK'
-# Topics name the model doc as MODEL.md, never the pre-rename POSITION.md.
+# prime must never name this repo's docs — it ships into other projects where
+# those files don't exist. POSITION.md/MODEL.md were the (now-removed) model doc.
 ! stdout 'POSITION.md'
 
 things prime working
@@ -35,7 +36,9 @@ stdout 'DRAIN COMMENTS'
 things prime start-project
 stdout 'START-PROJECT'
 stdout 'THINGS_PROJECT'
-stdout 'MODEL.md'
+# prime is self-contained; it must not point at this repo's docs.
+! stdout 'MODEL.md'
+! stdout 'docs/sync.md'
 
 # Retired vocabulary must not surface in any topic text.
 ! stdout 'commentary'
