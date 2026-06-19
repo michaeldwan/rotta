@@ -16,7 +16,7 @@ func mkPlan(t *testing.T, conn *sqlite.Conn, title, body string) Thing {
 	// planned|active). Tests wanting a non-actionable container create an
 	// observed plan directly.
 	thing, err := CreateThing(conn, CreateParams{
-		Type:    ThingTypeWork,
+		Type:    string(ThingTypeWork),
 		Title:   title,
 		Body:    body,
 		Status:  "planned",

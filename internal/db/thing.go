@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 	"time"
 
@@ -160,7 +159,7 @@ func ParseMS(s string) (int64, error) {
 // rejected — the top-level field is canonical.
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if p.Type == "" {
-		p.Type = ThingTypeWork
+		p.Type = string(ThingTypeWork)
 	}
 	return createThing(conn, p)
 }
@@ -332,7 +331,7 @@ const searchTermArgs = 6
 // (non-terminal) set — everything still in flight, excluding done/canceled.
 func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	if len(p.Status) == 0 {
-		p.Status = slices.Clone(liveStatuses)
+		p.Status = statusStrings(liveStatuses)
 	}
 
 	for _, s := range p.Status {

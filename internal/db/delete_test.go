@@ -29,14 +29,14 @@ func TestDeleteThingCascade(t *testing.T) {
 	// peer it points at — so it is the target of one edge and the source of
 	// another.
 	thing, err := CreateThing(conn, CreateParams{
-		Type:       ThingTypeWork,
+		Type:       string(ThingTypeWork),
 		Title:      "delete me",
 		Properties: map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)},
 	})
 	require.NoError(t, err)
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child"})
+	child, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "child"})
 	require.NoError(t, err)
-	peer, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "peer"})
+	peer, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "peer"})
 	require.NoError(t, err)
 
 	_, err = CreateEdge(conn, child.ID, thing.ID, CreateEdgeParams{Type: "child_of"})
@@ -78,9 +78,9 @@ func TestDeleteThingCascade(t *testing.T) {
 func TestDeleteClearsIncidentEdgeHistoryFromSurvivingNeighbor(t *testing.T) {
 	_, conn := connForTest(t)
 
-	parent, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "parent"})
+	parent, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "parent"})
 	require.NoError(t, err)
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child"})
+	child, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "child"})
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
@@ -116,7 +116,7 @@ func TestDeleteThingIsAtomic(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing, err := CreateThing(conn, CreateParams{
-		Type:       ThingTypeWork,
+		Type:       string(ThingTypeWork),
 		Title:      "atomic",
 		Properties: map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)},
 	})
@@ -149,7 +149,7 @@ func TestDeleteThingNotFound(t *testing.T) {
 func TestDeleteThingAlreadyDeleted(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "twice"})
+	thing, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "twice"})
 	require.NoError(t, err)
 	_, err = DeleteThing(conn, thing.ID)
 	require.NoError(t, err)

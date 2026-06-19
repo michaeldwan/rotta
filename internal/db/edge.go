@@ -90,22 +90,22 @@ const seqOrderBy = `
 // effective_status.go); closing the container never closes contributors. Like
 // addresses, it's a direct backlink — not cycle-checked, since the rollup never
 // walks transitively.
-var validEdgeTypes = []string{"child_of", "contributes_to", "blocks", "duplicate_of", "supersedes", "relates_to", "addresses"}
+var validEdgeTypes = []EdgeType{EdgeTypeChildOf, EdgeTypeContributesTo, EdgeTypeBlocks, EdgeTypeDuplicateOf, EdgeTypeSupersedes, EdgeTypeRelatesTo, EdgeTypeAddresses}
 
-var validEdgeTypesMsg = oxfordOr(validEdgeTypes)
+var validEdgeTypesMsg = oxfordOr(edgeTypeStrings(validEdgeTypes))
 
 // edgeInverseNames maps an edge type to its incoming-direction view name.
 // Outgoing edges are surfaced under their type name; the incoming view on the
 // target uses the inverse name when one is defined, else the type name.
 // Other edge types (child_of, blocks, etc.) surface the type name in both
 // directions today.
-var edgeInverseNames = map[string]string{
-	"addresses":      "addressed_by",
-	"contributes_to": "contributors",
+var edgeInverseNames = map[EdgeType]string{
+	EdgeTypeAddresses:     "addressed_by",
+	EdgeTypeContributesTo: "contributors",
 }
 
 func incomingName(edgeType string) string {
-	if name, ok := edgeInverseNames[edgeType]; ok {
+	if name, ok := edgeInverseNames[EdgeType(edgeType)]; ok {
 		return name
 	}
 	return edgeType
@@ -115,7 +115,7 @@ func incomingName(edgeType string) string {
 // For child_of and blocks, rejects edges that would create a cycle, and
 // (for child_of) auto-assigns a `seq` property on the source if absent.
 func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams) (Edge, error) {
-	if !slices.Contains(validEdgeTypes, p.Type) {
+	if !slices.Contains(validEdgeTypes, EdgeType(p.Type)) {
 		return Edge{}, &ValidationError{
 			Field:   "type",
 			Message: fmt.Sprintf("invalid value %q (must be %s)", p.Type, validEdgeTypesMsg),

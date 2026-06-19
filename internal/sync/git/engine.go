@@ -190,7 +190,7 @@ func (e *Engine) Push(ctx context.Context, s *engine.Snapshot) error {
 	}
 	defer src.Close()
 
-	files, err := Export(ctx, src, e.actor, time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
+	files, err := Export(ctx, src)
 	if err != nil {
 		return fmt.Errorf("push: export: %w", err)
 	}

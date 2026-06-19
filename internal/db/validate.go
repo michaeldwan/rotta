@@ -21,14 +21,14 @@ import (
 //	            confirmation.
 //	done      — confirmer accepts. Terminal, requires a message.
 //	canceled  — closed without landing. Terminal, requires a message.
-var validStatuses = []string{"observed", "planned", "active", "submitted", "done", "canceled"}
+var validStatuses = []Status{StatusObserved, StatusPlanned, StatusActive, StatusSubmitted, StatusDone, StatusCanceled}
 
-var validStatusesMsg = oxfordOr(validStatuses)
+var validStatusesMsg = oxfordOr(statusStrings(validStatuses))
 
 // liveStatuses is the non-terminal subset — work still in flight. It's the
 // default filter for `list` (the closest analog to the old open-only default,
 // ported to the new enum).
-var liveStatuses = []string{"observed", "planned", "active", "submitted"}
+var liveStatuses = []Status{StatusObserved, StatusPlanned, StatusActive, StatusSubmitted}
 
 // statusesRequiringOutcome are the post-`observed` states. A thing may not
 // enter any of them without a non-empty outcome: outcome is the planned-gate's
@@ -36,9 +36,11 @@ var liveStatuses = []string{"observed", "planned", "active", "submitted"}
 // outcome-less work into `ready` by jumping observed → active directly. Recorded
 // as a design call on the status-progression ticket (gate scope: planned +
 // active + submitted, not planned-only).
-var statusesRequiringOutcome = []string{"planned", "active", "submitted"}
+var statusesRequiringOutcome = []Status{StatusPlanned, StatusActive, StatusSubmitted}
 
-func requiresOutcome(status string) bool { return slices.Contains(statusesRequiringOutcome, status) }
+func requiresOutcome(status string) bool {
+	return slices.Contains(statusesRequiringOutcome, Status(status))
+}
 
 // validateOutcomeGate enforces "outcome required to advance past observed": a
 // thing may not rest in a post-observed status without a non-empty outcome.
@@ -58,9 +60,9 @@ func validateOutcomeGate(status, outcome string) error {
 // terminalStatuses require a message on the operation landing the thing
 // there. done means landed; canceled means closed without landing. Both
 // are provenance-critical transitions.
-var terminalStatuses = []string{"done", "canceled"}
+var terminalStatuses = []Status{StatusDone, StatusCanceled}
 
-func isTerminalStatus(s string) bool { return slices.Contains(terminalStatuses, s) }
+func isTerminalStatus(s string) bool { return slices.Contains(terminalStatuses, Status(s)) }
 
 // validateTerminalMessage enforces "message required when a thing is being
 // landed at a terminal value." Every thing is now work; a terminal landing
@@ -82,7 +84,7 @@ func validateTerminalMessage(status, message string) error {
 }
 
 func validateStatus(s string) error {
-	if !slices.Contains(validStatuses, s) {
+	if !slices.Contains(validStatuses, Status(s)) {
 		return &ValidationError{
 			Field:   "status",
 			Message: fmt.Sprintf("invalid value %q (must be %s)", s, validStatusesMsg),
@@ -97,14 +99,10 @@ func validateStatus(s string) error {
 // rather than dropped, to avoid a things-table rebuild + wire/codec churn
 // entangled with the separate sync-decoupling work (01ks0cyvg); fully dropping
 // it is a fast-follow gated on that.
-const (
-	ThingTypeWork = "work"
-)
-
-var validThingTypes = []string{ThingTypeWork}
+var validThingTypes = []ThingType{ThingTypeWork}
 
 // validThingTypesMsg renders the enum for error messages with an Oxford "or".
-var validThingTypesMsg = oxfordOr(validThingTypes)
+var validThingTypesMsg = oxfordOr(thingTypeStrings(validThingTypes))
 
 // legacyThingTypes are the pre-collapse type values. They're rejected with a
 // migration hint rather than the generic "invalid value" message so an agent
@@ -117,7 +115,7 @@ var legacyTypeMigration = map[string]string{
 }
 
 func validateType(s string) error {
-	if slices.Contains(validThingTypes, s) {
+	if slices.Contains(validThingTypes, ThingType(s)) {
 		return nil
 	}
 	if s == "comment" {

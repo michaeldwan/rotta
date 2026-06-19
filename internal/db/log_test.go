@@ -25,7 +25,7 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 	_, conn := connForTest(t)
 
 	// Target plan (work with children).
-	plan, err := CreateThing(conn, CreateParams{Title: "Plan", Type: ThingTypeWork, Subtype: "plan"})
+	plan, err := CreateThing(conn, CreateParams{Title: "Plan", Type: string(ThingTypeWork), Subtype: "plan"})
 	require.NoError(t, err)
 
 	// Title update on the plan — second change on the thing itself.
@@ -35,7 +35,7 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 
 	// Linked child work (non-comment) — surfaces only as edge change rows, never
 	// as a note row.
-	task, err := CreateThing(conn, CreateParams{Title: "task", Type: ThingTypeWork})
+	task, err := CreateThing(conn, CreateParams{Title: "task", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, task.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
@@ -105,7 +105,7 @@ func TestGetLogMergeAndOrder(t *testing.T) {
 func TestGetLogComesFromCommentHome(t *testing.T) {
 	_, conn := connForTest(t)
 
-	plan, err := CreateThing(conn, CreateParams{Title: "P", Type: ThingTypeWork, Subtype: "plan"})
+	plan, err := CreateThing(conn, CreateParams{Title: "P", Type: string(ThingTypeWork), Subtype: "plan"})
 	require.NoError(t, err)
 	note, err := CreateComment(conn, CreateCommentParams{Body: "n"}, []string{plan.ID})
 	require.NoError(t, err)

@@ -15,7 +15,7 @@ func TestCreateThingAutoChange(t *testing.T) {
 	thing, err := CreateThing(conn, CreateParams{
 		Title:      "X",
 		Body:       "hello",
-		Type:       ThingTypeWork,
+		Type:       string(ThingTypeWork),
 		Properties: map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)},
 		Message:    "spawned",
 	})
@@ -54,7 +54,7 @@ func TestCreateThingAutoChange(t *testing.T) {
 func TestUpdateThingAutoChange(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: ThingTypeWork})
+	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
 
 	status := "active"
@@ -92,7 +92,7 @@ func TestUpdateThingAutoChange(t *testing.T) {
 func TestUpdateFieldsOnlyDiff(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: ThingTypeWork})
+	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
 
 	status := "active"
@@ -111,7 +111,7 @@ func TestUpdateFieldsOnlyDiff(t *testing.T) {
 func TestUpdatePropertiesOnlyDiff(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: ThingTypeWork})
+	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
 
 	_, err = UpdateThing(conn, thing.ID, UpdateParams{
@@ -130,7 +130,7 @@ func TestUpdatePropertiesOnlyDiff(t *testing.T) {
 func TestUpdateNoOpEmitsEmptyDiff(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: ThingTypeWork})
+	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
 
 	sameTitle := "X"
@@ -145,7 +145,7 @@ func TestUpdateNoOpEmitsEmptyDiff(t *testing.T) {
 func TestUpdateDeleteAbsentPropertyIsNoOpDiff(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: ThingTypeWork})
+	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
 
 	_, err = UpdateThing(conn, thing.ID, UpdateParams{
@@ -165,7 +165,7 @@ func TestUpdateThingDeletePropertyDiff(t *testing.T) {
 
 	thing, err := CreateThing(conn, CreateParams{
 		Title:      "X",
-		Type:       ThingTypeWork,
+		Type:       string(ThingTypeWork),
 		Properties: map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)},
 	})
 	require.NoError(t, err)
@@ -191,9 +191,9 @@ func TestUpdateThingDeletePropertyDiff(t *testing.T) {
 func TestCreateEdgeAutoChange(t *testing.T) {
 	_, conn := connForTest(t)
 
-	a, err := CreateThing(conn, CreateParams{Title: "A", Type: ThingTypeWork})
+	a, err := CreateThing(conn, CreateParams{Title: "A", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
-	b, err := CreateThing(conn, CreateParams{Title: "B", Type: ThingTypeWork})
+	b, err := CreateThing(conn, CreateParams{Title: "B", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
 
 	_, err = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "child_of", Message: "linking"})
@@ -219,9 +219,9 @@ func TestCreateEdgeAutoChange(t *testing.T) {
 func TestDeleteEdgeAutoChange(t *testing.T) {
 	_, conn := connForTest(t)
 
-	a, err := CreateThing(conn, CreateParams{Title: "A", Type: ThingTypeWork})
+	a, err := CreateThing(conn, CreateParams{Title: "A", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
-	b, err := CreateThing(conn, CreateParams{Title: "B", Type: ThingTypeWork})
+	b, err := CreateThing(conn, CreateParams{Title: "B", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
 
 	_, err = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks", Reason: "because"})
@@ -253,7 +253,7 @@ func TestDeleteEdgeAutoChange(t *testing.T) {
 func TestFailedUpdateValidationWritesNoChange(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: ThingTypeWork})
+	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
 
 	bad := "definitely-not-valid"
@@ -271,9 +271,9 @@ func TestFailedUpdateValidationWritesNoChange(t *testing.T) {
 func TestCycleEdgeRollsBackChangeRow(t *testing.T) {
 	_, conn := connForTest(t)
 
-	a, err := CreateThing(conn, CreateParams{Title: "A", Type: ThingTypeWork})
+	a, err := CreateThing(conn, CreateParams{Title: "A", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
-	b, err := CreateThing(conn, CreateParams{Title: "B", Type: ThingTypeWork})
+	b, err := CreateThing(conn, CreateParams{Title: "B", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
 
 	_, err = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
@@ -292,9 +292,9 @@ func TestCycleEdgeRollsBackChangeRow(t *testing.T) {
 func TestFailedEdgeWritesNoChange(t *testing.T) {
 	_, conn := connForTest(t)
 
-	a, err := CreateThing(conn, CreateParams{Title: "A", Type: ThingTypeWork})
+	a, err := CreateThing(conn, CreateParams{Title: "A", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
-	b, err := CreateThing(conn, CreateParams{Title: "B", Type: ThingTypeWork})
+	b, err := CreateThing(conn, CreateParams{Title: "B", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
 
 	_, err = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "child_of"})
@@ -312,7 +312,7 @@ func TestFailedEdgeWritesNoChange(t *testing.T) {
 func TestChangeContextPopulated(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: ThingTypeWork})
+	thing, err := CreateThing(conn, CreateParams{Title: "X", Type: string(ThingTypeWork)})
 	require.NoError(t, err)
 
 	changes, err := GetChangesForThing(conn, thing.ID)

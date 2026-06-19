@@ -16,7 +16,7 @@ func readyThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	status := "planned"
 	outcome := "ship it"
 	thing, err := CreateThing(conn, CreateParams{
-		Type:    ThingTypeWork,
+		Type:    string(ThingTypeWork),
 		Title:   title,
 		Status:  status,
 		Outcome: outcome,
@@ -48,9 +48,9 @@ func TestGetThingByPrefixSkipsTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
 	// Two things sharing a prefix; deleting one makes the other uniquely
 	// resolvable by that shared prefix.
-	a, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "a"})
+	a, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "a"})
 	require.NoError(t, err)
-	b, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "b"})
+	b, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "b"})
 	require.NoError(t, err)
 
 	// They share the ULID time prefix; the first 6 chars match. Before delete
@@ -107,7 +107,7 @@ func TestListThingsExcludesTombstoned(t *testing.T) {
 
 func TestListThingsPropertyFilterExcludesTombstonedValue(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "keep"})
+	thing, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "keep"})
 	require.NoError(t, err)
 	require.NoError(t, SetProperty(conn, thing.ID, "junk", json.RawMessage(`"here"`)))
 
@@ -228,13 +228,13 @@ func TestFacetDistributionExcludesTombstoned(t *testing.T) {
 	require.NoError(t, DeclareFacet(conn, Facet{Key: "area", MultiValue: false}))
 
 	_, err := CreateThing(conn, CreateParams{
-		Type:       ThingTypeWork,
+		Type:       string(ThingTypeWork),
 		Title:      "keep",
 		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"db"`)},
 	})
 	require.NoError(t, err)
 	drop, err := CreateThing(conn, CreateParams{
-		Type:       ThingTypeWork,
+		Type:       string(ThingTypeWork),
 		Title:      "drop",
 		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"db"`)},
 	})

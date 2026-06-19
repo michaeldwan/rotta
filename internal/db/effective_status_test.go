@@ -14,7 +14,7 @@ import (
 func mkReady(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
 	th, err := CreateThing(conn, CreateParams{
-		Type: ThingTypeWork, Title: title, Body: "x", Status: "planned", Outcome: "o",
+		Type: string(ThingTypeWork), Title: title, Body: "x", Status: "planned", Outcome: "o",
 	})
 	require.NoError(t, err)
 	return th
@@ -48,9 +48,9 @@ func TestEffectiveStatus_ObservedMirrors(t *testing.T) {
 	// emptiness no longer drives a derived state.
 	_, conn := connForTest(t)
 
-	noBody, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "no body"})
+	noBody, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "no body"})
 	require.NoError(t, err)
-	withBody, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "with body", Body: "real body"})
+	withBody, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "with body", Body: "real body"})
 	require.NoError(t, err)
 
 	for _, id := range []string{noBody.ID, withBody.ID} {
@@ -96,11 +96,11 @@ func TestEffectiveStatus_AddressesEdgeDoesNotBlock(t *testing.T) {
 	_, conn := connForTest(t)
 
 	motivation, err := CreateThing(conn, CreateParams{
-		Type: ThingTypeWork, Title: "motivation", Body: "x", Status: "planned", Outcome: "o",
+		Type: string(ThingTypeWork), Title: "motivation", Body: "x", Status: "planned", Outcome: "o",
 	})
 	require.NoError(t, err)
 	plan, err := CreateThing(conn, CreateParams{
-		Type: ThingTypeWork, Title: "plan", Body: "x", Status: "planned", Outcome: "o",
+		Type: string(ThingTypeWork), Title: "plan", Body: "x", Status: "planned", Outcome: "o",
 	})
 	require.NoError(t, err)
 
@@ -124,7 +124,7 @@ func TestEffectiveStatus_MirrorsTerminalStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing, err := CreateThing(conn, CreateParams{
-		Type: ThingTypeWork, Title: "done thing", Body: "x", Status: "done", Message: "shipped",
+		Type: string(ThingTypeWork), Title: "done thing", Body: "x", Status: "done", Message: "shipped",
 	})
 	require.NoError(t, err)
 
@@ -154,7 +154,7 @@ func TestEffectiveStatus_ListPopulates(t *testing.T) {
 	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
-	observed, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "no outcome"})
+	observed, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "no outcome"})
 	require.NoError(t, err)
 
 	things, err := ListThings(conn, ListParams{})
@@ -174,7 +174,7 @@ func TestEffectiveStatus_ListPopulates(t *testing.T) {
 // through until its addressing work lands.
 func mkEvidence(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
-	th, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Body: "x"})
+	th, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: title, Body: "x"})
 	require.NoError(t, err)
 	return th
 }
@@ -359,7 +359,7 @@ func TestEffectiveStatus_MirrorsCanceled(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing, err := CreateThing(conn, CreateParams{
-		Type: ThingTypeWork, Title: "abandoned", Body: "x", Status: "canceled", Message: "no longer needed",
+		Type: string(ThingTypeWork), Title: "abandoned", Body: "x", Status: "canceled", Message: "no longer needed",
 	})
 	require.NoError(t, err)
 
