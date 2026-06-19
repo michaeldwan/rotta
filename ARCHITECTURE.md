@@ -163,8 +163,8 @@ keep outcome-less work out of `ready` and force a reason onto every close.
 
 - **All commands emit JSON to stdout, errors as JSON to stderr.** The lone
   exception is `prime`, which emits plain text intended as agent system-prompt
-  material. `tui` is a human-only read-only terminal UI and is absent from
-  `prime`.
+  material. `tui` (read-only terminal UI) and `web` (browser dashboard) are
+  human-only and absent from `prime`.
 - **Mutations** (`new`, `comment`, `update`, `link`, `unlink`, `apply`) take a
   JSON payload via `--body`, whose source is one of: inline literal, `@file`, or
   `@-` (stdin). stdin is read only when named explicitly — a
@@ -187,7 +187,7 @@ keep outcome-less work out of `ready` and force a reason onto every close.
 
 Commands: `new`, `show`, `list`, `update`, `link`, `unlink`, `apply`, `comment`,
 `tree`, `ready`, `log`, `facets`, `schema`, `prime`, `sync`, `setup`, `version`
-(plus human-only `tui`).
+(plus human-only `tui` and `web`).
 
 ---
 

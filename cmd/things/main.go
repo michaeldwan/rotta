@@ -35,6 +35,7 @@ type CLI struct {
 	Facets  FacetsCmd  `cmd:"" help:"Show declared facets, or the value distribution for one."`
 	Schema  SchemaCmd  `cmd:"" help:"Print JSON Schema for command inputs and outputs."`
 	Tui     TuiCmd     `cmd:"" help:"Launch the read-only terminal UI."`
+	Web     WebCmd     `cmd:"" help:"Launch the browser dashboard (read-only JSON API + embedded SPA)."`
 	Prime   PrimeCmd   `cmd:"" help:"Print session-stable context for an agent."`
 	Setup   SetupCmd   `cmd:"" help:"Install plugins that wire things into agent tools."`
 	Sync    SyncCmd    `cmd:"" help:"Sync the local DB against a configured remote."`

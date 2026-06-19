@@ -1,8 +1,37 @@
 [tools]
 go = "1.26"
+node = "24"
+
+[tasks.web-build]
+description = "Build the web dashboard frontend (vite) into the embedded dist tree"
+dir = "internal/web/ui"
+run = """
+# The SolidJS app is scaffolded by a later leaf. Until package.json exists the
+# committed placeholder dist/index.html stands in, so this step no-ops rather
+# than failing the build.
+if [ -f package.json ]; then
+  npm install
+  npm run build
+else
+  echo "internal/web/ui: no package.json yet, using placeholder dist"
+fi
+"""
+
+[tasks.web-dev]
+description = "Run the vite dev server (proxies /api to a running `things web`)"
+dir = "internal/web/ui"
+run = """
+if [ ! -f package.json ]; then
+  echo "internal/web/ui: no package.json yet — scaffold the frontend first" >&2
+  exit 1
+fi
+npm install
+npm run dev
+"""
 
 [tasks.build]
-description = "Build the things CLI"
+description = "Build the things CLI (frontend first, then embed into the binary)"
+depends = ["web-build"]
 run = "go build -o dist/things ./cmd/things"
 
 [tasks.test]
