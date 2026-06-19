@@ -118,12 +118,6 @@ Related: `01krjgbzn` (input ergonomics), `01krjfjex` (compound operations), `01k
 
 ---
 
-## 2026-05-15 — Structured errors uncovered a real system design question
-
-**Win.** Implementing structured errors forced a decision: where do error types live? Starting in `internal/db/` was the path of least resistance, but user correctly called out that errors are a system-wide contract, not a DB concern. Moved to `internal/thingserr/` with type aliases in `internal/db/` for backward compatibility. The ticket didn't specify this — the conversation surfaced a better design than the spec alone would have produced. `things show` gave enough context (plan body, sibling context) for me to understand the scope without re-reading the plan file.
-
----
-
 ## 2026-05-15 — Test restructure was triggered by the change, not planned
 
 **Feature want.** The test split (per-command happy/error files) was the right move, but nothing in `things` helped me realize it was needed or track it as a sub-task. The ticket said "structured errors" — the test restructure was emergent scope that I noticed mid-implementation. A "checklist within a ticket" or sub-task primitive would have let me capture "restructure tests" as a tracked sub-step the moment I noticed it, rather than just doing it and hoping I don't forget.
@@ -557,18 +551,6 @@ Related: `01krvgv4z2mg` (--fields), `4a21104` / `cbcac4d` (filter rename + --fie
 
 ---
 
-## 2026-05-18 — bug ticket scope was the symptom; /simplify found the bug class
-
-**New use.** Picked up `01krvh3n…` ("tree shows stale children after unlink") and wrote red tests for two queries — `GetChildren` and `ListRootThings` — both missing `AND deleted_at IS NULL`. Fixed, green, shipped. Then `/simplify` with go skills loaded launched three review subagents in parallel; the code-reuse agent immediately grepped `FROM edges`/`JOIN edges` across the whole `internal/db/` tree and surfaced **9 more call sites with the same bug** in `wouldCycle`, `assignSeqIfAbsent`, all 5 CTEs in `ready.go`, and `WalkPlanAncestors` + `GetSiblings` in `inherit.go`. Two-character fix per site, all real bugs (unlinked blockers still gating readiness, unlinked plan parents still inheriting context, etc.).
-
-The interesting thing for `things`: the original ticket's title and proposed scope was tree-only, and I dutifully closed it after fixing the two queries the symptom pointed at. The bug *class* — "every edge query that doesn't filter `deleted_at IS NULL` is broken the same way" — was outside the ticket's framing. Review caught it; the ticket structure didn't prompt me to ask "where else?" before declaring done.
-
-Not sure there's a clean ticket-shape fix here. A `## Audit checklist` convention on bug reports would help ("when fixing, also check: X, Y, Z") but that puts the burden on the original reporter to predict the blast radius, which is exactly what they often can't do — that's why the bug was filed in the first place. More promising: this is an argument for **routine post-implementation `/simplify` runs** as part of the close-the-bug ritual, not as an optional polish step. The cost was three subagents in parallel and ~30s of my time; the catch was 9 latent bugs. Pattern worth adopting: **bug fix → tests green → simplify before marking done**, especially when the fix is a one-line SQL/predicate change that has the shape of "this might exist elsewhere."
-
-Related: `01krvh3n41n83dzj0yww1209ch` (closed), `01krxpxxcah5dph1s49n6t5wa2` (index follow-up filed from review).
-
----
-
 ## 2026-05-18 — Ticket asked for tests that mostly already existed; reading first saved the day
 
 **New use.** Picked up `01krrsgmsvy88v7k3qgpn05gra` ("Sync test coverage gaps: same-ms LWW, push-rejected retry, merge stats"). Body proposed three new txtar scripts. Before writing any of them I read `internal/db/merge_test.go` and `internal/sync/git/engine_test.go` — and the existing coverage was substantial: `TestMergeTieActorBreak` already had same-ms for things, `TestMergeStatsCoverAllOutcomes` partly covered stats, `TestEnginePushRejectsNonFastForward` exercised the engine-layer retry. The actual gap was narrower: properties + edges variants of the tiebreak, a comprehensive 3-table × 4-outcome stats test, and the CLI-wrapper retry path (which needs a pause-between-pull-and-push test hook). Scoped to Go unit tests, filed a follow-up for the test-hook work, status-blocked the original, shipped in ~111 lines.
@@ -927,23 +909,6 @@ Related: [[--scope-win]] (the scope flag is the right shape for "operate within 
 
 ---
 
-## 2026-05-19 — Implementing T7 surfaced that `kind` is a compiled property living in `properties`
-
-**Observation worth a design fix.** While implementing T7 (note kind validation), reviewed the resulting shape and noticed: `kind` is enforced as a compiled enum that drives lifecycle (question → standard, decision → must be done with message), yet it lives in the `properties` table as freeform JSON. This is asymmetric with `type`, which got promoted to a top-level column in T2 specifically because it had compiled-enum semantics.
-
-The review caught a real downstream effect: my first implementation of UpdateThing only validated kind shape but didn't enforce the decision-must-be-done invariant. Two procedural call sites (CreateThing, UpdateThing) had to redundantly know the same rule. The validation isn't load-bearing at the DB layer — a direct `INSERT INTO properties` (sync replay, future bulk import) bypasses it entirely.
-
-Filed as issue `01ks0x8gnvn`. Proposed direction: a single sparse `subtype` (or `class`, or `kind`, name TBD) column on `things`, per-type-validated. Note's subtype enum is `question | decision`; other types' subtypes are nullable in v1. Collapses three asymmetries:
-- type vs kind (both compiled, both spine).
-- The multi-call-site procedural validation problem (one column, one validator).
-- The future story for issue/task subkinds (bug/feature/spike under issue, etc.).
-
-The plan body called `kind` a "compiled enum" but didn't escalate the storage decision. Plan-review (2026-05-18) caught the `type` placement question and forced a top-level resolution. It didn't catch the symmetric question for `kind`. Interesting failure mode — once one compiled enum got fixed to spine, the next one slipped through with the same intent but a different storage. Worth noting for future plan-review passes: when a plan introduces a second compiled enum, explicitly compare its placement to the first.
-
-**Meta-point: T7 ships as planned with kind-in-properties.** The decision was to land what's specced and file the follow-up rather than mid-flight rescope. This is exactly the "current implementation gets us unblocked but needs followup to be done properly" pattern — and it's not what `relates_to` means. See the separate observation about edge-type vocabulary.
-
----
-
 ## 2026-05-19 — `relates_to` is doing too much work; we need an edge type for "requires followup"
 
 **Friction / Missing primitive.** Filed issue `01ks0x8gnvn` (kind-in-properties) and reached for an edge type linking it to plan `01krz5w6es`. Picked `relates_to`. Wrong shape, but nothing else fit:
@@ -979,16 +944,6 @@ Related: [[01ks0x8gnvn]] (the issue this was filed against, demonstrating the mi
 Proposal: `things ready <id>` means `things ready --scope <id>`. Zero-arg form stays "global ready." The `--scope` flag can stay as an alias or be removed — positional is cleaner once it's the default mental model. Compose with prefix resolution (already free) and this becomes the obvious thing.
 
 Mild contrast with [[scoped-short-refs]] (Tn shorthand): refs solve "talk about children of a plan by short name"; positional ready solves "do work inside a plan without naming the flag." Same family of friction — every common operation against a plan has an extra flag where it shouldn't.
-
----
-
-## 2026-05-19 — fieldselect projects through `map[string]any`, so struct shape barely matters on the wire
-
-**Observation.** While implementing `things log`, picked a merged struct (`LogEntry` with `Kind` discriminant + `omitempty` for shape-specific fields) over a tagged union. Reviewer correctly flagged it as leaky: a future field added without `omitempty` would silently appear in the other kind's rows.
-
-Kept the merged struct anyway, because: every NDJSON-emitting command in this repo (`list`, `ready`, `tree`, `show`, `log`) routes its rows through `toJSONMap` → `sel.Project(m)` → `orderize` before encoding. The struct gets marshaled to JSON, unmarshaled to `map[string]any`, projected, then re-marshaled. Any compile-time invariant the struct had is gone the moment it hits the map.
-
-This is a quiet design observation: `fieldselect`'s shape (project on a generic JSON map) makes the *struct* effectively a documentation surface, not a guarantee. If we ever wanted strict per-kind shape guarantees on the wire, the projection layer would need to be type-aware (generics over a `Projectable[T]` interface, or reflection over the source struct tags). Today that cost is unjustified — wire compatibility is enforced by integration tests, not types. Worth flagging because the next person who reaches for a tagged union "for safety" will discover the safety isn't bought, and the next person who designs a new command shape doesn't need to overthink the struct.
 
 ---
 
@@ -1282,14 +1237,6 @@ Related: prior journal entries on this trap (line 1143, line 1227). Prior commit
 
 Why this matters: promoting `type` to top-level was meant to make it the structural field consumers rely on. Filtering still goes through the legacy properties path, which means (a) the canonical create form and the canonical filter form disagree, and (b) the day the dual-write goes away, every existing type filter silently returns nothing. Promote `Type []string` into `ListParams` and route it to the real `things.type` column.
 
-## 2026-05-19 — review-as-amplifier on a docs sweep caught seven sites I missed
-
-**Win.** Did a first-pass on the vocab sweep ticket (prime + AGENTS) and ran `/review` before declaring done. Three parallel agents — intent-fidelity, voice+simplify, tests+stale-refs — returned in parallel and surfaced things I'd missed: `kind` is required on notes but prime didn't say so (real correctness gap for the ticket's "fresh agent can create a note" criterion); `things ready`'s aggregation-over-subtrees behavior wasn't in prime; `DESIGN.md:199`, `docs/sync.md:11`, and DESIGN.md:468's `supersedes` line all still used the old vocabulary; `.claude/skills/plan-authoring` and `plan-review` still emitted `type:plan`/`type:bug`/`type:feature` in agent-facing prose that would propagate the stale form into every future plan; `prime.txtar` had zero assertions on any of the new vocabulary. Without the review I would have shipped a doc sweep that missed every one of these.
-
-Concretely useful pattern: docs-only diff, agents are cheap and fast, the synthesis step actually surfaced a real Done-when violation (kind-required) rather than just stylistic nits. The voice pass also caught a TOP-LEVEL all-caps shout I wrote without thinking. The tests pass caught the stale skill prose, which is the highest-leverage find — those skills get loaded into every plan-authoring session.
-
-This is the second time in a few sessions where the parallel-review fan-out paid out clearly on a small change. Worth defending as a habit: even on "obvious" doc work, the cost-to-value on three parallel critics is good when one of them is checking the diff against the ticket's success criteria. The signal isn't "did I write nice prose" — it's "did I cover the contract."
-
 ## 2026-05-20 — Win: plan body as canonical spec actually paid out, end-to-end
 
 Picked up `01ks1v7r20` cold and implemented it without re-asking a single decision. The plan body's "Review findings addressed" section pre-resolved five things I would otherwise have stopped on:
@@ -1303,29 +1250,6 @@ Picked up `01ks1v7r20` cold and implemented it without re-asking a single decisi
 The contrast: each of those is the kind of "should I ask?" friction point that without the spec would have been a stop-and-clarify cycle. Five of them on one task is roughly five round-trips saved. The "Done when" + "Success criteria" sections then served directly as my self-review checklist — I walked the 10 criteria at the end of the session as audit, not as discovery. Spec authoring is what makes the implementation step boring, and boring is good.
 
 The plan-authoring + plan-review skill stack delivered the artifact this workflow exists for. Defend it.
-
-## 2026-05-20 — Friction: plan-review wrote impl detail into the plan, and it didn't compile
-
-Plan body §"Review findings addressed" item 3 carried an exact SQL guard:
-
-```
-SELECT RAISE(ABORT, 'subtype backfill incomplete: type=note rows with NULL subtype')
-FROM things WHERE type='note' AND subtype IS NULL LIMIT 1;
-```
-
-That fails with `SQL logic error: RAISE() may only be used within a trigger-program` — SQLite restricts RAISE to trigger bodies. Workarounds exist (temp trigger + probe insert, etc.) but they're all hacks I wouldn't have picked unprompted. I dropped the guard with a migration comment explaining why.
-
-The interesting signal isn't that the SQL was wrong. It's that the SQL was in the plan body at all. Plan-review's job is to assess executability and surface ambiguities back to the plan author for revision — not to prescribe implementation. The moment a reviewer writes "use this exact SQL," they've stepped over from "is this ready for an executor?" into "here's how to build it," and the executor now treats the snippet as canonical because it lives in the plan body.
-
-Two failure modes compound:
-
-1. **Authority transfer.** Once impl detail lands in the plan body, the implementing agent reads it as locked-in. I copy-pasted the RAISE snippet straight into migration 010 without questioning it because it was *in the plan*. If the same observation had stayed as plan-review prose ("the plan doesn't specify how to enforce post-backfill invariants — author should add a guard or accept the risk"), I'd have designed the guard myself, hit the SQLite restriction during normal implementation, and picked a viable mechanism. The error would have surfaced where it could be fixed cheaply.
-
-2. **Verification asymmetry.** Plan-authoring prose gets the author's full attention. Plan-review additions get appended as "review findings addressed" and inherit the body's authority without inheriting the body's scrutiny. That's how broken SQL ships in a section labeled "addressed."
-
-Fix is to the plan-review skill, not the tool. Plan-review should describe gaps and risks; if it knows the answer, it should hand the answer back to the author to integrate. Worth updating `.claude/skills/plan-review/SKILL.md` to make this scope boundary explicit, and possibly add a "review findings → author revision → reviewer re-checks" loop rather than the current "reviewer appends a resolution block to the plan body" pattern.
-
----
 
 ## 2026-05-20 — ticket marked `done` while symptom was still live
 
@@ -1361,18 +1285,6 @@ Related: [[01ks2x7w6832dv5ed4a2zc11b2]] (the stale issue, closed `done` this ses
 
 ---
 
-## 2026-05-20 — hard DELETE in a sync migration silently undoes itself
-
-**Friction.** While addressing [[01ks2x7w6832dv5ed4a2zc11b2]], I found 120 live `properties.type` rows in the local DB even though migration 010 ran `DELETE FROM properties WHERE key='type'` weeks ago. Cause: hard DELETE on a synced table leaves no tombstone for LWW to honor, so peers that still had the live rows re-pushed them on the next pull, and they came back. Migration 010 also hard-deleted `properties.kind`, but those happened to stay gone — probably because all peers had already converged by then.
-
-The cleanup migration (011) had to *update* the same rows to set `deleted_at` + `deleted_by` with a deterministic fixed timestamp + a known `updated_by='migration_011'`, so every peer running 011 produces byte-identical tombstones and LWW converges cleanly. Two follow-on test failures fell out of getting this wrong on the first try (non-deterministic `unixepoch()` made the sync testscript produce a third commit because peer A and peer B emitted different tombstones).
-
-What this means for `things` as a tool: any migration that wants to *remove* property/facet/edge data needs a soft-delete-with-fixed-metadata pattern, not a `DELETE`. Hard DELETE is only safe on rows the sync wire format doesn't carry (the `things` table itself uses soft-delete already, but `properties` / `edges` / `facets` are LWW-merged and need tombstones). Worth lifting this into a migration-authoring note in DESIGN.md, or — stronger — a `lint` step that grep-rejects `DELETE FROM properties` / `DELETE FROM edges` / `DELETE FROM facets` in new migration files. The check is cheap and would have caught migration 010 at review time.
-
-Related: migration 010 (`010_subtype_backfill.sql` — the original hard DELETE), migration 011 (`011_tombstone_legacy_type_property.sql` — the soft-delete-with-fixed-metadata cleanup), commit `7cd0a4f`.
-
----
-
 ## 2026-05-20 — issue/implementation vocabulary landed, readiness still needs to understand it
 
 **Win + friction.** Re-opened a days-old session where we had concluded `supersedes` was being overloaded for the GitHub issue ↔ PR relationship. Ran `things prime` and the product has clearly moved in the right direction: top-level `type=issue|plan|task|note`, `addresses`/`addressed_by` for motivation→implementation, and `supersedes` reserved for true replacement. That is the correct primitive set. The old workaround ticket [[01krykaab1]] was now obsolete and got canceled rather than implemented.
@@ -1393,14 +1305,6 @@ Related: `01ks1k3vtx` (the issue this addresses), journal entries at lines 1193,
 
 ---
 
-## 2026-05-20 — sync.txtar was broken by sandboxed HOME, trivial fix once spotted
-
-**Friction.** The `sync.txtar` integration test has been failing with "Author identity unknown" — the test setup sets `HOME=$WORK/home` (clean sandbox, no gitconfig), and the sync engine calls `git commit-tree` which needs author identity. Two other tests (`provenance.txtar`, `scope.txtar`) already solved this with `git config` in the script. The fix was env vars (`GIT_AUTHOR_NAME` etc.) in the txtar + forwarding them through the test harness's env whitelist. Trivial once diagnosed, but the test had been red long enough to become background noise.
-
-The tool-side lesson: the test harness's env forwarding whitelist (`integration_test.go:41-44`) is a silent gate. Any new env var a txtar script sets won't reach the `things` binary unless it's on the list. This will bite again the next time a test needs a new env var — worth a comment in the code, or a more permissive forwarding strategy.
-
----
-
 ## 2026-05-21 — Long design session produced philosophy + digest; over-reached on roadmap and authored markdown that should have been a `things` meta-plan
 
 **Friction (recurring pattern).** Spent a multi-hour session collaborating on the workflow philosophy. Produced WORKFLOW.md (the methodology, north star — solid output) and a journal digest (subagent compacted 177K → 4500 words, immediately useful). Then drafted ROADMAP.md as a separate markdown file with eight sequenced iterations.
@@ -1412,22 +1316,6 @@ The reflex is consistent: when an artifact takes shape mid-design, the default i
 What this points to: a plan-review or design-time check that asks "is this artifact going to live in the substrate, or as drift-prone markdown?" before any new `.md` file is written. The principle is in WORKFLOW.md ("no workarounds in agent memory"). The hook is missing.
 
 Related: `WORKFLOW.md`, `ROADMAP.md` (the draft to be filed and deleted), [[feedback_plan_files_in_repo]] (the older user-memory naming the same trap from a different angle).
-
----
-
-## 2026-05-21 — Stepping back unlocked the right framing repeatedly in the same session
-
-**Win.** Three times in one session the user pulled me back from drafting solutions and asked the framing question first. Each pullback unlocked a better artifact:
-
-1. From "fix addressed/dup/superseded in `ready`" to "rails for agent orchestration" — the design conversation that produced WORKFLOW.md's philosophy section.
-2. From "decompose the rails work into J1–J9 features" to "scooter → bicycle → motorcycle → car (iterate, don't decompose)" — became principle #2 and the structural shape of the roadmap.
-3. From "the workflow as it is" to "the workflow as we want it" — reframed the doc as forward-looking north star rather than current-state inventory.
-
-Each pullback cost a few turns of redirection but saved many turns of refining the wrong artifact. The pattern: an agent in flow drafts forward; the human-in-the-loop adds the perpendicular check.
-
-What this means for the workflow itself: design sessions benefit structurally from a periodic *"what's the real question?"* gate, not just "what's the next step?" Plan-review covers the latter; the former is closer to product-design skill territory. The two skills compose. When both fire, the design improves visibly.
-
-To defend: the user's posture of "step back further" as a design move. It interrupted three drafts in this session and each time the output got better. Sessions that lack this check produce big polished artifacts in the wrong direction.
 
 ---
 
@@ -1456,34 +1344,6 @@ What this validates structurally: the synthesis primitive that WORKFLOW.md's fro
 What to defend: subagent-as-synthesizer as a first-class workflow move, not a one-off this-session hack. It's how `log` becomes usable at scale. The cost is real (one subagent run, some tokens) but the value compounds — the digest will be re-read across multiple sessions before it gets stale.
 
 Related: `JOURNAL_DIGEST.md`, the subagent output. The pattern would generalize to `things synthesize <thing-id>` once thought through.
-
----
-
-## 2026-05-21 — Sequenced iterations by raw journal recurrence count without weighting recency
-
-**Friction (process).** First-cut ROADMAP.md placed cheap-capture verbs as iteration #1, citing the quoting tax's 8+ recurrences in the journal as the loudest signal. User pushed back: most of those recurrences predate the fixes that already landed (`--body @file`, NDJSON stdin, `runStream` JSON decoder). The current cost of capture is real but not the loudest *present* friction — that distinction would have shifted sequencing materially.
-
-The mistake: weighted journal entries equally regardless of when they were filed and whether the underlying issue had been addressed. Treated "filed eight times" as eight units of evidence rather than as a problem that produced eight responses, several of which fixed it.
-
-Better heuristic: when sequencing from journal signal, separate "still hurts today" recurrences from "hurt repeatedly in the past and got fixed" recurrences. The latter is evidence that the system *can fix this class of problem*, not that the problem is currently load-bearing. The compaction subagent did flag which threads had been addressed; I read the recurrence counts and not the resolution status.
-
-What this points to: when synthesis surfaces aggregated counts of past events, the question "is this still present?" needs to be the next-immediate query, not an afterthought. A surface or convention that pairs recurrence with current-status would have caught this. Possibly: digest entries should always carry both the count *and* the present-day status, side by side, so weighting is harder to mis-do.
-
-Related: `JOURNAL_DIGEST.md` (well-structured but the present-status pairing is implicit), `ROADMAP.md` banner now reflects the miscalibration.
-
----
-
-## 2026-05-21 — Design session got too big; iterate-don't-decompose applies to planning itself
-
-**Process feedback.** This session produced four substantial artifacts (WORKFLOW.md drafted + revised, JOURNAL_DIGEST.md generated, ROADMAP.md drafted, repeated rounds of inline review feedback). Each was load-bearing; none should be cut. But running them through a single conversation produced exactly the failure modes WORKFLOW.md warns about: massive review burden on the human, drift between drafts, the PR-review UX pain hit at full strength, and one significant sequencing miscall (the recurrence-count weighting) that came from trying to do digest-read + sequence + draft in one session.
-
-The lesson is structural, not personal: design sessions of this scope need a checkpoint-and-split discipline that mirrors iterate-don't-decompose at the planning layer. The session-shaped equivalent of "what's the smallest first version that ships value?" is "what's the smallest first design artifact that lands and lets the next session pick up cleanly?" The answer here would have been: just WORKFLOW.md (philosophy locked, then stop). The roadmap drafting, the meta-plan filing, the AGENTS.md trim — each is a separate session.
-
-What this means for the workflow: design sessions should have a default ceiling, and when approaching it the system (or the user) should nudge "land this artifact, file the followups as things, stop." Otherwise the session keeps accruing scope and the artifacts degrade in quality even as their count grows.
-
-What to defend: the user's "I'm concerned this session has gotten too big" call. It was the right call earlier than I recognized. Future design sessions should pre-commit to a single artifact target and exit when it lands, with explicit "follow-up sessions for X, Y, Z" filed as part of the close.
-
-Related: this session's artifacts (WORKFLOW.md, JOURNAL_DIGEST.md, ROADMAP.md draft); the broader iterate-don't-decompose principle (WORKFLOW.md principle #2) applied recursively to planning sessions themselves.
 
 ---
 
@@ -1532,10 +1392,6 @@ Related: `01krpwtn683kvcv13w7tvsmqmz`.
 ## 2026-06-11 — The outcome gate caught me on my own ticket
 
 **Win.** After shipping the status-progression migration (`01ktw7k1ns`), I went to move that very ticket from `active` to `submitted` — and the tool refused: `outcome: required to enter status "submitted"`. The gate I'd just built immediately forced me to articulate what "done" means for the work, on the work itself, before I could hand it back. That's the design working as intended: the cheapest path (advance the status) is blocked until the correct thing (declare the outcome) is done. No prose convention, no reviewer reminder — the schema made me do it. Worth protecting: the gate firing on *active* and *submitted*, not just *planned*, is what closed the loophole; a planned-only gate would have let this exact transition through outcome-less.
-
-## 2026-06-11 — Enum migration blast radius lived almost entirely in test fixtures
-
-**Observation (not work).** Swapping the status enum touched ~6 source files but ~13 test/txtar files. Nearly every failure was a fixture that assumed "freshly-created task = ready" — an assumption baked into shared helpers (`mkThing`/`mkPlan`) and dozens of txtar `new` calls. Centralizing the new "ready shape" (planned + outcome) into those two helpers absorbed most of the churn; the rest were explicit status strings. No tool change implied — but a reminder that the *stored model* (a thing is ready iff planned+outcome) is now load-bearing across the fixture corpus, and a future model change pays the same fixture tax. The shared-helper indirection is what keeps that tax bounded; protect it.
 
 ## 2026-06-12 — Pre-resolved design in the plan body let a large migration land with zero design questions
 
@@ -1703,4 +1559,4 @@ Possible shapes (not designing here): (1) triage should be able to *flag for pla
 
 ## 2026-06-14 — pre-merge cleanup: there is no way to *delete* a thing, and that's a real gap for test junk
 
-**Friction (and a design tell).** Doing an inventory pass before merging to main and using `things` on real projects, the DB had 8 obvious test records (`vOther`, `vT`, `verif target/blocker`, …) created while dogfooding the verify/tree work. I wanted them *gone*. There is no delete verb — the command surface is `new/show/list/update/link/unlink/apply`, none of which remove a row. The only available move is `update status=canceled`, which I did. But canceled isn't *gone*: the row still exists, still carries its change-log entries, still surfaces under an explicit `--filter` that names `canceled`. And a raw `DELETE` from the `things` table can't be the answer either — the system is event-sourced (the `changes` table is the log; `things`/`edges`/`properties`/`comments` are materialized from it) and synced row-level-LWW against a git remote, so a hard delete gets re-added on the next pull from any replica that still has the row. The 05-20 journal entry ("hard DELETE in a sync migration silently undoes itself") is the same wall. So the honest architectural truth is: **in this system, `canceled` *is* delete for a thing — there is no hard-delete, by design.** That's defensible (sync correctness), but it has two sharp edges a real user will hit: (1) test/junk records can never actually leave the store, they just accumulate as `canceled` sediment; (2) `sync.md` already files "compaction of soft-deleted rows" as *deferred*, which means we've acknowledged the need for a purge path and not built it. Shapes to consider: a `things purge`/compaction verb that rewrites the local store *and* re-seeds the remote snapshot in one coordinated move (the only sync-safe way to truly drop rows), gated to terminal-status rows; or at minimum, a documented "this is the only delete you get, and here's why" so the next person doesn't go looking for `rm` and reach for raw SQL. The meta-signal: the first thing a power user does with a maturing tool is try to clean up their mess, and `things` has no clean answer for "this was never real, erase it."
+**Friction (and a design tell).** Doing an inventory pass before merging to main and using `things` on real projects, the DB had 8 obvious test records (`vOther`, `vT`, `verif target/blocker`, …) created while dogfooding the verify/tree work. I wanted them *gone*. There is no delete verb — the command surface is `new/show/list/update/link/unlink/apply`, none of which remove a row. The only available move is `update status=canceled`, which I did. But canceled isn't *gone*: the row still exists, still carries its change-log entries, still surfaces under an explicit `--filter` that names `canceled`. And a raw `DELETE` from the `things` table can't be the answer either — the system is event-sourced (the `changes` table is the log; `things`/`edges`/`properties`/`comments` are materialized from it) and synced row-level-LWW against a git remote, so a hard delete gets re-added on the next pull from any replica that still has the row. So the honest architectural truth is: **in this system, `canceled` *is* delete for a thing — there is no hard-delete, by design.** That's defensible (sync correctness), but it has two sharp edges a real user will hit: (1) test/junk records can never actually leave the store, they just accumulate as `canceled` sediment; (2) `sync.md` already files "compaction of soft-deleted rows" as *deferred*, which means we've acknowledged the need for a purge path and not built it. Shapes to consider: a `things purge`/compaction verb that rewrites the local store *and* re-seeds the remote snapshot in one coordinated move (the only sync-safe way to truly drop rows), gated to terminal-status rows; or at minimum, a documented "this is the only delete you get, and here's why" so the next person doesn't go looking for `rm` and reach for raw SQL. The meta-signal: the first thing a power user does with a maturing tool is try to clean up their mess, and `things` has no clean answer for "this was never real, erase it."
