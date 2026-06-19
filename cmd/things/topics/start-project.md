@@ -13,22 +13,21 @@ ZERO-CONFIG: in a repo with an origin remote you need nothing — the remote IS 
 boundary. `things prime` shows the current resolution in its context block (the `project:`
 line). Run it to confirm where you are before filing.
 
-SETUP: `things setup` installs the agent-tool plugins and the discovery skills (planning,
-working, triage, start-project) that wire `things` into your harness. Run it once from a
-clone of the agent-tasks repo; it installs into claude-code and opencode globally, so every
-project on the machine picks them up. To override the boundary for a non-git directory or a
-custom name, drop a `.things.toml` at the project root with `project = "<name>"`, or export
-`$THINGS_PROJECT`.
+SETUP: from a clone of the agent-tasks repo, `mise run dogfood` does the whole install:
+`mise install` gets Go, Node.js, and Bun; then `dogfood` builds `things` into `~/bin`
+and runs `things setup all` to install the claude-code, opencode, and pi plugins
+globally. Package dependencies that back the web dashboard and plugins are installed
+invisibly through `mise deps` when tasks run.
 
 RE-SYNC AFTER A REBUILD: the skills are thin pointers into these `things prime` topics, so
-the procedure they reach is always whatever the installed binary prints. After rebuilding
-the binary (`mise binstall`), re-run `mise dogfood` (= binstall + `things setup all`) to
-re-sync the installed skill files with the canonical `skills/` in the repo.
+the procedure they reach is always whatever the installed binary prints. After pulling or
+rebuilding, re-run `mise run dogfood` (or just `mise run binstall` if you only need the
+binary) to re-sync the installed skill files with the canonical `skills/` in the repo.
 
 OPTIONAL — SYNC: to share a project's things across machines, configure a remote and run
-`things sync`. See `docs/sync.md`.
+`things sync`.
 
 THE MODEL: bare `things prime` carries the full model — the two nouns, status progression,
-edges, and derived fields. Its design rationale lives in `MODEL.md`. Read prime first; the
+edges, and derived fields. Read prime first; the
 per-activity procedure topics it indexes (`things prime <topic>`) are the boots-on-ground
 how-to once the boundary resolves and `things ready` shows a frontier.

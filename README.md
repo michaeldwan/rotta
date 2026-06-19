@@ -121,14 +121,26 @@ work. Context reaches the doer without anyone re-explaining it.
   capture it as work, linked to what you were doing — not a stray line in a chat
   log nobody reads again.
 
-## Getting started
+## Installing (early testing)
+
+This is the current setup for people trying `things` while it's still in flux.
+
+Prerequisites: [mise](https://mise.jdx.dev) installed and activated.
 
 ```console
-# Clone, build the binary onto your PATH, wire it into your agent harness.
+# Clone, install tool dependencies, build and install `things`, and wire it
+# into your agent harnesses.
 $ git clone https://github.com/michaeldwan/agent-tasks && cd agent-tasks
-$ mise run binstall      # builds `things` into GOPATH/bin
-$ things setup           # installs the agent skills (claude-code, opencode)
+$ mise install           # installs Go, Node.js, Bun
+$ mise run dogfood       # builds `things` into ~/bin, installs plugin integrations
 ```
+
+`mise run dogfood` builds `things` into `~/bin`, then runs `things setup all`
+to install the Claude Code, OpenCode, and pi integrations globally. Package
+dependencies install invisibly through `mise deps` when tasks run. (pi only
+installs if the `pi` CLI is on PATH; the others are unconditional.)
+
+If you only want the binary without agent integrations, run `mise run binstall`.
 
 There's nothing to configure per project. In any git repo, `things` uses the
 origin remote as the project boundary automatically — `list`, `ready`, and `tree`
@@ -137,6 +149,16 @@ scope to it without a flag. For a non-repo directory (a notes folder, say), drop
 to see what boundary resolved.
 
 Then point your agent at a fresh project and say "let's plan it."
+
+## Updating
+
+Because the skills are thin pointers to `things prime <topic>`, the procedure they
+reference updates as soon as the binary changes. After pulling:
+
+```console
+$ git pull
+$ mise run dogfood
+```
 
 ## The model, in one breath
 
@@ -154,6 +176,7 @@ never from a type. An agent learns the full model — and the per-activity proce
 | Doc | What it is | Who reads it |
 |---|---|---|
 | **README.md** | This — the canonical overview | Start here |
-| **MODEL.md** | The settled model: what `things` is and why | Anyone deciding whether to adopt or extend it |
+| **VISION.md** | Why `things` exists — the problem and the thesis | Anyone sizing it up |
+| **WORKFLOW.md** | How you work with it — the cycle and the model | Anyone adopting or driving it |
 | **ARCHITECTURE.md** | How the tool is built — storage, sync, internals | Contributors and the curious |
 | **JOURNAL.md** | The bootstrap log of building `things` with `things` | Anyone who wants the design story, warts and all |

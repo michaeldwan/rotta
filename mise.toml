@@ -1,6 +1,31 @@
 [tools]
 go = "1.26"
 node = "24"
+bun = "latest"
+
+# mise deps auto-installs package dependencies before tasks run. We declare
+# per-directory providers because the project has package.json files in
+# subdirectories instead of at the repo root.
+[deps.web]
+dir = "internal/web/ui"
+sources = ["package.json", "package-lock.json"]
+outputs = ["node_modules/"]
+run = "npm install"
+auto = true
+
+[deps.pi-plugin]
+dir = "plugins/pi"
+sources = ["package.json", "package-lock.json"]
+outputs = ["node_modules/"]
+run = "npm install"
+auto = true
+
+[deps.opencode-plugin]
+dir = "plugins/opencode"
+sources = ["package.json", "bun.lock"]
+outputs = ["node_modules/"]
+run = "bun install"
+auto = true
 
 [tasks.web-build]
 description = "Build the web dashboard frontend (vite) into the embedded dist tree"
@@ -14,7 +39,6 @@ run = """
 if [ -f package.json ]; then
   mkdir -p dist
   [ -e dist/index.html ] || echo '<!doctype html><div id="root"></div>' > dist/index.html
-  npm install
   npm run build
 else
   echo "internal/web/ui: no package.json yet, using placeholder dist"
@@ -29,7 +53,6 @@ if [ ! -f package.json ]; then
   echo "internal/web/ui: no package.json yet — scaffold the frontend first" >&2
   exit 1
 fi
-npm install
 npm run dev
 """
 
@@ -65,6 +88,5 @@ run = "go build -o ~/bin/things ./cmd/things"
 description = "Install binary and set up agent integrations"
 depends = ["binstall"]
 run = """
-bun install --cwd plugins/opencode
 ./bin/things setup all
 """
