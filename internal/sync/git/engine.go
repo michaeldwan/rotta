@@ -36,7 +36,7 @@ type State struct {
 	LastCommit string `json:"last_commit,omitempty"`
 }
 
-// Engine implements engine.Engine over git. Construct via New.
+// Engine is the git-backed sync transport. Construct via New.
 type Engine struct {
 	cfg      Config
 	state    State

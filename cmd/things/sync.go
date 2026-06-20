@@ -206,7 +206,7 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 			return db.SyncStats{}, "", "", fmt.Errorf("pull: %w", err)
 		}
 		snapDirs = append(snapDirs, filepath.Dir(snap.Path))
-		stats, err := db.Merge(ctx, local, snap.Path, st.ActorID)
+		stats, err := db.Merge(ctx, local, snap.Path)
 		if err != nil {
 			return db.SyncStats{}, snap.Path, "", fmt.Errorf("merge: %w", err)
 		}

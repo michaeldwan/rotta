@@ -1,0 +1,41 @@
+package main
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+// TestPrimeHeaderCoversCLICommands couples primeHeader's command reference to the
+// Kong CLI struct: every command must either be documented in prime or be in the
+// deliberate exclusion set below. Adding a command without surfacing it (or
+// consciously excluding it) fails here instead of letting the agent-facing guide
+// silently drift from the real command surface — the drift this guards against
+// is exactly what bit AGENTS.md/ARCHITECTURE.md before.
+func TestPrimeHeaderCoversCLICommands(t *testing.T) {
+	// Commands prime intentionally omits from the agent command reference:
+	// human-only UIs and operational/meta commands.
+	excluded := map[string]bool{
+		"tui":     true, // human-only terminal UI
+		"web":     true, // human-only browser dashboard
+		"setup":   true, // one-time install/meta
+		"sync":    true, // operational, documented separately
+		"version": true, // meta
+	}
+
+	cli := reflect.TypeOf(CLI{})
+	for i := 0; i < cli.NumField(); i++ {
+		f := cli.Field(i)
+		if _, ok := f.Tag.Lookup("cmd"); !ok {
+			continue // non-command field (e.g. the global --db flag)
+		}
+		name := strings.ToLower(f.Name) // kong's default command name
+		if excluded[name] {
+			continue
+		}
+		assert.Containsf(t, primeHeader, "things "+name,
+			"command %q is in the Kong CLI but absent from primeHeader — document it in prime or add it to the exclusion set deliberately", name)
+	}
+}

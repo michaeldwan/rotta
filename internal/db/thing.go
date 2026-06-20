@@ -297,14 +297,7 @@ func GetThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 	if !found {
 		return Thing{}, &NotFoundError{Kind: KindThing, ID: thingID}
 	}
-	if err := loadProperties(conn, &thing); err != nil {
-		return Thing{}, err
-	}
-	if err := loadEdges(conn, &thing); err != nil {
-		return Thing{}, err
-	}
-	thing.EffectiveStatus = deriveEffectiveStatus(thing, derivationFromEdges(thing))
-	return thing, nil
+	return hydrateThing(conn, thing)
 }
 
 // searchMatchSQL renders one term's predicate for the free-text search filter: a
@@ -695,6 +688,20 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 	if err != nil {
 		return Thing{}, fmt.Errorf("delete thing: %w", err)
 	}
+	return thing, nil
+}
+
+// hydrateThing attaches properties, edges, and the derived effective status to
+// a freshly-scanned single Thing. It is the shared enrichment tail used by
+// GetThing and GetThingByPrefix so the two code paths cannot diverge.
+func hydrateThing(conn *sqlite.Conn, thing Thing) (Thing, error) {
+	if err := loadProperties(conn, &thing); err != nil {
+		return Thing{}, err
+	}
+	if err := loadEdges(conn, &thing); err != nil {
+		return Thing{}, err
+	}
+	thing.EffectiveStatus = deriveEffectiveStatus(thing, derivationFromEdges(thing))
 	return thing, nil
 }
 

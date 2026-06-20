@@ -184,9 +184,9 @@ keep outcome-less work out of `ready` and force a reason onto every close.
 - **Prefix resolution** (`GetThingByPrefix`) matches the shortest unique id
   prefix and reports ambiguity.
 
-Commands: `new`, `show`, `list`, `update`, `link`, `unlink`, `apply`, `comment`,
-`tree`, `ready`, `log`, `facets`, `schema`, `prime`, `sync`, `setup`, `version`
-(plus human-only `tui` and `web`).
+Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`,
+`apply`, `tree`, `ready`, `log`, `facets`, `schema`, `prime`, `sync`, `setup`,
+`version` (plus human-only `tui` and `web`).
 
 ---
 

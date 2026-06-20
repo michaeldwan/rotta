@@ -140,7 +140,7 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 
 	err := WithTx(conn, func() error {
 		// child_of and blocks impose ordering; cycles break their semantics.
-		if p.Type == "child_of" || p.Type == "blocks" {
+		if et := EdgeType(p.Type); et == EdgeTypeChildOf || et == EdgeTypeBlocks {
 			cycle, err := wouldCycle(conn, sourceID, targetID, p.Type)
 			if err != nil {
 				return err
@@ -170,7 +170,7 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 			return &DuplicateEdgeError{SourceID: sourceID, TargetID: targetID, EdgeType: p.Type}
 		}
 
-		if p.Type == "child_of" {
+		if EdgeType(p.Type) == EdgeTypeChildOf {
 			if err := assignSeqIfAbsent(conn, sourceID, targetID); err != nil {
 				return err
 			}

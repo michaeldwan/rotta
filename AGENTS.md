@@ -48,12 +48,15 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 ## Working the backlog
 
 `things prime` — and `things prime <topic>` (planning · working · verifying ·
-triage · start-project) — is the canonical, always-current guide to using the
-tool: commands, the model, `effective_status`, the gates, `ready`, `log`. It's
-generated from the code, so it can't drift, and it's installed into other
-projects' harnesses — so it stays self-contained: never point `prime` at this
-repo's docs, only at the tool's own output. If usage guidance is missing or
-wrong, fix `prime`.
+triage · start-project) — is the canonical guide to using the tool: commands,
+the model, `effective_status`, the gates, `ready`, `log`. Its text is
+hand-written, but tests couple it to the code so it can't silently drift —
+`TestPrimeTopicsConsistent` pins the topic set and `TestPrimeHeaderCoversCLICommands`
+asserts every Kong command is documented (or deliberately excluded). It's also
+installed into other projects' harnesses, so it stays self-contained: never
+point `prime` at this repo's docs, only at the tool's own output. If usage
+guidance is missing or wrong, fix `prime` (and the coupling tests will tell you
+what else to update).
 
 ## Changing the tool
 

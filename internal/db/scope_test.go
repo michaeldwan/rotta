@@ -25,4 +25,8 @@ func TestScopeMatchSQL(t *testing.T) {
 	assert.Contains(t, got3, "je.value IN (?, ?, ?)")
 	assert.Equal(t, 3, strings.Count(got3, "?"))
 	assert.NotContains(t, got3, "?, )", "no dangling placeholder comma")
+
+	// Zero values: must not panic and must return a never-true predicate.
+	got0 := scopeMatchSQL("t.id", 0)
+	assert.Equal(t, "0", got0, "n==0 returns never-true predicate without panicking")
 }

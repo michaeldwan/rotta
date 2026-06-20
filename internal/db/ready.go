@@ -12,10 +12,10 @@ import (
 // status enums (never user input) — values are wrapped in single quotes with no
 // escaping. Lets the ready CTE share one source of truth with the Go derivation
 // (actionableStatuses) instead of hardcoding 'planned','active' in three places.
-func sqlStatusList(statuses []string) string {
+func sqlStatusList(statuses []Status) string {
 	quoted := make([]string, len(statuses))
 	for i, s := range statuses {
-		quoted[i] = "'" + s + "'"
+		quoted[i] = "'" + string(s) + "'"
 	}
 	return strings.Join(quoted, ", ")
 }

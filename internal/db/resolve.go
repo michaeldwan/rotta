@@ -33,13 +33,5 @@ func GetThingByPrefix(conn *sqlite.Conn, prefix string) (Thing, error) {
 	if len(things) > 1 {
 		return Thing{}, &AmbiguousPrefixError{Prefix: prefix, Matches: []string{things[0].ID, things[1].ID}}
 	}
-	thing := things[0]
-	if err := loadProperties(conn, &thing); err != nil {
-		return Thing{}, err
-	}
-	if err := loadEdges(conn, &thing); err != nil {
-		return Thing{}, err
-	}
-	thing.EffectiveStatus = deriveEffectiveStatus(thing, derivationFromEdges(thing))
-	return thing, nil
+	return hydrateThing(conn, things[0])
 }

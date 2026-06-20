@@ -114,7 +114,7 @@ func TestRoundTripThingDeletePropagatesAndDoesNotResurrect(t *testing.T) {
 		local := openTestDB(t, "local.db") // lagging: still holds it live at T=1000
 		seedThing(t, local, "01a", 1000, 0, "01actor-local")
 
-		_, err := db.Merge(ctx, local, snapshotOf(t, peer), "01actor-local")
+		_, err := db.Merge(ctx, local, snapshotOf(t, peer))
 		require.NoError(t, err)
 		assert.True(t, thingTombstoned(t, local, "01a"),
 			"the pulled deletion must tombstone the local live copy")
@@ -126,7 +126,7 @@ func TestRoundTripThingDeletePropagatesAndDoesNotResurrect(t *testing.T) {
 		peer := openTestDB(t, "peer2.db") // lagging: still holds it live at T=1000
 		seedThing(t, peer, "01a", 1000, 0, "01actor-peer")
 
-		_, err := db.Merge(ctx, local, snapshotOf(t, peer), "01actor-local")
+		_, err := db.Merge(ctx, local, snapshotOf(t, peer))
 		require.NoError(t, err)
 		assert.True(t, thingTombstoned(t, local, "01a"),
 			"a stale live peer must not undo the local delete")

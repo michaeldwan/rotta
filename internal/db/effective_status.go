@@ -18,15 +18,17 @@ const (
 
 // isTerminal reports whether a status is closed (done or canceled). Terminal
 // contributors, addressers, and children no longer hold their target open.
-func isTerminal(status string) bool { return status == "done" || status == "canceled" }
+func isTerminal(status string) bool {
+	return Status(status) == StatusDone || Status(status) == StatusCanceled
+}
 
 // actionableStatuses is the single source of truth for "pickable" statuses: a
 // thing in one of these, with no unfinished blocker, derives to `ready`. The
 // ready CTE in ready.go builds its SQL `IN (...)` clauses from this same slice
 // (see sqlStatusList) so the Go derivation and the query can't drift.
-var actionableStatuses = []string{"planned", "active"}
+var actionableStatuses = []Status{StatusPlanned, StatusActive}
 
-func isActionable(status string) bool { return slices.Contains(actionableStatuses, status) }
+func isActionable(status string) bool { return slices.Contains(actionableStatuses, Status(status)) }
 
 // derivation carries the edge-topology signals deriveEffectiveStatus needs
 // beyond the thing's own columns. Each field is computed either from
@@ -88,20 +90,20 @@ func derivationFromEdges(t Thing) derivation {
 	}
 	in := t.Edges.Incoming
 
-	for _, ref := range in["blocks"] {
+	for _, ref := range in[string(EdgeTypeBlocks)] {
 		if !isTerminal(ref.Status) {
 			d.hasOpenBlocker = true
 			break
 		}
 	}
-	for _, ref := range in["child_of"] {
+	for _, ref := range in[string(EdgeTypeChildOf)] {
 		if !isTerminal(ref.Status) {
 			d.hasOpenChild = true
 			break
 		}
 	}
 	// contributes_to surfaces on the target under the inverse name `contributors`.
-	if contributors := in["contributors"]; len(contributors) > 0 {
+	if contributors := in[incomingName(string(EdgeTypeContributesTo))]; len(contributors) > 0 {
 		d.containerDone = true
 		for _, ref := range contributors {
 			if !isTerminal(ref.Status) {
@@ -115,12 +117,12 @@ func derivationFromEdges(t Thing) derivation {
 	// all done. Only evidence (no outcome) can read as addressed.
 	if t.Outcome == "" {
 		var nonCanceled, openNonCanceled int
-		for _, ref := range in["addressed_by"] {
-			if ref.Status == "canceled" {
+		for _, ref := range in[incomingName(string(EdgeTypeAddresses))] {
+			if Status(ref.Status) == StatusCanceled {
 				continue
 			}
 			nonCanceled++
-			if ref.Status != "done" {
+			if Status(ref.Status) != StatusDone {
 				openNonCanceled++
 			}
 		}
