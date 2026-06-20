@@ -14,7 +14,7 @@ import (
 func mkReady(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
 	th, err := CreateThing(conn, CreateParams{
-		Type: string(ThingTypeWork), Title: title, Body: "x", Status: "planned", Outcome: "o",
+		Type: ThingTypeWork, Title: title, Body: "x", Status: "planned", Outcome: "o",
 	})
 	require.NoError(t, err)
 	return th
@@ -33,7 +33,7 @@ func TestEffectiveStatus_ActiveIsReady(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing := mkReady(t, conn, "active task")
-	active := "active"
+	active := Status("active")
 	_, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &active})
 	require.NoError(t, err)
 
@@ -48,9 +48,9 @@ func TestEffectiveStatus_ObservedMirrors(t *testing.T) {
 	// emptiness no longer drives a derived state.
 	_, conn := connForTest(t)
 
-	noBody, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "no body"})
+	noBody, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "no body"})
 	require.NoError(t, err)
-	withBody, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "with body", Body: "real body"})
+	withBody, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "with body", Body: "real body"})
 	require.NoError(t, err)
 
 	for _, id := range []string{noBody.ID, withBody.ID} {
@@ -83,7 +83,7 @@ func TestEffectiveStatus_NotBlockedByDoneBlocker(t *testing.T) {
 	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
-	doneStatus := "done"
+	doneStatus := Status("done")
 	_, err = UpdateThing(conn, blocker.ID, UpdateParams{Status: &doneStatus, Message: "shipped"})
 	require.NoError(t, err)
 
@@ -96,11 +96,11 @@ func TestEffectiveStatus_AddressesEdgeDoesNotBlock(t *testing.T) {
 	_, conn := connForTest(t)
 
 	motivation, err := CreateThing(conn, CreateParams{
-		Type: string(ThingTypeWork), Title: "motivation", Body: "x", Status: "planned", Outcome: "o",
+		Type: ThingTypeWork, Title: "motivation", Body: "x", Status: "planned", Outcome: "o",
 	})
 	require.NoError(t, err)
 	plan, err := CreateThing(conn, CreateParams{
-		Type: string(ThingTypeWork), Title: "plan", Body: "x", Status: "planned", Outcome: "o",
+		Type: ThingTypeWork, Title: "plan", Body: "x", Status: "planned", Outcome: "o",
 	})
 	require.NoError(t, err)
 
@@ -124,7 +124,7 @@ func TestEffectiveStatus_MirrorsTerminalStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing, err := CreateThing(conn, CreateParams{
-		Type: string(ThingTypeWork), Title: "done thing", Body: "x", Status: "done", Message: "shipped",
+		Type: ThingTypeWork, Title: "done thing", Body: "x", Status: "done", Message: "shipped",
 	})
 	require.NoError(t, err)
 
@@ -137,7 +137,7 @@ func TestEffectiveStatus_MirrorsSubmitted(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing := mkReady(t, conn, "submitted thing")
-	submitted := "submitted"
+	submitted := Status("submitted")
 	_, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &submitted})
 	require.NoError(t, err)
 
@@ -154,7 +154,7 @@ func TestEffectiveStatus_ListPopulates(t *testing.T) {
 	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
-	observed, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "no outcome"})
+	observed, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "no outcome"})
 	require.NoError(t, err)
 
 	things, err := ListThings(conn, ListParams{})
@@ -174,7 +174,7 @@ func TestEffectiveStatus_ListPopulates(t *testing.T) {
 // through until its addressing work lands.
 func mkEvidence(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
-	th, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: title, Body: "x"})
+	th, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Body: "x"})
 	require.NoError(t, err)
 	return th
 }
@@ -200,7 +200,7 @@ func TestEffectiveStatus_ClosedChildUnblocksParent(t *testing.T) {
 	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 
-	done := "done"
+	done := Status("done")
 	_, err = UpdateThing(conn, child.ID, UpdateParams{Status: &done, Message: "shipped"})
 	require.NoError(t, err)
 
@@ -223,7 +223,7 @@ func TestEffectiveStatus_EvidenceAddressedWhenWorkLands(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, EffectiveStatus("observed"), got.EffectiveStatus)
 
-	done := "done"
+	done := Status("done")
 	_, err = UpdateThing(conn, plan.ID, UpdateParams{Status: &done, Message: "shipped"})
 	require.NoError(t, err)
 
@@ -242,7 +242,7 @@ func TestEffectiveStatus_EvidenceNotAddressedWhileOneAddresserOpen(t *testing.T)
 		_, err := CreateEdge(conn, p.ID, evidence.ID, CreateEdgeParams{Type: "addresses"})
 		require.NoError(t, err)
 	}
-	d := "done"
+	d := Status("done")
 	_, err := UpdateThing(conn, done.ID, UpdateParams{Status: &d, Message: "shipped"})
 	require.NoError(t, err)
 
@@ -261,7 +261,7 @@ func TestEffectiveStatus_CanceledAddresserDoesNotCount(t *testing.T) {
 	canceled := mkReady(t, conn, "abandoned fix")
 	_, err := CreateEdge(conn, canceled.ID, evidence.ID, CreateEdgeParams{Type: "addresses"})
 	require.NoError(t, err)
-	c := "canceled"
+	c := Status("canceled")
 	_, err = UpdateThing(conn, canceled.ID, UpdateParams{Status: &c, Message: "dropped"})
 	require.NoError(t, err)
 
@@ -272,7 +272,7 @@ func TestEffectiveStatus_CanceledAddresserDoesNotCount(t *testing.T) {
 	done := mkReady(t, conn, "real fix")
 	_, err = CreateEdge(conn, done.ID, evidence.ID, CreateEdgeParams{Type: "addresses"})
 	require.NoError(t, err)
-	d := "done"
+	d := Status("done")
 	_, err = UpdateThing(conn, done.ID, UpdateParams{Status: &d, Message: "shipped"})
 	require.NoError(t, err)
 
@@ -290,7 +290,7 @@ func TestEffectiveStatus_WorkWithOutcomeNeverReadsAddressed(t *testing.T) {
 	fix := mkReady(t, conn, "fix")
 	_, err := CreateEdge(conn, fix.ID, work.ID, CreateEdgeParams{Type: "addresses"})
 	require.NoError(t, err)
-	d := "done"
+	d := Status("done")
 	_, err = UpdateThing(conn, fix.ID, UpdateParams{Status: &d, Message: "shipped"})
 	require.NoError(t, err)
 
@@ -311,7 +311,7 @@ func TestEffectiveStatus_ContainerDoneEligible(t *testing.T) {
 	}
 
 	// One contributor still open → the container is plain ready, not eligible.
-	d := "done"
+	d := Status("done")
 	_, err := UpdateThing(conn, c1.ID, UpdateParams{Status: &d, Message: "shipped"})
 	require.NoError(t, err)
 	got, err := GetThing(conn, milestone.ID)
@@ -319,7 +319,7 @@ func TestEffectiveStatus_ContainerDoneEligible(t *testing.T) {
 	assert.Equal(t, EffectiveStatusReady, got.EffectiveStatus, "open contributor keeps the container short of done_eligible")
 
 	// All contributors terminal (one done, one canceled) → done_eligible.
-	c := "canceled"
+	c := Status("canceled")
 	_, err = UpdateThing(conn, c2.ID, UpdateParams{Status: &c, Message: "dropped"})
 	require.NoError(t, err)
 	got, err = GetThing(conn, milestone.ID)
@@ -339,13 +339,13 @@ func TestEffectiveStatus_DoneEligibleAndBulkAgree(t *testing.T) {
 	fix := mkReady(t, conn, "fix")
 	_, err = CreateEdge(conn, fix.ID, evidence.ID, CreateEdgeParams{Type: "addresses"})
 	require.NoError(t, err)
-	d := "done"
+	d := Status("done")
 	for _, id := range []string{contributor.ID, fix.ID} {
 		_, err = UpdateThing(conn, id, UpdateParams{Status: &d, Message: "shipped"})
 		require.NoError(t, err)
 	}
 
-	things, err := ListThings(conn, ListParams{Status: []string{"observed", "planned", "active", "submitted"}})
+	things, err := ListThings(conn, ListParams{Status: []Status{"observed", "planned", "active", "submitted"}})
 	require.NoError(t, err)
 	byID := map[string]EffectiveStatus{}
 	for _, th := range things {
@@ -359,7 +359,7 @@ func TestEffectiveStatus_MirrorsCanceled(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing, err := CreateThing(conn, CreateParams{
-		Type: string(ThingTypeWork), Title: "abandoned", Body: "x", Status: "canceled", Message: "no longer needed",
+		Type: ThingTypeWork, Title: "abandoned", Body: "x", Status: "canceled", Message: "no longer needed",
 	})
 	require.NoError(t, err)
 
@@ -376,7 +376,7 @@ func TestEffectiveStatus_ActiveBlockedByOpenBlocker(t *testing.T) {
 	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
-	active := "active"
+	active := Status("active")
 	_, err = UpdateThing(conn, blocked.ID, UpdateParams{Status: &active})
 	require.NoError(t, err)
 
@@ -393,7 +393,7 @@ func TestEffectiveStatus_NotBlockedByCanceledBlocker(t *testing.T) {
 	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
-	canceled := "canceled"
+	canceled := Status("canceled")
 	_, err = UpdateThing(conn, blocker.ID, UpdateParams{Status: &canceled, Message: "dropped"})
 	require.NoError(t, err)
 

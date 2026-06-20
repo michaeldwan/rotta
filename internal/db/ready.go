@@ -15,10 +15,24 @@ import (
 func sqlStatusList(statuses []Status) string {
 	quoted := make([]string, len(statuses))
 	for i, s := range statuses {
-		quoted[i] = "'" + string(s) + "'"
+		quoted[i] = sqlEnum(s)
 	}
 	return strings.Join(quoted, ", ")
 }
+
+// sqlEnum renders a single compile-time enum constant as a quoted SQL literal
+// ('child_of'), so `type = <...>` predicates stay in lockstep with the typed
+// EdgeType/Status constants instead of hardcoding the string. Compile-time
+// enums only (never user input) — values are quoted with no escaping.
+func sqlEnum[T ~string](v T) string { return "'" + string(v) + "'" }
+
+// Precomputed so the `status NOT IN (...)` filters that exclude closed things
+// stay in lockstep with the terminalStatuses constant.
+var terminalStatusSQL = sqlStatusList(terminalStatuses)
+
+// Symmetry with terminalStatusSQL: render the actionable set once so the ready
+// CTE's "pickable" predicate stays in lockstep with actionableStatuses.
+var actionableStatusSQL = sqlStatusList(actionableStatuses)
 
 // ReadyCandidate is a thing that is eligible to be picked up right now,
 // annotated with `unblocks`: how many not-done things have an incoming
@@ -30,11 +44,11 @@ type ReadyCandidate struct {
 
 // ListReadyParams holds the optional filter inputs for ListReady.
 // ScopeID, when non-empty, restricts results to descendants of that thing.
-// Project, when non-empty, confines the frontier to things whose scope facet
+// Projects, when non-empty, confines the frontier to things whose scope facet
 // contains one of the listed values (the query-time project boundary).
 type ListReadyParams struct {
-	ScopeID string   `json:"scope_id,omitempty"`
-	Project []string `json:"project,omitempty"`
+	ScopeID  string   `json:"scope_id,omitempty"`
+	Projects []string `json:"projects,omitempty"`
 }
 
 // ListReady returns the actionable frontier: every thing that is individually
@@ -74,11 +88,11 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	)
 
 	projectPred := ""
-	if len(p.Project) > 0 {
+	if len(p.Projects) > 0 {
 		// Bound before the ScopeID arg: ready_things appears ahead of the
 		// descendants CTE in the final query string, so its params come first.
-		projectPred = " AND " + scopeMatchSQL("t.id", len(p.Project))
-		for _, proj := range p.Project {
+		projectPred = " AND " + scopeMatchSQL("t.id", len(p.Projects))
+		for _, proj := range p.Projects {
 			args = append(args, proj)
 		}
 	}
@@ -86,34 +100,30 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	if p.ScopeID != "" {
 		scopeCTE = `,
 		descendants(id) AS (
-		  SELECT source_id FROM edges_live WHERE target_id = ? AND type = 'child_of'
+		  SELECT source_id FROM edges_live WHERE target_id = ? AND type = ` + sqlEnum(EdgeTypeChildOf) + `
 		  UNION
 		  SELECT e.source_id FROM edges_live e
 		    JOIN descendants d ON e.target_id = d.id
-		    WHERE e.type = 'child_of'
+		    WHERE e.type = ` + sqlEnum(EdgeTypeChildOf) + `
 		)`
 		scopeFilter = `WHERE id IN (SELECT id FROM descendants)`
 		args = append(args, p.ScopeID)
 	}
-
-	// Built from actionableStatuses so the CTE's "pickable" predicate stays in
-	// lockstep with deriveEffectiveStatus (effective_status.go).
-	actSQL := sqlStatusList(actionableStatuses)
 
 	q := `
 		WITH RECURSIVE
 		  -- Transitive blockers: walk incoming blocks edges backwards.
 		  -- UNION (not UNION ALL) bounds the walk; blocks graph is acyclic.
 		  blockers(blocked, blocker) AS (
-		    SELECT e.target_id, e.source_id FROM edges_live e WHERE e.type = 'blocks'
+		    SELECT e.target_id, e.source_id FROM edges_live e WHERE e.type = ` + sqlEnum(EdgeTypeBlocks) + `
 		    UNION
 		    SELECT b.blocked, e.source_id FROM blockers b
-		      JOIN edges_live e ON e.target_id = b.blocker AND e.type = 'blocks'
+		      JOIN edges_live e ON e.target_id = b.blocker AND e.type = ` + sqlEnum(EdgeTypeBlocks) + `
 		  ),
 		  blocked_things(id) AS (
 		    SELECT DISTINCT b.blocked FROM blockers b
 		    JOIN things_live bt ON bt.id = b.blocker
-		    WHERE bt.status NOT IN ('done', 'canceled')
+		    WHERE bt.status NOT IN (` + terminalStatusSQL + `)
 		  ),
 		  -- Parents with an open child_of child: unfinished decomposition is
 		  -- not pickable (open questions are the motivating case). Mirrors
@@ -121,8 +131,8 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		  open_children(id) AS (
 		    SELECT DISTINCT e.target_id FROM edges_live e
 		    JOIN things_live c ON c.id = e.source_id
-		    WHERE e.type = 'child_of'
-		      AND c.status NOT IN ('done', 'canceled')
+		    WHERE e.type = ` + sqlEnum(EdgeTypeChildOf) + `
+		      AND c.status NOT IN (` + terminalStatusSQL + `)
 		  ),
 		  -- Containers whose contributes_to contributors are all terminal:
 		  -- done_eligible (a human lands them), not pickable work. GROUP BY
@@ -131,9 +141,9 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		  done_containers(id) AS (
 		    SELECT e.target_id FROM edges_live e
 		    JOIN things_live c ON c.id = e.source_id
-		    WHERE e.type = 'contributes_to'
+		    WHERE e.type = ` + sqlEnum(EdgeTypeContributesTo) + `
 		    GROUP BY e.target_id
-		    HAVING SUM(CASE WHEN c.status NOT IN ('done', 'canceled') THEN 1 ELSE 0 END) = 0
+		    HAVING SUM(CASE WHEN c.status NOT IN (` + terminalStatusSQL + `) THEN 1 ELSE 0 END) = 0
 		  ),
 		  -- Things whose own effective_status is 'ready'. Mirrors
 		  -- deriveEffectiveStatus: actionable (planned,active), with an outcome
@@ -142,7 +152,7 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		  -- they never qualify.
 		  ready_things(id) AS (
 		    SELECT t.id FROM things_live t
-		    WHERE t.status IN (` + actSQL + `)
+		    WHERE t.status IN (` + actionableStatusSQL + `)
 		      AND COALESCE(t.outcome, '') <> ''
 		      AND t.id NOT IN (SELECT id FROM blocked_things)
 		      AND t.id NOT IN (SELECT id FROM open_children)
@@ -160,13 +170,13 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		  unblocks_count(id, n) AS (
 		    SELECT e.source_id, COUNT(*) FROM edges_live e
 		    JOIN things_live bt ON bt.id = e.target_id
-		    WHERE e.type = 'blocks' AND bt.status NOT IN ('done', 'canceled')
+		    WHERE e.type = ` + sqlEnum(EdgeTypeBlocks) + ` AND bt.status NOT IN (` + terminalStatusSQL + `)
 		    GROUP BY e.source_id
 		  ),
 		  -- Multi-parent ties resolve deterministically via MIN(target_id).
 		  primary_parent(id, parent) AS (
 		    SELECT source_id, MIN(target_id) FROM edges_live
-		    WHERE type = 'child_of' GROUP BY source_id
+		    WHERE type = ` + sqlEnum(EdgeTypeChildOf) + ` GROUP BY source_id
 		  )
 		SELECT ` + thingColumnsT + `,
 		       COALESCE(u.n, 0)

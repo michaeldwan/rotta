@@ -91,12 +91,12 @@ func DefaultStyles() Styles {
 
 		statusByName: map[string]lipgloss.Style{
 			// Raw statuses (also the effective_status mirrors).
-			"observed":  lipgloss.NewStyle().Faint(true),                      // dim — captured, no commitment
-			"planned":   lipgloss.NewStyle(),                                  // default
-			"active":    lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green
-			"submitted": lipgloss.NewStyle().Foreground(lipgloss.Color("14")), // cyan — awaiting confirmation
-			"done":      lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green
-			"canceled":  lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Faint(true),
+			string(db.StatusObserved):  lipgloss.NewStyle().Faint(true),                      // dim — captured, no commitment
+			string(db.StatusPlanned):   lipgloss.NewStyle(),                                  // default
+			string(db.StatusActive):    lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green
+			string(db.StatusSubmitted): lipgloss.NewStyle().Foreground(lipgloss.Color("14")), // cyan — awaiting confirmation
+			string(db.StatusDone):      lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green
+			string(db.StatusCanceled):  lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Faint(true),
 			// Derived effective_status values.
 			string(db.EffectiveStatusReady):        lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green — pickable
 			string(db.EffectiveStatusBlocked):      lipgloss.NewStyle().Foreground(lipgloss.Color("9")),  // red — held open

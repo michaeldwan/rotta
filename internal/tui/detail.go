@@ -455,9 +455,9 @@ func (p DetailPanel) renderHeadline(t db.Thing, w int) string {
 func (p DetailPanel) renderState(t db.Thing, now time.Time, loc *time.Location) string {
 	var b strings.Builder
 
-	status := sanitizeInline(t.Status)
+	status := sanitizeInline(string(t.Status))
 	parts := []string{"status: " + p.styles.Status(status).Render(status)}
-	if t.EffectiveStatus != "" && string(t.EffectiveStatus) != t.Status {
+	if t.EffectiveStatus != "" && string(t.EffectiveStatus) != string(t.Status) {
 		eff := sanitizeInline(string(t.EffectiveStatus))
 		parts = append(parts, "effective: "+p.styles.Status(eff).Render(eff))
 	}

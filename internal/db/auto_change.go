@@ -149,7 +149,7 @@ func oldNew(oldV, newV any) map[string]any {
 	return map[string]any{"old": oldV, "new": newV}
 }
 
-func jsonString(s string) json.RawMessage {
-	b, _ := json.Marshal(s)
+func jsonString[T ~string](s T) json.RawMessage {
+	b, _ := json.Marshal(string(s))
 	return b
 }

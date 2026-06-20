@@ -11,13 +11,13 @@ import (
 // yields (id, depth) for each strict ancestor, nearest at depth 1. Callers
 // append their own SELECT that joins `ancestors`. Keeping it in one place stops
 // the walk from drifting between WalkPlanAncestors and GetAncestorComments.
-const ancestorsCTE = `
+var ancestorsCTE = `
 	WITH RECURSIVE ancestors(id, depth) AS (
-	  SELECT target_id, 1 FROM edges_live WHERE source_id = ? AND type = 'child_of'
+	  SELECT target_id, 1 FROM edges_live WHERE source_id = ? AND type = ` + sqlEnum(EdgeTypeChildOf) + `
 	  UNION ALL
 	  SELECT e.target_id, a.depth + 1 FROM edges_live e
 	    JOIN ancestors a ON e.source_id = a.id
-	    WHERE e.type = 'child_of'
+	    WHERE e.type = ` + sqlEnum(EdgeTypeChildOf) + `
 	)`
 
 // WalkPlanAncestors returns every ancestor reachable via child_of edges,
@@ -57,10 +57,10 @@ func GetSiblings(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
 		WHERE t.id IN (
 		  SELECT DISTINCT e.source_id FROM edges_live e
-		  WHERE e.type = 'child_of'
+		  WHERE e.type = ` + sqlEnum(EdgeTypeChildOf) + `
 		    AND e.source_id != ?
 		    AND e.target_id IN (
-		      SELECT target_id FROM edges_live WHERE source_id = ? AND type = 'child_of'
+		      SELECT target_id FROM edges_live WHERE source_id = ? AND type = ` + sqlEnum(EdgeTypeChildOf) + `
 		    )
 		)`+seqOrderBy,
 		func(stmt *sqlite.Stmt) error {

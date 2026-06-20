@@ -40,6 +40,13 @@ type pushSummary struct {
 	db.SyncStats
 }
 
+// syncResult is the outcome of one pull → merge → push cycle.
+type syncResult struct {
+	Stats         db.SyncStats // merge stats from this cycle's pull
+	SnapPath      string       // snapshot path the push was based on
+	PrePushCommit string       // engine commit before the push (its parent)
+}
+
 // syncEnv bundles the per-install paths used by every sync sub-command.
 type syncEnv struct {
 	configDir string
@@ -194,32 +201,28 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 		}
 	}()
 
-	// syncCycle runs one pull → merge → push. It returns the merge stats, the
-	// snapshot path the push was based on, and the engine commit before the
-	// push (its parent). engine.Pull mutates state.LastCommit to the freshly
-	// fetched commit, so prePushCommit is read after the pull. A push-rejected
-	// error means a third writer raced us; the caller runs one more cycle,
-	// which re-pulls onto the winner and re-merges before pushing again.
-	syncCycle := func() (db.SyncStats, string, string, error) {
+	// syncCycle runs one pull → merge → push. engine.Pull mutates
+	// state.LastCommit to the freshly fetched commit, so PrePushCommit is read
+	// after the pull. Its push may be rejected as non-fast-forward; syncWithRetry
+	// owns the retry semantics.
+	syncCycle := func() (syncResult, error) {
 		snap, err := eng.Pull(ctx)
 		if err != nil {
-			return db.SyncStats{}, "", "", fmt.Errorf("pull: %w", err)
+			return syncResult{}, fmt.Errorf("pull: %w", err)
 		}
 		snapDirs = append(snapDirs, filepath.Dir(snap.Path))
 		stats, err := db.Merge(ctx, local, snap.Path)
 		if err != nil {
-			return db.SyncStats{}, snap.Path, "", fmt.Errorf("merge: %w", err)
+			return syncResult{SnapPath: snap.Path}, fmt.Errorf("merge: %w", err)
 		}
-		preCommit := eng.State().LastCommit
-		return stats, snap.Path, preCommit, eng.Push(ctx, &engine.Snapshot{Path: dbPath})
+		return syncResult{
+			Stats:         stats,
+			SnapPath:      snap.Path,
+			PrePushCommit: eng.State().LastCommit,
+		}, eng.Push(ctx, &engine.Snapshot{Path: dbPath})
 	}
 
-	// "pulled" in the output reflects the first pull; a retry's merge stats are
-	// not re-reported.
-	mergeStats, parentSnapPath, prePushCommit, err := syncCycle()
-	if gitengine.IsPushRejected(err) {
-		_, parentSnapPath, prePushCommit, err = syncCycle()
-	}
+	res, err := syncWithRetry(syncCycle)
 	if err != nil {
 		return fmt.Errorf("sync: %w", err)
 	}
@@ -237,22 +240,40 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 		"sync":           "ok",
 		"last_synced_at": now,
 		"last_commit":    finalES.LastCommit,
-		"pulled":         mergeStats,
+		"pulled":         res.Stats,
 		"pushed":         nil,
 	}
-	if finalES.LastCommit != prePushCommit {
-		pushed, err := db.PushStats(ctx, local, parentSnapPath)
+	if finalES.LastCommit != res.PrePushCommit {
+		pushed, err := db.PushStats(ctx, local, res.SnapPath)
 		if err != nil {
 			return fmt.Errorf("sync: push stats: %w", err)
 		}
 		out["pushed"] = pushSummary{
 			Commit:    finalES.LastCommit,
-			Parent:    prePushCommit,
+			Parent:    res.PrePushCommit,
 			SyncStats: pushed,
 		}
 	}
 	emitJSON(out)
 	return nil
+}
+
+// syncWithRetry runs one pull → merge → push cycle, and on a non-fast-forward
+// push rejection (a third writer raced us) runs exactly one more cycle, which
+// re-pulls onto the winner and re-merges before pushing again. A second
+// rejection — or any other error — is returned to the caller.
+//
+// res.Stats ("pulled" in the output) reflects the first pull; a retry re-pulls
+// and re-merges but only its push target (SnapPath/PrePushCommit) is carried
+// forward — the retry's merge stats are not re-reported.
+func syncWithRetry(cycle func() (syncResult, error)) (syncResult, error) {
+	res, err := cycle()
+	if gitengine.IsPushRejected(err) {
+		var retry syncResult
+		retry, err = cycle()
+		res.SnapPath, res.PrePushCommit = retry.SnapPath, retry.PrePushCommit
+	}
+	return res, err
 }
 
 func emitJSON(v any) {

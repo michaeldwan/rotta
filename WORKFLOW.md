@@ -1,6 +1,6 @@
 # Working with `things`
 
-`things` runs on a three-part cycle: **plan**, **do**, **triage**. You drive it with three sentences; the agent does the rest with the CLI. This doc is how the cycle works and the model it runs on. For the actual commands and the step-by-step procedure an agent follows, run `things prime` — it's generated from the code, so it never drifts from what the tool actually does.
+`things` runs on a three-part cycle: **plan**, **do**, **triage**. You drive it with three sentences; the agent does the rest with the CLI. This doc is how the cycle works and the model it runs on. For the actual commands and the step-by-step procedure an agent follows, run `things prime` — its text is hand-written, but coupling tests (`TestPrimeTopicsConsistent`, `TestPrimeHeaderCoversCLICommands`) hold it to the code, so it never drifts from what the tool actually does.
 
 ## The cycle
 

@@ -5,6 +5,8 @@
 package repoenv
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -42,9 +44,15 @@ func (e Env) Git(args ...string) (string, error) {
 	if e.RunGit != nil {
 		return e.RunGit(args...)
 	}
-	out, err := exec.Command("git", args...).Output()
+	cmd := exec.Command("git", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		return "", err
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return "", fmt.Errorf("git %s: %w (stderr: %s)", strings.Join(args, " "), err, msg)
+		}
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }

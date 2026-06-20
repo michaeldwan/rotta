@@ -16,7 +16,7 @@ func mkPlan(t *testing.T, conn *sqlite.Conn, title, body string) Thing {
 	// planned|active). Tests wanting a non-actionable container create an
 	// observed plan directly.
 	thing, err := CreateThing(conn, CreateParams{
-		Type:    string(ThingTypeWork),
+		Type:    ThingTypeWork,
 		Title:   title,
 		Body:    body,
 		Status:  "planned",
@@ -26,7 +26,7 @@ func mkPlan(t *testing.T, conn *sqlite.Conn, title, body string) Thing {
 	return thing
 }
 
-func link(t *testing.T, conn *sqlite.Conn, source, target, edgeType string) {
+func link(t *testing.T, conn *sqlite.Conn, source, target string, edgeType EdgeType) {
 	t.Helper()
 	_, err := CreateEdge(conn, source, target, CreateEdgeParams{Type: edgeType})
 	require.NoError(t, err, "link %s -%s-> %s", source, edgeType, target)

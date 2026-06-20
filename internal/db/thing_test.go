@@ -28,12 +28,12 @@ func TestFormatMSStaysUTC(t *testing.T) {
 func TestCreateThing(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "My Task"})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "My Task"})
 	require.NoError(t, err)
 	assert.NotEmpty(t, thing.ID, "ID is empty")
 	assert.Equal(t, "My Task", thing.Title)
 	assert.Empty(t, thing.Body, "Body should be empty")
-	assert.Equal(t, "observed", thing.Status)
+	assert.Equal(t, Status("observed"), thing.Status)
 	assert.NotEmpty(t, thing.CreatedAt, "CreatedAt is empty")
 	assert.NotEmpty(t, thing.UpdatedAt, "UpdatedAt is empty")
 }
@@ -41,7 +41,7 @@ func TestCreateThing(t *testing.T) {
 func TestCreateThingWithBody(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Task", Body: "Details here"})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Task", Body: "Details here"})
 	require.NoError(t, err)
 	assert.Equal(t, "Details here", thing.Body)
 }
@@ -56,7 +56,7 @@ func TestCreateThingMissingTitle(t *testing.T) {
 func TestGetThing(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Find Me"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Find Me"})
 	require.NoError(t, err)
 
 	got, err := GetThing(conn, created.ID)
@@ -77,7 +77,7 @@ func TestGetThingNotFound(t *testing.T) {
 func TestGetThingByPrefix(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Prefix Test"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Prefix Test"})
 	require.NoError(t, err)
 
 	// Use first 8 chars as prefix.
@@ -90,7 +90,7 @@ func TestGetThingByPrefix(t *testing.T) {
 func TestGetThingByPrefixCaseInsensitive(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Case Test"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Case Test"})
 	require.NoError(t, err)
 
 	// ULIDs are lowercase; search with uppercase prefix.
@@ -151,7 +151,7 @@ func TestListThingsFilterByStatus(t *testing.T) {
 	insertThing(t, conn, "01aab0000000000000000000bb", "Done", "done")
 	insertThing(t, conn, "01aac0000000000000000000cc", "Active", "active")
 
-	things, err := ListThings(conn, ListParams{Status: []string{"done", "active"}})
+	things, err := ListThings(conn, ListParams{Status: []Status{"done", "active"}})
 	require.NoError(t, err)
 	require.Len(t, things, 2)
 }
@@ -159,7 +159,7 @@ func TestListThingsFilterByStatus(t *testing.T) {
 func TestListThingsInvalidStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
-	_, err := ListThings(conn, ListParams{Status: []string{"bogus"}})
+	_, err := ListThings(conn, ListParams{Status: []Status{"bogus"}})
 	require.Error(t, err, "expected error for invalid status")
 }
 
@@ -173,9 +173,9 @@ func TestListThingsSearch(t *testing.T) {
 
 	t.Run("matches a term in the thing's own prose", func(t *testing.T) {
 		_, conn := connForTest(t)
-		_, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Extension support"})
+		_, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Extension support"})
 		require.NoError(t, err)
-		_, err = CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Unrelated"})
+		_, err = CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Unrelated"})
 		require.NoError(t, err)
 
 		things, err := ListThings(conn, ListParams{Search: "extension"})
@@ -187,7 +187,7 @@ func TestListThingsSearch(t *testing.T) {
 	t.Run("matches across outcome and conditions", func(t *testing.T) {
 		_, conn := connForTest(t)
 		_, err := CreateThing(conn, CreateParams{
-			Type: string(ThingTypeWork), Title: "Task", Status: "planned",
+			Type: ThingTypeWork, Title: "Task", Status: "planned",
 			Outcome: "the plugin loads cleanly", Conditions: "no panics",
 		})
 		require.NoError(t, err)
@@ -199,7 +199,7 @@ func TestListThingsSearch(t *testing.T) {
 
 	t.Run("matches a term only present in a comment", func(t *testing.T) {
 		_, conn := connForTest(t)
-		thing, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Opaque title"})
+		thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Opaque title"})
 		require.NoError(t, err)
 		addComment(conn, thing.ID, "", "this discusses the marshaling bug")
 
@@ -211,7 +211,7 @@ func TestListThingsSearch(t *testing.T) {
 
 	t.Run("matches a comment's title too", func(t *testing.T) {
 		_, conn := connForTest(t)
-		thing, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Opaque"})
+		thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Opaque"})
 		require.NoError(t, err)
 		addComment(conn, thing.ID, "Decision: use widgets", "body text")
 
@@ -222,11 +222,11 @@ func TestListThingsSearch(t *testing.T) {
 
 	t.Run("ORs across whitespace-separated terms", func(t *testing.T) {
 		_, conn := connForTest(t)
-		_, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "alpha thing"})
+		_, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "alpha thing"})
 		require.NoError(t, err)
-		_, err = CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "beta thing"})
+		_, err = CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "beta thing"})
 		require.NoError(t, err)
-		_, err = CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "gamma thing"})
+		_, err = CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "gamma thing"})
 		require.NoError(t, err)
 
 		things, err := ListThings(conn, ListParams{Search: "alpha beta"})
@@ -236,7 +236,7 @@ func TestListThingsSearch(t *testing.T) {
 
 	t.Run("is case-insensitive", func(t *testing.T) {
 		_, conn := connForTest(t)
-		_, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "MixedCase Widget"})
+		_, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "MixedCase Widget"})
 		require.NoError(t, err)
 
 		things, err := ListThings(conn, ListParams{Search: "wIdGeT"})
@@ -246,7 +246,7 @@ func TestListThingsSearch(t *testing.T) {
 
 	t.Run("excludes tombstoned comments", func(t *testing.T) {
 		_, conn := connForTest(t)
-		thing, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Opaque title"})
+		thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Opaque title"})
 		require.NoError(t, err)
 		comment, err := CreateComment(conn, CreateCommentParams{Body: "mentions zebra"}, []string{thing.ID})
 		require.NoError(t, err)
@@ -262,7 +262,7 @@ func TestListThingsSearch(t *testing.T) {
 		insertThing(t, conn, "01aaa0000000000000000000aa", "shared keyword open", "observed")
 		insertThing(t, conn, "01aab0000000000000000000bb", "shared keyword closed", "done")
 
-		things, err := ListThings(conn, ListParams{Status: []string{"done"}, Search: "shared"})
+		things, err := ListThings(conn, ListParams{Status: []Status{"done"}, Search: "shared"})
 		require.NoError(t, err)
 		require.Len(t, things, 1, "search ANDs with the status filter")
 		assert.Equal(t, "shared keyword closed", things[0].Title)
@@ -270,7 +270,7 @@ func TestListThingsSearch(t *testing.T) {
 
 	t.Run("empty and whitespace-only search add no predicate", func(t *testing.T) {
 		_, conn := connForTest(t)
-		_, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "anything"})
+		_, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "anything"})
 		require.NoError(t, err)
 
 		for _, q := range []string{"", "   ", "\t\n"} {
@@ -284,7 +284,7 @@ func TestListThingsSearch(t *testing.T) {
 func TestUpdateThingTitle(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Original", Body: "Keep this"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Original", Body: "Keep this"})
 	require.NoError(t, err)
 
 	newTitle := "Updated"
@@ -297,23 +297,23 @@ func TestUpdateThingTitle(t *testing.T) {
 func TestUpdateThingStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Task"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Task"})
 	require.NoError(t, err)
 
-	newStatus := "done"
+	newStatus := Status("done")
 	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: &newStatus, Message: "shipped"})
 	require.NoError(t, err)
-	assert.Equal(t, "done", updated.Status)
+	assert.Equal(t, Status("done"), updated.Status)
 	assert.Equal(t, "Task", updated.Title)
 }
 
 func TestUpdateThingInvalidStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Task"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Task"})
 	require.NoError(t, err)
 
-	bad := "invalid"
+	bad := Status("invalid")
 	_, err = UpdateThing(conn, created.ID, UpdateParams{Status: &bad})
 	require.Error(t, err, "expected error for invalid status")
 }
@@ -321,7 +321,7 @@ func TestUpdateThingInvalidStatus(t *testing.T) {
 func TestUpdateThingEmpty(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Task"})
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Task"})
 	require.NoError(t, err)
 
 	_, err = UpdateThing(conn, created.ID, UpdateParams{})
@@ -402,7 +402,7 @@ func TestCreateThingRejectsControlCharsInTitle(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: tt.title})
+			_, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: tt.title})
 			require.Error(t, err, "expected error for control char in title")
 			var ve *ValidationError
 			require.ErrorAs(t, err, &ve)
@@ -426,7 +426,7 @@ func TestCreateThingAcceptsValidTitles(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			thing, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: tt.title})
+			thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: tt.title})
 			require.NoError(t, err)
 			assert.Equal(t, tt.title, thing.Title)
 		})
@@ -436,7 +436,7 @@ func TestCreateThingAcceptsValidTitles(t *testing.T) {
 func TestUpdateThingRejectsControlCharsInTitle(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "Valid"})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Valid"})
 	require.NoError(t, err)
 
 	bad := "hello\x00world"
@@ -478,13 +478,13 @@ func insertProperty(t *testing.T, conn *sqlite.Conn, thingID, key, jsonValue str
 // missing type to work, and round-trips the type through persistence.
 func TestCreateThingAcceptsWork(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, err := CreateThing(conn, CreateParams{Title: "x", Type: string(ThingTypeWork)})
+	thing, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
 	require.NoError(t, err)
-	assert.Equal(t, string(ThingTypeWork), thing.Type)
+	assert.Equal(t, ThingTypeWork, thing.Type)
 
 	got, err := GetThing(conn, thing.ID)
 	require.NoError(t, err)
-	assert.Equal(t, string(ThingTypeWork), got.Type)
+	assert.Equal(t, ThingTypeWork, got.Type)
 }
 
 // Type is optional on the create surface — an omitted type defaults to work.
@@ -492,8 +492,8 @@ func TestCreateThingDefaultsTypeToWork(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{Title: "x"})
 	require.NoError(t, err)
-	assert.Equal(t, string(ThingTypeWork), thing.Type)
-	assert.Equal(t, "observed", thing.Status)
+	assert.Equal(t, ThingTypeWork, thing.Type)
+	assert.Equal(t, Status("observed"), thing.Status)
 }
 
 // `comment` is no longer a thing type: CreateThing rejects it with a hint
@@ -514,7 +514,7 @@ func TestCreateThingRejectsInvalidType(t *testing.T) {
 	require.ErrorAs(t, err, &ve)
 	assert.Equal(t, "type", ve.Field)
 	assert.Contains(t, ve.Message, "must be")
-	assert.Contains(t, ve.Message, string(ThingTypeWork))
+	assert.Contains(t, ve.Message, ThingTypeWork)
 }
 
 // Legacy type values get a migration hint rather than the generic message.
@@ -522,7 +522,7 @@ func TestCreateThingRejectsLegacyTypeWithHint(t *testing.T) {
 	_, conn := connForTest(t)
 	for _, legacy := range []string{"issue", "plan", "task", "note"} {
 		t.Run(legacy, func(t *testing.T) {
-			_, err := CreateThing(conn, CreateParams{Title: "x", Type: legacy})
+			_, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingType(legacy)})
 			var ve *ValidationError
 			require.ErrorAs(t, err, &ve)
 			assert.Equal(t, "type", ve.Field)
@@ -536,7 +536,7 @@ func TestCreateThingRejectsPropertiesType(t *testing.T) {
 	_, conn := connForTest(t)
 	_, err := CreateThing(conn, CreateParams{
 		Title: "x",
-		Type:  string(ThingTypeWork),
+		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
 			"type": json.RawMessage(`"task"`),
 		},
@@ -551,13 +551,13 @@ func TestGetThingIncludesType(t *testing.T) {
 	_, conn := connForTest(t)
 	created, err := CreateThing(conn, CreateParams{
 		Title:   "x",
-		Type:    string(ThingTypeWork),
+		Type:    ThingTypeWork,
 		Subtype: "question",
 	})
 	require.NoError(t, err)
 	got, err := GetThing(conn, created.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "work", got.Type)
+	assert.Equal(t, ThingType("work"), got.Type)
 	assert.Equal(t, "question", got.Subtype)
 }
 
@@ -565,11 +565,11 @@ func TestGetThingIncludesType(t *testing.T) {
 // comment is not a things row, it is captured with `things comment`.
 func TestUpdateThingRejectsCommentType(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Type: string(ThingTypeWork)})
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
 	require.NoError(t, err)
 
-	comment := "comment"
-	_, err = UpdateThing(conn, created.ID, UpdateParams{Type: &comment, Status: ptr("done"), Message: "m"})
+	comment := ThingType("comment")
+	_, err = UpdateThing(conn, created.ID, UpdateParams{Type: &comment, Status: ptr(Status("done")), Message: "m"})
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve)
 	assert.Equal(t, "type", ve.Field)
@@ -578,10 +578,10 @@ func TestUpdateThingRejectsCommentType(t *testing.T) {
 
 func TestUpdateThingRejectsInvalidType(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Type: string(ThingTypeWork)})
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
 	require.NoError(t, err)
 
-	bad := "frob"
+	bad := ThingType("frob")
 	_, err = UpdateThing(conn, created.ID, UpdateParams{Type: &bad})
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve)
@@ -592,7 +592,7 @@ func TestCreateThingWithOutcomeAndConditions(t *testing.T) {
 	_, conn := connForTest(t)
 	created, err := CreateThing(conn, CreateParams{
 		Title:      "x",
-		Type:       string(ThingTypeWork),
+		Type:       ThingTypeWork,
 		Outcome:    "tests pass",
 		Conditions: "no regressions",
 	})
@@ -609,7 +609,7 @@ func TestCreateThingWithOutcomeAndConditions(t *testing.T) {
 
 func TestCreateThingOmitsEmptyOutcomeConditions(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Type: string(ThingTypeWork)})
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
 	require.NoError(t, err)
 	got, err := GetThing(conn, created.ID)
 	require.NoError(t, err)
@@ -619,7 +619,7 @@ func TestCreateThingOmitsEmptyOutcomeConditions(t *testing.T) {
 
 func TestUpdateThingOutcomeAndConditions(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Type: string(ThingTypeWork)})
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
 	require.NoError(t, err)
 
 	outcome := "shipped"
@@ -632,7 +632,7 @@ func TestUpdateThingOutcomeAndConditions(t *testing.T) {
 
 func TestUpdateThingClearsOutcomeWithEmptyString(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Type: string(ThingTypeWork), Outcome: "set"})
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork, Outcome: "set"})
 	require.NoError(t, err)
 
 	empty := ""
@@ -645,7 +645,7 @@ func TestCreateThingRejectsPropertiesOutcome(t *testing.T) {
 	_, conn := connForTest(t)
 	_, err := CreateThing(conn, CreateParams{
 		Title: "x",
-		Type:  string(ThingTypeWork),
+		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
 			"outcome": json.RawMessage(`"sneaky"`),
 		},
@@ -660,7 +660,7 @@ func TestCreateThingRejectsPropertiesConditions(t *testing.T) {
 	_, conn := connForTest(t)
 	_, err := CreateThing(conn, CreateParams{
 		Title: "x",
-		Type:  string(ThingTypeWork),
+		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
 			"conditions": json.RawMessage(`"sneaky"`),
 		},
@@ -673,7 +673,7 @@ func TestCreateThingRejectsPropertiesConditions(t *testing.T) {
 
 func TestUpdateThingRejectsPropertiesOutcome(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Type: string(ThingTypeWork)})
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
 	require.NoError(t, err)
 	_, err = UpdateThing(conn, created.ID, UpdateParams{
 		Properties: map[string]json.RawMessage{
@@ -688,31 +688,31 @@ func TestUpdateThingRejectsPropertiesOutcome(t *testing.T) {
 func TestStatusSubmittedAccepted(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "t", Type: string(ThingTypeWork), Status: "submitted", Outcome: "o"})
+	created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: "submitted", Outcome: "o"})
 	require.NoError(t, err)
-	assert.Equal(t, "submitted", created.Status)
+	assert.Equal(t, Status("submitted"), created.Status)
 
-	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: ptr("done"), Message: "shipped"})
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: ptr(Status("done")), Message: "shipped"})
 	require.NoError(t, err)
-	assert.Equal(t, "done", updated.Status)
+	assert.Equal(t, Status("done"), updated.Status)
 }
 
 func TestStatusFullLifecycle(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "t", Type: string(ThingTypeWork)})
+	created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork})
 	require.NoError(t, err)
-	assert.Equal(t, "observed", created.Status)
+	assert.Equal(t, Status("observed"), created.Status)
 
 	// observed → planned needs an outcome; the rest of the arc carries it forward.
-	planned := UpdateParams{Status: ptr("planned"), Outcome: ptr("ship it")}
+	planned := UpdateParams{Status: ptr(Status("planned")), Outcome: ptr("ship it")}
 	_, err = UpdateThing(conn, created.ID, planned)
 	require.NoError(t, err)
 
-	for _, s := range []string{"active", "submitted", "done"} {
+	for _, s := range []Status{"active", "submitted", "done"} {
 		p := UpdateParams{Status: ptr(s)}
 		if isTerminalStatus(s) {
-			p.Message = "transition to " + s
+			p.Message = "transition to " + string(s)
 		}
 		updated, err := UpdateThing(conn, created.ID, p)
 		require.NoError(t, err, "transition to %s", s)
@@ -725,14 +725,14 @@ func TestStatusFullLifecycle(t *testing.T) {
 // ill-considered transition table doesn't silently restrict the lifecycle.
 func TestStatusTransitionsUnrestricted(t *testing.T) {
 	_, conn := connForTest(t)
-	for _, target := range []string{"active", "canceled", "observed"} {
+	for _, target := range []Status{"active", "canceled", "observed"} {
 		// Start at submitted (carries an outcome) so transitions that need one
 		// are satisfied; observed needs none.
-		created, err := CreateThing(conn, CreateParams{Title: "t", Type: string(ThingTypeWork), Status: "submitted", Outcome: "o"})
+		created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: "submitted", Outcome: "o"})
 		require.NoError(t, err)
 		p := UpdateParams{Status: ptr(target)}
 		if isTerminalStatus(target) {
-			p.Message = "transition to " + target
+			p.Message = "transition to " + string(target)
 		}
 		updated, err := UpdateThing(conn, created.ID, p)
 		require.NoErrorf(t, err, "submitted → %s", target)
@@ -742,12 +742,12 @@ func TestStatusTransitionsUnrestricted(t *testing.T) {
 
 func TestListThingsFilterBySubmitted(t *testing.T) {
 	_, conn := connForTest(t)
-	observed, err := CreateThing(conn, CreateParams{Title: "o", Type: string(ThingTypeWork)})
+	observed, err := CreateThing(conn, CreateParams{Title: "o", Type: ThingTypeWork})
 	require.NoError(t, err)
-	sub, err := CreateThing(conn, CreateParams{Title: "s", Type: string(ThingTypeWork), Status: "submitted", Outcome: "o"})
+	sub, err := CreateThing(conn, CreateParams{Title: "s", Type: ThingTypeWork, Status: "submitted", Outcome: "o"})
 	require.NoError(t, err)
 
-	got, err := ListThings(conn, ListParams{Status: []string{"submitted"}})
+	got, err := ListThings(conn, ListParams{Status: []Status{"submitted"}})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, sub.ID, got[0].ID)
@@ -756,7 +756,7 @@ func TestListThingsFilterBySubmitted(t *testing.T) {
 
 func TestStatusInvalidStillRejected(t *testing.T) {
 	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{Title: "t", Type: string(ThingTypeWork), Status: "frobbed"})
+	_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: "frobbed"})
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve)
 	assert.Equal(t, "status", ve.Field)
@@ -773,14 +773,14 @@ func TestUpdateThingIfStatusGuardHit(t *testing.T) {
 	_, conn := connForTest(t)
 	created, err := CreateThing(conn, CreateParams{Title: "guard hit", Outcome: "land it"})
 	require.NoError(t, err)
-	require.Equal(t, "observed", created.Status)
+	require.Equal(t, Status("observed"), created.Status)
 
 	updated, err := UpdateThing(conn, created.ID, UpdateParams{
-		Status:   ptr("planned"),
-		IfStatus: ptr("observed"),
+		Status:   ptr(Status("planned")),
+		IfStatus: ptr(Status("observed")),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "planned", updated.Status, "matching guard lets the status flip")
+	assert.Equal(t, Status("planned"), updated.Status, "matching guard lets the status flip")
 }
 
 func TestUpdateThingIfStatusGuardMiss(t *testing.T) {
@@ -789,8 +789,8 @@ func TestUpdateThingIfStatusGuardMiss(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = UpdateThing(conn, created.ID, UpdateParams{
-		Status:   ptr("active"),
-		IfStatus: ptr("planned"), // row actually holds "observed"
+		Status:   ptr(Status("active")),
+		IfStatus: ptr(Status("planned")), // row actually holds "observed"
 	})
 	var conflict *StatusConflictError
 	require.ErrorAs(t, err, &conflict)
@@ -800,7 +800,7 @@ func TestUpdateThingIfStatusGuardMiss(t *testing.T) {
 	// The guard miss rolled back: the row still holds its original status.
 	after, err := GetThing(conn, created.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "observed", after.Status, "a missed guard leaves the row untouched")
+	assert.Equal(t, Status("observed"), after.Status, "a missed guard leaves the row untouched")
 }
 
 // A guarded no-op transition (target == current == the guard) passes the guard
@@ -812,31 +812,31 @@ func TestUpdateThingIfStatusGuardNoOp(t *testing.T) {
 	require.NoError(t, err)
 
 	updated, err := UpdateThing(conn, created.ID, UpdateParams{
-		Status:   ptr("planned"),
-		IfStatus: ptr("planned"),
+		Status:   ptr(Status("planned")),
+		IfStatus: ptr(Status("planned")),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "planned", updated.Status)
+	assert.Equal(t, Status("planned"), updated.Status)
 }
 
 // Terminal-status transitions require a non-empty message on both create
 // and update. Non-terminal updates and creates remain free of the rule.
 func TestCreateAtTerminalRequiresMessage(t *testing.T) {
-	for _, status := range []string{"done", "canceled"} {
-		t.Run(status, func(t *testing.T) {
+	for _, status := range []Status{"done", "canceled"} {
+		t.Run(string(status), func(t *testing.T) {
 			_, conn := connForTest(t)
-			_, err := CreateThing(conn, CreateParams{Title: "t", Type: string(ThingTypeWork), Status: status})
+			_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: status})
 			var ve *ValidationError
 			require.ErrorAs(t, err, &ve)
 			assert.Equal(t, "message", ve.Field)
 			assert.Contains(t, ve.Message, status)
 
 			// Whitespace-only counts as empty.
-			_, err = CreateThing(conn, CreateParams{Title: "t", Type: string(ThingTypeWork), Status: status, Message: "   "})
+			_, err = CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: status, Message: "   "})
 			require.ErrorAs(t, err, &ve)
 
 			// With a message: succeeds.
-			got, err := CreateThing(conn, CreateParams{Title: "t", Type: string(ThingTypeWork), Status: status, Message: "reason"})
+			got, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: status, Message: "reason"})
 			require.NoError(t, err)
 			assert.Equal(t, status, got.Status)
 
@@ -849,10 +849,10 @@ func TestCreateAtTerminalRequiresMessage(t *testing.T) {
 }
 
 func TestUpdateToTerminalRequiresMessage(t *testing.T) {
-	for _, status := range []string{"done", "canceled"} {
-		t.Run(status, func(t *testing.T) {
+	for _, status := range []Status{"done", "canceled"} {
+		t.Run(string(status), func(t *testing.T) {
 			_, conn := connForTest(t)
-			thing, err := CreateThing(conn, CreateParams{Title: "t", Type: string(ThingTypeWork)})
+			thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork})
 			require.NoError(t, err)
 
 			_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &status})
@@ -874,7 +874,7 @@ func TestUpdateToTerminalRequiresMessage(t *testing.T) {
 
 func TestUpdateNonTerminalSkipsMessageRule(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: string(ThingTypeWork), Status: "done", Message: "shipped"})
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: "done", Message: "shipped"})
 	require.NoError(t, err)
 
 	// Title fix on an already-done thing — no status change, so no message required.
@@ -884,7 +884,7 @@ func TestUpdateNonTerminalSkipsMessageRule(t *testing.T) {
 
 	// Transitioning back out of terminal also doesn't require a message.
 	// (observed needs no outcome either, keeping this about the message rule.)
-	observed := "observed"
+	observed := Status("observed")
 	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &observed})
 	require.NoError(t, err)
 }
@@ -895,12 +895,12 @@ func TestCreateWorkQuestionDefaultsObserved(t *testing.T) {
 	_, conn := connForTest(t)
 	got, err := CreateThing(conn, CreateParams{
 		Title:   "q",
-		Type:    string(ThingTypeWork),
+		Type:    ThingTypeWork,
 		Subtype: "question",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "observed", got.Status)
-	assert.Equal(t, "work", got.Type)
+	assert.Equal(t, Status("observed"), got.Status)
+	assert.Equal(t, ThingType("work"), got.Type)
 	assert.Equal(t, "question", got.Subtype)
 }
 
@@ -909,7 +909,7 @@ func TestCreateWorkAcceptsArbitrarySubtype(t *testing.T) {
 	_, conn := connForTest(t)
 	for _, sub := range []string{"issue", "plan", "bug", "idea", "milestone", "question", "spike"} {
 		t.Run(sub, func(t *testing.T) {
-			got, err := CreateThing(conn, CreateParams{Title: "x", Type: string(ThingTypeWork), Subtype: sub})
+			got, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork, Subtype: sub})
 			require.NoError(t, err)
 			assert.Equal(t, sub, got.Subtype)
 		})
@@ -920,7 +920,7 @@ func TestCreateWorkRejectsControlCharsInSubtype(t *testing.T) {
 	_, conn := connForTest(t)
 	for _, sub := range []string{"is\x1bsue", "bug\n", "plan\x00", "idea"} {
 		t.Run(sub, func(t *testing.T) {
-			_, err := CreateThing(conn, CreateParams{Title: "x", Type: string(ThingTypeWork), Subtype: sub})
+			_, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork, Subtype: sub})
 			var ve *ValidationError
 			require.ErrorAs(t, err, &ve)
 			assert.Equal(t, "subtype", ve.Field)
@@ -930,7 +930,7 @@ func TestCreateWorkRejectsControlCharsInSubtype(t *testing.T) {
 
 func TestCreateWorkBlankSubtypeRejected(t *testing.T) {
 	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{Title: "x", Type: string(ThingTypeWork), Subtype: "   "})
+	_, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork, Subtype: "   "})
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve)
 	assert.Equal(t, "subtype", ve.Field)
@@ -940,7 +940,7 @@ func TestCreateRejectsPropertiesKind(t *testing.T) {
 	_, conn := connForTest(t)
 	_, err := CreateThing(conn, CreateParams{
 		Title:      "q",
-		Type:       string(ThingTypeWork),
+		Type:       ThingTypeWork,
 		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
 	})
 	var ve *ValidationError
@@ -954,7 +954,7 @@ func TestCreateRejectsPropertiesKind(t *testing.T) {
 // outvotes migration 011's tombstones on sync.
 func TestUpdateRejectsColumnProperties(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Type: string(ThingTypeWork)})
+	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
 	require.NoError(t, err)
 
 	cases := []struct {
@@ -981,32 +981,32 @@ func TestQuestionLifecycle(t *testing.T) {
 	_, conn := connForTest(t)
 	q, err := CreateThing(conn, CreateParams{
 		Title:   "q",
-		Type:    string(ThingTypeWork),
+		Type:    ThingTypeWork,
 		Subtype: "question",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "observed", q.Status)
+	assert.Equal(t, Status("observed"), q.Status)
 
 	// Planning the question declares its outcome; it then advances to submitted
 	// (proposed answer) and done (answered).
-	planned := UpdateParams{Status: ptr("planned"), Outcome: ptr("answer recorded")}
+	planned := UpdateParams{Status: ptr(Status("planned")), Outcome: ptr("answer recorded")}
 	_, err = UpdateThing(conn, q.ID, planned)
 	require.NoError(t, err)
 
-	submitted := "submitted"
+	submitted := Status("submitted")
 	_, err = UpdateThing(conn, q.ID, UpdateParams{Status: &submitted})
 	require.NoError(t, err)
 
-	done := "done"
+	done := Status("done")
 	got, err := UpdateThing(conn, q.ID, UpdateParams{Status: &done, Message: "answered: yes"})
 	require.NoError(t, err)
-	assert.Equal(t, "done", got.Status)
+	assert.Equal(t, Status("done"), got.Status)
 }
 
 // A work subtype is free-form: updating it to any non-blank string succeeds.
 func TestUpdateWorkSubtypeFreeForm(t *testing.T) {
 	_, conn := connForTest(t)
-	w, err := CreateThing(conn, CreateParams{Title: "x", Type: string(ThingTypeWork), Subtype: "question"})
+	w, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork, Subtype: "question"})
 	require.NoError(t, err)
 
 	relabel := "spike"
@@ -1018,7 +1018,7 @@ func TestUpdateWorkSubtypeFreeForm(t *testing.T) {
 // A work subtype may be cleared (subtype is optional on work).
 func TestUpdateWorkSubtypeClearAllowed(t *testing.T) {
 	_, conn := connForTest(t)
-	w, err := CreateThing(conn, CreateParams{Title: "q", Type: string(ThingTypeWork), Subtype: "question"})
+	w, err := CreateThing(conn, CreateParams{Title: "q", Type: ThingTypeWork, Subtype: "question"})
 	require.NoError(t, err)
 
 	empty := ""
@@ -1029,13 +1029,13 @@ func TestUpdateWorkSubtypeClearAllowed(t *testing.T) {
 
 func TestListFilterBySubtype(t *testing.T) {
 	_, conn := connForTest(t)
-	q, err := CreateThing(conn, CreateParams{Title: "q", Type: string(ThingTypeWork), Subtype: "question"})
+	q, err := CreateThing(conn, CreateParams{Title: "q", Type: ThingTypeWork, Subtype: "question"})
 	require.NoError(t, err)
-	d, err := CreateThing(conn, CreateParams{Title: "d", Type: string(ThingTypeWork), Subtype: "bug"})
+	d, err := CreateThing(conn, CreateParams{Title: "d", Type: ThingTypeWork, Subtype: "bug"})
 	require.NoError(t, err)
 	_ = d
 
-	got, err := ListThings(conn, ListParams{Status: []string{"observed"}, Subtype: []string{"question"}})
+	got, err := ListThings(conn, ListParams{Status: []Status{"observed"}, Subtype: []string{"question"}})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, q.ID, got[0].ID)
@@ -1043,18 +1043,18 @@ func TestListFilterBySubtype(t *testing.T) {
 
 func TestListFilterByType(t *testing.T) {
 	_, conn := connForTest(t)
-	w, err := CreateThing(conn, CreateParams{Title: "t", Type: string(ThingTypeWork)})
+	w, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork})
 	require.NoError(t, err)
 
 	// `work` is the only thing type, so a type filter on it returns the row; a
 	// filter on the now-defunct `comment` type returns nothing (comments are not
 	// things).
-	got, err := ListThings(conn, ListParams{Status: []string{"observed"}, Type: []string{string(ThingTypeWork)}})
+	got, err := ListThings(conn, ListParams{Status: []Status{"observed"}, Type: []ThingType{ThingTypeWork}})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, w.ID, got[0].ID)
 
-	none, err := ListThings(conn, ListParams{Status: []string{"observed", "done"}, Type: []string{"comment"}})
+	none, err := ListThings(conn, ListParams{Status: []Status{"observed", "done"}, Type: []ThingType{"comment"}})
 	require.NoError(t, err)
 	assert.Empty(t, none)
 }
@@ -1063,7 +1063,7 @@ func TestCreateThingScopeFromGitRemote(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{
 		Title: "t",
-		Type:  string(ThingTypeWork),
+		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
 			"git_remote": json.RawMessage(`"git@github.com:michaeldwan/things.git"`),
 			"cwd":        json.RawMessage(`"/tmp/checkout"`),
@@ -1077,7 +1077,7 @@ func TestCreateThingScopeFallsBackToCwd(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{
 		Title: "t",
-		Type:  string(ThingTypeWork),
+		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
 			"cwd": json.RawMessage(`"/tmp/loose"`),
 		},
@@ -1088,7 +1088,7 @@ func TestCreateThingScopeFallsBackToCwd(t *testing.T) {
 
 func TestCreateThingScopeUnknownWhenNoSignals(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: string(ThingTypeWork)})
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork})
 	require.NoError(t, err)
 	assert.JSONEq(t, `["unknown"]`, string(thing.Properties["scope"]))
 }
@@ -1097,7 +1097,7 @@ func TestCreateThingCallerScopeArrayWins(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{
 		Title: "t",
-		Type:  string(ThingTypeWork),
+		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
 			"git_remote": json.RawMessage(`"git@github.com:michaeldwan/things.git"`),
 			"scope":      json.RawMessage(`["all","things-tool"]`),
@@ -1111,7 +1111,7 @@ func TestCreateThingCallerScopeStringNormalized(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{
 		Title: "t",
-		Type:  string(ThingTypeWork),
+		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
 			"scope": json.RawMessage(`"single-string"`),
 		},
@@ -1126,7 +1126,7 @@ func TestListThingsScopeFilter(t *testing.T) {
 		t.Helper()
 		_, err := CreateThing(conn, CreateParams{
 			Title:      title,
-			Type:       string(ThingTypeWork),
+			Type:       ThingTypeWork,
 			Properties: map[string]json.RawMessage{"scope": scope},
 		})
 		require.NoError(t, err)
@@ -1161,7 +1161,7 @@ func TestCreateThingScopeEmptyArrayRejected(t *testing.T) {
 	_, conn := connForTest(t)
 	_, err := CreateThing(conn, CreateParams{
 		Title: "t",
-		Type:  string(ThingTypeWork),
+		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
 			"scope": json.RawMessage(`[]`),
 		},
@@ -1175,7 +1175,7 @@ func TestCreateThingScopeNullFallsThroughToDerivation(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{
 		Title: "t",
-		Type:  string(ThingTypeWork),
+		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
 			"cwd":   json.RawMessage(`"/tmp/x"`),
 			"scope": json.RawMessage(`null`),
@@ -1190,7 +1190,7 @@ func TestCreateThingDoesNotMutateCallerProperties(t *testing.T) {
 	props := map[string]json.RawMessage{
 		"cwd": json.RawMessage(`"/tmp/x"`),
 	}
-	_, err := CreateThing(conn, CreateParams{Title: "t", Type: string(ThingTypeWork), Properties: props})
+	_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Properties: props})
 	require.NoError(t, err)
 	_, scopeLeaked := props["scope"]
 	assert.False(t, scopeLeaked, "caller's properties map should not be mutated")
@@ -1200,7 +1200,7 @@ func TestCreateThingScopeInvalidShapeRejected(t *testing.T) {
 	_, conn := connForTest(t)
 	_, err := CreateThing(conn, CreateParams{
 		Title: "t",
-		Type:  string(ThingTypeWork),
+		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
 			"scope": json.RawMessage(`42`),
 		},
@@ -1214,7 +1214,7 @@ func TestCreateThingScopePersistsAsArray(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{
 		Title: "t",
-		Type:  string(ThingTypeWork),
+		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
 			"cwd": json.RawMessage(`"/tmp/x"`),
 		},

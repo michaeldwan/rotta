@@ -13,10 +13,10 @@ import (
 // so it surfaces in ListReady unless excluded.
 func readyThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
-	status := "planned"
+	status := Status("planned")
 	outcome := "ship it"
 	thing, err := CreateThing(conn, CreateParams{
-		Type:    string(ThingTypeWork),
+		Type:    ThingTypeWork,
 		Title:   title,
 		Status:  status,
 		Outcome: outcome,
@@ -48,9 +48,9 @@ func TestGetThingByPrefixSkipsTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
 	// Two things sharing a prefix; deleting one makes the other uniquely
 	// resolvable by that shared prefix.
-	a, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "a"})
+	a, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "a"})
 	require.NoError(t, err)
-	b, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "b"})
+	b, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "b"})
 	require.NoError(t, err)
 
 	// They share the ULID time prefix; the first 6 chars match. Before delete
@@ -99,7 +99,7 @@ func TestListThingsExcludesTombstoned(t *testing.T) {
 	_, err := DeleteThing(conn, drop.ID)
 	require.NoError(t, err)
 
-	got, err := ListThings(conn, ListParams{Status: []string{"planned"}})
+	got, err := ListThings(conn, ListParams{Status: []Status{"planned"}})
 	require.NoError(t, err)
 	assert.Contains(t, thingTitles(got), "keep")
 	assert.NotContains(t, thingTitles(got), "drop")
@@ -107,11 +107,11 @@ func TestListThingsExcludesTombstoned(t *testing.T) {
 
 func TestListThingsPropertyFilterExcludesTombstonedValue(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "keep"})
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "keep"})
 	require.NoError(t, err)
 	require.NoError(t, SetProperty(conn, thing.ID, "junk", json.RawMessage(`"here"`)))
 
-	filter := ListParams{Status: []string{"observed"}, Properties: map[string][]string{"junk": {`"here"`}}}
+	filter := ListParams{Status: []Status{"observed"}, Properties: map[string][]string{"junk": {`"here"`}}}
 
 	// Sanity: the filter matches while the value is live.
 	got, err := ListThings(conn, filter)
@@ -228,13 +228,13 @@ func TestFacetDistributionExcludesTombstoned(t *testing.T) {
 	require.NoError(t, DeclareFacet(conn, Facet{Key: "area", MultiValue: false}))
 
 	_, err := CreateThing(conn, CreateParams{
-		Type:       string(ThingTypeWork),
+		Type:       ThingTypeWork,
 		Title:      "keep",
 		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"db"`)},
 	})
 	require.NoError(t, err)
 	drop, err := CreateThing(conn, CreateParams{
-		Type:       string(ThingTypeWork),
+		Type:       ThingTypeWork,
 		Title:      "drop",
 		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"db"`)},
 	})

@@ -23,7 +23,7 @@ import (
 //	canceled  — closed without landing. Terminal, requires a message.
 var validStatuses = []Status{StatusObserved, StatusPlanned, StatusActive, StatusSubmitted, StatusDone, StatusCanceled}
 
-var validStatusesMsg = oxfordOr(statusStrings(validStatuses))
+var validStatusesMsg = oxfordOr(enumStrings(validStatuses))
 
 // liveStatuses is the non-terminal subset — work still in flight. It's the
 // default filter for `list` (the closest analog to the old open-only default,
@@ -38,8 +38,8 @@ var liveStatuses = []Status{StatusObserved, StatusPlanned, StatusActive, StatusS
 // active + submitted, not planned-only).
 var statusesRequiringOutcome = []Status{StatusPlanned, StatusActive, StatusSubmitted}
 
-func requiresOutcome(status string) bool {
-	return slices.Contains(statusesRequiringOutcome, Status(status))
+func requiresOutcome(status Status) bool {
+	return slices.Contains(statusesRequiringOutcome, status)
 }
 
 // validateOutcomeGate enforces "outcome required to advance past observed": a
@@ -47,7 +47,7 @@ func requiresOutcome(status string) bool {
 // Shared by the create and update paths so the gate can't drift between them —
 // the same reason validateTerminalMessage is a shared helper. Whitespace-only
 // outcomes count as empty.
-func validateOutcomeGate(status, outcome string) error {
+func validateOutcomeGate(status Status, outcome string) error {
 	if requiresOutcome(status) && strings.TrimSpace(outcome) == "" {
 		return &ValidationError{
 			Field:   "outcome",
@@ -62,7 +62,8 @@ func validateOutcomeGate(status, outcome string) error {
 // are provenance-critical transitions.
 var terminalStatuses = []Status{StatusDone, StatusCanceled}
 
-func isTerminalStatus(s string) bool { return slices.Contains(terminalStatuses, Status(s)) }
+// isTerminalStatus reports whether a status is closed (done or canceled).
+func isTerminalStatus(s Status) bool { return slices.Contains(terminalStatuses, s) }
 
 // validateTerminalMessage enforces "message required when a thing is being
 // landed at a terminal value." Every thing is now work; a terminal landing
@@ -70,7 +71,7 @@ func isTerminalStatus(s string) bool { return slices.Contains(terminalStatuses, 
 // present) and from UpdateThing only when p.Status is explicitly supplied — so
 // a title-fix on an already-done thing does not need a fresh message.
 // Whitespace-only messages count as empty.
-func validateTerminalMessage(status, message string) error {
+func validateTerminalMessage(status Status, message string) error {
 	if !isTerminalStatus(status) {
 		return nil
 	}
@@ -83,8 +84,8 @@ func validateTerminalMessage(status, message string) error {
 	}
 }
 
-func validateStatus(s string) error {
-	if !slices.Contains(validStatuses, Status(s)) {
+func validateStatus(s Status) error {
+	if !slices.Contains(validStatuses, s) {
 		return &ValidationError{
 			Field:   "status",
 			Message: fmt.Sprintf("invalid value %q (must be %s)", s, validStatusesMsg),
@@ -102,11 +103,12 @@ func validateStatus(s string) error {
 var validThingTypes = []ThingType{ThingTypeWork}
 
 // validThingTypesMsg renders the enum for error messages with an Oxford "or".
-var validThingTypesMsg = oxfordOr(thingTypeStrings(validThingTypes))
+var validThingTypesMsg = oxfordOr(enumStrings(validThingTypes))
 
-// legacyThingTypes are the pre-collapse type values. They're rejected with a
-// migration hint rather than the generic "invalid value" message so an agent
-// (or a stale skill) hitting the old vocabulary learns where it went.
+// legacyTypeMigration maps pre-collapse type values to their migration hint.
+// They're rejected with the hint rather than the generic "invalid value"
+// message so an agent (or a stale skill) hitting the old vocabulary learns
+// where it went.
 var legacyTypeMigration = map[string]string{
 	"issue": "work (subtype \"issue\")",
 	"plan":  "work (subtype \"plan\")",
@@ -114,8 +116,8 @@ var legacyTypeMigration = map[string]string{
 	"note":  "work (subtype \"question\") or a comment",
 }
 
-func validateType(s string) error {
-	if slices.Contains(validThingTypes, ThingType(s)) {
+func validateType(s ThingType) error {
+	if slices.Contains(validThingTypes, s) {
 		return nil
 	}
 	if s == "comment" {
@@ -124,7 +126,7 @@ func validateType(s string) error {
 			Message: fmt.Sprintf("comment is no longer a thing type; use `things comment` to capture a note (must be %s)", validThingTypesMsg),
 		}
 	}
-	if hint, ok := legacyTypeMigration[s]; ok {
+	if hint, ok := legacyTypeMigration[string(s)]; ok {
 		return &ValidationError{
 			Field:   "type",
 			Message: fmt.Sprintf("type %q was removed in the type collapse; use %s (valid types: %s)", s, hint, validThingTypesMsg),
@@ -212,28 +214,20 @@ func deriveScope(props map[string]json.RawMessage) (json.RawMessage, error) {
 // for the migrated keys it would also land in a tombstoned-on-sight property
 // row whose fresh updated_at would outvote migration 011's tombstone on sync.
 func rejectColumnProperties(props map[string]json.RawMessage) error {
-	if _, ok := props["type"]; ok {
-		return &ValidationError{
-			Field:   "properties.type",
-			Message: "type must be supplied as top-level field, not properties.type",
-		}
+	rejected := []struct {
+		key, message string
+	}{
+		{"type", "type must be supplied as top-level field, not properties.type"},
+		{"kind", "kind must be supplied as top-level subtype field, not properties.kind"},
+		{"outcome", "outcome must be supplied as top-level field, not properties.outcome"},
+		{"conditions", "conditions must be supplied as top-level field, not properties.conditions"},
 	}
-	if _, ok := props["kind"]; ok {
-		return &ValidationError{
-			Field:   "properties.kind",
-			Message: "kind must be supplied as top-level subtype field, not properties.kind",
-		}
-	}
-	if _, ok := props["outcome"]; ok {
-		return &ValidationError{
-			Field:   "properties.outcome",
-			Message: "outcome must be supplied as top-level field, not properties.outcome",
-		}
-	}
-	if _, ok := props["conditions"]; ok {
-		return &ValidationError{
-			Field:   "properties.conditions",
-			Message: "conditions must be supplied as top-level field, not properties.conditions",
+	for _, r := range rejected {
+		if _, ok := props[r.key]; ok {
+			return &ValidationError{
+				Field:   "properties." + r.key,
+				Message: r.message,
+			}
 		}
 	}
 	return nil

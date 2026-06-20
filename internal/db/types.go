@@ -32,30 +32,13 @@ const (
 	ThingTypeWork ThingType = "work"
 )
 
-// statusStrings converts a []Status slice to []string for use with functions
-// that accept []string (e.g., oxfordOr).
-func statusStrings(ss []Status) []string {
-	out := make([]string, len(ss))
-	for i, s := range ss {
-		out[i] = string(s)
-	}
-	return out
-}
-
-// edgeTypeStrings converts a []EdgeType slice to []string.
-func edgeTypeStrings(es []EdgeType) []string {
-	out := make([]string, len(es))
-	for i, e := range es {
-		out[i] = string(e)
-	}
-	return out
-}
-
-// thingTypeStrings converts a []ThingType slice to []string.
-func thingTypeStrings(ts []ThingType) []string {
-	out := make([]string, len(ts))
-	for i, t := range ts {
-		out[i] = string(t)
+// enumStrings converts a slice of a named-string enum type to []string for use
+// with functions that accept []string (e.g., oxfordOr, the exported enum
+// accessors).
+func enumStrings[T ~string](vs []T) []string {
+	out := make([]string, len(vs))
+	for i, v := range vs {
+		out[i] = string(v)
 	}
 	return out
 }

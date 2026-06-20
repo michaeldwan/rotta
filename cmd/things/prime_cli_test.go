@@ -21,7 +21,7 @@ func TestPrimeHeaderCoversCLICommands(t *testing.T) {
 		"tui":     true, // human-only terminal UI
 		"web":     true, // human-only browser dashboard
 		"setup":   true, // one-time install/meta
-		"sync":    true, // operational, documented separately
+		"sync":    true, // operational — agents drive sync via the harness, not the prime guide
 		"version": true, // meta
 	}
 

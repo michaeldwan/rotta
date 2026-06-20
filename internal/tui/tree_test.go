@@ -287,7 +287,7 @@ func TestTreeRollupCountsHiddenDescendantsWhenCollapsed(t *testing.T) {
 }
 
 // withStatus sets a node's raw status and returns it, for terser test setup.
-func withStatus(n *db.TreeNode, status string) *db.TreeNode {
+func withStatus(n *db.TreeNode, status db.Status) *db.TreeNode {
 	n.Thing.Status = status
 	return n
 }

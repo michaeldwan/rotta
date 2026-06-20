@@ -15,14 +15,14 @@ import (
 
 // Edge is a typed relationship between two things.
 type Edge struct {
-	SourceID  string `json:"source_id"`
-	TargetID  string `json:"target_id"`
-	Type      string `json:"type"`
-	Reason    string `json:"reason,omitempty"`
-	CreatedAt string `json:"created_at"`
-	CreatedBy string `json:"created_by,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
-	UpdatedBy string `json:"updated_by,omitempty"`
+	SourceID  string   `json:"source_id"`
+	TargetID  string   `json:"target_id"`
+	Type      EdgeType `json:"type"`
+	Reason    string   `json:"reason,omitempty"`
+	CreatedAt string   `json:"created_at"`
+	CreatedBy string   `json:"created_by,omitempty"`
+	UpdatedAt string   `json:"updated_at,omitempty"`
+	UpdatedBy string   `json:"updated_by,omitempty"`
 }
 
 const edgeColumns = "source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by"
@@ -31,7 +31,7 @@ func scanEdge(stmt *sqlite.Stmt) Edge {
 	return Edge{
 		SourceID:  stmt.ColumnText(0),
 		TargetID:  stmt.ColumnText(1),
-		Type:      stmt.ColumnText(2),
+		Type:      EdgeType(stmt.ColumnText(2)),
 		Reason:    stmt.ColumnText(3),
 		CreatedAt: FormatMS(stmt.ColumnInt64(4)),
 		CreatedBy: stmt.ColumnText(5),
@@ -42,15 +42,15 @@ func scanEdge(stmt *sqlite.Stmt) Edge {
 
 // CreateEdgeParams is the JSON shape accepted by `things link`.
 type CreateEdgeParams struct {
-	Type    string `json:"type"`
-	Reason  string `json:"reason,omitempty"`
-	Message string `json:"message,omitempty"`
+	Type    EdgeType `json:"type"`
+	Reason  string   `json:"reason,omitempty"`
+	Message string   `json:"message,omitempty"`
 }
 
 // DeleteEdgeParams is the JSON shape accepted by `things unlink`.
 type DeleteEdgeParams struct {
-	Type    string `json:"type"`
-	Message string `json:"message,omitempty"`
+	Type    EdgeType `json:"type"`
+	Message string   `json:"message,omitempty"`
 }
 
 // EdgeRef is a hydrated reference to the thing on the other end of an edge,
@@ -58,7 +58,7 @@ type DeleteEdgeParams struct {
 type EdgeRef struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
-	Status    string `json:"status"`
+	Status    Status `json:"status"`
 	UpdatedAt string `json:"updated_at,omitempty"`
 	UpdatedBy string `json:"updated_by,omitempty"`
 }
@@ -92,7 +92,7 @@ const seqOrderBy = `
 // walks transitively.
 var validEdgeTypes = []EdgeType{EdgeTypeChildOf, EdgeTypeContributesTo, EdgeTypeBlocks, EdgeTypeDuplicateOf, EdgeTypeSupersedes, EdgeTypeRelatesTo, EdgeTypeAddresses}
 
-var validEdgeTypesMsg = oxfordOr(edgeTypeStrings(validEdgeTypes))
+var validEdgeTypesMsg = oxfordOr(enumStrings(validEdgeTypes))
 
 // edgeInverseNames maps an edge type to its incoming-direction view name.
 // Outgoing edges are surfaced under their type name; the incoming view on the
@@ -104,18 +104,18 @@ var edgeInverseNames = map[EdgeType]string{
 	EdgeTypeContributesTo: "contributors",
 }
 
-func incomingName(edgeType string) string {
-	if name, ok := edgeInverseNames[EdgeType(edgeType)]; ok {
+func incomingName(edgeType EdgeType) string {
+	if name, ok := edgeInverseNames[edgeType]; ok {
 		return name
 	}
-	return edgeType
+	return string(edgeType)
 }
 
 // CreateEdge inserts an edge between two existing things.
 // For child_of and blocks, rejects edges that would create a cycle, and
 // (for child_of) auto-assigns a `seq` property on the source if absent.
 func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams) (Edge, error) {
-	if !slices.Contains(validEdgeTypes, EdgeType(p.Type)) {
+	if !slices.Contains(validEdgeTypes, p.Type) {
 		return Edge{}, &ValidationError{
 			Field:   "type",
 			Message: fmt.Sprintf("invalid value %q (must be %s)", p.Type, validEdgeTypesMsg),
@@ -140,13 +140,13 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 
 	err := WithTx(conn, func() error {
 		// child_of and blocks impose ordering; cycles break their semantics.
-		if et := EdgeType(p.Type); et == EdgeTypeChildOf || et == EdgeTypeBlocks {
+		if p.Type == EdgeTypeChildOf || p.Type == EdgeTypeBlocks {
 			cycle, err := wouldCycle(conn, sourceID, targetID, p.Type)
 			if err != nil {
 				return err
 			}
 			if cycle {
-				return &CycleError{EdgeType: p.Type, SourceID: sourceID, TargetID: targetID}
+				return &CycleError{EdgeType: string(p.Type), SourceID: sourceID, TargetID: targetID}
 			}
 		}
 
@@ -167,10 +167,10 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 			return err
 		}
 		if conn.Changes() == 0 {
-			return &DuplicateEdgeError{SourceID: sourceID, TargetID: targetID, EdgeType: p.Type}
+			return &DuplicateEdgeError{SourceID: sourceID, TargetID: targetID, EdgeType: string(p.Type)}
 		}
 
-		if EdgeType(p.Type) == EdgeTypeChildOf {
+		if p.Type == EdgeTypeChildOf {
 			if err := assignSeqIfAbsent(conn, sourceID, targetID); err != nil {
 				return err
 			}
@@ -179,7 +179,7 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 			SubjectKind:  SubjectKindEdge,
 			EdgeSourceID: edge.SourceID,
 			EdgeTargetID: edge.TargetID,
-			EdgeType:     edge.Type,
+			EdgeType:     string(edge.Type),
 			Actor:        actor,
 			Op:           ChangeOpLink,
 			Diff:         buildEdgeDiff(edge, "link"),
@@ -195,7 +195,7 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 
 // wouldCycle reports whether (source -> target) of given type would create
 // a cycle: is `source` reachable from `target` via edges of the same type?
-func wouldCycle(conn *sqlite.Conn, sourceID, targetID, edgeType string) (bool, error) {
+func wouldCycle(conn *sqlite.Conn, sourceID, targetID string, edgeType EdgeType) (bool, error) {
 	found := false
 	err := QueryRow(conn, `
 		WITH RECURSIVE reachable(id) AS (
@@ -237,7 +237,7 @@ func assignSeqIfAbsent(conn *sqlite.Conn, sourceID, parentID string) error {
 	err = QueryRow(conn, `
 		SELECT COALESCE(MAX(CAST(p.value AS INTEGER)), 0) FROM properties p
 		JOIN edges_live e ON e.source_id = p.thing_id
-		WHERE e.target_id = ? AND e.type = 'child_of' AND p.key = 'seq' AND p.thing_id != ?`,
+		WHERE e.target_id = ? AND e.type = ` + sqlEnum(EdgeTypeChildOf) + ` AND p.key = 'seq' AND p.thing_id != ?`,
 		func(stmt *sqlite.Stmt) error { maxSeq = stmt.ColumnInt(0); return nil },
 		parentID, sourceID,
 	)
@@ -262,11 +262,9 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 	if len(things) == 0 {
 		return nil
 	}
-	byID, placeholders, singleArgs := bulkKeys(things)
-	// edges query uses source_id IN (...) OR target_id IN (...) so args appear twice
-	args := make([]any, 0, 2*len(things))
-	args = append(args, singleArgs...)
-	args = append(args, singleArgs...)
+	// The query references the id list in two IN clauses (source_id, target_id),
+	// so bind it twice.
+	byID, placeholders, args := bulkKeys(things, 2)
 	// A comment is no longer a things row, so no edge can carry one on either end
 	// — the comments[]/inherited_context projection is the only comment surface,
 	// and the old type-exclusion leak filter on endpoints is now structurally moot.
@@ -285,9 +283,9 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 		srcID := stmt.ColumnText(1)
 		tgtID := stmt.ColumnText(2)
 		srcTitle := stmt.ColumnText(3)
-		srcStatus := stmt.ColumnText(4)
+		srcStatus := Status(stmt.ColumnText(4))
 		tgtTitle := stmt.ColumnText(5)
-		tgtStatus := stmt.ColumnText(6)
+		tgtStatus := Status(stmt.ColumnText(6))
 		edgeUpdatedAt := FormatMS(stmt.ColumnInt64(7))
 		edgeUpdatedBy := stmt.ColumnText(8)
 		if t, ok := byID[srcID]; ok {
@@ -306,7 +304,7 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 			if t.Edges.Incoming == nil {
 				t.Edges.Incoming = map[string][]EdgeRef{}
 			}
-			inName := incomingName(etype)
+			inName := incomingName(EdgeType(etype))
 			t.Edges.Incoming[inName] = append(t.Edges.Incoming[inName], EdgeRef{ID: srcID, Title: srcTitle, Status: srcStatus, UpdatedAt: edgeUpdatedAt, UpdatedBy: edgeUpdatedBy})
 		}
 		return nil
@@ -324,7 +322,7 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 		FROM things_live t
 		JOIN edges_live e ON e.source_id = t.id
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
-		WHERE e.target_id = ? AND e.type = 'child_of'`+seqOrderBy,
+		WHERE e.target_id = ? AND e.type = ` + sqlEnum(EdgeTypeChildOf) + seqOrderBy,
 		func(stmt *sqlite.Stmt) error {
 			things = append(things, scanThing(stmt))
 			return nil
@@ -365,13 +363,13 @@ func DeleteEdge(conn *sqlite.Conn, sourceID, targetID string, p DeleteEdgeParams
 			return err
 		}
 		if !found {
-			return &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: p.Type}
+			return &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: string(p.Type)}
 		}
 		return AppendChange(conn, Change{
 			SubjectKind:  SubjectKindEdge,
 			EdgeSourceID: edge.SourceID,
 			EdgeTargetID: edge.TargetID,
-			EdgeType:     edge.Type,
+			EdgeType:     string(edge.Type),
 			Actor:        actor,
 			Op:           ChangeOpUnlink,
 			Diff:         buildEdgeDiff(edge, "unlink"),

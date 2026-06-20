@@ -74,7 +74,7 @@ func TestStatusWriteFlipsOnMatchingFrom(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got db.Thing
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	assert.Equal(t, "active", got.Status, "a matching from flips the status")
+	assert.Equal(t, db.Status("active"), got.Status, "a matching from flips the status")
 }
 
 func TestStatusWriteAcceptsMessageOnLiveTransition(t *testing.T) {
@@ -88,7 +88,7 @@ func TestStatusWriteAcceptsMessageOnLiveTransition(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got db.Thing
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	assert.Equal(t, "active", got.Status, "a live transition with a message succeeds")
+	assert.Equal(t, db.Status("active"), got.Status, "a live transition with a message succeeds")
 }
 
 func TestStatusWriteStaleFromIs409(t *testing.T) {
@@ -114,7 +114,7 @@ func TestStatusWriteStaleFromIs409(t *testing.T) {
 	srv.handler().ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/things/"+thing.ID, nil))
 	var after db.Thing
 	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &after))
-	assert.Equal(t, "planned", after.Status, "a 409 leaves the row unchanged")
+	assert.Equal(t, db.Status("planned"), after.Status, "a 409 leaves the row unchanged")
 }
 
 func TestStatusWriteTerminalNeedsMessage(t *testing.T) {
@@ -136,7 +136,7 @@ func TestStatusWriteTerminalNeedsMessage(t *testing.T) {
 	require.Equal(t, http.StatusOK, ok.Code)
 	var got db.Thing
 	require.NoError(t, json.Unmarshal(ok.Body.Bytes(), &got))
-	assert.Equal(t, "done", got.Status)
+	assert.Equal(t, db.Status("done"), got.Status)
 }
 
 // errorCode posts a status write and asserts it failed with the given HTTP

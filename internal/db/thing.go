@@ -22,9 +22,9 @@ type Thing struct {
 	ID              string                     `json:"id"`
 	Title           string                     `json:"title"`
 	Body            string                     `json:"body"`
-	Status          string                     `json:"status"`
+	Status          Status                     `json:"status"`
 	EffectiveStatus EffectiveStatus            `json:"effective_status,omitempty"`
-	Type            string                     `json:"type"`
+	Type            ThingType                  `json:"type"`
 	Subtype         string                     `json:"subtype,omitempty"`
 	Outcome         string                     `json:"outcome,omitempty"`
 	Conditions      string                     `json:"conditions,omitempty"`
@@ -38,8 +38,8 @@ type Thing struct {
 type CreateParams struct {
 	Title      string                     `json:"title"`
 	Body       string                     `json:"body"`
-	Status     string                     `json:"status"`
-	Type       string                     `json:"type"`
+	Status     Status                     `json:"status"`
+	Type       ThingType                  `json:"type"`
 	Subtype    string                     `json:"subtype,omitempty"`
 	Outcome    string                     `json:"outcome,omitempty"`
 	Conditions string                     `json:"conditions,omitempty"`
@@ -56,8 +56,8 @@ type CreateParams struct {
 type UpdateParams struct {
 	Title      *string                    `json:"title"`
 	Body       *string                    `json:"body"`
-	Status     *string                    `json:"status"`
-	Type       *string                    `json:"type"`
+	Status     *Status                    `json:"status"`
+	Type       *ThingType                 `json:"type"`
 	Subtype    *string                    `json:"subtype,omitempty"`
 	Outcome    *string                    `json:"outcome,omitempty"`
 	Conditions *string                    `json:"conditions,omitempty"`
@@ -70,15 +70,15 @@ type UpdateParams struct {
 	// status, not a stale read outside the transaction. A mismatch returns
 	// StatusConflictError and rolls the update back. nil means no guard
 	// (last-writer-wins, the CLI default). Not a stored field.
-	IfStatus *string `json:"-"`
+	IfStatus *Status `json:"-"`
 }
 
 // ListParams: Type and Subtype route to dedicated columns. Properties filter
 // supports single or multi-value matching; each key maps to one or more
 // acceptable JSON literals (any-of / OR).
 type ListParams struct {
-	Status     []string            `json:"status"`
-	Type       []string            `json:"type,omitempty"`
+	Status     []Status            `json:"status"`
+	Type       []ThingType         `json:"type,omitempty"`
 	Subtype    []string            `json:"subtype,omitempty"`
 	Properties map[string][]string `json:"properties,omitempty"`
 	// Scope is the project boundary: any-of match against the multi-value
@@ -115,8 +115,8 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 		ID:         stmt.ColumnText(0),
 		Title:      stmt.ColumnText(1),
 		Body:       stmt.ColumnText(2),
-		Status:     stmt.ColumnText(3),
-		Type:       stmt.ColumnText(4),
+		Status:     Status(stmt.ColumnText(3)),
+		Type:       ThingType(stmt.ColumnText(4)),
 		Subtype:    subtype,
 		Outcome:    outcome,
 		Conditions: conditions,
@@ -159,7 +159,7 @@ func ParseMS(s string) (int64, error) {
 // rejected — the top-level field is canonical.
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if p.Type == "" {
-		p.Type = string(ThingTypeWork)
+		p.Type = ThingTypeWork
 	}
 	return createThing(conn, p)
 }
@@ -187,7 +187,7 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	// Status defaults to observed (captured, no commitment).
 	status := p.Status
 	if status == "" {
-		status = string(StatusObserved)
+		status = StatusObserved
 	} else {
 		if err := validateStatus(status); err != nil {
 			return Thing{}, err
@@ -324,7 +324,7 @@ const searchTermArgs = 6
 // (non-terminal) set — everything still in flight, excluding done/canceled.
 func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	if len(p.Status) == 0 {
-		p.Status = statusStrings(liveStatuses)
+		p.Status = liveStatuses
 	}
 
 	for _, s := range p.Status {
@@ -485,7 +485,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		// here — not updated_at or data_version — gives disjoint-field semantics: a
 		// concurrent edit to an unrelated field doesn't trip it.
 		if p.IfStatus != nil && before.Status != *p.IfStatus {
-			return &StatusConflictError{Expected: *p.IfStatus, Current: before.Status}
+			return &StatusConflictError{Expected: string(*p.IfStatus), Current: string(before.Status)}
 		}
 
 		resultSubtype := before.Subtype
@@ -728,15 +728,22 @@ func loadProperties(conn *sqlite.Conn, t *Thing) error {
 // bulkKeys builds the index and SQL-binding slices needed by the attach*Bulk
 // loaders. It returns a byID pointer map (for O(1) lookup during scan), a
 // slice of "?" placeholders (one per thing, for IN clauses), and a flat args
-// slice of the same IDs (for binding). All three are consistent by index.
-func bulkKeys(things []Thing) (byID map[string]*Thing, placeholders []string, args []any) {
-	byID = make(map[string]*Thing, len(things))
-	placeholders = make([]string, len(things))
-	args = make([]any, len(things))
+// slice of the IDs (for binding). argRepeats (must be ≥ 1) is how many times the
+// id list is bound in the query — 1 for a single IN clause, 2 when a query
+// references the same list twice (e.g. `source_id IN (...) OR target_id IN
+// (...)`). The repeated args are filled in a single allocation. placeholders is
+// always one per thing; byID and the first id block are consistent by index.
+func bulkKeys(things []Thing, argRepeats int) (byID map[string]*Thing, placeholders []string, args []any) {
+	n := len(things)
+	byID = make(map[string]*Thing, n)
+	placeholders = make([]string, n)
+	args = make([]any, n*argRepeats)
 	for i := range things {
 		byID[things[i].ID] = &things[i]
 		placeholders[i] = "?"
-		args[i] = things[i].ID
+		for r := range argRepeats {
+			args[r*n+i] = things[i].ID
+		}
 	}
 	return
 }
@@ -746,7 +753,7 @@ func attachPropertiesBulk(conn *sqlite.Conn, things []Thing) error {
 	if len(things) == 0 {
 		return nil
 	}
-	byID, placeholders, args := bulkKeys(things)
+	byID, placeholders, args := bulkKeys(things, 1)
 	q := "SELECT thing_id, key, value FROM properties WHERE thing_id IN (" +
 		strings.Join(placeholders, ", ") + ") AND deleted_at IS NULL ORDER BY thing_id, key"
 	return Query(conn, q, func(stmt *sqlite.Stmt) error {

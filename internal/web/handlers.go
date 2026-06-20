@@ -92,9 +92,11 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 	// a mismatch comes back as StatusConflictError and maps to 409. All other
 	// validation and gates (valid status, terminal-message, outcome) are the db
 	// layer's, identical to `things update`.
+	status := db.Status(req.Status)
+	from := db.Status(req.From)
 	thing, err := db.UpdateThing(conn, r.PathValue("id"), db.UpdateParams{
-		Status:   &req.Status,
-		IfStatus: &req.From,
+		Status:   &status,
+		IfStatus: &from,
 		Message:  req.Message,
 	})
 	if err != nil {

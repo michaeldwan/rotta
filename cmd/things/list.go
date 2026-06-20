@@ -109,7 +109,7 @@ func parseListJSON(raw string, params *db.ListParams) error {
 		if err != nil {
 			return err
 		}
-		params.Status = vals
+		params.Status = asEnum[db.Status](vals)
 	}
 
 	if parsed.Type != nil {
@@ -117,7 +117,7 @@ func parseListJSON(raw string, params *db.ListParams) error {
 		if err != nil {
 			return err
 		}
-		params.Type = vals
+		params.Type = asEnum[db.ThingType](vals)
 	}
 
 	if parsed.Subtype != nil {
@@ -147,4 +147,15 @@ func parseListJSON(raw string, params *db.ListParams) error {
 		}
 	}
 	return nil
+}
+
+// asEnum retypes a []string of filter values into a slice of a named-string enum
+// (db.Status, db.ThingType). The db layer validates the values; this only carries
+// the type. Invalid strings stay strings of the enum type and are rejected there.
+func asEnum[T ~string](ss []string) []T {
+	out := make([]T, len(ss))
+	for i, s := range ss {
+		out[i] = T(s)
+	}
+	return out
 }

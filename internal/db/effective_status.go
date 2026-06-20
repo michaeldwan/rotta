@@ -21,19 +21,13 @@ const (
 	EffectiveStatusDoneEligible EffectiveStatus = "done_eligible"
 )
 
-// isTerminal reports whether a status is closed (done or canceled). Terminal
-// contributors, addressers, and children no longer hold their target open.
-func isTerminal(status string) bool {
-	return Status(status) == StatusDone || Status(status) == StatusCanceled
-}
-
 // actionableStatuses is the single source of truth for "pickable" statuses: a
 // thing in one of these, with no unfinished blocker, derives to `ready`. The
 // ready CTE in ready.go builds its SQL `IN (...)` clauses from this same slice
 // (see sqlStatusList) so the Go derivation and the query can't drift.
 var actionableStatuses = []Status{StatusPlanned, StatusActive}
 
-func isActionable(status string) bool { return slices.Contains(actionableStatuses, Status(status)) }
+func isActionable(status Status) bool { return slices.Contains(actionableStatuses, status) }
 
 // derivation carries the edge-topology signals deriveEffectiveStatus needs
 // beyond the thing's own columns. Each field is computed either from
@@ -96,22 +90,22 @@ func derivationFromEdges(t Thing) derivation {
 	in := t.Edges.Incoming
 
 	for _, ref := range in[string(EdgeTypeBlocks)] {
-		if !isTerminal(ref.Status) {
+		if !isTerminalStatus(ref.Status) {
 			d.hasOpenBlocker = true
 			break
 		}
 	}
 	for _, ref := range in[string(EdgeTypeChildOf)] {
-		if !isTerminal(ref.Status) {
+		if !isTerminalStatus(ref.Status) {
 			d.hasOpenChild = true
 			break
 		}
 	}
 	// contributes_to surfaces on the target under the inverse name `contributors`.
-	if contributors := in[incomingName(string(EdgeTypeContributesTo))]; len(contributors) > 0 {
+	if contributors := in[incomingName(EdgeTypeContributesTo)]; len(contributors) > 0 {
 		d.containerDone = true
 		for _, ref := range contributors {
-			if !isTerminal(ref.Status) {
+			if !isTerminalStatus(ref.Status) {
 				d.containerDone = false
 				break
 			}
@@ -122,12 +116,12 @@ func derivationFromEdges(t Thing) derivation {
 	// all done. Only evidence (no outcome) can read as addressed.
 	if t.Outcome == "" {
 		var nonCanceled, openNonCanceled int
-		for _, ref := range in[incomingName(string(EdgeTypeAddresses))] {
-			if Status(ref.Status) == StatusCanceled {
+		for _, ref := range in[incomingName(EdgeTypeAddresses)] {
+			if ref.Status == StatusCanceled {
 				continue
 			}
 			nonCanceled++
-			if Status(ref.Status) != StatusDone {
+			if ref.Status != StatusDone {
 				openNonCanceled++
 			}
 		}
@@ -147,15 +141,15 @@ func attachEffectiveStatusBulk(conn *sqlite.Conn, things []Thing) error {
 		return nil
 	}
 
-	_, placeholders, args := bulkKeys(things)
+	_, placeholders, args := bulkKeys(things, 1)
 	in := strings.Join(placeholders, ", ")
 
 	// Open `blocks` predecessor.
 	blocked := make(map[string]bool, len(things))
 	blockedQ := `SELECT DISTINCT e.target_id FROM edges_live e
 	      JOIN things_live src ON src.id = e.source_id
-	      WHERE e.type = 'blocks'
-	        AND src.status NOT IN ('done', 'canceled')
+	      WHERE e.type = ` + sqlEnum(EdgeTypeBlocks) + `
+	        AND src.status NOT IN (` + terminalStatusSQL + `)
 	        AND e.target_id IN (` + in + `)`
 	if err := Query(conn, blockedQ, func(stmt *sqlite.Stmt) error {
 		blocked[stmt.ColumnText(0)] = true
@@ -168,8 +162,8 @@ func attachEffectiveStatusBulk(conn *sqlite.Conn, things []Thing) error {
 	openChild := make(map[string]bool, len(things))
 	childQ := `SELECT DISTINCT e.target_id FROM edges_live e
 	      JOIN things_live c ON c.id = e.source_id
-	      WHERE e.type = 'child_of'
-	        AND c.status NOT IN ('done', 'canceled')
+	      WHERE e.type = ` + sqlEnum(EdgeTypeChildOf) + `
+	        AND c.status NOT IN (` + terminalStatusSQL + `)
 	        AND e.target_id IN (` + in + `)`
 	if err := Query(conn, childQ, func(stmt *sqlite.Stmt) error {
 		openChild[stmt.ColumnText(0)] = true
@@ -181,9 +175,9 @@ func attachEffectiveStatusBulk(conn *sqlite.Conn, things []Thing) error {
 	// Container rollup: ≥1 `contributes_to` contributor, all terminal.
 	containerDone := make(map[string]bool, len(things))
 	contribQ := `SELECT e.target_id,
-	             SUM(CASE WHEN c.status NOT IN ('done', 'canceled') THEN 1 ELSE 0 END) AS open_n
+	             SUM(CASE WHEN c.status NOT IN (` + terminalStatusSQL + `) THEN 1 ELSE 0 END) AS open_n
 	      FROM edges_live e JOIN things_live c ON c.id = e.source_id
-	      WHERE e.type = 'contributes_to'
+	      WHERE e.type = ` + sqlEnum(EdgeTypeContributesTo) + `
 	        AND e.target_id IN (` + in + `)
 	      GROUP BY e.target_id`
 	if err := Query(conn, contribQ, func(stmt *sqlite.Stmt) error {
@@ -196,10 +190,10 @@ func attachEffectiveStatusBulk(conn *sqlite.Conn, things []Thing) error {
 	// Evidence closure: ≥1 non-canceled `addresses` addresser, all done.
 	evidenceClosed := make(map[string]bool, len(things))
 	addrQ := `SELECT e.target_id,
-	             SUM(CASE WHEN a.status != 'canceled' THEN 1 ELSE 0 END) AS noncanceled,
-	             SUM(CASE WHEN a.status NOT IN ('done', 'canceled') THEN 1 ELSE 0 END) AS open_noncanceled
+	             SUM(CASE WHEN a.status != ` + sqlEnum(StatusCanceled) + ` THEN 1 ELSE 0 END) AS noncanceled,
+	             SUM(CASE WHEN a.status NOT IN (` + terminalStatusSQL + `) THEN 1 ELSE 0 END) AS open_noncanceled
 	      FROM edges_live e JOIN things_live a ON a.id = e.source_id
-	      WHERE e.type = 'addresses'
+	      WHERE e.type = ` + sqlEnum(EdgeTypeAddresses) + `
 	        AND e.target_id IN (` + in + `)
 	      GROUP BY e.target_id`
 	if err := Query(conn, addrQ, func(stmt *sqlite.Stmt) error {

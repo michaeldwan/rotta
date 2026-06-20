@@ -64,7 +64,7 @@ func ListRootThings(conn *sqlite.Conn) ([]Thing, error) {
 		LEFT JOIN properties pp ON pp.thing_id = t.id AND pp.key = 'priority'
 		LEFT JOIN properties p  ON p.thing_id = t.id AND p.key = 'seq'
 		WHERE NOT EXISTS (
-		  SELECT 1 FROM edges_live e WHERE e.source_id = t.id AND e.type = 'child_of'
+		  SELECT 1 FROM edges_live e WHERE e.source_id = t.id AND e.type = ` + sqlEnum(EdgeTypeChildOf) + `
 		)
 		ORDER BY
 		  CASE pp.value
