@@ -28,16 +28,20 @@ default-branch checkout.
 
 **Already in a dedicated worktree:** proceed.
 
-**On the default branch:** stop. Print the launch command for the user's harness
-and let them relaunch from inside the worktree. Don't create the worktree in
-place and pass paths to subagents — that reintroduces the cwd fragility isolation
-avoids.
+**On the default branch:** stop. Print the worktree creation steps and the
+`/things-execute <id>` agent invocation, and let them relaunch from inside the
+worktree. Don't create the worktree in place and pass paths to subagents — that
+reintroduces the cwd fragility isolation avoids.
 
-Launch commands by harness:
+Create the worktree from your default-branch checkout, then start the agent inside it.
+`<branch>` is any short, descriptive branch name for this run:
 
-- `wt switch --create -y -x claude execute-<short-id> -- '/things-execute <id>'`
-- `wt switch --create -y -x pi execute-<short-id> -- '/things-execute <id>'`
-- `wt switch --create -y execute-<short-id>` then start the agent inside it
+```bash
+git worktree add -b <branch> ../<branch>
+cd ../<branch>
+```
+
+Then launch the agent in that directory with `/things-execute <id>` (or the equivalent command for your harness).
 
 ## Resolve the target
 
@@ -118,9 +122,18 @@ Walk the plan's conditions against what actually shipped. Use fresh eyes if avai
 self-review fallback if not. Report per-condition; close the plan (`status=done` with the
 walk as the message) only if they all hold.
 
-**Merge:** do NOT merge automatically. Summarize the run and surface the command
-for the user to integrate + clean up (e.g. `wt merge`). Merging to the default
-branch is the user's call.
+**Merge:** do NOT merge automatically. Summarize the run and surface the commands
+for the user to integrate + clean up. Switch back to the default-branch checkout
+(the directory you created the worktree from, not the worktree itself), then run:
+
+```bash
+# run from the default-branch checkout
+git merge <branch>
+git worktree remove ../<branch>
+git branch -d <branch>
+```
+
+Merging to the default branch is the user's call.
 
 List any condition that needs a manual human check — approval, taste, a
 user-facing judgment. Those can't be driven headlessly.

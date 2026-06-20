@@ -67,13 +67,17 @@ $ things update 01ktya2nrb --body '{"status":"done","message":"migration applied
 unfinished blocker or an open child. The queue tells the truth.
 
 To run an entire plan end-to-end without babysitting it, the local `/things-execute` skill
-drives the loop autonomously inside an isolated [`wt`](https://worktrunk.dev)
-worktree — implementing each ready leaf, reviewing it, verifying it with fresh eyes,
-committing, then stopping at a `wt merge` hand-off:
+drives the loop autonomously inside an isolated `git worktree` — implementing
+each ready leaf, reviewing it, verifying it with fresh eyes, committing, then stopping at a
+manual merge hand-off. To start, create the worktree from your default-branch checkout
+(where `<branch>` is a short name for this run):
 
 ```console
-$ wt switch --create -y -x claude branch-name -- --permission-mode auto --effort medium '/things-execute <id>'
+$ git worktree add -b <branch> ../<branch>
+$ cd ../<branch>
 ```
+
+Start the agent in that directory and run `/things-execute <id>`.
 
 ### "let's triage"
 
