@@ -17,15 +17,16 @@ type SetupCmd struct {
 }
 
 // canonicalSkills are the thin discovery skills shipped to user harnesses. Each
-// is a one-line pointer to `things prime <name>`; the procedure itself lives in
-// the binary, so the installed copies never go stale. The top-level `skills/`
-// directory is the single source of truth.
-var canonicalSkills = []string{"planning", "working", "triage", "start-project"}
+// is a one-line pointer to `things prime <topic>` (topic is the skill name with
+// the `things-` prefix stripped); the procedure itself lives in the binary, so
+// the installed copies never go stale. The top-level `skills/` directory is the
+// single source of truth.
+var canonicalSkills = []string{"things-planning", "things-working", "things-triage", "things-start-project"}
 
 // extraSkills are skills shipped to user harnesses that are NOT thin pointers
 // to `things prime <topic>`. They carry their own procedure and don't require
 // a matching prime topic. Installed alongside canonicalSkills by setup.
-var extraSkills = []string{"execute"}
+var extraSkills = []string{"things-execute"}
 
 func (c *SetupCmd) Run() error {
 	switch c.Target {
@@ -274,6 +275,20 @@ func setupOpencode(asJSON bool) error {
 			return err
 		}
 	}
+
+	// Remove stale symlinks left by earlier skill names (e.g. the bare verbs
+	// renamed to things-*). A prior run may have pointed these at either the
+	// repo checkout or the installed copy, so check both roots. Only symlinks
+	// into one of our skills/ trees are touched — user-installed links are left
+	// alone.
+	assetRoots := []string{assetRoot}
+	if installed, err := installedPluginsDir(); err == nil && installed != assetRoot {
+		assetRoots = append(assetRoots, installed)
+	}
+	if err := removeStaleSkillSymlinks(skillsDir, assetRoots, allSkills); err != nil {
+		return err
+	}
+
 	if asJSON {
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{
 			"agent":   "opencode",
@@ -286,6 +301,47 @@ func setupOpencode(asJSON bool) error {
 	fmt.Fprintf(os.Stderr, "  symlinked %s -> %s\n", link, source)
 	fmt.Fprintf(os.Stderr, "  installed %d skills into %s\n", len(allSkills), skillsDir)
 	fmt.Fprintln(os.Stderr, "  done. Restart opencode to activate.")
+	return nil
+}
+
+// removeStaleSkillSymlinks unlinks entries in skillsDir that point into any
+// assetRoot/skills/ tree but are no longer present in allSkills. It leaves real
+// files, directories, and externally-managed symlinks untouched.
+func removeStaleSkillSymlinks(skillsDir string, assetRoots []string, allSkills []string) error {
+	entries, err := os.ReadDir(skillsDir)
+	if err != nil {
+		return err
+	}
+	skillRoots := make([]string, len(assetRoots))
+	for i, root := range assetRoots {
+		skillRoots[i] = filepath.Join(root, "skills") + string(filepath.Separator)
+	}
+	for _, e := range entries {
+		if e.Type()&os.ModeSymlink == 0 {
+			continue // only prune symlinks; leave real files and directories alone
+		}
+		name := e.Name()
+		if slices.Contains(allSkills, name) {
+			continue
+		}
+		linkPath := filepath.Join(skillsDir, name)
+		target, err := os.Readlink(linkPath)
+		if err != nil {
+			continue // unreadable link (TOCTOU race or broken) — not ours to prune
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(skillsDir, target)
+		}
+		target = filepath.Clean(target)
+		for _, prefix := range skillRoots {
+			if strings.HasPrefix(target, prefix) {
+				if err := os.Remove(linkPath); err != nil {
+					return fmt.Errorf("remove stale skill symlink %q: %w", linkPath, err)
+				}
+				break
+			}
+		}
+	}
 	return nil
 }
 

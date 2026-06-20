@@ -1,14 +1,14 @@
 ---
-name: execute
+name: things-execute
 description: >-
   Drive a things plan or single task to done autonomously — for each leaf
   (in dependency order via `things ready`) implement → validate → code review →
-  fresh-eyes acceptance → close → commit. Use when the user says '/execute <id>',
-  'execute <plan-id>', 'build out this plan/task end to end', or hands off a
+  fresh-eyes acceptance → close → commit. Use when the user says '/things-execute <id>',
+  'things-execute <plan-id>', 'build out this plan/task end to end', or hands off a
   things id to run autonomously. Takes a things id (plan or leaf) as argument.
 ---
 
-# execute
+# things-execute
 
 Drive a filed `things` plan or single task all the way to done. The id to execute
 is in `ARGUMENTS`. Per-leaf engineering procedure lives in `things prime working` —
@@ -31,8 +31,8 @@ place — that reintroduces the cwd fragility isolation avoids.
 
 Launch commands by harness:
 
-- `wt switch --create -y -x claude execute-<short-id> -- '/execute <id>'`
-- `wt switch --create -y -x pi execute-<short-id> -- '/execute <id>'`
+- `wt switch --create -y -x claude execute-<short-id> -- '/things-execute <id>'`
+- `wt switch --create -y -x pi execute-<short-id> -- '/things-execute <id>'`
 - `wt switch --create -y execute-<short-id>` then start the agent inside it
 
 ## Resolve the target

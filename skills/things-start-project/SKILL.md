@@ -1,9 +1,9 @@
 ---
-name: start-project
+name: things-start-project
 description: "Set up `things` task tracking in a project — resolve or configure the project boundary and wire the tool into this harness. Use when the user says 'set up things here', 'set up task tracking', 'start a things project', or when `things` queries fail because no project boundary resolves."
 ---
 
-# Start Project
+# Things Start Project
 
 The procedure lives in the binary, always current with the tool. Run it and follow it:
 
