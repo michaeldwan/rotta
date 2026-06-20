@@ -87,75 +87,119 @@ func TestCanonicalSkillsAreThinPointers(t *testing.T) {
 	}
 }
 
-func TestRemoveStaleSkillSymlinks(t *testing.T) {
-	skillsDir := t.TempDir()
+// TestEnsureAssetsMaterializesEmbeddedTree drives ensureAssets into a temp
+// destination and confirms the full dep-free asset tree comes out of the
+// embedded FS — no repo checkout, no node_modules, no network. The presence of
+// plugins/opencode/src/plugin.ts proves the opencode plugin ships by embed too.
+func TestEnsureAssetsMaterializesEmbeddedTree(t *testing.T) {
+	dest := t.TempDir()
+	// Run twice: the second call exercises the RemoveAll-before-CopyFS refresh
+	// path (os.CopyFS errors on pre-existing files), the contract the doc comment
+	// promises on every `things setup`.
+	require.NoError(t, ensureAssets(dest))
+	require.NoError(t, ensureAssets(dest))
+
+	for _, rel := range []string{
+		"skills",
+		filepath.Join(".claude-plugin", "marketplace.json"),
+		filepath.Join("plugins", "claude-code"),
+		filepath.Join("plugins", "opencode", "src", "plugin.ts"),
+	} {
+		_, err := os.Stat(filepath.Join(dest, rel))
+		assert.NoError(t, err, "%s should be materialized from the embedded tree", rel)
+	}
+
+	// The discovery skills are staged into the claude-code plugin payload as real
+	// files, not a symlink into the top-level skills/ — claude copies the plugin
+	// into its cache, where an escaping symlink would dangle.
+	stagedSkill := filepath.Join(dest, "plugins", "claude-code", "skills", "things-planning", "SKILL.md")
+	info, err := os.Lstat(stagedSkill)
+	require.NoError(t, err, "claude-code plugin skills should be staged")
+	assert.Equal(t, os.FileMode(0), info.Mode()&os.ModeSymlink,
+		"staged plugin skill must be a real file, not a symlink")
+}
+
+// TestInstallOpencodeCopiesRealFiles drives the opencode install helper into a
+// temp root (the asset source itself materialized into a separate temp dir) and
+// confirms the plugin and every shipped skill land as real files/dirs — no
+// symlinks, no repo, no node_modules. This is the leaf's no-symlink contract.
+func TestInstallOpencodeCopiesRealFiles(t *testing.T) {
 	assetRoot := t.TempDir()
-	assetSkills := filepath.Join(assetRoot, "skills")
-	require.NoError(t, os.MkdirAll(assetSkills, 0o755))
+	require.NoError(t, ensureAssets(assetRoot))
 
-	// A second asset root, modeling a prior run that linked from a different
-	// location (repo checkout vs installed copy).
-	otherRoot := t.TempDir()
-	otherSkills := filepath.Join(otherRoot, "skills")
-	require.NoError(t, os.MkdirAll(otherSkills, 0o755))
+	opencodeRoot := t.TempDir()
+	require.NoError(t, installOpencode(opencodeRoot, assetRoot))
 
-	allSkills := []string{"things-planning", "things-working"}
+	pluginInfo, err := os.Lstat(filepath.Join(opencodeRoot, "plugins", "things.ts"))
+	require.NoError(t, err, "plugin should be installed")
+	assert.Equal(t, os.FileMode(0), pluginInfo.Mode()&os.ModeSymlink, "plugin must be a real file, not a symlink")
+	assert.False(t, pluginInfo.IsDir(), "plugin should be a file")
 
-	// Valid symlink into assetRoot/skills.
-	require.NoError(t, os.Symlink(
-		filepath.Join(assetSkills, "things-planning"),
-		filepath.Join(skillsDir, "things-planning")))
+	for _, name := range slices.Concat(canonicalSkills, extraSkills) {
+		info, err := os.Lstat(filepath.Join(opencodeRoot, "skills", name))
+		require.NoError(t, err, "skill %q should be installed", name)
+		assert.Equal(t, os.FileMode(0), info.Mode()&os.ModeSymlink, "skill %q must be a real dir, not a symlink", name)
+		assert.True(t, info.IsDir(), "skill %q should be a directory", name)
+	}
+}
 
-	// Stale symlink into assetRoot/skills (relative target exercises the
-	// relative-path resolution branch).
-	rel, err := filepath.Rel(skillsDir, filepath.Join(assetSkills, "planning"))
+// TestCopyFileReplacesSymlinkWithoutClobbering proves copyFile's load-bearing
+// guard: when dst is a leftover symlink (the old opencode scheme), copyFile
+// replaces the link with a real file and never writes through it to the link's
+// target.
+func TestCopyFileReplacesSymlinkWithoutClobbering(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.txt")
+	require.NoError(t, os.WriteFile(target, []byte("original"), 0o644))
+
+	src := filepath.Join(dir, "src.txt")
+	require.NoError(t, os.WriteFile(src, []byte("new content"), 0o644))
+
+	dst := filepath.Join(dir, "dst.txt")
+	require.NoError(t, os.Symlink(target, dst))
+
+	require.NoError(t, copyFile(dst, src))
+
+	info, err := os.Lstat(dst)
 	require.NoError(t, err)
-	require.NoError(t, os.Symlink(rel, filepath.Join(skillsDir, "planning")))
+	assert.Equal(t, os.FileMode(0), info.Mode()&os.ModeSymlink, "dst must be a real file, not a symlink")
+	got, err := os.ReadFile(dst)
+	require.NoError(t, err)
+	assert.Equal(t, "new content", string(got), "dst should hold src's content")
 
-	// Stale symlink into the OTHER asset root — must still be cleaned.
-	require.NoError(t, os.Symlink(
-		filepath.Join(otherSkills, "working"),
-		filepath.Join(skillsDir, "working")))
+	orig, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, "original", string(orig), "the former link target must not be clobbered")
+}
 
-	// External symlink that should not be touched.
-	require.NoError(t, os.Symlink(
-		"/somewhere/else/tune-permissions",
-		filepath.Join(skillsDir, "tune-permissions")))
+// TestRemoveRetiredSkills covers the prune-by-retired-name behavior: a retired
+// name is removed whether it's a leftover symlink (old scheme) or a copied dir
+// (prior run), while unrelated user skills and current things-* skills survive.
+func TestRemoveRetiredSkills(t *testing.T) {
+	t.Run("retired name as leftover symlink is removed", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.Symlink("/old/repo/skills/planning", filepath.Join(dir, "planning")))
+		require.NoError(t, removeRetiredSkills(dir))
+		_, err := os.Lstat(filepath.Join(dir, "planning"))
+		assert.True(t, os.IsNotExist(err), "retired-name symlink should be removed")
+	})
 
-	// Symlink into an asset root but OUTSIDE its skills/ subtree — the trailing
-	// separator on the prefix must keep this one.
-	require.NoError(t, os.Symlink(
-		filepath.Join(assetRoot, "notskills", "x"),
-		filepath.Join(skillsDir, "outside-skills")))
+	t.Run("retired name as copied dir is removed", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "planning", "nested"), 0o755))
+		require.NoError(t, removeRetiredSkills(dir))
+		_, err := os.Lstat(filepath.Join(dir, "planning"))
+		assert.True(t, os.IsNotExist(err), "retired-name directory should be removed")
+	})
 
-	// Symlink into a sibling dir whose name starts with "skills" — the exact
-	// case the trailing separator defends. "skills-extra" must NOT match the
-	// "skills/" prefix, so this link stays.
-	require.NoError(t, os.Symlink(
-		filepath.Join(assetRoot, "skills-extra", "x"),
-		filepath.Join(skillsDir, "sibling-prefix")))
-
-	// A real directory, and a real file named like a stale skill — the symlink
-	// type guard (not the name check) must spare it.
-	require.NoError(t, os.MkdirAll(filepath.Join(skillsDir, "local-skill"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(skillsDir, "triage"), []byte("x"), 0o644))
-
-	require.NoError(t, removeStaleSkillSymlinks(skillsDir, []string{assetRoot, otherRoot}, allSkills))
-
-	_, err = os.Lstat(filepath.Join(skillsDir, "things-planning"))
-	assert.NoError(t, err, "valid skill symlink should remain")
-	_, err = os.Lstat(filepath.Join(skillsDir, "tune-permissions"))
-	assert.NoError(t, err, "external symlink should remain")
-	_, err = os.Lstat(filepath.Join(skillsDir, "outside-skills"))
-	assert.NoError(t, err, "symlink outside the skills/ subtree should remain")
-	_, err = os.Lstat(filepath.Join(skillsDir, "sibling-prefix"))
-	assert.NoError(t, err, "symlink into a skills-prefixed sibling dir should remain")
-	_, err = os.Lstat(filepath.Join(skillsDir, "local-skill"))
-	assert.NoError(t, err, "real directory should remain")
-	_, err = os.Lstat(filepath.Join(skillsDir, "triage"))
-	assert.NoError(t, err, "real file named like a stale skill should remain")
-	_, err = os.Lstat(filepath.Join(skillsDir, "planning"))
-	assert.True(t, os.IsNotExist(err), "stale symlink planning should be removed")
-	_, err = os.Lstat(filepath.Join(skillsDir, "working"))
-	assert.True(t, os.IsNotExist(err), "stale symlink into other root should be removed")
+	t.Run("user and current skills survive", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "my-skill"), 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "things-planning"), 0o755))
+		require.NoError(t, removeRetiredSkills(dir))
+		_, err := os.Lstat(filepath.Join(dir, "my-skill"))
+		assert.NoError(t, err, "unrelated user skill should survive")
+		_, err = os.Lstat(filepath.Join(dir, "things-planning"))
+		assert.NoError(t, err, "current things-* skill should survive")
+	})
 }

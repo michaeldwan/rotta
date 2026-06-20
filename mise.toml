@@ -44,6 +44,29 @@ else
 fi
 """
 
+[tasks.embed-assets]
+description = "Stage the dep-free setup assets into the embedded tree the binary bakes in"
+run = """
+# Copies the committed, dependency-free setup assets into cmd/things/embedded/,
+# the tree //go:embed all:embedded bakes into the binary so `things setup` works
+# with no repo checkout. A plain copy — every source is committed, no build step.
+# Mirrors web-build's stage-then-embed. node_modules is never copied: claude-code
+# carries none, and only opencode's src/plugin.ts is taken (not its package tree).
+# Only cmd/things/embedded/.gitkeep is committed; the staged copies are gitignored.
+# A prerequisite of build/test/lint/binstall.
+set -euo pipefail
+dest="cmd/things/embedded"
+# Clear only the staged subtrees, never the committed .gitkeep — so a failure
+# mid-stage can't leave the tree without the anchor //go:embed needs to compile.
+rm -rf "$dest/skills" "$dest/.claude-plugin" "$dest/plugins"
+mkdir -p "$dest/plugins/opencode/src"
+cp -R skills "$dest/skills"
+cp -R .claude-plugin "$dest/.claude-plugin"
+cp -R plugins/claude-code "$dest/plugins/claude-code"
+cp plugins/opencode/src/plugin.ts "$dest/plugins/opencode/src/plugin.ts"
+touch "$dest/.gitkeep"
+"""
+
 [tasks.web-dev]
 description = "Run the vite dev server (proxies /api to a running `things web`)"
 dir = "internal/web/ui"
@@ -56,18 +79,18 @@ npm run dev
 """
 
 [tasks.build]
-description = "Build the things CLI (frontend first, then embed into the binary)"
-depends = ["web-build"]
+description = "Build the things CLI (stage embeds first, then bake into the binary)"
+depends = ["web-build", "embed-assets"]
 run = "go build -o dist/things ./cmd/things"
 
 [tasks.test]
-description = "Run all tests (frontend first, so the embedded-SPA test runs)"
-depends = ["web-build"]
+description = "Run all tests (stage embeds first, so the embedded-asset tests run)"
+depends = ["web-build", "embed-assets"]
 run = "go test ./..."
 
 [tasks.lint]
-description = "Run linters (frontend first, so the embedded-SPA pkg compiles)"
-depends = ["web-build"]
+description = "Run linters (stage embeds first, so the embedding pkgs compile)"
+depends = ["web-build", "embed-assets"]
 run = "go vet ./..."
 
 [tasks.fmt]
@@ -79,8 +102,8 @@ description = "Full check: vet + test"
 depends = ["lint", "test"]
 
 [tasks.binstall]
-description = "Install the things binary to ~/bin (frontend first, then embed into the binary)"
-depends = ["web-build"]
+description = "Install the things binary to ~/bin (stage embeds first, then bake into the binary)"
+depends = ["web-build", "embed-assets"]
 run = "go build -o ~/bin/things ./cmd/things"
 
 [tasks.dogfood]

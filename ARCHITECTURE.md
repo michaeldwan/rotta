@@ -190,6 +190,40 @@ Commands: `new`, `show`, `list`, `update`, `link`, `unlink`, `apply`, `comment`,
 
 ---
 
+## Setup & asset delivery
+
+`things setup <agent>` wires the tool into an agent harness. The assets it
+delivers — the discovery skills (`skills/`), the Claude Code plugin
+(`.claude-plugin/` + `plugins/claude-code/`), and the OpenCode plugin
+(`plugins/opencode/src/plugin.ts`) — are baked into the binary with `//go:embed`,
+so setup works from a machine with no repo checkout. A mise task (`embed-assets`)
+stages exactly those dep-free files into the gitignored `cmd/things/embedded/`
+before `go build` — the same stage-then-embed pattern `internal/web` uses for the
+built `ui/dist`. `node_modules` is never staged.
+
+`ensureAssets` materializes the embedded tree into `~/.local/share/things/plugins`
+(its destination is a parameter, so tests drive it into a `t.TempDir()`), and each
+agent's setup copies from there into that agent's location:
+
+- **claude-code** — `claude plugin install` consumes the materialized plugin dir.
+- **opencode** — the plugin is *copied* (not symlinked) to
+  `~/.config/opencode/plugins/things.ts`, and each skill is copied to
+  `~/.config/opencode/skills/<name>`. The plugin's sole import is type-only
+  (erased by Bun at load), so the copied `.ts` runs with no `node_modules` and
+  needs no bundling. The skills dir is shared with the user's own skills, so a
+  renamed-away skill can't be cleaned by wiping the dir; setup prunes the bare
+  legacy names in `retiredSkills` explicitly, leaving user entries untouched.
+
+Copying everywhere rather than symlinking live repo source costs nothing in
+practice: every harness re-reads skills and `prime` at session start, so picking
+up an edit needs a restart anyway — during which a re-copy is free.
+
+**pi is the exception:** `things setup pi` still requires running from the
+agent-tasks repo, because pi has its own `pi install` dependency story the embed
+model doesn't yet address (see issue `01ks5r5wqp1dmdmaah83skqqty`).
+
+---
+
 ## Project resolution
 
 A "project" is not a row — it is the `scope` facet, used as the query-time

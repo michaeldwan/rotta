@@ -1,15 +1,28 @@
 package main
 
 import (
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 )
+
+// embeddedAssets holds the dep-free setup assets baked into the binary so
+// `things setup` works with no repo checkout. The tree is staged into
+// cmd/things/embedded/ by the `embed-assets` mise task (a plain copy of the
+// committed source: skills/, .claude-plugin/, plugins/claude-code/, and
+// plugins/opencode/src/plugin.ts) before `go build` embeds it — mirroring how
+// internal/web embeds the mise-built ui/dist. all: pulls in dotfiles like
+// .claude-plugin. Only embedded/.gitkeep is committed; the rest is gitignored.
+//
+//go:embed all:embedded
+var embeddedAssets embed.FS
 
 type SetupCmd struct {
 	Target string `arg:"" enum:"all,claude-code,opencode,pi" help:"Which agent to set up: all, claude-code, opencode, or pi."`
@@ -84,31 +97,32 @@ func installedPluginsDir() (string, error) {
 	return filepath.Join(home, ".local", "share", "things", "plugins"), nil
 }
 
-// ensureAssets copies plugin assets from the source repo to the installed
-// plugins directory, refreshing every time to pick up changes.
-func ensureAssets() (string, error) {
-	dest, err := installedPluginsDir()
+// ensureAssets materializes the embedded asset tree into dest, refreshing every
+// time to pick up changes. The source is baked into the binary (see
+// embeddedAssets), so this works with no repo checkout. dest is a parameter so
+// tests can target a t.TempDir(); production callers pass installedPluginsDir().
+func ensureAssets(dest string) error {
+	// Strip the embedded/ staging prefix so the subtree matches the layout the
+	// old filepath.Join(repoRoot, sub) walk expected: skills/, .claude-plugin/,
+	// plugins/ at the root.
+	assets, err := fs.Sub(embeddedAssets, "embedded")
 	if err != nil {
-		return "", err
-	}
-	src, err := findRepoAssets()
-	if err != nil {
-		// No repo checkout — use whatever is already installed.
-		if fileExists(filepath.Join(dest, ".claude-plugin", "marketplace.json")) {
-			return dest, nil
-		}
-		return "", fmt.Errorf("plugin assets not found at %s. Run `things setup` from the agent-tasks repo to populate them", dest)
+		return fmt.Errorf("rooting embedded assets: %w", err)
 	}
 	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return "", fmt.Errorf("creating plugin directory: %w", err)
+		return fmt.Errorf("creating plugin directory: %w", err)
 	}
 	for _, sub := range []string{".claude-plugin", "plugins", "skills"} {
 		target := filepath.Join(dest, sub)
 		if err := os.RemoveAll(target); err != nil {
-			return "", fmt.Errorf("removing old %s: %w", sub, err)
+			return fmt.Errorf("removing old %s: %w", sub, err)
 		}
-		if err := os.CopyFS(target, os.DirFS(filepath.Join(src, sub))); err != nil {
-			return "", err
+		subFS, err := fs.Sub(assets, sub)
+		if err != nil {
+			return fmt.Errorf("reading embedded %s: %w", sub, err)
+		}
+		if err := os.CopyFS(target, subFS); err != nil {
+			return fmt.Errorf("copying %s: %w", sub, err)
 		}
 	}
 	// Stage the discovery skills into the claude-code plugin payload so
@@ -118,12 +132,16 @@ func ensureAssets() (string, error) {
 	// symlink escaping the plugin root would dangle there.
 	pluginSkills := filepath.Join(dest, "plugins", "claude-code", "skills")
 	if err := os.RemoveAll(pluginSkills); err != nil {
-		return "", fmt.Errorf("removing old plugin skills: %w", err)
+		return fmt.Errorf("removing old plugin skills: %w", err)
 	}
-	if err := os.CopyFS(pluginSkills, os.DirFS(filepath.Join(src, "skills"))); err != nil {
-		return "", fmt.Errorf("staging plugin skills: %w", err)
+	skillsFS, err := fs.Sub(assets, "skills")
+	if err != nil {
+		return fmt.Errorf("reading embedded skills: %w", err)
 	}
-	return dest, nil
+	if err := os.CopyFS(pluginSkills, skillsFS); err != nil {
+		return fmt.Errorf("staging plugin skills: %w", err)
+	}
+	return nil
 }
 
 func findRepoAssets() (string, error) {
@@ -151,8 +169,11 @@ func setupClaudeCode(asJSON bool) error {
 	if _, err := exec.LookPath("claude"); err != nil {
 		return fmt.Errorf("claude CLI not found. Install it from https://docs.anthropic.com/en/docs/claude-code")
 	}
-	root, err := ensureAssets()
+	root, err := installedPluginsDir()
 	if err != nil {
+		return err
+	}
+	if err := ensureAssets(root); err != nil {
 		return err
 	}
 	if !asJSON {
@@ -228,138 +249,123 @@ func setupOpencode(asJSON bool) error {
 		fmt.Fprintln(os.Stderr, "==> opencode")
 	}
 
-	// Prefer the repo source directly — edits are live, no copy step.
-	// Fall back to the installed copy for binary-only installs.
-	var assetRoot string
-	if repoRoot, err := findRepoAssets(); err == nil {
-		assetRoot = repoRoot
-	} else {
-		root, err := ensureAssets()
-		if err != nil {
-			return err
-		}
-		assetRoot = root
+	// Materialize the embedded assets, then copy the opencode plugin and skills
+	// out of them. Sourcing from the binary (not a repo checkout) means setup
+	// works anywhere; copying instead of symlinking means no link dangles when
+	// the repo moves, and a renamed-away skill can be pruned by name.
+	assetRoot, err := installedPluginsDir()
+	if err != nil {
+		return err
 	}
-	source := filepath.Join(assetRoot, "plugins", "opencode", "src", "plugin.ts")
-	if !fileExists(source) {
-		return fmt.Errorf("opencode plugin not found at %s", source)
+	if err := ensureAssets(assetRoot); err != nil {
+		return err
 	}
 
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	pluginsDir := filepath.Join(home, ".config", "opencode", "plugins")
-	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
-		return err
-	}
-	link := filepath.Join(pluginsDir, "things.ts")
-	if err := replaceSymlink(link, source); err != nil {
+	opencodeRoot := filepath.Join(home, ".config", "opencode")
+	if err := installOpencode(opencodeRoot, assetRoot); err != nil {
 		return err
 	}
 
-	// Install the discovery skills into opencode's global skills location.
-	// opencode follows a symlink convention here too, so point each at the
-	// canonical skills/ source — edits stay live, no copy to re-sync.
-	skillsDir := filepath.Join(home, ".config", "opencode", "skills")
-	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
-		return err
-	}
-	allSkills := slices.Concat(canonicalSkills, extraSkills)
-	for _, name := range allSkills {
-		target := filepath.Join(assetRoot, "skills", name)
-		if !fileExists(filepath.Join(target, "SKILL.md")) {
-			return fmt.Errorf("skill %q not found at %s", name, target)
-		}
-		if err := replaceSymlink(filepath.Join(skillsDir, name), target); err != nil {
-			return err
-		}
-	}
-
-	// Remove stale symlinks left by earlier skill names (e.g. the bare verbs
-	// renamed to things-*). A prior run may have pointed these at either the
-	// repo checkout or the installed copy, so check both roots. Only symlinks
-	// into one of our skills/ trees are touched — user-installed links are left
-	// alone.
-	assetRoots := []string{assetRoot}
-	if installed, err := installedPluginsDir(); err == nil && installed != assetRoot {
-		assetRoots = append(assetRoots, installed)
-	}
-	if err := removeStaleSkillSymlinks(skillsDir, assetRoots, allSkills); err != nil {
-		return err
-	}
-
+	pluginPath := filepath.Join(opencodeRoot, "plugins", "things.ts")
+	skillsDir := filepath.Join(opencodeRoot, "skills")
 	if asJSON {
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{
-			"agent":   "opencode",
-			"status":  "ok",
-			"symlink": link,
-			"target":  source,
-			"skills":  skillsDir,
+			"agent":  "opencode",
+			"status": "ok",
+			"plugin": pluginPath,
+			"skills": skillsDir,
 		})
 	}
-	fmt.Fprintf(os.Stderr, "  symlinked %s -> %s\n", link, source)
-	fmt.Fprintf(os.Stderr, "  installed %d skills into %s\n", len(allSkills), skillsDir)
+	fmt.Fprintf(os.Stderr, "  copied plugin to %s\n", pluginPath)
+	fmt.Fprintf(os.Stderr, "  installed %d skills into %s\n", len(canonicalSkills)+len(extraSkills), skillsDir)
 	fmt.Fprintln(os.Stderr, "  done. Restart opencode to activate.")
 	return nil
 }
 
-// removeStaleSkillSymlinks unlinks entries in skillsDir that point into any
-// assetRoot/skills/ tree but are no longer present in allSkills. It leaves real
-// files, directories, and externally-managed symlinks untouched.
-func removeStaleSkillSymlinks(skillsDir string, assetRoots []string, allSkills []string) error {
-	entries, err := os.ReadDir(skillsDir)
-	if err != nil {
+// installOpencode copies the opencode plugin and the discovery skills from a
+// materialized asset root into opencodeRoot (~/.config/opencode in production, a
+// t.TempDir() under test). Everything lands as real files and directories — no
+// symlinks. opencodeRoot's skills/ is shared with the user's own skills, so
+// stale entries can't be cleaned by wiping the dir; instead retired things-owned
+// names are pruned explicitly and user entries are left untouched.
+func installOpencode(opencodeRoot, assetRoot string) error {
+	// The plugin's sole import is type-only (erased by Bun at load), so a copied
+	// plugin.ts runs with no node_modules — ship it by copy, no bundling.
+	source := filepath.Join(assetRoot, "plugins", "opencode", "src", "plugin.ts")
+	if !fileExists(source) {
+		return fmt.Errorf("opencode plugin not found at %s", source)
+	}
+	pluginsDir := filepath.Join(opencodeRoot, "plugins")
+	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
 		return err
 	}
-	skillRoots := make([]string, len(assetRoots))
-	for i, root := range assetRoots {
-		skillRoots[i] = filepath.Join(root, "skills") + string(filepath.Separator)
+	if err := copyFile(filepath.Join(pluginsDir, "things.ts"), source); err != nil {
+		return fmt.Errorf("copying opencode plugin: %w", err)
 	}
-	for _, e := range entries {
-		if e.Type()&os.ModeSymlink == 0 {
-			continue // only prune symlinks; leave real files and directories alone
+
+	skillsDir := filepath.Join(opencodeRoot, "skills")
+	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
+		return err
+	}
+	for _, name := range slices.Concat(canonicalSkills, extraSkills) {
+		src := filepath.Join(assetRoot, "skills", name)
+		if !fileExists(filepath.Join(src, "SKILL.md")) {
+			return fmt.Errorf("skill %q not found at %s", name, src)
 		}
-		name := e.Name()
-		if slices.Contains(allSkills, name) {
-			continue
+		dst := filepath.Join(skillsDir, name)
+		// RemoveAll first: os.CopyFS refuses to overwrite, and this also clears a
+		// leftover symlink from the old scheme (RemoveAll drops the link itself,
+		// not its target).
+		if err := os.RemoveAll(dst); err != nil {
+			return fmt.Errorf("clearing old skill %q: %w", name, err)
 		}
-		linkPath := filepath.Join(skillsDir, name)
-		target, err := os.Readlink(linkPath)
-		if err != nil {
-			continue // unreadable link (TOCTOU race or broken) — not ours to prune
+		if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
+			return fmt.Errorf("copying skill %q: %w", name, err)
 		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(skillsDir, target)
-		}
-		target = filepath.Clean(target)
-		for _, prefix := range skillRoots {
-			if strings.HasPrefix(target, prefix) {
-				if err := os.Remove(linkPath); err != nil {
-					return fmt.Errorf("remove stale skill symlink %q: %w", linkPath, err)
-				}
-				break
-			}
+	}
+
+	return removeRetiredSkills(skillsDir)
+}
+
+// retiredSkills are the bare legacy skill names (pre things-* namespace) that
+// earlier setup runs installed into the shared opencode skills dir. setup prunes
+// them by exact name so a rename doesn't strand the old entry. Bare names, not a
+// things-* sweep: a user may own a things-* skill, but these unprefixed verbs
+// were only ever ours.
+var retiredSkills = []string{"planning", "working", "triage", "start-project", "execute"}
+
+// removeRetiredSkills deletes any retired-name entry from skillsDir — a leftover
+// symlink from the old scheme or a copied dir from a prior run — leaving
+// user-owned entries untouched. Removing a name that isn't present is a no-op.
+func removeRetiredSkills(skillsDir string) error {
+	for _, name := range retiredSkills {
+		if err := os.RemoveAll(filepath.Join(skillsDir, name)); err != nil {
+			return fmt.Errorf("removing retired skill %q: %w", name, err)
 		}
 	}
 	return nil
 }
 
-// replaceSymlink ensures link is a symlink pointing at target. It replaces an
-// existing symlink but refuses to clobber a real file.
-func replaceSymlink(link, target string) error {
-	info, err := os.Lstat(link)
-	switch {
-	case err == nil && info.Mode()&os.ModeSymlink != 0:
-		if err := os.Remove(link); err != nil {
-			return err
-		}
-	case err == nil:
-		return fmt.Errorf("%s exists and is not a symlink — remove it manually", link)
-	case !os.IsNotExist(err):
-		return err
+// copyFile writes src's contents to dst as a real file, replacing any existing
+// file or symlink at dst. It removes dst first so a leftover symlink isn't
+// followed — writing through it would clobber the link's target rather than
+// replace the link.
+func copyFile(dst, src string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", src, err)
 	}
-	return os.Symlink(target, link)
+	if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("clearing %s: %w", dst, err)
+	}
+	if err := os.WriteFile(dst, data, 0o644); err != nil {
+		return fmt.Errorf("writing %s: %w", dst, err)
+	}
+	return nil
 }
 
 func runAllowingAlready(cmd *exec.Cmd, label string) error {
