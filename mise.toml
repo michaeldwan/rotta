@@ -31,17 +31,16 @@ auto = true
 description = "Build the web dashboard frontend (vite) into the embedded dist tree"
 dir = "internal/web/ui"
 run = """
-# Builds the frontend into dist/, the tree the binary embeds. dist/ is not
-# committed, so seed a placeholder first: the build's gen:types step runs
-# `go run ./cmd/things`, which compiles the //go:embed ui/dist and fails if the
-# dir is empty. vite then replaces the placeholder with the real build.
+# Builds the frontend into dist/, the tree the binary embeds. Only dist/.gitkeep
+# is committed (so the //go:embed all:ui/dist dir always exists on a fresh
+# worktree); the build artifacts are gitignored. vite's emptyOutDir wipes the
+# dir, so recreate .gitkeep afterward to keep the working tree clean.
 # A prerequisite of lint/build/binstall/test. No package.json (pre-scaffold) -> no-op.
 if [ -f package.json ]; then
-  mkdir -p dist
-  [ -e dist/index.html ] || echo '<!doctype html><div id="root"></div>' > dist/index.html
   npm run build
+  touch dist/.gitkeep
 else
-  echo "internal/web/ui: no package.json yet, using placeholder dist"
+  echo "internal/web/ui: no package.json yet, using committed dist/.gitkeep"
 fi
 """
 

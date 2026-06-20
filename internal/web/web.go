@@ -23,10 +23,12 @@ import (
 
 // uiFS embeds the built frontend. The dist tree is generated, not committed:
 // the `web-build` mise task runs the Vite build that populates it, and it's a
-// prerequisite of `mise run lint`/`build`/`binstall`/`test`. Build via mise; a
-// bare `go build` without a populated dist fails with "no matching files found".
+// prerequisite of `mise run lint`/`build`/`binstall`/`test`. Only a committed
+// dist/.gitkeep is tracked; the `all:` prefix embeds it so a bare `go run`
+// (e.g. the bin/things wrapper on a fresh worktree) compiles before any build
+// has populated dist. Build via mise to serve the real SPA.
 //
-//go:embed ui/dist
+//go:embed all:ui/dist
 var uiFS embed.FS
 
 // Server serves the JSON read API and the embedded SPA over loopback.

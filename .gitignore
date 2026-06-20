@@ -2,8 +2,10 @@
 /dist/
 
 # Generated frontend build output (vite). Built by the `web-build` mise task
-# before `go build` embeds it; never committed.
-internal/web/ui/dist/
+# before `go build` embeds it; never committed. Keep the dir itself (.gitkeep)
+# so `//go:embed all:ui/dist` resolves on a fresh worktree before any build.
+internal/web/ui/dist/*
+!internal/web/ui/dist/.gitkeep
 
 # Go
 *.exe
