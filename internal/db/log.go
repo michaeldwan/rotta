@@ -117,7 +117,7 @@ func getLinkedNotes(conn *sqlite.Conn, thingID string) ([]LogEntry, error) {
 			ID:         stmt.ColumnText(0),
 			NoteTitle:  stmt.ColumnText(1),
 			NoteBody:   stmt.ColumnText(2),
-			NoteStatus: "done",
+			NoteStatus: string(StatusDone),
 			NoteType:   noteType,
 			CreatedAt:  FormatMS(stmt.ColumnInt64(3)),
 			CreatedBy:  stmt.ColumnText(4),

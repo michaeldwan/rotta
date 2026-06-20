@@ -29,10 +29,10 @@ func ValidEdgeTypes() []string { return edgeTypeStrings(validEdgeTypes) }
 // otherwise.
 func EffectiveStatuses() []string {
 	derived := []string{
-		EffectiveStatusReady,
-		EffectiveStatusBlocked,
-		EffectiveStatusDoneEligible,
-		EffectiveStatusAddressed,
+		string(EffectiveStatusReady),
+		string(EffectiveStatusBlocked),
+		string(EffectiveStatusDoneEligible),
+		string(EffectiveStatusAddressed),
 	}
 	return append(derived, statusStrings(validStatuses)...)
 }

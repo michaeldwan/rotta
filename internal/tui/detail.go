@@ -457,8 +457,8 @@ func (p DetailPanel) renderState(t db.Thing, now time.Time, loc *time.Location) 
 
 	status := sanitizeInline(t.Status)
 	parts := []string{"status: " + p.styles.Status(status).Render(status)}
-	if t.EffectiveStatus != "" && t.EffectiveStatus != t.Status {
-		eff := sanitizeInline(t.EffectiveStatus)
+	if t.EffectiveStatus != "" && string(t.EffectiveStatus) != t.Status {
+		eff := sanitizeInline(string(t.EffectiveStatus))
 		parts = append(parts, "effective: "+p.styles.Status(eff).Render(eff))
 	}
 	if pri := sanitizeInline(propString(t, "priority")); pri != "" {

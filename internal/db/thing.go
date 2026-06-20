@@ -23,7 +23,7 @@ type Thing struct {
 	Title           string                     `json:"title"`
 	Body            string                     `json:"body"`
 	Status          string                     `json:"status"`
-	EffectiveStatus string                     `json:"effective_status,omitempty"`
+	EffectiveStatus EffectiveStatus            `json:"effective_status,omitempty"`
 	Type            string                     `json:"type"`
 	Subtype         string                     `json:"subtype,omitempty"`
 	Outcome         string                     `json:"outcome,omitempty"`
@@ -187,7 +187,7 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	// Status defaults to observed (captured, no commitment).
 	status := p.Status
 	if status == "" {
-		status = "observed"
+		status = string(StatusObserved)
 	} else {
 		if err := validateStatus(status); err != nil {
 			return Thing{}, err

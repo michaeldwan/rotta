@@ -56,7 +56,7 @@ func TestEffectiveStatus_ObservedMirrors(t *testing.T) {
 	for _, id := range []string{noBody.ID, withBody.ID} {
 		got, err := GetThing(conn, id)
 		require.NoError(t, err)
-		assert.Equal(t, "observed", got.EffectiveStatus)
+		assert.Equal(t, EffectiveStatus("observed"), got.EffectiveStatus)
 	}
 }
 
@@ -130,7 +130,7 @@ func TestEffectiveStatus_MirrorsTerminalStatus(t *testing.T) {
 
 	got, err := GetThing(conn, thing.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "done", got.EffectiveStatus)
+	assert.Equal(t, EffectiveStatus("done"), got.EffectiveStatus)
 }
 
 func TestEffectiveStatus_MirrorsSubmitted(t *testing.T) {
@@ -143,7 +143,7 @@ func TestEffectiveStatus_MirrorsSubmitted(t *testing.T) {
 
 	got, err := GetThing(conn, thing.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "submitted", got.EffectiveStatus)
+	assert.Equal(t, EffectiveStatus("submitted"), got.EffectiveStatus)
 }
 
 func TestEffectiveStatus_ListPopulates(t *testing.T) {
@@ -160,13 +160,13 @@ func TestEffectiveStatus_ListPopulates(t *testing.T) {
 	things, err := ListThings(conn, ListParams{})
 	require.NoError(t, err)
 
-	byID := map[string]string{}
+	byID := map[string]EffectiveStatus{}
 	for _, th := range things {
 		byID[th.ID] = th.EffectiveStatus
 	}
 	assert.Equal(t, EffectiveStatusReady, byID[blocker.ID])
 	assert.Equal(t, EffectiveStatusBlocked, byID[blocked.ID])
-	assert.Equal(t, "observed", byID[observed.ID])
+	assert.Equal(t, EffectiveStatus("observed"), byID[observed.ID])
 }
 
 // mkEvidence creates outcome-less work — the canonical "evidence" shape. It
@@ -221,7 +221,7 @@ func TestEffectiveStatus_EvidenceAddressedWhenWorkLands(t *testing.T) {
 	// While the plan is open the evidence is not yet addressed; it mirrors observed.
 	got, err := GetThing(conn, evidence.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "observed", got.EffectiveStatus)
+	assert.Equal(t, EffectiveStatus("observed"), got.EffectiveStatus)
 
 	done := "done"
 	_, err = UpdateThing(conn, plan.ID, UpdateParams{Status: &done, Message: "shipped"})
@@ -248,7 +248,7 @@ func TestEffectiveStatus_EvidenceNotAddressedWhileOneAddresserOpen(t *testing.T)
 
 	got, err := GetThing(conn, evidence.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "observed", got.EffectiveStatus, "one open addresser keeps evidence un-addressed")
+	assert.Equal(t, EffectiveStatus("observed"), got.EffectiveStatus, "one open addresser keeps evidence un-addressed")
 }
 
 func TestEffectiveStatus_CanceledAddresserDoesNotCount(t *testing.T) {
@@ -267,7 +267,7 @@ func TestEffectiveStatus_CanceledAddresserDoesNotCount(t *testing.T) {
 
 	got, err := GetThing(conn, evidence.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "observed", got.EffectiveStatus, "a canceled addresser doesn't address anything")
+	assert.Equal(t, EffectiveStatus("observed"), got.EffectiveStatus, "a canceled addresser doesn't address anything")
 
 	done := mkReady(t, conn, "real fix")
 	_, err = CreateEdge(conn, done.ID, evidence.ID, CreateEdgeParams{Type: "addresses"})
@@ -347,7 +347,7 @@ func TestEffectiveStatus_DoneEligibleAndBulkAgree(t *testing.T) {
 
 	things, err := ListThings(conn, ListParams{Status: []string{"observed", "planned", "active", "submitted"}})
 	require.NoError(t, err)
-	byID := map[string]string{}
+	byID := map[string]EffectiveStatus{}
 	for _, th := range things {
 		byID[th.ID] = th.EffectiveStatus
 	}
@@ -365,7 +365,7 @@ func TestEffectiveStatus_MirrorsCanceled(t *testing.T) {
 
 	got, err := GetThing(conn, thing.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "canceled", got.EffectiveStatus)
+	assert.Equal(t, EffectiveStatus("canceled"), got.EffectiveStatus)
 }
 
 func TestEffectiveStatus_ActiveBlockedByOpenBlocker(t *testing.T) {

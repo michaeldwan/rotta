@@ -7,13 +7,18 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
+// EffectiveStatus is the derived runtime status exposed on Thing. It mirrors
+// Status when no derivation applies, so callers can rely on a single typed
+// field.
+type EffectiveStatus string
+
 // Effective-status enum. Mirrors Status when no derivation applies, so
-// callers can rely on a single string field.
+// callers can rely on a single typed field.
 const (
-	EffectiveStatusReady        = "ready"
-	EffectiveStatusBlocked      = "blocked"
-	EffectiveStatusAddressed    = "addressed"
-	EffectiveStatusDoneEligible = "done_eligible"
+	EffectiveStatusReady        EffectiveStatus = "ready"
+	EffectiveStatusBlocked      EffectiveStatus = "blocked"
+	EffectiveStatusAddressed    EffectiveStatus = "addressed"
+	EffectiveStatusDoneEligible EffectiveStatus = "done_eligible"
 )
 
 // isTerminal reports whether a status is closed (done or canceled). Terminal
@@ -64,7 +69,7 @@ type derivation struct {
 // Only direct edges contribute, never transitively: `blocks` for blocked,
 // `child_of` for open-child, `contributes_to` for done_eligible, `addresses`
 // for addressed. relates_to never contributes.
-func deriveEffectiveStatus(t Thing, d derivation) string {
+func deriveEffectiveStatus(t Thing, d derivation) EffectiveStatus {
 	if isActionable(t.Status) {
 		if d.hasOpenBlocker || d.hasOpenChild {
 			return EffectiveStatusBlocked
@@ -77,7 +82,7 @@ func deriveEffectiveStatus(t Thing, d derivation) string {
 	if d.evidenceClosed {
 		return EffectiveStatusAddressed
 	}
-	return t.Status
+	return EffectiveStatus(t.Status)
 }
 
 // derivationFromEdges computes the derivation signals from a thing's

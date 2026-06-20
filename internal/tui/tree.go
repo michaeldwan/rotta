@@ -420,7 +420,7 @@ var terminalStatuses = db.TerminalStatuses()
 // hiddenStatus reports whether a thing is filtered out by default: terminal
 // (done/canceled) by raw status or effective_status.
 func hiddenStatus(t db.Thing) bool {
-	return slices.Contains(terminalStatuses, t.Status) || slices.Contains(terminalStatuses, t.EffectiveStatus)
+	return slices.Contains(terminalStatuses, t.Status) || slices.Contains(terminalStatuses, string(t.EffectiveStatus))
 }
 
 // actionabilityRank ranks a thing for the tree-aware default sort: 0 active,
@@ -674,7 +674,7 @@ func (p TreePanel) renderRow(r treeRow) string {
 
 	// STATUS column: effective_status as a colored word, falling back to raw
 	// status if the derivation didn't run.
-	status := r.thing.EffectiveStatus
+	status := string(r.thing.EffectiveStatus)
 	if status == "" {
 		status = r.thing.Status
 	}
