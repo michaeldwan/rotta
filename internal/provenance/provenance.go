@@ -4,60 +4,35 @@ package provenance
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
+
+	"github.com/michaeldwan/things/internal/repoenv"
 )
 
-// Env holds injectable dependencies. Nil fields default to real implementations.
-type Env struct {
-	Getenv func(string) string
-	Getwd  func() (string, error)
-	RunGit func(args ...string) (string, error)
-}
-
-func (e Env) getenv(k string) string {
-	if e.Getenv != nil {
-		return e.Getenv(k)
-	}
-	return os.Getenv(k)
-}
-
-func (e Env) getwd() (string, error) {
-	if e.Getwd != nil {
-		return e.Getwd()
-	}
-	return os.Getwd()
-}
-
-func (e Env) runGit(args ...string) (string, error) {
-	if e.RunGit != nil {
-		return e.RunGit(args...)
-	}
-	out, err := exec.Command("git", args...).Output()
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
-}
+// Env holds injectable dependencies for reading local git/repo and OS context.
+// It is an alias for repoenv.Env, the single shared home for that wiring, so
+// provenance detection and project resolution accept the same caller-supplied
+// hooks. Nil fields default to real implementations.
+type Env = repoenv.Env
 
 // Detect returns the auto-captured provenance properties for `things new`.
 // Missing signals are simply absent from the map.
 func Detect(env Env) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
 
-	if cwd, err := env.getwd(); err == nil && cwd != "" {
+	if cwd, err := env.WorkDir(); err == nil && cwd != "" {
 		out["cwd"] = toJSON(cwd)
 	}
 
 	// `rev-parse --git-dir` is the cheapest "are we in a repo?" probe.
 	// If it fails, skip the remaining git calls — they'd all fail too.
-	if v, err := env.runGit("rev-parse", "--git-dir"); err == nil && v != "" {
+	if v, err := env.Git("rev-parse", "--git-dir"); err == nil && v != "" {
 		out["git_dir"] = toJSON(v)
-		if v, err := env.runGit("rev-parse", "--show-toplevel"); err == nil && v != "" {
+		if v, err := env.Git("rev-parse", "--show-toplevel"); err == nil && v != "" {
 			out["worktree"] = toJSON(v)
 		}
-		if v, err := env.runGit("remote", "get-url", "origin"); err == nil && v != "" {
+		if v, err := env.Git("remote", "get-url", "origin"); err == nil && v != "" {
 			out["git_remote"] = toJSON(v)
 		}
 	}
@@ -81,7 +56,7 @@ func CurrentActor() string { return Actor(Env{}) }
 // $THINGS_ACTOR, $AI_AGENT, $USER. Falls back to "unknown".
 func Actor(env Env) string {
 	for _, k := range []string{"THINGS_ACTOR", "AI_AGENT", "USER"} {
-		if v := env.getenv(k); v != "" {
+		if v := env.LookupEnv(k); v != "" {
 			return v
 		}
 	}
@@ -109,7 +84,7 @@ func CurrentSession() string { return Session(Env{}) }
 // id is preserved nowhere.
 func Session(env Env) string {
 	for _, k := range []string{"THINGS_SESSION", "CLAUDE_CODE_SESSION_ID"} {
-		if v := env.getenv(k); v != "" {
+		if v := env.LookupEnv(k); v != "" {
 			return shortSession(v)
 		}
 	}
@@ -129,8 +104,8 @@ func shortSession(v string) string {
 // resolveAgent returns an AI agent identifier if one is detected.
 // CLAUDECODE=1 → $AI_AGENT or "claude-code". $AI_AGENT alone → its value.
 func resolveAgent(env Env) string {
-	ai := env.getenv("AI_AGENT")
-	if env.getenv("CLAUDECODE") != "" {
+	ai := env.LookupEnv("AI_AGENT")
+	if env.LookupEnv("CLAUDECODE") != "" {
 		if ai != "" {
 			return ai
 		}
@@ -171,11 +146,11 @@ func computeContext(env Env) json.RawMessage {
 	if h, err := os.Hostname(); err == nil && h != "" {
 		obj["hostname"] = h
 	}
-	if v, err := env.runGit("rev-parse", "--git-dir"); err == nil && v != "" {
-		if commit, err := env.runGit("rev-parse", "HEAD"); err == nil && commit != "" {
+	if v, err := env.Git("rev-parse", "--git-dir"); err == nil && v != "" {
+		if commit, err := env.Git("rev-parse", "HEAD"); err == nil && commit != "" {
 			obj["git_commit"] = commit
 		}
-		if out, err := env.runGit("status", "--porcelain"); err == nil {
+		if out, err := env.Git("status", "--porcelain"); err == nil {
 			obj["git_dirty"] = strings.TrimSpace(out) != ""
 		}
 	}

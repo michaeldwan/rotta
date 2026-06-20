@@ -7,6 +7,10 @@ require (
 	github.com/charmbracelet/bubbles v1.0.0
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/glamour v1.0.0
+	// Pinned to a post-v1.1.0 commit (not the v1.1.0 tag) because glamour v1.0.0
+	// requires this revision; pinning lipgloss to the tag forces glamour back to
+	// v0.9.1. Bump to a tagged lipgloss release once glamour ships one that
+	// depends on it.
 	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
 	github.com/oklog/ulid/v2 v2.1.1
 	github.com/rogpeppe/go-internal v1.14.1

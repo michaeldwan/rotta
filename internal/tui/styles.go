@@ -98,10 +98,10 @@ func DefaultStyles() Styles {
 			"done":      lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green
 			"canceled":  lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Faint(true),
 			// Derived effective_status values.
-			db.EffectiveStatusReady:        lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green — pickable
-			db.EffectiveStatusBlocked:      lipgloss.NewStyle().Foreground(lipgloss.Color("9")),  // red — held open
-			db.EffectiveStatusDoneEligible: lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — human lands it
-			db.EffectiveStatusAddressed:    lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green — evidence closed
+			string(db.EffectiveStatusReady):        lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green — pickable
+			string(db.EffectiveStatusBlocked):      lipgloss.NewStyle().Foreground(lipgloss.Color("9")),  // red — held open
+			string(db.EffectiveStatusDoneEligible): lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — human lands it
+			string(db.EffectiveStatusAddressed):    lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green — evidence closed
 		},
 		priorityByName: map[string]lipgloss.Style{
 			"critical": lipgloss.NewStyle().Foreground(lipgloss.Color("9")),  // red

@@ -196,9 +196,9 @@ func pkColumns(cols []columnInfo) []string {
 }
 
 // Export reads the DB and produces the wire files, stamping meta.json with the
-// DB's schema version. actorID and exportedAt are kept out of the wire on
-// purpose (see Meta).
-func Export(ctx context.Context, database *db.DB, actorID, exportedAt string) (*Files, error) {
+// DB's schema version. Actor and export-time are deliberately kept out of the
+// wire (see Meta), so Export takes neither.
+func Export(ctx context.Context, database *db.DB) (*Files, error) {
 	conn, err := database.Conn(ctx)
 	if err != nil {
 		return nil, err
@@ -218,8 +218,6 @@ func Export(ctx context.Context, database *db.DB, actorID, exportedAt string) (*
 	if err != nil {
 		return nil, err
 	}
-	_ = exportedAt
-	_ = actorID
 	mb, err := json.MarshalIndent(Meta{SchemaVersion: version}, "", "  ")
 	if err != nil {
 		return nil, err

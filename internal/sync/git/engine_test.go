@@ -64,12 +64,12 @@ func TestEnginePushThenPullRoundTrip(t *testing.T) {
 	require.NotNil(t, snap)
 
 	// Compare exported NDJSON of local vs snapshot — must match byte-for-byte.
-	fa, err := Export(context.Background(), local, "01actor-b", "2026-05-15T20:00:00.000Z")
+	fa, err := Export(context.Background(), local)
 	require.NoError(t, err)
 	snapDB, err := db.Open(snap.Path)
 	require.NoError(t, err)
 	defer snapDB.Close()
-	fb, err := Export(context.Background(), snapDB, "01actor-b", "2026-05-15T20:00:00.000Z")
+	fb, err := Export(context.Background(), snapDB)
 	require.NoError(t, err)
 	assert.Equal(t, string(fa.Things), string(fb.Things), "things")
 	assert.Equal(t, string(fa.Properties), string(fb.Properties), "properties")
@@ -211,7 +211,7 @@ func TestEnginePullForwardMigratesOlderSchema(t *testing.T) {
 	require.NoError(t, db.Exec(conn, "INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES ('01a','A','','observed',1000,1500,'01actor-a')"))
 	require.NoError(t, db.Exec(conn, "INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES ('01b','B','','observed',1000,1500,'01actor-a')"))
 	require.NoError(t, db.Exec(conn, "INSERT INTO edges (source_id, target_id, type, created_at, created_by, updated_at, updated_by) VALUES ('01a','01b','blocks','2026-01-01T00:00:00.000Z','01actor-a',1500,'01actor-a')"))
-	files, err := Export(ctx, v1, "01actor-a", "2026-05-15T20:00:00.000Z")
+	files, err := Export(ctx, v1)
 	require.NoError(t, err)
 	v1.Put(conn)
 	require.NoError(t, v1.Close())

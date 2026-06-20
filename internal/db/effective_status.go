@@ -7,26 +7,33 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
+// EffectiveStatus is the derived runtime status exposed on Thing. It mirrors
+// Status when no derivation applies, so callers can rely on a single typed
+// field.
+type EffectiveStatus string
+
 // Effective-status enum. Mirrors Status when no derivation applies, so
-// callers can rely on a single string field.
+// callers can rely on a single typed field.
 const (
-	EffectiveStatusReady        = "ready"
-	EffectiveStatusBlocked      = "blocked"
-	EffectiveStatusAddressed    = "addressed"
-	EffectiveStatusDoneEligible = "done_eligible"
+	EffectiveStatusReady        EffectiveStatus = "ready"
+	EffectiveStatusBlocked      EffectiveStatus = "blocked"
+	EffectiveStatusAddressed    EffectiveStatus = "addressed"
+	EffectiveStatusDoneEligible EffectiveStatus = "done_eligible"
 )
 
 // isTerminal reports whether a status is closed (done or canceled). Terminal
 // contributors, addressers, and children no longer hold their target open.
-func isTerminal(status string) bool { return status == "done" || status == "canceled" }
+func isTerminal(status string) bool {
+	return Status(status) == StatusDone || Status(status) == StatusCanceled
+}
 
 // actionableStatuses is the single source of truth for "pickable" statuses: a
 // thing in one of these, with no unfinished blocker, derives to `ready`. The
 // ready CTE in ready.go builds its SQL `IN (...)` clauses from this same slice
 // (see sqlStatusList) so the Go derivation and the query can't drift.
-var actionableStatuses = []string{"planned", "active"}
+var actionableStatuses = []Status{StatusPlanned, StatusActive}
 
-func isActionable(status string) bool { return slices.Contains(actionableStatuses, status) }
+func isActionable(status string) bool { return slices.Contains(actionableStatuses, Status(status)) }
 
 // derivation carries the edge-topology signals deriveEffectiveStatus needs
 // beyond the thing's own columns. Each field is computed either from
@@ -62,7 +69,7 @@ type derivation struct {
 // Only direct edges contribute, never transitively: `blocks` for blocked,
 // `child_of` for open-child, `contributes_to` for done_eligible, `addresses`
 // for addressed. relates_to never contributes.
-func deriveEffectiveStatus(t Thing, d derivation) string {
+func deriveEffectiveStatus(t Thing, d derivation) EffectiveStatus {
 	if isActionable(t.Status) {
 		if d.hasOpenBlocker || d.hasOpenChild {
 			return EffectiveStatusBlocked
@@ -75,7 +82,7 @@ func deriveEffectiveStatus(t Thing, d derivation) string {
 	if d.evidenceClosed {
 		return EffectiveStatusAddressed
 	}
-	return t.Status
+	return EffectiveStatus(t.Status)
 }
 
 // derivationFromEdges computes the derivation signals from a thing's
@@ -88,20 +95,20 @@ func derivationFromEdges(t Thing) derivation {
 	}
 	in := t.Edges.Incoming
 
-	for _, ref := range in["blocks"] {
+	for _, ref := range in[string(EdgeTypeBlocks)] {
 		if !isTerminal(ref.Status) {
 			d.hasOpenBlocker = true
 			break
 		}
 	}
-	for _, ref := range in["child_of"] {
+	for _, ref := range in[string(EdgeTypeChildOf)] {
 		if !isTerminal(ref.Status) {
 			d.hasOpenChild = true
 			break
 		}
 	}
 	// contributes_to surfaces on the target under the inverse name `contributors`.
-	if contributors := in["contributors"]; len(contributors) > 0 {
+	if contributors := in[incomingName(string(EdgeTypeContributesTo))]; len(contributors) > 0 {
 		d.containerDone = true
 		for _, ref := range contributors {
 			if !isTerminal(ref.Status) {
@@ -115,12 +122,12 @@ func derivationFromEdges(t Thing) derivation {
 	// all done. Only evidence (no outcome) can read as addressed.
 	if t.Outcome == "" {
 		var nonCanceled, openNonCanceled int
-		for _, ref := range in["addressed_by"] {
-			if ref.Status == "canceled" {
+		for _, ref := range in[incomingName(string(EdgeTypeAddresses))] {
+			if Status(ref.Status) == StatusCanceled {
 				continue
 			}
 			nonCanceled++
-			if ref.Status != "done" {
+			if Status(ref.Status) != StatusDone {
 				openNonCanceled++
 			}
 		}
@@ -140,12 +147,7 @@ func attachEffectiveStatusBulk(conn *sqlite.Conn, things []Thing) error {
 		return nil
 	}
 
-	placeholders := make([]string, len(things))
-	args := make([]any, len(things))
-	for i := range things {
-		placeholders[i] = "?"
-		args[i] = things[i].ID
-	}
+	_, placeholders, args := bulkKeys(things)
 	in := strings.Join(placeholders, ", ")
 
 	// Open `blocks` predecessor.

@@ -12,10 +12,10 @@ import (
 // status enums (never user input) — values are wrapped in single quotes with no
 // escaping. Lets the ready CTE share one source of truth with the Go derivation
 // (actionableStatuses) instead of hardcoding 'planned','active' in three places.
-func sqlStatusList(statuses []string) string {
+func sqlStatusList(statuses []Status) string {
 	quoted := make([]string, len(statuses))
 	for i, s := range statuses {
-		quoted[i] = "'" + s + "'"
+		quoted[i] = "'" + string(s) + "'"
 	}
 	return strings.Join(quoted, ", ")
 }
@@ -26,6 +26,15 @@ func sqlStatusList(statuses []string) string {
 type ReadyCandidate struct {
 	Thing
 	Unblocks int `json:"unblocks"`
+}
+
+// ListReadyParams holds the optional filter inputs for ListReady.
+// ScopeID, when non-empty, restricts results to descendants of that thing.
+// Project, when non-empty, confines the frontier to things whose scope facet
+// contains one of the listed values (the query-time project boundary).
+type ListReadyParams struct {
+	ScopeID string   `json:"scope_id,omitempty"`
+	Project []string `json:"project,omitempty"`
 }
 
 // ListReady returns the actionable frontier: every thing that is individually
@@ -57,7 +66,7 @@ type ReadyCandidate struct {
 //
 // Ordering: siblings grouped by their primary_parent (lowest target_id among
 // child_of edges), then by properties.seq, then by created_at.
-func ListReady(conn *sqlite.Conn, scopeID string, project []string) ([]ReadyCandidate, error) {
+func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	var (
 		scopeCTE    string
 		scopeFilter string
@@ -65,16 +74,16 @@ func ListReady(conn *sqlite.Conn, scopeID string, project []string) ([]ReadyCand
 	)
 
 	projectPred := ""
-	if len(project) > 0 {
-		// Bound before the scopeID arg: ready_things appears ahead of the
+	if len(p.Project) > 0 {
+		// Bound before the ScopeID arg: ready_things appears ahead of the
 		// descendants CTE in the final query string, so its params come first.
-		projectPred = " AND " + scopeMatchSQL("t.id", len(project))
-		for _, p := range project {
-			args = append(args, p)
+		projectPred = " AND " + scopeMatchSQL("t.id", len(p.Project))
+		for _, proj := range p.Project {
+			args = append(args, proj)
 		}
 	}
 
-	if scopeID != "" {
+	if p.ScopeID != "" {
 		scopeCTE = `,
 		descendants(id) AS (
 		  SELECT source_id FROM edges_live WHERE target_id = ? AND type = 'child_of'
@@ -84,7 +93,7 @@ func ListReady(conn *sqlite.Conn, scopeID string, project []string) ([]ReadyCand
 		    WHERE e.type = 'child_of'
 		)`
 		scopeFilter = `WHERE id IN (SELECT id FROM descendants)`
-		args = append(args, scopeID)
+		args = append(args, p.ScopeID)
 	}
 
 	// Built from actionableStatuses so the CTE's "pickable" predicate stays in

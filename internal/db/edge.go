@@ -90,22 +90,22 @@ const seqOrderBy = `
 // effective_status.go); closing the container never closes contributors. Like
 // addresses, it's a direct backlink — not cycle-checked, since the rollup never
 // walks transitively.
-var validEdgeTypes = []string{"child_of", "contributes_to", "blocks", "duplicate_of", "supersedes", "relates_to", "addresses"}
+var validEdgeTypes = []EdgeType{EdgeTypeChildOf, EdgeTypeContributesTo, EdgeTypeBlocks, EdgeTypeDuplicateOf, EdgeTypeSupersedes, EdgeTypeRelatesTo, EdgeTypeAddresses}
 
-var validEdgeTypesMsg = oxfordOr(validEdgeTypes)
+var validEdgeTypesMsg = oxfordOr(edgeTypeStrings(validEdgeTypes))
 
 // edgeInverseNames maps an edge type to its incoming-direction view name.
 // Outgoing edges are surfaced under their type name; the incoming view on the
 // target uses the inverse name when one is defined, else the type name.
 // Other edge types (child_of, blocks, etc.) surface the type name in both
 // directions today.
-var edgeInverseNames = map[string]string{
-	"addresses":      "addressed_by",
-	"contributes_to": "contributors",
+var edgeInverseNames = map[EdgeType]string{
+	EdgeTypeAddresses:     "addressed_by",
+	EdgeTypeContributesTo: "contributors",
 }
 
 func incomingName(edgeType string) string {
-	if name, ok := edgeInverseNames[edgeType]; ok {
+	if name, ok := edgeInverseNames[EdgeType(edgeType)]; ok {
 		return name
 	}
 	return edgeType
@@ -115,7 +115,7 @@ func incomingName(edgeType string) string {
 // For child_of and blocks, rejects edges that would create a cycle, and
 // (for child_of) auto-assigns a `seq` property on the source if absent.
 func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams) (Edge, error) {
-	if !slices.Contains(validEdgeTypes, p.Type) {
+	if !slices.Contains(validEdgeTypes, EdgeType(p.Type)) {
 		return Edge{}, &ValidationError{
 			Field:   "type",
 			Message: fmt.Sprintf("invalid value %q (must be %s)", p.Type, validEdgeTypesMsg),
@@ -140,7 +140,7 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 
 	err := WithTx(conn, func() error {
 		// child_of and blocks impose ordering; cycles break their semantics.
-		if p.Type == "child_of" || p.Type == "blocks" {
+		if et := EdgeType(p.Type); et == EdgeTypeChildOf || et == EdgeTypeBlocks {
 			cycle, err := wouldCycle(conn, sourceID, targetID, p.Type)
 			if err != nil {
 				return err
@@ -170,7 +170,7 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 			return &DuplicateEdgeError{SourceID: sourceID, TargetID: targetID, EdgeType: p.Type}
 		}
 
-		if p.Type == "child_of" {
+		if EdgeType(p.Type) == EdgeTypeChildOf {
 			if err := assignSeqIfAbsent(conn, sourceID, targetID); err != nil {
 				return err
 			}
@@ -262,19 +262,11 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 	if len(things) == 0 {
 		return nil
 	}
-	byID := make(map[string]*Thing, len(things))
-	placeholders := make([]string, len(things))
+	byID, placeholders, singleArgs := bulkKeys(things)
+	// edges query uses source_id IN (...) OR target_id IN (...) so args appear twice
 	args := make([]any, 0, 2*len(things))
-	for i := range things {
-		byID[things[i].ID] = &things[i]
-		placeholders[i] = "?"
-	}
-	for i := range things {
-		args = append(args, things[i].ID)
-	}
-	for i := range things {
-		args = append(args, things[i].ID)
-	}
+	args = append(args, singleArgs...)
+	args = append(args, singleArgs...)
 	// A comment is no longer a things row, so no edge can carry one on either end
 	// — the comments[]/inherited_context projection is the only comment surface,
 	// and the old type-exclusion leak filter on endpoints is now structurally moot.
@@ -353,7 +345,7 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 // DeleteEdge soft-deletes one edge by stamping deleted_at and returns the
 // pre-deletion row. Returns EdgeNotFoundError if the edge does not exist or
 // is already tombstoned. Writes an unlink change row in the same tx.
-func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType, message string) (Edge, error) {
+func DeleteEdge(conn *sqlite.Conn, sourceID, targetID string, p DeleteEdgeParams) (Edge, error) {
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
 	var edge Edge
@@ -368,12 +360,12 @@ func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType, message string)
 				found = true
 				return nil
 			},
-			nowMs, actor, nowMs, actor, sourceID, targetID, edgeType,
+			nowMs, actor, nowMs, actor, sourceID, targetID, p.Type,
 		); err != nil {
 			return err
 		}
 		if !found {
-			return &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: edgeType}
+			return &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: p.Type}
 		}
 		return AppendChange(conn, Change{
 			SubjectKind:  SubjectKindEdge,
@@ -383,7 +375,7 @@ func DeleteEdge(conn *sqlite.Conn, sourceID, targetID, edgeType, message string)
 			Actor:        actor,
 			Op:           ChangeOpUnlink,
 			Diff:         buildEdgeDiff(edge, "unlink"),
-			Message:      message,
+			Message:      p.Message,
 			Context:      provenance.CurrentContext(),
 		})
 	})

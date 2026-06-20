@@ -138,7 +138,7 @@ func mergeNow(t *testing.T, fx *mergeFixture) SyncStats {
 	// Detach the remote conn so its WAL is fully flushed before we ATTACH it
 	// from the local conn. Close the conn but keep the file.
 	fx.remoteClose()
-	stats, err := Merge(context.Background(), fx.local, fx.remotePath, "01actor-merger")
+	stats, err := Merge(context.Background(), fx.local, fx.remotePath)
 	require.NoError(t, err, "Merge")
 	return stats
 }
@@ -680,7 +680,7 @@ func TestMergeChangesIdempotent(t *testing.T) {
 	stats := mergeNow(t, fx)
 	require.Equal(t, 2, stats.Changes.Added, "first merge inserts both")
 
-	stats2, err := Merge(context.Background(), fx.local, fx.remotePath, "01actor-merger")
+	stats2, err := Merge(context.Background(), fx.local, fx.remotePath)
 	require.NoError(t, err)
 	assert.Equal(t, 0, stats2.Changes.Added, "second merge inserts nothing")
 	assert.Equal(t, 2, stats2.Changes.Unchanged, "second merge marks both unchanged")

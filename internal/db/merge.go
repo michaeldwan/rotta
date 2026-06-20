@@ -80,8 +80,7 @@ const changelogCap = 20
 //
 // The whole merge runs in a single write transaction. ATTACH'ing the snapshot
 // requires a dedicated connection, so we acquire one from the pool here.
-func Merge(ctx context.Context, db *DB, snapshotPath string, actorID string) (SyncStats, error) {
-	_ = actorID // reserved for stamping merge-time side effects
+func Merge(ctx context.Context, db *DB, snapshotPath string) (SyncStats, error) {
 
 	conn, err := db.Conn(ctx)
 	if err != nil {

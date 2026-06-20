@@ -36,7 +36,7 @@ func TestListRootThingsTreatsUnlinkedChildAsRoot(t *testing.T) {
 
 	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link")
-	_, err = DeleteEdge(conn, child.ID, parent.ID, "child_of", "")
+	_, err = DeleteEdge(conn, child.ID, parent.ID, DeleteEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "unlink")
 
 	roots, err := ListRootThings(conn)
@@ -121,7 +121,7 @@ func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[s
 	for k, v := range props {
 		p[k] = json.RawMessage(v)
 	}
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Properties: p})
+	thing, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: title, Properties: p})
 	require.NoError(t, err, "CreateThing(%s)", title)
 	return thing
 }

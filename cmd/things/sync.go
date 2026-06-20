@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -74,9 +73,9 @@ func (c *SyncSetupCmd) Run(ctx context.Context) error {
 		return fmt.Errorf("sync setup: %s already exists (pass --force to overwrite)", cfgPath)
 	}
 
-	// Reachability test.
-	if out, err := exec.Command("git", "ls-remote", c.URL).CombinedOutput(); err != nil {
-		return fmt.Errorf("sync setup: git ls-remote %s failed: %w (%s)", c.URL, err, out)
+	// Reachability test, routed through the canonical sync/git plumbing.
+	if err := gitengine.CheckRemote(c.URL); err != nil {
+		return fmt.Errorf("sync setup: %w", err)
 	}
 
 	st, err := state.Load(dir)
@@ -178,13 +177,6 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 		return err
 	}
 
-	// Pull → merge into local.
-	snap, err := eng.Pull(ctx)
-	if err != nil {
-		return fmt.Errorf("sync: pull: %w", err)
-	}
-	defer os.RemoveAll(filepath.Dir(snap.Path))
-
 	dbPath := syncDBPath(dir)
 	local, err := db.Open(dbPath)
 	if err != nil {
@@ -192,36 +184,44 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 	}
 	defer local.Close()
 
-	mergeStats, err := db.Merge(ctx, local, snap.Path, st.ActorID)
-	if err != nil {
-		return fmt.Errorf("sync: merge: %w", err)
+	// Snapshot dirs from each pull are cleaned up at function exit, not per
+	// cycle: parentSnapPath (a pulled snapshot) must survive until the
+	// post-push change accounting below.
+	var snapDirs []string
+	defer func() {
+		for _, d := range snapDirs {
+			os.RemoveAll(d)
+		}
+	}()
+
+	// syncCycle runs one pull → merge → push. It returns the merge stats, the
+	// snapshot path the push was based on, and the engine commit before the
+	// push (its parent). engine.Pull mutates state.LastCommit to the freshly
+	// fetched commit, so prePushCommit is read after the pull. A push-rejected
+	// error means a third writer raced us; the caller runs one more cycle,
+	// which re-pulls onto the winner and re-merges before pushing again.
+	syncCycle := func() (db.SyncStats, string, string, error) {
+		snap, err := eng.Pull(ctx)
+		if err != nil {
+			return db.SyncStats{}, "", "", fmt.Errorf("pull: %w", err)
+		}
+		snapDirs = append(snapDirs, filepath.Dir(snap.Path))
+		stats, err := db.Merge(ctx, local, snap.Path)
+		if err != nil {
+			return db.SyncStats{}, snap.Path, "", fmt.Errorf("merge: %w", err)
+		}
+		preCommit := eng.State().LastCommit
+		return stats, snap.Path, preCommit, eng.Push(ctx, &engine.Snapshot{Path: dbPath})
 	}
 
-	prePushCommit := eng.State().LastCommit
-	parentSnapPath := snap.Path
-
-	// Push the merged result. The engine short-circuits if the tree hasn't changed.
-	if err := eng.Push(ctx, &engine.Snapshot{Path: dbPath}); err != nil {
-		if gitengine.IsPushRejected(err) {
-			// Race with a third pusher: pull again, re-merge, push once more.
-			snap2, perr := eng.Pull(ctx)
-			if perr != nil {
-				return fmt.Errorf("sync: retry pull: %w", perr)
-			}
-			defer os.RemoveAll(filepath.Dir(snap2.Path))
-			if _, merr := db.Merge(ctx, local, snap2.Path, st.ActorID); merr != nil {
-				return fmt.Errorf("sync: retry merge: %w", merr)
-			}
-			// engine.Pull mutated state.LastCommit to the freshly fetched
-			// commit; that's the actual parent of the next push.
-			parentSnapPath = snap2.Path
-			prePushCommit = eng.State().LastCommit
-			if err := eng.Push(ctx, &engine.Snapshot{Path: dbPath}); err != nil {
-				return fmt.Errorf("sync: retry push: %w", err)
-			}
-		} else {
-			return fmt.Errorf("sync: push: %w", err)
-		}
+	// "pulled" in the output reflects the first pull; a retry's merge stats are
+	// not re-reported.
+	mergeStats, parentSnapPath, prePushCommit, err := syncCycle()
+	if gitengine.IsPushRejected(err) {
+		_, parentSnapPath, prePushCommit, err = syncCycle()
+	}
+	if err != nil {
+		return fmt.Errorf("sync: %w", err)
 	}
 
 	// Persist updated state.

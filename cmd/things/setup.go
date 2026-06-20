@@ -231,7 +231,7 @@ func setupPi(asJSON bool) error {
 	cmd := exec.Command("pi", "install", pluginDir, "--approve")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("pi install: %s", strings.TrimSpace(string(out)))
+		return fmt.Errorf("pi install: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	if asJSON {
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{
@@ -376,7 +376,7 @@ func runAllowingAlready(cmd *exec.Cmd, label string) error {
 	if strings.Contains(strings.ToLower(string(out)), "already") {
 		return nil
 	}
-	return fmt.Errorf("%s: %s", label, strings.TrimSpace(string(out)))
+	return fmt.Errorf("%s: %w: %s", label, err, strings.TrimSpace(string(out)))
 }
 
 func fileExists(p string) bool {

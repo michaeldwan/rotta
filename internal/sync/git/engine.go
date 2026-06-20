@@ -36,7 +36,7 @@ type State struct {
 	LastCommit string `json:"last_commit,omitempty"`
 }
 
-// Engine implements engine.Engine over git. Construct via New.
+// Engine is the git-backed sync transport. Construct via New.
 type Engine struct {
 	cfg      Config
 	state    State
@@ -190,7 +190,7 @@ func (e *Engine) Push(ctx context.Context, s *engine.Snapshot) error {
 	}
 	defer src.Close()
 
-	files, err := Export(ctx, src, e.actor, time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
+	files, err := Export(ctx, src)
 	if err != nil {
 		return fmt.Errorf("push: export: %w", err)
 	}
@@ -326,6 +326,17 @@ func IsPushRejected(err error) bool {
 // what this binary knows how to read. The remediation is to upgrade this binary
 // so both machines run the same schema version (see docs/sync.md).
 var ErrSchemaTooNew = errors.New("git engine: remote schema version is newer than this binary supports — upgrade this binary so both machines run the same schema version")
+
+// CheckRemote verifies that the git remote at url is reachable. It is the
+// connectivity probe `things sync setup` runs before writing config, kept in
+// this package so every git invocation goes through the same plumbing and error
+// wrapping rather than a one-off exec at the command layer.
+func CheckRemote(url string) error {
+	if err := runGit("", "ls-remote", url); err != nil {
+		return fmt.Errorf("git ls-remote %s: %w", url, err)
+	}
+	return nil
+}
 
 // --- git plumbing helpers ---
 

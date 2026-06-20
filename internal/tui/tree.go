@@ -384,7 +384,7 @@ func (p *TreePanel) appendNode(n *db.TreeNode, depth int, rootHidden bool, visib
 	}
 	for _, c := range children {
 		total++
-		if c.Thing.Status == "done" {
+		if c.Thing.Status == string(db.StatusDone) {
 			done++
 		}
 		var cDone, cTotal int
@@ -420,7 +420,7 @@ var terminalStatuses = db.TerminalStatuses()
 // hiddenStatus reports whether a thing is filtered out by default: terminal
 // (done/canceled) by raw status or effective_status.
 func hiddenStatus(t db.Thing) bool {
-	return slices.Contains(terminalStatuses, t.Status) || slices.Contains(terminalStatuses, t.EffectiveStatus)
+	return slices.Contains(terminalStatuses, t.Status) || slices.Contains(terminalStatuses, string(t.EffectiveStatus))
 }
 
 // actionabilityRank ranks a thing for the tree-aware default sort: 0 active,
@@ -429,9 +429,9 @@ func hiddenStatus(t db.Thing) bool {
 // since a planned thing with no open blocker reads as ready.
 func actionabilityRank(t db.Thing) int {
 	switch t.Status {
-	case "active":
+	case string(db.StatusActive):
 		return 0
-	case "planned":
+	case string(db.StatusPlanned):
 		return 1
 	}
 	if t.EffectiveStatus == db.EffectiveStatusReady {
@@ -515,7 +515,7 @@ func subtreeProgress(n *db.TreeNode) (done, total int, lastTouchedMS int64) {
 	lastTouchedMS = touchedMS(n.Thing)
 	for _, c := range n.Children {
 		total++
-		if c.Thing.Status == "done" {
+		if c.Thing.Status == string(db.StatusDone) {
 			done++
 		}
 		cDone, cTotal, cTouched := subtreeProgress(c)
@@ -674,7 +674,7 @@ func (p TreePanel) renderRow(r treeRow) string {
 
 	// STATUS column: effective_status as a colored word, falling back to raw
 	// status if the derivation didn't run.
-	status := r.thing.EffectiveStatus
+	status := string(r.thing.EffectiveStatus)
 	if status == "" {
 		status = r.thing.Status
 	}

@@ -168,7 +168,7 @@ func FacetDistribution(conn *sqlite.Conn, key string) (buckets []FacetBucket, un
 		 JOIN things_live t ON t.id = p.thing_id
 		 WHERE p.key = ? AND p.deleted_at IS NULL`,
 		func(stmt *sqlite.Stmt) error {
-			tid := stmt.ColumnText(0)
+			thingID := stmt.ColumnText(0)
 			raw := json.RawMessage(stmt.ColumnText(1))
 			if facet.MultiValue {
 				var arr []json.RawMessage
@@ -176,20 +176,20 @@ func FacetDistribution(conn *sqlite.Conn, key string) (buckets []FacetBucket, un
 					// Multi-value facets must be arrays. A non-array stored value
 					// means a write path skipped the multi-value normalization;
 					// surface it rather than silently dropping the thing.
-					return fmt.Errorf("thing %s: value for multi-value facet is not an array: %w", tid, err)
+					return fmt.Errorf("thing %s: value for multi-value facet is not an array: %w", thingID, err)
 				}
 				for _, el := range arr {
 					if isJSONNull(el) {
 						continue
 					}
-					add(tid, el)
+					add(thingID, el)
 				}
 				return nil
 			}
 			if isJSONNull(raw) {
 				return nil
 			}
-			add(tid, raw)
+			add(thingID, raw)
 			return nil
 		},
 		key,

@@ -62,6 +62,16 @@ func scanComment(stmt *sqlite.Stmt) Comment {
 	}
 }
 
+// CreateCommentParams holds the inputs for CreateComment. It carries only the
+// fields the comment domain needs: Title and Body for content, Properties for
+// provenance keys (created_by, session, scope) that the CLI stamps before the
+// call.
+type CreateCommentParams struct {
+	Title      string                     `json:"title,omitempty"`
+	Body       string                     `json:"body"`
+	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+}
+
 // CreateComment captures a comment — the one user-facing note primitive — as a
 // row in the standalone comments table. It homes on at most one thing: zero
 // targets leaves thing_id NULL (floating in scope), one target homes there, and
@@ -70,7 +80,7 @@ func scanComment(stmt *sqlite.Stmt) Comment {
 // written, because a comment is not a thing and the audit table has no honest
 // subject for one (the edit/retract surface is deferred — when it lands it can
 // introduce a comment-subject change kind rather than borrow subject_kind=thing).
-func CreateComment(conn *sqlite.Conn, p CreateParams, targetIDs []string) (Comment, error) {
+func CreateComment(conn *sqlite.Conn, p CreateCommentParams, targetIDs []string) (Comment, error) {
 	if strings.TrimSpace(p.Body) == "" && strings.TrimSpace(p.Title) == "" {
 		return Comment{}, &ValidationError{Field: "body", Message: "a comment requires a body (or title)"}
 	}

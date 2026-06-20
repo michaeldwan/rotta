@@ -17,7 +17,7 @@ func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	// viable candidate. Tests that care about observed/blocked behavior set
 	// status explicitly or call CreateThing directly.
 	thing, err := CreateThing(conn, CreateParams{
-		Type: ThingTypeWork, Title: title, Body: title + " body",
+		Type: string(ThingTypeWork), Title: title, Body: title + " body",
 		Status: "planned", Outcome: title + " outcome",
 	})
 	require.NoErrorf(t, err, "CreateThing(%s)", title)
@@ -177,7 +177,7 @@ func TestGetChildrenExcludesDeletedEdges(t *testing.T) {
 	require.NoError(t, err, "link c1")
 	_, err = CreateEdge(conn, c2.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link c2")
-	_, err = DeleteEdge(conn, c1.ID, parent.ID, "child_of", "")
+	_, err = DeleteEdge(conn, c1.ID, parent.ID, DeleteEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "unlink c1")
 
 	got, err := GetChildren(conn, parent.ID)
@@ -244,14 +244,14 @@ func TestDeleteEdge(t *testing.T) {
 	b := mkThing(t, conn, "b")
 	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 
-	edge, err := DeleteEdge(conn, a.ID, b.ID, "blocks", "")
+	edge, err := DeleteEdge(conn, a.ID, b.ID, DeleteEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 	assert.Equal(t, a.ID, edge.SourceID)
 	assert.Equal(t, b.ID, edge.TargetID)
 	assert.Equal(t, "blocks", edge.Type)
 	edges, _ := GetEdges(conn, a.ID)
 	assert.Nil(t, edges, "expected no edges")
-	_, err = DeleteEdge(conn, a.ID, b.ID, "blocks", "")
+	_, err = DeleteEdge(conn, a.ID, b.ID, DeleteEdgeParams{Type: "blocks"})
 	assert.Error(t, err, "delete absent edge: expected error, got nil")
 	var enfe *EdgeNotFoundError
 	assert.ErrorAs(t, err, &enfe)
@@ -271,9 +271,9 @@ func TestGetThingPopulatesEdges(t *testing.T) {
 
 func TestAddressesEdgeSurfacing(t *testing.T) {
 	_, conn := connForTest(t)
-	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "plan"})
+	plan, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "plan"})
 	require.NoError(t, err)
-	issue, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "issue"})
+	issue, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "issue"})
 	require.NoError(t, err)
 
 	_, err = CreateEdge(conn, plan.ID, issue.ID, CreateEdgeParams{Type: "addresses"})
@@ -294,7 +294,7 @@ func TestAddressesEdgeSurfacing(t *testing.T) {
 	require.Len(t, in, 1)
 	assert.Equal(t, plan.ID, in[0].ID)
 
-	_, err = DeleteEdge(conn, plan.ID, issue.ID, "addresses", "")
+	_, err = DeleteEdge(conn, plan.ID, issue.ID, DeleteEdgeParams{Type: "addresses"})
 	require.NoError(t, err)
 	planEdges, err = GetEdges(conn, plan.ID)
 	require.NoError(t, err)
@@ -303,9 +303,9 @@ func TestAddressesEdgeSurfacing(t *testing.T) {
 
 func TestContributesToEdgeSurfacing(t *testing.T) {
 	_, conn := connForTest(t)
-	milestone, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "milestone"})
+	milestone, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "milestone"})
 	require.NoError(t, err)
-	task, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "task"})
+	task, err := CreateThing(conn, CreateParams{Type: string(ThingTypeWork), Title: "task"})
 	require.NoError(t, err)
 
 	_, err = CreateEdge(conn, task.ID, milestone.ID, CreateEdgeParams{Type: "contributes_to"})

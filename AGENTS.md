@@ -30,7 +30,7 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 
 ## Project structure
 
-- `cmd/things/` — CLI entry point. Kong for arg parsing. Commands: `new`, `show`, `list`, `update`, `delete`, `link`, `unlink`, `tree`, `ready`, `log`, `facets`, `prime`, `sync`, `setup`, `version`. All output is JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material. `tui` and `web` are human-only commands (read-only terminal UI and browser dashboard) and are intentionally absent from `prime`.
+- `cmd/things/` — CLI entry point. Kong for arg parsing. Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`, `apply`, `tree`, `ready`, `log`, `facets`, `schema`, `prime`, `sync`, `setup`, `version`. All output is JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material. `tui` and `web` are human-only commands (read-only terminal UI and browser dashboard) and are intentionally absent from `prime`.
 - `internal/tui/` — Read-only terminal UI (`things tui`). Bubble Tea root model with side-by-side tree + detail panels and 500ms watermark-based polling. Human-facing; agents should keep using the JSON CLI.
 - `internal/web/` — Browser dashboard server (`things web`). Stdlib net/http + ServeMux, peer to internal/tui, consuming internal/db. Binds 127.0.0.1 on a random port, serves a JSON API — reads (`/api/forest`, `/api/things/{id}`, `/api/version`) plus a status write (`POST /api/things/{id}/status`, compare-and-swap on the status value, 409 on a stale `from`) — and the SolidJS SPA embedded via go:embed of `ui/dist`. Writes go through the same `internal/db` mutation path as the CLI. Freshness reuses the TUI's `db.DB.DataVersion` watermark. Human-facing; agents should keep using the JSON CLI.
 - `internal/db/` — SQLite database layer. `sqlitemigration.Pool` for connection pooling and migrations. Query helpers (`Exec`, `Query`, `QueryRow`, `WithTx`) accept `*sqlite.Conn`. CRUD functions (`CreateThing`, `GetThing`, etc.) are free functions taking a connection. Migrations are embedded SQL files in `internal/db/migrations/`.
@@ -48,12 +48,15 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 ## Working the backlog
 
 `things prime` — and `things prime <topic>` (planning · working · verifying ·
-triage · start-project) — is the canonical, always-current guide to using the
-tool: commands, the model, `effective_status`, the gates, `ready`, `log`. It's
-generated from the code, so it can't drift, and it's installed into other
-projects' harnesses — so it stays self-contained: never point `prime` at this
-repo's docs, only at the tool's own output. If usage guidance is missing or
-wrong, fix `prime`.
+triage · start-project) — is the canonical guide to using the tool: commands,
+the model, `effective_status`, the gates, `ready`, `log`. Its text is
+hand-written, but tests couple it to the code so it can't silently drift —
+`TestPrimeTopicsConsistent` pins the topic set and `TestPrimeHeaderCoversCLICommands`
+asserts every Kong command is documented (or deliberately excluded). It's also
+installed into other projects' harnesses, so it stays self-contained: never
+point `prime` at this repo's docs, only at the tool's own output. If usage
+guidance is missing or wrong, fix `prime` (and the coupling tests will tell you
+what else to update).
 
 ## Changing the tool
 
