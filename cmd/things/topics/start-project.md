@@ -28,7 +28,6 @@ OPTIONAL — SYNC: to share a project's things across machines, configure a remo
 `things sync`.
 
 THE MODEL: bare `things prime` carries the full model — the two nouns, status progression,
-edges, and derived fields; `MODEL.md` is the settled written reference if you want the
-prose. Read prime first; the
+edges, and derived fields. Read prime first; the
 per-activity procedure topics it indexes (`things prime <topic>`) are the boots-on-ground
 how-to once the boundary resolves and `things ready` shows a frontier.
