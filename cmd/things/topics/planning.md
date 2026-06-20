@@ -5,6 +5,17 @@ anything. A plan is `type=work subtype=plan` whose body inherits to every child 
 child_of; the children are the executable leaves. The human surface for this whole
 activity is one prompt: "let's plan it."
 
+Planning fixes a TARGET and a FIRST PATH. The target is the `outcome` — the end state,
+the value the work delivers, stated as something true of the finished world, never an
+activity — plus the `conditions` that test it. The path is the decomposition into leaves
+and edges: your best current route to that end state. The split is the whole point. The
+target is fixed; it does not move once the plan is dispatched. The path is a hypothesis;
+execution is free to reroute it as the work teaches you, and that is expected, not failure.
+Changing the target is not rerouting — it is re-planning, a deliberate return to this
+activity, never a thing that drifts mid-execution. Identify the value, state it as an
+outcome, define the criteria that prove it, then lay down the diff that moves the world
+there.
+
 1. SHAPE FIRST. Have the design conversation before you file anything — what ships,
    what's out of scope, what's deferred, what order. If the shape is still moving,
    keep shaping; filing an under-baked design produces leaves the implementer rejects
@@ -24,12 +35,18 @@ activity is one prompt: "let's plan it."
    - a reading list (paths to read first) unless genuinely greenfield,
    - deliverables concrete enough that the implementer isn't guessing at shape — file
      paths, signatures, sketches; not a full implementation,
-   - an `outcome`: the one-line definition of done. This is the gate that makes the leaf
-     appear in `things ready`; without it the leaf is evidence, not actionable work,
-   - `conditions`: numbered success constraints, each one MECHANICALLY WALKABLE by an
-     agent with the artifact in front of it — a command to run, a file to inspect, a test
-     that passes — or explicitly human-checkable ("the user approves the copy"). "X is
-     robust" is not walkable; it's a spec bug.
+   - an `outcome`: the end state this leaf delivers — the value, stated as something true
+     once it lands, not the activity of getting there ("the signup endpoint persists a user
+     and returns 201", not "build the signup endpoint"). This is the target, and the gate
+     that makes the leaf appear in `things ready`; without it the leaf is evidence, not
+     actionable work,
+   - `conditions`: the test of that outcome — numbered criteria that prove the end state
+     actually landed, each one MECHANICALLY WALKABLE by an agent with the artifact in front
+     of it (a command to run, a file to inspect, a test that passes) or explicitly
+     human-checkable ("the user approves the copy"). "X is robust" is not walkable; it's a
+     spec bug. The set must be SUFFICIENT: all conditions passing has to mean the outcome is
+     delivered — if everything can be green while the value is still missing, you're testing
+     the wrong things.
 
 4. WIRE ORDER WITH EDGES, NOT seq. `seq` is sibling sort order only; `things ready` does
    not honor it. If leaf B cannot start until A lands, that is a `blocks` edge A→B.
@@ -54,7 +71,11 @@ activity is one prompt: "let's plan it."
    plan in the context that wrote it. The review checklist:
    - EXECUTABILITY PER LEAF: could an agent who never saw this conversation pick up this
      leaf and ship it without a question? Motivation, reading list, deliverables, walkable
-     conditions, and a verification path all present.
+     conditions, and a verification path all present. Durable, reachable context — the
+     codebase, AGENTS.md, `things prime` — is fair game; the only failure is something
+     load-bearing that lives only in this conversation or the planner's head. If a leaf runs
+     only because you remember the chat, it isn't self-contained yet. That is what this whole
+     review proves out: the thinking is in the store, not in the session about to be discarded.
    - EDGE WIRING vs BODY CLAIMS: every dependency the prose implies exists as a `blocks`
      edge; every "child" is `child_of`; no ID copied into prose where an edge belongs.
    - WALKABLE CONDITIONS: every condition is mechanically checkable or explicitly

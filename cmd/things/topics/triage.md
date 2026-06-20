@@ -16,6 +16,11 @@ PROCESS THE PILE:
     is noise.
   - SHARPEN BACKFILLED OUTCOMES: work that landed with a vague or after-the-fact outcome gets
     its outcome tightened, so the audit trail means something.
+  - IN-FLIGHT PLAN COVERAGE: for a plan whose path rerouted in flight, re-check that its live leaf set
+    still covers its outcome. Leaves go green one at a time and the decomposition can drift —
+    every child can land `done` and the plan still miss what it was for. If the open and shipped
+    leaves no longer add up to the outcome, file the gap or re-plan; don't wait for an all-green
+    plan to expose it. Leaf-green is necessary, not sufficient.
   - DELETE vs CANCEL — different axes. `canceled` is a work decision: real work you won't ship,
     kept visible and queryable. `things delete <id>` is about record existence: the row should
     not exist anywhere — a test record, a mistaken entry, an accidentally-filed secret. Delete

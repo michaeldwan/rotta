@@ -1,8 +1,15 @@
 WORKING — "there's work — go"
 
 You are handed a plan id and told "do <plan-id>" (a spoken instruction, not a CLI
-command). You run the autonomous loop until every leaf is landed or blocked. You do
-not re-plan in flight; if the plan is wrong, you halt and escalate.
+command). You run the autonomous loop until every leaf is landed or blocked.
+
+The PATH is free to reroute as you go — file a bug you discover, supersede a step that proved wrong,
+append a comment that steers the next leaf; `ready` re-derives from the graph as it now
+stands. That is the job, not a deviation. What you do NOT touch is the TARGET: a leaf's (or
+the plan's) `outcome` and `conditions` are fixed. Rerouting the path is working; changing
+the target is re-planning — so if an outcome is wrong, unreachable, or was never right, halt
+and escalate. Never quietly edit the target to match what you happened to build; that turns a
+missed goal into a faked one.
 
 THE LOOP. Given "do <plan-id>":
 
@@ -29,7 +36,10 @@ THE LOOP. Given "do <plan-id>":
   should grasp it in one pass.
 
   when all children land:
-    - Walk the PLAN's own conditions (fresh eyes again) and land the plan.
+    - Walk the PLAN's own conditions (fresh eyes again) and land the plan — its own
+      conditions against what shipped, not the sum of green leaves. The path can reroute leaf
+      by leaf, so the decomposition can drift until every child is `done` and the plan still
+      misses what it was for. All-green children don't prove the outcome was met; the walk does.
     - For a plan whose why outlives it — judgment, not ceremony — distill an as-built
       writeup into the repo: what shipped, why, the outcome, how it works at altitude,
       how it was verified, the key decisions. Implementation steps stay in `things`; the
@@ -40,12 +50,13 @@ same turn — don't batch, don't defer. An artifact-noticing ("this output is wr
 work at `status=observed`. A process-noticing ("I burned four turns before realizing X")
 is a `things comment`. Zero-cost capture is the point; under-capture is the failure mode.
 
-EDIT-vs-COMMENT — the rule. Edit the thing when the choice only changes what THAT thing's
-implementer must do (sharpen an outcome, fix a condition, add a deliverable). Comment when
-the information must outlive the thing or inform its descendants — a stated decision lands
-as a comment ("Decision: one table"), because a comment inherits down child_of to every
-descendant. The test: "after this thing lands, does anyone still need this?" Yes → comment.
-No → edit.
+EDIT-vs-COMMENT — the rule. Edit the thing when you are changing what it IS — its outcome,
+conditions, body, or deliverables: the spec the implementer works to. Comment when you are
+adding context around the thing without changing that spec — a decision, an observation, a
+heads-up, narration of what you learned. The test is not how long the note lives; it is
+whether you are rewriting the work or annotating it. (A comment also inherits down child_of
+to every descendant, so a decision pinned to a plan — "Decision: one table" — reaches every
+leaf; but that inheritance is what a comment does, not the reason you reach for one.)
 
 HALT AND ESCALATE when:
   - a leaf is blocked by something outside the plan,

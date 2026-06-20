@@ -6,15 +6,17 @@
 
 ### Plan
 
-You describe what you want. The agent turns it into a graph of work — a parent with executable leaves, each carrying an outcome and the conditions that say it's done — and files the whole tree in one transaction. Then a *separate* agent reviews the plan before you commit to it, so the spec is sound before any code gets written.
+You describe what you want. The agent turns it into a graph of work — a parent with executable leaves, each carrying an outcome and the conditions that say it's done — and files the whole tree in one transaction. Then a *separate* agent reviews the plan before you commit to it. The bar isn't "is this a good idea" — it's: *could a cold agent ship every leaf from the repo and the graph alone, with none of this planning conversation?* External context that's durable and reachable — the codebase, AGENTS.md, `things prime` — is fair game; context that exists only in the planner's head or the chat about to be discarded is the failure. That review is what proves the frontloaded thinking actually landed in the store, and it fixes the plan before any code is written rather than discovering the gap three leaves deep.
 
-Planning is the `observed → planned` transition, at any size. Declaring the outcome *is* the planning step. If an outcome isn't worth articulating, the work isn't worth doing.
+Planning is the `observed → planned` transition, at any size. It fixes a *target* — the outcome (the end state, the value the work delivers, stated as something true of the finished world) and the conditions that test it — and a *first path*: the decomposition that's your best current route there. Declaring the outcome *is* the planning step; if an outcome isn't worth articulating, the work isn't worth doing. The discipline in one line: identify the value, define the outcome, diff the world to make it happen.
 
 ### Do
 
-The agent runs the loop on its own: ask `things ready` for the next actionable leaf, read its full context — the leaf's body plus every decision inherited from its ancestors — do the work, hand the result to fresh eyes, close it, repeat. It pulls you in only when it has to: a blocker outside the plan, an ambiguous spec, or a condition only you can sign off.
+The agent runs the loop on its own: ask `things ready` for the next actionable leaf, read its full context — the leaf's body plus every decision inherited from its ancestors — do the work, hand the result to fresh eyes who walk its conditions, close it, repeat, until the plan's own outcome is met. What fresh eyes grade is the outcome, not the route it took to get there — so the path can reroute as much as the work demands and the bar never moves. It pulls you in only when it has to: a blocker outside the plan, an ambiguous spec, or a condition only you can sign off.
 
-The route morphs as it goes. Discover a bug, file it and link it. Learn that a step was wrong, supersede it. The graph changes shape under the agent, and `ready` always reflects the current shape — so the next pick is against the plan as it is now, not as it was authored.
+The path is free to reroute as it goes. Discover a bug, file it and link it. Learn that a step was wrong, supersede it. Learn something that doesn't change the spec but the next doer needs to know — *append a comment*, don't edit the body. You add notes as you go without touching the outcome, so context grows while the spec stays accurate, and it inherits down the graph to whoever picks up next. The graph changes shape under the agent, and `ready` always reflects the current shape — so the next pick is against the plan as it is now, not as it was authored.
+
+One thing rerouting can't be allowed to lose: a plan that rerouted freely can have every leaf green and still not deliver its outcome, because the decomposition drifted out from under it. Closing a plan walks the *plan's* conditions against what actually shipped, not just the sum of its leaves — and triage re-checks that the live leaf set still covers the outcome. Leaf-green is necessary, not sufficient.
 
 ### Triage
 
@@ -42,6 +44,8 @@ observed → planned → active → submitted → done
 
 Two gates, and only two, are enforced by the tool: a non-empty **outcome** to leave `observed`, and a **message** on any terminal close. The outcome gate keeps half-baked work out of `ready`. The message gate makes every close carry its reason. Everything else — who moves what, whether an outcome is any good — is judgment, and it lives in the skills, not the schema.
 
+**The target is fixed; the path is free to reroute.** This is the move the whole tool is built around. The outcome and its conditions are set at planning and held still; the path to them — the leaves, their order, the route — is free to reroute as execution teaches you. That's the normal mode of work. Changing the target is something else: re-planning, a deliberate return to the planning posture, never a quiet edit mid-execution to make the goal match whatever got built. Verification grades the fixed target — the conditions against the artifact, not the route that reached it. That's what lets the path move freely without the work ever losing its point.
+
 **Edges are the graph.** They're real structure the tool reads, not prose an agent has to infer:
 
 - `child_of` — decomposition. A parent's body and comments inherit down to every child. This is what makes a plan a plan.
@@ -53,7 +57,7 @@ Two gates, and only two, are enforced by the tool: a non-empty **outcome** to le
 
 ## Keeping the graph truthful
 
-The morphing plan only works if someone gardens it. The graph picks up cruft as it goes — work that diverged, observations that never grew into anything, comments that have served their purpose. Left alone, `ready` starts surfacing zombies and the queue stops telling the truth.
+A plan that reroutes only works if someone gardens it. The graph picks up cruft as it goes — work that diverged, observations that never grew into anything, comments that have served their purpose. Left alone, `ready` starts surfacing zombies and the queue stops telling the truth.
 
 That's triage's job. Supersede or cancel the work that's dead, with a reason. Drain comments into the artifact or a doc once they've done their steering. Promote a decision that proved project-wide into AGENTS.md, then let the ticket close. The graph stays trustworthy because you prune it, not because it prunes itself.
 

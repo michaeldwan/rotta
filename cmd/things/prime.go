@@ -107,15 +107,23 @@ Status carries the progression (work only):
     submitted — doer believes it's done against the outcome, asking to confirm.
     done      — confirmer accepts (terminal).
     canceled  — closed without landing (terminal).
+  "outcome" is the end state the work delivers — its value, stated as something
+  true once it lands, not the activity of getting there. "conditions" are the test
+  of that outcome: the criteria that prove the end state landed, and they must be
+  sufficient — all green has to mean the value is real. Together they are the
+  TARGET, fixed at planning; the path that reaches them (the decomposition, the
+  route) is free to reroute in flight. Changing the target is re-planning, not routing.
   Two tool-enforced gates, nothing else: a non-empty top-level "outcome" to
   reach planned/active/submitted; a "message" to land at done/canceled (work
   only — on both update transitions and direct creates at terminal status).
-  Optional companion: "conditions" (success constraints, scales with size).
+  "conditions" is optional and scales with size.
 
   Done is a fresh-eyes gate, not a human gate: work lands done only once its
   conditions are walked against the artifact and each holds — by fresh eyes (a
   subagent or separate session, never the context that did the work), and that
-  walk IS the done message. A human-only condition (e.g. approval) halts it and
+  walk IS the done message. The conditions are the contract — grade against them,
+  not the route: the plan was free to reroute, so an unexpected implementation that
+  meets them still passes; bounce a failed condition, not a different choice. A human-only condition (e.g. approval) halts it and
   engages the user; otherwise the loop never blocks on human attention, which
   owns direction-setting alone. Handoff is a pointer — a branch and an id: the
   done/submitted message tells the story, the thing carries the context the next

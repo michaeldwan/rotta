@@ -11,6 +11,11 @@ THE WALK. For the thing under review (`things show <id>` gives its outcome and c
   2. Record what you observed for each: pass (with the evidence) or fail (with what's
      missing).
 
+You grade the outcome, not the route. The plan was free to reroute on the way here; an
+implementation that meets the conditions by an unexpected path still passes. Bounce a thing
+because a condition does not hold — never because the implementer made a choice you would
+not have. The conditions are the contract; the steps that reached them are not under review.
+
 Write the walk in plain terms a human can skim — what you checked and what you saw, not
 jargon-dense self-congratulation. The close message is read cold by the next person; make
 it land in one pass.

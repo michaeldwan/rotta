@@ -97,9 +97,12 @@ Re-query `ready` and continue.
 ## Finish
 
 When `ready` is empty, verify the PLAN's own `outcome` + `conditions`
-(`things show <plan-id> --fields all`). Use fresh eyes if available, self-review
-fallback if not. Report per-condition; close the plan (`status=done` with the walk
-as the message) only if they all hold.
+(`things show <plan-id> --fields all`). This is a real walk, not a formality: the route
+morphed leaf by leaf, so all-green children don't prove the plan met its outcome — the
+decomposition can drift until every child is done and the plan still misses what it was for.
+Walk the plan's conditions against what actually shipped. Use fresh eyes if available,
+self-review fallback if not. Report per-condition; close the plan (`status=done` with the
+walk as the message) only if they all hold.
 
 **Merge:** do NOT merge automatically. Summarize the run and surface the command
 for the user to integrate + clean up (e.g. `wt merge`). Merging to the default

@@ -9,10 +9,16 @@ track work is a markdown file or a ticket system built for humans, with no notio
 of what's actually pickable, what blocks what, or what "done" means.
 
 `things` is a local-first, queryable task store built for the agent first and the
-human second. Work has an outcome, success conditions, and edges to other work.
-"What can I pick up right now?" is a real query that accounts for blockers and
-unfinished sub-work. "Done" is a gate, not a checkbox. And the whole thing runs
-on one SQLite database on your machine — no service, no account, no cloud.
+human second. The discipline, in one line: **identify the value, define the
+outcome, diff the world to make it happen.** Planning fixes a target —
+the outcome (the end state, the value) and the conditions that test it — and a
+first path to reach it. From there **the target holds still and the path is
+free to reroute** as the work teaches you. You **verify the outcome, not the
+implementation**, so the plan is free to change everything about *how* without
+ever touching *what for*. "What can I pick up right now?" is a real query that
+accounts for blockers and unfinished sub-work. "Done" is a gate, not a checkbox.
+And the whole thing runs on one SQLite database on your machine — no service, no
+account, no cloud.
 
 ## You drive it with three sentences
 
@@ -24,7 +30,10 @@ the rest with the CLI.
 You describe what you want. The agent shapes it into a plan — a parent with
 executable leaves, each carrying an outcome and walkable success conditions — and
 files the whole tree in one transaction. Then a *separate* agent reviews the plan
-before you commit to it, so the spec is sound before any code gets written.
+before you commit: could a cold agent ship every leaf from the repo and the graph
+alone, with none of this planning conversation? If anything load-bearing is still
+stuck in the chat, the plan fails review and gets fixed — so the spec is sound,
+and self-contained, before any code gets written.
 
 ```console
 $ things tree 01ktya2nqm0
@@ -81,24 +90,38 @@ $ things ready
 That's the whole cycle. Plan, do, triage — and the agent stays inside it without
 you holding its hand.
 
-## The cycle
+## The loop runs on a fixed anchor
+
+The route can change every pass; the outcome can't. `plan` sets the outcome and
+must clear review before any leaf runs; the loop picks ready work, does it, and
+verifies **the outcome, not the implementation** — not the steps the route
+happened to take. A failed check or a fresh discovery loops straight back into
+`ready`, which re-derives what's pickable from the graph as it now stands.
 
 ```mermaid
 flowchart LR
-  subgraph cycle [The cycle]
+  PLAN["plan"]
+  subgraph route ["the route — re-derived every pass"]
     direction LR
-    P["plan<br/>let's plan it"] --> D["do &lt;plan-id&gt;<br/>execute + verify"]
-    D --> T["triage<br/>let's triage"]
-    T --> P
+    RDY["ready"] --> EX["execute"] --> V{"verify<br/>vs outcome"}
+    V -->|"fail / new work"| RDY
   end
-  subgraph inherit [How context travels]
-    direction TB
-    PL["plan"] -->|child_of| L1["leaf"]
-    PL -->|child_of| L2["leaf"]
-    C(["comment"]) -.->|attaches| PL
-    C -.->|inherits down| L1
-    C -.->|inherits down| L2
-  end
+  PLAN -->|"review: could a cold agent ship every leaf?"| RDY
+  V -->|"outcome met"| DONE(["done"])
+  OUT{{"outcome — fixed"}}
+  PLAN -. sets .-> OUT
+  V -. grades against .-> OUT
+```
+
+And context rides the graph down to wherever the work lands:
+
+```mermaid
+flowchart TB
+  PL["plan"] -->|child_of| L1["leaf"]
+  PL -->|child_of| L2["leaf"]
+  C>"comment — decision pinned up front,<br/>or a note appended mid-flight"] -. attaches .-> PL
+  C -. inherits down .-> L1
+  C -. inherits down .-> L2
 ```
 
 A comment — a note or a stated decision — attaches to any work and inherits down
@@ -110,13 +133,20 @@ work. Context reaches the doer without anyone re-explaining it.
 
 - **Untrustworthy "ready" queues.** `things ready` derives pickability from
   blockers and open sub-work. If it shows up, you can start it.
+- **Plans only their author can run.** A plan passes review only if a cold agent
+  could execute every leaf from the repo and the graph alone. That's the proof the
+  frontloaded thinking landed in the store, not in the conversation you're about
+  to throw away.
 - **Context lost between sessions.** A plan's body, decisions, and comments
   inherit to its leaves and arrive with `things show <id>`. A new session rebinds
-  from a branch and an id — no handoff essay.
+  from a branch and an id — no handoff essay. And mid-flight, an agent narrates
+  what it learns by *appending* a comment, never by editing the spec — so context
+  accretes without anyone rewriting (and risking corrupting) the outcome it's
+  working toward.
 - **Work closed without verification.** `done` is a fresh-eyes gate: the
   conditions get walked against the actual artifact by a separate session, and
-  that walk *is* the close message. The agent that did the work can't rubber-stamp
-  it.
+  that walk *is* the close message. It grades the outcome, not the steps the route
+  took. The agent that did the work can't rubber-stamp it.
 - **Discoveries filed into the void.** Hit a bug mid-task? It's one call to
   capture it as work, linked to what you were doing — not a stray line in a chat
   log nobody reads again.
@@ -167,7 +197,9 @@ planned → active → submitted → done`), an outcome, conditions, and edges t
 work. **Comments** are notes: context or a stated decision, captured in one call,
 inheriting down to descendants. That's it. Issues, plans, tasks, and questions
 are all just work wearing a `subtype` label; behavior comes from status and edges,
-never from a type. An agent learns the full model — and the per-activity procedure
+never from a type. Planning fixes a target — the outcome and the conditions that
+test it — and a first path; execution is free to reroute the path while the
+target holds still; verification grades the outcome, not the implementation. An agent learns the full model — and the per-activity procedure
 — by running `things prime` and `things prime <topic>` (the topics:
 `planning`, `working`, `verifying`, `triage`, `start-project`).
 
