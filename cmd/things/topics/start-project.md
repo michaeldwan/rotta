@@ -13,7 +13,7 @@ ZERO-CONFIG: in a repo with an origin remote you need nothing — the remote IS 
 boundary. `things prime` shows the current resolution in its context block (the `project:`
 line). Run it to confirm where you are before filing.
 
-SETUP: from a clone of the agent-tasks repo, `mise run dogfood` does the whole install:
+SETUP: from a clone of the things repo, `mise run dogfood` does the whole install:
 `mise install` gets Go, Node.js, and Bun; then `dogfood` builds `things` into `~/bin`
 and runs `things setup all` to install the claude-code, opencode, and pi plugins
 globally. Package dependencies that back the web dashboard and plugins are installed

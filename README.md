@@ -130,7 +130,7 @@ Prerequisites: [mise](https://mise.jdx.dev) installed and activated.
 ```console
 # Clone, install tool dependencies, build and install `things`, and wire it
 # into your agent harnesses.
-$ git clone https://github.com/michaeldwan/agent-tasks && cd agent-tasks
+$ git clone https://github.com/michaeldwan/things && cd things
 $ mise install           # installs Go, Node.js, Bun
 $ mise run dogfood       # builds `things` into ~/bin, installs plugin integrations
 ```

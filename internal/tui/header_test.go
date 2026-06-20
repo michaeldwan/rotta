@@ -18,8 +18,8 @@ func renderHeader(scopeLabel string, showAll bool) string {
 }
 
 func TestHeaderShowsResolvedProjectAndScope(t *testing.T) {
-	got := stripANSI(renderHeader("github.com/michaeldwan/agent-tasks", false))
-	assert.Contains(t, got, "project: github.com/michaeldwan/agent-tasks",
+	got := stripANSI(renderHeader("github.com/michaeldwan/things", false))
+	assert.Contains(t, got, "project: github.com/michaeldwan/things",
 		"resolved project labeled as context")
 	assert.Contains(t, got, "scope: all projects",
 		"scope shown honestly as all projects, since LoadForest is unscoped")
@@ -54,7 +54,7 @@ func TestHeaderFilterStateFlipsWithShowAll(t *testing.T) {
 }
 
 func TestHeaderSpansWidth(t *testing.T) {
-	got := renderHeader("github.com/michaeldwan/agent-tasks", false)
+	got := renderHeader("github.com/michaeldwan/things", false)
 	require.NotEmpty(t, got)
 	lines := strings.Split(got, "\n")
 	require.Len(t, lines, 1, "header is exactly one line")
@@ -64,7 +64,7 @@ func TestHeaderSpansWidth(t *testing.T) {
 func TestHeaderTruncatesOnNarrowWidth(t *testing.T) {
 	// Too narrow to hold both segments: it must stay one line and not panic or
 	// overflow.
-	got := header(DefaultStyles(), DefaultKeyMap(), 20, "github.com/michaeldwan/agent-tasks", false, false, "", "")
+	got := header(DefaultStyles(), DefaultKeyMap(), 20, "github.com/michaeldwan/things", false, false, "", "")
 	lines := strings.Split(got, "\n")
 	require.Len(t, lines, 1, "narrow header stays one line")
 	assert.LessOrEqual(t, lipgloss.Width(lines[0]), 20, "narrow header does not overflow width")

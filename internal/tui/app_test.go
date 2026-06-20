@@ -54,12 +54,12 @@ func TestRefreshSkipsLoadWhenWatermarkUnchanged(t *testing.T) {
 }
 
 func TestViewRendersHeaderWithScopeAndHints(t *testing.T) {
-	m := newSizedModel(t, 220, 24, "github.com/michaeldwan/agent-tasks")
+	m := newSizedModel(t, 220, 24, "github.com/michaeldwan/things")
 	out := stripANSI(m.View())
 	require.NotEmpty(t, out)
 
 	header, _, _ := strings.Cut(out, "\n")
-	assert.Contains(t, header, "project: github.com/michaeldwan/agent-tasks",
+	assert.Contains(t, header, "project: github.com/michaeldwan/things",
 		"header shows the resolved project")
 	assert.Contains(t, header, "scope: all projects",
 		"header shows the in-view scope honestly")

@@ -1,6 +1,6 @@
 # pi-things
 
-A [pi](https://pi.dev) package that integrates the [things](https://github.com/michaeldwan/agent-tasks) task tracker. It does two things:
+A [pi](https://pi.dev) package that integrates the [things](https://github.com/michaeldwan/things) task tracker. It does two things:
 
 - **Context injection** — runs `things prime` and injects its output into the LLM context once at session start, re-injecting after compaction (see `index.ts`).
 - **Bundled discovery skills** — ships the five `things` discovery skills (`things-planning`, `things-triage`, `things-working`, `things-start-project`, `things-execute`) with the package itself.

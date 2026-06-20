@@ -219,7 +219,7 @@ practice: every harness re-reads skills and `prime` at session start, so picking
 up an edit needs a restart anyway — during which a re-copy is free.
 
 **pi is the exception:** `things setup pi` still requires running from the
-agent-tasks repo, because pi has its own `pi install` dependency story the embed
+things repo, because pi has its own `pi install` dependency story the embed
 model doesn't yet address (see issue `01ks5r5wqp1dmdmaah83skqqty`).
 
 ---

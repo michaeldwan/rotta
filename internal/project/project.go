@@ -162,8 +162,8 @@ func readConfigProject(path string) (string, error) {
 // host/path identity so the ssh, https, and scp-style forms of one repo
 // resolve identically:
 //
-//	git@github.com:michaeldwan/agent-tasks.git    -> github.com/michaeldwan/agent-tasks
-//	https://github.com/michaeldwan/agent-tasks.git -> github.com/michaeldwan/agent-tasks
+//	git@github.com:michaeldwan/things.git    -> github.com/michaeldwan/things
+//	https://github.com/michaeldwan/things.git -> github.com/michaeldwan/things
 //	ssh://git@github.com:22/michaeldwan/repo.git   -> github.com/michaeldwan/repo
 //
 // It is idempotent: a value already in canonical form (or an arbitrary

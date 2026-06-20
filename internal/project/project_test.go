@@ -11,17 +11,17 @@ import (
 
 func TestNormalizeRemote(t *testing.T) {
 	cases := map[string]string{
-		"git@github.com:michaeldwan/agent-tasks.git":       "github.com/michaeldwan/agent-tasks",
-		"git@github.com:michaeldwan/agent-tasks":           "github.com/michaeldwan/agent-tasks",
-		"https://github.com/michaeldwan/agent-tasks.git":   "github.com/michaeldwan/agent-tasks",
-		"https://github.com/michaeldwan/agent-tasks":       "github.com/michaeldwan/agent-tasks",
-		"ssh://git@github.com/michaeldwan/agent-tasks.git": "github.com/michaeldwan/agent-tasks",
+		"git@github.com:michaeldwan/things.git":       "github.com/michaeldwan/things",
+		"git@github.com:michaeldwan/things":           "github.com/michaeldwan/things",
+		"https://github.com/michaeldwan/things.git":   "github.com/michaeldwan/things",
+		"https://github.com/michaeldwan/things":       "github.com/michaeldwan/things",
+		"ssh://git@github.com/michaeldwan/things.git": "github.com/michaeldwan/things",
 		"ssh://git@github.com:22/michaeldwan/repo.git":     "github.com/michaeldwan/repo",
 		"https://user@gitlab.com/group/sub/proj.git":       "gitlab.com/group/sub/proj",
 		// host case is normalized; path case is preserved.
 		"git@GitHub.com:Michael/Repo.git": "github.com/Michael/Repo",
 		// idempotent on canonical / opaque values.
-		"github.com/michaeldwan/agent-tasks": "github.com/michaeldwan/agent-tasks",
+		"github.com/michaeldwan/things": "github.com/michaeldwan/things",
 		"my-notes":                           "my-notes",
 		"":                                   "",
 	}
@@ -32,8 +32,8 @@ func TestNormalizeRemote(t *testing.T) {
 
 func TestNormalizeRemoteIdempotent(t *testing.T) {
 	for _, in := range []string{
-		"git@github.com:michaeldwan/agent-tasks.git",
-		"https://github.com/michaeldwan/agent-tasks.git",
+		"git@github.com:michaeldwan/things.git",
+		"https://github.com/michaeldwan/things.git",
 		"ssh://git@github.com:22/x/y.git",
 		"opaque-project",
 	} {

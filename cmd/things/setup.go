@@ -218,7 +218,7 @@ func setupPi(asJSON bool) error {
 	// the plugin directory keeps the reference valid regardless of cwd.
 	repoRoot, err := findRepoAssets()
 	if err != nil {
-		return fmt.Errorf("pi setup requires running from the agent-tasks repo")
+		return fmt.Errorf("pi setup requires running from the things repo")
 	}
 	pluginDir := filepath.Join(repoRoot, "plugins", "pi")
 	if !fileExists(filepath.Join(pluginDir, "package.json")) {

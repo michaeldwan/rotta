@@ -28,16 +28,16 @@ cd repo
 exec git init -q .
 exec git config user.email t@example.com
 exec git config user.name T
-exec git remote add origin git@github.com:michaeldwan/agent-tasks.git
+exec git remote add origin git@github.com:michaeldwan/things.git
 things new --body '{"title":"in-repo","type":"work","status":"planned","outcome":"ship it"}'
-stdout '"scope":\["github.com/michaeldwan/agent-tasks"\]'
+stdout '"scope":\["github.com/michaeldwan/things"\]'
 things prime
-stdout 'project:    github.com/michaeldwan/agent-tasks \(via remote\)'
+stdout 'project:    github.com/michaeldwan/things \(via remote\)'
 
 # The https form of the same repo normalizes to the identical id.
-exec git remote set-url origin https://github.com/michaeldwan/agent-tasks.git
+exec git remote set-url origin https://github.com/michaeldwan/things.git
 things prime
-stdout 'project:    github.com/michaeldwan/agent-tasks \(via remote\)'
+stdout 'project:    github.com/michaeldwan/things \(via remote\)'
 
 # --- Boundary: list/ready default-filter to the resolved project ---
 # From the repo dir, only the repo project's thing is visible.
@@ -62,7 +62,7 @@ stdout 'in-config'
 stdout 'in-repo'
 
 # --project selects another project; a remote in any form normalizes.
-things list --project git@github.com:michaeldwan/agent-tasks.git --fields title
+things list --project git@github.com:michaeldwan/things.git --fields title
 stdout 'in-repo'
 ! stdout 'in-config'
 
@@ -71,7 +71,7 @@ stdout 'in-repo'
 stderr 'mutually exclusive'
 
 # --- tree root guard ---
-things-id REPOTHING list --project github.com/michaeldwan/agent-tasks --fields id
+things-id REPOTHING list --project github.com/michaeldwan/things --fields id
 # From the config project, the repo root is out of boundary → refused.
 ! things tree $REPOTHING
 stderr 'not in the active project'
@@ -79,7 +79,7 @@ stderr 'not in the active project'
 things tree $REPOTHING --all-projects
 stdout '"title":"in-repo"'
 # --project targeting the root's project works too.
-things tree $REPOTHING --project github.com/michaeldwan/agent-tasks
+things tree $REPOTHING --project github.com/michaeldwan/things
 stdout '"title":"in-repo"'
 
 # --- Loud failure: no env, no config, no remote ---

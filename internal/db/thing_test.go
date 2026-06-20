@@ -1065,12 +1065,12 @@ func TestCreateThingScopeFromGitRemote(t *testing.T) {
 		Title: "t",
 		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
-			"git_remote": json.RawMessage(`"git@github.com:michaeldwan/agent-tasks.git"`),
+			"git_remote": json.RawMessage(`"git@github.com:michaeldwan/things.git"`),
 			"cwd":        json.RawMessage(`"/tmp/checkout"`),
 		},
 	})
 	require.NoError(t, err)
-	assert.JSONEq(t, `["git@github.com:michaeldwan/agent-tasks.git"]`, string(thing.Properties["scope"]))
+	assert.JSONEq(t, `["git@github.com:michaeldwan/things.git"]`, string(thing.Properties["scope"]))
 }
 
 func TestCreateThingScopeFallsBackToCwd(t *testing.T) {
@@ -1099,7 +1099,7 @@ func TestCreateThingCallerScopeArrayWins(t *testing.T) {
 		Title: "t",
 		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
-			"git_remote": json.RawMessage(`"git@github.com:michaeldwan/agent-tasks.git"`),
+			"git_remote": json.RawMessage(`"git@github.com:michaeldwan/things.git"`),
 			"scope":      json.RawMessage(`["all","things-tool"]`),
 		},
 	})
