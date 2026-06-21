@@ -6,7 +6,7 @@ resolution, sync, and config. This is the *mechanics* doc.
 - **What `things` is and why** → `VISION.md` (why it exists) and `WORKFLOW.md`
   (the model and the cycle — nouns, status, edges). Vocabulary and semantics live
   there; this doc does not restate them.
-- **Sync design in depth** → `docs/sync.md` is canonical. The section below is a
+- **Sync design in depth** → `sync.md` is canonical. The section below is a
   summary.
 
 ---
@@ -110,7 +110,7 @@ change rows of its incident edges — which also drops those edge events from a
 surviving neighbor's log, since the edge is gone and a kept row would point a
 live thing's log at a deleted one. The merge re-applies that purge for any
 tombstoned thing so it propagates and never resurrects — see
-`purgeTombstonedChanges` and docs/sync.md.
+`purgeTombstonedChanges` and sync.md.
 
 ### `facets`
 
@@ -193,26 +193,54 @@ Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`
 ## Setup & asset delivery
 
 `things setup <agent>` wires the tool into an agent harness. The assets it
-delivers — the discovery skills (`skills/`), the Claude Code plugin
-(`.claude-plugin/` + `plugins/claude-code/`), and the OpenCode plugin
-(`plugins/opencode/src/plugin.ts`) — are baked into the binary with `//go:embed`,
+delivers — the discovery skills, the Claude Code plugin
+(`.claude-plugin/` + `harness/claude-code/`), and the OpenCode plugin
+(`harness/opencode/src/plugin.ts`) — are baked into the binary with `//go:embed`,
 so setup works from a machine with no repo checkout. A mise task (`embed-assets`)
 stages exactly those dep-free files into the gitignored `cmd/things/embedded/`
-before `go build` — the same stage-then-embed pattern `internal/web` uses for the
-built `ui/dist`. `node_modules` is never staged.
+before `go build`. The SPA embeds differently — in place, with no copy: the
+SolidJS frontend source lives at the repo root in `web/`, which is itself a Go
+package (`webassets`) that embeds its own built output via `//go:embed all:dist`.
+`web-build` runs the Vite build into `web/dist`, and `internal/web` imports
+`webassets` to serve it. This mirrors `prime/`, which embeds its own committed
+files in place. `node_modules` is never staged (Go embeds only `dist`). `mise setup` bootstraps a fresh worktree
+by running `web-build` and `embed-assets` so `bin/things` serves the real SPA and
+bakes the setup assets.
+
+The skills themselves are not hand-written per-harness files. Each `SKILL.md` is a
+thin pointer to a `things prime <topic>` topic, where the live procedure lives in
+the binary. A single manifest (`prime/manifest.json`) plus a Go generator
+(`scripts/skillgen`) emits one per-harness skill tree per build into
+`dist/skills/<harness>/`; `embed-assets` runs the generator before staging. The
+generator handles the only per-harness differences that are file concerns: the
+skill directory name and the `--harness` flag baked into the pointer. Claude Code
+gets bare-named dirs (`execute/`, `working/`, …), invoked `/things:execute` under
+the plugin's `things:` namespace; pi and opencode get `things-`-prefixed dirs
+(`things-execute/`, …) since they have no namespace. The `execute` skill maps to
+the `executing` prime topic — which branches on `--harness` so each harness gets
+its own orchestration guidance; other topics render harness-neutral.
 
 `ensureAssets` materializes the embedded tree into `~/.local/share/things/plugins`
 (its destination is a parameter, so tests drive it into a `t.TempDir()`), and each
 agent's setup copies from there into that agent's location:
 
 - **claude-code** — `claude plugin install` consumes the materialized plugin dir.
+  Claude distribution is plugin-only; a plain-skills install (dropping `SKILL.md`
+  dirs into `~/.claude/skills/`) is rejected, not offered as a co-equal path. The
+  plugin's `harness/claude-code/hooks/hooks.json` carries the SessionStart hook that
+  fires `things prime` every session, and a plain skill cannot carry a hook — so a
+  skills-only install silently loses auto-prime. Plugin skills are already namespaced
+  slash commands (`/things:execute`), so plain-skills would add no slash-command
+  benefit, only a degraded un-namespaced (`things-`-prefixed) duplicate without the
+  prime hook. The plugin is the strict superset.
 - **opencode** — the plugin is *copied* (not symlinked) to
   `~/.config/opencode/plugins/things.ts`, and each skill is copied to
   `~/.config/opencode/skills/<name>`. The plugin's sole import is type-only
   (erased by Bun at load), so the copied `.ts` runs with no `node_modules` and
   needs no bundling. The skills dir is shared with the user's own skills, so a
   renamed-away skill can't be cleaned by wiping the dir; setup prunes the bare
-  legacy names in `retiredSkills` explicitly, leaving user entries untouched.
+  legacy skill names (read from the manifest via `prime.SkillNames`) explicitly,
+  leaving user entries untouched.
 
 Copying everywhere rather than symlinking live repo source costs nothing in
 practice: every harness re-reads skills and `prime` at session start, so picking
@@ -242,7 +270,7 @@ collapse to one value). Resolution order (`internal/project`):
 ## Sync
 
 Local-first: the local DB is the source of truth; sync replicates rows to a
-backend. `docs/sync.md` is the canonical design; the mechanics in brief:
+backend. `sync.md` is the canonical design; the mechanics in brief:
 
 - **Manual** `things sync`. v1 is a **single git backend** — no scoping, filters,
   or multi-backend (those are the deferred ARCHITECTURE vision, not current).
@@ -263,7 +291,7 @@ backend. `docs/sync.md` is the canonical design; the mechanics in brief:
   snapshot at the remote's version, import its rows, reopen to run the remaining
   migrations); a newer remote is refused (`ErrSchemaTooNew`) with an error
   telling the user to upgrade this binary. Every migration bumps the version;
-  see `docs/sync.md` for the migrate-on-pull model.
+  see `sync.md` for the migrate-on-pull model.
 
 ---
 

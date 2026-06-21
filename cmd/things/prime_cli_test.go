@@ -5,16 +5,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/michaeldwan/things/prime"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// TestPrimeHeaderCoversCLICommands couples primeHeader's command reference to the
+// TestPrimeHeaderCoversCLICommands couples header.md's command reference to the
 // Kong CLI struct: every command must either be documented in prime or be in the
 // deliberate exclusion set below. Adding a command without surfacing it (or
 // consciously excluding it) fails here instead of letting the agent-facing guide
 // silently drift from the real command surface — the drift this guards against
-// is exactly what bit AGENTS.md/ARCHITECTURE.md before.
+// is exactly what bit AGENTS.md/docs/ARCHITECTURE.md before.
 func TestPrimeHeaderCoversCLICommands(t *testing.T) {
+	header, err := prime.FS.ReadFile("header.md")
+	require.NoError(t, err)
+
 	// Commands prime intentionally omits from the agent command reference:
 	// human-only UIs and operational/meta commands.
 	excluded := map[string]bool{
@@ -35,7 +40,7 @@ func TestPrimeHeaderCoversCLICommands(t *testing.T) {
 		if excluded[name] {
 			continue
 		}
-		assert.Containsf(t, primeHeader, "things "+name,
-			"command %q is in the Kong CLI but absent from primeHeader — document it in prime or add it to the exclusion set deliberately", name)
+		assert.Containsf(t, string(header), "things "+name,
+			"command %q is in the Kong CLI but absent from header.md — document it in prime or add it to the exclusion set deliberately", name)
 	}
 }

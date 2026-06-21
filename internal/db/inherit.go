@@ -57,10 +57,10 @@ func GetSiblings(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
 		WHERE t.id IN (
 		  SELECT DISTINCT e.source_id FROM edges_live e
-		  WHERE e.type = ` + sqlEnum(EdgeTypeChildOf) + `
+		  WHERE e.type = `+sqlEnum(EdgeTypeChildOf)+`
 		    AND e.source_id != ?
 		    AND e.target_id IN (
-		      SELECT target_id FROM edges_live WHERE source_id = ? AND type = ` + sqlEnum(EdgeTypeChildOf) + `
+		      SELECT target_id FROM edges_live WHERE source_id = ? AND type = `+sqlEnum(EdgeTypeChildOf)+`
 		    )
 		)`+seqOrderBy,
 		func(stmt *sqlite.Stmt) error {

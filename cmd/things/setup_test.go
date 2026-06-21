@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -11,86 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// repoRoot walks up from the test's working directory to the module root (the
-// directory holding go.mod), so the canonical skills/ tree can be located
-// regardless of where `go test` is invoked.
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	dir, err := os.Getwd()
-	require.NoError(t, err)
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		require.NotEqual(t, parent, dir, "go.mod not found walking up from test dir")
-		dir = parent
-	}
-}
-
-// TestCanonicalSkillsHaveTopics guards against shipping a discovery skill whose
-// `things prime <name>` pointer hits a dead topic — the failure mode that
-// motivated wiring seq 2 behind the prime-topics work (01ktz50qfy). Every
-// shipped skill name must be a real prime topic.
-func TestCanonicalSkillsHaveTopics(t *testing.T) {
-	topics := make(map[string]bool, len(topicOrder))
-	for _, topic := range topicOrder {
-		topics[topic] = true
-	}
-	for _, name := range canonicalSkills {
-		topic := strings.TrimPrefix(name, "things-")
-		assert.True(t, topics[topic],
-			"skill %q points at `things prime %s` but there is no such topic", name, topic)
-	}
-}
-
-// TestCanonicalSkillsAreThinPointers couples canonicalSkills to the on-disk
-// skills/ tree: exactly the shipped canonical + extra skills are present
-// (journal is a repo-only skill and must NOT be here), each declares its own
-// name and carries the `things prime <topic>` pointer as its only instruction —
-// no procedure prose to rot.
-func TestCanonicalSkillsAreThinPointers(t *testing.T) {
-	skillsDir := filepath.Join(repoRoot(t), "skills")
-
-	entries, err := os.ReadDir(skillsDir)
-	require.NoError(t, err)
-	var dirs []string
-	for _, e := range entries {
-		if e.IsDir() {
-			dirs = append(dirs, e.Name())
-		}
-	}
-	allSkills := slices.Concat(canonicalSkills, extraSkills)
-	assert.ElementsMatch(t, allSkills, dirs,
-		"skills/ must hold exactly the canonical + extra skills")
-
-	for _, name := range canonicalSkills {
-		topic := strings.TrimPrefix(name, "things-")
-		body, err := os.ReadFile(filepath.Join(skillsDir, name, "SKILL.md"))
-		require.NoError(t, err, "skill %q is missing SKILL.md", name)
-		text := string(body)
-
-		assert.Contains(t, text, "name: "+name+"\n",
-			"skill %q must declare its own name in frontmatter", name)
-		assert.Contains(t, text, "things prime "+topic,
-			"skill %q must point at its prime topic", name)
-
-		// Thinness: the body must not reach for a different topic, which would
-		// signal pasted procedure or a mis-wired pointer.
-		for _, other := range topicOrder {
-			if other == topic {
-				continue
-			}
-			assert.NotContains(t, text, "things prime "+other,
-				"skill %q references foreign topic %q — keep it a thin single pointer", name, other)
-		}
-	}
-}
-
 // TestEnsureAssetsMaterializesEmbeddedTree drives ensureAssets into a temp
 // destination and confirms the full dep-free asset tree comes out of the
 // embedded FS — no repo checkout, no node_modules, no network. The presence of
-// plugins/opencode/src/plugin.ts proves the opencode plugin ships by embed too.
+// harness/opencode/src/plugin.ts proves the opencode plugin ships by embed too.
 func TestEnsureAssetsMaterializesEmbeddedTree(t *testing.T) {
 	dest := t.TempDir()
 	// Run twice: the second call exercises the RemoveAll-before-CopyFS refresh
@@ -102,21 +25,50 @@ func TestEnsureAssetsMaterializesEmbeddedTree(t *testing.T) {
 	for _, rel := range []string{
 		"skills",
 		filepath.Join(".claude-plugin", "marketplace.json"),
-		filepath.Join("plugins", "claude-code"),
-		filepath.Join("plugins", "opencode", "src", "plugin.ts"),
+		filepath.Join("harness", "claude-code"),
+		filepath.Join("harness", "opencode", "src", "plugin.ts"),
 	} {
 		_, err := os.Stat(filepath.Join(dest, rel))
 		assert.NoError(t, err, "%s should be materialized from the embedded tree", rel)
 	}
 
-	// The discovery skills are staged into the claude-code plugin payload as real
-	// files, not a symlink into the top-level skills/ — claude copies the plugin
-	// into its cache, where an escaping symlink would dangle.
-	stagedSkill := filepath.Join(dest, "plugins", "claude-code", "skills", "things-planning", "SKILL.md")
+	// The claude-code plugin ships BARE-named skills (execute/, not
+	// things-execute/) — the plugin namespace supplies `things:`. The build step
+	// staged the generated claude-code tree into the plugin payload; ensureAssets
+	// copies it as real files (claude copies the plugin into its cache, where an
+	// escaping symlink would dangle).
+	pluginSkills := filepath.Join(dest, "harness", "claude-code", "skills")
+	stagedSkill := filepath.Join(pluginSkills, "execute", "SKILL.md")
 	info, err := os.Lstat(stagedSkill)
-	require.NoError(t, err, "claude-code plugin skills should be staged")
+	require.NoError(t, err, "claude-code plugin must ship bare execute/")
 	assert.Equal(t, os.FileMode(0), info.Mode()&os.ModeSymlink,
 		"staged plugin skill must be a real file, not a symlink")
+	body, err := os.ReadFile(stagedSkill)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "things prime executing --harness claude-code",
+		"the claude-code pointer must carry --harness claude-code")
+	_, err = os.Stat(filepath.Join(pluginSkills, "things-execute"))
+	assert.True(t, os.IsNotExist(err), "claude-code must not ship a things- prefix")
+}
+
+// TestEnsureAssetsPrunesStaleClaudeSkill proves the bare-name flip leaves no old
+// prefixed skill behind: seed a stale things-execute/ into the plugin payload,
+// re-run ensureAssets, and confirm the wholesale payload replacement (RemoveAll +
+// CopyFS) drops it. No dedicated prune entry is needed for claude-code.
+func TestEnsureAssetsPrunesStaleClaudeSkill(t *testing.T) {
+	dest := t.TempDir()
+	require.NoError(t, ensureAssets(dest))
+
+	stale := filepath.Join(dest, "harness", "claude-code", "skills", "things-execute")
+	require.NoError(t, os.MkdirAll(stale, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(stale, "SKILL.md"), []byte("stale"), 0o644))
+
+	require.NoError(t, ensureAssets(dest))
+
+	_, err := os.Stat(stale)
+	assert.True(t, os.IsNotExist(err), "a stale things-execute must not survive a reinstall")
+	assert.DirExists(t, filepath.Join(dest, "harness", "claude-code", "skills", "execute"),
+		"the bare execute/ must be present after reinstall")
 }
 
 // TestInstallOpencodeCopiesRealFiles drives the opencode install helper into a
@@ -135,12 +87,26 @@ func TestInstallOpencodeCopiesRealFiles(t *testing.T) {
 	assert.Equal(t, os.FileMode(0), pluginInfo.Mode()&os.ModeSymlink, "plugin must be a real file, not a symlink")
 	assert.False(t, pluginInfo.IsDir(), "plugin should be a file")
 
-	for _, name := range slices.Concat(canonicalSkills, extraSkills) {
-		info, err := os.Lstat(filepath.Join(opencodeRoot, "skills", name))
+	skillsDir := filepath.Join(opencodeRoot, "skills")
+	entries, err := os.ReadDir(skillsDir)
+	require.NoError(t, err)
+	require.NotEmpty(t, entries, "opencode install should land at least one skill")
+	for _, e := range entries {
+		name := e.Name()
+		info, err := os.Lstat(filepath.Join(skillsDir, name))
 		require.NoError(t, err, "skill %q should be installed", name)
 		assert.Equal(t, os.FileMode(0), info.Mode()&os.ModeSymlink, "skill %q must be a real dir, not a symlink", name)
 		assert.True(t, info.IsDir(), "skill %q should be a directory", name)
+		// opencode keeps the things- prefix (no plugin namespace).
+		assert.True(t, strings.HasPrefix(name, "things-"),
+			"opencode skill %q must keep the things- prefix", name)
 	}
+
+	// The execute pointer carries the matching --harness flag.
+	body, err := os.ReadFile(filepath.Join(skillsDir, "things-execute", "SKILL.md"))
+	require.NoError(t, err, "things-execute should be installed")
+	assert.Contains(t, string(body), "things prime executing --harness opencode",
+		"opencode pointer must carry --harness opencode")
 }
 
 // TestCopyFileReplacesSymlinkWithoutClobbering proves copyFile's load-bearing

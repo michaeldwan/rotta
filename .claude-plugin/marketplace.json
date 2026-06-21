@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "things",
-      "source": "./plugins/claude-code",
+      "source": "./harness/claude-code",
       "description": "things task tracker integration for Claude Code"
     }
   ]

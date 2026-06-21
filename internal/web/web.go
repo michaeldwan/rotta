@@ -6,7 +6,6 @@ package web
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,17 +18,8 @@ import (
 	"golang.org/x/term"
 
 	"github.com/michaeldwan/things/internal/db"
+	webassets "github.com/michaeldwan/things/web"
 )
-
-// uiFS embeds the built frontend. The dist tree is generated, not committed:
-// the `web-build` mise task runs the Vite build that populates it, and it's a
-// prerequisite of `mise run lint`/`build`/`binstall`/`test`. Only a committed
-// dist/.gitkeep is tracked; the `all:` prefix embeds it so a bare `go run`
-// (e.g. the bin/things wrapper on a fresh worktree) compiles before any build
-// has populated dist. Build via mise to serve the real SPA.
-//
-//go:embed all:ui/dist
-var uiFS embed.FS
 
 // Server serves the JSON read API and the embedded SPA over loopback.
 type Server struct {
@@ -132,11 +122,11 @@ func (s *Server) handler() http.Handler {
 }
 
 func (s *Server) spaHandler() http.Handler {
-	dist, err := fs.Sub(uiFS, "ui/dist")
+	dist, err := fs.Sub(webassets.FS, "dist")
 	if err != nil {
 		// fs.Sub only fails on a malformed path, which is the compile-time
-		// constant "ui/dist" here, so a failure means the embed itself is broken.
-		panic("web: ui/dist embed: " + err.Error())
+		// constant "dist" here, so a failure means the embed itself is broken.
+		panic("web: dist embed: " + err.Error())
 	}
 	return http.FileServerFS(dist)
 }

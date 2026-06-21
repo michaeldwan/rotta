@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "json-schema-to-typescript";
 
-const repoRoot = fileURLToPath(new URL("../../../..", import.meta.url));
+const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const outFile = fileURLToPath(new URL("../src/types.gen.ts", import.meta.url));
 
 // `things schema show` via the source (go run), so generation tracks the current

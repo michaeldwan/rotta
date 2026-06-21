@@ -66,7 +66,7 @@ $ things update 01ktya2nrb --body '{"status":"done","message":"migration applied
 `ready` only ever shows work that's genuinely pickable — it hides anything with an
 unfinished blocker or an open child. The queue tells the truth.
 
-To run an entire plan end-to-end without babysitting it, the local `/things-execute` skill
+To run an entire plan end-to-end without babysitting it, the local `/things:execute` skill
 drives the loop autonomously inside an isolated `git worktree` — implementing
 each ready leaf, reviewing it, verifying it with fresh eyes, committing, then stopping at a
 manual merge hand-off. To start, create the worktree from your default-branch checkout
@@ -77,7 +77,7 @@ $ git worktree add -b <branch> ../<branch>
 $ cd ../<branch>
 ```
 
-Start the agent in that directory and run `/things-execute <id>`.
+Start the agent in that directory and run `/things:execute <id>`.
 
 ### "let's triage"
 
@@ -205,14 +205,14 @@ never from a type. Planning fixes a target — the outcome and the conditions th
 test it — and a first path; execution is free to reroute the path while the
 target holds still; verification grades the outcome, not the implementation. An agent learns the full model — and the per-activity procedure
 — by running `things prime` and `things prime <topic>` (the topics:
-`planning`, `working`, `verifying`, `triage`, `start-project`).
+`planning`, `working`, `executing`, `verifying`, `triage`, `start-project`).
 
 ## Going deeper
 
 | Doc | What it is | Who reads it |
 |---|---|---|
 | **README.md** | This — the canonical overview | Start here |
-| **VISION.md** | Why `things` exists — the problem and the thesis | Anyone sizing it up |
-| **WORKFLOW.md** | How you work with it — the cycle and the model | Anyone adopting or driving it |
-| **ARCHITECTURE.md** | How the tool is built — storage, sync, internals | Contributors and the curious |
-| **JOURNAL.md** | The bootstrap log of building `things` with `things` | Anyone who wants the design story, warts and all |
+| **docs/VISION.md** | Why `things` exists — the problem and the thesis | Anyone sizing it up |
+| **docs/WORKFLOW.md** | How you work with it — the cycle and the model | Anyone adopting or driving it |
+| **docs/ARCHITECTURE.md** | How the tool is built — storage, sync, internals | Contributors and the curious |
+| **docs/JOURNAL.md** | The bootstrap log of building `things` with `things` | Anyone who wants the design story, warts and all |

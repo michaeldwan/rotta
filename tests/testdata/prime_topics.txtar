@@ -24,6 +24,31 @@ stdout 'ready --scope'
 stdout 'whether you are rewriting the work or annotating it'
 stdout 'HANDOFF IS A POINTER'
 
+# executing is harness-aware: bare is the neutral variant, --harness tailors it.
+things prime executing
+stdout 'EXECUTING'
+stdout 'ORCHESTRATOR'
+! stdout 'Pi: structured acceptance'
+! stdout 'Workflow tool'
+
+things prime executing --harness pi
+stdout 'Pi: structured acceptance'
+! stdout 'Workflow tool'
+
+things prime executing --harness claude-code
+stdout 'Workflow tool'
+! stdout 'Pi: structured acceptance'
+
+things prime executing --harness opencode
+! stdout 'Pi: structured acceptance'
+! stdout 'Workflow tool'
+
+# Unknown harness: structured validation error to stderr, non-zero exit.
+! things prime executing --harness bogus
+stderr '"code":"validation"'
+stderr '"field":"harness"'
+stderr 'unknown harness'
+
 things prime verifying
 stdout 'VERIFYING'
 stdout 'fresh-eyes gate'
@@ -49,4 +74,4 @@ stdout 'THINGS_PROJECT'
 stderr '"code":"validation"'
 stderr '"field":"topic"'
 stderr 'no procedure topic'
-stderr 'planning, working, verifying, triage, start-project'
+stderr 'planning, working, executing, verifying, triage, start-project'

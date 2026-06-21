@@ -4,7 +4,7 @@
  * Integrates the things task tracker with pi (https://pi.dev): runs
  * `things prime` and injects its output into the LLM context once at session
  * start, and re-injects after compaction. Mirrors the opencode plugin
- * (plugins/opencode/src/plugin.ts): same AVAILABILITY_HINT fallback, same
+ * (harness/opencode/src/plugin.ts): same AVAILABILITY_HINT fallback, same
  * "binary absent -> skip silently" behavior.
  *
  * ── API choices (pinned by the scaffold leaf, verified against the bundled

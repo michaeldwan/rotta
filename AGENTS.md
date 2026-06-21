@@ -3,11 +3,11 @@
 ## What this is
 
 A structured, queryable, syncable task system for agents and humans.
-See `VISION.md` for why `things` exists, `WORKFLOW.md` for the model and the cycle, and `ARCHITECTURE.md` for the full design. A `things` row is always `work` (the compiled top-level `type` is `work`-only); behavior comes from status and edges, not type. A comment is the other noun, but it is *not* a `things` row — it lives in the standalone `comments` table with one home (`thing_id`), captured via `things comment`. A plan is just `work` with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
+See `docs/VISION.md` for why `things` exists, `docs/WORKFLOW.md` for the model and the cycle, and `docs/ARCHITECTURE.md` for the full design. A `things` row is always `work` (the compiled top-level `type` is `work`-only); behavior comes from status and edges, not type. A comment is the other noun, but it is *not* a `things` row — it lives in the standalone `comments` table with one home (`thing_id`), captured via `things comment`. A plan is just `work` with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
 
 ## The DB is a scratchpad, not an archive
 
-`things` holds *active* work. Source, docs (`VISION.md`, `WORKFLOW.md`, `ARCHITECTURE.md`, `docs/`), and `git log` are the durable record. Terminal (`done`/`canceled`) records are purgeable — if a closed ticket holds rationale with no other home, promote it to a doc, then delete. A decision worth remembering lives in a doc, not as a canceled ticket you have to `--filter` for.
+`things` holds *active* work. Source, docs (`docs/VISION.md`, `docs/WORKFLOW.md`, `docs/ARCHITECTURE.md`, `docs/`), and `git log` are the durable record. Terminal (`done`/`canceled`) records are purgeable — if a closed ticket holds rationale with no other home, promote it to a doc, then delete. A decision worth remembering lives in a doc, not as a canceled ticket you have to `--filter` for.
 
 ## Tooling
 
@@ -32,10 +32,11 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 
 - `cmd/things/` — CLI entry point. Kong for arg parsing. Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`, `apply`, `tree`, `ready`, `log`, `facets`, `schema`, `prime`, `sync`, `setup`, `version`. All output is JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material. `tui` and `web` are human-only commands (read-only terminal UI and browser dashboard) and are intentionally absent from `prime`.
 - `internal/tui/` — Read-only terminal UI (`things tui`). Bubble Tea root model with side-by-side tree + detail panels and 500ms watermark-based polling. Human-facing; agents should keep using the JSON CLI.
-- `internal/web/` — Browser dashboard server (`things web`). Stdlib net/http + ServeMux, peer to internal/tui, consuming internal/db. Binds 127.0.0.1 on a random port, serves a JSON API — reads (`/api/forest?scope=` for the scoped tree, `/api/things/{id}` for the composed `view.Detail` — the thing plus its comments, inherited context, and grouped edges, not the bare row — and `/api/version`) plus a status write (`POST /api/things/{id}/status`, compare-and-swap on the status value, 409 on a stale `from`) — and the SolidJS SPA embedded via go:embed of `ui/dist`. Writes go through the same `internal/db` mutation path as the CLI. Freshness reuses the TUI's `db.DB.DataVersion` watermark. Human-facing; agents should keep using the JSON CLI.
+- `internal/web/` — Browser dashboard server (`things web`). Stdlib net/http + ServeMux, peer to internal/tui, consuming internal/db. Binds 127.0.0.1 on a random port, serves a JSON API — reads (`/api/forest?scope=` for the scoped tree, `/api/things/{id}` for the composed `view.Detail` — the thing plus its comments, inherited context, and grouped edges, not the bare row — and `/api/version`) plus a status write (`POST /api/things/{id}/status`, compare-and-swap on the status value, 409 on a stale `from`) — and the SolidJS SPA (source at root `web/`, built by Vite into `web/dist` and embedded in place — `web/` is itself a Go package, `webassets`, exporting an `embed.FS`). Writes go through the same `internal/db` mutation path as the CLI. Freshness reuses the TUI's `db.DB.DataVersion` watermark. Human-facing; agents should keep using the JSON CLI.
 - `internal/db/` — SQLite database layer. `sqlitemigration.Pool` for connection pooling and migrations. Query helpers (`Exec`, `Query`, `QueryRow`, `WithTx`) accept `*sqlite.Conn`. CRUD functions (`CreateThing`, `GetThing`, etc.) are free functions taking a connection. Migrations are embedded SQL files in `internal/db/migrations/`.
 - `internal/id/` — ULID generation. Lowercase, monotonic.
 - `tests/` — Integration tests using `testscript`. Scripts in `tests/testdata/*.txtar` exercise the real binary end-to-end.
+- `prime/manifest.json` — single manifest for the bundled discovery skills. Each skill is a thin `SKILL.md` pointer to a `things prime <topic>` topic; the live procedure lives in the binary, not the file. `scripts/skillgen` reads the manifest and emits one per-harness skill tree per build (claude-code gets bare names like `execute/` under its `things:` plugin namespace; pi/opencode get `things-`-prefixed dirs). The `execute` skill points at the `executing` prime topic, which branches on `--harness`. Do not hand-write per-harness `SKILL.md` files — edit the manifest and regenerate.
 
 ## Architecture notes
 
@@ -47,8 +48,8 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 
 ## Working the backlog
 
-`things prime` — and `things prime <topic>` (planning · working · verifying ·
-triage · start-project) — is the canonical guide to using the tool: commands,
+`things prime` — and `things prime <topic>` (planning · working · executing ·
+verifying · triage · start-project) — is the canonical guide to using the tool: commands,
 the model, `effective_status`, the gates, `ready`, `log`. Its text is
 hand-written, but tests couple it to the code so it can't silently drift —
 `TestPrimeTopicsConsistent` pins the topic set and `TestPrimeHeaderCoversCLICommands`
@@ -60,11 +61,11 @@ what else to update).
 
 ## Changing the tool
 
-- **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references (AGENTS.md, ARCHITECTURE.md, tests).
+- **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references (AGENTS.md, docs/ARCHITECTURE.md, tests).
 - **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary. New behavior gets a script; edge cases a ticket calls out get explicit coverage.
 
 ## Dogfooding
 
 We build `things` and use it here, so every session is also an eval. When the tool causes friction, or you reach for something that isn't there, file it directly in `things` (`subtype=issue` for friction, `subtype=idea` for a want) — one call, and triage drains it. Fix the tool, don't codify a workaround.
 
-`JOURNAL.md` is the frozen bootstrap log — the historical record of building `things` with `things`. Read it for the design story; don't append to it.
+`docs/JOURNAL.md` is the frozen bootstrap log — the historical record of building `things` with `things`. Read it for the design story; don't append to it.

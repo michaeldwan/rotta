@@ -1,0 +1,34 @@
+{
+  "skills": [
+    {
+      "name": "planning",
+      "topic": "planning",
+      "description": "Turn an intent into a filed, reviewed plan in `things` — a parent plan with child tasks scoped so another agent could pick up any leaf and ship it without asking questions. Use when the user says 'plan this', 'plan xyz', 'turn this into a plan', 'I need to build X — what now?', or hands off a design conversation that needs to land as executable work.",
+      "harnesses": ["claude-code", "opencode", "pi"]
+    },
+    {
+      "name": "working",
+      "topic": "working",
+      "description": "Execute filed work in `things` — pick up a plan or leaf and ship it against its outcome and conditions, landing it done only after a fresh-eyes verification. Use when the user says 'do <plan-id>', 'work on this', 'pick up the next thing', 'what should I work on', or points you at `things ready`.",
+      "harnesses": ["claude-code", "opencode", "pi"]
+    },
+    {
+      "name": "triage",
+      "topic": "triage",
+      "description": "Garden the `things` backlog — survey what's open, blocked, stale, or unaddressed across a project and tidy the pile so the next session can find the frontier. Use when the user says 'triage the backlog', 'what's the state of everything', 'go through the pile', 'what's blocked', or 'clean up the things'.",
+      "harnesses": ["claude-code", "opencode", "pi"]
+    },
+    {
+      "name": "start-project",
+      "topic": "start-project",
+      "description": "Set up `things` task tracking in a project — resolve or configure the project boundary and wire the tool into this harness. Use when the user says 'set up things here', 'set up task tracking', 'start a things project', or when `things` queries fail because no project boundary resolves.",
+      "harnesses": ["claude-code", "opencode", "pi"]
+    },
+    {
+      "name": "execute",
+      "topic": "executing",
+      "description": "Drive a things plan or single task to done autonomously — for each leaf (in dependency order via `things ready`) spawn a worker that implements → simplifies → code review, then a fresh-eyes agent that accepts → close → commit. Use when the user says '/things-execute <id>', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off a things id to run autonomously. Takes a things id (plan or leaf) as argument.",
+      "harnesses": ["claude-code", "opencode", "pi"]
+    }
+  ]
+}

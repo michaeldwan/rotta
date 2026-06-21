@@ -109,15 +109,15 @@ export const ThingsPlugin: Plugin = async ({ client, $ }) => {
     config: async (config) => {
       config.command = {
         ...config.command,
-        "things:next": {
-          description: "Get the suggested next thing to work on",
+        "things:ready": {
+          description: "Show the things ready to work on",
           template:
-            "Run `things next` and show the suggested thing with its details.",
+            "Run `things ready` and show the actionable things with their details.",
         },
         "things:list": {
-          description: "List all open things",
+          description: "List the planned things",
           template:
-            "Run `things list --status open` and summarize the open things.",
+            `Run \`things list --filter '{"status": ["planned"]}'\` and summarize the things.`,
         },
       };
     },

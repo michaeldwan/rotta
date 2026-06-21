@@ -11,19 +11,19 @@ import (
 
 func TestNormalizeRemote(t *testing.T) {
 	cases := map[string]string{
-		"git@github.com:michaeldwan/things.git":       "github.com/michaeldwan/things",
-		"git@github.com:michaeldwan/things":           "github.com/michaeldwan/things",
-		"https://github.com/michaeldwan/things.git":   "github.com/michaeldwan/things",
-		"https://github.com/michaeldwan/things":       "github.com/michaeldwan/things",
-		"ssh://git@github.com/michaeldwan/things.git": "github.com/michaeldwan/things",
-		"ssh://git@github.com:22/michaeldwan/repo.git":     "github.com/michaeldwan/repo",
-		"https://user@gitlab.com/group/sub/proj.git":       "gitlab.com/group/sub/proj",
+		"git@github.com:michaeldwan/things.git":        "github.com/michaeldwan/things",
+		"git@github.com:michaeldwan/things":            "github.com/michaeldwan/things",
+		"https://github.com/michaeldwan/things.git":    "github.com/michaeldwan/things",
+		"https://github.com/michaeldwan/things":        "github.com/michaeldwan/things",
+		"ssh://git@github.com/michaeldwan/things.git":  "github.com/michaeldwan/things",
+		"ssh://git@github.com:22/michaeldwan/repo.git": "github.com/michaeldwan/repo",
+		"https://user@gitlab.com/group/sub/proj.git":   "gitlab.com/group/sub/proj",
 		// host case is normalized; path case is preserved.
 		"git@GitHub.com:Michael/Repo.git": "github.com/Michael/Repo",
 		// idempotent on canonical / opaque values.
 		"github.com/michaeldwan/things": "github.com/michaeldwan/things",
-		"my-notes":                           "my-notes",
-		"":                                   "",
+		"my-notes":                      "my-notes",
+		"":                              "",
 	}
 	for in, want := range cases {
 		assert.Equal(t, want, NormalizeRemote(in), "NormalizeRemote(%q)", in)

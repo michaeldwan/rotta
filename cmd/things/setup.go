@@ -9,17 +9,20 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
+
+	"github.com/michaeldwan/things/prime"
 )
 
 // embeddedAssets holds the dep-free setup assets baked into the binary so
 // `things setup` works with no repo checkout. The tree is staged into
-// cmd/things/embedded/ by the `embed-assets` mise task (a plain copy of the
-// committed source: skills/, .claude-plugin/, plugins/claude-code/, and
-// plugins/opencode/src/plugin.ts) before `go build` embeds it — mirroring how
-// internal/web embeds the mise-built ui/dist. all: pulls in dotfiles like
-// .claude-plugin. Only embedded/.gitkeep is committed; the rest is gitignored.
+// cmd/things/embedded/ by the `embed-assets` mise task (.claude-plugin/,
+// harness/claude-code/, harness/opencode/src/plugin.ts, plus the generated
+// per-harness skill trees: claude-code's bare-named skills inside its plugin
+// payload and opencode's things-prefixed skills at embedded/skills/) before
+// `go build` embeds it — mirroring how internal/web embeds the mise-built SPA
+// from the web package (webassets). all: pulls in dotfiles like .claude-plugin. Only
+// embedded/.gitkeep is committed; the rest is gitignored.
 //
 //go:embed all:embedded
 var embeddedAssets embed.FS
@@ -28,18 +31,6 @@ type SetupCmd struct {
 	Target string `arg:"" enum:"all,claude-code,opencode,pi" help:"Which agent to set up: all, claude-code, opencode, or pi."`
 	JSON   bool   `help:"Emit JSON status to stdout."`
 }
-
-// canonicalSkills are the thin discovery skills shipped to user harnesses. Each
-// is a one-line pointer to `things prime <topic>` (topic is the skill name with
-// the `things-` prefix stripped); the procedure itself lives in the binary, so
-// the installed copies never go stale. The top-level `skills/` directory is the
-// single source of truth.
-var canonicalSkills = []string{"things-planning", "things-working", "things-triage", "things-start-project"}
-
-// extraSkills are skills shipped to user harnesses that are NOT thin pointers
-// to `things prime <topic>`. They carry their own procedure and don't require
-// a matching prime topic. Installed alongside canonicalSkills by setup.
-var extraSkills = []string{"things-execute"}
 
 func (c *SetupCmd) Run() error {
 	switch c.Target {
@@ -94,6 +85,9 @@ func installedPluginsDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Runtime install location on the user's machine, NOT a repo-source path. The
+	// repo-source packaging dir was renamed plugins/ -> harness/; this on-disk
+	// directory name is intentionally retained so existing installs keep working.
 	return filepath.Join(home, ".local", "share", "things", "plugins"), nil
 }
 
@@ -101,10 +95,16 @@ func installedPluginsDir() (string, error) {
 // time to pick up changes. The source is baked into the binary (see
 // embeddedAssets), so this works with no repo checkout. dest is a parameter so
 // tests can target a t.TempDir(); production callers pass installedPluginsDir().
+//
+// The embed-assets build step generates the per-harness skill trees and stages
+// them: claude-code's bare-named skills are already inside its plugin payload
+// (embedded/harness/claude-code/skills/), and opencode's things-prefixed skills
+// are at embedded/skills/. ensureAssets only copies what the build produced —
+// the bare-name flip on a Claude reinstall is handled by this wholesale payload
+// replacement (RemoveAll + CopyFS drops any stale things-execute/).
 func ensureAssets(dest string) error {
-	// Strip the embedded/ staging prefix so the subtree matches the layout the
-	// old filepath.Join(repoRoot, sub) walk expected: skills/, .claude-plugin/,
-	// plugins/ at the root.
+	// Strip the embedded/ staging prefix so the subtree matches the staged
+	// layout: skills/, .claude-plugin/, harness/ at the root.
 	assets, err := fs.Sub(embeddedAssets, "embedded")
 	if err != nil {
 		return fmt.Errorf("rooting embedded assets: %w", err)
@@ -112,7 +112,7 @@ func ensureAssets(dest string) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return fmt.Errorf("creating plugin directory: %w", err)
 	}
-	for _, sub := range []string{".claude-plugin", "plugins", "skills"} {
+	for _, sub := range []string{".claude-plugin", "harness", "skills"} {
 		target := filepath.Join(dest, sub)
 		if err := os.RemoveAll(target); err != nil {
 			return fmt.Errorf("removing old %s: %w", sub, err)
@@ -124,22 +124,6 @@ func ensureAssets(dest string) error {
 		if err := os.CopyFS(target, subFS); err != nil {
 			return fmt.Errorf("copying %s: %w", sub, err)
 		}
-	}
-	// Stage the discovery skills into the claude-code plugin payload so
-	// `claude plugin install` ships them (plugins auto-discover skills/<name>/).
-	// We materialize real files rather than a symlink into the top-level
-	// skills/ — claude copies the plugin into its cache, and a relative
-	// symlink escaping the plugin root would dangle there.
-	pluginSkills := filepath.Join(dest, "plugins", "claude-code", "skills")
-	if err := os.RemoveAll(pluginSkills); err != nil {
-		return fmt.Errorf("removing old plugin skills: %w", err)
-	}
-	skillsFS, err := fs.Sub(assets, "skills")
-	if err != nil {
-		return fmt.Errorf("reading embedded skills: %w", err)
-	}
-	if err := os.CopyFS(pluginSkills, skillsFS); err != nil {
-		return fmt.Errorf("staging plugin skills: %w", err)
 	}
 	return nil
 }
@@ -220,9 +204,16 @@ func setupPi(asJSON bool) error {
 	if err != nil {
 		return fmt.Errorf("pi setup requires running from the things repo")
 	}
-	pluginDir := filepath.Join(repoRoot, "plugins", "pi")
+	pluginDir := filepath.Join(repoRoot, "harness", "pi")
 	if !fileExists(filepath.Join(pluginDir, "package.json")) {
 		return fmt.Errorf("pi plugin not found at %s", pluginDir)
+	}
+	// pi installs from the repo and its skills/ symlink targets the generated
+	// dist/skills/pi tree (gitignored). On a fresh checkout that hasn't built,
+	// the symlink dangles and `pi install` would ship zero skills silently —
+	// fail loudly instead, pointing at the build step that materializes them.
+	if entries, err := os.ReadDir(filepath.Join(pluginDir, "skills")); err != nil || len(entries) == 0 {
+		return fmt.Errorf("pi skills not generated — run `mise run embed-assets` (or `mise run build`) first to stage them")
 	}
 
 	if !asJSON {
@@ -281,7 +272,7 @@ func setupOpencode(asJSON bool) error {
 		})
 	}
 	fmt.Fprintf(os.Stderr, "  copied plugin to %s\n", pluginPath)
-	fmt.Fprintf(os.Stderr, "  installed %d skills into %s\n", len(canonicalSkills)+len(extraSkills), skillsDir)
+	fmt.Fprintf(os.Stderr, "  installed skills into %s\n", skillsDir)
 	fmt.Fprintln(os.Stderr, "  done. Restart opencode to activate.")
 	return nil
 }
@@ -295,7 +286,7 @@ func setupOpencode(asJSON bool) error {
 func installOpencode(opencodeRoot, assetRoot string) error {
 	// The plugin's sole import is type-only (erased by Bun at load), so a copied
 	// plugin.ts runs with no node_modules — ship it by copy, no bundling.
-	source := filepath.Join(assetRoot, "plugins", "opencode", "src", "plugin.ts")
+	source := filepath.Join(assetRoot, "harness", "opencode", "src", "plugin.ts")
 	if !fileExists(source) {
 		return fmt.Errorf("opencode plugin not found at %s", source)
 	}
@@ -311,8 +302,20 @@ func installOpencode(opencodeRoot, assetRoot string) error {
 	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
 		return err
 	}
-	for _, name := range slices.Concat(canonicalSkills, extraSkills) {
-		src := filepath.Join(assetRoot, "skills", name)
+	// The opencode skill names come from the staged embedded/skills/ tree, which
+	// the embed-assets step generated from the manifest (things-prefixed). No
+	// hardcoded list — adding a skill to the manifest ships it here automatically.
+	srcSkills := filepath.Join(assetRoot, "skills")
+	entries, err := os.ReadDir(srcSkills)
+	if err != nil {
+		return fmt.Errorf("reading staged skills: %w", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		src := filepath.Join(srcSkills, name)
 		if !fileExists(filepath.Join(src, "SKILL.md")) {
 			return fmt.Errorf("skill %q not found at %s", name, src)
 		}
@@ -331,18 +334,22 @@ func installOpencode(opencodeRoot, assetRoot string) error {
 	return removeRetiredSkills(skillsDir)
 }
 
-// retiredSkills are the bare legacy skill names (pre things-* namespace) that
-// earlier setup runs installed into the shared opencode skills dir. setup prunes
-// them by exact name so a rename doesn't strand the old entry. Bare names, not a
-// things-* sweep: a user may own a things-* skill, but these unprefixed verbs
-// were only ever ours.
-var retiredSkills = []string{"planning", "working", "triage", "start-project", "execute"}
-
 // removeRetiredSkills deletes any retired-name entry from skillsDir — a leftover
 // symlink from the old scheme or a copied dir from a prior run — leaving
 // user-owned entries untouched. Removing a name that isn't present is a no-op.
+//
+// The retired names are the bare (unprefixed) manifest skill names: opencode now
+// ships each skill as things-<name>, so the bare <name> an earlier run installed
+// is exactly the stale entry to prune. Reading them from the manifest (via
+// prime.SkillNames) instead of a hardcoded literal keeps the prune list from
+// drifting when a skill is added or renamed. Bare names, not a things-* sweep: a
+// user may own a things-* skill, but these unprefixed verbs were only ever ours.
 func removeRetiredSkills(skillsDir string) error {
-	for _, name := range retiredSkills {
+	names, err := prime.SkillNames()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
 		if err := os.RemoveAll(filepath.Join(skillsDir, name)); err != nil {
 			return fmt.Errorf("removing retired skill %q: %w", name, err)
 		}

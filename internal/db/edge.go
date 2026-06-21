@@ -237,7 +237,7 @@ func assignSeqIfAbsent(conn *sqlite.Conn, sourceID, parentID string) error {
 	err = QueryRow(conn, `
 		SELECT COALESCE(MAX(CAST(p.value AS INTEGER)), 0) FROM properties p
 		JOIN edges_live e ON e.source_id = p.thing_id
-		WHERE e.target_id = ? AND e.type = ` + sqlEnum(EdgeTypeChildOf) + ` AND p.key = 'seq' AND p.thing_id != ?`,
+		WHERE e.target_id = ? AND e.type = `+sqlEnum(EdgeTypeChildOf)+` AND p.key = 'seq' AND p.thing_id != ?`,
 		func(stmt *sqlite.Stmt) error { maxSeq = stmt.ColumnInt(0); return nil },
 		parentID, sourceID,
 	)
@@ -322,7 +322,7 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 		FROM things_live t
 		JOIN edges_live e ON e.source_id = t.id
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
-		WHERE e.target_id = ? AND e.type = ` + sqlEnum(EdgeTypeChildOf) + seqOrderBy,
+		WHERE e.target_id = ? AND e.type = `+sqlEnum(EdgeTypeChildOf)+seqOrderBy,
 		func(stmt *sqlite.Stmt) error {
 			things = append(things, scanThing(stmt))
 			return nil

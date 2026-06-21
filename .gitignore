@@ -1,15 +1,18 @@
 # Build output (the CLI binary).
 /dist/
 
-# Generated frontend build output (vite). Built by the `web-build` mise task
-# before `go build` embeds it; never committed. Keep the dir itself (.gitkeep)
-# so `//go:embed all:ui/dist` resolves on a fresh worktree before any build.
-internal/web/ui/dist/*
-!internal/web/ui/dist/.gitkeep
+# Generated frontend build output (vite). web/ is a Go package (package
+# webassets) that embeds its own web/dist via //go:embed all:dist; web-build runs
+# the Vite build into web/dist before `go build` embeds it. The build artifacts
+# are never committed, but keep web/dist/.gitkeep so the embed resolves on a fresh
+# worktree before any build.
+web/dist/*
+!web/dist/.gitkeep
 
-# Staged setup assets baked into the binary. Copied from the committed source
-# (skills/, .claude-plugin/, plugins/claude-code/, plugins/opencode/src/plugin.ts)
-# by the `embed-assets` mise task before `go build` embeds it; never committed.
+# Staged setup assets baked into the binary. Assembled by the `embed-assets` mise
+# task from .claude-plugin/, harness/claude-code/, harness/opencode/src/plugin.ts,
+# and the generated per-harness skill trees (dist/skills/<harness>/, emitted by
+# scripts/skillgen from prime/manifest.json) before `go build` embeds it; never committed.
 # Keep the dir itself (.gitkeep) so `//go:embed all:embedded` resolves on a fresh
 # worktree before any build.
 cmd/things/embedded/*
@@ -36,7 +39,7 @@ node_modules/
 
 # Generated frontend TS types — regenerated from `things schema` by the
 # web-build step (scripts/gen-types.mjs); not a durable source artifact.
-internal/web/ui/src/types.gen.ts
+web/src/types.gen.ts
 
 # OS
 .DS_Store

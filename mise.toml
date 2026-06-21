@@ -7,76 +7,99 @@ bun = "latest"
 # per-directory providers because the project has package.json files in
 # subdirectories instead of at the repo root.
 [deps.web]
-dir = "internal/web/ui"
+dir = "web"
 sources = ["package.json", "package-lock.json"]
 outputs = ["node_modules/"]
 run = "npm install"
 auto = true
 
 [deps.pi-plugin]
-dir = "plugins/pi"
+dir = "harness/pi"
 sources = ["package.json", "package-lock.json"]
 outputs = ["node_modules/"]
 run = "npm install"
 auto = true
 
 [deps.opencode-plugin]
-dir = "plugins/opencode"
+dir = "harness/opencode"
 sources = ["package.json", "bun.lock"]
 outputs = ["node_modules/"]
 run = "bun install"
 auto = true
 
 [tasks.web-build]
-description = "Build the web dashboard frontend (vite) into the embedded dist tree"
-dir = "internal/web/ui"
+description = "Build the web dashboard frontend (vite) into web/dist, the tree web/ embeds in place"
 run = """
-# Builds the frontend into dist/, the tree the binary embeds. Only dist/.gitkeep
-# is committed (so the //go:embed all:ui/dist dir always exists on a fresh
-# worktree); the build artifacts are gitignored. vite's emptyOutDir wipes the
-# dir, so recreate .gitkeep afterward to keep the working tree clean.
-# A prerequisite of lint/build/binstall/test. No package.json (pre-scaffold) -> no-op.
-if [ -f package.json ]; then
-  npm run build
-  touch dist/.gitkeep
-else
-  echo "internal/web/ui: no package.json yet, using committed dist/.gitkeep"
-fi
+# Builds the frontend at web/ into web/dist. web/ is itself a Go package
+# (package webassets) that embeds its own web/dist via //go:embed all:dist — no
+# copy, no mirror dir; the build output and the embed source are one tree. This
+# mirrors prime/, which embeds its own committed files in place. web/dist is
+# gitignored except the committed web/dist/.gitkeep anchor, so a fresh worktree
+# compiles before any build. A prerequisite of lint/build/binstall/test.
+set -euo pipefail
+( cd web && npm run build )
+# Vite's emptyOutDir wipes web/dist on each build; restore the committed anchor
+# so the embed still resolves if the tree is ever inspected before a commit.
+touch web/dist/.gitkeep
 """
 
 [tasks.embed-assets]
-description = "Stage the dep-free setup assets into the embedded tree the binary bakes in"
+description = "Generate per-harness skills, then stage the dep-free setup assets into the embedded tree the binary bakes in"
 run = """
-# Copies the committed, dependency-free setup assets into cmd/things/embedded/,
-# the tree //go:embed all:embedded bakes into the binary so `things setup` works
-# with no repo checkout. A plain copy — every source is committed, no build step.
-# Mirrors web-build's stage-then-embed. node_modules is never copied: claude-code
-# carries none, and only opencode's src/plugin.ts is taken (not its package tree).
-# Only cmd/things/embedded/.gitkeep is committed; the staged copies are gitignored.
-# A prerequisite of build/test/lint/binstall.
+# Stages the dependency-free setup assets into cmd/things/embedded/, the tree
+# //go:embed all:embedded bakes into the binary so `things setup` works with no
+# repo checkout. Mirrors web-build's stage-then-embed. node_modules is never
+# copied: claude-code carries none, and only opencode's src/plugin.ts is taken
+# (not its package tree). Only cmd/things/embedded/.gitkeep is committed; the
+# staged copies are gitignored. A prerequisite of build/test/lint/binstall.
 set -euo pipefail
+
+# Generate the per-harness skill trees from the single manifest (prime/manifest.json)
+# into dist/skills/<harness>/. claude-code gets bare-named skill dirs (execute/),
+# pi/opencode get things-<name>/; each pointer body carries its --harness flag.
+# This replaces the old hand-written per-skill SKILL.md tree.
+go run ./scripts/skillgen
+
 dest="cmd/things/embedded"
-# Clear only the staged subtrees, never the committed .gitkeep — so a failure
-# mid-stage can't leave the tree without the anchor //go:embed needs to compile.
-rm -rf "$dest/skills" "$dest/.claude-plugin" "$dest/plugins"
-mkdir -p "$dest/plugins/opencode/src"
-cp -R skills "$dest/skills"
+# Clear every staged entry except the committed .gitkeep anchor. Removing by
+# exclusion (not by listing subtree names) means no stale tree can survive into
+# the binary — including a pre-rename name like the old plugins/ — without this
+# task needing a new special case after each rename. embedded/ is gitignored, so
+# git checkout never prunes a stale subtree itself. Keeping .gitkeep means a
+# failure mid-stage still leaves the anchor //go:embed needs to compile.
+find "$dest" -mindepth 1 -not -name .gitkeep -prune -exec rm -rf {} +
+mkdir -p "$dest/harness/opencode/src"
 cp -R .claude-plugin "$dest/.claude-plugin"
-cp -R plugins/claude-code "$dest/plugins/claude-code"
-cp plugins/opencode/src/plugin.ts "$dest/plugins/opencode/src/plugin.ts"
+cp -R harness/claude-code "$dest/harness/claude-code"
+cp harness/opencode/src/plugin.ts "$dest/harness/opencode/src/plugin.ts"
+# Stage the generated per-harness skill trees:
+#  - claude-code's bare-named skills go straight into its plugin payload, so
+#    `claude plugin install` ships them (plugins auto-discover skills/<name>/).
+#  - opencode's things-prefixed skills go to embedded/skills/, the tree
+#    installOpencode copies into ~/.config/opencode/skills.
+# pi installs from the repo (harness/pi/skills -> ../../dist/skills/pi), so its
+# tree needs no embed.
+cp -R dist/skills/claude-code "$dest/harness/claude-code/skills"
+cp -R dist/skills/opencode "$dest/skills"
 touch "$dest/.gitkeep"
 """
 
 [tasks.web-dev]
 description = "Run the vite dev server (proxies /api to a running `things web`)"
-dir = "internal/web/ui"
-run = """
-if [ ! -f package.json ]; then
-  echo "internal/web/ui: no package.json yet — scaffold the frontend first" >&2
-  exit 1
-fi
-npm run dev
-"""
+dir = "web"
+run = "npm run dev"
+
+[tasks.setup]
+description = "Bootstrap a fresh worktree: install deps and build every generated/copied embed asset so bin/things works"
+# A fresh checkout has empty embed dirs (only the committed .gitkeep anchors), so
+# `bin/things` (go run) compiles but serves no SPA and bakes no setup assets. The
+# depends tasks populate them: mise auto-installs the [deps.*] node/bun packages,
+# web-build builds the SPA into web/dist (embedded in place), and embed-assets stages the
+# harness payload into cmd/things/embedded. They write disjoint trees, so the
+# default parallel run is safe. After this, bin/things and a plain `go build`
+# produce a fully working binary.
+depends = ["web-build", "embed-assets"]
+run = "echo 'worktree ready — bin/things now serves the SPA and bakes the setup assets'"
 
 [tasks.build]
 description = "Build the things CLI (stage embeds first, then bake into the binary)"
