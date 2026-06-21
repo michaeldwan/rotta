@@ -18,6 +18,7 @@
   --fg-dim: #8a8a8a; /* faint */
   --fg-id: #6a6a6a;
   --accent: #5f87ff; /* xterm 12 — blue, the focused-pane accent */
+  --accent-wash: color-mix(in srgb, var(--accent) 7%, transparent); /* faint accent fill for callouts */
 
   /* Status colors — keyed to internal/tui/styles.go statusByName.
    * Raw statuses and the four derived effective_status values. */

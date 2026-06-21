@@ -26,7 +26,7 @@ func TestLoadForest(t *testing.T) {
 	link(c2.ID, root.ID)
 	link(gc.ID, c1.ID)
 
-	forest, err := LoadForest(conn)
+	forest, err := LoadForest(conn, nil)
 	require.NoError(t, err, "LoadForest")
 	require.Len(t, forest, 2, "got %d roots, want 2", len(forest))
 	rootNode := forest[0]

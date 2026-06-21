@@ -19,7 +19,7 @@ func TestListRootThingsExcludesChildren(t *testing.T) {
 	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link child_of")
 
-	roots, err := ListRootThings(conn)
+	roots, err := ListRootThings(conn, nil)
 	require.NoError(t, err, "ListRootThings")
 	require.Len(t, roots, 2, "got %d roots, want 2: %+v", len(roots), roots)
 	ids := map[string]bool{}
@@ -39,7 +39,7 @@ func TestListRootThingsTreatsUnlinkedChildAsRoot(t *testing.T) {
 	_, err = DeleteEdge(conn, child.ID, parent.ID, DeleteEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "unlink")
 
-	roots, err := ListRootThings(conn)
+	roots, err := ListRootThings(conn, nil)
 	require.NoError(t, err, "ListRootThings")
 	ids := map[string]bool{}
 	for _, r := range roots {
@@ -56,7 +56,7 @@ func TestListRootThingsOrderByPriority(t *testing.T) {
 	high := mkThingWithProps(t, conn, "high", map[string]string{"priority": `"high"`})
 	med := mkThingWithProps(t, conn, "med", map[string]string{"priority": `"medium"`})
 
-	roots, err := ListRootThings(conn)
+	roots, err := ListRootThings(conn, nil)
 	require.NoError(t, err, "ListRootThings")
 	gotIDs := make([]string, len(roots))
 	for i, r := range roots {
@@ -74,7 +74,7 @@ func TestListRootThingsOrderBySeqWithinPriority(t *testing.T) {
 	b := mkThingWithProps(t, conn, "b", map[string]string{"priority": `"high"`, "seq": "1000"})
 	c := mkThingWithProps(t, conn, "c", map[string]string{"priority": `"high"`, "seq": "2000"})
 
-	roots, err := ListRootThings(conn)
+	roots, err := ListRootThings(conn, nil)
 	require.NoError(t, err, "ListRootThings")
 	want := []string{b.ID, c.ID, a.ID}
 	for i := range want {
@@ -86,7 +86,7 @@ func TestListRootThingsAttachesProperties(t *testing.T) {
 	_, conn := connForTest(t)
 	mkThingWithProps(t, conn, "a", map[string]string{"priority": `"high"`, "area": `"spine"`})
 
-	roots, err := ListRootThings(conn)
+	roots, err := ListRootThings(conn, nil)
 	require.NoError(t, err, "ListRootThings")
 	require.Len(t, roots, 1, "got %d roots", len(roots))
 	require.NotNil(t, roots[0].Properties, "properties not attached")
@@ -104,7 +104,7 @@ func TestLoadForestDerivesEffectiveStatus(t *testing.T) {
 	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link child_of")
 
-	forest, err := LoadForest(conn)
+	forest, err := LoadForest(conn, nil)
 	require.NoError(t, err, "LoadForest")
 	require.Len(t, forest, 1, "got %d roots", len(forest))
 
@@ -113,6 +113,39 @@ func TestLoadForestDerivesEffectiveStatus(t *testing.T) {
 	assert.Equal(t, EffectiveStatusBlocked, root.Thing.EffectiveStatus, "parent with open child is blocked")
 	require.Len(t, root.Children, 1, "parent has one child")
 	assert.Equal(t, EffectiveStatusReady, root.Children[0].Thing.EffectiveStatus, "leaf child is ready")
+}
+
+// TestListRootThingsScopeFilter pins the scope filter's two load-bearing claims:
+// a non-empty scope keeps only matching roots, and a matched root brings its
+// whole subtree even when a descendant carries a different scope (scope gates at
+// the root, not per descendant). A nonexistent scope returns nothing.
+func TestListRootThingsScopeFilter(t *testing.T) {
+	_, conn := connForTest(t)
+	alpha := mkThingWithProps(t, conn, "alpha root", map[string]string{"scope": `["proj/alpha"]`})
+	// Child carries a different scope; it must still come back under its alpha root.
+	child := mkThingWithProps(t, conn, "alpha child", map[string]string{"scope": `["proj/beta"]`})
+	_, err := CreateEdge(conn, child.ID, alpha.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err, "link child_of")
+	mkThingWithProps(t, conn, "beta root", map[string]string{"scope": `["proj/beta"]`})
+
+	// Filtering to alpha returns only the alpha root (beta root absent)...
+	roots, err := ListRootThings(conn, []string{"proj/alpha"})
+	require.NoError(t, err, "ListRootThings")
+	require.Len(t, roots, 1, "got %d roots, want 1: %s", len(roots), titles(roots))
+	assert.Equal(t, alpha.ID, roots[0].ID)
+
+	// ...and LoadForest brings the alpha root's subtree intact, including the
+	// differently-scoped child — the root gate doesn't filter descendants.
+	forest, err := LoadForest(conn, []string{"proj/alpha"})
+	require.NoError(t, err, "LoadForest")
+	require.Len(t, forest, 1)
+	require.Len(t, forest[0].Children, 1, "alpha root keeps its child despite the child's different scope")
+	assert.Equal(t, child.ID, forest[0].Children[0].Thing.ID)
+
+	// A scope no thing carries returns an empty forest.
+	none, err := ListRootThings(conn, []string{"proj/nope"})
+	require.NoError(t, err, "ListRootThings")
+	assert.Empty(t, none)
 }
 
 func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[string]string) Thing {

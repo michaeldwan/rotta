@@ -163,7 +163,7 @@ func (m Model) refresh() tea.Cmd {
 		}
 		defer m.database.Put(conn)
 
-		forest, err := db.LoadForest(conn)
+		forest, err := db.LoadForest(conn, nil)
 		if err != nil {
 			return errMsg{fmt.Errorf("refresh: %w", err)}
 		}
@@ -398,9 +398,9 @@ func (m Model) toggleFocus() focusTarget {
 }
 
 // loadDetail assembles the full detail view for the given ID off the main
-// goroutine; result arrives as a detailMsg. It mirrors cmd/things/show.go's
-// buildShowResponse — GetThing, GetOwnComments, GetAncestorComments,
-// WalkPlanAncestors — so the pane is a view atop `things show`. The child
+// goroutine; result arrives as a detailMsg. It mirrors view.Compose —
+// GetThing, GetOwnComments, GetAncestorComments, WalkPlanAncestors — so the
+// pane is a view atop `things show`. The child
 // progress rollup is read from the tree here (on the main goroutine) and carried
 // into the async fetch, reusing the count the tree already computed.
 func (m Model) loadDetail(id string) tea.Cmd {
@@ -463,7 +463,7 @@ func (m Model) loadDetailRestoring(id string, restoreOffset *int) tea.Cmd {
 			})
 		}
 		// Ancestor plan bodies first (the inherited framing), then ancestor
-		// comments — same ordering buildShowResponse uses for inherited_context.
+		// comments — same ordering view.Compose uses for inherited_context.
 		for _, pl := range plans {
 			data.inherited = append(data.inherited, inheritedItem{
 				ID: pl.ID, Title: pl.Title, Body: pl.Body,

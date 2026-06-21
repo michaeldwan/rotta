@@ -554,13 +554,50 @@ func applyCmd() Command {
 func showCmd() Command {
 	out := thingOutput(
 		"https://things.dev/schema/show/output.json",
-		"A thing with its full edge hydration, inherited context, and siblings.",
+		"A thing with its full edge hydration, own comments, inherited context, and siblings.",
 		map[string]any{
-			"inherited_context": map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+			"comments":          map[string]any{"type": "array", "items": commentEntrySchema()},
+			"inherited_context": map[string]any{"type": "array", "items": inheritedEntrySchema()},
 			"siblings":          map[string]any{"type": "array", "items": edgeRefSchema()},
 		},
 	)
 	return Command{Name: "show", Description: "Show a thing by ID or prefix.", Output: out}
+}
+
+// commentEntrySchema describes one of a thing's own comments as view.Compose
+// surfaces it (view.CommentEntry): the comment body with inline provenance.
+func commentEntrySchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"id":         strSchema(),
+			"body":       strSchema(),
+			"created_at": strSchema(),
+			"created_by": strSchema(),
+			"session":    strSchema(),
+		},
+	}
+}
+
+// inheritedEntrySchema describes one piece of context inherited down the
+// child_of chain (view.InheritedEntry): an ancestor's body, or a comment pinned
+// to an ancestor. kind is "comment" for the latter; the provenance fields are
+// populated only for comment entries.
+func inheritedEntrySchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"id":         strSchema(),
+			"title":      strSchema(),
+			"body":       strSchema(),
+			"kind":       strSchema(),
+			"created_at": strSchema(),
+			"created_by": strSchema(),
+			"session":    strSchema(),
+		},
+	}
 }
 
 func listCmd() Command {

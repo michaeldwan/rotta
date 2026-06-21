@@ -1,7 +1,7 @@
 .detail {
   flex: 1 1 auto;
   overflow-y: auto;
-  padding: var(--sp-3);
+  padding: var(--sp-4) var(--sp-4) var(--sp-5);
 }
 
 .body {
@@ -10,27 +10,79 @@
   gap: var(--sp-4);
 }
 
-.headline {
+/* One orchestrated load reveal: the bands rise and fade in a short stagger as
+ * the detail mounts, so a selection change reads as a deliberate redraw rather
+ * than a flash. Disabled under reduced-motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .body > * {
+    animation: detailRise 0.32s cubic-bezier(0.2, 0.6, 0.2, 1) both;
+  }
+  .body > *:nth-child(1) {
+    animation-delay: 0ms;
+  }
+  .body > *:nth-child(2) {
+    animation-delay: 30ms;
+  }
+  .body > *:nth-child(3) {
+    animation-delay: 60ms;
+  }
+  .body > *:nth-child(4) {
+    animation-delay: 90ms;
+  }
+  .body > *:nth-child(5) {
+    animation-delay: 120ms;
+  }
+  .body > *:nth-child(6) {
+    animation-delay: 150ms;
+  }
+  .body > *:nth-child(n + 7) {
+    animation-delay: 180ms;
+  }
+}
+
+@keyframes detailRise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Title leads the pane: the largest, heaviest element, with the id beneath it
+ * as quiet provenance. A status-hued dot anchors the title row. */
+.header {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
+  gap: var(--sp-2);
 }
 
-.label {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: var(--fg-dim);
+.titleRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
 }
 
-.outcome {
+/* Dot in the status hue (color set inline), with a faint same-hue glow for
+ * depth. margin-top centers it on the title's first line. */
+.statusDot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  margin-top: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 7px -1px currentColor;
+}
+
+.title {
   font-weight: 700;
-  font-size: 15px;
-  margin-bottom: var(--sp-2);
-}
-
-.titleText {
-  font-weight: 700;
-  font-size: 14px;
+  font-size: 21px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  margin: 0;
 }
 
 .id {
@@ -64,7 +116,7 @@
 }
 
 .sep {
-  color: var(--fg-dim);
+  color: var(--border);
 }
 
 .provenance {
@@ -73,14 +125,55 @@
   color: var(--fg-dim);
 }
 
+/* Each section is rule-separated and led by a small uppercase heading, so body,
+ * outcome, edges, comments, and inherited context read as distinct bands. */
 .section {
   padding-top: var(--sp-3);
   border-top: 1px solid var(--rule);
 }
 
 .sectionTitle {
+  font-size: 11px;
   font-weight: 700;
-  margin-bottom: var(--sp-2);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+  margin-bottom: var(--sp-3);
+}
+
+/* Acceptance heading inside the outcome section: smaller and quieter than the
+ * section title so the two read as one band, not two. */
+.subTitle {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+  margin: var(--sp-3) 0 var(--sp-2);
+}
+
+/* Outcome is the thesis of the work — "what is this for". A left accent rule and
+ * a faint accent wash lift it into a callout, clearly distinct from the title
+ * above and the plain body before it. Weight is held even when micromark wraps
+ * the text in a paragraph. */
+.outcome {
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.45;
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 2px solid var(--accent);
+  background: var(--accent-wash);
+  border-radius: 0 4px 4px 0;
+}
+.outcome .outcomeMarkdown,
+.outcome .outcomeMarkdown p {
+  font-size: inherit;
+  font-weight: inherit;
+}
+.outcome .outcomeMarkdown :first-child {
+  margin-top: 0;
+}
+.outcome .outcomeMarkdown :last-child {
+  margin-bottom: 0;
 }
 
 .text {
@@ -88,14 +181,104 @@
   font-size: 12px;
   white-space: pre-wrap;
   word-break: break-word;
-  margin: var(--sp-1) 0 0;
-  line-height: 1.5;
+  margin: 0;
+  line-height: 1.6;
+  color: var(--fg-dim);
 }
 
-.edge {
+/* Edges grouped by relation: a dim relation label over its target rows, each
+ * row carrying its title and a mono id tail. */
+.edgeGroup {
+  margin-bottom: var(--sp-3);
+}
+.edgeGroup:last-child {
+  margin-bottom: 0;
+}
+
+.edgeRelation {
   font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--fg-dim);
+  margin-bottom: var(--sp-1);
+}
+
+/* Each neighbor is a button: clicking navigates to it (App.navigateTo). Reset the
+ * native button chrome to match the surrounding text, keep the left rail, and add
+ * a hover affordance so the row reads as clickable. */
+.edge {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  width: 100%;
   font-size: 12px;
-  padding: 2px 0;
+  font-family: inherit;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-left: 1px solid var(--rule);
+  padding: 3px var(--sp-2) 3px var(--sp-3);
+  margin-left: 3px;
+  border-radius: 0 4px 4px 0;
+  cursor: pointer;
+  color: inherit;
+}
+.edge:hover {
+  background: var(--bg-header);
+  border-left-color: var(--accent);
+}
+.edge:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.edge:disabled {
+  cursor: default;
+}
+.edge:disabled:hover {
+  background: transparent;
+  border-left-color: var(--rule);
+}
+
+.edgeTitle {
+  color: var(--fg);
+}
+
+/* Notice shown when an edge click had to relax a filter to reveal the target, so
+ * the user understands why the tree shifted under them. The element is always in
+ * the DOM (a persistent role=status live region — see Detail.tsx) and must stay
+ * in the accessibility tree even when empty, or the announcement on text
+ * insertion is unreliable — so styling applies only via :not(:empty), and the
+ * bare container collapses to zero height on its own (no display:none, which
+ * would pull it from the a11y tree). The visible styling is deliberately quieter
+ * than the .outcome callout — dim and italic — so it reads as a transient system
+ * message, not content. */
+.outOfScope:not(:empty) {
+  font-size: 12px;
+  font-style: italic;
+  color: var(--fg-dim);
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-1) var(--sp-3);
+  border-left: 1px solid var(--border);
+  background: var(--bg-header);
+  border-radius: 0 4px 4px 0;
+}
+
+/* Comments and inherited context read as a thread: a left rail ties each
+ * stacked byline-over-body item to the section. */
+.feedItem {
+  border-left: 1px solid var(--rule);
+  padding-left: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+.feedItem:last-child {
+  margin-bottom: 0;
+}
+
+.byline {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-dim);
+  margin-bottom: var(--sp-1);
 }
 
 .dim {

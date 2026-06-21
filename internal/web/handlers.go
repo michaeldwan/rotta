@@ -7,6 +7,7 @@ import (
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/thingserr"
+	"github.com/michaeldwan/things/internal/view"
 )
 
 func (s *Server) handleForest(w http.ResponseWriter, r *http.Request) {
@@ -17,7 +18,14 @@ func (s *Server) handleForest(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.database.Put(conn)
 
-	forest, err := db.LoadForest(conn)
+	// scope is the project filter: a single facet value, or empty/"all" for the
+	// whole forest. Mirrors the UI's scope selector (all + one project at a time).
+	var scopes []string
+	if scope := r.URL.Query().Get("scope"); scope != "" && scope != "all" {
+		scopes = []string{scope}
+	}
+
+	forest, err := db.LoadForest(conn, scopes)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -38,7 +46,15 @@ func (s *Server) handleThing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, thing)
+	// Compose the full detail (own comments, inherited context, grouped resolved
+	// edges, siblings) from the shared view.Compose — the same shape `things show`
+	// emits — so the detail pane gets more than the bare row.
+	detail, err := view.Compose(conn, &thing)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
 }
 
 // statusWriteRequest is the body of POST /api/things/{id}/status. From is the
@@ -106,14 +122,28 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, thing)
 }
 
-// handleMeta serves the status vocabulary the UI's status control needs, sourced
-// from the db enums at request time so the front-end never hardcodes a curated
-// subset: statuses is the full lifecycle list (db.ValidStatuses), terminal is the
-// subset whose write requires a message (db.TerminalStatuses). It reads no DB.
-func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
+// handleMeta serves the vocabularies the UI's controls need, sourced from the db
+// at request time so the front-end never hardcodes a curated subset: statuses is
+// the full lifecycle list (db.ValidStatuses), terminal is the subset whose write
+// requires a message (db.TerminalStatuses), and scopes is the set of project
+// values the scope selector offers (db.DistinctScopes, read from the live store).
+func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
+	conn, err := s.database.Conn(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer s.database.Put(conn)
+
+	scopes, err := db.DistinctScopes(conn)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"statuses": db.ValidStatuses(),
 		"terminal": db.TerminalStatuses(),
+		"scopes":   scopes,
 	})
 }
 

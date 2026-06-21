@@ -78,11 +78,13 @@ export interface ApiError {
   detail?: unknown;
 }
 
-/** GET /api/meta payload — the status vocabulary the status control reads,
- * sourced from db.ValidStatuses / db.TerminalStatuses (web/handlers.go handleMeta). */
+/** GET /api/meta payload — the vocabularies the UI controls read, sourced from
+ * db.ValidStatuses / db.TerminalStatuses / db.DistinctScopes (web/handlers.go
+ * handleMeta). scopes is the project list the scope selector offers. */
 export interface Meta {
   statuses: string[];
   terminal: string[];
+  scopes: string[];
 }
 
 /** POST /api/things/{id}/status body. from is the observed status the

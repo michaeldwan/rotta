@@ -21,8 +21,8 @@ const dotSep = "  ·  "
 
 // inheritedItem is one entry of inherited context: an ancestor plan's body
 // (Kind == "") or a comment pinned to an ancestor (Kind == "comment").
-// Mirrors cmd/things/show.go's inheritedEntry so the pane renders the same
-// surface the CLI's `things show` assembles.
+// Mirrors view.InheritedEntry so the pane renders the same surface the CLI's
+// `things show` assembles.
 type inheritedItem struct {
 	ID        string
 	Title     string
@@ -44,7 +44,7 @@ type commentItem struct {
 }
 
 // detailData is everything the pane renders for one selection. The parent model
-// assembles it off the main goroutine (mirroring buildShowResponse) and hands it
+// assembles it off the main goroutine (mirroring view.Compose) and hands it
 // over via SetData.
 type detailData struct {
 	thing     db.Thing

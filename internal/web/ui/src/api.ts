@@ -49,8 +49,12 @@ async function getJSON<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-export function fetchForest(): Promise<Forest> {
-  return getJSON<Forest>("/api/forest");
+// fetchForest loads the forest, optionally narrowed to one project scope. An
+// empty scope loads every project (so does "all" — the server owns that alias,
+// but the UI's selector only ever emits "" for the all-projects option).
+export function fetchForest(scope?: string): Promise<Forest> {
+  const path = scope ? `/api/forest?scope=${encodeURIComponent(scope)}` : "/api/forest";
+  return getJSON<Forest>(path);
 }
 
 export function fetchThing(id: string): Promise<Thing> {
@@ -61,9 +65,11 @@ export function fetchVersion(): Promise<number> {
   return getJSON<VersionResponse>("/api/version").then((v) => v.data_version);
 }
 
-// metaPromise memoizes the one /api/meta fetch: the status vocabulary is static
-// for the server's lifetime, so every status control shares a single request
-// rather than re-fetching on each selection move.
+// metaPromise memoizes the one /api/meta fetch so every control shares a single
+// request rather than re-fetching on each selection move. statuses/terminal are
+// static for the server's lifetime; scopes can drift (a project created after
+// load won't appear in the selector until a page reload) — acceptable for a
+// dashboard, called out here so the staleness isn't a surprise.
 let metaPromise: Promise<Meta> | undefined;
 
 export function fetchMeta(): Promise<Meta> {

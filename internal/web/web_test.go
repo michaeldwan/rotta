@@ -44,6 +44,33 @@ func linkChildOf(t *testing.T, database *db.DB, childID, parentID string) {
 	require.NoError(t, err)
 }
 
+// createScoped makes a root thing in the given project scope — the multi-value
+// scope facet the forest filter and /api/meta scope list read.
+func createScoped(t *testing.T, database *db.DB, title, scope string) db.Thing {
+	t.Helper()
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	defer database.Put(conn)
+	thing, err := db.CreateThing(conn, db.CreateParams{
+		Title:      title,
+		Properties: map[string]json.RawMessage{"scope": json.RawMessage(`["` + scope + `"]`)},
+	})
+	require.NoError(t, err)
+	return thing
+}
+
+// getForest drives the forest endpoint with an optional scope and returns the
+// decoded roots.
+func getForest(t *testing.T, srv *Server, query string) []*db.TreeNode {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/forest"+query, nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var forest []*db.TreeNode
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &forest))
+	return forest
+}
+
 // postStatus drives the status-write endpoint and returns the recorder.
 func postStatus(t *testing.T, srv *Server, id string, body string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -220,6 +247,40 @@ func TestMetaServesStatusVocabularyFromEnums(t *testing.T) {
 	assert.Equal(t, db.TerminalStatuses(), body.Terminal)
 }
 
+func TestMetaServesScopeValues(t *testing.T) {
+	srv, database := newTestServer(t)
+	// Insert out of order so the assert genuinely pins the SQL's ORDER BY, not the
+	// insertion order.
+	createScoped(t, database, "beta thing", "proj/beta")
+	createScoped(t, database, "alpha thing", "proj/alpha")
+
+	rec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/meta", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body struct {
+		Scopes []string `json:"scopes"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	// The scope selector is populated from this list — the distinct project values
+	// across live things, sorted.
+	assert.Equal(t, []string{"proj/alpha", "proj/beta"}, body.Scopes)
+}
+
+func TestForestScopeFilter(t *testing.T) {
+	srv, database := newTestServer(t)
+	createScoped(t, database, "alpha thing", "proj/alpha")
+	createScoped(t, database, "beta thing", "proj/beta")
+
+	// scope= narrows to one project; the other project's root is absent.
+	scoped := getForest(t, srv, "?scope=proj/alpha")
+	require.Len(t, scoped, 1)
+	assert.Equal(t, "alpha thing", scoped[0].Thing.Title)
+
+	// Omitting scope (and the explicit "all") returns every project.
+	assert.Len(t, getForest(t, srv, ""), 2)
+	assert.Len(t, getForest(t, srv, "?scope=all"), 2)
+}
+
 func TestForestNestsChildrenUnderRoots(t *testing.T) {
 	srv, database := newTestServer(t)
 	parent := createThing(t, database, "the parent")
@@ -253,6 +314,50 @@ func TestThingByIDFound(t *testing.T) {
 	var thing db.Thing
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &thing))
 	assert.Equal(t, created.ID, thing.ID)
+}
+
+// TestThingByIDComposedDetail asserts the detail endpoint returns the composed
+// view.Compose output — own comments and inherited ancestor context — not just
+// the bare row.
+func TestThingByIDComposedDetail(t *testing.T) {
+	srv, database := newTestServer(t)
+
+	// Seed in a closure so the conn returns to the pool via defer even if a setup
+	// assertion fails (require calls runtime.Goexit, which still runs defers).
+	child := func() db.Thing {
+		conn, err := database.Conn(context.Background())
+		require.NoError(t, err)
+		defer database.Put(conn)
+		parent, err := db.CreateThing(conn, db.CreateParams{Title: "the plan", Body: "plan context inherited down"})
+		require.NoError(t, err)
+		child, err := db.CreateThing(conn, db.CreateParams{Title: "the leaf"})
+		require.NoError(t, err)
+		_, err = db.CreateEdge(conn, child.ID, parent.ID, db.CreateEdgeParams{Type: "child_of"})
+		require.NoError(t, err)
+		_, err = db.CreateComment(conn, db.CreateCommentParams{Body: "a note on the leaf"}, []string{child.ID})
+		require.NoError(t, err)
+		return child
+	}()
+
+	rec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/things/"+child.ID, nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var got struct {
+		ID       string `json:"id"`
+		Comments []struct {
+			Body string `json:"body"`
+		} `json:"comments"`
+		InheritedContext []struct {
+			Body string `json:"body"`
+		} `json:"inherited_context"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Equal(t, child.ID, got.ID)
+	require.Len(t, got.Comments, 1, "own comments are included")
+	assert.Equal(t, "a note on the leaf", got.Comments[0].Body)
+	require.Len(t, got.InheritedContext, 1, "ancestor context is inherited down")
+	assert.Equal(t, "plan context inherited down", got.InheritedContext[0].Body)
 }
 
 func TestThingByIDMissingIs404(t *testing.T) {

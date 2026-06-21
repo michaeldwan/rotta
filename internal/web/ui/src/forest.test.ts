@@ -8,6 +8,9 @@ import {
   prop,
   effective,
   freshnessLevel,
+  ancestorIds,
+  chooseRevealCandidate,
+  revealNotice,
 } from "./forest";
 
 // Minimal thing builder; only the fields the forest logic reads.
@@ -177,6 +180,145 @@ describe("fuzzyMatch", () => {
     expect(fuzzyMatch("wsv", "Web Server")).toBe(true);
     expect(fuzzyMatch("xyz", "Web Server")).toBe(false);
     expect(fuzzyMatch("", "anything")).toBe(true);
+  });
+});
+
+describe("ancestorIds", () => {
+  const forest: Forest = [
+    node(thing({ id: "p", title: "Plan" }), [
+      node(thing({ id: "c", title: "Child" }), [node(thing({ id: "g", title: "Grandchild" }))]),
+    ]),
+    node(thing({ id: "r", title: "Other root" })),
+  ];
+
+  it("returns the root-first ancestor chain for a nested target", () => {
+    expect(ancestorIds(forest, "g")).toEqual({ ancestors: ["p", "c"], found: true });
+  });
+
+  it("returns an empty chain for a root that exists", () => {
+    expect(ancestorIds(forest, "r")).toEqual({ ancestors: [], found: true });
+  });
+
+  it("reports not found for an id absent from the forest", () => {
+    expect(ancestorIds(forest, "missing")).toEqual({ ancestors: [], found: false });
+  });
+
+  it("pops the path back out after descending a non-matching sibling branch", () => {
+    // The target sits under the second root's later branch; the walker must fully
+    // unwind the first root and the earlier sibling so their ids don't leak in.
+    const f: Forest = [
+      node(thing({ id: "r1", title: "Root 1" }), [node(thing({ id: "r1a", title: "R1 child" }))]),
+      node(thing({ id: "r2", title: "Root 2" }), [
+        node(thing({ id: "dead", title: "Dead sibling" }), [node(thing({ id: "deadkid", title: "Dead kid" }))]),
+        node(thing({ id: "live", title: "Live branch" }), [node(thing({ id: "target", title: "Target" }))]),
+      ]),
+    ];
+    expect(ancestorIds(f, "target")).toEqual({ ancestors: ["r2", "live"], found: true });
+  });
+
+  it("returns not found for an empty forest", () => {
+    expect(ancestorIds([], "anything")).toEqual({ ancestors: [], found: false });
+  });
+});
+
+describe("chooseRevealCandidate", () => {
+  const noCollapsed = new Set<string>();
+
+  it("relaxes nothing when the target is already in scope", () => {
+    const forest: Forest = [
+      node(thing({ id: "p", title: "Plan", status: "active" }), [node(thing({ id: "c", title: "Child" }))]),
+    ];
+    const choice = chooseRevealCandidate(forest, "c", noCollapsed, { showAll: false, query: "" });
+    expect(choice).toEqual({ found: true, showAll: false, query: "", relaxed: [] });
+  });
+
+  it("drops the done/canceled filter for a terminal target behind the gate", () => {
+    // The target is terminal; without showAll it's hidden, so the choice flips
+    // showAll on and names the done/canceled filter (and only that — the least
+    // disruptive candidate wins).
+    const forest: Forest = [node(thing({ id: "done", title: "closed", status: "done" }))];
+    const choice = chooseRevealCandidate(forest, "done", noCollapsed, { showAll: false, query: "" });
+    expect(choice).toEqual({ found: true, showAll: true, query: "", relaxed: ["the done/canceled filter"] });
+  });
+
+  it("drops the title filter for a target the active query hides", () => {
+    // The query "apl" matches "apple" but not "banana"; revealing banana means
+    // clearing the query, and only the query.
+    const forest: Forest = [
+      node(thing({ id: "p", title: "Parent", status: "active" }), [
+        node(thing({ id: "a", title: "apple" })),
+        node(thing({ id: "b", title: "banana" })),
+      ]),
+    ];
+    const choice = chooseRevealCandidate(forest, "b", noCollapsed, { showAll: false, query: "apl" });
+    expect(choice).toEqual({ found: true, showAll: false, query: "", relaxed: ["the title filter"] });
+  });
+
+  it("reports not found for a target absent from the forest", () => {
+    // No candidate can reveal a target that isn't there; found is false and no
+    // relaxation is credited, so the caller clears the notice.
+    const forest: Forest = [node(thing({ id: "p", title: "Plan", status: "active" }))];
+    const choice = chooseRevealCandidate(forest, "missing", noCollapsed, { showAll: true, query: "x" });
+    expect(choice).toEqual({ found: false, showAll: true, query: "x", relaxed: [] });
+  });
+
+  it("finds a target under an unrelated collapse; absent under its own collapsed parent", () => {
+    // navigateInForest expands the target's ancestors before calling this, so the
+    // collapsed set it passes never contains an ancestor of the target. The first
+    // case mirrors that: collapse an UNRELATED root and confirm the target is still
+    // found. The second — collapsing the target's own parent — is a defensive
+    // boundary check for a state the sole caller never produces: no candidate
+    // reveals a target hidden under a collapsed parent.
+    const forest: Forest = [
+      node(thing({ id: "p", title: "Plan", status: "active" }), [node(thing({ id: "c", title: "Child" }))]),
+      node(thing({ id: "other", title: "Other", status: "active" }), [node(thing({ id: "oc", title: "Other child" }))]),
+    ];
+    const unrelatedCollapsed = chooseRevealCandidate(forest, "c", new Set(["other"]), { showAll: false, query: "" });
+    expect(unrelatedCollapsed).toEqual({ found: true, showAll: false, query: "", relaxed: [] });
+
+    const parentCollapsed = chooseRevealCandidate(forest, "c", new Set(["p"]), { showAll: false, query: "" });
+    expect(parentCollapsed.found).toBe(false);
+  });
+
+  it("drops both filters for a terminal target the active query doesn't match", () => {
+    // The target is terminal and the active query ("open") doesn't match it.
+    // Clearing the query alone re-arms the done/canceled gate (a query had been
+    // suppressing it), so the terminal target stays hidden — both the title filter
+    // and the done/canceled filter must give way.
+    const forest: Forest = [
+      node(thing({ id: "open", title: "open task", status: "active" })),
+      node(thing({ id: "done", title: "closed task", status: "done" })),
+    ];
+    const choice = chooseRevealCandidate(forest, "done", noCollapsed, { showAll: false, query: "open" });
+    expect(choice).toEqual({
+      found: true,
+      showAll: true,
+      query: "",
+      relaxed: ["the title filter", "the done/canceled filter"],
+    });
+  });
+});
+
+describe("revealNotice", () => {
+  it("returns null when nothing was relaxed", () => {
+    expect(revealNotice([])).toBeNull();
+  });
+
+  it("names a single relaxed filter", () => {
+    expect(revealNotice(["the title filter"])).toBe("Revealed by clearing the title filter.");
+  });
+
+  it("joins two relaxed filters with 'and'", () => {
+    expect(revealNotice(["the title filter", "the done/canceled filter"])).toBe(
+      "Revealed by clearing the title filter and the done/canceled filter.",
+    );
+  });
+
+  it("joins the project scope ahead of client-side filters", () => {
+    // navigateTo prepends "the project scope" to the candidate's own relaxed labels.
+    expect(revealNotice(["the project scope", "the done/canceled filter"])).toBe(
+      "Revealed by clearing the project scope and the done/canceled filter.",
+    );
   });
 });
 

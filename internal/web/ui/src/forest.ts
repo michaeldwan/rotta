@@ -270,6 +270,78 @@ export function freshnessLevel(touched: number, freshMin: number, freshMax: numb
   return Math.min(Math.max(level, 0), last);
 }
 
+// ancestorIds returns the ids of a target's ancestors, root-first, by walking
+// the child_of forest. The result is empty when the target is a root or absent;
+// found reports whether the target id exists anywhere in the forest. The caller
+// expands these ancestors so the target's row is reachable in the tree.
+export function ancestorIds(forest: Forest, id: string): { ancestors: string[]; found: boolean } {
+  const path: string[] = [];
+  const walk = (node: TreeNode): boolean => {
+    if (node.thing.id === id) return true;
+    path.push(node.thing.id);
+    for (const c of node.children ?? []) {
+      if (walk(c)) return true;
+    }
+    path.pop();
+    return false;
+  };
+  for (const root of forest) {
+    if (walk(root)) return { ancestors: [...path], found: true };
+  }
+  return { ancestors: [], found: false };
+}
+
+// RevealChoice is the decision navigateInForest acts on: which client-side
+// filters to relax to make a target visible, and the relaxation labels for the
+// notice. relaxed is the labels of the filters that gave way (empty when the
+// target was already visible). found is false when the target isn't in the
+// forest at all — no relaxation can reveal it, so the caller clears the notice
+// and falls through to plain selection.
+export interface RevealChoice {
+  found: boolean;
+  showAll: boolean;
+  query: string;
+  relaxed: string[];
+}
+
+// chooseRevealCandidate is the pure core of navigateInForest's filter
+// relaxation: given a forest, a target id, the ancestors-expanded collapsed set,
+// and the current client-side filter state, it picks the least-disruptive filter
+// relaxation that makes the target visible. It honors flattenForest's real
+// semantics (notably that an active query suppresses the done/canceled gate, so
+// dropping the query alone can re-hide a terminal target), so each candidate is
+// tested directly rather than relaxed step by step. When no candidate reveals the
+// target it's absent from the forest — found is false and relaxed is empty.
+export function chooseRevealCandidate(
+  forest: Forest,
+  id: string,
+  collapsed: Set<string>,
+  current: { showAll: boolean; query: string },
+): RevealChoice {
+  const visibleUnder = (opts: { showAll: boolean; query: string }) =>
+    flattenForest(forest, { collapsed, ...opts }).rows.some((r) => r.thing.id === id);
+
+  // Candidates from least to most disruptive; the first that reveals the target
+  // wins, so the minimal relaxation is applied and named.
+  const candidates: { showAll: boolean; query: string; relaxed: string[] }[] = [
+    { showAll: current.showAll, query: current.query, relaxed: [] },
+    { showAll: current.showAll, query: "", relaxed: ["the title filter"] },
+    { showAll: true, query: current.query, relaxed: ["the done/canceled filter"] },
+    { showAll: true, query: "", relaxed: ["the title filter", "the done/canceled filter"] },
+  ];
+  const pick = candidates.find((c) => visibleUnder(c));
+  if (!pick) return { found: false, showAll: current.showAll, query: current.query, relaxed: [] };
+  return { found: true, showAll: pick.showAll, query: pick.query, relaxed: pick.relaxed };
+}
+
+// revealNotice composes the out-of-scope notice from the labels of the filters
+// that were relaxed to reveal a target: "Revealed by clearing X." or
+// "...clearing X and Y." for multiple. Returns null when nothing was relaxed
+// (the target was already visible), so the caller clears any stale notice.
+export function revealNotice(relaxed: string[]): string | null {
+  return relaxed.length > 0 ? `Revealed by clearing ${relaxed.join(" and ")}.` : null;
+}
+
 // progressRollup formats a plan's descendant progress as "N/M done" (tree.go).
 export function progressRollup(done: number, total: number): string {
   return `${done}/${total} done`;

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestScopeMatchSQL pins the predicate builder directly. Its end-to-end matching
@@ -29,4 +30,26 @@ func TestScopeMatchSQL(t *testing.T) {
 	// Zero values: must not panic and must return a never-true predicate.
 	got0 := scopeMatchSQL("t.id", 0)
 	assert.Equal(t, "0", got0, "n==0 returns never-true predicate without panicking")
+}
+
+// TestDistinctScopes pins the three behaviors DistinctScopes promises: json_each
+// unrolls a multi-value scope array (both values appear), DISTINCT collapses a
+// value two things share, and the sort is by value ascending. A soft-deleted
+// thing's scope is excluded (things_live join).
+func TestDistinctScopes(t *testing.T) {
+	_, conn := connForTest(t)
+
+	// A thing in two projects, a second thing sharing one of them (dup), and a
+	// third whose scope ("z") only exists on a thing we then delete.
+	mkThingWithProps(t, conn, "multi", map[string]string{"scope": `["proj/b","proj/a"]`})
+	mkThingWithProps(t, conn, "dup", map[string]string{"scope": `["proj/a"]`})
+	gone := mkThingWithProps(t, conn, "gone", map[string]string{"scope": `["proj/z"]`})
+	_, err := DeleteThing(conn, gone.ID)
+	require.NoError(t, err)
+
+	scopes, err := DistinctScopes(conn)
+	require.NoError(t, err)
+	// proj/a once (deduped), proj/b once (unrolled from the multi-value array),
+	// sorted ascending; proj/z absent because its only thing is deleted.
+	assert.Equal(t, []string{"proj/a", "proj/b"}, scopes)
 }

@@ -133,7 +133,7 @@ func TestListRootThingsExcludesTombstoned(t *testing.T) {
 	_, err := DeleteThing(conn, drop.ID)
 	require.NoError(t, err)
 
-	got, err := ListRootThings(conn)
+	got, err := ListRootThings(conn, nil)
 	require.NoError(t, err)
 	assert.Contains(t, thingTitles(got), "root-keep")
 	assert.NotContains(t, thingTitles(got), "root-drop")

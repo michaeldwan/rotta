@@ -49,6 +49,20 @@
   user-select: none;
 }
 
+.scope {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: var(--sp-1) var(--sp-2);
+}
+.scope:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 .helpBtn {
   background: transparent;
   border: 1px solid var(--border);
@@ -88,6 +102,12 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+/* The pane is a programmatic focus target for edge-click navigation (App.tsx
+ * focusDetail, tabindex=-1); suppress the focus ring on the whole pane — focus
+ * lands here only to anchor keyboard/AT, not as a visible control. */
+.detailPane:focus {
+  outline: none;
 }
 
 .paneTitle {

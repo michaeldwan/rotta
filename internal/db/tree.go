@@ -16,8 +16,14 @@ type TreeNode struct {
 // LoadForest returns the full forest of things rooted at ListRootThings,
 // with each node's child_of subtree resolved via GetChildren. Suitable for
 // TUI-style rendering where the whole hierarchy is needed up front.
-func LoadForest(conn *sqlite.Conn) ([]*TreeNode, error) {
-	roots, err := ListRootThings(conn)
+//
+// scopes is the project filter, the same []string shape ListThings.Scope and
+// ListReadyParams.Projects take: when non-empty, only roots whose scope facet
+// contains one of the values are returned (each root's whole subtree comes with
+// it — scope gates at the root, not per descendant, so a project's tree stays
+// intact). nil/empty loads every project.
+func LoadForest(conn *sqlite.Conn, scopes []string) ([]*TreeNode, error) {
+	roots, err := ListRootThings(conn, scopes)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +63,18 @@ func loadSubtree(conn *sqlite.Conn, t Thing) (*TreeNode, error) {
 // forest. Ordered by priority descending (critical > high > medium > low >
 // unset), then by `seq` ascending (missing seq sorts last), then by created_at
 // ascending. Properties and edges are attached.
-func ListRootThings(conn *sqlite.Conn) ([]Thing, error) {
+//
+// scopes is the project filter: a non-empty list restricts roots to those whose
+// scope facet contains one of the values (scopeMatchSQL); nil/empty returns all.
+func ListRootThings(conn *sqlite.Conn, scopes []string) ([]Thing, error) {
+	scopePred := ""
+	var args []any
+	if len(scopes) > 0 {
+		scopePred = " AND " + scopeMatchSQL("t.id", len(scopes))
+		for _, s := range scopes {
+			args = append(args, s)
+		}
+	}
 	q := `
 		SELECT ` + thingColumnsT + `
 		FROM things_live t
@@ -65,7 +82,7 @@ func ListRootThings(conn *sqlite.Conn) ([]Thing, error) {
 		LEFT JOIN properties p  ON p.thing_id = t.id AND p.key = 'seq'
 		WHERE NOT EXISTS (
 		  SELECT 1 FROM edges_live e WHERE e.source_id = t.id AND e.type = ` + sqlEnum(EdgeTypeChildOf) + `
-		)
+		)` + scopePred + `
 		ORDER BY
 		  CASE pp.value
 		    WHEN '"critical"' THEN 0
@@ -82,7 +99,7 @@ func ListRootThings(conn *sqlite.Conn) ([]Thing, error) {
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
 		things = append(things, scanThing(stmt))
 		return nil
-	})
+	}, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list root things: %w", err)
 	}

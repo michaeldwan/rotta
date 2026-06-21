@@ -136,7 +136,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	assert.True(t, found, "orphan not found in ListReady output")
 
 	// --- ListRootThings (scanThing path) ---
-	roots, err := ListRootThings(conn)
+	roots, err := ListRootThings(conn, nil)
 	require.NoError(t, err, "ListRootThings")
 	for _, r := range roots {
 		if r.ID == created.ID {
