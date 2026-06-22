@@ -523,16 +523,30 @@ func applyCmd() Command {
 		"required":             []any{"op", "source", "target", "type"},
 	}
 
+	deleteOpProps := map[string]any{
+		"id": strSchema(),
+	}
+	deleteOpProps["op"] = map[string]any{"const": "delete"}
+	deleteOp := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           deleteOpProps,
+		// apply has no positional-id fast path, so id must be in the payload —
+		// same rule updateOp encodes. (Standalone deleteCmd takes id positionally,
+		// so its schema leaves id optional; apply cannot.)
+		"required":             []any{"op", "id"},
+	}
+
 	input := map[string]any{
 		"$schema":     Dialect,
 		"$id":         "https://things.dev/schema/apply/input.json",
 		"description": "One op in the `things apply` NDJSON stream (one JSON value per line, all in one transaction). $ref handles resolve forward-only at runtime.",
-		"oneOf":       []any{newOp, updateOp, linkOp, unlinkOp},
+		"oneOf":       []any{newOp, updateOp, linkOp, unlinkOp, deleteOp},
 	}
 	output := map[string]any{
 		"$schema":     Dialect,
 		"$id":         "https://things.dev/schema/apply/output.json",
-		"description": "Per-op result, aligned 1:1 with input: a thing (new/update) or an edge (link/unlink).",
+		"description": "Per-op result, aligned 1:1 with input: a thing (new/update/delete) or an edge (link/unlink).",
 		"oneOf": []any{
 			thingOutput("https://things.dev/schema/thing.json", "A thing.", nil),
 			edgeOutput("https://things.dev/schema/edge.json", "An edge."),

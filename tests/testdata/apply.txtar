@@ -38,7 +38,7 @@ stderr 'forward-only'
 # --- Unknown op tag names the op and lists the valid set ---
 stdin unknown_op.json
 ! exec $THINGS_BIN apply --body=@-
-stderr 'unknown op.*frobnicate.*must be new, update, link, or unlink'
+stderr 'unknown op.*frobnicate.*must be new, update, link, unlink, or delete'
 
 # --- A re-declared ref is rejected ---
 stdin dup_ref.json
@@ -57,6 +57,38 @@ stderr 'unknown flag --message'
 # --- Empty input is a missing-payload error ---
 ! things apply --body ''
 stderr 'no payload provided'
+
+# --- A delete op tombstones a thing in the same transaction as a new ---
+stdin mixed_delete.json
+exec $THINGS_BIN apply --body=@-
+# 3 input ops -> 3 result lines. The new result then the delete result
+# (pre-deletion snapshot of the thing created in op 1).
+stdout '"title":"doomed"'
+stdout '"title":"survivor"'
+# The deleted thing is gone from the live set.
+things list --filter '{"search":"doomed"}'
+! stdout '"title":"doomed"'
+# The survivor from the same batch is still live — delete is non-cascading
+# within the transaction.
+things list --filter '{"search":"survivor"}'
+stdout '"title":"survivor"'
+
+# --- A delete targeting a nonexistent id rolls back the whole batch ---
+stdin delete_rollback.json
+! exec $THINGS_BIN apply --body=@-
+stderr 'not found'
+# The new from op 1 never landed — atomic rollback.
+things list --filter '{"search":"rollback-survivor"}'
+! stdout '"title":"rollback-survivor"'
+
+# --- Deleting a $ref created earlier in the same batch ---
+stdin ref_delete.json
+exec $THINGS_BIN apply --body=@-
+# 2 ops: create then delete the created thing via its $ref.
+stdout '"title":"ephemeral"'
+# The $ref-deleted thing is gone.
+things list --filter '{"search":"ephemeral"}'
+! stdout '"title":"ephemeral"'
 
 -- plan_tree.json --
 {"op":"new","ref":"$plan","title":"plan: auth","type":"work","subtype":"plan"}
@@ -83,3 +115,16 @@ stderr 'no payload provided'
 -- dup_ref.json --
 {"op":"new","ref":"$dup","title":"one","type":"work"}
 {"op":"new","ref":"$dup","title":"two","type":"work"}
+
+-- mixed_delete.json --
+{"op":"new","ref":"$d","title":"doomed","type":"work"}
+{"op":"new","ref":"$s","title":"survivor","type":"work"}
+{"op":"delete","id":"$d"}
+
+-- delete_rollback.json --
+{"op":"new","ref":"$r","title":"rollback-survivor","type":"work"}
+{"op":"delete","id":"nonexistent01kv7jjbjpt1ttw0bx2skm0sqb"}
+
+-- ref_delete.json --
+{"op":"new","ref":"$e","title":"ephemeral","type":"work"}
+{"op":"delete","id":"$e"}

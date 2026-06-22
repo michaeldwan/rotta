@@ -34,7 +34,7 @@ NDJSON wire format (new, comment, update, link, unlink):
     is an error. For multi-line bulk, put the id(s) in each payload line.
 
 things apply — one transaction, the one-call "plan + children + edges" form:
-  - Each line is {"op":"new"|"update"|"link"|"unlink", ...payload}, the payload
+  - Each line is {"op":"new"|"update"|"link"|"unlink"|"delete", ...payload}, the payload
     being exactly what that command takes. A 'new' may declare "ref":"$name";
     any LATER line uses $name wherever an id is accepted. Refs are forward-only.
     Edges are link ops; 'new' carries no inline edge fields.
