@@ -44,8 +44,8 @@ type commentItem struct {
 }
 
 // detailData is everything the pane renders for one selection. The parent model
-// assembles it off the main goroutine (mirroring view.Compose) and hands it
-// over via SetData.
+// fills it off the main goroutine from view.Compose and hands it over via
+// SetData.
 type detailData struct {
 	thing     db.Thing
 	comments  []commentItem

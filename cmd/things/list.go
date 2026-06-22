@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/fieldselect"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
@@ -47,7 +48,7 @@ func (c *ListCmd) Run(ctx context.Context, database *db.DB) error {
 
 	enc := json.NewEncoder(os.Stdout)
 	for _, thing := range things {
-		m, err := toJSONMap(thing)
+		m, err := fieldselect.ToMap(thing)
 		if err != nil {
 			return err
 		}

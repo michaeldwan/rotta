@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/view"
 )
 
 func newTestServer(t *testing.T) (*Server, *db.DB) {
@@ -34,7 +35,7 @@ func createThing(t *testing.T, database *db.DB, title string) db.Thing {
 	return thing
 }
 
-// linkChildOf makes child a child_of parent — the edge LoadForest nests on.
+// linkChildOf makes child a child_of parent — the edge view.Forest nests on.
 func linkChildOf(t *testing.T, database *db.DB, childID, parentID string) {
 	t.Helper()
 	conn, err := database.Conn(context.Background())
@@ -61,12 +62,12 @@ func createScoped(t *testing.T, database *db.DB, title, scope string) db.Thing {
 
 // getForest drives the forest endpoint with an optional scope and returns the
 // decoded roots.
-func getForest(t *testing.T, srv *Server, query string) []*db.TreeNode {
+func getForest(t *testing.T, srv *Server, query string) []*view.ForestNode {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/forest"+query, nil))
 	require.Equal(t, http.StatusOK, rec.Code)
-	var forest []*db.TreeNode
+	var forest []*view.ForestNode
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &forest))
 	return forest
 }
@@ -293,7 +294,7 @@ func TestForestNestsChildrenUnderRoots(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 
-	var forest []*db.TreeNode
+	var forest []*view.ForestNode
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &forest))
 	// The child is nested under its parent, not a second root — so the API
 	// renders the same child_of hierarchy `things tree` shows.

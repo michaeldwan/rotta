@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 	"os"
 
-	"zombiezen.com/go/sqlite"
-
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/fieldselect"
+	"github.com/michaeldwan/things/internal/view"
 )
 
 type TreeCmd struct {
@@ -43,38 +42,43 @@ func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
-	node, err := buildTree(conn, root, 0, c.Depth, sel)
+	// view.Subtree owns the assembly (the depth-capped child_of walk + the
+	// effective-status derivation); the CLI projects each node from its db.Thing
+	// in renderTree.
+	forest, err := view.Subtree(conn, root, c.Depth)
+	if err != nil {
+		return err
+	}
+	node, err := renderTree(forest, 0, sel)
 	if err != nil {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(orderize(node))
 }
 
-// buildTree walks `child_of` downward from t, projecting each node through
-// sel. children are emitted as an empty array when no children exist (or when
-// the depth cap is hit), to keep the field's presence stable for consumers.
+// renderTree projects a composed forest node and its subtree into the tree's
+// output map, narrowing each node through sel. children is always emitted (an
+// empty array at the leaves and at the depth-cap boundary view.Subtree pruned),
+// to keep the field's presence stable — it is structural, not a projectable
+// field, so sel narrows what each node shows, never whether the tree recurses.
 //
-// children is structural, not a projectable field: sel narrows what each node
-// shows, never whether the tree recurses. The subtree is always walked and
-// attached, regardless of sel.
-func buildTree(conn *sqlite.Conn, t db.Thing, depth, maxDepth int, sel fieldselect.Selector) (map[string]any, error) {
-	m, err := toJSONMap(t)
+// view.Subtree derives effective_status onto every node's Thing for the web
+// forest, but the tree has only ever shown it on the root (children load via
+// db.GetChildren, which leaves it unset). Descendants drop it here to hold that
+// contract byte-for-byte, including under --fields all, which skips projection.
+func renderTree(n *view.ForestNode, depth int, sel fieldselect.Selector) (map[string]any, error) {
+	m, err := fieldselect.ToMap(n.Thing)
 	if err != nil {
 		return nil, err
 	}
 	node := sel.Project(m)
+	if depth > 0 {
+		delete(node, "effective_status")
+	}
 
-	if maxDepth > 0 && depth >= maxDepth {
-		node["children"] = []map[string]any{}
-		return node, nil
-	}
-	children, err := db.GetChildren(conn, t.ID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]map[string]any, 0, len(children))
-	for _, child := range children {
-		sub, err := buildTree(conn, child, depth+1, maxDepth, sel)
+	out := make([]map[string]any, 0, len(n.Children))
+	for _, child := range n.Children {
+		sub, err := renderTree(child, depth+1, sel)
 		if err != nil {
 			return nil, err
 		}

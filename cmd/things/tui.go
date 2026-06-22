@@ -23,7 +23,7 @@ func (c *TuiCmd) Run(ctx context.Context, database *db.DB) error {
 		return nil
 	}
 	// Resolve the project for the header's context label only. The TUI view is
-	// unscoped (LoadForest loads every project), so an unresolved project is not
+	// unscoped (view.Forest loads every project), so an unresolved project is not
 	// fatal here — the header just omits the label and shows the all-projects
 	// scope.
 	var scopeLabel string

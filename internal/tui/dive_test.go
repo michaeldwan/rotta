@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/view"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,7 @@ func diveModel(t *testing.T) Model {
 	m := New(context.TODO(), nil, "proj")
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 60})
 	m = updated.(Model)
-	m.tree.SetForest([]*db.TreeNode{{Thing: db.Thing{ID: "subj", Title: "Subject", Status: "active"}}})
+	m.tree.SetForest([]*view.ForestNode{{Thing: db.Thing{ID: "subj", Title: "Subject", Status: "active"}}})
 	m.selID = "subj"
 	m.detailID = "subj"
 	m.detail.SetData(detailData{thing: edgesThing("short body\n")})
@@ -198,7 +199,7 @@ func TestPollDoesNotClobberDive(t *testing.T) {
 
 	// A poll picks up new data. SetForest puts the cursor back on "subj".
 	updated, cmd := m.Update(dataMsg{
-		forest:    []*db.TreeNode{{Thing: db.Thing{ID: "subj", Title: "Subject", Status: "active"}}},
+		forest:    []*view.ForestNode{{Thing: db.Thing{ID: "subj", Title: "Subject", Status: "active"}}},
 		watermark: 2,
 	})
 	m = updated.(Model)

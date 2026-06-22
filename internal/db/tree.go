@@ -6,59 +6,6 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-// TreeNode is a thing plus its ordered child_of subtree. Returned by
-// LoadForest for consumers that need to render the full hierarchy in one go.
-type TreeNode struct {
-	Thing    Thing       `json:"thing"`
-	Children []*TreeNode `json:"children,omitempty"`
-}
-
-// LoadForest returns the full forest of things rooted at ListRootThings,
-// with each node's child_of subtree resolved via GetChildren. Suitable for
-// TUI-style rendering where the whole hierarchy is needed up front.
-//
-// scopes is the project filter, the same []string shape ListThings.Scope and
-// ListReadyParams.Projects take: when non-empty, only roots whose scope facet
-// contains one of the values are returned (each root's whole subtree comes with
-// it — scope gates at the root, not per descendant, so a project's tree stays
-// intact). nil/empty loads every project.
-func LoadForest(conn *sqlite.Conn, scopes []string) ([]*TreeNode, error) {
-	roots, err := ListRootThings(conn, scopes)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*TreeNode, len(roots))
-	for i := range roots {
-		node, err := loadSubtree(conn, roots[i])
-		if err != nil {
-			return nil, err
-		}
-		out[i] = node
-	}
-	return out, nil
-}
-
-func loadSubtree(conn *sqlite.Conn, t Thing) (*TreeNode, error) {
-	// ListRootThings (for roots) and GetChildren (for descendants) both attach
-	// incoming edges with neighbor status, which is everything
-	// derivationFromEdges needs. Deriving here keeps the forest self-describing
-	// without a per-node round-trip.
-	t.EffectiveStatus = deriveEffectiveStatus(t, derivationFromEdges(t))
-	node := &TreeNode{Thing: t}
-	children, err := GetChildren(conn, t.ID)
-	if err != nil {
-		return nil, err
-	}
-	for i := range children {
-		child, err := loadSubtree(conn, children[i])
-		if err != nil {
-			return nil, err
-		}
-		node.Children = append(node.Children, child)
-	}
-	return node, nil
-}
-
 // ListRootThings returns things with no `child_of` parent — the roots of the
 // forest. Ordered by priority descending (critical > high > medium > low >
 // unset), then by `seq` ascending (missing seq sorts last), then by created_at

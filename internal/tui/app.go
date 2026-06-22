@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/view"
 )
 
 // pollInterval is how often the data poll checks the change-detection watermark,
@@ -43,7 +44,7 @@ type tickMsg struct{}
 type redrawMsg struct{}
 
 type dataMsg struct {
-	forest    []*db.TreeNode
+	forest    []*view.ForestNode
 	watermark int64
 }
 
@@ -91,7 +92,7 @@ type Model struct {
 	// current subject + scroll; Esc pops back to it. Empty stack means the pane
 	// tracks the tree selection; a non-empty stack means a dive is active.
 	diveStack []diveFrame
-	forest    []*db.TreeNode
+	forest    []*view.ForestNode
 	err       error
 	styles    Styles
 	keys      KeyMap
@@ -99,7 +100,7 @@ type Model struct {
 	// startup; Enter/Tab move it to focusDetail, Esc/Tab return it to focusTree.
 	focus focusTarget
 	// scopeLabel is the project the CLI resolves from cwd/config/git remote,
-	// shown in the header as context. It does not filter the view — LoadForest
+	// shown in the header as context. It does not filter the view — view.Forest
 	// loads every project — so the header labels the in-view scope separately.
 	scopeLabel string
 	// showHelp toggles the `?` key-help overlay, scoped to the focused pane.
@@ -147,7 +148,7 @@ func redrawCmd() tea.Cmd {
 func (m Model) refresh() tea.Cmd {
 	// The closure captures m.watermark by value, so two ticks ~500ms apart can
 	// both load before the first dataMsg is applied. That's harmless: dataMsg
-	// handling is idempotent (SetForest re-selects by ID) and LoadForest returns
+	// handling is idempotent (SetForest re-selects by ID) and view.Forest returns
 	// the whole current forest, so an out-of-order landing can't show stale data.
 	return func() tea.Msg {
 		wm, err := m.database.DataVersion(m.ctx)
@@ -163,7 +164,7 @@ func (m Model) refresh() tea.Cmd {
 		}
 		defer m.database.Put(conn)
 
-		forest, err := db.LoadForest(conn, nil)
+		forest, err := view.Forest(conn, nil)
 		if err != nil {
 			return errMsg{fmt.Errorf("refresh: %w", err)}
 		}
@@ -397,10 +398,8 @@ func (m Model) toggleFocus() focusTarget {
 	return focusTree
 }
 
-// loadDetail assembles the full detail view for the given ID off the main
-// goroutine; result arrives as a detailMsg. It mirrors view.Compose —
-// GetThing, GetOwnComments, GetAncestorComments, WalkPlanAncestors — so the
-// pane is a view atop `things show`. The child
+// loadDetail composes the full detail view for the given ID off the main
+// goroutine via view.Compose, so the pane is a view atop `things show`. The child
 // progress rollup is read from the tree here (on the main goroutine) and carried
 // into the async fetch, reusing the count the tree already computed.
 func (m Model) loadDetail(id string) tea.Cmd {
@@ -437,42 +436,29 @@ func (m Model) loadDetailRestoring(id string, restoreOffset *int) tea.Cmd {
 			}
 			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
 		}
-		plans, err := db.WalkPlanAncestors(conn, id)
-		if err != nil {
-			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
-		}
-		ownComments, err := db.GetOwnComments(conn, id)
-		if err != nil {
-			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
-		}
-		ancestorComments, err := db.GetAncestorComments(conn, id)
+		detail, err := view.Compose(conn, &thing)
 		if err != nil {
 			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}
 		}
 
 		data := detailData{
-			thing:       thing,
+			thing:       *detail.Thing,
 			doneDesc:    done,
 			totalDesc:   total,
 			hasChildren: hasChildren,
 		}
-		for _, c := range ownComments {
+		for _, c := range detail.Comments {
 			data.comments = append(data.comments, commentItem{
 				ID: c.ID, Body: c.Body,
 				CreatedAt: c.CreatedAt, CreatedBy: c.CreatedBy, Session: c.Session,
 			})
 		}
-		// Ancestor plan bodies first (the inherited framing), then ancestor
-		// comments — same ordering view.Compose uses for inherited_context.
-		for _, pl := range plans {
+		// view.Compose orders inherited_context as ancestor plan bodies first (the
+		// inherited framing), then ancestor comments; the pane renders that order.
+		for _, e := range detail.InheritedContext {
 			data.inherited = append(data.inherited, inheritedItem{
-				ID: pl.ID, Title: pl.Title, Body: pl.Body,
-			})
-		}
-		for _, c := range ancestorComments {
-			data.inherited = append(data.inherited, inheritedItem{
-				ID: c.ID, Title: c.Title, Body: c.Body, Kind: "comment",
-				CreatedAt: c.CreatedAt, CreatedBy: c.CreatedBy, Session: c.Session,
+				ID: e.ID, Title: e.Title, Body: e.Body, Kind: e.Kind,
+				CreatedAt: e.CreatedAt, CreatedBy: e.CreatedBy, Session: e.Session,
 			})
 		}
 		return detailMsg{id: id, data: data, restoreOffset: restoreOffset}

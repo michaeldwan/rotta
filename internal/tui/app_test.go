@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/view"
 )
 
 // newSizedModel returns a Model laid out at the given window size, with a small
@@ -20,7 +21,7 @@ func newSizedModel(t *testing.T, w, h int, scopeLabel string) Model {
 	m := New(context.TODO(), nil, scopeLabel)
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	m = updated.(Model)
-	m.tree.SetForest([]*db.TreeNode{
+	m.tree.SetForest([]*view.ForestNode{
 		{Thing: db.Thing{ID: "a", Title: "Alpha", Status: "active"}},
 		{Thing: db.Thing{ID: "b", Title: "Beta", Status: "done"}},
 	})
@@ -37,7 +38,7 @@ func TestRedrawMsgRearmsItsTick(t *testing.T) {
 
 // The watermark gate is the point of the poll: when data_version hasn't advanced
 // since the last load, refresh must short-circuit to nil — no conn, no
-// LoadForest, no dataMsg. Seed the model's watermark to the live value and assert
+// view.Forest, no dataMsg. Seed the model's watermark to the live value and assert
 // the poll is a no-op.
 func TestRefreshSkipsLoadWhenWatermarkUnchanged(t *testing.T) {
 	database, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
@@ -51,6 +52,48 @@ func TestRefreshSkipsLoadWhenWatermarkUnchanged(t *testing.T) {
 	m.watermark = wm // as if we already loaded at the current version
 
 	assert.Nil(t, m.refresh()(), "unchanged watermark must not reload")
+}
+
+// loadDetail composes the pane's data via view.Compose; this drives that command
+// against a real DB and asserts the mapping into detailData — own comment surfaced
+// as a comment, ancestor body and ancestor comment surfaced as inherited context
+// with the body carrying no Kind and the note marked "comment". This is the one
+// behavioral seam the view-layer migration changed (Kind now threads from the
+// composed entry instead of being hard-coded per db query).
+func TestLoadDetailMapsComposedView(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	require.NoError(t, err, "Open")
+	t.Cleanup(func() { database.Close() })
+	ctx := context.Background()
+	conn, err := database.Conn(ctx)
+	require.NoError(t, err, "Conn")
+
+	plan, err := db.CreateThing(conn, db.CreateParams{Title: "plan", Body: "the plan body"})
+	require.NoError(t, err, "create plan")
+	leaf, err := db.CreateThing(conn, db.CreateParams{Title: "leaf"})
+	require.NoError(t, err, "create leaf")
+	_, err = db.CreateEdge(conn, leaf.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
+	require.NoError(t, err, "link child_of")
+	_, err = db.CreateComment(conn, db.CreateCommentParams{Body: "leaf note"}, []string{leaf.ID})
+	require.NoError(t, err, "leaf comment")
+	_, err = db.CreateComment(conn, db.CreateCommentParams{Body: "plan decision"}, []string{plan.ID})
+	require.NoError(t, err, "plan comment")
+	database.Put(conn)
+
+	m := New(ctx, database, "")
+	msg := m.loadDetail(leaf.ID)()
+	detail, ok := msg.(detailMsg)
+	require.True(t, ok, "loadDetail returns a detailMsg, got %T", msg)
+	require.Equal(t, leaf.ID, detail.id)
+
+	require.Len(t, detail.data.comments, 1, "leaf's own comment")
+	assert.Equal(t, "leaf note", detail.data.comments[0].Body)
+
+	require.Len(t, detail.data.inherited, 2, "ancestor body then ancestor comment")
+	assert.Equal(t, "the plan body", detail.data.inherited[0].Body)
+	assert.Empty(t, detail.data.inherited[0].Kind, "an ancestor body carries no kind")
+	assert.Equal(t, "plan decision", detail.data.inherited[1].Body)
+	assert.Equal(t, "comment", detail.data.inherited[1].Kind, "an ancestor note is marked comment")
 }
 
 func TestViewRendersHeaderWithScopeAndHints(t *testing.T) {
@@ -111,7 +154,7 @@ func TestFocusGatesDirectionalKeys(t *testing.T) {
 	m := newSizedModel(t, 120, 24, "proj")
 	// Replace the forest with two visible (active) rows so j has somewhere to go;
 	// the default helper's second row is done and thus hidden.
-	m.tree.SetForest([]*db.TreeNode{
+	m.tree.SetForest([]*view.ForestNode{
 		{Thing: db.Thing{ID: "a", Title: "Alpha", Status: "active"}},
 		{Thing: db.Thing{ID: "b", Title: "Beta", Status: "active"}},
 	})
@@ -165,7 +208,7 @@ func TestModelCommitThenNavigateThenEscClears(t *testing.T) {
 	// Enter commits (filter persists, focus on tree), j navigates the matches, and
 	// Esc clears back to the default list since no other nav layer is active.
 	m := newSizedModel(t, 120, 24, "proj")
-	m.tree.SetForest([]*db.TreeNode{
+	m.tree.SetForest([]*view.ForestNode{
 		{Thing: db.Thing{ID: "a", Title: "alpha one", Status: "active"}},
 		{Thing: db.Thing{ID: "b", Title: "alpha two", Status: "active"}},
 		{Thing: db.Thing{ID: "c", Title: "bravo", Status: "active"}},
@@ -194,7 +237,7 @@ func TestModelCommitThenNavigateThenEscClears(t *testing.T) {
 
 func TestViewShowsPersistentFilterIndicatorAfterCommit(t *testing.T) {
 	m := newSizedModel(t, 220, 24, "proj")
-	m.tree.SetForest([]*db.TreeNode{
+	m.tree.SetForest([]*view.ForestNode{
 		{Thing: db.Thing{ID: "a", Title: "alpha", Status: "active"}},
 		{Thing: db.Thing{ID: "b", Title: "bravo", Status: "active"}},
 	})

@@ -39,7 +39,7 @@ func (c *ShowCmd) Run(ctx context.Context, database *db.DB) error {
 	if err != nil {
 		return err
 	}
-	m, err := toJSONMap(detail)
+	m, err := fieldselect.ToMap(detail)
 	if err != nil {
 		return err
 	}

@@ -125,6 +125,34 @@ func TestAllowSetWith(t *testing.T) {
 	assert.False(t, base.Top["unblocks"], "With mutated base AllowSet")
 }
 
+func TestToMap(t *testing.T) {
+	type row struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+		Empty string `json:"empty,omitempty"`
+	}
+	m, err := ToMap(row{ID: "a", Title: "t"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"id": "a", "title": "t"}, m)
+}
+
+func TestKeyOrderMarshalsRankedFirstThenAlphabetical(t *testing.T) {
+	ko := NewKeyOrder([]string{"id", "title", "status"})
+	// zzz and body are unranked, so they sort alphabetically after the ranked keys.
+	v := map[string]any{
+		"status": "ready", "zzz": 1, "id": "x", "body": "b", "title": "t",
+		"children": []map[string]any{{"zzz": 1, "id": "child"}},
+	}
+	b, err := json.Marshal(ko.Apply(v))
+	require.NoError(t, err)
+	// Ranked keys (id, title, status) lead in rank order; the unranked rest
+	// (body, children, zzz) follow alphabetically — including inside the nested
+	// child node, proving Apply recurses.
+	want := `{"id":"x","title":"t","status":"ready","body":"b","children":[{"id":"child","zzz":1}],"zzz":1}`
+	assert.JSONEq(t, want, string(b))
+	assert.Equal(t, want, string(b), "key order, not just key set")
+}
+
 func mustJSON(s string) map[string]any {
 	var out map[string]any
 	if err := json.Unmarshal([]byte(s), &out); err != nil {

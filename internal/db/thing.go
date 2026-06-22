@@ -701,7 +701,7 @@ func hydrateThing(conn *sqlite.Conn, thing Thing) (Thing, error) {
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
-	thing.EffectiveStatus = deriveEffectiveStatus(thing, derivationFromEdges(thing))
+	thing.EffectiveStatus = DeriveEffectiveStatusFromEdges(thing)
 	return thing, nil
 }
 

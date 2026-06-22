@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/view"
 )
 
 const indentPerLevel = 4
@@ -44,7 +45,7 @@ type treeRow struct {
 // view survives data refreshes; selection is also tracked by ID for the
 // same reason.
 type TreePanel struct {
-	forest    []*db.TreeNode
+	forest    []*view.ForestNode
 	rows      []treeRow
 	collapsed map[string]bool
 	cursorID  string
@@ -85,7 +86,7 @@ func (p *TreePanel) SetSize(width, height int) {
 
 // SetForest replaces the underlying data. Selection (by ID) is preserved if
 // still present; otherwise it falls back to the first row.
-func (p *TreePanel) SetForest(forest []*db.TreeNode) {
+func (p *TreePanel) SetForest(forest []*view.ForestNode) {
 	p.forest = forest
 	p.rebuild()
 	p.snapCursorToVisible()
@@ -286,7 +287,7 @@ func (p *TreePanel) rebuild() {
 	// work floats up with its group intact, then flatten the visible rows. The
 	// find-visibility map is built only when a query is active; with no query
 	// every node is visible and appendNode short-circuits the lookup.
-	var visible map[*db.TreeNode]bool
+	var visible map[*view.ForestNode]bool
 	if p.query != "" {
 		visible = p.computeVisibleMap(p.forest)
 	}
@@ -321,14 +322,14 @@ func (p *TreePanel) computeFreshnessSpan() {
 
 // computeVisibleMap walks the forest once and records, per node, whether its
 // own title matches the find query or any descendant does — making appendNode's
-// visibility check constant time instead of O(N²). It keys on *db.TreeNode, not
+// visibility check constant time instead of O(N²). It keys on *view.ForestNode, not
 // Thing.ID: the forest is a DAG flattened to a tree, so one thing can appear at
 // several positions with its own node, and each occurrence's match state must
 // stay independent.
-func (p *TreePanel) computeVisibleMap(nodes []*db.TreeNode) map[*db.TreeNode]bool {
-	visible := make(map[*db.TreeNode]bool)
-	var walk func(*db.TreeNode)
-	walk = func(n *db.TreeNode) {
+func (p *TreePanel) computeVisibleMap(nodes []*view.ForestNode) map[*view.ForestNode]bool {
+	visible := make(map[*view.ForestNode]bool)
+	var walk func(*view.ForestNode)
+	walk = func(n *view.ForestNode) {
 		matches := p.nodeMatches(n)
 		for _, c := range n.Children {
 			walk(c)
@@ -355,7 +356,7 @@ func (p *TreePanel) computeVisibleMap(nodes []*db.TreeNode) map[*db.TreeNode]boo
 // subtree is suppressed; otherwise only the find query gates rows. The rollup
 // counts every child_of descendant regardless of the filter, so "N/M done" is
 // unaffected by what's hidden.
-func (p *TreePanel) appendNode(n *db.TreeNode, depth int, rootHidden bool, visibleMap map[*db.TreeNode]bool) (done, total int, lastTouchedMS int64) {
+func (p *TreePanel) appendNode(n *view.ForestNode, depth int, rootHidden bool, visibleMap map[*view.ForestNode]bool) (done, total int, lastTouchedMS int64) {
 	hasChildren := len(n.Children) > 0
 	expanded := hasChildren && !p.collapsed[n.Thing.ID]
 	// A nil visibleMap means no active query: every node is visible.
@@ -409,7 +410,7 @@ func (p *TreePanel) appendNode(n *db.TreeNode, depth int, rootHidden bool, visib
 // nodeMatches reports whether n's title fuzzy-matches the find query, ignoring
 // descendants. An empty query matches every title. Status is not consulted: the
 // done/canceled filter is a root-only gate handled in appendNode.
-func (p *TreePanel) nodeMatches(n *db.TreeNode) bool {
+func (p *TreePanel) nodeMatches(n *view.ForestNode) bool {
 	return fuzzyMatch(p.query, n.Thing.Title)
 }
 
@@ -444,7 +445,7 @@ func actionabilityRank(t db.Thing) int {
 // expressed as the minimum actionabilityRank over the node and all its child_of
 // descendants. Results are memoized so sorting does not re-walk subtrees on
 // every comparison.
-func cachedSubtreeRank(n *db.TreeNode, memo map[*db.TreeNode]int) int {
+func cachedSubtreeRank(n *view.ForestNode, memo map[*view.ForestNode]int) int {
 	if r, ok := memo[n]; ok {
 		return r
 	}
@@ -460,11 +461,11 @@ func cachedSubtreeRank(n *db.TreeNode, memo map[*db.TreeNode]int) int {
 // subtree-max-actionability bucket, then today's priority desc, seq asc,
 // created_at asc. It returns a new slice so the underlying forest order (and
 // the rollup traversal, which walks the original children) is left untouched.
-func sortNodes(nodes []*db.TreeNode) []*db.TreeNode {
-	out := make([]*db.TreeNode, len(nodes))
+func sortNodes(nodes []*view.ForestNode) []*view.ForestNode {
+	out := make([]*view.ForestNode, len(nodes))
 	copy(out, nodes)
-	memo := make(map[*db.TreeNode]int)
-	slices.SortStableFunc(out, func(a, b *db.TreeNode) int {
+	memo := make(map[*view.ForestNode]int)
+	slices.SortStableFunc(out, func(a, b *view.ForestNode) int {
 		return cmp.Or(
 			cmp.Compare(cachedSubtreeRank(a, memo), cachedSubtreeRank(b, memo)),
 			cmp.Compare(priorityRank(a.Thing), priorityRank(b.Thing)),
@@ -511,7 +512,7 @@ func seqRank(t db.Thing) int {
 // including n itself — without appending rows. appendNode handles the expanded
 // case inline so it visits each node only once; both paths fold the same three
 // values so the rollup and freshness glyph agree regardless of expand state.
-func subtreeProgress(n *db.TreeNode) (done, total int, lastTouchedMS int64) {
+func subtreeProgress(n *view.ForestNode) (done, total int, lastTouchedMS int64) {
 	lastTouchedMS = touchedMS(n.Thing)
 	for _, c := range n.Children {
 		total++

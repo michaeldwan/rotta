@@ -7,7 +7,7 @@ import (
 )
 
 // allProjectsScope is the scope label shown when the view is not filtered to a
-// single project. LoadForest loads every project's things, so this is the
+// single project. view.Forest loads every project's things, so this is the
 // honest default — the header must not claim a single-project scope the data
 // doesn't reflect.
 const allProjectsScope = "all projects"
@@ -17,7 +17,7 @@ const allProjectsScope = "all projects"
 // global, always-visible state, replacing the old bottom status bar.
 //
 // scopeLabel is the project the CLI would resolve from cwd/config/git remote;
-// it's shown as context. The view itself is all projects (LoadForest is
+// it's shown as context. The view itself is all projects (view.Forest is
 // unscoped), so the scope segment always reads "all projects" — the project is
 // labeled as where you are, not as a filter that's applied.
 // finding reveals the filter input on the line (k9s-style); findView is its

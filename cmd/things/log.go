@@ -70,7 +70,7 @@ func (c *LogCmd) Run(ctx context.Context, database *db.DB) error {
 
 	enc := json.NewEncoder(os.Stdout)
 	for i := range entries {
-		m, err := toJSONMap(entries[i])
+		m, err := fieldselect.ToMap(entries[i])
 		if err != nil {
 			return err
 		}

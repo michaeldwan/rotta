@@ -79,6 +79,14 @@ func deriveEffectiveStatus(t Thing, d derivation) EffectiveStatus {
 	return EffectiveStatus(t.Status)
 }
 
+// DeriveEffectiveStatusFromEdges derives a thing's effective status from its
+// already-loaded incoming edges, with no SQL round-trip. The thing must arrive
+// hydrated (edges attached), as the list/children/by-prefix paths return it.
+// Forest/tree assembly uses this to make each node self-describing.
+func DeriveEffectiveStatusFromEdges(t Thing) EffectiveStatus {
+	return deriveEffectiveStatus(t, derivationFromEdges(t))
+}
+
 // derivationFromEdges computes the derivation signals from a thing's
 // already-loaded incoming edges, avoiding a second SQL round-trip. Used by the
 // single-thing paths (GetThing / GetThingByPrefix) after loadEdges.

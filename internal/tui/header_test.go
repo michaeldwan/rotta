@@ -22,7 +22,7 @@ func TestHeaderShowsResolvedProjectAndScope(t *testing.T) {
 	assert.Contains(t, got, "project: github.com/michaeldwan/things",
 		"resolved project labeled as context")
 	assert.Contains(t, got, "scope: all projects",
-		"scope shown honestly as all projects, since LoadForest is unscoped")
+		"scope shown honestly as all projects, since view.Forest is unscoped")
 }
 
 func TestHeaderShowsScopeWhenNoProjectResolves(t *testing.T) {

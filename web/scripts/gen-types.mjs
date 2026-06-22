@@ -2,8 +2,9 @@
 // and the Go output shape share one contract source. We pull the `show` command's
 // OUTPUT schema (the full thing shape: every column, edges, effective_status) and
 // compile it to TypeScript. TreeNode/Forest — the {thing, children} wrapper the
-// /api/forest endpoint returns (db.TreeNode) — and StatusConflict are hand-written
-// below because they are HTTP-envelope shapes, not `things schema` payloads.
+// /api/forest endpoint returns (view.ForestNode) — and StatusConflict
+// are hand-written below because they are HTTP-envelope shapes, not `things schema`
+// payloads.
 //
 // `things schema` is static (it reads no DB), but THINGS_DB is set to a throwaway
 // path regardless so this never touches the live store.
@@ -56,8 +57,9 @@ const thingTs = await compile(showSchema, "Thing", {
 });
 
 const handWritten = `
-/** One forest node: a thing plus its child_of subtree. Mirrors db.TreeNode
- * — the shape GET /api/forest returns. */
+/** One forest node: a thing and its child_of subtree. Mirrors view.ForestNode —
+ * the shape GET /api/forest returns. The "N/M done" rollup is folded client-side
+ * (see forest.ts subtreeProgress), so it isn't carried on the wire. */
 export interface TreeNode {
   thing: Thing;
   children?: TreeNode[];

@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/fieldselect"
 )
 
 type ReadyCmd struct {
@@ -47,7 +48,7 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 
 	enc := json.NewEncoder(os.Stdout)
 	for i := range candidates {
-		m, err := toJSONMap(candidates[i])
+		m, err := fieldselect.ToMap(candidates[i])
 		if err != nil {
 			return err
 		}

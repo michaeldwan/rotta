@@ -13,6 +13,8 @@
 package fieldselect
 
 import (
+	"bytes"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -154,4 +156,115 @@ func (a AllowSet) permits(path []string) bool {
 		}
 	}
 	return false
+}
+
+// ToMap round-trips v through JSON into a generic map so Project can narrow it
+// without coupling to v's concrete type. Cost: one marshal + unmarshal per row.
+func ToMap(v any) (map[string]any, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// KeyOrder fixes the top-level key order on projected output, so the leading
+// keys an agent scans (id/title/...) land first in the emitted JSON. Keys not
+// in the order sort alphabetically after the ranked ones. Construct it once
+// with NewKeyOrder from a domain key list; it is read-only and safe to share.
+type KeyOrder struct {
+	rank map[string]int
+}
+
+// NewKeyOrder builds a KeyOrder ranking keys by their position in order.
+func NewKeyOrder(order []string) KeyOrder {
+	rank := make(map[string]int, len(order))
+	for i, k := range order {
+		rank[k] = i
+	}
+	return KeyOrder{rank: rank}
+}
+
+// Apply walks v and rewraps every map[string]any as an orderedMap bound to this
+// KeyOrder, so nested nodes (tree children, detail siblings) also marshal in
+// canonical order.
+func (ko KeyOrder) Apply(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := &orderedMap{order: ko, m: make(map[string]any, len(x))}
+		for k, vv := range x {
+			out.m[k] = ko.Apply(vv)
+		}
+		return out
+	case []map[string]any:
+		out := make([]any, len(x))
+		for i, m := range x {
+			out[i] = ko.Apply(m)
+		}
+		return out
+	case []any:
+		for i, e := range x {
+			x[i] = ko.Apply(e)
+		}
+		return x
+	default:
+		return v
+	}
+}
+
+// orderedMap is a map[string]any that marshals its keys in its KeyOrder's rank.
+type orderedMap struct {
+	m     map[string]any
+	order KeyOrder
+}
+
+func (om *orderedMap) MarshalJSON() ([]byte, error) {
+	rank := om.order.rank
+	ranked := make([]string, 0, len(om.m))
+	rest := make([]string, 0, len(om.m))
+	for k := range om.m {
+		if _, ok := rank[k]; ok {
+			ranked = append(ranked, k)
+		} else {
+			rest = append(rest, k)
+		}
+	}
+	slices.SortFunc(ranked, func(a, b string) int { return rank[a] - rank[b] })
+	slices.Sort(rest)
+
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	write := func(i int, k string) error {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		kb, err := json.Marshal(k)
+		if err != nil {
+			return err
+		}
+		buf.Write(kb)
+		buf.WriteByte(':')
+		vb, err := json.Marshal(om.m[k])
+		if err != nil {
+			return err
+		}
+		buf.Write(vb)
+		return nil
+	}
+	for i, k := range ranked {
+		if err := write(i, k); err != nil {
+			return nil, err
+		}
+	}
+	for i, k := range rest {
+		if err := write(len(ranked)+i, k); err != nil {
+			return nil, err
+		}
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
 }

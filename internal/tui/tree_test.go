@@ -11,16 +11,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/view"
 )
 
-func mkNode(id, title string, children ...*db.TreeNode) *db.TreeNode {
-	return &db.TreeNode{
+func mkNode(id, title string, children ...*view.ForestNode) *view.ForestNode {
+	return &view.ForestNode{
 		Thing:    db.Thing{ID: id, Title: title, Status: "observed"},
 		Children: children,
 	}
 }
 
-func newTree(t *testing.T, forest []*db.TreeNode) TreePanel {
+func newTree(t *testing.T, forest []*view.ForestNode) TreePanel {
 	t.Helper()
 	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
 	p.SetSize(80, 100)
@@ -43,7 +44,7 @@ func keypress(s string) tea.KeyMsg {
 }
 
 func TestTreeFlattenSimple(t *testing.T) {
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "A",
 			mkNode("a1", "A1"),
 			mkNode("a2", "A2"),
@@ -59,7 +60,7 @@ func TestTreeFlattenSimple(t *testing.T) {
 }
 
 func TestTreeCursorMovement(t *testing.T) {
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "A"),
 		mkNode("b", "B"),
 		mkNode("c", "C"),
@@ -76,7 +77,7 @@ func TestTreeCursorMovement(t *testing.T) {
 }
 
 func TestTreeExpandCollapse(t *testing.T) {
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "A",
 			mkNode("a1", "A1"),
 		),
@@ -92,7 +93,7 @@ func TestTreeExpandCollapse(t *testing.T) {
 }
 
 func TestTreeHAscendsToParent(t *testing.T) {
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "A",
 			mkNode("a1", "A1"),
 		),
@@ -105,7 +106,7 @@ func TestTreeHAscendsToParent(t *testing.T) {
 }
 
 func TestTreePreservesSelectionAcrossRefresh(t *testing.T) {
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "A"), mkNode("b", "B"),
 	}
 	p := newTree(t, forest)
@@ -115,7 +116,7 @@ func TestTreePreservesSelectionAcrossRefresh(t *testing.T) {
 	p.SetForest(forest)
 	assert.Equal(t, "b", p.SelectedID(), "selection lost across refresh")
 	// Now refresh with b removed; selection should fall back to a.
-	p.SetForest([]*db.TreeNode{mkNode("a", "A")})
+	p.SetForest([]*view.ForestNode{mkNode("a", "A")})
 	assert.Equal(t, "a", p.SelectedID(), "after deletion of selected")
 }
 
@@ -138,7 +139,7 @@ func TestTreeRowRendersEffectiveStatusWord(t *testing.T) {
 	node := mkNode("a", "Title A")
 	node.Thing.Status = "planned"
 	node.Thing.EffectiveStatus = "ready"
-	p := newTree(t, []*db.TreeNode{node})
+	p := newTree(t, []*view.ForestNode{node})
 	row := stripANSI(p.renderRow(p.rows[0]))
 	assert.Contains(t, row, "ready", "effective_status word")
 	assert.NotContains(t, row, "planned", "raw status must not appear")
@@ -147,7 +148,7 @@ func TestTreeRowRendersEffectiveStatusWord(t *testing.T) {
 func TestTreeRowDropsID(t *testing.T) {
 	node := mkNode("01krpyt5krzd7fmzg0fmgpqt6p", "Title A")
 	node.Thing.EffectiveStatus = "ready"
-	p := newTree(t, []*db.TreeNode{node})
+	p := newTree(t, []*view.ForestNode{node})
 	row := stripANSI(p.renderRow(p.rows[0]))
 	assert.NotContains(t, row, "01krpyt5kr", "ID prefix must not appear in the row")
 }
@@ -155,7 +156,7 @@ func TestTreeRowDropsID(t *testing.T) {
 func TestTreeRowFacetsDimWhenUnset(t *testing.T) {
 	node := mkNode("a", "Title A")
 	node.Thing.EffectiveStatus = "ready"
-	p := newTree(t, []*db.TreeNode{node})
+	p := newTree(t, []*view.ForestNode{node})
 	row := stripANSI(p.renderRow(p.rows[0]))
 	// Unset priority and area each render as a placeholder em dash.
 	assert.Equal(t, 2, strings.Count(row, "—"), "unset priority + area render as —; row=%q", row)
@@ -174,7 +175,7 @@ func TestTreeRowPriorityRendersAsGlyph(t *testing.T) {
 		node.Thing.Properties = map[string]json.RawMessage{
 			"priority": json.RawMessage(`"` + word + `"`),
 		}
-		p := newTree(t, []*db.TreeNode{node})
+		p := newTree(t, []*view.ForestNode{node})
 		row := stripANSI(p.renderRow(p.rows[0]))
 		assert.Contains(t, row, glyph, "%s renders as %s; row=%q", word, glyph, row)
 		assert.NotContains(t, row, word, "the priority word must not appear; row=%q", row)
@@ -190,7 +191,7 @@ func TestTreeRowUnknownPriorityPassesThrough(t *testing.T) {
 	node.Thing.Properties = map[string]json.RawMessage{
 		"priority": json.RawMessage(`"xx"`),
 	}
-	p := newTree(t, []*db.TreeNode{node})
+	p := newTree(t, []*view.ForestNode{node})
 	row := stripANSI(p.renderRow(p.rows[0]))
 	assert.Contains(t, row, "xx", "unknown priority passes through; row=%q", row)
 }
@@ -200,7 +201,7 @@ func TestTreeRowsAreColumnAligned(t *testing.T) {
 	short.Thing.EffectiveStatus = "ready"
 	long := mkNode("b", strings.Repeat("X", 40))
 	long.Thing.EffectiveStatus = "blocked"
-	p := newTree(t, []*db.TreeNode{short, long})
+	p := newTree(t, []*view.ForestNode{short, long})
 	// The PRIORITY/AREA right rail must start at the same column on every row,
 	// regardless of title width. Locate the em-dash facet column.
 	col := func(r treeRow) int {
@@ -217,7 +218,7 @@ func TestTreeRowStaysSingleLine(t *testing.T) {
 	node.Thing.Properties = map[string]json.RawMessage{"area": json.RawMessage(`"infrastructure-platform"`)}
 	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
 	p.SetSize(60, 100)
-	p.SetForest([]*db.TreeNode{node})
+	p.SetForest([]*view.ForestNode{node})
 	row := p.renderRow(p.rows[0])
 	assert.NotContains(t, row, "\n", "row must be a single physical line; got %q", row)
 }
@@ -229,7 +230,7 @@ func TestTreeRowClipsToPanelWidth(t *testing.T) {
 	node.Thing.EffectiveStatus = "blocked"
 	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
 	p.SetSize(20, 100) // 20 < statusColWidth+priorityColWidth+areaColWidth+gaps
-	p.SetForest([]*db.TreeNode{node})
+	p.SetForest([]*view.ForestNode{node})
 	row := p.renderRow(p.rows[0])
 	assert.LessOrEqual(t, lipgloss.Width(row), 20, "row display width must not exceed panel width")
 }
@@ -243,7 +244,7 @@ func TestTreePlanRowShowsProgressRollup(t *testing.T) {
 	c3 := mkNode("c3", "C3")
 	c3.Thing.Status = "planned"
 	parent := mkNode("p", "Plan", c1, c2, c3)
-	p := newTree(t, []*db.TreeNode{parent})
+	p := newTree(t, []*view.ForestNode{parent})
 	require.Equal(t, "p", p.rows[0].thing.ID, "first row is the plan")
 	row := stripANSI(p.renderRow(p.rows[0]))
 	assert.Contains(t, row, "2/3 done", "plan progress rollup; row=%q", row)
@@ -258,7 +259,7 @@ func TestTreeRollupCountsNestedDescendants(t *testing.T) {
 	gc.Thing.Status = "done"
 	mid := mkNode("mid", "Mid", gc)
 	root := mkNode("root", "Root", mid)
-	p := newTree(t, []*db.TreeNode{root})
+	p := newTree(t, []*view.ForestNode{root})
 	assert.Equal(t, 1, p.rows[0].doneDesc, "done descendants (nested)")
 	assert.Equal(t, 2, p.rows[0].totalDesc, "total descendants (mid + gc)")
 }
@@ -275,7 +276,7 @@ func TestTreeRollupCountsHiddenDescendantsWhenCollapsed(t *testing.T) {
 	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
 	p.SetSize(80, 100)
 	p.showAll = true
-	p.SetForest([]*db.TreeNode{root})
+	p.SetForest([]*view.ForestNode{root})
 	require.Len(t, p.rows, 3, "expanded: root + mid + gc visible")
 
 	p, _ = p.Update(keypress("h")) // collapse the root plan
@@ -287,7 +288,7 @@ func TestTreeRollupCountsHiddenDescendantsWhenCollapsed(t *testing.T) {
 }
 
 // withStatus sets a node's raw status and returns it, for terser test setup.
-func withStatus(n *db.TreeNode, status db.Status) *db.TreeNode {
+func withStatus(n *view.ForestNode, status db.Status) *view.ForestNode {
 	n.Thing.Status = status
 	return n
 }
@@ -303,7 +304,7 @@ func rowIDs(p TreePanel) []string {
 func TestTreeSortBuckets(t *testing.T) {
 	// active sorts above planned, which sorts above everything else (here:
 	// observed). Source order is deliberately scrambled.
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		withStatus(mkNode("obs", "Obs"), "observed"),
 		withStatus(mkNode("act", "Act"), "active"),
 		withStatus(mkNode("pln", "Pln"), "planned"),
@@ -317,7 +318,7 @@ func TestTreeSortReadyJoinsPlannedBucket(t *testing.T) {
 	// bucket even when its raw status isn't planned.
 	ready := withStatus(mkNode("rdy", "Ready"), "submitted") // raw status is "other"
 	ready.Thing.EffectiveStatus = db.EffectiveStatusReady
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		withStatus(mkNode("obs", "Obs"), "observed"),
 		ready,
 	}
@@ -331,11 +332,11 @@ func TestTreeSortPlanFloatsByActiveChild(t *testing.T) {
 	// (no flattening): the plan row leads, its subtree follows.
 	deepActive := withStatus(mkNode("task", "Task"), "active")
 	mid := withStatus(mkNode("mid", "Mid"), "observed")
-	mid.Children = []*db.TreeNode{deepActive}
+	mid.Children = []*view.ForestNode{deepActive}
 	plan := withStatus(mkNode("plan", "Plan"), "observed")
-	plan.Children = []*db.TreeNode{mid}
+	plan.Children = []*view.ForestNode{mid}
 
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		withStatus(mkNode("solo", "Solo"), "planned"),
 		plan,
 	}
@@ -353,7 +354,7 @@ func TestTreeSortSiblingsWithinBucket(t *testing.T) {
 	hi.Thing.Properties = map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)}
 	lo := withStatus(mkNode("lo", "Lo"), "planned")
 	lo.Thing.Properties = map[string]json.RawMessage{"priority": json.RawMessage(`"low"`)}
-	forest := []*db.TreeNode{lo, hi}
+	forest := []*view.ForestNode{lo, hi}
 	p := newTree(t, forest)
 	assert.Equal(t, []string{"hi", "lo"}, rowIDs(p), "higher priority sorts first within bucket")
 }
@@ -366,7 +367,7 @@ func TestTreeSortSeqTiebreak(t *testing.T) {
 	one := withStatus(mkNode("one", "One"), "planned")
 	one.Thing.Properties = map[string]json.RawMessage{"seq": json.RawMessage(`1`)}
 	noSeq := withStatus(mkNode("none", "None"), "planned")
-	forest := []*db.TreeNode{noSeq, two, one}
+	forest := []*view.ForestNode{noSeq, two, one}
 	p := newTree(t, forest)
 	assert.Equal(t, []string{"one", "two", "none"}, rowIDs(p), "seq asc, missing seq last")
 }
@@ -377,7 +378,7 @@ func TestTreeSortCreatedAtTiebreak(t *testing.T) {
 	late.Thing.CreatedAt = "2026-06-16T00:00:00Z"
 	early := withStatus(mkNode("early", "Early"), "planned")
 	early.Thing.CreatedAt = "2026-06-15T00:00:00Z"
-	forest := []*db.TreeNode{late, early}
+	forest := []*view.ForestNode{late, early}
 	p := newTree(t, forest)
 	assert.Equal(t, []string{"early", "late"}, rowIDs(p), "created_at asc breaks the final tie")
 }
@@ -387,7 +388,7 @@ func TestTreeDefaultHidesTerminalEffectiveStatus(t *testing.T) {
 	// hidden by default — exercises hiddenStatus's effective_status branch.
 	doneEff := withStatus(mkNode("de", "DoneEff"), "submitted")
 	doneEff.Thing.EffectiveStatus = "done"
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		withStatus(mkNode("act", "Act"), "active"),
 		doneEff,
 	}
@@ -396,7 +397,7 @@ func TestTreeDefaultHidesTerminalEffectiveStatus(t *testing.T) {
 }
 
 func TestTreeDefaultHidesDoneAndCanceled(t *testing.T) {
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		withStatus(mkNode("act", "Act"), "active"),
 		withStatus(mkNode("dn", "Done"), "done"),
 		withStatus(mkNode("cn", "Canceled"), "canceled"),
@@ -406,7 +407,7 @@ func TestTreeDefaultHidesDoneAndCanceled(t *testing.T) {
 }
 
 func TestTreeToggleShowsDoneAndCanceled(t *testing.T) {
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		withStatus(mkNode("act", "Act"), "active"),
 		withStatus(mkNode("dn", "Done"), "done"),
 	}
@@ -424,8 +425,8 @@ func TestTreeTerminalRootHiddenUntilToggle(t *testing.T) {
 	// ToggleAll reveals them.
 	child := withStatus(mkNode("kid", "Kid"), "active")
 	plan := withStatus(mkNode("plan", "Plan"), "done")
-	plan.Children = []*db.TreeNode{child}
-	forest := []*db.TreeNode{plan}
+	plan.Children = []*view.ForestNode{child}
+	forest := []*view.ForestNode{plan}
 	p := newTree(t, forest)
 	assert.Empty(t, rowIDs(p), "terminal root and its subtree hidden by default")
 	p, _ = p.Update(keypress("a")) // ToggleAll reveals terminal roots
@@ -438,8 +439,8 @@ func TestTreeNonTerminalRootShowsDoneLeaf(t *testing.T) {
 	doneKid := withStatus(mkNode("dk", "DoneKid"), "done")
 	activeKid := withStatus(mkNode("ak", "ActiveKid"), "active")
 	plan := withStatus(mkNode("plan", "Plan"), "active")
-	plan.Children = []*db.TreeNode{doneKid, activeKid}
-	forest := []*db.TreeNode{plan}
+	plan.Children = []*view.ForestNode{doneKid, activeKid}
+	forest := []*view.ForestNode{plan}
 	p := newTree(t, forest)
 	ids := rowIDs(p)
 	require.Equal(t, "plan", ids[0], "plan leads its subtree")
@@ -450,7 +451,7 @@ func TestTreeNonTerminalRootShowsDoneLeaf(t *testing.T) {
 func TestTreeToggleSnapsCursorOffHiddenRow(t *testing.T) {
 	// Reveal done, move the cursor onto the done row, toggle back off: the
 	// cursor must snap to a still-visible row.
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		withStatus(mkNode("act", "Act"), "active"),
 		withStatus(mkNode("dn", "Done"), "done"),
 	}
@@ -485,7 +486,7 @@ func typeFind(p TreePanel, query string) TreePanel {
 }
 
 func TestTreeFindFiltersByTitle(t *testing.T) {
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "alpha"),
 		mkNode("b", "bravo"),
 		mkNode("c", "charlie"),
@@ -501,7 +502,7 @@ func TestTreeFindKeepsAncestorsOfMatch(t *testing.T) {
 	leaf := mkNode("leaf", "needle")
 	mid := mkNode("mid", "Mid", leaf)
 	root := mkNode("root", "Root", mid)
-	p := newTree(t, []*db.TreeNode{root})
+	p := newTree(t, []*view.ForestNode{root})
 	p = typeFind(p, "needle")
 	assert.Equal(t, []string{"root", "mid", "leaf"}, rowIDs(p),
 		"ancestor chain of a match stays visible")
@@ -511,20 +512,20 @@ func TestTreeFindKeepsDiamondOccurrencesIndependent(t *testing.T) {
 	// The forest is a DAG flattened to a tree: one thing can appear under two
 	// parents as separate nodes sharing a Thing.ID. A match under one occurrence
 	// must not make the other occurrence visible. (Regression guard: a visibility
-	// map keyed on Thing.ID instead of *TreeNode would let one position's match
+	// map keyed on Thing.ID instead of *ForestNode would let one position's match
 	// bleed into the other.)
 	sharedA := mkNode("shared", "Shared", mkNode("x", "needle"))
 	sharedB := mkNode("shared", "Shared", mkNode("y", "haystack"))
 	rootA := mkNode("a", "Root A", sharedA)
 	rootB := mkNode("b", "Root B", sharedB)
-	p := newTree(t, []*db.TreeNode{rootA, rootB})
+	p := newTree(t, []*view.ForestNode{rootA, rootB})
 	p = typeFind(p, "needle")
 	assert.Equal(t, []string{"a", "shared", "x"}, rowIDs(p),
 		"only the occurrence whose descendant matches stays visible")
 }
 
 func TestTreeFindEscClears(t *testing.T) {
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "alpha"),
 		mkNode("b", "bravo"),
 	}
@@ -540,7 +541,7 @@ func TestTreeFindEscClears(t *testing.T) {
 func TestTreeFindCommitKeepsFilterAndExitsFinding(t *testing.T) {
 	// Enter commits: the input blurs (Finding false) but the filtered tree and the
 	// committed query persist, so the result stays narrowed.
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "alpha"),
 		mkNode("b", "bravo"),
 		mkNode("c", "charlie"),
@@ -557,7 +558,7 @@ func TestTreeFindCommitKeepsFilterAndExitsFinding(t *testing.T) {
 func TestTreeNavigatesAfterCommit(t *testing.T) {
 	// After commit, arrows/j/k drive the tree cursor over the matches rather than
 	// editing the (now blurred) query.
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "alpha one"),
 		mkNode("b", "alpha two"),
 		mkNode("c", "bravo"),
@@ -573,7 +574,7 @@ func TestTreeNavigatesAfterCommit(t *testing.T) {
 
 func TestTreeCommitEmptyQueryLeavesUnfiltered(t *testing.T) {
 	// Committing an empty query matches everything: no indicator, full tree.
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "alpha"),
 		mkNode("b", "bravo"),
 	}
@@ -587,7 +588,7 @@ func TestTreeCommitEmptyQueryLeavesUnfiltered(t *testing.T) {
 
 func TestTreeClearQueryRestoresDefaultList(t *testing.T) {
 	// ClearQuery drops a committed filter and restores the unfiltered list.
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "alpha"),
 		mkNode("b", "bravo"),
 	}
@@ -606,7 +607,7 @@ func TestTreeCommitPreservesShape(t *testing.T) {
 	leaf := mkNode("leaf", "needle")
 	mid := mkNode("mid", "Mid", leaf)
 	root := mkNode("root", "Root", mid)
-	p := newTree(t, []*db.TreeNode{root})
+	p := newTree(t, []*view.ForestNode{root})
 	p = typeFind(p, "needle")
 	p, _ = p.Update(keypress("enter"))
 	assert.Equal(t, []string{"root", "mid", "leaf"}, rowIDs(p),
@@ -616,7 +617,7 @@ func TestTreeCommitPreservesShape(t *testing.T) {
 func TestTreeViewNeverShowsFilterInput(t *testing.T) {
 	// The filter input lives in the header; the tree pane must not render it, so
 	// result rows are never shifted or obscured.
-	forest := []*db.TreeNode{mkNode("a", "alpha"), mkNode("b", "bravo")}
+	forest := []*view.ForestNode{mkNode("a", "alpha"), mkNode("b", "bravo")}
 	p := newTree(t, forest)
 	p, _ = p.Update(keypress("/")) // input focused
 	view := stripANSI(p.View())
@@ -627,7 +628,7 @@ func TestTreeViewNeverShowsFilterInput(t *testing.T) {
 func TestTreeZeroMatchRendersCalmly(t *testing.T) {
 	// A query matching nothing leaves zero rows; View must render the empty-state
 	// placeholder, not crash. (Full empty-state polish is a separate ticket.)
-	forest := []*db.TreeNode{mkNode("a", "alpha"), mkNode("b", "bravo")}
+	forest := []*view.ForestNode{mkNode("a", "alpha"), mkNode("b", "bravo")}
 	p := newTree(t, forest)
 	p = typeFind(p, "zzz")
 	require.Empty(t, rowIDs(p), "no rows match the query")
@@ -639,7 +640,7 @@ func TestTreeFindBypassesStatusFilter(t *testing.T) {
 	// "alpha" matches both a live and a done root. An active find query searches
 	// everything and bypasses the done/canceled filter, so the done match
 	// surfaces even with show-all off; the non-matching "bravo" is excluded.
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		withStatus(mkNode("live", "alpha live"), "active"),
 		withStatus(mkNode("dead", "alpha done"), "done"),
 		withStatus(mkNode("other", "bravo"), "active"),
@@ -656,10 +657,10 @@ func TestTreeFindSurfacesMatchInsideClosedRoot(t *testing.T) {
 	// active query with its full ancestor chain, even with show-all off.
 	leaf := mkNode("leaf", "needle")
 	mid := withStatus(mkNode("mid", "Mid"), "active")
-	mid.Children = []*db.TreeNode{leaf}
+	mid.Children = []*view.ForestNode{leaf}
 	root := withStatus(mkNode("root", "Root"), "done")
-	root.Children = []*db.TreeNode{mid}
-	p := newTree(t, []*db.TreeNode{root})
+	root.Children = []*view.ForestNode{mid}
+	p := newTree(t, []*view.ForestNode{root})
 	require.Empty(t, rowIDs(p), "setup: closed root hidden with no query")
 	p = typeFind(p, "needle")
 	assert.Equal(t, []string{"root", "mid", "leaf"}, rowIDs(p),
@@ -672,10 +673,10 @@ func TestTreeStatusFilterNotAppliedToDescendants(t *testing.T) {
 	// never consulted in the default empty-query view.
 	gc := withStatus(mkNode("gc", "GC"), "canceled")
 	doneChild := withStatus(mkNode("dc", "DoneChild"), "done")
-	doneChild.Children = []*db.TreeNode{gc}
+	doneChild.Children = []*view.ForestNode{gc}
 	root := withStatus(mkNode("root", "Root"), "active")
-	root.Children = []*db.TreeNode{doneChild}
-	p := newTree(t, []*db.TreeNode{root})
+	root.Children = []*view.ForestNode{doneChild}
+	p := newTree(t, []*view.ForestNode{root})
 	assert.ElementsMatch(t, []string{"root", "dc", "gc"}, rowIDs(p),
 		"done/canceled descendants of an active root all render")
 }
@@ -683,7 +684,7 @@ func TestTreeStatusFilterNotAppliedToDescendants(t *testing.T) {
 func TestTreeFindConsumesNavKeysAsQuery(t *testing.T) {
 	// While the overlay is open, j/k/h/a feed the query rather than driving the
 	// tree. A title made of those letters must still be reachable.
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "jkha"),
 		mkNode("b", "other"),
 	}
@@ -694,7 +695,7 @@ func TestTreeFindConsumesNavKeysAsQuery(t *testing.T) {
 }
 
 func TestTreeEmitsSelectionChanged(t *testing.T) {
-	forest := []*db.TreeNode{
+	forest := []*view.ForestNode{
 		mkNode("a", "A"), mkNode("b", "B"),
 	}
 	p := newTree(t, forest)
@@ -749,14 +750,14 @@ func TestPadToHeight(t *testing.T) {
 func TestTreeRowKeepsTitleOnOneLine(t *testing.T) {
 	node := mkNode("a", "ops\nINJECTED\ttail")
 	node.Thing.EffectiveStatus = "ready"
-	p := newTree(t, []*db.TreeNode{node})
+	p := newTree(t, []*view.ForestNode{node})
 	row := p.renderRow(p.rows[0])
 	assert.Equal(t, 1, strings.Count(row, "\n")+1, "a multi-line title must still render on one row")
 }
 
 // touchedAt sets a node's updated_at from epoch ms and returns it, for terser
 // freshness test setup.
-func touchedAt(n *db.TreeNode, ms int64) *db.TreeNode {
+func touchedAt(n *view.ForestNode, ms int64) *view.ForestNode {
 	n.Thing.UpdatedAt = db.FormatMS(ms)
 	return n
 }
@@ -769,7 +770,7 @@ func TestTreeSubtreeLastTouchedPicksMaxDescendant(t *testing.T) {
 	gc := touchedAt(mkNode("gc", "GC"), 3*day)
 	mid := touchedAt(mkNode("mid", "Mid", gc), 2*day)
 	root := touchedAt(mkNode("root", "Root", mid), 1*day)
-	p := newTree(t, []*db.TreeNode{root})
+	p := newTree(t, []*view.ForestNode{root})
 	require.Equal(t, "root", p.rows[0].thing.ID, "first row is the root")
 	assert.Equal(t, 3*day, p.rows[0].lastTouchedMS, "root folds in the freshest descendant")
 }
@@ -781,7 +782,7 @@ func TestTreeSubtreeLastTouchedAgreesWhenCollapsed(t *testing.T) {
 	gc := touchedAt(mkNode("gc", "GC"), 3*day)
 	mid := touchedAt(mkNode("mid", "Mid", gc), 2*day)
 	root := touchedAt(mkNode("root", "Root", mid), 1*day)
-	p := newTree(t, []*db.TreeNode{root})
+	p := newTree(t, []*view.ForestNode{root})
 	p, _ = p.Update(keypress("h")) // collapse the root
 	require.Len(t, p.rows, 1, "collapsed: only the root row is visible")
 	assert.Equal(t, 3*day, p.rows[0].lastTouchedMS, "collapsed root still folds the freshest descendant")
@@ -793,7 +794,7 @@ func TestTreeFreshnessLerpMapsVisibleSpan(t *testing.T) {
 	const day = int64(24 * 60 * 60 * 1000)
 	oldest := touchedAt(mkNode("a", "A"), 1*day)
 	newest := touchedAt(mkNode("b", "B"), 10*day)
-	p := newTree(t, []*db.TreeNode{oldest, newest})
+	p := newTree(t, []*view.ForestNode{oldest, newest})
 
 	oldestRow := p.rows[rowIndex(p, "a")]
 	newestRow := p.rows[rowIndex(p, "b")]
@@ -807,7 +808,7 @@ func TestTreeFreshnessZeroSpanRendersNewest(t *testing.T) {
 	// A single-row set has min == max (zero span); every row renders at the
 	// newest level (█) rather than being drawn as the stalest.
 	const day = int64(24 * 60 * 60 * 1000)
-	p := newTree(t, []*db.TreeNode{touchedAt(mkNode("a", "A"), 5*day)})
+	p := newTree(t, []*view.ForestNode{touchedAt(mkNode("a", "A"), 5*day)})
 	require.Len(t, p.rows, 1)
 	assert.Equal(t, len(freshnessGlyphs)-1, p.freshnessLevel(p.rows[0].lastTouchedMS), "zero span clamps to the newest level")
 	assert.Contains(t, stripANSI(p.renderRow(p.rows[0])), "█", "single row renders the full glyph")
@@ -820,7 +821,7 @@ func TestTreeFreshnessLevelClampsOutOfSpan(t *testing.T) {
 	// level. The lerp landing exactly on 0 and 7 can't exercise the clamp arms,
 	// so drive them directly with values past each end of the span.
 	const day = int64(24 * 60 * 60 * 1000)
-	p := newTree(t, []*db.TreeNode{
+	p := newTree(t, []*view.ForestNode{
 		touchedAt(mkNode("a", "A"), 2*day),
 		touchedAt(mkNode("b", "B"), 8*day),
 	})
