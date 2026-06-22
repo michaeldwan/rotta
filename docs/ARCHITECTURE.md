@@ -43,15 +43,17 @@ re-inserted by the next pull).
 
 ```
 id, title, body, status, created_at, updated_at, updated_by,
-type, subtype, outcome, conditions, deleted_at, deleted_by
+type, subtype, outcome, conditions, priority, deleted_at, deleted_by
 ```
 
 The one work table. `status` is the progression enum
 (`observed → planned → active → submitted → done`, `canceled` as exit). `type`
 is frozen to `work` (the column survives for a future drop; see WORKFLOW.md).
 `subtype` is a free-form reading aid with zero system behavior. `outcome` and
-`conditions` carry the spec that gates advancement and verification. Body is
-markdown.
+`conditions` carry the spec that gates advancement and verification. `priority`
+is a signed-int column (`INTEGER NOT NULL DEFAULT 0`), validated to {-1, 0, 1}
+on write (1 = more important, 0 = normal, -1 = less); higher sorts first, so
+tree/ready order priority descending. Body is markdown.
 
 ### `properties`
 
@@ -61,7 +63,7 @@ PRIMARY KEY (thing_id, key)
 ```
 
 Uniform key/value metadata: provenance (`git_remote`, `git_dir`, `worktree`,
-`cwd`, `created_by`), classification (`area`, `tags`, `priority`), and arbitrary
+`cwd`, `created_by`), classification (`area`, `tags`), and arbitrary
 annotations. `value` is JSON (default `{}`), so a multi-valued key holds a JSON
 array under a single `(thing_id, key)` row — multiplicity lives in the value, not
 in the primary key. Which keys are multi-valued / auto-populated is declared in

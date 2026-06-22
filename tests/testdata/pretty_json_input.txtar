@@ -56,7 +56,7 @@ stdout '"title":"nested"'
   "type": "work",
   "body": "some details",
   "properties": {
-    "priority": "high",
+    "area": "sync",
     "tags": ["a", "b"]
   }
 }

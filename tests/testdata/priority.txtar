@@ -1,0 +1,88 @@
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+# priority is a first-class column: top-level input, projected by default, filtered
+# as a top-level key, sorted higher-first (DESC). See the priority plan.
+
+# --- Filter: membership ([1,-1]) and inclusive range ({"min":...}/{"max":...}) ---
+things new --body '{"title":"more","type":"work","priority":1}'
+things new --body '{"title":"normal","type":"work"}'
+things new --body '{"title":"less","type":"work","priority":-1}'
+
+# Membership: only the listed values match.
+things list --filter '{"priority":[1,-1]}'
+stdout '"title":"more"'
+stdout '"title":"less"'
+! stdout '"title":"normal"'
+
+# Membership single value.
+things list --filter '{"priority":[-1]}'
+stdout '"title":"less"'
+! stdout '"title":"more"'
+! stdout '"title":"normal"'
+
+# Range with only a floor.
+things list --filter '{"priority":{"min":1}}'
+stdout '"title":"more"'
+! stdout '"title":"normal"'
+! stdout '"title":"less"'
+
+# Range with floor and ceiling spanning the whole bound.
+things list --filter '{"priority":{"min":-1,"max":1}}'
+stdout '"title":"more"'
+stdout '"title":"normal"'
+stdout '"title":"less"'
+
+# Range with only a ceiling.
+things list --filter '{"priority":{"max":0}}'
+stdout '"title":"normal"'
+stdout '"title":"less"'
+! stdout '"title":"more"'
+
+# A properties filter on priority matches nothing: priority is a column, so no
+# row carries it as a property for the EXISTS clause to hit.
+things list --filter '{"properties":{"priority":[1]}}'
+! stdout '"title"'
+
+# --- Reject: priority under properties errors, pointing at the top-level field ---
+# Priority lives on the column; supplying it in the properties bag is rejected on
+# both new and update (any value form). Per-line failures stream as NDJSON {"error":...}
+# on stdout and the process exits non-zero.
+! things new --body '{"title":"x","type":"work","properties":{"priority":1}}'
+stdout 'properties.priority'
+! things new --body '{"title":"x","type":"work","properties":{"priority":"high"}}'
+stdout 'top-level'
+
+things-id REJ new --body '{"title":"rej","type":"work"}'
+! things update $REJ --body '{"properties":{"priority":1}}'
+stdout 'properties.priority'
+
+# An empty membership array is an error (matches the properties filter contract).
+! things list --filter '{"priority":[]}'
+stderr 'membership filter must not be empty'
+
+# An unknown range key is rejected rather than silently ignored.
+! things list --filter '{"priority":{"minimum":1}}'
+stderr 'range filter must be an object'
+
+# A range with no bounds is an error (would otherwise match everything).
+! things list --filter '{"priority":{}}'
+stderr 'range filter must set min and/or max'
+
+# --- Sort: tree and ready surface higher priority first (DESC) ---
+things-id PLAN new --body '{"title":"plan","type":"work","outcome":"o"}'
+things-id LO new --body '{"title":"lo","type":"work","priority":-1,"outcome":"o","status":"planned"}'
+things-id MID new --body '{"title":"mid","type":"work","priority":0,"outcome":"o","status":"planned"}'
+things-id HI new --body '{"title":"hi","type":"work","priority":1,"outcome":"o","status":"planned"}'
+things link $LO $PLAN --body '{"type":"child_of"}'
+things link $MID $PLAN --body '{"type":"child_of"}'
+things link $HI $PLAN --body '{"type":"child_of"}'
+
+# tree orders siblings hi > mid > lo (priority DESC).
+things tree $PLAN
+stdout '"title":"hi".*"title":"mid".*"title":"lo"'
+
+# ready surfaces the same leaves higher-priority first (NDJSON, one per line).
+things ready --scope $PLAN
+stdout '(?s)"title":"hi".*"title":"mid".*"title":"lo"'

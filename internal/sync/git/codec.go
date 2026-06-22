@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"zombiezen.com/go/sqlite"
@@ -69,6 +70,12 @@ var rawJSONCols = map[string]bool{
 // boolCols are INTEGER 0/1 stored, true/false on the wire. Keyed "table.column".
 var boolCols = map[string]bool{
 	"facets.multi_value": true,
+}
+
+// intCols are INTEGER columns emitted as bare JSON numbers (not quoted strings,
+// the default-path treatment) and imported back as int64. Keyed "table.column".
+var intCols = map[string]bool{
+	"things.priority": true,
 }
 
 // omitEmptyCols are NOT NULL TEXT columns (DEFAULT ”) omitted from the wire
@@ -275,6 +282,10 @@ func encodeRow(buf *bytes.Buffer, table string, cols []columnInfo, stmt *sqlite.
 			} else {
 				emit(c.name, []byte("false"))
 			}
+		case intCols[key]:
+			if stmt.ColumnType(i) != sqlite.TypeNull {
+				emit(c.name, []byte(strconv.FormatInt(stmt.ColumnInt64(i), 10)))
+			}
 		case omitEmptyCols[key]:
 			if s := stmt.ColumnText(i); s != "" {
 				emit(c.name, jsonString(s))
@@ -423,6 +434,15 @@ func decodeValue(table string, c columnInfo, raw json.RawMessage) (any, bool, er
 			return int64(1), false, nil
 		}
 		return int64(0), false, nil
+	case intCols[key]:
+		if string(raw) == "null" {
+			return nil, true, nil
+		}
+		var v int64
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, false, err
+		}
+		return v, false, nil
 	case timestampCols[c.name]:
 		if string(raw) == "null" {
 			return nil, true, nil

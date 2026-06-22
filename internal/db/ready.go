@@ -78,8 +78,9 @@ type ListReadyParams struct {
 // frontier to things whose scope facet contains one of the given projects (the
 // query-time project boundary); empty means all-projects.
 //
-// Ordering: siblings grouped by their primary_parent (lowest target_id among
-// child_of edges), then by properties.seq, then by created_at.
+// Ordering: priority column descending (higher = more important), then siblings
+// grouped by their primary_parent (lowest target_id among child_of edges), then
+// by properties.seq, then by created_at.
 func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	var (
 		scopeCTE    string
@@ -186,6 +187,7 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		LEFT JOIN primary_parent pp ON pp.id = t.id
 		WHERE t.id IN (SELECT id FROM scoped_candidates)
 		ORDER BY
+		  t.priority DESC,
 		  CASE WHEN pp.parent IS NULL THEN 1 ELSE 0 END,
 		  pp.parent,
 		  CASE WHEN p.value IS NULL THEN 1 ELSE 0 END,
@@ -196,7 +198,7 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
 		candidates = append(candidates, ReadyCandidate{
 			Thing:    scanThing(stmt),
-			Unblocks: int(stmt.ColumnInt64(11)),
+			Unblocks: int(stmt.ColumnInt64(12)),
 		})
 		return nil
 	}, args...)

@@ -19,6 +19,7 @@ var thingAllowed = fieldselect.AllowSet{
 		"subtype":          true,
 		"outcome":          true,
 		"conditions":       true,
+		"priority":         true,
 		"created_at":       true,
 		"updated_at":       true,
 		"updated_by":       true,
@@ -38,7 +39,7 @@ var (
 	// from. Per-command defaults extend it with their synthetic fields.
 	// effective_status is not in base because tree currently doesn't attach
 	// it on child nodes; list and ready opt in explicitly.
-	baseDefaults  = []string{"id", "title", "status", "type", "subtype", "properties.priority", "properties.area"}
+	baseDefaults  = []string{"id", "title", "status", "type", "subtype", "priority", "properties.area"}
 	listDefaults  = fieldselect.Paths(slices.Concat(baseDefaults, []string{"effective_status"})...)
 	readyDefaults = fieldselect.Paths(slices.Concat(baseDefaults, []string{"effective_status", "unblocks"})...)
 	treeDefaults  = fieldselect.Paths(baseDefaults...)
@@ -63,7 +64,7 @@ func resolveSelector(flagValue string, allowed fieldselect.AllowSet, def fieldse
 // transport orders identically.
 var canonicalKeyOrder = []string{
 	"id", "title", "status", "effective_status", "type", "subtype", "body",
-	"outcome", "conditions",
+	"outcome", "conditions", "priority",
 	"properties", "edges",
 	"created_at", "updated_at", "updated_by",
 	"unblocks", "children",

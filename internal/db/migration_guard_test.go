@@ -154,6 +154,127 @@ func TestMigration002CarriesOrphanEdge(t *testing.T) {
 	assert.Equal(t, "integer", createdType, "created_at is now stored as INTEGER")
 }
 
+// TestMigration007BackfillsPriority proves the priority backfill maps the
+// live property distribution onto the new column: high/critical → 1, low → -1,
+// medium/absent → 0 (the column DEFAULT). It builds the DB at every migration
+// before 007, seeds priority properties, then applies 007 and reads the column.
+func TestMigration007BackfillsPriority(t *testing.T) {
+	migs := loadMigrationFiles(t)
+	var idx int
+	for i, m := range migs {
+		if strings.HasPrefix(m.name, "007_") {
+			idx = i
+		}
+	}
+	require.Positive(t, idx, "expected the priority delta 007 to exist")
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+
+	priorSQL := make([]string, idx)
+	for i := range idx {
+		priorSQL[i] = migs[i].sql
+	}
+	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{Migrations: priorSQL},
+		sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
+	conn, err := pool.Get(ctx)
+	require.NoError(t, err)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		require.NoError(t, sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}), "seed %q", q)
+	}
+	rows := map[string]string{
+		"crit": `"critical"`, "high": `"high"`, "low": `"low"`,
+		"med": `"medium"`, "none": "", // none = no priority property at all
+	}
+	for id := range rows {
+		exec(`INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, 't', '', 'observed', 'work', 1000, 1000, 'x')`, id)
+	}
+	for id, val := range rows {
+		if val == "" {
+			continue
+		}
+		exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, 'priority', ?, 1000, 'x')`, id, val)
+	}
+	pool.Put(conn)
+	require.NoError(t, pool.Close())
+
+	d, err := Open(path)
+	require.NoError(t, err, "priority backfill migration must apply cleanly")
+	defer d.Close()
+	conn2, err := d.Conn(ctx)
+	require.NoError(t, err)
+	defer d.Put(conn2)
+
+	want := map[string]int64{"crit": 1, "high": 1, "low": -1, "med": 0, "none": 0}
+	for id, exp := range want {
+		var got int64
+		require.NoError(t, sqlitex.ExecuteTransient(conn2,
+			"SELECT priority FROM things WHERE id = ?",
+			&sqlitex.ExecOptions{Args: []any{id}, ResultFunc: func(stmt *sqlite.Stmt) error {
+				got = stmt.ColumnInt64(0)
+				return nil
+			}}))
+		assert.Equal(t, exp, got, "priority backfill for %q", id)
+	}
+}
+
+// TestMigration008DropsPriorityProperty proves the contract step clears the
+// property bag of priority: it builds the DB at every migration before 008,
+// seeds priority property rows and confirms the seeded priority facet is live,
+// applies 008, then asserts no priority property rows remain and the facet is
+// tombstoned (the column is now priority's only home).
+func TestMigration008DropsPriorityProperty(t *testing.T) {
+	migs := loadMigrationFiles(t)
+	var idx int
+	for i, m := range migs {
+		if strings.HasPrefix(m.name, "008_") {
+			idx = i
+		}
+	}
+	require.Positive(t, idx, "expected the priority-property drop delta 008 to exist")
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+
+	priorSQL := make([]string, idx)
+	for i := range idx {
+		priorSQL[i] = migs[i].sql
+	}
+	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{Migrations: priorSQL},
+		sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
+	conn, err := pool.Get(ctx)
+	require.NoError(t, err)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		require.NoError(t, sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}), "seed %q", q)
+	}
+	exec(`INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('t1','t','','observed','work',1000,1000,'x')`)
+	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES ('t1','priority','"high"',1000,'x')`)
+	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES ('t1','area','"sync"',1000,'x')`)
+
+	count := func(c *sqlite.Conn, query string) int64 {
+		var n int64
+		require.NoError(t, sqlitex.ExecuteTransient(c, query, &sqlitex.ExecOptions{
+			ResultFunc: func(stmt *sqlite.Stmt) error { n = stmt.ColumnInt64(0); return nil },
+		}))
+		return n
+	}
+	require.Equal(t, int64(1), count(conn, "SELECT count(*) FROM properties WHERE key = 'priority'"), "priority property seeded")
+	require.Equal(t, int64(1), count(conn, "SELECT count(*) FROM facets WHERE key = 'priority' AND deleted_at IS NULL"), "priority facet live before 008")
+	pool.Put(conn)
+	require.NoError(t, pool.Close())
+
+	d, err := Open(path)
+	require.NoError(t, err, "priority-property drop migration must apply cleanly")
+	defer d.Close()
+	conn2, err := d.Conn(ctx)
+	require.NoError(t, err)
+	defer d.Put(conn2)
+
+	assert.Zero(t, count(conn2, "SELECT count(*) FROM properties WHERE key = 'priority'"), "no priority property rows remain")
+	assert.Equal(t, int64(1), count(conn2, "SELECT count(*) FROM properties WHERE key = 'area'"), "unrelated property rows untouched")
+	assert.Zero(t, count(conn2, "SELECT count(*) FROM facets WHERE key = 'priority' AND deleted_at IS NULL"), "priority facet retired")
+}
+
 const (
 	sentinelMs = int64(111000)
 	sentinelBy = "sentinel"

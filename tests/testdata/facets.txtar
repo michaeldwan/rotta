@@ -10,11 +10,12 @@ stderr '"code":"not_found"'
 stderr '"kind":"facet"'
 stderr '"id":"nope"'
 
-# Empty DB: seeded facets exist, all with zero declared values.
+# Empty DB: seeded facets exist, all with zero declared values. priority is not
+# among them — it moved to its own column and the seed was retired (migration 008).
 things facets
 stdout '"key":"area","multi_value":false,"declared_count":0'
-stdout '"key":"priority","multi_value":false,"declared_count":0'
 stdout '"key":"scope","multi_value":true,"declared_count":0'
+! stdout '"key":"priority"'
 ! stdout '"key":"type"'
 
 # Empty distribution for a declared key: no buckets, unset row with count 0.

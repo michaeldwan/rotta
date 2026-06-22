@@ -155,13 +155,14 @@ func TestFacetDistributionNumericValues(t *testing.T) {
 	_, conn := connForTest(t)
 
 	// Numeric facet values sort and bucket distinctly from strings.
+	require.NoError(t, DeclareFacet(conn, Facet{Key: "weight"}))
 	for _, v := range []string{"1", "1", "2", "10"} {
 		thing, err := CreateThing(conn, CreateParams{Title: v, Type: "work"})
 		require.NoError(t, err)
-		require.NoError(t, SetProperty(conn, thing.ID, "priority", json.RawMessage(v)))
+		require.NoError(t, SetProperty(conn, thing.ID, "weight", json.RawMessage(v)))
 	}
 
-	buckets, _, err := FacetDistribution(conn, "priority")
+	buckets, _, err := FacetDistribution(conn, "weight")
 	require.NoError(t, err)
 	require.Len(t, buckets, 3)
 	// 1 has count 2 (top); 10 and 2 tie at 1, value-asc by canonical JSON string → "10" < "2".

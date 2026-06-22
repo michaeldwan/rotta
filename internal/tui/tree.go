@@ -458,9 +458,9 @@ func cachedSubtreeRank(n *view.ForestNode, memo map[*view.ForestNode]int) int {
 }
 
 // sortNodes returns a copy of nodes ordered by the tree-aware default sort:
-// subtree-max-actionability bucket, then today's priority desc, seq asc,
-// created_at asc. It returns a new slice so the underlying forest order (and
-// the rollup traversal, which walks the original children) is left untouched.
+// subtree-max-actionability bucket, then priority desc, seq asc, created_at asc.
+// It returns a new slice so the underlying forest order (and the rollup
+// traversal, which walks the original children) is left untouched.
 func sortNodes(nodes []*view.ForestNode) []*view.ForestNode {
 	out := make([]*view.ForestNode, len(nodes))
 	copy(out, nodes)
@@ -468,29 +468,14 @@ func sortNodes(nodes []*view.ForestNode) []*view.ForestNode {
 	slices.SortStableFunc(out, func(a, b *view.ForestNode) int {
 		return cmp.Or(
 			cmp.Compare(cachedSubtreeRank(a, memo), cachedSubtreeRank(b, memo)),
-			cmp.Compare(priorityRank(a.Thing), priorityRank(b.Thing)),
+			// Priority (the column) descending: higher = more important sorts
+			// first, matching ListRootThings' `ORDER BY t.priority DESC`.
+			cmp.Compare(b.Thing.Priority, a.Thing.Priority),
 			cmp.Compare(seqRank(a.Thing), seqRank(b.Thing)),
 			cmp.Compare(a.Thing.CreatedAt, b.Thing.CreatedAt),
 		)
 	})
 	return out
-}
-
-// priorityRank mirrors ListRootThings' SQL ordering: critical > high > medium >
-// low > unset, as an ascending rank (lower sorts first).
-func priorityRank(t db.Thing) int {
-	switch propString(t, "priority") {
-	case "critical":
-		return 0
-	case "high":
-		return 1
-	case "medium":
-		return 2
-	case "low":
-		return 3
-	default:
-		return 4
-	}
 }
 
 // seqRank returns the thing's seq as an int for the asc tiebreak; a missing or
@@ -682,9 +667,10 @@ func (p TreePanel) renderRow(r treeRow) string {
 	status = sanitizeInline(status)
 	statusCol := padCol(p.styles.Status(status).Render(status), statusColWidth)
 
-	// PRIORITY / AREA right-rail facets: dim "—" when unset. Facet values are
-	// free-form properties, so sanitize them before styling.
-	priorityCol := padCol(p.priorityFacet(sanitizeInline(propString(r.thing, "priority"))), priorityColWidth)
+	// PRIORITY / AREA right-rail facets. Priority is the column (every row has a
+	// value, so there is no unset state); area is a free-form property, so
+	// sanitize it before styling.
+	priorityCol := padCol(p.priorityFacet(r.thing.Priority), priorityColWidth)
 	areaCol := padCol(p.facet(sanitizeInline(propString(r.thing, "area")), nil), areaColWidth)
 
 	// TITLE column flexes to the remaining width. Plans carry an N/M-done rollup.
@@ -727,32 +713,25 @@ func (p TreePanel) facet(value string, style func(string) lipgloss.Style) string
 	return value
 }
 
-// priorityFacet renders the priority right-rail facet as a condensed P0–P3
-// glyph, keeping the per-priority color. Unset renders the dim "—" placeholder;
-// an unknown non-empty value passes through rendered as-is/unstyled, mirroring
-// Priority()'s NewStyle() fallback. This is render-only — the stored "priority"
-// property (and priorityRank's sort) is untouched.
-func (p TreePanel) priorityFacet(value string) string {
-	if value == "" {
-		return p.styles.Dim.Render("—")
-	}
+// priorityFacet renders the priority right-rail facet as a signed-direction
+// arrow, colored by sign. The column is NOT NULL DEFAULT 0, so every row has a
+// value and there is no unset placeholder. This is render-only.
+func (p TreePanel) priorityFacet(value int) string {
 	return p.styles.Priority(value).Render(priorityGlyph(value))
 }
 
-// priorityGlyph condenses a priority word to its P0–P3 token: critical→P0,
-// high→P1, medium→P2, low→P3. Any other value is returned unchanged.
-func priorityGlyph(value string) string {
-	switch value {
-	case "critical":
-		return "P0"
-	case "high":
-		return "P1"
-	case "medium":
-		return "P2"
-	case "low":
-		return "P3"
+// priorityGlyph maps the priority column to a direction arrow: 1 (more
+// important) → ↑, 0 (normal) → ·, -1 (less important) → ↓. The bound is {-1,0,1}
+// (validatePriority); an out-of-bound value falls through to the neutral dot.
+func priorityGlyph(value int) string {
+	switch {
+	case value > 0:
+		return "↑"
+	case value < 0:
+		return "↓"
+	default:
+		return "·"
 	}
-	return value
 }
 
 // progressRollup formats a plan's descendant progress as "N/M done".

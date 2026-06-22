@@ -158,42 +158,26 @@ func TestTreeRowFacetsDimWhenUnset(t *testing.T) {
 	node.Thing.EffectiveStatus = "ready"
 	p := newTree(t, []*view.ForestNode{node})
 	row := stripANSI(p.renderRow(p.rows[0]))
-	// Unset priority and area each render as a placeholder em dash.
-	assert.Equal(t, 2, strings.Count(row, "—"), "unset priority + area render as —; row=%q", row)
+	// Only area renders the unset em dash; priority is the column (default 0), so
+	// it always renders the neutral · arrow rather than a placeholder.
+	assert.Equal(t, 1, strings.Count(row, "—"), "unset area renders as —; row=%q", row)
+	assert.Contains(t, row, "·", "default priority renders as ·; row=%q", row)
 }
 
-func TestTreeRowPriorityRendersAsGlyph(t *testing.T) {
-	cases := map[string]string{
-		"critical": "P0",
-		"high":     "P1",
-		"medium":   "P2",
-		"low":      "P3",
+func TestTreeRowPriorityRendersAsArrow(t *testing.T) {
+	cases := map[int]string{
+		1:  "↑",
+		0:  "·",
+		-1: "↓",
 	}
-	for word, glyph := range cases {
+	for value, glyph := range cases {
 		node := mkNode("a", "Title A")
 		node.Thing.EffectiveStatus = "ready"
-		node.Thing.Properties = map[string]json.RawMessage{
-			"priority": json.RawMessage(`"` + word + `"`),
-		}
+		node.Thing.Priority = value
 		p := newTree(t, []*view.ForestNode{node})
 		row := stripANSI(p.renderRow(p.rows[0]))
-		assert.Contains(t, row, glyph, "%s renders as %s; row=%q", word, glyph, row)
-		assert.NotContains(t, row, word, "the priority word must not appear; row=%q", row)
+		assert.Contains(t, row, glyph, "priority %d renders as %s; row=%q", value, glyph, row)
 	}
-}
-
-func TestTreeRowUnknownPriorityPassesThrough(t *testing.T) {
-	// A non-empty value outside the four known ones renders as-is — no "P?"
-	// glyph, mirroring Priority()'s NewStyle() fallback. Two chars so it isn't
-	// truncated by the 2-wide column.
-	node := mkNode("a", "Title A")
-	node.Thing.EffectiveStatus = "ready"
-	node.Thing.Properties = map[string]json.RawMessage{
-		"priority": json.RawMessage(`"xx"`),
-	}
-	p := newTree(t, []*view.ForestNode{node})
-	row := stripANSI(p.renderRow(p.rows[0]))
-	assert.Contains(t, row, "xx", "unknown priority passes through; row=%q", row)
 }
 
 func TestTreeRowsAreColumnAligned(t *testing.T) {
@@ -351,9 +335,9 @@ func TestTreeSortSiblingsWithinBucket(t *testing.T) {
 	// Within the same actionability bucket, priority desc then seq asc breaks
 	// ties. Both children are planned (same bucket).
 	hi := withStatus(mkNode("hi", "Hi"), "planned")
-	hi.Thing.Properties = map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)}
+	hi.Thing.Priority = 1
 	lo := withStatus(mkNode("lo", "Lo"), "planned")
-	lo.Thing.Properties = map[string]json.RawMessage{"priority": json.RawMessage(`"low"`)}
+	lo.Thing.Priority = -1
 	forest := []*view.ForestNode{lo, hi}
 	p := newTree(t, forest)
 	assert.Equal(t, []string{"hi", "lo"}, rowIDs(p), "higher priority sorts first within bucket")

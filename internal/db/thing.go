@@ -28,6 +28,7 @@ type Thing struct {
 	Subtype         string                     `json:"subtype,omitempty"`
 	Outcome         string                     `json:"outcome,omitempty"`
 	Conditions      string                     `json:"conditions,omitempty"`
+	Priority        int                        `json:"priority"`
 	CreatedAt       string                     `json:"created_at"`
 	UpdatedAt       string                     `json:"updated_at"`
 	UpdatedBy       string                     `json:"updated_by,omitempty"`
@@ -36,13 +37,17 @@ type Thing struct {
 }
 
 type CreateParams struct {
-	Title      string                     `json:"title"`
-	Body       string                     `json:"body"`
-	Status     Status                     `json:"status"`
-	Type       ThingType                  `json:"type"`
-	Subtype    string                     `json:"subtype,omitempty"`
-	Outcome    string                     `json:"outcome,omitempty"`
-	Conditions string                     `json:"conditions,omitempty"`
+	Title      string    `json:"title"`
+	Body       string    `json:"body"`
+	Status     Status    `json:"status"`
+	Type       ThingType `json:"type"`
+	Subtype    string    `json:"subtype,omitempty"`
+	Outcome    string    `json:"outcome,omitempty"`
+	Conditions string    `json:"conditions,omitempty"`
+	// Priority is a bounded signed integer {-1,0,1}: 1 = more important, 0 =
+	// normal, -1 = less. nil leaves the column at its DEFAULT 0; a supplied value
+	// is validated to the bound (validatePriority).
+	Priority   *int                       `json:"priority,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message is required when Status is terminal (validateTerminalMessage). It
 	// is not stored on the thing, and — unlike an UpdateThing status transition,
@@ -56,13 +61,16 @@ type CreateParams struct {
 // "leave unchanged" (nil) from "explicitly set" — including an explicit "" set,
 // which is rejected when the row's type requires a subtype.
 type UpdateParams struct {
-	Title      *string                    `json:"title"`
-	Body       *string                    `json:"body"`
-	Status     *Status                    `json:"status"`
-	Type       *ThingType                 `json:"type"`
-	Subtype    *string                    `json:"subtype,omitempty"`
-	Outcome    *string                    `json:"outcome,omitempty"`
-	Conditions *string                    `json:"conditions,omitempty"`
+	Title      *string    `json:"title"`
+	Body       *string    `json:"body"`
+	Status     *Status    `json:"status"`
+	Type       *ThingType `json:"type"`
+	Subtype    *string    `json:"subtype,omitempty"`
+	Outcome    *string    `json:"outcome,omitempty"`
+	Conditions *string    `json:"conditions,omitempty"`
+	// Priority is a pointer so callers can distinguish "leave unchanged" (nil)
+	// from "set" — a supplied value is validated to {-1,0,1} (validatePriority).
+	Priority   *int                       `json:"priority,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message, when supplied alongside a Status field, is routed to a comment
 	// homed on the thing and tagged with the from→to transition (see UpdateThing);
@@ -85,6 +93,7 @@ type ListParams struct {
 	Status     []Status            `json:"status"`
 	Type       []ThingType         `json:"type,omitempty"`
 	Subtype    []string            `json:"subtype,omitempty"`
+	Priority   *PriorityFilter     `json:"-"`
 	Properties map[string][]string `json:"properties,omitempty"`
 	// Scope is the project boundary: any-of match against the multi-value
 	// scope facet (a thing matches if its scope array contains any listed
@@ -97,11 +106,61 @@ type ListParams struct {
 	Search string `json:"-"`
 }
 
-const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions"
+// PriorityFilter restricts a list to rows whose priority column matches. It is
+// either a membership set (Values, e.g. [1,-1] — match any listed value) or an
+// inclusive range (Min/Max, either bound optional). The two forms are mutually
+// exclusive; the CLI parser picks one based on the JSON shape (array vs object).
+type PriorityFilter struct {
+	Values []int
+	Min    *int
+	Max    *int
+}
+
+// predicate renders the SQL WHERE fragment (relative to column alias `col`) and
+// its args. Returns an empty string when the filter constrains nothing.
+func (f *PriorityFilter) predicate(col string) (string, []any) {
+	if len(f.Values) > 0 {
+		return inClause(col, f.Values)
+	}
+	var preds []string
+	var args []any
+	if f.Min != nil {
+		preds = append(preds, col+" >= ?")
+		args = append(args, *f.Min)
+	}
+	if f.Max != nil {
+		preds = append(preds, col+" <= ?")
+		args = append(args, *f.Max)
+	}
+	return strings.Join(preds, " AND "), args
+}
+
+// inClause renders `<col> IN (?, ?, …)` and the bound args for vals, using
+// positional placeholders (never interpolating values). Returns "", nil for an
+// empty slice so callers omit the clause.
+func inClause[T any](col string, vals []T) (string, []any) {
+	if len(vals) == 0 {
+		return "", nil
+	}
+	ph := strings.Repeat("?, ", len(vals))
+	args := make([]any, len(vals))
+	for i, v := range vals {
+		args[i] = v
+	}
+	return col + " IN (" + ph[:len(ph)-2] + ")", args
+}
+
+const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority"
 
 // thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
 // things as `t`. Keep in lockstep with thingColumns and scanThing.
-const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.outcome, t.conditions"
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.outcome, t.conditions, t.priority"
+
+// ColumnKeys returns the names of the things columns, derived from thingColumns
+// so it can't drift. A properties-bag key matching one of these would silently
+// shadow the real column, so both the runtime guard (rejectColumnProperties) and
+// the input schema reject them.
+func ColumnKeys() []string { return strings.Split(thingColumns, ", ") }
 
 func scanThing(stmt *sqlite.Stmt) Thing {
 	subtype := ""
@@ -125,6 +184,7 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 		Subtype:    subtype,
 		Outcome:    outcome,
 		Conditions: conditions,
+		Priority:   int(stmt.ColumnInt64(11)),
 		CreatedAt:  FormatMS(stmt.ColumnInt64(6)),
 		UpdatedAt:  FormatMS(stmt.ColumnInt64(7)),
 		UpdatedBy:  stmt.ColumnText(8),
@@ -188,6 +248,9 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if err := validateSubtype(p.Subtype); err != nil {
 		return Thing{}, err
 	}
+	if err := validatePriority(p.Priority); err != nil {
+		return Thing{}, err
+	}
 
 	// Status defaults to observed (captured, no commitment).
 	status := p.Status
@@ -235,6 +298,13 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	thing.Subtype = p.Subtype
 	thing.Outcome = p.Outcome
 	thing.Conditions = p.Conditions
+	// priority stores the column DEFAULT (0) when unspecified; reflect that on the
+	// returned thing so it matches what a subsequent read scans back.
+	priority := 0
+	if p.Priority != nil {
+		priority = *p.Priority
+	}
+	thing.Priority = priority
 	var subtypeArg any
 	if p.Subtype != "" {
 		subtypeArg = p.Subtype
@@ -250,8 +320,8 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, outcomeArg, conditionsArg,
+			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, outcomeArg, conditionsArg, priority,
 		); err != nil {
 			return err
 		}
@@ -381,25 +451,20 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	q.WriteString("SELECT " + thingColumns + " FROM things_live WHERE status IN (")
 	q.WriteString(strings.Join(statusPlaceholders, ", "))
 	q.WriteString(")")
-	if len(p.Type) > 0 {
-		ph := make([]string, len(p.Type))
-		for i, t := range p.Type {
-			ph[i] = "?"
-			args = append(args, t)
-		}
-		q.WriteString(" AND type IN (")
-		q.WriteString(strings.Join(ph, ", "))
-		q.WriteString(")")
+	if clause, cArgs := inClause("type", p.Type); clause != "" {
+		q.WriteString(" AND " + clause)
+		args = append(args, cArgs...)
 	}
-	if len(p.Subtype) > 0 {
-		ph := make([]string, len(p.Subtype))
-		for i, s := range p.Subtype {
-			ph[i] = "?"
-			args = append(args, s)
+	if clause, cArgs := inClause("subtype", p.Subtype); clause != "" {
+		q.WriteString(" AND " + clause)
+		args = append(args, cArgs...)
+	}
+	if p.Priority != nil {
+		if pred, prArgs := p.Priority.predicate("things_live.priority"); pred != "" {
+			q.WriteString(" AND ")
+			q.WriteString(pred)
+			args = append(args, prArgs...)
 		}
-		q.WriteString(" AND subtype IN (")
-		q.WriteString(strings.Join(ph, ", "))
-		q.WriteString(")")
 	}
 	for k, vals := range p.Properties {
 		args = append(args, k)
@@ -461,7 +526,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 
 // UpdateThing applies a partial update and returns the full thing after.
 func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, error) {
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Outcome == nil && p.Conditions == nil && p.Properties == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Outcome == nil && p.Conditions == nil && p.Priority == nil && p.Properties == nil {
 		return Thing{}, &EmptyUpdateError{}
 	}
 
@@ -484,6 +549,10 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		if err := validateType(*p.Type); err != nil {
 			return Thing{}, err
 		}
+	}
+
+	if err := validatePriority(p.Priority); err != nil {
+		return Thing{}, err
 	}
 
 	if err := rejectColumnProperties(p.Properties); err != nil {
@@ -578,6 +647,10 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 			} else {
 				args = append(args, *p.Conditions)
 			}
+		}
+		if p.Priority != nil {
+			sets = append(sets, "priority = ?")
+			args = append(args, *p.Priority)
 		}
 		sets = append(sets, "updated_at = ?", "updated_by = ?")
 		args = append(args, time.Now().UnixMilli(), actor, thingID)

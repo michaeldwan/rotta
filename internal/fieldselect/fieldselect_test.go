@@ -20,8 +20,8 @@ func TestParse(t *testing.T) {
 		{"all", "all", true, nil, false},
 		{"single", "id", false, [][]string{{"id"}}, false},
 		{"multi", "id,title,status", false, [][]string{{"id"}, {"title"}, {"status"}}, false},
-		{"dotted", "properties.priority", false, [][]string{{"properties", "priority"}}, false},
-		{"mixed", "id, properties.priority , unblocks", false, [][]string{{"id"}, {"properties", "priority"}, {"unblocks"}}, false},
+		{"dotted", "properties.area", false, [][]string{{"properties", "area"}}, false},
+		{"mixed", "id, properties.area , unblocks", false, [][]string{{"id"}, {"properties", "area"}, {"unblocks"}}, false},
 		{"empty segment", "id,,title", false, nil, true},
 		{"trailing dot", "properties.", false, nil, true},
 		{"leading dot", ".id", false, nil, true},
@@ -46,7 +46,7 @@ func TestProject(t *testing.T) {
 		"title": "T",
 		"body": "B",
 		"status": "observed",
-		"properties": {"priority": "high", "type": "task", "seq": 100},
+		"properties": {"area": "cli", "label": "task", "seq": 100},
 		"edges": {"outgoing": {"child_of": ["xyz"]}}
 	}`)
 
@@ -56,10 +56,10 @@ func TestProject(t *testing.T) {
 		want string
 	}{
 		{"top-level", "id,title", `{"id":"abc","title":"T"}`},
-		{"dotted", "id,properties.priority", `{"id":"abc","properties":{"priority":"high"}}`},
-		{"multi-property", "properties.priority,properties.type", `{"properties":{"priority":"high","type":"task"}}`},
-		{"whole properties", "properties", `{"properties":{"priority":"high","seq":100,"type":"task"}}`},
-		{"missing property", "id,properties.area", `{"id":"abc"}`},
+		{"dotted", "id,properties.area", `{"id":"abc","properties":{"area":"cli"}}`},
+		{"multi-property", "properties.area,properties.label", `{"properties":{"area":"cli","label":"task"}}`},
+		{"whole properties", "properties", `{"properties":{"area":"cli","label":"task","seq":100}}`},
+		{"missing property", "id,properties.owner", `{"id":"abc"}`},
 		{"nested edge", "edges.outgoing", `{"edges":{"outgoing":{"child_of":["xyz"]}}}`},
 		{"missing top", "id,nonexistent", `{"id":"abc"}`},
 	}
@@ -93,7 +93,7 @@ func TestValidate(t *testing.T) {
 	}{
 		{"top allowed", "id,title", false},
 		{"properties whole", "properties", false},
-		{"properties subkey", "properties.priority", false},
+		{"properties subkey", "properties.area", false},
 		{"properties free-form", "properties.anything_at_all", false},
 		{"edges subkey", "edges.outgoing", false},
 		{"edges deep", "edges.outgoing.child_of", false},

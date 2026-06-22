@@ -31,7 +31,7 @@ func TestDeleteThingCascade(t *testing.T) {
 	thing, err := CreateThing(conn, CreateParams{
 		Type:       ThingTypeWork,
 		Title:      "delete me",
-		Properties: map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)},
+		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"sync"`)},
 	})
 	require.NoError(t, err)
 	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child"})
@@ -53,7 +53,7 @@ func TestDeleteThingCascade(t *testing.T) {
 	// The thing and everything it owns are tombstoned.
 	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", thing.ID),
 		"thing tombstoned")
-	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM properties WHERE thing_id = ? AND key = ?", thing.ID, "priority"),
+	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM properties WHERE thing_id = ? AND key = ?", thing.ID, "area"),
 		"property tombstoned")
 	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM comments WHERE thing_id = ?", thing.ID),
 		"comment tombstoned")
@@ -76,7 +76,7 @@ func TestDeleteThingIsAtomic(t *testing.T) {
 	thing, err := CreateThing(conn, CreateParams{
 		Type:       ThingTypeWork,
 		Title:      "atomic",
-		Properties: map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)},
+		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"sync"`)},
 	})
 	require.NoError(t, err)
 
@@ -91,7 +91,7 @@ func TestDeleteThingIsAtomic(t *testing.T) {
 
 	assert.False(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", thing.ID),
 		"thing tombstone rolled back")
-	assert.False(t, tombstoned(t, conn, "SELECT deleted_at FROM properties WHERE thing_id = ? AND key = ?", thing.ID, "priority"),
+	assert.False(t, tombstoned(t, conn, "SELECT deleted_at FROM properties WHERE thing_id = ? AND key = ?", thing.ID, "area"),
 		"property tombstone rolled back")
 }
 

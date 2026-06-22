@@ -105,6 +105,12 @@ func Index() map[string]any {
 
 func strSchema() map[string]any { return map[string]any{"type": "string"} }
 
+// prioritySchema describes the priority column: an integer bounded to {-1, 0, 1}
+// (1 = more important, 0 = normal, -1 = less). Mirrors db.validatePriority.
+func prioritySchema() map[string]any {
+	return map[string]any{"type": "integer", "enum": []any{-1, 0, 1}}
+}
+
 func enumSchema(vals []string) map[string]any {
 	out := make([]any, len(vals))
 	for i, v := range vals {
@@ -148,16 +154,22 @@ func toAny(ss []string) []any {
 // rejectColumnProperties) but accepts any other key.
 func propertiesField() map[string]any {
 	return map[string]any{
-		"type":        "object",
-		"description": "Free-form property bag. Keys type, kind, outcome, conditions are reserved as top-level fields and rejected here.",
-		"properties": map[string]any{
-			"type":       false,
-			"kind":       false,
-			"outcome":    false,
-			"conditions": false,
-		},
+		"type":                 "object",
+		"description":          "Free-form property bag. Keys that name a column (title, status, priority, …) plus the deprecated \"kind\" are reserved as top-level fields and rejected here.",
+		"properties":           reservedPropertyKeys(),
 		"additionalProperties": true,
 	}
+}
+
+// reservedPropertyKeys marks the keys forbidden inside the properties bag as
+// not-allowed, mirroring db.rejectColumnProperties. Sourced from
+// db.ReservedPropertyKeys (columns + deprecated aliases) so it can't drift.
+func reservedPropertyKeys() map[string]any {
+	keys := map[string]any{}
+	for _, k := range db.ReservedPropertyKeys() {
+		keys[k] = false
+	}
+	return keys
 }
 
 // --- shared cross-field clauses (create path) -----------------------------
@@ -248,6 +260,7 @@ func thingProperties() map[string]any {
 		"subtype":          strSchema(),
 		"outcome":          strSchema(),
 		"conditions":       strSchema(),
+		"priority":         prioritySchema(),
 		"created_at":       strSchema(),
 		"updated_at":       strSchema(),
 		"updated_by":       strSchema(),
@@ -300,6 +313,7 @@ func createInputProps() map[string]any {
 		"subtype":    strSchema(),
 		"outcome":    strSchema(),
 		"conditions": strSchema(),
+		"priority":   prioritySchema(),
 		"properties": propertiesField(),
 		"message":    strSchema(),
 	}
@@ -384,12 +398,11 @@ func updateInputProps() map[string]any {
 		"subtype":    strSchema(),
 		"outcome":    strSchema(),
 		"conditions": strSchema(),
+		"priority":   prioritySchema(),
 		"properties": map[string]any{
-			"type":        "object",
-			"description": "Merged into existing properties; a JSON null value deletes that key. Reserved column keys are rejected.",
-			"properties": map[string]any{
-				"type": false, "kind": false, "outcome": false, "conditions": false,
-			},
+			"type":                 "object",
+			"description":          "Merged into existing properties; a JSON null value deletes that key. Reserved column keys are rejected.",
+			"properties":           reservedPropertyKeys(),
 			"additionalProperties": true,
 		},
 		"message": strSchema(),

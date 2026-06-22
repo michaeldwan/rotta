@@ -76,6 +76,17 @@ const seqOrderBy = `
 	  CAST(p.value AS INTEGER),
 	  t.created_at`
 
+// priorityThenSeqOrderBy orders children priority-column descending (higher =
+// more important), then by the seqOrderBy tiebreakers. Same JOIN requirements as
+// seqOrderBy. GetChildren uses this so `tree` and the composed forest surface
+// higher-priority siblings first, matching ListRootThings' root ordering.
+const priorityThenSeqOrderBy = `
+	ORDER BY
+	  t.priority DESC,
+	  CASE WHEN p.value IS NULL THEN 1 ELSE 0 END,
+	  CAST(p.value AS INTEGER),
+	  t.created_at`
+
 // Edge type enum. Declaration order is canonical (used in error messages).
 //
 // addresses is the motivation→plan relationship: source addresses target,
@@ -299,10 +310,11 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 	}, args...)
 }
 
-// GetChildren returns things with `child_of` edge → parentID, ordered by
-// the `seq` property ascending (missing or non-numeric seq sorts last),
-// then by created_at. Properties and edges are attached, so callers can
-// derive effective_status from the loaded edges without another query.
+// GetChildren returns things with `child_of` edge → parentID, ordered by the
+// priority column descending (higher = more important), then by the `seq`
+// property ascending (missing or non-numeric seq sorts last), then by
+// created_at. Properties and edges are attached, so callers can derive
+// effective_status from the loaded edges without another query.
 func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	var things []Thing
 	err := Query(conn, `
@@ -310,7 +322,7 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 		FROM things_live t
 		JOIN edges_live e ON e.source_id = t.id
 		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
-		WHERE e.target_id = ? AND e.type = `+sqlEnum(EdgeTypeChildOf)+seqOrderBy,
+		WHERE e.target_id = ? AND e.type = `+sqlEnum(EdgeTypeChildOf)+priorityThenSeqOrderBy,
 		func(stmt *sqlite.Stmt) error {
 			things = append(things, scanThing(stmt))
 			return nil

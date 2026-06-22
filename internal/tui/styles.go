@@ -49,9 +49,11 @@ type Styles struct {
 	// safely.
 	statusByName map[string]lipgloss.Style
 
-	// Priority colors keyed by priority string ("critical", "high", "medium",
-	// "low"). Use Priority(p) to look up safely.
-	priorityByName map[string]lipgloss.Style
+	// Priority colors keyed by the sign of the priority column: positive (more
+	// important), zero (normal), negative (less). Use Priority(p) to look up.
+	priorityHigh   lipgloss.Style
+	priorityNormal lipgloss.Style
+	priorityLow    lipgloss.Style
 }
 
 // DefaultStyles returns the default dark-on-terminal palette.
@@ -103,12 +105,9 @@ func DefaultStyles() Styles {
 			string(db.EffectiveStatusDoneEligible): lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — human lands it
 			string(db.EffectiveStatusAddressed):    lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green — evidence closed
 		},
-		priorityByName: map[string]lipgloss.Style{
-			"critical": lipgloss.NewStyle().Foreground(lipgloss.Color("9")),  // red
-			"high":     lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow
-			"medium":   lipgloss.NewStyle(),                                  // default
-			"low":      lipgloss.NewStyle().Faint(true),                      // dim
-		},
+		priorityHigh:   lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — more important
+		priorityNormal: lipgloss.NewStyle(),                                  // default
+		priorityLow:    lipgloss.NewStyle().Faint(true),                      // dim — less important
 	}
 }
 
@@ -145,12 +144,17 @@ func (s Styles) Status(name string) lipgloss.Style {
 	return lipgloss.NewStyle()
 }
 
-// Priority returns the style for a priority name, or an unstyled default.
-func (s Styles) Priority(name string) lipgloss.Style {
-	if st, ok := s.priorityByName[name]; ok {
-		return st
+// Priority returns the style for a priority value, colored by sign: positive
+// (more important), zero (normal), negative (less important).
+func (s Styles) Priority(value int) lipgloss.Style {
+	switch {
+	case value > 0:
+		return s.priorityHigh
+	case value < 0:
+		return s.priorityLow
+	default:
+		return s.priorityNormal
 	}
-	return lipgloss.NewStyle()
 }
 
 // NewMarkdownRenderer builds a Glamour renderer constrained to the given

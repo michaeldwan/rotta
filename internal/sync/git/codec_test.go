@@ -379,3 +379,45 @@ func TestCodecOutcomeConditionsRoundTrip(t *testing.T) {
 	assert.Equal(t, "tests pass", outcome, "post-import outcome")
 	assert.Equal(t, "no regressions", conditions, "post-import conditions")
 }
+
+// TestCodecPriorityRoundTrip proves the priority column travels as a bare JSON
+// number (not a quoted string, the default-path treatment) and survives
+// export → import → re-export with both signs intact.
+func TestCodecPriorityRoundTrip(t *testing.T) {
+	src := openTestDB(t, "src.db")
+	conn, err := src.Conn(context.Background())
+	require.NoError(t, err, "Conn")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args})
+		require.NoError(t, err, "exec %q", q)
+	}
+	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, priority) VALUES ('01p', 'p', '', 'observed', 'task', 1000, 1500, '01actor-a', -1)")
+	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, priority) VALUES ('01q', 'q', '', 'observed', 'task', 1000, 1500, '01actor-a', 1)")
+	src.Put(conn)
+
+	files, err := Export(context.Background(), src)
+	require.NoError(t, err, "Export")
+	// Numeric on the wire, not a quoted "-1"/"1".
+	assert.Contains(t, string(files.Things), `"priority":-1`,
+		"priority -1 must emit as a bare number; got:\n%s", files.Things)
+	assert.Contains(t, string(files.Things), `"priority":1`,
+		"priority 1 must emit as a bare number; got:\n%s", files.Things)
+	assert.NotContains(t, string(files.Things), `"priority":"-1"`,
+		"priority must not be quoted; got:\n%s", files.Things)
+
+	dst := openTestDB(t, "dst.db")
+	require.NoError(t, Import(context.Background(), dst, files), "Import")
+	dconn, err := dst.Conn(context.Background())
+	require.NoError(t, err, "Conn")
+	defer dst.Put(dconn)
+	got := map[string]int64{}
+	require.NoError(t, sqlitex.ExecuteTransient(dconn,
+		"SELECT id, priority FROM things WHERE id IN ('01p','01q')",
+		&sqlitex.ExecOptions{ResultFunc: func(stmt *sqlite.Stmt) error {
+			got[stmt.ColumnText(0)] = stmt.ColumnInt64(1)
+			return nil
+		}}))
+	assert.Equal(t, int64(-1), got["01p"], "post-import priority -1")
+	assert.Equal(t, int64(1), got["01q"], "post-import priority 1")
+}

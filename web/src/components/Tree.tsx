@@ -1,6 +1,6 @@
 import { For, createEffect } from "solid-js";
 import type { TreeRow } from "../forest";
-import { effective, prop, priorityGlyph, progressRollup, freshnessLevel } from "../forest";
+import { effective, prop, priorityGlyph, priorityToken, progressRollup, freshnessLevel } from "../forest";
 import styles from "./Tree.module.css";
 
 interface TreeProps {
@@ -39,7 +39,7 @@ export function Tree(props: TreeProps) {
       <For each={props.rows} fallback={<div class={styles.empty}>(no things)</div>}>
         {(row) => {
           const status = () => effective(row.thing);
-          const priority = () => prop(row.thing, "priority");
+          const priority = () => row.thing.priority;
           const area = () => prop(row.thing, "area");
           const fresh = () => freshnessLevel(row.lastTouchedMS, props.freshMin, props.freshMax);
           return (
@@ -77,11 +77,10 @@ export function Tree(props: TreeProps) {
                   <span class={styles.rollup}>{progressRollup(row.doneDesc, row.totalDesc)}</span>
                 )}
               </span>
-              <span
-                class={styles.priority}
-                style={{ "--priority-color": priority() ? `var(--priority-${priority()})` : "var(--fg-dim)" }}
-              >
-                {priority() ? priorityGlyph(priority()) : "—"}
+              {/* The priority column is NOT NULL DEFAULT 0, so every row has a
+                  value and renders a direction arrow — there is no unset "—". */}
+              <span class={styles.priority} style={{ "--priority-color": `var(--${priorityToken(priority())})` }}>
+                {priorityGlyph(priority())}
               </span>
               <span class={styles.area} classList={{ [styles.dim]: !area() }}>
                 {area() || "—"}

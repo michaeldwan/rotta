@@ -19,6 +19,7 @@ function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
     body: "",
     status: "planned",
     type: "work",
+    priority: 0,
     created_at: "2026-06-19T00:00:00.000Z",
     updated_at: "2026-06-19T00:00:00.000Z",
     ...over,
@@ -110,18 +111,19 @@ describe("flattenForest", () => {
   });
 
   it("breaks ties by priority, then seq, then created_at", () => {
-    // All planned (same actionability bucket): priority orders critical<high<unset,
-    // then numeric seq asc, then created_at asc.
+    // All planned (same actionability bucket): priority is the signed-int column,
+    // higher sorts first (1 before 0 before -1); then numeric seq asc, then
+    // created_at asc.
     const forest: Forest = [
-      node(thing({ id: "late", title: "z", properties: { priority: "high" }, created_at: "2026-06-19T02:00:00.000Z" })),
-      node(thing({ id: "early", title: "y", properties: { priority: "high" }, created_at: "2026-06-19T01:00:00.000Z" })),
-      node(thing({ id: "crit", title: "x", properties: { priority: "critical" } })),
-      node(thing({ id: "noprio", title: "w" })),
-      node(thing({ id: "seq1", title: "v", properties: { priority: "high", seq: 1 } })),
+      node(thing({ id: "late", title: "z", priority: 1, created_at: "2026-06-19T02:00:00.000Z" })),
+      node(thing({ id: "early", title: "y", priority: 1, created_at: "2026-06-19T01:00:00.000Z" })),
+      node(thing({ id: "low", title: "x", priority: -1 })),
+      node(thing({ id: "normal", title: "w", priority: 0 })),
+      node(thing({ id: "seq1", title: "v", priority: 1, properties: { seq: 1 } })),
     ];
-    // critical first; then the three "high" by seq (seq:1 before the seqless pair),
-    // the seqless pair by created_at (early before late); unset priority last.
-    expect(ids(forest, { ...noFilter, showAll: true })).toEqual(["crit", "seq1", "early", "late", "noprio"]);
+    // The three priority:1 first — seq:1 before the seqless pair, then that pair by
+    // created_at (early before late); then priority:0; then priority:-1 last.
+    expect(ids(forest, { ...noFilter, showAll: true })).toEqual(["seq1", "early", "late", "normal", "low"]);
   });
 
   it("rolls up N/M done over the whole subtree regardless of expand state", () => {
@@ -323,15 +325,15 @@ describe("revealNotice", () => {
 });
 
 describe("priorityGlyph / prop / effective", () => {
-  it("condenses priority words", () => {
-    expect(priorityGlyph("critical")).toBe("P0");
-    expect(priorityGlyph("low")).toBe("P3");
-    expect(priorityGlyph("weird")).toBe("weird");
+  it("maps the priority column to a direction arrow by sign", () => {
+    expect(priorityGlyph(1)).toBe("↑");
+    expect(priorityGlyph(0)).toBe("·");
+    expect(priorityGlyph(-1)).toBe("↓");
   });
 
   it("reads string properties from the bag, empty for non-strings", () => {
-    const t = thing({ id: "x", title: "x", properties: { priority: "high", area: "web", seq: 5 } });
-    expect(prop(t, "priority")).toBe("high");
+    const t = thing({ id: "x", title: "x", properties: { area: "web", seq: 5 } });
+    expect(prop(t, "area")).toBe("web");
     expect(prop(t, "missing")).toBe("");
     // seq is a JSON number; prop is string-only so it reads empty (seqRank reads it numerically).
     expect(prop(t, "seq")).toBe("");

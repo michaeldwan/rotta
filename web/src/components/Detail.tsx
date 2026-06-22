@@ -2,7 +2,7 @@ import { createResource, Show, For, createMemo } from "solid-js";
 import type { Thing } from "../types.gen";
 import type { TreeRow } from "../forest";
 import { fetchThing } from "../api";
-import { prop, progressRollup } from "../forest";
+import { prop, progressRollup, priorityGlyph, priorityToken } from "../forest";
 import { formatTime } from "../time";
 import { StatusControl } from "./StatusControl";
 import { Markdown } from "./Markdown";
@@ -90,7 +90,7 @@ function DetailBody(props: {
   onNavigate: (id: string) => void;
 }) {
   const t = () => props.thing;
-  const priority = () => prop(t(), "priority");
+  const priority = () => t().priority;
   const area = () => prop(t(), "area");
 
   // Re-read on the redraw clock so relative times advance (props.clock is the tick).
@@ -109,7 +109,9 @@ function DetailBody(props: {
     if (t().effective_status && t().effective_status !== t().status) {
       parts.push({ label: "effective", value: t().effective_status!, cls: `status-${t().effective_status}` });
     }
-    if (priority()) parts.push({ label: "priority", value: priority(), cls: `priority-${priority()}` });
+    // Priority is NOT NULL DEFAULT 0, so it always renders (TUI shows it
+    // unconditionally too) as a sign-colored direction arrow.
+    parts.push({ label: "priority", value: priorityGlyph(priority()), cls: priorityToken(priority()) });
     if (area()) parts.push({ label: "area", value: area() });
     if (props.row?.hasChildren) {
       parts.push({ label: "progress", value: progressRollup(props.row.doneDesc, props.row.totalDesc) });

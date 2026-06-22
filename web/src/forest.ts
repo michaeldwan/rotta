@@ -100,18 +100,6 @@ function subtreeRank(node: TreeNode, memo: Map<TreeNode, number>): number {
   return r;
 }
 
-const PRIORITY_RANK: Record<string, number> = {
-  critical: 0,
-  high: 1,
-  medium: 2,
-  low: 3,
-};
-
-function priorityRank(thing: Thing): number {
-  const p = prop(thing, "priority");
-  return p in PRIORITY_RANK ? PRIORITY_RANK[p] : 4;
-}
-
 // seqRank returns the thing's seq for the asc tiebreak; a missing or
 // unparseable seq sorts last (tree.go seqRank). seq is auto-assigned as a JSON
 // number (db.CreateEdge writes json.RawMessage(strconv.Itoa(...))), so it comes
@@ -125,11 +113,13 @@ function seqRank(thing: Thing): number {
 
 // sortNodes orders siblings by the tree-aware default sort: subtree-max-
 // actionability, then priority desc, seq asc, created_at asc (tree.go sortNodes).
+// Priority is the signed-int column ({-1,0,1}); higher sorts first, matching
+// ListRootThings' `ORDER BY t.priority DESC`.
 function sortNodes(nodes: TreeNode[], memo: Map<TreeNode, number>): TreeNode[] {
   return [...nodes].sort((a, b) => {
     return (
       subtreeRank(a, memo) - subtreeRank(b, memo) ||
-      priorityRank(a.thing) - priorityRank(b.thing) ||
+      b.thing.priority - a.thing.priority ||
       seqRank(a.thing) - seqRank(b.thing) ||
       a.thing.created_at.localeCompare(b.thing.created_at)
     );
@@ -347,10 +337,21 @@ export function progressRollup(done: number, total: number): string {
   return `${done}/${total} done`;
 }
 
-// priorityGlyph condenses a priority word to its P0–P3 token (tree.go), derived
-// from PRIORITY_RANK so the ordering has one source. An unknown value passes
-// through unchanged.
-export function priorityGlyph(value: string): string {
-  const rank = PRIORITY_RANK[value];
-  return rank === undefined ? value : `P${rank}`;
+// priorityGlyph maps the priority column to a direction arrow: 1 (more important)
+// → ↑, 0 (normal) → ·, -1 (less important) → ↓ (tree.go priorityGlyph). The bound
+// is {-1,0,1}; an out-of-bound value falls through to the neutral dot.
+export function priorityGlyph(value: number): string {
+  if (value > 0) return "↑";
+  if (value < 0) return "↓";
+  return "·";
+}
+
+// priorityToken names the CSS color token for a priority value by sign, mirroring
+// the TUI's Priority() styler: positive (more important) yellow, negative (less)
+// dim, zero (normal) default. Callers render it as var(--<token>) — Detail's
+// stateParts cls field and Tree's --priority-color both follow that pattern.
+export function priorityToken(value: number): string {
+  if (value > 0) return "priority-pos";
+  if (value < 0) return "priority-neg";
+  return "priority-zero";
 }

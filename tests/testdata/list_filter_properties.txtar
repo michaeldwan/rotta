@@ -2,43 +2,36 @@ env THINGS_ACTOR=test
 env AI_AGENT=
 env CLAUDECODE=
 
-things new --body '{"title":"task one","type":"work","properties":{"priority":"high"}}'
-things new --body '{"title":"plan one","type":"work","properties":{"priority":"medium"}}'
-things new --body '{"title":"task two","type":"work","properties":{"priority":"high"}}'
-things new --body '{"title":"task three","type":"work","properties":{"priority":"low"}}'
+things new --body '{"title":"task one","type":"work","properties":{"area":"alpha"}}'
+things new --body '{"title":"plan one","type":"work","properties":{"area":"beta"}}'
+things new --body '{"title":"task two","type":"work","properties":{"area":"alpha"}}'
+things new --body '{"title":"task three","type":"work","properties":{"area":"gamma"}}'
 
-# Filter to priority=medium (single value).
-things list --filter '{"properties":{"priority":"medium"}}'
+# Filter to area=beta (single value).
+things list --filter '{"properties":{"area":"beta"}}'
 stdout '"title":"plan one"'
 ! stdout '"title":"task one"'
 ! stdout '"title":"task two"'
 ! stdout '"title":"task three"'
 
-# Filter to priority=high (single value).
-things list --filter '{"properties":{"priority":"high"}}'
+# Filter to area=alpha (single value).
+things list --filter '{"properties":{"area":"alpha"}}'
 stdout '"title":"task one"'
 stdout '"title":"task two"'
 ! stdout '"title":"plan one"'
 ! stdout '"title":"task three"'
 
-# Filter to priority IN [high, low] (array = any-of).
-things list --filter '{"properties":{"priority":["high","low"]}}'
+# Filter to area IN [alpha, gamma] (array = any-of).
+things list --filter '{"properties":{"area":["alpha","gamma"]}}'
 stdout '"title":"task one"'
 stdout '"title":"task two"'
 stdout '"title":"task three"'
 ! stdout '"title":"plan one"'
-
-# Filter to priority IN [medium, low] (array = any-of).
-things list --filter '{"properties":{"priority":["medium","low"]}}'
-stdout '"title":"plan one"'
-stdout '"title":"task three"'
-! stdout '"title":"task one"'
-! stdout '"title":"task two"'
 
 # Property filter with no matches returns nothing.
-things list --filter '{"properties":{"priority":"nonexistent"}}'
+things list --filter '{"properties":{"area":"nonexistent"}}'
 ! stdout 'title'
 
 # Empty array is an error.
-! things list --filter '{"properties":{"priority":[]}}'
+! things list --filter '{"properties":{"area":[]}}'
 stderr 'filter array must not be empty'

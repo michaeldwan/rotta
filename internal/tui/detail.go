@@ -461,9 +461,7 @@ func (p DetailPanel) renderState(t db.Thing, now time.Time, loc *time.Location) 
 		eff := sanitizeInline(string(t.EffectiveStatus))
 		parts = append(parts, "effective: "+p.styles.Status(eff).Render(eff))
 	}
-	if pri := sanitizeInline(propString(t, "priority")); pri != "" {
-		parts = append(parts, "priority: "+p.styles.Priority(pri).Render(pri))
-	}
+	parts = append(parts, "priority: "+p.styles.Priority(t.Priority).Render(priorityGlyph(t.Priority)))
 	if area := sanitizeInline(propString(t, "area")); area != "" {
 		parts = append(parts, "area: "+area)
 	}

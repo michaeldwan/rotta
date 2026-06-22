@@ -47,11 +47,11 @@
   --fresh-6: #b89a3a;
   --fresh-7: #e0843a;
 
-  /* Priority colors — internal/tui/styles.go priorityByName. */
-  --priority-critical: #ff5f5f; /* red */
-  --priority-high: #ffd75f; /* yellow */
-  --priority-medium: var(--fg); /* default */
-  --priority-low: var(--fg-dim); /* dim */
+  /* Priority colors keyed by the sign of the priority column — internal/tui/styles.go
+   * Priority(). Positive (more important), zero (normal), negative (less). */
+  --priority-pos: #ffd75f; /* yellow — more important */
+  --priority-zero: var(--fg); /* default */
+  --priority-neg: var(--fg-dim); /* dim — less important */
 
   /* Semantic UI feedback colors — for in-app notices (warnings, errors), distinct
    * from the status-of-a-thing colors above so a status hue retune doesn't drag

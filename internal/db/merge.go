@@ -327,8 +327,8 @@ func quoteLiteral(s string) string {
 
 func upsertThings(conn *sqlite.Conn) error {
 	upsert := `
-		INSERT INTO main.things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, deleted_at, deleted_by)
-		SELECT r.id, r.title, r.body, r.status, r.type, r.subtype, r.created_at, r.updated_at, r.updated_by, r.outcome, r.conditions, r.deleted_at, r.deleted_by
+		INSERT INTO main.things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, deleted_at, deleted_by)
+		SELECT r.id, r.title, r.body, r.status, r.type, r.subtype, r.created_at, r.updated_at, r.updated_by, r.outcome, r.conditions, r.priority, r.deleted_at, r.deleted_by
 		FROM remote.things r
 		LEFT JOIN main.things l ON l.id = r.id
 		WHERE ` + tblThings.upsertWinPred("r", "l") + `
@@ -343,6 +343,7 @@ func upsertThings(conn *sqlite.Conn) error {
 		  updated_by = excluded.updated_by,
 		  outcome = excluded.outcome,
 		  conditions = excluded.conditions,
+		  priority = excluded.priority,
 		  deleted_at = excluded.deleted_at,
 		  deleted_by = excluded.deleted_by`
 	if err := Exec(conn, upsert); err != nil {

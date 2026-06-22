@@ -2,11 +2,11 @@
 // values down to the requested fields.
 //
 // A selector is a comma-separated list of dotted paths, e.g.
-// "id,title,properties.priority,edges.outgoing". The literal "all" disables
+// "id,title,properties.area,edges.outgoing". The literal "all" disables
 // projection and is reported via Selector.All.
 //
-// Projection is shape-preserving: requesting "properties.priority" yields
-// {"properties":{"priority":...}} in the output, with the rest of properties
+// Projection is shape-preserving: requesting "properties.area" yields
+// {"properties":{"area":...}} in the output, with the rest of properties
 // omitted. Missing paths are silently skipped (a property that isn't set on
 // a particular thing is not an error). Unknown top-level fields are caught
 // by Validate against a per-command AllowSet.

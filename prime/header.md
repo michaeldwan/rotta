@@ -137,9 +137,10 @@ Projects (query-time boundary; a project is the multi-value 'scope' facet, not a
 Querying:
   - list defaults to the live set {observed,planned,active,submitted}; pass an
     explicit "status" array to include terminal. Filter shape:
-    {"status":[...], "type":[...], "subtype":[...], "search":"text", "properties":{"priority":["high"]}}.
-    type/subtype are top-level columns; property values take a single value or
-    any-of array.
+    {"status":[...], "type":[...], "subtype":[...], "priority":[1,-1], "search":"text", "properties":{"area":"cli"}}.
+    type/subtype/priority are top-level filter keys; property values take a
+    single value or any-of array. priority is membership ([1,-1]) or an inclusive
+    range object ({"min":1} or {"min":-1,"max":1}).
   - To find whether a thing about some topic exists, use the "search" filter —
     the canonical way to find a thing by text, not a `list | grep` pipe. It is a
     case-insensitive substring scan (OR across whitespace-separated terms) over a
@@ -147,13 +148,13 @@ Querying:
     of the filter:
       things list --filter '{"search":"extension plugin"}'
   - --fields: comma-separated dotted paths replacing the default selection
-    (--fields id,title,properties.priority,unblocks); --fields all is the full
+    (--fields id,title,priority,unblocks); --fields all is the full
     shape. list/ready/tree are compact by default; show defaults to all.
   - tree: --depth N (0=unlimited); refuses a root outside the active project
     unless --project/--all-projects. --fields narrows per-node fields only; the
     children subtree is always rendered, so a field list can't flatten the tree.
     ready: --scope <id> narrows to descendants.
-  - facets: 'things facets' lists declared facets (scope, priority, area);
+  - facets: 'things facets' lists declared facets (scope, area);
     'things facets <key>' shows the value distribution plus an unset bucket.
   - schema: 'things schema [<command>]' emits JSON Schema for inputs/outputs.
 
@@ -168,8 +169,13 @@ Other rules:
     invocation-level fallback for bulk lines (per-line wins; supplying both for
     one op errors). Edges carry no message: link/unlink reject both a 'message'
     field and the --message flag.
-  - Conventional properties (free-form): priority (critical|high|medium|low),
-    area (facet), seq (integer, sibling ordering in tree/ready).
+  - priority: a signed-int column valued -1/0/1 (1 = more important, 0 = normal,
+    -1 = less; default 0), validated to that set on write. Higher sorts first, so
+    tree/ready surface priority 1 before 0 before -1; note this INVERTS the P0/P1
+    convention where a lower number means higher priority. Set it on new/update
+    bodies as a top-level field ({"priority":1}), like outcome/conditions/subtype.
+  - Conventional properties (free-form): area (facet), seq (integer, sibling
+    ordering in tree/ready).
 
 Procedure (boots-on-ground how-to, fetched when you're doing that activity):
   things prime <topic> — planning · working · executing · verifying · triage · start-project

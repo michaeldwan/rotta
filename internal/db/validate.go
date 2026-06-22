@@ -207,30 +207,75 @@ func deriveScope(props map[string]json.RawMessage) (json.RawMessage, error) {
 	return b, nil
 }
 
-// rejectColumnProperties refuses keys inside properties that are really
-// top-level columns. `type` / `kind` moved to compiled columns; `outcome` /
-// `conditions` are first-class columns from the start. Accepting any of them
-// through properties would silently bypass column validation and storage —
-// for the migrated keys it would also land in a tombstoned-on-sight property
-// row whose fresh updated_at would outvote migration 011's tombstone on sync.
-func rejectColumnProperties(props map[string]json.RawMessage) error {
-	rejected := []struct {
-		key, message string
-	}{
-		{"type", "type must be supplied as top-level field, not properties.type"},
-		{"kind", "kind must be supplied as top-level subtype field, not properties.kind"},
-		{"outcome", "outcome must be supplied as top-level field, not properties.outcome"},
-		{"conditions", "conditions must be supplied as top-level field, not properties.conditions"},
+// propertyKeyAliases maps a deprecated properties key to the top-level field it
+// should be supplied as. Rejected like column-name keys, but with a redirect to
+// the current field. ReservedPropertyKeys and the input schema both source from
+// this, so adding an alias is one edit.
+var propertyKeyAliases = map[string]string{"kind": "subtype"}
+
+// columnKeySet is the set of things column names (ColumnKeys, derived from
+// thingColumns). A properties-bag key matching a column would silently shadow
+// it, so rejectColumnProperties refuses it.
+var columnKeySet = func() map[string]bool {
+	set := make(map[string]bool, len(ColumnKeys()))
+	for _, c := range ColumnKeys() {
+		set[c] = true
 	}
-	for _, r := range rejected {
-		if _, ok := props[r.key]; ok {
+	return set
+}()
+
+// ReservedPropertyKeys returns every key forbidden inside the properties bag:
+// the column names (a bag key matching one would silently shadow the column)
+// plus the deprecated aliases. rejectColumnProperties enforces this at write
+// time; the input schema marks the same keys as not-allowed.
+func ReservedPropertyKeys() []string {
+	keys := ColumnKeys()
+	for alias := range propertyKeyAliases {
+		keys = append(keys, alias)
+	}
+	return keys
+}
+
+// rejectColumnProperties refuses properties-bag keys that name a real column.
+// The bag is free-form, so a key like "priority" or "status" would otherwise
+// land a row the column-aware reads ignore — a value the writer believes they
+// set but nothing reads. The set is derived from the columns themselves, not a
+// hand-maintained list, so it covers every column uniformly and can't drift. A
+// deprecated alias (e.g. "kind") gets a redirect to the field that replaced it.
+func rejectColumnProperties(props map[string]json.RawMessage) error {
+	for k := range props {
+		switch {
+		case propertyKeyAliases[k] != "":
 			return &ValidationError{
-				Field:   "properties." + r.key,
-				Message: r.message,
+				Field:   "properties." + k,
+				Message: k + " is the former name of " + propertyKeyAliases[k] + "; supply it as the top-level " + propertyKeyAliases[k] + " field",
+			}
+		case columnKeySet[k]:
+			return &ValidationError{
+				Field:   "properties." + k,
+				Message: k + " is a column, not a property; supply it as a top-level field",
 			}
 		}
 	}
 	return nil
+}
+
+// validatePriority enforces the priority bound: a supplied value must be one of
+// {-1, 0, 1} (1 = more important, 0 = normal, -1 = less). nil means "not
+// supplied" — the column keeps its DEFAULT 0 on create, or is left unchanged on
+// update.
+func validatePriority(p *int) error {
+	if p == nil {
+		return nil
+	}
+	switch *p {
+	case -1, 0, 1:
+		return nil
+	}
+	return &ValidationError{
+		Field:   "priority",
+		Message: fmt.Sprintf("invalid value %d (must be -1, 0, or 1)", *p),
+	}
 }
 
 func oxfordOr(items []string) string {

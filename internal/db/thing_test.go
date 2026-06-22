@@ -307,6 +307,61 @@ func TestUpdateThingStatus(t *testing.T) {
 	assert.Equal(t, "Task", updated.Title)
 }
 
+func TestPriorityColumn(t *testing.T) {
+	_, conn := connForTest(t)
+	one, neg := 1, -1
+
+	t.Run("defaults to 0", func(t *testing.T) {
+		created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "no priority"})
+		require.NoError(t, err)
+		assert.Equal(t, 0, created.Priority)
+		got, err := GetThing(conn, created.ID)
+		require.NoError(t, err)
+		assert.Equal(t, 0, got.Priority)
+	})
+
+	t.Run("create sets the column", func(t *testing.T) {
+		created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "high", Priority: &one})
+		require.NoError(t, err)
+		assert.Equal(t, 1, created.Priority)
+		got, err := GetThing(conn, created.ID)
+		require.NoError(t, err)
+		assert.Equal(t, 1, got.Priority)
+	})
+
+	t.Run("create rejects out-of-range", func(t *testing.T) {
+		two := 2
+		_, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "bad", Priority: &two})
+		require.Error(t, err)
+		var ve *ValidationError
+		require.ErrorAs(t, err, &ve)
+		assert.Equal(t, "priority", ve.Field)
+	})
+
+	t.Run("update sets and leaves unchanged", func(t *testing.T) {
+		created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "u", Priority: &one})
+		require.NoError(t, err)
+
+		updated, err := UpdateThing(conn, created.ID, UpdateParams{Priority: &neg})
+		require.NoError(t, err)
+		assert.Equal(t, -1, updated.Priority)
+
+		// A non-priority update leaves the column untouched.
+		newTitle := "renamed"
+		again, err := UpdateThing(conn, created.ID, UpdateParams{Title: &newTitle})
+		require.NoError(t, err)
+		assert.Equal(t, -1, again.Priority)
+	})
+
+	t.Run("update rejects out-of-range", func(t *testing.T) {
+		created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "ur"})
+		require.NoError(t, err)
+		five := 5
+		_, err = UpdateThing(conn, created.ID, UpdateParams{Priority: &five})
+		require.Error(t, err)
+	})
+}
+
 func TestUpdateThingInvalidStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
@@ -545,6 +600,27 @@ func TestCreateThingRejectsPropertiesType(t *testing.T) {
 	require.ErrorAs(t, err, &ve)
 	assert.Equal(t, "properties.type", ve.Field)
 	assert.Contains(t, ve.Message, "top-level")
+}
+
+// TestCreateThingRejectsPropertiesPriority guards the contract step: priority
+// lives on the column, so supplying it under properties (in either its int or
+// string form) must error and point at the top-level field, not silently
+// write a bag row the column-aware reads ignore.
+func TestCreateThingRejectsPropertiesPriority(t *testing.T) {
+	_, conn := connForTest(t)
+	for _, value := range []string{`1`, `"high"`} {
+		_, err := CreateThing(conn, CreateParams{
+			Title: "x",
+			Type:  ThingTypeWork,
+			Properties: map[string]json.RawMessage{
+				"priority": json.RawMessage(value),
+			},
+		})
+		var ve *ValidationError
+		require.ErrorAs(t, err, &ve)
+		assert.Equal(t, "properties.priority", ve.Field)
+		assert.Contains(t, ve.Message, "top-level")
+	}
 }
 
 func TestGetThingIncludesType(t *testing.T) {
@@ -1042,9 +1118,10 @@ func TestCreateRejectsPropertiesKind(t *testing.T) {
 	assert.Contains(t, ve.Message, "subtype")
 }
 
-// UpdateThing must mirror the create-path guards: writing properties.type or
-// properties.kind via update would land a fresh-timestamped property row that
-// outvotes migration 011's tombstones on sync.
+// UpdateThing must mirror the create-path guards: writing a column key through
+// properties would land a bag row that the column-aware reads ignore — a value
+// the writer believes they set but nothing reads. The guard covers every column
+// name, not just the ones that were once properties — title/status prove it.
 func TestUpdateRejectsColumnProperties(t *testing.T) {
 	_, conn := connForTest(t)
 	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
@@ -1057,6 +1134,10 @@ func TestUpdateRejectsColumnProperties(t *testing.T) {
 	}{
 		{"type", "type", `"plan"`},
 		{"kind", "kind", `"question"`},
+		{"priority int", "priority", `1`},
+		{"priority string", "priority", `"high"`},
+		{"title", "title", `"shadow"`},
+		{"status", "status", `"bogus"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

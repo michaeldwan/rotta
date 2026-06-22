@@ -48,13 +48,13 @@ func TestListRootThingsTreatsUnlinkedChildAsRoot(t *testing.T) {
 	assert.True(t, ids[parent.ID] && ids[child.ID], "roots = %v; want parent + child both present", ids)
 }
 
+// TestListRootThingsOrderByPriority pins the column-backed sort: higher priority
+// sorts first (DESC), inverting the old critical-first string ordering.
 func TestListRootThingsOrderByPriority(t *testing.T) {
 	_, conn := connForTest(t)
-	low := mkThingWithProps(t, conn, "low", map[string]string{"priority": `"low"`})
-	crit := mkThingWithProps(t, conn, "crit", map[string]string{"priority": `"critical"`})
-	none := mkThing(t, conn, "none")
-	high := mkThingWithProps(t, conn, "high", map[string]string{"priority": `"high"`})
-	med := mkThingWithProps(t, conn, "med", map[string]string{"priority": `"medium"`})
+	less := mkThingWithPriority(t, conn, "less", -1)
+	more := mkThingWithPriority(t, conn, "more", 1)
+	normal := mkThing(t, conn, "normal") // column default 0
 
 	roots, err := ListRootThings(conn, nil)
 	require.NoError(t, err, "ListRootThings")
@@ -62,7 +62,7 @@ func TestListRootThingsOrderByPriority(t *testing.T) {
 	for i, r := range roots {
 		gotIDs[i] = r.ID
 	}
-	want := []string{crit.ID, high.ID, med.ID, low.ID, none.ID}
+	want := []string{more.ID, normal.ID, less.ID}
 	for i := range want {
 		assert.Equal(t, want[i], gotIDs[i], "position %d (titles: %s)", i, titles(roots))
 	}
@@ -70,9 +70,9 @@ func TestListRootThingsOrderByPriority(t *testing.T) {
 
 func TestListRootThingsOrderBySeqWithinPriority(t *testing.T) {
 	_, conn := connForTest(t)
-	a := mkThingWithProps(t, conn, "a", map[string]string{"priority": `"high"`, "seq": "3000"})
-	b := mkThingWithProps(t, conn, "b", map[string]string{"priority": `"high"`, "seq": "1000"})
-	c := mkThingWithProps(t, conn, "c", map[string]string{"priority": `"high"`, "seq": "2000"})
+	a := mkThingWithPriorityAndProps(t, conn, "a", 1, map[string]string{"seq": "3000"})
+	b := mkThingWithPriorityAndProps(t, conn, "b", 1, map[string]string{"seq": "1000"})
+	c := mkThingWithPriorityAndProps(t, conn, "c", 1, map[string]string{"seq": "2000"})
 
 	roots, err := ListRootThings(conn, nil)
 	require.NoError(t, err, "ListRootThings")
@@ -84,13 +84,12 @@ func TestListRootThingsOrderBySeqWithinPriority(t *testing.T) {
 
 func TestListRootThingsAttachesProperties(t *testing.T) {
 	_, conn := connForTest(t)
-	mkThingWithProps(t, conn, "a", map[string]string{"priority": `"high"`, "area": `"spine"`})
+	mkThingWithProps(t, conn, "a", map[string]string{"area": `"spine"`})
 
 	roots, err := ListRootThings(conn, nil)
 	require.NoError(t, err, "ListRootThings")
 	require.Len(t, roots, 1, "got %d roots", len(roots))
 	require.NotNil(t, roots[0].Properties, "properties not attached")
-	assert.Equal(t, `"high"`, string(roots[0].Properties["priority"]), "priority = %s", roots[0].Properties["priority"])
 	assert.Equal(t, `"spine"`, string(roots[0].Properties["area"]), "area = %s", roots[0].Properties["area"])
 }
 
@@ -126,6 +125,24 @@ func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[s
 		p[k] = json.RawMessage(v)
 	}
 	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Properties: p})
+	require.NoError(t, err, "CreateThing(%s)", title)
+	return thing
+}
+
+func mkThingWithPriority(t *testing.T, conn *sqlite.Conn, title string, priority int) Thing {
+	t.Helper()
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Priority: &priority})
+	require.NoError(t, err, "CreateThing(%s)", title)
+	return thing
+}
+
+func mkThingWithPriorityAndProps(t *testing.T, conn *sqlite.Conn, title string, priority int, props map[string]string) Thing {
+	t.Helper()
+	p := map[string]json.RawMessage{}
+	for k, v := range props {
+		p[k] = json.RawMessage(v)
+	}
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Priority: &priority, Properties: p})
 	require.NoError(t, err, "CreateThing(%s)", title)
 	return thing
 }

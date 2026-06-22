@@ -13,7 +13,7 @@ func TestSeededFacets(t *testing.T) {
 
 	facets, err := ListFacets(conn)
 	require.NoError(t, err)
-	require.Len(t, facets, 3)
+	require.Len(t, facets, 2)
 
 	byKey := map[string]Facet{}
 	for _, f := range facets {
@@ -21,11 +21,11 @@ func TestSeededFacets(t *testing.T) {
 	}
 
 	// Seeds are deterministic across machines: fixed-epoch timestamps and a
-	// 'seed' updated_by so sync LWW doesn't flap on first contact.
+	// 'seed' updated_by so sync LWW doesn't flap on first contact. The priority
+	// facet was retired (migration 008) once priority moved to its own column.
 	want := map[string]Facet{
-		"area":     {Key: "area", MultiValue: false, AutoPopulate: ""},
-		"priority": {Key: "priority", MultiValue: false, AutoPopulate: ""},
-		"scope":    {Key: "scope", MultiValue: true, AutoPopulate: "provenance"},
+		"area":  {Key: "area", MultiValue: false, AutoPopulate: ""},
+		"scope": {Key: "scope", MultiValue: true, AutoPopulate: "provenance"},
 	}
 	zero := FormatMS(0)
 	for key, w := range want {
@@ -140,5 +140,5 @@ func TestUndeclareExcludedFromList(t *testing.T) {
 	for _, f := range facets {
 		assert.NotEqual(t, "area", f.Key, "tombstoned facet excluded from list")
 	}
-	assert.Len(t, facets, 2)
+	assert.Len(t, facets, 1)
 }

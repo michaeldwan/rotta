@@ -4,20 +4,21 @@ env CLAUDECODE=
 
 # Build a thing with body, properties, and an edge so projection has something
 # to chew on.
-things-id A new --body '{"title":"alpha","body":"some body","properties":{"priority":"high","seq":1000},"type":"work","status":"planned","outcome":"o"}'
+things-id A new --body '{"title":"alpha","body":"some body","priority":1,"properties":{"area":"spine","seq":1000},"type":"work","status":"planned","outcome":"o"}'
 things-id B new --body '{"title":"bravo","body":"bravo body","type":"work","status":"planned","outcome":"o"}'
 # A relates_to B. relates_to does not affect ready candidacy, so both
 # alpha and bravo stay independent roots — alpha appears as itself with
 # an outgoing relates_to edge to bravo.
 things link $A $B --body '{"type":"relates_to"}'
 
-# Default list output is compact: title and status, plus high-signal properties.
-# No body, no edges, no timestamps.
+# Default list output is compact: title, status, the priority column, plus
+# high-signal properties (area). No body, no edges, no timestamps.
 things list
 stdout '"id":"'
 stdout '"title":"alpha"'
 stdout '"status":"planned"'
-stdout '"properties":\{"priority":"high"\}'
+stdout '"priority":1'
+stdout '"properties":\{"area":"spine"\}'
 ! stdout '"body":"some body"'
 ! stdout '"created_at"'
 ! stdout '"updated_by"'
