@@ -604,13 +604,14 @@ func listCmd() Command {
 	filter := map[string]any{
 		"$schema":              Dialect,
 		"$id":                  "https://things.dev/schema/list/filter.json",
-		"description":          "Value of --filter. status/type/subtype accept a string or array of strings (any-of). properties maps each key to a value or array of values (any-of).",
+		"description":          "Value of --filter. status/type/subtype accept a string or array of strings (any-of). search is a case-insensitive substring query (OR across whitespace-separated terms) over a thing's title/body/outcome/conditions and its comments. properties maps each key to a value or array of values (any-of).",
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
 			"status":  stringOrArray(),
 			"type":    stringOrArray(),
 			"subtype": stringOrArray(),
+			"search":  strSchema(),
 			"properties": map[string]any{
 				"type":                 "object",
 				"additionalProperties": true,

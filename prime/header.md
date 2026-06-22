@@ -138,9 +138,15 @@ Projects (query-time boundary; a project is the multi-value 'scope' facet, not a
 Querying:
   - list defaults to the live set {observed,planned,active,submitted}; pass an
     explicit "status" array to include terminal. Filter shape:
-    {"status":[...], "type":[...], "subtype":[...], "properties":{"priority":["high"]}}.
+    {"status":[...], "type":[...], "subtype":[...], "search":"text", "properties":{"priority":["high"]}}.
     type/subtype are top-level columns; property values take a single value or
     any-of array.
+  - To find whether a thing about some topic exists, use the "search" filter —
+    the canonical way to find a thing by text, not a `list | grep` pipe. It is a
+    case-insensitive substring scan (OR across whitespace-separated terms) over a
+    thing's title/body/outcome/conditions plus its comments, ANDed with the rest
+    of the filter:
+      things list --filter '{"search":"extension plugin"}'
   - --fields: comma-separated dotted paths replacing the default selection
     (--fields id,title,properties.priority,unblocks); --fields all is the full
     shape. list/ready/tree are compact by default; show defaults to all.

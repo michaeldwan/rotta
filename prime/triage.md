@@ -4,6 +4,11 @@ Triage is gardening the pile, not setting direction. "What matters next" is huma
 that ends in planning; triage keeps the substrate honest so that judgment has clean inputs.
 The human surface is one prompt: "let's triage."
 
+To check whether a thing about some topic already exists before filing or planning, search by
+text: `things list --filter '{"search":"extension plugin"}'` — a case-insensitive substring
+scan over title/body/outcome/conditions and comments. That is the canonical lookup; reach for
+it instead of a `things list | grep` pipe.
+
 PROCESS THE PILE:
   - NEW OBSERVATIONS (`status=observed`, no commitment): each becomes `planned` (declare an
     outcome — the observed→planned step IS planning) or `canceled` (with a message). Nothing
