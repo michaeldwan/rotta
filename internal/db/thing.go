@@ -44,8 +44,10 @@ type CreateParams struct {
 	Outcome    string                     `json:"outcome,omitempty"`
 	Conditions string                     `json:"conditions,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
-	// Message is recorded on the auto-written change row. Not stored on the
-	// thing itself.
+	// Message is required when Status is terminal (validateTerminalMessage). It
+	// is not stored on the thing, and — unlike an UpdateThing status transition,
+	// which routes its message to a comment — a create does not write a comment,
+	// so a create-time message is validated but not persisted.
 	Message string `json:"message,omitempty"`
 }
 
@@ -62,7 +64,10 @@ type UpdateParams struct {
 	Outcome    *string                    `json:"outcome,omitempty"`
 	Conditions *string                    `json:"conditions,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
-	// Message is recorded on the auto-written change row.
+	// Message, when supplied alongside a Status field, is routed to a comment
+	// homed on the thing and tagged with the from→to transition (see UpdateThing);
+	// it is not written to the change row. A message on a non-status update is
+	// ignored.
 	Message string `json:"message,omitempty"`
 	// IfStatus, when non-nil, guards the update on the row still holding this
 	// status: a compare-and-swap on the status value. The check runs in-tx
@@ -253,15 +258,26 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		if err := SetProperties(conn, thing.ID, p.Properties); err != nil {
 			return err
 		}
-		return AppendChange(conn, Change{
-			SubjectKind: SubjectKindThing,
-			ThingID:     thing.ID,
-			Actor:       actor,
-			Op:          ChangeOpCreate,
-			Diff:        buildCreateDiff(thing, p.Properties),
-			Message:     p.Message,
-			Context:     provenance.CurrentContext(),
-		})
+		// Route a terminal-create's required message to a tagged comment, mirroring
+		// UpdateThing. validateTerminalMessage above requires a message on a
+		// done/canceled create; without this it would land nowhere now that
+		// changes.message is gone. The gate is the terminal status, not just a
+		// non-empty message: a non-terminal create's message has no transition to
+		// tag (the gate only fires on terminal), so routing it would invent a
+		// status-transition comment for a flip that never happened. There is no
+		// prior status on create, so from_status is empty and to_status is the
+		// terminal status. The comment inherits the thing's derived scope so it
+		// shares the thing's project view.
+		if isTerminalStatus(status) && strings.TrimSpace(p.Message) != "" {
+			if _, err := CreateComment(conn, CreateCommentParams{
+				Body:       p.Message,
+				Properties: transitionCommentProvenance(scope),
+				ToStatus:   status,
+			}, []string{thing.ID}); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return Thing{}, fmt.Errorf("create thing: %w", err)
@@ -574,15 +590,26 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		if err := SetProperties(conn, thingID, p.Properties); err != nil {
 			return err
 		}
-		return AppendChange(conn, Change{
-			SubjectKind: SubjectKindThing,
-			ThingID:     thingID,
-			Actor:       actor,
-			Op:          ChangeOpUpdate,
-			Diff:        buildUpdateDiff(before, p),
-			Message:     p.Message,
-			Context:     provenance.CurrentContext(),
-		})
+		// Route a status update's message to a comment homed on the thing, tagged
+		// with the from→to it accompanied — the close narration now lands on the
+		// read surface (`things show`) instead of changes.message. The trigger is a
+		// status field carrying a non-empty message, not a changed status value:
+		// re-asserting a terminal status (status=done on an already-done thing) is
+		// exactly where validateTerminalMessage *requires* a message, so gating on
+		// a value change would discard mandatory narration. A non-status edit's
+		// message is not a transition and is not routed. The comment inherits the
+		// thing's own scope so it sits in the same project view as its home.
+		if p.Status != nil && strings.TrimSpace(p.Message) != "" {
+			if _, err := CreateComment(conn, CreateCommentParams{
+				Body:       p.Message,
+				Properties: transitionCommentProvenance(before.Properties["scope"]),
+				FromStatus: before.Status,
+				ToStatus:   resultStatus,
+			}, []string{thingID}); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return Thing{}, fmt.Errorf("update thing: %w", err)
@@ -608,13 +635,6 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 // is filtered from every read path. The tombstone (rather than a hard DELETE)
 // is what lets the deletion win the sync merge — an absent row always loses to
 // a peer that still holds the thing live.
-//
-// A delete also removes the thing's audit trail: its own change rows and the
-// change rows of its incident edges are deleted outright, so `things log` has
-// nothing left to show. That hard delete is sync-safe because the merge purges
-// change rows for any tombstoned thing on every pull (see purgeTombstonedChanges
-// in merge.go) — the propagating tombstone, not the absence of the rows, is what
-// stops the log from resurrecting from a lagging peer.
 func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
@@ -669,26 +689,32 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 			nowMs, actor, nowMs, actor, thing.ID, thing.ID); err != nil {
 			return fmt.Errorf("tombstone edges: %w", err)
 		}
-
-		// Delete the audit trail: a deleted thing leaves no history. Remove its
-		// own change rows and the change rows of its incident edges. Dropping the
-		// edge rows also clears those edge events from a surviving neighbor's
-		// `things log` — intended, since the edge is gone and a kept row would
-		// point the live thing's log at a deleted one. Sync-safe: the merge
-		// re-applies this purge against the propagating tombstone, so the log
-		// cannot resurrect from a lagging peer (see purgeTombstonedChanges).
-		if err := Exec(conn,
-			`DELETE FROM changes
-			 WHERE thing_id = ? OR edge_source_id = ? OR edge_target_id = ?`,
-			thing.ID, thing.ID, thing.ID); err != nil {
-			return fmt.Errorf("delete change history: %w", err)
-		}
 		return nil
 	})
 	if err != nil {
 		return Thing{}, fmt.Errorf("delete thing: %w", err)
 	}
 	return thing, nil
+}
+
+// transitionCommentProvenance builds the property bag for a transition comment
+// auto-written on a status transition (by createThing on a terminal create, by
+// UpdateThing on a status edit): the current actor/session (CreateComment lifts
+// these into the comment's typed columns) and the home thing's own scope, so the
+// comment sits in the same project view as the thing it narrates. An empty scope
+// falls back to CreateComment's own deriveScope default.
+func transitionCommentProvenance(scope json.RawMessage) map[string]json.RawMessage {
+	props := map[string]json.RawMessage{}
+	if a := provenance.CurrentActor(); a != "" {
+		props["created_by"], _ = json.Marshal(a)
+	}
+	if s := provenance.CurrentSession(); s != "" {
+		props["session"], _ = json.Marshal(s)
+	}
+	if len(scope) > 0 {
+		props["scope"] = scope
+	}
+	return props
 }
 
 // hydrateThing attaches properties, edges, and the derived effective status to

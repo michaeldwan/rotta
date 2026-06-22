@@ -53,6 +53,19 @@ stdout 'required for terminal status'
 things new --body '{"title":"w2","type":"work","status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
+# The create message is not dropped — it routes to a comment homed on the new
+# thing, tagged to_status=done with an empty from_status (no prior status).
+things-id W new --body '{"title":"walk-home","type":"work","status":"done"}' --message 'the walk'
+things show $W
+stdout '"body":"the walk"'
+stdout '"to_status":"done"'
+
+# A non-terminal create carrying a message routes NO comment — only a terminal
+# create has a transition to tag (out of scope for non-terminal create).
+things-id N new --body '{"title":"nonterm","type":"work","status":"active","outcome":"o"}' --message 'stray'
+things show $N
+! stdout '"comments"'
+
 # A comment is captured with NO message — the body IS the note. It is not a
 # work thing, so it has no terminal-status message gate to satisfy.
 things comment --body '{"title":"decision","body":"chose X over Y"}'
@@ -80,23 +93,20 @@ stdout '"title":"clean1"'
 stdout '"error":"message: message specified twice'
 stdout '"title":"clean2"'
 
-# --- link/unlink accept --message but do not require it ---
+# --- link/unlink reject a message: edges have no narration ---
 
 things-id P new --body '{"title":"plan","type":"work"}'
 things-id I new --body '{"title":"issue","type":"work"}'
 things link $P $I --body '{"type":"addresses"}'
 stdout '"type":"addresses"'
 
-# Per-line "message" field on link (no terminal-rule, but exercises plumbing).
-things unlink $P $I --body '{"type":"addresses","message":"no longer applies"}'
+# A per-line "message" field is an unknown key on an edge payload.
+! things unlink $P $I --body '{"type":"addresses","message":"no longer applies"}'
+stdout 'unknown field'
 
-# Re-link via --message flag form.
-things link $P $I --body '{"type":"addresses"}' --message 'restored'
-stdout '"type":"addresses"'
-
-# Dual-source rejection also applies to link.
-! things link $P $I --body '{"type":"addresses","message":"x"}' --message 'y'
-stdout 'message specified twice'
+# The --message flag is not defined on link/unlink; Kong rejects it.
+! things link $P $I --body '{"type":"addresses"}' --message 'restored'
+stderr 'unknown flag --message'
 
 -- bulk.ndjson --
 {"title":"good1","type":"work"}

@@ -13,9 +13,9 @@ things delete $PLAN
 stdout '"id":"'$PLAN'"'
 stdout '"title":"plan: ship it"'
 
-# --- a deleted thing has no log: delete removes its audit trail outright and
-# the thing itself no longer resolves, so `things log` is a plain not-found ---
-! things log $PLAN
+# --- a deleted thing no longer resolves: the live-only resolver hides it, so
+# `things show` is a plain not-found ---
+! things show $PLAN
 stderr 'not found'
 
 # --- child things are untouched: the leaf still resolves on its own ---

@@ -6,7 +6,6 @@ things prime
 stdout 'Commands:'
 stdout 'things new'
 stdout 'things ready'
-stdout 'things log'
 stdout 'things facets'
 stdout 'things apply'
 stdout 'one transaction, \$ref handles'
@@ -44,12 +43,9 @@ stdout 'fresh-eyes gate'
 stdout 'walk IS the done message'
 stdout 'Handoff is a pointer'
 
-# Derived fields and audit.
+# Derived fields.
 stdout 'effective_status'
 stdout 'blocked'
-stdout 'Audit:'
-stdout 'kind="change"'
-stdout 'kind="note"'
 
 # Facets distribution + unset bucket; schema command surfaced.
 stdout 'things facets'

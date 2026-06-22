@@ -62,7 +62,6 @@ func Commands() []Command {
 		applyCmd(),
 		treeCmd(),
 		readyCmd(),
-		logCmd(),
 		facetsCmd(),
 	}
 }
@@ -416,7 +415,7 @@ func updateCmd() Command {
 func deleteCmd() Command {
 	input := rootObject(
 		"https://things.dev/schema/delete/input.json",
-		"Payload for `things delete`. id may be positional instead. No required fields — delete tombstones the thing and the rows it owns (properties, comments, incident edges) and removes its audit trail (`things log` returns not-found). Distinct from status:canceled, which stays visible and queryable.",
+		"Payload for `things delete`. id may be positional instead. No required fields — delete tombstones the thing and the rows it owns (properties, comments, incident edges). Distinct from status:canceled, which stays visible and queryable.",
 		map[string]any{
 			"id": strSchema(),
 		},
@@ -433,11 +432,10 @@ func deleteCmd() Command {
 
 func linkInputProps() map[string]any {
 	return map[string]any{
-		"source":  strSchema(),
-		"target":  strSchema(),
-		"type":    enumSchema(db.ValidEdgeTypes()),
-		"reason":  strSchema(),
-		"message": strSchema(),
+		"source": strSchema(),
+		"target": strSchema(),
+		"type":   enumSchema(db.ValidEdgeTypes()),
+		"reason": strSchema(),
 	}
 }
 
@@ -462,10 +460,9 @@ func unlinkCmd() Command {
 		"https://things.dev/schema/unlink/input.json",
 		"Payload for `things unlink`. source/target may be positional.",
 		map[string]any{
-			"source":  strSchema(),
-			"target":  strSchema(),
-			"type":    enumSchema(db.ValidEdgeTypes()),
-			"message": strSchema(),
+			"source": strSchema(),
+			"target": strSchema(),
+			"type":   enumSchema(db.ValidEdgeTypes()),
 		},
 		[]string{"type"},
 		nil,
@@ -571,11 +568,13 @@ func commentEntrySchema() map[string]any {
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
-			"id":         strSchema(),
-			"body":       strSchema(),
-			"created_at": strSchema(),
-			"created_by": strSchema(),
-			"session":    strSchema(),
+			"id":          strSchema(),
+			"body":        strSchema(),
+			"created_at":  strSchema(),
+			"created_by":  strSchema(),
+			"session":     strSchema(),
+			"from_status": strSchema(),
+			"to_status":   strSchema(),
 		},
 	}
 }
@@ -659,37 +658,6 @@ func readyCmd() Command {
 		map[string]any{"unblocks": map[string]any{"type": "integer"}},
 	)
 	return Command{Name: "ready", Description: "List things eligible to be picked up right now.", Output: out}
-}
-
-func logCmd() Command {
-	out := map[string]any{
-		"$schema":              Dialect,
-		"$id":                  "https://things.dev/schema/log/output.json",
-		"description":          "One audit entry: a change row (kind=change) or a linked record (kind=note).",
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{
-			"kind":           strSchema(),
-			"id":             strSchema(),
-			"created_at":     strSchema(),
-			"created_by":     strSchema(),
-			"session":        strSchema(),
-			"message":        strSchema(),
-			"op":             strSchema(),
-			"subject_kind":   strSchema(),
-			"thing_id":       strSchema(),
-			"edge_source_id": strSchema(),
-			"edge_target_id": strSchema(),
-			"edge_type":      strSchema(),
-			"diff":           map[string]any{},
-			"context":        map[string]any{},
-			"note_type":      strSchema(),
-			"note_status":    strSchema(),
-			"note_title":     strSchema(),
-			"note_body":      strSchema(),
-		},
-	}
-	return Command{Name: "log", Description: "Show chronological audit + linked notes for a thing.", Output: out}
 }
 
 func facetsCmd() Command {

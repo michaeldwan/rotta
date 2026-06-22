@@ -42,15 +42,13 @@ func scanEdge(stmt *sqlite.Stmt) Edge {
 
 // CreateEdgeParams is the JSON shape accepted by `things link`.
 type CreateEdgeParams struct {
-	Type    EdgeType `json:"type"`
-	Reason  string   `json:"reason,omitempty"`
-	Message string   `json:"message,omitempty"`
+	Type   EdgeType `json:"type"`
+	Reason string   `json:"reason,omitempty"`
 }
 
 // DeleteEdgeParams is the JSON shape accepted by `things unlink`.
 type DeleteEdgeParams struct {
-	Type    EdgeType `json:"type"`
-	Message string   `json:"message,omitempty"`
+	Type EdgeType `json:"type"`
 }
 
 // EdgeRef is a hydrated reference to the thing on the other end of an edge,
@@ -175,17 +173,7 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 				return err
 			}
 		}
-		return AppendChange(conn, Change{
-			SubjectKind:  SubjectKindEdge,
-			EdgeSourceID: edge.SourceID,
-			EdgeTargetID: edge.TargetID,
-			EdgeType:     string(edge.Type),
-			Actor:        actor,
-			Op:           ChangeOpLink,
-			Diff:         buildEdgeDiff(edge, "link"),
-			Message:      p.Message,
-			Context:      provenance.CurrentContext(),
-		})
+		return nil
 	})
 	if err != nil {
 		return Edge{}, fmt.Errorf("create edge: %w", err)
@@ -342,7 +330,7 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 
 // DeleteEdge soft-deletes one edge by stamping deleted_at and returns the
 // pre-deletion row. Returns EdgeNotFoundError if the edge does not exist or
-// is already tombstoned. Writes an unlink change row in the same tx.
+// is already tombstoned.
 func DeleteEdge(conn *sqlite.Conn, sourceID, targetID string, p DeleteEdgeParams) (Edge, error) {
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
@@ -365,17 +353,7 @@ func DeleteEdge(conn *sqlite.Conn, sourceID, targetID string, p DeleteEdgeParams
 		if !found {
 			return &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: string(p.Type)}
 		}
-		return AppendChange(conn, Change{
-			SubjectKind:  SubjectKindEdge,
-			EdgeSourceID: edge.SourceID,
-			EdgeTargetID: edge.TargetID,
-			EdgeType:     string(edge.Type),
-			Actor:        actor,
-			Op:           ChangeOpUnlink,
-			Diff:         buildEdgeDiff(edge, "unlink"),
-			Message:      p.Message,
-			Context:      provenance.CurrentContext(),
-		})
+		return nil
 	})
 	if err != nil {
 		return Edge{}, fmt.Errorf("delete edge: %w", err)

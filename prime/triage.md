@@ -29,9 +29,9 @@ PROCESS THE PILE:
   - DELETE vs CANCEL — different axes. `canceled` is a work decision: real work you won't ship,
     kept visible and queryable. `things delete <id>` is about record existence: the row should
     not exist anywhere — a test record, a mistaken entry, an accidentally-filed secret. Delete
-    tombstones the thing and the rows it owns and removes it from every read surface, and
-    deletes its audit trail too (`things log` returns not-found); the deletion syncs and there
-    is no undelete. Cancel the work that won't happen; delete the record that should never have existed.
+    tombstones the thing and the rows it owns — its comments go with it — and removes it from
+    every read surface; the deletion syncs and there is no undelete. Cancel the work that won't
+    happen; delete the record that should never have existed.
 
 Triage ENDS by asking "what's next?" — which is a planning question, so it loops back to
 `things prime planning`. Triage never sets direction itself; it hands a clean board to the

@@ -37,8 +37,7 @@ func (c *LinkCmd) Run(ctx context.Context, database *db.DB) error {
 
 // runEdgeStream backs both `link` and `unlink`. The (source, target)
 // positional pair, when supplied, is a singular fast path; bulk streams
-// must put source/target in each payload line. The Payload is needed to
-// reconcile the --message flag with each line's message field.
+// must put source/target in each payload line.
 func runEdgeStream(
 	ctx context.Context,
 	database *db.DB,
@@ -73,12 +72,6 @@ func runEdgeStream(
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
-
-		msg, err := payload.resolveMessage(line.Message)
-		if err != nil {
-			return writeLineError(enc, err, raw)
-		}
-		line.Message = msg
 
 		sThing, tThing, err := resolvePair(conn, sourceID, targetID)
 		if err != nil {

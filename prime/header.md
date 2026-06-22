@@ -12,7 +12,6 @@ Commands:
   things apply  --body '<op-tagged NDJSON>'   (one transaction, $ref handles)
   things tree   <id> [--depth N] [--fields ...] [--project <id> | --all-projects]
   things ready  [--scope <id>] [--fields ...] [--project <id> | --all-projects]
-  things log    <id> [--fields ...]
   things facets [<key>]
   things schema [<command>]   (JSON Schema for inputs/outputs; no arg = index of all)
 
@@ -165,10 +164,10 @@ Other rules:
     characters. An unknown --fields path errors; a missing value is omitted.
   - update: title/body/status replace (omit to leave); properties merge (null
     deletes a key).
-  - 'message' is a payload field; --message is an invocation-level fallback for
-    bulk lines (per-line wins; supplying both for one op errors).
-  - Audit: every mutation writes a 'changes' row; 'things log <id>' merges
-    change events (kind="change") with linked comments (kind="note").
+  - 'message' is a payload field on new/update; the --message flag is an
+    invocation-level fallback for bulk lines (per-line wins; supplying both for
+    one op errors). Edges carry no message: link/unlink reject both a 'message'
+    field and the --message flag.
   - Conventional properties (free-form): priority (critical|high|medium|low),
     area (facet), seq (integer, sibling ordering in tree/ready).
 

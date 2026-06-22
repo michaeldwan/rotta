@@ -839,11 +839,6 @@ func TestCreateAtTerminalRequiresMessage(t *testing.T) {
 			got, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: status, Message: "reason"})
 			require.NoError(t, err)
 			assert.Equal(t, status, got.Status)
-
-			changes, err := GetChangesForThing(conn, got.ID)
-			require.NoError(t, err)
-			require.Len(t, changes, 1)
-			assert.Equal(t, "reason", changes[0].Message)
 		})
 	}
 }
@@ -864,12 +859,110 @@ func TestUpdateToTerminalRequiresMessage(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, status, got.Status)
 
-			changes, err := GetChangesForThing(conn, thing.ID)
+			// The transition message routes to a comment homed on the thing,
+			// tagged with the from→to it accompanied.
+			comments, err := GetOwnComments(conn, thing.ID)
 			require.NoError(t, err)
-			require.Len(t, changes, 2)
-			assert.Equal(t, "done deal", changes[1].Message)
+			require.Len(t, comments, 1)
+			assert.Equal(t, "done deal", comments[0].Body)
+			assert.Equal(t, StatusObserved, comments[0].FromStatus)
+			assert.Equal(t, status, comments[0].ToStatus)
 		})
 	}
+}
+
+// TestUpdateStatusRoutesMessageToComment proves the full transition→comment
+// contract: a status flip with a message produces one tagged comment; a plain
+// status flip (no message) and a non-status edit produce none; and a freestanding
+// comment carries no transition tag.
+func TestUpdateStatusRoutesMessageToComment(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Outcome: "o"})
+	require.NoError(t, err)
+
+	// Status flip with a message → one tagged comment.
+	active := StatusActive
+	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &active, Message: "starting"})
+	require.NoError(t, err)
+	comments, err := GetOwnComments(conn, thing.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	assert.Equal(t, "starting", comments[0].Body)
+	assert.Equal(t, StatusObserved, comments[0].FromStatus)
+	assert.Equal(t, StatusActive, comments[0].ToStatus)
+
+	// Plain status flip with no message → no new comment.
+	submitted := Status("submitted")
+	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &submitted})
+	require.NoError(t, err)
+	comments, err = GetOwnComments(conn, thing.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1, "a status flip without a message writes no comment")
+
+	// Non-status edit carrying a message → no comment (no transition to tag).
+	body := "edited"
+	_, err = UpdateThing(conn, thing.ID, UpdateParams{Body: &body, Message: "ignored"})
+	require.NoError(t, err)
+	comments, err = GetOwnComments(conn, thing.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1, "a non-status edit writes no transition comment")
+
+	// A freestanding comment carries no transition tag.
+	c, err := CreateComment(conn, CreateCommentParams{Body: "freestanding"}, []string{thing.ID})
+	require.NoError(t, err)
+	assert.Empty(t, c.FromStatus)
+	assert.Empty(t, c.ToStatus)
+}
+
+// TestCreateTerminalRoutesMessageToComment proves a terminal-create's required
+// message lands as a comment homed on the new thing, tagged with the terminal
+// status and an empty from_status (no prior status on create) — mirroring the
+// UpdateThing routing now that changes.message is gone.
+func TestCreateTerminalRoutesMessageToComment(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: "done", Message: "walk"})
+	require.NoError(t, err)
+
+	comments, err := GetOwnComments(conn, thing.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	assert.Equal(t, "walk", comments[0].Body)
+	assert.Empty(t, comments[0].FromStatus, "create has no prior status")
+	assert.Equal(t, Status("done"), comments[0].ToStatus)
+
+	// A non-terminal create carrying a message routes no comment — only a
+	// terminal create has a transition to tag (non-terminal create is out of
+	// scope; validateTerminalMessage requires a message only for terminal status).
+	nonTerm, err := CreateThing(conn, CreateParams{Title: "n", Type: ThingTypeWork, Status: StatusActive, Outcome: "o", Message: "stray"})
+	require.NoError(t, err)
+	comments, err = GetOwnComments(conn, nonTerm.ID)
+	require.NoError(t, err)
+	assert.Empty(t, comments, "a non-terminal create writes no transition comment")
+}
+
+// TestUpdateSameStatusWithMessageRoutesComment proves a message survives when an
+// update re-asserts the same status — the case where validateTerminalMessage
+// requires a message, so it must not be silently dropped. The comment is tagged
+// done→done, an honest record of the assertion.
+func TestUpdateSameStatusWithMessageRoutesComment(t *testing.T) {
+	_, conn := connForTest(t)
+	done := Status("done")
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Outcome: "o", Status: done, Message: "first close"})
+	require.NoError(t, err)
+
+	// Re-assert done with a fresh message. validateTerminalMessage requires it.
+	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "second close"})
+	require.NoError(t, err)
+
+	comments, err := GetOwnComments(conn, thing.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 2, "the create message and the re-assertion message both route to comments, not the void")
+	assert.Equal(t, "first close", comments[0].Body)
+	assert.Equal(t, done, comments[0].ToStatus)
+	assert.Empty(t, comments[0].FromStatus, "create has no prior status")
+	assert.Equal(t, "second close", comments[1].Body)
+	assert.Equal(t, done, comments[1].FromStatus)
+	assert.Equal(t, done, comments[1].ToStatus)
 }
 
 func TestUpdateNonTerminalSkipsMessageRule(t *testing.T) {

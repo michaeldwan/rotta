@@ -160,14 +160,13 @@ The rule "later wins" handles the case where you unlink on machine A at T1, chan
 
 ## Wire format
 
-The v1 git engine exports the local DB as six NDJSON files plus one JSON metadata file, commits them parented on the previously-observed remote HEAD, pushes the commit to the configured remote/branch, and inverts the process on pull. Every sync that changes the tree adds a real linear history entry — no orphaned roots, no force-push.
+The v1 git engine exports the local DB as five NDJSON files plus one JSON metadata file, commits them parented on the previously-observed remote HEAD, pushes the commit to the configured remote/branch, and inverts the process on pull. Every sync that changes the tree adds a real linear history entry — no orphaned roots, no force-push.
 
 ```
 things.ndjson         # one row per thing, sorted by id
 properties.ndjson     # one row per (thing_id, key)
 edges.ndjson          # one row per (source_id, target_id, type)
 comments.ndjson       # one row per comment, sorted by id
-changes.ndjson        # one row per audit event
 facets.ndjson         # one row per declared facet key
 meta.json             # { "schema_version": N }
 ```
@@ -176,7 +175,7 @@ Every NDJSON file is sorted by its table's primary key. `meta.json` carries only
 
 No separate tombstones file — `deleted_at` is a column in `properties.ndjson`, `edges.ndjson`, `facets.ndjson`, and `comments.ndjson`.
 
-`changes.ndjson` is append-only: rows are immutable, and merge inserts any id the receiver doesn't already have — with one exception. After the inserts, merge purges every change row belonging to a tombstoned thing (the thing itself, or an edge with a tombstoned endpoint), because a deleted thing leaves no log. That hard delete is sync-safe: the thing tombstone propagates, so the purge re-runs on every peer and the deleted thing's history can't resurrect even from a lagging peer that still carries its change rows. `facets.ndjson` follows the same LWW rule as properties/edges (max(updated_at, deleted_at), actor tiebreak). Pre-v3 snapshots are missing `changes.ndjson` and `facets.ndjson`; the engine tolerates them by treating the data as empty for that pull.
+Every synced table merges by last-writer-wins. `facets.ndjson` follows the same LWW rule as properties/edges (max(updated_at, deleted_at), actor tiebreak). Pre-v3 snapshots are missing `facets.ndjson`; the engine tolerates them by treating the data as empty for that pull.
 
 ### Determinism rules
 
@@ -195,7 +194,7 @@ The export rules:
 3. Timestamps formatted as canonical ISO8601 ms strings (24 chars, UTC `Z`, 3 ms digits, no scientific notation).
 4. No whitespace inside JSON objects. Each row is one line, `\n`-terminated. Final newline at end of file.
 5. NULL omitted from output (don't emit `"deleted_at": null` — omit the key). This keeps the common case clean and makes deletions visually distinct in diffs.
-6. The raw-JSON columns (`properties.value`, `comments.scope`, `changes.diff`, `changes.context`) pass through unquoted; `facets.multi_value` is a bool; `changes.session`/`message` are omitted when empty.
+6. The raw-JSON columns (`properties.value`, `comments.scope`) pass through unquoted; `facets.multi_value` is a bool. (`comments.from_status`/`to_status` carry NULL when unset, so rule 5 already omits them — no special handling.)
 
 Round-trip and determinism tests (`internal/sync/git/codec_test.go`) lock these in: export→import→export is byte-stable, and two identically-populated DBs export byte-identical output. They must pass on every change to the codec.
 
@@ -318,7 +317,7 @@ Explicit so future readers know what was considered and rejected for v1:
 - **Filters / multi-backend / firewall.** The full ARCHITECTURE.md sync vision. v1 has one backend, one bucket, no slicing. Adding it is a future plan tied to the friends/sharing milestone.
 - **3-way body merge.** Row-level LWW on the whole `things` row in v1. Bodies that get simultaneously edited will lose one side's changes. Acceptable for single-user-multi-machine until it bites.
 - **HLC / vector clocks.** `(updated_at, actor_id)` tiebreak is enough for the target use case. Adding HLC adds clock-discipline and write-path complexity for a problem we don't have.
-- **Tombstones table.** Soft-delete columns on the live tables instead. Simpler, one-place state, no separate audit story. Audit lives in the message log feature (`01krpjn7g1`), not here.
+- **Tombstones table.** Soft-delete columns on the live tables instead. Simpler, one-place state, no separate audit story — and there is no separate audit table at all; transition narration lives in tagged comments.
 - **Auto-sync in v1.** Filed as fast-follow. Explicit `things sync` first; verify the engine is sound under real use; then ship the trigger.
 - **Trash feature.** Soft-delete makes restore-from-deleted possible in principle, but no API surface for it in v1. Filed as an idea.
 - **Daemon.** Sync is short-lived, network-bound, and runs through the OS. A daemon adds install ceremony for no benefit at v1 scope.

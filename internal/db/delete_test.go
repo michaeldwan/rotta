@@ -70,48 +70,6 @@ func TestDeleteThingCascade(t *testing.T) {
 		"peer thing untouched")
 }
 
-// Deleting a thing also removes the change rows of its incident edges, which
-// clears those edge events from a surviving neighbor's log — the edge is gone,
-// so a kept row would point the live thing's log at a deleted one. This pins
-// that the edge-endpoint clause of the delete purge fires, not just the
-// thing_id clause.
-func TestDeleteClearsIncidentEdgeHistoryFromSurvivingNeighbor(t *testing.T) {
-	_, conn := connForTest(t)
-
-	parent, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "parent"})
-	require.NoError(t, err)
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child"})
-	require.NoError(t, err)
-	_, err = CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
-	require.NoError(t, err)
-
-	// The link is an edge change row, and it shows in the child's log because the
-	// child is an endpoint.
-	edgeChanges := func(thingID string) int {
-		t.Helper()
-		entries, err := GetLog(conn, thingID)
-		require.NoError(t, err)
-		n := 0
-		for _, e := range entries {
-			if e.Kind == LogEntryKindChange && e.SubjectKind == SubjectKindEdge {
-				n++
-			}
-		}
-		return n
-	}
-	require.Positive(t, edgeChanges(child.ID), "precondition: the link is in the child's log")
-
-	_, err = DeleteThing(conn, parent.ID)
-	require.NoError(t, err)
-
-	// The child survives, but the edge event is gone from its log: the edge no
-	// longer exists, so its audit goes with it.
-	_, err = GetThing(conn, child.ID)
-	require.NoError(t, err, "the child is untouched by deleting its parent")
-	assert.Zero(t, edgeChanges(child.ID),
-		"the incident edge's change rows are purged from the surviving child's log")
-}
-
 func TestDeleteThingIsAtomic(t *testing.T) {
 	_, conn := connForTest(t)
 

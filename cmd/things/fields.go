@@ -68,11 +68,9 @@ var canonicalKeyOrder = []string{
 	"created_at", "updated_at", "updated_by",
 	"unblocks", "children",
 	"comments", "inherited_context", "siblings",
-	// log entries
-	"kind", "created_by", "op", "subject_kind",
-	"thing_id", "edge_source_id", "edge_target_id", "edge_type",
-	"message", "note_type", "note_status", "note_title", "note_body",
-	"diff", "context",
+	// comment / inherited-context entry sub-fields (id/title/body/created_at
+	// already ranked above)
+	"created_by", "session", "from_status", "to_status", "kind",
 }
 
 // canonicalOrder is the shared ordering bound to canonicalKeyOrder, built once.

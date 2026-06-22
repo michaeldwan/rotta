@@ -61,8 +61,8 @@ func (s *Server) handleThing(w http.ResponseWriter, r *http.Request) {
 
 // statusWriteRequest is the body of POST /api/things/{id}/status. From is the
 // status the client observed (the compare-and-swap guard); Status is the target.
-// Message rides onto the change row and is required for terminal targets
-// (done/canceled), enforced by the same db gate the CLI hits.
+// Message routes to a comment homed on the thing and is required for terminal
+// targets (done/canceled), enforced by the same db gate the CLI hits.
 type statusWriteRequest struct {
 	Status  string `json:"status"`
 	From    string `json:"from"`

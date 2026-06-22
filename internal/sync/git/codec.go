@@ -1,10 +1,9 @@
 // Package git is the v1 sync engine: git transport with NDJSON wire format.
 //
-// The codec converts between a SQLite DB and seven canonical files:
+// The codec converts between a SQLite DB and six canonical files:
 //
 //	things.ndjson      properties.ndjson      edges.ndjson
-//	comments.ndjson    changes.ndjson         facets.ndjson
-//	meta.json
+//	comments.ndjson    facets.ndjson          meta.json
 //
 // The codec is GENERIC: column order and names come from the live schema
 // (PRAGMA table_info), not hand-maintained lists. Only the handful of columns
@@ -18,12 +17,11 @@
 // byte-identical output — the round-trip and determinism tests in codec_test.go
 // lock that in.
 //
-// changes.ndjson carries the append-only audit trail; it merges by ID
-// (insert-if-missing, never overwrite). facets.ndjson carries spine-key
-// declarations and merges LWW on key, same rule as properties/edges; on import
-// the wire row supersedes the init seed (ON CONFLICT DO UPDATE). comments.ndjson
-// carries the standalone comments table and merges LWW on id with a deleted_at
-// tombstone — same rule as properties, keyed by id.
+// facets.ndjson carries spine-key declarations and merges LWW on key, same rule
+// as properties/edges; on import the wire row supersedes the init seed (ON
+// CONFLICT DO UPDATE). comments.ndjson carries the standalone comments table and
+// merges LWW on id with a deleted_at tombstone — same rule as properties, keyed
+// by id.
 //
 // The wire schema version is the DB's PRAGMA user_version (see db.SchemaVersion);
 // Export stamps it into meta.json. On Pull an older remote is forward-migrated
@@ -66,8 +64,6 @@ type Meta struct {
 var rawJSONCols = map[string]bool{
 	"properties.value": true,
 	"comments.scope":   true,
-	"changes.diff":     true,
-	"changes.context":  true,
 }
 
 // boolCols are INTEGER 0/1 stored, true/false on the wire. Keyed "table.column".
@@ -76,12 +72,10 @@ var boolCols = map[string]bool{
 }
 
 // omitEmptyCols are NOT NULL TEXT columns (DEFAULT ”) omitted from the wire
-// when empty, keeping the common no-session / no-message rows compact. Keyed
-// "table.column".
-var omitEmptyCols = map[string]bool{
-	"changes.session": true,
-	"changes.message": true,
-}
+// when empty, keeping common rows compact. Keyed "table.column". Currently empty:
+// no synced table needs this treatment, but encodeRow/decodeValue still honor it
+// so a future column can opt in here without other changes.
+var omitEmptyCols = map[string]bool{}
 
 // timestampCols are epoch-ms columns rendered as ISO ms strings. Matched by bare
 // column name because the convention holds across every table.
@@ -98,9 +92,6 @@ const (
 	// conflictReplace is a plain INSERT — import targets a table the snapshot
 	// hasn't otherwise populated, so no row collides.
 	conflictReplace conflictPolicy = iota
-	// conflictIgnore keeps the existing row (changes are immutable; an ID we
-	// already hold is the same row).
-	conflictIgnore
 	// conflictUpdate lets the wire row supersede an existing one — used for
 	// facets, whose rows the init pre-seeds.
 	conflictUpdate
@@ -120,14 +111,13 @@ var syncedTables = []tableSpec{
 	{"properties", conflictReplace},
 	{"edges", conflictReplace},
 	{"comments", conflictReplace},
-	{"changes", conflictIgnore},
 	{"facets", conflictUpdate},
 }
 
 // Files is the in-memory result of an export.
 type Files struct {
-	Things, Properties, Edges, Comments, Changes, Facets []byte
-	Meta                                                 []byte
+	Things, Properties, Edges, Comments, Facets []byte
+	Meta                                        []byte
 }
 
 func (f *Files) byName(table string) *[]byte {
@@ -140,8 +130,6 @@ func (f *Files) byName(table string) *[]byte {
 		return &f.Edges
 	case "comments":
 		return &f.Comments
-	case "changes":
-		return &f.Changes
 	case "facets":
 		return &f.Facets
 	}
@@ -355,9 +343,6 @@ func importTable(conn *sqlite.Conn, raw []byte, spec tableSpec) error {
 			if err := json.Unmarshal(bytes.TrimSpace(line), &row); err != nil {
 				return fmt.Errorf("line %d: %w", lineNo, err)
 			}
-			if spec.name == "changes" {
-				pruneChangeSubject(row)
-			}
 			if err := applyRow(conn, spec, cols, pk, row); err != nil {
 				return fmt.Errorf("line %d: %w", lineNo, err)
 			}
@@ -368,25 +353,6 @@ func importTable(conn *sqlite.Conn, raw []byte, spec tableSpec) error {
 		if rerr != nil {
 			return rerr
 		}
-	}
-}
-
-// pruneChangeSubject drops the subject columns that don't belong to the row's
-// subject_kind, preserving the changes-table CHECK invariant (a thing-change
-// carries thing_id and NULL edge_*; an edge-change the reverse). Our own export
-// already omits them, so this only hardens against a malformed wire row.
-func pruneChangeSubject(row map[string]json.RawMessage) {
-	var kind string
-	if raw, ok := row["subject_kind"]; ok {
-		_ = json.Unmarshal(raw, &kind)
-	}
-	switch kind {
-	case "thing":
-		delete(row, "edge_source_id")
-		delete(row, "edge_target_id")
-		delete(row, "edge_type")
-	case "edge":
-		delete(row, "thing_id")
 	}
 }
 
@@ -430,12 +396,7 @@ func applyRow(conn *sqlite.Conn, spec tableSpec, cols []columnInfo, pk []string,
 	}
 	b.WriteByte(')')
 
-	switch spec.conflict {
-	case conflictIgnore:
-		b.WriteString(" ON CONFLICT(")
-		b.WriteString(joinIdents(pk))
-		b.WriteString(") DO NOTHING")
-	case conflictUpdate:
+	if spec.conflict == conflictUpdate {
 		b.WriteString(" ON CONFLICT(")
 		b.WriteString(joinIdents(pk))
 		b.WriteString(") DO UPDATE SET ")
@@ -517,7 +478,7 @@ func updateAssignments(names, pk []string) string {
 	return strings.Join(sets, ", ")
 }
 
-// WriteFiles writes the seven wire files into dir.
+// WriteFiles writes the six wire files into dir.
 func (f *Files) WriteFiles(dir string) error {
 	for _, e := range []struct {
 		name string
@@ -527,7 +488,6 @@ func (f *Files) WriteFiles(dir string) error {
 		{"properties.ndjson", f.Properties},
 		{"edges.ndjson", f.Edges},
 		{"comments.ndjson", f.Comments},
-		{"changes.ndjson", f.Changes},
 		{"facets.ndjson", f.Facets},
 		{"meta.json", f.Meta},
 	} {

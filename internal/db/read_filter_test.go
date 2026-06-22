@@ -69,29 +69,6 @@ func TestGetThingByPrefixSkipsTombstoned(t *testing.T) {
 	assert.Equal(t, b.ID, got.ID)
 }
 
-// A deleted thing's log goes with it: the live-only resolver hides the thing,
-// and DeleteThing has already removed its change rows, so `things log` has
-// nothing to resolve or show.
-func TestDeleteRemovesChangeHistory(t *testing.T) {
-	_, conn := connForTest(t)
-	thing := readyThing(t, conn, "audited")
-	// The create change exists before the delete.
-	pre, err := GetLog(conn, thing.ID)
-	require.NoError(t, err)
-	require.NotEmpty(t, pre, "precondition: the create change is logged")
-
-	_, err = DeleteThing(conn, thing.ID)
-	require.NoError(t, err)
-
-	_, err = GetThingByPrefix(conn, thing.ID)
-	var nf *NotFoundError
-	require.ErrorAs(t, err, &nf, "live-only resolver hides the deleted thing")
-
-	post, err := GetLog(conn, thing.ID)
-	require.NoError(t, err)
-	assert.Empty(t, post, "delete removes the thing's change history")
-}
-
 func TestListThingsExcludesTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
 	readyThing(t, conn, "keep")

@@ -18,7 +18,6 @@ type SyncStats struct {
 	Properties KindCounts `json:"properties"`
 	Edges      KindCounts `json:"edges"`
 	Comments   KindCounts `json:"comments"`
-	Changes    KindCounts `json:"changes"`
 	Facets     KindCounts `json:"facets"`
 
 	// Changelog is the named list of things that changed (added/updated), capped
@@ -73,10 +72,6 @@ const changelogCap = 20
 //   - edges: same as properties.
 //   - comments: same tombstone-aware LWW as properties, keyed on the single id PK.
 //   - facets: same tombstone-aware LWW, keyed on key.
-//   - changes: append-only, insert-if-missing by id (never overwrite), then
-//     purge any change row belonging to a tombstoned thing — a deleted thing
-//     leaves no log, and the propagating tombstone is what enforces that on
-//     every peer (see purgeTombstonedChanges).
 //
 // The whole merge runs in a single write transaction. ATTACH'ing the snapshot
 // requires a dedicated connection, so we acquire one from the pool here.
@@ -107,8 +102,7 @@ func Merge(ctx context.Context, db *DB, snapshotPath string) (SyncStats, error) 
 		}
 		for _, upsert := range []func(*sqlite.Conn) error{
 			upsertThings, upsertProperties, upsertEdges,
-			upsertComments, insertChanges, upsertFacets,
-			purgeTombstonedChanges,
+			upsertComments, upsertFacets,
 		} {
 			if err := upsert(conn); err != nil {
 				return err
@@ -153,8 +147,7 @@ func PushStats(ctx context.Context, db *DB, parentSnapshotPath string) (SyncStat
 // classTable describes how one synced table is compared. lww builds the
 // last-writer-wins expression for a given table alias; tombstone marks tables
 // that carry deleted_at (so a winning source tombstone classifies as removed);
-// hasUpdatedBy marks tables with the updated_by actor tiebreak (every table but
-// the append-only changes audit).
+// hasUpdatedBy marks tables with the updated_by actor tiebreak.
 type classTable struct {
 	name         string
 	pk           []string
@@ -163,21 +156,19 @@ type classTable struct {
 	hasUpdatedBy bool
 }
 
-func createdAtLWW(a string) string { return a + ".created_at" }
 func tombstoneLWW(a string) string {
 	return "MAX(" + a + ".updated_at, COALESCE(" + a + ".deleted_at, 0))"
 }
 
 // The per-table classifier configuration. Each merge upsert and the classifier
 // reference these descriptors directly, so the LWW rule has one definition per
-// table. changes is append-only: its lww is the immutable created_at and it has
-// no updated_by, so the comparison only ever yields added/unchanged.
+// table. Every synced table now uses the same tombstone-aware LWW with the
+// updated_by tiebreak.
 var (
 	tblThings     = classTable{"things", []string{"id"}, tombstoneLWW, true, true}
 	tblProperties = classTable{"properties", []string{"thing_id", "key"}, tombstoneLWW, true, true}
 	tblEdges      = classTable{"edges", []string{"source_id", "target_id", "type"}, tombstoneLWW, true, true}
 	tblComments   = classTable{"comments", []string{"id"}, tombstoneLWW, true, true}
-	tblChanges    = classTable{"changes", []string{"id"}, createdAtLWW, false, false}
 	tblFacets     = classTable{"facets", []string{"key"}, tombstoneLWW, true, true}
 )
 
@@ -241,7 +232,6 @@ func classify(conn *sqlite.Conn, srcDB, dstDB string) (SyncStats, error) {
 		{tblProperties, &stats.Properties},
 		{tblEdges, &stats.Edges},
 		{tblComments, &stats.Comments},
-		{tblChanges, &stats.Changes},
 		{tblFacets, &stats.Facets},
 	} {
 		counts, err := classifyCounts(conn, srcDB, dstDB, e.t)
@@ -413,8 +403,8 @@ func upsertEdges(conn *sqlite.Conn) error {
 func upsertComments(conn *sqlite.Conn) error {
 	const join = "LEFT JOIN main.comments l ON l.id = r.id"
 	upsert := `
-		INSERT INTO main.comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at)
-		SELECT r.id, r.thing_id, r.title, r.body, r.scope, r.created_at, r.created_by, r.session, r.updated_at, r.updated_by, r.deleted_at
+		INSERT INTO main.comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at, from_status, to_status)
+		SELECT r.id, r.thing_id, r.title, r.body, r.scope, r.created_at, r.created_by, r.session, r.updated_at, r.updated_by, r.deleted_at, r.from_status, r.to_status
 		FROM remote.comments r
 		` + join + `
 		WHERE ` + tblComments.upsertWinPred("r", "l") + `
@@ -428,69 +418,11 @@ func upsertComments(conn *sqlite.Conn) error {
 		  session = excluded.session,
 		  updated_at = excluded.updated_at,
 		  updated_by = excluded.updated_by,
-		  deleted_at = excluded.deleted_at`
+		  deleted_at = excluded.deleted_at,
+		  from_status = excluded.from_status,
+		  to_status = excluded.to_status`
 	if err := Exec(conn, upsert); err != nil {
 		return fmt.Errorf("upsert comments: %w", err)
-	}
-	return nil
-}
-
-// insertChanges merges the append-only audit. Changes are immutable: insert
-// rows whose ID isn't present locally, no-op otherwise.
-func insertChanges(conn *sqlite.Conn) error {
-	insert := `
-		INSERT INTO main.changes
-		  (id, subject_kind, thing_id, edge_source_id, edge_target_id, edge_type,
-		   actor, op, diff, message, context, created_at)
-		SELECT r.id, r.subject_kind, r.thing_id, r.edge_source_id, r.edge_target_id, r.edge_type,
-		       r.actor, r.op, r.diff, r.message, r.context, r.created_at
-		FROM remote.changes r
-		LEFT JOIN main.changes l ON l.id = r.id
-		WHERE l.id IS NULL`
-	if err := Exec(conn, insert); err != nil {
-		return fmt.Errorf("insert changes: %w", err)
-	}
-	return nil
-}
-
-// purgeTombstonedChanges deletes every change row whose subject is a tombstoned
-// thing — the thing itself, or an edge with a tombstoned endpoint. It runs after
-// the upserts so the thing tombstones are already applied, and it makes the
-// "delete removes the log" rule sync-safe: insertChanges may have re-inserted a
-// lagging peer's change rows for a since-deleted thing, and a local thing the
-// merge just tombstoned still has its old change rows; both are swept here. The
-// thing tombstone propagates, so on every peer this purge keeps the deleted
-// thing's log from coming back.
-//
-// An edge with one deleted and one surviving endpoint is gone (the edge is
-// tombstoned with its endpoint), so its change rows go too — which also drops
-// that edge event from the surviving endpoint's `things log`. That is the
-// intended outcome: keeping the row would leave the live thing's log pointing at
-// a deleted thing. Same rule as DeleteThing applies locally; this is its merge
-// half.
-//
-// Cost: runs every merge over the whole tombstone set, not scoped to the rows
-// this pull touched. The changes side is indexed — SQLite's OR-union plan
-// searches changes via idx_changes_thing / idx_changes_edge_exact /
-// idx_changes_edge_target, one lookup per tombstoned id — so the only scan is
-// the `SELECT id FROM things WHERE deleted_at IS NOT NULL` subquery (the live
-// partial indexes cover the complement, not the tombstoned rows). The merge
-// already full-scans things in classify, so this extra scan is marginal. If it
-// ever matters, a partial index on tombstoned things turns it into an index
-// scan, or scope the purge to ids touched this pull.
-//
-// One cosmetic effect: the changes classifier runs before the upserts and counts
-// a lagging peer's change rows for a since-deleted thing as added, even though
-// this purge then removes them. The over-count is transient — it clears once
-// that peer pulls the tombstone — and the count is only a sync-summary stat.
-func purgeTombstonedChanges(conn *sqlite.Conn) error {
-	const del = `
-		DELETE FROM main.changes
-		WHERE thing_id       IN (SELECT id FROM main.things WHERE deleted_at IS NOT NULL)
-		   OR edge_source_id IN (SELECT id FROM main.things WHERE deleted_at IS NOT NULL)
-		   OR edge_target_id IN (SELECT id FROM main.things WHERE deleted_at IS NOT NULL)`
-	if err := Exec(conn, del); err != nil {
-		return fmt.Errorf("purge tombstoned changes: %w", err)
 	}
 	return nil
 }

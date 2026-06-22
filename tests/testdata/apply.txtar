@@ -50,9 +50,9 @@ things-id STANDALONE new --body '{"title":"standalone","type":"work"}'
 things apply --body '{"op":"update","id":"'$STANDALONE'","title":"renamed standalone"}'
 stdout '"title":"renamed standalone"'
 
-# --- A --message flag is rejected; messages are per-op ---
+# --- No --message flag; messages are per-op, so Kong rejects it ---
 ! things apply --body '{"op":"new","title":"x","type":"work"}' --message 'whole batch'
-stderr 'apply takes per-op'
+stderr 'unknown flag --message'
 
 # --- Empty input is a missing-payload error ---
 ! things apply --body ''

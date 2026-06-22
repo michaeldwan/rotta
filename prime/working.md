@@ -54,7 +54,11 @@ EDIT-vs-COMMENT — the rule. Edit the thing when you are changing what it IS �
 conditions, body, or deliverables: the spec the implementer works to. Comment when you are
 adding context around the thing without changing that spec — a decision, an observation, a
 heads-up, narration of what you learned. The test is not how long the note lives; it is
-whether you are rewriting the work or annotating it. (A comment also inherits down child_of
+whether you are rewriting the work or annotating it. A path you tried and abandoned is a
+comment, not an edit: a dead-end has no status of its own, so there is nothing to set — write
+down what you tried and why it failed so the next doer doesn't re-walk it. Status transitions
+narrate the same way: the close `message` and any transition note land as a comment tagged
+with the from→to status, shown inline by `things show`. (A comment also inherits down child_of
 to every descendant, so a decision pinned to a plan — "Decision: one table" — reaches every
 leaf; but that inheritance is what a comment does, not the reason you reach for one.)
 

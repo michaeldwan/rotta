@@ -34,6 +34,10 @@ type CommentEntry struct {
 	CreatedAt string `json:"created_at"`
 	CreatedBy string `json:"created_by,omitempty"`
 	Session   string `json:"session,omitempty"`
+	// FromStatus/ToStatus tag a comment routed from a status transition (e.g.
+	// active→done). Both empty for a freestanding `things comment`.
+	FromStatus db.Status `json:"from_status,omitempty"`
+	ToStatus   db.Status `json:"to_status,omitempty"`
 }
 
 // InheritedEntry is one piece of context inherited down the child_of chain:
@@ -79,11 +83,13 @@ func Compose(conn *sqlite.Conn, thing *db.Thing) (Detail, error) {
 	v := Detail{Thing: thing}
 	for _, cm := range ownComments {
 		v.Comments = append(v.Comments, CommentEntry{
-			ID:        cm.ID,
-			Body:      cm.Body,
-			CreatedAt: cm.CreatedAt,
-			CreatedBy: cm.CreatedBy,
-			Session:   cm.Session,
+			ID:         cm.ID,
+			Body:       cm.Body,
+			CreatedAt:  cm.CreatedAt,
+			CreatedBy:  cm.CreatedBy,
+			Session:    cm.Session,
+			FromStatus: cm.FromStatus,
+			ToStatus:   cm.ToStatus,
 		})
 	}
 	for _, p := range plans {

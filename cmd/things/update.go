@@ -11,7 +11,7 @@ import (
 
 type UpdateCmd struct {
 	ID string `arg:"" optional:"" help:"Thing ID or prefix (singular fast path)."`
-	Payload
+	MessagePayload
 }
 
 type updateLine struct {

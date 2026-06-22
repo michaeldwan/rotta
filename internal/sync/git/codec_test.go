@@ -42,10 +42,6 @@ func populate(t *testing.T, d *db.DB) {
 	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, 'priority', '"high"', 1500, '01actor-a', NULL, NULL)`, "01a")
 	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, 'seq',      '1',       1500, '01actor-a', 2000, '01actor-b')`, "01b")
 	exec("INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, ?, 'blocks', NULL, 1500, '01actor-a', 1500, '01actor-a', NULL, NULL)", "01a", "01b")
-	// One thing-subject change and one edge-subject change, to exercise both
-	// CHECK branches in the wire format.
-	exec(`INSERT INTO changes (id, subject_kind, thing_id, actor, session, op, diff, message, context, created_at) VALUES ('01chg-a', 'thing', '01a', '01actor-a', 'deadbeef', 'create', '{"fields":{"title":{"old":null,"new":"Alpha"}}}', '', '{}', 1500)`)
-	exec(`INSERT INTO changes (id, subject_kind, edge_source_id, edge_target_id, edge_type, actor, op, diff, message, context, created_at) VALUES ('01chg-b', 'edge', '01a', '01b', 'blocks', '01actor-a', 'link', '{}', 'because reasons', '{}', 1500)`)
 	// Override one default facet to a non-default shape, plus tombstone another.
 	exec(`UPDATE facets SET updated_at = 2000, updated_by = '01actor-a' WHERE key = 'area'`)
 	exec(`UPDATE facets SET deleted_at = 3000, deleted_by = '01actor-a', updated_at = 3000, updated_by = '01actor-a' WHERE key = 'priority'`)
@@ -154,7 +150,6 @@ func TestCodecRoundTrip(t *testing.T) {
 		{"properties", files.Properties, files2.Properties},
 		{"edges", files.Edges, files2.Edges},
 		{"comments", files.Comments, files2.Comments},
-		{"changes", files.Changes, files2.Changes},
 		{"facets", files.Facets, files2.Facets},
 	} {
 		assert.True(t, bytes.Equal(p.a, p.b),
@@ -172,11 +167,8 @@ func TestCodecRoundTrip(t *testing.T) {
 		}
 	}
 
-	// Session survives the wire: the seeded thing-change carries it, the
-	// edge-change (no session) does not leak an empty key.
-	require.Contains(t, string(files.Changes), `"session":"deadbeef"`)
-	assert.Equal(t, 1, bytes.Count(files.Changes, []byte(`"session"`)),
-		"only the session-bearing change should carry the key")
+	// Session survives the wire on the comment that carries it.
+	require.Contains(t, string(files.Comments), `"session":"deadbeef"`)
 }
 
 // TestCodecMetaVersionMatchesUserVersion proves meta.json's schema_version is

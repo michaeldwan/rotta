@@ -83,7 +83,7 @@ inherits across the edge — see WORKFLOW.md for the set and meanings);
 
 ```
 id, thing_id, title, body, scope, created_at, created_by,
-session, updated_at, updated_by, deleted_at
+session, updated_at, updated_by, deleted_at, from_status, to_status
 ```
 
 A comment is a note (context or a stated decision) and a standalone row — *not* a
@@ -93,24 +93,12 @@ its comments with it. Because no edge carries a comment, the double-surface and
 edge-leak bugs of the old polymorphic model are structurally impossible. Captured
 via `things comment`; `deleted_at` is the retraction tombstone.
 
-### `changes`
-
-```
-id, subject_kind (thing|edge), thing_id | (edge_source_id, edge_target_id,
-edge_type), actor, op (create|update|link|unlink), diff, message, context,
-session, created_at
-```
-
-The append-only audit log. Every mutation writes a row; `things log <id>`
-reconstructs a thing's history from it (plus the comments homed on the thing). A
-`CHECK` constraint enforces that thing-changes and edge-changes populate disjoint
-column sets. The one non-append operation is delete: `things delete` removes a
-thing's change rows outright (a deleted thing leaves no log), along with the
-change rows of its incident edges — which also drops those edge events from a
-surviving neighbor's log, since the edge is gone and a kept row would point a
-live thing's log at a deleted one. The merge re-applies that purge for any
-tombstoned thing so it propagates and never resurrects — see
-`purgeTombstonedChanges` and sync.md.
+Comments also carry status-transition narration. When an `update` changes status,
+the close `message` (and any narration) lands as a comment tagged with the
+`from_status`/`to_status` of that transition (e.g. `active→done`); both are NULL
+for a freestanding `things comment`. This is the only narration surface — there is
+no separate audit table — so the transition history reads inline from `things
+show` alongside ordinary comments.
 
 ### `facets`
 
@@ -185,7 +173,7 @@ keep outcome-less work out of `ready` and force a reason onto every close.
   prefix and reports ambiguity.
 
 Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`,
-`apply`, `tree`, `ready`, `log`, `facets`, `schema`, `prime`, `sync`, `setup`,
+`apply`, `tree`, `ready`, `facets`, `schema`, `prime`, `sync`, `setup`,
 `version` (plus human-only `tui` and `web`).
 
 ---

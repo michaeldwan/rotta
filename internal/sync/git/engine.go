@@ -109,10 +109,11 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 		{"properties.ndjson", &files.Properties, false},
 		{"edges.ndjson", &files.Edges, false},
 		{"meta.json", &files.Meta, false},
-		// changes.ndjson, facets.ndjson, comments.ndjson are absent from older
-		// snapshots (pre-v3 / pre-v7). Missing files are tolerated; an older
-		// remote is forward-migrated, a newer one is refused.
-		{"changes.ndjson", &files.Changes, true},
+		// facets.ndjson and comments.ndjson are absent from older snapshots
+		// (pre-v3 / pre-v7). Missing files are tolerated; an older remote is
+		// forward-migrated, a newer one is refused. A pre-drop snapshot's
+		// changes.ndjson is simply not fetched — the table is gone, so the codec
+		// no longer imports it.
 		{"facets.ndjson", &files.Facets, true},
 		{"comments.ndjson", &files.Comments, true},
 	} {
@@ -242,16 +243,16 @@ func (e *Engine) commitMessage(files *Files) string {
 	if host == "" {
 		host = "unknown"
 	}
-	return fmt.Sprintf("sync: snapshot %s from %s@%s (actor %s) — %d things, %d props, %d edges, %d comments, %d changes, %d facets",
+	return fmt.Sprintf("sync: snapshot %s from %s@%s (actor %s) — %d things, %d props, %d edges, %d comments, %d facets",
 		ts, who, host, e.actor,
 		countLines(files.Things), countLines(files.Properties), countLines(files.Edges),
-		countLines(files.Comments), countLines(files.Changes), countLines(files.Facets),
+		countLines(files.Comments), countLines(files.Facets),
 	)
 }
 
 func countLines(b []byte) int { return bytes.Count(b, []byte{'\n'}) }
 
-// hashTree hashes the seven wire files into the engine's object DB and writes a
+// hashTree hashes the six wire files into the engine's object DB and writes a
 // tree object, returning its SHA. The file order is fixed so mktree input is
 // deterministic.
 func (e *Engine) hashTree(files *Files) (string, error) {
@@ -264,7 +265,6 @@ func (e *Engine) hashTree(files *Files) (string, error) {
 		{"properties.ndjson", files.Properties},
 		{"edges.ndjson", files.Edges},
 		{"comments.ndjson", files.Comments},
-		{"changes.ndjson", files.Changes},
 		{"facets.ndjson", files.Facets},
 		{"meta.json", files.Meta},
 	} {
@@ -275,7 +275,7 @@ func (e *Engine) hashTree(files *Files) (string, error) {
 		blobs[f.name] = sha
 	}
 	var tree bytes.Buffer
-	for _, n := range []string{"changes.ndjson", "comments.ndjson", "edges.ndjson", "facets.ndjson", "meta.json", "properties.ndjson", "things.ndjson"} {
+	for _, n := range []string{"comments.ndjson", "edges.ndjson", "facets.ndjson", "meta.json", "properties.ndjson", "things.ndjson"} {
 		fmt.Fprintf(&tree, "100644 blob %s\t%s\n", blobs[n], n)
 	}
 	treeSHA, err := runGitInOut(e.cfg.GitDir, tree.Bytes(), "mktree")

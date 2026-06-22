@@ -48,15 +48,6 @@ things show $T1
 stdout '"title":"From A"'
 stdout '"type":"work"'
 
-# A's create-change for T1 arrived on B via the changes.ndjson wire file.
-# The audit row appears in `things log`; --fields all surfaces the diff so
-# we can confirm the original title made the trip.
-things log $T1
-stdout '"kind":"change"'
-stdout '"op":"create"'
-things log $T1 --fields all
-stdout '"new":"From A"'
-
 # --- Mutate on B and sync; A should see the change ---
 things update $T1 --body '{"title":"Updated on B","type":"work"}'
 things sync
@@ -68,13 +59,6 @@ things sync
 stdout '"sync":"ok"'
 things show $T1
 stdout '"title":"Updated on B"'
-
-# A also receives the update-change recorded on B. Both rows surface in
-# the audit log in chronological order (create before update).
-things log $T1
-stdout '(?s)"op":"create".*"op":"update"'
-things log $T1 --fields all
-stdout '"new":"Updated on B"'
 
 # --- Status returns parseable JSON with last_synced_at populated ---
 things sync status
@@ -112,9 +96,8 @@ stdout '"parent":"[0-9a-f]{40}"'
 stdout '"things":\{"added":0,"updated":1,"removed":0,"unchanged":0\}'
 stdout '"properties":\{"added":0,"updated":0,"removed":0,"unchanged":3\}'
 stdout '"edges":\{"added":0,"updated":0,"removed":0,"unchanged":0\}'
-# The update emits one changes row and touches no facets — pin both so the
-# push-direction classifier over changes/facets stays honest.
-stdout '"changes":\{"added":1,"updated":0,"removed":0,"unchanged":'
+# The update touches no facets — pin it so the push-direction classifier over
+# facets stays honest.
 stdout '"facets":\{"added":0,"updated":0,"removed":0,"unchanged":'
 # The changed thing is named in the changelog by id + new title.
 stdout '"changelog":\[\{"kind":"updated","id":"'$T1'","title":"Another from B"\}\]'

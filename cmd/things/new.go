@@ -11,7 +11,7 @@ import (
 )
 
 type NewCmd struct {
-	Payload
+	MessagePayload
 }
 
 func (c *NewCmd) Run(ctx context.Context, database *db.DB) error {

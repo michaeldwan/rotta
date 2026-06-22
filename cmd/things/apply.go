@@ -35,8 +35,8 @@ import (
 // The whole batch is all-or-nothing: a single failing op rolls back every
 // preceding op, exits non-zero, and reports the failing op's position. On
 // success, per-op results stream as NDJSON aligned 1:1 with the input, with
-// real ids substituted, and the audit log carries one row per op exactly as if
-// each had been issued individually.
+// real ids substituted — each op lands exactly as if it had been issued
+// individually.
 type ApplyCmd struct {
 	Payload
 }
@@ -75,14 +75,9 @@ type applyRawOp struct {
 }
 
 func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
-	// Per-op messages live in each op's payload; a single flag spanning a
-	// heterogeneous batch has no coherent meaning.
-	if c.Message != "" {
-		return &thingserr.ValidationError{
-			Field:   "message",
-			Message: "apply takes per-op \"message\" fields in the payload, not a --message flag",
-		}
-	}
+	// No --message flag: per-op messages live in each op's payload, and a
+	// single flag spanning a heterogeneous batch has no coherent meaning.
+	// ApplyCmd embeds the body-only Payload, so Kong rejects --message.
 	if c.Reader == nil {
 		return missingPayloadError("apply")
 	}
@@ -251,7 +246,7 @@ func (a *applier) applyEdge(line applyEdgeOp, unlink bool) (any, error) {
 		if line.Type == "" {
 			return nil, &thingserr.ValidationError{Field: "type", Message: "required"}
 		}
-		return db.DeleteEdge(a.conn, sThing.ID, tThing.ID, db.DeleteEdgeParams{Type: line.Type, Message: line.Message})
+		return db.DeleteEdge(a.conn, sThing.ID, tThing.ID, db.DeleteEdgeParams{Type: line.Type})
 	}
 	return db.CreateEdge(a.conn, sThing.ID, tThing.ID, line.CreateEdgeParams)
 }

@@ -74,7 +74,6 @@ func TestEnginePushThenPullRoundTrip(t *testing.T) {
 	assert.Equal(t, string(fa.Things), string(fb.Things), "things")
 	assert.Equal(t, string(fa.Properties), string(fb.Properties), "properties")
 	assert.Equal(t, string(fa.Edges), string(fb.Edges), "edges")
-	assert.Equal(t, string(fa.Changes), string(fb.Changes), "changes")
 	assert.Equal(t, string(fa.Facets), string(fb.Facets), "facets")
 }
 
@@ -223,7 +222,6 @@ func TestEnginePullForwardMigratesOlderSchema(t *testing.T) {
 		"properties.ndjson": files.Properties,
 		"edges.ndjson":      files.Edges,
 		"comments.ndjson":   files.Comments,
-		"changes.ndjson":    files.Changes,
 		"facets.ndjson":     files.Facets,
 		"meta.json":         files.Meta,
 	})
@@ -309,7 +307,7 @@ func TestEnginePullRefusesSubBaselineSchema(t *testing.T) {
 
 func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
 	// A current-version snapshot that entirely omits the optional wire files
-	// (changes.ndjson, facets.ndjson) and carries empty properties/edges still
+	// (facets.ndjson, comments.ndjson) and carries empty properties/edges still
 	// imports cleanly. Guards the optional-file tolerance in Pull, which the
 	// version-refusal rewrite would otherwise leave untested. Uses the live
 	// schema version so it tracks the enum import actually accepts.
@@ -319,7 +317,7 @@ func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
 		"things.ndjson":     []byte(`{"id":"01okA","title":"v4 thing","status":"planned","outcome":"ship","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
 		"properties.ndjson": nil,
 		"edges.ndjson":      nil,
-		// changes.ndjson and facets.ndjson omitted from the tree entirely.
+		// facets.ndjson and comments.ndjson omitted from the tree entirely.
 		"meta.json": meta,
 	})
 
@@ -339,7 +337,7 @@ func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
 	defer snapDB.Put(conn)
 
 	assert.Equal(t, 1, countRows(t, conn, "things"), "thing imports despite missing optional files")
-	assert.Equal(t, 0, countRows(t, conn, "changes"), "omitted changes.ndjson -> no change rows")
+	assert.Equal(t, 0, countRows(t, conn, "comments"), "omitted comments.ndjson -> no comment rows")
 }
 
 func countRows(t *testing.T, conn *sqlite.Conn, table string) int {

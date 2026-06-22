@@ -28,16 +28,21 @@ type Comment struct {
 	Session   string          `json:"session,omitempty"`
 	UpdatedAt string          `json:"updated_at,omitempty"`
 	UpdatedBy string          `json:"updated_by,omitempty"`
+	// FromStatus/ToStatus tag a comment auto-written by a status flip with the
+	// transition it accompanied (e.g. active→done). Both empty for a freestanding
+	// `things comment`, which carries no transition.
+	FromStatus Status `json:"from_status,omitempty"`
+	ToStatus   Status `json:"to_status,omitempty"`
 }
 
 // commentColumns is the canonical read projection. created_at/updated_at are
 // INTEGER epoch-ms (like every other table), so scanComment reads them with
 // ColumnInt64 and FormatMS — no CAST.
-const commentColumns = "id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by"
+const commentColumns = "id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, from_status, to_status"
 
 // commentColumnsC is commentColumns aliased for queries that JOIN comments as
 // `c`. Keep in lockstep with commentColumns and scanComment.
-const commentColumnsC = "c.id, c.thing_id, c.title, c.body, c.scope, c.created_at, c.created_by, c.session, c.updated_at, c.updated_by"
+const commentColumnsC = "c.id, c.thing_id, c.title, c.body, c.scope, c.created_at, c.created_by, c.session, c.updated_at, c.updated_by, c.from_status, c.to_status"
 
 func scanComment(stmt *sqlite.Stmt) Comment {
 	thingID := ""
@@ -49,16 +54,18 @@ func scanComment(stmt *sqlite.Stmt) Comment {
 		scope = json.RawMessage(s)
 	}
 	return Comment{
-		ID:        stmt.ColumnText(0),
-		ThingID:   thingID,
-		Title:     stmt.ColumnText(2),
-		Body:      stmt.ColumnText(3),
-		Scope:     scope,
-		CreatedAt: FormatMS(stmt.ColumnInt64(5)),
-		CreatedBy: stmt.ColumnText(6),
-		Session:   stmt.ColumnText(7),
-		UpdatedAt: FormatMS(stmt.ColumnInt64(8)),
-		UpdatedBy: stmt.ColumnText(9),
+		ID:         stmt.ColumnText(0),
+		ThingID:    thingID,
+		Title:      stmt.ColumnText(2),
+		Body:       stmt.ColumnText(3),
+		Scope:      scope,
+		CreatedAt:  FormatMS(stmt.ColumnInt64(5)),
+		CreatedBy:  stmt.ColumnText(6),
+		Session:    stmt.ColumnText(7),
+		UpdatedAt:  FormatMS(stmt.ColumnInt64(8)),
+		UpdatedBy:  stmt.ColumnText(9),
+		FromStatus: Status(stmt.ColumnText(10)),
+		ToStatus:   Status(stmt.ColumnText(11)),
 	}
 }
 
@@ -70,16 +77,18 @@ type CreateCommentParams struct {
 	Title      string                     `json:"title,omitempty"`
 	Body       string                     `json:"body"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+	// FromStatus/ToStatus tag the comment with a status transition. Set only by
+	// UpdateThing when it routes a status flip's message to a comment; a
+	// freestanding `things comment` leaves both empty.
+	FromStatus Status `json:"-"`
+	ToStatus   Status `json:"-"`
 }
 
 // CreateComment captures a comment — the one user-facing note primitive — as a
 // row in the standalone comments table. It homes on at most one thing: zero
 // targets leaves thing_id NULL (floating in scope), one target homes there, and
 // more than one is rejected (a comment has a single home, not a fan-out). The
-// comment's own columns are the provenance source of truth; no `changes` row is
-// written, because a comment is not a thing and the audit table has no honest
-// subject for one (the edit/retract surface is deferred — when it lands it can
-// introduce a comment-subject change kind rather than borrow subject_kind=thing).
+// comment's own columns are the provenance source of truth.
 func CreateComment(conn *sqlite.Conn, p CreateCommentParams, targetIDs []string) (Comment, error) {
 	if strings.TrimSpace(p.Body) == "" && strings.TrimSpace(p.Title) == "" {
 		return Comment{}, &ValidationError{Field: "body", Message: "a comment requires a body (or title)"}
@@ -96,15 +105,17 @@ func CreateComment(conn *sqlite.Conn, p CreateCommentParams, targetIDs []string)
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
 	c := Comment{
-		ID:        id.New(),
-		Title:     p.Title,
-		Body:      p.Body,
-		Scope:     scope,
-		CreatedAt: FormatMS(nowMs),
-		CreatedBy: propStringRaw(p.Properties, "created_by"),
-		Session:   propStringRaw(p.Properties, "session"),
-		UpdatedAt: FormatMS(nowMs),
-		UpdatedBy: actor,
+		ID:         id.New(),
+		Title:      p.Title,
+		Body:       p.Body,
+		Scope:      scope,
+		CreatedAt:  FormatMS(nowMs),
+		CreatedBy:  propStringRaw(p.Properties, "created_by"),
+		Session:    propStringRaw(p.Properties, "session"),
+		UpdatedAt:  FormatMS(nowMs),
+		UpdatedBy:  actor,
+		FromStatus: p.FromStatus,
+		ToStatus:   p.ToStatus,
 	}
 	if len(targetIDs) == 1 {
 		c.ThingID = targetIDs[0]
@@ -114,9 +125,18 @@ func CreateComment(conn *sqlite.Conn, p CreateCommentParams, targetIDs []string)
 	if c.ThingID != "" {
 		thingIDArg = c.ThingID
 	}
+	// from_status/to_status are NULL unless this comment tags a transition; an
+	// empty Status binds NULL, keeping a freestanding comment untagged.
+	var fromArg, toArg any
+	if c.FromStatus != "" {
+		fromArg = string(c.FromStatus)
+	}
+	if c.ToStatus != "" {
+		toArg = string(c.ToStatus)
+	}
 	if err := Exec(conn,
-		"INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		c.ID, thingIDArg, c.Title, c.Body, string(scope), nowMs, c.CreatedBy, c.Session, nowMs, c.UpdatedBy,
+		"INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		c.ID, thingIDArg, c.Title, c.Body, string(scope), nowMs, c.CreatedBy, c.Session, nowMs, c.UpdatedBy, fromArg, toArg,
 	); err != nil {
 		return Comment{}, fmt.Errorf("create comment: %w", err)
 	}
