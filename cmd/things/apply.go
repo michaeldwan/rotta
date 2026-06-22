@@ -25,6 +25,7 @@ import (
 //	{"op":"update", "id":"$plan",  "status":"active", ...}
 //	{"op":"link",   "source":"$child", "target":"$plan", "type":"child_of"}
 //	{"op":"unlink", "source":"...", "target":"...", "type":"relates_to"}
+//	{"op":"delete", "id":"$child"}
 //
 // A `new` op may declare "ref":"$name"; any later op may use $name anywhere an
 // id is accepted (update id, link/unlink source/target). Refs resolve
@@ -67,6 +68,15 @@ type applyUpdateOp struct {
 type applyEdgeOp struct {
 	Op string `json:"op"`
 	linkLine
+}
+
+// applyDeleteOp is a `delete` op: the op tag plus `things delete`'s
+// id-only payload. The id may be a $ref. Mirrors standalone `things delete`
+// exactly — same DeleteThing call, no message field, same pre-deletion snapshot
+// result, same non-cascade behavior.
+type applyDeleteOp struct {
+	Op string `json:"op"`
+	deleteLine
 }
 
 type applyRawOp struct {
@@ -179,12 +189,18 @@ func (a *applier) apply(op applyRawOp) (any, error) {
 			return nil, err
 		}
 		return a.applyEdge(line, op.op == "unlink")
+	case "delete":
+		var line applyDeleteOp
+		if err := strictDecode(op.raw, &line); err != nil {
+			return nil, err
+		}
+		return a.applyDelete(line)
 	case "":
 		return nil, &thingserr.ValidationError{Field: "op", Message: "required"}
 	default:
 		return nil, &thingserr.ValidationError{
 			Field:   "op",
-			Message: fmt.Sprintf("unknown op %q (must be new, update, link, or unlink)", op.op),
+			Message: fmt.Sprintf("unknown op %q (must be new, update, link, unlink, or delete)", op.op),
 		}
 	}
 }
@@ -249,6 +265,21 @@ func (a *applier) applyEdge(line applyEdgeOp, unlink bool) (any, error) {
 		return db.DeleteEdge(a.conn, sThing.ID, tThing.ID, db.DeleteEdgeParams{Type: line.Type})
 	}
 	return db.CreateEdge(a.conn, sThing.ID, tThing.ID, line.CreateEdgeParams)
+}
+
+func (a *applier) applyDelete(line applyDeleteOp) (any, error) {
+	if line.ID == "" {
+		return nil, &thingserr.ValidationError{Field: "id", Message: "required"}
+	}
+	id, err := a.resolveRef(line.ID)
+	if err != nil {
+		return nil, err
+	}
+	existing, err := db.GetThingByPrefix(a.conn, id)
+	if err != nil {
+		return nil, err
+	}
+	return db.DeleteThing(a.conn, existing.ID)
 }
 
 // resolveRef substitutes a $handle for the real id it names. A non-$ value is

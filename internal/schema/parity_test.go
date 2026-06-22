@@ -165,6 +165,10 @@ func applyCases() []parityCase {
 		{"apply/new_op_unknown_key", "apply", `{"op":"new","title":"x","type":"work","frob":1}`, false},
 		{"apply/new_op_bad_type", "apply", `{"op":"new","title":"x","type":"epic"}`, false},
 		{"apply/new_op_record_type", "apply", `{"op":"new","title":"x","type":"comment"}`, false},
+		{"apply/valid_delete_op", "apply", `{"op":"delete","id":"abc"}`, true},
+		{"apply/delete_op_ref", "apply", `{"op":"delete","id":"$p"}`, true},
+		{"apply/delete_op_unknown_key", "apply", `{"op":"delete","id":"x","frob":1}`, false},
+		{"apply/delete_op_missing_id", "apply", `{"op":"delete"}`, false},
 	}
 }
 
@@ -218,6 +222,22 @@ func runApplyOp(conn *sqlite.Conn, raw []byte) error {
 	case "update", "link", "unlink":
 		// Decode-only parity for these op kinds; their full validators need
 		// merged row state / resolved pairs covered elsewhere.
+		return nil
+	case "delete":
+		// Decode-only: strict-decode into the delete op struct (catching unknown
+		// keys) but don't run DeleteThing — it needs a resolved existing row.
+		// Mirror applyDelete's id-required guard so schema and CLI agree on a
+		// missing-id payload (the schema requires id; apply has no positional path).
+		var line struct {
+			Op string `json:"op"`
+			ID string `json:"id,omitempty"`
+		}
+		if err := strictDecode(raw, &line); err != nil {
+			return err
+		}
+		if line.ID == "" {
+			return errors.New("id: required")
+		}
 		return nil
 	default:
 		return errors.New("unknown op")
