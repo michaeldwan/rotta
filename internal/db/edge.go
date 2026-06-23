@@ -16,32 +16,29 @@ type Edge struct {
 	SourceID  string   `json:"source_id"`
 	TargetID  string   `json:"target_id"`
 	Type      EdgeType `json:"type"`
-	Reason    string   `json:"reason,omitempty"`
 	CreatedAt string   `json:"created_at"`
 	CreatedBy string   `json:"created_by,omitempty"`
 	UpdatedAt string   `json:"updated_at,omitempty"`
 	UpdatedBy string   `json:"updated_by,omitempty"`
 }
 
-const edgeColumns = "source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by"
+const edgeColumns = "source_id, target_id, type, created_at, created_by, updated_at, updated_by"
 
 func scanEdge(stmt *sqlite.Stmt) Edge {
 	return Edge{
 		SourceID:  stmt.ColumnText(0),
 		TargetID:  stmt.ColumnText(1),
 		Type:      EdgeType(stmt.ColumnText(2)),
-		Reason:    stmt.ColumnText(3),
-		CreatedAt: FormatMS(stmt.ColumnInt64(4)),
-		CreatedBy: stmt.ColumnText(5),
-		UpdatedAt: FormatMS(stmt.ColumnInt64(6)),
-		UpdatedBy: stmt.ColumnText(7),
+		CreatedAt: FormatMS(stmt.ColumnInt64(3)),
+		CreatedBy: stmt.ColumnText(4),
+		UpdatedAt: FormatMS(stmt.ColumnInt64(5)),
+		UpdatedBy: stmt.ColumnText(6),
 	}
 }
 
 // CreateEdgeParams is the JSON shape accepted by `things link`.
 type CreateEdgeParams struct {
-	Type   EdgeType `json:"type"`
-	Reason string   `json:"reason,omitempty"`
+	Type EdgeType `json:"type"`
 }
 
 // DeleteEdgeParams is the JSON shape accepted by `things unlink`.
@@ -134,7 +131,6 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 		SourceID:  sourceID,
 		TargetID:  targetID,
 		Type:      p.Type,
-		Reason:    p.Reason,
 		CreatedAt: FormatMS(nowMs),
 		CreatedBy: actor,
 		UpdatedAt: FormatMS(nowMs),
@@ -156,16 +152,15 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 		// Resurrect a tombstoned row if present; a live conflict is a no-op
 		// (changes()==0) and we report it as a duplicate.
 		if err := Exec(conn,
-			`INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+			`INSERT INTO edges (source_id, target_id, type, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)
 			 ON CONFLICT(source_id, target_id, type) DO UPDATE SET
-			   reason = excluded.reason,
 			   updated_at = excluded.updated_at,
 			   updated_by = excluded.updated_by,
 			   deleted_at = NULL,
 			   deleted_by = NULL
 			 WHERE edges.deleted_at IS NOT NULL`,
-			edge.SourceID, edge.TargetID, edge.Type, edge.Reason, nowMs, edge.CreatedBy, nowMs, edge.UpdatedBy,
+			edge.SourceID, edge.TargetID, edge.Type, nowMs, edge.CreatedBy, nowMs, edge.UpdatedBy,
 		); err != nil {
 			return err
 		}

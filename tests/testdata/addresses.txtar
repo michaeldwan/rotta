@@ -6,7 +6,7 @@ env CLAUDECODE=
 things-id ISSUE new --body '{"title":"login fails on safari","type":"work"}'
 things-id PLAN new --body '{"title":"plan: rework auth","type":"work"}'
 
-things link $PLAN $ISSUE --body '{"type":"addresses","reason":"captured the safari report"}'
+things link $PLAN $ISSUE --body '{"type":"addresses"}'
 stdout '"type":"addresses"'
 
 # Source (plan) shows outgoing.addresses → issue.

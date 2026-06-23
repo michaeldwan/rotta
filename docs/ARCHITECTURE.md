@@ -72,14 +72,14 @@ in the primary key. Which keys are multi-valued / auto-populated is declared in
 ### `edges`
 
 ```
-source_id, target_id, type, reason, created_at, created_by,
+source_id, target_id, type, created_at, created_by,
 updated_at, updated_by, deleted_at, deleted_by
 PRIMARY KEY (source_id, target_id, type)
 ```
 
 Directed relationships. `type` carries semantics (including whether context
-inherits across the edge — see WORKFLOW.md for the set and meanings);
-`reason` is an informational annotation, never read for semantics.
+inherits across the edge — see WORKFLOW.md for the set and meanings). Edges
+carry only the relationship — no free-text note.
 
 ### `comments`
 

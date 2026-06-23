@@ -105,7 +105,7 @@ func mergeInsertEdge(t *testing.T, conn *sqlite.Conn, src, tgt, typ string, upda
 		dby = deletedBy
 	}
 	err := sqlitex.ExecuteTransient(conn,
-		"INSERT INTO edges (source_id, target_id, type, reason, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+		"INSERT INTO edges (source_id, target_id, type, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		&sqlitex.ExecOptions{Args: []any{src, tgt, typ, updatedAt, updatedBy, updatedAt, updatedBy, dat, dby}})
 	require.NoError(t, err, "insert edge %s-%s-%s", src, tgt, typ)
 }

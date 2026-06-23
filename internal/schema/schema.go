@@ -293,7 +293,6 @@ func edgeOutput(id, desc string) map[string]any {
 			"source_id":  strSchema(),
 			"target_id":  strSchema(),
 			"type":       enumSchema(db.ValidEdgeTypes()),
-			"reason":     strSchema(),
 			"created_at": strSchema(),
 			"created_by": strSchema(),
 			"updated_at": strSchema(),
@@ -448,7 +447,6 @@ func linkInputProps() map[string]any {
 		"source": strSchema(),
 		"target": strSchema(),
 		"type":   enumSchema(db.ValidEdgeTypes()),
-		"reason": strSchema(),
 	}
 }
 

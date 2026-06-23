@@ -5,9 +5,8 @@ env CLAUDECODE=
 things-id PLAN new --body '{"title":"plan: auth","type":"work"}'
 things-id CHILD new --body '{"title":"add jwt lib","type":"work"}'
 
-things link $CHILD $PLAN --body '{"type":"child_of","reason":"piece of auth refactor"}'
+things link $CHILD $PLAN --body '{"type":"child_of"}'
 stdout '"type":"child_of"'
-stdout '"reason":"piece of auth refactor"'
 
 # Child's show: outgoing.child_of contains plan.
 things show $CHILD
@@ -29,7 +28,6 @@ things-id C new --body '{"title":"c","type":"work"}'
 things-id D new --body '{"title":"d","type":"work"}'
 things link $C $D --body=@edge.json
 stdout '"type":"relates_to"'
-stdout '"reason":"from file"'
 
 -- edge.json --
-{"type":"relates_to","reason":"from file"}
+{"type":"relates_to"}

@@ -27,12 +27,11 @@ func TestCreateEdge(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
 
-	edge, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks", Reason: "needs b first"})
+	edge, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 	assert.Equal(t, a.ID, edge.SourceID)
 	assert.Equal(t, b.ID, edge.TargetID)
 	assert.Equal(t, EdgeType("blocks"), edge.Type)
-	assert.Equal(t, "needs b first", edge.Reason)
 	assert.NotEmpty(t, edge.CreatedAt, "created_at empty")
 }
 

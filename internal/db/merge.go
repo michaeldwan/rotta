@@ -375,15 +375,14 @@ func upsertProperties(conn *sqlite.Conn) error {
 func upsertEdges(conn *sqlite.Conn) error {
 	const join = "LEFT JOIN main.edges l ON l.source_id = r.source_id AND l.target_id = r.target_id AND l.type = r.type"
 	upsert := `
-		INSERT INTO main.edges (source_id, target_id, type, reason, created_at, created_by,
+		INSERT INTO main.edges (source_id, target_id, type, created_at, created_by,
 		                        updated_at, updated_by, deleted_at, deleted_by)
-		SELECT r.source_id, r.target_id, r.type, r.reason, r.created_at, r.created_by,
+		SELECT r.source_id, r.target_id, r.type, r.created_at, r.created_by,
 		       r.updated_at, r.updated_by, r.deleted_at, r.deleted_by
 		FROM remote.edges r
 		` + join + `
 		WHERE ` + tblEdges.upsertWinPred("r", "l") + `
 		ON CONFLICT(source_id, target_id, type) DO UPDATE SET
-		  reason = excluded.reason,
 		  updated_at = excluded.updated_at,
 		  updated_by = excluded.updated_by,
 		  deleted_at = excluded.deleted_at,
