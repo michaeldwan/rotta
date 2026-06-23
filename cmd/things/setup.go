@@ -16,13 +16,13 @@ import (
 
 // embeddedAssets holds the dep-free setup assets baked into the binary so
 // `things setup` works with no repo checkout. The tree is staged into
-// cmd/things/embedded/ by the `embed-assets` mise task (.claude-plugin/,
-// harness/claude-code/, harness/opencode/src/plugin.ts, plus the generated
-// per-harness skill trees: claude-code's bare-named skills inside its plugin
-// payload and opencode's things-prefixed skills at embedded/skills/) before
-// `go build` embeds it — mirroring how internal/web embeds the mise-built SPA
-// from the web package (webassets). all: pulls in dotfiles like .claude-plugin. Only
-// embedded/.gitkeep is committed; the rest is gitignored.
+// cmd/things/embedded/ by the `embed-assets` mise task — .claude-plugin/,
+// harness/claude-code/ (with its bare-named skills), harness/opencode/src/plugin.ts,
+// and harness/pi/ (package.json + index.ts + the resolved skills tree) — plus
+// opencode's things-prefixed skills at embedded/skills/, before `go build` embeds
+// it. Mirrors how internal/web embeds the mise-built SPA from the web package
+// (webassets). all: pulls in dotfiles like .claude-plugin. Only embedded/.gitkeep
+// is committed; the rest is gitignored.
 //
 //go:embed all:embedded
 var embeddedAssets embed.FS
@@ -128,22 +128,16 @@ func ensureAssets(dest string) error {
 	return nil
 }
 
-func findRepoAssets() (string, error) {
-	cwd, err := os.Getwd()
+// piExtensionsDir returns the pi auto-discovery install location for things's
+// extension (~/.pi/agent/extensions/things). pi loads any subdir of
+// ~/.pi/agent/extensions/ that has an index.ts and a package.json, so dropping
+// the tree here registers it with no settings.json mutation.
+func piExtensionsDir() (string, error) {
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	dir := cwd
-	for {
-		if fileExists(filepath.Join(dir, ".claude-plugin", "marketplace.json")) {
-			return dir, nil
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", fmt.Errorf("no marketplace.json found walking up from %s", cwd)
-		}
-		dir = parent
-	}
+	return filepath.Join(home, ".pi", "agent", "extensions", "things"), nil
 }
 
 func setupClaudeCode(asJSON bool) error {
@@ -189,6 +183,13 @@ func setupClaudeCode(asJSON bool) error {
 	return nil
 }
 
+// setupPi materializes the embedded pi extension into
+// ~/.pi/agent/extensions/things/ for auto-discovery. pi loads any subdir there
+// with an index.ts + package.json, so this is a pure file copy — no `pi install`,
+// no settings.json mutation. RemoveAll + os.CopyFS refreshes the dir on every run,
+// dropping any stale file from a prior install. Mirrors installOpencode's
+// copy-to-config shape, sourced straight from the embedded tree (no two-hop
+// staging through installedPluginsDir — that's only for the shared plugins dir).
 func setupPi(asJSON bool) error {
 	if !asJSON {
 		fmt.Fprintln(os.Stderr, "==> pi")
@@ -197,42 +198,213 @@ func setupPi(asJSON bool) error {
 		return fmt.Errorf("pi CLI not found. Install it from https://pi.dev")
 	}
 
-	// Global install (no -l) writes to the user's pi settings so things is
-	// available across every project, not just this repo. An absolute path to
-	// the plugin directory keeps the reference valid regardless of cwd.
-	repoRoot, err := findRepoAssets()
+	extDir, err := piExtensionsDir()
 	if err != nil {
-		return fmt.Errorf("pi setup requires running from the things repo")
-	}
-	pluginDir := filepath.Join(repoRoot, "harness", "pi")
-	if !fileExists(filepath.Join(pluginDir, "package.json")) {
-		return fmt.Errorf("pi plugin not found at %s", pluginDir)
-	}
-	// pi installs from the repo and its skills/ symlink targets the generated
-	// dist/skills/pi tree (gitignored). On a fresh checkout that hasn't built,
-	// the symlink dangles and `pi install` would ship zero skills silently —
-	// fail loudly instead, pointing at the build step that materializes them.
-	if entries, err := os.ReadDir(filepath.Join(pluginDir, "skills")); err != nil || len(entries) == 0 {
-		return fmt.Errorf("pi skills not generated — run `mise run embed-assets` (or `mise run build`) first to stage them")
+		return err
 	}
 
-	if !asJSON {
-		fmt.Fprintf(os.Stderr, "  installing package from %s\n", pluginDir)
-	}
-	cmd := exec.Command("pi", "install", pluginDir, "--approve")
-	out, err := cmd.CombinedOutput()
+	sub, err := fs.Sub(embeddedAssets, "embedded/harness/pi")
 	if err != nil {
-		return fmt.Errorf("pi install: %w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("rooting embedded pi extension: %w", err)
 	}
+	if err := os.RemoveAll(extDir); err != nil {
+		return fmt.Errorf("removing old pi extension: %w", err)
+	}
+	if err := os.CopyFS(extDir, sub); err != nil {
+		return fmt.Errorf("copying pi extension: %w", err)
+	}
+
+	// The embedded tree must ship the resolved skills with it. A binary built
+	// without the embed-assets prerequisite would materialize a skills-less
+	// extension and the bundled discovery skills would silently vanish — fail
+	// loudly instead, pointing at the build step that stages them.
+	skillsDir := filepath.Join(extDir, "skills")
+	entries, err := os.ReadDir(skillsDir)
+	if err != nil || len(entries) == 0 {
+		return fmt.Errorf("pi skills not materialized at %s — rebuild things with `mise run build` (the embed-assets prerequisite stages them)", skillsDir)
+	}
+
+	// TEMPORARY one-shot migration (remove on/after 2026-06-26, tracked by things
+	// 01kvs660hkeb4661gns9zt8ys1): clean up stale things-owned entries in
+	// ~/.pi/agent/settings.json packages[] left by the pre-extensions/ pi setup,
+	// which recorded the extension as a packages[] source. The new setup
+	// materializes into extensions/ and never touches settings.json, so those
+	// entries are now dead. Non-fatal: a migration failure must not abort setup.
+	if err := migrateRemoveStalePiPackages(asJSON); err != nil && !asJSON {
+		fmt.Fprintf(os.Stderr, "  warning: could not migrate stale pi packages: %s\n", err)
+	}
+
 	if asJSON {
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{
-			"agent":  "pi",
-			"status": "ok",
-			"plugin": pluginDir,
+			"agent":     "pi",
+			"status":    "ok",
+			"extension": extDir,
 		})
 	}
+	fmt.Fprintf(os.Stderr, "  installed extension into %s\n", extDir)
 	fmt.Fprintln(os.Stderr, "  done. Restart pi to activate.")
 	return nil
+}
+
+// TEMPORARY one-shot migration (remove on/after 2026-06-26, tracked by things
+// 01kvs660hkeb4661gns9zt8ys1): strip stale things-owned entries from
+// ~/.pi/agent/settings.json packages[]. The pre-extensions/ pi setup ran
+// `pi install` and recorded the extension as a packages[] source; the new setup
+// materializes into extensions/ for auto-discovery and never writes settings.json,
+// so machines that ran the old mechanism still carry dead things entries.
+//
+// It unmarshals into a map[string]any so every unrelated setting's VALUE survives,
+// rewrites packages[] with the stale entries dropped, and writes the file back
+// directly — no `pi remove` subprocess. The map round-trip reorders top-level keys
+// (encoding/json sorts map keys) and reformats numbers via float64; that cosmetic
+// churn is acceptable for a machine-managed file touched once. An entry is
+// things-owned when it resolves (relative
+// against the settings dir, absolute as-is, scheme sources like github:/https:
+// skipped) to a path ending in /harness/pi or /plugins/pi; an existing dir must
+// also carry package.json name "pi-things" as a safety marker, while a gone dir
+// (deleted worktree) is stale on the suffix match alone. A missing settings file or
+// no matches is a no-op — the file is not rewritten.
+func migrateRemoveStalePiPackages(asJSON bool) error {
+	settingsPath, err := piSettingsPath()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("reading %s: %w", settingsPath, err)
+	}
+
+	var settings map[string]any
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return fmt.Errorf("parsing %s: %w", settingsPath, err)
+	}
+	raw, ok := settings["packages"].([]any)
+	if !ok {
+		return nil
+	}
+
+	settingsDir := filepath.Dir(settingsPath)
+	kept := make([]any, 0, len(raw))
+	var removed []string
+	for _, entry := range raw {
+		src, ok := entry.(string)
+		if !ok || !isStaleThingsPiEntry(src, settingsDir) {
+			kept = append(kept, entry)
+			continue
+		}
+		removed = append(removed, src)
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+
+	settings["packages"] = kept
+	out, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encoding %s: %w", settingsPath, err)
+	}
+	out = append(out, '\n')
+	if err := os.WriteFile(settingsPath, out, 0o644); err != nil {
+		return fmt.Errorf("writing %s: %w", settingsPath, err)
+	}
+	if !asJSON {
+		for _, src := range removed {
+			fmt.Fprintf(os.Stderr, "  removed stale pi package %s\n", src)
+		}
+	}
+	return nil
+}
+
+// isStaleThingsPiEntry reports whether a packages[] source is a dead things-owned
+// pi install. Scheme sources (github:, https:, npm:) are pi's to manage and never
+// match. The resolved path must end in /harness/pi (current layout) or /plugins/pi
+// (pre-rename); an existing dir must also carry package.json name "pi-things" so an
+// unrelated user dir is never touched, while a missing dir is stale by definition.
+func isStaleThingsPiEntry(src, settingsDir string) bool {
+	if isPiSchemeSource(src) {
+		return false
+	}
+	resolved := piSourcePath(src, settingsDir)
+	if !isThingsOwnedPiPath(resolved) {
+		return false
+	}
+	// Marker gate: an existing candidate must be verifiably ours. A missing dir
+	// (deleted worktree) proceeds on the suffix match alone.
+	if fileExists(resolved) && !thingsOwnedPiPackage(resolved) {
+		return false
+	}
+	return true
+}
+
+// piSettingsPath returns the path to the user's global pi settings file
+// (~/.pi/agent/settings.json), where packages[] extension sources are stored.
+func piSettingsPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".pi", "agent", "settings.json"), nil
+}
+
+// piSourcePath resolves a local-path pi source to an absolute path. Absolute
+// sources are cleaned as-is; relative sources (the form pi stores, relativized
+// against the settings dir) join against settingsDir.
+func piSourcePath(src, settingsDir string) string {
+	if filepath.IsAbs(src) {
+		return filepath.Clean(src)
+	}
+	return filepath.Join(settingsDir, src)
+}
+
+// isThingsOwnedPiPath reports whether an absolute path is a things-owned pi
+// package location: the current harness/pi layout or the pre-rename plugins/pi
+// layout. The leading slash in each suffix (resolved is always absolute) keeps a
+// directory like "barharness/pi" from matching.
+func isThingsOwnedPiPath(p string) bool {
+	p = filepath.Clean(p)
+	return strings.HasSuffix(p, "/harness/pi") || strings.HasSuffix(p, "/plugins/pi")
+}
+
+// isPiSchemeSource reports whether a pi packages[] source is a URI-scheme source
+// like "github:user/repo" or "https://..." rather than a filesystem path. things
+// setup only ever registered local paths, so scheme sources are pi's/npm's to
+// manage, not ours to prune.
+func isPiSchemeSource(src string) bool {
+	// A scheme is a leading run of URI scheme chars followed by ':'. Require at
+	// least two chars so a Windows drive letter ("C:\\...") isn't mistaken for
+	// one — pi packages[] are POSIX paths, but the guard keeps the check honest.
+	i := strings.IndexByte(src, ':')
+	if i < 2 {
+		return false
+	}
+	for _, r := range src[:i] {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '+' || r == '-' || r == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+// thingsOwnedPiPackage reports whether the package at resolved is things's pi
+// package, by reading its package.json "name" field. It returns false when the
+// dir or package.json is missing/unreadable or the name is not "pi-things". Used
+// as a marker gate before removing an EXISTING stale source dir: an unrelated user
+// directory that happens to end in /harness/pi or /plugins/pi is never pruned.
+func thingsOwnedPiPackage(resolved string) bool {
+	data, err := os.ReadFile(filepath.Join(resolved, "package.json"))
+	if err != nil {
+		return false
+	}
+	var pkg struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(data, &pkg); err != nil {
+		return false
+	}
+	return pkg.Name == "pi-things"
 }
 
 func setupOpencode(asJSON bool) error {

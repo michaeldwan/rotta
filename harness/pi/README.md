@@ -5,31 +5,28 @@ A [pi](https://pi.dev) package that integrates the [things](https://github.com/m
 - **Context injection** — runs `things prime` and injects its output into the LLM context once at session start, re-injecting after compaction (see `index.ts`).
 - **Bundled discovery skills** — ships the five `things` discovery skills (`things-planning`, `things-triage`, `things-working`, `things-start-project`, `things-execute`) with the package itself.
 
-pi is the first harness to bundle these skills into the package. The claude-code and opencode plugins only inject `things prime` — they don't ship the discovery skills at all. pi declares them in its package manifest, so a single `pi install` wires up both context injection and the skills.
+pi is the first harness to bundle these skills into the package. The claude-code and opencode plugins only inject `things prime` — they don't ship the discovery skills at all. pi gets both from this one extension: `index.ts` does the context injection, and its `resources_discover` handler contributes the skills.
 
 ## Install
 
-Local-path install only for now:
+`things setup pi` materializes this extension into `~/.pi/agent/extensions/things/`. pi auto-discovers any subdir of `~/.pi/agent/extensions/` that has an `index.ts` and a `package.json`, so dropping the tree there registers it — no `pi install`, and steady-state setup makes no settings.json mutation. setup does `os.RemoveAll` then `os.CopyFS` on every run, so the dir is refreshed clean and no stale file from a prior install survives. (Temporary exception: setup runs a one-shot migration that removes the stale things-owned `packages[]` entry left in `~/.pi/agent/settings.json` by the old `pi install` mechanism — removal-only, to be deleted once affected machines have re-run setup; tracked by things `01kvs660hkeb4661gns9zt8ys1`.) The copy is sourced from the tree baked into the things binary at `go build` time (the `embed-assets` mise task stages `harness/pi/` into `cmd/things/embedded/`), so setup needs no repo checkout.
 
-```bash
-pi install -l ./harness/pi
-```
-
-`-l` writes to project settings (`.pi/settings.json`), so the package loads for anyone who trusts the project. Once the project is trusted, pi loads the extension and the five skills on startup. Confirm with `pi config` (skills appear as enable/disable entries) or skill autocomplete (`/skill:things-planning`, etc.).
+Confirm with skill autocomplete (`/skill:things-planning`, etc.). The skills carry pi's `scope:"temporary"` — re-discovered each launch, not persisted as enable/disable entries in settings.
 
 ## How the skills are bundled
 
-The package manifest in `package.json` points at a local `skills` directory:
+The package manifest declares only the extension:
 
 ```json
 "pi": {
-  "extensions": ["./index.ts"],
-  "skills": ["./skills"]
+  "extensions": ["./index.ts"]
 }
 ```
 
-`./skills` is a git-tracked symlink to the generated pi skill tree (`../../dist/skills/pi`). The single source of truth is the manifest `prime/manifest.json`; the `embed-assets` mise task runs `scripts/skillgen` to render per-harness SKILL.md pointers into `dist/skills/<harness>/`, and pi gets the `things-`-prefixed tree carrying `--harness pi`. Local-path install reads resources from disk without copying, so pi resolves the skills through the symlink. There are no hand-maintained SKILL.md files under `harness/pi`. Because the tree is a build artifact (gitignored `dist/`), run `mise run embed-assets` before `things setup pi` on a fresh checkout.
+Auto-discovery does not honor a `package.json` `skills` key, so skill registration lives in `index.ts`: a `resources_discover` handler reads each `skills/<name>/SKILL.md` next to the file and returns it as a `skillPath`.
+
+The `skills` directory is a git-tracked symlink to the generated pi skill tree (`../../dist/skills/pi`); once `things setup` materializes the extension, it's a real copied dir. The single source of truth is the manifest `prime/manifest.json`; the `embed-assets` mise task runs `scripts/skillgen` to render per-harness SKILL.md pointers into `dist/skills/<harness>/`, and pi gets the `things-`-prefixed tree carrying `--harness pi`. There are no hand-maintained SKILL.md files under `harness/pi`. On a fresh checkout the symlink dangles until `mise run embed-assets` materializes `dist/skills/pi`.
 
 ## Why marketplace.json is untouched
 
-The repo's `.claude-plugin/marketplace.json` lists only the claude-code plugin — not even opencode. pi follows the same local-install precedent rather than adding a marketplace entry. Distribution here is `pi install -l ./harness/pi` only; no remote npm or git distribution this cut.
+The repo's `.claude-plugin/marketplace.json` lists only the claude-code plugin — not even opencode. pi needs no marketplace entry: `things setup pi` copies the extension straight into pi's auto-discovery dir. No remote npm or git distribution this cut.

@@ -184,11 +184,13 @@ Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`
 
 `things setup <agent>` wires the tool into an agent harness. The assets it
 delivers — the discovery skills, the Claude Code plugin
-(`.claude-plugin/` + `harness/claude-code/`), and the OpenCode plugin
-(`harness/opencode/src/plugin.ts`) — are baked into the binary with `//go:embed`,
-so setup works from a machine with no repo checkout. A mise task (`embed-assets`)
-stages exactly those dep-free files into the gitignored `cmd/things/embedded/`
-before `go build`. The SPA embeds differently — in place, with no copy: the
+(`.claude-plugin/` + `harness/claude-code/`), the OpenCode plugin
+(`harness/opencode/src/plugin.ts`), and the pi extension (`harness/pi/`:
+package.json + index.ts + the resolved skills tree) — are baked into the binary
+with `//go:embed`, so setup works from a machine with no repo checkout. A mise
+task (`embed-assets`) stages exactly those dep-free files into the gitignored
+`cmd/things/embedded/` before `go build`. The SPA embeds differently — in
+place, with no copy: the
 SolidJS frontend source lives at the repo root in `web/`, which is itself a Go
 package (`webassets`) that embeds its own built output via `//go:embed all:dist`.
 `web-build` runs the Vite build into `web/dist`, and `internal/web` imports
@@ -211,8 +213,9 @@ the `executing` prime topic — which branches on `--harness` so each harness ge
 its own orchestration guidance; other topics render harness-neutral.
 
 `ensureAssets` materializes the embedded tree into `~/.local/share/things/plugins`
-(its destination is a parameter, so tests drive it into a `t.TempDir()`), and each
-agent's setup copies from there into that agent's location:
+(its destination is a parameter, so tests drive it into a `t.TempDir()`), which the
+claude-code and opencode setups copy from into that agent's location. (pi reads the
+embedded tree directly — see its bullet below — so it skips this staging dir.)
 
 - **claude-code** — `claude plugin install` consumes the materialized plugin dir.
   Claude distribution is plugin-only; a plain-skills install (dropping `SKILL.md`
@@ -231,14 +234,28 @@ agent's setup copies from there into that agent's location:
   renamed-away skill can't be cleaned by wiping the dir; setup prunes the bare
   legacy skill names (read from the manifest via `prime.SkillNames`) explicitly,
   leaving user entries untouched.
+- **pi** — the extension is *copied* (not symlinked) straight from the embedded
+  tree into `~/.pi/agent/extensions/things/`. pi auto-discovers any subdir of
+  `~/.pi/agent/extensions/` that has an `index.ts` and a `package.json`, so
+  dropping the tree there registers it — no `pi install`, and steady-state setup
+  makes no settings.json mutation. Pure file materialization, like opencode's
+  copy-to-config. setup does `os.RemoveAll` then `os.CopyFS` on every run, so no
+  stale file from a prior install survives. (One exception, temporary: setup runs
+  a one-shot migration that removes the things-owned `packages[]` entry left in
+  `~/.pi/agent/settings.json` by the old `pi install` mechanism — removal-only,
+  scheduled for deletion once the few affected machines have re-run setup; tracked
+  by things `01kvs660hkeb4661gns9zt8ys1`.) The tree ships dep-free (package.json + index.ts + the
+  resolved skills tree, no node_modules — pi resolves its own SDK peer dep at
+  load). Auto-discovery does not honor `package.json` `pi.skills`, so skill
+  registration lives in `index.ts`: a `resources_discover` handler returns each
+  `skills/<name>/SKILL.md` next to the file as a `skillPath`. Those skills carry
+  pi's `scope:"temporary"` (re-discovered each launch, enable/disable not
+  persisted) — they ride with the extension, leaving no settings entry to go
+  stale.
 
 Copying everywhere rather than symlinking live repo source costs nothing in
 practice: every harness re-reads skills and `prime` at session start, so picking
 up an edit needs a restart anyway — during which a re-copy is free.
-
-**pi is the exception:** `things setup pi` still requires running from the
-things repo, because pi has its own `pi install` dependency story the embed
-model doesn't yet address (see issue `01ks5r5wqp1dmdmaah83skqqty`).
 
 ---
 

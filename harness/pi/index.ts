@@ -34,6 +34,9 @@
  * (installed but not usable here) -> inject AVAILABILITY_HINT.
  */
 
+import { readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   getLatestCompactionEntry,
   type ExtensionAPI,
@@ -79,7 +82,29 @@ async function primeContent(pi: ExtensionAPI): Promise<string | undefined> {
     : undefined;
 }
 
+/**
+ * The bundled discovery skills sit under skills/ next to this file (a symlink
+ * to dist/skills/pi in-repo; a real dir once materialized). Auto-discovery does
+ * not honor package.json pi.skills, so we register each <subdir>/SKILL.md as a
+ * resources_discover skillPath. readdirSync rather than a hardcoded list, so a
+ * new skill skillgen emits rides along automatically.
+ */
+function skillPaths(): string[] {
+  const skillsDir = join(dirname(fileURLToPath(import.meta.url)), "skills");
+  let entries;
+  try {
+    entries = readdirSync(skillsDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join(skillsDir, entry.name, "SKILL.md"));
+}
+
 export default function (pi: ExtensionAPI) {
+  pi.on("resources_discover", () => ({ skillPaths: skillPaths() }));
+
   pi.on("before_agent_start", async (_event, ctx) => {
     if (!shouldInject(ctx)) return;
 

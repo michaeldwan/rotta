@@ -11,8 +11,9 @@ web/dist/*
 
 # Staged setup assets baked into the binary. Assembled by the `embed-assets` mise
 # task from .claude-plugin/, harness/claude-code/, harness/opencode/src/plugin.ts,
-# and the generated per-harness skill trees (dist/skills/<harness>/, emitted by
-# scripts/skillgen from prime/manifest.json) before `go build` embeds it; never committed.
+# harness/pi/ (package.json + index.ts + resolved skills), and the generated
+# per-harness skill trees (dist/skills/<harness>/, emitted by scripts/skillgen
+# from prime/manifest.json) before `go build` embeds it; never committed.
 # Keep the dir itself (.gitkeep) so `//go:embed all:embedded` resolves on a fresh
 # worktree before any build.
 cmd/things/embedded/*
