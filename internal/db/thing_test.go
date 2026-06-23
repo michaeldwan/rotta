@@ -93,7 +93,7 @@ func TestGetThingByPrefixCaseInsensitive(t *testing.T) {
 	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Case Test"})
 	require.NoError(t, err)
 
-	// ULIDs are lowercase; search with uppercase prefix.
+	// Ids are lowercase; search with uppercase prefix.
 	prefix := created.ID[:8]
 	// LIKE is case-insensitive for ASCII in SQLite by default.
 	got, err := GetThingByPrefix(conn, prefix)
@@ -1033,12 +1033,20 @@ func TestUpdateSameStatusWithMessageRoutesComment(t *testing.T) {
 	comments, err := GetOwnComments(conn, thing.ID)
 	require.NoError(t, err)
 	require.Len(t, comments, 2, "the create message and the re-assertion message both route to comments, not the void")
-	assert.Equal(t, "first close", comments[0].Body)
-	assert.Equal(t, done, comments[0].ToStatus)
-	assert.Empty(t, comments[0].FromStatus, "create has no prior status")
-	assert.Equal(t, "second close", comments[1].Body)
-	assert.Equal(t, done, comments[1].FromStatus)
-	assert.Equal(t, done, comments[1].ToStatus)
+
+	// Both comments land in the same millisecond, and entropy-first ids order
+	// same-ms rows arbitrarily, so index by body rather than position.
+	byBody := map[string]Comment{}
+	for _, c := range comments {
+		byBody[c.Body] = c
+	}
+	create := byBody["first close"]
+	reassert := byBody["second close"]
+
+	assert.Equal(t, done, create.ToStatus)
+	assert.Empty(t, create.FromStatus, "create has no prior status")
+	assert.Equal(t, done, reassert.FromStatus)
+	assert.Equal(t, done, reassert.ToStatus)
 }
 
 func TestUpdateNonTerminalSkipsMessageRule(t *testing.T) {

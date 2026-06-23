@@ -12,7 +12,6 @@ require (
 	// v0.9.1. Bump to a tagged lipgloss release once glamour ships one that
 	// depends on it.
 	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
-	github.com/oklog/ulid/v2 v2.1.1
 	github.com/rogpeppe/go-internal v1.14.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
 	github.com/stretchr/testify v1.11.1

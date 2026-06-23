@@ -244,7 +244,7 @@ embedded tree directly — see its bullet below — so it skips this staging dir
   a one-shot migration that removes the things-owned `packages[]` entry left in
   `~/.pi/agent/settings.json` by the old `pi install` mechanism — removal-only,
   scheduled for deletion once the few affected machines have re-run setup; tracked
-  by things `01kvs660hkeb4661gns9zt8ys1`.) The tree ships dep-free (package.json + index.ts + the
+  by things `srg6x60xp65e9ffd`.) The tree ships dep-free (package.json + index.ts + the
   resolved skills tree, no node_modules — pi resolves its own SDK peer dep at
   load). Auto-discovery does not honor `package.json` `pi.skills`, so skill
   registration lives in `index.ts`: a `resources_discover` handler returns each

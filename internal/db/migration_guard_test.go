@@ -13,6 +13,8 @@ import (
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitemigration"
 	"zombiezen.com/go/sqlite/sqlitex"
+
+	"github.com/michaeldwan/things/internal/id"
 )
 
 // These guards exist because migrations run on rows that other machines then
@@ -141,10 +143,12 @@ func TestMigration002CarriesOrphanEdge(t *testing.T) {
 	require.NoError(t, err)
 	defer d.Put(conn2)
 
+	// The orphan is the only edge; query without an id predicate because Open
+	// also runs migration 011, which remaps source_id/target_id off 'ghost-a'.
 	var count int
 	var createdType string
 	require.NoError(t, sqlitex.ExecuteTransient(conn2,
-		"SELECT count(*), typeof(created_at) FROM edges WHERE source_id = 'ghost-a'",
+		"SELECT count(*), typeof(created_at) FROM edges WHERE type = 'blocks'",
 		&sqlitex.ExecOptions{ResultFunc: func(stmt *sqlite.Stmt) error {
 			count = int(stmt.ColumnInt64(0))
 			createdType = stmt.ColumnText(1)
@@ -186,14 +190,14 @@ func TestMigration007BackfillsPriority(t *testing.T) {
 		"crit": `"critical"`, "high": `"high"`, "low": `"low"`,
 		"med": `"medium"`, "none": "", // none = no priority property at all
 	}
-	for id := range rows {
-		exec(`INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, 't', '', 'observed', 'work', 1000, 1000, 'x')`, id)
+	for seedID := range rows {
+		exec(`INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, 't', '', 'observed', 'work', 1000, 1000, 'x')`, seedID)
 	}
-	for id, val := range rows {
+	for seedID, val := range rows {
 		if val == "" {
 			continue
 		}
-		exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, 'priority', ?, 1000, 'x')`, id, val)
+		exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES (?, 'priority', ?, 1000, 'x')`, seedID, val)
 	}
 	pool.Put(conn)
 	require.NoError(t, pool.Close())
@@ -205,16 +209,18 @@ func TestMigration007BackfillsPriority(t *testing.T) {
 	require.NoError(t, err)
 	defer d.Put(conn2)
 
+	// Open also runs migration 011, which remaps every thing id, so look each row
+	// up by its remapped id (id.Remap), not the original seed string.
 	want := map[string]int64{"crit": 1, "high": 1, "low": -1, "med": 0, "none": 0}
-	for id, exp := range want {
+	for seedID, exp := range want {
 		var got int64
 		require.NoError(t, sqlitex.ExecuteTransient(conn2,
 			"SELECT priority FROM things WHERE id = ?",
-			&sqlitex.ExecOptions{Args: []any{id}, ResultFunc: func(stmt *sqlite.Stmt) error {
+			&sqlitex.ExecOptions{Args: []any{id.Remap(seedID)}, ResultFunc: func(stmt *sqlite.Stmt) error {
 				got = stmt.ColumnInt64(0)
 				return nil
 			}}))
-		assert.Equal(t, exp, got, "priority backfill for %q", id)
+		assert.Equal(t, exp, got, "priority backfill for %q", seedID)
 	}
 }
 
@@ -289,11 +295,14 @@ func timestampViolations(t *testing.T, prior []migrationFile, delta migrationFil
 	path := filepath.Join(t.TempDir(), "test.db")
 
 	priorSQL := make([]string, len(prior))
+	priorOpts := make([]*sqlitemigration.MigrationOptions, len(prior))
 	for i, m := range prior {
 		priorSQL[i] = m.sql
+		priorOpts[i] = migrationOptsForSQL(m.sql)
 	}
 
-	pool := sqlitemigration.NewPool(path, sqlitemigration.Schema{Migrations: priorSQL},
+	pool := sqlitemigration.NewPool(path,
+		sqlitemigration.Schema{Migrations: priorSQL, MigrationOptions: priorOpts},
 		sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
 	conn, err := pool.Get(ctx)
 	require.NoError(t, err)
@@ -302,18 +311,28 @@ func timestampViolations(t *testing.T, prior []migrationFile, delta migrationFil
 		t.Helper()
 		require.NoError(t, sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}), "seed %q", q)
 	}
-	exec(`INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('g1','g','','observed','work',1000,?,?)`, sentinelMs, sentinelBy)
-	exec(`INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('g2','g','','observed','work',1000,?,?)`, sentinelMs, sentinelBy)
-	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES ('g1','area','"x"',?,?)`, sentinelMs, sentinelBy)
+	// Rows are looked up after the delta by a stable non-id column (title, value,
+	// type, body), not by id: migration 011 rewrites ids, so an id lookup would
+	// miss the row and report a false timestamp violation. The titles/values are
+	// unique so each query hits exactly one seeded row.
+	exec(`INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('g1','guard-thing','','observed','work',1000,?,?)`, sentinelMs, sentinelBy)
+	exec(`INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('g2','guard-thing-2','','observed','work',1000,?,?)`, sentinelMs, sentinelBy)
+	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES ('g1','area','"guardprop"',?,?)`, sentinelMs, sentinelBy)
 	exec(`INSERT INTO edges (source_id, target_id, type, created_at, created_by, updated_at, updated_by) VALUES ('g1','g2','blocks',1000,'x',?,?)`, sentinelMs, sentinelBy)
 	exec(`UPDATE facets SET updated_at = ?, updated_by = ? WHERE key = 'area'`, sentinelMs, sentinelBy)
-	exec(`INSERT INTO comments (id, thing_id, body, scope, created_at, created_by, updated_at, updated_by) VALUES ('c1','g1','x','[]',1000,'x',?,?)`, sentinelMs, sentinelBy)
+	exec(`INSERT INTO comments (id, thing_id, body, scope, created_at, created_by, updated_at, updated_by) VALUES ('c1','g1','guard-comment','[]',1000,'x',?,?)`, sentinelMs, sentinelBy)
 
 	pool.Put(conn)
 	require.NoError(t, pool.Close())
 
-	// Re-open with the delta applied.
-	pool2 := sqlitemigration.NewPool(path, sqlitemigration.Schema{Migrations: append(priorSQL, delta.sql)},
+	// Re-open with the delta applied. The delta carries its own MigrationOptions
+	// (e.g. the no-foreign-keys marker on a table-rebuild or id-remap migration),
+	// matching how production loadMigrations wires them.
+	pool2 := sqlitemigration.NewPool(path,
+		sqlitemigration.Schema{
+			Migrations:       append(priorSQL, delta.sql),
+			MigrationOptions: append(priorOpts, migrationOptsForSQL(delta.sql)),
+		},
 		sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
 	defer pool2.Close()
 	conn2, err := pool2.Get(ctx)
@@ -339,11 +358,11 @@ func timestampViolations(t *testing.T, prior []migrationFile, delta migrationFil
 		table string
 		query string
 	}{
-		{"things", `SELECT updated_at, updated_by FROM things WHERE id = 'g1'`},
-		{"properties", `SELECT updated_at, updated_by FROM properties WHERE thing_id = 'g1' AND key = 'area'`},
-		{"edges", `SELECT updated_at, updated_by FROM edges WHERE source_id = 'g1' AND target_id = 'g2' AND type = 'blocks'`},
+		{"things", `SELECT updated_at, updated_by FROM things WHERE title = 'guard-thing'`},
+		{"properties", `SELECT updated_at, updated_by FROM properties WHERE value = '"guardprop"' AND key = 'area'`},
+		{"edges", `SELECT updated_at, updated_by FROM edges WHERE type = 'blocks'`},
 		{"facets", `SELECT updated_at, updated_by FROM facets WHERE key = 'area'`},
-		{"comments", `SELECT updated_at, updated_by FROM comments WHERE id = 'c1'`},
+		{"comments", `SELECT updated_at, updated_by FROM comments WHERE body = 'guard-comment'`},
 	} {
 		if !preserved(c.query) {
 			violations = append(violations, c.table)

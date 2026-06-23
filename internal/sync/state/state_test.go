@@ -63,7 +63,7 @@ func TestNewActorIDDistinct(t *testing.T) {
 	a := NewActorID()
 	b := NewActorID()
 	assert.NotEqual(t, a, b, "NewActorID returned same value twice: %q", a)
-	assert.Len(t, a, 26, "want 26 (ULID)")
+	assert.Len(t, a, 16, "want 16 (Crockford base32)")
 }
 
 // TestAcquireSyncLockContention spawns a helper subprocess that holds the

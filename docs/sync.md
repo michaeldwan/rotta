@@ -142,7 +142,7 @@ This split — fast integers in the DB, readable strings on the wire — costs o
 
 ### Actor ID
 
-Per-install ULID, generated on first `things sync setup`, persisted only in `sync-state.json`. Stable for the life of the install. Used as the LWW tiebreaker when two rows have identical `updated_at`. Lives outside the DB because identity is per-machine, not per-database — copying the DB to a new machine doesn't carry the old machine's identity with it.
+Per-install identity, generated on first `things sync setup` and persisted only in `sync-state.json`. New installs mint it with `id.New()` (16-char Crockford base32); installs that predate the id-format switch keep whatever string they already have in `sync-state.json` — these out-of-band values are not remapped, so the actor population can be mixed Crockford/ULID. Format doesn't matter here: the value is only ever compared as an opaque string, so any stable per-install identifier works. Stable for the life of the install. Lives outside the DB because identity is per-machine, not per-database — copying the DB to a new machine doesn't carry the old machine's identity with it.
 
 The DB schema does not store actor_id. The sync layer reads it from `sync-state.json` on each invocation and threads it into `Merge(...)` as a parameter. Single source of truth, no risk of drift between the state file and a denormalized DB column.
 
@@ -252,7 +252,7 @@ branch  = "main"
 `things sync setup <git-url> [--branch main]`:
 
 1. Writes the config above.
-2. Generates `actor_id` (ULID).
+2. Generates `actor_id` via `id.New()` (16-char Crockford base32).
 3. Writes `sync-state.json` with `{actor_id, backends: {default: {last_synced_at: null}}}`. This is the canonical home for actor_id; the DB does not store it.
 4. Does an initial pull if the remote already has data; otherwise does an initial push to seed it.
 

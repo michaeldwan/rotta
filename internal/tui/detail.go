@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/id"
 )
 
 // dotSep separates inline fields in the detail pane (status parts, provenance
@@ -389,6 +390,11 @@ func (p DetailPanel) renderContent() (string, []focusableEdge) {
 	// computed against the same now and renders identically.
 	now, loc := time.Now(), time.Local
 
+	// Adaptive id prefixes over every ref id shown in this pane (edge neighbors +
+	// inherited-context sources); the main thing's own id renders in full, so it
+	// stays out of the set.
+	prefixes := id.ShortestPrefixes(p.visibleRefIDs())
+
 	type section struct {
 		text  string
 		edges []focusableEdge // edge rows, lines relative to this section's start
@@ -402,8 +408,8 @@ func (p DetailPanel) renderContent() (string, []focusableEdge) {
 	add(p.renderHeadline(t, w))
 	add(p.renderState(t, now, loc))
 	add(p.renderBodySection(t.Body, md))
-	add(p.renderInherits(md, now, loc))
-	if text, edges := p.renderEdges(t); text != "" {
+	add(p.renderInherits(md, prefixes, now, loc))
+	if text, edges := p.renderEdges(t, prefixes); text != "" {
 		sections = append(sections, section{text: text, edges: edges})
 	}
 	add(p.renderComments(md, now, loc))
@@ -544,7 +550,7 @@ func renderMarkdown(md *glamour.TermRenderer, s string) string {
 // focusable content in the pane; the row at index p.focusIdx is highlighted.
 // The line counter tracks the section-relative position of each row so the
 // caller can offset them to absolute content lines.
-func (p DetailPanel) renderEdges(t db.Thing) (string, []focusableEdge) {
+func (p DetailPanel) renderEdges(t db.Thing, prefixes map[string]string) (string, []focusableEdge) {
 	if t.Edges == nil {
 		return "", nil
 	}
@@ -564,7 +570,7 @@ func (p DetailPanel) renderEdges(t db.Thing) (string, []focusableEdge) {
 			for _, r := range refs {
 				line++
 				idx := len(focusables)
-				row := fmt.Sprintf("  %s %s %s (%s)", typ, arrow, sanitizeInline(r.Title), shortID(r.ID))
+				row := fmt.Sprintf("  %s %s %s (%s)", typ, arrow, sanitizeInline(r.Title), displayID(prefixes, r.ID))
 				if idx == p.focusIdx {
 					row = p.styles.EdgeFocused.Render(row)
 				}
@@ -585,7 +591,7 @@ func (p DetailPanel) renderEdges(t db.Thing) (string, []focusableEdge) {
 // renderInherits shows inherited context with provenance: ancestor plan BODIES
 // (the framing a leaf inherits) and comments pinned to ancestors. Each entry is
 // labeled with its source thing's title and full ID so the provenance is plain.
-func (p DetailPanel) renderInherits(md *glamour.TermRenderer, now time.Time, loc *time.Location) string {
+func (p DetailPanel) renderInherits(md *glamour.TermRenderer, prefixes map[string]string, now time.Time, loc *time.Location) string {
 	if len(p.data.inherited) == 0 {
 		return ""
 	}
@@ -594,9 +600,9 @@ func (p DetailPanel) renderInherits(md *glamour.TermRenderer, now time.Time, loc
 	for _, e := range p.data.inherited {
 		b.WriteString("\n\n")
 		if e.Kind == "comment" {
-			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("comment on %s (%s)%s", sanitizeInline(e.Title), shortID(e.ID), provenanceSuffix(e.CreatedBy, e.Session, e.CreatedAt, now, loc))))
+			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("comment on %s (%s)%s", sanitizeInline(e.Title), displayID(prefixes, e.ID), provenanceSuffix(e.CreatedBy, e.Session, e.CreatedAt, now, loc))))
 		} else {
-			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("from %s (%s)", sanitizeInline(e.Title), shortID(e.ID))))
+			b.WriteString(p.styles.Dim.Render(fmt.Sprintf("from %s (%s)", sanitizeInline(e.Title), displayID(prefixes, e.ID))))
 		}
 		if strings.TrimSpace(e.Body) != "" {
 			b.WriteByte('\n')
@@ -677,13 +683,35 @@ func wrap(s string, w int) string {
 	return lipgloss.NewStyle().Width(w).Render(s)
 }
 
-// shortID truncates an id for display and sanitizes it: ids are internally
-// generated ULIDs, but a sync-merged row could carry an arbitrary one, and this
-// is a single-line label like any other rendered db string.
-func shortID(id string) string {
-	id = sanitizeInline(id)
-	if len(id) > 10 {
-		return id[:10]
+// visibleRefIDs collects every ref id shown in the detail pane — edge neighbors
+// (both directions) and inherited-context sources — as the set the adaptive id
+// prefixes are computed unique over. The main thing's own id renders in full
+// (renderHeadline) and is not part of this set.
+func (p DetailPanel) visibleRefIDs() []string {
+	var ids []string
+	if t := p.data.thing; t.Edges != nil {
+		for _, byType := range []map[string][]db.EdgeRef{t.Edges.Outgoing, t.Edges.Incoming} {
+			for _, refs := range byType {
+				for _, r := range refs {
+					ids = append(ids, r.ID)
+				}
+			}
+		}
 	}
-	return id
+	for _, e := range p.data.inherited {
+		ids = append(ids, e.ID)
+	}
+	return ids
+}
+
+// displayID renders a ref id as its adaptive shortest-unique-prefix (from the
+// precomputed map) and sanitizes it: ids are internally generated Crockford
+// base32, but a sync-merged row could carry an arbitrary one, and this is a
+// single-line label like any other rendered db string. An id missing from the
+// map (not in the visible set) falls back to itself.
+func displayID(prefixes map[string]string, id string) string {
+	if short, ok := prefixes[id]; ok {
+		id = short
+	}
+	return sanitizeInline(id)
 }

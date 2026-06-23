@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -15,6 +16,8 @@ import (
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitemigration"
 	"zombiezen.com/go/sqlite/sqlitex"
+
+	"github.com/michaeldwan/things/internal/id"
 )
 
 //go:embed migrations/*.sql
@@ -37,13 +40,6 @@ func loadMigrations() ([]string, []*sqlitemigration.MigrationOptions) {
 	sort.Strings(names)
 
 	migrations := make([]string, len(names))
-	// A table-rebuild migration (CREATE new / DROP old / RENAME) must run with
-	// foreign keys disabled, or the INSERT…SELECT re-checks every row's outbound
-	// FKs and a pre-existing orphan row aborts the whole migration. Such a
-	// migration declares itself with the marker comment on its first line; the
-	// migration is a type change, not an integrity sweep, so it carries rows
-	// through as-is.
-	const fkOffMarker = "-- migrate:no-foreign-keys"
 	migrationOpts := make([]*sqlitemigration.MigrationOptions, len(names))
 	for i, name := range names {
 		data, err := migrationFiles.ReadFile("migrations/" + name)
@@ -51,11 +47,27 @@ func loadMigrations() ([]string, []*sqlitemigration.MigrationOptions) {
 			panic("db: failed to read migration " + name + ": " + err.Error())
 		}
 		migrations[i] = string(data)
-		if strings.HasPrefix(string(data), fkOffMarker) {
-			migrationOpts[i] = &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
-		}
+		migrationOpts[i] = migrationOptsForSQL(migrations[i])
 	}
 	return migrations, migrationOpts
+}
+
+// fkOffMarker on a migration's first line disables foreign keys for that
+// migration. A table-rebuild (CREATE new / DROP old / RENAME) or a primary-key
+// remap must run with FKs off, or the INSERT…SELECT / id rewrite re-checks every
+// row's outbound FK and a pre-existing or in-flight reference aborts the whole
+// migration. Such a migration is a transform, not an integrity sweep: it carries
+// rows through as-is and re-establishes integrity at commit.
+const fkOffMarker = "-- migrate:no-foreign-keys"
+
+// migrationOptsForSQL maps one migration's SQL to its per-migration options:
+// DisableForeignKeys when it declares the fkOffMarker, else nil. Shared by
+// loadMigrations and the migration tests so the marker rule lives in one place.
+func migrationOptsForSQL(sql string) *sqlitemigration.MigrationOptions {
+	if strings.HasPrefix(sql, fkOffMarker) {
+		return &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
+	}
+	return nil
 }
 
 // schema returns the sqlitemigration.Schema built from embedded SQL files.
@@ -105,14 +117,122 @@ var connPragmas = []pragma{
 	{"PRAGMA synchronous = NORMAL;", "PRAGMA synchronous;", "1"}, // safe with WAL, faster than FULL
 }
 
-// prepareConn sets pragmas on each connection as it enters the pool.
+// prepareConn sets pragmas on each connection as it enters the pool and
+// registers the id-remap functions migration 011 calls.
 func prepareConn(conn *sqlite.Conn) error {
 	for _, p := range connPragmas {
 		if err := sqlitex.ExecuteTransient(conn, p.set, nil); err != nil {
 			return fmt.Errorf("db: %s: %w", p.set, err)
 		}
 	}
+	if err := registerRemapFuncs(conn); err != nil {
+		return err
+	}
 	return nil
+}
+
+// ulidToken matches a syntactically valid ULID grammar token: 26 Crockford-ish
+// base32 characters (0-9 and A-Z minus I, L, O, U), case-insensitive, on a word
+// boundary. The prose remap also resolves 6..25-char prefixes of these, so the
+// {6,26} bound lets a truncated reference match; a full ULID is exactly 26.
+var ulidToken = regexp.MustCompile(`(?i)\b[0-9A-HJKMNP-TV-Z]{6,26}\b`)
+
+// registerRemapFuncs installs things_remap_id and things_remap_prose, the two
+// scalar functions migration 011 (id-format cutover) calls. Both back onto
+// id.Remap. They exist for that one migration and are harmless afterward —
+// nothing else calls them.
+func registerRemapFuncs(conn *sqlite.Conn) error {
+	// things_remap_id remaps a whole id column value: a deterministic global
+	// hash, so two installs migrating independently produce identical ids.
+	if err := conn.CreateFunction("things_remap_id", &sqlite.FunctionImpl{
+		NArgs:         1,
+		Deterministic: true,
+		Scalar: func(_ sqlite.Context, args []sqlite.Value) (sqlite.Value, error) {
+			return sqlite.TextValue(id.Remap(args[0].Text())), nil
+		},
+	}); err != nil {
+		return fmt.Errorf("db: register things_remap_id: %w", err)
+	}
+
+	// things_remap_prose rewrites embedded id references in free text. It is NOT
+	// Deterministic: prefix salvage reads the _remap_old_ids snapshot via
+	// ctx.Conn(), so its output depends on table state, not just the argument.
+	if err := conn.CreateFunction("things_remap_prose", &sqlite.FunctionImpl{
+		NArgs: 1,
+		Scalar: func(ctx sqlite.Context, args []sqlite.Value) (sqlite.Value, error) {
+			// A NULL column (e.g. an unset outcome) passes through as NULL, not "".
+			if args[0].Type() == sqlite.TypeNull {
+				return args[0], nil
+			}
+			return remapProse(ctx.Conn(), args[0].Text())
+		},
+	}); err != nil {
+		return fmt.Errorf("db: register things_remap_prose: %w", err)
+	}
+	return nil
+}
+
+// remapProse rewrites every embedded id reference in text. For each ULID-grammar
+// token: a full 26-char ULID becomes its Remap; a 6..25-char token that uniquely
+// prefixes exactly one id in the _remap_old_ids snapshot becomes that id's Remap
+// (a full new id); an ambiguous (≥2 matches) or no-match token is left unchanged.
+// Lookups are cached within the call so the same token is resolved once.
+func remapProse(conn *sqlite.Conn, text string) (sqlite.Value, error) {
+	cache := map[string]string{} // token → replacement (replacement == token means "leave as-is")
+	var outErr error
+	out := ulidToken.ReplaceAllStringFunc(text, func(tok string) string {
+		if outErr != nil {
+			return tok
+		}
+		if repl, ok := cache[tok]; ok {
+			return repl
+		}
+		repl, err := resolveToken(conn, tok)
+		if err != nil {
+			outErr = err
+			return tok
+		}
+		cache[tok] = repl
+		return repl
+	})
+	if outErr != nil {
+		return sqlite.Value{}, outErr
+	}
+	return sqlite.TextValue(out), nil
+}
+
+// resolveToken maps one ULID-grammar token to its replacement, or back to itself
+// when it neither is a full ULID nor uniquely prefixes one old id.
+func resolveToken(conn *sqlite.Conn, tok string) (string, error) {
+	// Canonicalize to lowercase before matching: stored ids are lowercase, and
+	// id.Remap is case-sensitive, so an uppercase-rendered ULID reference (oklog's
+	// String() is uppercase) must fold to the stored form first — otherwise the
+	// full-token branch would Remap a different byte string and mint a dangling id.
+	tok = strings.ToLower(tok)
+	if len(tok) == 26 {
+		return id.Remap(tok), nil
+	}
+	// A 6..25-char token: resolve it against the old-id snapshot. Replace only
+	// when it prefixes exactly one id; count==1 means a unique prefix, and min(id)
+	// then picks out that one matching id in the same pass. likeEscaper neutralizes
+	// LIKE wildcards so the token matches as a literal prefix (the same prefix-match
+	// machinery as GetThingByPrefix).
+	var match string
+	var count int
+	err := QueryRow(conn,
+		`SELECT count(*), min(id) FROM _remap_old_ids WHERE id LIKE ? || '%' ESCAPE '\'`,
+		func(stmt *sqlite.Stmt) error {
+			count = int(stmt.ColumnInt64(0))
+			match = stmt.ColumnText(1)
+			return nil
+		}, likeEscaper.Replace(tok))
+	if err != nil {
+		return "", err
+	}
+	if count == 1 {
+		return id.Remap(match), nil
+	}
+	return tok, nil
 }
 
 // DB is the database handle for things.

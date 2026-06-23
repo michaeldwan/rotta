@@ -104,7 +104,7 @@ func (s *State) Save(dir string) error {
 	return nil
 }
 
-// NewActorID generates a fresh per-install ULID. Stable for the life of the
+// NewActorID generates a fresh per-install id. Stable for the life of the
 // install, used as the LWW tiebreaker in merge.
 func NewActorID() string {
 	return id.New()

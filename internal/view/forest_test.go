@@ -62,8 +62,10 @@ func TestForestNests(t *testing.T) {
 func TestForestReturnsMultipleRootsWithSubtrees(t *testing.T) {
 	conn := testConn(t)
 
-	// Two roots, each with its own subtree. Forest returns both in
-	// ListRootThings order (created_at asc), each carrying its composed children.
+	// Two roots, each with its own subtree. Both come back, each carrying its
+	// composed children. The two roots share a created_at ms, so the random id
+	// tiebreak — not insertion order — decides their position; assert each root's
+	// subtree by id rather than by slice position.
 	//   first        second
 	//   └── fa       └── sa
 	first := mkThing(t, conn, db.CreateParams{Title: "first"})
@@ -76,13 +78,17 @@ func TestForestReturnsMultipleRootsWithSubtrees(t *testing.T) {
 	forest, err := Forest(conn, nil)
 	require.NoError(t, err)
 	require.Len(t, forest, 2, "both roots come back")
-	assert.Equal(t, first.ID, forest[0].Thing.ID)
-	assert.Equal(t, second.ID, forest[1].Thing.ID)
 
-	require.Len(t, forest[0].Children, 1, "first's subtree comes with it")
-	assert.Equal(t, fa.ID, forest[0].Children[0].Thing.ID)
-	require.Len(t, forest[1].Children, 1, "second's subtree comes with it")
-	assert.Equal(t, sa.ID, forest[1].Children[0].Thing.ID)
+	byID := map[string]*ForestNode{}
+	for _, root := range forest {
+		byID[root.Thing.ID] = root
+	}
+	require.Contains(t, byID, first.ID)
+	require.Len(t, byID[first.ID].Children, 1, "first's subtree comes with it")
+	assert.Equal(t, fa.ID, byID[first.ID].Children[0].Thing.ID)
+	require.Contains(t, byID, second.ID)
+	require.Len(t, byID[second.ID].Children, 1, "second's subtree comes with it")
+	assert.Equal(t, sa.ID, byID[second.ID].Children[0].Thing.ID)
 }
 
 func TestSubtreeDepthCapPrunesChildren(t *testing.T) {

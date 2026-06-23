@@ -69,8 +69,8 @@ type EdgesByDirection struct {
 // first with created_at preserving authoring order within a priority band. The
 // trailing t.id makes the order total: created_at is wall-clock milliseconds
 // (time.Now().UnixMilli), so two siblings created in the same ms would
-// otherwise tie; id is the monotonic ULID, so it breaks that tie in creation
-// order. ListReady orders by the same priority-then-created_at intent but
+// otherwise tie; the random id breaks that tie deterministically (its order is
+// arbitrary but stable). ListReady orders by the same priority-then-created_at intent but
 // inlines its own ORDER BY because it interposes primary_parent grouping
 // between the two — keep the two in sync.
 const siblingOrderBy = `

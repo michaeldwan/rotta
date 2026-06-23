@@ -123,7 +123,7 @@ things list --filter '{"search":"ephemeral"}'
 
 -- delete_rollback.json --
 {"op":"new","ref":"$r","title":"rollback-survivor","type":"work"}
-{"op":"delete","id":"nonexistent01kv7jjbjpt1ttw0bx2skm0sqb"}
+{"op":"delete","id":"zzzzzzzzzzzzzzzz"}
 
 -- ref_delete.json --
 {"op":"new","ref":"$e","title":"ephemeral","type":"work"}

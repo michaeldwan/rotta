@@ -249,10 +249,12 @@ func TestEnginePullForwardMigratesOlderSchema(t *testing.T) {
 	// The edge rode through the 001->002 rebuild: created_at is now INTEGER, and
 	// its LWW stamps are untouched (002 copies updated_at/updated_by through, so
 	// no migrated row looks freshly edited to the merge LWW).
+	// The blocks edge is the only edge; query it without an id predicate, since
+	// forward-migration also runs 011, which remaps source_id/target_id off '01a'.
 	var createdType, updatedBy string
 	var updatedAt int64
 	require.NoError(t, db.QueryRow(sconn,
-		"SELECT typeof(created_at), updated_at, updated_by FROM edges WHERE source_id='01a' AND target_id='01b' AND type='blocks'",
+		"SELECT typeof(created_at), updated_at, updated_by FROM edges WHERE type='blocks'",
 		func(stmt *sqlite.Stmt) error {
 			createdType = stmt.ColumnText(0)
 			updatedAt = stmt.ColumnInt64(1)

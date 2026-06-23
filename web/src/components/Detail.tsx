@@ -6,11 +6,14 @@ import { prop, progressRollup, priorityGlyph, priorityToken } from "../forest";
 import { formatTime } from "../time";
 import { StatusControl } from "./StatusControl";
 import { Markdown } from "./Markdown";
+import { shortestPrefixes } from "../shortid";
 import styles from "./Detail.module.css";
 
-// shortId renders the leading 10 chars of a ULID — the id tail shown next to
-// edge and inherited-context titles. Nil-guards a missing id to "".
-const shortId = (id: string | undefined) => (id ?? "").slice(0, 10);
+// shortId looks an id up in the precomputed adaptive-prefix map (the shortest
+// prefix unique across the ids shown in this pane). An id absent from the map
+// falls back to itself; a missing id renders "".
+const shortId = (prefixes: Map<string, string>, id: string | undefined) =>
+  id == null ? "" : (prefixes.get(id) ?? id);
 
 interface DetailProps {
   id: string;
@@ -92,6 +95,21 @@ function DetailBody(props: {
   const t = () => props.thing;
   const priority = () => t().priority;
   const area = () => prop(t(), "area");
+
+  // Adaptive id prefixes over every ref id shown in this pane — edge neighbors
+  // (both directions) and inherited-context sources. The main thing's own id
+  // renders in full (header) and stays out of the set.
+  const prefixes = createMemo(() => {
+    const ids: string[] = [];
+    const edges = t().edges;
+    for (const byType of [edges?.outgoing, edges?.incoming]) {
+      for (const refs of Object.values(byType ?? {})) {
+        for (const r of refs) if (r.id) ids.push(r.id);
+      }
+    }
+    for (const e of t().inherited_context ?? []) if (e.id) ids.push(e.id);
+    return shortestPrefixes(ids);
+  });
 
   // Re-read on the redraw clock so relative times advance (props.clock is the tick).
   const provenance = createMemo(() => {
@@ -175,11 +193,11 @@ function DetailBody(props: {
         </section>
       </Show>
 
-      <Edges thing={t()} onNavigate={props.onNavigate} />
+      <Edges thing={t()} prefixes={prefixes()} onNavigate={props.onNavigate} />
 
       <Comments thing={t()} clock={props.clock} />
 
-      <Inherited thing={t()} clock={props.clock} />
+      <Inherited thing={t()} prefixes={prefixes()} clock={props.clock} />
     </div>
   );
 }
@@ -191,7 +209,11 @@ type EdgeMap = NonNullable<NonNullable<Thing["edges"]>["outgoing"]>;
 type EdgeRef = EdgeMap[string][number];
 type EdgeGroup = { arrow: string; type: string; refs: EdgeRef[] };
 
-function Edges(props: { thing: Thing; onNavigate: (id: string) => void }) {
+function Edges(props: {
+  thing: Thing;
+  prefixes: Map<string, string>;
+  onNavigate: (id: string) => void;
+}) {
   const groups = createMemo<EdgeGroup[]>(() => {
     const out: EdgeGroup[] = [];
     const collect = (arrow: string, byType: EdgeMap | undefined) => {
@@ -222,10 +244,10 @@ function Edges(props: { thing: Thing; onNavigate: (id: string) => void }) {
                     class={styles.edge}
                     disabled={!r.id}
                     onClick={() => props.onNavigate(r.id!)}
-                    aria-label={`Go to ${r.title || shortId(r.id) || "neighbor"}`}
+                    aria-label={`Go to ${r.title || shortId(props.prefixes, r.id) || "neighbor"}`}
                   >
                     <span class={styles.edgeTitle}>{r.title}</span>{" "}
-                    <span class={styles.id}>{shortId(r.id)}</span>
+                    <span class={styles.id}>{shortId(props.prefixes, r.id)}</span>
                   </button>
                 )}
               </For>
@@ -294,7 +316,7 @@ function inheritedLabel(kind: string | undefined, title: string | undefined) {
 
 // Inherited shows the context a leaf inherits: ancestor plan bodies and comments
 // pinned to ancestors, each labeled with its source thing's title and id.
-function Inherited(props: { thing: Thing; clock: number }) {
+function Inherited(props: { thing: Thing; prefixes: Map<string, string>; clock: number }) {
   const items = () => props.thing.inherited_context ?? [];
   return (
     <Show when={items().length > 0}>
@@ -305,7 +327,7 @@ function Inherited(props: { thing: Thing; clock: number }) {
             <div class={styles.feedItem}>
               <div class={styles.byline}>
                 {inheritedLabel(e.kind, e.title)}{" "}
-                <span class={styles.id}>{shortId(e.id)}</span>
+                <span class={styles.id}>{shortId(props.prefixes, e.id)}</span>
                 <Show when={e.kind === "comment"}>
                   {" — "}
                   {byline(props.clock, e.created_by, e.session, e.created_at)}

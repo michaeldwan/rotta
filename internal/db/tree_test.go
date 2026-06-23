@@ -70,8 +70,9 @@ func TestListRootThingsOrderByPriority(t *testing.T) {
 
 func TestListRootThingsOrderByCreatedAtWithinPriority(t *testing.T) {
 	// Within one priority band, roots fall back to created_at ascending, then id
-	// ascending. Both tiebreaks agree with creation order here: the monotonic
-	// ULID id is the deterministic final key, so a, b, c come back in order.
+	// ascending. Entropy-first ids are random, so when several rows land in the
+	// same wall-clock millisecond the id tiebreak orders them arbitrarily but
+	// deterministically — expect (created_at, id) order, not insertion order.
 	_, conn := connForTest(t)
 	a := mkThingWithPriority(t, conn, "a", 1)
 	b := mkThingWithPriority(t, conn, "b", 1)
@@ -79,7 +80,8 @@ func TestListRootThingsOrderByCreatedAtWithinPriority(t *testing.T) {
 
 	roots, err := ListRootThings(conn, nil)
 	require.NoError(t, err, "ListRootThings")
-	want := []string{a.ID, b.ID, c.ID}
+
+	want := orderedIDs(a, b, c)
 	for i := range want {
 		assert.Equal(t, want[i], roots[i].ID, "position %d", i)
 	}

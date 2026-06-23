@@ -1,12 +1,32 @@
 package db
 
 import (
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 )
+
+// orderedIDs returns the ids in canonical sibling order: created_at ascending,
+// then id ascending. Tests create siblings within one millisecond, so the id
+// tiebreak (a random entropy-first value) decides their order — compute the
+// expected order rather than assuming insertion order.
+func orderedIDs(things ...Thing) []string {
+	sorted := append([]Thing(nil), things...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].CreatedAt != sorted[j].CreatedAt {
+			return sorted[i].CreatedAt < sorted[j].CreatedAt
+		}
+		return sorted[i].ID < sorted[j].ID
+	})
+	ids := make([]string, len(sorted))
+	for i, t := range sorted {
+		ids[i] = t.ID
+	}
+	return ids
+}
 
 func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
@@ -105,8 +125,8 @@ func TestCycleAllowedRelatesTo(t *testing.T) {
 
 func TestGetChildrenOrdering(t *testing.T) {
 	// Siblings order by priority desc, then created_at asc, then id asc. Within
-	// one priority band the order is creation order, with the monotonic ULID id
-	// as the deterministic final tiebreak.
+	// one priority band the order is creation order; the random id is the
+	// deterministic final tiebreak when created_at ties.
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "p")
 	c1 := mkThingWithPriority(t, conn, "c1", 0)
@@ -121,8 +141,10 @@ func TestGetChildrenOrdering(t *testing.T) {
 	got, err := GetChildren(conn, parent.ID)
 	require.NoError(t, err)
 	require.Len(t, got, 3)
-	// c2 (priority 1) first; then c1, c3 by created_at.
-	want := []string{c2.ID, c1.ID, c3.ID}
+	// c2 (priority 1) first; then c1, c3 share priority 0 and the same creation
+	// millisecond, so the id tiebreak orders them.
+	rest := orderedIDs(c1, c3)
+	want := []string{c2.ID, rest[0], rest[1]}
 	for i, w := range want {
 		assert.Equalf(t, w, got[i].ID, "child[%d]", i)
 	}

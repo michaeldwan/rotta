@@ -46,27 +46,26 @@ func TestGetThingExcludesTombstoned(t *testing.T) {
 
 func TestGetThingByPrefixSkipsTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
-	// Two things sharing a prefix; deleting one makes the other uniquely
-	// resolvable by that shared prefix.
-	a, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "a"})
-	require.NoError(t, err)
-	b, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "b"})
-	require.NoError(t, err)
+	// Two things with ids that share a prefix; deleting one makes the other
+	// uniquely resolvable by that shared prefix. Entropy-first ids don't cluster
+	// by creation time, so the shared prefix is constructed explicitly here.
+	const aID = "abcdef0000000000"
+	const bID = "abcdef1111111111"
+	insertThing(t, conn, aID, "a", "planned")
+	insertThing(t, conn, bID, "b", "planned")
 
-	// They share the ULID time prefix; the first 6 chars match. Before delete
-	// that prefix is ambiguous.
-	prefix := a.ID[:6]
-	require.Equal(t, prefix, b.ID[:6], "test assumes a shared time prefix")
-	_, err = GetThingByPrefix(conn, prefix)
+	// Before delete the shared prefix is ambiguous.
+	const prefix = "abcdef"
+	_, err := GetThingByPrefix(conn, prefix)
 	var amb *AmbiguousPrefixError
 	require.ErrorAs(t, err, &amb, "precondition: prefix is ambiguous while both live")
 
-	_, err = DeleteThing(conn, a.ID)
+	_, err = DeleteThing(conn, aID)
 	require.NoError(t, err)
 
 	got, err := GetThingByPrefix(conn, prefix)
 	require.NoError(t, err, "prefix now resolves to the one live thing")
-	assert.Equal(t, b.ID, got.ID)
+	assert.Equal(t, bID, got.ID)
 }
 
 func TestListThingsExcludesTombstoned(t *testing.T) {

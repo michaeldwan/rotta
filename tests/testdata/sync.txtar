@@ -74,7 +74,7 @@ exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
 stdout '^2$'
 # Every commit subject carries provenance: user@host, actor, counts.
 exec git --git-dir=$WORK/remote.git log --format=%s refs/heads/main
-stdout 'from .*@.* \(actor 01.* things,.* props,.* edges'
+stdout 'from .*@.* \(actor [0-9a-hjkmnp-tv-z]{16}\) — .* things,.* props,.* edges'
 
 # --- Output reports both directions: pulled stats + pushed commit ---
 # Mutate on B and sync; the resulting output should describe both the

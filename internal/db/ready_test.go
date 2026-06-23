@@ -30,7 +30,10 @@ func readyIDs(t *testing.T, conn *sqlite.Conn, scopeID string) []string {
 }
 
 func TestReadyOrderWithinParent(t *testing.T) {
-	// Siblings under one parent, same priority, surface in created_at order.
+	// Siblings under one parent, same priority, surface in created_at order, then
+	// id. They're created in the same millisecond here, so the entropy-first id
+	// breaks the tie arbitrarily-but-deterministically — expect (created_at, id)
+	// order, not insertion order.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "")
 	a := mkThing(t, conn, "a")
@@ -41,8 +44,7 @@ func TestReadyOrderWithinParent(t *testing.T) {
 	link(t, conn, c.ID, plan.ID, "child_of")
 
 	got := readyIDs(t, conn, plan.ID)
-	want := []string{a.ID, b.ID, c.ID}
-	assert.Equal(t, want, got)
+	assert.Equal(t, orderedIDs(a, b, c), got)
 }
 
 func TestReadyPlanWithOpenChildSurfacesChild(t *testing.T) {
@@ -287,9 +289,11 @@ func TestReadyGroupsBySiblingsByParent(t *testing.T) {
 	got := readyIDs(t, conn, plan.ID)
 	// Expect a1,a2 contiguous (grouped under g1) and b1,b2 contiguous.
 	// done parents drop out as candidates so the four leaves are the
-	// scoped roots; primary_parent still groups them.
-	assert.True(t, contiguous(got, []string{a1.ID, a2.ID}), "a1/a2 not contiguous in %v", got)
-	assert.True(t, contiguous(got, []string{b1.ID, b2.ID}), "b1/b2 not contiguous in %v", got)
+	// scoped roots; primary_parent still groups them. Entropy-first ids order
+	// same-ms siblings within a group arbitrarily, so check adjacency in either
+	// order.
+	assert.True(t, adjacent(got, a1.ID, a2.ID), "a1/a2 not adjacent in %v", got)
+	assert.True(t, adjacent(got, b1.ID, b2.ID), "b1/b2 not adjacent in %v", got)
 }
 
 func TestReadyMultiParentGroupingDeterministic(t *testing.T) {
@@ -460,6 +464,13 @@ func TestReadyObservedAloneDoesNotAppear(t *testing.T) {
 	require.NoError(t, err, "CreateThing")
 	got := readyIDs(t, conn, "")
 	assert.NotContains(t, got, stub.ID, "observed stub must not be ready; got %v", got)
+}
+
+// adjacent reports whether x and y sit next to each other in xs, in either
+// order. Used where two siblings must group together but their intra-group
+// order is an arbitrary (id) tiebreak.
+func adjacent(xs []string, x, y string) bool {
+	return contiguous(xs, []string{x, y}) || contiguous(xs, []string{y, x})
 }
 
 func contiguous(xs, sub []string) bool {

@@ -124,7 +124,7 @@ describe("flattenForest", () => {
     expect(ids(forest, { ...noFilter, showAll: true })).toEqual(["early", "late", "normal", "low"]);
   });
 
-  it("breaks a same-priority same-created_at tie by id (monotonic ULID)", () => {
+  it("breaks a same-priority same-created_at tie by id", () => {
     // created_at is wall-clock ms, so two siblings can share it; id is the final
     // total-order tiebreak, ascending — matching siblingOrderBy's trailing t.id.
     const ts = "2026-06-19T01:00:00.000Z";
