@@ -237,7 +237,7 @@ func resolveToken(conn *sqlite.Conn, tok string) (string, error) {
 
 // DB is the database handle for things.
 type DB struct {
-	pool *sqlitemigration.Pool
+	pool *sqlitex.Pool
 
 	// wmMu guards wmConn and wmClosed, the state for change-detection polling.
 	// PRAGMA data_version is a per-connection counter: it only advances, and is
@@ -248,6 +248,12 @@ type DB struct {
 	wmMu     sync.Mutex
 	wmConn   *sqlite.Conn
 	wmClosed bool
+}
+
+// backupPath returns the path for a one-off pre-migration backup file that
+// lives next to the database and is overwritten each time migrations run.
+func backupPath(path string) string {
+	return path + ".backup"
 }
 
 // Open creates or opens the SQLite database at path. It creates parent
@@ -282,25 +288,72 @@ func openWithSchema(path string, s sqlitemigration.Schema) (*DB, error) {
 		return nil, fmt.Errorf("db: create directory %s: %w", dir, err)
 	}
 
-	pool := sqlitemigration.NewPool(path, s, sqlitemigration.Options{
+	_, statErr := os.Stat(path)
+	fileExisted := true
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			fileExisted = false
+		} else {
+			return nil, fmt.Errorf("db: stat %s: %w", path, statErr)
+		}
+	}
+
+	pool, err := sqlitex.NewPool(path, sqlitex.PoolOptions{
 		PoolSize:    10,
 		PrepareConn: prepareConn,
 	})
+	if err != nil {
+		return nil, fmt.Errorf("db: open pool %s: %w", path, err)
+	}
 
-	// Block until migrations complete and verify the pool is usable.
-	conn, err := pool.Get(context.Background())
+	ctx := context.Background()
+	conn, err := pool.Take(ctx)
 	if err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("db: open %s: %w", path, err)
 	}
-	pool.Put(conn)
 
+	v, err := SchemaVersion(conn)
+	if err != nil {
+		pool.Put(conn)
+		pool.Close()
+		return nil, fmt.Errorf("db: read schema version %s: %w", path, err)
+	}
+
+	// Back up an existing, out-of-date DB before any migration transaction
+	// begins. Fresh DBs and already-current DBs skip this so normal startup
+	// does no backup I/O. Compare against the migrations in this schema, not
+	// the global count, because OpenAtVersion applies a truncated schema.
+	if fileExisted && v < len(s.Migrations) {
+		backup := backupPath(path)
+		if err := os.Remove(backup); err != nil && !errors.Is(err, os.ErrNotExist) {
+			pool.Put(conn)
+			pool.Close()
+			return nil, fmt.Errorf("db: remove stale backup %s: %w", backup, err)
+		}
+
+		if err := sqlitex.ExecuteTransient(conn, "VACUUM INTO ?;", &sqlitex.ExecOptions{
+			Args: []interface{}{backup},
+		}); err != nil {
+			pool.Put(conn)
+			pool.Close()
+			return nil, fmt.Errorf("db: backup %s: %w", backup, err)
+		}
+	}
+
+	if err := sqlitemigration.Migrate(ctx, conn, s); err != nil {
+		pool.Put(conn)
+		pool.Close()
+		return nil, fmt.Errorf("db: migrate %s: %w", path, err)
+	}
+
+	pool.Put(conn)
 	return &DB{pool: pool}, nil
 }
 
 // Conn gets a connection from the pool. Caller must return it with Put.
 func (db *DB) Conn(ctx context.Context) (*sqlite.Conn, error) {
-	conn, err := db.pool.Get(ctx)
+	conn, err := db.pool.Take(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("db: get connection: %w", err)
 	}
@@ -326,14 +379,14 @@ func (db *DB) DataVersion(ctx context.Context) (int64, error) {
 	defer db.wmMu.Unlock()
 	// Guard against a poll goroutine that outlived the program: Bubble Tea does
 	// not join in-flight tea.Cmd goroutines, so a refresh() can reach here after
-	// Close has begun. Without this, the lazy pool.Get below could check out a
+	// Close has begun. Without this, the lazy pool.Take below could check out a
 	// connection during pool.Close() and hang its drain loop. The caller routes
 	// this error to a harmless post-quit errMsg.
 	if db.wmClosed {
 		return 0, errors.New("db: closed")
 	}
 	if db.wmConn == nil {
-		conn, err := db.pool.Get(ctx)
+		conn, err := db.pool.Take(ctx)
 		if err != nil {
 			return 0, fmt.Errorf("db: data_version connection: %w", err)
 		}

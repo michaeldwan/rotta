@@ -18,10 +18,11 @@ One SQLite database per machine holds everything. Path is `$THINGS_DB`, default
 state outside that file plus the sync config.
 
 The DB layer is `internal/db`, built on `zombiezen.com/go/sqlite` with a
-`sqlitemigration.Pool` (size 10). Connections open with WAL journaling,
+`sqlitex.Pool` (size 10). Connections open with WAL journaling,
 `foreign_keys = ON`, `busy_timeout = 5000`, and `synchronous = NORMAL` (safe
 under WAL, faster than FULL). Schema is a sequence of embedded SQL files in
-`internal/db/migrations/`, run in order by the migration pool on first connect.
+`internal/db/migrations/`, run in order by an explicit call to
+`sqlitemigration.Migrate` on the first connection before the pool is returned.
 
 Query helpers (`Exec`, `Query`, `QueryRow`, `WithTx`) and CRUD functions
 (`CreateThing`, `GetThing`, …) are free functions that take a `*sqlite.Conn`.
