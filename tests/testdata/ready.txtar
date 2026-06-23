@@ -22,7 +22,7 @@ stdout '"title":"second"'
 stdout '"title":"third"'
 
 # Within scope: the plan is excluded (scope root) and the three children are the
-# in-scope frontier, in seq order.
+# in-scope frontier, in priority-then-creation order.
 things ready --scope $PLAN
 stdout '"title":"first".*"unblocks":0'
 stdout '"title":"second"'

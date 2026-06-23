@@ -110,20 +110,29 @@ describe("flattenForest", () => {
     expect(ids(forest, { ...noFilter, showAll: true })).toEqual(["act", "plan", "done"]);
   });
 
-  it("breaks ties by priority, then seq, then created_at", () => {
+  it("breaks ties by priority, then created_at, then id", () => {
     // All planned (same actionability bucket): priority is the signed-int column,
-    // higher sorts first (1 before 0 before -1); then numeric seq asc, then
-    // created_at asc.
+    // higher sorts first (1 before 0 before -1); then created_at asc; then id asc.
     const forest: Forest = [
       node(thing({ id: "late", title: "z", priority: 1, created_at: "2026-06-19T02:00:00.000Z" })),
       node(thing({ id: "early", title: "y", priority: 1, created_at: "2026-06-19T01:00:00.000Z" })),
       node(thing({ id: "low", title: "x", priority: -1 })),
       node(thing({ id: "normal", title: "w", priority: 0 })),
-      node(thing({ id: "seq1", title: "v", priority: 1, properties: { seq: 1 } })),
     ];
-    // The three priority:1 first — seq:1 before the seqless pair, then that pair by
-    // created_at (early before late); then priority:0; then priority:-1 last.
-    expect(ids(forest, { ...noFilter, showAll: true })).toEqual(["seq1", "early", "late", "normal", "low"]);
+    // The two priority:1 first, by created_at (early before late); then priority:0;
+    // then priority:-1 last.
+    expect(ids(forest, { ...noFilter, showAll: true })).toEqual(["early", "late", "normal", "low"]);
+  });
+
+  it("breaks a same-priority same-created_at tie by id (monotonic ULID)", () => {
+    // created_at is wall-clock ms, so two siblings can share it; id is the final
+    // total-order tiebreak, ascending — matching siblingOrderBy's trailing t.id.
+    const ts = "2026-06-19T01:00:00.000Z";
+    const forest: Forest = [
+      node(thing({ id: "02bbb", title: "b", priority: 0, created_at: ts })),
+      node(thing({ id: "01aaa", title: "a", priority: 0, created_at: ts })),
+    ];
+    expect(ids(forest, { ...noFilter, showAll: true })).toEqual(["01aaa", "02bbb"]);
   });
 
   it("rolls up N/M done over the whole subtree regardless of expand state", () => {
@@ -332,11 +341,11 @@ describe("priorityGlyph / prop / effective", () => {
   });
 
   it("reads string properties from the bag, empty for non-strings", () => {
-    const t = thing({ id: "x", title: "x", properties: { area: "web", seq: 5 } });
+    const t = thing({ id: "x", title: "x", properties: { area: "web", rank: 5 } });
     expect(prop(t, "area")).toBe("web");
     expect(prop(t, "missing")).toBe("");
-    // seq is a JSON number; prop is string-only so it reads empty (seqRank reads it numerically).
-    expect(prop(t, "seq")).toBe("");
+    // rank is a JSON number; prop is string-only so a non-string value reads empty.
+    expect(prop(t, "rank")).toBe("");
   });
 
   it("falls back from effective_status to raw status", () => {

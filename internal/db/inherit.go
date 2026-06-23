@@ -47,14 +47,13 @@ func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 }
 
 // GetSiblings returns other things sharing any child_of parent with thingID.
-// Excludes thingID itself. Ordered by seq property ascending (missing seq
-// sorts last), then created_at.
+// Excludes thingID itself. Ordered by priority column descending, then
+// created_at — the same sibling rule GetChildren uses.
 func GetSiblings(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 	var siblings []Thing
 	err := Query(conn, `
 		SELECT `+thingColumnsT+`
 		FROM things_live t
-		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
 		WHERE t.id IN (
 		  SELECT DISTINCT e.source_id FROM edges_live e
 		  WHERE e.type = `+sqlEnum(EdgeTypeChildOf)+`
@@ -62,7 +61,7 @@ func GetSiblings(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 		    AND e.target_id IN (
 		      SELECT target_id FROM edges_live WHERE source_id = ? AND type = `+sqlEnum(EdgeTypeChildOf)+`
 		    )
-		)`+seqOrderBy,
+		)`+siblingOrderBy,
 		func(stmt *sqlite.Stmt) error {
 			siblings = append(siblings, scanThing(stmt))
 			return nil

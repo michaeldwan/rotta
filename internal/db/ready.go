@@ -80,7 +80,10 @@ type ListReadyParams struct {
 //
 // Ordering: priority column descending (higher = more important), then siblings
 // grouped by their primary_parent (lowest target_id among child_of edges), then
-// by properties.seq, then by created_at.
+// by created_at, then by id. The trailing id makes the order total (created_at
+// is wall-clock ms, so same-ms candidates would otherwise tie); it shares
+// siblingOrderBy's priority-then-created_at intent but inlines its own ORDER BY
+// for the primary_parent grouping.
 func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	var (
 		scopeCTE    string
@@ -182,7 +185,6 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		SELECT ` + thingColumnsT + `,
 		       COALESCE(u.n, 0)
 		FROM things_live t
-		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
 		LEFT JOIN unblocks_count u ON u.id = t.id
 		LEFT JOIN primary_parent pp ON pp.id = t.id
 		WHERE t.id IN (SELECT id FROM scoped_candidates)
@@ -190,9 +192,8 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		  t.priority DESC,
 		  CASE WHEN pp.parent IS NULL THEN 1 ELSE 0 END,
 		  pp.parent,
-		  CASE WHEN p.value IS NULL THEN 1 ELSE 0 END,
-		  CAST(p.value AS INTEGER),
-		  t.created_at`
+		  t.created_at,
+		  t.id`
 
 	var candidates []ReadyCandidate
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {

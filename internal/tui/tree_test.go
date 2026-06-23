@@ -332,8 +332,8 @@ func TestTreeSortPlanFloatsByActiveChild(t *testing.T) {
 }
 
 func TestTreeSortSiblingsWithinBucket(t *testing.T) {
-	// Within the same actionability bucket, priority desc then seq asc breaks
-	// ties. Both children are planned (same bucket).
+	// Within the same actionability bucket, priority desc breaks ties. Both
+	// children are planned (same bucket).
 	hi := withStatus(mkNode("hi", "Hi"), "planned")
 	hi.Thing.Priority = 1
 	lo := withStatus(mkNode("lo", "Lo"), "planned")
@@ -343,21 +343,8 @@ func TestTreeSortSiblingsWithinBucket(t *testing.T) {
 	assert.Equal(t, []string{"hi", "lo"}, rowIDs(p), "higher priority sorts first within bucket")
 }
 
-func TestTreeSortSeqTiebreak(t *testing.T) {
-	// Same bucket and priority: lower seq sorts first, and a thing with no seq
-	// sorts last (math.MaxInt sentinel).
-	two := withStatus(mkNode("two", "Two"), "planned")
-	two.Thing.Properties = map[string]json.RawMessage{"seq": json.RawMessage(`2`)}
-	one := withStatus(mkNode("one", "One"), "planned")
-	one.Thing.Properties = map[string]json.RawMessage{"seq": json.RawMessage(`1`)}
-	noSeq := withStatus(mkNode("none", "None"), "planned")
-	forest := []*view.ForestNode{noSeq, two, one}
-	p := newTree(t, forest)
-	assert.Equal(t, []string{"one", "two", "none"}, rowIDs(p), "seq asc, missing seq last")
-}
-
 func TestTreeSortCreatedAtTiebreak(t *testing.T) {
-	// Same bucket, no priority, no seq: created_at asc is the final tiebreak.
+	// Same bucket, same priority: created_at asc is the final tiebreak.
 	late := withStatus(mkNode("late", "Late"), "planned")
 	late.Thing.CreatedAt = "2026-06-16T00:00:00Z"
 	early := withStatus(mkNode("early", "Early"), "planned")

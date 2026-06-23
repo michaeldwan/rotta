@@ -174,10 +174,11 @@ func TestGetSiblings(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
 	c := mkThing(t, conn, "c")
-	link(t, conn, a.ID, plan.ID, "child_of") // seq 1000
-	link(t, conn, b.ID, plan.ID, "child_of") // seq 2000
-	link(t, conn, c.ID, plan.ID, "child_of") // seq 3000
+	link(t, conn, a.ID, plan.ID, "child_of")
+	link(t, conn, b.ID, plan.ID, "child_of")
+	link(t, conn, c.ID, plan.ID, "child_of")
 
+	// Same priority, so siblings fall back to created_at: a before c.
 	got, err := GetSiblings(conn, b.ID)
 	require.NoError(t, err, "siblings")
 	require.Len(t, got, 2)

@@ -4,10 +4,11 @@ env CLAUDECODE=
 
 # Build a small tree:
 #   plan
-#   ├── a (linked first, seq=1000)
-#   ├── b (linked second, seq=2000)
-#   └── c (linked third, seq=3000)
-#         └── c1 (linked under c, seq=1000)
+#   ├── a (created first)
+#   ├── b (created second)
+#   └── c (created third)
+#         └── c1 (created under c)
+# Siblings list by priority desc, then created_at — so a, b, c in creation order.
 
 things-id PLAN new --body '{"title":"plan","type":"work"}'
 things-id A new --body '{"title":"a","type":"work"}'
@@ -44,8 +45,8 @@ things tree $PLAN --fields all
 stdout '"title":"c1"'
 stdout '"children":'
 
-# Reorder: bump a's seq to 5000 so it sorts last.
-things update $A --body '{"properties":{"seq":5000}}'
+# Reorder: drop a's priority to -1 so it sorts after the priority-0 siblings.
+things update $A --body '{"priority":-1}'
 things tree $PLAN
 stdout '"title":"b".*"title":"c".*"title":"c1".*"title":"a"'
 

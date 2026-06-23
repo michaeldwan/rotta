@@ -68,15 +68,18 @@ func TestListRootThingsOrderByPriority(t *testing.T) {
 	}
 }
 
-func TestListRootThingsOrderBySeqWithinPriority(t *testing.T) {
+func TestListRootThingsOrderByCreatedAtWithinPriority(t *testing.T) {
+	// Within one priority band, roots fall back to created_at ascending, then id
+	// ascending. Both tiebreaks agree with creation order here: the monotonic
+	// ULID id is the deterministic final key, so a, b, c come back in order.
 	_, conn := connForTest(t)
-	a := mkThingWithPriorityAndProps(t, conn, "a", 1, map[string]string{"seq": "3000"})
-	b := mkThingWithPriorityAndProps(t, conn, "b", 1, map[string]string{"seq": "1000"})
-	c := mkThingWithPriorityAndProps(t, conn, "c", 1, map[string]string{"seq": "2000"})
+	a := mkThingWithPriority(t, conn, "a", 1)
+	b := mkThingWithPriority(t, conn, "b", 1)
+	c := mkThingWithPriority(t, conn, "c", 1)
 
 	roots, err := ListRootThings(conn, nil)
 	require.NoError(t, err, "ListRootThings")
-	want := []string{b.ID, c.ID, a.ID}
+	want := []string{a.ID, b.ID, c.ID}
 	for i := range want {
 		assert.Equal(t, want[i], roots[i].ID, "position %d", i)
 	}
@@ -132,17 +135,6 @@ func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[s
 func mkThingWithPriority(t *testing.T, conn *sqlite.Conn, title string, priority int) Thing {
 	t.Helper()
 	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Priority: &priority})
-	require.NoError(t, err, "CreateThing(%s)", title)
-	return thing
-}
-
-func mkThingWithPriorityAndProps(t *testing.T, conn *sqlite.Conn, title string, priority int, props map[string]string) Thing {
-	t.Helper()
-	p := map[string]json.RawMessage{}
-	for k, v := range props {
-		p[k] = json.RawMessage(v)
-	}
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Priority: &priority, Properties: p})
 	require.NoError(t, err, "CreateThing(%s)", title)
 	return thing
 }

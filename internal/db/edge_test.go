@@ -1,8 +1,6 @@
 package db
 
 import (
-	"encoding/json"
-	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -106,52 +104,15 @@ func TestCycleAllowedRelatesTo(t *testing.T) {
 	require.NoError(t, err, "b relates_to a")
 }
 
-func TestSeqAutoAssigned(t *testing.T) {
-	_, conn := connForTest(t)
-	parent := mkThing(t, conn, "p")
-	c1 := mkThing(t, conn, "c1")
-	c2 := mkThing(t, conn, "c2")
-	c3 := mkThing(t, conn, "c3")
-
-	for _, c := range []string{c1.ID, c2.ID, c3.ID} {
-		_, err := CreateEdge(conn, c, parent.ID, CreateEdgeParams{Type: "child_of"})
-		require.NoErrorf(t, err, "link %s", c)
-	}
-
-	check := func(thingID string, want int) {
-		t.Helper()
-		props, _ := GetProperties(conn, thingID)
-		got, err := strconv.Atoi(string(props["seq"]))
-		require.NoErrorf(t, err, "seq for %s = %s", thingID, props["seq"])
-		assert.Equalf(t, want, got, "%s seq", thingID)
-	}
-	check(c1.ID, 1000)
-	check(c2.ID, 2000)
-	check(c3.ID, 3000)
-}
-
-func TestSeqNotClobbered(t *testing.T) {
-	_, conn := connForTest(t)
-	parent := mkThing(t, conn, "p")
-	child := mkThing(t, conn, "c")
-
-	require.NoError(t, SetProperty(conn, child.ID, "seq", json.RawMessage("42")))
-	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
-	require.NoError(t, err)
-	props, _ := GetProperties(conn, child.ID)
-	assert.Equal(t, "42", string(props["seq"]))
-}
-
 func TestGetChildrenOrdering(t *testing.T) {
+	// Siblings order by priority desc, then created_at asc, then id asc. Within
+	// one priority band the order is creation order, with the monotonic ULID id
+	// as the deterministic final tiebreak.
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "p")
-	c1 := mkThing(t, conn, "c1")
-	c2 := mkThing(t, conn, "c2")
-	c3 := mkThing(t, conn, "c3")
-
-	_ = SetProperty(conn, c1.ID, "seq", json.RawMessage("200"))
-	_ = SetProperty(conn, c2.ID, "seq", json.RawMessage("300"))
-	_ = SetProperty(conn, c3.ID, "seq", json.RawMessage("100"))
+	c1 := mkThingWithPriority(t, conn, "c1", 0)
+	c2 := mkThingWithPriority(t, conn, "c2", 1)
+	c3 := mkThingWithPriority(t, conn, "c3", 0)
 
 	for _, c := range []string{c1.ID, c2.ID, c3.ID} {
 		_, err := CreateEdge(conn, c, parent.ID, CreateEdgeParams{Type: "child_of"})
@@ -161,7 +122,8 @@ func TestGetChildrenOrdering(t *testing.T) {
 	got, err := GetChildren(conn, parent.ID)
 	require.NoError(t, err)
 	require.Len(t, got, 3)
-	want := []string{c3.ID, c1.ID, c2.ID}
+	// c2 (priority 1) first; then c1, c3 by created_at.
+	want := []string{c2.ID, c1.ID, c3.ID}
 	for i, w := range want {
 		assert.Equalf(t, w, got[i].ID, "child[%d]", i)
 	}

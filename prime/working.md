@@ -15,8 +15,8 @@ THE LOOP. Given "do <plan-id>":
 
   until every child is landed (done) or blocked:
     1. PICK NEXT — `things ready --scope <plan-id>` surfaces the actionable frontier:
-       leaves whose own effective_status is `ready`. `seq` orders siblings; you pick
-       by context and judgment.
+       leaves whose own effective_status is `ready`. Siblings list by priority then
+       creation order; you pick by context and judgment.
     2. PICKUP — claim it: `things update <id> --body '{"status":"active"}'`. Read the
        full body first (`things show <id>`); it carries inherited plan context and any
        comments. The ticket is the spec — if it's ambiguous, that's a spec bug: halt

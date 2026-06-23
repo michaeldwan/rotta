@@ -8,8 +8,7 @@ import (
 
 // ListRootThings returns things with no `child_of` parent — the roots of the
 // forest. Ordered by the priority column descending (higher = more important),
-// then by `seq` ascending (missing seq sorts last), then by created_at
-// ascending. Properties and edges are attached.
+// then by created_at ascending. Properties and edges are attached.
 //
 // scopes is the project filter: a non-empty list restricts roots to those whose
 // scope facet contains one of the values (scopeMatchSQL); nil/empty returns all.
@@ -25,15 +24,9 @@ func ListRootThings(conn *sqlite.Conn, scopes []string) ([]Thing, error) {
 	q := `
 		SELECT ` + thingColumnsT + `
 		FROM things_live t
-		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
 		WHERE NOT EXISTS (
 		  SELECT 1 FROM edges_live e WHERE e.source_id = t.id AND e.type = ` + sqlEnum(EdgeTypeChildOf) + `
-		)` + scopePred + `
-		ORDER BY
-		  t.priority DESC,
-		  CASE WHEN p.value IS NULL THEN 1 ELSE 0 END,
-		  CAST(p.value AS INTEGER),
-		  t.created_at`
+		)` + scopePred + siblingOrderBy
 
 	var things []Thing
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {

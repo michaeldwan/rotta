@@ -4,7 +4,7 @@ env CLAUDECODE=
 
 # Build a thing with body, properties, and an edge so projection has something
 # to chew on.
-things-id A new --body '{"title":"alpha","body":"some body","priority":1,"properties":{"area":"spine","seq":1000},"type":"work","status":"planned","outcome":"o"}'
+things-id A new --body '{"title":"alpha","body":"some body","priority":1,"properties":{"area":"spine","rank":1000},"type":"work","status":"planned","outcome":"o"}'
 things-id B new --body '{"title":"bravo","body":"bravo body","type":"work","status":"planned","outcome":"o"}'
 # A relates_to B. relates_to does not affect ready candidacy, so both
 # alpha and bravo stay independent roots — alpha appears as itself with
@@ -33,8 +33,8 @@ stdout '"title":"alpha"'
 ! stdout '"properties"'
 
 # Free-form sub-keys under properties are projectable.
-things list --fields id,properties.seq
-stdout '"properties":\{"seq":1000\}'
+things list --fields id,properties.rank
+stdout '"properties":\{"rank":1000\}'
 ! stdout '"priority"'
 
 # --fields all restores the original full shape (body, timestamps, edges).

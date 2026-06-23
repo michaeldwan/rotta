@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -458,9 +457,11 @@ func cachedSubtreeRank(n *view.ForestNode, memo map[*view.ForestNode]int) int {
 }
 
 // sortNodes returns a copy of nodes ordered by the tree-aware default sort:
-// subtree-max-actionability bucket, then priority desc, seq asc, created_at asc.
-// It returns a new slice so the underlying forest order (and the rollup
-// traversal, which walks the original children) is left untouched.
+// subtree-max-actionability bucket, then priority desc, created_at asc, id asc.
+// The trailing id makes the order total (created_at is wall-clock ms, so
+// same-ms siblings would otherwise tie), matching siblingOrderBy. It returns a
+// new slice so the underlying forest order (and the rollup traversal, which
+// walks the original children) is left untouched.
 func sortNodes(nodes []*view.ForestNode) []*view.ForestNode {
 	out := make([]*view.ForestNode, len(nodes))
 	copy(out, nodes)
@@ -471,25 +472,11 @@ func sortNodes(nodes []*view.ForestNode) []*view.ForestNode {
 			// Priority (the column) descending: higher = more important sorts
 			// first, matching ListRootThings' `ORDER BY t.priority DESC`.
 			cmp.Compare(b.Thing.Priority, a.Thing.Priority),
-			cmp.Compare(seqRank(a.Thing), seqRank(b.Thing)),
 			cmp.Compare(a.Thing.CreatedAt, b.Thing.CreatedAt),
+			cmp.Compare(a.Thing.ID, b.Thing.ID),
 		)
 	})
 	return out
-}
-
-// seqRank returns the thing's seq as an int for the asc tiebreak; a missing or
-// unparseable seq sorts last, matching ListRootThings' NULL-last ordering.
-func seqRank(t db.Thing) int {
-	s := propString(t, "seq")
-	if s == "" {
-		return math.MaxInt
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return math.MaxInt
-	}
-	return n
 }
 
 // subtreeProgress counts a collapsed node's child_of descendants, how many are

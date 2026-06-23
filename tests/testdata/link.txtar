@@ -9,10 +9,9 @@ things link $CHILD $PLAN --body '{"type":"child_of","reason":"piece of auth refa
 stdout '"type":"child_of"'
 stdout '"reason":"piece of auth refactor"'
 
-# Child's show: outgoing.child_of contains plan; seq auto-assigned to 1000.
+# Child's show: outgoing.child_of contains plan.
 things show $CHILD
 stdout '"outgoing":\{"child_of":\['
-stdout '"seq":1000'
 
 # Parent's show: incoming.child_of contains child.
 things show $PLAN

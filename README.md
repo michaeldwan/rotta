@@ -87,7 +87,7 @@ context comments get drained into their durable home. Then it's back to planning
 
 ```console
 $ things ready
-{"id":"01ks1279vh","title":"ready can't sort by seq under a plan","effective_status":"ready","unblocks":0}
+{"id":"01ks1279vh","title":"tree --depth panics on a cyclic relates_to edge","effective_status":"ready","unblocks":0}
 {"id":"01ktw805my","title":"canceling a parent strands live children silently","effective_status":"ready","unblocks":0}
 ```
 

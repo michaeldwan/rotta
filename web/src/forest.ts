@@ -2,7 +2,7 @@ import type { Forest, TreeNode, Thing } from "./types.gen";
 
 // Forest flattening, sorting, and filtering — the web port of internal/tui/tree.go.
 // The TUI is the parity bar: same sort (subtree-max-actionability, then priority,
-// seq, created_at), same default done/canceled root filter, same fuzzy title find,
+// created_at), same default done/canceled root filter, same fuzzy title find,
 // same N/M-done plan rollup.
 
 // Terminal statuses the default filter hides (db.TerminalStatuses()).
@@ -100,28 +100,18 @@ function subtreeRank(node: TreeNode, memo: Map<TreeNode, number>): number {
   return r;
 }
 
-// seqRank returns the thing's seq for the asc tiebreak; a missing or
-// unparseable seq sorts last (tree.go seqRank). seq is auto-assigned as a JSON
-// number (db.CreateEdge writes json.RawMessage(strconv.Itoa(...))), so it comes
-// through as a JS number — a string-only read would always miss it and kill the
-// tiebreak. A numeric string is accepted too for robustness.
-function seqRank(thing: Thing): number {
-  const v = rawProp(thing, "seq");
-  const n = typeof v === "number" ? v : Number.parseInt(typeof v === "string" ? v : "", 10);
-  return Number.isNaN(n) ? Number.MAX_SAFE_INTEGER : n;
-}
-
 // sortNodes orders siblings by the tree-aware default sort: subtree-max-
-// actionability, then priority desc, seq asc, created_at asc (tree.go sortNodes).
+// actionability, then priority desc, created_at asc, id asc (tree.go sortNodes).
 // Priority is the signed-int column ({-1,0,1}); higher sorts first, matching
-// ListRootThings' `ORDER BY t.priority DESC`.
+// ListRootThings' `ORDER BY t.priority DESC`. The trailing id makes the order
+// total (created_at is wall-clock ms, so same-ms siblings would otherwise tie).
 function sortNodes(nodes: TreeNode[], memo: Map<TreeNode, number>): TreeNode[] {
   return [...nodes].sort((a, b) => {
     return (
       subtreeRank(a, memo) - subtreeRank(b, memo) ||
       b.thing.priority - a.thing.priority ||
-      seqRank(a.thing) - seqRank(b.thing) ||
-      a.thing.created_at.localeCompare(b.thing.created_at)
+      a.thing.created_at.localeCompare(b.thing.created_at) ||
+      a.thing.id.localeCompare(b.thing.id)
     );
   });
 }

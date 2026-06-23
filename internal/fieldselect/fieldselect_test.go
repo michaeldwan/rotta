@@ -46,7 +46,7 @@ func TestProject(t *testing.T) {
 		"title": "T",
 		"body": "B",
 		"status": "observed",
-		"properties": {"area": "cli", "label": "task", "seq": 100},
+		"properties": {"area": "cli", "label": "task", "rank": 100},
 		"edges": {"outgoing": {"child_of": ["xyz"]}}
 	}`)
 
@@ -58,7 +58,7 @@ func TestProject(t *testing.T) {
 		{"top-level", "id,title", `{"id":"abc","title":"T"}`},
 		{"dotted", "id,properties.area", `{"id":"abc","properties":{"area":"cli"}}`},
 		{"multi-property", "properties.area,properties.label", `{"properties":{"area":"cli","label":"task"}}`},
-		{"whole properties", "properties", `{"properties":{"area":"cli","label":"task","seq":100}}`},
+		{"whole properties", "properties", `{"properties":{"area":"cli","label":"task","rank":100}}`},
 		{"missing property", "id,properties.owner", `{"id":"abc"}`},
 		{"nested edge", "edges.outgoing", `{"edges":{"outgoing":{"child_of":["xyz"]}}}`},
 		{"missing top", "id,nonexistent", `{"id":"abc"}`},

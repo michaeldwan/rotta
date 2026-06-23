@@ -29,15 +29,16 @@ func readyIDs(t *testing.T, conn *sqlite.Conn, scopeID string) []string {
 	return out
 }
 
-func TestReadySeqOrderWithinParent(t *testing.T) {
+func TestReadyOrderWithinParent(t *testing.T) {
+	// Siblings under one parent, same priority, surface in created_at order.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "")
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
 	c := mkThing(t, conn, "c")
-	link(t, conn, a.ID, plan.ID, "child_of") // seq 1000
-	link(t, conn, b.ID, plan.ID, "child_of") // seq 2000
-	link(t, conn, c.ID, plan.ID, "child_of") // seq 3000
+	link(t, conn, a.ID, plan.ID, "child_of")
+	link(t, conn, b.ID, plan.ID, "child_of")
+	link(t, conn, c.ID, plan.ID, "child_of")
 
 	got := readyIDs(t, conn, plan.ID)
 	want := []string{a.ID, b.ID, c.ID}

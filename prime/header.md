@@ -174,8 +174,7 @@ Other rules:
     tree/ready surface priority 1 before 0 before -1; note this INVERTS the P0/P1
     convention where a lower number means higher priority. Set it on new/update
     bodies as a top-level field ({"priority":1}), like outcome/conditions/subtype.
-  - Conventional properties (free-form): area (facet), seq (integer, sibling
-    ordering in tree/ready).
+  - Conventional properties (free-form): area (facet).
 
 Procedure (boots-on-ground how-to, fetched when you're doing that activity):
   things prime <topic> — planning · working · executing · verifying · triage · start-project

@@ -1,10 +1,8 @@
 package db
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -67,25 +65,22 @@ type EdgesByDirection struct {
 	Incoming map[string][]EdgeRef `json:"incoming,omitempty"`
 }
 
-// seqOrderBy orders things by their `seq` property ascending (missing seq
-// sorts last) then created_at. Requires a `LEFT JOIN properties p` aliased
-// as `p` with `p.key = 'seq'` and the things table aliased `t`.
-const seqOrderBy = `
-	ORDER BY
-	  CASE WHEN p.value IS NULL THEN 1 ELSE 0 END,
-	  CAST(p.value AS INTEGER),
-	  t.created_at`
-
-// priorityThenSeqOrderBy orders children priority-column descending (higher =
-// more important), then by the seqOrderBy tiebreakers. Same JOIN requirements as
-// seqOrderBy. GetChildren uses this so `tree` and the composed forest surface
-// higher-priority siblings first, matching ListRootThings' root ordering.
-const priorityThenSeqOrderBy = `
+// siblingOrderBy orders things priority-column descending (higher = more
+// important), then created_at ascending, then id ascending. Requires the
+// things table aliased `t`. ListRootThings, GetChildren, and GetSiblings all
+// use it, so `tree` and the composed forest surface higher-priority things
+// first with created_at preserving authoring order within a priority band. The
+// trailing t.id makes the order total: created_at is wall-clock milliseconds
+// (time.Now().UnixMilli), so two siblings created in the same ms would
+// otherwise tie; id is the monotonic ULID, so it breaks that tie in creation
+// order. ListReady orders by the same priority-then-created_at intent but
+// inlines its own ORDER BY because it interposes primary_parent grouping
+// between the two — keep the two in sync.
+const siblingOrderBy = `
 	ORDER BY
 	  t.priority DESC,
-	  CASE WHEN p.value IS NULL THEN 1 ELSE 0 END,
-	  CAST(p.value AS INTEGER),
-	  t.created_at`
+	  t.created_at,
+	  t.id`
 
 // Edge type enum. Declaration order is canonical (used in error messages).
 //
@@ -121,8 +116,7 @@ func incomingName(edgeType EdgeType) string {
 }
 
 // CreateEdge inserts an edge between two existing things.
-// For child_of and blocks, rejects edges that would create a cycle, and
-// (for child_of) auto-assigns a `seq` property on the source if absent.
+// For child_of and blocks, rejects edges that would create a cycle.
 func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams) (Edge, error) {
 	if !slices.Contains(validEdgeTypes, p.Type) {
 		return Edge{}, &ValidationError{
@@ -178,12 +172,6 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 		if conn.Changes() == 0 {
 			return &DuplicateEdgeError{SourceID: sourceID, TargetID: targetID, EdgeType: string(p.Type)}
 		}
-
-		if p.Type == EdgeTypeChildOf {
-			if err := assignSeqIfAbsent(conn, sourceID, targetID); err != nil {
-				return err
-			}
-		}
 		return nil
 	})
 	if err != nil {
@@ -213,37 +201,6 @@ func wouldCycle(conn *sqlite.Conn, sourceID, targetID string, edgeType EdgeType)
 		return false, err
 	}
 	return found, nil
-}
-
-// assignSeqIfAbsent assigns a `seq` property to sourceID if it doesn't have
-// one. The new seq is max(seq among other children of parentID) + 1000, or
-// 1000 if there are no other children.
-func assignSeqIfAbsent(conn *sqlite.Conn, sourceID, parentID string) error {
-	hasSeq := false
-	err := QueryRow(conn,
-		"SELECT 1 FROM properties WHERE thing_id = ? AND key = 'seq'",
-		func(stmt *sqlite.Stmt) error { hasSeq = true; return nil },
-		sourceID,
-	)
-	if err != nil {
-		return err
-	}
-	if hasSeq {
-		return nil
-	}
-
-	maxSeq := 0
-	err = QueryRow(conn, `
-		SELECT COALESCE(MAX(CAST(p.value AS INTEGER)), 0) FROM properties p
-		JOIN edges_live e ON e.source_id = p.thing_id
-		WHERE e.target_id = ? AND e.type = `+sqlEnum(EdgeTypeChildOf)+` AND p.key = 'seq' AND p.thing_id != ?`,
-		func(stmt *sqlite.Stmt) error { maxSeq = stmt.ColumnInt(0); return nil },
-		parentID, sourceID,
-	)
-	if err != nil {
-		return err
-	}
-	return SetProperty(conn, sourceID, "seq", json.RawMessage(strconv.Itoa(maxSeq+1000)))
 }
 
 // GetEdges returns all edges where thingID is source or target, grouped by
@@ -311,18 +268,16 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 }
 
 // GetChildren returns things with `child_of` edge → parentID, ordered by the
-// priority column descending (higher = more important), then by the `seq`
-// property ascending (missing or non-numeric seq sorts last), then by
-// created_at. Properties and edges are attached, so callers can derive
-// effective_status from the loaded edges without another query.
+// priority column descending (higher = more important), then by created_at.
+// Properties and edges are attached, so callers can derive effective_status
+// from the loaded edges without another query.
 func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	var things []Thing
 	err := Query(conn, `
 		SELECT `+thingColumnsT+`
 		FROM things_live t
 		JOIN edges_live e ON e.source_id = t.id
-		LEFT JOIN properties p ON p.thing_id = t.id AND p.key = 'seq'
-		WHERE e.target_id = ? AND e.type = `+sqlEnum(EdgeTypeChildOf)+priorityThenSeqOrderBy,
+		WHERE e.target_id = ? AND e.type = `+sqlEnum(EdgeTypeChildOf)+siblingOrderBy,
 		func(stmt *sqlite.Stmt) error {
 			things = append(things, scanThing(stmt))
 			return nil
