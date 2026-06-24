@@ -66,7 +66,7 @@ const changelogCap = 20
 //
 // All conflict resolution is encoded here, not in the engine. Per docs/sync.md:
 //   - things: tombstone-aware LWW on MAX(updated_at, COALESCE(deleted_at, 0)),
-//     (updated_by) tiebreak, for the whole row.
+//     (updated_host) tiebreak, for the whole row.
 //   - properties: per-key LWW on MAX(updated_at, COALESCE(deleted_at, 0)),
 //     (updated_by) tiebreak.
 //   - edges: same as properties.
@@ -147,13 +147,14 @@ func PushStats(ctx context.Context, db *DB, parentSnapshotPath string) (SyncStat
 // classTable describes how one synced table is compared. lww builds the
 // last-writer-wins expression for a given table alias; tombstone marks tables
 // that carry deleted_at (so a winning source tombstone classifies as removed);
-// hasUpdatedBy marks tables with the updated_by actor tiebreak.
+// tiebreakCol names the column that breaks an equal-timestamp LWW tie, or ""
+// for none (see the var block below for each table's choice).
 type classTable struct {
-	name         string
-	pk           []string
-	lww          func(alias string) string
-	tombstone    bool
-	hasUpdatedBy bool
+	name        string
+	pk          []string
+	lww         func(alias string) string
+	tombstone   bool
+	tiebreakCol string
 }
 
 func tombstoneLWW(a string) string {
@@ -162,24 +163,28 @@ func tombstoneLWW(a string) string {
 
 // The per-table classifier configuration. Each merge upsert and the classifier
 // reference these descriptors directly, so the LWW rule has one definition per
-// table. Every synced table now uses the same tombstone-aware LWW with the
-// updated_by tiebreak.
+// table. Every synced table uses the same tombstone-aware LWW; things tiebreaks
+// on updated_host, the rest on updated_by (they have no host column).
 var (
-	tblThings     = classTable{"things", []string{"id"}, tombstoneLWW, true, true}
-	tblProperties = classTable{"properties", []string{"thing_id", "key"}, tombstoneLWW, true, true}
-	tblEdges      = classTable{"edges", []string{"source_id", "target_id", "type"}, tombstoneLWW, true, true}
-	tblComments   = classTable{"comments", []string{"id"}, tombstoneLWW, true, true}
-	tblFacets     = classTable{"facets", []string{"key"}, tombstoneLWW, true, true}
+	tblThings     = classTable{"things", []string{"id"}, tombstoneLWW, true, "updated_host"}
+	tblProperties = classTable{"properties", []string{"thing_id", "key"}, tombstoneLWW, true, "updated_by"}
+	tblEdges      = classTable{"edges", []string{"source_id", "target_id", "type"}, tombstoneLWW, true, "updated_by"}
+	tblComments   = classTable{"comments", []string{"id"}, tombstoneLWW, true, "updated_by"}
+	tblFacets     = classTable{"facets", []string{"key"}, tombstoneLWW, true, "updated_by"}
 )
 
 // winPred is the "src wins over dst" LWW predicate for two table aliases: a
 // later effective timestamp, or an equal one broken by the lexically-larger
-// updated_by. src/dst are SQL aliases — "src"/"dst" in the classifier,
-// "r"/"l" in the merge upserts — so the one rule serves both call sites.
+// tiebreakCol. The tiebreak column is COALESCE'd to '' so legacy rows with a
+// NULL/absent value compare deterministically. src/dst are SQL aliases —
+// "src"/"dst" in the classifier, "r"/"l" in the merge upserts — so the one rule
+// serves both call sites.
 func (t classTable) winPred(src, dst string) string {
 	p := t.lww(src) + " > " + t.lww(dst)
-	if t.hasUpdatedBy {
-		p += " OR (" + t.lww(src) + " = " + t.lww(dst) + " AND " + src + ".updated_by > " + dst + ".updated_by)"
+	if t.tiebreakCol != "" {
+		srcTb := "COALESCE(" + src + "." + t.tiebreakCol + ", '')"
+		dstTb := "COALESCE(" + dst + "." + t.tiebreakCol + ", '')"
+		p += " OR (" + t.lww(src) + " = " + t.lww(dst) + " AND " + srcTb + " > " + dstTb + ")"
 	}
 	return "(" + p + ")"
 }
@@ -327,8 +332,8 @@ func quoteLiteral(s string) string {
 
 func upsertThings(conn *sqlite.Conn) error {
 	upsert := `
-		INSERT INTO main.things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, deleted_at, deleted_by)
-		SELECT r.id, r.title, r.body, r.status, r.type, r.subtype, r.created_at, r.updated_at, r.updated_by, r.outcome, r.conditions, r.priority, r.deleted_at, r.deleted_by
+		INSERT INTO main.things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session, deleted_at, deleted_by)
+		SELECT r.id, r.title, r.body, r.status, r.type, r.subtype, r.created_at, r.updated_at, r.updated_by, r.outcome, r.conditions, r.priority, r.created_by, r.created_host, r.updated_host, r.created_session, r.updated_session, r.deleted_at, r.deleted_by
 		FROM remote.things r
 		LEFT JOIN main.things l ON l.id = r.id
 		WHERE ` + tblThings.upsertWinPred("r", "l") + `
@@ -344,6 +349,11 @@ func upsertThings(conn *sqlite.Conn) error {
 		  outcome = excluded.outcome,
 		  conditions = excluded.conditions,
 		  priority = excluded.priority,
+		  created_by = excluded.created_by,
+		  created_host = excluded.created_host,
+		  updated_host = excluded.updated_host,
+		  created_session = excluded.created_session,
+		  updated_session = excluded.updated_session,
 		  deleted_at = excluded.deleted_at,
 		  deleted_by = excluded.deleted_by`
 	if err := Exec(conn, upsert); err != nil {

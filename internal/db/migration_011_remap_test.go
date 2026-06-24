@@ -28,19 +28,7 @@ var newIDPattern = regexp.MustCompile(`^[0-9a-hjkmnp-tv-z]{16}$`)
 // applied) and returns it for seeding. The caller closes the returned pool.
 func openAtPre011(t *testing.T, path string) *sqlitemigration.Pool {
 	t.Helper()
-	migs := loadMigrationFiles(t)
-	require.Equal(t, "011_remap_ids.sql", migs[len(migs)-1].name, "011 must be the last migration")
-	prior := migs[:len(migs)-1]
-	sql := make([]string, len(prior))
-	opts := make([]*sqlitemigration.MigrationOptions, len(prior))
-	for i, m := range prior {
-		sql[i] = m.sql
-		opts[i] = migrationOptsForSQL(m.sql)
-	}
-	pool := sqlitemigration.NewPool(path,
-		sqlitemigration.Schema{Migrations: sql, MigrationOptions: opts},
-		sqlitemigration.Options{PoolSize: 1, PrepareConn: prepareConn})
-	return pool
+	return openBefore(t, path, "011_remap_ids.sql")
 }
 
 // scanText reads a single text column.

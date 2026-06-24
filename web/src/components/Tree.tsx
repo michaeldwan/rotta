@@ -1,6 +1,6 @@
 import { For, createEffect } from "solid-js";
 import type { TreeRow } from "../forest";
-import { effective, prop, priorityGlyph, priorityToken, progressRollup, freshnessLevel } from "../forest";
+import { effective, prop, priorityGlyph, priorityToken, progressRollup, freshnessLevel, claimant } from "../forest";
 import styles from "./Tree.module.css";
 
 interface TreeProps {
@@ -41,6 +41,7 @@ export function Tree(props: TreeProps) {
           const status = () => effective(row.thing);
           const priority = () => row.thing.priority;
           const area = () => prop(row.thing, "area");
+          const who = () => claimant(row.thing);
           const fresh = () => freshnessLevel(row.lastTouchedMS, props.freshMin, props.freshMax);
           return (
             <div
@@ -75,6 +76,11 @@ export function Tree(props: TreeProps) {
                 <span class={styles.titleText}>{row.thing.title}</span>
                 {row.hasChildren && (
                   <span class={styles.rollup}>{progressRollup(row.doneDesc, row.totalDesc)}</span>
+                )}
+                {who() && (
+                  <span class={styles.claimant} title={`active — ${who()}`}>
+                    {who()}
+                  </span>
                 )}
               </span>
               {/* The priority column is NOT NULL DEFAULT 0, so every row has a

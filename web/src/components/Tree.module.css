@@ -64,6 +64,18 @@
   flex: 0 0 auto;
 }
 
+/* The claimant badge on an active row — who is working it (actor@host · session).
+ * Tinted with the active status color so it reads as in-flight; truncates rather
+ * than pushing the priority/area columns. */
+.claimant {
+  color: var(--status-active, var(--fg-dim));
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
 .priority {
   color: var(--priority-color, var(--fg-dim));
   text-align: right;

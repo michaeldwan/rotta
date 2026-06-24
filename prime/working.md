@@ -17,10 +17,13 @@ THE LOOP. Given "do <plan-id>":
     1. PICK NEXT — `things ready --scope <plan-id>` surfaces the actionable frontier:
        leaves whose own effective_status is `ready`. Siblings list by priority then
        creation order; you pick by context and judgment.
-    2. PICKUP — claim it: `things update <id> --body '{"status":"active"}'`. Read the
-       full body first (`things show <id>`); it carries inherited plan context and any
-       comments. The ticket is the spec — if it's ambiguous, that's a spec bug: halt
-       and escalate, don't guess.
+    2. PICKUP — claim it: `things update <id> --body '{"status":"active"}'`. This sets
+       effective_status `active` and removes the thing from the `ready` frontier, so
+       another session won't re-pick it; a paused active thing is found via
+       `list --filter '{"status":["active"]}'`, not `ready`. Read the full body first
+       (`things show <id>`); it carries inherited plan context and any comments. The
+       ticket is the spec — if it's ambiguous, that's a spec bug: halt and escalate,
+       don't guess.
     3. EXECUTE — do the work the leaf describes.
     4. VERIFY — hand the conditions walk to FRESH EYES: a subagent, never this context.
        See `things prime verifying`. The walk checks each condition against the artifact

@@ -53,7 +53,7 @@ Two gates, and only two, are enforced by the tool: a non-empty **outcome** to le
 - `addresses` — motivation. Links the work that fixes something to the thing that motivated it.
 - `supersedes`, `duplicate_of`, `relates_to`, `contributes_to` — replacement, dedup, tangential links, and grouping toward a milestone or release.
 
-`ready` is the payoff. It's not a stored flag — it's a query for work that's `planned` or `active`, has no unfinished blocker, and has no open children. Narrow it to a workstream with `ready --scope <id>`. If `things ready` shows something, you can start it.
+`ready` is the payoff. It's not a stored flag — it's a query for work that's `planned`, has no unfinished blocker, and has no open children. Narrow it to a workstream with `ready --scope <id>`. If `things ready` shows something, you can start it. Setting a thing `active` (picking it up) takes it out of `ready` — it's in-flight, not pickable — so a paused active thing is found via `list --filter '{"status":["active"]}'`, not `ready`.
 
 ## Keeping the graph truthful
 

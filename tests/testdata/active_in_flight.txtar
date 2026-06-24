@@ -1,0 +1,31 @@
+env THINGS_ACTOR=test-actor
+env THINGS_HOST=workbench
+env AI_AGENT=
+env CLAUDECODE=
+
+# A planned thing with an outcome is pickable: effective_status `ready`, present
+# in `things ready`.
+things-id A new --body '{"title":"task","body":"a body","type":"work","status":"planned","outcome":"o"}'
+things show $A
+stdout '"effective_status":"ready"'
+things ready
+stdout '"title":"task"'
+
+# Pick it up: status=active. active is in-flight, not pickable. show and list
+# report effective_status `active`, and `things ready` no longer lists it.
+things update $A --body '{"status":"active"}'
+things show $A
+stdout '"effective_status":"active"'
+things list --filter '{"status":["active"]}'
+stdout '"id":"'$A'"'
+stdout '"effective_status":"active"'
+# The single-pane query carries the claimant identity by default: who last touched
+# the row, rendered actor@host (the actor who picked it up).
+stdout '"updated_identity":"test-actor@workbench"'
+things ready
+! stdout '"title":"task"'
+! stdout .
+
+# A paused active thing is found via list by status, not ready.
+things list --filter '{"status":["active"]}'
+stdout '"title":"task"'

@@ -16,6 +16,7 @@ type EffectiveStatus string
 // callers can rely on a single typed field.
 const (
 	EffectiveStatusReady        EffectiveStatus = "ready"
+	EffectiveStatusActive       EffectiveStatus = "active"
 	EffectiveStatusBlocked      EffectiveStatus = "blocked"
 	EffectiveStatusAddressed    EffectiveStatus = "addressed"
 	EffectiveStatusDoneEligible EffectiveStatus = "done_eligible"
@@ -25,7 +26,14 @@ const (
 // thing in one of these, with no unfinished blocker, derives to `ready`. The
 // ready CTE in ready.go builds its SQL `IN (...)` clauses from this same slice
 // (see sqlStatusList) so the Go derivation and the query can't drift.
-var actionableStatuses = []Status{StatusPlanned, StatusActive}
+//
+// active is excluded on purpose: an active thing is in-flight, not pickable, so
+// it mirrors to effective_status `active` and stays out of `things ready` (find
+// a paused active thing via `list --filter '{"status":["active"]}'`). The
+// blocked/done_eligible branches gate on isActionable, so an active thing with
+// an open blocker or open child mirrors to `active` too — it is already being
+// worked, so its frontier shape doesn't matter.
+var actionableStatuses = []Status{StatusPlanned}
 
 func isActionable(status Status) bool { return slices.Contains(actionableStatuses, status) }
 
@@ -51,7 +59,7 @@ type derivation struct {
 //     open questions are the motivating case, not a special case.
 //  2. done_eligible — actionable container: ≥1 `contributes_to` contributor,
 //     all terminal. The human lands it; closing it never closes contributors.
-//  3. ready         — actionable (planned or active) with none of the above.
+//  3. ready         — actionable (planned) with none of the above.
 //  4. addressed     — non-actionable evidence (no outcome) whose addressing
 //     work has all landed done (canceled addressers don't count toward closure).
 //  5. otherwise mirror status (observed, submitted, done, canceled).

@@ -89,13 +89,15 @@ func TestReadyPlanWithNoReadyDescendantsDoesNotAppear(t *testing.T) {
 	assert.NotContains(t, got, a.ID, "expected no candidates, got %v", got)
 }
 
-func TestReadyIncludesActive(t *testing.T) {
+// active is in-flight, not pickable — it is out of actionableStatuses, so the
+// ready CTE excludes it (mirrors deriveEffectiveStatus, which gives it
+// effective_status `active`). A paused active thing is found via list, not ready.
+func TestReadyExcludesActive(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	setStatus(t, conn, a.ID, "active")
 	got := readyIDs(t, conn, "")
-	require.Len(t, got, 1, "got %v, want [%s]", got, a.ID)
-	assert.Equal(t, a.ID, got[0], "got %v, want [%s]", got, a.ID)
+	assert.NotContains(t, got, a.ID, "active is in-flight, not pickable; got %v", got)
 }
 
 func TestReadyExcludesDoneAndCanceled(t *testing.T) {

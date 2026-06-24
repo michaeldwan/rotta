@@ -112,11 +112,15 @@ Edges (source→target): child_of (decomposition; body inherits), contributes_to
   (tangential — no context inheritance).
 
 effective_status (derived, on show/list/ready):
-  ready         — work, planned|active, has outcome, no unfinished blocks
+  ready         — work, planned, has outcome, no unfinished blocks
                   predecessor, no open child, not a done-eligible container.
-  blocked       — held open by an unfinished blocks predecessor OR an open
-                  child_of child. addresses edges do NOT block.
-  done_eligible — a planned|active container, ≥1 contributor, all terminal. A
+                  active is in-flight, not pickable: it mirrors to `active` and
+                  is absent from `ready`.
+  blocked       — a planned thing held open by an unfinished blocks
+                  predecessor OR an open child_of child. addresses edges do
+                  NOT block. (An active thing with an open blocker stays
+                  `active`, not blocked — active is in-flight, not pickable.)
+  done_eligible — a planned container, ≥1 contributor, all terminal. A
                   human lands it.
   addressed     — evidence whose addressing work all landed done.
   else mirrors raw status (observed, submitted, done, canceled).
@@ -133,6 +137,19 @@ Projects (query-time boundary; a project is the multi-value 'scope' facet, not a
   scope; the 'project:' line below shows the current resolution. --project <id>
   retargets one query; --all-projects drops the boundary (mutually exclusive).
   Distinct from ready's --scope, which narrows to a thing's descendants.
+
+Multi-actor (the store is shared; concurrent sessions write it). Every write
+  stamps an identity triple as first-class synced columns: actor (who — a person
+  like `md`, or a harness like `claude-code/<ver>`), host (which machine), and
+  session (which run). 'show'/'list' render the composite as `actor@host ·
+  session` (the created_identity/updated_identity fields, derived projections).
+  An empty session reads as a human acting directly — a person at a terminal, not
+  a harness run. So a status you didn't set is ANOTHER ACTOR's write, not
+  corruption: read the identity to see who, and respect their in-flight work
+  (active = claimed) rather than overwriting it. host (not actor) is the
+  last-writer-wins tiebreak, so rewriting the actor on a row never reverts it.
+  Export your session (THINGS_SESSION, or the harness's session id) or your
+  writes read as human — wire it up so provenance stays attributable.
 
 Querying:
   - list defaults to the live set {observed,planned,active,submitted}; pass an

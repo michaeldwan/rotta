@@ -114,15 +114,15 @@ func TestSubtreeDepthCapPrunesChildren(t *testing.T) {
 func TestForestDerivesEffectiveStatus(t *testing.T) {
 	conn := testConn(t)
 
-	// An active thing with no open blocker or open child reads as ready via
-	// effective_status — the derivation the forest folds onto every node's Thing.
+	// An active thing reads as effective_status `active` — in-flight, not pickable.
+	// The forest folds this derivation onto every node's Thing.
 	mkThing(t, conn, db.CreateParams{Title: "lonely", Status: db.StatusActive, Outcome: "ship it", Message: "x"})
 
 	forest, err := Forest(conn, nil)
 	require.NoError(t, err)
 	require.Len(t, forest, 1)
-	assert.Equal(t, db.EffectiveStatusReady, forest[0].Thing.EffectiveStatus,
-		"an active, unblocked root derives ready")
+	assert.Equal(t, db.EffectiveStatusActive, forest[0].Thing.EffectiveStatus,
+		"an active root mirrors to effective_status active")
 }
 
 func TestForestScopeGatesAtRoot(t *testing.T) {

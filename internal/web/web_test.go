@@ -304,6 +304,46 @@ func TestForestNestsChildrenUnderRoots(t *testing.T) {
 	assert.Equal(t, child.ID, forest[0].Children[0].Thing.ID)
 }
 
+// TestForestActiveCarriesClaimant pins the wire data the web "what's in flight,
+// by whom" view reads: an active thing's row carries its claimant identity
+// (actor@host · session) in updated_identity. The client renders the badge from
+// it (forest.ts claimant). Sorting active to the top is the client's job
+// (forest.ts actionabilityRank), not the forest endpoint's, so it isn't asserted
+// here.
+func TestForestActiveCarriesClaimant(t *testing.T) {
+	t.Setenv("THINGS_ACTOR", "picker")
+	t.Setenv("THINGS_HOST", "rig")
+	t.Setenv("THINGS_SESSION", "")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+
+	srv, database := newTestServer(t)
+	idle := createThing(t, database, "idle work")
+	active := createThing(t, database, "active work")
+	func() {
+		conn, err := database.Conn(context.Background())
+		require.NoError(t, err)
+		defer database.Put(conn)
+		outcome := "ship it"
+		status := db.StatusActive
+		_, err = db.UpdateThing(conn, active.ID, db.UpdateParams{Outcome: &outcome, Status: &status})
+		require.NoError(t, err)
+	}()
+
+	forest := getForest(t, srv, "")
+	byID := map[string]*view.ForestNode{}
+	for _, n := range forest {
+		byID[n.Thing.ID] = n
+	}
+
+	require.Contains(t, byID, active.ID)
+	assert.Equal(t, db.Status("active"), byID[active.ID].Thing.Status)
+	// The claimant rides on the wire as the composite identity the client shows on
+	// the active row; the idle row's update carried the same actor but the client
+	// surfaces identity only for active rows.
+	assert.Equal(t, "picker@rig", byID[active.ID].Thing.UpdatedIdentity)
+	assert.Contains(t, byID, idle.ID)
+}
+
 func TestThingByIDFound(t *testing.T) {
 	srv, database := newTestServer(t)
 	created := createThing(t, database, "find me")

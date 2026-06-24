@@ -3,6 +3,7 @@ env AI_AGENT=
 env CLAUDECODE=
 env THINGS_SESSION=
 env CLAUDE_CODE_SESSION_ID=
+env THINGS_HOST=workbench
 env USER=alice
 
 # Set up a git repo in the working dir so provenance detection fires.
@@ -11,22 +12,32 @@ exec git config user.email test@example.com
 exec git config user.name Test
 exec git remote add origin git@github.com:example/repo.git
 
-# Create a thing; auto-captured provenance should appear.
+# Create a thing; auto-captured provenance appears. actor/host land in the
+# first-class identity columns (created_by/updated_by, created_host/updated_host);
+# the git/cwd signals stay in the property bag.
 things new --body '{"title":"t1","type":"work"}'
 stdout '"git_remote":"git@github.com:example/repo.git"'
 stdout '"worktree":'
 stdout '"cwd":'
 stdout '"created_by":"alice"'
 stdout '"updated_by":"alice"'
+stdout '"created_host":"workbench"'
+stdout '"updated_host":"workbench"'
+# A human write (no session) renders the composite without a session suffix.
+stdout '"created_identity":"alice@workbench"'
 
-# No session signal in the environment — session property is absent, not invented.
-! stdout '"session":'
+# No session signal in the environment — the session columns stay empty (omitted),
+# never invented.
+! stdout '"created_session":'
+! stdout '"updated_session":'
 
-# Override created_by via payload — explicit value wins over auto-detected.
-things new --body '{"title":"t2","properties":{"created_by":"manual-override"},"type":"work"}'
-stdout '"created_by":"manual-override"'
+# created_by is a column now, not a property: a payload may not set it via the
+# property bag (rejectColumnProperties), so an attempt to override it is rejected.
+# The per-line stream error lands on stdout as a JSON object.
+! things new --body '{"title":"t2","properties":{"created_by":"manual-override"},"type":"work"}'
+stdout 'created_by is a column, not a property'
 
-# AI agent env enables the `agent` property.
+# AI agent env enables the `agent` property and sets the actor columns.
 env CLAUDECODE=1
 env AI_AGENT=claude-code_2-1-140_agent
 things new --body '{"title":"t3","type":"work"}'
@@ -40,20 +51,23 @@ stdout '"created_by":"ci-bot"'
 stdout '"updated_by":"ci-bot"'
 stdout '"agent":"claude-code_2-1-140_agent"'
 
-# CLAUDE_CODE_SESSION_ID set — session is stamped, truncated to first 8 hex
-# chars. The coarse actor (created_by) is unchanged; identity gains a dimension.
+# CLAUDE_CODE_SESSION_ID set — session is stamped into the session columns,
+# truncated to the first 8 hex chars. The composite now carries the session suffix
+# (agent-shaped write). The coarse actor (created_by) is unchanged.
 env CLAUDE_CODE_SESSION_ID=550e8400-e29b-41d4-a716-446655440000
 things new --body '{"title":"t5","type":"work"}'
-stdout '"session":"550e8400"'
+stdout '"created_session":"550e8400"'
+stdout '"updated_session":"550e8400"'
+stdout '"created_identity":"ci-bot@workbench · 550e8400"'
 stdout '"created_by":"ci-bot"'
 
 # THINGS_SESSION overrides CLAUDE_CODE_SESSION_ID (explicit, any harness).
 env THINGS_SESSION=deadbeefcafe
 things new --body '{"title":"t6","type":"work"}'
-stdout '"session":"deadbeef"'
+stdout '"created_session":"deadbeef"'
 
-# Unset again — session disappears from provenance.
+# Unset again — the session columns go empty (omitted) once more.
 env THINGS_SESSION=
 env CLAUDE_CODE_SESSION_ID=
 things new --body '{"title":"t7","type":"work"}'
-! stdout '"session":'
+! stdout '"created_session":'

@@ -322,6 +322,16 @@ export function revealNotice(relaxed: string[]): string | null {
   return relaxed.length > 0 ? `Revealed by clearing ${relaxed.join(" and ")}.` : null;
 }
 
+// claimant returns the identity to surface on an in-flight row — who is working
+// it — as the `actor@host · session` composite db.FormatIdentity renders into
+// updated_identity (the actor who last touched the row). Returns "" for a
+// non-active row or one with no recorded actor (legacy/human-only writes), so the
+// caller renders the badge only when there's something to show.
+export function claimant(thing: Thing): string {
+  if (thing.status !== "active") return "";
+  return thing.updated_identity ?? "";
+}
+
 // progressRollup formats a plan's descendant progress as "N/M done" (tree.go).
 export function progressRollup(done: number, total: number): string {
   return `${done}/${total} done`;

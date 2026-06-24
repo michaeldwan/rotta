@@ -1,7 +1,6 @@
 package db
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -121,12 +120,15 @@ func TestGetOwnAndAncestorComments(t *testing.T) {
 	task := mkThing(t, conn, "task")
 	link(t, conn, task.ID, plan.ID, "child_of")
 
-	// Seed provenance the CLI layer would normally stamp, so we can assert the
-	// queries hydrate properties (created_by/session) onto the returned rows.
-	prov := map[string]json.RawMessage{"created_by": json.RawMessage(`"tester"`), "session": json.RawMessage(`"sess1234"`)}
-	planNote, err := CreateComment(conn, CreateCommentParams{Body: "use the 3 test files", Properties: prov}, []string{plan.ID})
+	// CreateComment stamps created_by/session from provenance (the same source the
+	// things identity columns use), so set the env signals and assert the queries
+	// hydrate those columns onto the returned rows.
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("THINGS_ACTOR", "tester")
+	t.Setenv("THINGS_SESSION", "sess1234")
+	planNote, err := CreateComment(conn, CreateCommentParams{Body: "use the 3 test files"}, []string{plan.ID})
 	require.NoError(t, err)
-	taskNote, err := CreateComment(conn, CreateCommentParams{Body: "xyz blocks abc", Properties: prov}, []string{task.ID})
+	taskNote, err := CreateComment(conn, CreateCommentParams{Body: "xyz blocks abc"}, []string{task.ID})
 	require.NoError(t, err)
 
 	// Plan: its own comment, no ancestors.

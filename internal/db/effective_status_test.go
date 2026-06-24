@@ -9,8 +9,8 @@ import (
 )
 
 // mkReady creates a planned thing with an outcome — the canonical "ready" shape
-// under the status-progression model: planned (or active) with an outcome and
-// no unfinished blockers. Also serves as a generic non-terminal blocker.
+// under the status-progression model: planned with an outcome and no unfinished
+// blockers. Also serves as a generic non-terminal blocker.
 func mkReady(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
 	th, err := CreateThing(conn, CreateParams{
@@ -29,7 +29,9 @@ func TestEffectiveStatus_PlannedIsReady(t *testing.T) {
 	assert.Equal(t, EffectiveStatusReady, got.EffectiveStatus)
 }
 
-func TestEffectiveStatus_ActiveIsReady(t *testing.T) {
+// active is in-flight, not pickable: it is not in actionableStatuses, so it
+// mirrors to effective_status `active` rather than deriving `ready`.
+func TestEffectiveStatus_ActiveMirrors(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing := mkReady(t, conn, "active task")
@@ -39,7 +41,7 @@ func TestEffectiveStatus_ActiveIsReady(t *testing.T) {
 
 	got, err := GetThing(conn, thing.ID)
 	require.NoError(t, err)
-	assert.Equal(t, EffectiveStatusReady, got.EffectiveStatus)
+	assert.Equal(t, EffectiveStatusActive, got.EffectiveStatus)
 }
 
 func TestEffectiveStatus_ObservedMirrors(t *testing.T) {
@@ -368,7 +370,12 @@ func TestEffectiveStatus_MirrorsCanceled(t *testing.T) {
 	assert.Equal(t, EffectiveStatus("canceled"), got.EffectiveStatus)
 }
 
-func TestEffectiveStatus_ActiveBlockedByOpenBlocker(t *testing.T) {
+// The blocked/done_eligible derivations gate on isActionable, and active is no
+// longer actionable. So an active thing with an open blocker mirrors to `active`,
+// not `blocked` — the accepted edge case: it is already being worked, so its
+// frontier shape is moot. (A planned thing with the same blocker still derives
+// `blocked`; see TestEffectiveStatus_BlockedByOpenBlocker.)
+func TestEffectiveStatus_ActiveIgnoresOpenBlocker(t *testing.T) {
 	_, conn := connForTest(t)
 
 	blocker := mkReady(t, conn, "blocker")
@@ -382,7 +389,50 @@ func TestEffectiveStatus_ActiveBlockedByOpenBlocker(t *testing.T) {
 
 	got, err := GetThing(conn, blocked.ID)
 	require.NoError(t, err)
-	assert.Equal(t, EffectiveStatusBlocked, got.EffectiveStatus)
+	assert.Equal(t, EffectiveStatusActive, got.EffectiveStatus)
+}
+
+// The open-child branch of the isActionable guard: an active parent with an open
+// child mirrors to `active`, not `blocked` (contrast TestEffectiveStatus_OpenChildBlocksParent,
+// where the planned parent derives `blocked`).
+func TestEffectiveStatus_ActiveIgnoresOpenChild(t *testing.T) {
+	_, conn := connForTest(t)
+
+	parent := mkReady(t, conn, "parent")
+	child := mkReady(t, conn, "child")
+	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+
+	active := Status("active")
+	_, err = UpdateThing(conn, parent.ID, UpdateParams{Status: &active})
+	require.NoError(t, err)
+
+	got, err := GetThing(conn, parent.ID)
+	require.NoError(t, err)
+	assert.Equal(t, EffectiveStatusActive, got.EffectiveStatus, "active parent with an open child mirrors active, not blocked")
+}
+
+// The done_eligible branch of the isActionable guard: an active container whose
+// contributors are all terminal mirrors to `active`, not `done_eligible`
+// (contrast TestEffectiveStatus_ContainerDoneEligible, the planned case).
+func TestEffectiveStatus_ActiveContainerNotDoneEligible(t *testing.T) {
+	_, conn := connForTest(t)
+
+	milestone := mkReady(t, conn, "milestone")
+	c1 := mkReady(t, conn, "c1")
+	_, err := CreateEdge(conn, c1.ID, milestone.ID, CreateEdgeParams{Type: "contributes_to"})
+	require.NoError(t, err)
+
+	done := Status("done")
+	_, err = UpdateThing(conn, c1.ID, UpdateParams{Status: &done, Message: "shipped"})
+	require.NoError(t, err)
+	active := Status("active")
+	_, err = UpdateThing(conn, milestone.ID, UpdateParams{Status: &active})
+	require.NoError(t, err)
+
+	got, err := GetThing(conn, milestone.ID)
+	require.NoError(t, err)
+	assert.Equal(t, EffectiveStatusActive, got.EffectiveStatus, "active container mirrors active, not done_eligible")
 }
 
 func TestEffectiveStatus_NotBlockedByCanceledBlocker(t *testing.T) {

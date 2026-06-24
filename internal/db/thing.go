@@ -19,21 +19,52 @@ import (
 // polluting canonical Status. Populated by show/list code paths via
 // attachEffectiveStatusBulk; empty (and omitted) otherwise.
 type Thing struct {
-	ID              string                     `json:"id"`
-	Title           string                     `json:"title"`
-	Body            string                     `json:"body"`
-	Status          Status                     `json:"status"`
-	EffectiveStatus EffectiveStatus            `json:"effective_status,omitempty"`
-	Type            ThingType                  `json:"type"`
-	Subtype         string                     `json:"subtype,omitempty"`
-	Outcome         string                     `json:"outcome,omitempty"`
-	Conditions      string                     `json:"conditions,omitempty"`
-	Priority        int                        `json:"priority"`
-	CreatedAt       string                     `json:"created_at"`
-	UpdatedAt       string                     `json:"updated_at"`
-	UpdatedBy       string                     `json:"updated_by,omitempty"`
+	ID              string          `json:"id"`
+	Title           string          `json:"title"`
+	Body            string          `json:"body"`
+	Status          Status          `json:"status"`
+	EffectiveStatus EffectiveStatus `json:"effective_status,omitempty"`
+	Type            ThingType       `json:"type"`
+	Subtype         string          `json:"subtype,omitempty"`
+	Outcome         string          `json:"outcome,omitempty"`
+	Conditions      string          `json:"conditions,omitempty"`
+	Priority        int             `json:"priority"`
+	CreatedAt       string          `json:"created_at"`
+	UpdatedAt       string          `json:"updated_at"`
+	CreatedBy       string          `json:"created_by,omitempty"`
+	UpdatedBy       string          `json:"updated_by,omitempty"`
+	CreatedHost     string          `json:"created_host,omitempty"`
+	UpdatedHost     string          `json:"updated_host,omitempty"`
+	CreatedSession  string          `json:"created_session,omitempty"`
+	UpdatedSession  string          `json:"updated_session,omitempty"`
+	// CreatedIdentity/UpdatedIdentity are the composite glance render of the
+	// create/update identity twins — `actor@host · session` (no ` · session`
+	// suffix for a human write, where session is empty). Derived from the columns
+	// above, populated by scanThing; empty (and omitted) when the actor is unset.
+	CreatedIdentity string                     `json:"created_identity,omitempty"`
+	UpdatedIdentity string                     `json:"updated_identity,omitempty"`
 	Properties      map[string]json.RawMessage `json:"properties,omitempty"`
 	Edges           *EdgesByDirection          `json:"edges,omitempty"`
+}
+
+// FormatIdentity renders a per-write identity as the composite glance string
+// `actor@host · session`. The ` · session` suffix is dropped when session is
+// empty — a human write goes through as `md@host`, an agent write as
+// `claude-code/<ver>@host · <sess>`. host is omitted (no `@`) when empty, so a
+// legacy row with only an actor renders as the bare actor. Returns "" when actor
+// is empty, so the caller can omit the field entirely.
+func FormatIdentity(actor, host, session string) string {
+	if actor == "" {
+		return ""
+	}
+	s := actor
+	if host != "" {
+		s += "@" + host
+	}
+	if session != "" {
+		s += " · " + session
+	}
+	return s
 }
 
 type CreateParams struct {
@@ -150,11 +181,11 @@ func inClause[T any](col string, vals []T) (string, []any) {
 	return col + " IN (" + ph[:len(ph)-2] + ")", args
 }
 
-const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority"
+const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session"
 
 // thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
 // things as `t`. Keep in lockstep with thingColumns and scanThing.
-const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.outcome, t.conditions, t.priority"
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.outcome, t.conditions, t.priority, t.created_by, t.created_host, t.updated_host, t.created_session, t.updated_session"
 
 // ColumnKeys returns the names of the things columns, derived from thingColumns
 // so it can't drift. A properties-bag key matching one of these would silently
@@ -175,20 +206,28 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 	if stmt.ColumnType(10) != sqlite.TypeNull {
 		conditions = stmt.ColumnText(10)
 	}
-	return Thing{
-		ID:         stmt.ColumnText(0),
-		Title:      stmt.ColumnText(1),
-		Body:       stmt.ColumnText(2),
-		Status:     Status(stmt.ColumnText(3)),
-		Type:       ThingType(stmt.ColumnText(4)),
-		Subtype:    subtype,
-		Outcome:    outcome,
-		Conditions: conditions,
-		Priority:   int(stmt.ColumnInt64(11)),
-		CreatedAt:  FormatMS(stmt.ColumnInt64(6)),
-		UpdatedAt:  FormatMS(stmt.ColumnInt64(7)),
-		UpdatedBy:  stmt.ColumnText(8),
+	t := Thing{
+		ID:             stmt.ColumnText(0),
+		Title:          stmt.ColumnText(1),
+		Body:           stmt.ColumnText(2),
+		Status:         Status(stmt.ColumnText(3)),
+		Type:           ThingType(stmt.ColumnText(4)),
+		Subtype:        subtype,
+		Outcome:        outcome,
+		Conditions:     conditions,
+		Priority:       int(stmt.ColumnInt64(11)),
+		CreatedAt:      FormatMS(stmt.ColumnInt64(6)),
+		UpdatedAt:      FormatMS(stmt.ColumnInt64(7)),
+		UpdatedBy:      stmt.ColumnText(8),
+		CreatedBy:      stmt.ColumnText(12),
+		CreatedHost:    stmt.ColumnText(13),
+		UpdatedHost:    stmt.ColumnText(14),
+		CreatedSession: stmt.ColumnText(15),
+		UpdatedSession: stmt.ColumnText(16),
 	}
+	t.CreatedIdentity = FormatIdentity(t.CreatedBy, t.CreatedHost, t.CreatedSession)
+	t.UpdatedIdentity = FormatIdentity(t.UpdatedBy, t.UpdatedHost, t.UpdatedSession)
+	return t
 }
 
 // isoMS is the canonical timestamp format used across the DB layer: 24 chars,
@@ -284,16 +323,25 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
+	host := provenance.CurrentHost()
+	session := provenance.CurrentSession()
 	thing := Thing{
-		ID:        id.New(),
-		Title:     p.Title,
-		Body:      p.Body,
-		Status:    status,
-		Type:      p.Type,
-		CreatedAt: FormatMS(nowMs),
-		UpdatedAt: FormatMS(nowMs),
-		UpdatedBy: actor,
+		ID:             id.New(),
+		Title:          p.Title,
+		Body:           p.Body,
+		Status:         status,
+		Type:           p.Type,
+		CreatedAt:      FormatMS(nowMs),
+		UpdatedAt:      FormatMS(nowMs),
+		CreatedBy:      actor,
+		UpdatedBy:      actor,
+		CreatedHost:    host,
+		UpdatedHost:    host,
+		CreatedSession: session,
+		UpdatedSession: session,
 	}
+	thing.CreatedIdentity = FormatIdentity(actor, host, session)
+	thing.UpdatedIdentity = thing.CreatedIdentity
 
 	thing.Subtype = p.Subtype
 	thing.Outcome = p.Outcome
@@ -320,8 +368,8 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, outcomeArg, conditionsArg, priority,
+			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, outcomeArg, conditionsArg, priority, actor, host, host, session, session,
 		); err != nil {
 			return err
 		}
@@ -560,6 +608,8 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 	}
 
 	actor := provenance.CurrentActor()
+	host := provenance.CurrentHost()
+	session := provenance.CurrentSession()
 	err := WithTx(conn, func() error {
 		before, err := GetThing(conn, thingID)
 		if err != nil {
@@ -652,8 +702,8 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 			sets = append(sets, "priority = ?")
 			args = append(args, *p.Priority)
 		}
-		sets = append(sets, "updated_at = ?", "updated_by = ?")
-		args = append(args, time.Now().UnixMilli(), actor, thingID)
+		sets = append(sets, "updated_at = ?", "updated_by = ?", "updated_host = ?", "updated_session = ?")
+		args = append(args, time.Now().UnixMilli(), actor, host, session, thingID)
 		if err := Exec(conn,
 			"UPDATE things SET "+strings.Join(sets, ", ")+" WHERE id = ?",
 			args...,
@@ -772,22 +822,15 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 
 // transitionCommentProvenance builds the property bag for a transition comment
 // auto-written on a status transition (by createThing on a terminal create, by
-// UpdateThing on a status edit): the current actor/session (CreateComment lifts
-// these into the comment's typed columns) and the home thing's own scope, so the
-// comment sits in the same project view as the thing it narrates. An empty scope
-// falls back to CreateComment's own deriveScope default.
+// UpdateThing on a status edit): the home thing's own scope, so the comment sits
+// in the same project view as the thing it narrates. CreateComment stamps the
+// comment's own created_by/session from provenance, so they are not set here. An
+// empty scope falls back to CreateComment's own deriveScope default.
 func transitionCommentProvenance(scope json.RawMessage) map[string]json.RawMessage {
-	props := map[string]json.RawMessage{}
-	if a := provenance.CurrentActor(); a != "" {
-		props["created_by"], _ = json.Marshal(a)
+	if len(scope) == 0 {
+		return nil
 	}
-	if s := provenance.CurrentSession(); s != "" {
-		props["session"], _ = json.Marshal(s)
-	}
-	if len(scope) > 0 {
-		props["scope"] = scope
-	}
-	return props
+	return map[string]json.RawMessage{"scope": scope}
 }
 
 // hydrateThing attaches properties, edges, and the derived effective status to

@@ -421,3 +421,94 @@ func TestCodecPriorityRoundTrip(t *testing.T) {
 	assert.Equal(t, int64(-1), got["01p"], "post-import priority -1")
 	assert.Equal(t, int64(1), got["01q"], "post-import priority 1")
 }
+
+// TestCodecIdentityColumnsRoundTrip proves the per-write identity twins
+// (created_by/host/session and updated_host/session) survive export → import →
+// re-export. host/session are omitEmpty TEXT columns, so a populated value must
+// round-trip and an empty one re-defaults to ” on import without error.
+// Regression guard against the silent column-drop class (958c4) for the new
+// identity columns.
+func TestCodecIdentityColumnsRoundTrip(t *testing.T) {
+	src := openTestDB(t, "src.db")
+	conn, err := src.Conn(context.Background())
+	require.NoError(t, err, "Conn")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		require.NoError(t, sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}), "exec %q", q)
+	}
+	// Agent-shaped row (all six populated) and a human-shaped row (host set,
+	// session empty).
+	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, created_by, created_host, updated_host, created_session, updated_session) " +
+		"VALUES ('01a', 'agent', '', 'observed', 'work', 1000, 1500, 'claude-code/2.1', 'claude-code/2.1', 'lab', 'lab', 'abcd1234', 'abcd1234')")
+	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, created_by, created_host, updated_host, created_session, updated_session) " +
+		"VALUES ('01b', 'human', '', 'observed', 'work', 1000, 1500, 'md', 'md', 'desktop', 'desktop', '', '')")
+	src.Put(conn)
+
+	files, err := Export(context.Background(), src)
+	require.NoError(t, err, "Export")
+	// Empty session columns are omitted from the wire (omitEmptyCols).
+	assert.NotContains(t, string(files.Things), `"created_session":""`,
+		"empty session must be omitted, not emitted as empty string; got:\n%s", files.Things)
+
+	dst := openTestDB(t, "dst.db")
+	require.NoError(t, Import(context.Background(), dst, files), "Import")
+	dconn, err := dst.Conn(context.Background())
+	require.NoError(t, err, "Conn")
+	defer dst.Put(dconn)
+
+	type idcols struct{ cby, chost, uhost, csess, usess string }
+	got := map[string]idcols{}
+	require.NoError(t, sqlitex.ExecuteTransient(dconn,
+		"SELECT id, created_by, created_host, updated_host, created_session, updated_session FROM things WHERE id IN ('01a','01b')",
+		&sqlitex.ExecOptions{ResultFunc: func(stmt *sqlite.Stmt) error {
+			got[stmt.ColumnText(0)] = idcols{stmt.ColumnText(1), stmt.ColumnText(2), stmt.ColumnText(3), stmt.ColumnText(4), stmt.ColumnText(5)}
+			return nil
+		}}))
+	assert.Equal(t, idcols{"claude-code/2.1", "lab", "lab", "abcd1234", "abcd1234"}, got["01a"], "agent row identity columns")
+	assert.Equal(t, idcols{"md", "desktop", "desktop", "", ""}, got["01b"], "human row: host set, session empty re-defaulted")
+}
+
+// TestCodecForwardCompatOldSchemaImport proves an old-schema peer (lacking the
+// identity columns) can import a new-schema row without error or data loss on the
+// columns it does understand. applyRow binds only columns the importing DB's
+// schema has, so the unknown identity columns are silently ignored — the cutover
+// is safe to land on one machine first. Simulates the old peer by dropping the
+// five new columns from the destination after migration.
+func TestCodecForwardCompatOldSchemaImport(t *testing.T) {
+	src := openTestDB(t, "src.db")
+	sconn, err := src.Conn(context.Background())
+	require.NoError(t, err, "Conn")
+	require.NoError(t, sqlitex.ExecuteTransient(sconn,
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, created_by, created_host, updated_host, created_session, updated_session) "+
+			"VALUES ('01a', 'new-schema', '', 'observed', 'work', 1000, 1500, 'md', 'md', 'lab', 'lab', 'abcd1234', 'abcd1234')",
+		nil), "insert new-schema thing")
+	src.Put(sconn)
+
+	files, err := Export(context.Background(), src)
+	require.NoError(t, err, "Export")
+
+	// Old-schema destination: drop the five identity columns to mimic a peer that
+	// hasn't run 012_identity_columns.sql.
+	dst := openTestDB(t, "dst.db")
+	dconn, err := dst.Conn(context.Background())
+	require.NoError(t, err, "Conn")
+	for _, col := range []string{"created_by", "created_host", "updated_host", "created_session", "updated_session"} {
+		require.NoError(t, sqlitex.ExecuteTransient(dconn,
+			"ALTER TABLE things DROP COLUMN "+col, nil), "drop %s", col)
+	}
+
+	// Import must not error despite the wire row carrying columns the schema lacks.
+	require.NoError(t, Import(context.Background(), dst, files), "Import into old schema")
+
+	var title, updatedBy string
+	require.NoError(t, sqlitex.ExecuteTransient(dconn,
+		"SELECT title, updated_by FROM things WHERE id = '01a'",
+		&sqlitex.ExecOptions{ResultFunc: func(stmt *sqlite.Stmt) error {
+			title = stmt.ColumnText(0)
+			updatedBy = stmt.ColumnText(1)
+			return nil
+		}}), "read imported row")
+	dst.Put(dconn)
+	assert.Equal(t, "new-schema", title, "understood columns survive")
+	assert.Equal(t, "md", updatedBy, "updated_by survives the forward-compat import")
+}

@@ -22,7 +22,18 @@ var thingAllowed = fieldselect.AllowSet{
 		"priority":         true,
 		"created_at":       true,
 		"updated_at":       true,
+		"created_by":       true,
 		"updated_by":       true,
+		"created_host":     true,
+		"updated_host":     true,
+		"created_session":  true,
+		"updated_session":  true,
+		// created_identity/updated_identity are derived (the actor@host · session
+		// composite), not stored columns — projection-only, like effective_status.
+		// They are intentionally outside thingColumns, so rejectColumnProperties
+		// doesn't guard them; a write never touches them.
+		"created_identity": true,
+		"updated_identity": true,
 		"properties":       true,
 		"edges":            true,
 	},
@@ -40,7 +51,11 @@ var (
 	// effective_status is not in base because tree currently doesn't attach
 	// it on child nodes; list and ready opt in explicitly.
 	baseDefaults  = []string{"id", "title", "status", "type", "subtype", "priority", "properties.area"}
-	listDefaults  = fieldselect.Paths(slices.Concat(baseDefaults, []string{"effective_status"})...)
+	// list carries updated_identity by default: filtering to status=active is the
+	// single-pane "what's in flight, by whom" query, and the claimant is the actor
+	// who last touched the row (`actor@host · session`). Omitted when empty (legacy
+	// rows, human-only writes with no actor).
+	listDefaults  = fieldselect.Paths(slices.Concat(baseDefaults, []string{"effective_status", "updated_identity"})...)
 	readyDefaults = fieldselect.Paths(slices.Concat(baseDefaults, []string{"effective_status", "unblocks"})...)
 	treeDefaults  = fieldselect.Paths(baseDefaults...)
 )
@@ -66,12 +81,17 @@ var canonicalKeyOrder = []string{
 	"id", "title", "status", "effective_status", "type", "subtype", "body",
 	"outcome", "conditions", "priority",
 	"properties", "edges",
-	"created_at", "updated_at", "updated_by",
+	"created_at", "updated_at",
+	"created_by", "updated_by",
+	"created_host", "updated_host",
+	"created_session", "updated_session",
+	"created_identity", "updated_identity",
 	"unblocks", "children",
 	"comments", "inherited_context", "siblings",
 	// comment / inherited-context entry sub-fields (id/title/body/created_at
-	// already ranked above)
-	"created_by", "session", "from_status", "to_status", "kind",
+	// already ranked above). session here is the comment column; created_by is
+	// ranked above with the thing twins.
+	"session", "from_status", "to_status", "kind",
 }
 
 // canonicalOrder is the shared ordering bound to canonicalKeyOrder, built once.

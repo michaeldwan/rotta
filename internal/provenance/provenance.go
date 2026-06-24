@@ -3,6 +3,7 @@ package provenance
 
 import (
 	"encoding/json"
+	"os"
 
 	"github.com/michaeldwan/things/internal/repoenv"
 )
@@ -34,12 +35,12 @@ func Detect(env Env) map[string]json.RawMessage {
 		}
 	}
 
-	out["created_by"] = toJSON(Actor(env))
+	// created_by and session are no longer written into the property bag: they
+	// are first-class columns on things now (012_identity_columns.sql), stamped
+	// per write in createThing. Writing them here too would double-record. agent
+	// stays a property — it has no column twin.
 	if agent := resolveAgent(env); agent != "" {
 		out["agent"] = toJSON(agent)
-	}
-	if s := Session(env); s != "" {
-		out["session"] = toJSON(s)
 	}
 
 	return out
@@ -58,6 +59,25 @@ func Actor(env Env) string {
 		}
 	}
 	return "unknown"
+}
+
+// CurrentHost is Host with the default Env. Use this from write paths.
+func CurrentHost() string { return Host(Env{}) }
+
+// Host returns the machine identity stamped into the *_host columns, the origin
+// of a write on a one-DB-per-machine fleet. Precedence: $THINGS_HOST (explicit
+// override, e.g. to give a machine a stable readable name) → os.Hostname(). It
+// returns "" only when both are unavailable — an honest empty, never an invented
+// value. Unlike Session, Host is not truncated: a hostname is already short and
+// human-readable ("which machine was I on").
+func Host(env Env) string {
+	if v := env.LookupEnv("THINGS_HOST"); v != "" {
+		return v
+	}
+	if h, err := os.Hostname(); err == nil {
+		return h
+	}
+	return ""
 }
 
 // CurrentSession is Session with the default Env. Use this from write paths.

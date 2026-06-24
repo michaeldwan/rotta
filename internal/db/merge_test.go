@@ -71,6 +71,17 @@ func mergeInsertThing(t *testing.T, conn *sqlite.Conn, id, title string, updated
 	require.NoError(t, err, "insert thing %s", id)
 }
 
+// mergeInsertThingHost writes a thing with an explicit updated_host, the column
+// the things-table LWW tiebreaks on. updated_by is set too so a test can show
+// the actor no longer affects the merge.
+func mergeInsertThingHost(t *testing.T, conn *sqlite.Conn, id, title string, updatedAt int64, updatedBy, updatedHost string) {
+	t.Helper()
+	err := sqlitex.ExecuteTransient(conn,
+		"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, updated_host) VALUES (?, ?, '', 'observed', ?, ?, ?, ?)",
+		&sqlitex.ExecOptions{Args: []any{id, title, updatedAt, updatedAt, updatedBy, updatedHost}})
+	require.NoError(t, err, "insert thing %s", id)
+}
+
 // mergeInsertThingTombstoned writes a thing already carrying a deleted_at
 // tombstone, the state DeleteThing produces. updatedAt is the row's last edit;
 // the deletion's effective LWW timestamp is MAX(updatedAt, deletedAt).
@@ -244,19 +255,58 @@ func TestMergeLocalNewerWins(t *testing.T) {
 	assert.Equal(t, "local-A", title)
 }
 
-func TestMergeTieActorBreak(t *testing.T) {
-	fx := newMergeFixture(t)
-	// Same updated_at; remote actor lexically larger -> remote wins.
-	mergeInsertThing(t, fx.localConn, "01a", "local-A", 1000, "01actor-aa")
-	mergeInsertThing(t, fx.remoteConn, "01a", "remote-A", 1000, "01actor-zz")
-
-	mergeNow(t, fx)
+// localThingTitle reads back the title of a things row from the local conn.
+func localThingTitle(t *testing.T, fx *mergeFixture, id string) string {
+	t.Helper()
 	var title string
-	QueryRow(fx.localConn, "SELECT title FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
+	require.NoError(t, QueryRow(fx.localConn, "SELECT title FROM things WHERE id = ?", func(stmt *sqlite.Stmt) error {
 		title = stmt.ColumnText(0)
 		return nil
-	}, "01a")
-	assert.Equal(t, "remote-A", title, "lexically-larger actor wins")
+	}, id))
+	return title
+}
+
+func TestMergeThingTieHostBreak(t *testing.T) {
+	fx := newMergeFixture(t)
+	// Same updated_at; remote host lexically larger -> remote wins.
+	mergeInsertThingHost(t, fx.localConn, "01a", "local-A", 1000, "01actor", "host-aa")
+	mergeInsertThingHost(t, fx.remoteConn, "01a", "remote-A", 1000, "01actor", "host-zz")
+
+	mergeNow(t, fx)
+	assert.Equal(t, "remote-A", localThingTitle(t, fx, "01a"), "lexically-larger host wins")
+}
+
+// TestMergeThingActorTieNoRevert reproduces incident 2026-05-17 (1vbn8jtcbsdwvkkh):
+// a local edit that changes only updated_by, at equal updated_at and equal
+// updated_host, must NOT revert to the remote on merge. The actor is not a
+// replica identity, so it can no longer break the tie.
+func TestMergeThingActorTieNoRevert(t *testing.T) {
+	fx := newMergeFixture(t)
+	// Same updated_at, same host; only the actor differs and the remote's sorts
+	// lexically higher. Pre-fix this reverted local-A to remote-A.
+	mergeInsertThingHost(t, fx.localConn, "01a", "local-A", 1000, "01actor-aa", "host-1")
+	mergeInsertThingHost(t, fx.remoteConn, "01a", "remote-A", 1000, "01actor-zz", "host-1")
+
+	mergeNow(t, fx)
+	assert.Equal(t, "local-A", localThingTitle(t, fx, "01a"), "actor-only difference must not revert the local edit")
+}
+
+// TestMergeThingHostConvergesBothDirections asserts a differing-updated_host pair
+// at equal updated_at converges to the same winner regardless of sync direction.
+func TestMergeThingHostConvergesBothDirections(t *testing.T) {
+	// Direction 1: remote = host-zz, local = host-aa.
+	fx := newMergeFixture(t)
+	mergeInsertThingHost(t, fx.localConn, "01a", "host-aa-row", 1000, "01actor-l", "host-aa")
+	mergeInsertThingHost(t, fx.remoteConn, "01a", "host-zz-row", 1000, "01actor-r", "host-zz")
+	mergeNow(t, fx)
+	assert.Equal(t, "host-zz-row", localThingTitle(t, fx, "01a"), "higher host wins, direction 1")
+
+	// Direction 2: roles swapped — local = host-zz, remote = host-aa. Same winner.
+	fx2 := newMergeFixture(t)
+	mergeInsertThingHost(t, fx2.localConn, "01a", "host-zz-row", 1000, "01actor-l", "host-zz")
+	mergeInsertThingHost(t, fx2.remoteConn, "01a", "host-aa-row", 1000, "01actor-r", "host-aa")
+	mergeNow(t, fx2)
+	assert.Equal(t, "host-zz-row", localThingTitle(t, fx2, "01a"), "higher host wins, direction 2")
 }
 
 func TestMergePropertyDeleteWinsOverOlderUpdate(t *testing.T) {
@@ -491,6 +541,37 @@ func TestMergePropertyTieActorBreak(t *testing.T) {
 		func(stmt *sqlite.Stmt) error { value = stmt.ColumnText(0); return nil },
 		"01a", "priority")
 	assert.Equal(t, `"high"`, value, "lexically-larger actor wins")
+}
+
+// The migration-013 cutover: a machine that ran 013 carries a tombstone on the
+// duplicate created_by property (deleted_at = updated_at + 1, see the migration);
+// a peer that has NOT run 013 yet still has the live property at the same
+// updated_at. This is the one load-bearing claim in 013's comment — the tombstone
+// must win the merge so the property is not resurrected, and a second merge must be
+// a no-op. The reverse direction (the tombstone propagating to the un-migrated
+// peer) is ordinary tombstone push, covered by the tombstone tests above.
+func TestMergeProperty013TombstoneSurvivesUnmigratedPeer(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertThing(t, fx.localConn, "01a", "A", 500, "01actor-shared")
+	mergeInsertThing(t, fx.remoteConn, "01a", "A", 500, "01actor-shared")
+
+	// Local = migrated: created_by tombstoned with the 013 shape. Remote =
+	// un-migrated: the same property still live at the same updated_at.
+	mergeInsertProperty(t, fx.localConn, "01a", "created_by", `"md"`, 1000, "x", 1001, "migration_013")
+	mergeInsertProperty(t, fx.remoteConn, "01a", "created_by", `"md"`, 1000, "x", 0, "")
+
+	mergeNow(t, fx)
+	var aliveCount int
+	QueryRow(fx.localConn,
+		"SELECT COUNT(*) FROM properties WHERE thing_id = ? AND key = ? AND deleted_at IS NULL",
+		func(stmt *sqlite.Stmt) error { aliveCount = int(stmt.ColumnInt64(0)); return nil },
+		"01a", "created_by")
+	assert.Equal(t, 0, aliveCount, "the 013 tombstone must not be resurrected by an un-migrated peer's live row")
+
+	// A second merge against the still-un-migrated peer changes nothing.
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 0, stats.Properties.Updated, "second merge is a no-op")
+	assert.Equal(t, 0, stats.Properties.Removed, "second merge is a no-op")
 }
 
 // Same-ms tiebreak on an edge: identical (updated_at, deleted_at), differing

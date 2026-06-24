@@ -43,7 +43,9 @@ re-inserted by the next pull).
 ### `things`
 
 ```
-id, title, body, status, created_at, updated_at, updated_by,
+id, title, body, status, created_at, updated_at,
+created_by, updated_by, created_host, updated_host,
+created_session, updated_session,
 type, subtype, outcome, conditions, priority, deleted_at, deleted_by
 ```
 
@@ -54,7 +56,9 @@ is frozen to `work` (the column survives for a future drop; see WORKFLOW.md).
 `conditions` carry the spec that gates advancement and verification. `priority`
 is a signed-int column (`INTEGER NOT NULL DEFAULT 0`), validated to {-1, 0, 1}
 on write (1 = more important, 0 = normal, -1 = less); higher sorts first, so
-tree/ready order priority descending. Body is markdown.
+tree/ready order priority descending. Body is markdown. The
+`created_*`/`updated_*` identity twins are the per-write provenance — see the
+identity model below.
 
 ### `properties`
 
@@ -120,6 +124,43 @@ key, value
 ```
 
 Small singleton store — notably the wire schema version for sync negotiation.
+
+---
+
+## Identity model
+
+The store is multi-actor: one DB per machine, but several sessions (and humans)
+write it, and sync merges their rows. So every write records *who* made it, not
+just *when*. Each `things` row carries an identity triple as first-class synced
+columns, twinned across create and update:
+
+- **actor** (`created_by` / `updated_by`) — who acted: a person like `md`, or a
+  harness like `claude-code/<ver>`.
+- **host** (`created_host` / `updated_host`) — which machine. Always resolves
+  (`os.Hostname` fallback in `internal/provenance`).
+- **session** (`created_session` / `updated_session`) — which run, read from the
+  harness (`THINGS_SESSION` / `CLAUDE_CODE_SESSION_ID`). Empty means a human
+  acted directly, with no harness run around the write.
+
+Columns store the triple structured; reads render the composite `actor@host ·
+session` (the `created_identity` / `updated_identity` projections in `show` /
+`list`, derived like `effective_status`, never stored). The `comments` table
+already carried `created_by` + `session`; this propagates the pattern to `things`
+and adds `host`. The pattern motivates the agent-facing rule in `prime`: a status
+you didn't set is another actor's write, not corruption — read the identity and
+respect in-flight (`active`) work rather than overwriting it.
+
+**Why host is the origin and the tiebreak.** Sync's last-writer-wins picks a
+winner by `(updated_at, <tiebreak>)` when two rows share a timestamp. The
+tiebreak is `updated_host`, not `updated_by` — so rewriting the actor on a row
+(say a harness version bump) can never revert the row's content, an incident the
+earlier actor-keyed tiebreak caused (2026-05-17). host is also a readable origin
+("which machine was I on") and sound on the one-DB-per-machine fleet, where it
+uniquely identifies the writing install — preferred over an opaque per-install
+`actor_id`. Coordination and liveness (a claim store, heartbeats, reaping stale
+claims) were designed alongside this and deliberately deferred: identity records
+who acted, but the store does not arbitrate concurrent claims. Revisit only if
+real double-picking appears.
 
 ---
 
@@ -283,7 +324,8 @@ backend. `sync.md` is the canonical design; the mechanics in brief:
 - **Manual** `things sync`. v1 is a **single git backend** — no scoping, filters,
   or multi-backend (those are the deferred ARCHITECTURE vision, not current).
 - **Row-level NDJSON merge.** Each table serializes to NDJSON; merge is
-  last-writer-wins per row, tiebroken on `(updated_at, actor_id)`. v1 LWWs the
+  last-writer-wins per row, tiebroken on `(updated_at, updated_host)` (see the
+  identity model for why host, not actor). v1 LWWs the
   whole `things` row including body (the 3-way body merge is deferred). The
   effective timestamp on every tombstone-bearing table — `things`, `properties`,
   `edges`, `comments`, `facets` — is `MAX(updated_at, COALESCE(deleted_at, 0))`,

@@ -170,6 +170,60 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	assert.Equal(t, "alice", siblings[0].UpdatedBy, "GetSiblings[0].UpdatedBy")
 }
 
+// TestIdentityColumnsStampedOnCreateAndUpdate proves the six per-write identity
+// twins land on a create and that an update re-stamps the updated_* trio (and
+// leaves the created_* trio fixed). The composite render fields follow from the
+// columns. Regression for the actor/host/session promotion to first-class columns.
+func TestIdentityColumnsStampedOnCreateAndUpdate(t *testing.T) {
+	// Clear the harness's own session signal so the test controls session purely
+	// via THINGS_SESSION (Session falls back to CLAUDE_CODE_SESSION_ID otherwise).
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("THINGS_ACTOR", "claude-code/2.1")
+	t.Setenv("THINGS_HOST", "lab")
+	t.Setenv("THINGS_SESSION", "abcd1234ef")
+	_, conn := connForTest(t)
+
+	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "stamp me"})
+	require.NoError(t, err, "CreateThing")
+	assert.Equal(t, "claude-code/2.1", created.CreatedBy, "created_by")
+	assert.Equal(t, "lab", created.CreatedHost, "created_host")
+	assert.Equal(t, "lab", created.UpdatedHost, "updated_host")
+	assert.Equal(t, "abcd1234", created.CreatedSession, "created_session (truncated to 8)")
+	assert.Equal(t, "abcd1234", created.UpdatedSession, "updated_session")
+	assert.Equal(t, "claude-code/2.1@lab · abcd1234", created.CreatedIdentity, "created_identity")
+	assert.Equal(t, "claude-code/2.1@lab · abcd1234", created.UpdatedIdentity, "updated_identity")
+
+	// A second actor/host/session updates the row: updated_* re-stamps, created_*
+	// stays fixed at the original write.
+	t.Setenv("THINGS_ACTOR", "md")
+	t.Setenv("THINGS_HOST", "desktop")
+	t.Setenv("THINGS_SESSION", "")
+	newTitle := "renamed"
+	updated, err := UpdateThing(conn, created.ID, UpdateParams{Title: &newTitle})
+	require.NoError(t, err, "UpdateThing")
+	assert.Equal(t, "claude-code/2.1", updated.CreatedBy, "created_by unchanged")
+	assert.Equal(t, "lab", updated.CreatedHost, "created_host unchanged")
+	assert.Equal(t, "abcd1234", updated.CreatedSession, "created_session unchanged")
+	assert.Equal(t, "md", updated.UpdatedBy, "updated_by re-stamped")
+	assert.Equal(t, "desktop", updated.UpdatedHost, "updated_host re-stamped")
+	assert.Equal(t, "", updated.UpdatedSession, "updated_session cleared (no session)")
+	assert.Equal(t, "md@desktop", updated.UpdatedIdentity, "updated_identity drops empty session")
+}
+
+// TestFormatIdentity covers the composite render for the three shapes the glance
+// must distinguish: an agent write (actor@host · session), a human write
+// (actor@host, no session suffix), and a legacy row with only an actor.
+func TestFormatIdentity(t *testing.T) {
+	assert.Equal(t, "claude-code/2.1@lab · abcd1234",
+		FormatIdentity("claude-code/2.1", "lab", "abcd1234"), "agent write")
+	assert.Equal(t, "md@desktop",
+		FormatIdentity("md", "desktop", ""), "human write drops session suffix")
+	assert.Equal(t, "md",
+		FormatIdentity("md", "", ""), "legacy row: bare actor, no @host")
+	assert.Equal(t, "",
+		FormatIdentity("", "lab", "sess"), "no actor renders empty")
+}
+
 func updatedBy(t *testing.T, conn *sqlite.Conn, table, idCol, id string) string {
 	t.Helper()
 	var v string

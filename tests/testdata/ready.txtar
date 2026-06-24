@@ -43,8 +43,8 @@ stdout '"title":"first"'
 stdout '"title":"second"'
 ! stdout '"title":"third"'
 
-# Set b active, then give b a planned child → b now has an open child, so b is
-# gated out and its child surfaces as the frontier instead.
+# Set b active → b is in-flight, not pickable, so it drops out of ready. Give b a
+# planned child and that child surfaces as the frontier instead.
 things update $B --body '{"status":"active"}'
 things-id D new --body '{"title":"under-active","body":"d body","type":"work","status":"planned","outcome":"o"}'
 things link $D $B --body '{"type":"child_of"}'

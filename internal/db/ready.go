@@ -8,10 +8,10 @@ import (
 )
 
 // sqlStatusList renders a slice of status literals as a SQL value list:
-// {"planned","active"} -> "'planned', 'active'". Only for compile-time-known
+// {"done","canceled"} -> "'done', 'canceled'". Only for compile-time-known
 // status enums (never user input) — values are wrapped in single quotes with no
 // escaping. Lets the ready CTE share one source of truth with the Go derivation
-// (actionableStatuses) instead of hardcoding 'planned','active' in three places.
+// (actionableStatuses) instead of hardcoding the status literals in three places.
 func sqlStatusList(statuses []Status) string {
 	quoted := make([]string, len(statuses))
 	for i, s := range statuses {
@@ -55,7 +55,7 @@ type ListReadyParams struct {
 // pickable right now.
 //
 // A thing is returned iff its own effective_status is `ready` — i.e. it is
-// actionable (status in {planned,active}), carries an outcome (evidence with no
+// actionable (status planned), carries an outcome (evidence with no
 // outcome is excluded structurally), and is held open by nothing:
 //   - no not-done `blocks` predecessor (transitive), AND
 //   - no open `child_of` child — unfinished decomposition is not pickable;
@@ -70,8 +70,8 @@ type ListReadyParams struct {
 // model, which surfaced the plan and hid the children.
 //
 // Comments and answered questions, both at status=done, never appear
-// because done is not actionable. Unanswered questions appear once planned/
-// active (they carry the "answer recorded" outcome).
+// because done is not actionable. Unanswered questions appear once planned
+// (they carry the "answer recorded" outcome).
 //
 // `--scope` restricts the result to descendants of scopeID (excluding scopeID
 // itself). `project` is the orthogonal axis: a non-empty list confines the
@@ -150,7 +150,7 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		    HAVING SUM(CASE WHEN c.status NOT IN (` + terminalStatusSQL + `) THEN 1 ELSE 0 END) = 0
 		  ),
 		  -- Things whose own effective_status is 'ready'. Mirrors
-		  -- deriveEffectiveStatus: actionable (planned,active), with an outcome
+		  -- deriveEffectiveStatus: actionable (planned), with an outcome
 		  -- (evidence is excluded structurally), not blocked, no open child, not
 		  -- a done-eligible container. observed/submitted aren't actionable, so
 		  -- they never qualify.
@@ -198,8 +198,11 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	var candidates []ReadyCandidate
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
 		candidates = append(candidates, ReadyCandidate{
-			Thing:    scanThing(stmt),
-			Unblocks: int(stmt.ColumnInt64(12)),
+			Thing: scanThing(stmt),
+			// The unblocks COALESCE column is appended after the thing columns, so
+			// its index is the thing-column count — derived from thingColumns so it
+			// tracks any column added there rather than a literal that silently drifts.
+			Unblocks: int(stmt.ColumnInt64(len(ColumnKeys()))),
 		})
 		return nil
 	}, args...)

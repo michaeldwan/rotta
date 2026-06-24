@@ -79,10 +79,16 @@ var intCols = map[string]bool{
 }
 
 // omitEmptyCols are NOT NULL TEXT columns (DEFAULT ”) omitted from the wire
-// when empty, keeping common rows compact. Keyed "table.column". Currently empty:
-// no synced table needs this treatment, but encodeRow/decodeValue still honor it
-// so a future column can opt in here without other changes.
-var omitEmptyCols = map[string]bool{}
+// when empty, keeping common rows compact. Keyed "table.column". The per-write
+// identity columns default to ” (host/session unknown on legacy or human-shaped
+// rows), so omitting them keeps the common row small without losing information —
+// an absent column re-defaults to ” on import.
+var omitEmptyCols = map[string]bool{
+	"things.created_host":    true,
+	"things.updated_host":    true,
+	"things.created_session": true,
+	"things.updated_session": true,
+}
 
 // timestampCols are epoch-ms columns rendered as ISO ms strings. Matched by bare
 // column name because the convention holds across every table.

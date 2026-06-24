@@ -105,13 +105,17 @@ func CreateComment(conn *sqlite.Conn, p CreateCommentParams, targetIDs []string)
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
 	c := Comment{
-		ID:         id.New(),
-		Title:      p.Title,
-		Body:       p.Body,
-		Scope:      scope,
+		ID:    id.New(),
+		Title: p.Title,
+		Body:  p.Body,
+		Scope: scope,
+		// created_by/session are stamped from provenance, the same source the
+		// things identity columns use — a comment records who/which-run wrote it
+		// directly, not via the caller's property bag (which no longer carries
+		// them; provenance.Detect stopped double-recording them as properties).
 		CreatedAt:  FormatMS(nowMs),
-		CreatedBy:  propStringRaw(p.Properties, "created_by"),
-		Session:    propStringRaw(p.Properties, "session"),
+		CreatedBy:  actor,
+		Session:    provenance.CurrentSession(),
 		UpdatedAt:  FormatMS(nowMs),
 		UpdatedBy:  actor,
 		FromStatus: p.FromStatus,
@@ -187,19 +191,4 @@ func GetAncestorComments(conn *sqlite.Conn, thingID string) ([]Comment, error) {
 		return nil, fmt.Errorf("get ancestor comments: %w", err)
 	}
 	return comments, nil
-}
-
-// propStringRaw reads a string-valued JSON property from a create payload's
-// property bag, returning "" when absent or not a JSON string. Used to lift the
-// stamped provenance (created_by, session) into the comment's typed columns.
-func propStringRaw(props map[string]json.RawMessage, key string) string {
-	raw, ok := props[key]
-	if !ok {
-		return ""
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return ""
-	}
-	return s
 }

@@ -54,7 +54,6 @@ func TestDetectInGitRepo(t *testing.T) {
 		"git_remote": "git@github.com:alice/repo.git",
 		"git_dir":    "/home/alice/work/.git",
 		"worktree":   "/home/alice/work",
-		"created_by": "alice",
 	}
 	for k, v := range want {
 		raw, ok := got[k]
@@ -65,6 +64,10 @@ func TestDetectInGitRepo(t *testing.T) {
 	}
 	_, ok := got["agent"]
 	assert.False(t, ok, "agent should be absent when no AI env set; got %s", got["agent"])
+	// created_by and session are first-class columns now (stamped in createThing),
+	// not properties — Detect must not double-record them in the bag.
+	_, ok = got["created_by"]
+	assert.False(t, ok, "created_by should not be a property; it is a column")
 }
 
 func TestDetectNotInGitRepo(t *testing.T) {
@@ -79,7 +82,6 @@ func TestDetectNotInGitRepo(t *testing.T) {
 		assert.False(t, ok, "expected %q absent outside git repo, got %s", k, got[k])
 	}
 	assert.Equal(t, "/tmp", decodeString(t, got["cwd"]), "cwd")
-	assert.Equal(t, "bob", decodeString(t, got["created_by"]), "created_by")
 }
 
 func TestActorPriorityThingsActor(t *testing.T) {
@@ -88,8 +90,7 @@ func TestActorPriorityThingsActor(t *testing.T) {
 		"AI_AGENT":     "claude",
 		"USER":         "alice",
 	}}
-	got := Detect(s.build())
-	assert.Equal(t, "explicit", decodeString(t, got["created_by"]), "created_by")
+	assert.Equal(t, "explicit", Actor(s.build()), "Actor (THINGS_ACTOR wins)")
 }
 
 func TestActorPriorityAIAgent(t *testing.T) {
@@ -97,14 +98,12 @@ func TestActorPriorityAIAgent(t *testing.T) {
 		"AI_AGENT": "claude-code_2-1-140_agent",
 		"USER":     "alice",
 	}}
-	got := Detect(s.build())
-	assert.Equal(t, "claude-code_2-1-140_agent", decodeString(t, got["created_by"]), "created_by")
+	assert.Equal(t, "claude-code_2-1-140_agent", Actor(s.build()), "Actor (AI_AGENT over USER)")
 }
 
 func TestActorFallbackUnknown(t *testing.T) {
 	s := stubEnv{env: map[string]string{}}
-	got := Detect(s.build())
-	assert.Equal(t, "unknown", decodeString(t, got["created_by"]), "created_by")
+	assert.Equal(t, "unknown", Actor(s.build()), "Actor fallback")
 }
 
 func TestAgentDetectionClaudeCode(t *testing.T) {
@@ -159,13 +158,28 @@ func TestSessionAbsentWhenNoSignal(t *testing.T) {
 	assert.False(t, ok, "session property should be absent when no signal")
 }
 
-func TestDetectIncludesSession(t *testing.T) {
+// TestDetectOmitsSessionProperty proves session no longer rides in the property
+// bag even when present — it is stamped as a column (created_session/
+// updated_session) in createThing, so Detect must not double-record it.
+func TestDetectOmitsSessionProperty(t *testing.T) {
 	s := stubEnv{env: map[string]string{
 		"USER":                   "alice",
 		"CLAUDE_CODE_SESSION_ID": "abcdef0123456789",
 	}}
 	got := Detect(s.build())
-	assert.Equal(t, "abcdef01", decodeString(t, got["session"]), "session")
+	_, ok := got["session"]
+	assert.False(t, ok, "session should not be a property; it is a column")
+}
+
+// TestHostPrecedence covers Host: the THINGS_HOST override wins over os.Hostname,
+// and an absent override falls back to the real hostname (non-empty on any host
+// the test runs on).
+func TestHostPrecedence(t *testing.T) {
+	s := stubEnv{env: map[string]string{"THINGS_HOST": "lab"}}
+	assert.Equal(t, "lab", Host(s.build()), "THINGS_HOST override")
+
+	bare := stubEnv{env: map[string]string{}}
+	assert.NotEmpty(t, Host(bare.build()), "falls back to os.Hostname")
 }
 
 func TestSessionShorterThanEightPreserved(t *testing.T) {

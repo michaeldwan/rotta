@@ -105,7 +105,8 @@ func (s *State) Save(dir string) error {
 }
 
 // NewActorID generates a fresh per-install id. Stable for the life of the
-// install, used as the LWW tiebreaker in merge.
+// install, it identifies the origin in the sync commit message. It is NOT the
+// LWW tiebreak — the merge tiebreaks on the row's updated_host (see merge.go).
 func NewActorID() string {
 	return id.New()
 }

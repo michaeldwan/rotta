@@ -59,7 +59,12 @@ func (c *PrimeCmd) Run() error {
 	fmt.Printf("  cwd:        %s\n", strOrDash(props["cwd"]))
 	fmt.Printf("  git_remote: %s\n", strOrDash(props["git_remote"]))
 	fmt.Printf("  worktree:   %s\n", strOrDash(props["worktree"]))
-	fmt.Printf("  actor:      %s\n", strOrDash(props["created_by"]))
+	// actor/host/session are first-class identity columns now (stamped per write),
+	// not properties, so read them from provenance directly. host always resolves
+	// (os.Hostname fallback); session is blank for a human-shaped write.
+	fmt.Printf("  actor:      %s\n", orDash(provenance.CurrentActor()))
+	fmt.Printf("  host:       %s\n", orDash(provenance.CurrentHost()))
+	fmt.Printf("  session:    %s\n", orDash(provenance.CurrentSession()))
 	return nil
 }
 
@@ -104,6 +109,16 @@ func strOrDash(raw json.RawMessage) string {
 	}
 	var s string
 	if err := json.Unmarshal(raw, &s); err != nil || s == "" {
+		return "-"
+	}
+	return s
+}
+
+// orDash renders a plain string, or "-" when it is empty. The string twin of
+// strOrDash, for provenance values read directly (actor/host/session) rather than
+// from the property bag.
+func orDash(s string) string {
+	if s == "" {
 		return "-"
 	}
 	return s

@@ -19,7 +19,7 @@ This document is the design. The execution plan lives in `things` as a `type=wor
 - Per-install config (`config.toml`) pointing at a user-chosen git remote/branch
 - Pluggable engine interface so v2 can swap transports without touching the rest
 - Row-level NDJSON merge engine for v1
-- `actor_id` per install + ms-precision `updated_at` + `updated_by`
+- `actor_id` per install (the sync-commit identity) + ms-precision `updated_at`; LWW tiebreaks on `updated_host` for `things`, `updated_by` for the rest (see the merge-rule section below)
 - Soft-delete columns on `edges` and `properties` (deletion is a sync correctness requirement)
 - Cross-version handling keyed on the DB's `PRAGMA user_version`: an older remote is forward-migrated on pull, a newer one is refused (an early design used a `meta` table for the version; the squash dropped it — the version is now sourced directly from `user_version`)
 
@@ -35,7 +35,7 @@ This document is the design. The execution plan lives in `things` as a `type=wor
 - 3-way body merge (ARCHITECTURE.md spec; v1 uses row-level LWW on the whole `things` row, including body).
 - Trash feature (restore deleted edges/properties; soft-delete makes this possible later).
 - Worker/HTTP transport as an alternative engine implementation.
-- HLC or vector clocks (only if LWW with `(updated_at, actor_id)` tiebreak proves insufficient).
+- HLC or vector clocks (only if LWW with the `(updated_at, updated_host)` tiebreak proves insufficient).
 - Compaction of soft-deleted rows.
 - Structured query options direction for `internal/db` helpers (trigger is real query complexity, not deletion).
 
@@ -150,9 +150,9 @@ The DB schema does not store actor_id. The sync layer reads it from `sync-state.
 
 All conflict resolution happens in `Merge()` inside the consumer/db layer. Engines never resolve conflicts — they only produce snapshots.
 
-**`things` rows** — tombstone-aware LWW, same rule as `properties`. The effective timestamp is `MAX(updated_at, COALESCE(deleted_at, 0))`; the whole row replaces, body included. A `things delete <id>` sets `deleted_at`, so a delete competes with a concurrent edit on the same clock and an absent row never resurrects a delete. 3-way body merge is deferred until simultaneous body edits actually bite.
+**`things` rows** — tombstone-aware LWW on `(updated_at, updated_host)`. The effective timestamp is `MAX(updated_at, COALESCE(deleted_at, 0))`, with an equal-timestamp tie broken by the lexically-larger `updated_host` (the replica identity on a one-DB-per-machine fleet; rewriting only the display actor `updated_by` no longer flips the winner). The whole row replaces, body included. A `things delete <id>` sets `deleted_at`, so a delete competes with a concurrent edit on the same clock and an absent row never resurrects a delete. 3-way body merge is deferred until simultaneous body edits actually bite.
 
-**`properties`** — per-key LWW on `(updated_at, actor_id)`. Soft-delete via `deleted_at`. The effective LWW timestamp is `MAX(updated_at, COALESCE(deleted_at, 0))` — whichever event happened most recently determines the row's state. Re-setting a property after deletion is an upsert that clears `deleted_at`.
+**`properties`** — per-key LWW on `(updated_at, updated_by)` (these tables have no host column; `things` is the only one that tiebreaks on `updated_host`). Soft-delete via `deleted_at`. The effective LWW timestamp is `MAX(updated_at, COALESCE(deleted_at, 0))` — whichever event happened most recently determines the row's state. Re-setting a property after deletion is an upsert that clears `deleted_at`.
 
 **`edges`** — additive insert, soft-delete LWW. If either side has an edge, the merged result has it. If either side has a tombstoned edge (`deleted_at IS NOT NULL`), the LWW comparison decides whether the most recent event was a link or unlink. Re-linking after unlink is an upsert that clears `deleted_at`.
 
@@ -175,7 +175,7 @@ Every NDJSON file is sorted by its table's primary key. `meta.json` carries only
 
 No separate tombstones file — `deleted_at` is a column in `properties.ndjson`, `edges.ndjson`, `facets.ndjson`, and `comments.ndjson`.
 
-Every synced table merges by last-writer-wins. `facets.ndjson` follows the same LWW rule as properties/edges (max(updated_at, deleted_at), actor tiebreak). Pre-v3 snapshots are missing `facets.ndjson`; the engine tolerates them by treating the data as empty for that pull.
+Every synced table merges by last-writer-wins. `facets.ndjson` follows the same LWW rule as properties/edges (max(updated_at, deleted_at), `updated_by` tiebreak). Pre-v3 snapshots are missing `facets.ndjson`; the engine tolerates them by treating the data as empty for that pull.
 
 ### Determinism rules
 
@@ -306,7 +306,7 @@ These can be answered during implementation; flagging them so they don't get los
 
 4. **Error message for "your binary is too old."** Schema-version mismatch needs an actionable error: which version is remote, which is local, what to do. Probably "upgrade `things` to a version supporting schema vN; your version supports vM."
 
-5. **`actor_id` for legacy data.** Existing rows have no `updated_by`. Migration backfills with `'legacy'` as a sentinel. Sync merge treats `'legacy'` as oldest for tiebreaks. Confirm this doesn't cause silently-wrong merges in edge cases.
+5. **Tiebreak column for legacy data.** Existing rows have no `updated_by`/`updated_host`. Migration backfills with `'legacy'` as a sentinel. Sync merge treats `'legacy'` as oldest for tiebreaks. Confirm this doesn't cause silently-wrong merges in edge cases.
 
 6. **Sync command output.** Probably JSON to stdout summarizing what happened (rows pulled, rows pushed, conflicts, time taken). Human-readable to stderr when isatty. Same convention as the rest of the CLI.
 
@@ -316,7 +316,7 @@ Explicit so future readers know what was considered and rejected for v1:
 
 - **Filters / multi-backend / firewall.** The full ARCHITECTURE.md sync vision. v1 has one backend, one bucket, no slicing. Adding it is a future plan tied to the friends/sharing milestone.
 - **3-way body merge.** Row-level LWW on the whole `things` row in v1. Bodies that get simultaneously edited will lose one side's changes. Acceptable for single-user-multi-machine until it bites.
-- **HLC / vector clocks.** `(updated_at, actor_id)` tiebreak is enough for the target use case. Adding HLC adds clock-discipline and write-path complexity for a problem we don't have.
+- **HLC / vector clocks.** The `(updated_at, updated_host)` tiebreak is enough for the target use case. Adding HLC adds clock-discipline and write-path complexity for a problem we don't have.
 - **Tombstones table.** Soft-delete columns on the live tables instead. Simpler, one-place state, no separate audit story — and there is no separate audit table at all; transition narration lives in tagged comments.
 - **Auto-sync in v1.** Filed as fast-follow. Explicit `things sync` first; verify the engine is sound under real use; then ship the trigger.
 - **Trash feature.** Soft-delete makes restore-from-deleted possible in principle, but no API surface for it in v1. Filed as an idea.

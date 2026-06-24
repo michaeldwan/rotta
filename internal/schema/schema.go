@@ -263,7 +263,18 @@ func thingProperties() map[string]any {
 		"priority":         prioritySchema(),
 		"created_at":       strSchema(),
 		"updated_at":       strSchema(),
+		"created_by":       strSchema(),
 		"updated_by":       strSchema(),
+		"created_host":     strSchema(),
+		"updated_host":     strSchema(),
+		"created_session":  strSchema(),
+		"updated_session":  strSchema(),
+		// created_identity/updated_identity are the composite `actor@host · session`
+		// glance render db.scanThing derives from the twins above (FormatIdentity).
+		// Carried on every output Thing so the web forest can show who last touched
+		// an active row.
+		"created_identity": strSchema(),
+		"updated_identity": strSchema(),
 		"properties":       map[string]any{"type": "object"},
 		"edges":            edgesField(),
 	}
