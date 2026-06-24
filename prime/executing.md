@@ -38,7 +38,7 @@ Run `things show <id> --fields all`.
 
 ## Drive loop (plan)
 
-Repeat until `things ready --scope <plan-id>` returns no leaves:
+Repeat until `things ready <plan-id>` returns no leaves:
 
 1. **Take the top ready leaf.** Do NOT pre-order the leaves yourself — `ready`
    honors the `blocks` edges, so a blocked leaf stays hidden until its blocker

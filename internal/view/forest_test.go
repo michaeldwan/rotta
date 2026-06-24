@@ -24,6 +24,12 @@ func childOf(t *testing.T, conn *sqlite.Conn, childID, parentID string) {
 	require.NoError(t, err)
 }
 
+func blocks(t *testing.T, conn *sqlite.Conn, blockerID, targetID string) {
+	t.Helper()
+	_, err := db.CreateEdge(conn, blockerID, targetID, db.CreateEdgeParams{Type: db.EdgeTypeBlocks})
+	require.NoError(t, err)
+}
+
 func TestForestNests(t *testing.T) {
 	conn := testConn(t)
 
@@ -123,6 +129,166 @@ func TestForestDerivesEffectiveStatus(t *testing.T) {
 	require.Len(t, forest, 1)
 	assert.Equal(t, db.EffectiveStatusActive, forest[0].Thing.EffectiveStatus,
 		"an active root mirrors to effective_status active")
+}
+
+func childTitles(node *ForestNode) []string {
+	out := make([]string, len(node.Children))
+	for i, c := range node.Children {
+		out[i] = c.Thing.Title
+	}
+	return out
+}
+
+func TestForestSortBuckets(t *testing.T) {
+	conn := testConn(t)
+
+	// active sorts above planned, which sorts above everything else (here
+	// observed). Created in scrambled order so the bucket sort — not creation
+	// order — is what orders them.
+	plan := mkThing(t, conn, db.CreateParams{Title: "plan"})
+	observed := mkThing(t, conn, db.CreateParams{Title: "observed", Status: db.StatusObserved})
+	active := mkThing(t, conn, db.CreateParams{Title: "active", Status: db.StatusActive, Outcome: "doing"})
+	planned := mkThing(t, conn, db.CreateParams{Title: "planned", Status: db.StatusPlanned, Outcome: "pick"})
+	for _, c := range []db.Thing{observed, active, planned} {
+		childOf(t, conn, c.ID, plan.ID)
+	}
+
+	node, err := Subtree(conn, plan, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"active", "planned", "observed"}, childTitles(node),
+		"active > planned > other, regardless of creation order")
+}
+
+func TestForestSortPlanFloatsByActiveDescendant(t *testing.T) {
+	conn := testConn(t)
+
+	// A plan whose own status is unremarkable (observed) but which contains a
+	// deeply nested active task must float above a standalone planned thing:
+	// subtree-max ranks the plan by its hottest descendant, and the subtree comes
+	// with it intact.
+	//   root
+	//   ├── plan (observed) → mid (observed) → task (active)
+	//   └── solo (planned)
+	root := mkThing(t, conn, db.CreateParams{Title: "root"})
+	plan := mkThing(t, conn, db.CreateParams{Title: "plan", Status: db.StatusObserved})
+	mid := mkThing(t, conn, db.CreateParams{Title: "mid", Status: db.StatusObserved})
+	task := mkThing(t, conn, db.CreateParams{Title: "task", Status: db.StatusActive, Outcome: "doing"})
+	solo := mkThing(t, conn, db.CreateParams{Title: "solo", Status: db.StatusPlanned, Outcome: "pick"})
+	childOf(t, conn, plan.ID, root.ID)
+	childOf(t, conn, mid.ID, plan.ID)
+	childOf(t, conn, task.ID, mid.ID)
+	childOf(t, conn, solo.ID, root.ID)
+
+	node, err := Subtree(conn, root, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"plan", "solo"}, childTitles(node),
+		"the plan floats above the standalone planned thing via its active descendant")
+	require.Len(t, node.Children[0].Children, 1, "the plan's subtree comes with it")
+	assert.Equal(t, "mid", node.Children[0].Children[0].Thing.Title)
+}
+
+func TestForestSortPriorityTiebreakWithinBucket(t *testing.T) {
+	conn := testConn(t)
+
+	// Within one actionability bucket (both planned), priority descending breaks
+	// the tie: 1 sorts above -1.
+	hiP, loP := 1, -1
+	plan := mkThing(t, conn, db.CreateParams{Title: "plan"})
+	lo := mkThing(t, conn, db.CreateParams{Title: "lo", Status: db.StatusPlanned, Outcome: "x", Priority: &loP})
+	hi := mkThing(t, conn, db.CreateParams{Title: "hi", Status: db.StatusPlanned, Outcome: "y", Priority: &hiP})
+	childOf(t, conn, lo.ID, plan.ID)
+	childOf(t, conn, hi.ID, plan.ID)
+
+	node, err := Subtree(conn, plan, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"hi", "lo"}, childTitles(node),
+		"higher priority sorts first within a bucket")
+}
+
+func TestActionabilityRank(t *testing.T) {
+	// Pin every status to its bucket. The loop is over db.ValidStatuses(), so a
+	// new status added to db (and absent from want) fails this test rather than
+	// silently defaulting to rankOther. active is hottest; raw planned is the
+	// ready bucket (a planned thing reads as ready/blocked/done_eligible by
+	// effective status but ranks by raw status here); everything else orders below.
+	want := map[db.Status]int{
+		db.StatusActive:    rankActive,
+		db.StatusPlanned:   rankReady,
+		db.StatusObserved:  rankOther,
+		db.StatusSubmitted: rankOther,
+		db.StatusDone:      rankOther,
+		db.StatusCanceled:  rankOther,
+	}
+	for _, s := range db.ValidStatuses() {
+		status := db.Status(s)
+		bucket, ok := want[status]
+		require.Truef(t, ok, "status %q has no expected bucket — add it to want (and to "+
+			"actionabilityRank if it should rank above rankOther)", status)
+		assert.Equalf(t, bucket, actionabilityRank(db.Thing{Status: status}), "rank of status %q", status)
+	}
+	// A thing whose effective_status is ready joins the ready bucket even if its
+	// raw status is not planned (defensive; in practice ready implies planned or
+	// active, both already ranked above).
+	assert.Equal(t, rankReady,
+		actionabilityRank(db.Thing{Status: db.StatusSubmitted, EffectiveStatus: db.EffectiveStatusReady}),
+		"effective ready joins the ready bucket")
+}
+
+func TestSortForestNodesTiebreaks(t *testing.T) {
+	// With the actionability bucket tied (all subtreeRank 0), the tiebreak legs
+	// decide: priority descending, then created_at ascending, then id ascending.
+	mk := func(id string, priority int, createdAt string) *ForestNode {
+		return &ForestNode{Thing: db.Thing{ID: id, Priority: priority, CreatedAt: createdAt}}
+	}
+
+	// Priority dominates created_at/id.
+	byPriority := []*ForestNode{
+		mk("late-lo", -1, "2026-06-16T00:00:00Z"),
+		mk("early-hi", 1, "2026-06-15T00:00:00Z"),
+		mk("mid", 0, "2026-06-15T00:00:00Z"),
+	}
+	sortForestNodes(byPriority)
+	assert.Equal(t, []string{"early-hi", "mid", "late-lo"},
+		[]string{byPriority[0].Thing.ID, byPriority[1].Thing.ID, byPriority[2].Thing.ID},
+		"priority descending dominates the tiebreak")
+
+	// Same priority: created_at ascending, then id ascending for same created_at.
+	ts := "2026-06-15T00:00:00Z"
+	byTime := []*ForestNode{
+		mk("late", 0, "2026-06-16T00:00:00Z"),
+		mk("02bbb", 0, ts),
+		mk("01aaa", 0, ts),
+	}
+	sortForestNodes(byTime)
+	assert.Equal(t, []string{"01aaa", "02bbb", "late"},
+		[]string{byTime[0].Thing.ID, byTime[1].Thing.ID, byTime[2].Thing.ID},
+		"created_at ascending, then id ascending breaks the remaining tie")
+}
+
+func TestForestSortsChildrenRecursively(t *testing.T) {
+	conn := testConn(t)
+
+	// A nested plan whose own children have mixed statuses; the sort applies at
+	// every level of the tree, not just the root's immediate children.
+	root := mkThing(t, conn, db.CreateParams{Title: "root"})
+	nested := mkThing(t, conn, db.CreateParams{Title: "nested", Status: db.StatusPlanned, Outcome: "subplan"})
+	childOf(t, conn, nested.ID, root.ID)
+
+	blockedChild := mkThing(t, conn, db.CreateParams{Title: "blocked-child", Status: db.StatusPlanned, Outcome: "x"})
+	blocker := mkThing(t, conn, db.CreateParams{Title: "blocker", Status: db.StatusActive, Outcome: "block"})
+	readyChild := mkThing(t, conn, db.CreateParams{Title: "ready-child", Status: db.StatusActive, Outcome: "y"})
+
+	childOf(t, conn, blockedChild.ID, nested.ID)
+	childOf(t, conn, readyChild.ID, nested.ID)
+	blocks(t, conn, blocker.ID, blockedChild.ID)
+
+	node, err := Subtree(conn, root, 0)
+	require.NoError(t, err)
+	require.Len(t, node.Children, 1)
+	nestedChildren := node.Children[0].Children
+	require.Len(t, nestedChildren, 2)
+	assert.Equal(t, "ready-child", nestedChildren[0].Thing.Title)
+	assert.Equal(t, "blocked-child", nestedChildren[1].Thing.Title)
 }
 
 func TestForestScopeGatesAtRoot(t *testing.T) {

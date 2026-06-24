@@ -53,7 +53,7 @@ Two gates, and only two, are enforced by the tool: a non-empty **outcome** to le
 - `addresses` — motivation. Links the work that fixes something to the thing that motivated it.
 - `supersedes`, `duplicate_of`, `relates_to`, `contributes_to` — replacement, dedup, tangential links, and grouping toward a milestone or release.
 
-`ready` is the payoff. It's not a stored flag — it's a query for work that's `planned`, has no unfinished blocker, and has no open children. Narrow it to a workstream with `ready --scope <id>`. If `things ready` shows something, you can start it. Setting a thing `active` (picking it up) takes it out of `ready` — it's in-flight, not pickable — so a paused active thing is found via `list --filter '{"status":["active"]}'`, not `ready`.
+`ready` is the payoff. It's not a stored flag — it's a query for work that's `planned`, has no unfinished blocker, and has no open children. Bare `things ready` is the all-work frontier. Pass one or more positional targets — `things ready <id> [<id>...]` — to ask "what can I do now to get these done": ready returns the frontier of the targets' combined *completion closure* — each target plus its `child_of` descendants plus the unfinished `blocks` prerequisites that gate them (and those prerequisites' own decomposition), stopping at terminal nodes. So a blocker outside a target's child subtree still surfaces, which descendant-only scoping would miss. Multiple targets union their closures. If `things ready` shows something, you can start it. Setting a thing `active` (picking it up) takes it out of `ready` — it's in-flight, not pickable — so a paused active thing is found via `list --filter '{"status":["active"]}'`, not `ready`.
 
 ## Keeping the graph truthful
 

@@ -65,14 +65,16 @@ stdout '"title":"blocker"'
 ! stdout '"title":"done-parent"'
 ! stdout '"title":"blocked"'
 
-# Within scope=PLAN: the frontier is LIVE_GRAND, A, B, QUESTION (BLOCKER is not
-# under PLAN; BLOCKED is blocked; PLAN/MID have open children).
-things ready --scope $PLAN
+# Target=PLAN: the completion closure is the actionable frontier needed to finish
+# PLAN — LIVE_GRAND, A, B, QUESTION, and BLOCKER. BLOCKER lives outside PLAN's
+# subtree but blocks BLOCKED (a child of PLAN), so the closure pulls it in as the
+# first ready prerequisite. BLOCKED itself is blocked; PLAN/MID have open children.
+things ready $PLAN
 stdout '"title":"live-grand"'
 stdout '"title":"a"'
 stdout '"title":"b"'
 stdout '"title":"open-q"'
-! stdout '"title":"blocker"'
+stdout '"title":"blocker"'
 ! stdout '"title":"decided"'
 ! stdout '"title":"done-parent"'
 ! stdout '"title":"blocked"'
@@ -80,10 +82,10 @@ stdout '"title":"open-q"'
 ! stdout '"title":"plan"'
 
 # The QUESTION row reports its own effective_status (ready).
-things ready --scope $PLAN --fields id,title,effective_status
+things ready $PLAN --fields id,title,effective_status
 stdout '"title":"open-q","effective_status":"ready"'
 
 # Answering the question (status=done) drops it from ready.
 things update $QUESTION --body '{"status":"done"}' --message 'answered'
-things ready --scope $PLAN
+things ready $PLAN
 ! stdout '"title":"open-q"'

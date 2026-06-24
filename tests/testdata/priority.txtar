@@ -84,5 +84,5 @@ things tree $PLAN
 stdout '"title":"hi".*"title":"mid".*"title":"lo"'
 
 # ready surfaces the same leaves higher-priority first (NDJSON, one per line).
-things ready --scope $PLAN
+things ready $PLAN
 stdout '(?s)"title":"hi".*"title":"mid".*"title":"lo"'

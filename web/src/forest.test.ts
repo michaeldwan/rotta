@@ -101,39 +101,9 @@ describe("flattenForest", () => {
     expect(ids(forest, { ...noFilter, query: "closed" })).toEqual(["done"]); // shown under query
   });
 
-  it("sorts active before planned before terminal among roots", () => {
-    const forest: Forest = [
-      node(thing({ id: "plan", title: "P", status: "planned" })),
-      node(thing({ id: "act", title: "A", status: "active" })),
-      node(thing({ id: "done", title: "D", status: "done" })),
-    ];
-    expect(ids(forest, { ...noFilter, showAll: true })).toEqual(["act", "plan", "done"]);
-  });
-
-  it("breaks ties by priority, then created_at, then id", () => {
-    // All planned (same actionability bucket): priority is the signed-int column,
-    // higher sorts first (1 before 0 before -1); then created_at asc; then id asc.
-    const forest: Forest = [
-      node(thing({ id: "late", title: "z", priority: 1, created_at: "2026-06-19T02:00:00.000Z" })),
-      node(thing({ id: "early", title: "y", priority: 1, created_at: "2026-06-19T01:00:00.000Z" })),
-      node(thing({ id: "low", title: "x", priority: -1 })),
-      node(thing({ id: "normal", title: "w", priority: 0 })),
-    ];
-    // The two priority:1 first, by created_at (early before late); then priority:0;
-    // then priority:-1 last.
-    expect(ids(forest, { ...noFilter, showAll: true })).toEqual(["early", "late", "normal", "low"]);
-  });
-
-  it("breaks a same-priority same-created_at tie by id", () => {
-    // created_at is wall-clock ms, so two siblings can share it; id is the final
-    // total-order tiebreak, ascending — matching siblingOrderBy's trailing t.id.
-    const ts = "2026-06-19T01:00:00.000Z";
-    const forest: Forest = [
-      node(thing({ id: "02bbb", title: "b", priority: 0, created_at: ts })),
-      node(thing({ id: "01aaa", title: "a", priority: 0, created_at: ts })),
-    ];
-    expect(ids(forest, { ...noFilter, showAll: true })).toEqual(["01aaa", "02bbb"]);
-  });
+  // Sibling order is the server's job (view.Forest's subtree-max sort, tested in
+  // internal/view); flattenForest renders the order it receives, so the ordering
+  // cases live in the Go view tests, not here.
 
   it("rolls up N/M done over the whole subtree regardless of expand state", () => {
     const forest: Forest = [

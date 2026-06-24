@@ -14,9 +14,12 @@ missed goal into a faked one.
 THE LOOP. Given "do <plan-id>":
 
   until every child is landed (done) or blocked:
-    1. PICK NEXT — `things ready --scope <plan-id>` surfaces the actionable frontier:
-       leaves whose own effective_status is `ready`. Siblings list by priority then
-       creation order; you pick by context and judgment.
+    1. PICK NEXT — `things ready <plan-id>` surfaces the actionable frontier of the
+       plan's completion closure: leaves whose own effective_status is `ready`,
+       including any prerequisite blocker outside the plan's child subtree that gates
+       it. Pass several ids (`things ready a b c`) to drive toward all of them at once
+       — the union of their closures. Siblings list by priority then creation order;
+       you pick by context and judgment.
     2. PICKUP — claim it: `things update <id> --body '{"status":"active"}'`. This sets
        effective_status `active` and removes the thing from the `ready` frontier, so
        another session won't re-pick it; a paused active thing is found via

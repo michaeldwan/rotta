@@ -14,9 +14,9 @@ import (
 // boundary (list, ready, tree). The default — neither flag — resolves the
 // active project and filters to it. The flags are the two escape hatches.
 //
-// This is a distinct axis from ready's --scope: --project selects which scope
-// facet you are working in (a default filter on every query); --scope narrows
-// to a thing's descendants within that. They compose.
+// This is a distinct axis from ready's target args: --project selects which
+// scope facet you are working in (a default filter on every query); ready
+// targets narrow to a thing's completion closure within that. They compose.
 type projectFlags struct {
 	Project     string `help:"Filter to this project (scope facet) instead of the auto-resolved one. Accepts a git remote in any form or a canonical id." placeholder:"<id>"`
 	AllProjects bool   `help:"Do not filter by project — list across every project in the database." name:"all-projects"`

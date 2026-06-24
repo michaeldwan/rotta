@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -290,8 +289,9 @@ func (p *TreePanel) rebuild() {
 	if p.query != "" {
 		visible = p.computeVisibleMap(p.forest)
 	}
-	roots := sortNodes(p.forest)
-	for _, n := range roots {
+	// Siblings (and roots) arrive in view.Forest's canonical subtree-max order;
+	// the TUI renders that order rather than re-sorting.
+	for _, n := range p.forest {
 		// The default done/canceled filter applies to forest roots only: a
 		// terminal root (and its whole subtree) is hidden unless showAll is on or
 		// a find query is active. A shown root renders its entire subtree
@@ -373,16 +373,12 @@ func (p *TreePanel) appendNode(n *view.ForestNode, depth int, rootHidden bool, v
 		})
 	}
 
-	// Children appear only when the node itself is shown and expanded; sort
-	// them by subtree-max-actionability before recursing so the group's order
-	// holds at every level.
+	// Children appear only when the node itself is shown and expanded. Their
+	// order is view.Forest's canonical subtree-max sort, already applied — the
+	// TUI renders n.Children as-is rather than re-sorting.
 	childDepth := depth + 1
 	emitChildren := visible && expanded
-	children := n.Children
-	if emitChildren {
-		children = sortNodes(children)
-	}
-	for _, c := range children {
+	for _, c := range n.Children {
 		total++
 		if c.Thing.Status == db.StatusDone {
 			done++
@@ -421,62 +417,6 @@ var terminalStatuses = db.TerminalStatuses()
 // (done/canceled) by raw status or effective_status.
 func hiddenStatus(t db.Thing) bool {
 	return slices.Contains(terminalStatuses, string(t.Status)) || slices.Contains(terminalStatuses, string(t.EffectiveStatus))
-}
-
-// actionabilityRank ranks a thing for the tree-aware default sort: 0 active,
-// 1 planned/ready, 2 everything else. Lower floats to the top. The bucket keys
-// off raw status (active/planned) and the derived effective_status (ready),
-// since a planned thing with no open blocker reads as ready.
-func actionabilityRank(t db.Thing) int {
-	switch t.Status {
-	case db.StatusActive:
-		return 0
-	case db.StatusPlanned:
-		return 1
-	}
-	if t.EffectiveStatus == db.EffectiveStatusReady {
-		return 1
-	}
-	return 2
-}
-
-// cachedSubtreeRank returns the max actionability of a node's whole subtree,
-// expressed as the minimum actionabilityRank over the node and all its child_of
-// descendants. Results are memoized so sorting does not re-walk subtrees on
-// every comparison.
-func cachedSubtreeRank(n *view.ForestNode, memo map[*view.ForestNode]int) int {
-	if r, ok := memo[n]; ok {
-		return r
-	}
-	r := actionabilityRank(n.Thing)
-	for _, c := range n.Children {
-		r = min(r, cachedSubtreeRank(c, memo))
-	}
-	memo[n] = r
-	return r
-}
-
-// sortNodes returns a copy of nodes ordered by the tree-aware default sort:
-// subtree-max-actionability bucket, then priority desc, created_at asc, id asc.
-// The trailing id makes the order total (created_at is wall-clock ms, so
-// same-ms siblings would otherwise tie), matching siblingOrderBy. It returns a
-// new slice so the underlying forest order (and the rollup traversal, which
-// walks the original children) is left untouched.
-func sortNodes(nodes []*view.ForestNode) []*view.ForestNode {
-	out := make([]*view.ForestNode, len(nodes))
-	copy(out, nodes)
-	memo := make(map[*view.ForestNode]int)
-	slices.SortStableFunc(out, func(a, b *view.ForestNode) int {
-		return cmp.Or(
-			cmp.Compare(cachedSubtreeRank(a, memo), cachedSubtreeRank(b, memo)),
-			// Priority (the column) descending: higher = more important sorts
-			// first, matching ListRootThings' `ORDER BY t.priority DESC`.
-			cmp.Compare(b.Thing.Priority, a.Thing.Priority),
-			cmp.Compare(a.Thing.CreatedAt, b.Thing.CreatedAt),
-			cmp.Compare(a.Thing.ID, b.Thing.ID),
-		)
-	})
-	return out
 }
 
 // subtreeProgress counts a collapsed node's child_of descendants, how many are

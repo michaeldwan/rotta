@@ -177,7 +177,7 @@ func TestListReadyExcludesTombstoned(t *testing.T) {
 	_, err := DeleteThing(conn, drop.ID)
 	require.NoError(t, err)
 
-	ids := readyIDs(t, conn, "")
+	ids := readyIDs(t, conn)
 	assert.Contains(t, ids, keep.ID)
 	assert.NotContains(t, ids, drop.ID)
 }
@@ -192,11 +192,11 @@ func TestEffectiveStatusIgnoresTombstonedBlocker(t *testing.T) {
 	require.NoError(t, err)
 
 	// While the blocker is live, the target is not ready.
-	assert.NotContains(t, readyIDs(t, conn, ""), target.ID, "blocked while blocker live")
+	assert.NotContains(t, readyIDs(t, conn), target.ID, "blocked while blocker live")
 
 	_, err = DeleteThing(conn, blocker.ID)
 	require.NoError(t, err)
-	assert.Contains(t, readyIDs(t, conn, ""), target.ID, "tombstoned blocker no longer blocks")
+	assert.Contains(t, readyIDs(t, conn), target.ID, "tombstoned blocker no longer blocks")
 }
 
 func TestFacetDistributionExcludesTombstoned(t *testing.T) {

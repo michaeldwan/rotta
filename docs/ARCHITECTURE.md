@@ -55,10 +55,34 @@ is frozen to `work` (the column survives for a future drop; see WORKFLOW.md).
 `subtype` is a free-form reading aid with zero system behavior. `outcome` and
 `conditions` carry the spec that gates advancement and verification. `priority`
 is a signed-int column (`INTEGER NOT NULL DEFAULT 0`), validated to {-1, 0, 1}
-on write (1 = more important, 0 = normal, -1 = less); higher sorts first, so
-tree/ready order priority descending. Body is markdown. The
-`created_*`/`updated_*` identity twins are the per-write provenance — see the
-identity model below.
+on write (1 = more important, 0 = normal, -1 = less); higher sorts first.
+The forest surfaces — the CLI `tree`, the TUI, and the web SPA — share one
+sibling order, computed once in `view.Forest` and consumed verbatim by all
+three: subtree-max actionability (a node ranks by its most actionable
+descendant, so active sorts above planned/ready, which sorts above everything
+else, and a plan surfaces by the hottest work inside it), then priority
+descending, then created_at, then id. The `ready` command keeps the
+priority-descending order. Body is markdown. The `created_*`/`updated_*`
+identity twins are the per-write provenance — see the identity model below.
+
+Bare `things ready` is the all-work actionable frontier. With one or more
+positional target ids, `ready` instead returns the frontier of the targets'
+combined *completion closure* — the fixpoint of each target plus its transitive
+`child_of` descendants plus the transitive unfinished `blocks` predecessors that
+gate them (and those predecessors' own `child_of` decomposition), stopping at
+terminal nodes and walking only `child_of` and `blocks`. It answers "what can I
+do now to get these done," so it pulls in a prerequisite blocker outside a
+target's child subtree — distinct from descendant-only scoping. Multiple targets
+union their closures; the closure decides membership, after which the same
+eligibility predicate and ordering select the frontier (`internal/db/ready.go`).
+
+The project boundary is orthogonal and still filters the frontier, so a closure
+that reaches a prerequisite in another project drops it from the result. Whenever
+the boundary drops a ready closure member — an empty frontier, or a partial one
+that would otherwise read as the whole story — `ready` prints a stderr note
+pointing at `--all-projects` rather than letting the result mislead. The count is
+the size difference between the all-projects and bounded closure frontiers
+(`cmd/things/ready.go`).
 
 ### `properties`
 

@@ -54,7 +54,7 @@ repeat. It engages you only when it has to — a blocker outside the plan, an
 ambiguous spec, or a condition only a human can sign off (taste, approval).
 
 ```console
-$ things ready --scope 01ktya2nqm0
+$ things ready 01ktya2nqm0
 {"id":"01ktya2nrb","title":"Schema + migration","effective_status":"ready","unblocks":1}
 
 $ things update 01ktya2nrb --body '{"status":"active"}'      # claim it

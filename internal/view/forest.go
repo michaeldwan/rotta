@@ -1,7 +1,9 @@
 package view
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 
 	"zombiezen.com/go/sqlite"
 
@@ -15,6 +17,12 @@ import (
 type ForestNode struct {
 	Thing    db.Thing      `json:"thing"`
 	Children []*ForestNode `json:"children,omitempty"`
+
+	// subtreeRank is the node's actionability bucket folded with its whole
+	// subtree (the min over the node and all loaded descendants), computed once
+	// during the bottom-up build and used by sortForestNodes. Unexported: an
+	// internal sort key, not part of the wire shape.
+	subtreeRank int
 }
 
 // Forest composes the whole project forest — every root and its child_of subtree
@@ -38,6 +46,7 @@ func Forest(conn *sqlite.Conn, scopes []string) ([]*ForestNode, error) {
 		}
 		out[i] = node
 	}
+	sortForestNodes(out)
 	return out, nil
 }
 
@@ -45,6 +54,13 @@ func Forest(conn *sqlite.Conn, scopes []string) ([]*ForestNode, error) {
 // status from its loaded edges, returning the node with its descendant tree.
 // Forest calls it per root; the CLI tree calls it on its single requested root so
 // the assembly lives in one place.
+//
+// Siblings at every level — and the roots themselves — are sorted by
+// subtree-max actionability (a node ranks by its most actionable descendant, so
+// a plan surfaces by the hottest work inside it), then by the same
+// priority-descending, created_at, id tie-break the db sibling order uses. This
+// is the single sibling order for every forest surface: the CLI tree, the TUI,
+// and the web SPA all consume it, so they cannot drift.
 //
 // maxDepth caps how far the walk descends (and how far it queries children): the
 // root is depth 0, so maxDepth 1 stops after the root's direct children; 0 means
@@ -61,7 +77,9 @@ func Subtree(conn *sqlite.Conn, root db.Thing, maxDepth int) (*ForestNode, error
 func subtree(conn *sqlite.Conn, t db.Thing, depth, maxDepth int) (*ForestNode, error) {
 	t.EffectiveStatus = db.DeriveEffectiveStatusFromEdges(t)
 	node := &ForestNode{Thing: t}
+	rank := actionabilityRank(t)
 	if maxDepth > 0 && depth >= maxDepth {
+		node.subtreeRank = rank
 		return node, nil
 	}
 	children, err := db.GetChildren(conn, t.ID)
@@ -74,6 +92,54 @@ func subtree(conn *sqlite.Conn, t db.Thing, depth, maxDepth int) (*ForestNode, e
 			return nil, err
 		}
 		node.Children = append(node.Children, child)
+		rank = min(rank, child.subtreeRank)
 	}
+	node.subtreeRank = rank
+	sortForestNodes(node.Children)
 	return node, nil
+}
+
+// actionability buckets for the sibling sort; lower surfaces earlier. active is
+// the hottest, then planned/ready, then everything else. The buckets key off raw
+// status (active/planned) and the derived effective_status (a planned thing with
+// no open blocker reads as ready). rankOther is a deliberate single bucket:
+// blocked, submitted, observed, done, and canceled all order below actionable
+// work and separate only by the priority/created_at/id tiebreak. The set of
+// statuses mapped here is pinned by TestActionabilityRank, so a new status that
+// silently fell into rankOther is caught.
+const (
+	rankActive = iota
+	rankReady
+	rankOther
+)
+
+func actionabilityRank(t db.Thing) int {
+	switch t.Status {
+	case db.StatusActive:
+		return rankActive
+	case db.StatusPlanned:
+		return rankReady
+	}
+	if t.EffectiveStatus == db.EffectiveStatusReady {
+		return rankReady
+	}
+	return rankOther
+}
+
+// sortForestNodes orders siblings by subtree-max actionability — a node ranks by
+// its most actionable descendant (the min over the node and its subtree, folded
+// in during the build), so a plan surfaces by the hottest work inside it even if
+// the plan's own status is unremarkable. Ties fall back to the db sibling order:
+// priority descending, then created_at ascending, then id ascending for a total
+// order. This is the one sibling order every forest surface consumes.
+func sortForestNodes(nodes []*ForestNode) {
+	slices.SortFunc(nodes, func(a, b *ForestNode) int {
+		return cmp.Or(
+			cmp.Compare(a.subtreeRank, b.subtreeRank),
+			// Priority is higher-first, so invert the comparison.
+			cmp.Compare(b.Thing.Priority, a.Thing.Priority),
+			cmp.Compare(a.Thing.CreatedAt, b.Thing.CreatedAt),
+			cmp.Compare(a.Thing.ID, b.Thing.ID),
+		)
+	})
 }

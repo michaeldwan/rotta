@@ -285,73 +285,22 @@ func rowIDs(p TreePanel) []string {
 	return ids
 }
 
-func TestTreeSortBuckets(t *testing.T) {
-	// active sorts above planned, which sorts above everything else (here:
-	// observed). Source order is deliberately scrambled.
-	forest := []*view.ForestNode{
-		withStatus(mkNode("obs", "Obs"), "observed"),
-		withStatus(mkNode("act", "Act"), "active"),
-		withStatus(mkNode("pln", "Pln"), "planned"),
-	}
-	p := newTree(t, forest)
-	assert.Equal(t, []string{"act", "pln", "obs"}, rowIDs(p), "active > planned > other")
-}
-
-func TestTreeSortReadyJoinsPlannedBucket(t *testing.T) {
-	// A thing whose effective_status is "ready" sits in the planned/ready
-	// bucket even when its raw status isn't planned.
-	ready := withStatus(mkNode("rdy", "Ready"), "submitted") // raw status is "other"
-	ready.Thing.EffectiveStatus = db.EffectiveStatusReady
-	forest := []*view.ForestNode{
-		withStatus(mkNode("obs", "Obs"), "observed"),
-		ready,
-	}
-	p := newTree(t, forest)
-	assert.Equal(t, []string{"rdy", "obs"}, rowIDs(p), "ready floats above observed")
-}
-
-func TestTreeSortPlanFloatsByActiveChild(t *testing.T) {
-	// A plan whose only actionable signal is a deeply nested active task must
-	// float above a standalone planned thing — and keep its children intact
-	// (no flattening): the plan row leads, its subtree follows.
-	deepActive := withStatus(mkNode("task", "Task"), "active")
+func TestTreeRendersForestOrderWithSubtreeIntact(t *testing.T) {
+	// Sibling ordering is view.Forest's job (subtree-max actionability); the TUI
+	// renders the order it is given. This pins that the TUI does not reorder and
+	// flattens depth-first — a parent row leads, then its subtree, before the
+	// next sibling.
+	task := withStatus(mkNode("task", "Task"), "active")
 	mid := withStatus(mkNode("mid", "Mid"), "observed")
-	mid.Children = []*view.ForestNode{deepActive}
+	mid.Children = []*view.ForestNode{task}
 	plan := withStatus(mkNode("plan", "Plan"), "observed")
 	plan.Children = []*view.ForestNode{mid}
+	solo := withStatus(mkNode("solo", "Solo"), "planned")
 
-	forest := []*view.ForestNode{
-		withStatus(mkNode("solo", "Solo"), "planned"),
-		plan,
-	}
-	p := newTree(t, forest)
-	// Plan's subtree (rank 0 from the active grandchild) outranks the planned
-	// solo (rank 1), so the whole group leads.
+	// Forest already in canonical order (plan ahead of solo).
+	p := newTree(t, []*view.ForestNode{plan, solo})
 	assert.Equal(t, []string{"plan", "mid", "task", "solo"}, rowIDs(p),
-		"plan floats with children intact, ahead of the standalone planned thing")
-}
-
-func TestTreeSortSiblingsWithinBucket(t *testing.T) {
-	// Within the same actionability bucket, priority desc breaks ties. Both
-	// children are planned (same bucket).
-	hi := withStatus(mkNode("hi", "Hi"), "planned")
-	hi.Thing.Priority = 1
-	lo := withStatus(mkNode("lo", "Lo"), "planned")
-	lo.Thing.Priority = -1
-	forest := []*view.ForestNode{lo, hi}
-	p := newTree(t, forest)
-	assert.Equal(t, []string{"hi", "lo"}, rowIDs(p), "higher priority sorts first within bucket")
-}
-
-func TestTreeSortCreatedAtTiebreak(t *testing.T) {
-	// Same bucket, same priority: created_at asc is the final tiebreak.
-	late := withStatus(mkNode("late", "Late"), "planned")
-	late.Thing.CreatedAt = "2026-06-16T00:00:00Z"
-	early := withStatus(mkNode("early", "Early"), "planned")
-	early.Thing.CreatedAt = "2026-06-15T00:00:00Z"
-	forest := []*view.ForestNode{late, early}
-	p := newTree(t, forest)
-	assert.Equal(t, []string{"early", "late"}, rowIDs(p), "created_at asc breaks the final tie")
+		"TUI renders the given order, parent then subtree, without re-sorting")
 }
 
 func TestTreeDefaultHidesTerminalEffectiveStatus(t *testing.T) {

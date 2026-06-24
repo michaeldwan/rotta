@@ -48,9 +48,13 @@ there.
      delivered — if everything can be green while the value is still missing, you're testing
      the wrong things.
 
-4. WIRE ORDER WITH EDGES. Siblings list by priority then creation order — display only,
-   and `things ready` does not gate on it. Execution order lives in `blocks` edges: if
-   leaf B cannot start until A lands, that is a `blocks` edge A→B.
+4. WIRE ORDER WITH EDGES. In `tree`, the TUI, and the web UI, siblings share one
+   sort: subtree-max actionability (a node ranks by its most actionable
+   descendant — active over planned/ready over everything else, so a plan
+   surfaces by the hottest work inside it), then priority descending, then
+   creation order. This is display only — `things ready` does not gate on it.
+   Execution order lives in
+   `blocks` edges: if leaf B cannot start until A lands, that is a `blocks` edge A→B.
    Decomposition is `child_of` leaf→plan. Motivation→implementation is `addresses`
    (plan→issue). Fast-follows and deferred ideas are filed as real things with
    `blocks`/`relates_to` edges — never titles copied into prose, which rot under rename.

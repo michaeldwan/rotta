@@ -43,11 +43,12 @@ type ReadyCandidate struct {
 }
 
 // ListReadyParams holds the optional filter inputs for ListReady.
-// ScopeID, when non-empty, restricts results to descendants of that thing.
-// Projects, when non-empty, confines the frontier to things whose scope facet
-// contains one of the listed values (the query-time project boundary).
+// Targets, when non-empty, restricts results to the completion closure of the
+// named target roots (their combined actionable frontier). Projects, when
+// non-empty, confines the frontier to things whose scope facet contains one of
+// the listed values (the query-time project boundary).
 type ListReadyParams struct {
-	ScopeID  string   `json:"scope_id,omitempty"`
+	Targets  []string `json:"targets,omitempty"`
 	Projects []string `json:"projects,omitempty"`
 }
 
@@ -73,10 +74,11 @@ type ListReadyParams struct {
 // because done is not actionable. Unanswered questions appear once planned
 // (they carry the "answer recorded" outcome).
 //
-// `--scope` restricts the result to descendants of scopeID (excluding scopeID
-// itself). `project` is the orthogonal axis: a non-empty list confines the
-// frontier to things whose scope facet contains one of the given projects (the
-// query-time project boundary); empty means all-projects.
+// `Targets`, when non-empty, restricts the result to the completion closure of
+// the named target roots — the actionable frontier needed to complete them.
+// `project` is the orthogonal axis: a non-empty list confines the frontier to
+// things whose scope facet contains one of the given projects (the query-time
+// project boundary); empty means all-projects.
 //
 // Ordering: priority column descending (higher = more important), then siblings
 // grouped by their primary_parent (lowest target_id among child_of edges), then
@@ -91,31 +93,13 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		args        []any
 	)
 
-	projectPred := ""
-	if len(p.Projects) > 0 {
-		// Bound before the ScopeID arg: ready_things appears ahead of the
-		// descendants CTE in the final query string, so its params come first.
-		projectPred = " AND " + scopeMatchSQL("t.id", len(p.Projects))
-		for _, proj := range p.Projects {
-			args = append(args, proj)
-		}
-	}
-
-	if p.ScopeID != "" {
-		scopeCTE = `,
-		descendants(id) AS (
-		  SELECT source_id FROM edges_live WHERE target_id = ? AND type = ` + sqlEnum(EdgeTypeChildOf) + `
-		  UNION
-		  SELECT e.source_id FROM edges_live e
-		    JOIN descendants d ON e.target_id = d.id
-		    WHERE e.type = ` + sqlEnum(EdgeTypeChildOf) + `
-		)`
-		scopeFilter = `WHERE id IN (SELECT id FROM descendants)`
-		args = append(args, p.ScopeID)
-	}
-
-	q := `
-		WITH RECURSIVE
+	// Global mode: a thing is blocked if any transitive blocker is non-terminal.
+	// This walk propagates blockedness THROUGH a done node (c blocks b(done)
+	// blocks a → a stays blocked by c). Targeted mode overrides this below with a
+	// closure-local check that severs the chain at terminal nodes, and drops the
+	// blockers walk (only blocked_things consumes it, so targeted mode leaves it
+	// out rather than emitting an unreferenced CTE).
+	blockersCTE := `
 		  -- Transitive blockers: walk incoming blocks edges backwards.
 		  -- UNION (not UNION ALL) bounds the walk; blocks graph is acyclic.
 		  blockers(blocked, blocker) AS (
@@ -123,12 +107,104 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		    UNION
 		    SELECT b.blocked, e.source_id FROM blockers b
 		      JOIN edges_live e ON e.target_id = b.blocker AND e.type = ` + sqlEnum(EdgeTypeBlocks) + `
-		  ),
+		  ),`
+	blockedCTE := `
 		  blocked_things(id) AS (
 		    SELECT DISTINCT b.blocked FROM blockers b
 		    JOIN things_live bt ON bt.id = b.blocker
 		    WHERE bt.status NOT IN (` + terminalStatusSQL + `)
-		  ),
+		  )`
+
+	projectPred := ""
+	if len(p.Projects) > 0 {
+		// Bound before the target args: ready_things appears ahead of the
+		// descendants CTE in the final query string, so its params come first.
+		projectPred = " AND " + scopeMatchSQL("t.id", len(p.Projects))
+		for _, proj := range p.Projects {
+			args = append(args, proj)
+		}
+	}
+
+	if len(p.Targets) > 0 {
+		// Completion closure of the targets (plan rnh1cycbdtcd1yqq). The closure
+		// answers "what can I do now to get these targets done" and decides
+		// MEMBERSHIP only — the ready eligibility predicate below still selects
+		// the frontier from these members.
+		//
+		// The closure is the fixpoint starting from the named targets, repeatedly
+		// adding, until nothing new appears:
+		//   - transitive child_of descendants of anything in the set, AND
+		//   - transitive UNFINISHED blocks predecessors of NON-TERMINAL members,
+		//     plus those predecessors' own child_of decomposition.
+		// This is a JOINT fixpoint: one recursive CTE whose step expands via BOTH
+		// edge types at once, so an alternating path — a blocker's child's blocker
+		// (blocks → child_of → blocks) — is reached. A single child_of-then-blocks
+		// pass would miss it.
+		//
+		// Terminal (done/canceled) handling differs by direction, because the two
+		// edges mean different things to completion:
+		//   - child_of descent continues THROUGH a terminal node. A done container
+		//     can still have open decomposition (an unfinished child), and that
+		//     child is real work toward the target — so we descend into it.
+		//   - blocks ascent stops AT a terminal node: a terminal member's blockers
+		//     are not pulled in (only non-terminal members expand blocks), and a
+		//     terminal blocker is never added. A done blocker no longer holds
+		//     anything open, so its own prerequisites are irrelevant. This is why a
+		//     target whose only blocker is done comes back ready, not blocked.
+		//
+		// Edges walked are child_of and blocks only; contributes_to (the
+		// non-transitive milestone rollup) is deliberately excluded. Multiple
+		// targets yield the union of their closures (UNION dedups shared members).
+		seedClause, seedArgs := inClause("id", p.Targets)
+		scopeCTE = `
+		  closure(id, status) AS (
+		    -- Seed: the named targets are always members (even if terminal).
+		    SELECT id, status FROM things_live WHERE ` + seedClause + `
+		    UNION
+		    -- child_of children of any member (descend through terminal nodes to
+		    -- reach a done container's still-open decomposition).
+		    SELECT c.id, c.status FROM closure m
+		      JOIN edges_live e ON e.target_id = m.id AND e.type = ` + sqlEnum(EdgeTypeChildOf) + `
+		      JOIN things_live c ON c.id = e.source_id
+		    UNION
+		    -- Unfinished blocks predecessors of NON-TERMINAL members: a terminal
+		    -- member's blockers are irrelevant, and a terminal blocker is dropped,
+		    -- so traversal never passes through a done/canceled node via blocks.
+		    SELECT b.id, b.status FROM closure m
+		      JOIN edges_live e ON e.target_id = m.id AND e.type = ` + sqlEnum(EdgeTypeBlocks) + `
+		      JOIN things_live b ON b.id = e.source_id
+		      WHERE m.status NOT IN (` + terminalStatusSQL + `)
+		        AND b.status NOT IN (` + terminalStatusSQL + `)
+		  ),`
+		scopeFilter = `WHERE id IN (SELECT id FROM closure)`
+
+		// Targeted mode overrides the global blocked check. A closure member is
+		// blocked only by a live blocker that is itself a closure member. The
+		// closure walk added every live blocker of every member, so this is the
+		// same severing the walk performed: a target whose only blocker is done is
+		// unblocked, because the done blocker (and anything behind it) is not a
+		// member. This is why the same topology (direct blocker done, its blocker
+		// open) is BLOCKED globally but READY when targeted.
+		blockedCTE = `
+		  blocked_things(id) AS (
+		    SELECT DISTINCT e.target_id FROM edges_live e
+		    JOIN things_live b ON b.id = e.source_id
+		    WHERE e.type = ` + sqlEnum(EdgeTypeBlocks) + `
+		      AND b.status NOT IN (` + terminalStatusSQL + `)
+		      AND b.id IN (SELECT id FROM closure)
+		  )`
+
+		// Targeted mode drops the global blockers walk (nothing references it once
+		// blocked_things reads from the closure).
+		blockersCTE = ""
+
+		// Seed args feed the closure CTE, which the query places ahead of the
+		// project-scoped ready_things, so order them accordingly.
+		args = append(seedArgs, args...)
+	}
+
+	q := `
+		WITH RECURSIVE` + blockersCTE + scopeCTE + blockedCTE + `,
 		  -- Parents with an open child_of child: unfinished decomposition is
 		  -- not pickable (open questions are the motivating case). Mirrors
 		  -- derivation.hasOpenChild.
@@ -161,7 +237,7 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		      AND t.id NOT IN (SELECT id FROM blocked_things)
 		      AND t.id NOT IN (SELECT id FROM open_children)
 		      AND t.id NOT IN (SELECT id FROM done_containers)` + projectPred + `
-		  )` + scopeCTE + `,
+		  ),
 		  -- ready_things IS the candidate set: every member is individually
 		  -- pickable (actionable, outcome, no open blocker, no open child, not
 		  -- a done container). No ancestor roll-up — a parent with an open child

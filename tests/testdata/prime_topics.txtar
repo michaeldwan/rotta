@@ -19,7 +19,8 @@ stdout 'SIBLING-FIELD CHECK'
 things prime working
 stdout 'WORKING'
 stdout 'do <plan-id>'
-stdout 'ready --scope'
+stdout 'things ready <plan-id>'
+stdout 'completion closure'
 # The edit-vs-comment rule lives in the working topic.
 stdout 'whether you are rewriting the work or annotating it'
 stdout 'HANDOFF IS A POINTER'

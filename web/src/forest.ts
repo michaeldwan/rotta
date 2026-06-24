@@ -1,9 +1,10 @@
 import type { Forest, TreeNode, Thing } from "./types.gen";
 
-// Forest flattening, sorting, and filtering — the web port of internal/tui/tree.go.
-// The TUI is the parity bar: same sort (subtree-max-actionability, then priority,
-// created_at), same default done/canceled root filter, same fuzzy title find,
-// same N/M-done plan rollup.
+// Forest flattening and filtering — the web port of internal/tui/tree.go.
+// Sibling order is the server's job: /api/forest returns nodes in view.Forest's
+// canonical subtree-max-actionability order, and this renders that order as
+// received (the TUI does the same). The TUI is the parity bar for the rest: same
+// default done/canceled root filter, same fuzzy title find, same N/M-done rollup.
 
 // Terminal statuses the default filter hides (db.TerminalStatuses()).
 const TERMINAL = new Set(["done", "canceled"]);
@@ -80,42 +81,6 @@ export function fuzzyMatch(query: string, title: string): boolean {
   return qi === q.length;
 }
 
-// actionabilityRank: 0 active, 1 planned/ready, 2 everything else — lower floats
-// up (tree.go actionabilityRank).
-function actionabilityRank(thing: Thing): number {
-  if (thing.status === "active") return 0;
-  if (thing.status === "planned") return 1;
-  if (thing.effective_status === "ready") return 1;
-  return 2;
-}
-
-// subtreeRank: the minimum actionabilityRank over the node and all descendants,
-// so a group sorts by its most-actionable member (tree.go cachedSubtreeRank).
-function subtreeRank(node: TreeNode, memo: Map<TreeNode, number>): number {
-  const cached = memo.get(node);
-  if (cached !== undefined) return cached;
-  let r = actionabilityRank(node.thing);
-  for (const c of node.children ?? []) r = Math.min(r, subtreeRank(c, memo));
-  memo.set(node, r);
-  return r;
-}
-
-// sortNodes orders siblings by the tree-aware default sort: subtree-max-
-// actionability, then priority desc, created_at asc, id asc (tree.go sortNodes).
-// Priority is the signed-int column ({-1,0,1}); higher sorts first, matching
-// ListRootThings' `ORDER BY t.priority DESC`. The trailing id makes the order
-// total (created_at is wall-clock ms, so same-ms siblings would otherwise tie).
-function sortNodes(nodes: TreeNode[], memo: Map<TreeNode, number>): TreeNode[] {
-  return [...nodes].sort((a, b) => {
-    return (
-      subtreeRank(a, memo) - subtreeRank(b, memo) ||
-      b.thing.priority - a.thing.priority ||
-      a.thing.created_at.localeCompare(b.thing.created_at) ||
-      a.thing.id.localeCompare(b.thing.id)
-    );
-  });
-}
-
 // nodeVisible builds the find-visibility map: a node is visible when its own
 // title matches the query or any descendant does (tree.go computeVisibleMap).
 function buildVisibleMap(roots: Forest, query: string): Map<TreeNode, boolean> {
@@ -174,7 +139,6 @@ function subtreeProgress(node: TreeNode): SubtreeFold {
 // hidden subtree) are counted with the standalone subtreeProgress walk.
 export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResult {
   const rows: TreeRow[] = [];
-  const memo = new Map<TreeNode, number>();
   const visibleMap = opts.query ? buildVisibleMap(forest, opts.query) : null;
 
   // append emits node's row (and its descendants') and returns node's subtree
@@ -193,11 +157,10 @@ export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResu
     }
 
     const emitChildren = visible && expanded;
-    const ordered = emitChildren ? sortNodes(children, memo) : children;
     let done = 0;
     let total = 0;
     let last = touchedMS(node.thing);
-    for (const c of ordered) {
+    for (const c of children) {
       total++;
       if (c.thing.status === "done") done++;
       const sub = emitChildren ? append(c, depth + 1, rootHidden) : subtreeProgress(c);
@@ -213,7 +176,7 @@ export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResu
     return { done, total, lastTouchedMS: last };
   };
 
-  for (const root of sortNodes(forest, memo)) {
+  for (const root of forest) {
     // The default done/canceled filter is a forest-root gate: a terminal root
     // (and its whole subtree) is hidden unless showAll or a query is active.
     const rootHidden = !opts.showAll && !opts.query && isTerminal(root.thing);

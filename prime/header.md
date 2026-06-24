@@ -11,7 +11,7 @@ Commands:
   things unlink <source> <target> --body '{"type": "child_of"}'
   things apply  --body '<op-tagged NDJSON>'   (one transaction, $ref handles)
   things tree   <id> [--depth N] [--fields ...] [--project <id> | --all-projects]
-  things ready  [--scope <id>] [--fields ...] [--project <id> | --all-projects]
+  things ready  [<target>...] [--fields ...] [--project <id> | --all-projects]
   things facets [<key>]
   things schema [<command>]   (JSON Schema for inputs/outputs; no arg = index of all)
 
@@ -129,6 +129,18 @@ things ready — the actionable frontier: every thing whose own effective_status
   is 'ready'. No roll-up: a parent with an open child surfaces the children, and
   joins only once they land. Comments and answered questions never appear;
   unanswered questions do. 'unblocks' counts what each row would free if landed.
+  With no arguments, the frontier is all work. Pass one or more positional
+  <target> ids to ask "what can I do now to get these done": ready returns the
+  frontier of the targets' combined completion closure — each target, its
+  transitive child_of descendants, AND the transitive unfinished blocks
+  predecessors that gate them (plus those predecessors' own child_of
+  decomposition), stopping at terminal nodes. So a blocker OUTSIDE a target's
+  child subtree still surfaces. Multiple targets union their closures (a shared
+  dependency appears once). Targets are an orthogonal axis to --project: the
+  closure can reach a prerequisite in another project, but the boundary still
+  filters the frontier, so cross-project prerequisites are dropped from the
+  result — whenever that happens (empty result or partial) ready prints a stderr
+  note pointing at --all-projects.
 
 Projects (query-time boundary; a project is the multi-value 'scope' facet, not a
   row). Resolved in order: $THINGS_PROJECT → a .things.toml (project = "...")
@@ -136,7 +148,7 @@ Projects (query-time boundary; a project is the multi-value 'scope' facet, not a
   fail loudly. list/ready/tree default-filter to it and new stamps it into
   scope; the 'project:' line below shows the current resolution. --project <id>
   retargets one query; --all-projects drops the boundary (mutually exclusive).
-  Distinct from ready's --scope, which narrows to a thing's descendants.
+  Orthogonal to ready's positional targets, which scope to a completion closure.
 
 Multi-actor (the store is shared; concurrent sessions write it). Every write
   stamps an identity triple as first-class synced columns: actor (who — a person
@@ -170,7 +182,8 @@ Querying:
   - tree: --depth N (0=unlimited); refuses a root outside the active project
     unless --project/--all-projects. --fields narrows per-node fields only; the
     children subtree is always rendered, so a field list can't flatten the tree.
-    ready: --scope <id> narrows to descendants.
+    ready: positional <target> ids scope to those targets' combined completion
+    closure (see 'things ready' below).
   - facets: 'things facets' lists declared facets (scope, area);
     'things facets <key>' shows the value distribution plus an unset bucket.
   - schema: 'things schema [<command>]' emits JSON Schema for inputs/outputs.
