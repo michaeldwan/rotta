@@ -57,7 +57,7 @@ set -euo pipefail
 
 # Generate the per-harness skill trees from the single manifest (prime/manifest.json)
 # into dist/skills/<harness>/. claude-code gets bare-named skill dirs (execute/),
-# pi/opencode get things-<name>/; each pointer body carries its --harness flag.
+# other harnesses get things-<name>/; each pointer body carries its --harness flag.
 # This replaces the old hand-written per-skill SKILL.md tree.
 go run ./scripts/skillgen
 
@@ -69,7 +69,7 @@ dest="cmd/things/embedded"
 # git checkout never prunes a stale subtree itself. Keeping .gitkeep means a
 # failure mid-stage still leaves the anchor //go:embed needs to compile.
 find "$dest" -mindepth 1 -not -name .gitkeep -prune -exec rm -rf {} +
-mkdir -p "$dest/harness/opencode/src" "$dest/harness/pi"
+mkdir -p "$dest/harness/opencode/src" "$dest/harness/pi" "$dest/codex/.agents/plugins" "$dest/codex/plugins/things"
 cp -R .claude-plugin "$dest/.claude-plugin"
 cp -R harness/claude-code "$dest/harness/claude-code"
 cp harness/opencode/src/plugin.ts "$dest/harness/opencode/src/plugin.ts"
@@ -80,6 +80,15 @@ cp harness/opencode/src/plugin.ts "$dest/harness/opencode/src/plugin.ts"
 cp harness/pi/package.json "$dest/harness/pi/package.json"
 cp harness/pi/index.ts "$dest/harness/pi/index.ts"
 cp -R dist/skills/pi "$dest/harness/pi/skills"
+# Stage the Codex plugin as its own Codex marketplace root under codex/. The
+# shared asset root also contains Claude's .claude-plugin marketplace; keeping
+# Codex separate prevents `codex plugin marketplace add` from selecting the
+# Claude payload by mistake. Codex local marketplace roots use the
+# .agents/plugins/marketplace.json manifest location.
+cp harness/codex/marketplace.json "$dest/codex/.agents/plugins/marketplace.json"
+cp -R harness/codex/.codex-plugin "$dest/codex/plugins/things/.codex-plugin"
+cp harness/codex/hooks.json "$dest/codex/plugins/things/hooks.json"
+cp -R dist/skills/codex "$dest/codex/plugins/things/skills"
 # Stage the generated per-harness skill trees:
 #  - claude-code's bare-named skills go straight into its plugin payload, so
 #    `claude plugin install` ships them (plugins auto-discover skills/<name>/).
@@ -87,6 +96,7 @@ cp -R dist/skills/pi "$dest/harness/pi/skills"
 #    installOpencode copies into ~/.config/opencode/skills.
 #  - pi's things-prefixed skills ship inside its package (above), so setupPi
 #    installs one canonical dir with no repo checkout.
+#  - codex's things-prefixed skills ship inside its plugin payload (above).
 cp -R dist/skills/claude-code "$dest/harness/claude-code/skills"
 cp -R dist/skills/opencode "$dest/skills"
 touch "$dest/.gitkeep"

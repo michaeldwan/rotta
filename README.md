@@ -170,9 +170,10 @@ $ mise run dogfood       # builds `things` into ~/bin, installs plugin integrati
 ```
 
 `mise run dogfood` builds `things` into `~/bin`, then runs `things setup all`
-to install the Claude Code, OpenCode, and pi integrations globally. Package
-dependencies install invisibly through `mise deps` when tasks run. (pi only
-installs if the `pi` CLI is on PATH; the others are unconditional.)
+to install the Claude Code, OpenCode, pi, and Codex integrations globally.
+Package dependencies install invisibly through `mise deps` when tasks run.
+Integrations whose CLI is missing are skipped so one absent harness doesn't block
+the others.
 
 If you only want the binary without agent integrations, run `mise run binstall`.
 

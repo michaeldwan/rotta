@@ -92,7 +92,7 @@ func TestRenderExecutingHarnessFragments(t *testing.T) {
 	assert.Contains(t, cc, ccMarker, "claude-code variant must carry the Workflow note")
 	assert.NotContains(t, cc, piMarker, "claude-code variant must not carry the Pi section")
 
-	for _, neutral := range []string{"", "opencode"} {
+	for _, neutral := range []string{"", "opencode", "codex"} {
 		out := render(neutral)
 		assert.NotContainsf(t, out, piMarker, "neutral variant (%q) must omit the Pi section", neutral)
 		assert.NotContainsf(t, out, ccMarker, "neutral variant (%q) must omit the Workflow note", neutral)

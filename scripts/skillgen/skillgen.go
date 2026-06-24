@@ -2,7 +2,7 @@
 // (prime/manifest.json) and renders, per harness, a thin SKILL.md that points at
 // `things prime <topic> --harness <harness>`. There is no hand-maintained
 // per-harness SKILL.md — directory names and the --harness flag are derived from
-// the manifest, so the namespacing rule (Claude bare, pi/opencode prefixed)
+// the manifest, so the namespacing rule (Claude bare, others prefixed)
 // lives as data in one place.
 //
 // This generator renders SKILL.md pointers ONLY. It does not render the prime
@@ -24,8 +24,8 @@ import (
 )
 
 // harnessClaudeCode owns a plugin namespace (`things:`), so its skills carry bare
-// names invoked `/things:<name>`; the other harnesses have no namespace and carry
-// the `things-` prefix in the directory and frontmatter name.
+// names invoked `/things:<name>`; the other harnesses carry the `things-` prefix
+// in the directory and frontmatter name.
 const harnessClaudeCode = "claude-code"
 
 // harnesses is the set this generator emits a SKILL.md for, read from the single

@@ -26,11 +26,14 @@ func TestEnsureAssetsMaterializesEmbeddedTree(t *testing.T) {
 
 	for _, rel := range []string{
 		"skills",
+		filepath.Join("codex", ".agents", "plugins", "marketplace.json"),
 		filepath.Join(".claude-plugin", "marketplace.json"),
 		filepath.Join("harness", "claude-code"),
 		filepath.Join("harness", "opencode", "src", "plugin.ts"),
 		filepath.Join("harness", "pi", "index.ts"),
 		filepath.Join("harness", "pi", "package.json"),
+		filepath.Join("codex", "plugins", "things", ".codex-plugin", "plugin.json"),
+		filepath.Join("codex", "plugins", "things", "hooks.json"),
 	} {
 		_, err := os.Stat(filepath.Join(dest, rel))
 		assert.NoError(t, err, "%s should be materialized from the embedded tree", rel)
@@ -80,6 +83,27 @@ func TestEnsureAssetsMaterializesEmbeddedTree(t *testing.T) {
 		_, err = os.Stat(filepath.Join(dest, extra))
 		assert.True(t, os.IsNotExist(err), "%s must not be embedded", extra)
 	}
+
+	codexSkill := filepath.Join(dest, "codex", "plugins", "things", "skills", "things-execute", "SKILL.md")
+	info, err = os.Lstat(codexSkill)
+	require.NoError(t, err, "codex plugin must ship things-execute/")
+	assert.Equal(t, os.FileMode(0), info.Mode()&os.ModeSymlink,
+		"staged codex skill must be a real file, not a symlink")
+	body, err = os.ReadFile(codexSkill)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "things prime executing --harness codex",
+		"the codex pointer must carry --harness codex")
+
+	hookBody, err := os.ReadFile(filepath.Join(dest, "codex", "plugins", "things", "hooks.json"))
+	require.NoError(t, err)
+	assert.Contains(t, string(hookBody), `"command": "things prime"`,
+		"codex plugin should inject bare prime until the slim-prime follow-up lands")
+
+	marketplaceBody, err := os.ReadFile(filepath.Join(dest, "codex", ".agents", "plugins", "marketplace.json"))
+	require.NoError(t, err)
+	assert.Contains(t, string(marketplaceBody), `"path": "./plugins/things"`,
+		"codex marketplace should point at the embedded plugin payload")
+	require.NoError(t, validateCodexPluginPayload(filepath.Join(dest, "codex", "plugins", "things")))
 }
 
 // TestEnsureAssetsPrunesStaleClaudeSkill proves the bare-name flip leaves no old
@@ -138,6 +162,157 @@ func TestInstallOpencodeCopiesRealFiles(t *testing.T) {
 	require.NoError(t, err, "things-execute should be installed")
 	assert.Contains(t, string(body), "things prime executing --harness opencode",
 		"opencode pointer must carry --harness opencode")
+}
+
+func TestValidateCodexPluginPayload(t *testing.T) {
+	assetRoot := t.TempDir()
+	require.NoError(t, ensureAssets(assetRoot))
+
+	require.NoError(t, validateCodexPluginPayload(filepath.Join(assetRoot, "codex", "plugins", "things")))
+}
+
+func TestValidateCodexPluginPayloadRejectsInvalidShape(t *testing.T) {
+	pluginDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(pluginDir, ".codex-plugin"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(pluginDir, "skills", "things-execute"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "skills", "things-execute", "SKILL.md"), []byte("ok"), 0o644))
+
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, ".codex-plugin", "plugin.json"), []byte(`{
+		"name":"things",
+		"version":"0.1.0",
+		"description":"things",
+		"author":{"name":"Michael Dwan"},
+		"skills":"./skills/",
+		"hooks":"./hooks.json",
+		"interface":{
+			"displayName":"Things",
+			"shortDescription":"Use things.",
+			"longDescription":"Use things from Codex.",
+			"developerName":"Michael Dwan",
+			"category":"Productivity",
+			"capabilities":["Write"]
+		}
+	}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "hooks.json"), []byte(`{"hooks":{"SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"things prime"}]}]}}`), 0o644))
+
+	err := validateCodexPluginPayload(pluginDir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must not declare hooks")
+}
+
+func TestValidateCodexHooksRejectsUnexpectedShape(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{
+			name:    "missing SessionStart",
+			body:    `{"hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"things prime"}]}]}}`,
+			wantErr: "exactly one SessionStart",
+		},
+		{
+			name:    "extra event",
+			body:    `{"hooks":{"SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"things prime"}]}],"Stop":[{"matcher":"","hooks":[{"type":"command","command":"things prime"}]}]}}`,
+			wantErr: "exactly one SessionStart",
+		},
+		{
+			name:    "wrong matcher",
+			body:    `{"hooks":{"SessionStart":[{"matcher":"project","hooks":[{"type":"command","command":"things prime"}]}]}}`,
+			wantErr: "matcher must be empty",
+		},
+		{
+			name:    "extra command",
+			body:    `{"hooks":{"SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"things prime"},{"type":"command","command":"echo nope"}]}]}}`,
+			wantErr: "exactly one hook",
+		},
+		{
+			name:    "wrong type",
+			body:    `{"hooks":{"SessionStart":[{"matcher":"","hooks":[{"type":"prompt","command":"things prime"}]}]}}`,
+			wantErr: "must run command",
+		},
+		{
+			name:    "wrong command",
+			body:    `{"hooks":{"SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"things prime executing"}]}]}}`,
+			wantErr: "must run command",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "hooks.json")
+			require.NoError(t, os.WriteFile(path, []byte(tt.body), 0o644))
+
+			err := validateCodexHooks(path)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}
+
+func TestSetupCodexUsesLocalMarketplaceFlow(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	binDir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "codex.log")
+	fakeCodex := filepath.Join(binDir, "codex")
+	require.NoError(t, os.WriteFile(fakeCodex, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CODEX_LOG\"\n"), 0o755))
+	t.Setenv("CODEX_LOG", logPath)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	oldStdout := os.Stdout
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stdout = w
+	defer func() {
+		os.Stdout = oldStdout
+	}()
+	err = setupCodex(true)
+	require.NoError(t, w.Close())
+	require.NoError(t, err)
+
+	var out map[string]string
+	require.NoError(t, json.NewDecoder(r).Decode(&out))
+	assert.Equal(t, "codex", out["agent"])
+	assert.Equal(t, "ok", out["status"])
+
+	assetRoot := filepath.Join(home, ".local", "share", "things", "plugins")
+	codexRoot := filepath.Join(assetRoot, "codex")
+	pluginDir := filepath.Join(codexRoot, "plugins", "things")
+	assert.Equal(t, pluginDir, out["plugin"])
+	require.NoError(t, validateCodexPluginPayload(pluginDir))
+
+	callsRaw, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	calls := strings.Split(strings.TrimSpace(string(callsRaw)), "\n")
+	assert.Equal(t, []string{
+		"plugin remove things@things",
+		"plugin marketplace remove things",
+		"plugin marketplace add " + codexRoot,
+		"plugin add things@things",
+	}, calls)
+}
+
+func TestSetupCodexFailsOnUnexpectedRemovalError(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	binDir := t.TempDir()
+	fakeCodex := filepath.Join(binDir, "codex")
+	require.NoError(t, os.WriteFile(fakeCodex, []byte(`#!/bin/sh
+if [ "$*" = "plugin marketplace remove things" ]; then
+  echo "database locked" >&2
+  exit 42
+fi
+exit 0
+`), 0o755))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	err := setupCodex(true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "remove marketplace")
+	assert.Contains(t, err.Error(), "database locked")
 }
 
 // TestCopyFileReplacesSymlinkWithoutClobbering proves copyFile's load-bearing

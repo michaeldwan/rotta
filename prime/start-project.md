@@ -15,7 +15,7 @@ line). Run it to confirm where you are before filing.
 
 SETUP: from a clone of the things repo, `mise run dogfood` does the whole install:
 `mise install` gets Go, Node.js, and Bun; then `dogfood` builds `things` into `~/bin`
-and runs `things setup all` to install the claude-code, opencode, and pi plugins
+and runs `things setup all` to install the claude-code, opencode, pi, and codex plugins
 globally. Package dependencies that back the web dashboard and plugins are installed
 invisibly through `mise deps` when tasks run.
 

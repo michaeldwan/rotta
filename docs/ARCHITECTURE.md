@@ -252,9 +252,10 @@ Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`
 delivers — the discovery skills, the Claude Code plugin
 (`.claude-plugin/` + `harness/claude-code/`), the OpenCode plugin
 (`harness/opencode/src/plugin.ts`), and the pi extension (`harness/pi/`:
-package.json + index.ts + the resolved skills tree) — are baked into the binary
-with `//go:embed`, so setup works from a machine with no repo checkout. A mise
-task (`embed-assets`) stages exactly those dep-free files into the gitignored
+package.json + index.ts + the resolved skills tree), and the Codex plugin
+(`codex/plugins/things/` under a generated local marketplace root) — are baked into
+the binary with `//go:embed`, so setup works from a machine with no repo checkout.
+A mise task (`embed-assets`) stages exactly those dep-free files into the gitignored
 `cmd/things/embedded/` before `go build`. The SPA embeds differently — in
 place, with no copy: the
 SolidJS frontend source lives at the repo root in `web/`, which is itself a Go
@@ -273,15 +274,16 @@ the binary. A single manifest (`prime/manifest.json`) plus a Go generator
 generator handles the only per-harness differences that are file concerns: the
 skill directory name and the `--harness` flag baked into the pointer. Claude Code
 gets bare-named dirs (`execute/`, `working/`, …), invoked `/things:execute` under
-the plugin's `things:` namespace; pi and opencode get `things-`-prefixed dirs
-(`things-execute/`, …) since they have no namespace. The `execute` skill maps to
+the plugin's `things:` namespace; pi, opencode, and codex get `things-`-prefixed
+dirs (`things-execute/`, …). The `execute` skill maps to
 the `executing` prime topic — which branches on `--harness` so each harness gets
 its own orchestration guidance; other topics render harness-neutral.
 
 `ensureAssets` materializes the embedded tree into `~/.local/share/things/plugins`
 (its destination is a parameter, so tests drive it into a `t.TempDir()`), which the
-claude-code and opencode setups copy from into that agent's location. (pi reads the
-embedded tree directly — see its bullet below — so it skips this staging dir.)
+claude-code, opencode, and codex setups copy from into that agent's location or
+install from it. (pi reads the embedded tree directly — see its bullet below — so
+it skips this staging dir.)
 
 - **claude-code** — `claude plugin install` consumes the materialized plugin dir.
   Claude distribution is plugin-only; a plain-skills install (dropping `SKILL.md`
@@ -318,6 +320,16 @@ embedded tree directly — see its bullet below — so it skips this staging dir
   pi's `scope:"temporary"` (re-discovered each launch, enable/disable not
   persisted) — they ride with the extension, leaving no settings entry to go
   stale.
+- **codex** — setup materializes a clean Codex marketplace subtree under the
+  things asset root: `codex/.agents/plugins/marketplace.json` points at
+  `./plugins/things`, whose `.codex-plugin/plugin.json` declares the plugin
+  metadata and bundled skills. The plugin also ships `hooks.json` with a
+  SessionStart command that runs `things prime`, matching the Claude auto-prime
+  behavior until the slimmer Codex bootstrap lands. `setup codex` adds the local
+  marketplace and reinstalls `things@things` so the copied plugin payload
+  refreshes after a rebuild. The Codex marketplace is separate from the sibling
+  `.claude-plugin` marketplace so Codex never installs the Claude payload by
+  accident.
 
 Copying everywhere rather than symlinking live repo source costs nothing in
 practice: every harness re-reads skills and `prime` at session start, so picking

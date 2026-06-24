@@ -1,0 +1,20 @@
+{
+  "name": "things",
+  "interface": {
+    "displayName": "Things"
+  },
+  "plugins": [
+    {
+      "name": "things",
+      "source": {
+        "source": "local",
+        "path": "./plugins/things"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
