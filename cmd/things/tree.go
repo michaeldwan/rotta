@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
@@ -11,9 +10,9 @@ import (
 )
 
 type TreeCmd struct {
-	ID     string `arg:"" help:"Root thing ID or prefix."`
-	Depth  int    `help:"Max depth to walk (0 = unlimited)." default:"0"`
-	Fields string `help:"Comma-separated dotted paths to project per node, or 'all' for full shape. Default is a compact set. The children subtree is always rendered regardless of this flag."`
+	IDs    []string `arg:"" name:"id" help:"Root thing IDs or prefixes; one NDJSON tree object per id, in input order."`
+	Depth  int      `help:"Max depth to walk (0 = unlimited)." default:"0"`
+	Fields string   `help:"Comma-separated dotted paths to project per node, or 'all' for full shape. Default is a compact set. The children subtree is always rendered regardless of this flag."`
 	projectFlags
 }
 
@@ -29,31 +28,31 @@ func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
-	root, err := db.GetThingByPrefix(conn, c.ID)
-	if err != nil {
-		return err
-	}
-
+	// The project boundary is a query-time facet, resolved once for the whole
+	// batch; only the per-root guard check varies by id.
 	scope, err := c.scope()
 	if err != nil {
 		return err
 	}
-	if err := guardProjectBoundary(root, scope); err != nil {
-		return err
-	}
 
-	// view.Subtree owns the assembly (the depth-capped child_of walk + the
-	// effective-status derivation); the CLI projects each node from its db.Thing
-	// in renderTree.
-	forest, err := view.Subtree(conn, root, c.Depth)
-	if err != nil {
-		return err
-	}
-	node, err := renderTree(forest, 0, sel)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(orderize(node))
+	return emitEach(os.Stdout, c.IDs, func(id string) (any, error) {
+		root, err := db.GetThingByPrefix(conn, id)
+		if err != nil {
+			return nil, err
+		}
+		if err := guardProjectBoundary(root, scope); err != nil {
+			return nil, err
+		}
+		forest, err := view.Subtree(conn, root, c.Depth)
+		if err != nil {
+			return nil, err
+		}
+		node, err := renderTree(forest, 0, sel)
+		if err != nil {
+			return nil, err
+		}
+		return orderize(node), nil
+	})
 }
 
 // renderTree projects a composed forest node and its subtree into the tree's

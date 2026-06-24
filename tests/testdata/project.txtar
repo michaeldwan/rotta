@@ -72,9 +72,11 @@ stderr 'mutually exclusive'
 
 # --- tree root guard ---
 things-id REPOTHING list --project github.com/michaeldwan/things --fields id
-# From the config project, the repo root is out of boundary → refused.
+# From the config project, the repo root is out of boundary → refused. tree is
+# variadic, so the guard is a per-line error envelope on stdout (exit non-zero),
+# not a stderr abort.
 ! things tree $REPOTHING
-stderr 'not in the active project'
+stdout '"error".*not in the active project.*"input":"'$REPOTHING'"'
 # --all-projects ignores the guard.
 things tree $REPOTHING --all-projects
 stdout '"title":"in-repo"'

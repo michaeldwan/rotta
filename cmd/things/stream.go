@@ -93,6 +93,34 @@ func jsonErrorDetail(err error, valueNum int, input []byte) string {
 	return fmt.Sprintf("value %d at byte %d: %s (near %q)", valueNum, offset, synErr.Error(), snippet)
 }
 
+// emitEach streams one NDJSON line per id in input order — a rendered result,
+// or a per-line error envelope. For each id it calls render to produce the
+// output value; a render error (e.g. an unresolved id) becomes an error
+// envelope keyed on that id and the loop continues. If any id errored, it
+// returns errSilentExit so the process exits non-zero while the successful
+// lines stay on stdout. This is the read-command counterpart to runStream: the
+// show and tree commands share it (tree's render adds a project-boundary
+// guard), so the resolve→render→encode→error-bookkeeping→exit loop lives once.
+func emitEach(w io.Writer, ids []string, render func(id string) (any, error)) error {
+	enc := json.NewEncoder(w)
+	failed := 0
+	for _, id := range ids {
+		out, err := render(id)
+		if err != nil {
+			writeLineError(enc, err, []byte(id))
+			failed++
+			continue
+		}
+		if err := enc.Encode(out); err != nil {
+			return err
+		}
+	}
+	if failed > 0 {
+		return errSilentExit
+	}
+	return nil
+}
+
 type lineFunc func(enc *json.Encoder, raw []byte) bool
 
 // runStream reads JSON values from r, invokes fn per value, and writes results

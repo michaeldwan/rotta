@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
@@ -15,8 +14,8 @@ import (
 var showAllowed = thingAllowed.With("inherited_context", "siblings", "comments")
 
 type ShowCmd struct {
-	ID     string `arg:"" help:"Thing ID or prefix."`
-	Fields string `help:"Comma-separated dotted paths to project, or 'all' (default) for full shape."`
+	IDs    []string `arg:"" name:"id" help:"Thing IDs or prefixes; one NDJSON object per id, in input order."`
+	Fields string   `help:"Comma-separated dotted paths to project, or 'all' (default) for full shape."`
 }
 
 func (c *ShowCmd) Run(ctx context.Context, database *db.DB) error {
@@ -31,17 +30,19 @@ func (c *ShowCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
-	thing, err := db.GetThingByPrefix(conn, c.ID)
-	if err != nil {
-		return err
-	}
-	detail, err := view.Compose(conn, &thing)
-	if err != nil {
-		return err
-	}
-	m, err := fieldselect.ToMap(detail)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(orderize(sel.Project(m)))
+	return emitEach(os.Stdout, c.IDs, func(id string) (any, error) {
+		thing, err := db.GetThingByPrefix(conn, id)
+		if err != nil {
+			return nil, err
+		}
+		detail, err := view.Compose(conn, &thing)
+		if err != nil {
+			return nil, err
+		}
+		m, err := fieldselect.ToMap(detail)
+		if err != nil {
+			return nil, err
+		}
+		return orderize(sel.Project(m)), nil
+	})
 }

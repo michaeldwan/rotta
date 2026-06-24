@@ -3,14 +3,14 @@ things — a structured task system for agents and humans.
 Commands:
   things new    --body '{"title": "...", "body": "...", "status": "observed", "properties": {...}}'  (creates work)
   things comment [<id>] --body '{"body": "..."}'   (a note; homes on the id, or floats if omitted)
-  things show   <id> [--fields id,title,...|all]
+  things show   <id>... [--fields id,title,...|all]   (one NDJSON line per id, in order)
   things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...] [--project <id> | --all-projects]
   things update <id> --body '{"title": "...", "status": "done", ...}'
   things delete <id>   (tombstone the thing + rows it owns; distinct from status:canceled)
   things link   <source> <target> --body '{"type": "child_of"}'
   things unlink <source> <target> --body '{"type": "child_of"}'
   things apply  --body '<op-tagged NDJSON>'   (one transaction, $ref handles)
-  things tree   <id> [--depth N] [--fields ...] [--project <id> | --all-projects]
+  things tree   <id>... [--depth N] [--fields ...] [--project <id> | --all-projects]   (one NDJSON tree object per id, in order)
   things ready  [<target>...] [--fields ...] [--project <id> | --all-projects]
   things facets [<key>]
   things schema [<command>]   (JSON Schema for inputs/outputs; no arg = index of all)
@@ -32,6 +32,14 @@ NDJSON wire format (new, comment, update, link, unlink):
   - Singular fast path: a positional id (update) or source/target (link/unlink)
     applies to a single payload line. Supplying both positional and in-payload
     is an error. For multi-line bulk, put the id(s) in each payload line.
+
+Variadic reads (show, tree) — positional ids in, NDJSON out:
+  - Take one or more positional ids and stream one NDJSON line per id in input
+    order. No stdin; the ids ARE the input. An unresolved id (or, for tree, a
+    root outside the active project) streams a per-line
+    {"error":...,"code":...,"input":"<id>"} envelope on its line and the rest
+    still resolve; the process exits non-zero if any id errored. "input" is the
+    raw id string, not a JSON object. Single-id output is one line, unchanged.
 
 things apply — one transaction, the one-call "plan + children + edges" form:
   - Each line is {"op":"new"|"update"|"link"|"unlink"|"delete", ...payload}, the payload

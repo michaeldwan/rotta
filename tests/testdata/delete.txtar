@@ -14,9 +14,9 @@ stdout '"id":"'$PLAN'"'
 stdout '"title":"plan: ship it"'
 
 # --- a deleted thing no longer resolves: the live-only resolver hides it, so
-# `things show` is a plain not-found ---
+# `things show` emits a per-line not-found envelope and exits non-zero ---
 ! things show $PLAN
-stderr 'not found'
+stdout 'not found'
 
 # --- child things are untouched: the leaf still resolves on its own ---
 things show $CHILD

@@ -1,4 +1,9 @@
-# Show nonexistent thing: code=not_found, kind=thing.
+# Show nonexistent thing: per-line error envelope on stdout, non-zero exit.
+# show streams NDJSON with per-line errors (each id is an output row), so an
+# unresolved id is a {"error":...,"code":...,"input":"<id>"} line, not a
+# stderr abort.
 ! things show nonexistent
-stderr '"code":"not_found"'
-stderr '"kind":"thing"'
+stdout '"code":"not_found"'
+stdout '"kind":"thing"'
+stdout '"input":"nonexistent"'
+! stderr '"code":"not_found"'
