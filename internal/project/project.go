@@ -1,15 +1,18 @@
-// Package project resolves the active project: the query-time boundary that
-// scopes list/ready/tree and the value stamped into a new thing's scope.
+// Package project resolves the active scope set: the query-time boundary that
+// scopes list/ready/tree and the values stamped into a new thing's scopes.
 //
-// A project is not a row and not a primitive — it is the existing `scope`
-// facet. Canonical identity is a normalized git remote. Resolution order:
+// A scope is a typed identifier, kind:value. The kind is recovered from a bare
+// value's shape by one classifier (Classify) and never re-guessed once stored.
+// Resolution rules:
 //
-//  1. $THINGS_PROJECT          — explicit override (also how non-repo
-//     automation and tests pin a project)
-//  2. .things.toml             — `project = "..."`, found walking up from cwd
-//  3. normalized git remote    — origin, canonicalized so ssh/https/scp forms
-//     of the same repo resolve identically
-//  4. loud error               — never guess
+//  1. $THINGS_PROJECT — an exclusive pin: exactly one scope, classified by
+//     shape (this is how non-repo automation and tests force a scope). It does
+//     not union with a detected remote.
+//  2. otherwise the union of project:<name> from .things.toml (`project =
+//     "..."`, found walking up from cwd) and git:<remote> from origin
+//     (normalized so ssh/https/scp forms of the same repo resolve identically).
+//     One or both may resolve; the result is their union.
+//  3. neither resolves — loud error, never guess.
 package project
 
 import (
@@ -42,29 +45,115 @@ var ErrUnresolved = errors.New(
 // hooks. Nil fields default to real implementations.
 type Env = repoenv.Env
 
-// Resolution names how the active project was determined, for surfaces (prime)
-// that explain the boundary to the user.
-type Resolution struct {
-	Project string
-	Source  string // "env" | "config" | "remote"
+// Kind is the type prefix of a scope. The kind is decided once by Classify and
+// stored, never re-guessed.
+type Kind string
+
+const (
+	KindGit     Kind = "git"     // a normalized git remote, host/path
+	KindProject Kind = "project" // an explicit name from config or THINGS_PROJECT
+	KindPath    Kind = "path"    // a filesystem path (leading '/')
+)
+
+// Scope is a typed scope identifier. Its canonical form is the string
+// kind:value (Scope.ID).
+type Scope struct {
+	Kind  Kind
+	Value string
 }
 
-// Resolve returns the active project and how it was found, or ErrUnresolved.
+// ID returns the canonical kind:value string form of the scope.
+func (s Scope) ID() string { return string(s.Kind) + ":" + s.Value }
+
+// Classify decides a scope's kind from a bare value's shape, the single place
+// the git/project/path decision is made:
+//
+//	leading '/'  -> path:<value>    (a filesystem path)
+//	else has '/' -> git:<value>     (a normalized git remote, host/path)
+//	else         -> project:<value> (an explicit name)
+//
+// The leading-'/' branch comes FIRST and matters: an absolute path contains '/'
+// and would otherwise misfile as git. This mirrors the SQL backfill in
+// migration 014 — keep the two branch orders identical, a divergence would
+// classify the same value differently at backfill vs. write time.
+func Classify(value string) Scope {
+	switch {
+	case strings.HasPrefix(value, "/"):
+		return Scope{Kind: KindPath, Value: value}
+	case strings.Contains(value, "/"):
+		return Scope{Kind: KindGit, Value: value}
+	default:
+		return Scope{Kind: KindProject, Value: value}
+	}
+}
+
+// ParseID recognizes a value that is already a typed kind:value id and returns
+// the corresponding Scope. The tool prints these ids (prime, tui), so a user
+// can paste one straight back into --project; without this they would be
+// re-run through NormalizeRemote+Classify, which mangles the colon (an
+// scp-style host:path split) and misfiles the kind. A bare value with no known
+// kind prefix returns ok=false — the caller classifies it instead.
+func ParseID(value string) (Scope, bool) {
+	kind, rest, found := strings.Cut(value, ":")
+	if !found {
+		return Scope{}, false
+	}
+	switch Kind(kind) {
+	case KindGit, KindProject, KindPath:
+		return Scope{Kind: Kind(kind), Value: rest}, true
+	default:
+		return Scope{}, false
+	}
+}
+
+// Resolution carries the resolved scope set. THINGS_PROJECT pins exactly one
+// scope; otherwise the set is the union of the config name and the git remote,
+// either or both.
+type Resolution struct {
+	Scopes []Scope
+}
+
+// IDs returns the canonical kind:value id of each resolved scope, in order.
+func (r Resolution) IDs() []string {
+	ids := make([]string, len(r.Scopes))
+	for i, s := range r.Scopes {
+		ids[i] = s.ID()
+	}
+	return ids
+}
+
+// Resolve returns the active scope set, or ErrUnresolved.
+//
+// THINGS_PROJECT is an exclusive pin: when set it yields exactly one scope,
+// classified by shape, and the function returns early without consulting the
+// config or remote. Otherwise Resolve unions the independently-reachable
+// inputs — project:<name> from .things.toml and git:<remote> from origin — and
+// returns whichever resolved. Neither resolving is ErrUnresolved.
 func Resolve(env Env) (Resolution, error) {
 	if v := strings.TrimSpace(env.LookupEnv(EnvVar)); v != "" {
-		return Resolution{Project: NormalizeRemote(v), Source: "env"}, nil
+		return Resolution{Scopes: []Scope{Classify(NormalizeRemote(v))}}, nil
 	}
+
+	// Only shape-ambiguous, user-supplied input (THINGS_PROJECT, --project) runs
+	// through Classify. The config name and the origin remote are structurally
+	// known sources — a `.things.toml` value is definitionally a project name
+	// (even one shaped like a/b stays project:), the remote is definitionally
+	// git — so they are typed directly.
+	var scopes []Scope
 	if cwd, err := env.WorkDir(); err == nil && cwd != "" {
 		if p, ok, err := configWalkUp(cwd); err != nil {
 			return Resolution{}, err
 		} else if ok {
-			return Resolution{Project: p, Source: "config"}, nil
+			scopes = append(scopes, Scope{Kind: KindProject, Value: p})
 		}
 	}
 	if v, err := env.Git("remote", "get-url", "origin"); err == nil && v != "" {
-		return Resolution{Project: NormalizeRemote(v), Source: "remote"}, nil
+		scopes = append(scopes, Scope{Kind: KindGit, Value: NormalizeRemote(v)})
 	}
-	return Resolution{}, ErrUnresolved
+	if len(scopes) == 0 {
+		return Resolution{}, ErrUnresolved
+	}
+	return Resolution{Scopes: scopes}, nil
 }
 
 // configWalkUp searches dir and each ancestor for ConfigFileName, returning the

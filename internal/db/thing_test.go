@@ -1241,81 +1241,113 @@ func TestListFilterByType(t *testing.T) {
 	assert.Empty(t, none)
 }
 
-func TestCreateThingScopeFromGitRemote(t *testing.T) {
-	_, conn := connForTest(t)
-	thing, err := CreateThing(conn, CreateParams{
-		Title: "t",
-		Type:  ThingTypeWork,
-		Properties: map[string]json.RawMessage{
-			"git_remote": json.RawMessage(`"git@github.com:michaeldwan/things.git"`),
-			"cwd":        json.RawMessage(`"/tmp/checkout"`),
-		},
-	})
-	require.NoError(t, err)
-	assert.JSONEq(t, `["git@github.com:michaeldwan/things.git"]`, string(thing.Properties["scope"]))
+// columnScopes reads the raw things.scopes column for a row, bypassing the read
+// model, so the tests assert on what was actually persisted to the column rather
+// than what scanThing reconstructs.
+func columnScopes(t *testing.T, conn *sqlite.Conn, id string) string {
+	t.Helper()
+	var raw string
+	require.NoError(t, QueryRow(conn, "SELECT scopes FROM things WHERE id = ?",
+		func(stmt *sqlite.Stmt) error {
+			raw = stmt.ColumnText(0)
+			return nil
+		}, id))
+	return raw
 }
 
-func TestCreateThingScopeFallsBackToCwd(t *testing.T) {
+// A bare caller-supplied value is classified onto the column: a host/path shape
+// becomes git:, a leading slash path:, a plain name project:.
+func TestCreateThingScopesClassifiesBareValues(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{
-		Title: "t",
-		Type:  ThingTypeWork,
-		Properties: map[string]json.RawMessage{
-			"cwd": json.RawMessage(`"/tmp/loose"`),
-		},
+		Title:  "t",
+		Type:   ThingTypeWork,
+		Scopes: []string{"github.com/acme/widgets", "my-vault", "/Users/md/notes"},
 	})
 	require.NoError(t, err)
-	assert.JSONEq(t, `["/tmp/loose"]`, string(thing.Properties["scope"]))
+	want := []string{"git:github.com/acme/widgets", "project:my-vault", "path:/Users/md/notes"}
+	assert.Equal(t, want, thing.Scopes, "returned thing carries the classified scopes")
+	assert.JSONEq(t, `["git:github.com/acme/widgets","project:my-vault","path:/Users/md/notes"]`,
+		columnScopes(t, conn, thing.ID), "column holds the typed ids")
+	// No scope is written to the properties bag.
+	_, leaked := thing.Properties["scope"]
+	assert.False(t, leaked, "scope is never written to properties")
 }
 
-func TestCreateThingScopeUnknownWhenNoSignals(t *testing.T) {
+// An already-typed kind:value id is kept verbatim, not re-classified (the colon
+// would otherwise misfile under Classify).
+func TestCreateThingScopesKeepsTypedIDs(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title:  "t",
+		Type:   ThingTypeWork,
+		Scopes: []string{"git:github.com/acme/widgets", "project:alpha"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"git:github.com/acme/widgets", "project:alpha"}, thing.Scopes)
+	assert.JSONEq(t, `["git:github.com/acme/widgets","project:alpha"]`, columnScopes(t, conn, thing.ID))
+}
+
+// No caller scopes (provenance stamping happens above CreateThing) persists the
+// empty array the column defaults to.
+func TestCreateThingScopesEmptyWhenUnsupplied(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork})
 	require.NoError(t, err)
-	assert.JSONEq(t, `["unknown"]`, string(thing.Properties["scope"]))
+	assert.Empty(t, thing.Scopes)
+	assert.JSONEq(t, `[]`, columnScopes(t, conn, thing.ID))
 }
 
-func TestCreateThingCallerScopeArrayWins(t *testing.T) {
+func TestCreateThingScopesBlankValueRejected(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, err := CreateThing(conn, CreateParams{
+	_, err := CreateThing(conn, CreateParams{
+		Title:  "t",
+		Type:   ThingTypeWork,
+		Scopes: []string{"   "},
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "scopes", ve.Field)
+}
+
+// The singular `scope` property key is rejected loudly (it is the former name of
+// the scopes field), not silently stored as an inert property.
+func TestCreateThingSingularScopePropertyRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	_, err := CreateThing(conn, CreateParams{
 		Title: "t",
 		Type:  ThingTypeWork,
 		Properties: map[string]json.RawMessage{
-			"git_remote": json.RawMessage(`"git@github.com:michaeldwan/things.git"`),
-			"scope":      json.RawMessage(`["all","things-tool"]`),
+			"scope": json.RawMessage(`["mine"]`),
 		},
 	})
-	require.NoError(t, err)
-	assert.JSONEq(t, `["all","things-tool"]`, string(thing.Properties["scope"]))
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "properties.scope", ve.Field)
+	assert.Contains(t, ve.Message, "scopes", "the error redirects to the scopes field")
 }
 
-func TestCreateThingCallerScopeStringNormalized(t *testing.T) {
+func TestCreateThingScopesPersistsToColumn(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{
-		Title: "t",
-		Type:  ThingTypeWork,
-		Properties: map[string]json.RawMessage{
-			"scope": json.RawMessage(`"single-string"`),
-		},
+		Title:  "t",
+		Type:   ThingTypeWork,
+		Scopes: []string{"alpha"},
 	})
 	require.NoError(t, err)
-	assert.JSONEq(t, `["single-string"]`, string(thing.Properties["scope"]))
+
+	got, err := GetThing(conn, thing.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"project:alpha"}, got.Scopes, "scopes round-trip through the column on read")
 }
 
 func TestListThingsScopeFilter(t *testing.T) {
 	_, conn := connForTest(t)
-	mk := func(title string, scope json.RawMessage) {
-		t.Helper()
-		_, err := CreateThing(conn, CreateParams{
-			Title:      title,
-			Type:       ThingTypeWork,
-			Properties: map[string]json.RawMessage{"scope": scope},
-		})
-		require.NoError(t, err)
-	}
-	mk("alpha", json.RawMessage(`["github.com/acme/alpha"]`))
-	mk("beta", json.RawMessage(`["github.com/acme/beta"]`))
-	mk("both", json.RawMessage(`["github.com/acme/alpha","github.com/acme/beta"]`))
+	// Scopes are carried on the column as typed ids; a host/path-shaped bare value
+	// classifies to git:. The filter matches against those typed ids.
+	mkThingScoped(t, conn, "alpha", "github.com/acme/alpha")
+	mkThingScoped(t, conn, "beta", "github.com/acme/beta")
+	mkThingScoped(t, conn, "both", "github.com/acme/alpha", "github.com/acme/beta")
 
 	titles := func(p ListParams) []string {
 		things, err := ListThings(conn, p)
@@ -1327,83 +1359,15 @@ func TestListThingsScopeFilter(t *testing.T) {
 		return out
 	}
 
-	// Single project: any-of array-contains. "both" matches via membership.
-	assert.ElementsMatch(t, []string{"alpha", "both"}, titles(ListParams{Scope: []string{"github.com/acme/alpha"}}))
-	assert.ElementsMatch(t, []string{"beta", "both"}, titles(ListParams{Scope: []string{"github.com/acme/beta"}}))
+	// Single project: any-of array-contains. The multi-scope "both" matches a
+	// filter on either of its scopes via membership.
+	assert.ElementsMatch(t, []string{"alpha", "both"}, titles(ListParams{Scope: []string{"git:github.com/acme/alpha"}}))
+	assert.ElementsMatch(t, []string{"beta", "both"}, titles(ListParams{Scope: []string{"git:github.com/acme/beta"}}))
 	// Multiple projects: union.
 	assert.ElementsMatch(t, []string{"alpha", "beta", "both"},
-		titles(ListParams{Scope: []string{"github.com/acme/alpha", "github.com/acme/beta"}}))
+		titles(ListParams{Scope: []string{"git:github.com/acme/alpha", "git:github.com/acme/beta"}}))
 	// No scope filter: all-projects view.
 	assert.ElementsMatch(t, []string{"alpha", "beta", "both"}, titles(ListParams{}))
 	// Unknown project: empty.
-	assert.Empty(t, titles(ListParams{Scope: []string{"github.com/acme/ghost"}}))
-}
-
-func TestCreateThingScopeEmptyArrayRejected(t *testing.T) {
-	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{
-		Title: "t",
-		Type:  ThingTypeWork,
-		Properties: map[string]json.RawMessage{
-			"scope": json.RawMessage(`[]`),
-		},
-	})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "properties.scope", ve.Field)
-}
-
-func TestCreateThingScopeNullFallsThroughToDerivation(t *testing.T) {
-	_, conn := connForTest(t)
-	thing, err := CreateThing(conn, CreateParams{
-		Title: "t",
-		Type:  ThingTypeWork,
-		Properties: map[string]json.RawMessage{
-			"cwd":   json.RawMessage(`"/tmp/x"`),
-			"scope": json.RawMessage(`null`),
-		},
-	})
-	require.NoError(t, err)
-	assert.JSONEq(t, `["/tmp/x"]`, string(thing.Properties["scope"]))
-}
-
-func TestCreateThingDoesNotMutateCallerProperties(t *testing.T) {
-	_, conn := connForTest(t)
-	props := map[string]json.RawMessage{
-		"cwd": json.RawMessage(`"/tmp/x"`),
-	}
-	_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Properties: props})
-	require.NoError(t, err)
-	_, scopeLeaked := props["scope"]
-	assert.False(t, scopeLeaked, "caller's properties map should not be mutated")
-}
-
-func TestCreateThingScopeInvalidShapeRejected(t *testing.T) {
-	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{
-		Title: "t",
-		Type:  ThingTypeWork,
-		Properties: map[string]json.RawMessage{
-			"scope": json.RawMessage(`42`),
-		},
-	})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "properties.scope", ve.Field)
-}
-
-func TestCreateThingScopePersistsAsArray(t *testing.T) {
-	_, conn := connForTest(t)
-	thing, err := CreateThing(conn, CreateParams{
-		Title: "t",
-		Type:  ThingTypeWork,
-		Properties: map[string]json.RawMessage{
-			"cwd": json.RawMessage(`"/tmp/x"`),
-		},
-	})
-	require.NoError(t, err)
-
-	got, err := GetThing(conn, thing.ID)
-	require.NoError(t, err)
-	assert.JSONEq(t, `["/tmp/x"]`, string(got.Properties["scope"]))
+	assert.Empty(t, titles(ListParams{Scope: []string{"git:github.com/acme/ghost"}}))
 }

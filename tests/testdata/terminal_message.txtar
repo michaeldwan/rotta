@@ -68,7 +68,7 @@ things show $N
 
 # A comment is captured with NO message — the body IS the note. It is not a
 # work thing, so it has no terminal-status message gate to satisfy.
-things comment --body '{"title":"decision","body":"chose X over Y"}'
+things comment $N --body '{"title":"decision","body":"chose X over Y"}'
 stdout '"body":"chose X over Y"'
 
 # --- Multi-line bulk: one error, others still process ---

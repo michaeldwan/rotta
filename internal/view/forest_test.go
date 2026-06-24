@@ -1,7 +1,6 @@
 package view
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -294,16 +293,14 @@ func TestForestSortsChildrenRecursively(t *testing.T) {
 func TestForestScopeGatesAtRoot(t *testing.T) {
 	conn := testConn(t)
 
-	alphaScope := map[string]json.RawMessage{"scope": json.RawMessage(`["proj/alpha"]`)}
-	betaScope := map[string]json.RawMessage{"scope": json.RawMessage(`["proj/beta"]`)}
-	alpha := mkThing(t, conn, db.CreateParams{Title: "alpha root", Properties: alphaScope})
+	alpha := mkThing(t, conn, db.CreateParams{Title: "alpha root", Scopes: []string{"project:alpha"}})
 	// Child carries a different scope; it still comes back under its alpha root,
 	// since scope gates at the root, not per descendant.
-	child := mkThing(t, conn, db.CreateParams{Title: "alpha child", Properties: betaScope})
+	child := mkThing(t, conn, db.CreateParams{Title: "alpha child", Scopes: []string{"project:beta"}})
 	childOf(t, conn, child.ID, alpha.ID)
-	mkThing(t, conn, db.CreateParams{Title: "beta root", Properties: betaScope})
+	mkThing(t, conn, db.CreateParams{Title: "beta root", Scopes: []string{"project:beta"}})
 
-	forest, err := Forest(conn, []string{"proj/alpha"})
+	forest, err := Forest(conn, []string{"project:alpha"})
 	require.NoError(t, err)
 	require.Len(t, forest, 1, "only the alpha root matches the scope")
 	assert.Equal(t, alpha.ID, forest[0].Thing.ID)

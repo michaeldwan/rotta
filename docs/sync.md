@@ -194,7 +194,7 @@ The export rules:
 3. Timestamps formatted as canonical ISO8601 ms strings (24 chars, UTC `Z`, 3 ms digits, no scientific notation).
 4. No whitespace inside JSON objects. Each row is one line, `\n`-terminated. Final newline at end of file.
 5. NULL omitted from output (don't emit `"deleted_at": null` — omit the key). This keeps the common case clean and makes deletions visually distinct in diffs.
-6. The raw-JSON columns (`properties.value`, `comments.scope`) pass through unquoted; `facets.multi_value` is a bool. (`comments.from_status`/`to_status` carry NULL when unset, so rule 5 already omits them — no special handling.)
+6. The raw-JSON columns (`properties.value`, `things.scopes`) pass through unquoted; `facets.multi_value` is a bool. (`comments.from_status`/`to_status` carry NULL when unset, so rule 5 already omits them — no special handling.)
 
 Round-trip and determinism tests (`internal/sync/git/codec_test.go`) lock these in: export→import→export is byte-stable, and two identically-populated DBs export byte-identical output. They must pass on every change to the codec.
 

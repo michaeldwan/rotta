@@ -1,7 +1,9 @@
-# Project resolution + the query-time project boundary.
-# Order: $THINGS_PROJECT → .things.toml (walking up) → normalized git remote →
-# loud error. list/ready/tree default-filter to the resolved project; new
-# stamps it; --project / --all-projects are the escape hatches.
+# Scope resolution + the query-time project boundary.
+# $THINGS_PROJECT is an exclusive pin (one scope, shape-classified); otherwise
+# the resolved set is the union of project:<name> from .things.toml (walking up)
+# and git:<remote> from origin; neither → loud error. list/ready/tree
+# default-filter to the resolved scope; new stamps it; --project /
+# --all-projects are the escape hatches.
 
 env THINGS_ACTOR=alice
 env AI_AGENT=
@@ -10,34 +12,34 @@ env USER=alice
 # Clear the global default so real resolution runs.
 env THINGS_PROJECT=
 
-# --- Scenario (b): .things.toml, no repo → resolves via config ---
+# --- Scenario (b): .things.toml, no repo → resolves to project:<name> ---
 cd cfgdir
 things new --body '{"title":"in-config","type":"work","status":"planned","outcome":"do the thing"}'
-stdout '"scope":\["notes-vault"\]'
+stdout '"scopes":\["project:notes-vault"\]'
 things prime
-stdout 'project:    notes-vault \(via config\)'
+stdout 'project:    project:notes-vault'
 
 # Config is found walking UP from a nested cwd.
 cd nested/deeper
 things prime
-stdout 'project:    notes-vault \(via config\)'
+stdout 'project:    project:notes-vault'
 cd $WORK
 
-# --- Scenario (a) + normalization: git remote, no config → normalized remote ---
+# --- Scenario (a) + normalization: git remote, no config → git:<normalized> ---
 cd repo
 exec git init -q .
 exec git config user.email t@example.com
 exec git config user.name T
 exec git remote add origin git@github.com:michaeldwan/things.git
 things new --body '{"title":"in-repo","type":"work","status":"planned","outcome":"ship it"}'
-stdout '"scope":\["github.com/michaeldwan/things"\]'
+stdout '"scopes":\["git:github.com/michaeldwan/things"\]'
 things prime
-stdout 'project:    github.com/michaeldwan/things \(via remote\)'
+stdout 'project:    git:github.com/michaeldwan/things'
 
 # The https form of the same repo normalizes to the identical id.
 exec git remote set-url origin https://github.com/michaeldwan/things.git
 things prime
-stdout 'project:    github.com/michaeldwan/things \(via remote\)'
+stdout 'project:    git:github.com/michaeldwan/things'
 
 # --- Boundary: list/ready default-filter to the resolved project ---
 # From the repo dir, only the repo project's thing is visible.
@@ -63,6 +65,12 @@ stdout 'in-repo'
 
 # --project selects another project; a remote in any form normalizes.
 things list --project git@github.com:michaeldwan/things.git --fields title
+stdout 'in-repo'
+! stdout 'in-config'
+
+# A typed kind:value id (the form the tool prints) is accepted verbatim — the
+# colon is not re-split into a host/path the way a bare remote would be.
+things list --project git:github.com/michaeldwan/things --fields title
 stdout 'in-repo'
 ! stdout 'in-config'
 

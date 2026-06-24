@@ -93,10 +93,11 @@ stdout '"parent":"[0-9a-f]{40}"'
 # update on B touches the things row, not its properties, so things.updated=1
 # while properties/edges are all unchanged. Without these counts, `things sync`
 # is a status line that can't be sanity-checked while iterating on the engine.
-# The two unchanged properties are scope + cwd: created_by/session are first-class
-# thing columns now, not properties, so they no longer ride in this table.
+# The one unchanged property is cwd: scope is a first-class thing column now
+# (things.scopes), and created_by/session likewise, so they no longer ride in
+# this table.
 stdout '"things":\{"added":0,"updated":1,"removed":0,"unchanged":0\}'
-stdout '"properties":\{"added":0,"updated":0,"removed":0,"unchanged":2\}'
+stdout '"properties":\{"added":0,"updated":0,"removed":0,"unchanged":1\}'
 stdout '"edges":\{"added":0,"updated":0,"removed":0,"unchanged":0\}'
 # The update touches no facets — pin it so the push-direction classifier over
 # facets stays honest.

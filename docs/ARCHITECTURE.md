@@ -113,7 +113,7 @@ carry only the relationship — no free-text note.
 ### `comments`
 
 ```
-id, thing_id, title, body, scope, created_at, created_by,
+id, thing_id, title, body, created_at, created_by,
 session, updated_at, updated_by, deleted_at, from_status, to_status
 ```
 
@@ -339,16 +339,22 @@ up an edit needs a restart anyway — during which a re-copy is free.
 
 ## Project resolution
 
-A "project" is not a row — it is the `scope` facet, used as the query-time
-boundary for `list` / `ready` / `tree` and stamped onto new things. Canonical
-identity is a normalized git remote (ssh/https/scp forms of the same repo
-collapse to one value). Resolution order (`internal/project`):
+A "project" is not a row — it is a scope, a typed `kind:value` id stored on the
+`things.scopes` column and used as the query-time boundary for `list` / `ready` /
+`tree` and stamped onto new things. One classifier (`project.Classify`) assigns
+the kind from a bare value — leading `/` → `path:`, else contains `/` → `git:`,
+else `project:` — so the kind is always recoverable. A git remote is normalized
+first (ssh/https/scp forms of the same repo collapse to one value).
 
-1. `$THINGS_PROJECT` — explicit override (also how non-repo automation and tests
-   pin a project).
-2. `.things.toml` with `project = "..."`, found walking up from cwd.
-3. The normalized `origin` git remote.
-4. Otherwise a loud error — the tool never guesses a boundary.
+Resolution (`internal/project`) returns the *set* of scopes for the current
+location:
+
+- `$THINGS_PROJECT` is an exclusive pin — when set, it is the only scope (also how
+  non-repo automation and tests pin a boundary).
+- Otherwise the union of `project:<name>` from a `.things.toml` (`project = "..."`,
+  walking up from cwd) and `git:<remote>` from the normalized `origin` remote — one,
+  both, or neither. A thing in a named repo carries both.
+- Neither resolves → a loud error; the tool never guesses a boundary.
 
 ---
 

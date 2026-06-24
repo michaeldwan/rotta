@@ -34,16 +34,16 @@ stdout '"kind":"comment"'
 things-id A new --body '{"title":"a","type":"work"}'
 things-id B new --body '{"title":"b","type":"work"}'
 ! things comment $A $B --body '{"body":"applies to both"}'
-stdout 'at most one home'
+stdout 'exactly one home'
 
 # Repeated/aliased target ids dedup to one home — not a rejection.
 things comment $A $A --body '{"body":"deduped"}'
 stdout '"thing_id":"'$A'"'
 
-# Floating comment: no target, lives in scope (no home id).
-things comment --body '{"body":"a process note with no home"}'
-stdout '"body":"a process note with no home"'
-! stdout '"thing_id":'
+# A comment must have a home: no id is rejected (a comment's scope is its
+# owning thing's, derived on read).
+! things comment --body '{"body":"a homeless note"}'
+stderr 'expected "<id>'
 
 # A comment is complete on write: status/outcome/subtype/message are rejected
 # as unknown payload keys.

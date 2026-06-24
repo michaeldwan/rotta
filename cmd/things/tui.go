@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"golang.org/x/term"
@@ -28,7 +29,7 @@ func (c *TuiCmd) Run(ctx context.Context, database *db.DB) error {
 	// scope.
 	var scopeLabel string
 	if r, err := project.Resolve(project.Env{}); err == nil {
-		scopeLabel = r.Project
+		scopeLabel = strings.Join(r.IDs(), ", ")
 	}
 	p := tea.NewProgram(tui.New(ctx, database, scopeLabel),
 		tea.WithAltScreen(),

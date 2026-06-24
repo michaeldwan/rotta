@@ -10,11 +10,12 @@ stderr '"code":"not_found"'
 stderr '"kind":"facet"'
 stderr '"id":"nope"'
 
-# Empty DB: seeded facets exist, all with zero declared values. priority is not
-# among them — it moved to its own column and the seed was retired (migration 008).
+# Empty DB: seeded facets exist, all with zero declared values. priority and
+# scope are not among them — each moved to its own column and the seed was
+# retired (priority in migration 008, scope in migration 014).
 things facets
 stdout '"key":"area","multi_value":false,"declared_count":0'
-stdout '"key":"scope","multi_value":true,"declared_count":0'
+! stdout '"key":"scope"'
 ! stdout '"key":"priority"'
 ! stdout '"key":"type"'
 
@@ -39,20 +40,9 @@ cmp stdout expected-area.txt
 things facets
 stdout '"key":"area","multi_value":false,"declared_count":3'
 
-# Multi-value facet: each element counted separately.
-# Use caller-supplied scope to avoid relying on auto-populate.
-things new --body '{"title":"m1","type":"work","properties":{"scope":["x","y"]}}'
-things new --body '{"title":"m2","type":"work","properties":{"scope":["x"]}}'
-things new --body '{"title":"m3","type":"work","properties":{"scope":["z"]}}'
-
-# Each multi-value element gets its own bucket; thing m1 with ["x","y"]
-# contributes once each. Auto-populated scope on the single-value things
-# above adds noise to this distribution but doesn't affect the asserted rows.
-things facets scope
-stdout '"value":"x","count":2'
-stdout '"value":"y","count":1'
-stdout '"value":"z","count":1'
-stdout '"value":null'
+# Multi-value facet distribution is covered by TestFacetDistributionMultiValue.
+# It needs a declared multi-value facet, and the only one seeded — scope —
+# moved to its own column (migration 014); there is no CLI to declare a new one.
 
 -- expected-empty.txt --
 {"value":null,"count":0}

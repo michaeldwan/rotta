@@ -11,12 +11,12 @@ import (
 // then by created_at ascending. Properties and edges are attached.
 //
 // scopes is the project filter: a non-empty list restricts roots to those whose
-// scope facet contains one of the values (scopeMatchSQL); nil/empty returns all.
+// scopes column contains one of the values (scopeMatchSQL); nil/empty returns all.
 func ListRootThings(conn *sqlite.Conn, scopes []string) ([]Thing, error) {
 	scopePred := ""
 	var args []any
 	if len(scopes) > 0 {
-		scopePred = " AND " + scopeMatchSQL("t.id", len(scopes))
+		scopePred = " AND " + scopeMatchSQL("t", len(scopes))
 		for _, s := range scopes {
 			args = append(args, s)
 		}

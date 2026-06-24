@@ -155,21 +155,6 @@ func TestGetOwnAndAncestorComments(t *testing.T) {
 	assert.Equal(t, "tester", taskAncestors[0].CreatedBy, "provenance carried on inherited comments")
 }
 
-// A floating comment (no targets) is neither own nor inherited anywhere.
-func TestGetCommentsFloatingExcluded(t *testing.T) {
-	_, conn := connForTest(t)
-	task := mkThing(t, conn, "task")
-	_, err := CreateComment(conn, CreateCommentParams{Body: "a floating process note"}, nil)
-	require.NoError(t, err)
-
-	own, err := GetOwnComments(conn, task.ID)
-	require.NoError(t, err)
-	assert.Empty(t, own)
-	ancestors, err := GetAncestorComments(conn, task.ID)
-	require.NoError(t, err)
-	assert.Empty(t, ancestors)
-}
-
 func TestGetSiblings(t *testing.T) {
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "")

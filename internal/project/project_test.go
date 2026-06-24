@@ -56,43 +56,91 @@ func envStub(env map[string]string, cwd string, remote string, remoteErr error) 
 	}
 }
 
-func TestResolveEnvWins(t *testing.T) {
+func TestClassify(t *testing.T) {
+	cases := map[string]Scope{
+		// leading '/' -> path (checked before the contains-'/' branch).
+		"/Users/md/notes":               {Kind: KindPath, Value: "/Users/md/notes"},
+		"/":                             {Kind: KindPath, Value: "/"},
+		"github.com/michaeldwan/things": {Kind: KindGit, Value: "github.com/michaeldwan/things"},
+		"my-notes":                      {Kind: KindProject, Value: "my-notes"},
+	}
+	for in, want := range cases {
+		got := Classify(in)
+		assert.Equal(t, want, got, "Classify(%q)", in)
+		assert.Equal(t, string(want.Kind)+":"+in, got.ID(), "ID for %q", in)
+	}
+}
+
+func TestParseID(t *testing.T) {
+	// Known kind prefixes round-trip; the value after the colon is kept verbatim
+	// (a git remote keeps its slashes, not re-split).
+	typed := map[string]Scope{
+		"git:github.com/michaeldwan/things": {Kind: KindGit, Value: "github.com/michaeldwan/things"},
+		"project:alpha":                     {Kind: KindProject, Value: "alpha"},
+		"path:/Users/md/notes":              {Kind: KindPath, Value: "/Users/md/notes"},
+	}
+	for in, want := range typed {
+		got, ok := ParseID(in)
+		require.True(t, ok, "ParseID(%q) should recognize a typed id", in)
+		assert.Equal(t, want, got, "ParseID(%q)", in)
+		assert.Equal(t, in, got.ID(), "round-trip %q", in)
+	}
+
+	// Bare values and unknown prefixes are not typed ids — the caller classifies.
+	for _, in := range []string{"alpha", "github.com/x/y", "jira:PROJ-1", ""} {
+		_, ok := ParseID(in)
+		assert.False(t, ok, "ParseID(%q) should not be a typed id", in)
+	}
+}
+
+// TestResolveEnvPinGitShaped: THINGS_PROJECT holding a git-shaped value pins
+// exactly one git scope and does not union the detected remote.
+func TestResolveEnvPinGitShaped(t *testing.T) {
 	e := envStub(map[string]string{EnvVar: "git@github.com:acme/widgets.git"}, "/tmp", "git@github.com:other/repo.git", nil)
 	r, err := Resolve(e)
 	require.NoError(t, err)
-	assert.Equal(t, "github.com/acme/widgets", r.Project)
-	assert.Equal(t, "env", r.Source)
+	assert.Equal(t, []string{"git:github.com/acme/widgets"}, r.IDs())
 }
 
-func TestResolveConfigWalkUp(t *testing.T) {
+// TestResolveEnvPinNameShaped: a name-shaped THINGS_PROJECT pins one project
+// scope, exclusively, even with a remote present.
+func TestResolveEnvPinNameShaped(t *testing.T) {
+	e := envStub(map[string]string{EnvVar: "my-vault"}, "/tmp", "git@github.com:other/repo.git", nil)
+	r, err := Resolve(e)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"project:my-vault"}, r.IDs())
+}
+
+// TestResolveConfigOnly: config name resolves, no remote -> one project scope.
+func TestResolveConfigOnly(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, ConfigFileName), []byte("project = \"notes-vault\"\n"), 0o644))
 	sub := filepath.Join(root, "a", "b", "c")
 	require.NoError(t, os.MkdirAll(sub, 0o755))
 
-	// No env, no remote: config found by walking up wins.
 	e := envStub(map[string]string{}, sub, "", assert.AnError)
 	r, err := Resolve(e)
 	require.NoError(t, err)
-	assert.Equal(t, "notes-vault", r.Project)
-	assert.Equal(t, "config", r.Source)
+	assert.Equal(t, []string{"project:notes-vault"}, r.IDs())
 }
 
-func TestResolveConfigBeforeRemote(t *testing.T) {
+// TestResolveRemoteOnly: no config, remote resolves -> one git scope.
+func TestResolveRemoteOnly(t *testing.T) {
+	e := envStub(map[string]string{}, t.TempDir(), "git@github.com:acme/widgets.git", nil)
+	r, err := Resolve(e)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"git:github.com/acme/widgets"}, r.IDs())
+}
+
+// TestResolveConfigRemoteUnion: both config and remote resolve -> the union,
+// project scope first (config probed first), git scope second.
+func TestResolveConfigRemoteUnion(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, ConfigFileName), []byte("project = \"from-config\"\n"), 0o644))
 	e := envStub(map[string]string{}, root, "git@github.com:acme/widgets.git", nil)
 	r, err := Resolve(e)
 	require.NoError(t, err)
-	assert.Equal(t, "from-config", r.Project, "config must take precedence over remote")
-}
-
-func TestResolveRemoteFallback(t *testing.T) {
-	e := envStub(map[string]string{}, t.TempDir(), "git@github.com:acme/widgets.git", nil)
-	r, err := Resolve(e)
-	require.NoError(t, err)
-	assert.Equal(t, "github.com/acme/widgets", r.Project)
-	assert.Equal(t, "remote", r.Source)
+	assert.Equal(t, []string{"project:from-config", "git:github.com/acme/widgets"}, r.IDs())
 }
 
 func TestResolveUnresolvedIsLoud(t *testing.T) {

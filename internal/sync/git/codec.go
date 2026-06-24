@@ -64,7 +64,7 @@ type Meta struct {
 // verbatim (no double-encoding). Keyed "table.column".
 var rawJSONCols = map[string]bool{
 	"properties.value": true,
-	"comments.scope":   true,
+	"things.scopes":    true,
 }
 
 // boolCols are INTEGER 0/1 stored, true/false on the wire. Keyed "table.column".

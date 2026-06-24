@@ -79,21 +79,18 @@ func TestFacetDistributionSortTieBreaksOnValue(t *testing.T) {
 func TestFacetDistributionMultiValue(t *testing.T) {
 	_, conn := connForTest(t)
 
-	// scope is multi-value, seeded.
-	mk := func(scope string) {
-		thing, err := CreateThing(conn, CreateParams{
-			Title:      "t",
-			Type:       "work",
-			Properties: map[string]json.RawMessage{"scope": json.RawMessage(scope)},
-		})
+	// A declared multi-value facet ('scope' was retired in migration 014).
+	require.NoError(t, DeclareFacet(conn, Facet{Key: "tags", MultiValue: true}))
+	mk := func(tags string) {
+		thing, err := CreateThing(conn, CreateParams{Title: "t", Type: "work"})
 		require.NoError(t, err)
-		_ = thing
+		require.NoError(t, SetProperty(conn, thing.ID, "tags", json.RawMessage(tags)))
 	}
 	mk(`["a","b"]`)
 	mk(`["a"]`)
 	mk(`["c"]`)
 
-	buckets, unset, err := FacetDistribution(conn, "scope")
+	buckets, unset, err := FacetDistribution(conn, "tags")
 	require.NoError(t, err)
 	require.Len(t, buckets, 3)
 	// a appears twice (top); b and c each once, tie-broken by value asc.
@@ -103,16 +100,14 @@ func TestFacetDistributionMultiValue(t *testing.T) {
 	assert.Equal(t, 1, buckets[1].Count)
 	assert.JSONEq(t, `"c"`, string(buckets[2].Value))
 	assert.Equal(t, 1, buckets[2].Count)
-	// All three things have at least one scope value, so none are unset.
+	// All three things have at least one tags value, so none are unset.
 	assert.Equal(t, 0, unset)
 
-	// Now add a fourth thing and explicitly remove its scope to verify the
-	// unset bucket counts things missing the facet entirely.
-	bare, err := CreateThing(conn, CreateParams{Title: "bare", Type: "work"})
+	// A fourth thing with no tags at all counts toward the unset bucket.
+	_, err = CreateThing(conn, CreateParams{Title: "bare", Type: "work"})
 	require.NoError(t, err)
-	require.NoError(t, DeleteProperty(conn, bare.ID, "scope"))
 
-	_, unset, err = FacetDistribution(conn, "scope")
+	_, unset, err = FacetDistribution(conn, "tags")
 	require.NoError(t, err)
 	assert.Equal(t, 1, unset)
 }
@@ -120,16 +115,18 @@ func TestFacetDistributionMultiValue(t *testing.T) {
 func TestFacetDistributionMultiValueNullAndEmpty(t *testing.T) {
 	_, conn := connForTest(t)
 
+	require.NoError(t, DeclareFacet(conn, Facet{Key: "tags", MultiValue: true}))
+
 	// Array of only nulls and an empty array both count as unset, not as buckets.
 	t1, err := CreateThing(conn, CreateParams{Title: "nulls", Type: "work"})
 	require.NoError(t, err)
-	require.NoError(t, SetProperty(conn, t1.ID, "scope", json.RawMessage(`[null, null]`)))
+	require.NoError(t, SetProperty(conn, t1.ID, "tags", json.RawMessage(`[null, null]`)))
 
 	t2, err := CreateThing(conn, CreateParams{Title: "mixed", Type: "work"})
 	require.NoError(t, err)
-	require.NoError(t, SetProperty(conn, t2.ID, "scope", json.RawMessage(`[null, "a"]`)))
+	require.NoError(t, SetProperty(conn, t2.ID, "tags", json.RawMessage(`[null, "a"]`)))
 
-	buckets, unset, err := FacetDistribution(conn, "scope")
+	buckets, unset, err := FacetDistribution(conn, "tags")
 	require.NoError(t, err)
 	require.Len(t, buckets, 1, "only the non-null 'a' contributes a bucket")
 	assert.JSONEq(t, `"a"`, string(buckets[0].Value))
@@ -141,12 +138,14 @@ func TestFacetDistributionMultiValueNullAndEmpty(t *testing.T) {
 func TestFacetDistributionMultiValueMalformedSurfaces(t *testing.T) {
 	_, conn := connForTest(t)
 
+	require.NoError(t, DeclareFacet(conn, Facet{Key: "tags", MultiValue: true}))
+
 	thing, err := CreateThing(conn, CreateParams{Title: "bad", Type: "work"})
 	require.NoError(t, err)
 	// Bypass write-path normalization by stuffing a string into a multi-value facet.
-	require.NoError(t, SetProperty(conn, thing.ID, "scope", json.RawMessage(`"not-an-array"`)))
+	require.NoError(t, SetProperty(conn, thing.ID, "tags", json.RawMessage(`"not-an-array"`)))
 
-	_, _, err = FacetDistribution(conn, "scope")
+	_, _, err = FacetDistribution(conn, "tags")
 	require.Error(t, err, "non-array value for multi-value facet must surface as an error")
 	assert.Contains(t, err.Error(), thing.ID)
 }

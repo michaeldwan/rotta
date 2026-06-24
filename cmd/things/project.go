@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 
@@ -15,14 +14,14 @@ import (
 // active project and filters to it. The flags are the two escape hatches.
 //
 // This is a distinct axis from ready's target args: --project selects which
-// scope facet you are working in (a default filter on every query); ready
+// scope you are working in (a default filter on every query); ready
 // targets narrow to a thing's completion closure within that. They compose.
 type projectFlags struct {
-	Project     string `help:"Filter to this project (scope facet) instead of the auto-resolved one. Accepts a git remote in any form or a canonical id." placeholder:"<id>"`
+	Project     string `help:"Filter to this scope instead of the auto-resolved one. Accepts a git remote in any form, a bare project name, or a typed kind:value id (git:/project:/path:)." placeholder:"<id>"`
 	AllProjects bool   `help:"Do not filter by project — list across every project in the database." name:"all-projects"`
 }
 
-// scope returns the scope-facet values to filter on: nil means no filter
+// scope returns the scope values to filter on: nil means no filter
 // (all-projects). An explicit --project is normalized like a remote so the
 // ssh/https/scp forms of a repo all resolve to one id. With neither flag, the
 // active project is resolved (THINGS_PROJECT → .things.toml → git remote) and a
@@ -38,13 +37,19 @@ func (f projectFlags) scope() ([]string, error) {
 		return nil, nil
 	}
 	if f.Project != "" {
-		return []string{project.NormalizeRemote(f.Project)}, nil
+		// A value already in kind:value form (the shape the tool prints) is taken
+		// as-is; a bare value is normalized like a remote and classified, so the
+		// flag and the auto-resolved boundary speak the same typed id.
+		if s, ok := project.ParseID(f.Project); ok {
+			return []string{s.ID()}, nil
+		}
+		return []string{project.Classify(project.NormalizeRemote(f.Project)).ID()}, nil
 	}
 	r, err := project.Resolve(project.Env{})
 	if err != nil {
 		return nil, err
 	}
-	return []string{r.Project}, nil
+	return r.IDs(), nil
 }
 
 // guardProjectBoundary enforces the project boundary on a rooted view (tree):
@@ -55,12 +60,8 @@ func guardProjectBoundary(root db.Thing, scope []string) error {
 	if scope == nil {
 		return nil
 	}
-	var rootScope []string
-	if raw, ok := root.Properties["scope"]; ok {
-		_ = json.Unmarshal(raw, &rootScope)
-	}
 	for _, s := range scope {
-		if slices.Contains(rootScope, s) {
+		if slices.Contains(root.Scopes, s) {
 			return nil
 		}
 	}

@@ -129,6 +129,7 @@ func newCases() []parityCase {
 		{"new/type_optional_defaults_work", "new", `{"title":"x"}`, true},
 		{"new/work_done_with_message", "new", `{"title":"x","type":"work","status":"done","message":"landed"}`, true},
 		{"new/work_with_subtype", "new", `{"title":"x","type":"work","subtype":"plan"}`, true},
+		{"new/typed_scopes", "new", `{"title":"x","type":"work","scopes":["project:foo","git:github.com/x/y"]}`, true},
 
 		{"new/missing_title", "new", `{"type":"work"}`, false},
 		{"new/empty_title", "new", `{"title":"","type":"work"}`, false},

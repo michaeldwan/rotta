@@ -45,7 +45,7 @@ type ReadyCandidate struct {
 // ListReadyParams holds the optional filter inputs for ListReady.
 // Targets, when non-empty, restricts results to the completion closure of the
 // named target roots (their combined actionable frontier). Projects, when
-// non-empty, confines the frontier to things whose scope facet contains one of
+// non-empty, confines the frontier to things whose scopes column contains one of
 // the listed values (the query-time project boundary).
 type ListReadyParams struct {
 	Targets  []string `json:"targets,omitempty"`
@@ -77,7 +77,7 @@ type ListReadyParams struct {
 // `Targets`, when non-empty, restricts the result to the completion closure of
 // the named target roots — the actionable frontier needed to complete them.
 // `project` is the orthogonal axis: a non-empty list confines the frontier to
-// things whose scope facet contains one of the given projects (the query-time
+// things whose scopes column contains one of the given projects (the query-time
 // project boundary); empty means all-projects.
 //
 // Ordering: priority column descending (higher = more important), then siblings
@@ -119,7 +119,7 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	if len(p.Projects) > 0 {
 		// Bound before the target args: ready_things appears ahead of the
 		// descendants CTE in the final query string, so its params come first.
-		projectPred = " AND " + scopeMatchSQL("t.id", len(p.Projects))
+		projectPred = " AND " + scopeMatchSQL("t", len(p.Projects))
 		for _, proj := range p.Projects {
 			args = append(args, proj)
 		}

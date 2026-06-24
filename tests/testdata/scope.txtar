@@ -1,14 +1,16 @@
-# scope facet mechanics: `new` stamps the resolved project; caller-supplied
-# scope always wins. (Project *resolution* order is covered in project.txtar.)
+# scope mechanics: `new` stamps the resolved project onto the things.scopes
+# column; a caller-supplied top-level `scopes` always wins. (Project *resolution*
+# order is covered in project.txtar.)
 
 env THINGS_ACTOR=
 env AI_AGENT=
 env CLAUDECODE=
 env USER=alice
 
-# The global test setup pins THINGS_PROJECT=test-project, so `new` stamps it.
+# The global test setup pins THINGS_PROJECT=test-project. A name-shaped pin
+# classifies to project:<name>, so `new` stamps the typed id onto the column.
 things new --body '{"title":"t1","type":"work"}'
-stdout '"scope":\["test-project"\]'
+stdout '"scopes":\["project:test-project"\]'
 
 # A git remote does not override the resolved project: THINGS_PROJECT wins.
 exec git init -q .
@@ -16,17 +18,20 @@ exec git config user.email test@example.com
 exec git config user.name Test
 exec git remote add origin git@github.com:example/repo.git
 things new --body '{"title":"t2","type":"work"}'
-stdout '"scope":\["test-project"\]'
+stdout '"scopes":\["project:test-project"\]'
 
-# Caller can override with multiple values; the resolver does not overwrite.
-things new --body '{"title":"t3","type":"work","properties":{"scope":["all","things-tool"]}}'
-stdout '"scope":\["all","things-tool"\]'
+# Caller overrides with the top-level scopes field; the resolver does not
+# overwrite. Bare values are classified: a host/path shape is git:, a plain
+# name is project:.
+things new --body '{"title":"t3","type":"work","scopes":["github.com/acme/widgets","things-tool"]}'
+stdout '"scopes":\["git:github.com/acme/widgets","project:things-tool"\]'
 
-# Caller-supplied string is normalized to a single-element array.
-things new --body '{"title":"t4","type":"work","properties":{"scope":"single-string"}}'
-stdout '"scope":\["single-string"\]'
+# An already-typed kind:value id is kept verbatim, not re-classified.
+things new --body '{"title":"t4","type":"work","scopes":["project:single"]}'
+stdout '"scopes":\["project:single"\]'
 
-# Caller-supplied empty array is rejected — multi_value=true, but the intent
-# is at least one value.
-! things new --body '{"title":"t5","type":"work","properties":{"scope":[]}}'
+# The singular `scope` property key is rejected: scope lives on the scopes
+# column, supplied via the top-level scopes field, not the properties bag.
+! things new --body '{"title":"t5","type":"work","properties":{"scope":["mine"]}}'
 stdout '"field":"properties.scope"'
+stdout 'scopes'

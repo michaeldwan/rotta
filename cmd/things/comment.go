@@ -6,30 +6,28 @@ import (
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
-	"github.com/michaeldwan/things/internal/project"
-	"github.com/michaeldwan/things/internal/provenance"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
 // CommentCmd captures a comment — the one note primitive. The body carries the
 // content (via the standard --body sources); a single positional id homes the
-// comment on that thing (stored as comments.thing_id), and zero ids leaves it
-// floating in the current project scope. A comment is complete the moment it's
-// written, so the payload accepts no status, outcome, message, or subtype —
-// those keys are rejected by the strict decode of commentLine below.
+// comment on that thing (stored as comments.thing_id). A comment must have a
+// home — its scope is the owning thing's, derived on read. A comment is complete
+// the moment it's written, so the payload accepts no status, outcome, message,
+// or subtype — those keys are rejected by the strict decode of commentLine below.
 type CommentCmd struct {
-	IDs []string `arg:"" optional:"" name:"id" help:"Thing ID or prefix to home the comment on (a comment has one home). Omit to leave it floating in scope."`
+	IDs []string `arg:"" name:"id" help:"Thing ID or prefix to home the comment on (a comment has exactly one home)."`
 	Payload
 }
 
-// commentLine is the comment payload: a body, an optional title, and a
-// free-form property bag. Its field set IS the accept-list — strictDecode
-// rejects any other top-level key (status, outcome, subtype, message), giving
-// the "zero status reasoning" capture surface for free.
+// commentLine is the comment payload: a body and an optional title. Its field
+// set IS the accept-list — strictDecode rejects any other top-level key (status,
+// outcome, subtype, message, properties), giving the "zero status reasoning"
+// capture surface for free. A comment stores no scope; its scope is the owning
+// thing's, derived on read.
 type commentLine struct {
-	Title      string                     `json:"title,omitempty"`
-	Body       string                     `json:"body,omitempty"`
-	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+	Title string `json:"title,omitempty"`
+	Body  string `json:"body,omitempty"`
 }
 
 func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
@@ -57,9 +55,6 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 		targets = append(targets, t.ID)
 	}
 
-	prov := provenance.Detect(provenance.Env{})
-	resolved, resolveErr := project.Resolve(project.Env{})
-
 	targetsUsed := false
 	return runStream(c.Reader, os.Stdout, "comment", func(enc *json.Encoder, raw []byte) bool {
 		var line commentLine
@@ -67,26 +62,18 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 			return writeLineError(enc, err, raw)
 		}
 
-		lineTargets := targets
-		if len(targets) > 0 {
-			// Positional ids are a singular fast path: they attach to one
-			// comment. A bulk stream must carry its own attachments per line
-			// (which comment does not yet take) — refuse rather than silently
-			// fan one set of ids across many comments.
-			if targetsUsed {
-				return writeLineError(enc, &thingserr.ValidationError{
-					Message: "positional ids supplied with multiple payload lines; pass a single comment body",
-				}, raw)
-			}
-			targetsUsed = true
+		// Positional ids are a singular fast path: they home one comment. A bulk
+		// stream must carry its own home per line (which comment does not yet
+		// take) — refuse rather than silently fan one home across many comments.
+		if targetsUsed {
+			return writeLineError(enc, &thingserr.ValidationError{
+				Message: "positional ids supplied with multiple payload lines; pass a single comment body",
+			}, raw)
 		}
+		targetsUsed = true
 
-		tmpParams := db.CreateParams{Title: line.Title, Body: line.Body, Properties: line.Properties}
-		if err := stampProvenanceScope(&tmpParams, prov, resolved, resolveErr); err != nil {
-			return writeLineError(enc, err, raw)
-		}
-		commentParams := db.CreateCommentParams{Title: tmpParams.Title, Body: tmpParams.Body, Properties: tmpParams.Properties}
-		thing, err := db.CreateComment(conn, commentParams, lineTargets)
+		commentParams := db.CreateCommentParams{Title: line.Title, Body: line.Body}
+		thing, err := db.CreateComment(conn, commentParams, targets)
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}

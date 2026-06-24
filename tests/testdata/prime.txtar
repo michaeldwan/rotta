@@ -11,8 +11,9 @@ stdout 'things apply'
 stdout 'one transaction, \$ref handles'
 stdout 'Current context:'
 stdout 'actor:      test-actor'
-# Resolved project boundary surfaces in the context block (global default).
-stdout 'project:    test-project'
+# Resolved scope boundary surfaces in the context block (global default). The
+# name-shaped THINGS_PROJECT pin classifies to project:<name>.
+stdout 'project:    project:test-project'
 
 # Project boundary documented.
 stdout 'Projects \(query-time boundary'

@@ -31,7 +31,7 @@ type ForestNode struct {
 // projects each from its db.Thing.
 //
 // scopes is the project filter, the same []string ListThings.Scope takes: a
-// non-empty list restricts roots to those whose scope facet matches one value
+// non-empty list restricts roots to those whose scopes contain one value
 // (the root's whole subtree comes with it); nil/empty loads every project.
 func Forest(conn *sqlite.Conn, scopes []string) ([]*ForestNode, error) {
 	roots, err := db.ListRootThings(conn, scopes)

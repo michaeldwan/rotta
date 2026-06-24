@@ -104,21 +104,21 @@ func TestListRootThingsAttachesProperties(t *testing.T) {
 // composer's job, covered by view.TestForestScopeGatesAtRoot.)
 func TestListRootThingsScopeFilter(t *testing.T) {
 	_, conn := connForTest(t)
-	alpha := mkThingWithProps(t, conn, "alpha root", map[string]string{"scope": `["proj/alpha"]`})
+	alpha := mkThingScoped(t, conn, "alpha root", "project:alpha")
 	// Child carries a different scope; it must still come back under its alpha root.
-	child := mkThingWithProps(t, conn, "alpha child", map[string]string{"scope": `["proj/beta"]`})
+	child := mkThingScoped(t, conn, "alpha child", "project:beta")
 	_, err := CreateEdge(conn, child.ID, alpha.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link child_of")
-	mkThingWithProps(t, conn, "beta root", map[string]string{"scope": `["proj/beta"]`})
+	mkThingScoped(t, conn, "beta root", "project:beta")
 
 	// Filtering to alpha returns only the alpha root (beta root absent).
-	roots, err := ListRootThings(conn, []string{"proj/alpha"})
+	roots, err := ListRootThings(conn, []string{"project:alpha"})
 	require.NoError(t, err, "ListRootThings")
 	require.Len(t, roots, 1, "got %d roots, want 1: %s", len(roots), titles(roots))
 	assert.Equal(t, alpha.ID, roots[0].ID)
 
 	// A scope no thing carries returns nothing.
-	none, err := ListRootThings(conn, []string{"proj/nope"})
+	none, err := ListRootThings(conn, []string{"project:nope"})
 	require.NoError(t, err, "ListRootThings")
 	assert.Empty(t, none)
 }
@@ -130,6 +130,15 @@ func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[s
 		p[k] = json.RawMessage(v)
 	}
 	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Properties: p})
+	require.NoError(t, err, "CreateThing(%s)", title)
+	return thing
+}
+
+// mkThingScoped creates a thing carrying the given typed scope ids on the
+// things.scopes column — the column scope filtering reads.
+func mkThingScoped(t *testing.T, conn *sqlite.Conn, title string, scopes ...string) Thing {
+	t.Helper()
+	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Scopes: scopes})
 	require.NoError(t, err, "CreateThing(%s)", title)
 	return thing
 }

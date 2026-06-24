@@ -91,16 +91,17 @@ func renderTopic(topic, harness string) (string, error) {
 	return string(base) + string(fragment), nil
 }
 
-// resolvedProjectLine renders the active project boundary for the prime
-// context block: the resolved id and how it was found, or the loud-failure
-// hint when nothing resolves (so the agent knows queries will error until a
-// project is configured).
+// resolvedProjectLine renders the active scope boundary for the prime context
+// block. A resolved set can hold more than one scope (config name and git
+// remote unioned), so it lists the typed scope ids comma-separated rather than
+// collapsing to one winner. An unresolved boundary is the loud-failure hint, so
+// the agent knows queries will error until a scope is configured.
 func resolvedProjectLine() string {
 	r, err := project.Resolve(project.Env{})
 	if err != nil {
 		return "UNRESOLVED — set THINGS_PROJECT, add a .things.toml, or run in a repo with an origin remote"
 	}
-	return fmt.Sprintf("%s (via %s)", r.Project, r.Source)
+	return strings.Join(r.IDs(), ", ")
 }
 
 func strOrDash(raw json.RawMessage) string {

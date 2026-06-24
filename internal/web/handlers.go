@@ -18,7 +18,7 @@ func (s *Server) handleForest(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.database.Put(conn)
 
-	// scope is the project filter: a single facet value, or empty/"all" for the
+	// scope is the project filter: a single scope id, or empty/"all" for the
 	// whole forest. Mirrors the UI's scope selector (all + one project at a time).
 	var scopes []string
 	if scope := r.URL.Query().Get("scope"); scope != "" && scope != "all" {

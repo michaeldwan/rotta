@@ -2,7 +2,7 @@ things — a structured task system for agents and humans.
 
 Commands:
   things new    --body '{"title": "...", "body": "...", "status": "observed", "properties": {...}}'  (creates work)
-  things comment [<id>] --body '{"body": "..."}'   (a note; homes on the id, or floats if omitted)
+  things comment <id> --body '{"body": "..."}'   (a note homed on the id)
   things show   <id>... [--fields id,title,...|all]   (one NDJSON line per id, in order)
   things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...] [--project <id> | --all-projects]
   things update <id> --body '{"title": "...", "status": "done", ...}'
@@ -58,9 +58,10 @@ THE MODEL — two nouns; behavior comes from status and edges, never from a type
             "subtype" reading aid (any non-blank string; zero behavior). A plan
             is just work with children whose body inherits to descendants via
             child_of ('show' surfaces it as inherited_context).
-  comment — a note, one call: 'things comment [<id>]'. The body is the
-            content; it lives in a standalone comments table with a single home
-            (the id, looked up by thing_id; no id = floating in scope), takes no
+  comment — a note, one call: 'things comment <id>'. The body is the
+            content; it lives in a standalone comments table with a single,
+            mandatory home (the id, stored as thing_id; a comment's scope is its
+            owning thing's), takes no
             status/outcome/subtype. A comment is an utterance
             ABOUT a thing — attributed, append-only — versus the body, which is
             what the thing IS; reach for it rather than bolting a dated, signed
@@ -150,13 +151,16 @@ things ready — the actionable frontier: every thing whose own effective_status
   result — whenever that happens (empty result or partial) ready prints a stderr
   note pointing at --all-projects.
 
-Projects (query-time boundary; a project is the multi-value 'scope' facet, not a
-  row). Resolved in order: $THINGS_PROJECT → a .things.toml (project = "...")
-  walking up from cwd → the normalized git origin remote. None resolve → queries
-  fail loudly. list/ready/tree default-filter to it and new stamps it into
-  scope; the 'project:' line below shows the current resolution. --project <id>
-  retargets one query; --all-projects drops the boundary (mutually exclusive).
-  Orthogonal to ready's positional targets, which scope to a completion closure.
+Projects (query-time boundary). A scope is a typed 'kind:value' id stored on the
+  things.scopes column — git:<remote>, project:<name>, or path:<dir>. Resolution
+  unions a .things.toml (project = "...") walking up from cwd with the normalized
+  git origin remote, so a thing can carry both; $THINGS_PROJECT is an exclusive
+  pin that overrides both. None resolve → queries fail loudly. list/ready/tree
+  default-filter to the resolved scopes and new stamps them onto things.scopes;
+  the 'project:' line below shows the current resolution. --project <id> retargets
+  one query (a bare value is classified, a typed id passes through); --all-projects
+  drops the boundary (mutually exclusive). Orthogonal to ready's positional
+  targets, which scope to a completion closure.
 
 Multi-actor (the store is shared; concurrent sessions write it). Every write
   stamps an identity triple as first-class synced columns: actor (who — a person
@@ -192,7 +196,7 @@ Querying:
     children subtree is always rendered, so a field list can't flatten the tree.
     ready: positional <target> ids scope to those targets' combined completion
     closure (see 'things ready' below).
-  - facets: 'things facets' lists declared facets (scope, area);
+  - facets: 'things facets' lists declared facets (area);
     'things facets <key>' shows the value distribution plus an unset bucket.
   - schema: 'things schema [<command>]' emits JSON Schema for inputs/outputs.
 

@@ -14,15 +14,16 @@ stdout '"type":"work"'
 things new --body '{"title":"w-default"}'
 stdout '"type":"work"'
 
-# `things comment` captures a note in the standalone comments table — its body
-# round-trips, and it carries none of a work thing's type/status fields.
-things comment --body '{"body":"a floating note"}'
-stdout '"body":"a floating note"'
-! stdout '"type":'
-! stdout '"status":'
-
 # Capture IDs for show round-trips.
 things-id W1 new --body '{"title":"w2"}'
+
+# `things comment` captures a note in the standalone comments table — homed on a
+# thing, its body round-trips, and it carries none of a work thing's
+# type/status fields.
+things comment $W1 --body '{"body":"a homed note"}'
+stdout '"body":"a homed note"'
+! stdout '"type":'
+! stdout '"status":'
 
 # show round-trips the type field.
 things show $W1

@@ -45,10 +45,10 @@ func populate(t *testing.T, d *db.DB) {
 	// Override one default facet to a non-default shape, plus tombstone another.
 	exec(`UPDATE facets SET updated_at = 2000, updated_by = '01actor-a' WHERE key = 'area'`)
 	exec(`UPDATE facets SET deleted_at = 3000, deleted_by = '01actor-a', updated_at = 3000, updated_by = '01actor-a' WHERE key = 'priority'`)
-	// One live comment homed on 01a (with provenance), one floating + retracted —
-	// exercising thing_id NULL and the deleted_at tombstone on the wire.
-	exec(`INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES ('01cmt-a', '01a', '', 'a homed note', '["github.com/acme/widgets"]', 1500, '01author', 'deadbeef', 1500, '01author', NULL)`)
-	exec(`INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES ('01cmt-b', NULL, '', 'a retracted floating note', '[]', 1500, '01author', '', 1500, '01author', 4000)`)
+	// Two comments homed on 01a: one live (with provenance), one retracted —
+	// exercising the deleted_at tombstone on the wire.
+	exec(`INSERT INTO comments (id, thing_id, title, body, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES ('01cmt-a', '01a', '', 'a homed note', 1500, '01author', 'deadbeef', 1500, '01author', NULL)`)
+	exec(`INSERT INTO comments (id, thing_id, title, body, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES ('01cmt-b', '01a', '', 'a retracted note', 1500, '01author', '', 1500, '01author', 4000)`)
 }
 
 // seedThing inserts one thing directly, optionally tombstoned. deletedAt == 0
@@ -156,14 +156,15 @@ func TestCodecRoundTrip(t *testing.T) {
 			"%s differs after round-trip:\n--- src\n%s\n--- dst\n%s", p.name, p.a, p.b)
 	}
 
-	// The comment survives the wire: homed row carries thing_id + provenance, the
-	// floating retracted row omits thing_id and carries its deleted_at tombstone.
+	// The comment survives the wire: the homed row carries thing_id + provenance,
+	// the retracted row carries its deleted_at tombstone. Every comment homes on a
+	// thing, so thing_id is always present.
 	require.Contains(t, string(files.Comments), `"thing_id":"01a"`)
 	require.Contains(t, string(files.Comments), `"body":"a homed note"`)
 	require.Contains(t, string(files.Comments), `"deleted_at":"1970-01-01T00:00:04.000Z"`)
 	for _, line := range bytes.Split(files.Comments, []byte{'\n'}) {
 		if bytes.Contains(line, []byte(`"id":"01cmt-b"`)) {
-			assert.NotContains(t, string(line), `"thing_id"`, "a floating comment omits thing_id on the wire")
+			assert.Contains(t, string(line), `"thing_id":"01a"`, "a homed comment carries thing_id on the wire")
 		}
 	}
 
@@ -330,6 +331,48 @@ func TestCodecSubtypeRoundTrip(t *testing.T) {
 		}})
 	require.NoError(t, err, "select")
 	assert.Equal(t, "question", got, "post-import subtype")
+}
+
+// TestCodecScopesRoundTrip exercises the things.scopes raw-JSON column: a
+// populated typed-id array must serialize as a raw JSON array on the wire (not
+// a double-encoded quoted string) and survive export → import → re-export
+// byte-stable. This is the exact failure rawJSONCols exists to prevent, so it
+// must be tested against a NON-empty value (the default '[]' would pass either
+// way).
+func TestCodecScopesRoundTrip(t *testing.T) {
+	src := openTestDB(t, "src.db")
+	conn, err := src.Conn(context.Background())
+	require.NoError(t, err, "Conn")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args})
+		require.NoError(t, err, "exec %q", q)
+	}
+	exec(`INSERT INTO things (id, title, body, status, type, scopes, created_at, updated_at, updated_by) VALUES ('01s', 's', '', 'observed', 'work', '["git:github.com/acme/widgets","project:alpha"]', 1000, 1500, '01actor-a')`)
+	src.Put(conn)
+
+	files, err := Export(context.Background(), src)
+	require.NoError(t, err, "Export")
+	// Raw JSON array on the wire — not a quoted string like "scopes":"[...]".
+	assert.Contains(t, string(files.Things), `"scopes":["git:github.com/acme/widgets","project:alpha"]`,
+		"expected raw scopes array; got:\n%s", files.Things)
+	assert.NotContains(t, string(files.Things), `"scopes":"[`,
+		"scopes must not be double-encoded as a quoted string: %s", files.Things)
+
+	dst := openTestDB(t, "dst.db")
+	require.NoError(t, Import(context.Background(), dst, files), "Import")
+	dconn, err := dst.Conn(context.Background())
+	require.NoError(t, err, "Conn")
+	defer dst.Put(dconn)
+	var got string
+	err = sqlitex.ExecuteTransient(dconn,
+		"SELECT scopes FROM things WHERE id = '01s'",
+		&sqlitex.ExecOptions{ResultFunc: func(stmt *sqlite.Stmt) error {
+			got = stmt.ColumnText(0)
+			return nil
+		}})
+	require.NoError(t, err, "select")
+	assert.Equal(t, `["git:github.com/acme/widgets","project:alpha"]`, got, "post-import scopes preserved as typed ids")
 }
 
 // TestCodecOutcomeConditionsRoundTrip exercises the nullable outcome/conditions

@@ -320,7 +320,7 @@ func timestampViolations(t *testing.T, prior []migrationFile, delta migrationFil
 	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES ('g1','area','"guardprop"',?,?)`, sentinelMs, sentinelBy)
 	exec(`INSERT INTO edges (source_id, target_id, type, created_at, created_by, updated_at, updated_by) VALUES ('g1','g2','blocks',1000,'x',?,?)`, sentinelMs, sentinelBy)
 	exec(`UPDATE facets SET updated_at = ?, updated_by = ? WHERE key = 'area'`, sentinelMs, sentinelBy)
-	exec(`INSERT INTO comments (id, thing_id, body, scope, created_at, created_by, updated_at, updated_by) VALUES ('c1','g1','guard-comment','[]',1000,'x',?,?)`, sentinelMs, sentinelBy)
+	exec(`INSERT INTO comments (id, thing_id, body, created_at, created_by, updated_at, updated_by) VALUES ('c1','g1','guard-comment',1000,'x',?,?)`, sentinelMs, sentinelBy)
 
 	pool.Put(conn)
 	require.NoError(t, pool.Close())

@@ -3,7 +3,6 @@ package db
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"strings"
 	"time"
 
@@ -41,10 +40,15 @@ type Thing struct {
 	// create/update identity twins — `actor@host · session` (no ` · session`
 	// suffix for a human write, where session is empty). Derived from the columns
 	// above, populated by scanThing; empty (and omitted) when the actor is unset.
-	CreatedIdentity string                     `json:"created_identity,omitempty"`
-	UpdatedIdentity string                     `json:"updated_identity,omitempty"`
-	Properties      map[string]json.RawMessage `json:"properties,omitempty"`
-	Edges           *EdgesByDirection          `json:"edges,omitempty"`
+	CreatedIdentity string `json:"created_identity,omitempty"`
+	UpdatedIdentity string `json:"updated_identity,omitempty"`
+	// Scopes are the thing's typed scope identifiers (kind:value, e.g.
+	// git:github.com/acme/widgets), persisted to the things.scopes column as a
+	// JSON array. Stamped at create time from the resolved project or a
+	// caller-supplied set; never read from properties.
+	Scopes     []string                   `json:"scopes,omitempty"`
+	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+	Edges      *EdgesByDirection          `json:"edges,omitempty"`
 }
 
 // FormatIdentity renders a per-write identity as the composite glance string
@@ -78,7 +82,14 @@ type CreateParams struct {
 	// Priority is a bounded signed integer {-1,0,1}: 1 = more important, 0 =
 	// normal, -1 = less. nil leaves the column at its DEFAULT 0; a supplied value
 	// is validated to the bound (validatePriority).
-	Priority   *int                       `json:"priority,omitempty"`
+	Priority *int `json:"priority,omitempty"`
+	// Scopes is the caller-supplied typed-scope write path onto the things.scopes
+	// column — the replacement for the old properties.scope. Bare values are
+	// classified by the shared classifier; already-typed kind:value ids are kept.
+	// When non-empty it wins over provenance: stampProvenanceScope only fills the
+	// resolved project when the caller left this empty. The singular `scope`
+	// property key is rejected (propertyKeyAliases) so callers reach for this.
+	Scopes     []string                   `json:"scopes,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message is required when Status is terminal (validateTerminalMessage). It
 	// is not stored on the thing, and — unlike an UpdateThing status transition,
@@ -126,8 +137,8 @@ type ListParams struct {
 	Subtype    []string            `json:"subtype,omitempty"`
 	Priority   *PriorityFilter     `json:"-"`
 	Properties map[string][]string `json:"properties,omitempty"`
-	// Scope is the project boundary: any-of match against the multi-value
-	// scope facet (a thing matches if its scope array contains any listed
+	// Scope is the project boundary: any-of match against the things.scopes
+	// column (a thing matches if its scopes array contains any listed
 	// value). Empty means no project filter — the all-projects view.
 	Scope []string `json:"-"`
 	// Search is a free-text query. Parsed from the filter JSON in the CLI
@@ -181,11 +192,11 @@ func inClause[T any](col string, vals []T) (string, []any) {
 	return col + " IN (" + ph[:len(ph)-2] + ")", args
 }
 
-const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session"
+const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session, scopes"
 
 // thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
 // things as `t`. Keep in lockstep with thingColumns and scanThing.
-const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.outcome, t.conditions, t.priority, t.created_by, t.created_host, t.updated_host, t.created_session, t.updated_session"
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.outcome, t.conditions, t.priority, t.created_by, t.created_host, t.updated_host, t.created_session, t.updated_session, t.scopes"
 
 // ColumnKeys returns the names of the things columns, derived from thingColumns
 // so it can't drift. A properties-bag key matching one of these would silently
@@ -227,6 +238,19 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 	}
 	t.CreatedIdentity = FormatIdentity(t.CreatedBy, t.CreatedHost, t.CreatedSession)
 	t.UpdatedIdentity = FormatIdentity(t.UpdatedBy, t.UpdatedHost, t.UpdatedSession)
+	// scopes is a NOT NULL JSON array (DEFAULT '[]') of typed ids, only ever
+	// written via json.Marshal of normalizeScopes' output. An empty array scans
+	// to a nil slice, so the omitempty field drops out of the JSON render. A
+	// non-empty value that fails to parse means the column invariant is already
+	// broken (corruption, or a write that bypassed createThing); silently
+	// degrading to nil would drop the thing out of every scope filter, so fail
+	// loudly instead — scanThing has no error return, and a corrupt column is
+	// not recoverable here.
+	if raw := stmt.ColumnText(17); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &t.Scopes); err != nil {
+			panic(fmt.Sprintf("scanThing: malformed things.scopes for %s: %v", t.ID, err))
+		}
+	}
 	return t
 }
 
@@ -307,19 +331,18 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		return Thing{}, err
 	}
 
-	scope, err := deriveScope(p.Properties)
+	// Normalize the caller-supplied scopes onto the column: already-typed
+	// kind:value ids are kept, bare values classified by the shared classifier.
+	// No provenance fallback here — stampProvenanceScope owns filling the
+	// resolved project when the caller supplied nothing.
+	scopes, err := normalizeScopes(p.Scopes)
 	if err != nil {
 		return Thing{}, err
 	}
-	// Clone so we don't mutate the caller's map: CreateParams is passed by
-	// value but Properties is a reference, and callers in batch flows reuse
-	// the same map across invocations.
-	props := maps.Clone(p.Properties)
-	if props == nil {
-		props = map[string]json.RawMessage{}
+	scopesJSON, err := json.Marshal(scopes)
+	if err != nil {
+		return Thing{}, err
 	}
-	props["scope"] = scope
-	p.Properties = props
 
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
@@ -353,6 +376,7 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		priority = *p.Priority
 	}
 	thing.Priority = priority
+	thing.Scopes = scopes
 	var subtypeArg any
 	if p.Subtype != "" {
 		subtypeArg = p.Subtype
@@ -368,8 +392,8 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, outcomeArg, conditionsArg, priority, actor, host, host, session, session,
+			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, outcomeArg, conditionsArg, priority, actor, host, host, session, session, string(scopesJSON),
 		); err != nil {
 			return err
 		}
@@ -384,13 +408,11 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		// tag (the gate only fires on terminal), so routing it would invent a
 		// status-transition comment for a flip that never happened. There is no
 		// prior status on create, so from_status is empty and to_status is the
-		// terminal status. The comment inherits the thing's derived scope so it
-		// shares the thing's project view.
+		// terminal status. The comment is homed on the thing.
 		if isTerminalStatus(status) && strings.TrimSpace(p.Message) != "" {
 			if _, err := CreateComment(conn, CreateCommentParams{
-				Body:       p.Message,
-				Properties: transitionCommentProvenance(scope),
-				ToStatus:   status,
+				Body:     p.Message,
+				ToStatus: status,
 			}, []string{thing.ID}); err != nil {
 				return err
 			}
@@ -527,7 +549,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	}
 	if len(p.Scope) > 0 {
 		q.WriteString(" AND ")
-		q.WriteString(scopeMatchSQL("things_live.id", len(p.Scope)))
+		q.WriteString(scopeMatchSQL("things_live", len(p.Scope)))
 		for _, s := range p.Scope {
 			args = append(args, s)
 		}
@@ -720,12 +742,11 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		// re-asserting a terminal status (status=done on an already-done thing) is
 		// exactly where validateTerminalMessage *requires* a message, so gating on
 		// a value change would discard mandatory narration. A non-status edit's
-		// message is not a transition and is not routed. The comment inherits the
-		// thing's own scope so it sits in the same project view as its home.
+		// message is not a transition and is not routed. The comment is homed on
+		// the thing.
 		if p.Status != nil && strings.TrimSpace(p.Message) != "" {
 			if _, err := CreateComment(conn, CreateCommentParams{
 				Body:       p.Message,
-				Properties: transitionCommentProvenance(before.Properties["scope"]),
 				FromStatus: before.Status,
 				ToStatus:   resultStatus,
 			}, []string{thingID}); err != nil {
@@ -818,19 +839,6 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 		return Thing{}, fmt.Errorf("delete thing: %w", err)
 	}
 	return thing, nil
-}
-
-// transitionCommentProvenance builds the property bag for a transition comment
-// auto-written on a status transition (by createThing on a terminal create, by
-// UpdateThing on a status edit): the home thing's own scope, so the comment sits
-// in the same project view as the thing it narrates. CreateComment stamps the
-// comment's own created_by/session from provenance, so they are not set here. An
-// empty scope falls back to CreateComment's own deriveScope default.
-func transitionCommentProvenance(scope json.RawMessage) map[string]json.RawMessage {
-	if len(scope) == 0 {
-		return nil
-	}
-	return map[string]json.RawMessage{"scope": scope}
 }
 
 // hydrateThing attaches properties, edges, and the derived effective status to

@@ -1,7 +1,6 @@
 package db
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -12,22 +11,21 @@ import (
 	"github.com/michaeldwan/things/internal/provenance"
 )
 
-// Comment is a note attached to at most one thing. Post the standalone-table
-// move, a comment is no longer a polymorphic `things` row reached by a
-// relates_to edge: it is a row in `comments` homed on a single subject via
-// thing_id (empty = floating in scope). Provenance lives in typed columns, not
-// a properties bag.
+// Comment is a note homed on exactly one thing. Post the standalone-table move,
+// a comment is no longer a polymorphic `things` row reached by a relates_to
+// edge: it is a row in `comments` homed on a single subject via thing_id
+// (mandatory). A comment's scope is its owning thing's, derived on read, never
+// stored. Provenance lives in typed columns, not a properties bag.
 type Comment struct {
-	ID        string          `json:"id"`
-	ThingID   string          `json:"thing_id,omitempty"`
-	Title     string          `json:"title,omitempty"`
-	Body      string          `json:"body"`
-	Scope     json.RawMessage `json:"scope,omitempty"`
-	CreatedAt string          `json:"created_at"`
-	CreatedBy string          `json:"created_by,omitempty"`
-	Session   string          `json:"session,omitempty"`
-	UpdatedAt string          `json:"updated_at,omitempty"`
-	UpdatedBy string          `json:"updated_by,omitempty"`
+	ID        string `json:"id"`
+	ThingID   string `json:"thing_id"`
+	Title     string `json:"title,omitempty"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at"`
+	CreatedBy string `json:"created_by,omitempty"`
+	Session   string `json:"session,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+	UpdatedBy string `json:"updated_by,omitempty"`
 	// FromStatus/ToStatus tag a comment auto-written by a status flip with the
 	// transition it accompanied (e.g. active→done). Both empty for a freestanding
 	// `things comment`, which carries no transition.
@@ -38,45 +36,34 @@ type Comment struct {
 // commentColumns is the canonical read projection. created_at/updated_at are
 // INTEGER epoch-ms (like every other table), so scanComment reads them with
 // ColumnInt64 and FormatMS — no CAST.
-const commentColumns = "id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, from_status, to_status"
+const commentColumns = "id, thing_id, title, body, created_at, created_by, session, updated_at, updated_by, from_status, to_status"
 
 // commentColumnsC is commentColumns aliased for queries that JOIN comments as
 // `c`. Keep in lockstep with commentColumns and scanComment.
-const commentColumnsC = "c.id, c.thing_id, c.title, c.body, c.scope, c.created_at, c.created_by, c.session, c.updated_at, c.updated_by, c.from_status, c.to_status"
+const commentColumnsC = "c.id, c.thing_id, c.title, c.body, c.created_at, c.created_by, c.session, c.updated_at, c.updated_by, c.from_status, c.to_status"
 
 func scanComment(stmt *sqlite.Stmt) Comment {
-	thingID := ""
-	if stmt.ColumnType(1) != sqlite.TypeNull {
-		thingID = stmt.ColumnText(1)
-	}
-	scope := json.RawMessage(nil)
-	if s := stmt.ColumnText(4); s != "" {
-		scope = json.RawMessage(s)
-	}
 	return Comment{
 		ID:         stmt.ColumnText(0),
-		ThingID:    thingID,
+		ThingID:    stmt.ColumnText(1),
 		Title:      stmt.ColumnText(2),
 		Body:       stmt.ColumnText(3),
-		Scope:      scope,
-		CreatedAt:  FormatMS(stmt.ColumnInt64(5)),
-		CreatedBy:  stmt.ColumnText(6),
-		Session:    stmt.ColumnText(7),
-		UpdatedAt:  FormatMS(stmt.ColumnInt64(8)),
-		UpdatedBy:  stmt.ColumnText(9),
-		FromStatus: Status(stmt.ColumnText(10)),
-		ToStatus:   Status(stmt.ColumnText(11)),
+		CreatedAt:  FormatMS(stmt.ColumnInt64(4)),
+		CreatedBy:  stmt.ColumnText(5),
+		Session:    stmt.ColumnText(6),
+		UpdatedAt:  FormatMS(stmt.ColumnInt64(7)),
+		UpdatedBy:  stmt.ColumnText(8),
+		FromStatus: Status(stmt.ColumnText(9)),
+		ToStatus:   Status(stmt.ColumnText(10)),
 	}
 }
 
-// CreateCommentParams holds the inputs for CreateComment. It carries only the
-// fields the comment domain needs: Title and Body for content, Properties for
-// provenance keys (created_by, session, scope) that the CLI stamps before the
-// call.
+// CreateCommentParams holds the inputs for CreateComment: Title and Body for
+// content. Provenance (created_by, session) is read directly from the process,
+// not passed in.
 type CreateCommentParams struct {
-	Title      string                     `json:"title,omitempty"`
-	Body       string                     `json:"body"`
-	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+	Title string `json:"title,omitempty"`
+	Body  string `json:"body"`
 	// FromStatus/ToStatus tag the comment with a status transition. Set only by
 	// UpdateThing when it routes a status flip's message to a comment; a
 	// freestanding `things comment` leaves both empty.
@@ -85,30 +72,26 @@ type CreateCommentParams struct {
 }
 
 // CreateComment captures a comment — the one user-facing note primitive — as a
-// row in the standalone comments table. It homes on at most one thing: zero
-// targets leaves thing_id NULL (floating in scope), one target homes there, and
-// more than one is rejected (a comment has a single home, not a fan-out). The
-// comment's own columns are the provenance source of truth.
+// row in the standalone comments table. It homes on exactly one thing: zero
+// targets is rejected (a comment must have a home) and more than one is rejected
+// (a comment has a single home, not a fan-out). A comment's scope is its owning
+// thing's, derived on read, never stored. The comment's own columns are the
+// provenance source of truth.
 func CreateComment(conn *sqlite.Conn, p CreateCommentParams, targetIDs []string) (Comment, error) {
 	if strings.TrimSpace(p.Body) == "" && strings.TrimSpace(p.Title) == "" {
 		return Comment{}, &ValidationError{Field: "body", Message: "a comment requires a body (or title)"}
 	}
-	if len(targetIDs) > 1 {
-		return Comment{}, &ValidationError{Field: "targets", Message: "a comment has at most one home"}
-	}
-
-	scope, err := deriveScope(p.Properties)
-	if err != nil {
-		return Comment{}, err
+	if len(targetIDs) != 1 {
+		return Comment{}, &ValidationError{Field: "targets", Message: "a comment has exactly one home"}
 	}
 
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
 	c := Comment{
-		ID:    id.New(),
-		Title: p.Title,
-		Body:  p.Body,
-		Scope: scope,
+		ID:      id.New(),
+		ThingID: targetIDs[0],
+		Title:   p.Title,
+		Body:    p.Body,
 		// created_by/session are stamped from provenance, the same source the
 		// things identity columns use — a comment records who/which-run wrote it
 		// directly, not via the caller's property bag (which no longer carries
@@ -121,14 +104,7 @@ func CreateComment(conn *sqlite.Conn, p CreateCommentParams, targetIDs []string)
 		FromStatus: p.FromStatus,
 		ToStatus:   p.ToStatus,
 	}
-	if len(targetIDs) == 1 {
-		c.ThingID = targetIDs[0]
-	}
 
-	var thingIDArg any
-	if c.ThingID != "" {
-		thingIDArg = c.ThingID
-	}
 	// from_status/to_status are NULL unless this comment tags a transition; an
 	// empty Status binds NULL, keeping a freestanding comment untagged.
 	var fromArg, toArg any
@@ -139,8 +115,8 @@ func CreateComment(conn *sqlite.Conn, p CreateCommentParams, targetIDs []string)
 		toArg = string(c.ToStatus)
 	}
 	if err := Exec(conn,
-		"INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		c.ID, thingIDArg, c.Title, c.Body, string(scope), nowMs, c.CreatedBy, c.Session, nowMs, c.UpdatedBy, fromArg, toArg,
+		"INSERT INTO comments (id, thing_id, title, body, created_at, created_by, session, updated_at, updated_by, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		c.ID, c.ThingID, c.Title, c.Body, nowMs, c.CreatedBy, c.Session, nowMs, c.UpdatedBy, fromArg, toArg,
 	); err != nil {
 		return Comment{}, fmt.Errorf("create comment: %w", err)
 	}

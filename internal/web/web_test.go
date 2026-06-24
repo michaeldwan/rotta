@@ -45,16 +45,16 @@ func linkChildOf(t *testing.T, database *db.DB, childID, parentID string) {
 	require.NoError(t, err)
 }
 
-// createScoped makes a root thing in the given project scope — the multi-value
-// scope facet the forest filter and /api/meta scope list read.
+// createScoped makes a root thing carrying the given typed scope id — the
+// multi-value scopes column the forest filter and /api/meta scope list read.
 func createScoped(t *testing.T, database *db.DB, title, scope string) db.Thing {
 	t.Helper()
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
 	defer database.Put(conn)
 	thing, err := db.CreateThing(conn, db.CreateParams{
-		Title:      title,
-		Properties: map[string]json.RawMessage{"scope": json.RawMessage(`["` + scope + `"]`)},
+		Title:  title,
+		Scopes: []string{scope},
 	})
 	require.NoError(t, err)
 	return thing
@@ -252,8 +252,8 @@ func TestMetaServesScopeValues(t *testing.T) {
 	srv, database := newTestServer(t)
 	// Insert out of order so the assert genuinely pins the SQL's ORDER BY, not the
 	// insertion order.
-	createScoped(t, database, "beta thing", "proj/beta")
-	createScoped(t, database, "alpha thing", "proj/alpha")
+	createScoped(t, database, "beta thing", "project:beta")
+	createScoped(t, database, "alpha thing", "project:alpha")
 
 	rec := httptest.NewRecorder()
 	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/meta", nil))
@@ -262,18 +262,18 @@ func TestMetaServesScopeValues(t *testing.T) {
 		Scopes []string `json:"scopes"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	// The scope selector is populated from this list — the distinct project values
-	// across live things, sorted.
-	assert.Equal(t, []string{"proj/alpha", "proj/beta"}, body.Scopes)
+	// The scope selector is populated from this list — the distinct typed scope
+	// ids across live things, sorted, shown raw (kind prefix visible).
+	assert.Equal(t, []string{"project:alpha", "project:beta"}, body.Scopes)
 }
 
 func TestForestScopeFilter(t *testing.T) {
 	srv, database := newTestServer(t)
-	createScoped(t, database, "alpha thing", "proj/alpha")
-	createScoped(t, database, "beta thing", "proj/beta")
+	createScoped(t, database, "alpha thing", "project:alpha")
+	createScoped(t, database, "beta thing", "project:beta")
 
 	// scope= narrows to one project; the other project's root is absent.
-	scoped := getForest(t, srv, "?scope=proj/alpha")
+	scoped := getForest(t, srv, "?scope=project:alpha")
 	require.Len(t, scoped, 1)
 	assert.Equal(t, "alpha thing", scoped[0].Thing.Title)
 

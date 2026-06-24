@@ -8,25 +8,26 @@ import (
 )
 
 // stampProvenanceScope merges detected provenance into a create payload's
-// properties and stamps the resolved project into scope when the caller didn't
-// supply one. The policy is load-bearing and shared by every create surface
-// (`new`, `apply` op=new, `comment`): a caller-supplied key always wins, and an
-// unresolved project is a loud failure (resolveErr) rather than a guess. Kept
-// in one place so the three surfaces can't drift.
+// properties and stamps the resolved project's typed scopes onto the payload's
+// Scopes (the things.scopes column) when the caller didn't supply any. The
+// policy is load-bearing and shared by the thing-create surfaces (`new`, `apply`
+// op=new): a caller-supplied scope set always wins, and an unresolved project is
+// a loud failure (resolveErr) rather than a guess. Kept in one place so the
+// surfaces can't drift.
 func stampProvenanceScope(params *db.CreateParams, prov map[string]json.RawMessage, resolved project.Resolution, resolveErr error) error {
 	if params.Properties == nil {
-		params.Properties = make(map[string]json.RawMessage, len(prov)+1)
+		params.Properties = make(map[string]json.RawMessage, len(prov))
 	}
 	for k, v := range prov {
 		if _, set := params.Properties[k]; !set {
 			params.Properties[k] = v
 		}
 	}
-	if _, set := params.Properties["scope"]; !set {
+	if len(params.Scopes) == 0 {
 		if resolveErr != nil {
 			return resolveErr
 		}
-		params.Properties["scope"], _ = json.Marshal([]string{resolved.Project})
+		params.Scopes = resolved.IDs()
 	}
 	return nil
 }

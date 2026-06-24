@@ -34,6 +34,7 @@ var thingAllowed = fieldselect.AllowSet{
 		// doesn't guard them; a write never touches them.
 		"created_identity": true,
 		"updated_identity": true,
+		"scopes":           true,
 		"properties":       true,
 		"edges":            true,
 	},
@@ -50,7 +51,7 @@ var (
 	// from. Per-command defaults extend it with their synthetic fields.
 	// effective_status is not in base because tree currently doesn't attach
 	// it on child nodes; list and ready opt in explicitly.
-	baseDefaults  = []string{"id", "title", "status", "type", "subtype", "priority", "properties.area"}
+	baseDefaults = []string{"id", "title", "status", "type", "subtype", "priority", "properties.area"}
 	// list carries updated_identity by default: filtering to status=active is the
 	// single-pane "what's in flight, by whom" query, and the claimant is the actor
 	// who last touched the row (`actor@host · session`). Omitted when empty (legacy
@@ -80,7 +81,7 @@ func resolveSelector(flagValue string, allowed fieldselect.AllowSet, def fieldse
 var canonicalKeyOrder = []string{
 	"id", "title", "status", "effective_status", "type", "subtype", "body",
 	"outcome", "conditions", "priority",
-	"properties", "edges",
+	"scopes", "properties", "edges",
 	"created_at", "updated_at",
 	"created_by", "updated_by",
 	"created_host", "updated_host",

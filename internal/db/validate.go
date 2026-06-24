@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/michaeldwan/things/internal/project"
 )
 
 // Status enum. Declaration order is canonical: it's the order rendered in
@@ -157,61 +159,45 @@ func validateSubtype(subtype string) error {
 	return rejectControlChars("subtype", subtype)
 }
 
-// deriveScope returns the JSON value to store for properties.scope on a new
-// thing. Caller-supplied scope wins: a string is normalized to a single-element
-// array; an array is kept (re-serialized to canonical shape). A JSON null is
-// treated as "not supplied" — same convention SetProperties uses for delete —
-// so derivation runs. When scope is absent it falls back to provenance keys
-// already merged onto the payload: git_remote → cwd → "unknown". Always
-// stored as a JSON array, per the multi_value=true facet declaration.
-func deriveScope(props map[string]json.RawMessage) (json.RawMessage, error) {
-	if raw, ok := props["scope"]; ok && !isJSONNull(raw) {
-		var arr []string
-		if err := json.Unmarshal(raw, &arr); err == nil {
-			if len(arr) == 0 {
-				return nil, &ValidationError{
-					Field:   "properties.scope",
-					Message: "must contain at least one value",
-				}
+// normalizeScopes canonicalizes a caller-supplied scopes set for the
+// things.scopes column. Each value is run through project.Classify unless it is
+// already a typed kind:value id (project.ParseID), so a bare value gets its kind
+// assigned once — leading '/' → path, contains '/' → git, else project — and an
+// already-typed id is kept verbatim. Blank values are rejected; a nil/empty set
+// is the legitimate "no caller scope" case (stampProvenanceScope fills the
+// resolved project before create), so it returns an empty slice, not an error.
+// No provenance fallback and no properties read live here.
+func normalizeScopes(scopes []string) ([]string, error) {
+	if len(scopes) == 0 {
+		return []string{}, nil
+	}
+	out := make([]string, 0, len(scopes))
+	for _, v := range scopes {
+		if strings.TrimSpace(v) == "" {
+			return nil, &ValidationError{
+				Field:   "scopes",
+				Message: "must not contain a blank value",
 			}
-			b, _ := json.Marshal(arr)
-			return b, nil
 		}
-		var s string
-		if err := json.Unmarshal(raw, &s); err == nil {
-			b, _ := json.Marshal([]string{s})
-			return b, nil
+		if s, ok := project.ParseID(v); ok {
+			out = append(out, s.ID())
+			continue
 		}
-		return nil, &ValidationError{
-			Field:   "properties.scope",
-			Message: "must be a string or array of strings",
-		}
+		out = append(out, project.Classify(v).ID())
 	}
-	readStr := func(key string) string {
-		raw, ok := props[key]
-		if !ok {
-			return ""
-		}
-		var s string
-		_ = json.Unmarshal(raw, &s)
-		return s
-	}
-	scope := readStr("git_remote")
-	if scope == "" {
-		scope = readStr("cwd")
-	}
-	if scope == "" {
-		scope = "unknown"
-	}
-	b, _ := json.Marshal([]string{scope})
-	return b, nil
+	return out, nil
 }
 
 // propertyKeyAliases maps a deprecated properties key to the top-level field it
 // should be supplied as. Rejected like column-name keys, but with a redirect to
 // the current field. ReservedPropertyKeys and the input schema both source from
 // this, so adding an alias is one edit.
-var propertyKeyAliases = map[string]string{"kind": "subtype"}
+// 'scope' (singular) is the former properties key; scope now lives on the
+// things.scopes column, supplied via the top-level scopes field. The
+// column-derived reserved set only covers 'scopes' (plural), so without this
+// alias a caller passing properties.scope would write an inert property nothing
+// reads — redirect it to a loud error instead.
+var propertyKeyAliases = map[string]string{"kind": "subtype", "scope": "scopes"}
 
 // columnKeySet is the set of things column names (ColumnKeys, derived from
 // thingColumns). A properties-bag key matching a column would silently shadow

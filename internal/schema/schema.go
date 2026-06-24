@@ -325,6 +325,7 @@ func createInputProps() map[string]any {
 		"conditions": strSchema(),
 		"priority":   prioritySchema(),
 		"properties": propertiesField(),
+		"scopes":     map[string]any{"type": "array", "items": strSchema()},
 		"message":    strSchema(),
 	}
 }
@@ -349,30 +350,30 @@ func newCmd() Command {
 // carries the content. status/outcome/subtype/message are absent by design — a
 // comment is complete when written — and additionalProperties:false rejects
 // them. A single positional id (argv, not payload) homes the comment on that
-// thing; zero ids leaves it floating in scope.
+// thing; a comment must have a home.
 func commentCmd() Command {
 	input := rootObject(
 		"https://things.dev/schema/comment/input.json",
-		"Payload for `things comment`. The body is the note's content; an optional title labels it. A single positional id (argv) homes the comment on that thing; zero ids leaves it floating in scope. No status/outcome/subtype/message — a comment is complete when written.",
+		"Payload for `things comment`. The body is the note's content; an optional title labels it. A single positional id (argv) homes the comment on that thing — a comment must have a home. No status/outcome/subtype/message — a comment is complete when written.",
 		map[string]any{
-			"title":      map[string]any{"type": "string", "pattern": titlePattern},
-			"body":       strSchema(),
-			"properties": propertiesField(),
+			"title": map[string]any{"type": "string", "pattern": titlePattern},
+			"body":  strSchema(),
 		},
 		nil,
 		nil,
 	)
 	return Command{
 		Name:        "comment",
-		Description: "Capture a comment, optionally homed on a thing.",
+		Description: "Capture a comment homed on a thing.",
 		Input:       input,
 		Output:      commentOutput(),
 	}
 }
 
 // commentOutput describes a row of the standalone comments table — a comment is
-// not a things row. thing_id is its single home (omitted when floating);
-// provenance (created_by/session) and timestamps are typed columns.
+// not a things row. thing_id is its single, mandatory home; a comment's scope is
+// the owning thing's, derived on read, never stored. Provenance
+// (created_by/session) and timestamps are typed columns.
 func commentOutput() map[string]any {
 	return map[string]any{
 		"$schema":              Dialect,
@@ -385,7 +386,6 @@ func commentOutput() map[string]any {
 			"thing_id":   strSchema(),
 			"title":      strSchema(),
 			"body":       strSchema(),
-			"scope":      map[string]any{"type": "array", "items": strSchema()},
 			"created_at": strSchema(),
 			"created_by": strSchema(),
 			"session":    strSchema(),

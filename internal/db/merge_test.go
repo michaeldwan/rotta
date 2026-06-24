@@ -133,7 +133,7 @@ func mergeInsertComment(t *testing.T, conn *sqlite.Conn, id, thingID, body strin
 	}
 	mergeSeedHomeThing(t, conn, thingID)
 	err := sqlitex.ExecuteTransient(conn,
-		"INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES (?, ?, '', ?, '[]', ?, '01actor', '', ?, ?, ?)",
+		"INSERT INTO comments (id, thing_id, title, body, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES (?, ?, '', ?, ?, '01actor', '', ?, ?, ?)",
 		&sqlitex.ExecOptions{Args: []any{id, thingID, body, updatedAt, updatedAt, updatedBy, dat}})
 	require.NoError(t, err, "insert comment %s", id)
 }
@@ -143,9 +143,6 @@ func mergeInsertComment(t *testing.T, conn *sqlite.Conn, id, thingID, body strin
 // across the local/remote calls, so it never perturbs the things merge stats.
 func mergeSeedHomeThing(t *testing.T, conn *sqlite.Conn, thingID string) {
 	t.Helper()
-	if thingID == "" {
-		return
-	}
 	require.NoError(t, sqlitex.ExecuteTransient(conn,
 		"INSERT OR IGNORE INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, '', '', 'planned', 'work', 1, 1, '01actor')",
 		&sqlitex.ExecOptions{Args: []any{thingID}}))
@@ -157,13 +154,9 @@ func mergeSeedHomeThing(t *testing.T, conn *sqlite.Conn, thingID string) {
 // both tag columns across a sync boundary.
 func mergeInsertTaggedComment(t *testing.T, conn *sqlite.Conn, id, thingID, body string, updatedAt int64, updatedBy, from, to string) {
 	t.Helper()
-	if thingID != "" {
-		require.NoError(t, sqlitex.ExecuteTransient(conn,
-			"INSERT OR IGNORE INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, '', '', 'planned', 'work', 1, 1, '01actor')",
-			&sqlitex.ExecOptions{Args: []any{thingID}}))
-	}
+	mergeSeedHomeThing(t, conn, thingID)
 	err := sqlitex.ExecuteTransient(conn,
-		"INSERT INTO comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at, from_status, to_status) VALUES (?, ?, '', ?, '[]', ?, '01actor', '', ?, ?, NULL, ?, ?)",
+		"INSERT INTO comments (id, thing_id, title, body, created_at, created_by, session, updated_at, updated_by, deleted_at, from_status, to_status) VALUES (?, ?, '', ?, ?, '01actor', '', ?, ?, NULL, ?, ?)",
 		&sqlitex.ExecOptions{Args: []any{id, thingID, body, updatedAt, updatedAt, updatedBy, from, to}})
 	require.NoError(t, err, "insert tagged comment %s", id)
 }
