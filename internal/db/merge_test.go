@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -859,6 +860,87 @@ func TestPushStatsEmptyParent(t *testing.T) {
 	assert.Equal(t, 0, stats.Properties.Unchanged, "Properties.Unchanged")
 	assert.Equal(t, 1, stats.Edges.Added, "Edges.Added")
 	assert.Equal(t, 0, stats.Edges.Unchanged, "Edges.Unchanged")
+}
+
+// TestMergeUpsertColumnSetEqualsSchema is the structural guard behind the
+// generic upsert: each synced table's INSERT carries exactly the columns the
+// live schema declares — no more, no less. It parses the column list out of the
+// SQL the builder actually emits and compares it to PRAGMA table_info. The old
+// hand-written upserts named a fixed list (comments once omitted
+// from_status/to_status), so they'd fail this — the emitted INSERT would miss a
+// schema column.
+func TestMergeUpsertColumnSetEqualsSchema(t *testing.T) {
+	fx := newMergeFixture(t)
+	for _, tbl := range []classTable{tblThings, tblProperties, tblEdges, tblComments, tblFacets} {
+		cols, err := TableColumns(fx.localConn, tbl.name)
+		require.NoError(t, err, "table_info(%s)", tbl.name)
+		schema := ColumnNames(cols)
+
+		sql := buildUpsertSQL(tbl, schema)
+		got := insertColumnList(t, sql)
+		assert.ElementsMatch(t, schema, got,
+			"upsert %s INSERT column list must equal PRAGMA table_info", tbl.name)
+	}
+}
+
+// TestClassTablePKMatchesSchema pins each classTable.pk to the live schema's
+// primary key, in key order. classTable.pk is the one value the generic upsert
+// still hand-writes — it's needed at package-init, where there's no conn to
+// introspect — and it drives both the upsert (ON CONFLICT target + join) and the
+// classifier (join + IS NULL checks). A migration that changes a table's PK
+// membership would leave pk silently stale with no compile signal; this test is
+// that signal. It's the PK-drift counterpart to TestMergeUpsertColumnSetEqualsSchema.
+func TestClassTablePKMatchesSchema(t *testing.T) {
+	fx := newMergeFixture(t)
+	for _, tbl := range []classTable{tblThings, tblProperties, tblEdges, tblComments, tblFacets} {
+		cols, err := TableColumns(fx.localConn, tbl.name)
+		require.NoError(t, err, "table_info(%s)", tbl.name)
+		assert.Equal(t, PKColumns(cols), tbl.pk,
+			"classTable %s pk must equal the schema primary key, in key order", tbl.name)
+	}
+}
+
+// insertColumnList pulls the column names out of the `INSERT INTO … (a, b, c)`
+// header so the test reads the builder's actual output rather than re-deriving
+// it. A hand-written upsert with a stale list would yield a different set here.
+func insertColumnList(t *testing.T, sql string) []string {
+	t.Helper()
+	open := strings.Index(sql, "(")
+	shut := strings.Index(sql, ")")
+	require.True(t, open >= 0 && shut > open, "INSERT header not found in %q", sql)
+	var names []string
+	for _, raw := range strings.Split(sql[open+1:shut], ",") {
+		names = append(names, strings.Trim(strings.TrimSpace(raw), `"`))
+	}
+	return names
+}
+
+// TestMergeCarriesNewSyncedColumnUnnamed is the round-trip proof for condition 3:
+// a column added to a synced table after this code was written survives a merge
+// without being named anywhere in merge.go. We ALTER both DBs to add a column the
+// builder has never heard of, set it on the remote, merge, and read it back
+// locally. The old hand-written upserts named a fixed column list, so the new
+// column would silently drop — this test fails against them.
+func TestMergeCarriesNewSyncedColumnUnnamed(t *testing.T) {
+	fx := newMergeFixture(t)
+
+	for _, conn := range []*sqlite.Conn{fx.localConn, fx.remoteConn} {
+		require.NoError(t, sqlitex.ExecuteTransient(conn,
+			"ALTER TABLE things ADD COLUMN brand_new TEXT NOT NULL DEFAULT ''", nil))
+	}
+	// Remote holds the only copy of the thing, carrying a value in the new column.
+	require.NoError(t, sqlitex.ExecuteTransient(fx.remoteConn,
+		"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, brand_new) VALUES ('01a', 'A', '', 'observed', 1000, 1000, '01actor-r', 'rides-the-merge')",
+		nil))
+
+	mergeNow(t, fx)
+
+	var got string
+	require.NoError(t, QueryRow(fx.localConn,
+		"SELECT brand_new FROM things WHERE id = ?",
+		func(stmt *sqlite.Stmt) error { got = stmt.ColumnText(0); return nil }, "01a"))
+	assert.Equal(t, "rides-the-merge", got,
+		"a newly-added synced column must merge across without being named in merge.go")
 }
 
 // Facets follow LWW like properties/edges. Main's tombstone wins over the

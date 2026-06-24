@@ -100,11 +100,10 @@ func Merge(ctx context.Context, db *DB, snapshotPath string) (SyncStats, error) 
 		if stats, cerr = classify(conn, "remote", "main"); cerr != nil {
 			return cerr
 		}
-		for _, upsert := range []func(*sqlite.Conn) error{
-			upsertThings, upsertProperties, upsertEdges,
-			upsertComments, upsertFacets,
+		for _, t := range []classTable{
+			tblThings, tblProperties, tblEdges, tblComments, tblFacets,
 		} {
-			if err := upsert(conn); err != nil {
+			if err := upsertTable(conn, t); err != nil {
 				return err
 			}
 		}
@@ -323,139 +322,60 @@ func quoteLiteral(s string) string {
 	return string(out)
 }
 
-// --- the merge upserts ---
+// --- the merge upsert ---
 //
-// Each upsert gates its WHERE on classTable.upsertWinPred — the same LWW rule
-// the classifier counts, in the upsert's r (remote) / l (local) aliases — then
-// mutates main from the ATTACH'd remote. The classifier already reported what
-// these will do, so the upserts no longer count; they only write.
-
-func upsertThings(conn *sqlite.Conn) error {
-	upsert := `
-		INSERT INTO main.things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session, deleted_at, deleted_by)
-		SELECT r.id, r.title, r.body, r.status, r.type, r.subtype, r.created_at, r.updated_at, r.updated_by, r.outcome, r.conditions, r.priority, r.created_by, r.created_host, r.updated_host, r.created_session, r.updated_session, r.deleted_at, r.deleted_by
-		FROM remote.things r
-		LEFT JOIN main.things l ON l.id = r.id
-		WHERE ` + tblThings.upsertWinPred("r", "l") + `
-		ON CONFLICT(id) DO UPDATE SET
-		  title = excluded.title,
-		  body = excluded.body,
-		  status = excluded.status,
-		  type = excluded.type,
-		  subtype = excluded.subtype,
-		  created_at = excluded.created_at,
-		  updated_at = excluded.updated_at,
-		  updated_by = excluded.updated_by,
-		  outcome = excluded.outcome,
-		  conditions = excluded.conditions,
-		  priority = excluded.priority,
-		  created_by = excluded.created_by,
-		  created_host = excluded.created_host,
-		  updated_host = excluded.updated_host,
-		  created_session = excluded.created_session,
-		  updated_session = excluded.updated_session,
-		  deleted_at = excluded.deleted_at,
-		  deleted_by = excluded.deleted_by`
-	if err := Exec(conn, upsert); err != nil {
-		return fmt.Errorf("upsert things: %w", err)
+// One generic builder serves every synced table. It reads the column list from
+// the live schema (TableColumns), so adding a synced column rides the merge
+// automatically — nothing here names a column. The per-table inputs come from
+// the classTable descriptor: its primary key (conflict target + join) and its
+// LWW WHERE clause (upsertWinPred), in the upsert's r (remote) / l (local)
+// aliases. The classifier already reported what each upsert will do, so the
+// upserts no longer count; they only write.
+//
+// One table that motivates the schema-driven approach: comments. Its INSERT must
+// carry from_status/to_status — a hand-enumerated list once dropped both,
+// silently demoting tagged close-narration comments across a sync boundary
+// (TestMergeCommentCarriesTransitionTags). Reading the column list from the
+// schema makes that class of drop unrepresentable.
+//
+// The DO UPDATE SET clause now writes every non-PK column from the winning row,
+// created_at/created_by included. This is uniform whole-row LWW: the row that
+// wins replaces the loser wholesale, the documented model (docs/sync.md). The
+// old hand-written edges/facets upserts omitted the create-time columns from
+// their SET clause — an incidental asymmetry (things and comments already
+// overwrote them), not a first-writer-wins guarantee. Overwriting them is the
+// convergent choice: two machines that independently created the same edge/facet
+// now agree on created_at after merge instead of each keeping its own.
+func upsertTable(conn *sqlite.Conn, t classTable) error {
+	cols, err := TableColumns(conn, t.name)
+	if err != nil {
+		return fmt.Errorf("upsert %s: %w", t.name, err)
+	}
+	if err := Exec(conn, buildUpsertSQL(t, ColumnNames(cols))); err != nil {
+		return fmt.Errorf("upsert %s: %w", t.name, err)
 	}
 	return nil
 }
 
-func upsertProperties(conn *sqlite.Conn) error {
-	const join = "LEFT JOIN main.properties l ON l.thing_id = r.thing_id AND l.key = r.key"
-	upsert := `
-		INSERT INTO main.properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by)
-		SELECT r.thing_id, r.key, r.value, r.updated_at, r.updated_by, r.deleted_at, r.deleted_by
-		FROM remote.properties r
-		` + join + `
-		WHERE ` + tblProperties.upsertWinPred("r", "l") + `
-		ON CONFLICT(thing_id, key) DO UPDATE SET
-		  value = excluded.value,
-		  updated_at = excluded.updated_at,
-		  updated_by = excluded.updated_by,
-		  deleted_at = excluded.deleted_at,
-		  deleted_by = excluded.deleted_by`
-	if err := Exec(conn, upsert); err != nil {
-		return fmt.Errorf("upsert properties: %w", err)
+// buildUpsertSQL renders the merge INSERT…ON CONFLICT for one table. The column
+// list comes from the live schema (names), so the INSERT and SELECT carry every
+// column the schema declares — no per-table SQL is hand-written. The primary key
+// (conflict target + LEFT JOIN) and the LWW WHERE clause come from the classTable
+// descriptor, in the r (remote) / l (local) aliases. Split out from upsertTable
+// so a test can assert the emitted column list equals PRAGMA table_info.
+func buildUpsertSQL(t classTable, names []string) string {
+	sel := make([]string, len(names))
+	for i, n := range names {
+		sel[i] = "r." + QuoteIdent(n)
 	}
-	return nil
-}
-
-func upsertEdges(conn *sqlite.Conn) error {
-	const join = "LEFT JOIN main.edges l ON l.source_id = r.source_id AND l.target_id = r.target_id AND l.type = r.type"
-	upsert := `
-		INSERT INTO main.edges (source_id, target_id, type, created_at, created_by,
-		                        updated_at, updated_by, deleted_at, deleted_by)
-		SELECT r.source_id, r.target_id, r.type, r.created_at, r.created_by,
-		       r.updated_at, r.updated_by, r.deleted_at, r.deleted_by
-		FROM remote.edges r
-		` + join + `
-		WHERE ` + tblEdges.upsertWinPred("r", "l") + `
-		ON CONFLICT(source_id, target_id, type) DO UPDATE SET
-		  updated_at = excluded.updated_at,
-		  updated_by = excluded.updated_by,
-		  deleted_at = excluded.deleted_at,
-		  deleted_by = excluded.deleted_by`
-	if err := Exec(conn, upsert); err != nil {
-		return fmt.Errorf("upsert edges: %w", err)
+	join := make([]string, len(t.pk))
+	for i, c := range t.pk {
+		join[i] = "l." + QuoteIdent(c) + " = r." + QuoteIdent(c)
 	}
-	return nil
-}
-
-// upsertComments merges the standalone comments table with the same tombstone-
-// aware LWW rule as properties/edges, keyed on the single id PK. Timestamps are
-// INTEGER epoch-ms, so the numeric MAX/compare is direct — a retraction
-// (deleted_at set, later than updated_at) wins by LWW and propagates as a
-// tombstone. The retraction path is forward-compat scaffolding: comments are
-// not editable yet (no UpdateComment/RetractComment surface), so today every
-// live comment has deleted_at NULL and updated_at == created_at.
-func upsertComments(conn *sqlite.Conn) error {
-	const join = "LEFT JOIN main.comments l ON l.id = r.id"
-	upsert := `
-		INSERT INTO main.comments (id, thing_id, title, body, scope, created_at, created_by, session, updated_at, updated_by, deleted_at, from_status, to_status)
-		SELECT r.id, r.thing_id, r.title, r.body, r.scope, r.created_at, r.created_by, r.session, r.updated_at, r.updated_by, r.deleted_at, r.from_status, r.to_status
-		FROM remote.comments r
-		` + join + `
-		WHERE ` + tblComments.upsertWinPred("r", "l") + `
-		ON CONFLICT(id) DO UPDATE SET
-		  thing_id = excluded.thing_id,
-		  title = excluded.title,
-		  body = excluded.body,
-		  scope = excluded.scope,
-		  created_at = excluded.created_at,
-		  created_by = excluded.created_by,
-		  session = excluded.session,
-		  updated_at = excluded.updated_at,
-		  updated_by = excluded.updated_by,
-		  deleted_at = excluded.deleted_at,
-		  from_status = excluded.from_status,
-		  to_status = excluded.to_status`
-	if err := Exec(conn, upsert); err != nil {
-		return fmt.Errorf("upsert comments: %w", err)
-	}
-	return nil
-}
-
-// upsertFacets merges facet declarations with the same LWW rule as edges/
-// properties: max(updated_at, deleted_at), actor tiebreak.
-func upsertFacets(conn *sqlite.Conn) error {
-	const join = "LEFT JOIN main.facets l ON l.key = r.key"
-	upsert := `
-		INSERT INTO main.facets (key, multi_value, auto_populate, created_at, updated_at, updated_by, deleted_at, deleted_by)
-		SELECT r.key, r.multi_value, r.auto_populate, r.created_at, r.updated_at, r.updated_by, r.deleted_at, r.deleted_by
-		FROM remote.facets r
-		` + join + `
-		WHERE ` + tblFacets.upsertWinPred("r", "l") + `
-		ON CONFLICT(key) DO UPDATE SET
-		  multi_value   = excluded.multi_value,
-		  auto_populate = excluded.auto_populate,
-		  updated_at    = excluded.updated_at,
-		  updated_by    = excluded.updated_by,
-		  deleted_at    = excluded.deleted_at,
-		  deleted_by    = excluded.deleted_by`
-	if err := Exec(conn, upsert); err != nil {
-		return fmt.Errorf("upsert facets: %w", err)
-	}
-	return nil
+	return "INSERT INTO main." + QuoteIdent(t.name) + " (" + JoinIdents(names) + ")\n" +
+		"SELECT " + strings.Join(sel, ", ") + "\n" +
+		"FROM remote." + QuoteIdent(t.name) + " r\n" +
+		"LEFT JOIN main." + QuoteIdent(t.name) + " l ON " + strings.Join(join, " AND ") + "\n" +
+		"WHERE " + t.upsertWinPred("r", "l") + "\n" +
+		"ON CONFLICT(" + JoinIdents(t.pk) + ") DO UPDATE SET " + UpdateAssignments(names, t.pk)
 }
