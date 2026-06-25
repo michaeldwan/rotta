@@ -26,7 +26,7 @@ stdout '"changelog":\[\{"kind":"added","id":"'$T1'","title":"From A"\}\]'
 
 # sync-state.json + config exist on machine A.
 exists $WORK/a/things/sync-state.json
-exists $WORK/a/things/config.toml
+exists $WORK/a/things/config.json
 
 # Remote now has the sync branch.
 exec git --git-dir=$WORK/remote.git show-ref refs/heads/main

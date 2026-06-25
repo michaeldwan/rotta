@@ -389,11 +389,14 @@ backend. `sync.md` is the canonical design; the mechanics in brief:
 
 ## Config
 
-Two small files, both optional, both hand-parsed (no third-party TOML dep; strict
-parsing rejects unknown keys so the file can't silently rot):
+Two small files, both optional. Strict parsing rejects unknown keys so the file
+can't silently rot:
 
-- **`config.toml`** (per install, alongside the DB) — sync only: `backend`,
-  `remote`, `branch`. Absent → sync is unconfigured; everything else works.
+- **`config.json`** (per install, alongside the DB) — sync only: a `remotes`
+  array, each with `name`, `remote` (URL), `branch`, and an optional `filters`
+  list. Absent → sync is unconfigured; everything else works. A legacy
+  `config.toml` is auto-migrated to `config.json` (single `default` remote) on
+  first load and left in place as a backup.
 - **`.things.toml`** (per project, in a repo) — currently just
   `project = "..."`, the boundary override for non-repo directories.
 

@@ -15,8 +15,8 @@ This document is the design. The execution plan lives in `things` as a `type=wor
 **In scope for v1:**
 
 - `things sync` CLI subcommand, manual invocation
-- Single git backend, single bucket — no scoping, filters, or multi-backend
-- Per-install config (`config.toml`) pointing at a user-chosen git remote/branch
+- Single git backend, single bucket — no scoping, filters, or multi-backend (scope filters + multiple remotes landed as a fast-follow; see "Filtered export" and the multi-remote config below)
+- Per-install config (`config.json`) pointing at a user-chosen git remote/branch
 - Pluggable engine interface so v2 can swap transports without touching the rest
 - Row-level NDJSON merge engine for v1
 - `actor_id` per install (the sync-commit identity) + ms-precision `updated_at`; LWW tiebreaks on `updated_host` for `things`, `updated_by` for the rest (see the merge-rule section below)
@@ -31,7 +31,7 @@ This document is the design. The execution plan lives in `things` as a `type=wor
 
 - Multi-project context-awareness (scoping, default views, query ergonomics for using `things` across N projects simultaneously). The natural next forcing function after v1 sync lands.
 - Friends/sharing milestone (distribution polish, setup ceremony for strangers, sharing slices). Builds on v1 sync + multi-project.
-- Multi-backend + filters + work/personal firewall (the full ARCHITECTURE.md sync vision).
+- Multi-backend + work/personal firewall (the full ARCHITECTURE.md sync vision; scope filters and multiple git remotes shipped as a fast-follow).
 - 3-way body merge (ARCHITECTURE.md spec; v1 uses row-level LWW on the whole `things` row, including body).
 - Trash feature (restore deleted edges/properties; soft-delete makes this possible later).
 - Worker/HTTP transport as an alternative engine implementation.
@@ -240,23 +240,61 @@ The trigger design is fully specified in the fast-follow thing. v1.1 should ship
 
 ## Config and setup
 
-`$XDG_CONFIG_HOME/things/config.toml`:
+`$XDG_CONFIG_HOME/things/config.json` names one or more remotes. Each remote
+has a path-safe `name`, a git URL, a branch, and an optional `filters` list that
+narrows what is exported to it (see "Filtered export" below). A remote with no
+filters receives an unfiltered export.
 
-```toml
-[sync]
-backend = "git"
-remote  = "git@github.com:michaeldwan/my-things-sync.git"
-branch  = "main"
+```json
+{
+  "remotes": [
+    {
+      "name": "default",
+      "remote": "git@github.com:michaeldwan/my-things-sync.git",
+      "branch": "main"
+    },
+    {
+      "name": "work-project",
+      "remote": "git@github.com:team/project-things.git",
+      "branch": "main",
+      "filters": [{ "scope": "git:github.com/team/project" }]
+    }
+  ]
+}
 ```
 
-`things sync setup <git-url> [--branch main]`:
+A legacy `config.toml` is auto-migrated to `config.json` (a single `default`
+remote) on first load and left in place as a backup.
 
-1. Writes the config above.
+`things sync setup <git-url> [--branch main]` bootstraps the first remote:
+
+1. Writes a `config.json` with a single `default` remote (errors if one already exists; `--force` overwrites). Additional remotes are added by editing `config.json`.
 2. Generates `actor_id` via `id.New()` (16-char Crockford base32).
 3. Writes `sync-state.json` with `{actor_id, backends: {default: {last_synced_at: null}}}`. This is the canonical home for actor_id; the DB does not store it.
 4. Does an initial pull if the remote already has data; otherwise does an initial push to seed it.
 
-`things sync` (no subcommand) does a sync against the configured backend.
+`things sync` (no subcommand) runs an independent pull → merge → push cycle for
+each configured remote in turn, under one process lock and one open local DB. A
+failure on one remote is reported but does not skip the rest; the command exits
+non-zero if any remote failed. Each remote uses its own bare repo
+(`sync-<name>.git` in the config dir) and its own `engine_state` under its name
+in the `backends` map, so the remotes never share git history. `things sync run
+--remote <name>` drives only the named remote. `things sync status` emits one
+NDJSON line per remote.
+
+A pre-multi-remote install kept its bare repo at `sync.git`; on the first
+multi-remote sync it is renamed once to `sync-default.git` so the default
+remote keeps its fetched history.
+
+### Filtered export
+
+A remote's `filters` is an OR list of typed match objects; only `scope` is
+recognized, matching things whose `scopes` column contains the value. A filtered
+push exports just the matching things, their properties and comments, and edges
+with both ends in the matched set; facets are excluded. Filtering is
+export-only — pull always merges the remote's snapshot into the full local DB.
+The pushed-stats summary for a filtered remote is computed from the same scoped
+export it sends, so the reported counts match what actually went out.
 
 `sync-state.json` lives at `$XDG_CONFIG_HOME/things/sync-state.json`:
 
@@ -314,7 +352,7 @@ These can be answered during implementation; flagging them so they don't get los
 
 Explicit so future readers know what was considered and rejected for v1:
 
-- **Filters / multi-backend / firewall.** The full ARCHITECTURE.md sync vision. v1 has one backend, one bucket, no slicing. Adding it is a future plan tied to the friends/sharing milestone.
+- **Multi-backend / firewall.** v1 has one git backend. Scope filters and multiple remotes shipped as a fast-follow (see "Filtered export" above); a non-git backend and a full work/personal firewall remain the ARCHITECTURE.md sync vision, tied to the friends/sharing milestone.
 - **3-way body merge.** Row-level LWW on the whole `things` row in v1. Bodies that get simultaneously edited will lose one side's changes. Acceptable for single-user-multi-machine until it bites.
 - **HLC / vector clocks.** The `(updated_at, updated_host)` tiebreak is enough for the target use case. Adding HLC adds clock-discipline and write-path complexity for a problem we don't have.
 - **Tombstones table.** Soft-delete columns on the live tables instead. Simpler, one-place state, no separate audit story — and there is no separate audit table at all; transition narration lives in tagged comments.

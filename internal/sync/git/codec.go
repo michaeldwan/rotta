@@ -173,19 +173,69 @@ var (
 	updateAssignments = db.UpdateAssignments
 )
 
+// ExportOptions narrows what Export emits. A nil *ExportOptions (or one with no
+// Scopes) is the unfiltered default — every row of every synced table. With
+// Scopes set, the export is restricted to things whose scopes column contains
+// any of the values, plus their owned rows; see Export for the exact rule.
+type ExportOptions struct {
+	// Scopes is an OR list of typed scope identifiers (e.g.
+	// "git:github.com/team/project"). A thing is included when its scopes
+	// column contains any of them.
+	Scopes []string
+}
+
+// filteredWhere is the per-table WHERE clause for a filtered export, joining
+// each table against the matched_things temp table Export builds from the scope
+// filter. facets has no entry: it is dropped entirely from a filtered export.
+var filteredWhere = map[string]string{
+	"things":     `WHERE "id" IN (SELECT id FROM matched_things)`,
+	"properties": `WHERE "thing_id" IN (SELECT id FROM matched_things)`,
+	"comments":   `WHERE "thing_id" IN (SELECT id FROM matched_things)`,
+	"edges":      `WHERE "source_id" IN (SELECT id FROM matched_things) AND "target_id" IN (SELECT id FROM matched_things)`,
+}
+
 // Export reads the DB and produces the wire files, stamping meta.json with the
 // DB's schema version. Actor and export-time are deliberately kept out of the
 // wire (see Meta), so Export takes neither.
-func Export(ctx context.Context, database *db.DB) (*Files, error) {
+//
+// With opts.Scopes set the export is filtered: things whose scopes column
+// contains any of the values, their properties and comments (by thing_id), and
+// edges whose source and target are both in the matched set. Floating comments
+// (thing_id with no matching thing) and facets are excluded, and the matched set
+// is drawn from the full things table including tombstones — tombstones must
+// sync for the merge to converge. A nil or empty-Scopes opts exports everything.
+func Export(ctx context.Context, database *db.DB, opts *ExportOptions) (*Files, error) {
 	conn, err := database.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer database.Put(conn)
 
+	filtered := opts != nil && len(opts.Scopes) > 0
+	if filtered {
+		if err := createMatchedThings(conn, opts.Scopes); err != nil {
+			return nil, fmt.Errorf("export: match scopes: %w", err)
+		}
+		defer func() { _ = db.Exec(conn, "DROP TABLE IF EXISTS matched_things") }()
+	}
+
 	var f Files
 	for _, spec := range syncedTables {
-		data, err := exportTable(conn, spec.name)
+		where := ""
+		if filtered {
+			if spec.name == "facets" {
+				continue // facets are excluded from filtered exports
+			}
+			w, ok := filteredWhere[spec.name]
+			if !ok {
+				// A synced table with no filter rule would export in full to a
+				// scope-filtered remote — a silent scope leak. Fail loudly so a
+				// newly added table to syncedTables can't slip through unscoped.
+				return nil, fmt.Errorf("export: synced table %q has no filtered-export rule; refusing to export it unfiltered to a scoped remote", spec.name)
+			}
+			where = w
+		}
+		data, err := exportTable(conn, spec.name, where)
 		if err != nil {
 			return nil, fmt.Errorf("export %s: %w", spec.name, err)
 		}
@@ -204,9 +254,29 @@ func Export(ctx context.Context, database *db.DB) (*Files, error) {
 	return &f, nil
 }
 
+// createMatchedThings builds the matched_things temp table holding the ids of
+// things whose scopes column contains any of the filter values. json_each
+// unrolls the scopes JSON array so a thing matches when any element is in the
+// list. Drawn from the full things table, so tombstoned rows that match a scope
+// are included — they must sync for the merge to converge.
+func createMatchedThings(conn *sqlite.Conn, scopes []string) error {
+	placeholders := make([]string, len(scopes))
+	args := make([]any, len(scopes))
+	for i, s := range scopes {
+		placeholders[i] = "?"
+		args[i] = s
+	}
+	q := `CREATE TEMP TABLE matched_things AS
+		SELECT id FROM things WHERE EXISTS (
+			SELECT 1 FROM json_each(things.scopes)
+			WHERE value IN (` + strings.Join(placeholders, ", ") + `))`
+	return db.Exec(conn, q, args...)
+}
+
 // exportTable dumps one table as deterministic NDJSON: columns in schema order,
-// rows sorted by primary key, per-column treatments applied.
-func exportTable(conn *sqlite.Conn, table string) ([]byte, error) {
+// rows sorted by primary key, per-column treatments applied. An optional where
+// clause (already prefixed with "WHERE") narrows a filtered export.
+func exportTable(conn *sqlite.Conn, table, where string) ([]byte, error) {
 	cols, err := tableColumns(conn, table)
 	if err != nil {
 		return nil, err
@@ -216,6 +286,9 @@ func exportTable(conn *sqlite.Conn, table string) ([]byte, error) {
 		names[i] = quoteIdent(c.Name)
 	}
 	q := "SELECT " + strings.Join(names, ", ") + " FROM " + quoteIdent(table)
+	if where != "" {
+		q += " " + where
+	}
 	if pk := pkColumns(cols); len(pk) > 0 {
 		quoted := make([]string, len(pk))
 		for i, n := range pk {

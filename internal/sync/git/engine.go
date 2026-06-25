@@ -18,10 +18,15 @@ import (
 )
 
 // Config is the per-install git engine configuration. Loaded from
-// `config.toml` by the CLI layer.
+// `config.json` by the CLI layer.
 type Config struct {
 	Remote string // git URL (ssh, https, or local path)
 	Branch string // single branch used as sync transport, e.g. "main"
+
+	// Scopes is the remote's scope filter: an OR list of typed scope
+	// identifiers. Empty means the remote receives an unfiltered export. Push
+	// passes these to Export as the ExportOptions.Scopes.
+	Scopes []string
 
 	// GitDir is the engine's ephemeral bare repo (per-install). The engine
 	// uses it as GIT_DIR for fetch/push plumbing without requiring a working
@@ -43,6 +48,7 @@ type Engine struct {
 	actor    string
 	hostname string
 	username string
+	exported *Files // wire files built by the most recent Push (see LastExport)
 }
 
 // New constructs an Engine. Initializes the bare repo if not present.
@@ -65,6 +71,11 @@ func New(cfg Config, state State, actorID string) (*Engine, error) {
 
 // State returns the engine's current bookkeeping (for the state writer).
 func (e *Engine) State() State { return e.state }
+
+// LastExport returns the wire files built by the most recent Push, or nil if
+// Push has not run. The caller reuses these to compute push stats instead of
+// re-running the (filtered) export a second time.
+func (e *Engine) LastExport() *Files { return e.exported }
 
 // Pull fetches the sync branch and decodes it into a temp Snapshot DB.
 // If the remote branch does not exist yet, returns a Snapshot with an empty
@@ -191,10 +202,15 @@ func (e *Engine) Push(ctx context.Context, s *engine.Snapshot) error {
 	}
 	defer src.Close()
 
-	files, err := Export(ctx, src)
+	var opts *ExportOptions
+	if len(e.cfg.Scopes) > 0 {
+		opts = &ExportOptions{Scopes: e.cfg.Scopes}
+	}
+	files, err := Export(ctx, src, opts)
 	if err != nil {
 		return fmt.Errorf("push: export: %w", err)
 	}
+	e.exported = files // retained so the caller can diff stats without re-exporting
 
 	treeSHA, err := e.hashTree(files)
 	if err != nil {

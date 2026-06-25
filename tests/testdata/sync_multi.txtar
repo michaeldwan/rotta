@@ -1,0 +1,114 @@
+# Multi-remote sync: one install pushes to two remotes, one of them filtered by
+# scope. Verifies the per-remote loop, per-remote bare repos and state, the
+# scope-routed filtered export, `sync status` per remote, and `sync run --remote`.
+
+# Git author identity for commit-tree (HOME is sandboxed, no global gitconfig).
+env GIT_AUTHOR_NAME=Test
+env GIT_AUTHOR_EMAIL=test@example.com
+env GIT_COMMITTER_NAME=Test
+env GIT_COMMITTER_EMAIL=test@example.com
+
+# Two bare remotes used as sync transports. Relative paths resolve against the
+# process cwd ($WORK), the same for every machine below.
+exec git init --bare remote-all.git
+exec git init --bare remote-work.git
+
+# --- Machine A: hand-written config naming two remotes (default unfiltered,
+#     work filtered to a project scope). Additional remotes are added by editing
+#     config.json, so we seed it directly rather than via `sync setup`.
+env XDG_CONFIG_HOME=$WORK/a
+env THINGS_DB=$WORK/a/things.db
+mkdir $WORK/a/things
+cp config.json $WORK/a/things/config.json
+cp state.json $WORK/a/things/sync-state.json
+
+# Two things with distinct scopes: one inside the work project, one elsewhere.
+things-id TWORK new --body '{"title":"work item","type":"work","scopes":["github.com/team/project"]}'
+things-id TOTHER new --body '{"title":"other item","type":"work","scopes":["github.com/other/thing"]}'
+
+# Sync runs every remote: one NDJSON summary line per remote, each named, each
+# reporting its own genesis push.
+things sync
+stdout '"name":"default"'
+stdout '"name":"work"'
+stdout '"sync":"ok"'
+stdout '"pushed":\{'
+stdout '"commit":"[0-9a-f]{40}"'
+# Pushed stats reflect each remote's actual export: the unfiltered default sees
+# both things added, the scope-filtered work remote only the in-scope one. The
+# count is the per-line signal (the multi-line stdout has both remotes).
+stdout '"things":\{"added":2,'
+stdout '"things":\{"added":1,'
+
+# Each remote has its own bare repo: sync-<name>.git in the config dir.
+exists $WORK/a/things/sync-default.git
+exists $WORK/a/things/sync-work.git
+
+# Each remote's git state is stored under its name in the backends map.
+grep '"default"' $WORK/a/things/sync-state.json
+grep '"work"' $WORK/a/things/sync-state.json
+
+# `sync status` emits one line per remote, carrying the remote name.
+things sync status
+stdout '"name":"default"'
+stdout '"name":"work"'
+stdout '"last_synced_at":'
+
+# --- Routing: a fresh install pulling the WORK remote sees only the in-scope
+#     thing — the filtered export excluded the other one.
+env XDG_CONFIG_HOME=$WORK/c
+env THINGS_DB=$WORK/c/things.db
+things sync setup remote-work.git --branch main
+stdout '"setup":"ok"'
+things list --all-projects
+stdout 'work item'
+! stdout 'other item'
+
+# --- The DEFAULT remote is unfiltered: a fresh install pulling it sees both.
+env XDG_CONFIG_HOME=$WORK/d
+env THINGS_DB=$WORK/d/things.db
+things sync setup remote-all.git --branch main
+stdout '"setup":"ok"'
+things list --all-projects
+stdout 'work item'
+stdout 'other item'
+
+# --- `sync run --remote <name>` drives exactly one remote.
+env XDG_CONFIG_HOME=$WORK/a
+env THINGS_DB=$WORK/a/things.db
+things sync run --remote work
+stdout '"name":"work"'
+! stdout '"name":"default"'
+
+# An unknown remote name is an error.
+! things sync run --remote nope
+
+# --- A backend left in sync-state.json whose remote was removed from
+#     config.json (here: drop "work") is flagged as orphaned on stderr. Nothing
+#     prunes it; the warning surfaces the drift. The status output itself still
+#     lists only the configured remotes.
+cp config-default-only.json $WORK/a/things/config.json
+things sync status
+stderr 'backend "work"'
+stderr 'orphaned'
+stdout '"name":"default"'
+! stdout '"name":"work"'
+
+-- config.json --
+{
+  "remotes": [
+    {"name": "default", "remote": "remote-all.git", "branch": "main"},
+    {"name": "work", "remote": "remote-work.git", "branch": "main", "filters": [{"scope": "git:github.com/team/project"}]}
+  ]
+}
+-- config-default-only.json --
+{
+  "remotes": [
+    {"name": "default", "remote": "remote-all.git", "branch": "main"}
+  ]
+}
+-- state.json --
+{
+  "actor_id": "aaaaaaaaaaaaaaaa",
+  "backends": {}
+}

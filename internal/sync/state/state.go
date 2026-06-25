@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	"github.com/michaeldwan/things/internal/id"
+	"github.com/michaeldwan/things/internal/sync/syncfs"
 )
 
 const (
@@ -74,32 +75,13 @@ func Load(dir string) (*State, error) {
 // Save writes sync-state.json atomically: temp file + rename. A crash
 // mid-write leaves the previous file intact.
 func (s *State) Save(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("state: mkdir %s: %w", dir, err)
-	}
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return fmt.Errorf("state: marshal: %w", err)
 	}
 	data = append(data, '\n')
-
-	tmp, err := os.CreateTemp(dir, stateFile+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("state: temp file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpPath)
-		return fmt.Errorf("state: write %s: %w", tmpPath, err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("state: close %s: %w", tmpPath, err)
-	}
-	if err := os.Rename(tmpPath, filepath.Join(dir, stateFile)); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("state: rename: %w", err)
+	if err := syncfs.WriteAtomic(filepath.Join(dir, stateFile), data); err != nil {
+		return fmt.Errorf("state: save: %w", err)
 	}
 	return nil
 }

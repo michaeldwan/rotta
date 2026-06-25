@@ -195,6 +195,83 @@ $ git pull
 $ mise run dogfood
 ```
 
+## Sync (optional)
+
+`things` is local-first — one SQLite DB on your machine, no service. Sync is
+opt-in and stays serverless: it ships that DB through a **git remote** so several
+machines (or several agents) converge on one backlog. Pull merges the remote's
+snapshot into your full local DB; push sends yours back. The merge is row-level
+last-writer-wins, so two machines editing different things both win.
+
+Point it at an empty git repo and seed it:
+
+```console
+$ things sync setup git@github.com:you/my-things-sync.git
+```
+
+That writes `~/.config/things/config.json` (the remote) and `sync-state.json`
+(this machine's identity), then does the first push. On a second machine, run the
+same command against the same URL — the initial pull brings the backlog down.
+From then on, one command runs a full pull → merge → push:
+
+```console
+$ things sync
+```
+
+### Multiple remotes and scope filters
+
+A remote can carry a `filters` list so it receives only part of your backlog —
+push everything to a personal remote, but only one project's things to a shared
+team remote. Filtering is export-only: a filtered remote gets just the matching
+things plus their properties, comments, and edges with both ends in the set;
+pull always merges the full remote snapshot back. Add remotes by editing
+`config.json`:
+
+```json
+{
+  "remotes": [
+    { "name": "default", "remote": "git@github.com:you/my-things-sync.git", "branch": "main" },
+    { "name": "team", "remote": "git@github.com:team/things.git", "branch": "main",
+      "filters": [{ "scope": "git:github.com/team/project" }] }
+  ]
+}
+```
+
+A `scope` filter matches a thing whose `scopes` contain that value — so to use
+filters you need to know how a thing gets scoped.
+
+#### Projects and scopes
+
+Every thing is stamped at creation with the **scope** of the project it was
+created in, and a project resolves two ways (a thing gets the union of whatever
+resolves):
+
+- **A git repo** — `things` normalizes the origin remote to `git:<host>/<path>`,
+  e.g. `git:github.com/team/project`. Automatic; nothing to configure.
+- **A named project** — drop a `.things.toml` with `project = "<name>"` at a
+  directory root, and things created under it are scoped `project:<name>`. This
+  is how a non-repo directory (a notes folder, say), or a repo you'd rather group
+  by name, gets a stable boundary. (Setting `THINGS_PROJECT=<name>` pins the same
+  scope for one-off automation.)
+
+These scopes are the same boundary `list`, `ready`, and `tree` use to scope to
+the current project automatically — `things prime` prints whichever scope
+resolved. A sync filter just reuses them, so it can target either form, and
+`filters` is an OR list — a thing exports to a remote if it matches any entry:
+
+```json
+"filters": [
+  { "scope": "git:github.com/team/project" },
+  { "scope": "project:acme" }
+]
+```
+
+`things sync` runs every remote in turn (a failure on one doesn't skip the rest);
+`things sync run --remote <name>` runs one; `things sync status` prints one line
+per remote.
+
+See **docs/sync.md** for the merge rules, conflict handling, and the wire format.
+
 ## The model, in one breath
 
 Two nouns. **Work** is the thing to be done — it carries a status (`observed →
@@ -216,4 +293,5 @@ target holds still; verification grades the outcome, not the implementation. An 
 | **docs/VISION.md** | Why `things` exists — the problem and the thesis | Anyone sizing it up |
 | **docs/WORKFLOW.md** | How you work with it — the cycle and the model | Anyone adopting or driving it |
 | **docs/ARCHITECTURE.md** | How the tool is built — storage, sync, internals | Contributors and the curious |
+| **docs/sync.md** | How sync works — setup, multi-remote scope filters, merge rules, wire format | Anyone syncing across machines |
 | **docs/JOURNAL.md** | The bootstrap log of building `things` with `things` | Anyone who wants the design story, warts and all |

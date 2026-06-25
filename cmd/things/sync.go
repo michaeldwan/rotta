@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/michaeldwan/things/internal/db"
@@ -25,11 +26,13 @@ type SyncCmd struct {
 type SyncSetupCmd struct {
 	URL    string `arg:"" help:"Git URL of the sync remote (ssh, https, or file://...)."`
 	Branch string `help:"Branch used as the sync transport." default:"main"`
-	Force  bool   `help:"Overwrite an existing config.toml."`
+	Force  bool   `help:"Overwrite an existing config.json."`
 }
 
 type SyncStatusCmd struct{}
-type SyncRunCmd struct{}
+type SyncRunCmd struct {
+	Remote string `help:"Sync only the named remote (default: all configured remotes)."`
+}
 
 // pushSummary is the JSON shape emitted for the `pushed` block: commit/parent
 // SHAs plus the push-direction classifier summary. Embeds SyncStats so the
@@ -102,7 +105,7 @@ func (c *SyncSetupCmd) Run(ctx context.Context) error {
 		return fmt.Errorf("sync setup: save state: %w", err)
 	}
 
-	cfg := &config.Config{Backend: "git", Remote: c.URL, Branch: c.Branch}
+	cfg := &config.Config{Remotes: []config.Remote{{Name: "default", Remote: c.URL, Branch: c.Branch}}}
 	if err := cfg.Save(dir); err != nil {
 		return fmt.Errorf("sync setup: save config: %w", err)
 	}
@@ -110,14 +113,14 @@ func (c *SyncSetupCmd) Run(ctx context.Context) error {
 	// Run an initial sync. With an empty remote this is a seeding push; with
 	// a populated remote it's a pull+merge into local. Either way: identical
 	// path on every subsequent sync.
-	if err := runSync(ctx, dir, cfg, st); err != nil {
+	if err := runSync(ctx, dir, st, cfg.Remotes); err != nil {
 		return fmt.Errorf("sync setup: initial sync: %w", err)
 	}
 
 	emitJSON(map[string]any{
 		"setup":    "ok",
-		"remote":   cfg.Remote,
-		"branch":   cfg.Branch,
+		"remote":   cfg.Remotes[0].Remote,
+		"branch":   cfg.Remotes[0].Branch,
 		"actor_id": st.ActorID,
 		"config":   cfgPath,
 		"state":    filepath.Join(dir, "sync-state.json"),
@@ -130,7 +133,48 @@ func (c *SyncRunCmd) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return runSync(ctx, env.configDir, env.cfg, env.st)
+	warnOrphanedBackends(env.cfg, env.st)
+	remotes := env.cfg.Remotes
+	if c.Remote != "" {
+		r, ok := findRemote(env.cfg, c.Remote)
+		if !ok {
+			return fmt.Errorf("sync run: no remote named %q in config.json", c.Remote)
+		}
+		remotes = []config.Remote{r}
+	}
+	return runSync(ctx, env.configDir, env.st, remotes)
+}
+
+// warnOrphanedBackends prints a stderr notice for each sync-state backend whose
+// remote no longer exists in config.json — e.g. a remote renamed or removed by
+// hand-editing the config. Nothing prunes these automatically: the orphaned
+// engine state and its sync-<name>.git repo are inert but linger, so the warning
+// surfaces the drift. Names are sorted for stable output.
+func warnOrphanedBackends(cfg *config.Config, st *state.State) {
+	known := make(map[string]bool, len(cfg.Remotes))
+	for _, r := range cfg.Remotes {
+		known[r.Name] = true
+	}
+	var orphans []string
+	for name := range st.Backends {
+		if !known[name] {
+			orphans = append(orphans, name)
+		}
+	}
+	sort.Strings(orphans)
+	for _, name := range orphans {
+		fmt.Fprintf(os.Stderr, "warning: sync state has backend %q with no matching remote in config.json (orphaned; sync-%s.git and its state are unused)\n", name, name)
+	}
+}
+
+// findRemote returns the remote with the given name, or ok=false if none match.
+func findRemote(cfg *config.Config, name string) (config.Remote, bool) {
+	for _, r := range cfg.Remotes {
+		if r.Name == name {
+			return r, true
+		}
+	}
+	return config.Remote{}, false
 }
 
 // syncDBPath resolves the local DB the sync engine operates on: $THINGS_DB if
@@ -148,40 +192,39 @@ func (c *SyncStatusCmd) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	be := env.st.Backends["default"]
-	var es gitengine.State
-	if len(be.EngineState) > 0 {
-		_ = json.Unmarshal(be.EngineState, &es)
+	warnOrphanedBackends(env.cfg, env.st)
+	for _, r := range env.cfg.Remotes {
+		be := env.st.Backends[r.Name]
+		var es gitengine.State
+		if len(be.EngineState) > 0 {
+			_ = json.Unmarshal(be.EngineState, &es)
+		}
+		emitJSON(map[string]any{
+			"name":           r.Name,
+			"remote":         r.Remote,
+			"branch":         r.Branch,
+			"actor_id":       env.st.ActorID,
+			"last_synced_at": be.LastSyncedAt,
+			"last_commit":    es.LastCommit,
+		})
 	}
-	emitJSON(map[string]any{
-		"remote":         env.cfg.Remote,
-		"branch":         env.cfg.Branch,
-		"actor_id":       env.st.ActorID,
-		"last_synced_at": be.LastSyncedAt,
-		"last_commit":    es.LastCommit,
-	})
 	return nil
 }
 
-// runSync is the shared pull+merge+push path used by both setup's initial
-// sync and the bare `things sync` command.
-func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.State) error {
+// runSync runs an independent pull→merge→push cycle for each remote in turn,
+// sharing one process lock and one open local DB. A failure on one remote is
+// recorded and reported but does not skip the rest; if any remote failed the
+// combined error surfaces so the process exits non-zero. Used by both setup's
+// initial sync and the `things sync` command.
+func runSync(ctx context.Context, dir string, st *state.State, remotes []config.Remote) error {
 	lock, err := state.AcquireSyncLock(dir)
 	if err != nil {
 		return err
 	}
 	defer lock.Release()
 
-	be := st.Backends["default"]
-	var es gitengine.State
-	if len(be.EngineState) > 0 {
-		_ = json.Unmarshal(be.EngineState, &es)
-	}
-
-	gitDir := filepath.Join(dir, "sync.git")
-	eng, err := gitengine.New(gitengine.Config{Remote: cfg.Remote, Branch: cfg.Branch, GitDir: gitDir}, es, st.ActorID)
-	if err != nil {
-		return err
+	if err := migrateLegacyBareRepo(dir); err != nil {
+		return fmt.Errorf("sync: migrate bare repo: %w", err)
 	}
 
 	dbPath := syncDBPath(dir)
@@ -191,9 +234,46 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 	}
 	defer local.Close()
 
-	// Snapshot dirs from each pull are cleaned up at function exit, not per
-	// cycle: parentSnapPath (a pulled snapshot) must survive until the
-	// post-push change accounting below.
+	var errs []error
+	for _, r := range remotes {
+		out, err := syncRemote(ctx, dir, st, r, local, dbPath)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("remote %q: %w", r.Name, err))
+			emitJSON(map[string]any{"name": r.Name, "error": err.Error()})
+			continue
+		}
+		emitJSON(out)
+	}
+
+	// Persist all advanced backend state once at the end. Each successful
+	// remote already updated st.Backends[name] in place.
+	if err := st.Save(dir); err != nil {
+		return fmt.Errorf("sync: save state: %w", err)
+	}
+	return errors.Join(errs...)
+}
+
+// syncRemote runs one remote's pull→merge→push cycle against its own bare repo
+// (sync-<name>.git) and engine state (st.Backends[<name>]). On success it
+// updates st.Backends[<name>] in place (the caller persists) and returns the
+// NDJSON summary line for this remote.
+func syncRemote(ctx context.Context, dir string, st *state.State, r config.Remote, local *db.DB, dbPath string) (map[string]any, error) {
+	be := st.Backends[r.Name]
+	var es gitengine.State
+	if len(be.EngineState) > 0 {
+		_ = json.Unmarshal(be.EngineState, &es)
+	}
+
+	scopes := r.ScopeFilters()
+	gitDir := filepath.Join(dir, "sync-"+r.Name+".git")
+	eng, err := gitengine.New(gitengine.Config{Remote: r.Remote, Branch: r.Branch, Scopes: scopes, GitDir: gitDir}, es, st.ActorID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Snapshot dirs from each pull are cleaned up when this remote finishes,
+	// not per cycle: the pulled snapshot must survive until the post-push
+	// change accounting below.
 	var snapDirs []string
 	defer func() {
 		for _, d := range snapDirs {
@@ -224,19 +304,16 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 
 	res, err := syncWithRetry(syncCycle)
 	if err != nil {
-		return fmt.Errorf("sync: %w", err)
+		return nil, err
 	}
 
-	// Persist updated state.
 	finalES := eng.State()
 	finalESBytes, _ := json.Marshal(finalES)
 	now := db.FormatMS(time.Now().UnixMilli())
-	st.Backends["default"] = state.Backend{LastSyncedAt: now, EngineState: finalESBytes}
-	if err := st.Save(dir); err != nil {
-		return fmt.Errorf("sync: save state: %w", err)
-	}
+	st.Backends[r.Name] = state.Backend{LastSyncedAt: now, EngineState: finalESBytes}
 
 	out := map[string]any{
+		"name":           r.Name,
 		"sync":           "ok",
 		"last_synced_at": now,
 		"last_commit":    finalES.LastCommit,
@@ -244,9 +321,9 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 		"pushed":         nil,
 	}
 	if finalES.LastCommit != res.PrePushCommit {
-		pushed, err := db.PushStats(ctx, local, res.SnapPath)
+		pushed, err := pushStats(ctx, local, scopes, res.SnapPath, eng.LastExport())
 		if err != nil {
-			return fmt.Errorf("sync: push stats: %w", err)
+			return nil, fmt.Errorf("push stats: %w", err)
 		}
 		out["pushed"] = pushSummary{
 			Commit:    finalES.LastCommit,
@@ -254,8 +331,56 @@ func runSync(ctx context.Context, dir string, cfg *config.Config, st *state.Stat
 			SyncStats: pushed,
 		}
 	}
-	emitJSON(out)
-	return nil
+	return out, nil
+}
+
+// pushStats reports what this remote's push added/updated/removed against its
+// parent snapshot. For a filtered remote the stats must reflect the filtered
+// export, not the full local DB, so it imports the exact wire files the engine
+// just pushed (pushed) into a temp DB and diffs that — the report is derived
+// from the one export the push already built, never a re-derived copy. An
+// unfiltered remote diffs the full local DB directly.
+func pushStats(ctx context.Context, local *db.DB, scopes []string, parentSnap string, pushed *gitengine.Files) (db.SyncStats, error) {
+	if len(scopes) == 0 {
+		return db.PushStats(ctx, local, parentSnap)
+	}
+	if pushed == nil {
+		return db.SyncStats{}, errors.New("no exported files from push")
+	}
+
+	tmpDir, err := os.MkdirTemp("", "things-pushstats-*")
+	if err != nil {
+		return db.SyncStats{}, err
+	}
+	defer os.RemoveAll(tmpDir)
+
+	snap, err := db.Open(filepath.Join(tmpDir, "filtered.db"))
+	if err != nil {
+		return db.SyncStats{}, err
+	}
+	defer snap.Close()
+	if err := gitengine.Import(ctx, snap, pushed); err != nil {
+		return db.SyncStats{}, fmt.Errorf("import: %w", err)
+	}
+	return db.PushStats(ctx, snap, parentSnap)
+}
+
+// migrateLegacyBareRepo renames the pre-multi-remote bare repo (sync.git) to the
+// default remote's path (sync-default.git) so an existing single-remote install
+// keeps its fetched history. Idempotent and silent: it acts only when sync.git
+// exists and sync-default.git does not, and is a no-op otherwise.
+func migrateLegacyBareRepo(dir string) error {
+	oldPath := filepath.Join(dir, "sync.git")
+	newPath := filepath.Join(dir, "sync-default.git")
+	if !dirExists(oldPath) || dirExists(newPath) {
+		return nil
+	}
+	return os.Rename(oldPath, newPath)
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // syncWithRetry runs one pull → merge → push cycle, and on a non-fast-forward

@@ -88,7 +88,7 @@ func thingTombstoned(t *testing.T, d *db.DB, id string) bool {
 // snapshot. This is the real pull path: codec out, codec in, then merge.
 func snapshotOf(t *testing.T, from *db.DB) string {
 	t.Helper()
-	files, err := Export(context.Background(), from)
+	files, err := Export(context.Background(), from, nil)
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "snapshot.db")
 	snap, err := db.Open(path)
@@ -133,14 +133,14 @@ func TestCodecRoundTrip(t *testing.T) {
 	src := openTestDB(t, "src.db")
 	populate(t, src)
 
-	files, err := Export(context.Background(), src)
+	files, err := Export(context.Background(), src, nil)
 	require.NoError(t, err, "Export")
 
 	dst := openTestDB(t, "dst.db")
 	require.NoError(t, Import(context.Background(), dst, files), "Import")
 
 	// Re-export from dst and compare bytes — round-trip must be stable.
-	files2, err := Export(context.Background(), dst)
+	files2, err := Export(context.Background(), dst, nil)
 	require.NoError(t, err, "Export dst")
 	for _, p := range []struct {
 		name string
@@ -179,7 +179,7 @@ func TestCodecMetaVersionMatchesUserVersion(t *testing.T) {
 	d := openTestDB(t, "m.db")
 	populate(t, d)
 
-	files, err := Export(context.Background(), d)
+	files, err := Export(context.Background(), d, nil)
 	require.NoError(t, err)
 
 	var meta Meta
@@ -216,14 +216,14 @@ func TestCodecEdgeCreatedAtRoundTripsRealTimestamp(t *testing.T) {
 	exec("INSERT INTO edges (source_id, target_id, type, created_at, created_by, updated_at, updated_by) VALUES ('e1','e2','blocks',?,'01actor-a',1500,'01actor-a')", createdMs)
 	src.Put(conn)
 
-	files, err := Export(context.Background(), src)
+	files, err := Export(context.Background(), src, nil)
 	require.NoError(t, err, "Export")
 	assert.Contains(t, string(files.Edges), `"created_at":"`+want+`"`,
 		"real edge created_at must survive export; got:\n%s", files.Edges)
 
 	dst := openTestDB(t, "dst.db")
 	require.NoError(t, Import(context.Background(), dst, files), "Import")
-	files2, err := Export(context.Background(), dst)
+	files2, err := Export(context.Background(), dst, nil)
 	require.NoError(t, err, "Export dst")
 	assert.True(t, bytes.Equal(files.Edges, files2.Edges), "edges must round-trip byte-identical")
 
@@ -246,9 +246,9 @@ func TestCodecDeterminism(t *testing.T) {
 	populate(t, a)
 	populate(t, b)
 
-	fa, err := Export(context.Background(), a)
+	fa, err := Export(context.Background(), a, nil)
 	require.NoError(t, err)
-	fb, err := Export(context.Background(), b)
+	fb, err := Export(context.Background(), b, nil)
 	require.NoError(t, err)
 	assert.True(t, bytes.Equal(fa.Things, fb.Things),
 		"things not byte-identical across DBs:\n%s\n%s", fa.Things, fb.Things)
@@ -262,7 +262,7 @@ func TestCodecOmitsNullKeys(t *testing.T) {
 	d := openTestDB(t, "x.db")
 	populate(t, d)
 
-	files, err := Export(context.Background(), d)
+	files, err := Export(context.Background(), d, nil)
 	require.NoError(t, err)
 	// Live property (no deleted_at) must not emit "deleted_at" or "deleted_by" keys.
 	assert.True(t, bytes.Contains(files.Properties, []byte(`"thing_id":"01a","key":"priority"`)),
@@ -280,7 +280,7 @@ func TestCodecValueIsRawJSON(t *testing.T) {
 	d := openTestDB(t, "y.db")
 	populate(t, d)
 
-	files, err := Export(context.Background(), d)
+	files, err := Export(context.Background(), d, nil)
 	require.NoError(t, err)
 	// `value` should be the unquoted raw JSON ("high"), not double-encoded.
 	assert.Contains(t, string(files.Properties), `"value":"high"`,
@@ -306,7 +306,7 @@ func TestCodecSubtypeRoundTrip(t *testing.T) {
 	exec("INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES ('01t', 't',  '', 'observed', 'task', NULL,       1000, 1500, '01actor-a')")
 	src.Put(conn)
 
-	files, err := Export(context.Background(), src)
+	files, err := Export(context.Background(), src, nil)
 	require.NoError(t, err, "Export")
 	assert.Contains(t, string(files.Things), `"subtype":"question"`,
 		"expected subtype on note row; got:\n%s", files.Things)
@@ -351,7 +351,7 @@ func TestCodecScopesRoundTrip(t *testing.T) {
 	exec(`INSERT INTO things (id, title, body, status, type, scopes, created_at, updated_at, updated_by) VALUES ('01s', 's', '', 'observed', 'work', '["git:github.com/acme/widgets","project:alpha"]', 1000, 1500, '01actor-a')`)
 	src.Put(conn)
 
-	files, err := Export(context.Background(), src)
+	files, err := Export(context.Background(), src, nil)
 	require.NoError(t, err, "Export")
 	// Raw JSON array on the wire — not a quoted string like "scopes":"[...]".
 	assert.Contains(t, string(files.Things), `"scopes":["git:github.com/acme/widgets","project:alpha"]`,
@@ -391,7 +391,7 @@ func TestCodecOutcomeConditionsRoundTrip(t *testing.T) {
 	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('01b', 'b', '', 'observed', 'task', 1000, 1500, '01actor-a')")
 	src.Put(conn)
 
-	files, err := Export(context.Background(), src)
+	files, err := Export(context.Background(), src, nil)
 	require.NoError(t, err, "Export")
 	assert.Contains(t, string(files.Things), `"outcome":"tests pass"`,
 		"expected outcome on row 01a; got:\n%s", files.Things)
@@ -439,7 +439,7 @@ func TestCodecPriorityRoundTrip(t *testing.T) {
 	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, priority) VALUES ('01q', 'q', '', 'observed', 'task', 1000, 1500, '01actor-a', 1)")
 	src.Put(conn)
 
-	files, err := Export(context.Background(), src)
+	files, err := Export(context.Background(), src, nil)
 	require.NoError(t, err, "Export")
 	// Numeric on the wire, not a quoted "-1"/"1".
 	assert.Contains(t, string(files.Things), `"priority":-1`,
@@ -487,7 +487,7 @@ func TestCodecIdentityColumnsRoundTrip(t *testing.T) {
 		"VALUES ('01b', 'human', '', 'observed', 'work', 1000, 1500, 'md', 'md', 'desktop', 'desktop', '', '')")
 	src.Put(conn)
 
-	files, err := Export(context.Background(), src)
+	files, err := Export(context.Background(), src, nil)
 	require.NoError(t, err, "Export")
 	// Empty session columns are omitted from the wire (omitEmptyCols).
 	assert.NotContains(t, string(files.Things), `"created_session":""`,
@@ -527,7 +527,7 @@ func TestCodecForwardCompatOldSchemaImport(t *testing.T) {
 		nil), "insert new-schema thing")
 	src.Put(sconn)
 
-	files, err := Export(context.Background(), src)
+	files, err := Export(context.Background(), src, nil)
 	require.NoError(t, err, "Export")
 
 	// Old-schema destination: drop the five identity columns to mimic a peer that
