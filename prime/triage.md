@@ -1,38 +1,64 @@
 TRIAGE — "what's the state of everything?"
 
-Triage is gardening the pile, not setting direction. "What matters next" is human judgment
-that ends in planning; triage keeps the substrate honest so that judgment has clean inputs.
-The human surface is one prompt: "let's triage."
+A big backlog is noise you can't reason about, so planning stalls. Triage reorients you
+around the signals in it so planning can begin: GC the pile to something you trust,
+surface the themes worth planning. It doesn't set direction — it clears the space to set
+it. One prompt: "let's triage."
 
-To check whether a thing about some topic already exists before filing or planning, search by
-text: `things list --filter '{"search":"extension plugin"}'` — a case-insensitive substring
-scan over title/body/outcome/conditions and comments. That is the canonical lookup; reach for
-it instead of a `things list | grep` pipe.
+Two modes: GC alone, or GC then plan — when a project is forming from vague themes and
+you want the pile sharp first.
 
-PROCESS THE PILE:
-  - NEW OBSERVATIONS (`status=observed`, no commitment): each becomes `planned` (declare an
-    outcome — the observed→planned step IS planning) or `canceled` (with a message). Nothing
-    stays an undecided observation forever.
-  - ESCALATIONS: accept the ones agents bounced up; route each to planning or close it.
-  - DRAIN COMMENTS off shipped work. A comment whose content is project-wide — a convention,
-    a lesson, a decision that should bind future work — gets promoted to its durable home
-    (AGENTS.md, prime, or a skill) via a ticket, not left buried on a closed thing. Then
-    prune the consumed and the stale: data does not live forever, and a pile of dead comments
-    is noise.
-  - SHARPEN BACKFILLED OUTCOMES: work that landed with a vague or after-the-fact outcome gets
-    its outcome tightened, so the audit trail means something.
-  - IN-FLIGHT PLAN COVERAGE: for a plan whose path rerouted in flight, re-check that its live leaf set
-    still covers its outcome. Leaves go green one at a time and the decomposition can drift —
-    every child can land `done` and the plan still miss what it was for. If the open and shipped
-    leaves no longer add up to the outcome, file the gap or re-plan; don't wait for an all-green
-    plan to expose it. Leaf-green is necessary, not sufficient.
-  - DELETE vs CANCEL — different axes. `canceled` is a work decision: real work you won't ship,
-    kept visible and queryable. `things delete <id>` is about record existence: the row should
-    not exist anywhere — a test record, a mistaken entry, an accidentally-filed secret. Delete
-    tombstones the thing and the rows it owns — its comments go with it — and removes it from
-    every read surface; the deletion syncs and there is no undelete. Cancel the work that won't
-    happen; delete the record that should never have existed.
+GUARDRAILS — don't slide into planning:
+  - Surfacing, not deciding. If you're typing an `outcome` or `conditions`, or settling a
+    fix, you've crossed into planning — stop.
+  - If the human picks a theme to plan, say "this is planning now" and switch to `things
+    prime planning`.
 
-Triage ENDS by asking "what's next?" — which is a planning question, so it loops back to
-`things prime planning`. Triage never sets direction itself; it hands a clean board to the
-human who does.
+THE LENS — read every item by it: what's the objective (the value of the work) and how
+would you verify it? Can't answer both → removal candidate.
+
+Before filing or merging, check what exists: `things list --filter '{"search":"..."}'` —
+scans title/body/outcome/conditions/comments. Not `list | grep`.
+
+THREE JOBS:
+
+REMOVE JUNK — subtraction; the pile shrinks. Zero is the perfect backlog. Cut
+aggressively, but never silently, never by age alone.
+  - Close done, cancel won't-ship: `things update <id> --body
+    '{"status":"canceled","message":"..."}'`. Terminal status requires a message — that's
+    "not silently."
+  - Duplicates: cancel the loser, link it to the survivor: `things link <loser> <survivor>
+    --body '{"type":"duplicate_of"}'`.
+  - Long-untouched is a prompt, not a verdict: re-ask the lens; kill only if it still can't
+    answer. No staleness affordance yet — judge age off `updated_at`; old-but-alive stays.
+  - Draining comments off shipped work: promote any project-wide one — a convention,
+    lesson, or binding decision — to its durable home (AGENTS.md, prime, a skill) via a
+    ticket BEFORE pruning. The one move you can't re-derive.
+  - Cancel ≠ delete. Cancel: work you won't ship, kept queryable. `things delete <id>`:
+    records that shouldn't exist (test row, mistake, leaked secret) — tombstones the thing
+    and its rows, syncs, no undo.
+
+SURFACE THE SIGNAL — the point: reorient around what matters. Tickets circling one problem
+from different angles aren't a menu — they're one problem; understand what they jointly
+point at, don't fix A or B.
+  - Lightest surface: name the maybe-related items and ask whether to plan them as one.
+  - To record a grouping: an `observed` umbrella whose body states the shared objective and
+    verification, angles linked by `relates_to`:
+      things new --body '{"title":"THEME: ...","status":"observed","body":"objective ... / verification ..."}'
+      things link <umbrella> <angle> --body '{"type":"relates_to"}'
+    Leave its `outcome` empty — filling it is planning. Surface the candidate, don't commit
+    it. Observations may stay observed.
+
+MAKE THE REST TRUSTWORTHY — repair, not removal; survivors get truer.
+  - Re-verify each `ready` item against the lens — done ones exit via REMOVE, rotted ones
+    get fixed here.
+  - Tighten vague or backfilled outcomes: `things update <id> --body '{"outcome":"..."}'`.
+  - Plan rerouted mid-flight? Re-check its live leaves still cover its outcome — all
+    children `done` can still miss the point. If not, file the gap or re-plan.
+
+THE SWEEP — order is where to look, not what to decide:
+  1. `things ready` first — small, high-value. Re-verify each.
+  2. Then `things list` — remove junk, then surface themes.
+Done when no open duplicate is unlinked, every `ready` objective is re-checked, and themes
+are named or asked. End with the themes and the one or two decisions you need — not a row
+dump. A theme ready to become work → `things prime planning`.
