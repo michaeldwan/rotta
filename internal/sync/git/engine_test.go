@@ -342,6 +342,70 @@ func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
 	assert.Equal(t, 0, countRows(t, conn, "comments"), "omitted comments.ndjson -> no comment rows")
 }
 
+func TestEnginePullImportsPre015CommentScope(t *testing.T) {
+	ctx := context.Background()
+	// Build a v14 dump: at schema 14 the comments table still has a scope column
+	// (a JSON array, dropped by 015), and a v14 binary emitted it on the wire as a
+	// raw JSON array. Re-importing that wire must succeed, then forward-migration
+	// 015 drops the column. Regression for the comments.scope rawJSONCols stopgap.
+	v14Path := filepath.Join(t.TempDir(), "v14.db")
+	v14, err := db.OpenAtVersion(v14Path, 14)
+	require.NoError(t, err)
+	conn, err := v14.Conn(ctx)
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(conn, "INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES ('01a','A','','observed',1000,1500,'01actor-a')"))
+	files, err := Export(ctx, v14)
+	require.NoError(t, err)
+	v14.Put(conn)
+	require.NoError(t, v14.Close())
+	require.Contains(t, string(files.Meta), `"schema_version": 14`, "dump is stamped at the v14 wire version")
+
+	// Hand-author comments.ndjson with scope as a RAW JSON ARRAY — not via Export.
+	// Export and Import share rawJSONCols, so an Export-built fixture would
+	// round-trip even with the entry removed and mask the regression. Pinning the
+	// raw-array wire is what makes this test fail when comments.scope is absent.
+	comments := []byte(`{"id":"01cmt","thing_id":"01a","body":"homed comment","scope":["git:github.com/michaeldwan/things"],"created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor-a"}` + "\n")
+
+	remote := setupBareRemote(t)
+	writeSyntheticCommit(t, remote, map[string][]byte{
+		"things.ndjson":     files.Things,
+		"properties.ndjson": files.Properties,
+		"edges.ndjson":      files.Edges,
+		"comments.ndjson":   comments,
+		"facets.ndjson":     files.Facets,
+		"meta.json":         files.Meta,
+	})
+
+	gitDir := filepath.Join(t.TempDir(), "pre015-engine.git")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
+	require.NoError(t, err)
+
+	snap, err := eng.Pull(ctx)
+	require.NoError(t, err, "pull imports a pre-015 comments.scope array and forward-migrates it")
+	require.NotNil(t, snap)
+
+	snapDB, err := db.Open(snap.Path)
+	require.NoError(t, err)
+	defer snapDB.Close()
+	sconn, err := snapDB.Conn(ctx)
+	require.NoError(t, err)
+	defer snapDB.Put(sconn)
+
+	ver, err := db.SchemaVersion(sconn)
+	require.NoError(t, err)
+	assert.Equal(t, db.MigrationCount(), ver, "snapshot forward-migrated to the local schema version")
+
+	assert.Equal(t, 1, countRows(t, sconn, "comments"), "homed comment survives the forward migration")
+	var hasScope bool
+	require.NoError(t, db.QueryRow(sconn,
+		"SELECT COUNT(*) FROM pragma_table_info('comments') WHERE name = 'scope'",
+		func(stmt *sqlite.Stmt) error {
+			hasScope = stmt.ColumnInt(0) > 0
+			return nil
+		}))
+	assert.False(t, hasScope, "015 dropped comments.scope")
+}
+
 func countRows(t *testing.T, conn *sqlite.Conn, table string) int {
 	t.Helper()
 	var n int

@@ -62,9 +62,17 @@ type Meta struct {
 
 // rawJSONCols hold TEXT that is already JSON; emit it unquoted and import it
 // verbatim (no double-encoding). Keyed "table.column".
+//
+// comments.scope is a stopgap: a pre-015 (v14) snapshot's comments table still
+// has a scope column holding a JSON array, so a v14 import must read it verbatim;
+// forward-migration 015 then drops the column. At the current schema the entry is
+// inert — post-015 comments has no scope column, so PRAGMA never lists it and
+// neither encode nor decode ever keys on it. The real fix is the per-version row
+// structs in 90bcz35x7aw8zm86, which delete this treatment-map dispatch entirely.
 var rawJSONCols = map[string]bool{
 	"properties.value": true,
 	"things.scopes":    true,
+	"comments.scope":   true,
 }
 
 // boolCols are INTEGER 0/1 stored, true/false on the wire. Keyed "table.column".
