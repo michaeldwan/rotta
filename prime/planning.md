@@ -63,7 +63,7 @@ there.
    together or not at all. Declare `"ref":"$h"` on each `new`, reference `$h` from later
    lines:
 
-     things apply <<'JSON'
+     things apply --body @- <<'JSON'
      {"op":"new","ref":"$p","title":"<plan>","type":"work","subtype":"plan","status":"planned","outcome":"<plan outcome>","conditions":"1. <walkable>. 2. <walkable>."}
      {"op":"new","ref":"$a","title":"<leaf A>","type":"work","status":"planned","outcome":"<A outcome>","conditions":"1. <walkable>."}
      {"op":"new","ref":"$b","title":"<leaf B>","type":"work","status":"planned","outcome":"<B outcome>"}
