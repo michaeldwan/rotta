@@ -4,11 +4,56 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/thingserr"
 	"github.com/michaeldwan/things/internal/view"
 )
+
+// handleThingScope resolves the scope the canonical /thing/<id> entry redirects
+// into. A thing can belong to several scopes; the front-end can't decide which
+// to land in (it doesn't know the server's launch cwd), so the choice is made
+// here, server-side: resolveThingScope prefers a scope the thing shares with the
+// server's cwd, else a deterministic primary. The response carries the chosen
+// scope, which the client turns into /scope/<scope>/thing/<id>.
+func (s *Server) handleThingScope(w http.ResponseWriter, r *http.Request) {
+	conn, err := s.database.Conn(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer s.database.Put(conn)
+
+	thing, err := db.GetThing(conn, r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"scope": resolveThingScope(thing.Scopes, s.cwdScopes),
+	})
+}
+
+// resolveThingScope picks which of a thing's scopes the canonical /thing/<id>
+// entry redirects into. The preference order is: a scope the thing shares with
+// the server's launch cwd (cwdScopes, in cwd order), else the lexicographically
+// smallest of the thing's scopes — a deterministic primary so the redirect is
+// stable across requests. A scopeless thing resolves to "" (the caller falls
+// back to the all-scopes view).
+func resolveThingScope(thingScopes, cwdScopes []string) string {
+	if len(thingScopes) == 0 {
+		return ""
+	}
+	for _, c := range cwdScopes {
+		if slices.Contains(thingScopes, c) {
+			return c
+		}
+	}
+	// Deterministic primary: the lexicographically smallest scope, so the redirect
+	// is stable across requests regardless of the stored array order.
+	return slices.Min(thingScopes)
+}
 
 func (s *Server) handleForest(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.database.Conn(r.Context())
@@ -33,6 +78,38 @@ func (s *Server) handleForest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, forest)
+}
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	conn, err := s.database.Conn(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer s.database.Put(conn)
+
+	q := r.URL.Query().Get("q")
+	if q == "" {
+		writeJSON(w, http.StatusOK, []db.Thing{})
+		return
+	}
+
+	var scopes []string
+	if scope := r.URL.Query().Get("scope"); scope != "" && scope != "all" {
+		scopes = []string{scope}
+	}
+	things, err := db.ListThings(conn, db.ListParams{Search: q, Scope: scopes})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	// db.ListThings returns a nil slice on no matches, which writeJSON would render
+	// as `null`. Normalize to an empty slice so the no-match path emits `[]`,
+	// matching the empty-q branch above.
+	if things == nil {
+		things = []db.Thing{}
+	}
+	writeJSON(w, http.StatusOK, things)
 }
 
 func (s *Server) handleThing(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +205,8 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 // at request time so the front-end never hardcodes a curated subset: statuses is
 // the full lifecycle list (db.ValidStatuses), terminal is the subset whose write
 // requires a message (db.TerminalStatuses), and scopes is the set of project
-// values the scope selector offers (db.DistinctScopes, read from the live store).
+// values the scope selector offers (db.DistinctScopes). Facet filter-chip
+// vocabulary is derived client-side from the loaded forest, not served here.
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.database.Conn(r.Context())
 	if err != nil {
@@ -142,6 +220,7 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"statuses": db.ValidStatuses(),
 		"terminal": db.TerminalStatuses(),

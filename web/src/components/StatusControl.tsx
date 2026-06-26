@@ -18,6 +18,10 @@ interface StatusControlProps {
 // and surfaces a 409 conflict (changed-under-you) instead of clobbering.
 export function StatusControl(props: StatusControlProps) {
   const [meta] = createResource(fetchMeta);
+  // metaData guards the read (reading an errored resource re-throws); the readers
+  // below tolerate an absent vocabulary, so undefined-on-error degrades gracefully
+  // rather than taking down the detail pane. Same pattern as App's metaData.
+  const metaData = () => (meta.error ? undefined : meta());
 
   // pending is the optimistic target while the write is in flight; the select
   // shows it immediately and it clears once the parent reload brings the real
@@ -44,7 +48,7 @@ export function StatusControl(props: StatusControlProps) {
   // so setting .value before the options mount can't leave it stuck on option 0.
   createEffect(() => {
     const status = displayStatus();
-    const ready = !!meta();
+    const ready = !!metaData();
     // queueMicrotask defers to after the For has appended/updated its options for
     // this same meta() change, so the assignment never races option insertion.
     queueMicrotask(() => {
@@ -84,7 +88,7 @@ export function StatusControl(props: StatusControlProps) {
   function onPick(target: string) {
     if (target === props.current) return;
     // Terminal targets need a message (the db gate), so collect one first.
-    if (isTerminal(target, meta()?.terminal ?? [])) {
+    if (isTerminal(target, metaData()?.terminal ?? [])) {
       batch(() => {
         setTransient(null);
         setDraft(target);
@@ -127,7 +131,7 @@ export function StatusControl(props: StatusControlProps) {
           disabled={!!pending()}
           onChange={(e) => onPick(e.currentTarget.value)}
         >
-          <For each={meta()?.statuses ?? []}>{(s) => <option value={s}>{s}</option>}</For>
+          <For each={metaData()?.statuses ?? []}>{(s) => <option value={s}>{s}</option>}</For>
         </select>
         <Show when={pending()}>
           <span class={styles.pending}>saving…</span>

@@ -282,6 +282,100 @@ func TestForestScopeFilter(t *testing.T) {
 	assert.Len(t, getForest(t, srv, "?scope=all"), 2)
 }
 
+func TestSearchMatchesTextAndScope(t *testing.T) {
+	srv, database := newTestServer(t)
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	defer database.Put(conn)
+
+	alpha, err := db.CreateThing(conn, db.CreateParams{
+		Title:      "alpha launch",
+		Body:       "ordinary body",
+		Outcome:    "reviewable web dashboard",
+		Conditions: "manual walk",
+		Scopes:     []string{"project:alpha"},
+	})
+	require.NoError(t, err)
+	beta, err := db.CreateThing(conn, db.CreateParams{
+		Title:  "beta notes",
+		Body:   "contains spline fragment",
+		Scopes: []string{"project:beta"},
+	})
+	require.NoError(t, err)
+	_, err = db.CreateThing(conn, db.CreateParams{Title: "quiet work", Scopes: []string{"project:alpha"}})
+	require.NoError(t, err)
+	_, err = db.CreateComment(conn, db.CreateCommentParams{Body: "needle comment"}, []string{alpha.ID})
+	require.NoError(t, err)
+
+	search := func(query string) []db.Thing {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search"+query, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		var got []db.Thing
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		return got
+	}
+
+	fullWord := search("?q=dashboard&scope=project:alpha")
+	require.Len(t, fullWord, 1)
+	assert.Equal(t, alpha.ID, fullWord[0].ID)
+
+	// scope=all searches every project (same as omitting scope), so the alpha-only
+	// match still surfaces.
+	allScopes := search("?q=dashboard&scope=all")
+	require.Len(t, allScopes, 1)
+	assert.Equal(t, alpha.ID, allScopes[0].ID)
+
+	substring := search("?q=plin")
+	require.Len(t, substring, 1)
+	assert.Equal(t, beta.ID, substring[0].ID)
+
+	comment := search("?q=needle")
+	require.Len(t, comment, 1)
+	assert.Equal(t, alpha.ID, comment[0].ID)
+
+	assert.Empty(t, search("?q=dashboard&scope=project:beta"))
+	assert.Empty(t, search("?q=absent"))
+	assert.Empty(t, search(""), "blank search does not dump the live set")
+}
+
+// TestSearchNoMatchIsEmptyArray pins the JSON shape on the no-match path: a query
+// that matches nothing must emit `[]`, not `null`. db.ListThings returns a nil
+// slice on no matches, which would otherwise marshal as `null` — inconsistent
+// with the empty-q branch — so the handler normalizes it.
+func TestSearchNoMatchIsEmptyArray(t *testing.T) {
+	srv, database := newTestServer(t)
+	createThing(t, database, "present work")
+
+	rec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q=absent", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "[]", strings.TrimSpace(rec.Body.String()), "no match emits an empty array, not null")
+}
+
+// TestGuardHostRejectsForeignHost covers the DNS-rebinding defense: once bound,
+// the server answers loopback Host headers and rejects anything else with 403, so
+// a malicious page that rebinds a DNS name to 127.0.0.1 can't drive the API.
+func TestGuardHostRejectsForeignHost(t *testing.T) {
+	srv, _ := newTestServer(t)
+	// Simulate a bound server (Run normally sets this); the guard is inert until then.
+	srv.boundAddr = "127.0.0.1:7717"
+
+	serve := func(host string) int {
+		req := httptest.NewRequest(http.MethodGet, "/api/version", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		srv.handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	assert.Equal(t, http.StatusForbidden, serve("evil.example.com"), "a foreign Host is rejected")
+	for _, host := range []string{"127.0.0.1:7717", "127.0.0.1", "localhost:7717", "localhost", "[::1]:7717"} {
+		assert.Equal(t, http.StatusOK, serve(host), "loopback Host %q passes", host)
+	}
+}
+
 func TestForestNestsChildrenUnderRoots(t *testing.T) {
 	srv, database := newTestServer(t)
 	parent := createThing(t, database, "the parent")
@@ -478,7 +572,7 @@ func TestRunServesThenStopsOnContextCancel(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(ctx) }()
 
-	// Run binds on a random port, so wait for the address to be recorded.
+	// Run binds asynchronously, so wait for the address to be recorded.
 	require.Eventually(t, func() bool {
 		return srv.addr() != ""
 	}, time.Second, 5*time.Millisecond)
@@ -515,4 +609,139 @@ func TestServesEmbeddedSPA(t *testing.T) {
 	body := rec.Body.String()
 	assert.Contains(t, body, `<div id="root">`)
 	assert.Contains(t, body, "<script")
+}
+
+// TestServesSPAForDeepLink pins the deep-link fallback: a client-router URL that
+// is not a built asset must cold-load the SPA shell (index.html), not 404, so a
+// refresh or a pasted /scope/…/thing/… link boots the app and resolves the route.
+func TestServesSPAForDeepLink(t *testing.T) {
+	srv, _ := newTestServer(t)
+
+	for _, path := range []string{"/scope/project:alpha/thing/abc123", "/thing/abc123"} {
+		rec := httptest.NewRecorder()
+		srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, rec.Code, "deep link %s should serve the shell", path)
+		assert.Contains(t, rec.Body.String(), `<div id="root">`, "deep link %s serves index.html", path)
+	}
+}
+
+// TestServesRealAssetAsItself guards the other spaHandler branch: a request for a
+// genuinely built asset must serve that asset's own bytes, not be rewritten to the
+// shell. A regression that fell everything through to index.html would pass the
+// deep-link test but break the page; this catches it. The asset path is read out
+// of index.html so it tracks the build's hashed filename.
+func TestServesRealAssetAsItself(t *testing.T) {
+	srv, _ := newTestServer(t)
+
+	indexRec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(indexRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusOK, indexRec.Code)
+	asset := scriptSrc(t, indexRec.Body.String())
+
+	rec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, asset, nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	// The built module is JavaScript, not the HTML shell — proves the asset served
+	// itself rather than falling through to index.html.
+	assert.NotContains(t, rec.Body.String(), `<div id="root">`, "a real asset must serve itself, not the shell")
+	assert.Contains(t, rec.Header().Get("Content-Type"), "javascript")
+}
+
+// scriptSrc pulls the first <script src="…"> URL out of the SPA shell so the
+// asset test can fetch whatever hashed bundle the current build emitted.
+func scriptSrc(t *testing.T, html string) string {
+	t.Helper()
+	_, after, found := strings.Cut(html, `<script type="module"`)
+	require.True(t, found, "index.html should carry a module script")
+	_, after, found = strings.Cut(after, `src="`)
+	require.True(t, found, "module script should have a src")
+	src, _, found := strings.Cut(after, `"`)
+	require.True(t, found, "module src should be quoted")
+	return src
+}
+
+// TestThingScopeEndpoint covers the /api/things/{id}/scope endpoint the canonical
+// /thing/<id> entry calls: it returns a scope drawn from the thing's scopes.
+func TestThingScopeEndpoint(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := createScoped(t, database, "scoped work", "project:gamma")
+
+	assert.Equal(t, "project:gamma", thingScope(t, srv, thing.ID), "the only scope is the resolved one")
+}
+
+// TestThingScopeEndpointPrefersCwd drives the multi-scope branch through the
+// endpoint (not just the pure resolver), proving the handler actually passes the
+// server's cwdScopes into resolveThingScope.
+func TestThingScopeEndpointPrefersCwd(t *testing.T) {
+	srv, database := newTestServer(t)
+	// project:zeta sorts after project:alpha, so it only wins if the cwd preference
+	// is wired through. Set cwdScopes directly (same-package test).
+	srv.cwdScopes = []string{"project:zeta"}
+
+	thing := func() db.Thing {
+		conn, err := database.Conn(context.Background())
+		require.NoError(t, err)
+		defer database.Put(conn)
+		thing, err := db.CreateThing(conn, db.CreateParams{
+			Title:  "multi-home",
+			Scopes: []string{"project:alpha", "project:zeta"},
+		})
+		require.NoError(t, err)
+		return thing
+	}()
+
+	assert.Equal(t, "project:zeta", thingScope(t, srv, thing.ID), "the cwd-shared scope wins over the lexicographic primary")
+}
+
+// TestThingScopeEndpointScopeless asserts a scopeless thing resolves to "" through
+// the endpoint, so the client falls back to the all-scopes view.
+func TestThingScopeEndpointScopeless(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := createThing(t, database, "no scope")
+	assert.Equal(t, "", thingScope(t, srv, thing.ID))
+}
+
+// thingScope drives the scope endpoint and returns the resolved scope.
+func thingScope(t *testing.T, srv *Server, id string) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/things/"+id+"/scope", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body struct {
+		Scope string `json:"scope"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	return body.Scope
+}
+
+func TestThingScopeMissingIs404(t *testing.T) {
+	srv, _ := newTestServer(t)
+	rec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/things/nope/scope", nil))
+	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestResolveThingScope(t *testing.T) {
+	t.Run("scopeless resolves empty", func(t *testing.T) {
+		assert.Equal(t, "", resolveThingScope(nil, []string{"project:a"}))
+	})
+	t.Run("single scope is the resolved one", func(t *testing.T) {
+		assert.Equal(t, "project:only", resolveThingScope([]string{"project:only"}, nil))
+	})
+	t.Run("prefers a scope shared with the cwd", func(t *testing.T) {
+		// project:zeta sorts last, but it's the cwd scope, so it wins over the
+		// lexicographic primary.
+		got := resolveThingScope([]string{"project:alpha", "project:zeta"}, []string{"project:zeta"})
+		assert.Equal(t, "project:zeta", got)
+	})
+	t.Run("cwd preference walks cwd order", func(t *testing.T) {
+		// The thing shares the second cwd scope; the first cwd scope isn't one of
+		// the thing's, so resolution moves on to it deterministically.
+		got := resolveThingScope([]string{"project:beta"}, []string{"project:other", "project:beta"})
+		assert.Equal(t, "project:beta", got)
+	})
+	t.Run("falls back to the lexicographic primary off the cwd", func(t *testing.T) {
+		got := resolveThingScope([]string{"project:gamma", "project:alpha", "project:beta"}, []string{"project:elsewhere"})
+		assert.Equal(t, "project:alpha", got)
+	})
 }

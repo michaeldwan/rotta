@@ -1,4 +1,5 @@
 import { For } from "solid-js";
+import { Overlay } from "./Overlay";
 import styles from "./HelpOverlay.module.css";
 
 // Key groups mirror internal/tui/keys.go's FullHelp, scoped to this read UI's
@@ -15,11 +16,11 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
     ],
   },
   {
-    title: "Filter",
+    title: "Search & filter",
     keys: [
-      ["/", "find by title"],
-      ["enter", "commit find"],
-      ["esc", "clear find"],
+      ["/", "search title + body"],
+      ["enter", "commit search"],
+      ["esc", "clear search"],
       ["a", "show done/canceled"],
     ],
   },
@@ -29,14 +30,17 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
   },
   {
     title: "Global",
-    keys: [["?", "show keys"]],
+    keys: [
+      ["⌘K / ⌃K", "jump to id / search"],
+      ["?", "show keys"],
+    ],
   },
 ];
 
 export function HelpOverlay(props: { onClose: () => void }) {
   return (
-    <div class={styles.backdrop} onClick={props.onClose}>
-      <div class={styles.modal} onClick={(e) => e.stopPropagation()}>
+    <Overlay onClose={props.onClose}>
+      <div class={styles.modal} role="dialog" aria-modal="true" aria-label="keyboard shortcuts">
         <For each={GROUPS}>
           {(group) => (
             <div class={styles.group}>
@@ -54,6 +58,6 @@ export function HelpOverlay(props: { onClose: () => void }) {
         </For>
         <div class={styles.hint}>esc or ? to close</div>
       </div>
-    </div>
+    </Overlay>
   );
 }

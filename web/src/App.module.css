@@ -2,106 +2,221 @@
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
+  background: var(--bg);
 }
 
 .header {
-  display: flex;
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(12rem, 0.8fr) minmax(0, 2.4fr) auto;
   align-items: center;
   gap: var(--sp-4);
-  padding: var(--sp-2) var(--sp-3);
-  background: var(--bg-header);
+  padding: 10px var(--sp-4);
+  background: color-mix(in srgb, var(--bg-header) 88%, var(--bg));
   border-bottom: 1px solid var(--border);
-  flex: 0 0 auto;
 }
 
 .brand {
-  font-weight: 700;
+  font-weight: 750;
   letter-spacing: 0.04em;
 }
 
 .filters {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
+  min-width: 0;
 }
 
-.find {
-  background: var(--bg);
+.find,
+.scope {
+  background: var(--bg-panel);
   border: 1px solid var(--border);
   color: var(--fg);
-  border-radius: 4px;
-  padding: var(--sp-1) var(--sp-2);
+  border-radius: 6px;
+  padding: 6px 9px;
   font-family: var(--font-mono);
   font-size: 12px;
-  width: 200px;
 }
-.find:focus {
+.find {
+  width: min(24rem, 34vw);
+}
+.find:focus,
+.scope:focus {
   outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-wash);
 }
 
 .toggle {
   display: flex;
   align-items: center;
   gap: var(--sp-1);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-panel);
   color: var(--fg-dim);
   font-size: 12px;
+  padding: 5px 9px;
   user-select: none;
+  white-space: nowrap;
 }
-
-.scope {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  background: var(--bg);
+.toggle:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--border));
+  background: var(--accent-wash);
   color: var(--fg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: var(--sp-1) var(--sp-2);
 }
-.scope:focus {
-  outline: none;
-  border-color: var(--accent);
+.toggle input {
+  margin: 0;
 }
 
-.helpBtn {
-  background: transparent;
+.helpBtn,
+.cmdkBtn {
+  background: var(--bg-panel);
   border: 1px solid var(--border);
   color: var(--fg-dim);
-  border-radius: 4px;
-  width: 22px;
-  height: 22px;
+  border-radius: 6px;
+  min-width: 30px;
+  height: 30px;
   cursor: pointer;
 }
-.helpBtn:hover {
+.cmdkBtn {
+  padding: 0 9px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.helpBtn:hover,
+.cmdkBtn:hover {
   color: var(--fg);
   border-color: var(--accent);
 }
 
-.error {
-  color: var(--status-blocked);
+/* Filter chips: a wrapping row of status + declared-facet toggle groups below
+ * the header (the chips themselves live in ChipGroup). */
+.chipBar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--bg-header) 40%, var(--bg));
+}
+
+.disconnected {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid color-mix(in srgb, var(--danger) 42%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-panel));
+  color: var(--fg);
+}
+
+.disconnected div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.disconnected strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.disconnected span {
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.disconnected button {
+  flex: 0 0 auto;
+  border: 1px solid color-mix(in srgb, var(--danger) 52%, var(--border));
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--fg);
+  cursor: pointer;
+  font-family: var(--font-mono);
   font-size: 12px;
-  margin-left: auto;
+  padding: 6px 9px;
+}
+
+.disconnected button:hover {
+  border-color: var(--danger);
+}
+
+.dismissHint {
+  flex: 0 0 auto;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* ErrorBoundary fallback — the last-resort screen when something outside the
+ * inline guards throws. Centered, full-height, with a reset affordance. */
+.appError {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  height: 100%;
+  padding: var(--sp-4);
+  text-align: center;
+  color: var(--fg);
+}
+
+.appError span {
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  max-width: 40rem;
+}
+
+.appError button {
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--fg);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 6px 12px;
 }
 
 .body {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(28rem, 42rem) minmax(34rem, 1fr);
   flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.treePane,
+.detailPane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   min-height: 0;
 }
 
 .treePane {
-  flex: 0 0 60%;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
   border-right: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-panel) 82%, var(--bg));
 }
 
 .detailPane {
-  flex: 1 1 40%;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+  background: var(--bg);
 }
 /* The pane is a programmatic focus target for edge-click navigation (App.tsx
  * focusDetail, tabindex=-1); suppress the focus ring on the whole pane — focus
@@ -112,14 +227,40 @@
 
 .paneTitle {
   flex: 0 0 auto;
-  padding: var(--sp-1) var(--sp-3);
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 10px var(--sp-4);
+  font-family: var(--font-mono);
   font-size: 11px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   color: var(--fg-dim);
   border-bottom: 1px solid var(--rule);
+  text-transform: uppercase;
 }
 
 .empty {
-  padding: var(--sp-3);
+  padding: var(--sp-4);
   color: var(--fg-dim);
+}
+
+@media (max-width: 1000px) {
+  .header,
+  .body {
+    grid-template-columns: 1fr;
+  }
+
+  .filters {
+    flex-wrap: wrap;
+  }
+
+  .find {
+    width: min(100%, 28rem);
+  }
+
+  .treePane {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    min-height: 16rem;
+  }
 }

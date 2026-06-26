@@ -1,49 +1,47 @@
 .detail {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  padding: var(--sp-4) var(--sp-4) var(--sp-5);
+  overscroll-behavior: contain;
+  padding: var(--sp-5) clamp(var(--sp-4), 4vw, 48px) 64px;
 }
 
 .body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-4);
+  max-width: 52rem;
+  margin-inline: auto;
 }
 
-/* One orchestrated load reveal: the bands rise and fade in a short stagger as
+/* One orchestrated load reveal: sections rise and fade in a short stagger as
  * the detail mounts, so a selection change reads as a deliberate redraw rather
  * than a flash. Disabled under reduced-motion. */
 @media (prefers-reduced-motion: no-preference) {
   .body > * {
-    animation: detailRise 0.32s cubic-bezier(0.2, 0.6, 0.2, 1) both;
+    animation: detailRise 0.24s cubic-bezier(0.2, 0.6, 0.2, 1) both;
   }
   .body > *:nth-child(1) {
     animation-delay: 0ms;
   }
   .body > *:nth-child(2) {
-    animation-delay: 30ms;
+    animation-delay: 24ms;
   }
   .body > *:nth-child(3) {
-    animation-delay: 60ms;
+    animation-delay: 48ms;
   }
   .body > *:nth-child(4) {
-    animation-delay: 90ms;
+    animation-delay: 72ms;
   }
   .body > *:nth-child(5) {
+    animation-delay: 96ms;
+  }
+  .body > *:nth-child(n + 6) {
     animation-delay: 120ms;
-  }
-  .body > *:nth-child(6) {
-    animation-delay: 150ms;
-  }
-  .body > *:nth-child(n + 7) {
-    animation-delay: 180ms;
   }
 }
 
 @keyframes detailRise {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(3px);
   }
   to {
     opacity: 1;
@@ -51,12 +49,8 @@
   }
 }
 
-/* Title leads the pane: the largest, heaviest element, with the id beneath it
- * as quiet provenance. A status-hued dot anchors the title row. */
 .header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
+  padding-bottom: var(--sp-4);
 }
 
 .titleRow {
@@ -65,53 +59,84 @@
   gap: var(--sp-2);
 }
 
-/* Dot in the status hue (color set inline), with a faint same-hue glow for
- * depth. margin-top centers it on the title's first line. */
+/* Dot in the status hue (color set inline). It gives the title an at-a-glance
+ * state marker without turning the section into a card or callout. */
 .statusDot {
   flex: 0 0 auto;
-  width: 9px;
-  height: 9px;
-  margin-top: 8px;
+  width: 8px;
+  height: 8px;
+  margin-top: 9px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 7px -1px currentColor;
 }
 
 .title {
-  font-weight: 700;
-  font-size: 21px;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
+  max-width: 44rem;
+  font-weight: 720;
+  font-size: clamp(20px, 2vw, 26px);
+  line-height: 1.18;
+  letter-spacing: -0.02em;
   margin: 0;
 }
 
-.id {
+.headerId,
+.refId,
+.metaLine,
+.provenance,
+.byline {
   font-family: var(--font-mono);
+}
+
+.headerId,
+.refId {
   font-size: 11px;
   color: var(--fg-id);
 }
 
-.state {
+.idRow {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: var(--sp-2);
-  padding-top: var(--sp-3);
-  border-top: 1px solid var(--rule);
+  margin-top: var(--sp-2);
 }
 
-.stateLine {
+/* Dim by default so it doesn't compete with the id; hover/focus brighten it. */
+.copyId {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-dim);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 1px var(--sp-2);
+  cursor: pointer;
+}
+.copyId:hover {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+.copyId:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.copyFeedback {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.metaLine {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-2);
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.statePart {
+  gap: var(--sp-1) var(--sp-2);
+  margin-top: var(--sp-2);
+  font-size: 11px;
   color: var(--fg-dim);
 }
-.statePart span {
+
+.metaPart span {
   color: var(--fg);
 }
 
@@ -119,75 +144,42 @@
   color: var(--border);
 }
 
+/* Sections are plain document structure: light rules, restrained headings, and
+ * one readable text column. Outcome and verification intentionally use the same
+ * treatment as body text because those fields can contain long prose and lists. */
+.section,
 .provenance {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--fg-dim);
-}
-
-/* Each section is rule-separated and led by a small uppercase heading, so body,
- * outcome, edges, comments, and inherited context read as distinct bands. */
-.section {
-  padding-top: var(--sp-3);
   border-top: 1px solid var(--rule);
+  padding-top: var(--sp-4);
+  margin-top: var(--sp-4);
 }
 
 .sectionTitle {
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--fg-dim);
   margin-bottom: var(--sp-3);
 }
 
-/* Acceptance heading inside the outcome section: smaller and quieter than the
- * section title so the two read as one band, not two. */
-.subTitle {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--fg-dim);
-  margin: var(--sp-3) 0 var(--sp-2);
+.section p,
+.section li {
+  font-size: 13px;
+  line-height: 1.62;
 }
 
-/* Outcome is the thesis of the work — "what is this for". A left accent rule and
- * a faint accent wash lift it into a callout, clearly distinct from the title
- * above and the plain body before it. Weight is held even when micromark wraps
- * the text in a paragraph. */
-.outcome {
-  font-weight: 600;
-  font-size: 15px;
-  line-height: 1.45;
-  padding: var(--sp-2) var(--sp-3);
-  border-left: 2px solid var(--accent);
-  background: var(--accent-wash);
-  border-radius: 0 4px 4px 0;
-}
-.outcome .outcomeMarkdown,
-.outcome .outcomeMarkdown p {
-  font-size: inherit;
-  font-weight: inherit;
-}
-.outcome .outcomeMarkdown :first-child {
-  margin-top: 0;
-}
-.outcome .outcomeMarkdown :last-child {
-  margin-bottom: 0;
+.section ul,
+.section ol {
+  padding-left: var(--sp-5);
 }
 
-.text {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  margin: 0;
-  line-height: 1.6;
-  color: var(--fg-dim);
+.conditionsMarkdown {
+  color: color-mix(in srgb, var(--fg) 92%, var(--fg-dim));
 }
 
-/* Edges grouped by relation: a dim relation label over its target rows, each
- * row carrying its title and a mono id tail. */
+/* Edges grouped by relation: a dim relation label over target rows. The rows are
+ * buttons, but the visual treatment stays inline with the document. */
 .edgeGroup {
   margin-bottom: var(--sp-3);
 }
@@ -203,15 +195,12 @@
   margin-bottom: var(--sp-1);
 }
 
-/* Each neighbor is a button: clicking navigates to it (App.navigateTo). Reset the
- * native button chrome to match the surrounding text, keep the left rail, and add
- * a hover affordance so the row reads as clickable. */
 .edge {
   display: flex;
   align-items: baseline;
   gap: var(--sp-2);
   width: 100%;
-  font-size: 12px;
+  font-size: 13px;
   font-family: inherit;
   text-align: left;
   background: transparent;
@@ -243,28 +232,8 @@
   color: var(--fg);
 }
 
-/* Notice shown when an edge click had to relax a filter to reveal the target, so
- * the user understands why the tree shifted under them. The element is always in
- * the DOM (a persistent role=status live region — see Detail.tsx) and must stay
- * in the accessibility tree even when empty, or the announcement on text
- * insertion is unreliable — so styling applies only via :not(:empty), and the
- * bare container collapses to zero height on its own (no display:none, which
- * would pull it from the a11y tree). The visible styling is deliberately quieter
- * than the .outcome callout — dim and italic — so it reads as a transient system
- * message, not content. */
-.outOfScope:not(:empty) {
-  font-size: 12px;
-  font-style: italic;
-  color: var(--fg-dim);
-  margin-bottom: var(--sp-4);
-  padding: var(--sp-1) var(--sp-3);
-  border-left: 1px solid var(--border);
-  background: var(--bg-header);
-  border-radius: 0 4px 4px 0;
-}
-
-/* Comments and inherited context read as a thread: a left rail ties each
- * stacked byline-over-body item to the section. */
+/* Comments and inherited context stay full width in the document flow. The left
+ * rail distinguishes individual entries without turning them into cards. */
 .feedItem {
   border-left: 1px solid var(--rule);
   padding-left: var(--sp-3);
@@ -275,10 +244,21 @@
 }
 
 .byline {
-  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--fg-dim);
   margin-bottom: var(--sp-1);
+}
+
+.provenance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  color: var(--fg-dim);
+  font-size: 11px;
+}
+.provenance .sectionTitle {
+  flex-basis: 100%;
+  margin-bottom: 0;
 }
 
 .dim {

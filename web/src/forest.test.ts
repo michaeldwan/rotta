@@ -2,15 +2,17 @@ import { describe, it, expect } from "vitest";
 import type { Forest, Thing, TreeNode } from "./types.gen";
 import {
   flattenForest,
-  fuzzyMatch,
   progressRollup,
   priorityGlyph,
   prop,
   effective,
   freshnessLevel,
   ancestorIds,
-  chooseRevealCandidate,
-  revealNotice,
+  idPrefixMatches,
+  deriveFacetVocab,
+  deriveSubtypes,
+  nextCursorIndex,
+  type FlattenOptions,
 } from "./forest";
 
 // Minimal thing builder; only the fields the forest logic reads.
@@ -30,7 +32,14 @@ function node(t: Thing, children: TreeNode[] = []): TreeNode {
   return { thing: t, children };
 }
 
-const noFilter = { collapsed: new Set<string>(), showAll: false, query: "" };
+const noFilter: FlattenOptions = {
+  collapsed: new Set<string>(),
+  showAll: false,
+  searchIds: null,
+  status: [],
+  subtype: [],
+  facets: {},
+};
 
 // ids returns the flattened row ids for the given forest/options.
 function ids(forest: Forest, opts = noFilter): string[] {
@@ -79,26 +88,30 @@ describe("flattenForest", () => {
     expect(ids(forest, { ...noFilter, showAll: true }).sort()).toEqual(["eff", "open"]);
   });
 
-  it("narrows to title matches (and their ancestors) when a query is set", () => {
+  it("narrows to the search hit set (and its ancestors) when searchIds is set", () => {
     const forest: Forest = [
       node(thing({ id: "p", title: "Parent", status: "active" }), [
         node(thing({ id: "a", title: "apple" })),
         node(thing({ id: "b", title: "banana" })),
       ]),
     ];
-    expect(ids(forest, { ...noFilter, query: "apl" })).toEqual(["p", "a"]);
+    // The server matched "a"; its ancestor "p" stays so the hit is reachable.
+    expect(ids(forest, { ...noFilter, searchIds: new Set(["a"]) })).toEqual(["p", "a"]);
   });
 
-  it("returns no rows when the query matches nothing", () => {
+  it("returns no rows when the search hit set is empty", () => {
     const forest: Forest = [node(thing({ id: "a", title: "apple", status: "active" }))];
-    expect(ids(forest, { ...noFilter, query: "zzz" })).toEqual([]);
+    expect(ids(forest, { ...noFilter, searchIds: new Set() })).toEqual([]);
   });
 
-  it("a query reveals a terminal root that matches, bypassing the default filter", () => {
-    // rootHidden = !showAll && !query && isTerminal — a query drops the gate.
+  it("a search hit does NOT reveal a terminal root — only showAll gates terminal", () => {
+    // The decided rule: showAll ALONE gates terminal. rootHidden = !showAll &&
+    // isTerminal, independent of any lens — so a search matching a done root keeps
+    // it hidden while the toggle is off, and reveals it only once showAll is on.
     const forest: Forest = [node(thing({ id: "done", title: "closed task", status: "done" }))];
     expect(ids(forest)).toEqual([]); // hidden by default
-    expect(ids(forest, { ...noFilter, query: "closed" })).toEqual(["done"]); // shown under query
+    expect(ids(forest, { ...noFilter, searchIds: new Set(["done"]) })).toEqual([]); // a lens can't surface it
+    expect(ids(forest, { ...noFilter, showAll: true, searchIds: new Set(["done"]) })).toEqual(["done"]); // showAll does
   });
 
   // Sibling order is the server's job (view.Forest's subtree-max sort, tested in
@@ -156,14 +169,6 @@ describe("freshness", () => {
   });
 });
 
-describe("fuzzyMatch", () => {
-  it("matches a case-insensitive subsequence", () => {
-    expect(fuzzyMatch("wsv", "Web Server")).toBe(true);
-    expect(fuzzyMatch("xyz", "Web Server")).toBe(false);
-    expect(fuzzyMatch("", "anything")).toBe(true);
-  });
-});
-
 describe("ancestorIds", () => {
   const forest: Forest = [
     node(thing({ id: "p", title: "Plan" }), [
@@ -202,104 +207,112 @@ describe("ancestorIds", () => {
   });
 });
 
-describe("chooseRevealCandidate", () => {
-  const noCollapsed = new Set<string>();
+describe("facet lenses (status / subtype)", () => {
+  const forest: Forest = [
+    node(thing({ id: "p", title: "Plan", status: "active", subtype: "plan" }), [
+      node(thing({ id: "ready", title: "ready leaf", status: "planned", effective_status: "ready" })),
+      node(thing({ id: "blocked", title: "blocked leaf", status: "planned", effective_status: "blocked" })),
+      node(thing({ id: "bug", title: "a bug", status: "observed", subtype: "issue" })),
+    ]),
+  ];
 
-  it("relaxes nothing when the target is already in scope", () => {
-    const forest: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "active" }), [node(thing({ id: "c", title: "Child" }))]),
-    ];
-    const choice = chooseRevealCandidate(forest, "c", noCollapsed, { showAll: false, query: "" });
-    expect(choice).toEqual({ found: true, showAll: false, query: "", relaxed: [] });
+  it("keeps only rows matching the status facet, plus their ancestors", () => {
+    // status=ready matches by effective_status; the parent stays visible as an
+    // ancestor of the match, the other leaves drop.
+    expect(ids(forest, { ...noFilter, status: ["ready"] })).toEqual(["p", "ready"]);
   });
 
-  it("drops the done/canceled filter for a terminal target behind the gate", () => {
-    // The target is terminal; without showAll it's hidden, so the choice flips
-    // showAll on and names the done/canceled filter (and only that — the least
-    // disruptive candidate wins).
-    const forest: Forest = [node(thing({ id: "done", title: "closed", status: "done" }))];
-    const choice = chooseRevealCandidate(forest, "done", noCollapsed, { showAll: false, query: "" });
-    expect(choice).toEqual({ found: true, showAll: true, query: "", relaxed: ["the done/canceled filter"] });
+  it("matches the status facet by raw status too", () => {
+    // status=observed matches the bug by its raw status (its effective is the same
+    // here), independent of effective_status.
+    expect(ids(forest, { ...noFilter, status: ["observed"] })).toEqual(["p", "bug"]);
   });
 
-  it("drops the title filter for a target the active query hides", () => {
-    // The query "apl" matches "apple" but not "banana"; revealing banana means
-    // clearing the query, and only the query.
-    const forest: Forest = [
-      node(thing({ id: "p", title: "Parent", status: "active" }), [
-        node(thing({ id: "a", title: "apple" })),
-        node(thing({ id: "b", title: "banana" })),
-      ]),
-    ];
-    const choice = chooseRevealCandidate(forest, "b", noCollapsed, { showAll: false, query: "apl" });
-    expect(choice).toEqual({ found: true, showAll: false, query: "", relaxed: ["the title filter"] });
+  it("unions multiple status values", () => {
+    expect(ids(forest, { ...noFilter, status: ["ready", "blocked"] })).toEqual(["p", "ready", "blocked"]);
   });
 
-  it("reports not found for a target absent from the forest", () => {
-    // No candidate can reveal a target that isn't there; found is false and no
-    // relaxation is credited, so the caller clears the notice.
-    const forest: Forest = [node(thing({ id: "p", title: "Plan", status: "active" }))];
-    const choice = chooseRevealCandidate(forest, "missing", noCollapsed, { showAll: true, query: "x" });
-    expect(choice).toEqual({ found: false, showAll: true, query: "x", relaxed: [] });
+  it("filters by subtype", () => {
+    expect(ids(forest, { ...noFilter, subtype: ["issue"] })).toEqual(["p", "bug"]);
   });
 
-  it("finds a target under an unrelated collapse; absent under its own collapsed parent", () => {
-    // navigateInForest expands the target's ancestors before calling this, so the
-    // collapsed set it passes never contains an ancestor of the target. The first
-    // case mirrors that: collapse an UNRELATED root and confirm the target is still
-    // found. The second — collapsing the target's own parent — is a defensive
-    // boundary check for a state the sole caller never produces: no candidate
-    // reveals a target hidden under a collapsed parent.
-    const forest: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "active" }), [node(thing({ id: "c", title: "Child" }))]),
-      node(thing({ id: "other", title: "Other", status: "active" }), [node(thing({ id: "oc", title: "Other child" }))]),
-    ];
-    const unrelatedCollapsed = chooseRevealCandidate(forest, "c", new Set(["other"]), { showAll: false, query: "" });
-    expect(unrelatedCollapsed).toEqual({ found: true, showAll: false, query: "", relaxed: [] });
-
-    const parentCollapsed = chooseRevealCandidate(forest, "c", new Set(["p"]), { showAll: false, query: "" });
-    expect(parentCollapsed.found).toBe(false);
+  it("ANDs status and subtype with the search hit set", () => {
+    // The search matched the bug; subtype=issue keeps it, subtype=plan drops it.
+    expect(ids(forest, { ...noFilter, searchIds: new Set(["bug"]), subtype: ["issue"] })).toEqual(["p", "bug"]);
+    expect(ids(forest, { ...noFilter, searchIds: new Set(["bug"]), subtype: ["plan"] })).toEqual([]);
   });
 
-  it("drops both filters for a terminal target the active query doesn't match", () => {
-    // The target is terminal and the active query ("open") doesn't match it.
-    // Clearing the query alone re-arms the done/canceled gate (a query had been
-    // suppressing it), so the terminal target stays hidden — both the title filter
-    // and the done/canceled filter must give way.
-    const forest: Forest = [
-      node(thing({ id: "open", title: "open task", status: "active" })),
-      node(thing({ id: "done", title: "closed task", status: "done" })),
-    ];
-    const choice = chooseRevealCandidate(forest, "done", noCollapsed, { showAll: false, query: "open" });
-    expect(choice).toEqual({
-      found: true,
-      showAll: true,
-      query: "",
-      relaxed: ["the title filter", "the done/canceled filter"],
-    });
+  it("a status facet does NOT reveal a terminal root while showAll is off", () => {
+    // showAll ALONE gates terminal: selecting status=done with the toggle off
+    // shows nothing; the same lens with showAll on surfaces the closed work.
+    const closed: Forest = [node(thing({ id: "done", title: "shipped", status: "done" }))];
+    expect(ids(closed)).toEqual([]);
+    expect(ids(closed, { ...noFilter, status: ["done"] })).toEqual([]);
+    expect(ids(closed, { ...noFilter, showAll: true, status: ["done"] })).toEqual(["done"]);
   });
 });
 
-describe("revealNotice", () => {
-  it("returns null when nothing was relaxed", () => {
-    expect(revealNotice([])).toBeNull();
+describe("isMatch (hit vs context)", () => {
+  const forest: Forest = [
+    node(thing({ id: "p", title: "Plan", status: "active" }), [
+      node(thing({ id: "a", title: "apple" })),
+      node(thing({ id: "b", title: "banana" })),
+    ]),
+  ];
+
+  // isMatch reads the per-row flag the tree styles a hit with, distinct from an
+  // ancestor shown only for context.
+  function matchMap(opts: FlattenOptions): Record<string, boolean> {
+    const out: Record<string, boolean> = {};
+    for (const r of flattenForest(forest, opts).rows) out[r.thing.id] = r.isMatch;
+    return out;
+  }
+
+  it("marks only the directly-matched row, not the ancestor kept for context", () => {
+    // The search matched "a"; "p" rides along as its ancestor but is not itself a
+    // hit, so the parent reads as context (isMatch false) and the leaf as a match.
+    expect(matchMap({ ...noFilter, searchIds: new Set(["a"]) })).toEqual({ p: false, a: true });
   });
 
-  it("names a single relaxed filter", () => {
-    expect(revealNotice(["the title filter"])).toBe("Revealed by clearing the title filter.");
+  it("leaves every row unmarked when no lens is active", () => {
+    expect(matchMap(noFilter)).toEqual({ p: false, a: false, b: false });
+  });
+});
+
+describe("declared facet lenses (f.<key>)", () => {
+  const forest: Forest = [
+    node(thing({ id: "p", title: "Plan", status: "active" }), [
+      node(thing({ id: "web", title: "web leaf", properties: { area: "web" } })),
+      node(thing({ id: "db", title: "db leaf", properties: { area: "db" } })),
+      node(thing({ id: "tagged", title: "tagged leaf", properties: { tags: ["api", "ui"] } })),
+      node(thing({ id: "none", title: "no area leaf" })),
+    ]),
+  ];
+
+  it("keeps rows whose property value is in the selected set, plus ancestors", () => {
+    expect(ids(forest, { ...noFilter, facets: { area: ["web"] } })).toEqual(["p", "web"]);
   });
 
-  it("joins two relaxed filters with 'and'", () => {
-    expect(revealNotice(["the title filter", "the done/canceled filter"])).toBe(
-      "Revealed by clearing the title filter and the done/canceled filter.",
-    );
+  it("unions multiple values within one facet", () => {
+    expect(ids(forest, { ...noFilter, facets: { area: ["web", "db"] } })).toEqual(["p", "web", "db"]);
   });
 
-  it("joins the project scope ahead of client-side filters", () => {
-    // navigateTo prepends "the project scope" to the candidate's own relaxed labels.
-    expect(revealNotice(["the project scope", "the done/canceled filter"])).toBe(
-      "Revealed by clearing the project scope and the done/canceled filter.",
-    );
+  it("matches a multi-value facet by any member", () => {
+    expect(ids(forest, { ...noFilter, facets: { tags: ["ui"] } })).toEqual(["p", "tagged"]);
+  });
+
+  it("ignores non-string members of a multi-value facet without crashing", () => {
+    const f: Forest = [
+      node(thing({ id: "p", title: "Plan", status: "active" }), [
+        node(thing({ id: "mixed", title: "mixed tags", properties: { tags: [1, "ui"] } })),
+      ]),
+    ];
+    expect(ids(f, { ...noFilter, facets: { tags: ["ui"] } })).toEqual(["p", "mixed"]);
+  });
+
+  it("ANDs across distinct facet keys", () => {
+    // area=web AND tags=ui share no row, so nothing matches.
+    expect(ids(forest, { ...noFilter, facets: { area: ["web"], tags: ["ui"] } })).toEqual([]);
   });
 });
 
@@ -321,5 +334,97 @@ describe("priorityGlyph / prop / effective", () => {
   it("falls back from effective_status to raw status", () => {
     expect(effective(thing({ id: "x", title: "x", status: "planned", effective_status: "ready" }))).toBe("ready");
     expect(effective(thing({ id: "x", title: "x", status: "active" }))).toBe("active");
+  });
+});
+
+describe("idPrefixMatches", () => {
+  const forest: Forest = [
+    node(thing({ id: "je9v430hxk2sv1fs", title: "Target", status: "active" }), [
+      node(thing({ id: "je9v999900000000", title: "Sibling by prefix" })),
+      node(thing({ id: "qd0pm4958fxyany9", title: "Unrelated" })),
+    ]),
+  ];
+
+  it("matches a pasted full id exactly", () => {
+    expect([...idPrefixMatches(forest, "je9v430hxk2sv1fs")]).toEqual(["je9v430hxk2sv1fs"]);
+  });
+
+  it("matches every id sharing a pasted prefix", () => {
+    expect([...idPrefixMatches(forest, "je9v")].sort()).toEqual(["je9v430hxk2sv1fs", "je9v999900000000"]);
+  });
+
+  it("is case-insensitive on the query", () => {
+    expect([...idPrefixMatches(forest, "JE9V430H")]).toEqual(["je9v430hxk2sv1fs"]);
+  });
+
+  it("ignores a query that isn't an id fragment (spaces, excluded letters)", () => {
+    // 'l'/'o' aren't in the id alphabet, and a space can't be in an id — these are
+    // ordinary text, so the id-prefix scan stays out of the way (text search owns them).
+    expect(idPrefixMatches(forest, "plan").size).toBe(0);
+    expect(idPrefixMatches(forest, "je9v 430h").size).toBe(0);
+  });
+
+  it("ignores a too-short fragment to avoid coincidental matches", () => {
+    // Below ID_FRAGMENT_MIN a base32-valid word would id-match by accident; the
+    // floor keeps short queries as pure text.
+    expect(idPrefixMatches(forest, "je").size).toBe(0);
+  });
+});
+
+describe("deriveFacetVocab / deriveSubtypes", () => {
+  const forest: Forest = [
+    node(
+      thing({
+        id: "p",
+        title: "Plan",
+        status: "active",
+        subtype: "plan",
+        // The auto-stamped provenance keys ride alongside the real facet — they
+        // must not become chips.
+        properties: { area: "web", cwd: "/x", git_remote: "git@h:r.git", agent: "claude-code", worktree: "/x", git_dir: "/x/.git" },
+      }),
+      [
+        node(thing({ id: "a", title: "a", subtype: "issue", properties: { area: "db", tags: ["api", "ui"] } })),
+        node(thing({ id: "b", title: "b", subtype: "issue", properties: { area: "web" } })),
+        node(thing({ id: "c", title: "c", properties: { scope: "project:x" } })),
+      ],
+    ),
+  ];
+
+  it("collects distinct facet values per key, sorted — scope and provenance keys excluded", () => {
+    expect(deriveFacetVocab(forest)).toEqual([
+      { key: "area", values: ["db", "web"] },
+      { key: "tags", values: ["api", "ui"] },
+    ]);
+  });
+
+  it("collects distinct non-empty subtypes, sorted", () => {
+    expect(deriveSubtypes(forest)).toEqual(["issue", "plan"]);
+  });
+
+  it("returns empty vocabularies for an empty forest", () => {
+    expect(deriveFacetVocab([])).toEqual([]);
+    expect(deriveSubtypes([])).toEqual([]);
+  });
+});
+
+describe("nextCursorIndex", () => {
+  it("lands a downward move from no visible selection on the first row", () => {
+    // The bug: a -1 findIndex collapsed to 0 and then stepped to 1, skipping row 0.
+    expect(nextCursorIndex(-1, 1, 5)).toBe(0);
+  });
+
+  it("lands an upward move from no visible selection on the last row", () => {
+    expect(nextCursorIndex(-1, -1, 5)).toBe(4);
+  });
+
+  it("steps and clamps within the list when a selection is visible", () => {
+    expect(nextCursorIndex(2, 1, 5)).toBe(3);
+    expect(nextCursorIndex(0, -1, 5)).toBe(0); // clamp at the top
+    expect(nextCursorIndex(4, 1, 5)).toBe(4); // clamp at the bottom
+  });
+
+  it("returns -1 for an empty list", () => {
+    expect(nextCursorIndex(-1, 1, 0)).toBe(-1);
   });
 });

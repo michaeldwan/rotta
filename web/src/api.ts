@@ -61,6 +61,30 @@ export function fetchThing(id: string): Promise<Thing> {
   return getJSON<Thing>(`/api/things/${encodeURIComponent(id)}`);
 }
 
+// fetchSearch runs the full-text search (GET /api/search): case-insensitive
+// substring across title/body/outcome/conditions/comments, optionally narrowed
+// to one scope. A blank q comes back as an empty list (the server won't dump the
+// live set), so callers gate on a non-empty query before calling. The rows are
+// bare things (no edges/comments hydration) — enough for a result list and a
+// jump by id.
+export function fetchSearch(q: string, scope?: string): Promise<Thing[]> {
+  const params = new URLSearchParams({ q });
+  if (scope) params.set("scope", scope);
+  return getJSON<Thing[]>(`/api/search?${params.toString()}`);
+}
+
+// ThingScope is the GET /api/things/{id}/scope payload: the scope the canonical
+// /thing/<id> entry should redirect into (server-resolved, preferring the cwd
+// scope for a multi-scope thing). scope is "" for a scopeless thing — the caller
+// then falls back to the all-scopes view.
+export interface ThingScope {
+  scope: string;
+}
+
+export function fetchThingScope(id: string): Promise<ThingScope> {
+  return getJSON<ThingScope>(`/api/things/${encodeURIComponent(id)}/scope`);
+}
+
 export function fetchVersion(): Promise<number> {
   return getJSON<VersionResponse>("/api/version").then((v) => v.data_version);
 }

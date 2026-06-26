@@ -1,16 +1,18 @@
 .list {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .row {
   display: grid;
-  grid-template-columns: 3px 7rem 1fr 2.5rem 8rem;
+  grid-template-columns: 3px 6.4rem minmax(0, 1fr) 2.3rem 7rem;
   align-items: baseline;
   gap: var(--sp-2);
-  padding: 2px var(--sp-3) 2px 0;
+  padding: 4px var(--sp-3) 4px 0;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -20,10 +22,25 @@
  * as one continuous left rail. */
 .fresh {
   align-self: stretch;
-  border-radius: 1px;
+  border-radius: 0 2px 2px 0;
 }
 .row:hover {
   background: var(--bg-panel);
+}
+
+/* A lens-matched row (search/facet hit) gets a bolder, brighter title, an accent
+ * twisty, and a faint accent background wash — so it stands out from the dimmer
+ * ancestor rows shown only for context. The title weight is a non-color cue, so
+ * the distinction doesn't rest on color alone. */
+.match .titleText {
+  color: var(--fg);
+  font-weight: 600;
+}
+.match:not(.selected) {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.match .twisty {
+  color: var(--accent);
 }
 
 .selected {
@@ -73,7 +90,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 10px;
 }
 
 .priority {

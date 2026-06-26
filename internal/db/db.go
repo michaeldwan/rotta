@@ -239,6 +239,10 @@ func resolveToken(conn *sqlite.Conn, tok string) (string, error) {
 type DB struct {
 	pool *sqlitex.Pool
 
+	// path is the on-disk database path this DB was opened at, retained so callers
+	// (e.g. `things web`'s per-DB lockfile) can derive sibling paths next to it.
+	path string
+
 	// wmMu guards wmConn and wmClosed, the state for change-detection polling.
 	// PRAGMA data_version is a per-connection counter: it only advances, and is
 	// only comparable, across reads taken on the same connection. So the watermark
@@ -348,8 +352,11 @@ func openWithSchema(path string, s sqlitemigration.Schema) (*DB, error) {
 	}
 
 	pool.Put(conn)
-	return &DB{pool: pool}, nil
+	return &DB{pool: pool, path: path}, nil
 }
+
+// Path returns the on-disk database path the DB was opened at.
+func (db *DB) Path() string { return db.path }
 
 // Conn gets a connection from the pool. Caller must return it with Put.
 func (db *DB) Conn(ctx context.Context) (*sqlite.Conn, error) {

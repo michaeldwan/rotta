@@ -124,9 +124,16 @@ description = "Build the things CLI (stage embeds first, then bake into the bina
 depends = ["web-build", "embed-assets"]
 run = "go build -o dist/things ./cmd/things"
 
+[tasks.web-test]
+description = "Run the web frontend unit tests (vitest) — forest filtering, routing, time"
+run = """
+set -euo pipefail
+( cd web && npm run test )
+"""
+
 [tasks.test]
-description = "Run all tests (stage embeds first, so the embedded-asset tests run)"
-depends = ["web-build", "embed-assets"]
+description = "Run all tests: web frontend (vitest) + Go (stage embeds first, so the embedded-asset tests run)"
+depends = ["web-build", "embed-assets", "web-test"]
 run = "go test ./..."
 
 [tasks.lint]

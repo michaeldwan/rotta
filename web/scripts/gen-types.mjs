@@ -82,7 +82,8 @@ export interface ApiError {
 
 /** GET /api/meta payload — the vocabularies the UI controls read, sourced from
  * db.ValidStatuses / db.TerminalStatuses / db.DistinctScopes (web/handlers.go
- * handleMeta). scopes is the project list the scope selector offers. */
+ * handleMeta). scopes is the project list the scope selector offers. Facet
+ * filter-chip vocabulary is derived client-side from the loaded forest. */
 export interface Meta {
   statuses: string[];
   terminal: string[];

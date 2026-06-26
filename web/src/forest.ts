@@ -4,7 +4,10 @@ import type { Forest, TreeNode, Thing } from "./types.gen";
 // Sibling order is the server's job: /api/forest returns nodes in view.Forest's
 // canonical subtree-max-actionability order, and this renders that order as
 // received (the TUI does the same). The TUI is the parity bar for the rest: same
-// default done/canceled root filter, same fuzzy title find, same N/M-done rollup.
+// default done/canceled root filter, same N/M-done rollup. Search is the one
+// deliberate divergence — the q lens is a server full-text substring search (the
+// searchIds set, via /api/search over title/body/outcome/conditions/comments),
+// not the TUI's client-side fuzzy title find.
 
 // Terminal statuses the default filter hides (db.TerminalStatuses()).
 const TERMINAL = new Set(["done", "canceled"]);
@@ -15,6 +18,11 @@ export interface TreeRow {
   depth: number;
   hasChildren: boolean;
   expanded: boolean;
+  // isMatch is true when an active lens (search/status/subtype/facet) matches this
+  // row's own fields — distinct from a row shown only because a descendant matched
+  // (an ancestor kept for context). false when no lens is active. The tree styles
+  // a match distinctly so a hit stands out from its contextual ancestors.
+  isMatch: boolean;
   // Done/total child_of descendants for the plan progress rollup.
   doneDesc: number;
   totalDesc: number;
@@ -38,8 +46,60 @@ export interface FlattenOptions {
   collapsed: Set<string>;
   // showAll turns off the default done/canceled root filter (TUI's `a` toggle).
   showAll: boolean;
-  // query is the fuzzy title filter (TUI's `/` find); empty matches everything.
-  query: string;
+  // searchIds is the full-text search result set (the URL's ?q=, served by
+  // /api/search over title/body/outcome/conditions/comments): a row matches when
+  // its id is in the set. null is no search constraint (q empty); an empty set
+  // matches nothing (a search with no hits, or one still in flight).
+  searchIds: ReadonlySet<string> | null;
+  // status / subtype are the facet lenses (the URL's ?status= / ?subtype=): a row
+  // matches when its (effective or raw) status / its subtype is in the set. An
+  // empty set is no constraint.
+  status: string[];
+  subtype: string[];
+  // facets are the generic declared-facet lenses (the URL's ?f.<key>=): a row
+  // matches when one of its property values for the key is in the selected set.
+  // An empty selection is no constraint. All lenses AND together, the way the URL
+  // stacks.
+  facets: Record<string, string[]>;
+}
+
+// rowMatches reports whether a node's own fields satisfy every active lens —
+// search hit, status facet, subtype facet, declared facets. A node passing this
+// (or having a descendant that does) stays visible; see buildVisibleMap.
+function rowMatches(thing: Thing, opts: FlattenOptions): boolean {
+  if (opts.searchIds !== null && !opts.searchIds.has(thing.id)) return false;
+  if (opts.status.length > 0 && !statusInSet(thing, opts.status)) return false;
+  if (opts.subtype.length > 0 && !(thing.subtype != null && opts.subtype.includes(thing.subtype))) return false;
+  for (const key in opts.facets) {
+    const values = opts.facets[key];
+    if (values.length > 0 && !facetMatch(thing, key, values)) return false;
+  }
+  return true;
+}
+
+// facetMatch reports whether any of a thing's property values for key is in the
+// selected set. propValues reads both single-value (a string) and multi-value (a
+// string array, e.g. tags) facets from the bag, so either kind filters.
+function facetMatch(thing: Thing, key: string, values: string[]): boolean {
+  return propValues(thing, key).some((v) => values.includes(v));
+}
+
+// propValues reads a facet's value(s) from the bag as a list of strings: a
+// single string value yields one, a JSON array yields its string members, and
+// any other shape (null, number, object) yields none.
+function propValues(thing: Thing, key: string): string[] {
+  const v = rawProp(thing, key);
+  if (typeof v === "string") return [v];
+  if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string");
+  return [];
+}
+
+// statusInSet matches a row against the status facet by either its raw status or
+// its effective_status, so ?status=planned reaches a planned row whatever its
+// derived effective state, and ?status=ready reaches it by the derived one.
+function statusInSet(thing: Thing, wanted: string[]): boolean {
+  if (wanted.includes(thing.status)) return true;
+  return thing.effective_status != null && wanted.includes(thing.effective_status);
 }
 
 // rawProp reads a property's JSON value from the bag. Properties are JSON values
@@ -67,26 +127,13 @@ function isTerminal(thing: Thing): boolean {
   return TERMINAL.has(thing.status) || TERMINAL.has(thing.effective_status ?? "");
 }
 
-// fuzzyMatch reports whether query is a case-insensitive subsequence of title —
-// every query char appears in order, not necessarily contiguously (tree.go's
-// fuzzyMatch). An empty query matches everything.
-export function fuzzyMatch(query: string, title: string): boolean {
-  if (!query) return true;
-  const q = query.toLowerCase();
-  const t = title.toLowerCase();
-  let qi = 0;
-  for (const ch of t) {
-    if (qi < q.length && ch === q[qi]) qi++;
-  }
-  return qi === q.length;
-}
-
-// nodeVisible builds the find-visibility map: a node is visible when its own
-// title matches the query or any descendant does (tree.go computeVisibleMap).
-function buildVisibleMap(roots: Forest, query: string): Map<TreeNode, boolean> {
+// buildVisibleMap builds the lens-visibility map: a node is visible when its own
+// fields match every active lens (rowMatches) or any descendant does, so an
+// ancestor of a match stays on screen (tree.go computeVisibleMap).
+function buildVisibleMap(roots: Forest, opts: FlattenOptions): Map<TreeNode, boolean> {
   const visible = new Map<TreeNode, boolean>();
   const walk = (n: TreeNode): boolean => {
-    let matches = fuzzyMatch(query, n.thing.title);
+    let matches = rowMatches(n.thing, opts);
     for (const c of n.children ?? []) {
       if (walk(c)) matches = true;
     }
@@ -139,7 +186,16 @@ function subtreeProgress(node: TreeNode): SubtreeFold {
 // hidden subtree) are counted with the standalone subtreeProgress walk.
 export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResult {
   const rows: TreeRow[] = [];
-  const visibleMap = opts.query ? buildVisibleMap(forest, opts.query) : null;
+  // Any active lens (search or a facet) restricts the tree to matches and their
+  // ancestors. A lens narrows WITHIN the showAll-gated set — it never reveals a
+  // terminal root on its own (the gate below depends only on showAll), so a
+  // search/facet can't surface done/canceled work while the toggle is off.
+  const hasLens =
+    opts.searchIds !== null ||
+    opts.status.length > 0 ||
+    opts.subtype.length > 0 ||
+    Object.values(opts.facets).some((v) => v.length > 0);
+  const visibleMap = hasLens ? buildVisibleMap(forest, opts) : null;
 
   // append emits node's row (and its descendants') and returns node's subtree
   // fold (done/total counts + MAX updated_at). Counts and freshness cover every
@@ -153,7 +209,11 @@ export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResu
 
     const rowIdx = visible ? rows.length : -1;
     if (visible) {
-      rows.push({ thing: node.thing, depth, hasChildren, expanded, doneDesc: 0, totalDesc: 0, lastTouchedMS: 0 });
+      // isMatch marks a row the active lens hit directly (vs an ancestor kept for
+      // context). Only meaningful while a lens is active; rowMatches with no lens
+      // is trivially true, so gate on hasLens to keep unlit rows unmarked.
+      const isMatch = hasLens && rowMatches(node.thing, opts);
+      rows.push({ thing: node.thing, depth, hasChildren, expanded, isMatch, doneDesc: 0, totalDesc: 0, lastTouchedMS: 0 });
     }
 
     const emitChildren = visible && expanded;
@@ -178,8 +238,9 @@ export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResu
 
   for (const root of forest) {
     // The default done/canceled filter is a forest-root gate: a terminal root
-    // (and its whole subtree) is hidden unless showAll or a query is active.
-    const rootHidden = !opts.showAll && !opts.query && isTerminal(root.thing);
+    // (and its whole subtree) is hidden unless showAll. showAll ALONE gates
+    // terminal — a lens narrows the visible set but never reveals a terminal root.
+    const rootHidden = !opts.showAll && isTerminal(root.thing);
     append(root, 0, rootHidden);
   }
 
@@ -234,57 +295,6 @@ export function ancestorIds(forest: Forest, id: string): { ancestors: string[]; 
   return { ancestors: [], found: false };
 }
 
-// RevealChoice is the decision navigateInForest acts on: which client-side
-// filters to relax to make a target visible, and the relaxation labels for the
-// notice. relaxed is the labels of the filters that gave way (empty when the
-// target was already visible). found is false when the target isn't in the
-// forest at all — no relaxation can reveal it, so the caller clears the notice
-// and falls through to plain selection.
-export interface RevealChoice {
-  found: boolean;
-  showAll: boolean;
-  query: string;
-  relaxed: string[];
-}
-
-// chooseRevealCandidate is the pure core of navigateInForest's filter
-// relaxation: given a forest, a target id, the ancestors-expanded collapsed set,
-// and the current client-side filter state, it picks the least-disruptive filter
-// relaxation that makes the target visible. It honors flattenForest's real
-// semantics (notably that an active query suppresses the done/canceled gate, so
-// dropping the query alone can re-hide a terminal target), so each candidate is
-// tested directly rather than relaxed step by step. When no candidate reveals the
-// target it's absent from the forest — found is false and relaxed is empty.
-export function chooseRevealCandidate(
-  forest: Forest,
-  id: string,
-  collapsed: Set<string>,
-  current: { showAll: boolean; query: string },
-): RevealChoice {
-  const visibleUnder = (opts: { showAll: boolean; query: string }) =>
-    flattenForest(forest, { collapsed, ...opts }).rows.some((r) => r.thing.id === id);
-
-  // Candidates from least to most disruptive; the first that reveals the target
-  // wins, so the minimal relaxation is applied and named.
-  const candidates: { showAll: boolean; query: string; relaxed: string[] }[] = [
-    { showAll: current.showAll, query: current.query, relaxed: [] },
-    { showAll: current.showAll, query: "", relaxed: ["the title filter"] },
-    { showAll: true, query: current.query, relaxed: ["the done/canceled filter"] },
-    { showAll: true, query: "", relaxed: ["the title filter", "the done/canceled filter"] },
-  ];
-  const pick = candidates.find((c) => visibleUnder(c));
-  if (!pick) return { found: false, showAll: current.showAll, query: current.query, relaxed: [] };
-  return { found: true, showAll: pick.showAll, query: pick.query, relaxed: pick.relaxed };
-}
-
-// revealNotice composes the out-of-scope notice from the labels of the filters
-// that were relaxed to reveal a target: "Revealed by clearing X." or
-// "...clearing X and Y." for multiple. Returns null when nothing was relaxed
-// (the target was already visible), so the caller clears any stale notice.
-export function revealNotice(relaxed: string[]): string | null {
-  return relaxed.length > 0 ? `Revealed by clearing ${relaxed.join(" and ")}.` : null;
-}
-
 // claimant returns the identity to surface on an in-flight row — who is working
 // it — as the `actor@host · session` composite db.FormatIdentity renders into
 // updated_identity (the actor who last touched the row). Returns "" for a
@@ -293,6 +303,108 @@ export function revealNotice(relaxed: string[]): string | null {
 export function claimant(thing: Thing): string {
   if (thing.status !== "active") return "";
   return thing.updated_identity ?? "";
+}
+
+// walkForest visits every thing in the forest, depth-first, regardless of
+// filter/expand state — the shared traversal for the client-derived vocabularies
+// and the id-prefix scan below.
+function walkForest(forest: Forest, visit: (thing: Thing) => void): void {
+  const walk = (node: TreeNode) => {
+    visit(node.thing);
+    for (const c of node.children ?? []) walk(c);
+  };
+  for (const root of forest) walk(root);
+}
+
+// FacetVocab is one declared facet's client-derived vocabulary: the key and the
+// sorted distinct values present on the loaded forest.
+export interface FacetVocab {
+  key: string;
+  values: string[];
+}
+
+// NON_FACET_PROPS are property keys that are NOT user facets, so they never
+// become filter chips. "scope" is the path/selector. The rest are the
+// auto-stamped provenance keys every `things new` writes (internal/provenance
+// Detect: cwd, git_dir, worktree, git_remote, agent) — environment metadata, not
+// something to filter the queue by. The old server-declared facets list never
+// surfaced these; excluding them here keeps the client derivation faithful to it.
+// If provenance.Detect gains a key, add it here.
+const NON_FACET_PROPS = new Set(["scope", "cwd", "git_dir", "worktree", "git_remote", "agent"]);
+
+// deriveFacetVocab builds the facet-chip vocabulary from the loaded forest,
+// replacing the removed /api/meta facets field. It walks every thing's property
+// bag and, per key (excluding NON_FACET_PROPS), collects the distinct string
+// values (single strings and the string members of array-valued props — the same
+// shapes propValues filters on). Keys and values sort so the chip rows are stable
+// across reloads.
+export function deriveFacetVocab(forest: Forest): FacetVocab[] {
+  const byKey = new Map<string, Set<string>>();
+  walkForest(forest, (thing) => {
+    const props = thing.properties as Record<string, unknown> | undefined;
+    if (!props) return;
+    for (const key in props) {
+      if (NON_FACET_PROPS.has(key)) continue;
+      const values = propValues(thing, key);
+      if (values.length === 0) continue;
+      let set = byKey.get(key);
+      if (!set) byKey.set(key, (set = new Set()));
+      for (const v of values) set.add(v);
+    }
+  });
+  return [...byKey.entries()]
+    .map(([key, set]) => ({ key, values: [...set].sort() }))
+    .sort((a, b) => a.key.localeCompare(b.key));
+}
+
+// deriveSubtypes collects the distinct subtype values present on the loaded
+// forest (e.g. plan, issue, idea), sorted — the client-derived vocabulary for the
+// subtype chip group, consistent with deriveFacetVocab. Empty/absent subtypes are
+// skipped so a bare row contributes no chip.
+export function deriveSubtypes(forest: Forest): string[] {
+  const set = new Set<string>();
+  walkForest(forest, (thing) => {
+    if (thing.subtype != null && thing.subtype !== "") set.add(thing.subtype);
+  });
+  return [...set].sort();
+}
+
+// ID_FRAGMENT_RE matches a string made entirely of id-alphabet characters
+// (Crockford base32 minus i/l/o/u, lowercase) — a plausible id or id-prefix the
+// user pasted into the search box. A query carrying any other character (a space,
+// an excluded letter) can't be an id, so it skips the id-prefix scan entirely.
+export const ID_FRAGMENT_RE = /^[0-9a-hjkmnp-tv-z]+$/;
+
+// ID_FRAGMENT_MIN is the shortest query treated as an id prefix. A floor keeps a
+// 1-3 char base32-valid word (e.g. "web") from coincidentally id-matching rows;
+// a real pasted id or prefix is far longer, so this costs nothing in practice.
+const ID_FRAGMENT_MIN = 4;
+
+// idPrefixMatches returns the ids of forest things whose id begins with the
+// query (lowercased), when the query looks like an id fragment of at least
+// ID_FRAGMENT_MIN chars. This lets the search box surface an exact thing by a
+// pasted id or id-prefix, unioned with the server's text hits. A query that
+// isn't an id fragment (or is too short) yields the empty set.
+export function idPrefixMatches(forest: Forest, query: string): Set<string> {
+  const q = query.trim().toLowerCase();
+  const out = new Set<string>();
+  if (q.length < ID_FRAGMENT_MIN || !ID_FRAGMENT_RE.test(q)) return out;
+  walkForest(forest, (thing) => {
+    if (thing.id.startsWith(q)) out.add(thing.id);
+  });
+  return out;
+}
+
+// nextCursorIndex resolves the target row index for a keyboard cursor move.
+// found is the selection's index in the visible list, or -1 when the selection
+// isn't visible; delta is the move (+1 down, -1 up). With no visible selection a
+// downward move lands on the first row and an upward move on the last — so 'down'
+// never skips row 0 (the old Math.max(0, -1) collapsed to index 0 and then
+// stepped to 1). Returns -1 for an empty list.
+export function nextCursorIndex(found: number, delta: number, len: number): number {
+  if (len === 0) return -1;
+  if (found < 0) return delta > 0 ? 0 : len - 1;
+  return Math.min(Math.max(found + delta, 0), len - 1);
 }
 
 // progressRollup formats a plan's descendant progress as "N/M done" (tree.go).

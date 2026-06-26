@@ -1,11 +1,15 @@
-import { createSignal, createMemo, createEffect, createResource, onMount, onCleanup, Show, For, batch } from "solid-js";
+import { createSignal, createMemo, createEffect, createResource, on, onMount, onCleanup, untrack, Show, For, batch, ErrorBoundary } from "solid-js";
+import { Router, Route, Navigate, useParams, useSearchParams, useNavigate, type RouteSectionProps } from "@solidjs/router";
 import type { Forest } from "./types.gen";
-import { fetchForest, fetchVersion, fetchMeta } from "./api";
-import { flattenForest, ancestorIds, chooseRevealCandidate, revealNotice, type TreeRow } from "./forest";
+import { fetchForest, fetchVersion, fetchMeta, fetchThingScope, fetchSearch } from "./api";
+import { flattenForest, ancestorIds, idPrefixMatches, deriveFacetVocab, deriveSubtypes, nextCursorIndex, type TreeRow } from "./forest";
 import type { FlattenResult } from "./forest";
+import { scopePath, thingPath, canonicalThingPath, lensQuery, parseLenses, allParam, facetParam, Param, type Lenses } from "./route";
 import { Tree } from "./components/Tree";
 import { Detail } from "./components/Detail";
 import { HelpOverlay } from "./components/HelpOverlay";
+import { CommandPalette } from "./components/CommandPalette";
+import { ChipGroup } from "./components/ChipGroup";
 import styles from "./App.module.css";
 
 // Poll cadence — internal/tui/app.go's pollInterval. A committed change (local or
@@ -15,95 +19,273 @@ const POLL_MS = 500;
 // unchanged — internal/tui/app.go's redrawInterval (30s).
 const REDRAW_MS = 30_000;
 
+// EMPTY_SET is the search-result set while a query is in flight (or hit nothing):
+// a non-null empty set matches no rows, so the tree clears until results land
+// rather than flashing the whole forest.
+const EMPTY_SET: ReadonlySet<string> = new Set<string>();
+
+// App wires the URL grammar to the shell. State lives in the URL: the scope and
+// the focused thing are the path; the lenses (search + facets) are query params
+// (see route.ts). Shell is the Router root layout so it stays mounted across
+// every route — selecting a thing or toggling a lens never tears down the poll
+// loop or the loaded forest. /thing/<id> is the canonical entry: it resolves the
+// thing's scope server-side and redirects into the two-pane URL.
 export function App() {
+  // A single root ErrorBoundary is the structural backstop: reading an errored
+  // Solid resource re-throws, and without a boundary the whole shell tears down
+  // to a blank page. The known error paths are guarded inline (Detail's thing,
+  // the meta reads), so this fallback catches only the genuinely unexpected — it
+  // offers a reload rather than a white screen.
+  return (
+    <ErrorBoundary fallback={(err, reset) => <AppError message={errorText(err)} reset={reset} />}>
+      <Router root={Shell}>
+        <Route path={["/", "/scope/:scope", "/scope/:scope/thing/:thingId"]} component={() => null} />
+        <Route path="/thing/:id" component={ThingRedirect} />
+      </Router>
+    </ErrorBoundary>
+  );
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// AppError is the ErrorBoundary fallback — the last-resort screen when something
+// outside the inline guards throws. reset re-mounts the subtree so a transient
+// failure can recover without a full page reload.
+function AppError(props: { message: string; reset: () => void }) {
+  return (
+    <div class={styles.appError} role="alert">
+      <strong>Something went wrong.</strong>
+      <span>{props.message}</span>
+      <button type="button" onClick={props.reset}>
+        reload the view
+      </button>
+    </div>
+  );
+}
+
+// ThingRedirect is the /thing/<id> canonical entry. It asks the server which
+// scope to land in (a multi-scope thing is resolved server-side, preferring the
+// launch cwd) and replaces the URL with the two-pane route — or the all-scopes
+// root for a scopeless thing. replace, not push, so Back skips the bare entry.
+function ThingRedirect() {
+  const params = useParams();
+  const [resolved] = createResource(() => params.id, fetchThingScope);
+  return (
+    // A failed resolve (a bad or deleted id in a pasted /thing/<id> link) sends
+    // the user to the all-scopes view rather than white-screening on the thrown
+    // resource error — reading resolved() would re-throw, so the error case is
+    // checked first and never reaches that read.
+    <Show when={!resolved.error} fallback={<Navigate href="/" />}>
+      <Show when={resolved()} fallback={<div class={styles.empty}>resolving…</div>}>
+        {(r) => <Navigate href={r().scope ? thingPath(r().scope, params.id!) : "/"} />}
+      </Show>
+    </Show>
+  );
+}
+
+function Shell(props: RouteSectionProps) {
+  const routeParams = useParams();
+  const [search, setSearch] = useSearchParams();
+  const navigate = useNavigate();
+
+  // Route-derived state — the single source of truth. Scope and the focused
+  // thing are the path; the lenses are query params. A scope id carries ':' and
+  // '/', so it rides the path percent-encoded and decodes back out here.
+  const scope = () => (routeParams.scope ? decodeURIComponent(routeParams.scope) : "");
+  const selID = () => routeParams.thingId ?? "";
+  // lenses decodes the query-param half of the URL (route.ts owns the grammar);
+  // query/showAll read off it for the controlled find input and toggle.
+  const lenses = createMemo<Lenses>(() => parseLenses(search));
+  const query = () => lenses().query;
+  const showAll = () => lenses().showAll;
+  // findText is the find box's own value, decoupled from the URL's q to avoid the
+  // router-transition keystroke revert (see onFindInput). It mirrors q on an
+  // external change (Back/Forward, Esc-clear); defer skips the redundant initial
+  // sync since the signal already starts at q.
+  const [findText, setFindText] = createSignal(query());
+  createEffect(on(query, (q) => setFindText(q), { defer: true }));
+
   const [forest, setForest] = createSignal<Forest>([]);
+  // forestScope is the scope the loaded forest belongs to (null before the first
+  // load). The forest signal still holds the previous scope's data during the
+  // async window after a scope change, so the rendered tree gates on this matching
+  // the current route scope — otherwise a set scope would briefly show the prior
+  // scope's (or all) things (the cross-scope leak).
+  const [forestScope, setForestScope] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [loaded, setLoaded] = createSignal(false);
   // -1 can't equal any real data_version, so the first poll always loads
   // (app.go's watermark: -1 sentinel).
   let watermark = -1;
 
-  const [selID, setSelID] = createSignal<string>("");
   const [collapsed, setCollapsed] = createSignal<Set<string>>(new Set());
-  const [showAll, setShowAll] = createSignal(false);
-  const [query, setQuery] = createSignal("");
-  // scope is the project filter applied server-side on the forest load. ""
-  // means all projects. The options come from /api/meta (db.DistinctScopes).
-  const [scope, setScope] = createSignal("");
   const [meta] = createResource(fetchMeta);
+  // metaData reads the meta resource guarded: reading an errored resource
+  // re-throws, so a transient /api/meta failure would otherwise crash through the
+  // controls that read it. undefined while loading or after a failure — every
+  // reader already tolerates an absent vocabulary.
+  const metaData = () => (meta.error ? undefined : meta());
+  // currentForest is the forest only when it belongs to the current route scope;
+  // [] during the post-scope-change load window so no stale/other-scope rows
+  // render. Everything downstream (flatten, search id-prefix, ancestor expand)
+  // reads this, keeping the rendered tree consistent with the route scope.
+  const currentForest = createMemo<Forest>(() => (forestScope() === scope() ? forest() : []));
   const [showHelp, setShowHelp] = createSignal(false);
+  const [showPalette, setShowPalette] = createSignal(false);
+
+  // searchHits runs the q lens against /api/search (substring over
+  // title/body/outcome/conditions/comments — more than the tree's title text),
+  // scoped to the current list. searchKey is content-compared so the resource
+  // refetches only when q or the scope actually changes — not on every lenses()
+  // emit (a chip/toggle re-derives lenses() and would otherwise re-issue the
+  // same search). null when q is empty, so a blank search never fetches.
+  const searchKey = createMemo<{ q: string; scope: string } | null>(
+    () => (lenses().query ? { q: lenses().query, scope: scope() } : null),
+    null,
+    { equals: (a, b) => a?.q === b?.q && a?.scope === b?.scope },
+  );
+  const [searchHits] = createResource(searchKey, ({ q, scope: s }) => fetchSearch(q, s));
+  // searchIds is the flatten lens for q: null when q is empty (no constraint),
+  // else the hit set. The set unions the server's text hits (/api/search over
+  // title/body/outcome/conditions/comments) with a client-side id-prefix match
+  // against the loaded forest — so pasting an id or id-prefix surfaces that exact
+  // thing even when no text matches. EMPTY_SET while the text fetch is in flight
+  // (with no id hits) so the tree narrows immediately instead of flashing the
+  // whole forest mid-search.
+  const searchIds = createMemo<ReadonlySet<string> | null>(() => {
+    if (!lenses().query) return null;
+    const idHits = idPrefixMatches(currentForest(), lenses().query);
+    // A rejected search drops the text constraint instead of re-throwing (reading
+    // an errored resource re-throws); fall back to any id-prefix hits, or no
+    // constraint when there are none.
+    if (searchHits.error) return idHits.size > 0 ? idHits : null;
+    const hits = searchHits();
+    if (!hits) return idHits.size > 0 ? idHits : EMPTY_SET;
+    const set = new Set(idHits);
+    for (const t of hits) set.add(t.id);
+    return set;
+  });
   // Bumped on the redraw tick to re-evaluate relative-time memos without a reload.
   const [clock, setClock] = createSignal(0);
-  // outOfScope is the notice naming which filter an edge click had to relax to
-  // reveal its target; null when navigation stayed within the active filters.
-  const [outOfScope, setOutOfScope] = createSignal<string | null>(null);
   // The last applied watermark, exposed reactively so the detail pane refetches
   // the selected thing when the data changes (not only when the selection moves).
   const [dataVersion, setDataVersion] = createSignal(0);
 
   const flat = createMemo<FlattenResult>(() =>
-    flattenForest(forest(), { collapsed: collapsed(), showAll: showAll(), query: query() }),
+    flattenForest(currentForest(), {
+      collapsed: collapsed(),
+      showAll: lenses().showAll,
+      searchIds: searchIds(),
+      status: lenses().status,
+      subtype: lenses().subtype,
+      facets: lenses().facets,
+    }),
   );
   const rows = createMemo<TreeRow[]>(() => flat().rows);
+  // firstMatchId is the first lens-matched row's id (search/facet hit), threaded
+  // to the tree so it scrolls that hit into view when a new search resolves.
+  const firstMatchId = createMemo<string | undefined>(() => rows().find((r) => r.isMatch)?.thing.id);
+  // Client-derived chip vocabularies (the /api/meta facets field was removed): the
+  // distinct facet values and subtypes present on the loaded forest.
+  const facetVocab = createMemo(() => deriveFacetVocab(currentForest()));
+  const subtypeVocab = createMemo(() => deriveSubtypes(currentForest()));
 
-  // selectedRow tracks the selection by ID across reloads; when the selection
-  // falls out of the visible set (filtered out, deleted), it snaps to the first
-  // visible row — TreePanel.snapCursorToVisible.
-  const selectedRow = createMemo<TreeRow | undefined>(() => {
-    const list = rows();
-    const found = list.find((r) => r.thing.id === selID());
-    if (found) return found;
-    return list[0];
+  // selectedRow is the focused thing's visible tree row, looked up by the URL's
+  // thingId. It feeds the tree highlight and the detail pane's progress rollup;
+  // it's undefined when the focus is filtered out of the visible set (the detail
+  // pane still fetches it by id, so the thing renders regardless).
+  const selectedRow = createMemo<TreeRow | undefined>(() => rows().find((r) => r.thing.id === selID()));
+
+  // Expand the focused thing's ancestors so its row is reachable in the tree.
+  // Tracks only the focus and the forest — the collapsed set is read untracked,
+  // so collapsing one of the focused thing's own ancestors via the twisty isn't
+  // immediately sprung back open by this effect. It only ever opens nodes (never
+  // re-collapses), so other manual collapses survive too.
+  createEffect(() => {
+    const id = selID();
+    const f = currentForest();
+    if (!id) return;
+    const { ancestors, found } = ancestorIds(f, id);
+    if (!found || ancestors.length === 0) return;
+    untrack(() => {
+      const next = new Set(collapsed());
+      let changed = false;
+      for (const a of ancestors) {
+        if (next.delete(a)) changed = true;
+      }
+      if (changed) setCollapsed(next);
+    });
   });
 
-  // Keep selID pinned to a real visible row after every rebuild, so the cursor
-  // never points at a hidden/gone thing (TreePanel.snapCursorToVisible). This is
-  // a side effect — write selID to follow the resolved row — so it's a
-  // createEffect, not a memo.
+  // Auto-expand the ancestors of every search hit so a matching child isn't hidden
+  // under a collapsed/contextual parent. Tracks the hit set and the forest; the
+  // collapsed set is read untracked (like the focus-ancestor effect) so a manual
+  // re-collapse isn't immediately sprung open. Only ever opens nodes.
   createEffect(() => {
-    const id = selectedRow()?.thing.id ?? "";
-    if (id !== selID()) setSelID(id);
+    const ids = searchIds();
+    const f = currentForest();
+    if (!ids || ids.size === 0) return;
+    untrack(() => {
+      const next = new Set(collapsed());
+      let changed = false;
+      for (const hit of ids) {
+        const { ancestors } = ancestorIds(f, hit);
+        for (const a of ancestors) {
+          if (next.delete(a)) changed = true;
+        }
+      }
+      if (changed) setCollapsed(next);
+    });
   });
 
   function reportError(e: unknown) {
-    setError(e instanceof Error ? e.message : String(e));
+    setError(errorText(e));
   }
 
-  // load fetches the (scoped) forest and applies it, returning the loaded forest
-  // so callers that need to act on the fresh data in the same flow (navigateTo's
-  // cross-scope reveal) can chain on it. Resolves to undefined on error (already
-  // reported).
-  function load(version: number): Promise<Forest | undefined> {
-    return fetchForest(scope())
+  // load fetches the (scoped) forest and applies it. version is the watermark to
+  // publish so the detail pane refetches the selected thing when its data changed
+  // (not only on a selection move).
+  function load(version: number): Promise<void> {
+    // Capture the scope this fetch is for. A rapid scope change can leave two
+    // loads in flight; without this guard an earlier scope's fetch resolving last
+    // would clobber the current scope's forest (the cross-scope leak). Drop any
+    // resolve whose scope is no longer current — the newer load owns the signal.
+    const reqScope = scope();
+    return fetchForest(reqScope)
       .then((f) => {
+        if (reqScope !== scope()) return;
         batch(() => {
           setForest(f);
+          setForestScope(reqScope);
           setLoaded(true);
           setError(null);
-          // Publish the applied version so the detail pane refetches the selected
-          // thing when its underlying data changed (not only on selection move).
           setDataVersion(version);
         });
-        return f;
       })
-      .catch((e) => {
-        reportError(e);
-        return undefined;
-      });
+      .catch(reportError);
   }
 
   // poll mirrors app.go's refresh: read the watermark, reload the forest only
   // when it advanced. Selection and scroll survive because the load only swaps
-  // the data — selID and collapsed are independent signals.
+  // the data — the focus (URL) and collapsed set are independent.
   function poll() {
     fetchVersion()
       .then((v) => {
+        setError(null);
         if (v === watermark) return;
         watermark = v;
-        load(v);
+        void load(v);
       })
       .catch(reportError);
   }
+
+  // The scope is a request param, not part of the data_version watermark, so the
+  // poll won't reload on its own when the route's scope changes — reload here.
+  // defer skips the initial run (onMount's poll does the first load); the version
+  // is unchanged since scope alters which roots show, not any one thing's data.
+  createEffect(on(scope, () => void load(dataVersion()), { defer: true }));
 
   // toggleCollapsed flips a node's expand state by id — the tree twisty, the `l`
   // key, and collapseOrAscend route through it.
@@ -114,89 +296,60 @@ export function App() {
     setCollapsed(next);
   }
 
-  // selectRow is plain selection (tree click or keyboard move): it clears any
-  // out-of-scope notice a prior edge-click navigation left behind.
-  function selectRow(id: string) {
-    setOutOfScope(null);
-    setSelID(id);
-  }
-
-  // selectScope changes the project filter and reloads immediately. The scope is
-  // a client-side request param, not part of the data_version watermark, so the
-  // poll won't pick it up on its own — reload here. The version is unchanged
-  // (scope alters which roots are visible, not any one thing's data), so we pass
-  // the current dataVersion() rather than bumping it.
-  function selectScope(value: string) {
-    if (value === scope()) return;
-    // Clear any out-of-scope notice a prior edge-click navigation left behind, the
-    // same way selectRow does — a manual scope change isn't that revealed target.
-    setOutOfScope(null);
-    setScope(value);
-    void load(dataVersion());
-  }
-
-  // navigateInForest reveals a target in the given forest: expand its ancestors,
-  // then relax the client-side filters (title query, done/canceled) only as far as
-  // needed. The relaxation decision is the pure chooseRevealCandidate (no signal
-  // churn) so it honors flattenForest's real semantics — notably that an active
-  // query suppresses the done/canceled gate, so dropping the query alone can
-  // re-hide a terminal target. extraRelaxed names a filter already dropped upstream
-  // (the project scope) so the notice credits every relaxation, not just the
-  // client-side ones. If the target isn't in f at all (gone since the click), the
-  // choice reports found:false — clear the notice and select anyway, and selectedRow
-  // snaps back to a visible row.
-  function navigateInForest(f: Forest, id: string, extraRelaxed: string[]) {
-    const next = new Set(collapsed());
-    for (const a of ancestorIds(f, id).ancestors) next.delete(a);
-
-    const choice = chooseRevealCandidate(f, id, next, { showAll: showAll(), query: query() });
-
-    batch(() => {
-      setCollapsed(next);
-      // Credit a relaxation only when it actually revealed the target. found means
-      // it's now visible; not found means the target is gone, so naming "the project
-      // scope" would mislead — clear the notice instead.
-      const relaxed = choice.found ? [...extraRelaxed, ...choice.relaxed] : [];
-      if (choice.found) {
-        setQuery(choice.query);
-        setShowAll(choice.showAll);
-      }
-      setOutOfScope(revealNotice(relaxed));
-      setSelID(id);
-    });
-  }
-
-  // navigateTo selects an edge neighbor and reveals it. A target absent from the
-  // loaded forest is either out of the active project scope (the forest is loaded
-  // scoped server-side) or gone (a deleted neighbor, or a load/click race). When a
-  // scope is active, drop it and reload so a cross-scope neighbor becomes
-  // reachable, crediting scope in the notice. With no scope active, an absent
-  // target can't be revealed, so navigation falls through to plain selection,
-  // which snaps back to a visible row.
-  function navigateTo(id: string) {
+  // openThing focuses a thing by routing to its two-pane URL. Within a scope the
+  // path is built directly and the active lenses ride along. From the all-scopes
+  // view the thing's scope is unknown client-side, so it routes through the
+  // canonical resolver (jumpToThing). replace=true is for keyboard cursor moves —
+  // they update the URL without stacking a history entry per keystroke; a click
+  // pushes so Back returns to the prior thing.
+  function openThing(id: string, replace: boolean) {
     if (!id) return;
-    // An edge click moves selection but the button that had focus unmounts when
-    // the detail pane refetches, dropping focus to <body>. Land focus on the
-    // (stable) detail pane so a keyboard user keeps their place and a screen
-    // reader has an anchor next to the role=status reveal notice.
-    focusDetail();
-    if (!ancestorIds(forest(), id).found) {
-      // Not in the current forest. With no scope active it's gone (deleted, or a
-      // load/click race) — fall through to plain selection, which snaps back to a
-      // visible row. With a scope active, drop it and reload via the shared loader
-      // (so error/loaded/version bookkeeping runs), then reveal the now-present
-      // target, crediting scope in the notice.
-      if (scope() === "") {
-        selectRow(id);
-        return;
-      }
-      setScope("");
-      void load(dataVersion()).then((f) => {
-        if (f) navigateInForest(f, id, ["the project scope"]);
-      });
+    if (scope()) {
+      navigate(thingPath(scope(), id) + lensQuery(lenses()), { replace });
       return;
     }
-    navigateInForest(forest(), id, []);
+    jumpToThing(id, replace);
+  }
+
+  // jumpToThing resolves a thing's scope server-side (it may belong to several;
+  // the server picks one, preferring the launch cwd) and routes into the two-pane
+  // URL for that scope — or the all-scopes root for a scopeless thing. Used for
+  // all-scopes selection and edge-neighbor jumps, where the target's scope may
+  // differ from the current one; it lands a fresh view, so it carries no lenses.
+  // The resolves are async, so a rapid second jump (e.g. holding j in the
+  // all-scopes view) must win even if it resolves first: pendingJump records the
+  // latest requested id, and a resolve that's no longer the latest is dropped so
+  // navigation can't land out of order.
+  let pendingJump = "";
+  function jumpToThing(id: string, replace: boolean) {
+    pendingJump = id;
+    fetchThingScope(id)
+      .then((r) => {
+        if (pendingJump !== id) return;
+        navigate(r.scope ? thingPath(r.scope, id) : "/", { replace });
+      })
+      // A failed resolve is a bad/deleted id, not a dead server — don't raise the
+      // "server stopped" banner (reportError). A genuinely down server surfaces
+      // through the poll instead. Log and leave the user where they are.
+      .catch((e) => console.error("jump resolve failed", e));
+  }
+
+  // selectScope changes the project filter, keeping the active lenses and dropping
+  // the focused thing (it may not exist in the new scope). A click on the selector
+  // is a deliberate move, so it pushes history.
+  function selectScope(value: string) {
+    if (value === scope()) return;
+    navigate(scopePath(value) + lensQuery(lenses()));
+  }
+
+  // navigateTo jumps to an edge neighbor. The neighbor may live in another scope,
+  // so it always routes through the canonical resolver. Focus lands on the stable
+  // detail pane first: the clicked edge button unmounts when the pane refetches,
+  // dropping focus to <body>, so a keyboard user would otherwise lose their place.
+  function navigateTo(id: string) {
+    if (!id) return;
+    focusDetail();
+    jumpToThing(id, false);
   }
 
   onMount(() => {
@@ -215,9 +368,9 @@ export function App() {
   function moveCursor(delta: number) {
     const list = rows();
     if (list.length === 0) return;
-    const idx = Math.max(0, list.findIndex((r) => r.thing.id === selID()));
-    const next = Math.min(Math.max(idx + delta, 0), list.length - 1);
-    selectRow(list[next].thing.id);
+    const found = list.findIndex((r) => r.thing.id === selID());
+    const next = nextCursorIndex(found, delta, list.length);
+    openThing(list[next].thing.id, true);
   }
 
   function toggleExpand() {
@@ -239,14 +392,67 @@ export function App() {
     }
     for (let i = idx - 1; i >= 0; i--) {
       if (list[i].depth < row.depth) {
-        selectRow(list[i].thing.id);
+        openThing(list[i].thing.id, true);
         return;
       }
     }
   }
 
+  function setQuery(value: string) {
+    setSearch({ [Param.query]: value || null }, { replace: true });
+  }
+  // onFindInput drives the find box. findText is the box's synchronous value;
+  // setQuery mirrors it to the URL. The router commits a setSearchParams write
+  // through a transition (async), so binding the input's value directly to query()
+  // can revert a keystroke before the URL catches up — findText avoids that, and
+  // an external q change (Back/Forward, Esc-clear) flows back via on(query) above.
+  function onFindInput(value: string) {
+    setFindText(value);
+    setQuery(value);
+  }
+  function setShowAll(value: boolean) {
+    setSearch({ [Param.all]: allParam(value) }, { replace: true });
+  }
+
+  // toggleList flips one value in a comma-joined multi-value lens param (status
+  // or a facet's f.<key>), dropping the param entirely when it empties so a bare
+  // list route stays clean. replace so chip flipping doesn't stack history, the
+  // way the find box and the done/canceled toggle don't.
+  function toggleList(param: string, current: string[], value: string) {
+    const next = current.includes(value) ? current.filter((v) => v !== value) : [...current, value];
+    setSearch({ [param]: next.length > 0 ? next.join(",") : null }, { replace: true });
+  }
+  function toggleStatus(value: string) {
+    toggleList(Param.status, lenses().status, value);
+  }
+  function toggleSubtype(value: string) {
+    toggleList(Param.subtype, lenses().subtype, value);
+  }
+  function toggleFacet(key: string, value: string) {
+    toggleList(facetParam(key), lenses().facets[key] ?? [], value);
+  }
+
+  // jumpById routes through the canonical /thing/<id> entry, which resolves the
+  // thing's scope server-side — so a palette jump lands correctly wherever the
+  // thing lives, even outside the current scope. push (not replace) so Back
+  // returns to where the palette was opened.
+  function jumpById(id: string) {
+    navigate(canonicalThingPath(id));
+  }
+
   // --- keyboard routing (app.go handleKey + tree.go Update) ---
   function onKeyDown(e: KeyboardEvent) {
+    // Cmd-K / Ctrl-K toggles the command palette from anywhere — even while the
+    // find box or a result list is focused — so it's handled before the overlay
+    // and input gates below. The palette owns its own keys once open (it stops
+    // them propagating here).
+    if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) {
+      e.preventDefault();
+      const open = !showPalette();
+      if (open) setShowHelp(false); // don't stack the palette on top of help
+      setShowPalette(open);
+      return;
+    }
     // While the help overlay is up, ? and Esc close it and everything else is
     // swallowed (app.go).
     if (showHelp()) {
@@ -297,7 +503,7 @@ export function App() {
         break;
       case "a":
         e.preventDefault();
-        setShowAll((s) => !s);
+        setShowAll(!showAll());
         break;
       case "/":
         e.preventDefault();
@@ -325,6 +531,7 @@ export function App() {
     findInput?.blur();
   }
   function clearFind() {
+    setFindText("");
     setQuery("");
     blurFind();
   }
@@ -337,16 +544,16 @@ export function App() {
           <input
             ref={findInput}
             class={styles.find}
-            placeholder="/ fuzzy title…"
-            aria-label="Fuzzy-filter the tree by title"
-            value={query()}
-            onInput={(e) => setQuery(e.currentTarget.value)}
+            placeholder="/ search title + body…"
+            aria-label="Search things by title and body"
+            value={findText()}
+            onInput={(e) => onFindInput(e.currentTarget.value)}
           />
           <label class={styles.toggle}>
             <input type="checkbox" checked={showAll()} onChange={(e) => setShowAll(e.currentTarget.checked)} />
             done/canceled
           </label>
-          <Show when={(meta()?.scopes?.length ?? 0) > 0}>
+          <Show when={(metaData()?.scopes?.length ?? 0) > 0}>
             <select
               class={styles.scope}
               value={scope()}
@@ -355,47 +562,91 @@ export function App() {
               title="filter the tree to a project"
             >
               <option value="">all projects</option>
-              <For each={meta()?.scopes}>{(s) => <option value={s}>{s}</option>}</For>
+              <For each={metaData()?.scopes}>{(s) => <option value={s}>{s}</option>}</For>
             </select>
           </Show>
+          <button class={styles.cmdkBtn} onClick={() => setShowPalette(true)} title="jump / search (⌘K)">
+            ⌘K
+          </button>
           <button class={styles.helpBtn} onClick={() => setShowHelp(true)} title="show keys">
             ?
           </button>
         </div>
-        <Show when={error()}>
-          <span class={styles.error}>{error()}</span>
-        </Show>
       </header>
+      <Show when={error()}>
+        {(message) => (
+          <div class={styles.disconnected} role="status" aria-live="polite">
+            <div>
+              <strong>server stopped — reconnecting…</strong>
+              <span>{message()}</span>
+            </div>
+            {/* No close button: window.close() silently no-ops for a tab the OS
+                (not a script) opened — which is how `things web` launches it — so
+                a button that looks like it closes the tab but doesn't would mislead.
+                Guide the manual close instead. */}
+            <span class={styles.dismissHint}>you can close this tab</span>
+          </div>
+        )}
+      </Show>
+      <div class={styles.chipBar} role="group" aria-label="filters">
+        <ChipGroup label="status" values={metaData()?.statuses ?? []} selected={lenses().status} onToggle={toggleStatus} />
+        {/* subtype is a locked-vocab lens like status; its chip vocabulary is
+            derived client-side from the distinct subtypes on the loaded forest. */}
+        <ChipGroup label="subtype" values={subtypeVocab()} selected={lenses().subtype} onToggle={toggleSubtype} />
+        {/* One group per facet. The /api/meta facets field was removed, so the
+            vocabulary is derived client-side from the loaded forest (deriveFacetVocab:
+            distinct property values present anywhere in the forest — every node,
+            regardless of filter/expand; scope and provenance keys excluded). */}
+        <For each={facetVocab()}>
+          {(facet) => (
+            <ChipGroup
+              label={facet.key}
+              values={facet.values}
+              selected={lenses().facets[facet.key] ?? []}
+              onToggle={(value) => toggleFacet(facet.key, value)}
+            />
+          )}
+        </For>
+      </div>
       <div class={styles.body}>
-        <section class={styles.treePane}>
-          <div class={styles.paneTitle}>TREE</div>
+        <aside class={styles.treePane} aria-label="work list">
+          <div class={styles.paneTitle}>
+            <span>Review queue</span>
+            <span>{rows().length} visible</span>
+          </div>
           <Tree
             rows={rows()}
-            selID={selectedRow()?.thing.id ?? ""}
+            selID={selID()}
             freshMin={flat().freshMin}
             freshMax={flat().freshMax}
-            onSelect={selectRow}
+            firstMatchId={firstMatchId()}
+            onSelect={(id) => openThing(id, false)}
             onToggle={toggleCollapsed}
           />
-        </section>
-        <section class={styles.detailPane} ref={detailPaneEl} tabindex={-1}>
-          <div class={styles.paneTitle}>DETAIL</div>
+        </aside>
+        <article class={styles.detailPane} ref={detailPaneEl} tabindex={-1} aria-label="selected work detail">
           <Show when={loaded()} fallback={<div class={styles.empty}>loading…</div>}>
             <Detail
-              id={selectedRow()?.thing.id ?? ""}
+              id={selID()}
               row={selectedRow()}
               clock={clock()}
               version={dataVersion()}
               onChanged={poll}
               onNavigate={navigateTo}
-              outOfScope={outOfScope()}
             />
           </Show>
-        </section>
+        </article>
       </div>
       <Show when={showHelp()}>
         <HelpOverlay onClose={() => setShowHelp(false)} />
       </Show>
+      <Show when={showPalette()}>
+        <CommandPalette onClose={() => setShowPalette(false)} onJump={jumpById} />
+      </Show>
+      {/* The matched leaf route renders here. The list routes render nothing
+          (their state is read from the URL above); /thing/<id> renders
+          ThingRedirect, which resolves the scope and navigates away. */}
+      {props.children}
     </div>
   );
 }

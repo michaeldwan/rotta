@@ -19,6 +19,12 @@
   --fg-id: #6a6a6a;
   --accent: #5f87ff; /* xterm 12 — blue, the focused-pane accent */
   --accent-wash: color-mix(in srgb, var(--accent) 7%, transparent); /* faint accent fill for callouts */
+  --accent-fill: color-mix(in srgb, var(--accent) 18%, var(--bg-panel)); /* selected-chip fill, stronger than the wash */
+
+  /* Overlay scrim + panel shadow — black with alpha, kept as tokens so the two
+   * overlays (help, command palette) don't drift apart on their own percentages. */
+  --scrim: color-mix(in srgb, #000 52%, transparent);
+  --shadow: color-mix(in srgb, #000 60%, transparent);
 
   /* Status colors — keyed to internal/tui/styles.go statusByName.
    * Raw statuses and the four derived effective_status values. */

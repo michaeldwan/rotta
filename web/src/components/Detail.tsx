@@ -1,4 +1,4 @@
-import { createResource, Show, For, createMemo } from "solid-js";
+import { createResource, createSignal, Show, For, createMemo, onCleanup } from "solid-js";
 import type { Thing } from "../types.gen";
 import type { TreeRow } from "../forest";
 import { fetchThing } from "../api";
@@ -7,6 +7,7 @@ import { formatTime } from "../time";
 import { StatusControl } from "./StatusControl";
 import { Markdown } from "./Markdown";
 import { shortestPrefixes } from "../shortid";
+import { canonicalThingPath } from "../route";
 import styles from "./Detail.module.css";
 
 // shortId looks an id up in the precomputed adaptive-prefix map (the shortest
@@ -30,18 +31,16 @@ interface DetailProps {
   // onChanged is invoked after a status write so the parent reloads now, letting
   // the optimistic status reconcile with the server value without waiting out the poll.
   onChanged: () => void;
-  // onNavigate jumps selection to an edge neighbor, revealing it in the tree.
+  // onNavigate jumps selection to an edge neighbor — the canonical /thing/<id>
+  // entry resolves its scope and routes there (App.navigateTo).
   onNavigate: (id: string) => void;
-  // outOfScope is the filter-relaxed notice to show above the body (App.navigateTo).
-  outOfScope: string | null;
 }
 
-// Detail is the right pane: a title-first view atop the composed detail from
-// GET /api/things/{id}. Section order is web-specific: title + id, state line +
-// status control, body, outcome + acceptance, edges grouped by relation,
-// comments, inherited context. This diverges from the TUI (internal/tui/detail.go,
-// which leads with the outcome and places inherited before edges) by design —
-// here the title leads and the body precedes the outcome.
+// Detail is the right pane: a document view atop the composed detail from
+// GET /api/things/{id}. The section order is title + high-level meta, outcome,
+// verification, body, edges, comments, inherited context, then provenance last.
+// This diverges from the TUI (internal/tui/detail.go) by design: the web app is
+// optimized for reading and reviewing a thing as a document.
 export function Detail(props: DetailProps) {
   // A primitive "id@version" key drives the fetch: it changes on a selection move
   // or a data reload, so the resource refetches the selected thing then. An empty
@@ -54,31 +53,23 @@ export function Detail(props: DetailProps) {
 
   return (
     <div class={styles.detail}>
-      {/* The out-of-scope notice lives here, at the Detail root, rather than
-          inside DetailBody: DetailBody remounts on every selection change (the
-          resource refetches), so a live region nested in it would be torn down
-          and recreated together with its text — which screen readers routinely
-          miss. Kept here it persists across navigation, present-and-empty until
-          a notice arrives, so inserting the text fires the role=status
-          announcement. The empty container stays in the a11y tree and collapses
-          to zero height; styling applies via :not(:empty) (Detail.module.css). */}
-      <div class={styles.outOfScope} role="status">
-        {props.outOfScope}
-      </div>
       <Show when={props.id} fallback={<div class={styles.empty}>(no selection)</div>}>
-        <Show when={thing()} fallback={<div class={styles.empty}>loading…</div>}>
-          {(t) => (
-            <DetailBody
-              thing={t()}
-              row={props.row}
-              clock={props.clock}
-              onChanged={props.onChanged}
-              onNavigate={props.onNavigate}
-            />
-          )}
-        </Show>
-        <Show when={thing.error}>
-          <div class={styles.error}>{String(thing.error)}</div>
+        {/* Gate the error BEFORE reading thing(): reading an errored resource
+            re-throws, which the root ErrorBoundary would catch and tear down the
+            whole shell. A deleted/stale id shows an inline error instead — the
+            same guard ThingRedirect uses (when={!resolved.error}). */}
+        <Show when={!thing.error} fallback={<div class={styles.error}>{String(thing.error)}</div>}>
+          <Show when={thing()} fallback={<div class={styles.empty}>loading…</div>}>
+            {(t) => (
+              <DetailBody
+                thing={t()}
+                row={props.row}
+                clock={props.clock}
+                onChanged={props.onChanged}
+                onNavigate={props.onNavigate}
+              />
+            )}
+          </Show>
         </Show>
       </Show>
     </div>
@@ -142,20 +133,17 @@ function DetailBody(props: {
       <header class={styles.header}>
         <div class={styles.titleRow}>
           {/* The dot gives the pane an at-a-glance state identity in the status
-              hue, echoing the colored status text in the state line below. */}
+              hue, echoing the colored status text in the meta line below. */}
           <span class={styles.statusDot} style={{ color: `var(--status-${t().status})` }} />
           <h1 class={styles.title}>{t().title}</h1>
         </div>
-        <div class={styles.id}>{t().id}</div>
-      </header>
-
-      <section class={styles.state}>
-        <div class={styles.stateLine}>
+        <CopyId id={t().id} />
+        <div class={styles.metaLine}>
           <For each={stateParts()}>
             {(p, i) => (
               <>
                 {i() > 0 && <span class={styles.sep}>·</span>}
-                <span class={styles.statePart}>
+                <span class={styles.metaPart}>
                   {p.label}:{" "}
                   <span style={p.cls ? { color: `var(--${p.cls})` } : undefined}>{p.value}</span>
                 </span>
@@ -163,13 +151,24 @@ function DetailBody(props: {
             )}
           </For>
         </div>
-        <Show when={provenance()}>
-          <div class={styles.provenance}>{provenance()}</div>
-        </Show>
         <Show when={t().id} keyed>
           {(id) => <StatusControl id={id} current={t().status} onChanged={props.onChanged} />}
         </Show>
-      </section>
+      </header>
+
+      <Show when={t().outcome?.trim()}>
+        <section class={styles.section}>
+          <div class={styles.sectionTitle}>Outcome</div>
+          <Markdown text={t().outcome!} />
+        </section>
+      </Show>
+
+      <Show when={t().conditions?.trim()}>
+        <section class={styles.section}>
+          <div class={styles.sectionTitle}>Verification</div>
+          <Markdown text={t().conditions!} class={styles.conditionsMarkdown} />
+        </section>
+      </Show>
 
       <section class={styles.section}>
         <div class={styles.sectionTitle}>Body</div>
@@ -178,26 +177,63 @@ function DetailBody(props: {
         </Show>
       </section>
 
-      <Show when={t().outcome?.trim() || t().conditions?.trim()}>
-        <section class={styles.section}>
-          <Show when={t().outcome?.trim()}>
-            <div class={styles.sectionTitle}>Outcome</div>
-            <div class={styles.outcome}>
-              <Markdown text={t().outcome!} class={styles.outcomeMarkdown} />
-            </div>
-          </Show>
-          <Show when={t().conditions?.trim()}>
-            <div class={styles.subTitle}>Acceptance</div>
-            <pre class={styles.text}>{t().conditions}</pre>
-          </Show>
-        </section>
-      </Show>
-
       <Edges thing={t()} prefixes={prefixes()} onNavigate={props.onNavigate} />
 
       <Comments thing={t()} clock={props.clock} />
 
       <Inherited thing={t()} prefixes={prefixes()} clock={props.clock} />
+
+      <Show when={provenance()}>
+        <footer class={styles.provenance}>
+          <div class={styles.sectionTitle}>Provenance</div>
+          <div>{provenance()}</div>
+        </footer>
+      </Show>
+    </div>
+  );
+}
+
+// CopyId renders the thing's id next to a copy button. A primary click copies the
+// raw id; an ⌥- or ⌘-click copies the /thing/<id> link instead (ctrl is left out:
+// on macOS a ctrl-click is a secondary click and never fires this handler). The
+// button label flips to a confirmation for ~1.2s, announced via an aria-live region.
+function CopyId(props: { id: string }) {
+  const [copied, setCopied] = createSignal<"id" | "link" | null>(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(timer));
+
+  async function copy(e: MouseEvent) {
+    const asLink = e.altKey || e.metaKey;
+    const text = asLink ? `${location.origin}${canonicalThingPath(props.id)}` : props.id;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(asLink ? "link" : "id");
+      clearTimeout(timer);
+      timer = setTimeout(() => setCopied(null), 1200);
+    } catch {
+      // Clipboard write can reject (denied permission, insecure context); leave
+      // the id visible and skip the confirmation rather than surfacing an error.
+    }
+  }
+
+  const feedback = () =>
+    copied() === "id" ? "copied" : copied() === "link" ? "link copied" : "";
+
+  return (
+    <div class={styles.idRow}>
+      <span class={styles.headerId}>{props.id}</span>
+      <button
+        type="button"
+        class={styles.copyId}
+        onClick={copy}
+        aria-label="Copy id to clipboard"
+        title="Copy id · ⌥/⌘-click for link"
+      >
+        copy
+      </button>
+      <span class={styles.copyFeedback} role="status" aria-live="polite">
+        {feedback()}
+      </span>
     </div>
   );
 }
@@ -247,7 +283,7 @@ function Edges(props: {
                     aria-label={`Go to ${r.title || shortId(props.prefixes, r.id) || "neighbor"}`}
                   >
                     <span class={styles.edgeTitle}>{r.title}</span>{" "}
-                    <span class={styles.id}>{shortId(props.prefixes, r.id)}</span>
+                    <span class={styles.refId}>{shortId(props.prefixes, r.id)}</span>
                   </button>
                 )}
               </For>
@@ -327,7 +363,7 @@ function Inherited(props: { thing: Thing; prefixes: Map<string, string>; clock: 
             <div class={styles.feedItem}>
               <div class={styles.byline}>
                 {inheritedLabel(e.kind, e.title)}{" "}
-                <span class={styles.id}>{shortId(props.prefixes, e.id)}</span>
+                <span class={styles.refId}>{shortId(props.prefixes, e.id)}</span>
                 <Show when={e.kind === "comment"}>
                   {" — "}
                   {byline(props.clock, e.created_by, e.session, e.created_at)}

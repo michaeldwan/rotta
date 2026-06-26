@@ -1,4 +1,4 @@
-import { For, createEffect } from "solid-js";
+import { For, createEffect, on } from "solid-js";
 import type { TreeRow } from "../forest";
 import { effective, prop, priorityGlyph, priorityToken, progressRollup, freshnessLevel, claimant } from "../forest";
 import styles from "./Tree.module.css";
@@ -10,6 +10,11 @@ interface TreeProps {
   // rail lerps each row into this span.
   freshMin: number;
   freshMax: number;
+  // firstMatchId is the id of the first lens-matched row (search/facet hit). When
+  // it changes — a new search resolves — the tree scrolls that hit into view so a
+  // match buried under contextual ancestors isn't missed. undefined when no lens
+  // is active.
+  firstMatchId: string | undefined;
   onSelect: (id: string) => void;
   onToggle: (id: string) => void;
 }
@@ -34,6 +39,21 @@ export function Tree(props: TreeProps) {
     el?.scrollIntoView({ block: "nearest" });
   });
 
+  // Scroll the first search/facet hit into view when it changes (a new search
+  // resolving), so a match that sits under collapsed/contextual ancestors becomes
+  // visible. Tracks only firstMatchId — a background poll that leaves the hit set
+  // unchanged must not yank the scroll.
+  createEffect(
+    on(
+      () => props.firstMatchId,
+      (id) => {
+        if (!listEl || !id) return;
+        const el = listEl.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+        el?.scrollIntoView({ block: "nearest" });
+      },
+    ),
+  );
+
   return (
     <div class={styles.list} ref={listEl}>
       <For each={props.rows} fallback={<div class={styles.empty}>(no things)</div>}>
@@ -46,7 +66,11 @@ export function Tree(props: TreeProps) {
           return (
             <div
               data-id={row.thing.id}
-              classList={{ [styles.row]: true, [styles.selected]: row.thing.id === props.selID }}
+              classList={{
+                [styles.row]: true,
+                [styles.selected]: row.thing.id === props.selID,
+                [styles.match]: row.isMatch,
+              }}
               onClick={() => props.onSelect(row.thing.id)}
             >
               <span

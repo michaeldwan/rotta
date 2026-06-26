@@ -31,7 +31,7 @@ aggressively, but never silently, never by age alone.
     --body '{"type":"duplicate_of"}'`.
   - Long-untouched is a prompt, not a verdict: re-ask the lens; kill only if it still can't
     answer. No staleness affordance yet — judge age off `updated_at`; old-but-alive stays.
-  - Draining comments off shipped work: promote any project-wide one — a convention,
+  - DRAIN COMMENTS off shipped work: promote any project-wide one — a convention,
     lesson, or binding decision — to its durable home (AGENTS.md, prime, a skill) via a
     ticket BEFORE pruning. The one move you can't re-derive.
   - Cancel ≠ delete. Cancel: work you won't ship, kept queryable. `things delete <id>`:
