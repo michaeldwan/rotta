@@ -1,31 +1,33 @@
-import { describe, it, expect } from "vitest";
-import { ID_RE } from "./CommandPalette";
+import { describe, expect, it } from "vitest";
+import { commandPaletteItems } from "./CommandPalette";
+import type { Thing } from "../types.gen";
 
-// ID_RE gates the palette's jump-by-id vs run-a-search fork, so its exact shape
-// matters: 16 lowercase Crockford base32 chars (0-9, a-z minus i/l/o/u).
-describe("ID_RE", () => {
-  it("matches a full 16-char Crockford id", () => {
-    expect(ID_RE.test("wdmp8zd14rgcqjhy")).toBe(true);
-    expect(ID_RE.test("0123456789abcdef")).toBe(true);
+const thing = (id: string, title: string): Thing => ({
+  id,
+  title,
+  body: "",
+  status: "planned",
+  type: "work",
+  priority: 0,
+  created_at: "2026-06-26T00:00:00.000Z",
+  updated_at: "2026-06-26T00:00:00.000Z",
+});
+
+describe("commandPaletteItems", () => {
+  it("renders results only for the current query and scope", () => {
+    const current = { q: "2w", scope: "git:github.com/michaeldwan/things" };
+    const target = thing("2wb5t0tnpyp5da20", "Prove it real");
+
+    expect(commandPaletteItems(current, { key: current, things: [target] }, false)).toEqual([target]);
+    expect(commandPaletteItems({ ...current, q: "prove" }, { key: current, things: [target] }, false)).toEqual([]);
+    expect(commandPaletteItems({ ...current, scope: "project:other" }, { key: current, things: [target] }, false)).toEqual([]);
   });
 
-  it("rejects the wrong length", () => {
-    expect(ID_RE.test("wdmp8zd14rgcqjh")).toBe(false); // 15
-    expect(ID_RE.test("wdmp8zd14rgcqjhyy")).toBe(false); // 17
-  });
+  it("clears results for blank queries and rejected searches", () => {
+    const current = { q: "2w", scope: "git:github.com/michaeldwan/things" };
+    const target = thing("2wb5t0tnpyp5da20", "Prove it real");
 
-  it("rejects the Crockford-excluded letters i/l/o/u", () => {
-    expect(ID_RE.test("ilou567890abcdef")).toBe(false);
-  });
-
-  it("rejects an ordinary search word and an empty string", () => {
-    expect(ID_RE.test("plan")).toBe(false);
-    expect(ID_RE.test("review the backlog")).toBe(false);
-    expect(ID_RE.test("")).toBe(false);
-  });
-
-  it("is case-sensitive — the palette lowercases input before testing", () => {
-    expect(ID_RE.test("WDMP8ZD14RGCQJHY")).toBe(false);
-    expect(ID_RE.test("WDMP8ZD14RGCQJHY".toLowerCase())).toBe(true);
+    expect(commandPaletteItems(null, { key: current, things: [target] }, false)).toEqual([]);
+    expect(commandPaletteItems(current, { key: current, things: [target] }, true)).toEqual([]);
   });
 });

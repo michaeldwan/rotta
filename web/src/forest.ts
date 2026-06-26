@@ -323,28 +323,40 @@ export interface FacetVocab {
   values: string[];
 }
 
-// NON_FACET_PROPS are property keys that are NOT user facets, so they never
-// become filter chips. "scope" is the path/selector. The rest are the
-// auto-stamped provenance keys every `things new` writes (internal/provenance
-// Detect: cwd, git_dir, worktree, git_remote, agent) — environment metadata, not
-// something to filter the queue by. The old server-declared facets list never
-// surfaced these; excluding them here keeps the client derivation faithful to it.
-// If provenance.Detect gains a key, add it here.
-const NON_FACET_PROPS = new Set(["scope", "cwd", "git_dir", "worktree", "git_remote", "agent"]);
+// normalizeFacetKeys turns the declared facet list from /api/meta into the set
+// both vocabulary derivation and URL-lens filtering use.
+function normalizeFacetKeys(keys: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const key of keys) {
+    if (key !== "") out.add(key);
+  }
+  return out;
+}
 
-// deriveFacetVocab builds the facet-chip vocabulary from the loaded forest,
-// replacing the removed /api/meta facets field. It walks every thing's property
-// bag and, per key (excluding NON_FACET_PROPS), collects the distinct string
-// values (single strings and the string members of array-valued props — the same
-// shapes propValues filters on). Keys and values sort so the chip rows are stable
-// across reloads.
-export function deriveFacetVocab(forest: Forest): FacetVocab[] {
+// pickDeclaredFacets keeps only selections for keys the server declared as
+// facets. parseLenses still accepts any f.<key> param so old/shared URLs parse,
+// but undeclared keys don't become invisible constraints on the tree.
+export function pickDeclaredFacets(facets: Record<string, string[]>, declaredKeys: Iterable<string>): Record<string, string[]> {
+  const declared = normalizeFacetKeys(declaredKeys);
+  const out: Record<string, string[]> = {};
+  for (const key of Object.keys(facets).sort()) {
+    if (declared.has(key)) out[key] = facets[key];
+  }
+  return out;
+}
+
+// deriveFacetVocab builds the facet-chip vocabulary from the loaded forest and
+// the server-declared facet keys. It collects distinct string values for those
+// keys only (single strings and string members of array-valued props — the same
+// shapes propValues filters on). Keys follow the declared facet set, and values
+// sort so chip rows are stable across reloads.
+export function deriveFacetVocab(forest: Forest, declaredKeys: Iterable<string>): FacetVocab[] {
+  const declared = normalizeFacetKeys(declaredKeys);
   const byKey = new Map<string, Set<string>>();
   walkForest(forest, (thing) => {
     const props = thing.properties as Record<string, unknown> | undefined;
     if (!props) return;
-    for (const key in props) {
-      if (NON_FACET_PROPS.has(key)) continue;
+    for (const key of declared) {
       const values = propValues(thing, key);
       if (values.length === 0) continue;
       let set = byKey.get(key);
@@ -375,10 +387,10 @@ export function deriveSubtypes(forest: Forest): string[] {
 // an excluded letter) can't be an id, so it skips the id-prefix scan entirely.
 export const ID_FRAGMENT_RE = /^[0-9a-hjkmnp-tv-z]+$/;
 
-// ID_FRAGMENT_MIN is the shortest query treated as an id prefix. A floor keeps a
-// 1-3 char base32-valid word (e.g. "web") from coincidentally id-matching rows;
-// a real pasted id or prefix is far longer, so this costs nothing in practice.
-const ID_FRAGMENT_MIN = 4;
+// ID_FRAGMENT_MIN is the shortest query treated as an id prefix. Two characters
+// is enough to jump by a visible prefix while keeping one-letter text searches
+// from coincidentally id-matching rows.
+const ID_FRAGMENT_MIN = 2;
 
 // idPrefixMatches returns the ids of forest things whose id begins with the
 // query (lowercased), when the query looks like an id fragment of at least

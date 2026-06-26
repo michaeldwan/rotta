@@ -12,6 +12,7 @@ import {
   deriveFacetVocab,
   deriveSubtypes,
   nextCursorIndex,
+  pickDeclaredFacets,
   type FlattenOptions,
 } from "./forest";
 
@@ -364,10 +365,14 @@ describe("idPrefixMatches", () => {
     expect(idPrefixMatches(forest, "je9v 430h").size).toBe(0);
   });
 
+  it("matches a two-character id prefix", () => {
+    expect([...idPrefixMatches(forest, "je")].sort()).toEqual(["je9v430hxk2sv1fs", "je9v999900000000"]);
+  });
+
   it("ignores a too-short fragment to avoid coincidental matches", () => {
     // Below ID_FRAGMENT_MIN a base32-valid word would id-match by accident; the
     // floor keeps short queries as pure text.
-    expect(idPrefixMatches(forest, "je").size).toBe(0);
+    expect(idPrefixMatches(forest, "j").size).toBe(0);
   });
 });
 
@@ -379,23 +384,39 @@ describe("deriveFacetVocab / deriveSubtypes", () => {
         title: "Plan",
         status: "active",
         subtype: "plan",
-        // The auto-stamped provenance keys ride alongside the real facet — they
-        // must not become chips.
-        properties: { area: "web", cwd: "/x", git_remote: "git@h:r.git", agent: "claude-code", worktree: "/x", git_dir: "/x/.git" },
+        properties: {
+          area: "web",
+          created_by: "md",
+          session: "abc",
+          found_during: "review",
+          junk: "noise",
+          subtype: "property-plan",
+        },
       }),
       [
         node(thing({ id: "a", title: "a", subtype: "issue", properties: { area: "db", tags: ["api", "ui"] } })),
-        node(thing({ id: "b", title: "b", subtype: "issue", properties: { area: "web" } })),
+        node(thing({ id: "b", title: "b", subtype: "issue", properties: { area: "web", created_by: "agent" } })),
         node(thing({ id: "c", title: "c", properties: { scope: "project:x" } })),
       ],
     ),
   ];
 
-  it("collects distinct facet values per key, sorted — scope and provenance keys excluded", () => {
-    expect(deriveFacetVocab(forest)).toEqual([
+  it("collects distinct values only for declared facet keys", () => {
+    expect(deriveFacetVocab(forest, ["area", "tags"])).toEqual([
       { key: "area", values: ["db", "web"] },
       { key: "tags", values: ["api", "ui"] },
     ]);
+  });
+
+  it("ignores incidental properties and property-level subtype when undeclared", () => {
+    expect(deriveFacetVocab(forest, ["area"])).toEqual([
+      { key: "area", values: ["db", "web"] },
+    ]);
+  });
+
+  it("renders and filters a declared multi-value facet", () => {
+    expect(deriveFacetVocab(forest, ["tags"])).toEqual([{ key: "tags", values: ["api", "ui"] }]);
+    expect(ids(forest, { ...noFilter, facets: pickDeclaredFacets({ tags: ["ui"] }, ["tags"]) })).toEqual(["p", "a"]);
   });
 
   it("collects distinct non-empty subtypes, sorted", () => {
@@ -403,8 +424,25 @@ describe("deriveFacetVocab / deriveSubtypes", () => {
   });
 
   it("returns empty vocabularies for an empty forest", () => {
-    expect(deriveFacetVocab([])).toEqual([]);
+    expect(deriveFacetVocab([], ["area"])).toEqual([]);
     expect(deriveSubtypes([])).toEqual([]);
+  });
+});
+
+describe("pickDeclaredFacets", () => {
+  it("passes only declared facet selections into flattenForest", () => {
+    const forest: Forest = [
+      node(thing({ id: "p", title: "Plan", status: "active" }), [
+        node(thing({ id: "web", title: "web leaf", properties: { area: "web", junk: "hide-me" } })),
+        node(thing({ id: "db", title: "db leaf", properties: { area: "db", junk: "hide-me" } })),
+      ]),
+    ];
+
+    expect(ids(forest, { ...noFilter, facets: pickDeclaredFacets({ junk: ["hide-me"] }, ["area"]) })).toEqual(["p", "web", "db"]);
+    expect(ids(forest, { ...noFilter, facets: pickDeclaredFacets({ area: ["web"], junk: ["hide-me"] }, ["area"]) })).toEqual([
+      "p",
+      "web",
+    ]);
   });
 });
 

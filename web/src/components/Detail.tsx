@@ -37,8 +37,9 @@ interface DetailProps {
 }
 
 // Detail is the right pane: a document view atop the composed detail from
-// GET /api/things/{id}. The section order is title + high-level meta, outcome,
-// verification, body, edges, comments, inherited context, then provenance last.
+// GET /api/things/{id}. The section order is title + high-level meta/freshness,
+// outcome, verification, body, edges, comments, inherited context, then
+// provenance last.
 // This diverges from the TUI (internal/tui/detail.go) by design: the web app is
 // optimized for reading and reviewing a thing as a document.
 export function Detail(props: DetailProps) {
@@ -103,12 +104,18 @@ function DetailBody(props: {
   });
 
   // Re-read on the redraw clock so relative times advance (props.clock is the tick).
-  const provenance = createMemo(() => {
+  const freshness = createMemo(() => {
     void props.clock;
     const parts: string[] = [];
     if (t().created_at) parts.push(`created  ${formatTime(t().created_at)}`);
     if (t().updated_at) parts.push(`updated  ${formatTime(t().updated_at)}`);
-    if (t().updated_by) parts.push(`by  ${t().updated_by}`);
+    return parts.join("  ·  ");
+  });
+
+  const provenance = createMemo(() => {
+    const parts: string[] = [];
+    if (t().created_by) parts.push(`created by  ${t().created_by}`);
+    if (t().updated_by) parts.push(`updated by  ${t().updated_by}`);
     return parts.join("  ·  ");
   });
 
@@ -151,6 +158,9 @@ function DetailBody(props: {
             )}
           </For>
         </div>
+        <Show when={freshness()}>
+          <div class={styles.freshnessLine}>{freshness()}</div>
+        </Show>
         <Show when={t().id} keyed>
           {(id) => <StatusControl id={id} current={t().status} onChanged={props.onChanged} />}
         </Show>

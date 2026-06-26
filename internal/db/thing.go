@@ -141,10 +141,11 @@ type ListParams struct {
 	// column (a thing matches if its scopes array contains any listed
 	// value). Empty means no project filter — the all-projects view.
 	Scope []string `json:"-"`
-	// Search is a free-text query. Parsed from the filter JSON in the CLI
-	// (like Scope). Split on whitespace; a thing matches when ANY term is a
-	// case-insensitive substring of its title/body/outcome/conditions or any
-	// non-deleted comment's title/body. Empty means no search predicate.
+	// Search is a query parsed from the filter JSON in the CLI (like Scope).
+	// Split on whitespace; a thing matches when ANY term is a case-insensitive
+	// substring of its title/body/outcome/conditions or any non-deleted
+	// comment's title/body. ID-looking terms of at least IDSearchPrefixMin chars
+	// also match thing IDs by prefix only. Empty means no search predicate.
 	Search string `json:"-"`
 }
 
@@ -476,6 +477,34 @@ func searchMatchSQL(tbl string) string {
 // term; the caller appends the term this many times.
 const searchTermArgs = 6
 
+// IDSearchPrefixMin is the shortest Search term treated as an ID prefix. It
+// mirrors the web client's idPrefixMatches floor: two chars is enough for quick
+// jump while keeping one-letter text searches from matching IDs by accident.
+const IDSearchPrefixMin = 2
+
+// IDSearchPrefix returns the normalized prefix for an ID-prefix search term.
+// It is intentionally stricter than text search: IDs are matched by prefix
+// only, and only for terms made entirely of the generated ID alphabet.
+func IDSearchPrefix(term string) (string, bool) {
+	term = strings.ToLower(strings.TrimSpace(term))
+	if len(term) < IDSearchPrefixMin {
+		return "", false
+	}
+	for _, r := range term {
+		switch {
+		case r >= '0' && r <= '9':
+		case r >= 'a' && r <= 'h':
+		case r >= 'j' && r <= 'k':
+		case r >= 'm' && r <= 'n':
+		case r >= 'p' && r <= 't':
+		case r >= 'v' && r <= 'z':
+		default:
+			return "", false
+		}
+	}
+	return term, true
+}
+
 // ListThings returns things matching the given filters. Defaults to the live
 // (non-terminal) set — everything still in flight, excluding done/canceled.
 func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
@@ -506,8 +535,14 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	}
 
 	searchTerms := strings.Fields(p.Search)
+	idPrefixTerms := make(map[string]string, len(searchTerms))
+	for _, term := range searchTerms {
+		if prefix, ok := IDSearchPrefix(term); ok {
+			idPrefixTerms[term] = prefix
+		}
+	}
 	statusPlaceholders := make([]string, len(p.Status))
-	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties) + len(p.Scope) + searchTermArgs*len(searchTerms)
+	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties) + len(p.Scope) + searchTermArgs*len(searchTerms) + len(idPrefixTerms)
 	for _, vals := range p.Properties {
 		argCap += len(vals)
 	}
@@ -557,18 +592,24 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	if len(searchTerms) > 0 {
 		// OR across terms (recall over precision): a thing matches if any term
 		// is an ASCII case-insensitive substring of its own prose or any
-		// non-deleted comment's prose. The whole block ANDs with the rest of
-		// the filter. searchMatchSQL owns the per-term predicate and its
-		// positional-arg contract.
+		// non-deleted comment's prose. ID-looking terms also match thing IDs by
+		// prefix only. The whole block ANDs with the rest of the filter.
+		// searchMatchSQL owns the per-term predicate and positional args.
 		q.WriteString(" AND (")
 		for i, term := range searchTerms {
 			if i > 0 {
 				q.WriteString(" OR ")
 			}
+			q.WriteString("(")
 			q.WriteString(searchMatchSQL("things_live"))
 			for range searchTermArgs {
 				args = append(args, term)
 			}
+			if prefix, ok := idPrefixTerms[term]; ok {
+				q.WriteString(" OR lower(things_live.id) LIKE ?")
+				args = append(args, prefix+"%")
+			}
+			q.WriteString(")")
 		}
 		q.WriteString(")")
 	}

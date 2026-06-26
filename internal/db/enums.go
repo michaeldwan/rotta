@@ -8,6 +8,9 @@ package db
 // ValidStatuses returns the canonical status enum in lifecycle order.
 func ValidStatuses() []string { return enumStrings(validStatuses) }
 
+// AllStatuses returns the canonical status enum as typed values.
+func AllStatuses() []Status { return append([]Status(nil), validStatuses...) }
+
 // LiveStatuses returns the non-terminal status subset.
 func LiveStatuses() []string { return enumStrings(liveStatuses) }
 

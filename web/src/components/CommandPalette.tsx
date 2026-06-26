@@ -5,25 +5,10 @@ import { effective } from "../forest";
 import { Overlay } from "./Overlay";
 import styles from "./CommandPalette.module.css";
 
-// ID_RE is the canonical id shape: 16 lowercase Crockford base32 chars (the
-// alphabet is 0-9 plus a-z minus i/l/o/u — internal/id/id.go). A pasted id
-// matches; a plain search word does not, so the palette can offer a jump-by-id
-// action without false-firing on ordinary text. Exported for the unit test that
-// pins this gate (it forks the palette's jump-vs-search behavior).
-export const ID_RE = /^[0-9a-hjkmnp-tv-z]{16}$/;
-
-// PaletteItem is one selectable row: either the jump-by-id action or a search
-// result. Both resolve to a thing id the palette navigates to.
-type PaletteItem = { kind: "id"; id: string } | { kind: "thing"; thing: Thing };
-
-function itemId(item: PaletteItem): string {
-  return item.kind === "id" ? item.id : item.thing.id;
-}
-
-// CommandPalette is the Cmd-K overlay: type an id to jump straight to a thing, or
-// type text to run a full-text search (the same /api/search the box uses) and
-// jump to a hit. It searches across all scopes — it's a global finder — and
-// hands the chosen id back to App, which routes through the canonical
+// CommandPalette is the Cmd-K overlay: type text, an id, or an id prefix to run
+// /api/search in the current scope, then jump to a hit. /api/search does
+// substring text matching over prose/comments and prefix-only matching over ids.
+// It hands the chosen id back to App, which routes through the canonical
 // /thing/<id> entry so the scope resolves wherever the thing lives.
 // LISTBOX_ID / optionId tie the combobox input to its listbox and active option
 // for assistive tech (aria-controls / aria-activedescendant). The option ids must
@@ -31,38 +16,45 @@ function itemId(item: PaletteItem): string {
 const LISTBOX_ID = "cmdk-results";
 const optionId = (i: number) => `cmdk-opt-${i}`;
 
-export function CommandPalette(props: { onClose: () => void; onJump: (id: string) => void }) {
+interface SearchKey {
+  q: string;
+  scope: string;
+}
+
+interface SearchResult {
+  key: SearchKey;
+  things: Thing[];
+}
+
+function sameSearchKey(a: SearchKey | null, b: SearchKey | undefined): boolean {
+  return a != null && b != null && a.q === b.q && a.scope === b.scope;
+}
+
+export function commandPaletteItems(key: SearchKey | null, result: SearchResult | undefined, errored: boolean): Thing[] {
+  if (errored || !sameSearchKey(key, result?.key)) return [];
+  return result?.things ?? [];
+}
+
+export function CommandPalette(props: { scope: string; onClose: () => void; onJump: (id: string) => void }) {
   const [query, setQuery] = createSignal("");
   const [selected, setSelected] = createSignal(0);
   let inputEl: HTMLInputElement | undefined;
   let listEl: HTMLUListElement | undefined;
 
   onMount(() => inputEl?.focus());
+  const trimmedQuery = createMemo(() => query().trim());
 
-  // Search across all scopes (scope ""): the palette is a global jump, not bound
-  // to the current list's scope. Gated on a non-empty query so a blank palette
+  // Search the current list scope. Gated on a non-empty query so a blank palette
   // doesn't fetch.
+  const searchKey = createMemo<SearchKey | null>(() => (trimmedQuery() ? { q: trimmedQuery(), scope: props.scope } : null));
   const [hits] = createResource(
-    () => query().trim() || null,
-    (q) => fetchSearch(q, ""),
+    searchKey,
+    async (key): Promise<SearchResult> => ({ key, things: await fetchSearch(key.q, key.scope) }),
   );
 
-  // idCandidate is the trimmed input when it's a full id, else null — drives the
-  // top jump-by-id row.
-  const idCandidate = createMemo<string | null>(() => {
-    const t = query().trim().toLowerCase();
-    return ID_RE.test(t) ? t : null;
-  });
-
-  const items = createMemo<PaletteItem[]>(() => {
-    const out: PaletteItem[] = [];
-    const id = idCandidate();
-    if (id) out.push({ kind: "id", id });
-    // A rejected search re-throws when read; fall back to no results rather than
-    // crashing the overlay (there's no ErrorBoundary above it).
-    for (const thing of (hits.error ? [] : hits()) ?? []) out.push({ kind: "thing", thing });
-    return out;
-  });
+  // A rejected search re-throws when read; fall back to no results rather than
+  // crashing the overlay (there's no ErrorBoundary above it).
+  const items = createMemo<Thing[]>(() => commandPaletteItems(searchKey(), hits.error ? undefined : hits(), Boolean(hits.error)));
 
   // Keep the highlight in range as the result set changes (a new query usually
   // shrinks or grows the list); snap back to the top.
@@ -84,8 +76,8 @@ export function CommandPalette(props: { onClose: () => void; onJump: (id: string
     listEl.querySelector<HTMLElement>(`#${optionId(i)}`)?.scrollIntoView({ block: "nearest" });
   });
 
-  function activate(item: PaletteItem) {
-    props.onJump(itemId(item));
+  function activate(item: Thing) {
+    props.onJump(item.id);
     props.onClose();
   }
 
@@ -143,22 +135,13 @@ export function CommandPalette(props: { onClose: () => void; onJump: (id: string
                 onMouseEnter={() => setSelected(i())}
                 onClick={() => activate(item)}
               >
-                {item.kind === "thing" ? (
-                  <>
-                    <span class={styles.title}>{item.thing.title}</span>
-                    <span class={styles.meta}>{effective(item.thing)}</span>
-                    <span class={styles.rowId}>{item.thing.id}</span>
-                  </>
-                ) : (
-                  <>
-                    <span class={styles.jump}>→ open</span>
-                    <span class={styles.rowId}>{item.id}</span>
-                  </>
-                )}
+                <span class={styles.title}>{item.title}</span>
+                <span class={styles.meta}>{effective(item)}</span>
+                <span class={styles.rowId}>{item.id}</span>
               </li>
             )}
           </For>
-          <Show when={query().trim() && items().length === 0 && !hits.loading}>
+          <Show when={trimmedQuery() && items().length === 0 && !hits.loading}>
             {/* role=presentation: this is a status line, not a selectable option,
                 so it must not count as a listbox child for assistive tech. */}
             <li role="presentation" class={styles.empty}>no matches</li>

@@ -82,6 +82,7 @@
 .headerId,
 .refId,
 .metaLine,
+.freshnessLine,
 .provenance,
 .byline {
   font-family: var(--font-mono);
@@ -138,6 +139,12 @@
 
 .metaPart span {
   color: var(--fg);
+}
+
+.freshnessLine {
+  margin-top: var(--sp-1);
+  color: var(--fg-dim);
+  font-size: 11px;
 }
 
 .sep {

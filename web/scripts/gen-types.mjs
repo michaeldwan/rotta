@@ -81,13 +81,15 @@ export interface ApiError {
 }
 
 /** GET /api/meta payload — the vocabularies the UI controls read, sourced from
- * db.ValidStatuses / db.TerminalStatuses / db.DistinctScopes (web/handlers.go
- * handleMeta). scopes is the project list the scope selector offers. Facet
- * filter-chip vocabulary is derived client-side from the loaded forest. */
+ * db.ValidStatuses / db.TerminalStatuses / db.DistinctScopes / db.ListFacets
+ * (web/handlers.go handleMeta). scopes is the project list the scope selector
+ * offers; facets are the declared property keys the dashboard can expose as
+ * filter controls. */
 export interface Meta {
   statuses: string[];
   terminal: string[];
   scopes: string[];
+  facets: string[];
 }
 
 /** POST /api/things/{id}/status body. from is the observed status the

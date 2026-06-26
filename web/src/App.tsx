@@ -2,7 +2,16 @@ import { createSignal, createMemo, createEffect, createResource, on, onMount, on
 import { Router, Route, Navigate, useParams, useSearchParams, useNavigate, type RouteSectionProps } from "@solidjs/router";
 import type { Forest } from "./types.gen";
 import { fetchForest, fetchVersion, fetchMeta, fetchThingScope, fetchSearch } from "./api";
-import { flattenForest, ancestorIds, idPrefixMatches, deriveFacetVocab, deriveSubtypes, nextCursorIndex, type TreeRow } from "./forest";
+import {
+  flattenForest,
+  ancestorIds,
+  idPrefixMatches,
+  deriveFacetVocab,
+  deriveSubtypes,
+  nextCursorIndex,
+  pickDeclaredFacets,
+  type TreeRow,
+} from "./forest";
 import type { FlattenResult } from "./forest";
 import { scopePath, thingPath, canonicalThingPath, lensQuery, parseLenses, allParam, facetParam, Param, type Lenses } from "./route";
 import { Tree } from "./components/Tree";
@@ -172,6 +181,8 @@ function Shell(props: RouteSectionProps) {
   // The last applied watermark, exposed reactively so the detail pane refetches
   // the selected thing when the data changes (not only when the selection moves).
   const [dataVersion, setDataVersion] = createSignal(0);
+  const declaredFacetKeys = createMemo<string[]>(() => metaData()?.facets ?? []);
+  const activeFacets = createMemo(() => pickDeclaredFacets(lenses().facets, declaredFacetKeys()));
 
   const flat = createMemo<FlattenResult>(() =>
     flattenForest(currentForest(), {
@@ -180,16 +191,16 @@ function Shell(props: RouteSectionProps) {
       searchIds: searchIds(),
       status: lenses().status,
       subtype: lenses().subtype,
-      facets: lenses().facets,
+      facets: activeFacets(),
     }),
   );
   const rows = createMemo<TreeRow[]>(() => flat().rows);
   // firstMatchId is the first lens-matched row's id (search/facet hit), threaded
   // to the tree so it scrolls that hit into view when a new search resolves.
   const firstMatchId = createMemo<string | undefined>(() => rows().find((r) => r.isMatch)?.thing.id);
-  // Client-derived chip vocabularies (the /api/meta facets field was removed): the
-  // distinct facet values and subtypes present on the loaded forest.
-  const facetVocab = createMemo(() => deriveFacetVocab(currentForest()));
+  // Client-derived chip vocabularies: declared facet keys come from /api/meta,
+  // while distinct facet values and subtypes come from the loaded forest.
+  const facetVocab = createMemo(() => deriveFacetVocab(currentForest(), declaredFacetKeys()));
   const subtypeVocab = createMemo(() => deriveSubtypes(currentForest()));
 
   // selectedRow is the focused thing's visible tree row, looked up by the URL's
@@ -593,16 +604,15 @@ function Shell(props: RouteSectionProps) {
         {/* subtype is a locked-vocab lens like status; its chip vocabulary is
             derived client-side from the distinct subtypes on the loaded forest. */}
         <ChipGroup label="subtype" values={subtypeVocab()} selected={lenses().subtype} onToggle={toggleSubtype} />
-        {/* One group per facet. The /api/meta facets field was removed, so the
-            vocabulary is derived client-side from the loaded forest (deriveFacetVocab:
-            distinct property values present anywhere in the forest — every node,
-            regardless of filter/expand; scope and provenance keys excluded). */}
+        {/* One group per declared facet. /api/meta owns the keys; deriveFacetVocab
+            derives values present anywhere in the forest — every node, regardless
+            of filter/expand. */}
         <For each={facetVocab()}>
           {(facet) => (
             <ChipGroup
               label={facet.key}
               values={facet.values}
-              selected={lenses().facets[facet.key] ?? []}
+              selected={activeFacets()[facet.key] ?? []}
               onToggle={(value) => toggleFacet(facet.key, value)}
             />
           )}
@@ -641,7 +651,7 @@ function Shell(props: RouteSectionProps) {
         <HelpOverlay onClose={() => setShowHelp(false)} />
       </Show>
       <Show when={showPalette()}>
-        <CommandPalette onClose={() => setShowPalette(false)} onJump={jumpById} />
+        <CommandPalette scope={scope()} onClose={() => setShowPalette(false)} onJump={jumpById} />
       </Show>
       {/* The matched leaf route renders here. The list routes render nothing
           (their state is read from the URL above); /thing/<id> renders

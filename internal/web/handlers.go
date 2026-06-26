@@ -1,14 +1,17 @@
 package web
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/thingserr"
 	"github.com/michaeldwan/things/internal/view"
+	"zombiezen.com/go/sqlite"
 )
 
 // handleThingScope resolves the scope the canonical /thing/<id> entry redirects
@@ -88,7 +91,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.database.Put(conn)
 
-	q := r.URL.Query().Get("q")
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		writeJSON(w, http.StatusOK, []db.Thing{})
 		return
@@ -98,10 +101,21 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if scope := r.URL.Query().Get("scope"); scope != "" && scope != "all" {
 		scopes = []string{scope}
 	}
-	things, err := db.ListThings(conn, db.ListParams{Search: q, Scope: scopes})
+	things, err := db.ListThings(conn, db.ListParams{
+		Status: db.AllStatuses(),
+		Search: q,
+	})
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if len(scopes) > 0 {
+		visibleIDs, err := scopedForestIDs(conn, scopes)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		things = filterThingsByID(things, visibleIDs)
 	}
 	// db.ListThings returns a nil slice on no matches, which writeJSON would render
 	// as `null`. Normalize to an empty slice so the no-match path emits `[]`,
@@ -109,7 +123,87 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if things == nil {
 		things = []db.Thing{}
 	}
+	rankSearchResults(things, q)
 	writeJSON(w, http.StatusOK, things)
+}
+
+func rankSearchResults(things []db.Thing, q string) {
+	q = strings.ToLower(strings.TrimSpace(q))
+	if q == "" {
+		return
+	}
+	terms := strings.Fields(q)
+	ranks := make(map[string]int, len(things))
+	for _, thing := range things {
+		ranks[thing.ID] = searchRank(thing, q, terms)
+	}
+	slices.SortStableFunc(things, func(a, b db.Thing) int {
+		return cmp.Compare(ranks[a.ID], ranks[b.ID])
+	})
+}
+
+func searchRank(t db.Thing, q string, terms []string) int {
+	id := strings.ToLower(t.ID)
+	if id == q {
+		return 0
+	}
+	if prefix, ok := db.IDSearchPrefix(q); ok && strings.HasPrefix(id, prefix) {
+		return 1
+	}
+	title := strings.ToLower(t.Title)
+	if strings.Contains(title, q) {
+		return 2
+	}
+	if containsAllTerms(title, terms) {
+		return 3
+	}
+	ownText := strings.ToLower(strings.Join([]string{t.Body, t.Outcome, t.Conditions}, "\n"))
+	if strings.Contains(ownText, q) {
+		return 4
+	}
+	if containsAllTerms(ownText, terms) {
+		return 5
+	}
+	return 6
+}
+
+func containsAllTerms(s string, terms []string) bool {
+	if len(terms) == 0 {
+		return false
+	}
+	for _, term := range terms {
+		if !strings.Contains(s, term) {
+			return false
+		}
+	}
+	return true
+}
+
+func scopedForestIDs(conn *sqlite.Conn, scopes []string) (map[string]bool, error) {
+	forest, err := view.Forest(conn, scopes)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]bool)
+	var walk func(nodes []*view.ForestNode)
+	walk = func(nodes []*view.ForestNode) {
+		for _, node := range nodes {
+			ids[node.Thing.ID] = true
+			walk(node.Children)
+		}
+	}
+	walk(forest)
+	return ids, nil
+}
+
+func filterThingsByID(things []db.Thing, ids map[string]bool) []db.Thing {
+	out := things[:0]
+	for _, thing := range things {
+		if ids[thing.ID] {
+			out = append(out, thing)
+		}
+	}
+	return out
 }
 
 func (s *Server) handleThing(w http.ResponseWriter, r *http.Request) {
@@ -204,9 +298,9 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 // handleMeta serves the vocabularies the UI's controls need, sourced from the db
 // at request time so the front-end never hardcodes a curated subset: statuses is
 // the full lifecycle list (db.ValidStatuses), terminal is the subset whose write
-// requires a message (db.TerminalStatuses), and scopes is the set of project
-// values the scope selector offers (db.DistinctScopes). Facet filter-chip
-// vocabulary is derived client-side from the loaded forest, not served here.
+// requires a message (db.TerminalStatuses), scopes is the set of project values
+// the scope selector offers (db.DistinctScopes), and facets is the declared
+// property-facet boundary the dashboard can render controls for (db.ListFacets).
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.database.Conn(r.Context())
 	if err != nil {
@@ -220,11 +314,21 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	facets, err := db.ListFacets(conn)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	facetKeys := make([]string, 0, len(facets))
+	for _, f := range facets {
+		facetKeys = append(facetKeys, f.Key)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"statuses": db.ValidStatuses(),
 		"terminal": db.TerminalStatuses(),
 		"scopes":   scopes,
+		"facets":   facetKeys,
 	})
 }
 
