@@ -1,0 +1,20 @@
+{
+  "name": "things-evals",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "eval": "vitest run --config vitest.eval.config.ts --reporter=vitest-evals/reporter --reporter=json --outputFile.json=eval-results/latest.json",
+    "eval:report": "vitest-evals serve eval-results/latest.json",
+    "test": "vitest run --config vitest.config.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@mariozechner/pi-agent-core": "^0.73.1",
+    "@mariozechner/pi-ai": "^0.73.1",
+    "@types/node": "^24.10.1",
+    "@vitest-evals/harness-pi-ai": "^0.14.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.16",
+    "vitest-evals": "^0.14.0"
+  }
+}

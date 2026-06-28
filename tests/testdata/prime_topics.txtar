@@ -57,7 +57,7 @@ stdout 'BOUNCE'
 
 things prime triage
 stdout 'TRIAGE'
-stdout 'DRAIN COMMENTS'
+stdout 'DRAIN COMMENTS off shipped work'
 
 things prime start-project
 stdout 'START-PROJECT'

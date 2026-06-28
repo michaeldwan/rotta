@@ -68,4 +68,6 @@ what else to update).
 
 We build `things` and use it here, so every session is also an eval. When the tool causes friction, or you reach for something that isn't there, file it directly in `things` (`subtype=issue` for friction, `subtype=idea` for a want) — one call, and triage drains it. Fix the tool, don't codify a workaround.
 
+Never use harness memory (Claude Code memory, agent rules files, per-session notes) to patch a `things` shortcoming — a process correction, a "remember to do X when the tool does Y," a behavior the prime or a skill should have enforced. Harness memory is siloed to one machine and one harness; a fix parked there silently fails on every other machine and every other agent, and it hides the defect from the one place that reaches everyone. If the tool or a skill behaved wrong, fix it in the tool/skill (e.g. `prime`, the bundled skills) or file it in `things`. Memory is only for genuine user facts, not tool behavior.
+
 `docs/JOURNAL.md` is the frozen bootstrap log — the historical record of building `things` with `things`. Read it for the design story; don't append to it.

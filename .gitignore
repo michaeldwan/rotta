@@ -47,8 +47,14 @@ web/src/types.gen.ts
 .DS_Store
 Thumbs.db
 
+# Old eval harness run artifacts. Local only.
+eval/runs/
+
 # Session transcripts (local only)
 session-*.md
 
 # desloppify local state (not committed)
 .desloppify/
+
+# vitest-evals report artifacts
+evals/eval-results/
