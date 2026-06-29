@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  MISE_EXPERIMENTAL: "1"
+
 jobs:
   ci:
     name: CI
