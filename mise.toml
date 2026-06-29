@@ -3,6 +3,9 @@ go = "1.26"
 node = "24"
 bun = "latest"
 
+[settings]
+unix_default_inline_shell_args = "bash -o pipefail -c"
+
 # mise deps auto-installs package dependencies before tasks run. We declare
 # per-directory providers because the project has package.json files in
 # subdirectories instead of at the repo root.
