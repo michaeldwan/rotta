@@ -292,13 +292,12 @@ func (p *TreePanel) rebuild() {
 	// Siblings (and roots) arrive in view.Forest's canonical subtree-max order;
 	// the TUI renders that order rather than re-sorting.
 	for _, n := range p.forest {
-		// The default done/canceled filter applies to forest roots only: a
-		// terminal root (and its whole subtree) is hidden unless showAll is on or
-		// a find query is active. A shown root renders its entire subtree
-		// regardless of child status. rootHidden is computed once here and
-		// threaded down so descendants never consult their own status.
-		rootHidden := !p.showAll && p.query == "" && hiddenStatus(n.Thing)
-		p.appendNode(n, 0, rootHidden, visible)
+		// The default done/canceled filter hides any terminal node (and its whole
+		// subtree) unless showAll is on or a find query is active — applied at
+		// every level, not just roots, so a done child under an active parent is
+		// hidden too. hidden is recomputed per node as the recursion descends.
+		hidden := !p.showAll && p.query == "" && hiddenStatus(n.Thing)
+		p.appendNode(n, 0, hidden, visible)
 	}
 	p.computeFreshnessSpan()
 }
@@ -350,16 +349,16 @@ func (p *TreePanel) computeVisibleMap(nodes []*view.ForestNode) map[*view.Forest
 // is expanded, but only expanded nodes' rows are appended. Counting folds into
 // this single traversal so the rollup costs nothing beyond building the rows.
 //
-// Filtering: rootHidden is decided once at the forest root (terminal status +
-// no showAll + no query) and threaded down unchanged. When it's set, the whole
-// subtree is suppressed; otherwise only the find query gates rows. The rollup
-// counts every child_of descendant regardless of the filter, so "N/M done" is
-// unaffected by what's hidden.
-func (p *TreePanel) appendNode(n *view.ForestNode, depth int, rootHidden bool, visibleMap map[*view.ForestNode]bool) (done, total int, lastTouchedMS int64) {
+// Filtering: hidden is the terminal-status gate (terminal status + no showAll +
+// no query) recomputed per node — a terminal node anywhere, root or nested under
+// an active parent, is hidden along with its whole subtree. Otherwise only the
+// find query gates rows. The rollup counts every child_of descendant regardless
+// of the filter, so "N/M done" is unaffected by what's hidden.
+func (p *TreePanel) appendNode(n *view.ForestNode, depth int, hidden bool, visibleMap map[*view.ForestNode]bool) (done, total int, lastTouchedMS int64) {
 	hasChildren := len(n.Children) > 0
 	expanded := hasChildren && !p.collapsed[n.Thing.ID]
 	// A nil visibleMap means no active query: every node is visible.
-	visible := !rootHidden && (visibleMap == nil || visibleMap[n])
+	visible := !hidden && (visibleMap == nil || visibleMap[n])
 	lastTouchedMS = touchedMS(n.Thing)
 
 	rowIdx := -1
@@ -386,7 +385,11 @@ func (p *TreePanel) appendNode(n *view.ForestNode, depth int, rootHidden bool, v
 		var cDone, cTotal int
 		var cTouched int64
 		if emitChildren {
-			cDone, cTotal, cTouched = p.appendNode(c, childDepth, rootHidden, visibleMap)
+			// Each child re-runs the terminal-status gate: a done child under a
+			// shown active parent is hidden (its subtree suppressed but still
+			// counted via the else branch's subtreeProgress).
+			childHidden := !p.showAll && p.query == "" && hiddenStatus(c.Thing)
+			cDone, cTotal, cTouched = p.appendNode(c, childDepth, childHidden, visibleMap)
 		} else {
 			cDone, cTotal, cTouched = subtreeProgress(c)
 		}
@@ -404,7 +407,7 @@ func (p *TreePanel) appendNode(n *view.ForestNode, depth int, rootHidden bool, v
 
 // nodeMatches reports whether n's title fuzzy-matches the find query, ignoring
 // descendants. An empty query matches every title. Status is not consulted: the
-// done/canceled filter is a root-only gate handled in appendNode.
+// done/canceled filter is a per-node gate handled in appendNode.
 func (p *TreePanel) nodeMatches(n *view.ForestNode) bool {
 	return fuzzyMatch(p.query, n.Thing.Title)
 }

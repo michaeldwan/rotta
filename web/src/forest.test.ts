@@ -89,6 +89,33 @@ describe("flattenForest", () => {
     expect(ids(forest, { ...noFilter, showAll: true }).sort()).toEqual(["eff", "open"]);
   });
 
+  it("hides a done child under an active root, keeping the active sibling", () => {
+    // The done/canceled filter is per-node, not root-only: a done leaf under a
+    // shown active parent is hidden by default and revealed only by showAll.
+    const forest: Forest = [
+      node(thing({ id: "plan", title: "Plan", status: "active" }), [
+        node(thing({ id: "dk", title: "DoneKid", status: "done" })),
+        node(thing({ id: "ak", title: "ActiveKid", status: "active" })),
+      ]),
+    ];
+    expect(ids(forest).sort()).toEqual(["ak", "plan"]);
+    expect(ids(forest, { ...noFilter, showAll: true }).sort()).toEqual(["ak", "dk", "plan"]);
+  });
+
+  it("hides a terminal subtree under an active root, including active descendants", () => {
+    // A done child takes its whole subtree with it — the canceled grandchild and
+    // any descendant — so only the active root remains by default.
+    const forest: Forest = [
+      node(thing({ id: "root", title: "Root", status: "active" }), [
+        node(thing({ id: "dc", title: "DoneChild", status: "done" }), [
+          node(thing({ id: "gc", title: "GC", status: "canceled" })),
+        ]),
+      ]),
+    ];
+    expect(ids(forest)).toEqual(["root"]);
+    expect(ids(forest, { ...noFilter, showAll: true }).sort()).toEqual(["dc", "gc", "root"]);
+  });
+
   it("narrows to the search hit set (and its ancestors) when searchIds is set", () => {
     const forest: Forest = [
       node(thing({ id: "p", title: "Parent", status: "active" }), [
@@ -106,9 +133,9 @@ describe("flattenForest", () => {
   });
 
   it("a search hit does NOT reveal a terminal root — only showAll gates terminal", () => {
-    // The decided rule: showAll ALONE gates terminal. rootHidden = !showAll &&
-    // isTerminal, independent of any lens — so a search matching a done root keeps
-    // it hidden while the toggle is off, and reveals it only once showAll is on.
+    // The decided rule: showAll ALONE gates terminal. The hidden gate is
+    // !showAll && isTerminal, independent of any lens — so a search matching a done
+    // root keeps it hidden while the toggle is off, revealed only once showAll is on.
     const forest: Forest = [node(thing({ id: "done", title: "closed task", status: "done" }))];
     expect(ids(forest)).toEqual([]); // hidden by default
     expect(ids(forest, { ...noFilter, searchIds: new Set(["done"]) })).toEqual([]); // a lens can't surface it

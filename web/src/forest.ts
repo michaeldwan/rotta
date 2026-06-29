@@ -4,7 +4,8 @@ import type { Forest, TreeNode, Thing } from "./types.gen";
 // Sibling order is the server's job: /api/forest returns nodes in view.Forest's
 // canonical subtree-max-actionability order, and this renders that order as
 // received (the TUI does the same). The TUI is the parity bar for the rest: same
-// default done/canceled root filter, same N/M-done rollup. Search is the one
+// default done/canceled filter (per-node, hiding terminal subtrees at any depth),
+// same N/M-done rollup. Search is the one
 // deliberate divergence — the q lens is a server full-text substring search (the
 // searchIds set, via /api/search over title/body/outcome/conditions/comments),
 // not the TUI's client-side fuzzy title find.
@@ -44,7 +45,7 @@ export interface FlattenResult {
 export interface FlattenOptions {
   // collapsed ids — a node here renders without its subtree.
   collapsed: Set<string>;
-  // showAll turns off the default done/canceled root filter (TUI's `a` toggle).
+  // showAll turns off the default done/canceled filter (TUI's `a` toggle).
   showAll: boolean;
   // searchIds is the full-text search result set (the URL's ?q=, served by
   // /api/search over title/body/outcome/conditions/comments): a row matches when
@@ -188,7 +189,7 @@ export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResu
   const rows: TreeRow[] = [];
   // Any active lens (search or a facet) restricts the tree to matches and their
   // ancestors. A lens narrows WITHIN the showAll-gated set — it never reveals a
-  // terminal root on its own (the gate below depends only on showAll), so a
+  // terminal node on its own (the gate depends only on showAll), so a
   // search/facet can't surface done/canceled work while the toggle is off.
   const hasLens =
     opts.searchIds !== null ||
@@ -201,11 +202,11 @@ export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResu
   // fold (done/total counts + MAX updated_at). Counts and freshness cover every
   // child_of descendant regardless of filter/expand state, so they're unaffected
   // by what's hidden.
-  const append = (node: TreeNode, depth: number, rootHidden: boolean): SubtreeFold => {
+  const append = (node: TreeNode, depth: number, hidden: boolean): SubtreeFold => {
     const children = node.children ?? [];
     const hasChildren = children.length > 0;
     const expanded = hasChildren && !opts.collapsed.has(node.thing.id);
-    const visible = !rootHidden && (visibleMap === null || !!visibleMap.get(node));
+    const visible = !hidden && (visibleMap === null || !!visibleMap.get(node));
 
     const rowIdx = visible ? rows.length : -1;
     if (visible) {
@@ -223,7 +224,10 @@ export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResu
     for (const c of children) {
       total++;
       if (c.thing.status === "done") done++;
-      const sub = emitChildren ? append(c, depth + 1, rootHidden) : subtreeProgress(c);
+      // Each child re-runs the terminal gate: a done child under a shown active
+      // parent is hidden (subtree suppressed but still counted via subtreeProgress).
+      const childHidden = !opts.showAll && isTerminal(c.thing);
+      const sub = emitChildren ? append(c, depth + 1, childHidden) : subtreeProgress(c);
       done += sub.done;
       total += sub.total;
       last = Math.max(last, sub.lastTouchedMS);
@@ -237,11 +241,13 @@ export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResu
   };
 
   for (const root of forest) {
-    // The default done/canceled filter is a forest-root gate: a terminal root
-    // (and its whole subtree) is hidden unless showAll. showAll ALONE gates
-    // terminal — a lens narrows the visible set but never reveals a terminal root.
-    const rootHidden = !opts.showAll && isTerminal(root.thing);
-    append(root, 0, rootHidden);
+    // The default done/canceled filter hides any terminal node (and its whole
+    // subtree) unless showAll — applied at every level, not just roots, so a done
+    // child under an active parent is hidden too (the gate is recomputed per node
+    // as `append` descends). showAll ALONE gates terminal — a lens narrows the
+    // visible set but never reveals a terminal node.
+    const hidden = !opts.showAll && isTerminal(root.thing);
+    append(root, 0, hidden);
   }
 
   // Freshness span over the visible rows; freshnessLevel lerps into it.
