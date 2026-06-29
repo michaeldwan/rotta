@@ -24,6 +24,7 @@ func setupBareRemote(t *testing.T) string {
 	remote := filepath.Join(dir, "remote.git")
 	out, err := exec.Command("git", "init", "--bare", remote).CombinedOutput()
 	require.NoErrorf(t, err, "git init bare: %s", out)
+	require.NoError(t, configureCommitIdentity(remote))
 	return remote
 }
 

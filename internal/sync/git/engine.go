@@ -61,6 +61,9 @@ func New(cfg Config, state State, actorID string) (*Engine, error) {
 			return nil, fmt.Errorf("git engine: init bare: %w", err)
 		}
 	}
+	if err := configureCommitIdentity(cfg.GitDir); err != nil {
+		return nil, fmt.Errorf("git engine: configure commit identity: %w", err)
+	}
 	host, _ := os.Hostname()
 	uname := os.Getenv("USER")
 	if u, err := user.Current(); err == nil && u.Username != "" {
@@ -355,6 +358,16 @@ func CheckRemote(url string) error {
 }
 
 // --- git plumbing helpers ---
+
+func configureCommitIdentity(gitDir string) error {
+	if err := runGit(gitDir, "config", "user.name", "things sync"); err != nil {
+		return err
+	}
+	if err := runGit(gitDir, "config", "user.email", "things-sync@localhost"); err != nil {
+		return err
+	}
+	return nil
+}
 
 func runGit(gitDir string, args ...string) error {
 	cmd := exec.Command("git", args...)
