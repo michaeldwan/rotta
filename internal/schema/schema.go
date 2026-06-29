@@ -556,7 +556,7 @@ func applyCmd() Command {
 		// apply has no positional-id fast path, so id must be in the payload —
 		// same rule updateOp encodes. (Standalone deleteCmd takes id positionally,
 		// so its schema leaves id optional; apply cannot.)
-		"required":             []any{"op", "id"},
+		"required": []any{"op", "id"},
 	}
 
 	input := map[string]any{

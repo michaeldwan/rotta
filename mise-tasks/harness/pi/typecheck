@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Typecheck the Pi harness package"
+#MISE dir="harness/pi"
+set -euo pipefail
+
+npm run typecheck

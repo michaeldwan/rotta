@@ -159,6 +159,31 @@ run = "go vet ./..."
 description = "Format code"
 run = "gofmt -w ."
 
+[tasks.fmt-check]
+description = "Check tracked Go files with gofmt without writing changes"
+run = """
+set -euo pipefail
+unformatted="$(
+  git ls-files '*.go' | while IFS= read -r file; do
+    gofmt -l "$file"
+  done
+)"
+if [ -n "$unformatted" ]; then
+  printf 'gofmt would change these tracked Go files:\n%s\n' "$unformatted" >&2
+  exit 1
+fi
+"""
+
+[tasks.ci]
+description = "Run the local validation entrypoint used by CI: check, formatting, and harness package typechecks"
+run = """
+set -euo pipefail
+mise run check
+mise run fmt-check
+mise run harness:pi:typecheck
+mise run harness:opencode:typecheck
+"""
+
 [tasks.check]
 description = "Full check: vet + test"
 depends = ["lint", "test"]

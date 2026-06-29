@@ -174,8 +174,8 @@ var (
 
 // winPred is the "src wins over dst" LWW predicate for two table aliases: a
 // later effective timestamp, or an equal one broken by the lexically-larger
-// tiebreakCol. The tiebreak column is COALESCE'd to '' so legacy rows with a
-// NULL/absent value compare deterministically. src/dst are SQL aliases —
+// tiebreakCol. The tiebreak column is COALESCE'd to an empty string so legacy
+// rows with a NULL/absent value compare deterministically. src/dst are SQL aliases —
 // "src"/"dst" in the classifier, "r"/"l" in the merge upserts — so the one rule
 // serves both call sites.
 func (t classTable) winPred(src, dst string) string {
