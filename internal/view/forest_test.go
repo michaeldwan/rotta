@@ -121,7 +121,7 @@ func TestForestDerivesEffectiveStatus(t *testing.T) {
 
 	// An active thing reads as effective_status `active` — in-flight, not pickable.
 	// The forest folds this derivation onto every node's Thing.
-	mkThing(t, conn, db.CreateParams{Title: "lonely", Status: db.StatusActive, Outcome: "ship it", Message: "x"})
+	mkThing(t, conn, db.CreateParams{Title: "lonely", Status: db.StatusActive, Outcome: db.NewProseLiteral("ship it"), Message: "x"})
 
 	forest, err := Forest(conn, nil)
 	require.NoError(t, err)
@@ -146,8 +146,8 @@ func TestForestSortBuckets(t *testing.T) {
 	// order — is what orders them.
 	plan := mkThing(t, conn, db.CreateParams{Title: "plan"})
 	observed := mkThing(t, conn, db.CreateParams{Title: "observed", Status: db.StatusObserved})
-	active := mkThing(t, conn, db.CreateParams{Title: "active", Status: db.StatusActive, Outcome: "doing"})
-	planned := mkThing(t, conn, db.CreateParams{Title: "planned", Status: db.StatusPlanned, Outcome: "pick"})
+	active := mkThing(t, conn, db.CreateParams{Title: "active", Status: db.StatusActive, Outcome: db.NewProseLiteral("doing")})
+	planned := mkThing(t, conn, db.CreateParams{Title: "planned", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("pick")})
 	for _, c := range []db.Thing{observed, active, planned} {
 		childOf(t, conn, c.ID, plan.ID)
 	}
@@ -171,8 +171,8 @@ func TestForestSortPlanFloatsByActiveDescendant(t *testing.T) {
 	root := mkThing(t, conn, db.CreateParams{Title: "root"})
 	plan := mkThing(t, conn, db.CreateParams{Title: "plan", Status: db.StatusObserved})
 	mid := mkThing(t, conn, db.CreateParams{Title: "mid", Status: db.StatusObserved})
-	task := mkThing(t, conn, db.CreateParams{Title: "task", Status: db.StatusActive, Outcome: "doing"})
-	solo := mkThing(t, conn, db.CreateParams{Title: "solo", Status: db.StatusPlanned, Outcome: "pick"})
+	task := mkThing(t, conn, db.CreateParams{Title: "task", Status: db.StatusActive, Outcome: db.NewProseLiteral("doing")})
+	solo := mkThing(t, conn, db.CreateParams{Title: "solo", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("pick")})
 	childOf(t, conn, plan.ID, root.ID)
 	childOf(t, conn, mid.ID, plan.ID)
 	childOf(t, conn, task.ID, mid.ID)
@@ -193,8 +193,8 @@ func TestForestSortPriorityTiebreakWithinBucket(t *testing.T) {
 	// the tie: 1 sorts above -1.
 	hiP, loP := 1, -1
 	plan := mkThing(t, conn, db.CreateParams{Title: "plan"})
-	lo := mkThing(t, conn, db.CreateParams{Title: "lo", Status: db.StatusPlanned, Outcome: "x", Priority: &loP})
-	hi := mkThing(t, conn, db.CreateParams{Title: "hi", Status: db.StatusPlanned, Outcome: "y", Priority: &hiP})
+	lo := mkThing(t, conn, db.CreateParams{Title: "lo", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("x"), Priority: &loP})
+	hi := mkThing(t, conn, db.CreateParams{Title: "hi", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("y"), Priority: &hiP})
 	childOf(t, conn, lo.ID, plan.ID)
 	childOf(t, conn, hi.ID, plan.ID)
 
@@ -270,12 +270,12 @@ func TestForestSortsChildrenRecursively(t *testing.T) {
 	// A nested plan whose own children have mixed statuses; the sort applies at
 	// every level of the tree, not just the root's immediate children.
 	root := mkThing(t, conn, db.CreateParams{Title: "root"})
-	nested := mkThing(t, conn, db.CreateParams{Title: "nested", Status: db.StatusPlanned, Outcome: "subplan"})
+	nested := mkThing(t, conn, db.CreateParams{Title: "nested", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("subplan")})
 	childOf(t, conn, nested.ID, root.ID)
 
-	blockedChild := mkThing(t, conn, db.CreateParams{Title: "blocked-child", Status: db.StatusPlanned, Outcome: "x"})
-	blocker := mkThing(t, conn, db.CreateParams{Title: "blocker", Status: db.StatusActive, Outcome: "block"})
-	readyChild := mkThing(t, conn, db.CreateParams{Title: "ready-child", Status: db.StatusActive, Outcome: "y"})
+	blockedChild := mkThing(t, conn, db.CreateParams{Title: "blocked-child", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("x")})
+	blocker := mkThing(t, conn, db.CreateParams{Title: "blocker", Status: db.StatusActive, Outcome: db.NewProseLiteral("block")})
+	readyChild := mkThing(t, conn, db.CreateParams{Title: "ready-child", Status: db.StatusActive, Outcome: db.NewProseLiteral("y")})
 
 	childOf(t, conn, blockedChild.ID, nested.ID)
 	childOf(t, conn, readyChild.ID, nested.ID)

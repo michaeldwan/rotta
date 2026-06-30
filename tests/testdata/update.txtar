@@ -14,5 +14,22 @@ stdout '"status":"done"'
 things update $A --body=@payload.json
 stdout '"title":"from-file"'
 
+# Per-field @file refs update prose fields.
+things update $A --body '{"body":{"@file":"body.md"},"outcome":{"@file":"outcome.md"},"conditions":{"@file":"conditions.md"}}'
+stdout '"body":"updated body\\nwith two lines\\n"'
+stdout '"outcome":"updated outcome\\n"'
+stdout '"conditions":"updated conditions\\n"'
+
+! things update $A --body '{"body":{"@file":"missing.md"}}'
+stdout '"code":"validation"'
+stdout 'missing.md'
+
 -- payload.json --
 {"title":"from-file"}
+-- body.md --
+updated body
+with two lines
+-- outcome.md --
+updated outcome
+-- conditions.md --
+updated conditions

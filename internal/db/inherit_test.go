@@ -17,9 +17,9 @@ func mkPlan(t *testing.T, conn *sqlite.Conn, title, body string) Thing {
 	thing, err := CreateThing(conn, CreateParams{
 		Type:    ThingTypeWork,
 		Title:   title,
-		Body:    body,
+		Body:    NewProseLiteral(body),
 		Status:  "planned",
-		Outcome: title + " outcome",
+		Outcome: NewProseLiteral(title + " outcome"),
 	})
 	require.NoError(t, err, "create plan")
 	return thing

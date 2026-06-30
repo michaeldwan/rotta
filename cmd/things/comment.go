@@ -26,8 +26,8 @@ type CommentCmd struct {
 // capture surface for free. A comment stores no scope; its scope is the owning
 // thing's, derived on read.
 type commentLine struct {
-	Title string `json:"title,omitempty"`
-	Body  string `json:"body,omitempty"`
+	Title string        `json:"title,omitempty"`
+	Body  db.ProseField `json:"body,omitempty"`
 }
 
 func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
@@ -61,6 +61,9 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 		if err := strictDecode(raw, &line); err != nil {
 			return writeLineError(enc, err, raw)
 		}
+		if err := db.ResolveProse("body", &line.Body); err != nil {
+			return writeLineError(enc, err, raw)
+		}
 
 		// Positional ids are a singular fast path: they home one comment. A bulk
 		// stream must carry its own home per line (which comment does not yet
@@ -72,7 +75,7 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 		}
 		targetsUsed = true
 
-		commentParams := db.CreateCommentParams{Title: line.Title, Body: line.Body}
+		commentParams := db.CreateCommentParams{Title: line.Title, Body: line.Body.Literal()}
 		thing, err := db.CreateComment(conn, commentParams, targets)
 		if err != nil {
 			return writeLineError(enc, err, raw)

@@ -35,8 +35,8 @@ func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	// viable candidate. Tests that care about observed/blocked behavior set
 	// status explicitly or call CreateThing directly.
 	thing, err := CreateThing(conn, CreateParams{
-		Type: ThingTypeWork, Title: title, Body: title + " body",
-		Status: "planned", Outcome: title + " outcome",
+		Type: ThingTypeWork, Title: title, Body: NewProseLiteral(title + " body"),
+		Status: "planned", Outcome: NewProseLiteral(title + " outcome"),
 	})
 	require.NoErrorf(t, err, "CreateThing(%s)", title)
 	return thing

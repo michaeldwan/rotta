@@ -14,7 +14,7 @@ import (
 // to emit a missing-payload error. Commands that also narrate a status
 // transition embed MessagePayload, which adds --message.
 type Payload struct {
-	Body string `help:"JSON payload. Sources: literal string, @file, or @- (stdin). stdin is read only when named explicitly. Heredoc piped to @- is the zero-quoting form."`
+	Body string `help:"JSON payload. Sources: literal string, @file, or @- (stdin). stdin is read only when named explicitly. Heredoc piped to @- is the zero-quoting form. Distinct per-field {\"@file\":\"path\"} refs are accepted on prose fields."`
 
 	Reader io.ReadCloser `kong:"-"`
 }

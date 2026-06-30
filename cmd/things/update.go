@@ -32,6 +32,9 @@ func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 		if err := strictDecode(raw, &line); err != nil {
 			return writeLineError(enc, err, raw)
 		}
+		if err := db.ResolveUpdateProse(&line.UpdateParams); err != nil {
+			return writeLineError(enc, err, raw)
+		}
 
 		id, err := resolveSingularID(c.ID, line.ID, &positionalUsed, "id")
 		if err != nil {

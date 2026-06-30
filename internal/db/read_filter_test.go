@@ -14,7 +14,7 @@ import (
 func readyThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
 	status := Status("planned")
-	outcome := "ship it"
+	outcome := NewProseLiteral("ship it")
 	thing, err := CreateThing(conn, CreateParams{
 		Type:    ThingTypeWork,
 		Title:   title,

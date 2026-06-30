@@ -72,13 +72,13 @@ func FormatIdentity(actor, host, session string) string {
 }
 
 type CreateParams struct {
-	Title      string    `json:"title"`
-	Body       string    `json:"body"`
-	Status     Status    `json:"status"`
-	Type       ThingType `json:"type"`
-	Subtype    string    `json:"subtype,omitempty"`
-	Outcome    string    `json:"outcome,omitempty"`
-	Conditions string    `json:"conditions,omitempty"`
+	Title      string     `json:"title"`
+	Body       ProseField `json:"body"`
+	Status     Status     `json:"status"`
+	Type       ThingType  `json:"type"`
+	Subtype    string     `json:"subtype,omitempty"`
+	Outcome    ProseField `json:"outcome,omitempty"`
+	Conditions ProseField `json:"conditions,omitempty"`
 	// Priority is a bounded signed integer {-1,0,1}: 1 = more important, 0 =
 	// normal, -1 = less. nil leaves the column at its DEFAULT 0; a supplied value
 	// is validated to the bound (validatePriority).
@@ -103,13 +103,13 @@ type CreateParams struct {
 // "leave unchanged" (nil) from "explicitly set" — including an explicit "" set,
 // which is rejected when the row's type requires a subtype.
 type UpdateParams struct {
-	Title      *string    `json:"title"`
-	Body       *string    `json:"body"`
-	Status     *Status    `json:"status"`
-	Type       *ThingType `json:"type"`
-	Subtype    *string    `json:"subtype,omitempty"`
-	Outcome    *string    `json:"outcome,omitempty"`
-	Conditions *string    `json:"conditions,omitempty"`
+	Title      *string     `json:"title"`
+	Body       *ProseField `json:"body"`
+	Status     *Status     `json:"status"`
+	Type       *ThingType  `json:"type"`
+	Subtype    *string     `json:"subtype,omitempty"`
+	Outcome    *ProseField `json:"outcome,omitempty"`
+	Conditions *ProseField `json:"conditions,omitempty"`
 	// Priority is a pointer so callers can distinguish "leave unchanged" (nil)
 	// from "set" — a supplied value is validated to {-1,0,1} (validatePriority).
 	Priority   *int                       `json:"priority,omitempty"`
@@ -328,7 +328,10 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if err := validateTerminalMessage(status, p.Message); err != nil {
 		return Thing{}, err
 	}
-	if err := validateOutcomeGate(status, p.Outcome); err != nil {
+	if err := requireResolved(p.Body, p.Outcome, p.Conditions); err != nil {
+		return Thing{}, err
+	}
+	if err := validateOutcomeGate(status, p.Outcome.Literal()); err != nil {
 		return Thing{}, err
 	}
 
@@ -352,7 +355,7 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	thing := Thing{
 		ID:             id.New(),
 		Title:          p.Title,
-		Body:           p.Body,
+		Body:           p.Body.Literal(),
 		Status:         status,
 		Type:           p.Type,
 		CreatedAt:      FormatMS(nowMs),
@@ -368,8 +371,8 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	thing.UpdatedIdentity = thing.CreatedIdentity
 
 	thing.Subtype = p.Subtype
-	thing.Outcome = p.Outcome
-	thing.Conditions = p.Conditions
+	thing.Outcome = p.Outcome.Literal()
+	thing.Conditions = p.Conditions.Literal()
 	// priority stores the column DEFAULT (0) when unspecified; reflect that on the
 	// returned thing so it matches what a subsequent read scans back.
 	priority := 0
@@ -385,11 +388,11 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	// outcome / conditions store NULL when empty, keeping absence honest and
 	// distinguishable from a deliberately-empty string (mirrors subtype).
 	var outcomeArg, conditionsArg any
-	if p.Outcome != "" {
-		outcomeArg = p.Outcome
+	if p.Outcome.Literal() != "" {
+		outcomeArg = p.Outcome.Literal()
 	}
-	if p.Conditions != "" {
-		conditionsArg = p.Conditions
+	if p.Conditions.Literal() != "" {
+		conditionsArg = p.Conditions.Literal()
 	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
@@ -670,6 +673,15 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		return Thing{}, err
 	}
 
+	for _, f := range []*ProseField{p.Body, p.Outcome, p.Conditions} {
+		if f == nil {
+			continue
+		}
+		if err := requireResolved(*f); err != nil {
+			return Thing{}, err
+		}
+	}
+
 	actor := provenance.CurrentActor()
 	host := provenance.CurrentHost()
 	session := provenance.CurrentSession()
@@ -699,7 +711,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		}
 		resultOutcome := before.Outcome
 		if p.Outcome != nil {
-			resultOutcome = *p.Outcome
+			resultOutcome = p.Outcome.Literal()
 		}
 		// Terminal-message rule: only fires when this update supplies a status (a
 		// title-fix on an already-done thing needs no fresh message).
@@ -727,7 +739,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		}
 		if p.Body != nil {
 			sets = append(sets, "body = ?")
-			args = append(args, *p.Body)
+			args = append(args, p.Body.Literal())
 		}
 		if p.Status != nil {
 			sets = append(sets, "status = ?")
@@ -747,18 +759,18 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		}
 		if p.Outcome != nil {
 			sets = append(sets, "outcome = ?")
-			if *p.Outcome == "" {
+			if p.Outcome.Literal() == "" {
 				args = append(args, nil)
 			} else {
-				args = append(args, *p.Outcome)
+				args = append(args, p.Outcome.Literal())
 			}
 		}
 		if p.Conditions != nil {
 			sets = append(sets, "conditions = ?")
-			if *p.Conditions == "" {
+			if p.Conditions.Literal() == "" {
 				args = append(args, nil)
 			} else {
-				args = append(args, *p.Conditions)
+				args = append(args, p.Conditions.Literal())
 			}
 		}
 		if p.Priority != nil {

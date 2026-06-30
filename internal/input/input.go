@@ -35,14 +35,7 @@ func Resolve(flagValue string, stdin io.Reader) (io.ReadCloser, error) {
 
 	case strings.HasPrefix(flagValue, "@"):
 		path := flagValue[1:]
-		if path == "" {
-			return nil, &thingserr.ValidationError{Message: "@: file path is empty"}
-		}
-		f, err := os.Open(path)
-		if err != nil {
-			return nil, &thingserr.ValidationError{Message: "open " + path + ": " + err.Error()}
-		}
-		return f, nil
+		return OpenFile(path)
 
 	case flagValue != "":
 		return io.NopCloser(strings.NewReader(flagValue)), nil
@@ -50,4 +43,33 @@ func Resolve(flagValue string, stdin io.Reader) (io.ReadCloser, error) {
 	default:
 		return nil, nil
 	}
+}
+
+// OpenFile opens path for a user-supplied payload source. Bad paths return a
+// ValidationError so callers surface code:"validation" instead of an internal
+// error.
+func OpenFile(path string) (io.ReadCloser, error) {
+	if path == "" {
+		return nil, &thingserr.ValidationError{Message: "file path is empty"}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, &thingserr.ValidationError{Message: "open " + path + ": " + err.Error()}
+	}
+	return f, nil
+}
+
+// ReadFile reads a user-supplied file path with the same validation semantics
+// as Resolve's @file source.
+func ReadFile(path string) (string, error) {
+	f, err := OpenFile(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return "", &thingserr.ValidationError{Message: "read " + path + ": " + err.Error()}
+	}
+	return string(b), nil
 }

@@ -23,6 +23,9 @@ Input on mutations (new, comment, update, link, unlink, apply) — choose a --bo
     things new --body @- <<'JSON'
     {"title": "...", "body": "...\\nmulti-line is fine"}
     JSON
+  Per-field file refs are separate from the whole-payload --body @file source:
+  prose fields (body/outcome/conditions on new, update, and apply new/update ops;
+  body on comment) may be {"@file":"path"} to store that file's raw contents.
 
 NDJSON wire format (new, comment, update, link, unlink):
   - stdin and stdout are NDJSON — one JSON object per line, no top-level arrays.

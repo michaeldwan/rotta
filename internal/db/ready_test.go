@@ -81,7 +81,7 @@ func TestReadyPlanWithNoReadyDescendantsDoesNotAppear(t *testing.T) {
 	// A plan that is itself non-actionable (observed — no outcome) and has no
 	// actionable descendant has no business in ready.
 	_, conn := connForTest(t)
-	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Subtype: "plan", Title: "p", Body: "body"})
+	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Subtype: "plan", Title: "p", Body: NewProseLiteral("body")})
 	require.NoError(t, err, "create observed plan")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
@@ -401,9 +401,9 @@ func TestReadyOpenQuestionIncluded(t *testing.T) {
 		Type:    ThingTypeWork,
 		Subtype: "question",
 		Title:   "what about Y?",
-		Body:    "open question awaiting answer",
+		Body:    NewProseLiteral("open question awaiting answer"),
 		Status:  "planned",
-		Outcome: "answer recorded",
+		Outcome: NewProseLiteral("answer recorded"),
 	})
 	require.NoError(t, err, "create question")
 
@@ -431,7 +431,7 @@ func TestReadyObservedPlanSurfacesViaChild(t *testing.T) {
 	// parent doesn't collapse it. Replaces the retired "unscoped plan" case:
 	// body-emptiness no longer drives a derived state; status does.
 	_, conn := connForTest(t)
-	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Subtype: "plan", Title: "p", Body: "body"})
+	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Subtype: "plan", Title: "p", Body: NewProseLiteral("body")})
 	require.NoError(t, err, "create observed plan")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")

@@ -105,6 +105,36 @@ func Index() map[string]any {
 
 func strSchema() map[string]any { return map[string]any{"type": "string"} }
 
+func fileRefSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"description":          "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"@file": map[string]any{"type": "string", "minLength": 1},
+		},
+		"required": []any{"@file"},
+	}
+}
+
+func proseFieldSchema() map[string]any {
+	return map[string]any{
+		"oneOf": []any{
+			strSchema(),
+			fileRefSchema(),
+		},
+	}
+}
+
+func nonEmptyProseFieldSchema() map[string]any {
+	return map[string]any{
+		"oneOf": []any{
+			map[string]any{"type": "string", "pattern": nonWhitespace},
+			fileRefSchema(),
+		},
+	}
+}
+
 // prioritySchema describes the priority column: an integer bounded to {-1, 0, 1}
 // (1 = more important, 0 = normal, -1 = less). Mirrors db.validatePriority.
 func prioritySchema() map[string]any {
@@ -186,7 +216,7 @@ func outcomeGateClause() any {
 		},
 		"then": map[string]any{
 			"properties": map[string]any{
-				"outcome": map[string]any{"type": "string", "pattern": nonWhitespace},
+				"outcome": nonEmptyProseFieldSchema(),
 			},
 			"required": []any{"outcome"},
 		},
@@ -317,12 +347,12 @@ func edgeOutput(id, desc string) map[string]any {
 func createInputProps() map[string]any {
 	return map[string]any{
 		"title":      map[string]any{"type": "string", "minLength": 1, "pattern": titlePattern},
-		"body":       strSchema(),
+		"body":       proseFieldSchema(),
 		"status":     enumSchema(db.ValidStatuses()),
 		"type":       map[string]any{"const": db.ThingTypeWork},
 		"subtype":    strSchema(),
-		"outcome":    strSchema(),
-		"conditions": strSchema(),
+		"outcome":    proseFieldSchema(),
+		"conditions": proseFieldSchema(),
 		"priority":   prioritySchema(),
 		"properties": propertiesField(),
 		"scopes":     map[string]any{"type": "array", "items": strSchema()},
@@ -357,7 +387,7 @@ func commentCmd() Command {
 		"Payload for `things comment`. The body is the note's content; an optional title labels it. A single positional id (argv) homes the comment on that thing — a comment must have a home. No status/outcome/subtype/message — a comment is complete when written.",
 		map[string]any{
 			"title": map[string]any{"type": "string", "pattern": titlePattern},
-			"body":  strSchema(),
+			"body":  proseFieldSchema(),
 		},
 		nil,
 		nil,
@@ -402,12 +432,12 @@ func updateInputProps() map[string]any {
 	return map[string]any{
 		"id":         strSchema(),
 		"title":      map[string]any{"type": "string", "minLength": 1, "pattern": titlePattern},
-		"body":       strSchema(),
+		"body":       proseFieldSchema(),
 		"status":     enumSchema(db.ValidStatuses()),
 		"type":       enumSchema(db.ValidThingTypes()),
 		"subtype":    strSchema(),
-		"outcome":    strSchema(),
-		"conditions": strSchema(),
+		"outcome":    proseFieldSchema(),
+		"conditions": proseFieldSchema(),
 		"priority":   prioritySchema(),
 		"properties": map[string]any{
 			"type":                 "object",

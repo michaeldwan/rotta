@@ -29,7 +29,7 @@ func testConn(t *testing.T) *sqlite.Conn {
 func TestDetailComposesCommentsAndInheritedContext(t *testing.T) {
 	conn := testConn(t)
 
-	plan, err := db.CreateThing(conn, db.CreateParams{Title: "plan", Body: "the plan body"})
+	plan, err := db.CreateThing(conn, db.CreateParams{Title: "plan", Body: db.NewProseLiteral("the plan body")})
 	require.NoError(t, err)
 	leaf, err := db.CreateThing(conn, db.CreateParams{Title: "leaf"})
 	require.NoError(t, err)

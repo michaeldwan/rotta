@@ -213,6 +213,9 @@ func (a *applier) applyNew(line applyNewOp) (any, error) {
 	}
 
 	params := line.CreateParams
+	if err := db.ResolveCreateProse(&params); err != nil {
+		return nil, err
+	}
 	if err := stampProvenanceScope(&params, a.prov, a.resolved, a.resolveErr); err != nil {
 		return nil, err
 	}
@@ -237,6 +240,9 @@ func (a *applier) applyUpdate(line applyUpdateOp) (any, error) {
 	}
 	existing, err := db.GetThingByPrefix(a.conn, id)
 	if err != nil {
+		return nil, err
+	}
+	if err := db.ResolveUpdateProse(&line.UpdateParams); err != nil {
 		return nil, err
 	}
 	return db.UpdateThing(a.conn, existing.ID, line.UpdateParams)

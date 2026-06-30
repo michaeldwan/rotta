@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -79,6 +80,7 @@ type parityCase struct {
 }
 
 func TestSchemaValidatorParity(t *testing.T) {
+	setupProseFiles(t)
 	d := openTempDB(t)
 	conn, err := d.Conn(context.Background())
 	require.NoError(t, err)
@@ -92,6 +94,10 @@ func TestSchemaValidatorParity(t *testing.T) {
 		switch c.command {
 		case "new":
 			return runNew(conn, []byte(c.payload)) == nil
+		case "comment":
+			return runComment(conn, seedA, []byte(c.payload)) == nil
+		case "update":
+			return runUpdate(conn, []byte(c.payload)) == nil
 		case "link":
 			return runLink(conn, []byte(c.payload)) == nil
 		case "apply":
@@ -102,7 +108,7 @@ func TestSchemaValidatorParity(t *testing.T) {
 		}
 	}
 
-	cases := slices.Concat(newCases(), linkCases(seedA, seedB), applyCases())
+	cases := slices.Concat(newCases(), commentCases(), updateCases(seedA), linkCases(seedA, seedB), applyCases(seedA))
 
 	schemas := map[string]*jsonschema.Schema{}
 	for _, c := range cases {
@@ -130,6 +136,7 @@ func newCases() []parityCase {
 		{"new/work_done_with_message", "new", `{"title":"x","type":"work","status":"done","message":"landed"}`, true},
 		{"new/work_with_subtype", "new", `{"title":"x","type":"work","subtype":"plan"}`, true},
 		{"new/typed_scopes", "new", `{"title":"x","type":"work","scopes":["project:foo","git:github.com/x/y"]}`, true},
+		{"new/prose_field_file_refs", "new", `{"title":"x","type":"work","status":"planned","body":{"@file":"body.md"},"outcome":{"@file":"outcome.md"},"conditions":{"@file":"conditions.md"}}`, true},
 
 		{"new/missing_title", "new", `{"type":"work"}`, false},
 		{"new/empty_title", "new", `{"title":"","type":"work"}`, false},
@@ -140,10 +147,46 @@ func newCases() []parityCase {
 		{"new/unknown_key", "new", `{"title":"x","type":"work","frobnicate":1}`, false},
 		{"new/planned_no_outcome", "new", `{"title":"x","type":"work","status":"planned"}`, false},
 		{"new/planned_whitespace_outcome", "new", `{"title":"x","type":"work","status":"planned","outcome":"   "}`, false},
+		{"new/prose_file_empty_path", "new", `{"title":"x","body":{"@file":""}}`, false},
+		{"new/prose_file_missing_key", "new", `{"title":"x","body":{}}`, false},
+		{"new/prose_file_unknown_key", "new", `{"title":"x","body":{"@file":"body.md","extra":true}}`, false},
 		{"new/work_terminal_no_message", "new", `{"title":"x","type":"work","status":"canceled","outcome":"y"}`, false},
 		{"new/terminal_no_message_no_type", "new", `{"title":"x","status":"canceled","outcome":"y"}`, false},
 		{"new/title_control_char", "new", `{"title":"a\u0001b","type":"work"}`, false},
 		{"new/reserved_property_key", "new", `{"title":"x","type":"work","properties":{"outcome":"z"}}`, false},
+	}
+}
+
+func commentCases() []parityCase {
+	return []parityCase{
+		{"comment/body_file_ref", "comment", `{"body":{"@file":"comment.md"}}`, true},
+		{"comment/body_file_empty_path", "comment", `{"body":{"@file":""}}`, false},
+	}
+}
+
+func updateCases(id string) []parityCase {
+	return []parityCase{
+		{"update/prose_field_file_refs", "update", `{"id":"` + id + `","body":{"@file":"body.md"},"outcome":{"@file":"outcome.md"},"conditions":{"@file":"conditions.md"}}`, true},
+	}
+}
+
+func applyCases(id string) []parityCase {
+	return []parityCase{
+		{"apply/valid_new_op", "apply", `{"op":"new","ref":"$p","title":"x","type":"work"}`, true},
+		{"apply/new_op_type_optional", "apply", `{"op":"new","title":"x"}`, true},
+		{"apply/new_op_prose_field_file_refs", "apply", `{"op":"new","title":"x","status":"planned","body":{"@file":"body.md"},"outcome":{"@file":"outcome.md"},"conditions":{"@file":"conditions.md"}}`, true},
+		{"apply/update_op_prose_field_file_refs", "apply", `{"op":"update","id":"` + id + `","body":{"@file":"body.md"},"outcome":{"@file":"outcome.md"},"conditions":{"@file":"conditions.md"}}`, true},
+		{"apply/update_op_prose_file_empty_path", "apply", `{"op":"update","id":"` + id + `","body":{"@file":""}}`, false},
+		{"apply/update_op_prose_file_unknown_key", "apply", `{"op":"update","id":"` + id + `","body":{"@file":"body.md","extra":true}}`, false},
+		{"apply/unknown_op", "apply", `{"op":"frobnicate","title":"x"}`, false},
+		{"apply/missing_op", "apply", `{"title":"x","type":"work"}`, false},
+		{"apply/new_op_unknown_key", "apply", `{"op":"new","title":"x","type":"work","frob":1}`, false},
+		{"apply/new_op_bad_type", "apply", `{"op":"new","title":"x","type":"epic"}`, false},
+		{"apply/new_op_record_type", "apply", `{"op":"new","title":"x","type":"comment"}`, false},
+		{"apply/valid_delete_op", "apply", `{"op":"delete","id":"abc"}`, true},
+		{"apply/delete_op_ref", "apply", `{"op":"delete","id":"$p"}`, true},
+		{"apply/delete_op_unknown_key", "apply", `{"op":"delete","id":"x","frob":1}`, false},
+		{"apply/delete_op_missing_id", "apply", `{"op":"delete"}`, false},
 	}
 }
 
@@ -157,22 +200,6 @@ func linkCases(a, b string) []parityCase {
 	}
 }
 
-func applyCases() []parityCase {
-	return []parityCase{
-		{"apply/valid_new_op", "apply", `{"op":"new","ref":"$p","title":"x","type":"work"}`, true},
-		{"apply/new_op_type_optional", "apply", `{"op":"new","title":"x"}`, true},
-		{"apply/unknown_op", "apply", `{"op":"frobnicate","title":"x"}`, false},
-		{"apply/missing_op", "apply", `{"title":"x","type":"work"}`, false},
-		{"apply/new_op_unknown_key", "apply", `{"op":"new","title":"x","type":"work","frob":1}`, false},
-		{"apply/new_op_bad_type", "apply", `{"op":"new","title":"x","type":"epic"}`, false},
-		{"apply/new_op_record_type", "apply", `{"op":"new","title":"x","type":"comment"}`, false},
-		{"apply/valid_delete_op", "apply", `{"op":"delete","id":"abc"}`, true},
-		{"apply/delete_op_ref", "apply", `{"op":"delete","id":"$p"}`, true},
-		{"apply/delete_op_unknown_key", "apply", `{"op":"delete","id":"x","frob":1}`, false},
-		{"apply/delete_op_missing_id", "apply", `{"op":"delete"}`, false},
-	}
-}
-
 // --- real-validator runners -----------------------------------------------
 
 func runNew(conn *sqlite.Conn, raw []byte) error {
@@ -180,7 +207,43 @@ func runNew(conn *sqlite.Conn, raw []byte) error {
 	if err := strictDecode(raw, &p); err != nil {
 		return err
 	}
+	if err := db.ResolveCreateProse(&p); err != nil {
+		return err
+	}
 	_, err := db.CreateThing(conn, p)
+	return err
+}
+
+func runComment(conn *sqlite.Conn, targetID string, raw []byte) error {
+	var line struct {
+		Title string        `json:"title,omitempty"`
+		Body  db.ProseField `json:"body,omitempty"`
+	}
+	if err := strictDecode(raw, &line); err != nil {
+		return err
+	}
+	if err := db.ResolveProse("body", &line.Body); err != nil {
+		return err
+	}
+	_, err := db.CreateComment(conn, db.CreateCommentParams{Title: line.Title, Body: line.Body.Literal()}, []string{targetID})
+	return err
+}
+
+func runUpdate(conn *sqlite.Conn, raw []byte) error {
+	var line struct {
+		ID string `json:"id"`
+		db.UpdateParams
+	}
+	if err := strictDecode(raw, &line); err != nil {
+		return err
+	}
+	if line.ID == "" {
+		return errors.New("id: required")
+	}
+	if err := db.ResolveUpdateProse(&line.UpdateParams); err != nil {
+		return err
+	}
+	_, err := db.UpdateThing(conn, line.ID, line.UpdateParams)
 	return err
 }
 
@@ -216,13 +279,33 @@ func runApplyOp(conn *sqlite.Conn, raw []byte) error {
 		if err := strictDecode(raw, &line); err != nil {
 			return err
 		}
+		if err := db.ResolveCreateProse(&line.CreateParams); err != nil {
+			return err
+		}
 		_, err := db.CreateThing(conn, line.CreateParams)
 		return err
 	case "":
 		return errors.New("op required")
-	case "update", "link", "unlink":
-		// Decode-only parity for these op kinds; their full validators need
-		// merged row state / resolved pairs covered elsewhere.
+	case "update":
+		var line struct {
+			Op string `json:"op"`
+			ID string `json:"id"`
+			db.UpdateParams
+		}
+		if err := strictDecode(raw, &line); err != nil {
+			return err
+		}
+		if line.ID == "" {
+			return errors.New("id: required")
+		}
+		if err := db.ResolveUpdateProse(&line.UpdateParams); err != nil {
+			return err
+		}
+		_, err := db.UpdateThing(conn, line.ID, line.UpdateParams)
+		return err
+	case "link", "unlink":
+		// Decode-only parity for edge op kinds; their full validators need
+		// resolved pairs covered elsewhere.
 		return nil
 	case "delete":
 		// Decode-only: strict-decode into the delete op struct (catching unknown
@@ -246,6 +329,21 @@ func runApplyOp(conn *sqlite.Conn, raw []byte) error {
 }
 
 // --- test DB helper -------------------------------------------------------
+
+func setupProseFiles(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Chdir(dir)
+	files := map[string]string{
+		"body.md":       "body\n",
+		"outcome.md":    "outcome\n",
+		"conditions.md": "conditions\n",
+		"comment.md":    "comment\n",
+	}
+	for name, content := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
+	}
+}
 
 func openTempDB(t *testing.T) *db.DB {
 	t.Helper()

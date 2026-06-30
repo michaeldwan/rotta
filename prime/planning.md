@@ -55,11 +55,17 @@ there.
    `blocks`/`relates_to` edges — never titles copied into prose, which rot under rename.
 
 5. FILE THE WHOLE TREE IN ONE `things apply`. Parent, every child, and all edges land
-   together or not at all. Declare `"ref":"$h"` on each `new`, reference `$h` from later
-   lines:
+   together or not at all. Write long prose in plain files, then reference those files from
+   prose fields with `{ "@file": "<path>" }` so multi-line bodies need no JSON escaping.
+   Declare `"ref":"$h"` on each `new`, reference `$h` from later lines:
 
+     cat > plan_body.md <<'EOF'
+     Why this plan matters.
+
+     Context an implementer needs before touching the leaves.
+     EOF
      things apply --body @- <<'JSON'
-     {"op":"new","ref":"$p","title":"<plan>","type":"work","subtype":"plan","status":"planned","outcome":"<plan outcome>","conditions":"1. <walkable>. 2. <walkable>."}
+     {"op":"new","ref":"$p","title":"<plan>","type":"work","subtype":"plan","status":"planned","body":{"@file":"plan_body.md"},"outcome":"<plan outcome>","conditions":"1. <walkable>. 2. <walkable>."}
      {"op":"new","ref":"$a","title":"<leaf A>","type":"work","status":"planned","outcome":"<A outcome>","conditions":"1. <walkable>."}
      {"op":"new","ref":"$b","title":"<leaf B>","type":"work","status":"planned","outcome":"<B outcome>"}
      {"op":"link","source":"$a","target":"$p","type":"child_of"}

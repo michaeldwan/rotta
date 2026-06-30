@@ -105,7 +105,7 @@ func planned(t *testing.T, database *db.DB, title string) db.Thing {
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
 	defer database.Put(conn)
-	thing, err := db.CreateThing(conn, db.CreateParams{Title: title, Status: "planned", Outcome: "land it"})
+	thing, err := db.CreateThing(conn, db.CreateParams{Title: title, Status: "planned", Outcome: db.NewProseLiteral("land it")})
 	require.NoError(t, err)
 	return thing
 }
@@ -325,15 +325,15 @@ func TestSearchMatchesTextAndScope(t *testing.T) {
 
 	alpha, err := db.CreateThing(conn, db.CreateParams{
 		Title:      "alpha launch",
-		Body:       "ordinary body",
-		Outcome:    "reviewable web dashboard",
-		Conditions: "manual walk",
+		Body:       db.NewProseLiteral("ordinary body"),
+		Outcome:    db.NewProseLiteral("reviewable web dashboard"),
+		Conditions: db.NewProseLiteral("manual walk"),
 		Scopes:     []string{"project:alpha"},
 	})
 	require.NoError(t, err)
 	beta, err := db.CreateThing(conn, db.CreateParams{
 		Title:  "beta notes",
-		Body:   "contains spline fragment",
+		Body:   db.NewProseLiteral("contains spline fragment"),
 		Scopes: []string{"project:beta"},
 	})
 	require.NoError(t, err)
@@ -342,7 +342,7 @@ func TestSearchMatchesTextAndScope(t *testing.T) {
 	done, err := db.CreateThing(conn, db.CreateParams{
 		Title:   "closed work",
 		Status:  db.StatusDone,
-		Outcome: "closed",
+		Outcome: db.NewProseLiteral("closed"),
 		Message: "accepted",
 		Scopes:  []string{"project:alpha"},
 	})
@@ -426,7 +426,7 @@ func TestSearchRanksDirectThingMatchesBeforeBroadMatches(t *testing.T) {
 
 	_, err = db.CreateThing(conn, db.CreateParams{
 		Title:  "prove unrelated",
-		Body:   "it became real later",
+		Body:   db.NewProseLiteral("it became real later"),
 		Scopes: []string{"project:alpha"},
 	})
 	require.NoError(t, err)
@@ -476,7 +476,7 @@ func TestSearchRanksDirectThingMatchesBeforeBroadMatches(t *testing.T) {
 
 	_, err = db.CreateThing(conn, db.CreateParams{
 		Title:  "alpha broad match",
-		Body:   "mentions omega elsewhere",
+		Body:   db.NewProseLiteral("mentions omega elsewhere"),
 		Scopes: []string{"project:alpha"},
 	})
 	require.NoError(t, err)
@@ -603,7 +603,7 @@ func TestForestActiveCarriesClaimant(t *testing.T) {
 		conn, err := database.Conn(context.Background())
 		require.NoError(t, err)
 		defer database.Put(conn)
-		outcome := "ship it"
+		outcome := db.NewProseLiteral("ship it")
 		status := db.StatusActive
 		_, err = db.UpdateThing(conn, active.ID, db.UpdateParams{Outcome: &outcome, Status: &status})
 		require.NoError(t, err)
@@ -649,7 +649,7 @@ func TestThingByIDComposedDetail(t *testing.T) {
 		conn, err := database.Conn(context.Background())
 		require.NoError(t, err)
 		defer database.Put(conn)
-		parent, err := db.CreateThing(conn, db.CreateParams{Title: "the plan", Body: "plan context inherited down"})
+		parent, err := db.CreateThing(conn, db.CreateParams{Title: "the plan", Body: db.NewProseLiteral("plan context inherited down")})
 		require.NoError(t, err)
 		child, err := db.CreateThing(conn, db.CreateParams{Title: "the leaf"})
 		require.NoError(t, err)

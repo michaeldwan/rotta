@@ -37,6 +37,16 @@ stdout '"title":"a"'
 stdout '"title":"b"'
 stdout '"title":"c"'
 
+# Per-field @file refs are distinct from whole-payload --body=@file.
+things new --body '{"title":"field files","status":"planned","body":{"@file":"body.md"},"outcome":{"@file":"outcome.md"},"conditions":{"@file":"conditions.md"}}'
+stdout '"body":"body line 1\\nbody line 2\\n"'
+stdout '"outcome":"outcome line\\n"'
+stdout '"conditions":"condition line\\n"'
+
+! things new --body '{"title":"missing field file","body":{"@file":"missing.md"}}'
+stdout '"code":"validation"'
+stdout 'missing.md'
+
 -- payload.json --
 {"title": "from file", "type": "work"}
 -- one.ndjson --
@@ -45,3 +55,10 @@ stdout '"title":"c"'
 {"title":"a","type":"work"}
 {"title":"b","type":"work"}
 {"title":"c","type":"work"}
+-- body.md --
+body line 1
+body line 2
+-- outcome.md --
+outcome line
+-- conditions.md --
+condition line

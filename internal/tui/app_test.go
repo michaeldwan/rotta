@@ -68,7 +68,7 @@ func TestLoadDetailMapsComposedView(t *testing.T) {
 	conn, err := database.Conn(ctx)
 	require.NoError(t, err, "Conn")
 
-	plan, err := db.CreateThing(conn, db.CreateParams{Title: "plan", Body: "the plan body"})
+	plan, err := db.CreateThing(conn, db.CreateParams{Title: "plan", Body: db.NewProseLiteral("the plan body")})
 	require.NoError(t, err, "create plan")
 	leaf, err := db.CreateThing(conn, db.CreateParams{Title: "leaf"})
 	require.NoError(t, err, "create leaf")

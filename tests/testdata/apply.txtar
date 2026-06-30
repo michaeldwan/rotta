@@ -19,6 +19,38 @@ things show $PLAN
 stdout '"incoming":\{"child_of":\['
 stdout '"subtype":"plan"'
 
+# --- Per-field @file refs expand prose inside apply and comment ---
+stdin file_ref_apply.json
+exec $THINGS_BIN apply --body=@-
+stdout '"title":"file body task"'
+stdout '"body":"first line\\nsecond line\\n"'
+
+things-id FILEBODY list --filter '{"search":"file body task"}'
+things show $FILEBODY --fields body
+stdout '^\{"body":"first line\\nsecond line\\n"\}\n\z'
+
+things apply --body '{"op":"update","id":"'$FILEBODY'","body":{"@file":"update_body.md"},"outcome":{"@file":"update_outcome.md"},"conditions":{"@file":"update_conditions.md"}}'
+stdout '"body":"updated by apply\\n"'
+stdout '"outcome":"apply outcome\\n"'
+stdout '"conditions":"apply condition\\n"'
+things show $FILEBODY --fields body,outcome,conditions
+stdout '^\{"body":"updated by apply\\n","outcome":"apply outcome\\n","conditions":"apply condition\\n"\}\n\z'
+
+things comment $FILEBODY --body '{"body":{"@file":"comment_body.md"}}'
+stdout '"body":"comment line 1\\ncomment line 2\\n"'
+
+! things comment $FILEBODY --body '{"body":{"@file":"missing-comment.md"}}'
+stdout '"code":"validation"'
+stdout 'missing-comment.md'
+
+stdin missing_file_rollback.json
+! exec $THINGS_BIN apply --body=@-
+stderr '"code":"validation"'
+stderr 'op 2 .*body'
+stderr 'missing-body.md'
+things list --filter '{"search":"rollback file ref"}'
+! stdout '"title":"rollback file ref"'
+
 # --- A failing middle op rolls back the entire batch ---
 stdin rollback.json
 ! exec $THINGS_BIN apply --body=@-
@@ -99,6 +131,23 @@ things list --filter '{"search":"ephemeral"}'
 {"op":"link","source":"$c2","target":"$c1","type":"blocks"}
 {"op":"update","id":"$plan","status":"active","outcome":"auth shipped"}
 
+-- file_ref_apply.json --
+{"op":"new","ref":"$f","title":"file body task","type":"work","body":{"@file":"body.md"}}
+-- body.md --
+first line
+second line
+-- update_body.md --
+updated by apply
+-- update_outcome.md --
+apply outcome
+-- update_conditions.md --
+apply condition
+-- comment_body.md --
+comment line 1
+comment line 2
+-- missing_file_rollback.json --
+{"op":"new","ref":"$r","title":"rollback file ref","type":"work"}
+{"op":"new","ref":"$missing","title":"missing file ref","type":"work","body":{"@file":"missing-body.md"}}
 -- rollback.json --
 {"op":"new","ref":"$a","title":"alpha","type":"work"}
 {"op":"new","ref":"$b","title":"beta","type":"bogustype"}

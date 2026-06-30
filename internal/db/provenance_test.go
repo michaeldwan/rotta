@@ -21,7 +21,7 @@ func TestProvenanceStampedOnAllWrites(t *testing.T) {
 
 	parent, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "parent"})
 	require.NoError(t, err, "CreateThing parent")
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child", Body: "child body"})
+	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child", Body: NewProseLiteral("child body")})
 	require.NoError(t, err, "CreateThing child")
 
 	assert.Equal(t, "test-actor", updatedBy(t, conn, "things", "id", parent.ID), "CreateThing updated_by")
@@ -97,7 +97,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	assert.Equal(t, "bob", listed[0].UpdatedBy, "ListThings[0].UpdatedBy")
 
 	// --- Edge: Create and read via struct ---
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child", Body: "child body"})
+	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child", Body: NewProseLiteral("child body")})
 	require.NoError(t, err, "CreateThing child")
 	edge, err := CreateEdge(conn, child.ID, created.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "CreateEdge")
@@ -122,7 +122,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	// --- ListReady (scanThing + extra column path) ---
 	// Use a standalone ready thing — child is collapsed beneath its parent
 	// under the roots-only rule, so it would not appear here.
-	orphan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "orphan", Body: "orphan body", Status: "planned", Outcome: "o"})
+	orphan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "orphan", Body: NewProseLiteral("orphan body"), Status: "planned", Outcome: NewProseLiteral("o")})
 	require.NoError(t, err, "CreateThing orphan")
 	ready, err := ListReady(conn, ListReadyParams{})
 	require.NoError(t, err, "ListReady")
