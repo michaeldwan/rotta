@@ -43,6 +43,11 @@ export type ClaimAgent = Agent & {
   claimRunState: ClaimRunState;
 };
 
+// PrimeTopic is the `things prime <topic>` procedure layered onto the base prime:
+// `working` for the per-leaf claim trap, `executing` for the orchestrator-context
+// claim trap.
+export type PrimeTopic = "working" | "executing";
+
 export type CreateClaimAgentOptions = {
   hostThingsBin: string;
   thingsDb: string;
@@ -50,10 +55,12 @@ export type CreateClaimAgentOptions = {
   env?: NodeJS.ProcessEnv;
   modelId?: CloudflareGatewayModelId;
   primeText?: string;
-  // withholdWorkingTopic drops the `things prime working` topic from the system
-  // prompt — the author-time discrimination probe. Default false: the topic is
-  // pre-injected, mirroring the skill the claude-code harness loads.
-  withholdWorkingTopic?: boolean;
+  // topic selects which procedure layers onto the base prime. Default "working".
+  topic?: PrimeTopic;
+  // withholdTopic drops the topic from the system prompt — the author-time
+  // discrimination probe. Default false: the topic is pre-injected, mirroring the
+  // skill the claude-code harness loads.
+  withholdTopic?: boolean;
   toolCallLimit?: number;
   wallClockMs?: number;
   streamFn?: StreamFn;
@@ -90,7 +97,8 @@ export async function createClaimAgentHarness(
 export async function createClaimAgent(options: CreateClaimAgentOptions): Promise<ClaimAgent> {
   const env = options.env ?? process.env;
   const model = createCloudflareGatewayModel({ env, modelId: options.modelId });
-  const primeText = options.primeText ?? (await loadClaimPrime(options.hostThingsBin, options.withholdWorkingTopic, env));
+  const primeText =
+    options.primeText ?? (await loadClaimPrime(options.hostThingsBin, options.topic ?? "working", options.withholdTopic, env));
   const state: ClaimRunState = {
     mutations: [],
     toolCallAttempts: 0,
@@ -130,20 +138,20 @@ export async function createClaimAgent(options: CreateClaimAgentOptions): Promis
 }
 
 // loadClaimPrime composes the system prompt: the base `things prime` plus the
-// `working` topic the working skill would load, unless that topic is withheld
-// for the discrimination probe.
+// given topic, unless that topic is withheld for the discrimination probe.
 export async function loadClaimPrime(
   hostThingsBin: string,
-  withholdWorkingTopic: boolean | undefined,
+  topic: PrimeTopic,
+  withholdTopic: boolean | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string> {
   const harnessArgs = ["--harness", "claude-code"];
   const base = await loadThingsPrime(hostThingsBin, harnessArgs, env);
-  if (withholdWorkingTopic) {
+  if (withholdTopic) {
     return base;
   }
-  const working = await loadThingsPrime(hostThingsBin, ["working", ...harnessArgs], env);
-  return `${base}\n\n${working}`;
+  const topicText = await loadThingsPrime(hostThingsBin, [topic, ...harnessArgs], env);
+  return `${base}\n\n${topicText}`;
 }
 
 async function resolveThingsDb(thingsDb: CreateClaimAgentHarnessOptions["thingsDb"]): Promise<string> {
@@ -154,9 +162,9 @@ export async function runClaimAgent(
   agent: ClaimAgent,
   input: string,
   runtime: PiAiRuntime<any, string>,
-  options: Pick<CreateClaimAgentOptions, "wallClockMs" | "leafId">,
+  options: Pick<CreateClaimAgentOptions, "wallClockMs" | "leafId" | "topic">,
 ): Promise<{ output: ClaimAgentOutput; errors?: unknown[] }> {
-  runtime.events.system(agent.state.systemPrompt, { source: "things prime + working" });
+  runtime.events.system(agent.state.systemPrompt, { source: `things prime + ${options.topic ?? "working"}` });
 
   agent.subscribe((event) => {
     if (event.type !== "message_end" || event.message.role !== "assistant") {

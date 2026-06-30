@@ -1,11 +1,18 @@
 EXECUTING — drive a plan or task to done autonomously
 
 You are handed a `things` id (a plan or a single leaf) and told to build it out
-end to end. You are the ORCHESTRATOR: you fan each leaf out to a worker and then
-a fresh-eyes reviewer, and you do not implement leaves in your own context.
+end to end. You are the ORCHESTRATOR: for each leaf you claim it, hand the
+engineering to a worker, then hand the conditions walk to FRESH EYES. You do not
+implement leaves in your own context.
 
-Per-leaf engineering procedure lives in `things prime working` — the worker reads
-it and follows it for each leaf.
+The per-leaf engineering — what one worker does to take a claimed leaf to a
+review-clean implementation — lives in `things prime working`. The worker loads it
+and follows it; this topic does not restate that loop. The worker runs working.md's
+engineering through self-review and stops there: the fresh-eyes verify and the close
+are the orchestrator's, not the worker's (step 3 ACCEPT and step 4 CLOSE below). What
+lives here is the orchestration around the worker: resolving the target, choosing
+isolation, the fan-out, the fresh-eyes ACCEPT split, the caps, the plan-level close,
+and worktree/commit/merge.
 
 ## Worktree — run inside one
 
@@ -26,55 +33,55 @@ default-branch checkout.
   cd ../<branch>
   ```
 
-## Resolve the target
+## Resolve the target — and let it pick isolation
 
-Run `things show <id> --fields all`.
+Run `things ready <id>` (one or more ids). It returns the actionable frontier of the
+target's completion closure (see the header's `things ready`). The closure's
+cardinality, not a user knob, picks isolation:
 
-- **Has children (a plan):** drive the loop below, scoped to this id.
-- **No children (a single leaf):** run ONE per-leaf cycle (steps 2–4) on this id;
-  plan-level verification is just that leaf's acceptance. A user who hands you a
-  leaf id explicitly wants that leaf even if `ready` would hide it behind a blocker
-  — but if it's blocked, say so and confirm before overriding.
+- **Lone-leaf closure** (a single leaf with no open prerequisites): run the cycle
+  IN-CONTEXT — claim, engineer, then fork one fresh-eyes verify subagent (step 3). No
+  checkpoint commits beyond the single close.
+- **Multi-leaf closure** (a plan with children, a nested sub-plan, or a leaf gated
+  by a blocker — each resolves to more than one node): FAN OUT subagent-per-leaf,
+  with a checkpoint commit after each leaf lands.
 
-## Drive loop (plan)
+Re-derive the closure each loop turn — it's correct under change as leaves land and
+the graph shifts. Sequential only; do not run leaves in parallel.
 
-Repeat until `things ready <plan-id>` returns no leaves:
+A user who hands you a leaf id explicitly wants that leaf even if `ready` would hide
+it behind a blocker — but if it's blocked, say so and confirm before overriding.
 
-1. **Take the top ready leaf.** Do NOT pre-order the leaves yourself — `ready`
-   honors the `blocks` edges, so a blocked leaf stays hidden until its blocker
-   closes. Refer to leaves by id and title, never by an invented ordinal.
+## Drive loop
 
-2. **IMPLEMENT** — spawn a worker subagent, given the leaf id only. The deliverable
-   is a review-clean implementation, not just a working one — a working
-   implementation is an intermediate state. The worker runs `things show <id>
-   --fields all`, reads the reading-list files, and runs these phases in order:
+Repeat until `things ready <id>` returns no leaves:
 
-   - **Phase A — Build.** Implement the deliverables per `things prime working`.
-   - **Phase B — Simplify.** Make a simplification pass over the diff — reuse,
-     dead code, unnecessary complexity — and address what it surfaces.
-   - **Phase C — Validate.** Run the project's validation suite — whatever the
-     project instructions say (AGENTS.md, mise.toml, package.json, Makefile). If no
-     validation command is discoverable, say so explicitly.
-   - **Phase D — Code review.** Run a code review per the project's "Finishing work"
-     convention (the configured code review skill, NOT a built-in `/code-review`
-     shortcut). Address findings, then repeat phases C–D until the review is clean
-     AND validation passes. Cap at 3 review rounds; if still failing, stop and
-     surface the leaf.
+1. **Pick and claim the top ready leaf.** Take the top frontier leaf (don't pre-order
+   them yourself — `ready` honors the `blocks` edges, so a blocked leaf stays hidden
+   until its blocker closes; refer to leaves by id and title, never by an invented
+   ordinal). Claim it immediately: `things update <id> --body '{"status":"active"}'` —
+   a durable status=active transition that stamps your session/host/time as synced
+   provenance, the mutex against another session re-picking it.
 
-   The worker must REPORT — never silently skip — if it cannot run the simplify
-   pass, the code review, or validation.
+   The claim is the orchestrator's — a worker's own PICKUP claim per `things prime
+   working` is then an idempotent no-op.
 
-   If your harness cannot spawn a subagent, run these phases yourself in the
-   orchestrator context, and say explicitly that you're doing so.
+2. **IMPLEMENT** — spawn a worker subagent, given the leaf id only. It reads the spec
+   (`things show <id> --fields all` plus the reading-list files) and follows
+   `things prime working` to take the claimed leaf to a review-clean implementation:
+   build, simplify, validate, code review, repeated until the review is clean and
+   validation passes (capped at 3 rounds). The worker reports rather than silently
+   skipping a step, and hands back a clean diff — it does not verify or close; those
+   are steps 3 and 4 here. If your harness cannot spawn a subagent, follow
+   `things prime working` yourself in the orchestrator context and say explicitly that
+   you're doing so. The claim in step 1 already happened either way.
 
-3. **ACCEPT** — fresh-eyes verification of the leaf's `conditions`. The context that
-   did the work cannot verify it. See `things prime verifying` for the walk procedure.
-   Spawn a fresh-context agent that is NOT the implementer's context; it reads the
-   leaf's conditions from `things show <id>`, walks each condition against the
-   artifact, runs the project's validation, and returns pass/fail with evidence per
-   condition. If your harness cannot spawn a fresh context, do the walk yourself but
-   re-read the conditions first and evaluate each as if seeing the artifact for the
-   first time — and say explicitly that this is a self-review fallback, not an
+3. **ACCEPT** — fresh-eyes verification of the leaf's `conditions` per
+   `things prime verifying`. Spawn a fresh-context agent that is NOT the implementer's
+   context; the writer cannot verify its own work, so this fork happens even for a
+   lone-leaf in-context run. If your harness cannot spawn a fresh context, do the walk
+   yourself but re-read the conditions first and evaluate each as if seeing the artifact
+   for the first time — and say explicitly that this is a self-review fallback, not an
    independent review.
 
    On any failure, hand the evidence back to step 2. Cap at 2 accept↔implement
@@ -82,7 +89,8 @@ Repeat until `things ready <plan-id>` returns no leaves:
 
 4. **CLOSE + COMMIT** — `things update <id> --body '{"status":"done","message":"<the walk>"}'`
    (terminal status requires a message: the acceptance walk IS the done message), then
-   commit the diff with the leaf id in the message subject.
+   commit the diff with the leaf id in the message subject. In a multi-leaf fan-out
+   this is the per-leaf checkpoint commit.
 
 Re-query `ready` and continue.
 
@@ -114,9 +122,6 @@ user-facing judgment. Those can't be driven headlessly.
 
 ## Constraints
 
-- **Live DB discipline:** any test/scratch `things` invocation uses a throwaway DB
-  (`THINGS_DB=$(mktemp -d)/t.db things ...`). The ONLY real writes to the live
-  backlog are the `status=done` closes in step 4 and the plan close.
 - **Fresh-eyes split:** the agent that writes a leaf never reviews-as-acceptance.
   Use a fresh context when available; fall back to self-review with an explicit
   re-read when not. Self code-review inside the IMPLEMENT step is fine — the

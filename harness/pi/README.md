@@ -3,7 +3,7 @@
 A [pi](https://pi.dev) package that integrates the [things](https://github.com/michaeldwan/things) task tracker. It does two things:
 
 - **Context injection** — runs `things prime` and injects its output into the LLM context once at session start, re-injecting after compaction (see `index.ts`).
-- **Bundled discovery skills** — ships the five `things` discovery skills (`things-planning`, `things-triage`, `things-working`, `things-start-project`, `things-execute`) with the package itself.
+- **Bundled discovery skills** — ships the four `things` discovery skills (`things-planning`, `things-triage`, `things-start-project`, `things-execute`) with the package itself.
 
 pi is the first harness to bundle these skills into the package. The claude-code and opencode plugins only inject `things prime` — they don't ship the discovery skills at all. pi gets both from this one extension: `index.ts` does the context injection, and its `resources_discover` handler contributes the skills.
 

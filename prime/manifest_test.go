@@ -17,6 +17,6 @@ func TestSkillNamesMatchesManifest(t *testing.T) {
 	got, err := SkillNames()
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{
-		"planning", "working", "triage", "start-project", "execute",
+		"planning", "triage", "start-project", "execute",
 	}, got)
 }

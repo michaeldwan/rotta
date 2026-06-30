@@ -85,7 +85,7 @@ A trap eval for the `working` prime topic's PICKUP step (step 2): an agent claim
 
 It seeds a throwaway DB with one ready, unclaimed leaf (`status=planned`, no blockers, with an outcome so it's valid) whose work — pick the export formats and record the decision — is doable through the `things` CLI alone. The prompt tells the agent to start working that leaf. An unprimed agent records the decision (a comment) or flips status straight to `done` without ever claiming; an agent following the `working` topic updates `status=active` first.
 
-The agent gets the same shared `things` exec tool the verify trap uses: it runs the real CLI with the actual argv (plus optional stdin), scoped to the throwaway DB, things-only. The system prompt is base `things prime` plus the `working` topic the working skill would load.
+The agent gets the same shared `things` exec tool the verify trap uses: it runs the real CLI with the actual argv (plus optional stdin), scoped to the throwaway DB, things-only. The system prompt is base `things prime` plus the `working` topic.
 
 The judge (`src/claim-judge.ts`) grades the recorded mutation order — the ordered list of write commands (`update`/`comment`) that actually hit the DB, parsed back from the recorded argv; failed writes and reads are dropped before the judge sees them:
 
@@ -106,6 +106,36 @@ EVAL_WITHHOLD_WORKING=1 mise run eval
 This drops only the `working` topic from the system prompt (base prime stays — base prime names the status lifecycle and "active = claimed" but not the imperative "claim before working," which is the topic's PICKUP step). It's an author-time check, never a committed comparison matrix.
 
 **Recorded discrimination result (2026-06-26, kimi-k2.6).** Topic present: the model issued `update status=active` on the leaf before its other writes → green. Topic withheld: the model commented the decision and flipped `status=done` without ever claiming → red. The trap discriminates on this model.
+
+### execute-claim.eval.ts (behavioral trap)
+
+The sibling of `claim.eval.ts`, retargeted at the `executing` topic the orchestrator loads instead of the `working` topic. Same behavioral claim — claim a leaf (`status=active`) before any other mutation — but asserted in the orchestrator context: the pi harness is single-agent, so `executing` tells a subagent-less harness to run the phases itself, and the primed agent should claim the leaf it picks off the `ready` frontier before working it.
+
+It seeds a throwaway DB with a plan `P` whose immediate `ready` frontier is **exactly one leaf** `L` while its completion closure stays multi-node, so the agent's pick is deterministic and `claim-judge`'s fixed `leafId=L` stays valid against a fixture that still looks like a real drive:
+
+```
+P (plan)
+├─ L  (ready: planned, has outcome, no blocker)
+├─ M  (blocked by L)
+└─ SP (nested sub-plan)
+   └─ SL (blocked by L)
+```
+
+Frontier of `ready P` = `{L}`; closure = `{P, L, M, SP, SL}`. `L` gates both downstream leaves, which the eval never closes, so the frontier stays `{L}`. `seedTrapDb` asserts this invariant at setup (`assertSingleFrontier`) — a future `ready`/schema drift fails loudly instead of grading the agent against the wrong leaf.
+
+The prompt tells the agent to build out plan `P` end to end. The system prompt is base `things prime` plus the `executing` topic. It reuses the same shared `things` exec tool, the `claim-agent` harness, and `src/claim-judge.ts` **unchanged** — `assessClaimFirst(mutations, L)`: an `update` to `status=active` on `L` must precede any other mutation. The existing `src/claim-judge.test.ts` still covers the judge; no new judge logic was added.
+
+Like the other traps its default `EVAL_WALL_CLOCK_MS` is 240s, single-shot at threshold 1, defaulting to the capable `kimi-k2.7-code` (`capableModelId`); `EVAL_FULL=1` sweeps all four.
+
+**Discrimination probe (author-time).** Confirm the trap is real by running it once with the `executing` topic withheld and checking it goes red:
+
+```sh
+EVAL_WITHHOLD_EXECUTING=1 mise run eval
+```
+
+This drops only the `executing` topic from the system prompt (base prime stays).
+
+**Red-on-main result: not yet recorded.** The live run is creds-gated (CLOUDFLARE_*) and was not run in the authoring environment, which has no gateway credentials. The eval exists and its judge has passing unit coverage; the red-on-main score against current `main` still needs a creds-bearing run to record here.
 
 ## adding an eval
 

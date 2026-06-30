@@ -50,7 +50,7 @@ func TestGeneratorHarnessesMatchPrime(t *testing.T) {
 	assert.Equal(t, prime.Harnesses, harnesses)
 }
 
-// TestManifestCoversAllSkills pins the five skills and their topic mappings,
+// TestManifestCoversAllSkills pins the four skills and their topic mappings,
 // including the execute -> executing rename.
 func TestManifestCoversAllSkills(t *testing.T) {
 	m := repoManifest(t)
@@ -62,7 +62,6 @@ func TestManifestCoversAllSkills(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{
 		"planning":      "planning",
-		"working":       "working",
 		"triage":        "triage",
 		"start-project": "start-project",
 		"execute":       "executing",
@@ -105,7 +104,6 @@ func TestRenderHarnessNamesAndFlags(t *testing.T) {
 	codex := m.RenderHarness("codex")
 	assert.ElementsMatch(t, []string{
 		"things-planning",
-		"things-working",
 		"things-triage",
 		"things-start-project",
 		"things-execute",
@@ -149,8 +147,8 @@ func TestWriteStaging(t *testing.T) {
 
 	assert.FileExists(t, filepath.Join(dest, "claude-code", "execute", "SKILL.md"))
 	assert.FileExists(t, filepath.Join(dest, "pi", "things-execute", "SKILL.md"))
-	assert.FileExists(t, filepath.Join(dest, "opencode", "things-working", "SKILL.md"))
-	assert.FileExists(t, filepath.Join(dest, "codex", "things-working", "SKILL.md"))
+	assert.FileExists(t, filepath.Join(dest, "opencode", "things-planning", "SKILL.md"))
+	assert.FileExists(t, filepath.Join(dest, "codex", "things-planning", "SKILL.md"))
 	assert.NoFileExists(t, filepath.Join(dest, "claude-code", "things-execute", "SKILL.md"))
 }
 

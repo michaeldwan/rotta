@@ -47,7 +47,7 @@ for (const modelId of selectedModels) {
     thingsDb,
     leafId,
     wallClockMs,
-    withholdWorkingTopic,
+    withholdTopic: withholdWorkingTopic,
   });
 
   describeEval(

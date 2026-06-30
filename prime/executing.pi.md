@@ -12,14 +12,14 @@ Read the leaf with `things show <id> --fields all`, extract its `outcome` and
 subagent({
   agent: "worker",
   async: true,
-  task: "Implement things leaf <id>. Run things show <id> --fields all, read the reading-list files, and implement the deliverables per things prime working. The deliverable is a review-clean implementation: build → simplify pass → validate → code review (per Finishing work).",
+  task: "Implement things leaf <id>. Run things show <id> --fields all, read the reading-list files, and implement the deliverables per things prime working. The deliverable is a review-clean implementation: build → simplify pass → validate → code review (the project's configured review skill).",
   acceptance: {
     // Map each things condition to a criterion
     criteria: [
       "<condition 1 from things show output>",
       "<condition 2 from things show output>",
       "Simplify pass made over the diff and findings addressed",
-      "Code review completed per Finishing work convention",
+      "Code review completed using the project's configured review skill",
       "Project validation suite passes"
     ],
     evidence: ["changed-files", "commands-run", "validation-output", "residual-risks"],
