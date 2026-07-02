@@ -627,8 +627,7 @@ function Shell(props: RouteSectionProps) {
           <Tree
             rows={rows()}
             selID={selID()}
-            freshMin={flat().freshMin}
-            freshMax={flat().freshMax}
+            freshSorted={flat().freshSorted}
             firstMatchId={firstMatchId()}
             onSelect={(id) => openThing(id, false)}
             onToggle={toggleCollapsed}

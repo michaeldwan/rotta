@@ -33,13 +33,13 @@ export interface TreeRow {
   lastTouchedMS: number;
 }
 
-// FlattenResult carries the rows plus the freshness span (min/max lastTouchedMS
-// over the visible rows). freshnessLevel lerps a row into [min,max] for its rail
-// glyph — tree.go's computeFreshnessSpan + freshnessLevel.
+// FlattenResult carries the rows plus the distinct lastTouchedMS values over
+// the visible rows, ascending (freshSorted). freshnessLevel ranks a row's
+// position within that set for its rail glyph — tree.go's
+// computeFreshnessRanks + freshnessLevel.
 export interface FlattenResult {
   rows: TreeRow[];
-  freshMin: number;
-  freshMax: number;
+  freshSorted: number[];
 }
 
 export interface FlattenOptions {
@@ -250,33 +250,34 @@ export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResu
     append(root, 0, hidden);
   }
 
-  // Freshness span over the visible rows; freshnessLevel lerps into it.
-  let freshMin = 0;
-  let freshMax = 0;
-  rows.forEach((r, i) => {
-    if (i === 0) {
-      freshMin = freshMax = r.lastTouchedMS;
-    } else {
-      freshMin = Math.min(freshMin, r.lastTouchedMS);
-      freshMax = Math.max(freshMax, r.lastTouchedMS);
-    }
-  });
-  return { rows, freshMin, freshMax };
+  // Distinct lastTouchedMS values over the visible rows, ascending;
+  // freshnessLevel ranks a row's position within this set (tree.go
+  // computeFreshnessRanks).
+  const freshSorted = [...new Set(rows.map((r) => r.lastTouchedMS))].sort((a, b) => a - b);
+  return { rows, freshSorted };
 }
 
 // FRESHNESS_LEVELS is the number of steps in the freshness ramp (tree.go
 // freshnessLevels): 0 oldest … 7 newest.
 export const FRESHNESS_LEVELS = 8;
 
-// freshnessLevel maps a row's lastTouchedMS into a 0..7 level by linear
-// interpolation across [freshMin, freshMax]: newest → 7, oldest → 0. A zero span
-// (one row, or all rows sharing a timestamp) renders at the newest level
-// (tree.go freshnessLevel).
-export function freshnessLevel(touched: number, freshMin: number, freshMax: number): number {
+// freshnessLevel maps a row's lastTouchedMS into a 0..7 level by its ORDINAL
+// rank among the distinct visible values (sorted ascending), not by where it
+// falls in the raw time span: oldest distinct value → 0, newest → 7, and the
+// values between spread evenly across the ramp regardless of how unevenly
+// they're spaced in time. This is what keeps a cluster of recently touched
+// rows from all collapsing to the same top level just because a single old
+// outlier stretches the span. A single distinct value (one row, or all rows
+// sharing a timestamp) renders at the newest level. touched need not be one of
+// the tracked values — it ranks by insertion position, so it still clamps to
+// the nearest end (tree.go freshnessLevel).
+export function freshnessLevel(touched: number, sorted: number[]): number {
   const last = FRESHNESS_LEVELS - 1;
-  const span = freshMax - freshMin;
-  if (span <= 0) return last;
-  const level = Math.round(((touched - freshMin) / span) * last);
+  const n = sorted.length;
+  if (n <= 1) return last;
+  let rank = sorted.findIndex((v) => v >= touched);
+  if (rank < 0) rank = n - 1;
+  const level = Math.round((rank / (n - 1)) * last);
   return Math.min(Math.max(level, 0), last);
 }
 

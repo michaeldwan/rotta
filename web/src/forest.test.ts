@@ -180,20 +180,44 @@ describe("freshness", () => {
     expect(rows[1].lastTouchedMS).toBe(Date.parse("2026-06-19T05:00:00.000Z"));
   });
 
-  it("spans freshMin/freshMax across distinct visible rows", () => {
+  it("collects the sorted distinct lastTouchedMS across visible rows", () => {
     const forest: Forest = [
       node(thing({ id: "old", title: "old", status: "active", updated_at: "2026-06-19T00:00:00.000Z" })),
       node(thing({ id: "new", title: "new", status: "active", updated_at: "2026-06-19T05:00:00.000Z" })),
     ];
-    const { freshMin, freshMax } = flattenForest(forest, noFilter);
-    expect(freshMin).toBe(Date.parse("2026-06-19T00:00:00.000Z"));
-    expect(freshMax).toBe(Date.parse("2026-06-19T05:00:00.000Z"));
+    const { freshSorted } = flattenForest(forest, noFilter);
+    expect(freshSorted).toEqual([Date.parse("2026-06-19T00:00:00.000Z"), Date.parse("2026-06-19T05:00:00.000Z")]);
   });
 
-  it("maps newest to the top level and a zero span to the top level", () => {
-    expect(freshnessLevel(100, 0, 100)).toBe(7);
-    expect(freshnessLevel(0, 0, 100)).toBe(0);
-    expect(freshnessLevel(50, 50, 50)).toBe(7); // zero span → newest
+  it("maps newest to the top level and a single distinct value to the top level", () => {
+    expect(freshnessLevel(100, [0, 100])).toBe(7);
+    expect(freshnessLevel(0, [0, 100])).toBe(0);
+    expect(freshnessLevel(50, [50])).toBe(7); // single distinct value → newest
+  });
+
+  it("spreads a clustered set of recent rows across at least 4 distinct levels", () => {
+    // Real activity clusters: many rows touched within the last day, one
+    // outlier months old. A value-lerp over [min,max] would put nearly every
+    // clustered row at the top level and only the outlier at the bottom — the
+    // bug this fix addresses. Ranking by position among the distinct visible
+    // values spreads the cluster across the ramp instead.
+    const day = 24 * 60 * 60 * 1000;
+    const base = Date.parse("2026-01-01T00:00:00.000Z");
+    const forest: Forest = [
+      node(thing({ id: "outlier", title: "outlier", status: "active", updated_at: new Date(base - 180 * day).toISOString() })),
+      node(thing({ id: "r1", title: "r1", status: "active", updated_at: new Date(base).toISOString() })),
+      node(thing({ id: "r2", title: "r2", status: "active", updated_at: new Date(base + 1 * day).toISOString() })),
+      node(thing({ id: "r3", title: "r3", status: "active", updated_at: new Date(base + 2 * day).toISOString() })),
+      node(thing({ id: "r4", title: "r4", status: "active", updated_at: new Date(base + 3 * day).toISOString() })),
+      node(thing({ id: "r5", title: "r5", status: "active", updated_at: new Date(base + 4 * day).toISOString() })),
+      node(thing({ id: "r6", title: "r6", status: "active", updated_at: new Date(base + 5 * day).toISOString() })),
+    ];
+    const { rows, freshSorted } = flattenForest(forest, noFilter);
+    const levels = new Map(rows.map((r) => [r.thing.id, freshnessLevel(r.lastTouchedMS, freshSorted)]));
+    expect(levels.get("outlier")).toBe(0);
+    expect(levels.get("r6")).toBe(7);
+    const distinctLevels = new Set(levels.values());
+    expect(distinctLevels.size).toBeGreaterThanOrEqual(4);
   });
 });
 

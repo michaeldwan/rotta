@@ -44,14 +44,14 @@
    * a cool, dim neutral at the oldest. Level 0 (oldest) … 7 (newest). The TUI
    * (internal/tui/styles.go freshnessRamp) encodes this with glyph width +
    * grayscale brightness; the browser has color, so it shades instead. */
-  --fresh-0: #2c3340;
-  --fresh-1: #2f3b48;
-  --fresh-2: #344650;
-  --fresh-3: #3a5566;
-  --fresh-4: #4a6e6a;
-  --fresh-5: #6e8c4a;
-  --fresh-6: #b89a3a;
-  --fresh-7: #e0843a;
+  --fresh-0: #231e1a;
+  --fresh-1: #392d24;
+  --fresh-2: #513c2b;
+  --fresh-3: #6c4b2f;
+  --fresh-4: #8a5930;
+  --fresh-5: #ab672f;
+  --fresh-6: #ce742b;
+  --fresh-7: #e18437;
 
   /* Priority colors keyed by the sign of the priority column — internal/tui/styles.go
    * Priority(). Positive (more important), zero (normal), negative (less). */

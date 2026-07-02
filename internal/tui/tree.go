@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -59,15 +60,16 @@ type TreePanel struct {
 	find    textinput.Model
 	query   string
 	width   int
-	// freshMin/freshMax bound the lastTouchedMS values across the visible rows,
-	// computed once per rebuild. renderRow lerps each row's lastTouchedMS into
-	// this span to pick its freshness level. A zero span (one row, or all rows
-	// share a timestamp) renders every row at the newest level.
-	freshMin int64
-	freshMax int64
-	height   int
-	styles   Styles
-	keys     KeyMap
+	// freshSorted holds the distinct lastTouchedMS values across the visible
+	// rows, ascending, computed once per rebuild. renderRow ranks each row's
+	// lastTouchedMS within this set to pick its freshness level — position, not
+	// raw time span, so a cluster of recent rows still spreads across the ramp
+	// instead of collapsing to one end. A single distinct value (one row, or all
+	// rows sharing a timestamp) renders every row at the newest level.
+	freshSorted []int64
+	height      int
+	styles      Styles
+	keys        KeyMap
 }
 
 func NewTreePanel(styles Styles, keys KeyMap) TreePanel {
@@ -299,23 +301,27 @@ func (p *TreePanel) rebuild() {
 		hidden := !p.showAll && p.query == "" && hiddenStatus(n.Thing)
 		p.appendNode(n, 0, hidden, visible)
 	}
-	p.computeFreshnessSpan()
+	p.computeFreshnessRanks()
 }
 
-// computeFreshnessSpan records the min and max lastTouchedMS across the visible
-// rows so renderRow can lerp each row into that span. With no rows the span is
-// zeroed; a single row (or rows that all share a timestamp) yields min == max,
-// which renderRow treats as a zero span and renders at the newest level.
-func (p *TreePanel) computeFreshnessSpan() {
-	p.freshMin, p.freshMax = 0, 0
-	for i, r := range p.rows {
-		if i == 0 {
-			p.freshMin, p.freshMax = r.lastTouchedMS, r.lastTouchedMS
-			continue
+// computeFreshnessRanks records the distinct lastTouchedMS values across the
+// visible rows, ascending, so renderRow can rank each row within that set
+// instead of lerping across the raw min/max span — a lerp collapses almost
+// everything to the two extreme levels when activity is clustered (many rows
+// touched recently, a few outliers months old). With no rows the set is empty;
+// a single distinct value (one row, or rows that all share a timestamp)
+// renders every row at the newest level.
+func (p *TreePanel) computeFreshnessRanks() {
+	seen := make(map[int64]bool, len(p.rows))
+	values := make([]int64, 0, len(p.rows))
+	for _, r := range p.rows {
+		if !seen[r.lastTouchedMS] {
+			seen[r.lastTouchedMS] = true
+			values = append(values, r.lastTouchedMS)
 		}
-		p.freshMin = min(p.freshMin, r.lastTouchedMS)
-		p.freshMax = max(p.freshMax, r.lastTouchedMS)
 	}
+	slices.Sort(values)
+	p.freshSorted = values
 }
 
 // computeVisibleMap walks the forest once and records, per node, whether its
@@ -544,19 +550,30 @@ const freshnessLevels = 8
 // freshness, rather than a stack of bottom-anchored bars.
 var freshnessGlyphs = [freshnessLevels]string{"▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"}
 
-// freshnessLevel maps a row's lastTouchedMS into a 0..7 level by linear
-// interpolation across the visible span [freshMin, freshMax]: newest (max) → 7,
-// oldest (min) → 0. A zero span (one row, or every row sharing a timestamp)
-// renders at the newest level so a single-row tree isn't drawn as "stalest".
-// The result is clamped here, at the single index origin, so both the glyph and
-// the brightness arrays it feeds are always addressed in range.
+// freshnessLevel maps a row's lastTouchedMS into a 0..7 level by its ORDINAL
+// rank among the distinct visible values (p.freshSorted), not by where it
+// falls in the raw time span: oldest distinct value → 0, newest → 7, and the
+// values between spread evenly across the ramp regardless of how unevenly
+// they're spaced in time. This is what keeps a cluster of recently touched
+// rows from all collapsing to the same top level just because a single old
+// outlier stretches the span. A single distinct value (one row, or every row
+// sharing a timestamp) renders at the newest level so a single-row tree isn't
+// drawn as "stalest". touchedMS need not be one of the tracked values — a
+// timestamp outside the tracked set ranks by insertion position, so it still
+// clamps to the nearest end. The result is clamped here, at the single index
+// origin, so both the glyph and the brightness arrays it feeds are always
+// addressed in range.
 func (p TreePanel) freshnessLevel(touchedMS int64) int {
 	last := len(freshnessGlyphs) - 1
-	span := p.freshMax - p.freshMin
-	if span <= 0 {
+	n := len(p.freshSorted)
+	if n <= 1 {
 		return last
 	}
-	level := int(math.Round(float64(touchedMS-p.freshMin) / float64(span) * float64(last)))
+	rank := sort.Search(n, func(i int) bool { return p.freshSorted[i] >= touchedMS })
+	if rank >= n {
+		rank = n - 1
+	}
+	level := int(math.Round(float64(rank) / float64(n-1) * float64(last)))
 	if level < 0 {
 		return 0
 	}

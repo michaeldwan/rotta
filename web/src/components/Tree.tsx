@@ -6,10 +6,9 @@ import styles from "./Tree.module.css";
 interface TreeProps {
   rows: TreeRow[];
   selID: string;
-  // freshMin/freshMax bound lastTouchedMS across the visible rows; the freshness
-  // rail lerps each row into this span.
-  freshMin: number;
-  freshMax: number;
+  // freshSorted holds the distinct lastTouchedMS values across the visible
+  // rows, ascending; the freshness rail ranks each row's position within it.
+  freshSorted: number[];
   // firstMatchId is the id of the first lens-matched row (search/facet hit). When
   // it changes — a new search resolves — the tree scrolls that hit into view so a
   // match buried under contextual ancestors isn't missed. undefined when no lens
@@ -62,7 +61,7 @@ export function Tree(props: TreeProps) {
           const priority = () => row.thing.priority;
           const area = () => prop(row.thing, "area");
           const who = () => claimant(row.thing);
-          const fresh = () => freshnessLevel(row.lastTouchedMS, props.freshMin, props.freshMax);
+          const fresh = () => freshnessLevel(row.lastTouchedMS, props.freshSorted);
           return (
             <div
               data-id={row.thing.id}
