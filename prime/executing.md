@@ -1,7 +1,7 @@
-EXECUTING — drive a plan or task to done autonomously
+EXECUTING — drive one or more plans/tasks to done autonomously
 
-You are handed a `things` id (a plan or a single leaf) and told to build it out
-end to end. You are the ORCHESTRATOR: for each leaf you claim it, hand the
+You are handed one or more `things` ids (each a plan or a leaf) and told to build
+them out end to end. You are the ORCHESTRATOR: for each leaf you claim it, hand the
 engineering to a worker, then hand the conditions walk to FRESH EYES. You do not
 implement leaves in your own context.
 
@@ -35,16 +35,17 @@ default-branch checkout.
 
 ## Resolve the target — and let it pick isolation
 
-Run `things ready <id>` (one or more ids). It returns the actionable frontier of the
-target's completion closure (see the header's `things ready`). The closure's
-cardinality, not a user knob, picks isolation:
+Run `things ready <id>...` — one or more target ids, plans and/or leaves. It
+returns the combined actionable frontier across all targets (see the header's
+`things ready`). The closure's cardinality, not a user knob, picks isolation:
 
 - **Lone-leaf closure** (a single leaf with no open prerequisites): run the cycle
   IN-CONTEXT — claim, engineer, then fork one fresh-eyes verify subagent (step 3). No
   checkpoint commits beyond the single close.
-- **Multi-leaf closure** (a plan with children, a nested sub-plan, or a leaf gated
-  by a blocker — each resolves to more than one node): FAN OUT subagent-per-leaf,
-  with a checkpoint commit after each leaf lands.
+- **Multi-leaf closure** (a plan with children, a nested sub-plan, a leaf gated
+  by a blocker, or more than one target given at once — each resolves to more
+  than one node): FAN OUT subagent-per-leaf, with a checkpoint commit after each
+  leaf lands.
 
 Re-derive the closure each loop turn — it's correct under change as leaves land and
 the graph shifts. Sequential only; do not run leaves in parallel.
@@ -52,9 +53,18 @@ the graph shifts. Sequential only; do not run leaves in parallel.
 A user who hands you a leaf id explicitly wants that leaf even if `ready` would hide
 it behind a blocker — but if it's blocked, say so and confirm before overriding.
 
+**Multiple targets, each closes on its own terms.** With several target ids, resolve
+one combined frontier via `things ready <id>...`, but each target keeps its own
+closure rule: a plan target closes at the plan level (Finish, below), an independent
+leaf target is its own lone-leaf closure. Never synthesize a parent spanning the
+targets — there is no single close across unrelated targets. The drive loop below
+repeats over the combined frontier until `things ready <id>...` returns no leaves
+across ALL targets; Finish / plan-level close runs once per plan-target, not once
+globally.
+
 ## Drive loop
 
-Repeat until `things ready <id>` returns no leaves:
+Repeat until `things ready <id>...` returns no leaves:
 
 1. **Pick and claim the top ready leaf.** Take the top frontier leaf (don't pre-order
    them yourself — `ready` honors the `blocks` edges, so a blocked leaf stays hidden
@@ -96,13 +106,17 @@ Re-query `ready` and continue.
 
 ## Finish
 
-When `ready` is empty, verify the PLAN's own `outcome` + `conditions`
-(`things show <plan-id> --fields all`). This is a real walk, not a formality: the route
-morphed leaf by leaf, so all-green children don't prove the plan met its outcome — the
-decomposition can drift until every child is done and the plan still misses what it was for.
-Walk the plan's conditions against what actually shipped. Use fresh eyes if available,
-self-review fallback if not. Report per-condition; close the plan (`status=done` with the
-walk as the message) only if they all hold.
+When `ready <id>...` returns no leaves across all targets, close each plan-target
+that was among the given ids — this runs once per plan-target, not once globally,
+and an independent leaf target has no separate Finish (its lone-leaf closure in the
+drive loop already closed it). For each plan-target, verify the plan's own `outcome`
++ `conditions` (`things show <plan-id> --fields all`). This is a real walk, not a
+formality: the route morphed leaf by leaf, so all-green children don't prove the plan
+met its outcome — the decomposition can drift until every child is done and the plan
+still misses what it was for. Walk the plan's conditions against what actually
+shipped. Use fresh eyes if available, self-review fallback if not. Report
+per-condition; close the plan (`status=done` with the walk as the message) only if
+they all hold.
 
 **Merge:** do NOT merge automatically. Summarize the run and surface the commands
 for the user to integrate + clean up. Switch back to the default-branch checkout
