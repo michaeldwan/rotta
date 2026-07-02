@@ -21,7 +21,7 @@
     {
       "name": "execute",
       "topic": "executing",
-      "description": "Drive a things plan or single task to done autonomously — for each leaf (in dependency order via `things ready`) spawn a worker that implements → simplifies → code review, then a fresh-eyes agent that accepts → close → commit. Use when the user says '/things-execute <id>', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off a things id to run autonomously. Takes a things id (plan or leaf) as argument.",
+      "description": "Drive one or more things plans/tasks to done autonomously — for each leaf (in dependency order via `things ready`) spawn a worker that implements → simplifies → code review, then a fresh-eyes agent that accepts → close → commit. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or leaves) as arguments.",
       "harnesses": ["claude-code", "opencode", "pi", "codex"]
     }
   ]
