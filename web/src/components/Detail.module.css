@@ -84,7 +84,8 @@
 .metaLine,
 .freshnessLine,
 .provenance,
-.byline {
+.byline,
+.transitionOrnament {
   font-family: var(--font-mono);
 }
 
@@ -253,6 +254,18 @@
 .byline {
   font-size: 11px;
   color: var(--fg-dim);
+  margin-bottom: var(--sp-1);
+}
+
+/* The {from} → {to} badge above a lifecycle comment's byline. Rendered in the
+ * accent hue at a bolder weight so the status change reads as prominent
+ * supplemental info — deliberately NOT --fg-dim, which would bury it as
+ * provenance chrome under the byline it sits above. */
+.transitionOrnament {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
   margin-bottom: var(--sp-1);
 }
 

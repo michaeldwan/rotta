@@ -42,6 +42,12 @@ type commentItem struct {
 	CreatedAt string
 	CreatedBy string
 	Session   string
+	// FromStatus/ToStatus tag a comment routed from a status transition. A
+	// non-empty ToStatus marks the comment as a lifecycle entry: it renders as
+	// the normal byline+body note plus a prominent {from} → {to} ornament above
+	// the byline. FromStatus is empty for a terminal-on-create transition.
+	FromStatus db.Status
+	ToStatus   db.Status
 }
 
 // detailData is everything the pane renders for one selection. The parent model
@@ -625,6 +631,12 @@ func (p DetailPanel) renderComments(md *glamour.TermRenderer, now time.Time, loc
 	}
 	for _, c := range p.data.comments {
 		b.WriteString("\n\n")
+		// A lifecycle comment (ToStatus non-empty) wears a prominent {from} → {to}
+		// ornament above its byline; otherwise it renders exactly like a plain note.
+		if c.ToStatus != "" {
+			b.WriteString(p.styles.Ornament.Render(transitionOrnament(c)))
+			b.WriteByte('\n')
+		}
 		b.WriteString(p.styles.Dim.Render(commentByline(c.CreatedBy, c.Session, c.CreatedAt, now, loc)))
 		if strings.TrimSpace(c.Body) != "" {
 			b.WriteByte('\n')
@@ -632,6 +644,17 @@ func (p DetailPanel) renderComments(md *glamour.TermRenderer, now time.Time, loc
 		}
 	}
 	return b.String()
+}
+
+// transitionOrnament is the "{from} → {to}" status-change badge shown above a
+// lifecycle comment's byline. The "{from} →" prefix is omitted for a
+// terminal-on-create transition, where FromStatus is empty.
+func transitionOrnament(c commentItem) string {
+	transition := sanitizeInline(string(c.ToStatus))
+	if c.FromStatus != "" {
+		transition = sanitizeInline(string(c.FromStatus)) + " → " + transition
+	}
+	return transition
 }
 
 // bylineParts collects the non-empty author / session / time fields in feed

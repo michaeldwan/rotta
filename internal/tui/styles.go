@@ -31,8 +31,11 @@ type Styles struct {
 	// Row presentation.
 	SelectedRow lipgloss.Style
 	Title       lipgloss.Style
-	Dim         lipgloss.Style
-	ID          lipgloss.Style
+	// Ornament is the accent-blue bold badge for a lifecycle comment's
+	// {from} → {to} status transition (see renderComments).
+	Ornament lipgloss.Style
+	Dim      lipgloss.Style
+	ID       lipgloss.Style
 
 	// EdgeFocused highlights the structured-edge row the detail pane's up/down
 	// motion has landed on, so the dive target is visually distinct from the
@@ -79,6 +82,12 @@ func DefaultStyles() Styles {
 
 		SelectedRow: lipgloss.NewStyle().Reverse(true).Bold(true),
 		Title:       lipgloss.NewStyle().Bold(true),
+		// Ornament is the accent-blue bold used for a lifecycle comment's
+		// {from} → {to} status badge — the same blue (12) the web surface gives
+		// it, and deliberately prominent (never faint) so it reads above the dim
+		// byline it sits over. Not the status palette, whose done/canceled hues
+		// are dim/faint.
+		Ornament:    lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12")),
 		Dim:         dim,
 		ID:          dim,
 		EdgeFocused: lipgloss.NewStyle().Reverse(true),

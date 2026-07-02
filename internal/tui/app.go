@@ -451,6 +451,7 @@ func (m Model) loadDetailRestoring(id string, restoreOffset *int) tea.Cmd {
 			data.comments = append(data.comments, commentItem{
 				ID: c.ID, Body: c.Body,
 				CreatedAt: c.CreatedAt, CreatedBy: c.CreatedBy, Session: c.Session,
+				FromStatus: c.FromStatus, ToStatus: c.ToStatus,
 			})
 		}
 		// view.Compose orders inherited_context as ancestor plan bodies first (the

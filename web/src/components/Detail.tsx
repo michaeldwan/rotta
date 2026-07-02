@@ -327,8 +327,19 @@ function byline(
   return parts.join(" · ");
 }
 
-// Comments is the narration thread homed on the selected thing — author /
-// session / time byline over each rendered comment body.
+// transitionOrnament is the "{from} → {to}" status-change badge shown above a
+// lifecycle comment's byline. The "{from} →" prefix is omitted for a
+// terminal-on-create transition, where from_status is empty. Mirrors the TUI's
+// transitionOrnament (internal/tui/detail.go).
+function transitionOrnament(c: NonNullable<Thing["comments"]>[number]) {
+  const to = c.to_status ?? "";
+  return c.from_status?.trim() ? `${c.from_status} → ${to}` : to;
+}
+
+// Comments is the narration thread homed on the selected thing, one chronological
+// stream. A plain note (to_status empty) renders as a full byline + body block; a
+// lifecycle comment (to_status non-empty) renders the same full note plus a
+// prominent {from} → {to} ornament above the byline surfacing the status change.
 function Comments(props: { thing: Thing; clock: number }) {
   const comments = () => props.thing.comments ?? [];
   return (
@@ -338,6 +349,9 @@ function Comments(props: { thing: Thing; clock: number }) {
         <For each={comments()}>
           {(c) => (
             <div class={styles.feedItem}>
+              <Show when={c.to_status?.trim()}>
+                <div class={styles.transitionOrnament}>{transitionOrnament(c)}</div>
+              </Show>
               <div class={styles.byline}>{byline(props.clock, c.created_by, c.session, c.created_at)}</div>
               <Show when={c.body?.trim()}>
                 <Markdown text={c.body!} />
