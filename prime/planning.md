@@ -14,13 +14,18 @@ THE SHAPING LOOP. Work it with the human, out loud, before filing:
    does it actually want to be true? Is the ask a solution the human reached for, and if so
    what's the need behind it? Say back the real outcome in your own words and let them
    correct you. Don't accept the first framing — a solution stated as a goal locks you into
-   one path before you know it's the right one.
+   one path before you know it's the right one. Challenge the goal as hard as you need to,
+   but you are proposing, not deciding: a reframed objective is one you put to the human and
+   they ratify, never a swap you make on your own and start planning against.
 
 2. SIMULATE EXECUTION TO FIND THE FORKS. Walk through building it in your head. Every point
    where a decision would change the finished result — a name a user sees, a boundary of
    what ships, an order, a behavior — is a fork that shapes the target. List them. These are
    what the human needs to weigh in on; the invisible choices (internal structure, private
-   naming) are yours and don't belong in this conversation.
+   naming) are yours and don't belong in this conversation. When you can't tell which side a
+   decision falls on, surface it — the two errors aren't equal: an unnecessary question costs
+   the human a moment, but a real decision you file away as "doesn't matter" ships a guess as
+   though it were agreed. That is the one to avoid.
 
 3. STRAWMAN EACH FORK TO THE HUMAN. Don't ask open questions — propose. For each fork, put
    a concrete recommendation on the table with your reasoning, and let the human accept,
