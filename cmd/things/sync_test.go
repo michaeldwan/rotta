@@ -2,8 +2,6 @@ package main
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -107,34 +105,4 @@ func TestFindRemote(t *testing.T) {
 
 	_, ok = findRemote(cfg, "nope")
 	assert.False(t, ok, "an unknown remote name must not match")
-}
-
-// TestMigrateLegacyBareRepo covers the one-time sync.git → sync-default.git
-// rename: it runs only when the legacy repo exists and the new path does not,
-// and is a silent no-op in every other case.
-func TestMigrateLegacyBareRepo(t *testing.T) {
-	t.Run("renames legacy when default absent", func(t *testing.T) {
-		dir := t.TempDir()
-		require.NoError(t, os.Mkdir(filepath.Join(dir, "sync.git"), 0o755))
-
-		require.NoError(t, migrateLegacyBareRepo(dir))
-		assert.NoDirExists(t, filepath.Join(dir, "sync.git"))
-		assert.DirExists(t, filepath.Join(dir, "sync-default.git"))
-	})
-
-	t.Run("no-op when default already exists", func(t *testing.T) {
-		dir := t.TempDir()
-		require.NoError(t, os.Mkdir(filepath.Join(dir, "sync.git"), 0o755))
-		require.NoError(t, os.Mkdir(filepath.Join(dir, "sync-default.git"), 0o755))
-
-		require.NoError(t, migrateLegacyBareRepo(dir))
-		assert.DirExists(t, filepath.Join(dir, "sync.git"), "legacy repo is left untouched when default exists")
-		assert.DirExists(t, filepath.Join(dir, "sync-default.git"))
-	})
-
-	t.Run("no-op when no legacy repo", func(t *testing.T) {
-		dir := t.TempDir()
-		require.NoError(t, migrateLegacyBareRepo(dir))
-		assert.NoDirExists(t, filepath.Join(dir, "sync-default.git"))
-	})
 }

@@ -4,14 +4,9 @@
 // state-map-safe name, a git URL, a branch, and an optional list of scope
 // filters that narrow what gets exported to it. Parsing is strict: unknown JSON
 // fields are rejected so the file does not silently rot as the schema evolves.
-//
-// On first load, a legacy config.toml is auto-migrated to config.json as a
-// single "default" remote; the .toml is left in place as a backup and ignored
-// thereafter.
 package config
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -19,17 +14,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 
 	"github.com/michaeldwan/things/internal/sync/syncfs"
 )
 
-const (
-	// FileName is the active config file.
-	FileName = "config.json"
-	// LegacyFileName is the pre-JSON config, migrated on first load.
-	LegacyFileName = "config.toml"
-)
+// FileName is the active config file.
+const FileName = "config.json"
 
 // Config is the on-disk shape of config.json.
 type Config struct {
@@ -72,45 +62,20 @@ func (r Remote) ScopeFilters() []string {
 // alphanumerics and hyphens, non-empty.
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
-// ErrNotFound is returned by Load when neither config.json nor a migratable
-// config.toml exists.
+// ErrNotFound is returned by Load when config.json does not exist.
 var ErrNotFound = errors.New("config: config.json not found")
 
-// Load reads dir/config.json and validates it. If config.json is absent but a
-// legacy config.toml exists, it is migrated to config.json first and the
-// migrated config returned.
+// Load reads dir/config.json and validates it.
 func Load(dir string) (*Config, error) {
 	path := filepath.Join(dir, FileName)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		migrated, mErr := migrateLegacy(dir)
-		if mErr != nil {
-			return nil, mErr
-		}
-		if migrated == nil {
-			return nil, ErrNotFound
-		}
-		return migrated, nil
+		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("config: read %s: %w", path, err)
 	}
 	return parse(data)
-}
-
-// MigrateLegacyIfNeeded converts a legacy config.toml to config.json when
-// config.json is absent, so the rest of the program only ever sees config.json
-// — notably `sync setup`'s existence check, which stats config.json alone.
-// Called once at CLI boot. A no-op when config.json already exists or when
-// there is no config.toml to migrate (sync simply isn't configured yet).
-func MigrateLegacyIfNeeded(dir string) error {
-	if _, err := os.Stat(filepath.Join(dir, FileName)); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("config: stat %s: %w", FileName, err)
-	}
-	_, err := migrateLegacy(dir) // (nil, nil) when there is no config.toml
-	return err
 }
 
 // parse decodes config.json strictly (unknown fields rejected, recursively
@@ -169,85 +134,4 @@ func (c *Config) Save(dir string) error {
 		return fmt.Errorf("config: save: %w", err)
 	}
 	return nil
-}
-
-// migrateLegacy converts a legacy config.toml into config.json when config.json
-// is absent. Returns (nil, nil) when there is no config.toml to migrate. The
-// config.toml is left in place as a backup; once config.json exists it is
-// ignored.
-func migrateLegacy(dir string) (*Config, error) {
-	remote, branch, err := loadLegacyTOML(dir)
-	if errors.Is(err, ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	c := &Config{Remotes: []Remote{{Name: "default", Remote: remote, Branch: branch}}}
-	if err := c.validate(); err != nil {
-		return nil, err
-	}
-	if err := c.Save(dir); err != nil {
-		return nil, fmt.Errorf("config: migrate config.toml: %w", err)
-	}
-	return c, nil
-}
-
-// loadLegacyTOML reads the remote and branch from a legacy config.toml. Backend
-// was always "git" in the legacy format and is dropped. Returns ErrNotFound if
-// no config.toml exists.
-func loadLegacyTOML(dir string) (remote, branch string, err error) {
-	path := filepath.Join(dir, LegacyFileName)
-	f, err := os.Open(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", "", ErrNotFound
-		}
-		return "", "", fmt.Errorf("config: open %s: %w", path, err)
-	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	section := ""
-	lineNo := 0
-	for scanner.Scan() {
-		lineNo++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.TrimSpace(line[1 : len(line)-1])
-			continue
-		}
-		rawKey, rawVal, found := strings.Cut(line, "=")
-		if !found {
-			return "", "", fmt.Errorf("config: line %d: no '='", lineNo)
-		}
-		if section != "sync" {
-			return "", "", fmt.Errorf("config: line %d: unknown section [%s]", lineNo, section)
-		}
-		key := strings.TrimSpace(rawKey)
-		val := strings.Trim(strings.TrimSpace(rawVal), `"`)
-		switch key {
-		case "remote":
-			remote = val
-		case "branch":
-			branch = val
-		case "backend":
-			// Legacy v1 only ever supported git; drop it.
-		default:
-			return "", "", fmt.Errorf("config: line %d: unknown key %q under [sync]", lineNo, key)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return "", "", fmt.Errorf("config: scan: %w", err)
-	}
-	if remote == "" {
-		return "", "", errors.New("config: [sync].remote is required")
-	}
-	if branch == "" {
-		branch = "main"
-	}
-	return remote, branch, nil
 }

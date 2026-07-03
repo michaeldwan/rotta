@@ -310,12 +310,8 @@ it skips this staging dir.)
   dropping the tree there registers it — no `pi install`, and steady-state setup
   makes no settings.json mutation. Pure file materialization, like opencode's
   copy-to-config. setup does `os.RemoveAll` then `os.CopyFS` on every run, so no
-  stale file from a prior install survives. (One exception, temporary: setup runs
-  a one-shot migration that removes the things-owned `packages[]` entry left in
-  `~/.pi/agent/settings.json` by the old `pi install` mechanism — removal-only,
-  scheduled for deletion once the few affected machines have re-run setup; tracked
-  by things `srg6x60xp65e9ffd`.) The tree ships dep-free (package.json + index.ts + the
-  resolved skills tree, no node_modules — pi resolves its own SDK peer dep at
+  stale file from a prior install survives. The tree ships dep-free (package.json,
+  index.ts, and the resolved skills tree, no node_modules — pi resolves its own SDK peer dep at
   load). Auto-discovery does not honor `package.json` `pi.skills`, so skill
   registration lives in `index.ts`: a `resources_discover` handler returns each
   `skills/<name>/SKILL.md` next to the file as a `skillPath`. Those skills carry
@@ -396,9 +392,7 @@ can't silently rot:
 
 - **`config.json`** (per install, alongside the DB) — sync only: a `remotes`
   array, each with `name`, `remote` (URL), `branch`, and an optional `filters`
-  list. Absent → sync is unconfigured; everything else works. A legacy
-  `config.toml` is auto-migrated to `config.json` (single `default` remote) on
-  first load and left in place as a backup.
+  list. Absent → sync is unconfigured; everything else works.
 - **`.things.toml`** (per project, in a repo) — currently just
   `project = "..."`, the boundary override for non-repo directories.
 

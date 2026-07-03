@@ -263,9 +263,6 @@ filters receives an unfiltered export.
 }
 ```
 
-A legacy `config.toml` is auto-migrated to `config.json` (a single `default`
-remote) on first load and left in place as a backup.
-
 `things sync setup <git-url> [--branch main]` bootstraps the first remote:
 
 1. Writes a `config.json` with a single `default` remote (errors if one already exists; `--force` overwrites). Additional remotes are added by editing `config.json`.
@@ -281,10 +278,6 @@ non-zero if any remote failed. Each remote uses its own bare repo
 in the `backends` map, so the remotes never share git history. `things sync run
 --remote <name>` drives only the named remote. `things sync status` emits one
 NDJSON line per remote.
-
-A pre-multi-remote install kept its bare repo at `sync.git`; on the first
-multi-remote sync it is renamed once to `sync-default.git` so the default
-remote keeps its fetched history.
 
 ### Filtered export
 

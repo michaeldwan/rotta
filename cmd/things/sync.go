@@ -223,10 +223,6 @@ func runSync(ctx context.Context, dir string, st *state.State, remotes []config.
 	}
 	defer lock.Release()
 
-	if err := migrateLegacyBareRepo(dir); err != nil {
-		return fmt.Errorf("sync: migrate bare repo: %w", err)
-	}
-
 	dbPath := syncDBPath(dir)
 	local, err := db.Open(dbPath)
 	if err != nil {
@@ -363,24 +359,6 @@ func pushStats(ctx context.Context, local *db.DB, scopes []string, parentSnap st
 		return db.SyncStats{}, fmt.Errorf("import: %w", err)
 	}
 	return db.PushStats(ctx, snap, parentSnap)
-}
-
-// migrateLegacyBareRepo renames the pre-multi-remote bare repo (sync.git) to the
-// default remote's path (sync-default.git) so an existing single-remote install
-// keeps its fetched history. Idempotent and silent: it acts only when sync.git
-// exists and sync-default.git does not, and is a no-op otherwise.
-func migrateLegacyBareRepo(dir string) error {
-	oldPath := filepath.Join(dir, "sync.git")
-	newPath := filepath.Join(dir, "sync-default.git")
-	if !dirExists(oldPath) || dirExists(newPath) {
-		return nil
-	}
-	return os.Rename(oldPath, newPath)
-}
-
-func dirExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
 }
 
 // syncWithRetry runs one pull → merge → push cycle, and on a non-fast-forward

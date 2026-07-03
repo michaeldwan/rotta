@@ -14,8 +14,6 @@ import (
 	"github.com/alecthomas/kong"
 
 	"github.com/michaeldwan/things/internal/db"
-	"github.com/michaeldwan/things/internal/sync/config"
-	"github.com/michaeldwan/things/internal/sync/state"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
@@ -90,17 +88,6 @@ func main() {
 	defer cancel()
 
 	cli := CLI{}
-
-	// Convert a legacy config.toml to config.json once, up front, so every
-	// command (notably `sync setup`'s existence check) only ever sees
-	// config.json. Best effort: a real failure is surfaced again by the sync
-	// commands' own config.Load, so a broken config never blocks unrelated
-	// commands like `things list`.
-	if dir, err := state.ConfigDir(); err == nil {
-		if err := config.MigrateLegacyIfNeeded(dir); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: sync config migration: %s\n", err)
-		}
-	}
 
 	var cleanups []func()
 	defer func() {
