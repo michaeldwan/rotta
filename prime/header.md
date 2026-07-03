@@ -204,6 +204,9 @@ Querying:
   - schema: 'things schema [<command>]' emits JSON Schema for inputs/outputs.
 
 Other rules:
+  - Prose fields (outcome/conditions/body/comment): fewest plain words that
+    remove ambiguity — completeness is pinning the decisions that matter, not
+    adding words.
   - Unknown top-level JSON keys are rejected ({"tite":"x"} fails loudly); keys
     inside "properties" are free-form (except the reserved "kind", a tombstone
     that errors and points you to top-level "subtype"). Titles forbid control
