@@ -11,6 +11,7 @@ import (
 )
 
 type NewCmd struct {
+	Fields string `help:"Comma-separated dotted paths to project, or a named set: all or slim. Default (omitted) is the working view."`
 	MessagePayload
 }
 
@@ -20,6 +21,11 @@ func (c *NewCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+
+	sel, err := resolveSelector(c.Fields, mutationSets)
+	if err != nil {
+		return err
+	}
 
 	prov := provenance.Detect(provenance.Env{})
 	// Resolve the project once for the whole stream. A failure is not fatal
@@ -47,7 +53,6 @@ func (c *NewCmd) Run(ctx context.Context, database *db.DB) error {
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
-		_ = enc.Encode(thing)
-		return false
+		return emitProjected(enc, thing, sel, raw)
 	})
 }

@@ -116,6 +116,39 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// An unknown single top-level name gets a properties.<key> hint when the
+// AllowSet accepts free-form property keys — the common `area` -> `properties.area`
+// slip. The hint never makes the bare name valid; validation still fails.
+func TestValidateUnknownFieldPropertyHint(t *testing.T) {
+	withProps := AllowSet{
+		Top:      map[string]bool{"id": true},
+		Prefixes: []string{"properties.", "edges."},
+	}
+	noProps := AllowSet{Top: map[string]bool{"id": true}}
+
+	sel, err := Parse("area")
+	require.NoError(t, err)
+
+	err = sel.Validate(withProps)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown field: area")
+	assert.Contains(t, err.Error(), "did you mean properties.area?")
+
+	// No properties. prefix -> no hint, just the bare unknown-field error.
+	err = sel.Validate(noProps)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown field: area")
+	assert.NotContains(t, err.Error(), "did you mean")
+
+	// A dotted (multi-segment) unknown path isn't a plausible property key, so
+	// it gets no hint.
+	dotted, err := Parse("weird.subkey")
+	require.NoError(t, err)
+	err = dotted.Validate(withProps)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "did you mean")
+}
+
 func TestAllowSetWith(t *testing.T) {
 	base := AllowSet{Top: map[string]bool{"id": true}, Prefixes: []string{"properties."}}
 	extended := base.With("unblocks", "children")

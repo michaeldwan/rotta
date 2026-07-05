@@ -372,7 +372,7 @@ func newCmd() Command {
 		Name:        "new",
 		Description: "Create a new work thing.",
 		Input:       input,
-		Output:      thingOutput("https://things.dev/schema/thing.json", "A thing.", nil),
+		Output:      thingOutput("https://things.dev/schema/thing.json", "The created thing — projected to the selected --fields, the working view when --fields is omitted.", nil),
 	}
 }
 
@@ -408,7 +408,7 @@ func commentOutput() map[string]any {
 	return map[string]any{
 		"$schema":              Dialect,
 		"$id":                  "https://things.dev/schema/comment/output.json",
-		"description":          "The created comment — a row in the standalone comments table.",
+		"description":          "The created comment, a row in the standalone comments table — projected to the selected --fields, a trimmed default when --fields is omitted.",
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
@@ -461,7 +461,7 @@ func updateCmd() Command {
 		Name:        "update",
 		Description: "Update a thing.",
 		Input:       input,
-		Output:      thingOutput("https://things.dev/schema/thing.json", "The updated thing.", nil),
+		Output:      thingOutput("https://things.dev/schema/thing.json", "The updated thing — projected to the selected --fields, the working view when --fields is omitted.", nil),
 	}
 }
 
@@ -479,7 +479,7 @@ func deleteCmd() Command {
 		Name:        "delete",
 		Description: "Delete a thing and the rows it owns (sync-safe tombstone).",
 		Input:       input,
-		Output:      thingOutput("https://things.dev/schema/thing.json", "The deleted thing (pre-deletion snapshot).", nil),
+		Output:      thingOutput("https://things.dev/schema/thing.json", "The deleted thing, a pre-deletion snapshot — projected to the selected --fields, the working view when --fields is omitted.", nil),
 	}
 }
 
@@ -503,7 +503,7 @@ func linkCmd() Command {
 		Name:        "link",
 		Description: "Create a typed edge between two things.",
 		Input:       input,
-		Output:      edgeOutput("https://things.dev/schema/edge.json", "The created edge."),
+		Output:      edgeOutput("https://things.dev/schema/edge.json", "The created edge — projected to the selected --fields, a trimmed default when --fields is omitted."),
 	}
 }
 
@@ -523,7 +523,7 @@ func unlinkCmd() Command {
 		Name:        "unlink",
 		Description: "Remove a typed edge between two things.",
 		Input:       input,
-		Output:      edgeOutput("https://things.dev/schema/edge.json", "The removed edge."),
+		Output:      edgeOutput("https://things.dev/schema/edge.json", "The removed edge — projected to the selected --fields, a trimmed default when --fields is omitted."),
 	}
 }
 
@@ -598,10 +598,10 @@ func applyCmd() Command {
 	output := map[string]any{
 		"$schema":     Dialect,
 		"$id":         "https://things.dev/schema/apply/output.json",
-		"description": "Per-op result, aligned 1:1 with input: a thing (new/update/delete) or an edge (link/unlink).",
+		"description": "Per-op result, aligned 1:1 with input: a thing (new/update/delete) or an edge (link/unlink). --fields projects each op by its own result type; omitted, each op defaults to its result type's working view (the thing working view for new/update/delete, the trimmed edge default for link/unlink), matching the singular mutations. --fields all restores the full row.",
 		"oneOf": []any{
-			thingOutput("https://things.dev/schema/thing.json", "A thing.", nil),
-			edgeOutput("https://things.dev/schema/edge.json", "An edge."),
+			thingOutput("https://things.dev/schema/thing.json", "A thing, projected to the selected --fields.", nil),
+			edgeOutput("https://things.dev/schema/edge.json", "An edge, projected to the selected --fields."),
 		},
 	}
 	return Command{
@@ -687,7 +687,7 @@ func listCmd() Command {
 		Name:        "list",
 		Description: "List things. Input schema describes the --filter JSON, not a stdin payload.",
 		Input:       filter,
-		Output:      thingOutput("https://things.dev/schema/thing.json", "A thing (projected to the selected --fields).", nil),
+		Output:      thingOutput("https://things.dev/schema/thing.json", "A thing — projected to the selected --fields, the working view when --fields is omitted.", nil),
 	}
 }
 
@@ -704,7 +704,7 @@ func treeCmd() Command {
 	out := map[string]any{
 		"$schema":              Dialect,
 		"$id":                  "https://things.dev/schema/tree/output.json",
-		"description":          "A thing with its child_of subtree under `children` (recursive).",
+		"description":          "A thing with its child_of subtree under `children` (recursive) — projected to the selected --fields, the working view (carried on every node including descendants) when --fields is omitted.",
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": withExtra(thingProperties(), map[string]any{
@@ -720,7 +720,7 @@ func treeCmd() Command {
 func readyCmd() Command {
 	out := thingOutput(
 		"https://things.dev/schema/ready/output.json",
-		"A ready-to-pick-up thing plus an unblocks count.",
+		"A ready-to-pick-up thing plus an unblocks count — projected to the selected --fields, the working view when --fields is omitted.",
 		map[string]any{"unblocks": map[string]any{"type": "integer"}},
 	)
 	return Command{Name: "ready", Description: "List things eligible to be picked up right now.", Output: out}

@@ -3,8 +3,9 @@ env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-# Create with explicit properties.
-things new --body '{"title":"a","properties":{"label":"x","tags":["x","y"]},"type":"work"}'
+# Create with explicit properties (--fields all to inspect the property bag and
+# provenance columns the working-view default projects away).
+things new --fields all --body '{"title":"a","properties":{"label":"x","tags":["x","y"]},"type":"work"}'
 stdout '"type":"work"'
 stdout '"label":"x"'
 stdout '"tags":\["x","y"\]'

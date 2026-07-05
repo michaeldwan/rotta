@@ -11,7 +11,8 @@ import (
 )
 
 type DeleteCmd struct {
-	ID string `arg:"" optional:"" help:"Thing ID or prefix (singular fast path)."`
+	ID     string `arg:"" optional:"" help:"Thing ID or prefix (singular fast path)."`
+	Fields string `help:"Comma-separated dotted paths to project the pre-deletion snapshot, or a named set: all or slim. Default (omitted) is the working view."`
 	Payload
 }
 
@@ -25,6 +26,11 @@ func (c *DeleteCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+
+	sel, err := resolveSelector(c.Fields, mutationSets)
+	if err != nil {
+		return err
+	}
 
 	// `things delete <id>` is complete from the positional id alone — no payload
 	// needed. When an id is given and no --body was passed, drive one delete from
@@ -56,7 +62,6 @@ func (c *DeleteCmd) Run(ctx context.Context, database *db.DB) error {
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
-		_ = enc.Encode(thing)
-		return false
+		return emitProjected(enc, thing, sel, raw)
 	})
 }

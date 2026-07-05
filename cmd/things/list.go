@@ -7,13 +7,12 @@ import (
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
-	"github.com/michaeldwan/things/internal/fieldselect"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
 type ListCmd struct {
 	Filter string `help:"JSON filter: {\"status\": \"planned\", \"type\": [\"work\"], \"subtype\": [\"question\"], \"priority\": [1,-1], \"search\": \"text\", \"properties\": {\"area\": \"cli\"}}. priority is membership ([1,-1]) or an inclusive range ({\"min\":1}). search matches case-insensitive substrings (OR across terms) over a thing's title/body/outcome/conditions and its comments." optional:""`
-	Fields string `help:"Comma-separated dotted paths to project, or 'all' for full shape. Default is a compact set."`
+	Fields string `help:"Comma-separated dotted paths to project, or a named set: all (full shape) or slim (id,title,status). Default is the working view."`
 	projectFlags
 }
 
@@ -24,7 +23,7 @@ func (c *ListCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 	defer database.Put(conn)
 
-	sel, err := resolveSelector(c.Fields, thingAllowed, listDefaults)
+	sel, err := resolveSelector(c.Fields, listSets)
 	if err != nil {
 		return err
 	}
@@ -49,11 +48,11 @@ func (c *ListCmd) Run(ctx context.Context, database *db.DB) error {
 
 	enc := json.NewEncoder(os.Stdout)
 	for _, thing := range things {
-		m, err := fieldselect.ToMap(thing)
+		out, err := projectRecord(thing, sel)
 		if err != nil {
 			return err
 		}
-		if err := enc.Encode(orderize(sel.Project(m))); err != nil {
+		if err := enc.Encode(out); err != nil {
 			return err
 		}
 	}

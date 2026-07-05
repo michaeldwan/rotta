@@ -39,6 +39,7 @@ import (
 // real ids substituted — each op lands exactly as if it had been issued
 // individually.
 type ApplyCmd struct {
+	Fields string `help:"Comma-separated dotted paths, or a named set: all or slim. Validated against the union of thing and edge fields; each op is projected by its own result type. Default (omitted) is the working view for new/update/delete ops and the trimmed edge default for link/unlink ops; --fields all restores the full row."`
 	Payload
 }
 
@@ -93,6 +94,13 @@ func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 	defer c.Reader.Close()
 
+	// Resolve --fields before opening a write transaction: an unknown field
+	// aborts the batch without committing any op, keeping apply atomic.
+	sels, err := resolveApplySelectors(c.Fields)
+	if err != nil {
+		return err
+	}
+
 	conn, err := database.Conn(ctx)
 	if err != nil {
 		return err
@@ -131,10 +139,37 @@ func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 
 	enc := json.NewEncoder(os.Stdout)
-	for _, r := range results {
-		_ = enc.Encode(r)
+	failed := 0
+	for i, r := range results {
+		if emitApplyResult(enc, r, sels, ops[i].raw) {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return errSilentExit
 	}
 	return nil
+}
+
+// emitApplyResult writes one op result, projected by its actual result type.
+// Each type routes through the shared projectRecord helper (via emitProjected)
+// using its own result type's selector — a thing op through sels.thing, an edge
+// op through sels.edge. An omitted --fields projects each op to its result
+// type's working view (see resolveApplySelectors), matching the singular
+// mutation-output contract. Returns true iff a line error was written,
+// mirroring emitProjected/emitEach, so Run can track a failed count and exit
+// non-zero like every other stream command instead of silently succeeding on a
+// projection failure.
+func emitApplyResult(enc *json.Encoder, r any, sels applySelectors, raw []byte) bool {
+	switch v := r.(type) {
+	case db.Thing:
+		return emitProjected(enc, v, sels.thing, raw)
+	case db.Edge:
+		return emitProjected(enc, v, sels.edge, raw)
+	default:
+		_ = enc.Encode(r)
+		return false
+	}
 }
 
 // decodeApplyOps reads every JSON value from r, extracting each op tag. Parse

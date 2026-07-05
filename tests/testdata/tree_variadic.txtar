@@ -13,11 +13,12 @@ things tree $A $B
 stdout '"title":"alpha".*\n.*"title":"bravo"'
 stdout -count=2 '"children":'
 
-# Single id: still one compact tree object, byte-identical to the pre-variadic
-# form — exactly one line, the whole object anchored start-to-end (same encoder,
-# same trailing newline as the old json.NewEncoder path).
+# Single id: still one tree object, byte-identical to the pre-variadic form —
+# exactly one line, the whole object anchored start-to-end (same encoder, same
+# trailing newline as the old json.NewEncoder path). The default is the working
+# view: id,title,status,effective_status,priority (subtype omitted when empty).
 things tree $A
-stdout '^\{"id":"'$A'","title":"alpha","status":"observed","type":"work","priority":0,"children":\[\]\}\n\z'
+stdout '^\{"id":"'$A'","title":"alpha","status":"observed","effective_status":"observed","priority":0,"children":\[\]\}\n\z'
 stdout -count=1 '"children":'
 
 # Failure mode 1 — unresolved prefix: a per-line error envelope on its own line

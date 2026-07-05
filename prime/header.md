@@ -1,15 +1,15 @@
 things — a structured task system for agents and humans.
 
 Commands:
-  things new    --body '{"title": "...", "body": "...", "status": "observed", "properties": {...}}'  (creates work)
-  things comment <id> --body '{"body": "..."}'   (a note homed on the id)
-  things show   <id>... [--fields id,title,...|all]   (one NDJSON line per id, in order)
+  things new    --body '{"title": "...", "body": "...", "status": "observed", "properties": {...}}' [--fields ...]  (creates work)
+  things comment <id> --body '{"body": "..."}' [--fields ...]   (a note homed on the id)
+  things show   <id>... [--fields id,title,...|all|slim]   (one NDJSON line per id, in order)
   things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...] [--project <id> | --all-projects]
-  things update <id> --body '{"title": "...", "status": "done", ...}'
-  things delete <id>   (tombstone the thing + rows it owns; distinct from status:canceled)
-  things link   <source> <target> --body '{"type": "child_of"}'
-  things unlink <source> <target> --body '{"type": "child_of"}'
-  things apply  --body '<op-tagged NDJSON>'   (one transaction, $ref handles)
+  things update <id> --body '{"title": "...", "status": "done", ...}' [--fields ...]
+  things delete <id> [--fields ...]   (tombstone the thing + rows it owns; distinct from status:canceled)
+  things link   <source> <target> --body '{"type": "child_of"}' [--fields ...]
+  things unlink <source> <target> --body '{"type": "child_of"}' [--fields ...]
+  things apply  --body '<op-tagged NDJSON>' [--fields ...]   (one transaction, $ref handles)
   things tree   <id>... [--depth N] [--fields ...] [--project <id> | --all-projects]   (one NDJSON tree object per id, in order)
   things ready  [<target>...] [--fields ...] [--project <id> | --all-projects]
   things facets [<key>]
@@ -123,7 +123,7 @@ Edges (source→target): child_of (decomposition; body inherits), contributes_to
   'addressed_by'), supersedes (true replacement), duplicate_of, relates_to
   (tangential — no context inheritance).
 
-effective_status (derived, on show/list/ready):
+effective_status (derived, on show/list/ready/tree):
   ready         — work, planned, has outcome, no unfinished blocks
                   predecessor, no open child, not a done-eligible container.
                   active is in-flight, not pickable: it mirrors to `active` and
@@ -191,9 +191,20 @@ Querying:
     thing's title/body/outcome/conditions plus its comments, ANDed with the rest
     of the filter:
       things list --filter '{"search":"extension plugin"}'
-  - --fields: comma-separated dotted paths replacing the default selection
-    (--fields id,title,priority,unblocks); --fields all is the full
-    shape. list/ready/tree are compact by default; show defaults to all.
+  - --fields: shapes any record-output command's output — new, comment, show, list,
+    update, delete, link, unlink, apply, tree, and ready all take it, same grammar. The
+    value is a comma-separated list of dotted paths (--fields id,title,priority) OR a
+    named set: all (the full shape) or slim (the smallest confirmation shape —
+    id,title,status for things, source_id,target_id,type for edges, id,thing_id,body for
+    comments). list/ready/tree default to the working view
+    (id,title,status,effective_status,subtype,priority — plus ready's unblocks and list's
+    updated_identity), carried on every node including tree descendants; show defaults to
+    all; the thing mutations (new/update/delete) default to the same working view (the
+    full row is the deliberate --fields all ask), link/unlink/comment to a trimmed
+    default. apply projects each op by its own result type, so an omitted --fields gives
+    the same per-op defaults — the working view for new/update/delete ops, the trimmed
+    edge default for link/unlink ops. facets and schema are introspection commands
+    with fixed output shapes — they do NOT take --fields.
   - tree: --depth N (0=unlimited); refuses a root outside the active project
     unless --project/--all-projects. --fields narrows per-node fields only; the
     children subtree is always rendered, so a field list can't flatten the tree.
@@ -210,7 +221,9 @@ Other rules:
   - Unknown top-level JSON keys are rejected ({"tite":"x"} fails loudly); keys
     inside "properties" are free-form (except the reserved "kind", a tombstone
     that errors and points you to top-level "subtype"). Titles forbid control
-    characters. An unknown --fields path errors; a missing value is omitted.
+    characters. An unknown --fields path errors — with a properties.<key> hint when the
+    bare name is a plausible property key (--fields area suggests properties.area); a
+    missing value is omitted.
   - update: title/body/status replace (omit to leave); properties merge (null
     deletes a key).
   - 'message' is a payload field on new/update; the --message flag is an

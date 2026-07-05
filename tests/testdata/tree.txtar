@@ -26,6 +26,11 @@ things tree $PLAN
 stdout '"title":"plan"'
 stdout '"title":"a".*"title":"b".*"title":"c".*"title":"c1"'
 
+# Default working view carries effective_status on every node, descendants
+# included: the nested grandchild c1 shows its own effective_status.
+stdout '"title":"c1","status":"observed","effective_status":"observed"'
+! stdout '"type":"work"'
+
 # Regression: --fields narrows per-node fields but must NOT flatten the tree.
 # A field list that omits the (former) "children" field still recurses.
 things tree $PLAN --fields id,title
@@ -82,3 +87,16 @@ stdout '"title":"d"'
 things unlink $D $PLAN --body '{"type":"child_of"}'
 things tree $PLAN
 ! stdout '"title":"d"'
+
+# A genuinely-blocked descendant renders its own effective_status end-to-end,
+# through view.Subtree's per-node derivation: a planned child held open by an
+# unfinished blocks predecessor shows effective_status "blocked" in the default
+# tree (the root stays observed).
+things-id P2 new --body '{"title":"p2","type":"work"}'
+things-id BLOCKED new --body '{"title":"blocked-child","type":"work","status":"planned","outcome":"done when x"}'
+things-id BLOCKER new --body '{"title":"blocker","type":"work"}'
+things link $BLOCKED $P2 --body '{"type":"child_of"}'
+things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
+things tree $P2
+stdout '"title":"p2","status":"observed","effective_status":"observed"'
+stdout '"title":"blocked-child","status":"planned","effective_status":"blocked"'

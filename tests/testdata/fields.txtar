@@ -11,14 +11,17 @@ things-id B new --body '{"title":"bravo","body":"bravo body","type":"work","stat
 # an outgoing relates_to edge to bravo.
 things link $A $B --body '{"type":"relates_to"}'
 
-# Default list output is compact: title, status, the priority column, plus
-# high-signal properties (area). No body, no edges, no timestamps.
+# Default list output is the working view: id, title, status, effective_status,
+# subtype, priority (+ updated_identity). No body, no edges, no timestamps, and
+# no type or properties columns.
 things list
 stdout '"id":"'
 stdout '"title":"alpha"'
 stdout '"status":"planned"'
+stdout '"effective_status"'
 stdout '"priority":1'
-stdout '"properties":\{"area":"spine"\}'
+! stdout '"type"'
+! stdout '"properties"'
 ! stdout '"body":"some body"'
 ! stdout '"created_at"'
 ! stdout '"updated_by"'
@@ -44,10 +47,27 @@ stdout '"created_at"'
 stdout '"updated_at"'
 stdout '"updated_by":"test-actor"'
 
-# Unknown field names error explicitly, not silently dropped.
+# Unknown field names error explicitly, not silently dropped. Any single-segment
+# miss gets a properties.<key> hint — property keys are free-form, so
+# properties.bogus is a real projectable path even when bogus is nonsense. The
+# hint never makes the bare name valid.
 ! things list --fields bogus
-stderr '"error":"fields: unknown field: bogus"'
+stderr '"error":"fields: unknown field: bogus \(did you mean properties.bogus\?\)"'
 stderr '"code":"validation"'
+
+# The hint is the point for a genuine property key typed without its prefix:
+# area is stored under properties, so the message points there.
+! things list --fields area
+stderr 'unknown field: area \(did you mean properties.area\?\)'
+
+# Named field-sets are now all + slim only. compact is retired and fails as an
+# unknown field.
+! things list --fields compact
+stderr 'unknown field: compact'
+
+# slim is the smallest confirmation shape: id,title,status.
+things list --fields slim
+stdout '^\{"id":"[^"]+","title":"alpha","status":"planned"\}$'
 
 # Edges are addressable via dotted prefix on commands that load them.
 # (list intentionally leaves edges nil — see ListThings — so requesting
@@ -56,9 +76,13 @@ things ready --fields id,title,edges.outgoing
 stdout '"edges":\{"outgoing":\{"relates_to":\[\{"id":"[^"]+","title":"bravo","status":"planned","updated_at":"[^"]+","updated_by":"test-actor"\}\]\}\}'
 
 # ready shares the same selector machinery and supports the synthetic
-# `unblocks` field as a default and an explicit selection.
+# `unblocks` field as a default and an explicit selection. Its default is the
+# working view + unblocks: effective_status present, type/properties absent.
 things ready
 stdout '"unblocks":0'
+stdout '"effective_status"'
+! stdout '"type"'
+! stdout '"properties"'
 
 things ready --fields id,title,unblocks
 stdout '"unblocks":0'
@@ -68,6 +92,24 @@ stdout '"unblocks":0'
 # format is scannable.
 things ready --fields id,title,status,unblocks
 stdout '^\{"id":"[^"]+","title":"[^"]+","status":"planned","unblocks":0\}$'
+
+# compact is retired on ready too: it fails as an unknown field.
+! things ready --fields compact
+stderr 'unknown field: compact'
+
+# ready's slim is the same minimal id,title,status row as every other
+# thing-emitting command.
+things ready --fields slim
+stdout '^\{"id":"[^"]+","title":"alpha","status":"planned"\}$'
+! stdout '"unblocks"'
+
+# tree's default is the working view: effective_status present, type/properties
+# absent (the children subtree is always rendered).
+things tree $A
+stdout '"effective_status"'
+stdout '"children":\['
+! stdout '"type"'
+! stdout '"properties"'
 
 # tree's children subtree is structural and always rendered. --fields narrows
 # per-node fields only, so a field list that omits everything else still keeps
@@ -95,3 +137,61 @@ stdout '"id":"'
 stdout '"title":"alpha"'
 ! stdout '"body"'
 ! stdout '"edges"'
+
+# show's named sets are all + slim only. compact is retired and fails as an
+# unknown field, even on show (whose default is the full row).
+! things show $A --fields compact
+stderr 'unknown field: compact'
+
+# slim is the smallest confirmation shape: id,title,status.
+things show $A --fields slim
+stdout '^\{"id":"[^"]+","title":"alpha","status":"planned"\}$'
+
+# An unknown --fields name on show gets the same properties.<key> hint as list.
+! things show $A --fields bogus
+stderr '"error":"fields: unknown field: bogus \(did you mean properties.bogus\?\)"'
+stderr '"code":"validation"'
+
+# --- Edge and comment mutations project through the same machinery ---
+# A stable session id so the comment's default shape (which carries session) is
+# deterministic to pin.
+env THINGS_SESSION=sess1
+
+# link's explicit --fields projects the edge to only those columns.
+things-id E new --body '{"title":"echo","type":"work"}'
+things-id F new --body '{"title":"foxtrot","type":"work"}'
+things link $E $F --body '{"type":"relates_to"}' --fields source_id,target_id,type
+stdout '^\{"source_id":"[^"]+","target_id":"[^"]+","type":"relates_to"\}$'
+
+# unlink projects the deleted edge; the slim named set is source_id,target_id,type.
+things unlink $E $F --body '{"type":"relates_to"}' --fields slim
+stdout '^\{"source_id":"[^"]+","target_id":"[^"]+","type":"relates_to"\}$'
+
+# Edge default (the omitted --fields shape) is source_id,target_id,type,updated_at,updated_by.
+things link $E $F --body '{"type":"relates_to"}'
+stdout '^\{"source_id":"[^"]+","target_id":"[^"]+","type":"relates_to","updated_at":"[^"]+","updated_by":"test-actor"\}$'
+
+# unlink also honors an explicit dotted field list.
+things unlink $E $F --body '{"type":"relates_to"}' --fields source_id,type
+stdout '^\{"source_id":"[^"]+","type":"relates_to"\}$'
+
+# link --fields all restores the full edge row (created_at/created_by included).
+things link $E $F --body '{"type":"addresses"}' --fields all
+stdout '"created_at"'
+stdout '"created_by":"test-actor"'
+
+# comment's explicit --fields projects to only those columns.
+things comment $A --body '{"body":"note body"}' --fields id,thing_id,body
+stdout '^\{"id":"[^"]+","thing_id":"'$A'","body":"note body"\}$'
+
+# comment slim is id,thing_id,body.
+things comment $A --body '{"body":"slim note"}' --fields slim
+stdout '^\{"id":"[^"]+","thing_id":"'$A'","body":"slim note"\}$'
+
+# comment default (the omitted --fields shape) is id,thing_id,body,created_at,created_by,session.
+things comment $A --body '{"body":"default note"}'
+stdout '^\{"id":"[^"]+","thing_id":"'$A'","body":"default note","created_at":"[^"]+","created_by":"test-actor","session":"sess1"\}$'
+
+# A bad field name on an edge command errors as a projection error, not an unknown flag.
+! things link $E $F --body '{"type":"relates_to"}' --fields bogus
+stderr 'unknown field: bogus'

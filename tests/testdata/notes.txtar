@@ -58,6 +58,7 @@ stdout 'things comment'
 things list --filter '{"subtype":["question"]}'
 stdout '"subtype":"question"'
 
-# Filter by type routes through the column; work is the only thing type.
-things list --filter '{"type":["work"],"status":["observed"]}'
+# Filter by type routes through the column; work is the only thing type. type is
+# not a default column, so project it with --fields all to observe it.
+things list --fields all --filter '{"type":["work"],"status":["observed"]}'
 stdout '"type":"work"'

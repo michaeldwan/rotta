@@ -5,8 +5,9 @@ env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
 
-# Both fields are accepted at create and echoed back.
-things new --body '{"title":"t","type":"work","outcome":"tests pass","conditions":"no regressions"}'
+# Both fields are accepted at create and echoed back (--fields all to see the
+# prose columns, which the working-view default projects away).
+things new --fields all --body '{"title":"t","type":"work","outcome":"tests pass","conditions":"no regressions"}'
 stdout '"outcome":"tests pass"'
 stdout '"conditions":"no regressions"'
 
@@ -18,8 +19,8 @@ things show $T
 stdout '"outcome":"tests pass"'
 stdout '"conditions":"no regressions"'
 
-# update replaces them, like title/body.
-things update $T --body '{"outcome":"shipped","conditions":"review approved"}'
+# update replaces them, like title/body (--fields all to see the prose columns).
+things update $T --fields all --body '{"outcome":"shipped","conditions":"review approved"}'
 stdout '"outcome":"shipped"'
 stdout '"conditions":"review approved"'
 

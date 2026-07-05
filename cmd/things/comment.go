@@ -16,7 +16,8 @@ import (
 // the moment it's written, so the payload accepts no status, outcome, message,
 // or subtype — those keys are rejected by the strict decode of commentLine below.
 type CommentCmd struct {
-	IDs []string `arg:"" name:"id" help:"Thing ID or prefix to home the comment on (a comment has exactly one home)."`
+	IDs    []string `arg:"" name:"id" help:"Thing ID or prefix to home the comment on (a comment has exactly one home)."`
+	Fields string   `help:"Comma-separated dotted paths to project the comment, or a named set: all or slim. Default (omitted) is the trimmed comment default."`
 	Payload
 }
 
@@ -36,6 +37,11 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+
+	sel, err := resolveSelector(c.Fields, commentSets)
+	if err != nil {
+		return err
+	}
 
 	// Resolve positional targets to full ids once, before the stream — a bad
 	// prefix should fail the whole call, not stream a per-line envelope. Dedup
@@ -76,11 +82,10 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 		targetsUsed = true
 
 		commentParams := db.CreateCommentParams{Title: line.Title, Body: line.Body.Literal()}
-		thing, err := db.CreateComment(conn, commentParams, targets)
+		comment, err := db.CreateComment(conn, commentParams, targets)
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
-		_ = enc.Encode(thing)
-		return false
+		return emitProjected(enc, comment, sel, raw)
 	})
 }

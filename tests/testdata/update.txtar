@@ -1,7 +1,7 @@
 things-id A new --body '{"title": "Update me", "body": "Original", "type": "work"}'
 
-# Update title, body unchanged.
-things update $A --body '{"title":"Updated title","type":"work"}'
+# Update title, body unchanged (--fields all to confirm the body carried over).
+things update $A --fields all --body '{"title":"Updated title","type":"work"}'
 stdout '"title":"Updated title"'
 stdout '"body":"Original"'
 
@@ -14,8 +14,8 @@ stdout '"status":"done"'
 things update $A --body=@payload.json
 stdout '"title":"from-file"'
 
-# Per-field @file refs update prose fields.
-things update $A --body '{"body":{"@file":"body.md"},"outcome":{"@file":"outcome.md"},"conditions":{"@file":"conditions.md"}}'
+# Per-field @file refs update prose fields (--fields all to inspect them).
+things update $A --fields all --body '{"body":{"@file":"body.md"},"outcome":{"@file":"outcome.md"},"conditions":{"@file":"conditions.md"}}'
 stdout '"body":"updated body\\nwith two lines\\n"'
 stdout '"outcome":"updated outcome\\n"'
 stdout '"conditions":"updated conditions\\n"'
@@ -23,6 +23,37 @@ stdout '"conditions":"updated conditions\\n"'
 ! things update $A --body '{"body":{"@file":"missing.md"}}'
 stdout '"code":"validation"'
 stdout 'missing.md'
+
+# --- --fields overrides the default working-view update confirmation ---
+
+# named set slim → only id,title,status; the updated body is present in the row
+# but projected away.
+things update $A --fields slim --body '{"title":"slim update","type":"work"}'
+stdout '"id":"'
+stdout '"title":"slim update"'
+stdout '"status":'
+! stdout '"body"'
+! stdout '"outcome"'
+! stdout '"priority"'
+
+# explicit list narrows to exactly the named paths.
+things update $A --fields id,status --body '{"status":"planned","type":"work"}'
+stdout '"id":"'
+stdout '"status":"planned"'
+! stdout '"title"'
+
+# default (no --fields) is the working view: title/status present, body and
+# timestamps projected away (--fields all opts back into the full row).
+things update $A --body '{"title":"full again","type":"work"}'
+stdout '"title":"full again"'
+stdout '"status":'
+stdout '"effective_status":'
+! stdout '"body"'
+! stdout '"created_at"'
+
+# unknown field errors command-level, before the write.
+! things update $A --fields nope --body '{"type":"work"}'
+stderr 'fields: unknown field: nope'
 
 -- payload.json --
 {"title":"from-file"}

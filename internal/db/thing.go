@@ -436,6 +436,12 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		}
 		thing.Properties[k] = v
 	}
+	// Derive effective status onto the returned row so the mutation confirmation
+	// carries effective_status uniformly with update (which gets it via
+	// GetThing → hydrateThing). A freshly created thing has no incoming edges, so
+	// the empty-edge derivation reduces to: actionable → ready, otherwise mirror
+	// the status.
+	thing.EffectiveStatus = DeriveEffectiveStatusFromEdges(thing)
 	return thing, nil
 }
 
@@ -837,6 +843,19 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 	actor := provenance.CurrentActor()
 	var thing Thing
 	err := WithTx(conn, func() error {
+		// Capture the still-live edges up front, before anything is tombstoned, so
+		// the returned pre-deletion snapshot can carry effective_status uniformly
+		// with new/update. GetEdges joins things_live on both endpoints, so it must
+		// run while the row is still live — after the tombstone UPDATE below the
+		// join would drop every incident edge. Loaded onto a throwaway probe so the
+		// snapshot's edges field stays unpopulated (delete echoes columns, not the
+		// edge graph). A non-existent id yields no edges and is caught as not-found
+		// by the tombstone RETURNING below.
+		probe := Thing{ID: thingID}
+		if err := loadEdges(conn, &probe); err != nil {
+			return err
+		}
+
 		// Tombstone the thing, detecting a live row via RETURNING — independent
 		// of read-path filtering, so an already-tombstoned thing matches no row
 		// and reads as not found. updated_at moves with deleted_at so the
@@ -863,6 +882,13 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 		if err := loadProperties(conn, &thing); err != nil {
 			return err
 		}
+
+		// Derive the pre-deletion effective status from the edges captured above
+		// (status/outcome come from the just-scanned row), matching how
+		// update → hydrateThing populates it.
+		snap := thing
+		snap.Edges = probe.Edges
+		thing.EffectiveStatus = DeriveEffectiveStatusFromEdges(snap)
 
 		// Tombstone owned properties.
 		if err := Exec(conn,

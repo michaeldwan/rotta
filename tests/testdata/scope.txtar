@@ -9,7 +9,7 @@ env USER=alice
 
 # The global test setup pins THINGS_PROJECT=test-project. A name-shaped pin
 # classifies to project:<name>, so `new` stamps the typed id onto the column.
-things new --body '{"title":"t1","type":"work"}'
+things new --fields all --body '{"title":"t1","type":"work"}'
 stdout '"scopes":\["project:test-project"\]'
 
 # A git remote does not override the resolved project: THINGS_PROJECT wins.
@@ -17,17 +17,17 @@ exec git init -q .
 exec git config user.email test@example.com
 exec git config user.name Test
 exec git remote add origin git@github.com:example/repo.git
-things new --body '{"title":"t2","type":"work"}'
+things new --fields all --body '{"title":"t2","type":"work"}'
 stdout '"scopes":\["project:test-project"\]'
 
 # Caller overrides with the top-level scopes field; the resolver does not
 # overwrite. Bare values are classified: a host/path shape is git:, a plain
 # name is project:.
-things new --body '{"title":"t3","type":"work","scopes":["github.com/acme/widgets","things-tool"]}'
+things new --fields all --body '{"title":"t3","type":"work","scopes":["github.com/acme/widgets","things-tool"]}'
 stdout '"scopes":\["git:github.com/acme/widgets","project:things-tool"\]'
 
 # An already-typed kind:value id is kept verbatim, not re-classified.
-things new --body '{"title":"t4","type":"work","scopes":["project:single"]}'
+things new --fields all --body '{"title":"t4","type":"work","scopes":["project:single"]}'
 stdout '"scopes":\["project:single"\]'
 
 # The singular `scope` property key is rejected: scope lives on the scopes

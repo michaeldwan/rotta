@@ -15,7 +15,7 @@ var showAllowed = thingAllowed.With("inherited_context", "siblings", "comments")
 
 type ShowCmd struct {
 	IDs    []string `arg:"" name:"id" help:"Thing IDs or prefixes; one NDJSON object per id, in input order."`
-	Fields string   `help:"Comma-separated dotted paths to project, or 'all' (default) for full shape."`
+	Fields string   `help:"Comma-separated dotted paths to project, or a named set: all (default, full shape) or slim (id,title,status)."`
 }
 
 func (c *ShowCmd) Run(ctx context.Context, database *db.DB) error {
@@ -25,7 +25,7 @@ func (c *ShowCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 	defer database.Put(conn)
 
-	sel, err := resolveSelector(c.Fields, showAllowed, fieldselect.Selector{All: true})
+	sel, err := resolveSelector(c.Fields, showSets)
 	if err != nil {
 		return err
 	}
@@ -39,6 +39,9 @@ func (c *ShowCmd) Run(ctx context.Context, database *db.DB) error {
 		if err != nil {
 			return nil, err
 		}
+		// show projects a view.Detail (thing + comments + inherited context +
+		// siblings), not a bare record type, so it can't route through
+		// projectRecord — it open-codes the same ToMap + Project + orderize.
 		m, err := fieldselect.ToMap(detail)
 		if err != nil {
 			return nil, err

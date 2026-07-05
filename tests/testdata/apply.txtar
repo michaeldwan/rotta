@@ -10,8 +10,22 @@ stdout '"title":"plan: auth"'
 stdout '"title":"add jwt lib"'
 stdout '"type":"child_of"'
 stdout '"type":"blocks"'
-# The final update result reflects the committed state.
-stdout '"status":"active".*"outcome":"auth shipped"'
+# Default (omitted --fields) projects each op to its result type's working view,
+# matching the singular mutations: thing ops carry effective_status, edge ops
+# carry the trimmed edge default. The final update result reflects the committed
+# state (status active) and rides the working view — no full-row body/outcome.
+stdout '"status":"active","effective_status":"active"'
+# subtype rides the working view too — the plan op declared subtype:plan, and its
+# new-op result line carries it (proving subtype is in the default projection, not
+# just the full row).
+stdout '"title":"plan: auth","status":"observed","effective_status":"observed","subtype":"plan"'
+! stdout '"outcome":"auth shipped"'
+! stdout '"body":'
+# Edge op results carry the trimmed edge default (updated_at/updated_by), not the
+# full edge row. No result line — thing or edge — carries created_at under the
+# working-view/edge-default projection.
+stdout '"type":"child_of","updated_at":'
+! stdout '"created_at":'
 
 # The graph persisted: a forward $ref really wired the child_of edges.
 things-id PLAN list --filter '{"subtype":["plan"]}'
@@ -20,8 +34,10 @@ stdout '"incoming":\{"child_of":\['
 stdout '"subtype":"plan"'
 
 # --- Per-field @file refs expand prose inside apply and comment ---
+# --fields all so the echoed op result surfaces the expanded body (the working-
+# view default omits body); `things show` below independently verifies persistence.
 stdin file_ref_apply.json
-exec $THINGS_BIN apply --body=@-
+exec $THINGS_BIN apply --fields all --body=@-
 stdout '"title":"file body task"'
 stdout '"body":"first line\\nsecond line\\n"'
 
@@ -29,7 +45,7 @@ things-id FILEBODY list --filter '{"search":"file body task"}'
 things show $FILEBODY --fields body
 stdout '^\{"body":"first line\\nsecond line\\n"\}\n\z'
 
-things apply --body '{"op":"update","id":"'$FILEBODY'","body":{"@file":"update_body.md"},"outcome":{"@file":"update_outcome.md"},"conditions":{"@file":"update_conditions.md"}}'
+things apply --fields all --body '{"op":"update","id":"'$FILEBODY'","body":{"@file":"update_body.md"},"outcome":{"@file":"update_outcome.md"},"conditions":{"@file":"update_conditions.md"}}'
 stdout '"body":"updated by apply\\n"'
 stdout '"outcome":"apply outcome\\n"'
 stdout '"conditions":"apply condition\\n"'
@@ -122,6 +138,50 @@ stdout '"title":"ephemeral"'
 things list --filter '{"search":"ephemeral"}'
 ! stdout '"title":"ephemeral"'
 
+# --- The DEFAULT (omitted --fields) projects each op to its result type's
+# working view across a mixed batch: the thing working view on both new lines
+# (carrying effective_status), the trimmed edge default on the link line. The
+# anchored exact-match proves the default is per-type, matching the singular
+# mutations, not a full-row dump. ---
+stdin fields_mixed.json
+exec $THINGS_BIN apply --body=@-
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan","status":"observed","effective_status":"observed","priority":0\}$'
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected child","status":"observed","effective_status":"observed","priority":0\}$'
+stdout '(?m)^\{"source_id":"[0-9a-z]+","target_id":"[0-9a-z]+","type":"child_of","updated_at":"[^"]+","updated_by":"test-actor"\}$'
+
+# --- --fields all restores the FULL row for thing ops (body, created_at) and the
+# full edge row for edge ops, across the same mixed batch. ---
+stdin fields_mixed.json
+exec $THINGS_BIN apply --fields all --body=@-
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan",.*"body":"".*"created_at":"[^"]+".*\}$'
+stdout '(?m)^\{"source_id":"[0-9a-z]+","target_id":"[0-9a-z]+","type":"child_of",.*"created_at":"[^"]+".*\}$'
+
+# --- A NAMED set projects each op by its own result type across a mixed batch ---
+# 2 new + 1 link with --fields slim: slim THING fields on both new lines, slim
+# EDGE fields on the link line. The anchored exact-match on each line proves the
+# projection is per-type, not a single shape forced on both.
+stdin fields_mixed.json
+exec $THINGS_BIN apply --fields slim --body=@-
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan","status":"observed"\}$'
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected child","status":"observed"\}$'
+stdout '(?m)^\{"source_id":"[0-9a-z]+","target_id":"[0-9a-z]+","type":"child_of"\}$'
+
+# --- An EXPLICIT dotted list validates against the union, then silently misses
+# the sibling type's fields. title is thing-only, source_id edge-only: the thing
+# lines carry title (no source_id), the edge line carries source_id (no title). ---
+stdin fields_mixed.json
+exec $THINGS_BIN apply --fields title,source_id --body=@-
+stdout '(?m)^\{"title":"projected plan"\}$'
+stdout '(?m)^\{"title":"projected child"\}$'
+stdout '(?m)^\{"source_id":"[0-9a-z]+"\}$'
+
+# --- An invalid projection aborts the batch before any op commits ---
+! things apply --fields bogus --body '{"op":"new","title":"noproj commit","type":"work"}'
+stderr 'fields: unknown field: bogus \(did you mean properties.bogus\?\)'
+# The new never landed — validation runs before the write transaction opens.
+things list --filter '{"search":"noproj commit"}'
+! stdout '"title":"noproj commit"'
+
 -- plan_tree.json --
 {"op":"new","ref":"$plan","title":"plan: auth","type":"work","subtype":"plan"}
 {"op":"new","ref":"$c1","title":"add jwt lib","type":"work","status":"planned","outcome":"lib added"}
@@ -177,3 +237,8 @@ comment line 2
 -- ref_delete.json --
 {"op":"new","ref":"$e","title":"ephemeral","type":"work"}
 {"op":"delete","id":"$e"}
+
+-- fields_mixed.json --
+{"op":"new","ref":"$p","title":"projected plan","type":"work"}
+{"op":"new","ref":"$c","title":"projected child","type":"work"}
+{"op":"link","source":"$c","target":"$p","type":"child_of"}

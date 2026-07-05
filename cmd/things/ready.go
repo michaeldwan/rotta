@@ -7,12 +7,11 @@ import (
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
-	"github.com/michaeldwan/things/internal/fieldselect"
 )
 
 type ReadyCmd struct {
 	Targets []string `arg:"" optional:"" name:"target" help:"Target root IDs or prefixes; ready returns the actionable frontier of their combined completion closure. With no targets, the global all-work frontier."`
-	Fields  string   `help:"Comma-separated dotted paths to project, or 'all' for full shape. Default is a compact set."`
+	Fields  string   `help:"Comma-separated dotted paths to project, or a named set: all (full shape) or slim (id,title,status). Default is the working view."`
 	projectFlags
 }
 
@@ -23,7 +22,7 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 	defer database.Put(conn)
 
-	sel, err := resolveSelector(c.Fields, readyAllowed, readyDefaults)
+	sel, err := resolveSelector(c.Fields, readySets)
 	if err != nil {
 		return err
 	}
@@ -49,11 +48,11 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 
 	enc := json.NewEncoder(os.Stdout)
 	for i := range candidates {
-		m, err := fieldselect.ToMap(candidates[i])
+		out, err := projectRecord(candidates[i], sel)
 		if err != nil {
 			return err
 		}
-		if err := enc.Encode(orderize(sel.Project(m))); err != nil {
+		if err := enc.Encode(out); err != nil {
 			return err
 		}
 	}

@@ -138,11 +138,26 @@ func (s Selector) Validate(allowed AllowSet) error {
 		if !allowed.permits(path) {
 			return &thingserr.ValidationError{
 				Field:   "fields",
-				Message: "unknown field: " + strings.Join(path, "."),
+				Message: allowed.unknownFieldMessage(path),
 			}
 		}
 	}
 	return nil
+}
+
+// unknownFieldMessage builds the error for a rejected path. When the path is a
+// single top-level name and this AllowSet accepts free-form "properties." keys,
+// it appends a hint that the name may belong under properties — catching the
+// common `area` -> `properties.area` slip. Property keys are free-form, so the
+// hint fires for any single-segment miss (properties.<key> is always a valid
+// projection path); it points at a form that would validate, and never makes the
+// bare name itself valid.
+func (a AllowSet) unknownFieldMessage(path []string) string {
+	joined := strings.Join(path, ".")
+	if len(path) == 1 && slices.Contains(a.Prefixes, "properties.") {
+		return "unknown field: " + joined + " (did you mean properties." + joined + "?)"
+	}
+	return "unknown field: " + joined
 }
 
 func (a AllowSet) permits(path []string) bool {

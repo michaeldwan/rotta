@@ -53,6 +53,13 @@ stdout 'things facets'
 stdout 'unset bucket'
 stdout 'things schema'
 
+# Uniform --fields contract: the named-set grammar and that mutations take it too,
+# plus the explicit facets/schema exclusion from the projection contract.
+stdout 'all \(the full shape\) or slim'
+stdout 'update, delete, link, unlink, apply, tree, and ready all take it'
+stdout 'facets and schema are introspection commands'
+stdout 'do NOT take --fields'
+
 # Procedure topic index line listing the `things prime <topic>` topics. The
 # prime.Topics/embedded-files/index-line invariant is enforced in prime_test.go.
 stdout 'things prime <topic> — planning . working . executing . verifying . triage . start-project'

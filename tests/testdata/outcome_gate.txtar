@@ -18,8 +18,8 @@ stdout 'required to enter status'
 ! things new --body '{"title":"premature3","type":"work","status":"submitted"}'
 stdout 'required to enter status'
 
-# With an outcome, the create succeeds.
-things new --body '{"title":"ok","type":"work","status":"planned","outcome":"ship it"}'
+# With an outcome, the create succeeds (--fields all to confirm the stored outcome).
+things new --fields all --body '{"title":"ok","type":"work","status":"planned","outcome":"ship it"}'
 stdout '"status":"planned"'
 stdout '"outcome":"ship it"'
 

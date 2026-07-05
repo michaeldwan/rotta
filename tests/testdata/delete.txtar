@@ -8,10 +8,14 @@ things-id CHILD new --body '{"title":"a leaf","type":"work"}'
 things link $CHILD $PLAN --body '{"type":"child_of"}'
 things comment $PLAN --body '{"body":"a note on the plan"}'
 
-# --- delete returns the pre-deletion thing as JSON ---
+# --- delete returns the pre-deletion thing as JSON (the working view) ---
 things delete $PLAN
 stdout '"id":"'$PLAN'"'
 stdout '"title":"plan: ship it"'
+# effective_status rides the working view on delete too, derived from the
+# still-live edges before they're tombstoned. $PLAN is observed (not
+# actionable), so it mirrors the status despite the open child.
+stdout '"effective_status":"observed"'
 
 # --- a deleted thing no longer resolves: the live-only resolver hides it, so
 # `things show` emits a per-line not-found envelope and exits non-zero ---
@@ -22,6 +26,18 @@ stdout 'not found'
 things show $CHILD
 stdout '"title":"a leaf"'
 
+# --- delete derives effective_status from the still-live edges, not a bare
+# status mirror: an actionable leaf with an open blocker reads `blocked` on the
+# pre-deletion snapshot. This guards the ordering — edges must be read before
+# the tombstone, since things_live drops the row's edges once it's deleted. ---
+things-id BLOCKER new --body '{"title":"the blocker","type":"work"}'
+things-id BLOCKED new --body '{"title":"blocked leaf","type":"work","status":"planned","outcome":"ships"}'
+things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
+things delete $BLOCKED
+stdout '"effective_status":"blocked"'
+# the edge graph itself is not echoed on the delete snapshot.
+! stdout '"edges"'
+
 # --- re-deleting a tombstoned thing is not-found (per-line error on stdout) ---
 ! things delete $PLAN
 stdout '"code":"not_found"'
@@ -29,6 +45,45 @@ stdout '"code":"not_found"'
 # --- delete with no id and no payload is a usage error ---
 ! things delete
 stderr 'no payload provided'
+
+# --- --fields projects the pre-deletion snapshot (default is the working view; --fields all opts into the full row) ---
+
+# explicit --fields projects the pre-deletion snapshot to just those columns.
+things-id GONE new --body '{"title":"to be projected","type":"work","priority":1,"properties":{"area":"cli"}}'
+things delete $GONE --fields id,title,priority
+stdout '"id":"'$GONE'"'
+stdout '"title":"to be projected"'
+stdout '"priority":1'
+! stdout '"body"'
+! stdout '"created_at"'
+
+# compact is retired: no longer a named set, it fails as an unknown field.
+things-id GONEC new --body '{"title":"compact gone","type":"work"}'
+! things delete $GONEC --fields compact
+stderr 'unknown field: compact'
+
+# slim → id,title,status only.
+things-id GONE2 new --body '{"title":"slim delete","type":"work"}'
+things delete $GONE2 --fields slim
+stdout '"title":"slim delete"'
+stdout '"status":'
+! stdout '"priority"'
+! stdout '"body"'
+
+# explicit dotted-path list narrows to exactly the named paths.
+things-id GONE3 new --body '{"title":"explicit delete","type":"work"}'
+things delete $GONE3 --fields id,title
+stdout '"id":"'$GONE3'"'
+stdout '"title":"explicit delete"'
+! stdout '"status"'
+! stdout '"type"'
+
+# unknown field errors command-level, before the delete (the thing survives).
+things-id KEEP new --body '{"title":"survivor","type":"work"}'
+! things delete $KEEP --fields nope
+stderr 'fields: unknown field: nope'
+things show $KEEP
+stdout '"title":"survivor"'
 
 # --- regression: a positional delete works with an open piped stdin and no
 # --body. stdin is never an implicit source, so the bare pipe is ignored and

@@ -10,7 +10,8 @@ import (
 )
 
 type UpdateCmd struct {
-	ID string `arg:"" optional:"" help:"Thing ID or prefix (singular fast path)."`
+	ID     string `arg:"" optional:"" help:"Thing ID or prefix (singular fast path)."`
+	Fields string `help:"Comma-separated dotted paths to project, or a named set: all or slim. Default (omitted) is the working view."`
 	MessagePayload
 }
 
@@ -25,6 +26,11 @@ func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+
+	sel, err := resolveSelector(c.Fields, mutationSets)
+	if err != nil {
+		return err
+	}
 
 	positionalUsed := false
 	return runStream(c.Reader, os.Stdout, "update", func(enc *json.Encoder, raw []byte) bool {
@@ -54,8 +60,7 @@ func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
-		_ = enc.Encode(thing)
-		return false
+		return emitProjected(enc, thing, sel, raw)
 	})
 }
 
