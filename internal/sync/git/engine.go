@@ -45,14 +45,13 @@ type State struct {
 type Engine struct {
 	cfg      Config
 	state    State
-	actor    string
 	hostname string
 	username string
 	exported *Files // wire files built by the most recent Push (see LastExport)
 }
 
 // New constructs an Engine. Initializes the bare repo if not present.
-func New(cfg Config, state State, actorID string) (*Engine, error) {
+func New(cfg Config, state State) (*Engine, error) {
 	if err := os.MkdirAll(filepath.Dir(cfg.GitDir), 0o755); err != nil {
 		return nil, fmt.Errorf("git engine: parent dir: %w", err)
 	}
@@ -69,7 +68,7 @@ func New(cfg Config, state State, actorID string) (*Engine, error) {
 	if u, err := user.Current(); err == nil && u.Username != "" {
 		uname = u.Username
 	}
-	return &Engine{cfg: cfg, state: state, actor: actorID, hostname: host, username: uname}, nil
+	return &Engine{cfg: cfg, state: state, hostname: host, username: uname}, nil
 }
 
 // State returns the engine's current bookkeeping (for the state writer).
@@ -92,7 +91,7 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 
 	// Best-effort fetch. Missing branch is not an error — first sync from an
 	// empty remote returns an empty, freshly-migrated snapshot.
-	if _, err := runGitOut(e.cfg.GitDir, "fetch", e.cfg.Remote, e.cfg.Branch); err != nil {
+	if _, err := runGitOut(e.cfg.GitDir, "fetch", "--", e.cfg.Remote, e.cfg.Branch); err != nil {
 		if !looksLikeMissingRef(err.Error()) {
 			os.RemoveAll(tmpDir)
 			return nil, fmt.Errorf("git fetch: %w", err)
@@ -234,7 +233,7 @@ func (e *Engine) Push(ctx context.Context, s *engine.Snapshot) error {
 	}
 
 	pushSpec := commitSHA + ":refs/heads/" + e.cfg.Branch
-	if err := runGit(e.cfg.GitDir, "push", e.cfg.Remote, pushSpec); err != nil {
+	if err := runGit(e.cfg.GitDir, "push", "--", e.cfg.Remote, pushSpec); err != nil {
 		if looksLikeNonFastForward(err.Error()) {
 			return &PushRejectedError{
 				Remote:           e.cfg.Remote,
@@ -262,8 +261,8 @@ func (e *Engine) commitMessage(files *Files) string {
 	if host == "" {
 		host = "unknown"
 	}
-	return fmt.Sprintf("sync: snapshot %s from %s@%s (actor %s) — %d things, %d props, %d edges, %d comments, %d facets",
-		ts, who, host, e.actor,
+	return fmt.Sprintf("sync: snapshot %s from %s@%s — %d things, %d props, %d edges, %d comments, %d facets",
+		ts, who, host,
 		countLines(files.Things), countLines(files.Properties), countLines(files.Edges),
 		countLines(files.Comments), countLines(files.Facets),
 	)
@@ -351,7 +350,9 @@ var ErrSchemaTooNew = errors.New("git engine: remote schema version is newer tha
 // this package so every git invocation goes through the same plumbing and error
 // wrapping rather than a one-off exec at the command layer.
 func CheckRemote(url string) error {
-	if err := runGit("", "ls-remote", url); err != nil {
+	// The `--` separator makes the URL an operand, never a flag: a leading-`-`
+	// URL can't be parsed as an option to git ls-remote (argument injection).
+	if err := runGit("", "ls-remote", "--", url); err != nil {
 		return fmt.Errorf("git ls-remote %s: %w", url, err)
 	}
 	return nil

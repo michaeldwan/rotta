@@ -19,7 +19,7 @@ This document is the design. The execution plan lives in `things` as a `type=wor
 - Per-install config (`config.json`) pointing at a user-chosen git remote/branch
 - Pluggable engine interface so v2 can swap transports without touching the rest
 - Row-level NDJSON merge engine for v1
-- `actor_id` per install (the sync-commit identity) + ms-precision `updated_at`; LWW tiebreaks on `updated_host` for `things`, `updated_by` for the rest (see the merge-rule section below)
+- `actor_id` per install (a persisted install identity surfaced by `sync status`, not written into commits) + ms-precision `updated_at`; LWW tiebreaks on `updated_host` for `things`, `updated_by` for the rest (see the merge-rule section below)
 - Soft-delete columns on `edges` and `properties` (deletion is a sync correctness requirement)
 - Cross-version handling keyed on the DB's `PRAGMA user_version`: an older remote is forward-migrated on pull, a newer one is refused (an early design used a `meta` table for the version; the squash dropped it — the version is now sourced directly from `user_version`)
 
@@ -142,7 +142,7 @@ This split — fast integers in the DB, readable strings on the wire — costs o
 
 ### Actor ID
 
-Per-install identity, generated on first `things sync setup` and persisted only in `sync-state.json`. New installs mint it with `id.New()` (16-char Crockford base32); installs that predate the id-format switch keep whatever string they already have in `sync-state.json` — these out-of-band values are not remapped, so the actor population can be mixed Crockford/ULID. Format doesn't matter here: the value is only ever compared as an opaque string, so any stable per-install identifier works. Stable for the life of the install. Lives outside the DB because identity is per-machine, not per-database — copying the DB to a new machine doesn't carry the old machine's identity with it.
+Per-install identity, derived on first `things sync setup` and persisted only in `sync-state.json`. New installs derive it from the machine's identity — `username@hostname`, with the username from the OS account (`os/user.Current`, not `$USER`) and the hostname from `os.Hostname`, each falling back to `unknown` on error — so recreating a lost `sync-state.json` recovers the same id instead of minting a new one. The derivation reads no git config, so it doesn't vary with the cwd. Installs that predate the derivation switch keep whatever string they already have in `sync-state.json` — these out-of-band values (older random Crockford/ULID ids among them) are not remapped, so the actor population can be mixed. Format doesn't matter here: the value is only ever compared as an opaque string, so any stable per-install identifier works. Stable for the life of the install. Lives outside the DB because identity is per-machine, not per-database — copying the DB to a new machine doesn't carry the old machine's identity with it.
 
 The DB schema does not store actor_id. The sync layer reads it from `sync-state.json` on each invocation and threads it into `Merge(...)` as a parameter. Single source of truth, no risk of drift between the state file and a denormalized DB column.
 
@@ -216,7 +216,7 @@ On push, the engine:
 
 1. Exports the merged local DB as NDJSON.
 2. Builds a git tree from the files (via plumbing — same approach as the existing scripts).
-3. Commits the tree parented on the last commit observed by Pull (parentless only for the genesis push to a branchless remote). The commit subject carries provenance: `sync: snapshot <ts> from <user>@<host> (actor <id>) — N things, M props, K edges`.
+3. Commits the tree parented on the last commit observed by Pull (parentless only for the genesis push to a branchless remote). The commit subject carries provenance: `sync: snapshot <ts> from <user>@<host> — N things, M props, K edges`.
 4. Pushes (regular, non-force). On non-fast-forward rejection (race with another machine), re-Pulls, re-Merges, and retries once. After the second rejection, returns an error.
 
 ### Sync output
@@ -245,6 +245,16 @@ has a path-safe `name`, a git URL, a branch, and an optional `filters` list that
 narrows what is exported to it (see "Filtered export" below). A remote with no
 filters receives an unfiltered export.
 
+You don't hand-write this file. Running `sync setup` once per remote produces it:
+
+```console
+$ things sync setup git@github.com:michaeldwan/my-things-sync.git
+$ things sync setup git@github.com:team/project-things.git \
+    --name work-project --filters git:github.com/team/project
+```
+
+which leaves `config.json` holding:
+
 ```json
 {
   "remotes": [
@@ -263,12 +273,17 @@ filters receives an unfiltered export.
 }
 ```
 
-`things sync setup <git-url> [--branch main]` bootstraps the first remote:
+`things sync setup <git-url> [--name <name>] [--branch main] [--filters <scope> ...] [--force]`
+adds or updates one remote:
 
-1. Writes a `config.json` with a single `default` remote (errors if one already exists; `--force` overwrites). Additional remotes are added by editing `config.json`.
-2. Generates `actor_id` via `id.New()` (16-char Crockford base32).
-3. Writes `sync-state.json` with `{actor_id, backends: {default: {last_synced_at: null}}}`. This is the canonical home for actor_id; the DB does not store it.
-4. Does an initial pull if the remote already has data; otherwise does an initial push to seed it.
+1. Adds the remote named by `--name` (default `default`) to `config.json`, creating the file if it's the first. Additive: existing remotes are left untouched. `--filters` sets that remote's scope filters — repeat the flag for an OR list; omit it for an unfiltered remote. Reusing an existing name is an error unless `--force` is passed, which fully replaces that one remote (URL, branch, and filters all overwritten — omitting `--filters` clears them) and resets its sync history so the next sync re-seeds it. `--force` touches only the named remote's state, not the others.
+
+   The git URL's transport must be in an allowlist: a `scheme://` URL is accepted only for `ssh`, `https`, `http`, `git`, or `file`; scp-like `[user@]host:path` (treated as ssh) and bare local filesystem paths are also accepted. Git's remote-helper transports (`ext::`, `fd::`, any `<name>::`) are rejected — `ext::` would run an arbitrary command, so allowing it would turn a setup URL into code execution. The check runs in `Remote.Validate`, the shared gate `sync setup` and every `config.json` load pass through, so an unlisted transport is refused before any disk or network I/O.
+2. Derives `actor_id` from the machine's identity — `username@hostname` (username from `os/user.Current`, not `$USER`; hostname from `os.Hostname`) — so a recreated state file recovers the same id instead of minting a new random one.
+3. Writes `sync-state.json` — shape `{actor_id, backends: {...}}` — preserving any existing `actor_id` and other remotes' backend state. This is the canonical home for actor_id; the DB does not store it.
+4. Runs an initial sync for this remote — the same pull → merge → push as any later sync. Against an empty remote the push seeds it; against a populated one the pull brings the backlog down. That sync is what records this remote's entry in the `backends` map (keyed by name, with its `last_synced_at`).
+
+A missing `sync-state.json` next to an existing `config.json` isn't fatal: the next sync command rebuilds it from the derived `actor_id` and an empty backends map, so a hand-copied config or a wiped state file self-heals with no manual authoring. Hand-editing `config.json` still works for what the flags don't cover (reordering remotes, say), but it's never required to add or change a remote.
 
 `things sync` (no subcommand) runs an independent pull → merge → push cycle for
 each configured remote in turn, under one process lock and one open local DB. A
@@ -282,7 +297,14 @@ NDJSON line per remote.
 ### Filtered export
 
 A remote's `filters` is an OR list of typed match objects; only `scope` is
-recognized, matching things whose `scopes` column contains the value. A filtered
+recognized, matching things whose `scopes` column contains a matching value. A
+scope is a shell-style glob whose only wildcards are `*` and `?`, both
+segment-bounded — `*` matches within one `/`-delimited segment and does not cross
+`/`, `?` matches exactly one non-`/` character — so `git:github.com/work/*`
+matches `git:github.com/work/api` but not `git:github.com/work/team/api`. Every
+other character is matched literally (including `[` and `\`, which the underlying
+`path.Match` would otherwise treat as metacharacters), so a filter with no `*`/`?`
+is an exact string match and existing configs export identically. A filtered
 push exports just the matching things, their properties and comments, and edges
 with both ends in the matched set; facets are excluded. Filtering is
 export-only — pull always merges the remote's snapshot into the full local DB.
@@ -293,7 +315,7 @@ export it sends, so the reported counts match what actually went out.
 
 ```json
 {
-  "actor_id": "01krpz...",
+  "actor_id": "michael@studio.local",
   "backends": {
     "default": {
       "last_synced_at": "2026-05-15T20:07:30.123Z",

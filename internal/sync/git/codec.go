@@ -255,21 +255,24 @@ func Export(ctx context.Context, database *db.DB, opts *ExportOptions) (*Files, 
 }
 
 // createMatchedThings builds the matched_things temp table holding the ids of
-// things whose scopes column contains any of the filter values. json_each
-// unrolls the scopes JSON array so a thing matches when any element is in the
-// list. Drawn from the full things table, so tombstoned rows that match a scope
-// are included — they must sync for the merge to converge.
+// things whose scopes column matches any of the filter patterns. json_each
+// unrolls the scopes JSON array so a thing matches when any element matches. Each
+// filter is tested with things_scope_match(pattern, value) — segment-bounded
+// `*`/`?` are the only wildcards, so a filter with neither is an exact match. The
+// filters are OR'd: one placeholder-bound call per pattern. Drawn from
+// the full things table, so tombstoned rows that match a scope are included —
+// they must sync for the merge to converge.
 func createMatchedThings(conn *sqlite.Conn, scopes []string) error {
-	placeholders := make([]string, len(scopes))
+	matches := make([]string, len(scopes))
 	args := make([]any, len(scopes))
 	for i, s := range scopes {
-		placeholders[i] = "?"
+		matches[i] = "things_scope_match(?, value)"
 		args[i] = s
 	}
 	q := `CREATE TEMP TABLE matched_things AS
 		SELECT id FROM things WHERE EXISTS (
 			SELECT 1 FROM json_each(things.scopes)
-			WHERE value IN (` + strings.Join(placeholders, ", ") + `))`
+			WHERE ` + strings.Join(matches, " OR ") + `)`
 	return db.Exec(conn, q, args...)
 }
 

@@ -210,9 +210,12 @@ $ things sync setup git@github.com:you/my-things-sync.git
 ```
 
 That writes `~/.config/things/config.json` (the remote) and `sync-state.json`
-(this machine's identity), then does the first push. On a second machine, run the
-same command against the same URL — the initial pull brings the backlog down.
-From then on, one command runs a full pull → merge → push:
+(this machine's identity, derived automatically — no fields to fill in), then
+does the first push. On a second machine, run the same command against the same
+URL — the initial pull brings the backlog down. If `sync-state.json` ever goes
+missing next to an existing `config.json` — a hand-copied config, a wiped state
+file — the next sync command rebuilds it instead of erroring, so there's nothing
+to hand-write. From then on, one command runs a full pull → merge → push:
 
 ```console
 $ things sync
@@ -224,21 +227,49 @@ A remote can carry a `filters` list so it receives only part of your backlog —
 push everything to a personal remote, but only one project's things to a shared
 team remote. Filtering is export-only: a filtered remote gets just the matching
 things plus their properties, comments, and edges with both ends in the set;
-pull always merges the full remote snapshot back. Add remotes by editing
-`config.json`:
+pull always merges the full remote snapshot back.
+
+Add each remote with `sync setup` — the same command that seeds the first one,
+just with a `--name`. It's additive: a new name is appended to `config.json`,
+and everything already configured is left alone. Give a filtered remote its
+scope with `--filters` (repeat the flag for an OR list):
+
+```console
+$ things sync setup git@github.com:team/things.git \
+    --name team --filters git:github.com/team/project
+```
+
+That leaves `~/.config/things/config.json` holding both remotes:
 
 ```json
 {
   "remotes": [
-    { "name": "default", "remote": "git@github.com:you/my-things-sync.git", "branch": "main" },
-    { "name": "team", "remote": "git@github.com:team/things.git", "branch": "main",
-      "filters": [{ "scope": "git:github.com/team/project" }] }
+    {
+      "name": "default",
+      "remote": "git@github.com:you/my-things-sync.git",
+      "branch": "main"
+    },
+    {
+      "name": "team",
+      "remote": "git@github.com:team/things.git",
+      "branch": "main",
+      "filters": [{ "scope": "git:github.com/team/project" }]
+    }
   ]
 }
 ```
 
-A `scope` filter matches a thing whose `scopes` contain that value — so to use
-filters you need to know how a thing gets scoped.
+To change an existing remote — new URL, branch, or filters — re-run `sync setup`
+with the same `--name` and `--force`. That's a full replace of that one remote:
+its URL, branch, and filters are overwritten (omitting `--filters` clears them),
+and its sync history is reset so the next sync re-seeds it from scratch. Other
+remotes are untouched. Without `--force`, reusing an existing name is an error,
+so you can't clobber a remote by accident.
+
+You can still hand-edit `config.json` for things the flags don't cover, like
+reordering remotes — but you never have to, and adding a remote by hand is the
+path that used to bite people. A `scope` filter matches a thing whose `scopes`
+contain that value — so to use filters you need to know how a thing gets scoped.
 
 #### Projects and scopes
 
@@ -257,7 +288,14 @@ resolves):
 These scopes are the same boundary `list`, `ready`, and `tree` use to scope to
 the current project automatically — `things prime` prints whichever scope
 resolved. A sync filter just reuses them, so it can target either form, and
-`filters` is an OR list — a thing exports to a remote if it matches any entry:
+`filters` is an OR list — a thing exports to a remote if it matches any entry.
+
+A scope filter is a shell-style glob whose only wildcards are `*` and `?`, both
+segment-bounded, so they match within one `/`-delimited segment and never cross a
+`/`. `git:github.com/team/*` matches `git:github.com/team/project` but not
+`git:github.com/team/sub/project`; `?` matches exactly one non-`/` character.
+Every other character is matched literally, so a filter with no `*`/`?` is a plain
+exact match, unchanged from before:
 
 ```json
 "filters": [

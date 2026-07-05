@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -128,7 +129,61 @@ func prepareConn(conn *sqlite.Conn) error {
 	if err := registerRemapFuncs(conn); err != nil {
 		return err
 	}
+	if err := registerScopeMatch(conn); err != nil {
+		return err
+	}
 	return nil
+}
+
+// registerScopeMatch installs things_scope_match(pattern, value), the scalar the
+// scoped export uses to test a thing's scope against a sync filter. The only
+// wildcards are `*` and `?`, both segment-bounded (they match within one
+// `/`-delimited segment and never cross `/`) — the bounded semantics native
+// SQLite GLOB can't express. Every other character, including path.Match's own
+// `[` class and `\` escape metacharacters, is matched literally (see
+// scopeGlobToMatch), so a filter with no `*`/`?` is an exact string match and
+// existing configs export identically.
+//
+// Deterministic: the result depends only on the two arguments.
+func registerScopeMatch(conn *sqlite.Conn) error {
+	if err := conn.CreateFunction("things_scope_match", &sqlite.FunctionImpl{
+		NArgs:         2,
+		Deterministic: true,
+		Scalar: func(_ sqlite.Context, args []sqlite.Value) (sqlite.Value, error) {
+			// scopeGlobToMatch escapes every metacharacter except `*`/`?`, so
+			// path.Match never returns ErrBadPattern; the err guard is defensive.
+			ok, err := path.Match(scopeGlobToMatch(args[0].Text()), args[1].Text())
+			if err != nil || !ok {
+				return sqlite.IntegerValue(0), nil
+			}
+			return sqlite.IntegerValue(1), nil
+		},
+	}); err != nil {
+		return fmt.Errorf("db: register things_scope_match: %w", err)
+	}
+	return nil
+}
+
+// scopeGlobToMatch translates a scope filter into a path.Match pattern in which
+// only `*` and `?` are wildcards. path.Match also treats `[` (character class)
+// and `\` (escape) as metacharacters; a scope value derived from a path or
+// project name can legitimately contain those (a `[Draft]` folder, `archive\x`),
+// and under a raw path.Match they would silently stop matching literally. So
+// every `\`, `[`, and `]` is backslash-escaped, leaving `*`/`?` as the only
+// special characters and everything else an exact literal.
+func scopeGlobToMatch(pattern string) string {
+	if !strings.ContainsAny(pattern, `\[]`) {
+		return pattern // nothing path.Match would treat as special beyond *?
+	}
+	var b strings.Builder
+	b.Grow(len(pattern) + 8)
+	for _, r := range pattern {
+		if r == '\\' || r == '[' || r == ']' {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // ulidToken matches a syntactically valid ULID grammar token: 26 Crockford-ish

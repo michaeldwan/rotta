@@ -33,7 +33,7 @@ func makeEngine(t *testing.T, name string) (*Engine, *db.DB, string) {
 	t.Helper()
 	remote := setupBareRemote(t)
 	gitDir := filepath.Join(t.TempDir(), name+"-engine.git")
-	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-"+name)
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{})
 	require.NoError(t, err)
 	localPath := filepath.Join(t.TempDir(), name+"-local.db")
 	local, err := db.Open(localPath)
@@ -58,7 +58,7 @@ func TestEnginePushThenPullRoundTrip(t *testing.T) {
 
 	// Pull into a fresh engine pointed at the same remote.
 	gitDir2 := filepath.Join(t.TempDir(), "b2-engine.git")
-	eng2, err := New(Config{Remote: eng.cfg.Remote, Branch: "main", GitDir: gitDir2}, State{}, "01actor-b2")
+	eng2, err := New(Config{Remote: eng.cfg.Remote, Branch: "main", GitDir: gitDir2}, State{})
 	require.NoError(t, err)
 	snap, err := eng2.Pull(context.Background())
 	require.NoError(t, err)
@@ -94,9 +94,9 @@ func TestEnginePushRejectsNonFastForward(t *testing.T) {
 	remote := setupBareRemote(t)
 	gitA := filepath.Join(t.TempDir(), "a.git")
 	gitB := filepath.Join(t.TempDir(), "b.git")
-	engA, err := New(Config{Remote: remote, Branch: "main", GitDir: gitA}, State{}, "01actor-a")
+	engA, err := New(Config{Remote: remote, Branch: "main", GitDir: gitA}, State{})
 	require.NoError(t, err)
-	engB, err := New(Config{Remote: remote, Branch: "main", GitDir: gitB}, State{}, "01actor-b")
+	engB, err := New(Config{Remote: remote, Branch: "main", GitDir: gitB}, State{})
 	require.NoError(t, err)
 	pathA := filepath.Join(t.TempDir(), "a.db")
 	pathB := filepath.Join(t.TempDir(), "b.db")
@@ -110,6 +110,18 @@ func TestEnginePushRejectsNonFastForward(t *testing.T) {
 	populate(t, dbB)
 
 	ctx := context.Background()
+	// Diverge B's data so its genesis commit differs from A's. Both engines run
+	// on this one test host, so they share user@host in the commit subject;
+	// with byte-identical data their parentless commits would land on the same
+	// SHA and git would treat B's push as already-up-to-date rather than a
+	// non-fast-forward. Distinct data is the realistic divergence (two machines
+	// rarely hold identical DBs); the rejection under test is git's, keyed on B
+	// never having pulled A's commit.
+	connB, err := dbB.Conn(ctx)
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(connB, "UPDATE things SET title = 'Beta-B' WHERE id = '01b'"))
+	dbB.Put(connB)
+
 	require.NoError(t, engA.Push(ctx, engineSnap(pathA)))
 	err = engB.Push(ctx, engineSnap(pathB))
 	assert.True(t, IsPushRejected(err), "expected PushRejectedError, got %v", err)
@@ -228,7 +240,7 @@ func TestEnginePullForwardMigratesOlderSchema(t *testing.T) {
 	})
 
 	gitDir := filepath.Join(t.TempDir(), "fwd-engine.git")
-	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{})
 	require.NoError(t, err)
 
 	snap, err := eng.Pull(ctx)
@@ -277,7 +289,7 @@ func TestEnginePullRefusesNewerSchema(t *testing.T) {
 	})
 
 	gitDir := filepath.Join(t.TempDir(), "engine.git")
-	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{})
 	require.NoError(t, err)
 
 	_, err = eng.Pull(context.Background())
@@ -299,7 +311,7 @@ func TestEnginePullRefusesSubBaselineSchema(t *testing.T) {
 	})
 
 	gitDir := filepath.Join(t.TempDir(), "engine.git")
-	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{})
 	require.NoError(t, err)
 
 	_, err = eng.Pull(context.Background())
@@ -325,7 +337,7 @@ func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
 	})
 
 	gitDir := filepath.Join(t.TempDir(), "engine.git")
-	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{})
 	require.NoError(t, err)
 
 	snap, err := eng.Pull(context.Background())
@@ -378,7 +390,7 @@ func TestEnginePullImportsPre015CommentScope(t *testing.T) {
 	})
 
 	gitDir := filepath.Join(t.TempDir(), "pre015-engine.git")
-	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{}, "01actor-local")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{})
 	require.NoError(t, err)
 
 	snap, err := eng.Pull(ctx)
@@ -415,4 +427,47 @@ func countRows(t *testing.T, conn *sqlite.Conn, table string) int {
 		return nil
 	}))
 	return n
+}
+
+// operandInjectionGuard is git's message when the `--` separator forces a
+// leading-`-` value to be treated as an operand: git refuses to use it as a
+// repository path. Its presence proves the value reached git as an operand, not
+// a flag — the discriminator these teeth tests turn on.
+//
+// The usage text is NOT a usable discriminator: with GIT_DIR set and stdout not
+// a terminal (the exec environment here), `git <cmd> -h` writes usage to stdout
+// and leaves stderr empty, and the plumbing helpers embed only stderr in the
+// returned error. So the error never carries "usage" either way. "strange
+// pathname" only appears when `--` did its job, and is independent of ambient
+// remotes or cwd (git blocks the operand before touching the network).
+const operandInjectionGuard = "strange pathname"
+
+// TestCheckRemoteDashSeparatorHasTeeth proves the `--` separator in
+// CheckRemote's `git ls-remote -- <url>` invocation: a URL beginning with `-`
+// reaches git as an operand (repository), not a flag. `git ls-remote -h` parses
+// `-h` as the help flag; `git ls-remote -- -h` treats `-h` as a repository name
+// and hits git's operand-injection guard (`strange pathname '-h' blocked`).
+// Drop the separator and this test fails.
+func TestCheckRemoteDashSeparatorHasTeeth(t *testing.T) {
+	err := CheckRemote("-h")
+	require.Error(t, err, "a -h URL must reach git as an operand and fail, not be parsed as a flag")
+	assert.Contains(t, strings.ToLower(err.Error()), operandInjectionGuard,
+		"the -- separator must force -h to git as an operand; got %q", err.Error())
+}
+
+// TestPullFetchDashSeparatorHasTeeth proves the `--` separator in Engine.Pull's
+// `git fetch -- <url> <branch>` invocation, mirroring the CheckRemote teeth
+// test. A remote URL beginning with `-` reaches git as an operand, not a flag:
+// `git fetch -h` parses `-h` as the help flag, whereas `git fetch -- -h main`
+// treats `-h` as a repository name and hits the operand-injection guard. Drop
+// the separator and this test fails.
+func TestPullFetchDashSeparatorHasTeeth(t *testing.T) {
+	gitDir := filepath.Join(t.TempDir(), "teeth-engine.git")
+	eng, err := New(Config{Remote: "-h", Branch: "main", GitDir: gitDir}, State{})
+	require.NoError(t, err)
+
+	_, err = eng.Pull(context.Background())
+	require.Error(t, err, "a -h remote URL must reach git fetch as an operand and fail, not be parsed as a flag")
+	assert.Contains(t, strings.ToLower(err.Error()), operandInjectionGuard,
+		"the -- separator must force -h to git fetch as an operand; got %q", err.Error())
 }

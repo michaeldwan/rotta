@@ -72,9 +72,9 @@ exec git --git-dir=$WORK/remote.git log --oneline refs/heads/main
 stdout 'sync: snapshot'
 exec git --git-dir=$WORK/remote.git rev-list --count refs/heads/main
 stdout '^2$'
-# Every commit subject carries provenance: user@host, actor, counts.
+# Every commit subject carries provenance: user@host and counts.
 exec git --git-dir=$WORK/remote.git log --format=%s refs/heads/main
-stdout 'from .*@.* \(actor [0-9a-hjkmnp-tv-z]{16}\) — .* things,.* props,.* edges'
+stdout 'from .*@.* — .* things,.* props,.* edges'
 
 # --- Output reports both directions: pulled stats + pushed commit ---
 # Mutate on B and sync; the resulting output should describe both the
@@ -138,3 +138,38 @@ things show $T1 --fields edges
 ! stdout 'a synced note'
 things list
 ! stdout 'a synced note'
+
+# --- Wildcard scope filter drives a segment-bounded export end-to-end ---
+# A `*` filter is a path.Match glob: it matches within one `/`-delimited segment
+# and does not cross `/`. Seed three things on distinct git: scopes (pinned via
+# THINGS_PROJECT), set up a remote filtered to `git:github.com/work/*`, and a
+# fresh machine pulling that remote sees only the bounded match — work/api, not
+# work/team/api (crosses `/`) or personal/x (different segment).
+exec git init --bare work-remote.git
+
+env XDG_CONFIG_HOME=$WORK/e
+env THINGS_DB=$WORK/e/things.db
+
+env THINGS_PROJECT=github.com/work/api
+things new --body '{"title":"work api thing","type":"work"}'
+env THINGS_PROJECT=github.com/work/team/api
+things new --body '{"title":"work team api thing","type":"work"}'
+env THINGS_PROJECT=github.com/personal/x
+things new --body '{"title":"personal x thing","type":"work"}'
+
+things sync setup file://$WORK/work-remote.git --branch main --filters git:github.com/work/*
+stdout '"setup":"ok"'
+# The wildcard pattern persists verbatim in config.json.
+grep '"scope": "git:github.com/work/\*"' $WORK/e/things/config.json
+# The filtered seeding push carried only the bounded match — one thing.
+stdout '"things":\{"added":1,'
+
+# A fresh machine pulling the filtered remote sees the bounded match only.
+env XDG_CONFIG_HOME=$WORK/f
+env THINGS_DB=$WORK/f/things.db
+things sync setup file://$WORK/work-remote.git --branch main
+stdout '"setup":"ok"'
+things list --all-projects
+stdout 'work api thing'
+! stdout 'work team api thing'
+! stdout 'personal x thing'

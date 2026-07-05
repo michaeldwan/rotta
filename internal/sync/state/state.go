@@ -12,10 +12,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"syscall"
 
-	"github.com/michaeldwan/things/internal/id"
 	"github.com/michaeldwan/things/internal/sync/syncfs"
 )
 
@@ -86,11 +86,29 @@ func (s *State) Save(dir string) error {
 	return nil
 }
 
-// NewActorID generates a fresh per-install id. Stable for the life of the
-// install, it identifies the origin in the sync commit message. It is NOT the
-// LWW tiebreak — the merge tiebreaks on the row's updated_host (see merge.go).
-func NewActorID() string {
-	return id.New()
+// DeriveActorID derives a stable per-install id from the machine's identity as
+// username@hostname, so recreating sync-state.json (new machine, deleted state)
+// recovers the same identity instead of minting a random one. The username comes
+// from os/user.Current (the OS account, cwd-independent), NOT $USER — which is
+// unset under cron and daemons and would yield a leading-@ id. The hostname comes
+// from os.Hostname. Either falls back to "unknown" on error so the id stays
+// non-empty.
+//
+// Machine identity is used rather than a per-repo-configurable `git config
+// user.email` so the id doesn't vary with the cwd's git config. The actor id is
+// persisted in sync-state.json and surfaced by `things sync status`; it is not
+// written into sync commits (the commit subject already carries user@host) and
+// is not the LWW tiebreak, which is the row's updated_host (see merge.go).
+func DeriveActorID() string {
+	name := "unknown"
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		name = u.Username
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		host = "unknown"
+	}
+	return name + "@" + host
 }
 
 // Lock is a held BSD advisory file lock on sync.lock. Release with Release().

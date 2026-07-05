@@ -121,6 +121,20 @@ func TestExportFiltered(t *testing.T) {
 	assert.NotEmpty(t, files.Meta)
 }
 
+// TestExportFilteredWildcard drives a `*` filter through createMatchedThings:
+// `git:proj/*` is segment-bounded, so it matches every proj/<seg> scope (in1,
+// in2, out1) but never the unscoped `none`.
+func TestExportFilteredWildcard(t *testing.T) {
+	d := openTestDB(t, "filtered-wildcard.db")
+	populateScoped(t, d)
+
+	files, err := Export(context.Background(), d, &ExportOptions{Scopes: []string{"git:proj/*"}})
+	require.NoError(t, err)
+
+	assert.ElementsMatch(t, []string{"in1", "in2", "out1"}, ndjsonField(t, files.Things, "id"),
+		"wildcard matches every proj/<segment> scope, excludes the unscoped thing")
+}
+
 // TestExportNilOptsUnfiltered pins that nil opts is byte-identical to the
 // pre-filter behavior: every row of every table, facets included.
 func TestExportNilOptsUnfiltered(t *testing.T) {

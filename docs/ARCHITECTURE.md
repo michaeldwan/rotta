@@ -361,8 +361,10 @@ location:
 Local-first: the local DB is the source of truth; sync replicates rows to a
 backend. `sync.md` is the canonical design; the mechanics in brief:
 
-- **Manual** `things sync`. v1 is a **single git backend** — no scoping, filters,
-  or multi-backend (those are the deferred ARCHITECTURE vision, not current).
+- **Manual** `things sync` over a git backend. A config names one or more remotes
+  (`sync setup --name`), each with an optional OR list of scope `filters` that
+  narrow what exports to it; see `sync.md` for the model. The 3-way body merge
+  remains deferred (v1 LWWs the whole row, below).
 - **Row-level NDJSON merge.** Each table serializes to NDJSON; merge is
   last-writer-wins per row, tiebroken on `(updated_at, updated_host)` (see the
   identity model for why host, not actor). v1 LWWs the
