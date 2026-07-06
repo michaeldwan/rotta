@@ -478,10 +478,7 @@ func (p *TreePanel) cursorVisible() bool {
 }
 
 func (p *TreePanel) moveCursor(delta int) {
-	idx := p.cursorIndex() + delta
-	if idx < 0 {
-		idx = 0
-	}
+	idx := max(p.cursorIndex()+delta, 0)
 	if idx >= len(p.rows) {
 		idx = len(p.rows) - 1
 	}
@@ -694,10 +691,7 @@ func visibleWindow(cursor, total, height int) (int, int) {
 	if total <= height {
 		return 0, total
 	}
-	first := cursor - height/2
-	if first < 0 {
-		first = 0
-	}
+	first := max(cursor-height/2, 0)
 	last := first + height
 	if last > total {
 		last = total
@@ -714,9 +708,8 @@ func fuzzyMatch(query, title string) bool {
 		return true
 	}
 	q := []rune(strings.ToLower(query))
-	t := []rune(strings.ToLower(title))
 	qi := 0
-	for _, r := range t {
+	for _, r := range strings.ToLower(title) {
 		if qi < len(q) && r == q[qi] {
 			qi++
 		}

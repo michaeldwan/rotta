@@ -54,8 +54,7 @@ func writeLineError(enc *json.Encoder, err error, raw []byte) bool {
 		input = string(raw)
 	}
 	env := lineErrorEnvelope{Input: input}
-	var se thingserr.Structured
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[thingserr.Structured](err); ok {
 		env.Error = se.Error()
 		env.Code = se.ErrorCode()
 		env.Detail = se.ErrorDetail()

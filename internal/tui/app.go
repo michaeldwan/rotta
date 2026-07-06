@@ -430,8 +430,7 @@ func (m Model) loadDetailRestoring(id string, restoreOffset *int) tea.Cmd {
 			// A subject that no longer exists (deleted/synced away mid-dive) is not
 			// a fatal UI error — it's a signal to abandon the dive, not paint the
 			// whole screen as an error. Other errors still surface as errMsg.
-			var nf *db.NotFoundError
-			if errors.As(err, &nf) {
+			if _, ok := errors.AsType[*db.NotFoundError](err); ok {
 				return detailGoneMsg{id: id}
 			}
 			return errMsg{fmt.Errorf("load detail %s: %w", id, err)}

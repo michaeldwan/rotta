@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -321,8 +322,8 @@ func (p DetailPanel) moveUp() DetailPanel {
 		}
 	} else {
 		// Unfocused: the next edge up is the last one not yet scrolled past below.
-		for i := len(p.focusables) - 1; i >= 0; i-- {
-			if p.focusables[i].line < p.vp.YOffset+p.vp.Height {
+		for i, v := range slices.Backward(p.focusables) {
+			if v.line < p.vp.YOffset+p.vp.Height {
 				cand = i
 				break
 			}
@@ -507,16 +508,20 @@ func provenanceBlock(t db.Thing, now time.Time, loc *time.Location) string {
 	}
 	var b strings.Builder
 	if created != "" {
-		b.WriteString("created  " + formatTime(created, now, loc))
+		b.WriteString("created  ")
+		b.WriteString(formatTime(created, now, loc))
 	}
 	if updated != "" {
 		if b.Len() > 0 {
 			b.WriteString(dotSep)
 		}
-		b.WriteString("updated  " + formatTime(updated, now, loc))
+		b.WriteString("updated  ")
+		b.WriteString(formatTime(updated, now, loc))
 	}
 	if by := sanitizeInline(t.UpdatedBy); by != "" {
-		b.WriteString(dotSep + "by  " + by)
+		b.WriteString(dotSep)
+		b.WriteString("by  ")
+		b.WriteString(by)
 	}
 	return b.String()
 }

@@ -2,6 +2,14 @@
 go = "1.26"
 node = "24"
 bun = "latest"
+# Analyzers the lint gate runs. Exact versions (never latest) so the gate is
+# deterministic across machines and CI. modernize is an x-tools *internal*
+# command living in the gopls submodule, which is versioned independently from
+# the golang.org/x/tools v0.37.0 in go.mod — 0.22.0 is the gopls version, not
+# the x-tools one. Pinning it insulates the gate against the internal path
+# moving between gopls releases.
+"go:golang.org/x/tools/gopls/internal/analysis/modernize/cmd/modernize" = "0.22.0"
+"go:honnef.co/go/tools/cmd/staticcheck" = "0.7.0"
 
 [settings]
 unix_default_inline_shell_args = "bash -o pipefail -c"
@@ -156,7 +164,18 @@ run = "go test ./..."
 [tasks.lint]
 description = "Run linters (stage embeds first, so the embedding pkgs compile)"
 depends = ["web-build", "embed-assets"]
-run = "go vet ./..."
+# modernize and staticcheck (pinned as [tools] go: deps) gate the tree on top of
+# go vet; both exit non-zero on any finding, which fails the task.
+#
+# The writestring analyzer is NOT gated here: `gopls check` accepts file paths
+# only (it errors on ./...), so that class can't be run over the whole tree. Its
+# sites were fixed once and are left to the editor going forward.
+run = """
+set -euo pipefail
+go vet ./...
+modernize ./...
+staticcheck ./...
+"""
 
 [tasks.fmt]
 description = "Format code"

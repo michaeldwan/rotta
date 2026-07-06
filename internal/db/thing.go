@@ -77,8 +77,8 @@ type CreateParams struct {
 	Status     Status     `json:"status"`
 	Type       ThingType  `json:"type"`
 	Subtype    string     `json:"subtype,omitempty"`
-	Outcome    ProseField `json:"outcome,omitempty"`
-	Conditions ProseField `json:"conditions,omitempty"`
+	Outcome    ProseField `json:"outcome"`
+	Conditions ProseField `json:"conditions"`
 	// Priority is a bounded signed integer {-1,0,1}: 1 = more important, 0 =
 	// normal, -1 = less. nil leaves the column at its DEFAULT 0; a supplied value
 	// is validated to the bound (validatePriority).
@@ -566,11 +566,13 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	q.WriteString(strings.Join(statusPlaceholders, ", "))
 	q.WriteString(")")
 	if clause, cArgs := inClause("type", p.Type); clause != "" {
-		q.WriteString(" AND " + clause)
+		q.WriteString(" AND ")
+		q.WriteString(clause)
 		args = append(args, cArgs...)
 	}
 	if clause, cArgs := inClause("subtype", p.Subtype); clause != "" {
-		q.WriteString(" AND " + clause)
+		q.WriteString(" AND ")
+		q.WriteString(clause)
 		args = append(args, cArgs...)
 	}
 	if p.Priority != nil {

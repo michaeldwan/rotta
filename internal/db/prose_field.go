@@ -94,8 +94,7 @@ func ResolveProse(field string, p *ProseField) error {
 	}
 	content, err := input.ReadFile(path)
 	if err != nil {
-		var ve *thingserr.ValidationError
-		if errors.As(err, &ve) {
+		if ve, ok := errors.AsType[*thingserr.ValidationError](err); ok {
 			return &thingserr.ValidationError{Field: field, Message: ve.Message}
 		}
 		return err

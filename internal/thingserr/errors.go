@@ -45,8 +45,7 @@ var (
 // underlying type varies. Callers needing the specific error type should
 // use errors.As on the original error, not on the result of this function.
 func AsStructured(err error) Structured {
-	var se Structured
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[Structured](err); ok {
 		return se
 	}
 	return &InternalError{Err: err}

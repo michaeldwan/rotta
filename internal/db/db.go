@@ -392,7 +392,7 @@ func openWithSchema(path string, s sqlitemigration.Schema) (*DB, error) {
 		}
 
 		if err := sqlitex.ExecuteTransient(conn, "VACUUM INTO ?;", &sqlitex.ExecOptions{
-			Args: []interface{}{backup},
+			Args: []any{backup},
 		}); err != nil {
 			pool.Put(conn)
 			pool.Close()

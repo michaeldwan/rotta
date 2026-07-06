@@ -30,9 +30,8 @@ func TestPrimeHeaderCoversCLICommands(t *testing.T) {
 		"version": true, // meta
 	}
 
-	cli := reflect.TypeOf(CLI{})
-	for i := 0; i < cli.NumField(); i++ {
-		f := cli.Field(i)
+	cli := reflect.TypeFor[CLI]()
+	for f := range cli.Fields() {
 		if _, ok := f.Tag.Lookup("cmd"); !ok {
 			continue // non-command field (e.g. the global --db flag)
 		}

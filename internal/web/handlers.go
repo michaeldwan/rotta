@@ -250,8 +250,7 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 	if err := dec.Decode(&req); err != nil {
 		// An over-cap body is a distinct fault from malformed JSON — surface it as
 		// 413, not a misleading "invalid_json" 400.
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeError(w, &thingserr.RequestTooLargeError{Limit: tooLarge.Limit})
 			return
 		}

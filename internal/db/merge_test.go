@@ -902,7 +902,7 @@ func insertColumnList(t *testing.T, sql string) []string {
 	shut := strings.Index(sql, ")")
 	require.True(t, open >= 0 && shut > open, "INSERT header not found in %q", sql)
 	var names []string
-	for _, raw := range strings.Split(sql[open+1:shut], ",") {
+	for raw := range strings.SplitSeq(sql[open+1:shut], ",") {
 		names = append(names, strings.Trim(strings.TrimSpace(raw), `"`))
 	}
 	return names

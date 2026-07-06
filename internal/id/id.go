@@ -41,12 +41,12 @@ func encode(b [10]byte) string {
 	var out [16]byte
 	var acc uint64 // holds one 5-byte half (40 bits) at a time
 	// Process in two 5-byte halves: 40 bits → 8 chars each.
-	for half := 0; half < 2; half++ {
+	for half := range 2 {
 		acc = 0
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			acc = acc<<8 | uint64(b[half*5+i])
 		}
-		for i := 0; i < 8; i++ {
+		for i := range 8 {
 			shift := uint(5 * (7 - i))
 			out[half*8+i] = crockford[(acc>>shift)&0x1f]
 		}

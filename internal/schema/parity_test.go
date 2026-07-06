@@ -217,7 +217,7 @@ func runNew(conn *sqlite.Conn, raw []byte) error {
 func runComment(conn *sqlite.Conn, targetID string, raw []byte) error {
 	var line struct {
 		Title string        `json:"title,omitempty"`
-		Body  db.ProseField `json:"body,omitempty"`
+		Body  db.ProseField `json:"body"`
 	}
 	if err := strictDecode(raw, &line); err != nil {
 		return err

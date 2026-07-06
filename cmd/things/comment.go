@@ -28,7 +28,7 @@ type CommentCmd struct {
 // thing's, derived on read.
 type commentLine struct {
 	Title string        `json:"title,omitempty"`
-	Body  db.ProseField `json:"body,omitempty"`
+	Body  db.ProseField `json:"body"`
 }
 
 func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {

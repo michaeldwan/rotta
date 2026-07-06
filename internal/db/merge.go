@@ -202,11 +202,17 @@ func (t classTable) upsertWinPred(src, dst string) string {
 func (t classTable) kindCase() string {
 	win := t.winPred("src", "dst")
 	var b strings.Builder
-	b.WriteString("CASE WHEN dst." + t.pk[0] + " IS NULL THEN 'added' ")
+	b.WriteString("CASE WHEN dst.")
+	b.WriteString(t.pk[0])
+	b.WriteString(" IS NULL THEN 'added' ")
 	if t.tombstone {
-		b.WriteString("WHEN " + win + " AND src.deleted_at IS NOT NULL THEN 'removed' ")
+		b.WriteString("WHEN ")
+		b.WriteString(win)
+		b.WriteString(" AND src.deleted_at IS NOT NULL THEN 'removed' ")
 	}
-	b.WriteString("WHEN " + win + " THEN 'updated' ")
+	b.WriteString("WHEN ")
+	b.WriteString(win)
+	b.WriteString(" THEN 'updated' ")
 	b.WriteString("ELSE 'unchanged' END")
 	return b.String()
 }

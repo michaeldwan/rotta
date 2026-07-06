@@ -162,7 +162,7 @@ func TestCodecRoundTrip(t *testing.T) {
 	require.Contains(t, string(files.Comments), `"thing_id":"01a"`)
 	require.Contains(t, string(files.Comments), `"body":"a homed note"`)
 	require.Contains(t, string(files.Comments), `"deleted_at":"1970-01-01T00:00:04.000Z"`)
-	for _, line := range bytes.Split(files.Comments, []byte{'\n'}) {
+	for line := range bytes.SplitSeq(files.Comments, []byte{'\n'}) {
 		if bytes.Contains(line, []byte(`"id":"01cmt-b"`)) {
 			assert.Contains(t, string(line), `"thing_id":"01a"`, "a homed comment carries thing_id on the wire")
 		}
@@ -268,7 +268,7 @@ func TestCodecOmitsNullKeys(t *testing.T) {
 	assert.True(t, bytes.Contains(files.Properties, []byte(`"thing_id":"01a","key":"priority"`)),
 		"priority property missing or wrong key order:\n%s", files.Properties)
 	// Find the live priority row and ensure no deleted_* on it.
-	for _, line := range bytes.Split(files.Properties, []byte{'\n'}) {
+	for line := range bytes.SplitSeq(files.Properties, []byte{'\n'}) {
 		if bytes.Contains(line, []byte(`"key":"priority"`)) {
 			assert.False(t, bytes.Contains(line, []byte(`"deleted_at"`)) || bytes.Contains(line, []byte(`"deleted_by"`)),
 				"live property has deleted_* keys: %s", line)
@@ -311,7 +311,7 @@ func TestCodecSubtypeRoundTrip(t *testing.T) {
 	assert.Contains(t, string(files.Things), `"subtype":"question"`,
 		"expected subtype on note row; got:\n%s", files.Things)
 	// Task row has NULL subtype — key must be omitted.
-	for _, line := range bytes.Split(files.Things, []byte{'\n'}) {
+	for line := range bytes.SplitSeq(files.Things, []byte{'\n'}) {
 		if bytes.Contains(line, []byte(`"id":"01t"`)) {
 			assert.NotContains(t, string(line), `"subtype"`, "task row should omit subtype key: %s", line)
 		}
@@ -398,7 +398,7 @@ func TestCodecOutcomeConditionsRoundTrip(t *testing.T) {
 	assert.Contains(t, string(files.Things), `"conditions":"no regressions"`,
 		"expected conditions on row 01a; got:\n%s", files.Things)
 	// Row 01b has NULL outcome/conditions — keys must be omitted.
-	for _, line := range bytes.Split(files.Things, []byte{'\n'}) {
+	for line := range bytes.SplitSeq(files.Things, []byte{'\n'}) {
 		if bytes.Contains(line, []byte(`"id":"01b"`)) {
 			assert.False(t, bytes.Contains(line, []byte(`"outcome"`)) || bytes.Contains(line, []byte(`"conditions"`)),
 				"bare row should omit outcome/conditions keys: %s", line)

@@ -51,7 +51,7 @@ func TestBackupBeforeMigration(t *testing.T) {
 	require.NoError(t, err, "get connection to one-version-behind DB")
 	require.NoError(t, sqlitex.ExecuteTransient(conn,
 		"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, 'seed', '', 'observed', 'work', 1000, 1000, 'x');",
-		&sqlitex.ExecOptions{Args: []interface{}{"thaaaaaaaaaaaaaaa1"}}))
+		&sqlitex.ExecOptions{Args: []any{"thaaaaaaaaaaaaaaa1"}}))
 	db.Put(conn)
 	require.NoError(t, db.Close(), "close one-version-behind DB")
 
@@ -72,7 +72,7 @@ func TestBackupBeforeMigration(t *testing.T) {
 	require.NoError(t, sqlitex.ExecuteTransient(bconn,
 		"SELECT count(*) FROM things WHERE id = ?;",
 		&sqlitex.ExecOptions{
-			Args: []interface{}{"thaaaaaaaaaaaaaaa1"},
+			Args: []any{"thaaaaaaaaaaaaaaa1"},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				rowCount = stmt.ColumnInt(0)
 				return nil
