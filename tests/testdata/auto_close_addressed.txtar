@@ -1,0 +1,109 @@
+# Auto-materialize addressed evidence to done. When the last non-canceled
+# addresser of an evidence thing (observed, no outcome) lands done — via update
+# OR via linking an already-done addresser — the evidence is written done in the
+# same transaction, the addresses edge is kept for provenance, a "resolved by
+# <id>" status-change comment is homed on it, and the addresser's mutation output
+# reports the cascade under a `cascaded` array. has-outcome targets are never
+# auto-closed (they carry their own acceptance bar). The reported reason wording
+# ("addressed by") differs from the stored comment ("resolved by") by design.
+
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+# --- Update path: landing the sole addresser done closes the evidence ---
+
+things-id EVID new --body '{"title":"login fails on safari","type":"work"}'
+things-id FIX new --body '{"title":"rework auth","type":"work","status":"planned","outcome":"auth reworked","conditions":"safari login passes"}'
+things link $FIX $EVID --body '{"type":"addresses"}'
+
+# The evidence sits observed while the fix is open.
+things show $EVID
+stdout '"status":"observed"'
+
+# Landing the fix done reports the cascade on the fix's own result.
+things update $FIX --body '{"status":"done"}' --message 'shipped'
+stdout '"cascaded":\['
+stdout '"reason":"addressed by '$FIX'"'
+stdout '"status":"done"'
+
+# The evidence is now stored done (gone on every surface, not just derived).
+things show $EVID
+stdout '"status":"done"'
+
+# The addresses edge survives for provenance.
+things show $EVID
+stdout '"incoming":\{"addressed_by":\['
+
+# A "resolved by <fix>" status-change comment is homed on the evidence.
+things show $EVID --fields comments
+stdout '"body":"resolved by '$FIX'"'
+stdout '"to_status":"done"'
+
+# --- Link path: linking an already-done addresser closes the evidence ---
+
+things-id EVID2 new --body '{"title":"crash on logout","type":"work"}'
+things-id FIX2 new --body '{"title":"guard logout","type":"work","status":"planned","outcome":"logout guarded","conditions":"no crash"}'
+things update $FIX2 --body '{"status":"done"}' --message 'shipped'
+
+# Linking the done addresser cascades on the link result.
+things link $FIX2 $EVID2 --body '{"type":"addresses"}'
+stdout '"cascaded":\['
+stdout '"reason":"addressed by '$FIX2'"'
+
+things show $EVID2
+stdout '"status":"done"'
+
+# --- has-outcome target is never auto-closed ---
+
+things-id WORK new --body '{"title":"declared work","type":"work","status":"planned","outcome":"done when merged","conditions":"CI green"}'
+things-id FIX3 new --body '{"title":"the fix","type":"work","status":"planned","outcome":"o","conditions":"c"}'
+things link $FIX3 $WORK --body '{"type":"addresses"}'
+things update $FIX3 --body '{"status":"done"}' --message 'shipped'
+! stdout '"cascaded":\['
+
+# The has-outcome target keeps its own status.
+things show $WORK
+stdout '"status":"planned"'
+
+# --- A link that closes nothing carries no cascaded array ---
+
+things-id EVID3 new --body '{"title":"flaky test","type":"work"}'
+things-id OPEN new --body '{"title":"open fix","type":"work","status":"planned","outcome":"o","conditions":"c"}'
+things link $OPEN $EVID3 --body '{"type":"addresses"}'
+! stdout '"cascaded":\['
+things show $EVID3
+stdout '"status":"observed"'
+
+# --- apply path: the same cascade surfaces on an apply link op ---
+# Self-contained batch: capture the evidence, land a done addresser, link them —
+# the link op's result carries the `cascaded` array, and the evidence commits done.
+
+stdin apply_cascade.json
+exec $THINGS_BIN apply --body=@-
+stdout '"cascaded":\['
+stdout '"reason":"addressed by '
+
+things-id EVID4 list --filter '{"search":"zzuniqueevid","status":["done"]}'
+things show $EVID4
+stdout '"status":"done"'
+things show $EVID4 --fields comments
+stdout '"body":"resolved by '
+
+# The apply UPDATE op path also carries the cascade: capture evidence, link an
+# open addresser, then land that addresser done in the same batch — the update
+# op's result reports the cascade.
+stdin apply_update_cascade.json
+exec $THINGS_BIN apply --body=@-
+stdout '"cascaded":\['
+stdout '"reason":"addressed by '
+
+-- apply_cascade.json --
+{"op":"new","ref":"$ev","title":"zzuniqueevid banner typo","type":"work"}
+{"op":"new","ref":"$fix","title":"fix banner","type":"work","status":"done","message":"shipped","outcome":"o","conditions":"c"}
+{"op":"link","source":"$fix","target":"$ev","type":"addresses"}
+-- apply_update_cascade.json --
+{"op":"new","ref":"$ev2","title":"apply update evidence","type":"work"}
+{"op":"new","ref":"$fix2","title":"apply update fix","type":"work","status":"planned","outcome":"o","conditions":"c"}
+{"op":"link","source":"$fix2","target":"$ev2","type":"addresses"}
+{"op":"update","id":"$fix2","status":"done","message":"shipped"}

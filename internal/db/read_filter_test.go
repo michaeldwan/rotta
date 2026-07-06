@@ -16,10 +16,11 @@ func readyThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	status := Status("planned")
 	outcome := NewProseLiteral("ship it")
 	thing, err := CreateThing(conn, CreateParams{
-		Type:    ThingTypeWork,
-		Title:   title,
-		Status:  status,
-		Outcome: outcome,
+		Type:       ThingTypeWork,
+		Title:      title,
+		Status:     status,
+		Outcome:    outcome,
+		Conditions: NewProseLiteral("verified"),
 	})
 	require.NoError(t, err)
 	return thing
@@ -36,7 +37,7 @@ func thingTitles(things []Thing) []string {
 func TestGetThingExcludesTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
 	thing := readyThing(t, conn, "gone")
-	_, err := DeleteThing(conn, thing.ID)
+	_, _, err := DeleteThing(conn, thing.ID, false)
 	require.NoError(t, err)
 
 	_, err = GetThing(conn, thing.ID)
@@ -60,7 +61,7 @@ func TestGetThingByPrefixSkipsTombstoned(t *testing.T) {
 	var amb *AmbiguousPrefixError
 	require.ErrorAs(t, err, &amb, "precondition: prefix is ambiguous while both live")
 
-	_, err = DeleteThing(conn, aID)
+	_, _, err = DeleteThing(conn, aID, false)
 	require.NoError(t, err)
 
 	got, err := GetThingByPrefix(conn, prefix)
@@ -72,7 +73,7 @@ func TestListThingsExcludesTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
 	readyThing(t, conn, "keep")
 	drop := readyThing(t, conn, "drop")
-	_, err := DeleteThing(conn, drop.ID)
+	_, _, err := DeleteThing(conn, drop.ID, false)
 	require.NoError(t, err)
 
 	got, err := ListThings(conn, ListParams{Status: []Status{"planned"}})
@@ -106,7 +107,7 @@ func TestListRootThingsExcludesTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
 	readyThing(t, conn, "root-keep")
 	drop := readyThing(t, conn, "root-drop")
-	_, err := DeleteThing(conn, drop.ID)
+	_, _, err := DeleteThing(conn, drop.ID, false)
 	require.NoError(t, err)
 
 	got, err := ListRootThings(conn, nil)
@@ -120,11 +121,11 @@ func TestGetChildrenExcludesTombstoned(t *testing.T) {
 	parent := readyThing(t, conn, "parent")
 	keep := readyThing(t, conn, "child-keep")
 	drop := readyThing(t, conn, "child-drop")
-	_, err := CreateEdge(conn, keep.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	_, _, err := CreateEdge(conn, keep.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
-	_, err = CreateEdge(conn, drop.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	_, _, err = CreateEdge(conn, drop.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
-	_, err = DeleteThing(conn, drop.ID)
+	_, _, err = DeleteThing(conn, drop.ID, false)
 	require.NoError(t, err)
 
 	got, err := GetChildren(conn, parent.ID)
@@ -134,17 +135,19 @@ func TestGetChildrenExcludesTombstoned(t *testing.T) {
 
 func TestWalkPlanAncestorsExcludesTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
-	// grandparent <- parent <- leaf. Delete the parent: the surviving ancestor
+	// grandparent <- parent <- leaf. Tombstone the parent: the surviving ancestor
 	// walk from leaf must not include the tombstoned parent.
 	gp := readyThing(t, conn, "grandparent")
 	parent := readyThing(t, conn, "mid-parent")
 	leaf := readyThing(t, conn, "leaf")
-	_, err := CreateEdge(conn, parent.ID, gp.ID, CreateEdgeParams{Type: "child_of"})
+	_, _, err := CreateEdge(conn, parent.ID, gp.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
-	_, err = CreateEdge(conn, leaf.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	_, _, err = CreateEdge(conn, leaf.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
-	_, err = DeleteThing(conn, parent.ID)
-	require.NoError(t, err)
+	// Tombstone the parent directly rather than through DeleteThing: the delete
+	// guard now refuses to strand the live leaf, but this test only needs a
+	// tombstoned row mid-chain to prove WalkPlanAncestors skips it.
+	require.NoError(t, Exec(conn, "UPDATE things SET deleted_at = ? WHERE id = ?", 1, parent.ID))
 
 	got, err := WalkPlanAncestors(conn, leaf.ID)
 	require.NoError(t, err)
@@ -158,10 +161,10 @@ func TestGetSiblingsExcludesTombstoned(t *testing.T) {
 	keep := readyThing(t, conn, "sib-keep")
 	drop := readyThing(t, conn, "sib-drop")
 	for _, c := range []Thing{me, keep, drop} {
-		_, err := CreateEdge(conn, c.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+		_, _, err := CreateEdge(conn, c.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 		require.NoError(t, err)
 	}
-	_, err := DeleteThing(conn, drop.ID)
+	_, _, err := DeleteThing(conn, drop.ID, false)
 	require.NoError(t, err)
 
 	got, err := GetSiblings(conn, me.ID)
@@ -174,7 +177,7 @@ func TestListReadyExcludesTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
 	keep := readyThing(t, conn, "ready-keep")
 	drop := readyThing(t, conn, "ready-drop")
-	_, err := DeleteThing(conn, drop.ID)
+	_, _, err := DeleteThing(conn, drop.ID, false)
 	require.NoError(t, err)
 
 	ids := readyIDs(t, conn)
@@ -188,13 +191,13 @@ func TestEffectiveStatusIgnoresTombstonedBlocker(t *testing.T) {
 	_, conn := connForTest(t)
 	target := readyThing(t, conn, "target")
 	blocker := readyThing(t, conn, "blocker")
-	_, err := CreateEdge(conn, blocker.ID, target.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err := CreateEdge(conn, blocker.ID, target.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
 	// While the blocker is live, the target is not ready.
 	assert.NotContains(t, readyIDs(t, conn), target.ID, "blocked while blocker live")
 
-	_, err = DeleteThing(conn, blocker.ID)
+	_, _, err = DeleteThing(conn, blocker.ID, false)
 	require.NoError(t, err)
 	assert.Contains(t, readyIDs(t, conn), target.ID, "tombstoned blocker no longer blocks")
 }
@@ -215,7 +218,7 @@ func TestFacetDistributionExcludesTombstoned(t *testing.T) {
 		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"db"`)},
 	})
 	require.NoError(t, err)
-	_, err = DeleteThing(conn, drop.ID)
+	_, _, err = DeleteThing(conn, drop.ID, false)
 	require.NoError(t, err)
 
 	buckets, unset, err := FacetDistribution(conn, "area")

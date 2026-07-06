@@ -48,6 +48,13 @@ same turn — don't batch, don't defer. An artifact-noticing ("this output is wr
 work at `status=observed`. A process-noticing ("I burned four turns before realizing X")
 is a `things comment`. Zero-cost capture is the point; under-capture is the failure mode.
 
+AUTO-CLOSE OF ADDRESSED EVIDENCE. When you land done the last non-canceled addresser of an
+observation (evidence — no outcome), that observation auto-closes to status=done in the same
+transaction: the `addresses` edge is kept, a "resolved by <id>" comment homed on it, and the
+update (or link) output reports it under a `cascaded` array of
+`{id, status:"done", reason:"addressed by <id>"}`. Don't hand-close the observation — the
+cascade already did; `cascaded` is your receipt.
+
 EDIT-vs-COMMENT — the rule. Edit the thing when you are changing what it IS — its outcome,
 conditions, body, or deliverables: the spec the implementer works to. Comment when you are
 adding context around it without changing that spec — a decision, an observation, a heads-up.

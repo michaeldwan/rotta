@@ -288,7 +288,7 @@ func TestUpdateThingTitle(t *testing.T) {
 	require.NoError(t, err)
 
 	newTitle := "Updated"
-	updated, err := UpdateThing(conn, created.ID, UpdateParams{Title: &newTitle})
+	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Title: &newTitle})
 	require.NoError(t, err)
 	assert.Equal(t, "Updated", updated.Title)
 	assert.Equal(t, "Keep this", updated.Body)
@@ -301,7 +301,7 @@ func TestUpdateThingStatus(t *testing.T) {
 	require.NoError(t, err)
 
 	newStatus := Status("done")
-	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: &newStatus, Message: "shipped"})
+	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Status: &newStatus, Message: "shipped"})
 	require.NoError(t, err)
 	assert.Equal(t, Status("done"), updated.Status)
 	assert.Equal(t, "Task", updated.Title)
@@ -342,13 +342,13 @@ func TestPriorityColumn(t *testing.T) {
 		created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "u", Priority: &one})
 		require.NoError(t, err)
 
-		updated, err := UpdateThing(conn, created.ID, UpdateParams{Priority: &neg})
+		updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Priority: &neg})
 		require.NoError(t, err)
 		assert.Equal(t, -1, updated.Priority)
 
 		// A non-priority update leaves the column untouched.
 		newTitle := "renamed"
-		again, err := UpdateThing(conn, created.ID, UpdateParams{Title: &newTitle})
+		again, _, err := UpdateThing(conn, created.ID, UpdateParams{Title: &newTitle})
 		require.NoError(t, err)
 		assert.Equal(t, -1, again.Priority)
 	})
@@ -357,7 +357,7 @@ func TestPriorityColumn(t *testing.T) {
 		created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "ur"})
 		require.NoError(t, err)
 		five := 5
-		_, err = UpdateThing(conn, created.ID, UpdateParams{Priority: &five})
+		_, _, err = UpdateThing(conn, created.ID, UpdateParams{Priority: &five})
 		require.Error(t, err)
 	})
 }
@@ -369,7 +369,7 @@ func TestUpdateThingInvalidStatus(t *testing.T) {
 	require.NoError(t, err)
 
 	bad := Status("invalid")
-	_, err = UpdateThing(conn, created.ID, UpdateParams{Status: &bad})
+	_, _, err = UpdateThing(conn, created.ID, UpdateParams{Status: &bad})
 	require.Error(t, err, "expected error for invalid status")
 }
 
@@ -379,7 +379,7 @@ func TestUpdateThingEmpty(t *testing.T) {
 	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Task"})
 	require.NoError(t, err)
 
-	_, err = UpdateThing(conn, created.ID, UpdateParams{})
+	_, _, err = UpdateThing(conn, created.ID, UpdateParams{})
 	require.Error(t, err, "expected error for empty update")
 }
 
@@ -495,7 +495,7 @@ func TestUpdateThingRejectsControlCharsInTitle(t *testing.T) {
 	require.NoError(t, err)
 
 	bad := "hello\x00world"
-	_, err = UpdateThing(conn, thing.ID, UpdateParams{Title: &bad})
+	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Title: &bad})
 	require.Error(t, err, "expected error for control char in title")
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve)
@@ -645,7 +645,7 @@ func TestUpdateThingRejectsCommentType(t *testing.T) {
 	require.NoError(t, err)
 
 	comment := ThingType("comment")
-	_, err = UpdateThing(conn, created.ID, UpdateParams{Type: &comment, Status: new(Status("done")), Message: "m"})
+	_, _, err = UpdateThing(conn, created.ID, UpdateParams{Type: &comment, Status: new(Status("done")), Message: "m"})
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve)
 	assert.Equal(t, "type", ve.Field)
@@ -658,7 +658,7 @@ func TestUpdateThingRejectsInvalidType(t *testing.T) {
 	require.NoError(t, err)
 
 	bad := ThingType("frob")
-	_, err = UpdateThing(conn, created.ID, UpdateParams{Type: &bad})
+	_, _, err = UpdateThing(conn, created.ID, UpdateParams{Type: &bad})
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve)
 	assert.Equal(t, "type", ve.Field)
@@ -700,7 +700,7 @@ func TestUpdateThingOutcomeAndConditions(t *testing.T) {
 
 	outcome := NewProseLiteral("shipped")
 	conditions := NewProseLiteral("review approved")
-	updated, err := UpdateThing(conn, created.ID, UpdateParams{Outcome: &outcome, Conditions: &conditions})
+	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Outcome: &outcome, Conditions: &conditions})
 	require.NoError(t, err)
 	assert.Equal(t, "shipped", updated.Outcome)
 	assert.Equal(t, "review approved", updated.Conditions)
@@ -712,7 +712,7 @@ func TestUpdateThingClearsOutcomeWithEmptyString(t *testing.T) {
 	require.NoError(t, err)
 
 	empty := NewProseLiteral("")
-	updated, err := UpdateThing(conn, created.ID, UpdateParams{Outcome: &empty})
+	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Outcome: &empty})
 	require.NoError(t, err)
 	assert.Empty(t, updated.Outcome)
 }
@@ -751,7 +751,7 @@ func TestUpdateThingRejectsPropertiesOutcome(t *testing.T) {
 	_, conn := connForTest(t)
 	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
 	require.NoError(t, err)
-	_, err = UpdateThing(conn, created.ID, UpdateParams{
+	_, _, err = UpdateThing(conn, created.ID, UpdateParams{
 		Properties: map[string]json.RawMessage{
 			"outcome": json.RawMessage(`"sneaky"`),
 		},
@@ -764,11 +764,11 @@ func TestUpdateThingRejectsPropertiesOutcome(t *testing.T) {
 func TestStatusSubmittedAccepted(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: "submitted", Outcome: NewProseLiteral("o")})
+	created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: "submitted", Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c")})
 	require.NoError(t, err)
 	assert.Equal(t, Status("submitted"), created.Status)
 
-	updated, err := UpdateThing(conn, created.ID, UpdateParams{Status: new(Status("done")), Message: "shipped"})
+	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Status: new(Status("done")), Message: "shipped"})
 	require.NoError(t, err)
 	assert.Equal(t, Status("done"), updated.Status)
 }
@@ -780,9 +780,10 @@ func TestStatusFullLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Status("observed"), created.Status)
 
-	// observed → planned needs an outcome; the rest of the arc carries it forward.
-	planned := UpdateParams{Status: new(Status("planned")), Outcome: new(NewProseLiteral("ship it"))}
-	_, err = UpdateThing(conn, created.ID, planned)
+	// observed → planned needs an outcome and conditions; the rest of the arc
+	// carries them forward.
+	planned := UpdateParams{Status: new(Status("planned")), Outcome: new(NewProseLiteral("ship it")), Conditions: new(NewProseLiteral("verified"))}
+	_, _, err = UpdateThing(conn, created.ID, planned)
 	require.NoError(t, err)
 
 	for _, s := range []Status{"active", "submitted", "done"} {
@@ -790,7 +791,7 @@ func TestStatusFullLifecycle(t *testing.T) {
 		if isTerminalStatus(s) {
 			p.Message = "transition to " + string(s)
 		}
-		updated, err := UpdateThing(conn, created.ID, p)
+		updated, _, err := UpdateThing(conn, created.ID, p)
 		require.NoError(t, err, "transition to %s", s)
 		assert.Equal(t, s, updated.Status)
 	}
@@ -802,15 +803,15 @@ func TestStatusFullLifecycle(t *testing.T) {
 func TestStatusTransitionsUnrestricted(t *testing.T) {
 	_, conn := connForTest(t)
 	for _, target := range []Status{"active", "canceled", "observed"} {
-		// Start at submitted (carries an outcome) so transitions that need one
-		// are satisfied; observed needs none.
-		created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: "submitted", Outcome: NewProseLiteral("o")})
+		// Start at submitted (carries a full declaration) so transitions that need
+		// one are satisfied; observed needs none.
+		created, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: "submitted", Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c")})
 		require.NoError(t, err)
 		p := UpdateParams{Status: new(target)}
 		if isTerminalStatus(target) {
 			p.Message = "transition to " + string(target)
 		}
-		updated, err := UpdateThing(conn, created.ID, p)
+		updated, _, err := UpdateThing(conn, created.ID, p)
 		require.NoErrorf(t, err, "submitted → %s", target)
 		assert.Equal(t, target, updated.Status)
 	}
@@ -820,7 +821,7 @@ func TestListThingsFilterBySubmitted(t *testing.T) {
 	_, conn := connForTest(t)
 	observed, err := CreateThing(conn, CreateParams{Title: "o", Type: ThingTypeWork})
 	require.NoError(t, err)
-	sub, err := CreateThing(conn, CreateParams{Title: "s", Type: ThingTypeWork, Status: "submitted", Outcome: NewProseLiteral("o")})
+	sub, err := CreateThing(conn, CreateParams{Title: "s", Type: ThingTypeWork, Status: "submitted", Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c")})
 	require.NoError(t, err)
 
 	got, err := ListThings(conn, ListParams{Status: []Status{"submitted"}})
@@ -845,11 +846,11 @@ func TestStatusInvalidStillRejected(t *testing.T) {
 // untouched.
 func TestUpdateThingIfStatusGuardHit(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "guard hit", Outcome: NewProseLiteral("land it")})
+	created, err := CreateThing(conn, CreateParams{Title: "guard hit", Outcome: NewProseLiteral("land it"), Conditions: NewProseLiteral("verify")})
 	require.NoError(t, err)
 	require.Equal(t, Status("observed"), created.Status)
 
-	updated, err := UpdateThing(conn, created.ID, UpdateParams{
+	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{
 		Status:   new(Status("planned")),
 		IfStatus: new(Status("observed")),
 	})
@@ -862,7 +863,7 @@ func TestUpdateThingIfStatusGuardMiss(t *testing.T) {
 	created, err := CreateThing(conn, CreateParams{Title: "guard miss", Outcome: NewProseLiteral("land it")})
 	require.NoError(t, err)
 
-	_, err = UpdateThing(conn, created.ID, UpdateParams{
+	_, _, err = UpdateThing(conn, created.ID, UpdateParams{
 		Status:   new(Status("active")),
 		IfStatus: new(Status("planned")), // row actually holds "observed"
 	})
@@ -882,10 +883,10 @@ func TestUpdateThingIfStatusGuardMiss(t *testing.T) {
 // The endpoint can produce exactly this input, so pin it.
 func TestUpdateThingIfStatusGuardNoOp(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "no-op", Status: "planned", Outcome: NewProseLiteral("land it")})
+	created, err := CreateThing(conn, CreateParams{Title: "no-op", Status: "planned", Outcome: NewProseLiteral("land it"), Conditions: NewProseLiteral("verify")})
 	require.NoError(t, err)
 
-	updated, err := UpdateThing(conn, created.ID, UpdateParams{
+	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{
 		Status:   new(Status("planned")),
 		IfStatus: new(Status("planned")),
 	})
@@ -924,12 +925,12 @@ func TestUpdateToTerminalRequiresMessage(t *testing.T) {
 			thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork})
 			require.NoError(t, err)
 
-			_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &status})
+			_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &status})
 			var ve *ValidationError
 			require.ErrorAs(t, err, &ve)
 			assert.Equal(t, "message", ve.Field)
 
-			got, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &status, Message: "done deal"})
+			got, _, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &status, Message: "done deal"})
 			require.NoError(t, err)
 			assert.Equal(t, status, got.Status)
 
@@ -951,12 +952,12 @@ func TestUpdateToTerminalRequiresMessage(t *testing.T) {
 // comment carries no transition tag.
 func TestUpdateStatusRoutesMessageToComment(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Outcome: NewProseLiteral("o")})
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c")})
 	require.NoError(t, err)
 
 	// Status flip with a message → one tagged comment.
 	active := StatusActive
-	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &active, Message: "starting"})
+	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &active, Message: "starting"})
 	require.NoError(t, err)
 	comments, err := GetOwnComments(conn, thing.ID)
 	require.NoError(t, err)
@@ -967,7 +968,7 @@ func TestUpdateStatusRoutesMessageToComment(t *testing.T) {
 
 	// Plain status flip with no message → no new comment.
 	submitted := Status("submitted")
-	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &submitted})
+	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &submitted})
 	require.NoError(t, err)
 	comments, err = GetOwnComments(conn, thing.ID)
 	require.NoError(t, err)
@@ -975,7 +976,7 @@ func TestUpdateStatusRoutesMessageToComment(t *testing.T) {
 
 	// Non-status edit carrying a message → no comment (no transition to tag).
 	body := NewProseLiteral("edited")
-	_, err = UpdateThing(conn, thing.ID, UpdateParams{Body: &body, Message: "ignored"})
+	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Body: &body, Message: "ignored"})
 	require.NoError(t, err)
 	comments, err = GetOwnComments(conn, thing.ID)
 	require.NoError(t, err)
@@ -1007,7 +1008,7 @@ func TestCreateTerminalRoutesMessageToComment(t *testing.T) {
 	// A non-terminal create carrying a message routes no comment — only a
 	// terminal create has a transition to tag (non-terminal create is out of
 	// scope; validateTerminalMessage requires a message only for terminal status).
-	nonTerm, err := CreateThing(conn, CreateParams{Title: "n", Type: ThingTypeWork, Status: StatusActive, Outcome: NewProseLiteral("o"), Message: "stray"})
+	nonTerm, err := CreateThing(conn, CreateParams{Title: "n", Type: ThingTypeWork, Status: StatusActive, Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c"), Message: "stray"})
 	require.NoError(t, err)
 	comments, err = GetOwnComments(conn, nonTerm.ID)
 	require.NoError(t, err)
@@ -1025,7 +1026,7 @@ func TestUpdateSameStatusWithMessageRoutesComment(t *testing.T) {
 	require.NoError(t, err)
 
 	// Re-assert done with a fresh message. validateTerminalMessage requires it.
-	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "second close"})
+	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "second close"})
 	require.NoError(t, err)
 
 	comments, err := GetOwnComments(conn, thing.ID)
@@ -1054,13 +1055,13 @@ func TestUpdateNonTerminalSkipsMessageRule(t *testing.T) {
 
 	// Title fix on an already-done thing — no status change, so no message required.
 	newTitle := "fixed title"
-	_, err = UpdateThing(conn, thing.ID, UpdateParams{Title: &newTitle})
+	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Title: &newTitle})
 	require.NoError(t, err)
 
 	// Transitioning back out of terminal also doesn't require a message.
 	// (observed needs no outcome either, keeping this about the message rule.)
 	observed := Status("observed")
-	_, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &observed})
+	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &observed})
 	require.NoError(t, err)
 }
 
@@ -1147,7 +1148,7 @@ func TestUpdateRejectsColumnProperties(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := UpdateThing(conn, created.ID, UpdateParams{
+			_, _, err := UpdateThing(conn, created.ID, UpdateParams{
 				Properties: map[string]json.RawMessage{tc.prop: json.RawMessage(tc.value)},
 			})
 			var ve *ValidationError
@@ -1167,18 +1168,18 @@ func TestQuestionLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Status("observed"), q.Status)
 
-	// Planning the question declares its outcome; it then advances to submitted
-	// (proposed answer) and done (answered).
-	planned := UpdateParams{Status: new(Status("planned")), Outcome: new(NewProseLiteral("answer recorded"))}
-	_, err = UpdateThing(conn, q.ID, planned)
+	// Planning the question declares its outcome and conditions; it then advances
+	// to submitted (proposed answer) and done (answered).
+	planned := UpdateParams{Status: new(Status("planned")), Outcome: new(NewProseLiteral("answer recorded")), Conditions: new(NewProseLiteral("answer recorded in a comment"))}
+	_, _, err = UpdateThing(conn, q.ID, planned)
 	require.NoError(t, err)
 
 	submitted := Status("submitted")
-	_, err = UpdateThing(conn, q.ID, UpdateParams{Status: &submitted})
+	_, _, err = UpdateThing(conn, q.ID, UpdateParams{Status: &submitted})
 	require.NoError(t, err)
 
 	done := Status("done")
-	got, err := UpdateThing(conn, q.ID, UpdateParams{Status: &done, Message: "answered: yes"})
+	got, _, err := UpdateThing(conn, q.ID, UpdateParams{Status: &done, Message: "answered: yes"})
 	require.NoError(t, err)
 	assert.Equal(t, Status("done"), got.Status)
 }
@@ -1190,7 +1191,7 @@ func TestUpdateWorkSubtypeFreeForm(t *testing.T) {
 	require.NoError(t, err)
 
 	relabel := "spike"
-	got, err := UpdateThing(conn, w.ID, UpdateParams{Subtype: &relabel})
+	got, _, err := UpdateThing(conn, w.ID, UpdateParams{Subtype: &relabel})
 	require.NoError(t, err)
 	assert.Equal(t, "spike", got.Subtype)
 }
@@ -1202,7 +1203,7 @@ func TestUpdateWorkSubtypeClearAllowed(t *testing.T) {
 	require.NoError(t, err)
 
 	empty := ""
-	got, err := UpdateThing(conn, w.ID, UpdateParams{Subtype: &empty})
+	got, _, err := UpdateThing(conn, w.ID, UpdateParams{Subtype: &empty})
 	require.NoError(t, err)
 	assert.Empty(t, got.Subtype)
 }

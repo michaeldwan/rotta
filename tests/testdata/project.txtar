@@ -14,7 +14,7 @@ env THINGS_PROJECT=
 
 # --- Scenario (b): .things.toml, no repo → resolves to project:<name> ---
 cd cfgdir
-things new --fields all --body '{"title":"in-config","type":"work","status":"planned","outcome":"do the thing"}'
+things new --fields all --body '{"title":"in-config","type":"work","status":"planned","outcome":"do the thing","conditions":"verified"}'
 stdout '"scopes":\["project:notes-vault"\]'
 things prime
 stdout 'project:    project:notes-vault'
@@ -31,7 +31,7 @@ exec git init -q .
 exec git config user.email t@example.com
 exec git config user.name T
 exec git remote add origin git@github.com:michaeldwan/things.git
-things new --fields all --body '{"title":"in-repo","type":"work","status":"planned","outcome":"ship it"}'
+things new --fields all --body '{"title":"in-repo","type":"work","status":"planned","outcome":"ship it","conditions":"verified"}'
 stdout '"scopes":\["git:github.com/michaeldwan/things"\]'
 things prime
 stdout 'project:    git:github.com/michaeldwan/things'

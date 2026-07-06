@@ -30,13 +30,15 @@ func orderedIDs(things ...Thing) []string {
 
 func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
-	// Default to a planned thing with an outcome — the canonical "ready" leaf
-	// under the status-progression model, so ready tests can rely on it being a
-	// viable candidate. Tests that care about observed/blocked behavior set
-	// status explicitly or call CreateThing directly.
+	// Default to a planned thing with an outcome and conditions — the canonical
+	// "ready" leaf under the status-progression model, so ready tests can rely on
+	// it being a viable candidate. The declaration gate requires both fields for
+	// any post-observed status. Tests that care about observed/blocked behavior
+	// set status explicitly or call CreateThing directly.
 	thing, err := CreateThing(conn, CreateParams{
 		Type: ThingTypeWork, Title: title, Body: NewProseLiteral(title + " body"),
 		Status: "planned", Outcome: NewProseLiteral(title + " outcome"),
+		Conditions: NewProseLiteral(title + " conditions"),
 	})
 	require.NoErrorf(t, err, "CreateThing(%s)", title)
 	return thing
@@ -47,7 +49,7 @@ func TestCreateEdge(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
 
-	edge, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	edge, _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 	assert.Equal(t, a.ID, edge.SourceID)
 	assert.Equal(t, b.ID, edge.TargetID)
@@ -59,21 +61,21 @@ func TestCreateEdgeInvalidType(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
-	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "bogus"})
+	_, _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "bogus"})
 	require.Error(t, err, "expected error for invalid edge type")
 }
 
 func TestCreateEdgeSelfLoop(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
-	_, err := CreateEdge(conn, a.ID, a.ID, CreateEdgeParams{Type: "relates_to"})
+	_, _, err := CreateEdge(conn, a.ID, a.ID, CreateEdgeParams{Type: "relates_to"})
 	require.Error(t, err, "expected error for self-edge")
 }
 
 func TestCreateEdgeMissingThing(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
-	_, err := CreateEdge(conn, a.ID, "does-not-exist", CreateEdgeParams{Type: "blocks"})
+	_, _, err := CreateEdge(conn, a.ID, "does-not-exist", CreateEdgeParams{Type: "blocks"})
 	require.Error(t, err, "expected FK violation")
 }
 
@@ -81,7 +83,7 @@ func TestEdgeCascadeOnThingDelete(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
-	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 	require.NoError(t, Exec(conn, "DELETE FROM things WHERE id = ?", b.ID))
 	edges, err := GetEdges(conn, a.ID)
@@ -95,11 +97,11 @@ func TestCycleRejectChildOf(t *testing.T) {
 	b := mkThing(t, conn, "b")
 	c := mkThing(t, conn, "c")
 
-	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "child_of"})
+	_, _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "a child_of b")
-	_, err = CreateEdge(conn, b.ID, c.ID, CreateEdgeParams{Type: "child_of"})
+	_, _, err = CreateEdge(conn, b.ID, c.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "b child_of c")
-	_, err = CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "child_of"})
+	_, _, err = CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "child_of"})
 	require.Error(t, err, "expected cycle rejection")
 }
 
@@ -107,9 +109,9 @@ func TestCycleRejectBlocks(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
-	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "a blocks b")
-	_, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
 	require.Error(t, err, "expected cycle rejection for blocks")
 }
 
@@ -117,9 +119,9 @@ func TestCycleAllowedRelatesTo(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
-	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "relates_to"})
+	_, _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "relates_to"})
 	require.NoError(t, err, "a relates_to b")
-	_, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "relates_to"})
+	_, _, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "relates_to"})
 	require.NoError(t, err, "b relates_to a")
 }
 
@@ -134,7 +136,7 @@ func TestGetChildrenOrdering(t *testing.T) {
 	c3 := mkThingWithPriority(t, conn, "c3", 0)
 
 	for _, c := range []string{c1.ID, c2.ID, c3.ID} {
-		_, err := CreateEdge(conn, c, parent.ID, CreateEdgeParams{Type: "child_of"})
+		_, _, err := CreateEdge(conn, c, parent.ID, CreateEdgeParams{Type: "child_of"})
 		require.NoError(t, err, "link")
 	}
 
@@ -156,9 +158,9 @@ func TestGetChildrenExcludesDeletedEdges(t *testing.T) {
 	c1 := mkThing(t, conn, "c1")
 	c2 := mkThing(t, conn, "c2")
 
-	_, err := CreateEdge(conn, c1.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	_, _, err := CreateEdge(conn, c1.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link c1")
-	_, err = CreateEdge(conn, c2.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	_, _, err = CreateEdge(conn, c2.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link c2")
 	_, err = DeleteEdge(conn, c1.ID, parent.ID, DeleteEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "unlink c1")
@@ -175,9 +177,9 @@ func TestGetChildrenPopulatesEdges(t *testing.T) {
 	c1 := mkThing(t, conn, "c1")
 	c2 := mkThing(t, conn, "c2")
 
-	_, err := CreateEdge(conn, c1.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	_, _, err := CreateEdge(conn, c1.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link c1")
-	_, err = CreateEdge(conn, c2.ID, c1.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err = CreateEdge(conn, c2.ID, c1.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "c2 blocks c1")
 
 	children, err := GetChildren(conn, parent.ID)
@@ -196,9 +198,9 @@ func TestGetEdgesGrouping(t *testing.T) {
 	b := mkThing(t, conn, "b")
 	c := mkThing(t, conn, "c")
 
-	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "child_of"})
-	_, _ = CreateEdge(conn, a.ID, c.ID, CreateEdgeParams{Type: "blocks"})
-	_, _ = CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "relates_to"})
+	_, _, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "child_of"})
+	_, _, _ = CreateEdge(conn, a.ID, c.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, _ = CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "relates_to"})
 
 	edges, err := GetEdges(conn, a.ID)
 	require.NoError(t, err)
@@ -225,7 +227,7 @@ func TestDeleteEdge(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
-	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 
 	edge, err := DeleteEdge(conn, a.ID, b.ID, DeleteEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
@@ -244,7 +246,7 @@ func TestGetThingPopulatesEdges(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
-	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 
 	got, err := GetThing(conn, a.ID)
 	require.NoError(t, err)
@@ -259,7 +261,7 @@ func TestAddressesEdgeSurfacing(t *testing.T) {
 	issue, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "issue"})
 	require.NoError(t, err)
 
-	_, err = CreateEdge(conn, plan.ID, issue.ID, CreateEdgeParams{Type: "addresses"})
+	_, _, err = CreateEdge(conn, plan.ID, issue.ID, CreateEdgeParams{Type: "addresses"})
 	require.NoError(t, err)
 
 	planEdges, err := GetEdges(conn, plan.ID)
@@ -291,7 +293,7 @@ func TestContributesToEdgeSurfacing(t *testing.T) {
 	task, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "task"})
 	require.NoError(t, err)
 
-	_, err = CreateEdge(conn, task.ID, milestone.ID, CreateEdgeParams{Type: "contributes_to"})
+	_, _, err = CreateEdge(conn, task.ID, milestone.ID, CreateEdgeParams{Type: "contributes_to"})
 	require.NoError(t, err)
 
 	taskEdges, err := GetEdges(conn, task.ID)
@@ -316,9 +318,9 @@ func TestAddressesIsNotCycleChecked(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
-	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "addresses"})
+	_, _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "addresses"})
 	require.NoError(t, err)
-	_, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "addresses"})
+	_, _, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "addresses"})
 	require.NoError(t, err)
 }
 
@@ -326,7 +328,7 @@ func TestEdgeTypeErrorMessageMentionsAddresses(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
-	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "bogus"})
+	_, _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "bogus"})
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve)
 	assert.Contains(t, ve.Message, "addresses")
@@ -336,7 +338,7 @@ func TestListThingsLeavesEdgesNil(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
-	_, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, _ = CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 
 	got, err := ListThings(conn, ListParams{})
 	require.NoError(t, err)

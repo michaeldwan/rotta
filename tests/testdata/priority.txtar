@@ -72,9 +72,9 @@ stderr 'range filter must set min and/or max'
 
 # --- Sort: tree and ready surface higher priority first (DESC) ---
 things-id PLAN new --body '{"title":"plan","type":"work","outcome":"o"}'
-things-id LO new --body '{"title":"lo","type":"work","priority":-1,"outcome":"o","status":"planned"}'
-things-id MID new --body '{"title":"mid","type":"work","priority":0,"outcome":"o","status":"planned"}'
-things-id HI new --body '{"title":"hi","type":"work","priority":1,"outcome":"o","status":"planned"}'
+things-id LO new --body '{"title":"lo","type":"work","priority":-1,"outcome":"o","conditions":"verified","status":"planned"}'
+things-id MID new --body '{"title":"mid","type":"work","priority":0,"outcome":"o","conditions":"verified","status":"planned"}'
+things-id HI new --body '{"title":"hi","type":"work","priority":1,"outcome":"o","conditions":"verified","status":"planned"}'
 things link $LO $PLAN --body '{"type":"child_of"}'
 things link $MID $PLAN --body '{"type":"child_of"}'
 things link $HI $PLAN --body '{"type":"child_of"}'

@@ -71,10 +71,11 @@ type applyEdgeOp struct {
 	linkLine
 }
 
-// applyDeleteOp is a `delete` op: the op tag plus `things delete`'s
-// id-only payload. The id may be a $ref. Mirrors standalone `things delete`
-// exactly — same DeleteThing call, no message field, same pre-deletion snapshot
-// result, same non-cascade behavior.
+// applyDeleteOp is a `delete` op: the op tag plus `things delete`'s payload (id
+// + optional per-op cascade). The id may be a $ref. Mirrors standalone
+// `things delete` — same DeleteThing call, same guard/cascade rule, same
+// pre-deletion snapshot result — except there is no invocation-level --cascade
+// fallback inside apply: each delete op carries its own cascade or none.
 type applyDeleteOp struct {
 	Op string `json:"op"`
 	deleteLine
@@ -162,6 +163,10 @@ func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
 // projection failure.
 func emitApplyResult(enc *json.Encoder, r any, sels applySelectors, raw []byte) bool {
 	switch v := r.(type) {
+	case applyClosureResult:
+		return emitClosureResult(enc, v.thing, v.outcome, sels.thing, raw)
+	case applyEdgeResult:
+		return emitEdgeCascade(enc, v.edge, v.cascaded, sels.edge, raw)
 	case db.Thing:
 		return emitProjected(enc, v, sels.thing, raw)
 	case db.Edge:
@@ -280,7 +285,20 @@ func (a *applier) applyUpdate(line applyUpdateOp) (any, error) {
 	if err := db.ResolveUpdateProse(&line.UpdateParams); err != nil {
 		return nil, err
 	}
-	return db.UpdateThing(a.conn, existing.ID, line.UpdateParams)
+	thing, outcome, err := db.UpdateThing(a.conn, existing.ID, line.UpdateParams)
+	if err != nil {
+		return nil, err
+	}
+	return applyClosureResult{thing: thing, outcome: outcome}, nil
+}
+
+// applyClosureResult carries a thing plus the parent-closure operation metadata
+// (cancel-cascade for update, delete-cascade for delete), so emitApplyResult
+// surfaces the cascaded/preserved arrays the same way the standalone commands do.
+// Both the update and delete ops produce it — the metadata shape is identical.
+type applyClosureResult struct {
+	thing   db.Thing
+	outcome db.ClosureOutcome
 }
 
 func (a *applier) applyEdge(line applyEdgeOp, unlink bool) (any, error) {
@@ -305,7 +323,20 @@ func (a *applier) applyEdge(line applyEdgeOp, unlink bool) (any, error) {
 		}
 		return db.DeleteEdge(a.conn, sThing.ID, tThing.ID, db.DeleteEdgeParams{Type: line.Type})
 	}
-	return db.CreateEdge(a.conn, sThing.ID, tThing.ID, line.CreateEdgeParams)
+	edge, cascaded, err := db.CreateEdge(a.conn, sThing.ID, tThing.ID, line.CreateEdgeParams)
+	if err != nil {
+		return nil, err
+	}
+	return applyEdgeResult{edge: edge, cascaded: cascaded}, nil
+}
+
+// applyEdgeResult carries a created edge plus the evidence its addressed-evidence
+// cascade auto-closed, so emitApplyResult surfaces the `cascaded` array a link op
+// produces the same way standalone `things link` does. Only the link op produces
+// it; unlink returns a bare db.Edge.
+type applyEdgeResult struct {
+	edge     db.Edge
+	cascaded []db.CascadedResolution
 }
 
 func (a *applier) applyDelete(line applyDeleteOp) (any, error) {
@@ -320,7 +351,15 @@ func (a *applier) applyDelete(line applyDeleteOp) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return db.DeleteThing(a.conn, existing.ID)
+	// No invocation-level fallback in apply: the op's own cascade decides, absent
+	// is false. resolveCascade's flag/line reconciliation is a standalone-delete
+	// concern only.
+	cascade := line.Cascade != nil && *line.Cascade
+	thing, outcome, err := db.DeleteThing(a.conn, existing.ID, cascade)
+	if err != nil {
+		return nil, err
+	}
+	return applyClosureResult{thing: thing, outcome: outcome}, nil
 }
 
 // resolveRef substitutes a $handle for the real id it names. A non-$ value is

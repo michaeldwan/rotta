@@ -95,10 +95,21 @@ Status carries the progression (work only):
   sufficient — all green has to mean the value is real. Together they are the
   TARGET, fixed at planning; the path that reaches them (the decomposition, the
   route) is free to reroute in flight. Changing the target is re-planning, not routing.
-  Two tool-enforced gates, nothing else: a non-empty top-level "outcome" to
-  reach planned/active/submitted; a "message" to land at done/canceled (work
-  only — on both update transitions and direct creates at terminal status).
-  "conditions" is optional and scales with size.
+  Two tool-enforced gates, nothing else: a non-empty "outcome" AND non-empty
+  "conditions" to reach planned/active/submitted (the transition is rejected
+  naming whichever is missing); a "message" to land at done/canceled (work only
+  — on both update transitions and direct creates at terminal status). observed
+  and terminal are ungated; existing rows are grandfathered until their status,
+  outcome, or conditions is next set.
+  "conditions" scales with size — a line on a small leaf, fuller on a plan —
+  but is never empty on gated work.
+  Closing a parent accounts for open child_of descendants first: an update to
+  done fails while any descendant is open (done is a strict completion gate);
+  update to canceled and `things delete` fail the same way unless you cascade,
+  which takes the eligible open descendants with the parent (a descendant shared
+  with a parent outside the closing subtree is preserved, not touched). Cascade is
+  terminal-only — rejected for done and for any non-terminal update. The flag,
+  per-line, and apply-op mechanics live in the command schemas (`things schema`).
 
   Done is a fresh-eyes gate, not a human gate: work lands done only once its
   conditions are walked against the artifact and each holds — by fresh eyes (a
@@ -113,8 +124,12 @@ Status carries the progression (work only):
 
   Evidence is work that never declares an outcome: a bug report or observation
   that motivates work without committing anyone. It can't reach planned, so it
-  never appears in ready — no flag, the outcome gate does it. It closes when all
-  work addressing it lands done; stale evidence dies by manual cancel.
+  never appears in ready — no flag needed: with no outcome it fails the gate that
+  guards planned. It auto-closes
+  to done when its last non-canceled addresser lands done (the addresses edge
+  kept, the addresser's output reporting it under `cascaded`); the derived
+  `addressed` effective_status is the backstop for strays the auto-close can't
+  reach. Stale evidence dies by manual cancel.
 
 Edges (source→target): child_of (decomposition; body inherits), contributes_to
   (grouping toward a container; surfaces on target as 'contributors'; landing
@@ -129,9 +144,10 @@ effective_status (derived, on show/list/ready/tree):
                   active is in-flight, not pickable: it mirrors to `active` and
                   is absent from `ready`.
   blocked       — a planned thing held open by an unfinished blocks
-                  predecessor OR an open child_of child. addresses edges do
-                  NOT block. (An active thing with an open blocker stays
-                  `active`, not blocked — active is in-flight, not pickable.)
+                  predecessor, an open child_of child, OR an open (non-terminal)
+                  incoming addresses edge — work already being tackled by other
+                  work isn't pickable. (An active thing with an open blocker
+                  stays `active`, not blocked — active is in-flight, not pickable.)
   done_eligible — a planned container, ≥1 contributor, all terminal. A
                   human lands it.
   addressed     — evidence whose addressing work all landed done.

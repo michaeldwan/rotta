@@ -192,6 +192,47 @@ func TestTreeRejectsChildrenField(t *testing.T) {
 	assert.Nil(t, sel.Paths)
 }
 
+// Cascade-metadata tokens are valid --fields selectors on the mutations that can
+// splice them, but not on new (mutationSets) — new can't cascade, so it never emits
+// them. Pinned so the accept side can't regress to unknown-field and the new side
+// can't silently start accepting a field it can never populate. All three tokens
+// ride update/delete (closureSets) and apply; `cascaded` (the addressed-evidence
+// auto-close array) also rides link (edgeSets). Since --fields validation runs
+// before the write, a regression to unknown-field would abort the whole mutation,
+// not just its projection — which is exactly the bug this pins against.
+func TestClosureMetaSelectorScope(t *testing.T) {
+	for _, name := range []string{"cascaded_descendants", "preserved_boundary_descendants", "cascaded"} {
+		t.Run("update_delete/"+name, func(t *testing.T) {
+			sel, err := resolveSelector("id,"+name, closureSets)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"id", name}, paths(sel))
+		})
+		t.Run("apply/"+name, func(t *testing.T) {
+			sels, err := resolveApplySelectors("id," + name)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"id", name}, paths(sels.thing))
+		})
+		t.Run("new_rejects/"+name, func(t *testing.T) {
+			_, err := resolveSelector(name, mutationSets)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "unknown field: "+name)
+		})
+	}
+
+	// link emits only the addressed-evidence `cascaded` array (emitEdgeCascade), so
+	// edgeSets accepts `cascaded` but not the parent-closure descendant arrays.
+	t.Run("link_accepts/cascaded", func(t *testing.T) {
+		sel, err := resolveSelector("source_id,cascaded", edgeSets)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"source_id", "cascaded"}, paths(sel))
+	})
+	t.Run("link_rejects/cascaded_descendants", func(t *testing.T) {
+		_, err := resolveSelector("cascaded_descendants", edgeSets)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unknown field: cascaded_descendants")
+	})
+}
+
 // view.Subtree derives effective_status onto every node, and the default working
 // view carries it, so renderTree must show each node's own effective_status —
 // root and descendant alike. A blocked child proves the descendant keeps its own

@@ -282,7 +282,10 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 	// layer's, identical to `things update`.
 	status := db.Status(req.Status)
 	from := db.Status(req.From)
-	thing, err := db.UpdateThing(conn, r.PathValue("id"), db.UpdateParams{
+	// The dashboard's status write never cascades; a terminal transition over a
+	// parent with open descendants surfaces the same OpenDescendantsError the CLI
+	// returns. The cascade metadata is unused here (empty for a non-cascade update).
+	thing, _, err := db.UpdateThing(conn, r.PathValue("id"), db.UpdateParams{
 		Status:   &status,
 		IfStatus: &from,
 		Message:  req.Message,
@@ -377,9 +380,11 @@ func statusForCode(code string) int {
 		return http.StatusNotFound
 	case "validation", "invalid_json", "ambiguous_prefix", "empty_update":
 		return http.StatusBadRequest
-	case "conflict":
-		// The status compare-and-swap missed: the row moved since the client read
-		// it. 409 is the human-facing "your view is stale" signal.
+	case "conflict", "open_descendants":
+		// conflict: the status compare-and-swap missed — the row moved since the
+		// client read it. open_descendants: a terminal close was refused because the
+		// target still has open child_of descendants. Both are "the current state
+		// conflicts with your request", the human-facing 409 signal.
 		return http.StatusConflict
 	case "too_large":
 		return http.StatusRequestEntityTooLarge

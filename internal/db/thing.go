@@ -126,6 +126,12 @@ type UpdateParams struct {
 	// StatusConflictError and rolls the update back. nil means no guard
 	// (last-writer-wins, the CLI default). Not a stored field.
 	IfStatus *Status `json:"-"`
+	// Cascade is a transient operation option, not stored thing state: it opts a
+	// canceled transition into closing the target's eligible open child_of
+	// descendants too (see UpdateThing). It is valid ONLY for a transition to
+	// canceled — rejected for done (a strict completion gate) and for any
+	// non-terminal update (validateCascade).
+	Cascade bool `json:"cascade,omitempty"`
 }
 
 // ListParams: Type and Subtype route to dedicated columns. Properties filter
@@ -331,7 +337,7 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if err := requireResolved(p.Body, p.Outcome, p.Conditions); err != nil {
 		return Thing{}, err
 	}
-	if err := validateOutcomeGate(status, p.Outcome.Literal()); err != nil {
+	if err := validateDeclarationGate(status, p.Outcome.Literal(), p.Conditions.Literal()); err != nil {
 		return Thing{}, err
 	}
 
@@ -646,21 +652,32 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	return things, nil
 }
 
-// UpdateThing applies a partial update and returns the full thing after.
-func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, error) {
+// UpdateThing applies a partial update and returns the full thing after, plus the
+// ClosureOutcome of a cancel cascade (empty for every non-cascading update).
+//
+// Parent-closure guard: a transition to a terminal status accounts for the
+// target's open child_of descendants before it mutates anything. A transition to
+// done fails if any open descendant remains — done means the work is complete, and
+// open decomposition contradicts that; it is a strict completion gate with no
+// cascade escape. A transition to canceled fails the same way UNLESS p.Cascade is
+// set, which cancels the target's eligible open descendants (each with a generated
+// provenance comment) and preserves boundary descendants shared with a parent
+// outside the closing subtree.
+func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, ClosureOutcome, error) {
+	var outcome ClosureOutcome
 	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Outcome == nil && p.Conditions == nil && p.Priority == nil && p.Properties == nil {
-		return Thing{}, &EmptyUpdateError{}
+		return Thing{}, outcome, &EmptyUpdateError{}
 	}
 
 	if p.Title != nil {
 		if err := validateTitle(*p.Title); err != nil {
-			return Thing{}, err
+			return Thing{}, outcome, err
 		}
 	}
 
 	if p.Status != nil {
 		if err := validateStatus(*p.Status); err != nil {
-			return Thing{}, err
+			return Thing{}, outcome, err
 		}
 		// Terminal-message validation needs the resulting type (the rule is
 		// scoped to work), which isn't known until we load `before` inside the
@@ -669,16 +686,23 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 
 	if p.Type != nil {
 		if err := validateType(*p.Type); err != nil {
-			return Thing{}, err
+			return Thing{}, outcome, err
 		}
 	}
 
 	if err := validatePriority(p.Priority); err != nil {
-		return Thing{}, err
+		return Thing{}, outcome, err
+	}
+
+	// cascade is valid only for a transition to canceled; reject it for done and
+	// any non-terminal update before opening the transaction, so an invalid
+	// cascade leaves every row unchanged.
+	if err := validateCascade(p.Cascade, p.Status); err != nil {
+		return Thing{}, outcome, err
 	}
 
 	if err := rejectColumnProperties(p.Properties); err != nil {
-		return Thing{}, err
+		return Thing{}, outcome, err
 	}
 
 	for _, f := range []*ProseField{p.Body, p.Outcome, p.Conditions} {
@@ -686,7 +710,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 			continue
 		}
 		if err := requireResolved(*f); err != nil {
-			return Thing{}, err
+			return Thing{}, outcome, err
 		}
 	}
 
@@ -721,6 +745,10 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 		if p.Outcome != nil {
 			resultOutcome = p.Outcome.Literal()
 		}
+		resultConditions := before.Conditions
+		if p.Conditions != nil {
+			resultConditions = p.Conditions.Literal()
+		}
 		// Terminal-message rule: only fires when this update supplies a status (a
 		// title-fix on an already-done thing needs no fresh message).
 		if p.Status != nil {
@@ -728,17 +756,46 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 				return err
 			}
 		}
-		// Outcome gate: a thing may not rest in a post-observed status without
-		// an outcome. Only fires when this update touches status or outcome, so
-		// an unrelated edit (e.g. a title fix) to a legacy outcome-less row is
-		// not retroactively blocked — the gate is on transitions, not a stored
-		// invariant swept over every write.
-		if p.Status != nil || p.Outcome != nil {
-			if err := validateOutcomeGate(resultStatus, resultOutcome); err != nil {
+		// Declaration gate: a thing may not rest in a post-observed status without
+		// both an outcome and conditions. Only fires when this update touches
+		// status, outcome, or conditions, so an unrelated edit (e.g. a title fix)
+		// to a legacy undeclared row is not retroactively blocked — the gate is on
+		// transitions, not a stored invariant swept over every write. Clearing
+		// conditions on a gated row is caught here (resultConditions goes empty).
+		if p.Status != nil || p.Outcome != nil || p.Conditions != nil {
+			if err := validateDeclarationGate(resultStatus, resultOutcome, resultConditions); err != nil {
 				return err
 			}
 		}
 
+		// Parent-closure guard: a terminal transition accounts for the target's
+		// open child_of descendants before mutating anything. done is a strict
+		// completion gate (open decomposition contradicts "complete"); canceled can
+		// cascade. The analysis is read-only and runs in-tx for a consistent
+		// snapshot. cascadeTargets are the eligible open descendants the cancel
+		// cascade will close after the parent update lands.
+		var cascadeTargets []ClosureDescendant
+		if p.Status != nil && isTerminalStatus(resultStatus) {
+			closure, err := AnalyzeChildClosure(conn, thingID)
+			if err != nil {
+				return err
+			}
+			switch {
+			case resultStatus == StatusCanceled && p.Cascade:
+				cascadeTargets = closure.OpenDescendants
+				outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
+			case resultStatus == StatusCanceled:
+				if len(closure.OpenDescendants) > 0 {
+					return &OpenDescendantsError{Op: "cancel", Cascade: true, Open: openDescendantRefs(closure.OpenDescendants)}
+				}
+			default: // done — strict gate, no cascade escape.
+				if len(closure.OpenDescendants) > 0 {
+					return &OpenDescendantsError{Op: "mark done", Cascade: false, Open: openDescendantRefs(closure.OpenDescendants)}
+				}
+			}
+		}
+
+		nowMs := time.Now().UnixMilli()
 		var sets []string
 		var args []any
 		if p.Title != nil {
@@ -786,7 +843,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 			args = append(args, *p.Priority)
 		}
 		sets = append(sets, "updated_at = ?", "updated_by = ?", "updated_host = ?", "updated_session = ?")
-		args = append(args, time.Now().UnixMilli(), actor, host, session, thingID)
+		args = append(args, nowMs, actor, host, session, thingID)
 		if err := Exec(conn,
 			"UPDATE things SET "+strings.Join(sets, ", ")+" WHERE id = ?",
 			args...,
@@ -814,45 +871,128 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, erro
 				return err
 			}
 		}
+
+		// Cancel the eligible open descendants the cascade covers. Each carries a
+		// generated provenance comment naming the canceling ancestor: the parent
+		// holds the human rationale, descendants carry resolvable provenance. The
+		// direct status write mirrors the parent UPDATE above rather than recursing
+		// through UpdateThing — cascadeTargets are already the eligible open subset,
+		// so re-running the guard per descendant would be redundant.
+		for _, d := range cascadeTargets {
+			if err := Exec(conn,
+				"UPDATE things SET status = ?, updated_at = ?, updated_by = ?, updated_host = ?, updated_session = ? WHERE id = ?",
+				StatusCanceled, nowMs, actor, host, session, d.ID,
+			); err != nil {
+				return err
+			}
+			if _, err := CreateComment(conn, CreateCommentParams{
+				Body:       fmt.Sprintf("Canceled because ancestor %s was canceled with cascade.", thingID),
+				FromStatus: d.Status,
+				ToStatus:   StatusCanceled,
+			}, []string{d.ID}); err != nil {
+				return err
+			}
+			canceled := d
+			canceled.Status = StatusCanceled
+			outcome.CascadedDescendants = append(outcome.CascadedDescendants, canceled)
+		}
+
+		// Auto-materialize addressed evidence. When this update transitions the
+		// thing to done, each evidence thing it addresses whose addresser set is now
+		// fully done is written done in this same transaction (addresses edge kept,
+		// provenance comment homed) — so the resolution is gone on every surface, not
+		// only where a caller reads effective_status. Gated on a real transition
+		// (before ≠ done) so re-asserting done doesn't re-close; evidence whose
+		// addresser was already done (not landed by this update) stays the
+		// derived-`addressed` backstop's job, not this cascade's.
+		if before.Status != StatusDone && resultStatus == StatusDone {
+			targets, err := addressedTargets(conn, thingID)
+			if err != nil {
+				return err
+			}
+			for _, tgt := range targets {
+				res, err := resolveAddressedEvidence(conn, tgt, thingID, nowMs)
+				if err != nil {
+					return err
+				}
+				if res != nil {
+					outcome.Cascaded = append(outcome.Cascaded, *res)
+				}
+			}
+		}
 		return nil
 	})
 	if err != nil {
-		return Thing{}, fmt.Errorf("update thing: %w", err)
+		return Thing{}, ClosureOutcome{}, fmt.Errorf("update thing: %w", err)
 	}
 
-	return GetThing(conn, thingID)
+	thing, err := GetThing(conn, thingID)
+	return thing, outcome, err
 }
 
 // DeleteThing hard-deletes a thing by stamping a deleted_at tombstone on it and
 // on every row it owns — its properties, its homed comments, and every edge
 // where it is the source or the target — all in one transaction. Returns the
-// pre-deletion thing, or NotFoundError if it does not exist or is already
-// deleted.
+// pre-deletion thing plus the ClosureOutcome of a cascade (empty for a
+// non-cascading delete), or NotFoundError if the thing does not exist or is
+// already deleted.
 //
-// The cascade is explicit because a soft-delete is an UPDATE, not a SQL DELETE,
-// so the schema's ON DELETE CASCADE never fires; without the explicit tombstone
-// writes the owned rows would resurrect orphaned on a peer's next pull. Child
-// things are deliberately left alone: they depend on this thing only through
-// child_of edges (which are tombstoned), not through ownership.
+// The owned-row tombstone is explicit because a soft-delete is an UPDATE, not a
+// SQL DELETE, so the schema's ON DELETE CASCADE never fires; without the
+// explicit tombstone writes the owned rows would resurrect orphaned on a peer's
+// next pull.
+//
+// Parent-closure guard: deleting a parent no longer silently detaches its child
+// work into new roots. A delete accounts for the target's open child_of
+// descendants before it mutates anything. Without cascade it fails if any open
+// descendant remains (an OpenDescendantsError listing them). With cascade it
+// tombstones every eligible descendant inside the closing subtree — their own
+// rows and incident edges too, terminal descendants included, since delete means
+// the row should not exist anywhere — and preserves boundary descendants (a
+// descendant still held by a live parent outside the subtree), removing only the
+// deleted parent's incident edge to them and reporting them in the outcome. A
+// non-cascade delete of a thing with no open child_of descendants is unchanged
+// from before the guard: its terminal children detach into roots as they always
+// did (only a cascade sweeps them).
 //
 // Delete is distinct from canceled. Canceled is a work decision that stays
 // visible and queryable; delete means the row should not exist anywhere, so it
 // is filtered from every read path. The tombstone (rather than a hard DELETE)
 // is what lets the deletion win the sync merge — an absent row always loses to
 // a peer that still holds the thing live.
-func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, error) {
+func DeleteThing(conn *sqlite.Conn, thingID string, cascade bool) (Thing, ClosureOutcome, error) {
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
 	var thing Thing
+	var outcome ClosureOutcome
 	err := WithTx(conn, func() error {
+		// Analyze the live child_of closure before any tombstone, so the guard
+		// sees the full graph and the cascade targets are captured up front (the
+		// walk reads edges_live, which the root's own tombstone below would sever).
+		// A non-existent id yields an empty closure and is caught as not-found by
+		// the tombstone RETURNING below.
+		closure, err := AnalyzeChildClosure(conn, thingID)
+		if err != nil {
+			return err
+		}
+		var cascadeTargets []ClosureDescendant
+		switch {
+		case cascade:
+			// The whole closing subtree goes: every eligible descendant, terminal
+			// ones included — delete means the row should not exist anywhere.
+			cascadeTargets = closure.EligibleDescendants
+			outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
+		case len(closure.OpenDescendants) > 0:
+			return &OpenDescendantsError{Op: "delete", Cascade: true, Open: openDescendantRefs(closure.OpenDescendants)}
+		}
+
 		// Capture the still-live edges up front, before anything is tombstoned, so
 		// the returned pre-deletion snapshot can carry effective_status uniformly
 		// with new/update. GetEdges joins things_live on both endpoints, so it must
 		// run while the row is still live — after the tombstone UPDATE below the
 		// join would drop every incident edge. Loaded onto a throwaway probe so the
 		// snapshot's edges field stays unpopulated (delete echoes columns, not the
-		// edge graph). A non-existent id yields no edges and is caught as not-found
-		// by the tombstone RETURNING below.
+		// edge graph).
 		probe := Thing{ID: thingID}
 		if err := loadEdges(conn, &probe); err != nil {
 			return err
@@ -892,34 +1032,73 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 		snap.Edges = probe.Edges
 		thing.EffectiveStatus = DeriveEffectiveStatusFromEdges(snap)
 
-		// Tombstone owned properties.
-		if err := Exec(conn,
-			`UPDATE properties SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
-			 WHERE thing_id = ? AND deleted_at IS NULL`,
-			nowMs, actor, nowMs, actor, thing.ID); err != nil {
-			return fmt.Errorf("tombstone properties: %w", err)
+		// Tombstone the root's owned rows (properties, comments, incident edges).
+		// The root's incident-edge tombstone also removes each preserved boundary
+		// descendant's child_of edge to the root, leaving that descendant live
+		// under its outside parent — exactly the boundary contract.
+		if err := tombstoneOwnedRows(conn, thing.ID, nowMs, actor); err != nil {
+			return err
 		}
-		// Tombstone homed comments. The comments table carries deleted_at but no
-		// deleted_by column, so the actor rides only on updated_by.
-		if err := Exec(conn,
-			`UPDATE comments SET deleted_at = ?, updated_at = ?, updated_by = ?
-			 WHERE thing_id = ? AND deleted_at IS NULL`,
-			nowMs, nowMs, actor, thing.ID); err != nil {
-			return fmt.Errorf("tombstone comments: %w", err)
-		}
-		// Tombstone every incident edge (source or target).
-		if err := Exec(conn,
-			`UPDATE edges SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
-			 WHERE (source_id = ? OR target_id = ?) AND deleted_at IS NULL`,
-			nowMs, actor, nowMs, actor, thing.ID, thing.ID); err != nil {
-			return fmt.Errorf("tombstone edges: %w", err)
+
+		// Cascade: tombstone each eligible descendant and everything it owns. Order
+		// against the root doesn't matter — all in one transaction, and each write
+		// guards on deleted_at IS NULL, so an edge already tombstoned by the root is
+		// a harmless no-op.
+		for _, d := range cascadeTargets {
+			if err := tombstoneThingRows(conn, d.ID, nowMs, actor); err != nil {
+				return err
+			}
+			outcome.CascadedDescendants = append(outcome.CascadedDescendants, d)
 		}
 		return nil
 	})
 	if err != nil {
-		return Thing{}, fmt.Errorf("delete thing: %w", err)
+		return Thing{}, ClosureOutcome{}, fmt.Errorf("delete thing: %w", err)
 	}
-	return thing, nil
+	return thing, outcome, nil
+}
+
+// tombstoneOwnedRows tombstones every row a thing owns — its properties, its
+// homed comments, and every edge where it is the source or the target — in the
+// caller's transaction. Shared by the root delete and each cascaded descendant
+// so the owned-row cascade can't drift between them. It does not touch the thing
+// row itself (the root goes through a RETURNING tombstone to capture its
+// snapshot; tombstoneThingRows adds the row write for a descendant).
+func tombstoneOwnedRows(conn *sqlite.Conn, thingID string, nowMs int64, actor string) error {
+	if err := Exec(conn,
+		`UPDATE properties SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
+		 WHERE thing_id = ? AND deleted_at IS NULL`,
+		nowMs, actor, nowMs, actor, thingID); err != nil {
+		return fmt.Errorf("tombstone properties: %w", err)
+	}
+	// The comments table carries deleted_at but no deleted_by column, so the actor
+	// rides only on updated_by.
+	if err := Exec(conn,
+		`UPDATE comments SET deleted_at = ?, updated_at = ?, updated_by = ?
+		 WHERE thing_id = ? AND deleted_at IS NULL`,
+		nowMs, nowMs, actor, thingID); err != nil {
+		return fmt.Errorf("tombstone comments: %w", err)
+	}
+	if err := Exec(conn,
+		`UPDATE edges SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
+		 WHERE (source_id = ? OR target_id = ?) AND deleted_at IS NULL`,
+		nowMs, actor, nowMs, actor, thingID, thingID); err != nil {
+		return fmt.Errorf("tombstone edges: %w", err)
+	}
+	return nil
+}
+
+// tombstoneThingRows tombstones a thing row and every row it owns, for a
+// cascaded descendant of a deleting parent. The root goes through DeleteThing's
+// RETURNING path instead, to capture its pre-deletion snapshot.
+func tombstoneThingRows(conn *sqlite.Conn, thingID string, nowMs int64, actor string) error {
+	if err := Exec(conn,
+		`UPDATE things SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
+		 WHERE id = ? AND deleted_at IS NULL`,
+		nowMs, actor, nowMs, actor, thingID); err != nil {
+		return fmt.Errorf("tombstone thing: %w", err)
+	}
+	return tombstoneOwnedRows(conn, thingID, nowMs, actor)
 }
 
 // hydrateThing attaches properties, edges, and the derived effective status to

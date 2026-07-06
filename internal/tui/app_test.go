@@ -72,7 +72,7 @@ func TestLoadDetailMapsComposedView(t *testing.T) {
 	require.NoError(t, err, "create plan")
 	leaf, err := db.CreateThing(conn, db.CreateParams{Title: "leaf"})
 	require.NoError(t, err, "create leaf")
-	_, err = db.CreateEdge(conn, leaf.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
+	_, _, err = db.CreateEdge(conn, leaf.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
 	require.NoError(t, err, "link child_of")
 	_, err = db.CreateComment(conn, db.CreateCommentParams{Body: "leaf note"}, []string{leaf.ID})
 	require.NoError(t, err, "leaf comment")

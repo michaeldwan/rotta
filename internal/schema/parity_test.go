@@ -131,7 +131,7 @@ func TestSchemaValidatorParity(t *testing.T) {
 func newCases() []parityCase {
 	return []parityCase{
 		{"new/minimal_work", "new", `{"title":"x","type":"work"}`, true},
-		{"new/planned_with_outcome", "new", `{"title":"x","type":"work","status":"planned","outcome":"ship it"}`, true},
+		{"new/planned_with_declaration", "new", `{"title":"x","type":"work","status":"planned","outcome":"ship it","conditions":"merged"}`, true},
 		{"new/type_optional_defaults_work", "new", `{"title":"x"}`, true},
 		{"new/work_done_with_message", "new", `{"title":"x","type":"work","status":"done","message":"landed"}`, true},
 		{"new/work_with_subtype", "new", `{"title":"x","type":"work","subtype":"plan"}`, true},
@@ -146,7 +146,9 @@ func newCases() []parityCase {
 		{"new/unknown_type_rejected", "new", `{"title":"x","type":"frob"}`, false},
 		{"new/unknown_key", "new", `{"title":"x","type":"work","frobnicate":1}`, false},
 		{"new/planned_no_outcome", "new", `{"title":"x","type":"work","status":"planned"}`, false},
-		{"new/planned_whitespace_outcome", "new", `{"title":"x","type":"work","status":"planned","outcome":"   "}`, false},
+		{"new/planned_no_conditions", "new", `{"title":"x","type":"work","status":"planned","outcome":"ship it"}`, false},
+		{"new/planned_whitespace_outcome", "new", `{"title":"x","type":"work","status":"planned","outcome":"   ","conditions":"merged"}`, false},
+		{"new/planned_whitespace_conditions", "new", `{"title":"x","type":"work","status":"planned","outcome":"ship it","conditions":"   "}`, false},
 		{"new/prose_file_empty_path", "new", `{"title":"x","body":{"@file":""}}`, false},
 		{"new/prose_file_missing_key", "new", `{"title":"x","body":{}}`, false},
 		{"new/prose_file_unknown_key", "new", `{"title":"x","body":{"@file":"body.md","extra":true}}`, false},
@@ -243,7 +245,7 @@ func runUpdate(conn *sqlite.Conn, raw []byte) error {
 	if err := db.ResolveUpdateProse(&line.UpdateParams); err != nil {
 		return err
 	}
-	_, err := db.UpdateThing(conn, line.ID, line.UpdateParams)
+	_, _, err := db.UpdateThing(conn, line.ID, line.UpdateParams)
 	return err
 }
 
@@ -256,7 +258,7 @@ func runLink(conn *sqlite.Conn, raw []byte) error {
 	if err := strictDecode(raw, &line); err != nil {
 		return err
 	}
-	_, err := db.CreateEdge(conn, line.Source, line.Target, line.CreateEdgeParams)
+	_, _, err := db.CreateEdge(conn, line.Source, line.Target, line.CreateEdgeParams)
 	return err
 }
 
@@ -301,7 +303,7 @@ func runApplyOp(conn *sqlite.Conn, raw []byte) error {
 		if err := db.ResolveUpdateProse(&line.UpdateParams); err != nil {
 			return err
 		}
-		_, err := db.UpdateThing(conn, line.ID, line.UpdateParams)
+		_, _, err := db.UpdateThing(conn, line.ID, line.UpdateParams)
 		return err
 	case "link", "unlink":
 		// Decode-only parity for edge op kinds; their full validators need

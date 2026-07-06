@@ -72,6 +72,25 @@ var (
 	// `slim` named set for every thing-emitting command.
 	thingSlim = fieldselect.Paths("id", "title", "status")
 
+	// closureMeta names the two structural cancel-cascade metadata arrays that
+	// emitClosureResult splices onto an update/delete/apply result (see emitSpliced).
+	// They aren't thing fields, but those commands accept them as valid --fields
+	// tokens so an explicit selector naming them passes rather than erroring as
+	// unknown. Unlike tree's `children` (TestTreeRejectsChildrenField), naming them
+	// is a harmless no-op: children had to be rejected because omitting it flattened
+	// the subtree, but these splice unconditionally — naming or omitting them changes
+	// nothing.
+	closureMeta = []string{"cascaded_descendants", "preserved_boundary_descendants"}
+
+	// evidenceMeta names the structural addressed-evidence auto-close array that
+	// emitClosureResult (update/delete/apply) and emitEdgeCascade (link) splice on
+	// when the mutation resolves an observation. Like closureMeta it's not a thing
+	// field, but the same commands accept it as a --fields token so an explicit
+	// selector naming it passes rather than erroring — and, because --fields
+	// validation runs before the write, an unknown token would otherwise abort the
+	// whole mutation, not just its projection.
+	evidenceMeta = []string{"cascaded"}
+
 	// Edge and comment field sets. These commands don't yet take --fields, but
 	// the vocabulary is owned here so the downstream mutation/apply leaves consume
 	// one definition rather than re-derive per command. Top mirrors the db.Edge /
@@ -116,12 +135,20 @@ var (
 	// update, delete). An omitted --fields yields the working view
 	// (id,title,status,effective_status,subtype,priority) — a mutation confirms
 	// the write with the scan shape, and the full row is the deliberate
-	// `--fields all` ask, not the default dump. Validation is against
-	// thingAllowed (a bare db.Thing has no inherited_context/siblings/comments
-	// to project). slim is id,title,status.
+	// `--fields all` ask, not the default dump. Validation is against thingAllowed
+	// (a bare db.Thing has no inherited_context/siblings/comments to project).
+	// slim is id,title,status.
 	mutationSets = projectionSets{allowed: thingAllowed, def: fieldselect.Paths(baseDefaults...), slim: thingSlim}
 
-	edgeSets    = projectionSets{allowed: edgeAllowed, def: edgeDefault, slim: edgeSlim}
+	// closureSets is mutationSets for update and delete — the mutations that can
+	// close a parent and splice the cancel-cascade metadata, so they also accept
+	// closureMeta as --fields tokens. new can't cascade, so it keeps mutationSets
+	// and still rejects those tokens.
+	closureSets = projectionSets{allowed: thingAllowed.With(closureMeta...).With(evidenceMeta...), def: mutationSets.def, slim: mutationSets.slim}
+
+	// edgeSets is link's vocabulary; link can splice the addressed-evidence auto-close
+	// array (emitEdgeCascade), so it accepts evidenceMeta as a --fields token too.
+	edgeSets    = projectionSets{allowed: edgeAllowed.With(evidenceMeta...), def: edgeDefault, slim: edgeSlim}
 	commentSets = projectionSets{allowed: commentAllowed, def: commentDefault, slim: commentSlim}
 
 	// applyAllowed is the union of the result types apply emits — a thing op
@@ -130,8 +157,9 @@ var (
 	// passes; each op then projects against its own type, where a field belonging
 	// to the sibling type is a silent miss (see resolveApplySelectors). Built from
 	// thingAllowed (which carries the properties./edges. prefixes) plus edge's
-	// top-level names.
-	applyAllowed = thingAllowed.With(slices.Sorted(maps.Keys(edgeAllowed.Top))...)
+	// top-level names, and closureMeta so an explicit apply --fields naming the
+	// cancel-cascade metadata validates identically to the standalone commands.
+	applyAllowed = thingAllowed.With(slices.Sorted(maps.Keys(edgeAllowed.Top))...).With(closureMeta...).With(evidenceMeta...)
 )
 
 // resolveSelector turns a --fields flag value into the Selector to project with.
@@ -238,6 +266,55 @@ func emitProjected[T record](enc *json.Encoder, v T, sel fieldselect.Selector, r
 	return false
 }
 
+// emitSpliced projects v through sel, splices the given structural fields into
+// the projected map, and writes it canonically ordered. The extra fields are
+// operation metadata a cascade produces (cascaded_descendants, cascaded, …) that
+// must ride the output regardless of --fields, so it can't route through
+// emitProjected: the keys have to land in the map before orderize runs
+// (canonicalKeyOrder is the only ordering hook), and emitProjected doesn't expose
+// that unordered map. Callers pass only non-empty arrays, so a no-cascade op emits
+// exactly like the plain projected record. Returns true iff a line error was written.
+func emitSpliced[T record](enc *json.Encoder, v T, sel fieldselect.Selector, raw []byte, extra map[string]any) bool {
+	m, err := fieldselect.ToMap(v)
+	if err != nil {
+		return writeLineError(enc, err, raw)
+	}
+	proj := sel.Project(m)
+	maps.Copy(proj, extra)
+	_ = enc.Encode(orderize(proj))
+	return false
+}
+
+// emitClosureResult writes an update/apply thing result, injecting an update's
+// cascade metadata (the child_of cancel cascade's canceled/preserved descendants,
+// the addressed-evidence auto-close's resolved evidence) as structural fields when
+// non-empty. A non-cascading update carries none and emits like the plain
+// projected thing. Returns true iff a line error was written.
+func emitClosureResult(enc *json.Encoder, thing db.Thing, outcome db.ClosureOutcome, sel fieldselect.Selector, raw []byte) bool {
+	extra := map[string]any{}
+	if len(outcome.CascadedDescendants) > 0 {
+		extra["cascaded_descendants"] = outcome.CascadedDescendants
+	}
+	if len(outcome.PreservedBoundaryDescendants) > 0 {
+		extra["preserved_boundary_descendants"] = outcome.PreservedBoundaryDescendants
+	}
+	if len(outcome.Cascaded) > 0 {
+		extra["cascaded"] = outcome.Cascaded
+	}
+	return emitSpliced(enc, thing, sel, raw, extra)
+}
+
+// emitEdgeCascade writes a link result, splicing the addressed-evidence cascade
+// array (the evidence auto-closed because the new addresses edge completed its
+// closure) as a structural `cascaded` field when non-empty.
+func emitEdgeCascade(enc *json.Encoder, edge db.Edge, cascaded []db.CascadedResolution, sel fieldselect.Selector, raw []byte) bool {
+	var extra map[string]any
+	if len(cascaded) > 0 {
+		extra = map[string]any{"cascaded": cascaded}
+	}
+	return emitSpliced(enc, edge, sel, raw, extra)
+}
+
 // canonicalKeyOrder is the things-domain key list that fixes top-level output
 // order (id/title first). The ordering mechanism lives in fieldselect so every
 // transport orders identically.
@@ -257,10 +334,16 @@ var canonicalKeyOrder = []string{
 	"created_identity", "updated_identity",
 	"unblocks", "children",
 	"comments", "inherited_context", "siblings",
+	// cancel-cascade operation metadata: structural arrays a canceled update/apply
+	// op appends alongside the projected root when non-empty (see emitClosureResult).
+	"cascaded_descendants", "preserved_boundary_descendants",
+	// addressed-evidence auto-close metadata: a structural array update/link/apply
+	// appends when landing an addresser done closed the evidence it addresses.
+	"cascaded",
 	// comment / inherited-context entry sub-fields (id/title/body/created_at
 	// already ranked above). session here is the comment column; created_by is
-	// ranked above with the thing twins.
-	"session", "from_status", "to_status", "kind",
+	// ranked above with the thing twins. reason is the cascaded-entry field.
+	"session", "from_status", "to_status", "kind", "reason",
 }
 
 // canonicalOrder is the shared ordering bound to canonicalKeyOrder, built once.

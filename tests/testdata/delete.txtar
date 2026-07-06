@@ -8,30 +8,43 @@ things-id CHILD new --body '{"title":"a leaf","type":"work"}'
 things link $CHILD $PLAN --body '{"type":"child_of"}'
 things comment $PLAN --body '{"body":"a note on the plan"}'
 
-# --- delete returns the pre-deletion thing as JSON (the working view) ---
-things delete $PLAN
-stdout '"id":"'$PLAN'"'
+# --- a parent with an open child_of descendant refuses to delete: it would
+# strand the child as a new root. The guard runs before any tombstone, so
+# nothing is mutated and the error lists the open descendant. ---
+! things delete $PLAN
+stdout '"code":"open_descendants"'
+stdout '"cascade":true'
+stdout '"id":"'$CHILD'"'
+things show $PLAN
 stdout '"title":"plan: ship it"'
-# effective_status rides the working view on delete too, derived from the
-# still-live edges before they're tombstoned. $PLAN is observed (not
-# actionable), so it mirrors the status despite the open child.
-stdout '"effective_status":"observed"'
-
-# --- a deleted thing no longer resolves: the live-only resolver hides it, so
-# `things show` emits a per-line not-found envelope and exits non-zero ---
-! things show $PLAN
-stdout 'not found'
-
-# --- child things are untouched: the leaf still resolves on its own ---
 things show $CHILD
 stdout '"title":"a leaf"'
+
+# --- --cascade tombstones the parent and its eligible descendants, reporting
+# them as slim refs on the single delete result line ---
+things delete $PLAN --cascade
+stdout '"id":"'$PLAN'"'
+stdout '"title":"plan: ship it"'
+# effective_status still rides the working view, derived from the still-live
+# edges before they're tombstoned. $PLAN is observed (not actionable), so it
+# mirrors the status.
+stdout '"effective_status":"observed"'
+# the cascaded child rides the result line as a slim ref (id/title/status).
+stdout '"cascaded_descendants":\[\{"id":"'$CHILD'","title":"a leaf","status":"observed"\}\]'
+
+# --- both the parent and its cascaded child are gone: the live-only resolver
+# hides them, so `things show` emits a per-line not-found envelope ---
+! things show $PLAN
+stdout 'not found'
+! things show $CHILD
+stdout 'not found'
 
 # --- delete derives effective_status from the still-live edges, not a bare
 # status mirror: an actionable leaf with an open blocker reads `blocked` on the
 # pre-deletion snapshot. This guards the ordering — edges must be read before
 # the tombstone, since things_live drops the row's edges once it's deleted. ---
 things-id BLOCKER new --body '{"title":"the blocker","type":"work"}'
-things-id BLOCKED new --body '{"title":"blocked leaf","type":"work","status":"planned","outcome":"ships"}'
+things-id BLOCKED new --body '{"title":"blocked leaf","type":"work","status":"planned","outcome":"ships","conditions":"verified"}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
 things delete $BLOCKED
 stdout '"effective_status":"blocked"'
@@ -78,12 +91,39 @@ stdout '"title":"explicit delete"'
 ! stdout '"status"'
 ! stdout '"type"'
 
+# an explicit --fields naming the structural cascade metadata is a valid selector
+# (not an unknown-field error), matching update and apply.
+things-id FDP new --body '{"title":"fd-parent","type":"work"}'
+things-id FDC new --body '{"title":"fd-child","type":"work"}'
+things link $FDC $FDP --body '{"type":"child_of"}'
+things delete $FDP --cascade --fields id,cascaded_descendants
+stdout '"id":"'$FDP'","cascaded_descendants":\[\{"id":"'$FDC'","title":"fd-child","status":"observed"\}\]'
+
 # unknown field errors command-level, before the delete (the thing survives).
 things-id KEEP new --body '{"title":"survivor","type":"work"}'
 ! things delete $KEEP --fields nope
 stderr 'fields: unknown field: nope'
 things show $KEEP
 stdout '"title":"survivor"'
+
+# --- bulk delete: --cascade is a fallback for lines that omit "cascade"; a line
+# that sets "cascade" under --cascade errors instead of letting precedence pick a
+# winner. The two objects are a whitespace-separated NDJSON stream in one --body.
+# ---
+things-id BP new --body '{"title":"bulk parent","type":"work"}'
+things-id BC new --body '{"title":"bulk child","type":"work"}'
+things link $BC $BP --body '{"type":"child_of"}'
+things-id BX new --body '{"title":"bulk solo","type":"work"}'
+
+! things delete --cascade --body '{"id":"'$BP'"} {"id":"'$BX'","cascade":true}'
+# the line that omitted cascade took the --cascade fallback and cascaded its child.
+stdout '"id":"'$BP'".*"cascaded_descendants":\[\{"id":"'$BC'"'
+# the line that set cascade under --cascade errored rather than resolving by
+# precedence — and $BX, its target, is still live.
+stdout '"code":"validation"'
+stdout 'cascade specified twice'
+things show $BX
+stdout '"title":"bulk solo"'
 
 # --- regression: a positional delete works with an open piped stdin and no
 # --body. stdin is never an implicit source, so the bare pipe is ignored and

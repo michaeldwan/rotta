@@ -14,7 +14,7 @@ func setStatus(t *testing.T, conn *sqlite.Conn, id string, status Status) {
 	if isTerminalStatus(status) {
 		p.Message = "test fixture: " + string(status)
 	}
-	_, err := UpdateThing(conn, id, p)
+	_, _, err := UpdateThing(conn, id, p)
 	require.NoError(t, err, "set status %s on %s", status, id)
 }
 
@@ -120,7 +120,7 @@ func TestReadyBlockedByDirectBlocker(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
 	// b blocks a → a not ready, b still ready.
-	_, err := CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err := CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "blocks")
 	got := readyIDs(t, conn)
 	assert.Contains(t, got, b.ID, "got %v, expected b ready and a not", got)
@@ -138,9 +138,9 @@ func TestReadyBlockedTransitively(t *testing.T) {
 	c := mkThing(t, conn, "c")
 	// c blocks b, b blocks a. b is done. c is open. a should still be blocked
 	// transitively via c → b → a.
-	_, err := CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err := CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "c blocks b")
-	_, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "b blocks a")
 	setStatus(t, conn, b.ID, "done")
 
@@ -189,9 +189,9 @@ func TestReadyMutualBlockDeadlockExcludesBoth(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
 	c := mkThing(t, conn, "c")
-	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "a blocks b")
-	_, err = CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err = CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "c blocks a")
 	got := readyIDs(t, conn)
 	assert.NotContains(t, got, a.ID, "a and b should be blocked; got %v", got)
@@ -242,7 +242,7 @@ func TestReadyUnblocksCount(t *testing.T) {
 	d := mkThing(t, conn, "d")
 	// a blocks b, a blocks c, a blocks d. d is done → unblocks(a) = 2.
 	for _, target := range []string{b.ID, c.ID, d.ID} {
-		_, err := CreateEdge(conn, a.ID, target, CreateEdgeParams{Type: "blocks"})
+		_, _, err := CreateEdge(conn, a.ID, target, CreateEdgeParams{Type: "blocks"})
 		require.NoError(t, err, "a blocks %s", target)
 	}
 	setStatus(t, conn, d.ID, "done")
@@ -287,12 +287,16 @@ func TestReadyGroupsBySiblingsByParent(t *testing.T) {
 	g2 := mkThing(t, conn, "g2")
 	link(t, conn, g1.ID, plan.ID, "child_of")
 	link(t, conn, g2.ID, plan.ID, "child_of")
+	// Close the group-parents before wiring their children: the terminal guard
+	// forbids marking a parent done over an open descendant, but the done-parent /
+	// live-child state this test relies on still arises when children land after
+	// the close.
+	setStatus(t, conn, g1.ID, "done")
+	setStatus(t, conn, g2.ID, "done")
 	link(t, conn, a1.ID, g1.ID, "child_of")
 	link(t, conn, a2.ID, g1.ID, "child_of")
 	link(t, conn, b1.ID, g2.ID, "child_of")
 	link(t, conn, b2.ID, g2.ID, "child_of")
-	setStatus(t, conn, g1.ID, "done")
-	setStatus(t, conn, g2.ID, "done")
 
 	got := readyIDs(t, conn, plan.ID)
 	// Expect a1,a2 contiguous (grouped under g1) and b1,b2 contiguous.
@@ -311,6 +315,11 @@ func TestReadyMultiParentGroupingDeterministic(t *testing.T) {
 	_, conn := connForTest(t)
 	p1 := mkThing(t, conn, "p1")
 	p2 := mkThing(t, conn, "p2")
+	// Close the parents before wiring children: the terminal guard forbids marking
+	// a parent done over an open descendant, but the done-parent / live-child state
+	// this test pins still arises when descendants land or sync in after the close.
+	setStatus(t, conn, p1.ID, "done")
+	setStatus(t, conn, p2.ID, "done")
 	shared := mkThing(t, conn, "shared")
 	link(t, conn, shared.ID, p1.ID, "child_of")
 	link(t, conn, shared.ID, p2.ID, "child_of")
@@ -318,8 +327,6 @@ func TestReadyMultiParentGroupingDeterministic(t *testing.T) {
 	sib2 := mkThing(t, conn, "p2-sib")
 	link(t, conn, sib1.ID, p1.ID, "child_of")
 	link(t, conn, sib2.ID, p2.ID, "child_of")
-	setStatus(t, conn, p1.ID, "done")
-	setStatus(t, conn, p2.ID, "done")
 
 	// Compute the expected grouping rather than relying on creation order.
 	winningParent, winningSib := p1.ID, sib1.ID
@@ -341,11 +348,11 @@ func TestReadyDeepTransitiveBlockerChain(t *testing.T) {
 	b := mkThing(t, conn, "b")
 	c := mkThing(t, conn, "c")
 	d := mkThing(t, conn, "d")
-	_, err := CreateEdge(conn, d.ID, c.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err := CreateEdge(conn, d.ID, c.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "d blocks c")
-	_, err = CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err = CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "c blocks b")
-	_, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "b blocks a")
 
 	got := readyIDs(t, conn)
@@ -393,17 +400,50 @@ func TestReadyCommentExcluded(t *testing.T) {
 	assert.NotContains(t, got, plan.ID, "plan with an open child should be excluded; got %v", got)
 }
 
+func TestReadyExcludesTargetWithOpenAddresser(t *testing.T) {
+	// Decision #3: a has-outcome target with an open incoming addresses edge is
+	// already being worked, so it is not pickable. Once the addresser lands
+	// terminal the target returns to the frontier. Mirrors
+	// deriveEffectiveStatus's hasOpenAddresser branch so Go and SQL agree.
+	_, conn := connForTest(t)
+	target := mkThing(t, conn, "target")
+	addresser := mkThing(t, conn, "addresser")
+	// addresser addresses target (target -> addresser via incoming addresses).
+	link(t, conn, addresser.ID, target.ID, "addresses")
+
+	got := readyIDs(t, conn)
+	assert.NotContains(t, got, target.ID, "target with an open addresser must be excluded; got %v", got)
+	assert.Contains(t, got, addresser.ID, "the addresser itself is still pickable; got %v", got)
+
+	setStatus(t, conn, addresser.ID, "done")
+	got = readyIDs(t, conn)
+	assert.Contains(t, got, target.ID, "target returns to ready once the addresser lands; got %v", got)
+}
+
+func TestReadyCanceledAddresserLeavesTargetReady(t *testing.T) {
+	// A canceled addresser is terminal, so it does not suppress readiness.
+	_, conn := connForTest(t)
+	target := mkThing(t, conn, "target")
+	addresser := mkThing(t, conn, "abandoned addresser")
+	link(t, conn, addresser.ID, target.ID, "addresses")
+	setStatus(t, conn, addresser.ID, "canceled")
+
+	got := readyIDs(t, conn)
+	assert.Contains(t, got, target.ID, "a canceled-only addresser leaves the target ready; got %v", got)
+}
+
 func TestReadyOpenQuestionIncluded(t *testing.T) {
 	// A question is real unresolved work (outcome "answer recorded"). Once
 	// planned it appears in ready output.
 	_, conn := connForTest(t)
 	q, err := CreateThing(conn, CreateParams{
-		Type:    ThingTypeWork,
-		Subtype: "question",
-		Title:   "what about Y?",
-		Body:    NewProseLiteral("open question awaiting answer"),
-		Status:  "planned",
-		Outcome: NewProseLiteral("answer recorded"),
+		Type:       ThingTypeWork,
+		Subtype:    "question",
+		Title:      "what about Y?",
+		Body:       NewProseLiteral("open question awaiting answer"),
+		Status:     "planned",
+		Outcome:    NewProseLiteral("answer recorded"),
+		Conditions: NewProseLiteral("answer recorded in a comment"),
 	})
 	require.NoError(t, err, "create question")
 
@@ -417,8 +457,12 @@ func TestReadyDoneParentDoesNotCollapseLiveChild(t *testing.T) {
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "parent")
 	child := mkThing(t, conn, "child")
-	link(t, conn, child.ID, parent.ID, "child_of")
+	// Close the parent before linking the child: the terminal guard forbids
+	// marking a parent done over an open descendant, but the done-parent /
+	// live-child state still arises (e.g. a child added or synced in after the
+	// close), and this test pins that derivation.
 	setStatus(t, conn, parent.ID, "done")
+	link(t, conn, child.ID, parent.ID, "child_of")
 
 	got := readyIDs(t, conn)
 	assert.Contains(t, got, child.ID, "child should be ready; got %v", got)

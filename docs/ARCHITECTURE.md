@@ -209,6 +209,14 @@ follows `thing_id` and `child_of` only, never a comment edge.
 **Gates** are enforced on write: advancing past `observed` requires a non-empty
 `outcome`; a terminal transition (`done`/`canceled`) requires a message. These
 keep outcome-less work out of `ready` and force a reason onto every close.
+Closing a parent also accounts for open `child_of` descendants before mutating:
+an update to `done` fails while any descendant is open, and an update to
+`canceled` fails likewise unless the payload sets the transient `cascade:true`,
+which cancels the eligible open descendants (boundary descendants shared with a
+parent outside the closing subtree are preserved). `cascade:true` is valid only
+for a canceled transition. `delete` follows the same rule: it fails while a live
+`child_of` descendant exists unless `--cascade` (or a per-line `cascade` field)
+opts into tombstoning the eligible descendants.
 
 ---
 

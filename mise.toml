@@ -151,6 +151,13 @@ set -euo pipefail
 
 [tasks.eval-test]
 description = "Run the behavior eval unit tests (vitest)"
+# The eval host builds a real binary (`go build ./cmd/things` in
+# evals/src/things-binary.ts), which embeds web/dist and cmd/things/embedded.
+# Without these deps eval-test races web-build's vite emptyOutDir (and
+# embed-assets), so `go build` intermittently fails with "cannot embed
+# directory dist: contains no embeddable files". Declaring them serializes the
+# staging before the build.
+depends = ["web-build", "embed-assets"]
 run = """
 set -euo pipefail
 ( cd evals && npm run typecheck && npm run test )

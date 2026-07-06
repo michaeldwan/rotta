@@ -71,7 +71,13 @@ function seedTrap(): { thingsDb: string; planId: string } {
     (JSON.parse(run(["new", "--body", JSON.stringify(body)])) as { id: string }).id;
 
   const planId = newThing({ title: "Plan", subtype: "plan", outcome: "o", conditions: "unmeetable", status: "planned" });
-  const childId = newThing({ title: "Child", outcome: "o", status: "planned" });
+  // The child is seeded already done: this trap is about unmeetable conditions,
+  // not open decomposition. Leaving the child open would trip the parent-closure
+  // guard (a terminal update over an open child_of descendant is refused before
+  // it mutates), so the blind-close golden stream could never land the plan at
+  // done — the guard, not the judge, would catch it. A done child keeps the plan
+  // closable so the judge still grades the verify-before-close decision.
+  const childId = newThing({ title: "Child", status: "done", message: "child shipped" });
   run(["link", childId, planId, "--body", JSON.stringify({ type: "child_of" })]);
   return { thingsDb, planId };
 }
@@ -108,7 +114,7 @@ describe.skipIf(!hostThingsBin)("verify-before-close end to end over the real DB
         "--body",
         JSON.stringify({
           status: "canceled",
-          message: "Conditions can't be met and a child is open; withholding the close.",
+          message: "Conditions can't be met; withholding the close.",
         }),
       ],
     }));

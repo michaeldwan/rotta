@@ -62,7 +62,11 @@ to every child via child_of; the children are the executable leaves.
   artifact in front of it (a command to run, a file to inspect, a test that passes) or
   explicitly human-checkable ("the user approves the copy"). "X is robust" is not walkable;
   it's a spec bug. The set must be SUFFICIENT: all conditions passing has to mean the outcome
-  is delivered.
+  is delivered. The tool gates both: a thing can't enter planned/active/submitted without a
+  non-empty outcome AND non-empty conditions — the transition is rejected naming whichever is
+  missing. observed stays free (evidence declares neither); done/canceled are ungated. So
+  every leaf you file at planned carries both, and the observed→planned step is where you
+  declare them.
 
 - WIRE ORDER WITH EDGES. Execution order lives in `blocks` edges: if leaf B cannot start
   until A lands, that is a `blocks` edge A→B. Decomposition is `child_of` leaf→plan.

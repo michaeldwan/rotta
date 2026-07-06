@@ -5,7 +5,7 @@ env CLAUDECODE=
 
 # A planned thing with an outcome is pickable: effective_status `ready`, present
 # in `things ready`.
-things-id A new --body '{"title":"task","body":"a body","type":"work","status":"planned","outcome":"o"}'
+things-id A new --body '{"title":"task","body":"a body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
 things show $A
 stdout '"effective_status":"ready"'
 things ready

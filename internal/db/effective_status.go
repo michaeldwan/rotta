@@ -41,10 +41,11 @@ func isActionable(status Status) bool { return slices.Contains(actionableStatuse
 // beyond the thing's own columns. Each field is computed either from
 // already-loaded edges (single-thing paths) or a bulk SQL pass (list paths).
 type derivation struct {
-	hasOpenBlocker bool // a `blocks` predecessor is not terminal
-	hasOpenChild   bool // a `child_of` child is not terminal — decomposition unfinished
-	containerDone  bool // ≥1 `contributes_to` contributor, all terminal
-	evidenceClosed bool // evidence (no outcome) with ≥1 non-canceled addresser, all done
+	hasOpenBlocker   bool // a `blocks` predecessor is not terminal
+	hasOpenChild     bool // a `child_of` child is not terminal — decomposition unfinished
+	hasOpenAddresser bool // an `addresses` addresser is not terminal — already being worked
+	containerDone    bool // ≥1 `contributes_to` contributor, all terminal
+	evidenceClosed   bool // evidence (no outcome) with ≥1 non-canceled addresser, all done
 }
 
 // Keep ready_things in internal/db/ready.go in sync with the rules below;
@@ -55,8 +56,10 @@ type derivation struct {
 //
 // First match wins:
 //  1. blocked       — actionable AND (a `blocks` predecessor is open OR a
-//     `child_of` child is open). Unfinished decomposition is not pickable;
-//     open questions are the motivating case, not a special case.
+//     `child_of` child is open OR an `addresses` addresser is open). Unfinished
+//     decomposition is not pickable; open questions are the motivating case, not
+//     a special case. An open addresser means the thing is already being worked
+//     by other work, so picking it up invites duplication.
 //  2. done_eligible — actionable container: ≥1 `contributes_to` contributor,
 //     all terminal. The human lands it; closing it never closes contributors.
 //  3. ready         — actionable (planned) with none of the above.
@@ -69,11 +72,13 @@ type derivation struct {
 // addressed.
 //
 // Only direct edges contribute, never transitively: `blocks` for blocked,
-// `child_of` for open-child, `contributes_to` for done_eligible, `addresses`
-// for addressed. relates_to never contributes.
+// `child_of` for open-child, `contributes_to` for done_eligible. `addresses`
+// contributes twice depending on the target: an open addresser blocks an
+// actionable target, and an all-landed addresser set marks evidence addressed.
+// relates_to never contributes.
 func deriveEffectiveStatus(t Thing, d derivation) EffectiveStatus {
 	if isActionable(t.Status) {
-		if d.hasOpenBlocker || d.hasOpenChild {
+		if d.hasOpenBlocker || d.hasOpenChild || d.hasOpenAddresser {
 			return EffectiveStatusBlocked
 		}
 		if d.containerDone {
@@ -117,6 +122,15 @@ func derivationFromEdges(t Thing) derivation {
 			break
 		}
 	}
+	// addresses surfaces on the target under the inverse name `addressed_by`. An
+	// open (non-terminal) addresser means other work is already tackling this
+	// thing; canceled addressers are terminal, so they don't suppress readiness.
+	for _, ref := range in[incomingName(EdgeTypeAddresses)] {
+		if !isTerminalStatus(ref.Status) {
+			d.hasOpenAddresser = true
+			break
+		}
+	}
 	// contributes_to surfaces on the target under the inverse name `contributors`.
 	if contributors := in[incomingName(EdgeTypeContributesTo)]; len(contributors) > 0 {
 		d.containerDone = true
@@ -148,7 +162,8 @@ func derivationFromEdges(t Thing) derivation {
 
 // attachEffectiveStatusBulk populates EffectiveStatus on each thing using a
 // handful of bulk SQL passes over the edge table — one per derivation signal
-// (open blocker, open child, container rollup, evidence closure). Use this when
+// (open blocker, open child, open addresser, container rollup, evidence
+// closure). Use this when
 // callers haven't already loaded incoming edges (e.g. ListThings); single-thing
 // paths use derivationFromEdges instead. The SQL mirrors derivationFromEdges
 // rule-for-rule.
@@ -203,6 +218,20 @@ func attachEffectiveStatusBulk(conn *sqlite.Conn, things []Thing) error {
 		return err
 	}
 
+	// Open `addresses` addresser — already being worked by other work.
+	openAddresser := make(map[string]bool, len(things))
+	addresserQ := `SELECT DISTINCT e.target_id FROM edges_live e
+	      JOIN things_live a ON a.id = e.source_id
+	      WHERE e.type = ` + sqlEnum(EdgeTypeAddresses) + `
+	        AND a.status NOT IN (` + terminalStatusSQL + `)
+	        AND e.target_id IN (` + in + `)`
+	if err := Query(conn, addresserQ, func(stmt *sqlite.Stmt) error {
+		openAddresser[stmt.ColumnText(0)] = true
+		return nil
+	}, args...); err != nil {
+		return err
+	}
+
 	// Evidence closure: ≥1 non-canceled `addresses` addresser, all done.
 	evidenceClosed := make(map[string]bool, len(things))
 	addrQ := `SELECT e.target_id,
@@ -222,9 +251,10 @@ func attachEffectiveStatusBulk(conn *sqlite.Conn, things []Thing) error {
 	for i := range things {
 		id := things[i].ID
 		d := derivation{
-			hasOpenBlocker: blocked[id],
-			hasOpenChild:   openChild[id],
-			containerDone:  containerDone[id],
+			hasOpenBlocker:   blocked[id],
+			hasOpenChild:     openChild[id],
+			hasOpenAddresser: openAddresser[id],
+			containerDone:    containerDone[id],
 			// evidenceClosed is gated on no outcome — only evidence reads as addressed.
 			evidenceClosed: things[i].Outcome == "" && evidenceClosed[id],
 		}

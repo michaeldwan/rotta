@@ -27,7 +27,7 @@ func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 	defer database.Put(conn)
 
-	sel, err := resolveSelector(c.Fields, mutationSets)
+	sel, err := resolveSelector(c.Fields, closureSets)
 	if err != nil {
 		return err
 	}
@@ -56,11 +56,11 @@ func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
-		thing, err := db.UpdateThing(conn, existing.ID, line.UpdateParams)
+		thing, outcome, err := db.UpdateThing(conn, existing.ID, line.UpdateParams)
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
-		return emitProjected(enc, thing, sel, raw)
+		return emitClosureResult(enc, thing, outcome, sel, raw)
 	})
 }
 

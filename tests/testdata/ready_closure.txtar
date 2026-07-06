@@ -10,9 +10,9 @@ env CLAUDECODE=
 
 # Non-container target blocked by a chain: TARGET blocked by A, A blocked by
 # ready B. B is the first actionable prerequisite — outside any child subtree.
-things-id TARGET new --body '{"title":"target","body":"the goal","type":"work","status":"planned","outcome":"o"}'
-things-id A new --body '{"title":"blocker-a","body":"a body","type":"work","status":"planned","outcome":"o"}'
-things-id B new --body '{"title":"blocker-b","body":"b body","type":"work","status":"planned","outcome":"o"}'
+things-id TARGET new --body '{"title":"target","body":"the goal","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id A new --body '{"title":"blocker-a","body":"a body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id B new --body '{"title":"blocker-b","body":"b body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
 things link $A $TARGET --body '{"type":"blocks"}'
 things link $B $A --body '{"type":"blocks"}'
 
@@ -25,10 +25,10 @@ stdout '"title":"blocker-b"'
 # Multi-target union: two independent targets, each blocked by a ready blocker,
 # plus a blocker shared by both. `ready X Y` returns the union of their closure
 # frontiers, with the shared blocker appearing once.
-things-id T1 new --body '{"title":"t1","body":"t1 body","type":"work","status":"planned","outcome":"o"}'
-things-id T2 new --body '{"title":"t2","body":"t2 body","type":"work","status":"planned","outcome":"o"}'
-things-id SHARED new --body '{"title":"shared","body":"shared blocker","type":"work","status":"planned","outcome":"o"}'
-things-id ONLY1 new --body '{"title":"only1","body":"t1 only","type":"work","status":"planned","outcome":"o"}'
+things-id T1 new --body '{"title":"t1","body":"t1 body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id T2 new --body '{"title":"t2","body":"t2 body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id SHARED new --body '{"title":"shared","body":"shared blocker","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id ONLY1 new --body '{"title":"only1","body":"t1 only","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
 things link $SHARED $T1 --body '{"type":"blocks"}'
 things link $SHARED $T2 --body '{"type":"blocks"}'
 things link $ONLY1 $T1 --body '{"type":"blocks"}'

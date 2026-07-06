@@ -22,5 +22,7 @@ type InvalidJSONError = thingserr.InvalidJSONError
 type EdgeNotFoundError = thingserr.EdgeNotFoundError
 type EmptyUpdateError = thingserr.EmptyUpdateError
 type StatusConflictError = thingserr.StatusConflictError
+type OpenDescendantsError = thingserr.OpenDescendantsError
+type ClosureRef = thingserr.ClosureRef
 type RequestTooLargeError = thingserr.RequestTooLargeError
 type InternalError = thingserr.InternalError

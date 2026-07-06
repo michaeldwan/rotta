@@ -61,6 +61,8 @@ type ListReadyParams struct {
 //   - no not-done `blocks` predecessor (transitive), AND
 //   - no open `child_of` child — unfinished decomposition is not pickable;
 //     open questions are the motivating case, not a special case, AND
+//   - no open `addresses` addresser — other work is already tackling it, so
+//     picking it up invites duplicate work, AND
 //   - it is not a done-eligible container (all `contributes_to` contributors
 //     terminal — a human lands those, they aren't work to pick up).
 //
@@ -214,6 +216,16 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		    WHERE e.type = ` + sqlEnum(EdgeTypeChildOf) + `
 		      AND c.status NOT IN (` + terminalStatusSQL + `)
 		  ),
+		  -- Targets with an open (non-terminal) incoming addresses edge: other
+		  -- work is already tackling them, so picking them up invites duplicate
+		  -- work. Canceled addressers are terminal, so they don't suppress.
+		  -- Mirrors derivation.hasOpenAddresser.
+		  open_addressers(id) AS (
+		    SELECT DISTINCT e.target_id FROM edges_live e
+		    JOIN things_live a ON a.id = e.source_id
+		    WHERE e.type = ` + sqlEnum(EdgeTypeAddresses) + `
+		      AND a.status NOT IN (` + terminalStatusSQL + `)
+		  ),
 		  -- Containers whose contributes_to contributors are all terminal:
 		  -- done_eligible (a human lands them), not pickable work. GROUP BY
 		  -- yields a row only for targets with ≥1 contributor, so the HAVING
@@ -227,15 +239,16 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		  ),
 		  -- Things whose own effective_status is 'ready'. Mirrors
 		  -- deriveEffectiveStatus: actionable (planned), with an outcome
-		  -- (evidence is excluded structurally), not blocked, no open child, not
-		  -- a done-eligible container. observed/submitted aren't actionable, so
-		  -- they never qualify.
+		  -- (evidence is excluded structurally), not blocked, no open child, no
+		  -- open addresser, not a done-eligible container. observed/submitted
+		  -- aren't actionable, so they never qualify.
 		  ready_things(id) AS (
 		    SELECT t.id FROM things_live t
 		    WHERE t.status IN (` + actionableStatusSQL + `)
 		      AND COALESCE(t.outcome, '') <> ''
 		      AND t.id NOT IN (SELECT id FROM blocked_things)
 		      AND t.id NOT IN (SELECT id FROM open_children)
+		      AND t.id NOT IN (SELECT id FROM open_addressers)
 		      AND t.id NOT IN (SELECT id FROM done_containers)` + projectPred + `
 		  ),
 		  -- ready_things IS the candidate set: every member is individually

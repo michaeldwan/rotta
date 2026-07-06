@@ -6,7 +6,7 @@
 // Enum value lists are sourced from the db package's exported accessors, so a
 // new status or edge type flows into the schemas without a second edit. The
 // structural and cross-field rules a static schema can express (required
-// fields, enum membership, unknown-key rejection, the outcome gate, record
+// fields, enum membership, unknown-key rejection, the declaration gate, record
 // field/status rules, the terminal-message rule on create) are encoded here and
 // pinned to the real validators by the parity test in this package.
 //
@@ -14,7 +14,7 @@
 // CLI: title control-character scanning beyond the BMP, edge self-loop
 // rejection (value equality across two fields), cycle detection, $ref
 // resolution in apply (stateful/runtime), and every update-path cross-field
-// gate (outcome/terminal-message depend on the merged row state, not the
+// gate (declaration/terminal-message depend on the merged row state, not the
 // payload alone).
 package schema
 
@@ -204,21 +204,22 @@ func reservedPropertyKeys() map[string]any {
 
 // --- shared cross-field clauses (create path) -----------------------------
 
-// outcomeGateClause: a status in the post-observed set requires a non-empty
-// outcome. Mirrors validateOutcomeGate.
-func outcomeGateClause() any {
+// declarationGateClause: a status in the post-observed set requires a non-empty
+// outcome and conditions. Mirrors validateDeclarationGate.
+func declarationGateClause() any {
 	return map[string]any{
 		"if": map[string]any{
 			"properties": map[string]any{
-				"status": map[string]any{"enum": toAny(db.StatusesRequiringOutcome())},
+				"status": map[string]any{"enum": toAny(db.StatusesRequiringDeclaration())},
 			},
 			"required": []any{"status"},
 		},
 		"then": map[string]any{
 			"properties": map[string]any{
-				"outcome": nonEmptyProseFieldSchema(),
+				"outcome":    nonEmptyProseFieldSchema(),
+				"conditions": nonEmptyProseFieldSchema(),
 			},
-			"required": []any{"outcome"},
+			"required": []any{"outcome", "conditions"},
 		},
 	}
 }
@@ -366,7 +367,7 @@ func newCmd() Command {
 		"Payload for `things new`. Creates work only; title is required, type optional and defaults to work. Comments are captured with `things comment`. status defaults to observed.",
 		createInputProps(),
 		[]string{"title"},
-		[]any{outcomeGateClause(), terminalMessageClause()},
+		[]any{declarationGateClause(), terminalMessageClause()},
 	)
 	return Command{
 		Name:        "new",
@@ -446,6 +447,15 @@ func updateInputProps() map[string]any {
 			"additionalProperties": true,
 		},
 		"message": strSchema(),
+		// cascade is a transient operation option, not a stored field. It opts a
+		// canceled transition into closing the target's eligible open child_of
+		// descendants. Valid ONLY for a transition to canceled; rejected for done
+		// and any non-terminal update. The transition-scoped limit depends on the
+		// merged row state, so it's CLI-enforced, not encoded here.
+		"cascade": map[string]any{
+			"type":        "boolean",
+			"description": "Transient (not stored): cancel the target's eligible open child_of descendants. Valid only for a transition to canceled; rejected for done and non-terminal updates.",
+		},
 	}
 }
 
@@ -468,9 +478,17 @@ func updateCmd() Command {
 func deleteCmd() Command {
 	input := rootObject(
 		"https://things.dev/schema/delete/input.json",
-		"Payload for `things delete`. id may be positional instead. No required fields — delete tombstones the thing and the rows it owns (properties, comments, incident edges). Distinct from status:canceled, which stays visible and queryable.",
+		"Payload for `things delete`. id may be positional instead. No required fields — delete tombstones the thing and the rows it owns (properties, comments, incident edges). Fails when the target has open child_of descendants unless cascade opts into tombstoning them; distinct from status:canceled, which stays visible and queryable.",
 		map[string]any{
 			"id": strSchema(),
+			// cascade is a transient operation option, not a stored field. Per-line
+			// fallback for the --cascade flag: it tombstones the target's eligible open
+			// child_of descendants. In bulk --cascade fills only lines that omit
+			// cascade; a line that sets it under --cascade errors.
+			"cascade": map[string]any{
+				"type":        "boolean",
+				"description": "Transient (not stored): tombstone the target's eligible open child_of descendants. Equivalent to the --cascade flag; supplying both for one line is an error.",
+			},
 		},
 		nil,
 		nil,
@@ -545,7 +563,7 @@ func applyCmd() Command {
 		"additionalProperties": false,
 		"properties":           newOpProps,
 		"required":             []any{"op", "title"},
-		"allOf":                []any{outcomeGateClause(), terminalMessageClause()},
+		"allOf":                []any{declarationGateClause(), terminalMessageClause()},
 	}
 
 	updateOpProps := updateInputProps()
@@ -577,6 +595,12 @@ func applyCmd() Command {
 
 	deleteOpProps := map[string]any{
 		"id": strSchema(),
+		// apply delete ops take a per-op cascade only — no invocation-level
+		// --cascade fallback exists inside apply.
+		"cascade": map[string]any{
+			"type":        "boolean",
+			"description": "Transient (not stored): tombstone the target's eligible open child_of descendants. Per-op only; apply has no invocation-level cascade fallback.",
+		},
 	}
 	deleteOpProps["op"] = map[string]any{"const": "delete"}
 	deleteOp := map[string]any{

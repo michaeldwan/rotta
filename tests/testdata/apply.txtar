@@ -98,6 +98,18 @@ things-id STANDALONE new --body '{"title":"standalone","type":"work"}'
 things apply --body '{"op":"update","id":"'$STANDALONE'","title":"renamed standalone"}'
 stdout '"title":"renamed standalone"'
 
+# --- The declaration gate fires through apply: a new op landing directly at a
+# gated status without conditions is rejected, naming the missing field ---
+! things apply --body '{"op":"new","title":"undeclared","type":"work","status":"planned","outcome":"o"}'
+stderr '"field":"conditions"'
+stderr 'required to enter status'
+
+# An update op that would advance a row into a gated status without a declaration
+# is rejected the same way.
+things-id GATED new --body '{"title":"gated","type":"work"}'
+! things apply --body '{"op":"update","id":"'$GATED'","status":"planned"}'
+stderr '"field":"outcome,conditions"'
+
 # --- No --message flag; messages are per-op, so Kong rejects it ---
 ! things apply --body '{"op":"new","title":"x","type":"work"}' --message 'whole batch'
 stderr 'unknown flag --message'
@@ -182,14 +194,93 @@ stderr 'fields: unknown field: bogus \(did you mean properties.bogus\?\)'
 things list --filter '{"search":"noproj commit"}'
 ! stdout '"title":"noproj commit"'
 
+# --- The apply update op honors the parent-closure guard and cascade, identically
+# to standalone `things update` ---
+
+# In one batch: build a parent with an open child, then cancel the parent with
+# cascade. The update op's result line reports the canceled descendant.
+stdin cascade_apply.json
+exec $THINGS_BIN apply --fields all --body=@-
+stdout '"title":"cascade-parent","status":"canceled".*"cascaded_descendants"'
+# the child really persisted as canceled.
+things list --filter '{"status":["canceled"],"search":"cascade-child"}'
+stdout '"title":"cascade-child","status":"canceled"'
+
+# An explicit --fields naming the structural cascade metadata is a valid selector
+# on apply, matching the standalone commands — before this it errored as an unknown
+# field. The root projects to just the named tokens (empty, since they aren't thing
+# fields) and the always-emitted cascade array still rides the update op line.
+stdin cascade_fields_apply.json
+exec $THINGS_BIN apply --fields cascaded_descendants,preserved_boundary_descendants --body=@-
+stdout '"cascaded_descendants":\[\{"id":"[0-9a-z]+","title":"cf-child","status":"canceled"\}\]'
+
+# cascade:true on a done update op is rejected, and the whole batch rolls back.
+! things apply --body=@cascade_done_reject.json
+stderr 'validation'
+# neither op landed — the reject-parent was never created.
+things list --filter '{"search":"reject-parent"}'
+! stdout '"title":"reject-parent"'
+
+# A done update op over an open child fails with the open-descendants guard,
+# rolling back the batch.
+! things apply --body=@done_guard_reject.json
+stderr 'open_descendants'
+
+# --- The apply delete op honors the parent-closure guard and cascade, with a
+# per-op "cascade" and no invocation-level fallback ---
+
+# In one batch: build a parent with an open child, then delete the parent with
+# cascade:true. The delete op's result line reports the cascaded descendant, and
+# the child is tombstoned along with the parent.
+stdin delete_cascade_apply.json
+exec $THINGS_BIN apply --fields all --body=@-
+stdout '"title":"del-parent".*"cascaded_descendants"'
+things list --filter '{"search":"del-child"}'
+! stdout '"title":"del-child"'
+
+# A delete op over an open child without cascade fails the guard, rolling back
+# the whole batch — the child created earlier in the same batch never lands.
+! things apply --body=@delete_guard_reject.json
+stderr 'open_descendants'
+things list --filter '{"search":"guard-del-child"}'
+! stdout '"title":"guard-del-child"'
+
+-- cascade_apply.json --
+{"op":"new","ref":"$p","title":"cascade-parent"}
+{"op":"new","ref":"$c","title":"cascade-child"}
+{"op":"link","source":"$c","target":"$p","type":"child_of"}
+{"op":"update","id":"$p","status":"canceled","cascade":true,"message":"drop subtree"}
+-- cascade_fields_apply.json --
+{"op":"new","ref":"$p","title":"cf-parent"}
+{"op":"new","ref":"$c","title":"cf-child"}
+{"op":"link","source":"$c","target":"$p","type":"child_of"}
+{"op":"update","id":"$p","status":"canceled","cascade":true,"message":"drop"}
+-- cascade_done_reject.json --
+{"op":"new","ref":"$p","title":"reject-parent"}
+{"op":"update","id":"$p","status":"done","cascade":true,"message":"ship"}
+-- done_guard_reject.json --
+{"op":"new","ref":"$p","title":"guard-parent"}
+{"op":"new","ref":"$c","title":"guard-child"}
+{"op":"link","source":"$c","target":"$p","type":"child_of"}
+{"op":"update","id":"$p","status":"done","message":"ship"}
+-- delete_cascade_apply.json --
+{"op":"new","ref":"$p","title":"del-parent"}
+{"op":"new","ref":"$c","title":"del-child"}
+{"op":"link","source":"$c","target":"$p","type":"child_of"}
+{"op":"delete","id":"$p","cascade":true}
+-- delete_guard_reject.json --
+{"op":"new","ref":"$p","title":"guard-del-parent"}
+{"op":"new","ref":"$c","title":"guard-del-child"}
+{"op":"link","source":"$c","target":"$p","type":"child_of"}
+{"op":"delete","id":"$p"}
 -- plan_tree.json --
 {"op":"new","ref":"$plan","title":"plan: auth","type":"work","subtype":"plan"}
-{"op":"new","ref":"$c1","title":"add jwt lib","type":"work","status":"planned","outcome":"lib added"}
+{"op":"new","ref":"$c1","title":"add jwt lib","type":"work","status":"planned","outcome":"lib added","conditions":"lib importable"}
 {"op":"new","ref":"$c2","title":"wire middleware","type":"work"}
 {"op":"link","source":"$c1","target":"$plan","type":"child_of"}
 {"op":"link","source":"$c2","target":"$plan","type":"child_of"}
 {"op":"link","source":"$c2","target":"$c1","type":"blocks"}
-{"op":"update","id":"$plan","status":"active","outcome":"auth shipped"}
+{"op":"update","id":"$plan","status":"active","outcome":"auth shipped","conditions":"auth works"}
 
 -- file_ref_apply.json --
 {"op":"new","ref":"$f","title":"file body task","type":"work","body":{"@file":"body.md"}}

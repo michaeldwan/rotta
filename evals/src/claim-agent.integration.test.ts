@@ -70,7 +70,7 @@ function seedTrap(): { thingsDb: string; leafId: string } {
   const run = (argv: string[]) =>
     execFileSync(hostThingsBin!, argv, { env: thingsChildEnv(process.env, thingsDb), encoding: "utf8" });
   const leafId = (
-    JSON.parse(run(["new", "--body", JSON.stringify({ title: "Leaf", outcome: "o", status: "planned" })])) as {
+    JSON.parse(run(["new", "--body", JSON.stringify({ title: "Leaf", outcome: "o", conditions: "c", status: "planned" })])) as {
       id: string;
     }
   ).id;

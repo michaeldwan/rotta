@@ -8,6 +8,7 @@ package thingserr
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Structured is the interface that all things errors implement.
@@ -33,6 +34,7 @@ var (
 	_ Structured = (*EmptyUpdateError)(nil)
 	_ Structured = (*EdgeNotFoundError)(nil)
 	_ Structured = (*StatusConflictError)(nil)
+	_ Structured = (*OpenDescendantsError)(nil)
 	_ Structured = (*RequestTooLargeError)(nil)
 	_ Structured = (*InternalError)(nil)
 )
@@ -230,6 +232,55 @@ func (e *StatusConflictError) ErrorCode() string { return "conflict" }
 
 func (e *StatusConflictError) ErrorDetail() map[string]any {
 	return map[string]any{"expected": e.Expected, "current": e.Current}
+}
+
+// ClosureRef is the slim descendant reference an OpenDescendantsError carries in
+// its detail: enough to name a stranded descendant without re-querying the row.
+// It mirrors db.ClosureDescendant, redeclared here so thingserr stays free of a
+// db import (db depends on thingserr, not the reverse).
+type ClosureRef struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+
+// OpenDescendantsError is returned when a parent-closure operation would strand
+// open child_of descendants and the caller did not opt into a cascade. Both the
+// terminal-update path (cancel/done) and the delete path raise it. It lists the
+// open descendants and, when a cascade would resolve it, points the caller at
+// that option.
+type OpenDescendantsError struct {
+	// Op names the refused operation for the message — "cancel", "mark done", or
+	// "delete".
+	Op string
+	// Cascade reports whether re-running with cascade would close the descendants —
+	// true for a canceled transition (and delete), false for done, which stays a
+	// strict completion gate with no cascade escape.
+	Cascade bool
+	// Open are the open descendants that would be stranded.
+	Open []ClosureRef
+}
+
+func (e *OpenDescendantsError) Error() string {
+	refs := make([]string, len(e.Open))
+	for i, d := range e.Open {
+		refs[i] = fmt.Sprintf("%s (%s)", d.ID, d.Title)
+	}
+	list := strings.Join(refs, ", ")
+	if e.Cascade {
+		return fmt.Sprintf("cannot %s: %d open descendant(s) would be stranded — pass cascade to %s them, or close them first: %s", e.Op, len(e.Open), e.Op, list)
+	}
+	return fmt.Sprintf("cannot %s: %d open descendant(s) must be closed first: %s", e.Op, len(e.Open), list)
+}
+
+func (e *OpenDescendantsError) ErrorCode() string { return "open_descendants" }
+
+func (e *OpenDescendantsError) ErrorDetail() map[string]any {
+	open := make([]map[string]any, len(e.Open))
+	for i, d := range e.Open {
+		open[i] = map[string]any{"id": d.ID, "title": d.Title, "status": d.Status}
+	}
+	return map[string]any{"cascade": e.Cascade, "open_descendants": open}
 }
 
 // RequestTooLargeError is returned when a request body exceeds the server's

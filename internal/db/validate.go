@@ -32,31 +32,45 @@ var validStatusesMsg = oxfordOr(enumStrings(validStatuses))
 // ported to the new enum).
 var liveStatuses = []Status{StatusObserved, StatusPlanned, StatusActive, StatusSubmitted}
 
-// statusesRequiringOutcome are the post-`observed` states. A thing may not
-// enter any of them without a non-empty outcome: outcome is the planned-gate's
-// payload, generalized to every advanced status so an agent can't slip
-// outcome-less work into `ready` by jumping observed → active directly. Recorded
-// as a design call on the status-progression ticket (gate scope: planned +
-// active + submitted, not planned-only).
-var statusesRequiringOutcome = []Status{StatusPlanned, StatusActive, StatusSubmitted}
+// statusesRequiringDeclaration are the post-`observed` states. A thing may not
+// enter any of them without BOTH a non-empty outcome and non-empty conditions:
+// the outcome states the goal, the conditions state how it's verified — together
+// they're the declaration that separates committed work from a bare noticing.
+// Generalized to every advanced status so an agent can't slip an undeclared row
+// into `ready` by jumping observed → active directly. Recorded as a design call
+// on the status-progression ticket (gate scope: planned + active + submitted,
+// not planned-only).
+var statusesRequiringDeclaration = []Status{StatusPlanned, StatusActive, StatusSubmitted}
 
-func requiresOutcome(status Status) bool {
-	return slices.Contains(statusesRequiringOutcome, status)
+func requiresDeclaration(status Status) bool {
+	return slices.Contains(statusesRequiringDeclaration, status)
 }
 
-// validateOutcomeGate enforces "outcome required to advance past observed": a
-// thing may not rest in a post-observed status without a non-empty outcome.
-// Shared by the create and update paths so the gate can't drift between them —
-// the same reason validateTerminalMessage is a shared helper. Whitespace-only
-// outcomes count as empty.
-func validateOutcomeGate(status Status, outcome string) error {
-	if requiresOutcome(status) && strings.TrimSpace(outcome) == "" {
-		return &ValidationError{
-			Field:   "outcome",
-			Message: fmt.Sprintf("required to enter status %q", status),
-		}
+// validateDeclarationGate enforces "outcome and conditions required to advance
+// past observed": a thing may not rest in a post-observed status without both a
+// non-empty outcome and non-empty conditions. The error names whichever
+// field(s) are missing (outcome, conditions, or both). Shared by the create and
+// update paths so the gate can't drift between them — the same reason
+// validateTerminalMessage is a shared helper. Whitespace-only values count as
+// empty.
+func validateDeclarationGate(status Status, outcome, conditions string) error {
+	if !requiresDeclaration(status) {
+		return nil
 	}
-	return nil
+	var missing []string
+	if strings.TrimSpace(outcome) == "" {
+		missing = append(missing, "outcome")
+	}
+	if strings.TrimSpace(conditions) == "" {
+		missing = append(missing, "conditions")
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return &ValidationError{
+		Field:   strings.Join(missing, ","),
+		Message: fmt.Sprintf("required to enter status %q", status),
+	}
 }
 
 // terminalStatuses require a message on the operation landing the thing
@@ -84,6 +98,23 @@ func validateTerminalMessage(status Status, message string) error {
 		Field:   "message",
 		Message: fmt.Sprintf("required for terminal status %q", status),
 	}
+}
+
+// validateCascade enforces that the transient cascade option is valid only for a
+// transition to canceled. cascade cancels a target's eligible open descendants;
+// done is a strict completion gate with no cascade escape, and a non-terminal
+// update has nothing to cascade. A false cascade is always fine.
+func validateCascade(cascade bool, status *Status) error {
+	if !cascade {
+		return nil
+	}
+	if status == nil || *status != StatusCanceled {
+		return &ValidationError{
+			Field:   "cascade",
+			Message: "valid only for a transition to canceled",
+		}
+	}
+	return nil
 }
 
 func validateStatus(s Status) error {

@@ -3,7 +3,7 @@ env AI_AGENT=
 env CLAUDECODE=
 
 # A planned task with an outcome and no blockers is "ready".
-things-id READY new --body '{"title":"ready task","body":"do the thing","type":"work","status":"planned","outcome":"do the thing"}'
+things-id READY new --body '{"title":"ready task","body":"do the thing","type":"work","status":"planned","outcome":"do the thing","conditions":"verified"}'
 things show $READY
 stdout '"effective_status":"ready"'
 
@@ -20,16 +20,29 @@ things show $OBSERVED2
 stdout '"effective_status":"observed"'
 
 # A planned task with an open `blocks` predecessor is "blocked".
-things-id BLOCKER new --body '{"title":"blocker","body":"x","type":"work","status":"planned","outcome":"o"}'
-things-id BLOCKED new --body '{"title":"blocked","body":"x","type":"work","status":"planned","outcome":"o"}'
+things-id BLOCKER new --body '{"title":"blocker","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id BLOCKED new --body '{"title":"blocked","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
 things show $BLOCKED
 stdout '"effective_status":"blocked"'
 
-# `addresses` and `relates_to` edges do NOT block.
-things-id ISSUE new --body '{"title":"issue","body":"x","type":"work","status":"planned","outcome":"o"}'
-things-id PLAN new --body '{"title":"plan","body":"x","type":"work","status":"planned","outcome":"o"}'
+# An open incoming `addresses` edge suppresses readiness: the target is already
+# being worked, so a has-outcome target derives "blocked", not "ready".
+things-id ISSUE new --body '{"title":"issue","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id PLAN new --body '{"title":"plan","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
 things link $PLAN $ISSUE --body '{"type":"addresses"}'
+things show $ISSUE
+stdout '"effective_status":"blocked"'
+
+# `relates_to` is tangential and does NOT block.
+things-id REL new --body '{"title":"rel","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id RELATED new --body '{"title":"related","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things link $RELATED $REL --body '{"type":"relates_to"}'
+things show $REL
+stdout '"effective_status":"ready"'
+
+# Once the addresser lands, the has-outcome target returns to "ready".
+things update $PLAN --body '{"status":"done"}' --message 'shipped'
 things show $ISSUE
 stdout '"effective_status":"ready"'
 
@@ -39,7 +52,7 @@ things show $READY
 stdout '"effective_status":"done"'
 
 # submitted mirrors status (not derived to anything else).
-things-id V new --body '{"title":"v","body":"x","type":"work","status":"planned","outcome":"o"}'
+things-id V new --body '{"title":"v","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
 things update $V --body '{"status":"submitted"}'
 things show $V
 stdout '"effective_status":"submitted"'
@@ -58,8 +71,8 @@ stdout '"effective_status":"ready"'
 
 # A parent with an open child is blocked (decomposition unfinished); it flips to
 # ready once the child lands.
-things-id PARENT new --body '{"title":"parent","body":"x","type":"work","status":"planned","outcome":"o"}'
-things-id CHILD new --body '{"title":"child","body":"x","type":"work","status":"planned","outcome":"o"}'
+things-id PARENT new --body '{"title":"parent","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id CHILD new --body '{"title":"child","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
 things link $CHILD $PARENT --body '{"type":"child_of"}'
 things show $PARENT --fields effective_status
 stdout '"effective_status":"blocked"'
@@ -70,7 +83,7 @@ stdout '"effective_status":"ready"'
 # Evidence (outcome-less work) sits at observed and flips to addressed when all
 # of its addressing work lands done.
 things-id EVIDENCE new --body '{"title":"a complaint","body":"this hurts","type":"work"}'
-things-id FIX new --body '{"title":"the fix","body":"x","type":"work","status":"planned","outcome":"o"}'
+things-id FIX new --body '{"title":"the fix","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
 things link $FIX $EVIDENCE --body '{"type":"addresses"}'
 things show $EVIDENCE --fields effective_status
 stdout '"effective_status":"observed"'
@@ -80,9 +93,9 @@ stdout '"effective_status":"addressed"'
 
 # A container with contributes_to contributors rolls up to done_eligible only
 # once every contributor is terminal; landing it never touches the contributors.
-things-id MILESTONE new --body '{"title":"milestone","body":"x","type":"work","status":"planned","outcome":"o"}'
-things-id CONTRIB1 new --body '{"title":"contrib1","body":"x","type":"work","status":"planned","outcome":"o"}'
-things-id CONTRIB2 new --body '{"title":"contrib2","body":"x","type":"work","status":"planned","outcome":"o"}'
+things-id MILESTONE new --body '{"title":"milestone","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id CONTRIB1 new --body '{"title":"contrib1","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id CONTRIB2 new --body '{"title":"contrib2","body":"x","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
 things link $CONTRIB1 $MILESTONE --body '{"type":"contributes_to"}'
 things link $CONTRIB2 $MILESTONE --body '{"type":"contributes_to"}'
 # Both contributors open → the container is plain ready.

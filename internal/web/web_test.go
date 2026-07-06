@@ -50,7 +50,7 @@ func linkChildOf(t *testing.T, database *db.DB, childID, parentID string) {
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
 	defer database.Put(conn)
-	_, err = db.CreateEdge(conn, childID, parentID, db.CreateEdgeParams{Type: "child_of"})
+	_, _, err = db.CreateEdge(conn, childID, parentID, db.CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 }
 
@@ -98,14 +98,15 @@ func postStatus(t *testing.T, srv *Server, id string, body string) *httptest.Res
 	return rec
 }
 
-// planned creates a thing already advanced to "planned" (with the outcome the
-// gate requires), so a status write has a non-observed `from` to guard on.
+// planned creates a thing already advanced to "planned" (with the outcome and
+// conditions the gate requires), so a status write has a non-observed `from` to
+// guard on.
 func planned(t *testing.T, database *db.DB, title string) db.Thing {
 	t.Helper()
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
 	defer database.Put(conn)
-	thing, err := db.CreateThing(conn, db.CreateParams{Title: title, Status: "planned", Outcome: db.NewProseLiteral("land it")})
+	thing, err := db.CreateThing(conn, db.CreateParams{Title: title, Status: "planned", Outcome: db.NewProseLiteral("land it"), Conditions: db.NewProseLiteral("verified")})
 	require.NoError(t, err)
 	return thing
 }
@@ -182,6 +183,32 @@ func TestStatusWriteTerminalNeedsMessage(t *testing.T) {
 	var got db.Thing
 	require.NoError(t, json.Unmarshal(ok.Body.Bytes(), &got))
 	assert.Equal(t, db.Status("done"), got.Status)
+}
+
+func TestStatusWriteOpenDescendantsIs409(t *testing.T) {
+	srv, database := newTestServer(t)
+	parent := planned(t, database, "parent with live work")
+	child := planned(t, database, "open child")
+	linkChildOf(t, database, child.ID, parent.ID)
+
+	// Closing the parent to a terminal status while an open child_of descendant
+	// remains hits the parent-closure guard. The dashboard has no cascade escape,
+	// so the guard surfaces as a 409 (open_descendants), not a 500.
+	rec := postStatus(t, srv, parent.ID, `{"status":"done","from":"planned","message":"done?"}`)
+
+	require.Equal(t, http.StatusConflict, rec.Code)
+	var body struct {
+		Code string `json:"code"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, "open_descendants", body.Code)
+
+	// The guard refuses before mutating: the parent still holds its status.
+	getRec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/things/"+parent.ID, nil))
+	var after db.Thing
+	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &after))
+	assert.Equal(t, db.Status("planned"), after.Status, "a 409 leaves the parent unchanged")
 }
 
 // errorCode posts a status write and asserts it failed with the given HTTP
@@ -509,7 +536,7 @@ func TestSearchScopeMatchesVisibleForestClosure(t *testing.T) {
 		Scopes: []string{"project:beta"},
 	})
 	require.NoError(t, err)
-	_, err = db.CreateEdge(conn, child.ID, alphaRoot.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
+	_, _, err = db.CreateEdge(conn, child.ID, alphaRoot.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
 	require.NoError(t, err)
 	outsideRoot, err := db.CreateThing(conn, db.CreateParams{
 		Title:  "visible child needle outside",
@@ -604,8 +631,9 @@ func TestForestActiveCarriesClaimant(t *testing.T) {
 		require.NoError(t, err)
 		defer database.Put(conn)
 		outcome := db.NewProseLiteral("ship it")
+		conditions := db.NewProseLiteral("verified")
 		status := db.StatusActive
-		_, err = db.UpdateThing(conn, active.ID, db.UpdateParams{Outcome: &outcome, Status: &status})
+		_, _, err = db.UpdateThing(conn, active.ID, db.UpdateParams{Outcome: &outcome, Conditions: &conditions, Status: &status})
 		require.NoError(t, err)
 	}()
 
@@ -653,7 +681,7 @@ func TestThingByIDComposedDetail(t *testing.T) {
 		require.NoError(t, err)
 		child, err := db.CreateThing(conn, db.CreateParams{Title: "the leaf"})
 		require.NoError(t, err)
-		_, err = db.CreateEdge(conn, child.ID, parent.ID, db.CreateEdgeParams{Type: "child_of"})
+		_, _, err = db.CreateEdge(conn, child.ID, parent.ID, db.CreateEdgeParams{Type: "child_of"})
 		require.NoError(t, err)
 		_, err = db.CreateComment(conn, db.CreateCommentParams{Body: "a note on the leaf"}, []string{child.ID})
 		require.NoError(t, err)

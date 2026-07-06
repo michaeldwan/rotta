@@ -25,28 +25,30 @@ func tombstoned(t *testing.T, conn *sqlite.Conn, query string, args ...any) bool
 func TestDeleteThingCascade(t *testing.T) {
 	_, conn := connForTest(t)
 
-	// A thing owning a property and a comment, a child pointing at it, and a
+	// A thing owning a property and a comment, a blocker pointing at it, and a
 	// peer it points at — so it is the target of one edge and the source of
-	// another.
+	// another. The incident edges are `blocks`, not `child_of`: a live child_of
+	// descendant would trip the parent-closure guard, which TestDeleteGuard* cover
+	// separately; this test is about owned-row and incident-edge tombstoning.
 	thing, err := CreateThing(conn, CreateParams{
 		Type:       ThingTypeWork,
 		Title:      "delete me",
 		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"sync"`)},
 	})
 	require.NoError(t, err)
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child"})
+	blocker, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "blocker"})
 	require.NoError(t, err)
 	peer, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "peer"})
 	require.NoError(t, err)
 
-	_, err = CreateEdge(conn, child.ID, thing.ID, CreateEdgeParams{Type: "child_of"})
+	_, _, err = CreateEdge(conn, blocker.ID, thing.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
-	_, err = CreateEdge(conn, thing.ID, peer.ID, CreateEdgeParams{Type: "blocks"})
+	_, _, err = CreateEdge(conn, thing.ID, peer.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 	_, err = CreateComment(conn, CreateCommentParams{Body: "a note"}, []string{thing.ID})
 	require.NoError(t, err)
 
-	deleted, err := DeleteThing(conn, thing.ID)
+	deleted, _, err := DeleteThing(conn, thing.ID, false)
 	require.NoError(t, err)
 	assert.Equal(t, thing.ID, deleted.ID, "returns the pre-deletion snapshot")
 
@@ -57,15 +59,15 @@ func TestDeleteThingCascade(t *testing.T) {
 		"property tombstoned")
 	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM comments WHERE thing_id = ?", thing.ID),
 		"comment tombstoned")
-	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM edges WHERE source_id = ? AND target_id = ?", child.ID, thing.ID),
+	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM edges WHERE source_id = ? AND target_id = ?", blocker.ID, thing.ID),
 		"incoming edge tombstoned (thing is target)")
 	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM edges WHERE source_id = ? AND target_id = ?", thing.ID, peer.ID),
 		"outgoing edge tombstoned (thing is source)")
 
-	// Child things are NOT touched — they depend on the thing through edges, not
+	// Linked things are NOT touched — they depend on the thing through edges, not
 	// ownership.
-	assert.False(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", child.ID),
-		"child thing untouched")
+	assert.False(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", blocker.ID),
+		"blocker thing untouched")
 	assert.False(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", peer.ID),
 		"peer thing untouched")
 }
@@ -86,7 +88,7 @@ func TestDeleteThingIsAtomic(t *testing.T) {
 	// must roll all of it back.
 	require.NoError(t, Exec(conn, "DROP TABLE comments"))
 
-	_, err = DeleteThing(conn, thing.ID)
+	_, _, err = DeleteThing(conn, thing.ID, false)
 	require.Error(t, err, "delete must fail when the comments step errors")
 
 	assert.False(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", thing.ID),
@@ -98,7 +100,7 @@ func TestDeleteThingIsAtomic(t *testing.T) {
 func TestDeleteThingNotFound(t *testing.T) {
 	_, conn := connForTest(t)
 
-	_, err := DeleteThing(conn, "nonexistent")
+	_, _, err := DeleteThing(conn, "nonexistent", false)
 	require.Error(t, err)
 	var nf *NotFoundError
 	assert.ErrorAs(t, err, &nf, "missing thing is a NotFoundError")
@@ -109,11 +111,11 @@ func TestDeleteThingAlreadyDeleted(t *testing.T) {
 
 	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "twice"})
 	require.NoError(t, err)
-	_, err = DeleteThing(conn, thing.ID)
+	_, _, err = DeleteThing(conn, thing.ID, false)
 	require.NoError(t, err)
 
 	// A second delete sees no live row — already tombstoned reads as not found.
-	_, err = DeleteThing(conn, thing.ID)
+	_, _, err = DeleteThing(conn, thing.ID, false)
 	require.Error(t, err)
 	var nf *NotFoundError
 	assert.ErrorAs(t, err, &nf, "re-deleting a tombstoned thing is a NotFoundError")

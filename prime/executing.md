@@ -100,7 +100,11 @@ Repeat until `things ready <id>...` returns no leaves:
 4. **CLOSE + COMMIT** — `things update <id> --body '{"status":"done","message":"<the walk>"}'`
    (terminal status requires a message: the acceptance walk IS the done message), then
    commit the diff with the leaf id in the message subject. In a multi-leaf fan-out
-   this is the per-leaf checkpoint commit.
+   this is the per-leaf checkpoint commit. If the leaf you're closing was the last
+   non-canceled addresser of an observation, that observation auto-closes to done in the
+   same transaction and the update output reports it under a `cascaded` array
+   (`{id, status:"done", reason:"addressed by <id>"}`) — no separate close needed; note it
+   in the run summary.
 
 Re-query `ready` and continue.
 

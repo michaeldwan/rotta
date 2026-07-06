@@ -31,11 +31,11 @@ func (c *LinkCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 	return runEdgeStream(ctx, database, c.Source, c.Target, &c.Payload, "link",
 		func(conn *sqlite.Conn, enc *json.Encoder, sourceID, targetID string, line linkLine, raw []byte) bool {
-			edge, err := db.CreateEdge(conn, sourceID, targetID, line.CreateEdgeParams)
+			edge, cascaded, err := db.CreateEdge(conn, sourceID, targetID, line.CreateEdgeParams)
 			if err != nil {
 				return writeLineError(enc, err, raw)
 			}
-			return emitProjected(enc, edge, sel, raw)
+			return emitEdgeCascade(enc, edge, cascaded, sel, raw)
 		})
 }
 

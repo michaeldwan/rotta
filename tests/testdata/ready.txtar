@@ -4,10 +4,10 @@ env CLAUDECODE=
 
 # Build a plan with three children. All are planned with an outcome so they're
 # actionable (ready); observed things never surface.
-things-id PLAN new --body '{"title":"plan","body":"plan body","type":"work","status":"planned","outcome":"o"}'
-things-id A new --body '{"title":"first","body":"a body","type":"work","status":"planned","outcome":"o"}'
-things-id B new --body '{"title":"second","body":"b body","type":"work","status":"planned","outcome":"o"}'
-things-id C new --body '{"title":"third","body":"c body","type":"work","status":"planned","outcome":"o"}'
+things-id PLAN new --body '{"title":"plan","body":"plan body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id A new --body '{"title":"first","body":"a body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id B new --body '{"title":"second","body":"b body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id C new --body '{"title":"third","body":"c body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
 
 things link $A $PLAN --body '{"type":"child_of"}'
 things link $B $PLAN --body '{"type":"child_of"}'
@@ -46,7 +46,7 @@ stdout '"title":"second"'
 # Set b active → b is in-flight, not pickable, so it drops out of ready. Give b a
 # planned child and that child surfaces as the frontier instead.
 things update $B --body '{"status":"active"}'
-things-id D new --body '{"title":"under-active","body":"d body","type":"work","status":"planned","outcome":"o"}'
+things-id D new --body '{"title":"under-active","body":"d body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
 things link $D $B --body '{"type":"child_of"}'
 things ready $PLAN
 ! stdout '"title":"second"'
@@ -55,9 +55,11 @@ stdout '"title":"under-active"'
 # Finish the leaves → PLAN has no open child, so it is itself ready. Under the
 # completion-closure model the target is a closure member, so `ready $PLAN`
 # surfaces PLAN itself (the target that is now ready with no open prerequisites).
+# D (under B) closes before B: the parent-closure guard refuses to land B done
+# while its child_of descendant is still open.
 things update $A --body '{"status":"done"}' --message 'a done'
-things update $B --body '{"status":"done"}' --message 'b done'
 things update $D --body '{"status":"done"}' --message 'd done'
+things update $B --body '{"status":"done"}' --message 'b done'
 things ready $PLAN
 stdout '"title":"plan"'
 

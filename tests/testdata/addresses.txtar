@@ -20,7 +20,7 @@ stdout '"incoming":\{"addressed_by":\['
 ! stdout '"incoming":\{"addresses"'
 
 # submitted is the acceptance step between active and done.
-things-id T new --body '{"title":"t","type":"work","status":"planned","outcome":"o"}'
+things-id T new --body '{"title":"t","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
 things update $T --body '{"status":"active"}'
 things update $T --body '{"status":"submitted"}'
 stdout '"status":"submitted"'
@@ -28,7 +28,7 @@ things update $T --body '{"status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
 # Create directly at submitted also works (outcome required past observed).
-things new --body '{"title":"v","type":"work","status":"submitted","outcome":"o"}'
+things new --body '{"title":"v","type":"work","status":"submitted","outcome":"o","conditions":"verified"}'
 stdout '"status":"submitted"'
 
 # Unlink removes the addresses edge.

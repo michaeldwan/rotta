@@ -14,9 +14,9 @@ func AllStatuses() []Status { return append([]Status(nil), validStatuses...) }
 // LiveStatuses returns the non-terminal status subset.
 func LiveStatuses() []string { return enumStrings(liveStatuses) }
 
-// StatusesRequiringOutcome returns the post-observed statuses gated on a
-// non-empty outcome (the planned-gate, generalized).
-func StatusesRequiringOutcome() []string { return enumStrings(statusesRequiringOutcome) }
+// StatusesRequiringDeclaration returns the post-observed statuses gated on a
+// non-empty outcome and conditions (the planned-gate, generalized).
+func StatusesRequiringDeclaration() []string { return enumStrings(statusesRequiringDeclaration) }
 
 // TerminalStatuses returns the statuses that require a message to land.
 func TerminalStatuses() []string { return enumStrings(terminalStatuses) }

@@ -49,7 +49,7 @@ func TestProseFileRefsCreateAndUpdateStoredContents(t *testing.T) {
 	var update updateLine
 	require.NoError(t, strictDecode([]byte(`{"body":{"@file":"`+updateBodyPath+`"},"outcome":{"@file":"`+updateOutcomePath+`"},"conditions":{"@file":"`+updateConditionsPath+`"}}`), &update))
 	require.NoError(t, db.ResolveUpdateProse(&update.UpdateParams))
-	updated, err := db.UpdateThing(conn, created.ID, update.UpdateParams)
+	updated, _, err := db.UpdateThing(conn, created.ID, update.UpdateParams)
 	require.NoError(t, err)
 	assert.Equal(t, "updated body\nwith two lines\n", updated.Body)
 	assert.Equal(t, "updated outcome\n", updated.Outcome)
@@ -93,7 +93,7 @@ func TestProseFileRefRawContentRoundTripsThroughDB(t *testing.T) {
 	var update updateLine
 	require.NoError(t, strictDecode([]byte(`{"body":{"@file":"`+updatePath+`"}}`), &update))
 	require.NoError(t, db.ResolveUpdateProse(&update.UpdateParams))
-	_, err = db.UpdateThing(conn, created.ID, update.UpdateParams)
+	_, _, err = db.UpdateThing(conn, created.ID, update.UpdateParams)
 	require.NoError(t, err)
 	gotUpdated, err := db.GetThing(conn, created.ID)
 	require.NoError(t, err)
@@ -162,7 +162,7 @@ func TestProseLiteralStringsAndUpdateOmitNil(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, strictDecode(updateRaw, &updateLine))
 	require.NoError(t, db.ResolveUpdateProse(&updateLine.UpdateParams))
-	_, err = db.UpdateThing(conn, created.ID, updateLine.UpdateParams)
+	_, _, err = db.UpdateThing(conn, created.ID, updateLine.UpdateParams)
 	require.NoError(t, err)
 	got, err = db.GetThing(conn, created.ID)
 	require.NoError(t, err)
@@ -176,7 +176,7 @@ func TestProseLiteralStringsAndUpdateOmitNil(t *testing.T) {
 	assert.Nil(t, update.Conditions)
 }
 
-func TestProseFileRefOutcomeGateUsesResolvedContents(t *testing.T) {
+func TestProseFileRefDeclarationGateUsesResolvedContents(t *testing.T) {
 	conn := testConn(t)
 	dir := t.TempDir()
 	outcomePath := writeTestFile(t, dir, "outcome.md", "   \n")
@@ -195,7 +195,7 @@ func TestProseFileRefOutcomeGateUsesResolvedContents(t *testing.T) {
 	require.NoError(t, strictDecode([]byte(`{"status":"planned","outcome":{"@file":"`+outcomePath+`"}}`), &update))
 	require.NoError(t, db.ResolveUpdateProse(&update.UpdateParams))
 	update.Status = &status
-	_, err = db.UpdateThing(conn, thing.ID, update.UpdateParams)
+	_, _, err = db.UpdateThing(conn, thing.ID, update.UpdateParams)
 	require.Error(t, err)
 	assert.Equal(t, "validation", thingserr.AsStructured(err).ErrorCode())
 }
@@ -215,7 +215,7 @@ func TestProseFileRefUnresolvedAtStorageIsInternalError(t *testing.T) {
 	require.NoError(t, err)
 	var update updateLine
 	require.NoError(t, strictDecode([]byte(`{"body":{"@file":"body.md"}}`), &update))
-	_, err = db.UpdateThing(conn, thing.ID, update.UpdateParams) // skip resolve
+	_, _, err = db.UpdateThing(conn, thing.ID, update.UpdateParams) // skip resolve
 	require.Error(t, err)
 	assert.Equal(t, "internal", thingserr.AsStructured(err).ErrorCode())
 }

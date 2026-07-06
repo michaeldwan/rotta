@@ -93,7 +93,7 @@ things tree $PLAN
 # unfinished blocks predecessor shows effective_status "blocked" in the default
 # tree (the root stays observed).
 things-id P2 new --body '{"title":"p2","type":"work"}'
-things-id BLOCKED new --body '{"title":"blocked-child","type":"work","status":"planned","outcome":"done when x"}'
+things-id BLOCKED new --body '{"title":"blocked-child","type":"work","status":"planned","outcome":"done when x","conditions":"verified"}'
 things-id BLOCKER new --body '{"title":"blocker","type":"work"}'
 things link $BLOCKED $P2 --body '{"type":"child_of"}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
