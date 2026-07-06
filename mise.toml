@@ -197,9 +197,10 @@ depends = ["web-build", "embed-assets"]
 run = "go build -o ~/bin/things ./cmd/things"
 
 [tasks.eval]
-description = "Run the pi-driven `things` eval suite on vitest-evals (creds-gated; skips real runs without CLOUDFLARE_* auth). NEVER part of test/CI. Writes a report to evals/eval-results/latest.json."
+description = "Run the pi-driven `things` eval suite on vitest-evals (creds-gated; skips real runs without CLOUDFLARE_* auth). NEVER part of test/CI. Writes a report to evals/eval-results/latest.json. Pass a name to run one eval: `mise run eval planning`."
 dir = "evals"
-run = "npm run eval"
+usage = 'arg "<filter>" default="" help="Name to run one eval, e.g. `planning`"'
+run = 'npm run eval -- "$usage_filter"'
 
 [tasks.eval-report]
 description = "Serve the report UI for the last `mise run eval` (transcripts, judge scores, tool calls). Prints a localhost URL."
