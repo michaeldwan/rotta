@@ -1,7 +1,34 @@
 import { createResource, createSignal, createEffect, onCleanup, Show, Switch, Match, For, batch } from "solid-js";
 import { fetchMeta, writeStatus } from "../api";
-import { isTerminal, reactionOf, asConflict, type WriteError } from "../status";
+import { isTerminal, reactionOf, asConflict, type WriteError, type Effect } from "../status";
 import styles from "./StatusControl.module.css";
+
+// effectRecord narrows an effect's untyped record to the id/title shape every
+// effect carries (cascaded_descendant, preserved_boundary: db.ClosureDescendant;
+// resolved_evidence: id/status only, no title — see db.resolvedEvidenceRef).
+function effectRecord(effect: Effect): { id?: string; title?: string } {
+  return (effect.record ?? {}) as { id?: string; title?: string };
+}
+
+// effectLabel renders one cascade effect as a short line: the closed thing's
+// title when it has one, else its bare id.
+export function effectLabel(effect: Effect): string {
+  const { id = "", title } = effectRecord(effect);
+  return title ? `${title} (${id})` : id;
+}
+
+// EffectsList renders what else closed as a cascade of this write (e.g. a
+// cancel closing open child_of descendants). Renders nothing when there are no
+// effects — a write that triggers no cascade leaves the control unchanged.
+export function EffectsList(props: { effects: Effect[] }) {
+  return (
+    <Show when={props.effects.length > 0}>
+      <ul class={styles.effects}>
+        <For each={props.effects}>{(effect) => <li class={styles.effectItem}>closed {effectLabel(effect)}</li>}</For>
+      </ul>
+    </Show>
+  );
+}
 
 interface StatusControlProps {
   // current is the observed status the compare-and-swap guards on (sent as `from`).
@@ -30,6 +57,10 @@ export function StatusControl(props: StatusControlProps) {
   // transient is the one failure notice on screen — a 409 conflict or a gate
   // error — cleared before each new attempt.
   const [transient, setTransient] = createSignal<WriteError | null>(null);
+  // effects is the cascade a successful write reported (e.g. a cancel closing
+  // open child_of descendants) — cleared before each new attempt, same as
+  // transient.
+  const [effects, setEffects] = createSignal<Effect[]>([]);
   // draft holds a chosen terminal target while its required message is collected;
   // the inline message field shows while it's set.
   const [draft, setDraft] = createSignal<string | null>(null);
@@ -67,20 +98,22 @@ export function StatusControl(props: StatusControlProps) {
     const from = props.current;
     batch(() => {
       setTransient(null);
+      setEffects([]);
       setPending(target);
     });
-    let result: { ok: true } | { ok: false; error: unknown };
+    let result: Parameters<typeof reactionOf>[0];
     try {
-      await writeStatus(props.id, { status: target, from, message: msg });
-      result = { ok: true };
+      const data = await writeStatus(props.id, { status: target, from, message: msg });
+      result = { ok: true, data };
     } catch (error) {
       result = { ok: false, error };
     }
     if (disposed) return;
-    const { notice, reload } = reactionOf(result);
+    const { notice, reload, effects: cascaded } = reactionOf(result);
     batch(() => {
       setPending(null);
       setTransient(notice);
+      setEffects(cascaded);
     });
     if (reload) props.onChanged();
   }
@@ -184,6 +217,7 @@ export function StatusControl(props: StatusControlProps) {
             {(notice) => <div class={styles.gateError}>{notice().message}</div>}
           </Match>
         </Switch>
+        <EffectsList effects={effects()} />
       </div>
     </div>
   );

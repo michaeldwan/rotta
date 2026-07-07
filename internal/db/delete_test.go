@@ -48,7 +48,7 @@ func TestDeleteThingCascade(t *testing.T) {
 	_, err = CreateComment(conn, CreateCommentParams{Body: "a note"}, []string{thing.ID})
 	require.NoError(t, err)
 
-	deleted, _, err := DeleteThing(conn, thing.ID, false)
+	deleted, _, err := DeleteThing(conn, thing.ID)
 	require.NoError(t, err)
 	assert.Equal(t, thing.ID, deleted.ID, "returns the pre-deletion snapshot")
 
@@ -88,7 +88,7 @@ func TestDeleteThingIsAtomic(t *testing.T) {
 	// must roll all of it back.
 	require.NoError(t, Exec(conn, "DROP TABLE comments"))
 
-	_, _, err = DeleteThing(conn, thing.ID, false)
+	_, _, err = DeleteThing(conn, thing.ID)
 	require.Error(t, err, "delete must fail when the comments step errors")
 
 	assert.False(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", thing.ID),
@@ -100,7 +100,7 @@ func TestDeleteThingIsAtomic(t *testing.T) {
 func TestDeleteThingNotFound(t *testing.T) {
 	_, conn := connForTest(t)
 
-	_, _, err := DeleteThing(conn, "nonexistent", false)
+	_, _, err := DeleteThing(conn, "nonexistent")
 	require.Error(t, err)
 	var nf *NotFoundError
 	assert.ErrorAs(t, err, &nf, "missing thing is a NotFoundError")
@@ -111,11 +111,11 @@ func TestDeleteThingAlreadyDeleted(t *testing.T) {
 
 	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "twice"})
 	require.NoError(t, err)
-	_, _, err = DeleteThing(conn, thing.ID, false)
+	_, _, err = DeleteThing(conn, thing.ID)
 	require.NoError(t, err)
 
 	// A second delete sees no live row — already tombstoned reads as not found.
-	_, _, err = DeleteThing(conn, thing.ID, false)
+	_, _, err = DeleteThing(conn, thing.ID)
 	require.Error(t, err)
 	var nf *NotFoundError
 	assert.ErrorAs(t, err, &nf, "re-deleting a tombstoned thing is a NotFoundError")

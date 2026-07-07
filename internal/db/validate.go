@@ -100,23 +100,6 @@ func validateTerminalMessage(status Status, message string) error {
 	}
 }
 
-// validateCascade enforces that the transient cascade option is valid only for a
-// transition to canceled. cascade cancels a target's eligible open descendants;
-// done is a strict completion gate with no cascade escape, and a non-terminal
-// update has nothing to cascade. A false cascade is always fine.
-func validateCascade(cascade bool, status *Status) error {
-	if !cascade {
-		return nil
-	}
-	if status == nil || *status != StatusCanceled {
-		return &ValidationError{
-			Field:   "cascade",
-			Message: "valid only for a transition to canceled",
-		}
-	}
-	return nil
-}
-
 func validateStatus(s Status) error {
 	if !slices.Contains(validStatuses, s) {
 		return &ValidationError{

@@ -104,12 +104,12 @@ Status carries the progression (work only):
   "conditions" scales with size — a line on a small leaf, fuller on a plan —
   but is never empty on gated work.
   Closing a parent accounts for open child_of descendants first: an update to
-  done fails while any descendant is open (done is a strict completion gate);
-  update to canceled and `things delete` fail the same way unless you cascade,
-  which takes the eligible open descendants with the parent (a descendant shared
-  with a parent outside the closing subtree is preserved, not touched). Cascade is
-  terminal-only — rejected for done and for any non-terminal update. The flag,
-  per-line, and apply-op mechanics live in the command schemas (`things schema`).
+  done fails while any descendant is open (done is a strict completion gate).
+  Canceling a parent and `things delete` cascade by default over the
+  exclusively-owned child_of subtree — the eligible descendants go with the
+  parent (a descendant shared with a parent outside the closing subtree is
+  preserved, not touched), and the descendants that closed come back in the
+  output's effects.
 
   Done is a fresh-eyes gate, not a human gate: work lands done only once its
   conditions are walked against the artifact and each holds — by fresh eyes (a
@@ -127,7 +127,8 @@ Status carries the progression (work only):
   never appears in ready — no flag needed: with no outcome it fails the gate that
   guards planned. It auto-closes
   to done when its last non-canceled addresser lands done (the addresses edge
-  kept, the addresser's output reporting it under `cascaded`); the derived
+  kept, the addresser's output reporting it under effects, relation
+  resolved_evidence); the derived
   `addressed` effective_status is the backstop for strays the auto-close can't
   reach. Stale evidence dies by manual cancel.
 

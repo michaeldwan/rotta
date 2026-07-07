@@ -51,9 +51,9 @@ is a `things comment`. Zero-cost capture is the point; under-capture is the fail
 AUTO-CLOSE OF ADDRESSED EVIDENCE. When you land done the last non-canceled addresser of an
 observation (evidence — no outcome), that observation auto-closes to status=done in the same
 transaction: the `addresses` edge is kept, a "resolved by <id>" comment homed on it, and the
-update (or link) output reports it under a `cascaded` array of
-`{id, status:"done", reason:"addressed by <id>"}`. Don't hand-close the observation — the
-cascade already did; `cascaded` is your receipt.
+update (or link) output reports it under `effects`, an entry with relation
+`resolved_evidence` carrying `{record: {id, status:"done"}, reason: "addressed by <id>"}`.
+Don't hand-close the observation — the cascade already did; that effects entry is your receipt.
 
 EDIT-vs-COMMENT — the rule. Edit the thing when you are changing what it IS — its outcome,
 conditions, body, or deliverables: the spec the implementer works to. Comment when you are

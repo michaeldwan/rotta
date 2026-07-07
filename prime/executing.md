@@ -102,9 +102,9 @@ Repeat until `things ready <id>...` returns no leaves:
    commit the diff with the leaf id in the message subject. In a multi-leaf fan-out
    this is the per-leaf checkpoint commit. If the leaf you're closing was the last
    non-canceled addresser of an observation, that observation auto-closes to done in the
-   same transaction and the update output reports it under a `cascaded` array
-   (`{id, status:"done", reason:"addressed by <id>"}`) — no separate close needed; note it
-   in the run summary.
+   same transaction and the update output reports it under `effects`, an entry with
+   relation `resolved_evidence` (`{record: {id, status:"done"}, reason: "addressed by
+   <id>"}`) — no separate close needed; note it in the run summary.
 
 Re-query `ready` and continue.
 

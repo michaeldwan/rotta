@@ -126,12 +126,6 @@ type UpdateParams struct {
 	// StatusConflictError and rolls the update back. nil means no guard
 	// (last-writer-wins, the CLI default). Not a stored field.
 	IfStatus *Status `json:"-"`
-	// Cascade is a transient operation option, not stored thing state: it opts a
-	// canceled transition into closing the target's eligible open child_of
-	// descendants too (see UpdateThing). It is valid ONLY for a transition to
-	// canceled — rejected for done (a strict completion gate) and for any
-	// non-terminal update (validateCascade).
-	Cascade bool `json:"cascade,omitempty"`
 }
 
 // ListParams: Type and Subtype route to dedicated columns. Properties filter
@@ -658,11 +652,10 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 // Parent-closure guard: a transition to a terminal status accounts for the
 // target's open child_of descendants before it mutates anything. A transition to
 // done fails if any open descendant remains — done means the work is complete, and
-// open decomposition contradicts that; it is a strict completion gate with no
-// cascade escape. A transition to canceled fails the same way UNLESS p.Cascade is
-// set, which cancels the target's eligible open descendants (each with a generated
-// provenance comment) and preserves boundary descendants shared with a parent
-// outside the closing subtree.
+// open decomposition contradicts that; it is a strict completion gate. A
+// transition to canceled cascades by default: it cancels the target's eligible
+// open descendants (each with a generated provenance comment) and preserves
+// boundary descendants shared with a parent outside the closing subtree.
 func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, ClosureOutcome, error) {
 	var outcome ClosureOutcome
 	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Outcome == nil && p.Conditions == nil && p.Priority == nil && p.Properties == nil {
@@ -691,13 +684,6 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 	}
 
 	if err := validatePriority(p.Priority); err != nil {
-		return Thing{}, outcome, err
-	}
-
-	// cascade is valid only for a transition to canceled; reject it for done and
-	// any non-terminal update before opening the transaction, so an invalid
-	// cascade leaves every row unchanged.
-	if err := validateCascade(p.Cascade, p.Status); err != nil {
 		return Thing{}, outcome, err
 	}
 
@@ -770,8 +756,8 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 
 		// Parent-closure guard: a terminal transition accounts for the target's
 		// open child_of descendants before mutating anything. done is a strict
-		// completion gate (open decomposition contradicts "complete"); canceled can
-		// cascade. The analysis is read-only and runs in-tx for a consistent
+		// completion gate (open decomposition contradicts "complete"); canceled
+		// cascades. The analysis is read-only and runs in-tx for a consistent
 		// snapshot. cascadeTargets are the eligible open descendants the cancel
 		// cascade will close after the parent update lands.
 		var cascadeTargets []ClosureDescendant
@@ -780,18 +766,12 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 			if err != nil {
 				return err
 			}
-			switch {
-			case resultStatus == StatusCanceled && p.Cascade:
+			if resultStatus == StatusCanceled {
 				cascadeTargets = closure.OpenDescendants
 				outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
-			case resultStatus == StatusCanceled:
-				if len(closure.OpenDescendants) > 0 {
-					return &OpenDescendantsError{Op: "cancel", Cascade: true, Open: openDescendantRefs(closure.OpenDescendants)}
-				}
-			default: // done — strict gate, no cascade escape.
-				if len(closure.OpenDescendants) > 0 {
-					return &OpenDescendantsError{Op: "mark done", Cascade: false, Open: openDescendantRefs(closure.OpenDescendants)}
-				}
+			} else if len(closure.OpenDescendants) > 0 {
+				// done — strict completion gate, no cascade.
+				return &OpenDescendantsError{Op: "mark done", Open: openDescendantRefs(closure.OpenDescendants)}
 			}
 		}
 
@@ -886,7 +866,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 				return err
 			}
 			if _, err := CreateComment(conn, CreateCommentParams{
-				Body:       fmt.Sprintf("Canceled because ancestor %s was canceled with cascade.", thingID),
+				Body:       fmt.Sprintf("Canceled because ancestor %s was canceled.", thingID),
 				FromStatus: d.Status,
 				ToStatus:   StatusCanceled,
 			}, []string{d.ID}); err != nil {
@@ -943,48 +923,37 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 // next pull.
 //
 // Parent-closure guard: deleting a parent no longer silently detaches its child
-// work into new roots. A delete accounts for the target's open child_of
-// descendants before it mutates anything. Without cascade it fails if any open
-// descendant remains (an OpenDescendantsError listing them). With cascade it
-// tombstones every eligible descendant inside the closing subtree — their own
-// rows and incident edges too, terminal descendants included, since delete means
-// the row should not exist anywhere — and preserves boundary descendants (a
-// descendant still held by a live parent outside the subtree), removing only the
-// deleted parent's incident edge to them and reporting them in the outcome. A
-// non-cascade delete of a thing with no open child_of descendants is unchanged
-// from before the guard: its terminal children detach into roots as they always
-// did (only a cascade sweeps them).
+// work into new roots. A delete cascades by default over the exclusively-owned
+// child_of subtree: it tombstones every eligible descendant inside the closing
+// subtree — their own rows and incident edges too, terminal descendants included,
+// since delete means the row should not exist anywhere — and preserves boundary
+// descendants (a descendant still held by a live parent outside the subtree),
+// removing only the deleted parent's incident edge to them and reporting them in
+// the outcome.
 //
 // Delete is distinct from canceled. Canceled is a work decision that stays
 // visible and queryable; delete means the row should not exist anywhere, so it
 // is filtered from every read path. The tombstone (rather than a hard DELETE)
 // is what lets the deletion win the sync merge — an absent row always loses to
 // a peer that still holds the thing live.
-func DeleteThing(conn *sqlite.Conn, thingID string, cascade bool) (Thing, ClosureOutcome, error) {
+func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, error) {
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
 	var thing Thing
 	var outcome ClosureOutcome
 	err := WithTx(conn, func() error {
-		// Analyze the live child_of closure before any tombstone, so the guard
-		// sees the full graph and the cascade targets are captured up front (the
-		// walk reads edges_live, which the root's own tombstone below would sever).
-		// A non-existent id yields an empty closure and is caught as not-found by
-		// the tombstone RETURNING below.
+		// Analyze the live child_of closure before any tombstone, so the cascade
+		// targets are captured up front (the walk reads edges_live, which the root's
+		// own tombstone below would sever). A non-existent id yields an empty
+		// closure and is caught as not-found by the tombstone RETURNING below.
 		closure, err := AnalyzeChildClosure(conn, thingID)
 		if err != nil {
 			return err
 		}
-		var cascadeTargets []ClosureDescendant
-		switch {
-		case cascade:
-			// The whole closing subtree goes: every eligible descendant, terminal
-			// ones included — delete means the row should not exist anywhere.
-			cascadeTargets = closure.EligibleDescendants
-			outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
-		case len(closure.OpenDescendants) > 0:
-			return &OpenDescendantsError{Op: "delete", Cascade: true, Open: openDescendantRefs(closure.OpenDescendants)}
-		}
+		// The whole closing subtree goes: every eligible descendant, terminal ones
+		// included — delete means the row should not exist anywhere.
+		cascadeTargets := closure.EligibleDescendants
+		outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
 
 		// Capture the still-live edges up front, before anything is tombstoned, so
 		// the returned pre-deletion snapshot can carry effective_status uniformly

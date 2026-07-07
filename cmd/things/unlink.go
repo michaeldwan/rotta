@@ -2,12 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-
-	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/db"
-	"github.com/michaeldwan/things/internal/thingserr"
 )
 
 type UnlinkCmd struct {
@@ -18,21 +14,5 @@ type UnlinkCmd struct {
 }
 
 func (c *UnlinkCmd) Run(ctx context.Context, database *db.DB) error {
-	sel, err := resolveSelector(c.Fields, edgeSets)
-	if err != nil {
-		return err
-	}
-	return runEdgeStream(ctx, database, c.Source, c.Target, &c.Payload, "unlink",
-		func(conn *sqlite.Conn, enc *json.Encoder, sourceID, targetID string, line linkLine, raw []byte) bool {
-			if line.Type == "" {
-				return writeLineError(enc, &thingserr.ValidationError{
-					Field: "type", Message: "required",
-				}, raw)
-			}
-			edge, err := db.DeleteEdge(conn, sourceID, targetID, db.DeleteEdgeParams{Type: line.Type})
-			if err != nil {
-				return writeLineError(enc, err, raw)
-			}
-			return emitProjected(enc, edge, sel, raw)
-		})
+	return runEdgeStream(ctx, database, c.Source, c.Target, &c.Payload, c.Fields, "unlink", true)
 }

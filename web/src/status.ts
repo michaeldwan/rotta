@@ -1,5 +1,10 @@
 import { ApiRequestError } from "./api";
-import type { StatusConflictDetail } from "./types.gen";
+import type { StatusConflictDetail, StatusWriteResponse } from "./types.gen";
+
+// Effect is one entry of a mutation's effects list — derived from
+// StatusWriteResponse's own `effects` field (which is Thing's, generated from
+// the schema) rather than redeclared, so it can't drift from the wire shape.
+export type Effect = NonNullable<StatusWriteResponse["effects"]>[number];
 
 // Pure helpers behind the status control's write flow, split out so the
 // optimistic-update and conflict-recovery logic is unit-testable without a DOM.
@@ -39,21 +44,27 @@ export function asConflict(e: WriteError | null): Extract<WriteError, { kind: "c
 }
 
 // Reaction is the post-write state transition: clear the optimistic pending,
-// surface a notice (or none on success), and whether to reload the forest so the
-// select reconciles to the server value. Pure so the optimistic-update and
-// conflict-recovery logic is unit-testable without a DOM.
+// surface a notice (or none on success), whether to reload the forest so the
+// select reconciles to the server value, and any cascade effects to show (e.g.
+// a cancel closing open child_of descendants). Pure so the optimistic-update
+// and conflict-recovery logic is unit-testable without a DOM.
 export interface Reaction {
   notice: WriteError | null;
   reload: boolean;
+  effects: Effect[];
 }
 
 // reactionOf classifies a settled write into its UI reaction. ok is the resolved
-// success (reload so props.current catches up, no notice). A rejection is
-// classified: a conflict reloads (recover to the live value) and shows the
-// changed-under-you notice; any other error shows its message and does not
-// reload (the row is unchanged, so there's nothing to reconcile).
-export function reactionOf(result: { ok: true } | { ok: false; error: unknown }): Reaction {
-  if (result.ok) return { notice: null, reload: true };
+// success (reload so props.current catches up, no notice, effects carried
+// through for display). A rejection is classified: a conflict reloads (recover
+// to the live value) and shows the changed-under-you notice; any other error
+// shows its message and does not reload (the row is unchanged, so there's
+// nothing to reconcile) — neither rejection carries effects, since nothing
+// closed.
+export function reactionOf(
+  result: { ok: true; data: StatusWriteResponse } | { ok: false; error: unknown },
+): Reaction {
+  if (result.ok) return { notice: null, reload: true, effects: result.data.effects ?? [] };
   const notice = classifyError(result.error);
-  return { notice, reload: notice.kind === "conflict" };
+  return { notice, reload: notice.kind === "conflict", effects: [] };
 }

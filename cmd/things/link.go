@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"os"
 
-	"zombiezen.com/go/sqlite"
-
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
@@ -25,30 +23,21 @@ type linkLine struct {
 }
 
 func (c *LinkCmd) Run(ctx context.Context, database *db.DB) error {
-	sel, err := resolveSelector(c.Fields, edgeSets)
-	if err != nil {
-		return err
-	}
-	return runEdgeStream(ctx, database, c.Source, c.Target, &c.Payload, "link",
-		func(conn *sqlite.Conn, enc *json.Encoder, sourceID, targetID string, line linkLine, raw []byte) bool {
-			edge, cascaded, err := db.CreateEdge(conn, sourceID, targetID, line.CreateEdgeParams)
-			if err != nil {
-				return writeLineError(enc, err, raw)
-			}
-			return emitEdgeCascade(enc, edge, cascaded, sel, raw)
-		})
+	return runEdgeStream(ctx, database, c.Source, c.Target, &c.Payload, c.Fields, "link", false)
 }
 
 // runEdgeStream backs both `link` and `unlink`. The (source, target)
 // positional pair, when supplied, is a singular fast path; bulk streams
-// must put source/target in each payload line.
+// must put source/target in each payload line. It reconciles the positional
+// pair, then hands each op to the engine (applyEdge) — the link-vs-unlink
+// branch, the type check, and the mutation all live there.
 func runEdgeStream(
 	ctx context.Context,
 	database *db.DB,
 	positionalSource, positionalTarget string,
 	payload *Payload,
-	cmd string,
-	process func(conn *sqlite.Conn, enc *json.Encoder, sourceID, targetID string, line linkLine, raw []byte) bool,
+	fields, cmd string,
+	unlink bool,
 ) error {
 	if (positionalSource == "") != (positionalTarget == "") {
 		return &thingserr.ValidationError{
@@ -57,11 +46,18 @@ func runEdgeStream(
 		}
 	}
 
+	sel, err := resolveSelector(fields, edgeSets)
+	if err != nil {
+		return err
+	}
+	sels := applySelectors{edge: sel}
+
 	conn, err := database.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer database.Put(conn)
+	a := newApplier(conn)
 
 	positionalUsed := false
 	return runStream(payload.Reader, os.Stdout, cmd, func(enc *json.Encoder, raw []byte) bool {
@@ -76,12 +72,13 @@ func runEdgeStream(
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
+		line.Source, line.Target = sourceID, targetID
 
-		sThing, tThing, err := resolvePair(conn, sourceID, targetID)
+		res, err := a.applyEdge(applyEdgeOp{linkLine: line}, unlink)
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
-		return process(conn, enc, sThing.ID, tThing.ID, line, raw)
+		return emitOpResult(enc, res, sels, raw)
 	})
 }
 

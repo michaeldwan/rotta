@@ -60,8 +60,25 @@ describe("classifyError", () => {
 });
 
 describe("reactionOf", () => {
-  it("success reconciles: no notice, reload so props.current catches up", () => {
-    expect(reactionOf({ ok: true })).toEqual({ notice: null, reload: true });
+  const thing = {
+    id: "1",
+    title: "x",
+    body: "",
+    status: "canceled",
+    type: "work",
+    priority: 0,
+    created_at: "2026-06-26T00:00:00.000Z",
+    updated_at: "2026-06-26T00:00:00.000Z",
+  } as const;
+
+  it("success reconciles: no notice, reload so props.current catches up, no effects on a plain write", () => {
+    expect(reactionOf({ ok: true, data: thing })).toEqual({ notice: null, reload: true, effects: [] });
+  });
+
+  it("success carries the cascade effects through for display", () => {
+    const effects = [{ record: { id: "2", title: "child", status: "canceled" }, relation: "cascaded_descendant" }];
+    const reaction = reactionOf({ ok: true, data: { ...thing, effects } });
+    expect(reaction.effects).toEqual(effects);
   });
 
   it("conflict recovers: shows the changed-under-you notice and reloads to the live value", () => {
@@ -73,6 +90,7 @@ describe("reactionOf", () => {
     );
     const reaction = reactionOf({ ok: false, error });
     expect(reaction.reload).toBe(true);
+    expect(reaction.effects).toEqual([]);
     expect(reaction.notice).toEqual({
       kind: "conflict",
       current: "active",
@@ -84,6 +102,7 @@ describe("reactionOf", () => {
     const error = new ApiRequestError("message required to close", "validation", {}, 400);
     const reaction = reactionOf({ ok: false, error });
     expect(reaction.reload).toBe(false);
+    expect(reaction.effects).toEqual([]);
     expect(reaction.notice).toEqual({ kind: "error", message: "message required to close" });
   });
 });

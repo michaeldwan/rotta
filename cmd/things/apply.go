@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"zombiezen.com/go/sqlite"
 
@@ -71,11 +72,10 @@ type applyEdgeOp struct {
 	linkLine
 }
 
-// applyDeleteOp is a `delete` op: the op tag plus `things delete`'s payload (id
-// + optional per-op cascade). The id may be a $ref. Mirrors standalone
-// `things delete` — same DeleteThing call, same guard/cascade rule, same
-// pre-deletion snapshot result — except there is no invocation-level --cascade
-// fallback inside apply: each delete op carries its own cascade or none.
+// applyDeleteOp is a `delete` op: the op tag plus `things delete`'s payload (id).
+// The id may be a $ref. Mirrors standalone `things delete` — same DeleteThing
+// call, same default cascade over the exclusively-owned child_of subtree, same
+// pre-deletion snapshot result.
 type applyDeleteOp struct {
 	Op string `json:"op"`
 	deleteLine
@@ -108,9 +108,6 @@ func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 	defer database.Put(conn)
 
-	prov := provenance.Detect(provenance.Env{})
-	resolved, resolveErr := project.Resolve(project.Env{})
-
 	// Read and parse the whole stream before touching the DB: a malformed op
 	// aborts the batch without ever opening a write transaction. Buffering is
 	// fine at CLI scale — same tradeoff runStream documents.
@@ -122,8 +119,8 @@ func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
 		return missingPayloadError("apply")
 	}
 
-	a := &applier{conn: conn, refs: map[string]string{}, prov: prov, resolved: resolved, resolveErr: resolveErr}
-	results := make([]any, len(ops))
+	a := newApplier(conn)
+	results := make([]opResult, len(ops))
 
 	err = db.WithTx(conn, func() error {
 		for i, op := range ops {
@@ -142,7 +139,7 @@ func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
 	enc := json.NewEncoder(os.Stdout)
 	failed := 0
 	for i, r := range results {
-		if emitApplyResult(enc, r, sels, ops[i].raw) {
+		if emitOpResult(enc, r, sels, ops[i].raw) {
 			failed++
 		}
 	}
@@ -150,31 +147,6 @@ func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
 		return errSilentExit
 	}
 	return nil
-}
-
-// emitApplyResult writes one op result, projected by its actual result type.
-// Each type routes through the shared projectRecord helper (via emitProjected)
-// using its own result type's selector — a thing op through sels.thing, an edge
-// op through sels.edge. An omitted --fields projects each op to its result
-// type's working view (see resolveApplySelectors), matching the singular
-// mutation-output contract. Returns true iff a line error was written,
-// mirroring emitProjected/emitEach, so Run can track a failed count and exit
-// non-zero like every other stream command instead of silently succeeding on a
-// projection failure.
-func emitApplyResult(enc *json.Encoder, r any, sels applySelectors, raw []byte) bool {
-	switch v := r.(type) {
-	case applyClosureResult:
-		return emitClosureResult(enc, v.thing, v.outcome, sels.thing, raw)
-	case applyEdgeResult:
-		return emitEdgeCascade(enc, v.edge, v.cascaded, sels.edge, raw)
-	case db.Thing:
-		return emitProjected(enc, v, sels.thing, raw)
-	case db.Edge:
-		return emitProjected(enc, v, sels.edge, raw)
-	default:
-		_ = enc.Encode(r)
-		return false
-	}
 }
 
 // decodeApplyOps reads every JSON value from r, extracting each op tag. Parse
@@ -200,166 +172,168 @@ func decodeApplyOps(r io.Reader) ([]applyRawOp, error) {
 }
 
 // applier carries the batch-wide state threaded through every op: the $ref
-// table being built up, and the provenance/project stamping a `new` op needs.
+// table being built up, the provenance a `new` op stamps, and a lazily-resolved
+// project (see resolveProject).
 type applier struct {
-	conn       *sqlite.Conn
-	refs       map[string]string
-	prov       map[string]json.RawMessage
-	resolved   project.Resolution
-	resolveErr error
+	conn *sqlite.Conn
+	refs map[string]string
+	prov map[string]json.RawMessage
+	// resolveProject resolves the project at most once, on the first `new` op
+	// that needs it. project.Resolve shells out to git, so binding it lazily
+	// keeps a delete/update/link/unlink invocation (or an all-`new`-free batch)
+	// from paying a git subprocess it never consumes.
+	resolveProject func() (project.Resolution, error)
 }
 
-func (a *applier) apply(op applyRawOp) (any, error) {
+// newApplier builds the write engine over conn: an empty $ref table, the cheap
+// env-based provenance stamp, and a memoized project resolver. The singular
+// commands (new/update/delete/link/unlink) construct one and drive a single op
+// through it, exactly as apply drives a batch — so both share one
+// resolve→mutate→effect pipeline. Only a `new` op resolves the project (via
+// resolveProject), so the other ops spawn no git process.
+func newApplier(conn *sqlite.Conn) *applier {
+	return &applier{
+		conn:           conn,
+		refs:           map[string]string{},
+		prov:           provenance.Detect(provenance.Env{}),
+		resolveProject: sync.OnceValues(func() (project.Resolution, error) { return project.Resolve(project.Env{}) }),
+	}
+}
+
+func (a *applier) apply(op applyRawOp) (opResult, error) {
 	switch op.op {
 	case "new":
 		var line applyNewOp
 		if err := strictDecode(op.raw, &line); err != nil {
-			return nil, err
+			return opResult{}, err
 		}
 		return a.applyNew(line)
 	case "update":
 		var line applyUpdateOp
 		if err := strictDecode(op.raw, &line); err != nil {
-			return nil, err
+			return opResult{}, err
 		}
 		return a.applyUpdate(line)
 	case "link", "unlink":
 		var line applyEdgeOp
 		if err := strictDecode(op.raw, &line); err != nil {
-			return nil, err
+			return opResult{}, err
 		}
 		return a.applyEdge(line, op.op == "unlink")
 	case "delete":
 		var line applyDeleteOp
 		if err := strictDecode(op.raw, &line); err != nil {
-			return nil, err
+			return opResult{}, err
 		}
 		return a.applyDelete(line)
 	case "":
-		return nil, &thingserr.ValidationError{Field: "op", Message: "required"}
+		return opResult{}, &thingserr.ValidationError{Field: "op", Message: "required"}
 	default:
-		return nil, &thingserr.ValidationError{
+		return opResult{}, &thingserr.ValidationError{
 			Field:   "op",
 			Message: fmt.Sprintf("unknown op %q (must be new, update, link, unlink, or delete)", op.op),
 		}
 	}
 }
 
-func (a *applier) applyNew(line applyNewOp) (any, error) {
+func (a *applier) applyNew(line applyNewOp) (opResult, error) {
 	if line.Ref != "" {
 		if err := a.validateRefName(line.Ref); err != nil {
-			return nil, err
+			return opResult{}, err
 		}
 	}
 
 	params := line.CreateParams
 	if err := db.ResolveCreateProse(&params); err != nil {
-		return nil, err
+		return opResult{}, err
 	}
-	if err := stampProvenanceScope(&params, a.prov, a.resolved, a.resolveErr); err != nil {
-		return nil, err
+	resolved, resolveErr := a.resolveProject()
+	if err := stampProvenanceScope(&params, a.prov, resolved, resolveErr); err != nil {
+		return opResult{}, err
 	}
 
 	thing, err := db.CreateThing(a.conn, params)
 	if err != nil {
-		return nil, err
+		return opResult{}, err
 	}
 	if line.Ref != "" {
 		a.refs[line.Ref] = thing.ID
 	}
-	return thing, nil
+	return opResult{record: thing}, nil
 }
 
-func (a *applier) applyUpdate(line applyUpdateOp) (any, error) {
+func (a *applier) applyUpdate(line applyUpdateOp) (opResult, error) {
 	if line.ID == "" {
-		return nil, &thingserr.ValidationError{Field: "id", Message: "required"}
+		return opResult{}, &thingserr.ValidationError{Field: "id", Message: "required"}
 	}
 	id, err := a.resolveRef(line.ID)
 	if err != nil {
-		return nil, err
+		return opResult{}, err
 	}
 	existing, err := db.GetThingByPrefix(a.conn, id)
 	if err != nil {
-		return nil, err
+		return opResult{}, err
 	}
 	if err := db.ResolveUpdateProse(&line.UpdateParams); err != nil {
-		return nil, err
+		return opResult{}, err
 	}
 	thing, outcome, err := db.UpdateThing(a.conn, existing.ID, line.UpdateParams)
 	if err != nil {
-		return nil, err
+		return opResult{}, err
 	}
-	return applyClosureResult{thing: thing, outcome: outcome}, nil
+	return opResult{record: thing, effects: db.EffectsFromClosure(outcome)}, nil
 }
 
-// applyClosureResult carries a thing plus the parent-closure operation metadata
-// (cancel-cascade for update, delete-cascade for delete), so emitApplyResult
-// surfaces the cascaded/preserved arrays the same way the standalone commands do.
-// Both the update and delete ops produce it — the metadata shape is identical.
-type applyClosureResult struct {
-	thing   db.Thing
-	outcome db.ClosureOutcome
-}
-
-func (a *applier) applyEdge(line applyEdgeOp, unlink bool) (any, error) {
+func (a *applier) applyEdge(line applyEdgeOp, unlink bool) (opResult, error) {
 	if line.Source == "" || line.Target == "" {
-		return nil, &thingserr.ValidationError{Message: "source and target required"}
+		return opResult{}, &thingserr.ValidationError{Message: "source and target required"}
 	}
 	src, err := a.resolveRef(line.Source)
 	if err != nil {
-		return nil, err
+		return opResult{}, err
 	}
 	tgt, err := a.resolveRef(line.Target)
 	if err != nil {
-		return nil, err
+		return opResult{}, err
 	}
 	sThing, tThing, err := resolvePair(a.conn, src, tgt)
 	if err != nil {
-		return nil, err
+		return opResult{}, err
 	}
 	if unlink {
 		if line.Type == "" {
-			return nil, &thingserr.ValidationError{Field: "type", Message: "required"}
+			return opResult{}, &thingserr.ValidationError{Field: "type", Message: "required"}
 		}
-		return db.DeleteEdge(a.conn, sThing.ID, tThing.ID, db.DeleteEdgeParams{Type: line.Type})
+		edge, err := db.DeleteEdge(a.conn, sThing.ID, tThing.ID, db.DeleteEdgeParams{Type: line.Type})
+		if err != nil {
+			return opResult{}, err
+		}
+		return opResult{record: edge}, nil
 	}
 	edge, cascaded, err := db.CreateEdge(a.conn, sThing.ID, tThing.ID, line.CreateEdgeParams)
 	if err != nil {
-		return nil, err
+		return opResult{}, err
 	}
-	return applyEdgeResult{edge: edge, cascaded: cascaded}, nil
+	return opResult{record: edge, effects: db.EffectsFromResolutions(cascaded)}, nil
 }
 
-// applyEdgeResult carries a created edge plus the evidence its addressed-evidence
-// cascade auto-closed, so emitApplyResult surfaces the `cascaded` array a link op
-// produces the same way standalone `things link` does. Only the link op produces
-// it; unlink returns a bare db.Edge.
-type applyEdgeResult struct {
-	edge     db.Edge
-	cascaded []db.CascadedResolution
-}
-
-func (a *applier) applyDelete(line applyDeleteOp) (any, error) {
+func (a *applier) applyDelete(line applyDeleteOp) (opResult, error) {
 	if line.ID == "" {
-		return nil, &thingserr.ValidationError{Field: "id", Message: "required"}
+		return opResult{}, &thingserr.ValidationError{Field: "id", Message: "required"}
 	}
 	id, err := a.resolveRef(line.ID)
 	if err != nil {
-		return nil, err
+		return opResult{}, err
 	}
 	existing, err := db.GetThingByPrefix(a.conn, id)
 	if err != nil {
-		return nil, err
+		return opResult{}, err
 	}
-	// No invocation-level fallback in apply: the op's own cascade decides, absent
-	// is false. resolveCascade's flag/line reconciliation is a standalone-delete
-	// concern only.
-	cascade := line.Cascade != nil && *line.Cascade
-	thing, outcome, err := db.DeleteThing(a.conn, existing.ID, cascade)
+	thing, outcome, err := db.DeleteThing(a.conn, existing.ID)
 	if err != nil {
-		return nil, err
+		return opResult{}, err
 	}
-	return applyClosureResult{thing: thing, outcome: outcome}, nil
+	return opResult{record: thing, effects: db.EffectsFromClosure(outcome)}, nil
 }
 
 // resolveRef substitutes a $handle for the real id it names. A non-$ value is

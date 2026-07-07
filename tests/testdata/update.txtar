@@ -61,37 +61,23 @@ things-id PARENT new --body '{"title":"parent"}'
 things-id CHILD new --body '{"title":"child"}'
 things link $CHILD $PARENT --body '{"type":"child_of"}'
 
-# done is a strict completion gate: it fails before mutating when a child is open,
-# and offers no cascade escape.
+# done is a strict completion gate: it fails before mutating when a child is open.
 ! things update $PARENT --body '{"status":"done"}' --message 'ship'
 stdout '"code":"open_descendants"'
-stdout '"cascade":false'
 stdout '"open_descendants"'
 # the parent stayed live — the guard fired before the write.
 things show $PARENT
 stdout '"status":"observed"'
 
-# cancel without cascade fails the same way, but points at cascade as the fix.
-! things update $PARENT --body '{"status":"canceled"}' --message 'drop'
-stdout '"code":"open_descendants"'
-stdout '"cascade":true'
-
-# cascade:true is rejected for done and for non-terminal updates.
-! things update $PARENT --body '{"status":"done","cascade":true}' --message 'ship'
-stdout '"code":"validation"'
-stdout 'cascade'
-! things update $PARENT --body '{"status":"active","cascade":true}'
-stdout '"code":"validation"'
-
-# cancel with cascade closes the parent and its eligible open descendants, and
-# reports them under cascaded_descendants.
-things update $PARENT --fields all --body '{"status":"canceled","cascade":true}' --message 'drop the subtree'
+# cancel cascades by default: it closes the parent and its eligible open
+# descendants, and reports them under effects with relation cascaded_descendant.
+things update $PARENT --fields all --body '{"status":"canceled"}' --message 'drop the subtree'
 stdout '"status":"canceled"'
-stdout '"cascaded_descendants"'
+stdout '"relation":"cascaded_descendant"'
 # the descendant is canceled and carries a generated provenance comment.
 things show $CHILD
 stdout '"status":"canceled"'
-stdout 'was canceled with cascade'
+stdout 'was canceled'
 
 # --- Multi-parent boundary: a shared child survives under its outside parent ---
 
@@ -103,20 +89,20 @@ things link $SHARED $OUT --body '{"type":"child_of"}'
 
 # cancel cascade on the closing parent preserves the shared child (its outside
 # parent still owns it) and reports it rather than canceling it.
-things update $P2 --fields all --body '{"status":"canceled","cascade":true}' --message 'close one parent'
+things update $P2 --fields all --body '{"status":"canceled"}' --message 'close one parent'
 stdout '"status":"canceled"'
-stdout '"preserved_boundary_descendants"'
-! stdout '"cascaded_descendants"'
+stdout '"relation":"preserved_boundary"'
+! stdout '"relation":"cascaded_descendant"'
 things show $SHARED
 stdout '"status":"observed"'
 
-# an explicit --fields naming the structural cascade metadata is a valid selector
-# (not an unknown-field error); it projects the root away and emits just the array.
+# an explicit --fields effects is a valid selector; it projects the root away and
+# emits just the effects list carrying the cascaded descendant.
 things-id FP new --body '{"title":"fields-parent"}'
 things-id FC new --body '{"title":"fields-child"}'
 things link $FC $FP --body '{"type":"child_of"}'
-things update $FP --fields cascaded_descendants --body '{"status":"canceled","cascade":true}' --message drop
-stdout '"cascaded_descendants":\[\{"id":"'$FC'","title":"fields-child","status":"canceled"\}\]'
+things update $FP --fields effects --body '{"status":"canceled"}' --message drop
+stdout '"effects":\[\{"record":\{"id":"'$FC'","title":"fields-child","status":"canceled"\},"relation":"cascaded_descendant"\}\]'
 ! stdout '"title":"fields-parent"'
 
 -- payload.json --

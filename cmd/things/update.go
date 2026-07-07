@@ -27,10 +27,12 @@ func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 	defer database.Put(conn)
 
-	sel, err := resolveSelector(c.Fields, closureSets)
+	sel, err := resolveSelector(c.Fields, mutationSets)
 	if err != nil {
 		return err
 	}
+	sels := applySelectors{thing: sel}
+	a := newApplier(conn)
 
 	positionalUsed := false
 	return runStream(c.Reader, os.Stdout, "update", func(enc *json.Encoder, raw []byte) bool {
@@ -38,29 +40,25 @@ func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 		if err := strictDecode(raw, &line); err != nil {
 			return writeLineError(enc, err, raw)
 		}
-		if err := db.ResolveUpdateProse(&line.UpdateParams); err != nil {
-			return writeLineError(enc, err, raw)
-		}
-
+		// Reconcile the positional id and the --message flag against the payload
+		// before the engine takes over; prose resolution and the mutation are the
+		// engine's (applyUpdate).
 		id, err := resolveSingularID(c.ID, line.ID, &positionalUsed, "id")
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
+		line.ID = id
 		msg, err := c.resolveMessage(line.Message)
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
 		line.Message = msg
 
-		existing, err := db.GetThingByPrefix(conn, id)
+		res, err := a.applyUpdate(applyUpdateOp{updateLine: line})
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
-		thing, outcome, err := db.UpdateThing(conn, existing.ID, line.UpdateParams)
-		if err != nil {
-			return writeLineError(enc, err, raw)
-		}
-		return emitClosureResult(enc, thing, outcome, sel, raw)
+		return emitOpResult(enc, res, sels, raw)
 	})
 }
 

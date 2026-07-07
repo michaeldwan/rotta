@@ -37,7 +37,7 @@ func thingTitles(things []Thing) []string {
 func TestGetThingExcludesTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
 	thing := readyThing(t, conn, "gone")
-	_, _, err := DeleteThing(conn, thing.ID, false)
+	_, _, err := DeleteThing(conn, thing.ID)
 	require.NoError(t, err)
 
 	_, err = GetThing(conn, thing.ID)
@@ -61,7 +61,7 @@ func TestGetThingByPrefixSkipsTombstoned(t *testing.T) {
 	var amb *AmbiguousPrefixError
 	require.ErrorAs(t, err, &amb, "precondition: prefix is ambiguous while both live")
 
-	_, _, err = DeleteThing(conn, aID, false)
+	_, _, err = DeleteThing(conn, aID)
 	require.NoError(t, err)
 
 	got, err := GetThingByPrefix(conn, prefix)
@@ -73,7 +73,7 @@ func TestListThingsExcludesTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
 	readyThing(t, conn, "keep")
 	drop := readyThing(t, conn, "drop")
-	_, _, err := DeleteThing(conn, drop.ID, false)
+	_, _, err := DeleteThing(conn, drop.ID)
 	require.NoError(t, err)
 
 	got, err := ListThings(conn, ListParams{Status: []Status{"planned"}})
@@ -107,7 +107,7 @@ func TestListRootThingsExcludesTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
 	readyThing(t, conn, "root-keep")
 	drop := readyThing(t, conn, "root-drop")
-	_, _, err := DeleteThing(conn, drop.ID, false)
+	_, _, err := DeleteThing(conn, drop.ID)
 	require.NoError(t, err)
 
 	got, err := ListRootThings(conn, nil)
@@ -125,7 +125,7 @@ func TestGetChildrenExcludesTombstoned(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = CreateEdge(conn, drop.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
-	_, _, err = DeleteThing(conn, drop.ID, false)
+	_, _, err = DeleteThing(conn, drop.ID)
 	require.NoError(t, err)
 
 	got, err := GetChildren(conn, parent.ID)
@@ -164,7 +164,7 @@ func TestGetSiblingsExcludesTombstoned(t *testing.T) {
 		_, _, err := CreateEdge(conn, c.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 		require.NoError(t, err)
 	}
-	_, _, err := DeleteThing(conn, drop.ID, false)
+	_, _, err := DeleteThing(conn, drop.ID)
 	require.NoError(t, err)
 
 	got, err := GetSiblings(conn, me.ID)
@@ -177,7 +177,7 @@ func TestListReadyExcludesTombstoned(t *testing.T) {
 	_, conn := connForTest(t)
 	keep := readyThing(t, conn, "ready-keep")
 	drop := readyThing(t, conn, "ready-drop")
-	_, _, err := DeleteThing(conn, drop.ID, false)
+	_, _, err := DeleteThing(conn, drop.ID)
 	require.NoError(t, err)
 
 	ids := readyIDs(t, conn)
@@ -197,7 +197,7 @@ func TestEffectiveStatusIgnoresTombstonedBlocker(t *testing.T) {
 	// While the blocker is live, the target is not ready.
 	assert.NotContains(t, readyIDs(t, conn), target.ID, "blocked while blocker live")
 
-	_, _, err = DeleteThing(conn, blocker.ID, false)
+	_, _, err = DeleteThing(conn, blocker.ID)
 	require.NoError(t, err)
 	assert.Contains(t, readyIDs(t, conn), target.ID, "tombstoned blocker no longer blocks")
 }
@@ -218,7 +218,7 @@ func TestFacetDistributionExcludesTombstoned(t *testing.T) {
 		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"db"`)},
 	})
 	require.NoError(t, err)
-	_, _, err = DeleteThing(conn, drop.ID, false)
+	_, _, err = DeleteThing(conn, drop.ID)
 	require.NoError(t, err)
 
 	buckets, unset, err := FacetDistribution(conn, "area")

@@ -185,15 +185,19 @@ func TestStatusWriteTerminalNeedsMessage(t *testing.T) {
 	assert.Equal(t, db.Status("done"), got.Status)
 }
 
+// TestStatusWriteOpenDescendantsIs409 is the done-transition case: done is a
+// strict completion gate, so a parent with an open child_of descendant still
+// 409s rather than cascading. The cancel case (below) is the opposite —
+// cascading is the point there.
 func TestStatusWriteOpenDescendantsIs409(t *testing.T) {
 	srv, database := newTestServer(t)
 	parent := planned(t, database, "parent with live work")
 	child := planned(t, database, "open child")
 	linkChildOf(t, database, child.ID, parent.ID)
 
-	// Closing the parent to a terminal status while an open child_of descendant
-	// remains hits the parent-closure guard. The dashboard has no cascade escape,
-	// so the guard surfaces as a 409 (open_descendants), not a 500.
+	// Closing the parent to done while an open child_of descendant remains hits
+	// the strict completion gate — done never cascades, so it surfaces as a 409
+	// (open_descendants), not a 500.
 	rec := postStatus(t, srv, parent.ID, `{"status":"done","from":"planned","message":"done?"}`)
 
 	require.Equal(t, http.StatusConflict, rec.Code)
@@ -209,6 +213,37 @@ func TestStatusWriteOpenDescendantsIs409(t *testing.T) {
 	var after db.Thing
 	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &after))
 	assert.Equal(t, db.Status("planned"), after.Status, "a 409 leaves the parent unchanged")
+}
+
+// TestStatusWriteCancelCascadesWithEffects is the cancel-transition case: a
+// cancel over a parent with open child_of descendants succeeds in one request
+// (no 409-then-retry) and reports what it closed via the response's effects
+// list, sourced from the same db.EffectsFromClosure the CLI's `things update`
+// uses.
+func TestStatusWriteCancelCascadesWithEffects(t *testing.T) {
+	srv, database := newTestServer(t)
+	parent := planned(t, database, "parent with live work")
+	child := planned(t, database, "open child")
+	linkChildOf(t, database, child.ID, parent.ID)
+
+	rec := postStatus(t, srv, parent.ID, `{"status":"canceled","from":"planned","message":"scrapping this"}`)
+
+	require.Equal(t, http.StatusOK, rec.Code, "a cancel cascades rather than 409ing")
+	var body struct {
+		db.Thing
+		Effects []db.Effect `json:"effects"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, db.Status("canceled"), body.Status)
+	require.Len(t, body.Effects, 1)
+	assert.Equal(t, "cascaded_descendant", body.Effects[0].Relation)
+
+	// The child is canceled too — the cascade actually landed, not just reported.
+	getRec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/things/"+child.ID, nil))
+	var childAfter db.Thing
+	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &childAfter))
+	assert.Equal(t, db.Status("canceled"), childAfter.Status, "the cascade closes the open descendant")
 }
 
 // errorCode posts a status write and asserts it failed with the given HTTP

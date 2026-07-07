@@ -45,7 +45,7 @@ func TestDistinctScopes(t *testing.T) {
 	mkThingScoped(t, conn, "multi", "project:b", "project:a")
 	mkThingScoped(t, conn, "dup", "project:a")
 	gone := mkThingScoped(t, conn, "gone", "project:z")
-	_, _, err := DeleteThing(conn, gone.ID, false)
+	_, _, err := DeleteThing(conn, gone.ID)
 	require.NoError(t, err)
 
 	scopes, err := DistinctScopes(conn)

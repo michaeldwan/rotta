@@ -31,7 +31,6 @@ func TestUpdateDoneGuardsOpenDescendant(t *testing.T) {
 	_, outcome, err := UpdateThing(conn, parent.ID, UpdateParams{Status: doneP(), Message: "shipped"})
 	var ode *OpenDescendantsError
 	require.ErrorAs(t, err, &ode)
-	assert.False(t, ode.Cascade, "done has no cascade escape")
 	require.Len(t, ode.Open, 1)
 	assert.Equal(t, child.ID, ode.Open[0].ID)
 	assert.Empty(t, outcome.CascadedDescendants)
@@ -41,24 +40,8 @@ func TestUpdateDoneGuardsOpenDescendant(t *testing.T) {
 	assert.Equal(t, StatusPlanned, statusOf(t, conn, child.ID))
 }
 
-// A transition to canceled without cascade fails the same way, but the error
-// points at cascade as the resolution.
-func TestUpdateCancelGuardsWithoutCascade(t *testing.T) {
-	_, conn := connForTest(t)
-	parent := mkThing(t, conn, "parent")
-	child := mkThing(t, conn, "child")
-	link(t, conn, child.ID, parent.ID, EdgeTypeChildOf)
-
-	_, _, err := UpdateThing(conn, parent.ID, UpdateParams{Status: canceledP(), Message: "dropped"})
-	var ode *OpenDescendantsError
-	require.ErrorAs(t, err, &ode)
-	assert.True(t, ode.Cascade, "cancel offers a cascade escape")
-	assert.Equal(t, StatusPlanned, statusOf(t, conn, parent.ID))
-	assert.Equal(t, StatusPlanned, statusOf(t, conn, child.ID))
-}
-
-// cascade:true cancels the parent and its eligible open descendants, each with a
-// generated provenance comment naming the canceling ancestor.
+// Canceling a parent cascades by default, canceling the parent and its eligible
+// open descendants, each with a generated provenance comment naming the ancestor.
 func TestUpdateCancelCascade(t *testing.T) {
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "parent")
@@ -68,7 +51,7 @@ func TestUpdateCancelCascade(t *testing.T) {
 	link(t, conn, grandchild.ID, child.ID, EdgeTypeChildOf)
 
 	thing, outcome, err := UpdateThing(conn, parent.ID, UpdateParams{
-		Status: canceledP(), Cascade: true, Message: "dropping the whole subtree",
+		Status: canceledP(), Message: "dropping the whole subtree",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, StatusCanceled, thing.Status)
@@ -83,8 +66,27 @@ func TestUpdateCancelCascade(t *testing.T) {
 	comments, err := GetOwnComments(conn, child.ID)
 	require.NoError(t, err)
 	require.Len(t, comments, 1)
-	assert.Contains(t, comments[0].Body, "ancestor "+parent.ID+" was canceled with cascade")
+	assert.Contains(t, comments[0].Body, "ancestor "+parent.ID+" was canceled")
 	assert.Equal(t, StatusCanceled, comments[0].ToStatus)
+}
+
+// The cancel-open-only asymmetry: a cancel cascade touches only open
+// descendants, leaving already-terminal ones as they are — unlike delete, which
+// sweeps terminal descendants too. The done child stays done and is not reported.
+func TestUpdateCancelSkipsTerminalDescendants(t *testing.T) {
+	_, conn := connForTest(t)
+	parent := mkThing(t, conn, "parent")
+	open := mkThing(t, conn, "open-child")
+	closed := mkThing(t, conn, "closed-child")
+	setStatus(t, conn, closed.ID, StatusDone)
+	link(t, conn, open.ID, parent.ID, EdgeTypeChildOf)
+	link(t, conn, closed.ID, parent.ID, EdgeTypeChildOf)
+
+	_, outcome, err := UpdateThing(conn, parent.ID, UpdateParams{Status: canceledP(), Message: "drop the open work"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{open.ID}, ids(outcome.CascadedDescendants), "only the open descendant is canceled")
+	assert.Equal(t, StatusCanceled, statusOf(t, conn, open.ID))
+	assert.Equal(t, StatusDone, statusOf(t, conn, closed.ID), "terminal descendant left untouched by the cancel cascade")
 }
 
 // A shared descendant with a live parent outside the closing subtree is preserved
@@ -102,7 +104,7 @@ func TestUpdateCancelCascadePreservesBoundary(t *testing.T) {
 	link(t, conn, under.ID, shared.ID, EdgeTypeChildOf)
 
 	_, outcome, err := UpdateThing(conn, parent.ID, UpdateParams{
-		Status: canceledP(), Cascade: true, Message: "cancel parent, spare the shared child",
+		Status: canceledP(), Message: "cancel parent, spare the shared child",
 	})
 	require.NoError(t, err)
 
@@ -110,30 +112,6 @@ func TestUpdateCancelCascadePreservesBoundary(t *testing.T) {
 	assert.Empty(t, outcome.CascadedDescendants, "the shared child is the only descendant and it is preserved")
 	assert.Equal(t, StatusPlanned, statusOf(t, conn, shared.ID), "shared child survives under its outside parent")
 	assert.Equal(t, StatusPlanned, statusOf(t, conn, under.ID), "cascade does not reach through the boundary")
-}
-
-// cascade:true is rejected for a done transition and for a non-terminal update,
-// leaving every row unchanged.
-func TestUpdateCascadeRejectedOutsideCancel(t *testing.T) {
-	_, conn := connForTest(t)
-	thing := mkThing(t, conn, "thing")
-
-	done := StatusDone
-	_, _, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Cascade: true, Message: "m"})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "cascade", ve.Field)
-
-	active := StatusActive
-	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &active, Cascade: true})
-	require.ErrorAs(t, err, &ve)
-
-	// A cascade with no status field at all is also rejected.
-	title := "new title"
-	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Title: &title, Cascade: true})
-	require.ErrorAs(t, err, &ve)
-
-	assert.Equal(t, StatusPlanned, statusOf(t, conn, thing.ID), "no row mutated by a rejected cascade")
 }
 
 // A terminal transition over a subtree whose descendants are already terminal

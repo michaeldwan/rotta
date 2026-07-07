@@ -7,31 +7,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Deleting a parent with an open child_of descendant fails before mutating
-// anything: the parent and child stay live, and the error lists the open
-// descendant and points at cascade as the resolution.
-func TestDeleteGuardsOpenDescendant(t *testing.T) {
+// Deleting a parent cascades by default over its open child_of descendant:
+// both the parent and the child are tombstoned, and the child is reported.
+func TestDeleteCascadesOpenDescendantByDefault(t *testing.T) {
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "parent")
 	child := mkThing(t, conn, "child")
 	link(t, conn, child.ID, parent.ID, EdgeTypeChildOf)
 
-	_, outcome, err := DeleteThing(conn, parent.ID, false)
-	var ode *OpenDescendantsError
-	require.ErrorAs(t, err, &ode)
-	assert.True(t, ode.Cascade, "delete offers a cascade escape")
-	require.Len(t, ode.Open, 1)
-	assert.Equal(t, child.ID, ode.Open[0].ID)
-	assert.Empty(t, outcome.CascadedDescendants)
+	_, outcome, err := DeleteThing(conn, parent.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{child.ID}, ids(outcome.CascadedDescendants))
 
-	// Nothing mutated: both rows are still live.
-	assert.False(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", parent.ID), "parent untouched")
-	assert.False(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", child.ID), "child untouched")
+	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", parent.ID), "parent tombstoned")
+	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", child.ID), "child tombstoned")
 }
 
-// cascade tombstones the parent and every eligible descendant — their rows and
-// owned edges — and reports them. A grandchild proves the cascade walks the full
-// closing subtree, not just direct children.
+// A default delete tombstones the parent and every eligible descendant — their
+// rows and owned edges — and reports them. A grandchild proves the cascade walks
+// the full closing subtree, not just direct children.
 func TestDeleteCascade(t *testing.T) {
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "parent")
@@ -40,7 +34,7 @@ func TestDeleteCascade(t *testing.T) {
 	link(t, conn, child.ID, parent.ID, EdgeTypeChildOf)
 	link(t, conn, grandchild.ID, child.ID, EdgeTypeChildOf)
 
-	thing, outcome, err := DeleteThing(conn, parent.ID, true)
+	thing, outcome, err := DeleteThing(conn, parent.ID)
 	require.NoError(t, err)
 	assert.Equal(t, parent.ID, thing.ID, "returns the pre-deletion snapshot of the root")
 
@@ -70,7 +64,7 @@ func TestDeleteCascadePreservesBoundary(t *testing.T) {
 	link(t, conn, shared.ID, outside.ID, EdgeTypeChildOf)
 	link(t, conn, under.ID, shared.ID, EdgeTypeChildOf)
 
-	_, outcome, err := DeleteThing(conn, parent.ID, true)
+	_, outcome, err := DeleteThing(conn, parent.ID)
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{shared.ID}, ids(outcome.PreservedBoundaryDescendants))
@@ -84,20 +78,20 @@ func TestDeleteCascadePreservesBoundary(t *testing.T) {
 	assert.False(t, tombstoned(t, conn, "SELECT deleted_at FROM edges WHERE source_id = ? AND target_id = ?", shared.ID, outside.ID), "edge to outside parent preserved")
 }
 
-// A delete over a subtree whose descendants are all terminal succeeds without
-// cascade — closed descendants are not open work, so nothing is stranded. The
-// terminal child is left live (its child_of edge to the deleted parent is gone,
-// so it becomes a root), matching the pre-guard behavior for closed children.
-func TestDeleteAllowsTerminalDescendantsWithoutCascade(t *testing.T) {
+// The delete-sweeps-terminal asymmetry: a delete tombstones terminal descendants
+// too (EligibleDescendants includes them — delete means the row should not exist
+// anywhere), unlike cancel, which only touches open descendants. The terminal
+// child is tombstoned and reported, not detached into a root.
+func TestDeleteSweepsTerminalDescendants(t *testing.T) {
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "parent")
 	child := mkThing(t, conn, "child")
 	setStatus(t, conn, child.ID, StatusDone)
 	link(t, conn, child.ID, parent.ID, EdgeTypeChildOf)
 
-	_, outcome, err := DeleteThing(conn, parent.ID, false)
+	_, outcome, err := DeleteThing(conn, parent.ID)
 	require.NoError(t, err)
-	assert.Empty(t, outcome.CascadedDescendants)
+	assert.Equal(t, []string{child.ID}, ids(outcome.CascadedDescendants))
 	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", parent.ID), "parent tombstoned")
-	assert.False(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", child.ID), "terminal child left live")
+	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", child.ID), "terminal child swept by the delete cascade")
 }

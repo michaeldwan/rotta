@@ -148,8 +148,8 @@ func TestResolveApplySelectors(t *testing.T) {
 	t.Run("empty defaults to the working view per result type", func(t *testing.T) {
 		sels, err := resolveApplySelectors("")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"id", "title", "status", "effective_status", "subtype", "priority"}, paths(sels.thing))
-		assert.Equal(t, []string{"source_id", "target_id", "type", "updated_at", "updated_by"}, paths(sels.edge))
+		assert.Equal(t, []string{"id", "title", "status", "effective_status", "subtype", "priority", "effects"}, paths(sels.thing))
+		assert.Equal(t, []string{"source_id", "target_id", "type", "updated_at", "updated_by", "effects"}, paths(sels.edge))
 	})
 
 	t.Run("slim expands per result type", func(t *testing.T) {
@@ -192,45 +192,51 @@ func TestTreeRejectsChildrenField(t *testing.T) {
 	assert.Nil(t, sel.Paths)
 }
 
-// Cascade-metadata tokens are valid --fields selectors on the mutations that can
-// splice them, but not on new (mutationSets) — new can't cascade, so it never emits
-// them. Pinned so the accept side can't regress to unknown-field and the new side
-// can't silently start accepting a field it can never populate. All three tokens
-// ride update/delete (closureSets) and apply; `cascaded` (the addressed-evidence
-// auto-close array) also rides link (edgeSets). Since --fields validation runs
-// before the write, a regression to unknown-field would abort the whole mutation,
-// not just its projection — which is exactly the bug this pins against.
-func TestClosureMetaSelectorScope(t *testing.T) {
+// effects is a normal selectable field carrying a mutation's secondary effects
+// (cancel-cascade descendants, preserved boundaries, addressed-evidence
+// auto-closes). It's on by default for every mutation and every apply op, and
+// selectable by an explicit --fields on the thing mutations (mutationSets),
+// link/unlink (edgeSets), and apply. Pinned so the field can't silently vanish
+// from the mutation vocabulary, and the three former inert splice tokens can't
+// creep back in.
+func TestEffectsSelectorScope(t *testing.T) {
+	t.Run("mutation accepts effects", func(t *testing.T) {
+		sel, err := resolveSelector("id,effects", mutationSets)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"id", "effects"}, paths(sel))
+	})
+	t.Run("edge accepts effects", func(t *testing.T) {
+		sel, err := resolveSelector("source_id,effects", edgeSets)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"source_id", "effects"}, paths(sel))
+	})
+	t.Run("apply accepts effects", func(t *testing.T) {
+		sels, err := resolveApplySelectors("id,effects")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"id", "effects"}, paths(sels.thing))
+	})
+
+	// The three former splice tokens are gone: naming any of them now errors as an
+	// unknown field on every mutation surface. Since --fields validation runs before
+	// the write, a stray token aborts the whole mutation, so a regression here is
+	// user-visible, not silent.
 	for _, name := range []string{"cascaded_descendants", "preserved_boundary_descendants", "cascaded"} {
-		t.Run("update_delete/"+name, func(t *testing.T) {
-			sel, err := resolveSelector("id,"+name, closureSets)
-			require.NoError(t, err)
-			assert.Equal(t, []string{"id", name}, paths(sel))
-		})
-		t.Run("apply/"+name, func(t *testing.T) {
-			sels, err := resolveApplySelectors("id," + name)
-			require.NoError(t, err)
-			assert.Equal(t, []string{"id", name}, paths(sels.thing))
-		})
-		t.Run("new_rejects/"+name, func(t *testing.T) {
+		t.Run("mutation rejects "+name, func(t *testing.T) {
 			_, err := resolveSelector(name, mutationSets)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "unknown field: "+name)
 		})
+		t.Run("edge rejects "+name, func(t *testing.T) {
+			_, err := resolveSelector(name, edgeSets)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "unknown field: "+name)
+		})
+		t.Run("apply rejects "+name, func(t *testing.T) {
+			_, err := resolveApplySelectors(name)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "unknown field: "+name)
+		})
 	}
-
-	// link emits only the addressed-evidence `cascaded` array (emitEdgeCascade), so
-	// edgeSets accepts `cascaded` but not the parent-closure descendant arrays.
-	t.Run("link_accepts/cascaded", func(t *testing.T) {
-		sel, err := resolveSelector("source_id,cascaded", edgeSets)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"source_id", "cascaded"}, paths(sel))
-	})
-	t.Run("link_rejects/cascaded_descendants", func(t *testing.T) {
-		_, err := resolveSelector("cascaded_descendants", edgeSets)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "unknown field: cascaded_descendants")
-	})
 }
 
 // view.Subtree derives effective_status onto every node, and the default working

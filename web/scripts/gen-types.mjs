@@ -107,6 +107,12 @@ export interface StatusConflictDetail {
   expected: string;
   current: string;
 }
+
+/** POST /api/things/{id}/status response: the updated thing, effects included —
+ * effects (db.Effect: a cancel cascading over open child_of descendants, or an
+ * addressed-evidence auto-close) is already part of Thing's own schema, so no
+ * override is needed here. effects is empty when the write triggered no cascade. */
+export type StatusWriteResponse = Thing;
 `;
 
 writeFileSync(outFile, header + thingTs.trimEnd() + "\n" + handWritten);

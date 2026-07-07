@@ -244,20 +244,14 @@ type ClosureRef struct {
 	Status string `json:"status"`
 }
 
-// OpenDescendantsError is returned when a parent-closure operation would strand
-// open child_of descendants and the caller did not opt into a cascade. Both the
-// terminal-update path (cancel/done) and the delete path raise it. It lists the
-// open descendants and, when a cascade would resolve it, points the caller at
-// that option.
+// OpenDescendantsError is returned when marking a parent done while open child_of
+// descendants remain — done is a strict completion gate (open decomposition
+// contradicts "complete"), so it lists the descendants that must be closed first.
+// Cancel and delete cascade by default and never raise it.
 type OpenDescendantsError struct {
-	// Op names the refused operation for the message — "cancel", "mark done", or
-	// "delete".
+	// Op names the refused operation for the message — currently only "mark done".
 	Op string
-	// Cascade reports whether re-running with cascade would close the descendants —
-	// true for a canceled transition (and delete), false for done, which stays a
-	// strict completion gate with no cascade escape.
-	Cascade bool
-	// Open are the open descendants that would be stranded.
+	// Open are the open descendants that must be closed first.
 	Open []ClosureRef
 }
 
@@ -266,11 +260,7 @@ func (e *OpenDescendantsError) Error() string {
 	for i, d := range e.Open {
 		refs[i] = fmt.Sprintf("%s (%s)", d.ID, d.Title)
 	}
-	list := strings.Join(refs, ", ")
-	if e.Cascade {
-		return fmt.Sprintf("cannot %s: %d open descendant(s) would be stranded — pass cascade to %s them, or close them first: %s", e.Op, len(e.Open), e.Op, list)
-	}
-	return fmt.Sprintf("cannot %s: %d open descendant(s) must be closed first: %s", e.Op, len(e.Open), list)
+	return fmt.Sprintf("cannot %s: %d open descendant(s) must be closed first: %s", e.Op, len(e.Open), strings.Join(refs, ", "))
 }
 
 func (e *OpenDescendantsError) ErrorCode() string { return "open_descendants" }
@@ -280,7 +270,7 @@ func (e *OpenDescendantsError) ErrorDetail() map[string]any {
 	for i, d := range e.Open {
 		open[i] = map[string]any{"id": d.ID, "title": d.Title, "status": d.Status}
 	}
-	return map[string]any{"cascade": e.Cascade, "open_descendants": open}
+	return map[string]any{"open_descendants": open}
 }
 
 // RequestTooLargeError is returned when a request body exceeds the server's

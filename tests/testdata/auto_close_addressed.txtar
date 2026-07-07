@@ -3,7 +3,7 @@
 # OR via linking an already-done addresser — the evidence is written done in the
 # same transaction, the addresses edge is kept for provenance, a "resolved by
 # <id>" status-change comment is homed on it, and the addresser's mutation output
-# reports the cascade under a `cascaded` array. has-outcome targets are never
+# reports the cascade under the effects list (relation resolved_evidence). has-outcome targets are never
 # auto-closed (they carry their own acceptance bar). The reported reason wording
 # ("addressed by") differs from the stored comment ("resolved by") by design.
 
@@ -23,7 +23,7 @@ stdout '"status":"observed"'
 
 # Landing the fix done reports the cascade on the fix's own result.
 things update $FIX --body '{"status":"done"}' --message 'shipped'
-stdout '"cascaded":\['
+stdout '"relation":"resolved_evidence"'
 stdout '"reason":"addressed by '$FIX'"'
 stdout '"status":"done"'
 
@@ -48,7 +48,7 @@ things update $FIX2 --body '{"status":"done"}' --message 'shipped'
 
 # Linking the done addresser cascades on the link result.
 things link $FIX2 $EVID2 --body '{"type":"addresses"}'
-stdout '"cascaded":\['
+stdout '"relation":"resolved_evidence"'
 stdout '"reason":"addressed by '$FIX2'"'
 
 things show $EVID2
@@ -60,28 +60,28 @@ things-id WORK new --body '{"title":"declared work","type":"work","status":"plan
 things-id FIX3 new --body '{"title":"the fix","type":"work","status":"planned","outcome":"o","conditions":"c"}'
 things link $FIX3 $WORK --body '{"type":"addresses"}'
 things update $FIX3 --body '{"status":"done"}' --message 'shipped'
-! stdout '"cascaded":\['
+! stdout '"relation":"resolved_evidence"'
 
 # The has-outcome target keeps its own status.
 things show $WORK
 stdout '"status":"planned"'
 
-# --- A link that closes nothing carries no cascaded array ---
+# --- A link that closes nothing carries no resolved_evidence effect ---
 
 things-id EVID3 new --body '{"title":"flaky test","type":"work"}'
 things-id OPEN new --body '{"title":"open fix","type":"work","status":"planned","outcome":"o","conditions":"c"}'
 things link $OPEN $EVID3 --body '{"type":"addresses"}'
-! stdout '"cascaded":\['
+! stdout '"relation":"resolved_evidence"'
 things show $EVID3
 stdout '"status":"observed"'
 
 # --- apply path: the same cascade surfaces on an apply link op ---
 # Self-contained batch: capture the evidence, land a done addresser, link them —
-# the link op's result carries the `cascaded` array, and the evidence commits done.
+# the link op's result carries a resolved_evidence effect, and the evidence commits done.
 
 stdin apply_cascade.json
 exec $THINGS_BIN apply --body=@-
-stdout '"cascaded":\['
+stdout '"relation":"resolved_evidence"'
 stdout '"reason":"addressed by '
 
 things-id EVID4 list --filter '{"search":"zzuniqueevid","status":["done"]}'
@@ -95,7 +95,7 @@ stdout '"body":"resolved by '
 # op's result reports the cascade.
 stdin apply_update_cascade.json
 exec $THINGS_BIN apply --body=@-
-stdout '"cascaded":\['
+stdout '"relation":"resolved_evidence"'
 stdout '"reason":"addressed by '
 
 -- apply_cascade.json --

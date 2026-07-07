@@ -1,0 +1,50 @@
+# Since apply and the singular commands (new/update/delete/link/unlink) now share
+# one write engine, an operation issued either way must emit the same result. Each
+# pair below runs the same logical op through both surfaces and asserts the same
+# effect-carrying shape against one identical pattern (ids wildcarded — the shape,
+# not the values, is what must match). This is the txtar backstop for the
+# "byte-identical output for equivalent operations" contract: if a future change
+# diverges the two emit call sites, one side of a pair breaks here.
+
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+# --- delete-cascade: a parent with one open child, tombstoned two ways ---
+
+# singular: build the tree, then `delete` (cascades by default)
+things-id PA new --body '{"title":"parent","type":"work"}'
+things-id CA new --body '{"title":"child","type":"work"}'
+things link $CA $PA --body '{"type":"child_of"}'
+things delete $PA
+stdout '"title":"parent","status":"observed","effective_status":"observed","priority":0,"effects":\[\{"record":\{"id":"[0-9a-z]+","title":"child","status":"observed"\},"relation":"cascaded_descendant"\}\]'
+
+# apply: the same op as a self-contained batch — same result shape (same pattern)
+stdin apply_delete.json
+exec $THINGS_BIN apply --body=@-
+stdout '"title":"parent","status":"observed","effective_status":"observed","priority":0,"effects":\[\{"record":\{"id":"[0-9a-z]+","title":"child","status":"observed"\},"relation":"cascaded_descendant"\}\]'
+
+# --- link addresses-done → resolved_evidence auto-close, two ways ---
+
+# singular: land the fix done, then link it to the evidence
+things-id EA new --body '{"title":"evidence","type":"work"}'
+things-id FA new --body '{"title":"fix","type":"work","status":"planned","outcome":"o","conditions":"c"}'
+things update $FA --body '{"status":"done"}' --message shipped
+things link $FA $EA --body '{"type":"addresses"}'
+stdout '"type":"addresses",.*"effects":\[\{"record":\{"id":"[0-9a-z]+","status":"done"\},"relation":"resolved_evidence","reason":"addressed by [0-9a-z]+"\}\]'
+
+# apply: the same op as a self-contained batch — same result shape (same pattern)
+stdin apply_link.json
+exec $THINGS_BIN apply --body=@-
+stdout '"type":"addresses",.*"effects":\[\{"record":\{"id":"[0-9a-z]+","status":"done"\},"relation":"resolved_evidence","reason":"addressed by [0-9a-z]+"\}\]'
+
+-- apply_delete.json --
+{"op":"new","ref":"$p","title":"parent","type":"work"}
+{"op":"new","ref":"$c","title":"child","type":"work"}
+{"op":"link","source":"$c","target":"$p","type":"child_of"}
+{"op":"delete","id":"$p"}
+-- apply_link.json --
+{"op":"new","ref":"$e","title":"evidence","type":"work"}
+{"op":"new","ref":"$f","title":"fix","type":"work","status":"planned","outcome":"o","conditions":"c"}
+{"op":"update","id":"$f","status":"done","message":"shipped"}
+{"op":"link","source":"$f","target":"$e","type":"addresses"}

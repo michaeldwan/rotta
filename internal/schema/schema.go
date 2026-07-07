@@ -262,6 +262,34 @@ func edgeRefSchema() map[string]any {
 	}
 }
 
+// effectRefSchema describes one entry of a mutation's effects list (db.Effect):
+// record varies structurally by relation (a ClosureDescendant for
+// cascaded_descendant/preserved_boundary, a slim id/status ref for
+// resolved_evidence), so record is left as an open object rather than
+// over-constrained here; reason is relation-dependent and optional.
+func effectRefSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"record":   map[string]any{"type": "object"},
+			"relation": strSchema(),
+			"reason":   strSchema(),
+		},
+		"required": []any{"record", "relation"},
+	}
+}
+
+// effectsField is the uniform secondary-effect list a mutation returns
+// alongside its primary record — cancel-cascade descendants, preserved
+// boundaries, and addressed-evidence auto-closes, distinguished by relation.
+func effectsField() map[string]any {
+	return map[string]any{
+		"type":  "array",
+		"items": effectRefSchema(),
+	}
+}
+
 func edgesField() map[string]any {
 	byType := map[string]any{
 		"type":                 "object",
@@ -308,6 +336,7 @@ func thingProperties() map[string]any {
 		"updated_identity": strSchema(),
 		"properties":       map[string]any{"type": "object"},
 		"edges":            edgesField(),
+		"effects":          effectsField(),
 	}
 }
 
@@ -339,6 +368,7 @@ func edgeOutput(id, desc string) map[string]any {
 			"created_by": strSchema(),
 			"updated_at": strSchema(),
 			"updated_by": strSchema(),
+			"effects":    effectsField(),
 		},
 	}
 }
@@ -447,15 +477,6 @@ func updateInputProps() map[string]any {
 			"additionalProperties": true,
 		},
 		"message": strSchema(),
-		// cascade is a transient operation option, not a stored field. It opts a
-		// canceled transition into closing the target's eligible open child_of
-		// descendants. Valid ONLY for a transition to canceled; rejected for done
-		// and any non-terminal update. The transition-scoped limit depends on the
-		// merged row state, so it's CLI-enforced, not encoded here.
-		"cascade": map[string]any{
-			"type":        "boolean",
-			"description": "Transient (not stored): cancel the target's eligible open child_of descendants. Valid only for a transition to canceled; rejected for done and non-terminal updates.",
-		},
 	}
 }
 
@@ -478,17 +499,9 @@ func updateCmd() Command {
 func deleteCmd() Command {
 	input := rootObject(
 		"https://things.dev/schema/delete/input.json",
-		"Payload for `things delete`. id may be positional instead. No required fields — delete tombstones the thing and the rows it owns (properties, comments, incident edges). Fails when the target has open child_of descendants unless cascade opts into tombstoning them; distinct from status:canceled, which stays visible and queryable.",
+		"Payload for `things delete`. id may be positional instead. No required fields — delete tombstones the thing and the rows it owns (properties, comments, incident edges) and cascades by default over the exclusively-owned child_of subtree (boundary descendants held by an outside parent are preserved). Distinct from status:canceled, which stays visible and queryable.",
 		map[string]any{
 			"id": strSchema(),
-			// cascade is a transient operation option, not a stored field. Per-line
-			// fallback for the --cascade flag: it tombstones the target's eligible open
-			// child_of descendants. In bulk --cascade fills only lines that omit
-			// cascade; a line that sets it under --cascade errors.
-			"cascade": map[string]any{
-				"type":        "boolean",
-				"description": "Transient (not stored): tombstone the target's eligible open child_of descendants. Equivalent to the --cascade flag; supplying both for one line is an error.",
-			},
 		},
 		nil,
 		nil,
@@ -595,12 +608,6 @@ func applyCmd() Command {
 
 	deleteOpProps := map[string]any{
 		"id": strSchema(),
-		// apply delete ops take a per-op cascade only — no invocation-level
-		// --cascade fallback exists inside apply.
-		"cascade": map[string]any{
-			"type":        "boolean",
-			"description": "Transient (not stored): tombstone the target's eligible open child_of descendants. Per-op only; apply has no invocation-level cascade fallback.",
-		},
 	}
 	deleteOpProps["op"] = map[string]any{"const": "delete"}
 	deleteOp := map[string]any{

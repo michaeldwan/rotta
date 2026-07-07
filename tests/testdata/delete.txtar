@@ -8,29 +8,19 @@ things-id CHILD new --body '{"title":"a leaf","type":"work"}'
 things link $CHILD $PLAN --body '{"type":"child_of"}'
 things comment $PLAN --body '{"body":"a note on the plan"}'
 
-# --- a parent with an open child_of descendant refuses to delete: it would
-# strand the child as a new root. The guard runs before any tombstone, so
-# nothing is mutated and the error lists the open descendant. ---
-! things delete $PLAN
-stdout '"code":"open_descendants"'
-stdout '"cascade":true'
-stdout '"id":"'$CHILD'"'
-things show $PLAN
-stdout '"title":"plan: ship it"'
-things show $CHILD
-stdout '"title":"a leaf"'
-
-# --- --cascade tombstones the parent and its eligible descendants, reporting
-# them as slim refs on the single delete result line ---
-things delete $PLAN --cascade
+# --- delete cascades by default over the exclusively-owned child_of subtree:
+# the parent and its eligible descendants are tombstoned, reported as slim refs
+# on the single delete result line ---
+things delete $PLAN
 stdout '"id":"'$PLAN'"'
 stdout '"title":"plan: ship it"'
 # effective_status still rides the working view, derived from the still-live
 # edges before they're tombstoned. $PLAN is observed (not actionable), so it
 # mirrors the status.
 stdout '"effective_status":"observed"'
-# the cascaded child rides the result line as a slim ref (id/title/status).
-stdout '"cascaded_descendants":\[\{"id":"'$CHILD'","title":"a leaf","status":"observed"\}\]'
+# the cascaded child rides the result line as an effect carrying a slim ref
+# (id/title/status).
+stdout '"effects":\[\{"record":\{"id":"'$CHILD'","title":"a leaf","status":"observed"\},"relation":"cascaded_descendant"\}\]'
 
 # --- both the parent and its cascaded child are gone: the live-only resolver
 # hides them, so `things show` emits a per-line not-found envelope ---
@@ -91,13 +81,12 @@ stdout '"title":"explicit delete"'
 ! stdout '"status"'
 ! stdout '"type"'
 
-# an explicit --fields naming the structural cascade metadata is a valid selector
-# (not an unknown-field error), matching update and apply.
+# an explicit --fields id,effects is a valid selector, matching update and apply.
 things-id FDP new --body '{"title":"fd-parent","type":"work"}'
 things-id FDC new --body '{"title":"fd-child","type":"work"}'
 things link $FDC $FDP --body '{"type":"child_of"}'
-things delete $FDP --cascade --fields id,cascaded_descendants
-stdout '"id":"'$FDP'","cascaded_descendants":\[\{"id":"'$FDC'","title":"fd-child","status":"observed"\}\]'
+things delete $FDP --fields id,effects
+stdout '"id":"'$FDP'","effects":\[\{"record":\{"id":"'$FDC'","title":"fd-child","status":"observed"\},"relation":"cascaded_descendant"\}\]'
 
 # unknown field errors command-level, before the delete (the thing survives).
 things-id KEEP new --body '{"title":"survivor","type":"work"}'
@@ -106,24 +95,22 @@ stderr 'fields: unknown field: nope'
 things show $KEEP
 stdout '"title":"survivor"'
 
-# --- bulk delete: --cascade is a fallback for lines that omit "cascade"; a line
-# that sets "cascade" under --cascade errors instead of letting precedence pick a
-# winner. The two objects are a whitespace-separated NDJSON stream in one --body.
-# ---
+# --- bulk delete: an NDJSON stream of ids in one --body. Each line cascades by
+# default over its own child_of subtree; the two objects are a
+# whitespace-separated NDJSON stream. ---
 things-id BP new --body '{"title":"bulk parent","type":"work"}'
 things-id BC new --body '{"title":"bulk child","type":"work"}'
 things link $BC $BP --body '{"type":"child_of"}'
 things-id BX new --body '{"title":"bulk solo","type":"work"}'
 
-! things delete --cascade --body '{"id":"'$BP'"} {"id":"'$BX'","cascade":true}'
-# the line that omitted cascade took the --cascade fallback and cascaded its child.
-stdout '"id":"'$BP'".*"cascaded_descendants":\[\{"id":"'$BC'"'
-# the line that set cascade under --cascade errored rather than resolving by
-# precedence — and $BX, its target, is still live.
-stdout '"code":"validation"'
-stdout 'cascade specified twice'
-things show $BX
-stdout '"title":"bulk solo"'
+things delete --body '{"id":"'$BP'"} {"id":"'$BX'"}'
+# the parent line cascaded its child; the solo line deleted just itself.
+stdout '"id":"'$BP'".*"effects":\[\{"record":\{"id":"'$BC'"'
+stdout '"id":"'$BX'"'
+! things show $BX
+stdout 'not found'
+! things show $BC
+stdout 'not found'
 
 # --- regression: a positional delete works with an open piped stdin and no
 # --body. stdin is never an implicit source, so the bare pipe is ignored and

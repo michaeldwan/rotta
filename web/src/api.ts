@@ -5,6 +5,7 @@ import type {
   ApiError,
   Meta,
   StatusWriteRequest,
+  StatusWriteResponse,
 } from "./types.gen";
 
 // Thin fetch wrappers over the JSON API. Errors surface the {error,code,detail}
@@ -107,14 +108,16 @@ export function fetchMeta(): Promise<Meta> {
 
 // writeStatus POSTs a compare-and-swap status change. req.from is the observed
 // status the server guards on; a mismatch comes back as a 409 ApiRequestError
-// whose code is "conflict" and detail is {expected, current}. The resolved Thing
-// is the server's post-write shape, used to reconcile the optimistic update.
-export async function writeStatus(id: string, req: StatusWriteRequest): Promise<Thing> {
+// whose code is "conflict" and detail is {expected, current}. The response is
+// the server's post-write thing plus any cascade effects (e.g. a cancel
+// closing open child_of descendants) — used to reconcile the optimistic update
+// and to show what else closed.
+export async function writeStatus(id: string, req: StatusWriteRequest): Promise<StatusWriteResponse> {
   const res = await fetch(`/api/things/${encodeURIComponent(id)}/status`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(req),
   });
   if (!res.ok) throw await parseError(res);
-  return (await res.json()) as Thing;
+  return (await res.json()) as StatusWriteResponse;
 }
