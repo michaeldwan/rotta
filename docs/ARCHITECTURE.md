@@ -21,8 +21,9 @@ The DB layer is `internal/db`, built on `zombiezen.com/go/sqlite` with a
 `sqlitex.Pool` (size 10). Connections open with WAL journaling,
 `foreign_keys = ON`, `busy_timeout = 5000`, and `synchronous = NORMAL` (safe
 under WAL, faster than FULL). Schema is a sequence of embedded SQL files in
-`internal/db/migrations/`, run in order by an explicit call to
-`sqlitemigration.Migrate` on the first connection before the pool is returned.
+`internal/db/migrations/`. Each file is named `NNN_name.sql`; the migration
+runner parses that filename version, applies files in numeric order, and sets
+`PRAGMA user_version` to the filename version after each migration lands.
 
 Query helpers (`Exec`, `Query`, `QueryRow`, `WithTx`) and CRUD functions
 (`CreateThing`, `GetThing`, …) are free functions that take a `*sqlite.Conn`.
@@ -141,13 +142,11 @@ deleted_at, deleted_by
 Declares known property keys and their behavior (whether multi-valued, how
 auto-populated). Surfaced by `things facets`.
 
-### `meta`
+### No schema `meta` table
 
-```
-key, value
-```
-
-Small singleton store — notably the wire schema version for sync negotiation.
+Sync negotiation uses `meta.json` on the wire, but that file is stamped from the
+DB's `PRAGMA user_version` via `db.DatabaseSchemaVersion`; the squashed init
+dropped the old table row that once mirrored the version.
 
 ---
 
@@ -385,13 +384,15 @@ backend. `sync.md` is the canonical design; the mechanics in brief:
   tombstones the thing and the rows it owns; an absent row would simply be
   re-inserted by a peer that still holds it live.
 - **Cross-version safety.** A `schema_version` rides in `meta.json`; it is the
-  DB's `PRAGMA user_version` (the number of applied migrations), read live via
-  `db.SchemaVersion` — there is no separate wire-version constant. On pull an
-  older remote is forward-migrated to the local version before merge (open the
-  snapshot at the remote's version, import its rows, reopen to run the remaining
-  migrations); a newer remote is refused (`ErrSchemaTooNew`) with an error
-  telling the user to upgrade this binary. Every migration bumps the version;
-  see `sync.md` for the migrate-on-pull model.
+  DB's `PRAGMA user_version`, read live via `db.DatabaseSchemaVersion` — there
+  is no separate wire-version constant. That value is the explicit migration
+  filename version, not the number of embedded files. On pull an older supported
+  remote is forward-migrated to this binary's `db.TargetSchemaVersion` before
+  merge (open the snapshot at the remote's version, import its rows, reopen to
+  run later embedded migrations); a newer remote is refused (`ErrSchemaTooNew`)
+  with an error telling the user to upgrade this binary. A remote older than the
+  earliest embedded migration is refused with an “upgrade with an older binary
+  first” message; see `sync.md` for the migrate-on-pull model.
 
 ---
 

@@ -188,11 +188,35 @@ func TestCodecMetaVersionMatchesUserVersion(t *testing.T) {
 	conn, err := d.Conn(context.Background())
 	require.NoError(t, err)
 	defer d.Put(conn)
-	want, err := db.SchemaVersion(conn)
+	want, err := db.DatabaseSchemaVersion(conn)
 	require.NoError(t, err)
 
 	assert.Equal(t, want, meta.SchemaVersion, "meta.json version must equal PRAGMA user_version")
 	assert.Positive(t, meta.SchemaVersion, "a migrated DB reports a non-zero version")
+}
+
+func TestExportRefusesLocalDBNewerThanTarget(t *testing.T) {
+	d := openTestDB(t, "newer.db")
+	conn, err := d.Conn(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, sqlitex.ExecuteTransient(conn, "PRAGMA user_version = 999;", nil))
+	d.Put(conn)
+
+	files, err := Export(context.Background(), d, nil)
+	require.Error(t, err)
+	assert.Nil(t, files)
+	assert.Contains(t, err.Error(), "newer than target schema version")
+}
+
+func TestExportRefusesLocalDBBelowEarliestMigration(t *testing.T) {
+	d, err := db.OpenAtVersion(filepath.Join(t.TempDir(), "empty.db"), 0)
+	require.NoError(t, err)
+	defer d.Close()
+
+	files, err := Export(context.Background(), d, nil)
+	require.Error(t, err)
+	assert.Nil(t, files)
+	assert.Contains(t, err.Error(), "older than earliest supported schema version")
 }
 
 // TestCodecEdgeCreatedAtRoundTripsRealTimestamp guards the edges.created_at fix:

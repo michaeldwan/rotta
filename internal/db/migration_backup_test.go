@@ -25,7 +25,7 @@ func requireBackupSchemaVersion(t *testing.T, backup string) int {
 	require.NoError(t, err, "open backup %s", backup)
 	defer conn.Close()
 
-	v, err := SchemaVersion(conn)
+	v, err := DatabaseSchemaVersion(conn)
 	require.NoError(t, err, "read backup %s user_version", backup)
 	return v
 }
@@ -40,10 +40,19 @@ func requireNoBackupSidecars(t *testing.T, path string) {
 	}
 }
 
+func previousTargetSchemaVersion(t *testing.T) int {
+	t.Helper()
+	set, err := loadMigrationSet()
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(set.files), 2, "backup tests need at least two migrations")
+	return set.files[len(set.files)-2].version
+}
+
 func TestBackupBeforeMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
+	previous := previousTargetSchemaVersion(t)
 
-	db, err := OpenAtVersion(path, MigrationCount()-1)
+	db, err := OpenAtVersion(path, previous)
 	require.NoError(t, err, "open DB one version behind")
 
 	// Seed a row so we can prove the backup captured data, not just schema.
@@ -60,7 +69,7 @@ func TestBackupBeforeMigration(t *testing.T) {
 	defer db.Close()
 
 	require.True(t, backupExists(path), "backup should exist after migration")
-	assert.Equal(t, MigrationCount()-1, requireBackupSchemaVersion(t, backupPath(path)),
+	assert.Equal(t, previous, requireBackupSchemaVersion(t, backupPath(path)),
 		"backup should be at the pre-migration version")
 	requireNoBackupSidecars(t, path)
 
@@ -84,9 +93,9 @@ func TestBackupBeforeMigration(t *testing.T) {
 	require.NoError(t, err, "get connection to migrated DB")
 	defer db.Put(conn)
 
-	v, err := SchemaVersion(conn)
+	v, err := DatabaseSchemaVersion(conn)
 	require.NoError(t, err, "read migrated DB user_version")
-	assert.Equal(t, MigrationCount(), v, "main DB should be at the current version")
+	assert.Equal(t, TargetSchemaVersion(), v, "main DB should be at the current version")
 }
 
 func TestNoBackupWhenCurrent(t *testing.T) {
@@ -119,8 +128,9 @@ func TestNoBackupForNewDB(t *testing.T) {
 
 func TestBackupOverwritesExisting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
+	previous := previousTargetSchemaVersion(t)
 
-	db, err := OpenAtVersion(path, MigrationCount()-1)
+	db, err := OpenAtVersion(path, previous)
 	require.NoError(t, err, "open DB one version behind")
 	require.NoError(t, db.Close(), "close one-version-behind DB")
 
@@ -133,7 +143,7 @@ func TestBackupOverwritesExisting(t *testing.T) {
 	defer db.Close()
 
 	require.True(t, backupExists(path), "backup should exist after migration")
-	assert.Equal(t, MigrationCount()-1, requireBackupSchemaVersion(t, backup),
+	assert.Equal(t, previous, requireBackupSchemaVersion(t, backup),
 		"backup should be a valid DB at the pre-migration version, replacing junk")
 	requireNoBackupSidecars(t, path)
 }

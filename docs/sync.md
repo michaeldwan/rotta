@@ -109,21 +109,23 @@ row, read nowhere) was dropped in the squash.
 
 ### One version: PRAGMA user_version
 
-There is exactly one version number. The migration runner sets `PRAGMA user_version` to the number of applied migrations; `db.SchemaVersion` reads it; `Export` stamps it into `meta.json`. No separate wire-format constant, no `meta`-table row — the schema version *is* the wire version.
+There is exactly one version number. Migration filenames are the version contract: each embedded file is named `NNN_name.sql`, migrations run in filename-version order, and the runner sets `PRAGMA user_version` to that `NNN` after the file lands. `db.DatabaseSchemaVersion` reads that PRAGMA from an opened DB; `db.TargetSchemaVersion` is the highest embedded migration filename version this binary carries; `db.SupportedSchemaVersion(n)` accepts version 0 (an empty DB) and exact embedded migration versions. `Export` stamps `DatabaseSchemaVersion` into `meta.json`. No separate wire-format constant, no `meta`-table row — the DB schema version *is* the wire version.
 
-This replaced an earlier two-axis design (a hand-maintained `WireSchemaVersion` bumped only on wire-visible value changes, separate from the DB schema), which had already produced one silent-miss bug class. Collapsing to one number means every migration bumps the version.
+This replaced an earlier two-axis design (a hand-maintained `WireSchemaVersion` bumped only on wire-visible value changes, separate from the DB schema), which had already produced one silent-miss bug class. Collapsing to one number means every landed migration filename reserves a wire version, but gaps are allowed: the version is the filename number, not the count of files.
 
-The 19 historical migrations were squashed into a single `001_init.sql` (baseline `user_version = 1`); future schema changes are forward delta migrations (`002+`).
+The 19 historical migrations were squashed into a single `001_init.sql` (baseline `user_version = 1`). Future schema changes are forward delta migrations; baseline squashes may create leading gaps because a newer binary cannot synthesize migrations older than its earliest embedded file. A DB or remote below that earliest embedded version is unsupported by this binary and must first be upgraded with an older binary that still carries those migrations. Repair/no-op migrations may also reserve a version without changing schema. Version 16 is one of those repairs: it ratifies DBs and sync snapshots accidentally stamped with `user_version`/`schema_version` 16 while leaving the 015 table shape and data unchanged.
 
 ### Migrate-on-pull
 
-A pull reconciles the remote's `meta.json` version against the local binary's (`db.MigrationCount()`):
+A pull reconciles the remote's `meta.json` version against this binary's explicit migration versions:
 
-- `remote == local` → import directly.
-- `remote < local` → forward-migrate the snapshot before merge: open it with `db.OpenAtVersion(path, remoteVer)` so its schema matches the remote's wire shape, import the NDJSON (whose columns line up at that version), then reopen with `db.Open` so the migration runner applies `migrations[remoteVer:]` and advances `user_version` to local. The merge then sees a snapshot already at the local schema. (The equal-version case is the same code path with no remaining migrations to apply.)
-- `remote > local` → refuse with `ErrSchemaTooNew`: the remote was written by a newer binary; upgrade *this* one.
+- `remote > db.TargetSchemaVersion()` → refuse with `ErrSchemaTooNew`: the remote was written by a newer binary; upgrade *this* one.
+- `remote < db.EarliestSchemaVersion()` → refuse with a clear “upgrade with an older binary first” error: this binary no longer embeds a migration path from that old wire shape.
+- `remote` is not `db.SupportedSchemaVersion(remote)` → refuse before import: the remote names a version this binary does not embed.
+- `remote == db.TargetSchemaVersion()` → import directly.
+- otherwise `remote < db.TargetSchemaVersion()` → forward-migrate the snapshot before merge: open it with `db.OpenAtVersion(path, remoteVer)` so its schema matches the remote's wire shape, import the NDJSON (whose columns line up at that version), then reopen with `db.Open` so the migration runner applies embedded migrations with filename versions greater than `remoteVer` and advances `user_version` to `TargetSchemaVersion`. The merge then sees a snapshot already at the local schema.
 
-This is two machines, one user, so a newer binary can always pull an older remote and carry it forward — a schema change never strands the remote, and no machine ever has to republish it from scratch. The only unpullable case is a remote newer than this binary.
+This is two machines, one user, so a newer binary can pull an older supported remote and carry it forward — a schema change never strands the remote, and no machine ever has to republish it from scratch. The two unpullable cases are a remote newer than this binary and a remote older than the earliest migration this binary still embeds.
 
 ### Migration discipline
 
@@ -333,13 +335,15 @@ The `engine_state` blob is opaque to the rest of `things` — engines own their 
 
 **Push race.** Plain `git push`. On non-fast-forward rejection, fetch + re-merge + retry once. Second rejection returns an error with both side's commit IDs in the message.
 
-**Schema-version mismatch.** There is one version: the DB's `PRAGMA user_version` (= the number of applied migrations), stamped into `meta.json` on export. On pull the engine compares the remote's `meta.json` version to this binary's:
+**Schema-version mismatch.** There is one version: the DB's `PRAGMA user_version`, stamped into `meta.json` on export. That value is the explicit migration filename version, not the count of embedded files. On pull the engine compares the remote's `meta.json` version to this binary's `TargetSchemaVersion` and supported embedded versions:
 
-- `remote > local` → `ErrSchemaTooNew`: the remote was written by a newer binary; upgrade *this* one. The error names the version pair.
-- `remote == local` → import.
-- `remote < local` → forward-migrate the snapshot to the local version, then merge (see "Migrate-on-pull" above).
+- `remote > target` → `ErrSchemaTooNew`: the remote was written by a newer binary; upgrade *this* one. The error names the version pair.
+- `remote < earliest` → refuse with an “upgrade with an older binary first” message; this binary no longer carries the migrations needed to read that remote shape.
+- `remote` names a gap → refuse because it is not an embedded migration version.
+- `remote == target` → import.
+- supported `remote < target` → forward-migrate the snapshot to the target version, then merge (see "Migrate-on-pull" above).
 
-A newer binary always carries an older remote forward, so a cross-version state is self-healing as long as the machine that wrote the remote is not ahead of the one reading it. There is no force-republish recovery path: a too-new remote is the only thing a pull refuses.
+A newer binary carries an older supported remote forward, so a cross-version state is self-healing as long as the machine that wrote the remote is not ahead of the one reading it and the remote is not older than this binary's baseline. There is no force-republish recovery path for unsupported versions; use a binary that supports the remote's schema version.
 
 **Mid-merge crash.** The merge is wrapped in a transaction; SQLite rolls back on crash. `sync-state.json` is only updated after the merge commits and the push succeeds. No partial state.
 

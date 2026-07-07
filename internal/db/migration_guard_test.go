@@ -327,7 +327,7 @@ func timestampViolations(t *testing.T, prior []migrationFile, delta migrationFil
 
 	// Re-open with the delta applied. The delta carries its own MigrationOptions
 	// (e.g. the no-foreign-keys marker on a table-rebuild or id-remap migration),
-	// matching how production loadMigrations wires them.
+	// matching how production loadMigrationSet wires them.
 	pool2 := sqlitemigration.NewPool(path,
 		sqlitemigration.Schema{
 			Migrations:       append(priorSQL, delta.sql),

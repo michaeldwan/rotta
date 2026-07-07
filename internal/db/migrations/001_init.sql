@@ -1,6 +1,7 @@
 -- Squashed init: the current schema as one migration. This is the baseline
--- (PRAGMA user_version = 1); future schema changes are forward delta migrations
--- (002+). The 19 historical migrations that built this schema were collapsed
+-- (PRAGMA user_version = 1). Future schema changes are forward delta migrations
+-- (002+); repair/no-op migrations may reserve versions without changing schema.
+-- The 19 historical migrations that built this schema were collapsed
 -- here — git history holds their rationale. The vestigial `meta` table
 -- (schema_version row, read nowhere) was dropped in the squash; the sync wire
 -- version now sources from PRAGMA user_version.

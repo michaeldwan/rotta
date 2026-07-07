@@ -2,15 +2,18 @@ package tests
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 
 	"github.com/rogpeppe/go-internal/testscript"
+	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 // thingsPath returns the path to the things binary, building it on first call.
@@ -78,8 +81,10 @@ func TestScript(t *testing.T) {
 			return nil
 		},
 		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
-			"things":    cmdThings,
-			"things-id": cmdThingsID,
+			"things":             cmdThings,
+			"things-id":          cmdThingsID,
+			"stamp-user-version": cmdStampUserVersion,
+			"sync-snapshot":      cmdSyncSnapshot,
 		},
 	})
 }
@@ -132,4 +137,89 @@ func cmdThings(ts *testscript.TestScript, neg bool, args []string) {
 			ts.Fatalf("unexpected failure: %v", err)
 		}
 	}
+}
+
+// cmdStampUserVersion sets PRAGMA user_version on a testscript DB. It is test
+// plumbing for schema-negotiation scripts; production code must migrate via db.Open.
+func cmdStampUserVersion(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("stamp-user-version does not support negation")
+	}
+	if len(args) != 2 {
+		ts.Fatalf("usage: stamp-user-version <db-path> <version>")
+	}
+	version, err := strconv.Atoi(args[1])
+	if err != nil {
+		ts.Fatalf("stamp-user-version: parse version: %v", err)
+	}
+
+	pool, err := sqlitex.NewPool(absScriptPath(ts, args[0]), sqlitex.PoolOptions{PoolSize: 1})
+	if err != nil {
+		ts.Fatalf("stamp-user-version: open db: %v", err)
+	}
+	conn, err := pool.Take(context.Background())
+	if err != nil {
+		_ = pool.Close()
+		ts.Fatalf("stamp-user-version: take conn: %v", err)
+	}
+	err = sqlitex.ExecuteTransient(conn, fmt.Sprintf("PRAGMA user_version = %d", version), nil)
+	pool.Put(conn)
+	if closeErr := pool.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		ts.Fatalf("stamp-user-version: set user_version: %v", err)
+	}
+}
+
+// cmdSyncSnapshot writes a minimal sync snapshot commit to a bare remote. It
+// lets CLI integration scripts exercise pull-time schema refusals without
+// depending on a second, older/newer things binary.
+func cmdSyncSnapshot(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("sync-snapshot does not support negation")
+	}
+	if len(args) != 2 {
+		ts.Fatalf("usage: sync-snapshot <bare-remote> <schema-version>")
+	}
+	version, err := strconv.Atoi(args[1])
+	if err != nil {
+		ts.Fatalf("sync-snapshot: parse schema version: %v", err)
+	}
+
+	work, err := os.MkdirTemp(ts.MkAbs("."), "sync-snapshot-*")
+	if err != nil {
+		ts.Fatalf("sync-snapshot: temp dir: %v", err)
+	}
+	run := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = work
+		cmd.Stderr = ts.Stderr()
+		if out, err := cmd.Output(); err != nil {
+			ts.Fatalf("sync-snapshot: git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init")
+	writeScriptFile(ts, work, "things.ndjson", nil)
+	writeScriptFile(ts, work, "properties.ndjson", nil)
+	writeScriptFile(ts, work, "edges.ndjson", nil)
+	writeScriptFile(ts, work, "comments.ndjson", nil)
+	writeScriptFile(ts, work, "facets.ndjson", nil)
+	writeScriptFile(ts, work, "meta.json", fmt.Appendf(nil, `{"schema_version":%d}`+"\n", version))
+	run("add", ".")
+	run("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "synthetic sync snapshot")
+	run("push", absScriptPath(ts, args[0]), "HEAD:refs/heads/main")
+}
+
+func writeScriptFile(ts *testscript.TestScript, dir, name string, data []byte) {
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+		ts.Fatalf("write %s: %v", name, err)
+	}
+}
+
+func absScriptPath(ts *testscript.TestScript, path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return ts.MkAbs(path)
 }

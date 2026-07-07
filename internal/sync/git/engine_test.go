@@ -178,7 +178,7 @@ func currentSchemaVersion(t *testing.T) int {
 	conn, err := d.Conn(context.Background())
 	require.NoError(t, err)
 	defer d.Put(conn)
-	v, err := db.SchemaVersion(conn)
+	v, err := db.DatabaseSchemaVersion(conn)
 	require.NoError(t, err)
 	return v
 }
@@ -254,10 +254,10 @@ func TestEnginePullForwardMigratesOlderSchema(t *testing.T) {
 	require.NoError(t, err)
 	defer snapDB.Put(sconn)
 
-	// The snapshot was carried forward to the local schema version (currently 2).
-	ver, err := db.SchemaVersion(sconn)
+	// The snapshot was carried forward to the local schema version.
+	ver, err := db.DatabaseSchemaVersion(sconn)
 	require.NoError(t, err)
-	assert.Equal(t, db.MigrationCount(), ver, "snapshot forward-migrated to the local schema version")
+	assert.Equal(t, db.TargetSchemaVersion(), ver, "snapshot forward-migrated to the local schema version")
 
 	// The edge rode through the 001->002 rebuild: created_at is now INTEGER, and
 	// its LWW stamps are untouched (002 copies updated_at/updated_by through, so
@@ -298,7 +298,7 @@ func TestEnginePullRefusesNewerSchema(t *testing.T) {
 }
 
 func TestEnginePullRefusesSubBaselineSchema(t *testing.T) {
-	// A remote stamped below the version-1 baseline (or with an unstamped
+	// A remote stamped below the earliest embedded migration (or with an unstamped
 	// meta.json, which decodes schema_version to 0) has no schema to migrate
 	// forward into. Pull must refuse with an actionable message rather than open a
 	// table-less snapshot and fail deep inside Import with "no such table".
@@ -317,7 +317,7 @@ func TestEnginePullRefusesSubBaselineSchema(t *testing.T) {
 	_, err = eng.Pull(context.Background())
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "no such table", "must not leak the raw import failure")
-	assert.Contains(t, err.Error(), "schema baseline", "refusal must explain the snapshot predates the baseline")
+	assert.Contains(t, err.Error(), "upgrade with an older binary first", "refusal must explain how to recover")
 }
 
 func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
@@ -404,9 +404,9 @@ func TestEnginePullImportsPre015CommentScope(t *testing.T) {
 	require.NoError(t, err)
 	defer snapDB.Put(sconn)
 
-	ver, err := db.SchemaVersion(sconn)
+	ver, err := db.DatabaseSchemaVersion(sconn)
 	require.NoError(t, err)
-	assert.Equal(t, db.MigrationCount(), ver, "snapshot forward-migrated to the local schema version")
+	assert.Equal(t, db.TargetSchemaVersion(), ver, "snapshot forward-migrated to the local schema version")
 
 	assert.Equal(t, 1, countRows(t, sconn, "comments"), "homed comment survives the forward migration")
 	var hasScope bool

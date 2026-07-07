@@ -23,9 +23,12 @@
 // merges LWW on id with a deleted_at tombstone — same rule as properties, keyed
 // by id.
 //
-// The wire schema version is the DB's PRAGMA user_version (see db.SchemaVersion);
-// Export stamps it into meta.json. On Pull an older remote is forward-migrated
-// to the local version and a newer one is refused (see Engine.Pull).
+// The wire schema version is the DB's PRAGMA user_version (see
+// db.DatabaseSchemaVersion). That value is the explicit migration filename
+// version, not the number of embedded migration files. Export stamps it into
+// meta.json after checking it is supported by this binary; Pull compares the
+// remote value to db.TargetSchemaVersion and the embedded supported versions
+// (see Engine.Pull).
 package git
 
 import (
@@ -45,8 +48,10 @@ import (
 	"github.com/michaeldwan/things/internal/db"
 )
 
-// Meta is what goes into meta.json. SchemaVersion gates cross-binary upgrades;
-// a pull refuses any remote on a different version.
+// Meta is what goes into meta.json. SchemaVersion is the exporting DB's
+// PRAGMA user_version: an exact migration filename version. Pull accepts exact
+// older embedded versions by forward-migrating them, refuses newer versions, and
+// refuses versions this binary does not embed.
 //
 // We deliberately exclude exported_at / exporter_actor from the wire format,
 // even though docs/sync.md mentions them: including a per-push timestamp
@@ -194,9 +199,12 @@ var filteredWhere = map[string]string{
 	"edges":      `WHERE "source_id" IN (SELECT id FROM matched_things) AND "target_id" IN (SELECT id FROM matched_things)`,
 }
 
-// Export reads the DB and produces the wire files, stamping meta.json with the
-// DB's schema version. Actor and export-time are deliberately kept out of the
-// wire (see Meta), so Export takes neither.
+// Export reads the DB and produces the wire files, stamping meta.json with
+// db.DatabaseSchemaVersion. Export refuses a local DB whose user_version is newer
+// than db.TargetSchemaVersion, older than db.EarliestSchemaVersion, or not
+// accepted by db.SupportedSchemaVersion, preventing this binary from publishing
+// a schema it cannot later read. Actor and export-time are deliberately kept out
+// of the wire (see Meta), so Export takes neither.
 //
 // With opts.Scopes set the export is filtered: things whose scopes column
 // contains any of the values, their properties and comments (by thing_id), and
@@ -210,6 +218,20 @@ func Export(ctx context.Context, database *db.DB, opts *ExportOptions) (*Files, 
 		return nil, err
 	}
 	defer database.Put(conn)
+
+	version, err := db.DatabaseSchemaVersion(conn)
+	if err != nil {
+		return nil, err
+	}
+	if target := db.TargetSchemaVersion(); version > target {
+		return nil, fmt.Errorf("export: database schema version %d is newer than target schema version %d", version, target)
+	}
+	if earliest := db.EarliestSchemaVersion(); version < earliest {
+		return nil, fmt.Errorf("export: database schema version %d is older than earliest supported schema version %d", version, earliest)
+	}
+	if !db.SupportedSchemaVersion(version) {
+		return nil, fmt.Errorf("export: database schema version %d is not supported by embedded migrations", version)
+	}
 
 	filtered := opts != nil && len(opts.Scopes) > 0
 	if filtered {
@@ -242,10 +264,6 @@ func Export(ctx context.Context, database *db.DB, opts *ExportOptions) (*Files, 
 		*f.byName(spec.name) = data
 	}
 
-	version, err := db.SchemaVersion(conn)
-	if err != nil {
-		return nil, err
-	}
 	mb, err := json.MarshalIndent(Meta{SchemaVersion: version}, "", "  ")
 	if err != nil {
 		return nil, err

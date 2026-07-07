@@ -146,26 +146,32 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 		os.RemoveAll(tmpDir)
 		return nil, fmt.Errorf("decode meta.json: %w", err)
 	}
-	localVer := db.MigrationCount()
+	// Compare against TargetSchemaVersion, not a migration count: schema_version
+	// is the explicit migration filename version stamped into PRAGMA user_version.
+	localVer := db.TargetSchemaVersion()
 	if meta.SchemaVersion > localVer {
 		os.RemoveAll(tmpDir)
 		return nil, fmt.Errorf("%w: remote=%d local=%d", ErrSchemaTooNew, meta.SchemaVersion, localVer)
 	}
-	// The baseline is version 1 (001_init). A remote below it predates the schema
-	// entirely — there is nothing to migrate forward into, so OpenAtVersion would
-	// build a table-less DB and Import would fail with an opaque "no such table".
-	// Refuse with an actionable message instead. A version this low can only come
-	// from a corrupt or unstamped meta.json (the field defaults to 0), never from
-	// a binary that shipped the squash.
-	if meta.SchemaVersion < 1 {
+	earliest := db.EarliestSchemaVersion()
+	// Version 0 is reserved for an empty DB, not a syncable remote snapshot. A
+	// remote below this binary's earliest embedded migration has no schema this
+	// binary can migrate forward from, so refuse before OpenAtVersion/Import can
+	// fail with a generic missing-table or unsupported-version error.
+	if meta.SchemaVersion < earliest {
 		os.RemoveAll(tmpDir)
-		return nil, fmt.Errorf("git engine: remote snapshot has no usable schema version (meta.json schema_version=%d) — it predates the schema baseline or is unstamped, and cannot be pulled", meta.SchemaVersion)
+		return nil, fmt.Errorf("git engine: remote snapshot schema_version=%d is older than earliest supported schema version %d; upgrade with an older binary first", meta.SchemaVersion, earliest)
+	}
+	if !db.SupportedSchemaVersion(meta.SchemaVersion) {
+		os.RemoveAll(tmpDir)
+		return nil, fmt.Errorf("git engine: remote snapshot schema_version=%d is not supported by this binary; upgrade with a binary that embeds that migration version", meta.SchemaVersion)
 	}
 
-	// Open the snapshot at the remote's version, import its NDJSON (whose column
-	// shapes match that version), then — if the remote is older — reopen at the
-	// full schema so the migration runner forward-migrates the imported rows to
-	// the local version before they reach Merge.
+	// OpenAtVersion accepts 0 or an exact embedded migration filename version. For
+	// sync, version 0 and below-earliest remotes were refused above, so this opens
+	// the snapshot at the remote's exact wire shape, imports its NDJSON, then — if
+	// the remote is older — reopens at the full schema so the migration runner
+	// forward-migrates the imported rows to TargetSchemaVersion before Merge.
 	atRemote, err := db.OpenAtVersion(snapDBPath, meta.SchemaVersion)
 	if err != nil {
 		os.RemoveAll(tmpDir)

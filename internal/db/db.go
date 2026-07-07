@@ -6,11 +6,13 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -24,33 +26,151 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-// loadMigrations reads the embedded SQL files in order, returning the migration
-// bodies and their per-migration options (the foreign-key toggle).
-func loadMigrations() ([]string, []*sqlitemigration.MigrationOptions) {
-	entries, err := migrationFiles.ReadDir("migrations")
+var migrationNameRE = regexp.MustCompile(`^([0-9]{3})_[A-Za-z0-9][A-Za-z0-9_.-]*\.sql$`)
+
+// migrationFileMeta carries the explicit schema version parsed from an
+// NNN_name.sql filename. The filename version, not this file's index in the
+// embedded set, is what gets written to PRAGMA user_version.
+type migrationFileMeta struct {
+	version int
+	sql     string
+	opts    *sqlitemigration.MigrationOptions
+}
+
+// migrationSet is sorted by explicit filename version. Gaps are valid: after a
+// baseline squash this binary may carry migrations 001, 014, 016, and the target
+// schema version is still 016, not len(files).
+type migrationSet struct {
+	files []migrationFileMeta
+}
+
+func loadMigrationSet() (migrationSet, error) {
+	return loadMigrationSetFromFS(migrationFiles)
+}
+
+func loadMigrationSetFromFS(fsys fs.FS) (migrationSet, error) {
+	// Migration filenames are the schema-version contract. Invalid names and
+	// duplicate NNN prefixes fail at load time so TargetSchemaVersion,
+	// SupportedSchemaVersion, and OpenAtVersion all speak the same exact-version
+	// vocabulary.
+	entries, err := fs.ReadDir(fsys, "migrations")
 	if err != nil {
-		panic("db: failed to read embedded migrations: " + err.Error())
+		return migrationSet{}, fmt.Errorf("db: read migrations: %w", err)
 	}
 
-	var names []string
+	out := make([]migrationFileMeta, 0, len(entries))
+	seen := map[int]string{}
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
-			names = append(names, e.Name())
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
 		}
-	}
-	sort.Strings(names)
-
-	migrations := make([]string, len(names))
-	migrationOpts := make([]*sqlitemigration.MigrationOptions, len(names))
-	for i, name := range names {
-		data, err := migrationFiles.ReadFile("migrations/" + name)
+		version, err := parseMigrationVersion(e.Name())
 		if err != nil {
-			panic("db: failed to read migration " + name + ": " + err.Error())
+			return migrationSet{}, err
 		}
-		migrations[i] = string(data)
-		migrationOpts[i] = migrationOptsForSQL(migrations[i])
+		if prev, ok := seen[version]; ok {
+			return migrationSet{}, fmt.Errorf("db: duplicate migration version %03d in %s and %s", version, prev, e.Name())
+		}
+		seen[version] = e.Name()
+
+		data, err := fs.ReadFile(fsys, "migrations/"+e.Name())
+		if err != nil {
+			return migrationSet{}, fmt.Errorf("db: read migration %s: %w", e.Name(), err)
+		}
+		sql := string(data)
+		out = append(out, migrationFileMeta{
+			version: version,
+			sql:     sql,
+			opts:    migrationOptsForSQL(sql),
+		})
 	}
-	return migrations, migrationOpts
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].version < out[j].version
+	})
+	return migrationSet{files: out}, nil
+}
+
+func parseMigrationVersion(name string) (int, error) {
+	matches := migrationNameRE.FindStringSubmatch(name)
+	if matches == nil {
+		return 0, fmt.Errorf("db: invalid migration filename %q: want NNN_name.sql", name)
+	}
+	version, err := strconv.Atoi(matches[1])
+	if err != nil {
+		return 0, fmt.Errorf("db: parse migration version %q: %w", name, err)
+	}
+	if version == 0 {
+		return 0, fmt.Errorf("db: invalid migration filename %q: version 000 is reserved for an empty DB", name)
+	}
+	return version, nil
+}
+
+func (m migrationSet) targetVersion() int {
+	if len(m.files) == 0 {
+		return 0
+	}
+	return m.files[len(m.files)-1].version
+}
+
+func (m migrationSet) earliestVersion() int {
+	if len(m.files) == 0 {
+		return 0
+	}
+	return m.files[0].version
+}
+
+func (m migrationSet) throughVersion(n int) (migrationSet, error) {
+	if !m.supportedVersion(n) {
+		return migrationSet{}, fmt.Errorf("database schema version %d is not an embedded migration version", n)
+	}
+	if n == 0 {
+		return migrationSet{}, nil
+	}
+	idx := sort.Search(len(m.files), func(i int) bool {
+		return m.files[i].version > n
+	})
+	files := make([]migrationFileMeta, idx)
+	copy(files, m.files[:idx])
+	return migrationSet{files: files}, nil
+}
+
+func (m migrationSet) supportedVersion(n int) bool {
+	if n == 0 {
+		return true
+	}
+	for _, f := range m.files {
+		if f.version == n {
+			return true
+		}
+	}
+	return false
+}
+
+func (m migrationSet) validateCurrentVersion(n int) error {
+	if n == 0 {
+		return nil
+	}
+	target := m.targetVersion()
+	if n > target {
+		return fmt.Errorf("database schema version %d is newer than target schema version %d", n, target)
+	}
+	earliest := m.earliestVersion()
+	if earliest > 0 && n < earliest {
+		return fmt.Errorf("database schema version %d is older than earliest supported schema version %d", n, earliest)
+	}
+	if !m.supportedVersion(n) {
+		return fmt.Errorf("database schema version %d is not supported by embedded migrations", n)
+	}
+	return nil
+}
+
+func (m migrationSet) nextAfter(version int) (migrationFileMeta, bool) {
+	for _, f := range m.files {
+		if f.version > version {
+			return f, true
+		}
+	}
+	return migrationFileMeta{}, false
 }
 
 // fkOffMarker on a migration's first line disables foreign keys for that
@@ -63,7 +183,8 @@ const fkOffMarker = "-- migrate:no-foreign-keys"
 
 // migrationOptsForSQL maps one migration's SQL to its per-migration options:
 // DisableForeignKeys when it declares the fkOffMarker, else nil. Shared by
-// loadMigrations and the migration tests so the marker rule lives in one place.
+// loadMigrationSet and the migration tests so the marker rule lives in one
+// place.
 func migrationOptsForSQL(sql string) *sqlitemigration.MigrationOptions {
 	if strings.HasPrefix(sql, fkOffMarker) {
 		return &sqlitemigration.MigrationOptions{DisableForeignKeys: true}
@@ -71,25 +192,42 @@ func migrationOptsForSQL(sql string) *sqlitemigration.MigrationOptions {
 	return nil
 }
 
-// schema returns the sqlitemigration.Schema built from embedded SQL files.
-func schema() sqlitemigration.Schema {
-	migrations, opts := loadMigrations()
-	return sqlitemigration.Schema{Migrations: migrations, MigrationOptions: opts}
+// TargetSchemaVersion is the highest embedded migration filename version this
+// binary migrates to.
+func TargetSchemaVersion() int {
+	set, err := loadMigrationSet()
+	if err != nil {
+		panic("db: failed to load embedded migrations: " + err.Error())
+	}
+	return set.targetVersion()
 }
 
-// MigrationCount is the number of embedded migrations, which equals the
-// PRAGMA user_version a fully-migrated DB reports. The sync layer compares a
-// remote's wire version against this to decide the pull direction (forward-
-// migrate an older remote, refuse a newer one).
-func MigrationCount() int {
-	migrations, _ := loadMigrations()
-	return len(migrations)
+// SupportedSchemaVersion reports whether n is version 0 (an empty DB) or an
+// exact embedded migration filename version this binary knows.
+func SupportedSchemaVersion(n int) bool {
+	set, err := loadMigrationSet()
+	if err != nil {
+		panic("db: failed to load embedded migrations: " + err.Error())
+	}
+	return set.supportedVersion(n)
 }
 
-// SchemaVersion returns the DB's PRAGMA user_version. The migration runner sets
-// it to the number of applied migrations, so it is the single version the sync
-// wire is stamped with and gated on (one number, not a separate wire constant).
-func SchemaVersion(conn *sqlite.Conn) (int, error) {
+// EarliestSchemaVersion is the lowest embedded migration filename version this
+// binary can migrate forward from. Version 0 is only an empty DB, not a migrated
+// schema baseline.
+func EarliestSchemaVersion() int {
+	set, err := loadMigrationSet()
+	if err != nil {
+		panic("db: failed to load embedded migrations: " + err.Error())
+	}
+	return set.earliestVersion()
+}
+
+// DatabaseSchemaVersion returns the DB's PRAGMA user_version. For migrated DBs,
+// this is the explicit migration filename version last applied; it is the single
+// version the sync wire is stamped with and gated on (one number, not a separate
+// wire constant).
+func DatabaseSchemaVersion(conn *sqlite.Conn) (int, error) {
 	var v int
 	err := sqlitex.ExecuteTransient(conn, "PRAGMA user_version;", &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error {
@@ -101,6 +239,12 @@ func SchemaVersion(conn *sqlite.Conn) (int, error) {
 		return 0, fmt.Errorf("db: read user_version: %w", err)
 	}
 	return v, nil
+}
+
+// SchemaVersion returns the DB's PRAGMA user_version. Kept for older call sites;
+// new code should use DatabaseSchemaVersion.
+func SchemaVersion(conn *sqlite.Conn) (int, error) {
+	return DatabaseSchemaVersion(conn)
 }
 
 // pragma defines a connection pragma to set and how to verify it.
@@ -319,29 +463,44 @@ func backupPath(path string) string {
 // directories as needed, runs migrations to the current schema version, and
 // sets connection pragmas.
 func Open(path string) (*DB, error) {
-	return openWithSchema(path, schema())
+	set, err := loadMigrationSet()
+	if err != nil {
+		return nil, err
+	}
+	return openWithMigrationSet(path, set)
 }
 
-// OpenAtVersion opens the DB applying only the first n migrations, leaving
-// PRAGMA user_version at n. migrate-on-pull uses it to build a snapshot whose
-// schema matches an older remote's wire version before importing that remote's
-// NDJSON; the caller then reopens with Open to forward-migrate the snapshot to
-// the current version. n is clamped to [0, MigrationCount()].
+// OpenAtVersion opens the DB after applying embedded migrations whose filename
+// version is <= n, leaving PRAGMA user_version at n. migrate-on-pull uses it to
+// build a snapshot whose schema matches an older remote's wire version before
+// importing that remote's NDJSON; the caller then reopens with Open to
+// forward-migrate the snapshot to the current version. n must be 0 (an empty DB)
+// or an exact embedded migration filename version.
 func OpenAtVersion(path string, n int) (*DB, error) {
-	migrations, opts := loadMigrations()
-	if n > len(migrations) {
-		n = len(migrations)
+	set, err := loadMigrationSet()
+	if err != nil {
+		return nil, err
 	}
-	if n < 0 {
-		n = 0
+	limited, err := set.throughVersion(n)
+	if err != nil {
+		return nil, err
 	}
-	return openWithSchema(path, sqlitemigration.Schema{
-		Migrations:       migrations[:n],
-		MigrationOptions: opts[:n],
-	})
+	return openWithMigrationSet(path, limited)
 }
 
 func openWithSchema(path string, s sqlitemigration.Schema) (*DB, error) {
+	files := make([]migrationFileMeta, len(s.Migrations))
+	for i, sql := range s.Migrations {
+		var opts *sqlitemigration.MigrationOptions
+		if i < len(s.MigrationOptions) {
+			opts = s.MigrationOptions[i]
+		}
+		files[i] = migrationFileMeta{version: i + 1, sql: sql, opts: opts}
+	}
+	return openWithMigrationSet(path, migrationSet{files: files})
+}
+
+func openWithMigrationSet(path string, set migrationSet) (*DB, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("db: create directory %s: %w", dir, err)
@@ -372,18 +531,24 @@ func openWithSchema(path string, s sqlitemigration.Schema) (*DB, error) {
 		return nil, fmt.Errorf("db: open %s: %w", path, err)
 	}
 
-	v, err := SchemaVersion(conn)
+	v, err := DatabaseSchemaVersion(conn)
 	if err != nil {
 		pool.Put(conn)
 		pool.Close()
 		return nil, fmt.Errorf("db: read schema version %s: %w", path, err)
 	}
 
+	if err := set.validateCurrentVersion(v); err != nil {
+		pool.Put(conn)
+		pool.Close()
+		return nil, fmt.Errorf("db: migrate %s: %w", path, err)
+	}
+
 	// Back up an existing, out-of-date DB before any migration transaction
 	// begins. Fresh DBs and already-current DBs skip this so normal startup
-	// does no backup I/O. Compare against the migrations in this schema, not
-	// the global count, because OpenAtVersion applies a truncated schema.
-	if fileExisted && v < len(s.Migrations) {
+	// does no backup I/O. Compare against the target of this migration set, not
+	// the global target, because OpenAtVersion applies a truncated schema.
+	if fileExisted && v < set.targetVersion() {
 		backup := backupPath(path)
 		if err := os.Remove(backup); err != nil && !errors.Is(err, os.ErrNotExist) {
 			pool.Put(conn)
@@ -400,7 +565,7 @@ func openWithSchema(path string, s sqlitemigration.Schema) (*DB, error) {
 		}
 	}
 
-	if err := sqlitemigration.Migrate(ctx, conn, s); err != nil {
+	if err := migrateExplicit(ctx, conn, set); err != nil {
 		pool.Put(conn)
 		pool.Close()
 		return nil, fmt.Errorf("db: migrate %s: %w", path, err)
@@ -408,6 +573,145 @@ func openWithSchema(path string, s sqlitemigration.Schema) (*DB, error) {
 
 	pool.Put(conn)
 	return &DB{pool: pool, path: path}, nil
+}
+
+// migrateExplicit applies pending migrations by explicit filename version and
+// stamps PRAGMA user_version to that version after each file lands. This is what
+// makes DatabaseSchemaVersion and sync meta.schema_version stable across gaps
+// and baseline squashes.
+func migrateExplicit(ctx context.Context, conn *sqlite.Conn, set migrationSet) error {
+	defer conn.SetInterrupt(conn.SetInterrupt(ctx.Done()))
+
+	current, err := ensureApplicationID(conn)
+	if err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
+
+	foreignKeysEnabled, err := readForeignKeysEnabled(conn)
+	if err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
+
+	for {
+		if err := set.validateCurrentVersion(current); err != nil {
+			return fmt.Errorf("migrate database: %w", err)
+		}
+		migration, ok := set.nextAfter(current)
+		if !ok {
+			return nil
+		}
+
+		disableFKs := foreignKeysEnabled && migration.opts != nil && migration.opts.DisableForeignKeys
+		if disableFKs {
+			if err := setForeignKeys(conn, false); err != nil {
+				return fmt.Errorf("migrate database: disable foreign keys: %w", err)
+			}
+		}
+
+		if err := sqlitex.ExecuteTransient(conn, "BEGIN IMMEDIATE;", nil); err != nil {
+			if disableFKs {
+				_ = setForeignKeys(conn, true)
+			}
+			return fmt.Errorf("migrate database: apply migration %03d: %w", migration.version, err)
+		}
+		actual, err := DatabaseSchemaVersion(conn)
+		if err != nil {
+			rollback(conn)
+			if disableFKs {
+				_ = setForeignKeys(conn, true)
+			}
+			return fmt.Errorf("migrate database: %w", err)
+		}
+		if actual != current {
+			rollback(conn)
+			if disableFKs {
+				if err := setForeignKeys(conn, true); err != nil {
+					return fmt.Errorf("migrate database: reenable foreign keys: %w", err)
+				}
+			}
+			current = actual
+			continue
+		}
+
+		if err := sqlitex.ExecScript(conn, fmt.Sprintf("%s;\nPRAGMA user_version = %d;\n", migration.sql, migration.version)); err != nil {
+			rollback(conn)
+			if disableFKs {
+				_ = setForeignKeys(conn, true)
+			}
+			return fmt.Errorf("migrate database: apply migration %03d: %w", migration.version, err)
+		}
+		if err := sqlitex.ExecuteTransient(conn, "COMMIT;", nil); err != nil {
+			rollback(conn)
+			if disableFKs {
+				_ = setForeignKeys(conn, true)
+			}
+			return fmt.Errorf("migrate database: apply migration %03d: %w", migration.version, err)
+		}
+		if disableFKs {
+			if err := setForeignKeys(conn, true); err != nil {
+				return fmt.Errorf("migrate database: reenable foreign keys: %w", err)
+			}
+		}
+		current = migration.version
+	}
+}
+
+func ensureApplicationID(conn *sqlite.Conn) (schemaVersion int, err error) {
+	end, err := sqlitex.ImmediateTransaction(conn)
+	if err != nil {
+		return 0, err
+	}
+	defer end(&err)
+
+	var dbAppID int32
+	if err := sqlitex.ExecuteTransient(conn, "PRAGMA application_id;", &sqlitex.ExecOptions{
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			dbAppID = stmt.ColumnInt32(0)
+			return nil
+		},
+	}); err != nil {
+		return 0, err
+	}
+	if dbAppID != 0 {
+		return 0, fmt.Errorf("database application_id = %#x (expected 0x0)", dbAppID)
+	}
+	schemaVersion, err = DatabaseSchemaVersion(conn)
+	if err != nil {
+		return 0, err
+	}
+	if err := sqlitex.ExecuteTransient(conn, "PRAGMA application_id = 0;", nil); err != nil {
+		return 0, err
+	}
+	return schemaVersion, nil
+}
+
+func readForeignKeysEnabled(conn *sqlite.Conn) (bool, error) {
+	var enabled bool
+	err := sqlitex.ExecuteTransient(conn, "PRAGMA foreign_keys;", &sqlitex.ExecOptions{
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			enabled = stmt.ColumnBool(0)
+			return nil
+		},
+	})
+	if err != nil {
+		return false, err
+	}
+	return enabled, nil
+}
+
+func setForeignKeys(conn *sqlite.Conn, enabled bool) error {
+	value := "off"
+	if enabled {
+		value = "on"
+	}
+	return sqlitex.ExecuteTransient(conn, "PRAGMA foreign_keys = "+value+";", nil)
+}
+
+func rollback(conn *sqlite.Conn) {
+	if conn.AutocommitEnabled() {
+		return
+	}
+	_ = sqlitex.ExecuteTransient(conn, "ROLLBACK;", nil)
 }
 
 // Path returns the on-disk database path the DB was opened at.
