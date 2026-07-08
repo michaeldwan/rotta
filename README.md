@@ -133,6 +133,33 @@ to every descendant. Pin "use a single table for this" to the plan, and whoever
 picks up a leaf three levels down reads it in the same call that hands them the
 work. Context reaches the doer without anyone re-explaining it.
 
+## Model tiers
+
+`/things:execute` spawns several subagents per leaf, and they don't all need the
+same model. Prime speaks in three functional tiers, never a concrete model name,
+so the guidance doesn't rot as models ship:
+
+- **cheap** — the fastest small model available
+- **standard** — the default workhorse
+- **deep** — the most capable model available
+
+| Step | Tier | Why |
+|---|---|---|
+| Planning's blind plan review | deep | Comprehension is the work — catching what the planner missed pays for the capable model. |
+| Execution orchestrator (the loop itself) | *(unpinned — runs on your session's model)* | It's judgment and dispatch, not comprehension load; sonnet or opus both work as the driver. |
+| A leaf's worker (IMPLEMENT) | standard | The plan already did the comprehension; execution shouldn't need the frontier tier by default. |
+| Fresh-eyes verifier (ACCEPT) | standard | Walking conditions against an artifact is a check, not open-ended reasoning. |
+| Code-review invocation | standard | Prime pins only the invocation tier — the code review skill owns its own internal fan-out tiering (e.g. a cheap finding pass, deep adjudication) and prime doesn't override it. |
+
+The orchestrator can still elevate one leaf to **deep** by its own judgment when a
+spec is genuinely hard — that's a per-run call, not a schema tag on the leaf. And
+the model is always set explicitly on every spawn; a subagent that inherits the
+parent session's model by omission is what turns one opus session into an
+all-opus fan-out. Each harness maps a tier to a concrete model differently
+(a per-spawn `model` param, a config file, or — if the harness has no per-spawn
+lever — running that step in the orchestrator's own session on the target tier
+instead); see `things prime executing` for your harness's mechanism.
+
 ## What it kills
 
 - **Untrustworthy "ready" queues.** `things ready` derives pickability from

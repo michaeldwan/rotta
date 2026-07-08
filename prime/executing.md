@@ -76,7 +76,10 @@ Repeat until `things ready <id>...` returns no leaves:
    The claim is the orchestrator's — a worker's own PICKUP claim per `things prime
    working` is then an idempotent no-op.
 
-2. **IMPLEMENT** — spawn a worker subagent, given the leaf id only. It reads the spec
+2. **IMPLEMENT** — spawn a worker subagent, given the leaf id only, on the **standard**
+   tier by default. Read the leaf spec before spawning; elevate that one leaf to **deep**
+   by your own judgment when it's genuinely hard — a per-run call, not a schema tag,
+   nothing in the leaf's fields marks it. The worker reads the spec
    (`things show <id> --fields all` plus the reading-list files) and follows
    `things prime working` to take the claimed leaf to a review-clean implementation:
    build, simplify, validate, code review, repeated until the review is clean and
@@ -87,12 +90,12 @@ Repeat until `things ready <id>...` returns no leaves:
    you're doing so. The claim in step 1 already happened either way.
 
 3. **ACCEPT** — fresh-eyes verification of the leaf's `conditions` per
-   `things prime verifying`. Spawn a fresh-context agent that is NOT the implementer's
-   context; the writer cannot verify its own work, so this fork happens even for a
-   lone-leaf in-context run. If your harness cannot spawn a fresh context, do the walk
-   yourself but re-read the conditions first and evaluate each as if seeing the artifact
-   for the first time — and say explicitly that this is a self-review fallback, not an
-   independent review.
+   `things prime verifying`, on the **standard** tier. Spawn a fresh-context agent that
+   is NOT the implementer's context; the writer cannot verify its own work, so this fork
+   happens even for a lone-leaf in-context run. If your harness cannot spawn a fresh
+   context, do the walk yourself but re-read the conditions first and evaluate each as
+   if seeing the artifact for the first time — and say explicitly that this is a
+   self-review fallback, not an independent review.
 
    On any failure, hand the evidence back to step 2. Cap at 2 accept↔implement
    cycles, then surface the leaf to the user.
@@ -118,7 +121,8 @@ drive loop already closed it). For each plan-target, verify the plan's own `outc
 formality: the route morphed leaf by leaf, so all-green children don't prove the plan
 met its outcome — the decomposition can drift until every child is done and the plan
 still misses what it was for. Walk the plan's conditions against what actually
-shipped. Use fresh eyes if available, self-review fallback if not. Report
+shipped. Use fresh eyes if available (**standard** tier, same as step 3), self-review
+fallback if not. Report
 per-condition; close the plan (`status=done` with the walk as the message) only if
 they all hold.
 
@@ -150,3 +154,13 @@ user-facing judgment. Those can't be driven headlessly.
   instructions — not hardcoded.
 - **No invented ordinals.** Reference leaves by id/title; the `blocks` edges carry
   order.
+- **Model tier, set explicitly, never inherited.** IMPLEMENT and ACCEPT above name a
+  tier — cheap = fastest small model, standard = default workhorse, deep = most
+  capable. Set the model explicitly
+  on every spawn; an omitted model inherits this session's, not the named tier. Map a
+  tier to a concrete model using whatever the harness provides, or an installed
+  `model-selection` skill if one exists (none does today) — this topic names tiers,
+  never a concrete model. Mechanism is harness-specific: see the overlay for your
+  harness; with no overlay and no per-spawn lever, run the step in the orchestrator's
+  own session on the target tier and say so. This orchestrator's own model is not
+  pinned by prime.

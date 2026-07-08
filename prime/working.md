@@ -31,7 +31,9 @@ THE WORK. Given a claimed leaf id:
      (AGENTS.md, mise.toml, package.json, Makefile). If no validation command is
      discoverable, say so explicitly.
   5. CODE REVIEW — run a code review using the project's configured code review skill, not
-     a built-in `/code-review` shortcut. Address
+     a built-in `/code-review` shortcut. Invoke it on the **standard** tier, model set
+     explicitly, never inherited from this session — the skill owns its own internal
+     fan-out tiering, so this is the only tier decision made here. Address
      findings, then repeat validate + review until the review is clean AND validation
      passes. Cap at 3 rounds; if it's still failing, stop and surface the leaf.
 
