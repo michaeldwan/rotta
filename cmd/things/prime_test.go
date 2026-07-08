@@ -72,10 +72,11 @@ func TestRenderTopicNeutralIsBase(t *testing.T) {
 }
 
 // TestRenderExecutingHarnessFragments pins the harness-specific assembly of the
-// executing topic: pi gets structured acceptance, claude-code gets the Workflow
-// note, and neither marker appears in the other's output or the neutral variant.
+// executing topic: pi gets the transport-only warning, claude-code gets the
+// Workflow note, and neither marker appears in the other's output or the neutral
+// variant.
 func TestRenderExecutingHarnessFragments(t *testing.T) {
-	const piMarker = "Pi: structured acceptance"
+	const piMarker = "Pi: extension subagents are transport only"
 	const ccMarker = "Workflow tool"
 
 	render := func(harness string) string {
@@ -85,7 +86,7 @@ func TestRenderExecutingHarnessFragments(t *testing.T) {
 	}
 
 	pi := render("pi")
-	assert.Contains(t, pi, piMarker, "pi variant must carry structured acceptance")
+	assert.Contains(t, pi, piMarker, "pi variant must carry the transport-only warning")
 	assert.NotContains(t, pi, ccMarker, "pi variant must not carry the Workflow note")
 
 	cc := render("claude-code")

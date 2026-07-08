@@ -20,19 +20,19 @@ stdout 'WORKING'
 things prime executing
 stdout 'EXECUTING'
 stdout 'ORCHESTRATOR'
-! stdout 'Pi: structured acceptance'
+! stdout 'Pi: extension subagents are transport only'
 ! stdout 'Workflow tool'
 
 things prime executing --harness pi
-stdout 'Pi: structured acceptance'
+stdout 'Pi: extension subagents are transport only'
 ! stdout 'Workflow tool'
 
 things prime executing --harness claude-code
 stdout 'Workflow tool'
-! stdout 'Pi: structured acceptance'
+! stdout 'Pi: extension subagents are transport only'
 
 things prime executing --harness opencode
-! stdout 'Pi: structured acceptance'
+! stdout 'Pi: extension subagents are transport only'
 ! stdout 'Workflow tool'
 
 # Unknown harness: structured validation error to stderr, non-zero exit.
