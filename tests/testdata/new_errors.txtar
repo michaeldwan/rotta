@@ -1,29 +1,26 @@
-# Missing title: code=validation, field=title.
-! things new --body '{"body": "no title"}'
-stdout '"code":"validation"'
-stdout '"field":"title"'
-
-# Invalid status: code=validation, field=status.
-! things new --body '{"title": "x", "status": "bogus", "type": "work"}'
-stdout '"code":"validation"'
-stdout '"field":"status"'
-
-# Control character in title: code=validation, field=title.
-# JSON \t is decoded to a real tab (U+0009) which is a control character.
-! things new --body '{"title":"hello\tworld","type":"work"}'
-stdout '"code":"validation"'
-stdout '"field":"title"'
-stdout 'control character'
-
 # Malformed JSON: hard error to stderr (invalid JSON corrupts the stream).
 ! things new --body 'not json'
 stderr '"code":"invalid_json"'
 
-# Unknown top-level key (typo protection): code=invalid_json.
+# Unknown top-level key (typo protection): code=validation from raw schema validation.
 ! things new --body '{"title": "x", "tags": ["foo"], "type": "work"}'
-stdout '"code":"invalid_json"'
-stdout 'unknown field'
+stdout '"code":"validation"'
+stdout 'additional properties.*tags'
 
 ! things new --body '{"title": "x", "priorty": "high", "type": "work"}'
-stdout '"code":"invalid_json"'
-stdout 'unknown field'
+stdout '"code":"validation"'
+stdout 'additional properties.*priorty'
+
+# Absent defaultable fields still default, but explicit null is rejected before
+# typed decode can erase it.
+things new --body '{"title":"defaults"}'
+stdout '"status":"observed"'
+stdout '"priority":0'
+
+! things new --body '{"title":"bad null","status":null}'
+stdout '"code":"validation"'
+stdout '"field":"status"'
+
+! things new --body '{"title":"bad priority null","priority":null}'
+stdout '"code":"validation"'
+stdout '"field":"priority"'

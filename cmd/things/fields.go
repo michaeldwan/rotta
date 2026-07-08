@@ -2,52 +2,49 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/fieldselect"
+	"github.com/michaeldwan/things/internal/schema"
 )
 
-// Keep Top in sync with db.Thing's JSON tags. Property and edge sub-keys are
-// free-form, hence the Prefixes.
+// thingAllowed's Top set is derived from schema.ThingPropertyNames — the
+// invopop reflection of db.Thing that builds the read output schema's
+// thingProperties(). It carries no "effects": a read command reconstructs no
+// mutation, so it can emit none, and `things list --fields effects` is a
+// deliberate unknown-field error. A new db.Thing field surfaces here and in the
+// output schema from one edit, not two. Property and edge sub-keys are
+// free-form, hence the Prefixes below, which reflection can't express.
 var thingAllowed = fieldselect.AllowSet{
-	Top: map[string]bool{
-		"id":               true,
-		"title":            true,
-		"body":             true,
-		"status":           true,
-		"effective_status": true,
-		"type":             true,
-		"subtype":          true,
-		"outcome":          true,
-		"conditions":       true,
-		"priority":         true,
-		"created_at":       true,
-		"updated_at":       true,
-		"created_by":       true,
-		"updated_by":       true,
-		"created_host":     true,
-		"updated_host":     true,
-		"created_session":  true,
-		"updated_session":  true,
-		// created_identity/updated_identity are derived (the actor@host · session
-		// composite), not stored columns — projection-only, like effective_status.
-		// They are intentionally outside thingColumns, so rejectColumnProperties
-		// doesn't guard them; a write never touches them.
-		"created_identity": true,
-		"updated_identity": true,
-		"scopes":           true,
-		"properties":       true,
-		"edges":            true,
-		// effects is the uniform secondary-effect list a mutation returns
-		// (cancel-cascade descendants, preserved boundaries, addressed-evidence
-		// auto-closes) — a normal selectable field, on by default in the mutation
-		// view and droppable by a narrow explicit --fields.
-		"effects": true,
-	},
+	Top:      topSet(schema.ThingPropertyNames()),
 	Prefixes: []string{"properties.", "edges."},
+}
+
+// mutationThingAllowed is thingAllowed plus the mutation-result fields — its Top
+// derives from schema.ThingResultPropertyNames (base thing fields + "effects"),
+// so a mutation-result field surfaces here and in the mutation output schema
+// from the one schema.go edit, mirroring thingAllowed's tie to
+// ThingPropertyNames. It's the allowlist for new/update/delete and apply's thing
+// ops, which return a db.ThingResult (a db.Thing plus its effects list), not a
+// bare db.Thing.
+var mutationThingAllowed = fieldselect.AllowSet{
+	Top: topSet(schema.ThingResultPropertyNames()),
+	// Same free-form sub-key prefixes as the read path — reuse the one list so a
+	// new prefix can't land on reads but silently miss mutation --fields.
+	Prefixes: thingAllowed.Prefixes,
+}
+
+// topSet builds a fieldselect.AllowSet.Top membership map from a name list.
+func topSet(names []string) map[string]bool {
+	m := make(map[string]bool, len(names))
+	for _, n := range names {
+		m[n] = true
+	}
+	return m
 }
 
 var (
@@ -124,26 +121,28 @@ var (
 	// update, delete). An omitted --fields yields the working view
 	// (id,title,status,effective_status,subtype,priority) — a mutation confirms
 	// the write with the scan shape, and the full row is the deliberate
-	// `--fields all` ask, not the default dump. Validation is against thingAllowed
-	// (a bare db.Thing has no inherited_context/siblings/comments to project).
-	// slim is id,title,status. The default carries effects so a cascade still
-	// surfaces under an omitted --fields; a narrow explicit list can drop it.
-	// new/update/delete all share this — effects is a normal thing field, so
-	// there is no cascade-only variant.
-	mutationSets = projectionSets{allowed: thingAllowed, def: fieldselect.Paths(append(slices.Clone(baseDefaults), "effects")...), slim: thingSlim}
+	// `--fields all` ask, not the default dump. Validation is against
+	// mutationThingAllowed (base thing fields + effects; a db.ThingResult has no
+	// inherited_context/siblings/comments to project). slim is id,title,status.
+	// The default carries effects so a cascade still surfaces under an omitted
+	// --fields; a narrow explicit list can drop it. new/update/delete all share
+	// this — effects is on for every thing mutation, so there is no cascade-only
+	// variant.
+	mutationSets = projectionSets{allowed: mutationThingAllowed, def: fieldselect.Paths(append(slices.Clone(baseDefaults), "effects")...), slim: thingSlim}
 
 	edgeSets    = projectionSets{allowed: edgeAllowed, def: edgeDefault, slim: edgeSlim}
 	commentSets = projectionSets{allowed: commentAllowed, def: commentDefault, slim: commentSlim}
 
 	// applyAllowed is the union of the result types apply emits — a thing op
-	// yields a db.Thing, an edge op a db.Edge. An explicit apply --fields list
-	// validates against this union up-front, so a field valid for either type
-	// passes; each op then projects against its own type, where a field belonging
-	// to the sibling type is a silent miss (see resolveApplySelectors). Built from
-	// thingAllowed (which carries the properties./edges. prefixes) plus edge's
-	// top-level names. effects is already in both thingAllowed and edgeAllowed, so
-	// an apply --fields naming it validates identically to the standalone commands.
-	applyAllowed = thingAllowed.With(slices.Sorted(maps.Keys(edgeAllowed.Top))...)
+	// yields a db.ThingResult, an edge op a db.EdgeResult. An explicit apply
+	// --fields list validates against this union up-front, so a field valid for
+	// either type passes; each op then projects against its own type, where a
+	// field belonging to the sibling type is a silent miss (see
+	// resolveApplySelectors). Built from mutationThingAllowed (base thing +
+	// effects, carrying the properties./edges. prefixes) plus edge's top-level
+	// names. effects is in both mutationThingAllowed and edgeAllowed, so an apply
+	// --fields naming it validates identically to the standalone mutations.
+	applyAllowed = mutationThingAllowed.With(slices.Sorted(maps.Keys(edgeAllowed.Top))...)
 )
 
 // resolveSelector turns a --fields flag value into the Selector to project with.
@@ -254,24 +253,41 @@ func emitProjected[T record](enc *json.Encoder, v T, sel fieldselect.Selector, r
 }
 
 // emitResult is the single emit path for a mutation and its secondary effects.
-// It injects the effects list into the record map (when non-empty) as the normal
-// `effects` field, projects through sel, and writes canonically ordered. effects
-// is a real selectable field: an omitted --fields defaults to include it, so a
-// cascade surfaces; a narrow explicit --fields can drop it. A no-effect mutation
-// carries an empty list and emits exactly like a plain projected record. rec is
-// the engine's any-typed primary record (a db.Thing or db.Edge); ToMap marshals
-// it structurally, so it needs no generic constraint. Returns true iff a line
-// error was written.
+// It wraps the record and its effects into one struct (wrapResult), marshals
+// that whole, projects through sel, and writes canonically ordered. effects is
+// a real struct field, not a post-marshal map splice: an omitted --fields
+// defaults to include it, so a cascade surfaces; a narrow explicit --fields can
+// drop it. A no-effect mutation carries an empty (omitted) list and emits
+// exactly like a plain projected record. rec is the engine's any-typed primary
+// record (a db.Thing or db.Edge). Returns true iff a line error was written.
 func emitResult(enc *json.Encoder, rec any, effects []db.Effect, sel fieldselect.Selector, raw []byte) bool {
-	m, err := fieldselect.ToMap(rec)
+	wrapped, err := wrapResult(rec, effects)
 	if err != nil {
 		return writeLineError(enc, err, raw)
 	}
-	if len(effects) > 0 {
-		m["effects"] = effects
+	m, err := fieldselect.ToMap(wrapped)
+	if err != nil {
+		return writeLineError(enc, err, raw)
 	}
 	_ = enc.Encode(orderize(sel.Project(m)))
 	return false
+}
+
+// wrapResult joins a mutation's primary record and effects list into the
+// struct emitResult marshals: db.ThingResult for a db.Thing record,
+// db.EdgeResult for a db.Edge record. Thing/Edge is embedded, so its fields
+// promote to the top level — there is no top-level "record" wrapper key, only
+// the "effects" field alongside id/title/status/… (or source_id/target_id/…
+// for an edge).
+func wrapResult(rec any, effects []db.Effect) (any, error) {
+	switch v := rec.(type) {
+	case db.Thing:
+		return db.ThingResult{Thing: v, Effects: effects}, nil
+	case db.Edge:
+		return db.EdgeResult{Edge: v, Effects: effects}, nil
+	default:
+		return nil, fmt.Errorf("emitResult: unsupported record type %T", rec)
+	}
 }
 
 // canonicalKeyOrder is the things-domain key list that fixes top-level output

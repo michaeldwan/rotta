@@ -6,7 +6,7 @@ things-id A new --body '{"title":"Land me","type":"work"}'
 
 # --- Update path ---
 
-# Transition into terminal without a message is rejected.
+# Transition into terminal without a message is rejected by the merged-document schema.
 ! things update $A --body '{"status":"done"}'
 stdout 'required for terminal status'
 
@@ -31,22 +31,12 @@ stdout 'message specified twice'
 things update $A --body '{"title":"Landed (renamed)"}'
 stdout '"title":"Landed \(renamed\)"'
 
-# Canceled is also terminal.
-things-id B new --body '{"title":"Drop me","type":"work"}'
-! things update $B --body '{"status":"canceled"}'
-stdout 'required for terminal status'
-things update $B --body '{"status":"canceled"}' --message 'no longer relevant'
-stdout '"status":"canceled"'
-
 # --- Create path ---
-# The terminal-message rule is scoped to type=work.
+# The detailed schema validation matrix lives in internal/schema; this script
+# keeps the CLI wiring and message-routing checks.
 
 # Work landing directly at done with no message → rejected.
 ! things new --body '{"title":"w","type":"work","status":"done"}'
-stdout 'required for terminal status'
-
-# Whitespace-only message is treated as empty.
-! things new --body '{"title":"d","type":"work","status":"done"}' --message '   '
 stdout 'required for terminal status'
 
 # With a real message → succeeds.
@@ -102,7 +92,7 @@ stdout '"type":"addresses"'
 
 # A per-line "message" field is an unknown key on an edge payload.
 ! things unlink $P $I --body '{"type":"addresses","message":"no longer applies"}'
-stdout 'unknown field'
+stdout 'additional properties.*message'
 
 # The --message flag is not defined on link/unlink; Kong rejects it.
 ! things link $P $I --body '{"type":"addresses"}' --message 'restored'

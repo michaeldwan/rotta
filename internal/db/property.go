@@ -1,11 +1,11 @@
 package db
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
 
+	"github.com/michaeldwan/things/internal/jsonutil"
 	"github.com/michaeldwan/things/internal/provenance"
 	"zombiezen.com/go/sqlite"
 )
@@ -45,7 +45,7 @@ func SetProperty(conn *sqlite.Conn, thingID, key string, value json.RawMessage) 
 // Caller is responsible for transactional scope.
 func SetProperties(conn *sqlite.Conn, thingID string, props map[string]json.RawMessage) error {
 	for k, v := range props {
-		if isJSONNull(v) {
+		if jsonutil.IsNull(v) {
 			if err := DeleteProperty(conn, thingID, k); err != nil {
 				return err
 			}
@@ -89,8 +89,4 @@ func DeleteProperty(conn *sqlite.Conn, thingID, key string) error {
 		return fmt.Errorf("delete property %q: %w", key, err)
 	}
 	return nil
-}
-
-func isJSONNull(v json.RawMessage) bool {
-	return bytes.Equal(bytes.TrimSpace(v), []byte("null"))
 }

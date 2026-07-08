@@ -37,48 +37,23 @@ things list --fields all --filter '{"status":["observed","planned","active","sub
 stdout '"type":"work"'
 ! stdout '"type":"comment"'
 
-# The record type (comment) is rejected on `new` with a tombstone hint to comment.
-! things new --body '{"title":"c","type":"comment"}'
-stdout '"field":"type"'
-stdout 'things comment'
-
-# The old record-type names are now plain invalid values.
-! things new --body '{"title":"d","type":"decision"}'
-stdout '"field":"type"'
-stdout 'must be work'
-! things new --body '{"title":"c","type":"commentary"}'
-stdout '"field":"type"'
-stdout 'must be work'
-
-# Invalid type values are rejected.
-! things new --body '{"title":"x","type":"frob"}'
-stdout '"field":"type"'
-stdout 'must be work'
-
-# Legacy type values are rejected with a migration hint.
+# Type-enum membership is schema-first now, including the old vocabulary
+# migration hints. The detailed invalid-value matrix lives in internal/schema;
+# keep one CLI case for end-to-end wiring.
 ! things new --body '{"title":"x","type":"issue"}'
 stdout '"field":"type"'
-stdout 'type collapse'
-stdout 'work'
-! things new --body '{"title":"x","type":"plan"}'
-stdout 'type collapse'
-! things new --body '{"title":"x","type":"task"}'
-stdout 'type collapse'
-! things new --body '{"title":"x","type":"note"}'
-stdout 'type collapse'
+stdout 'removed in the type collapse; use work'
+stdout 'valid types: work'
 
 # properties.type at create is rejected — top-level is canonical.
 ! things new --body '{"title":"x","type":"work","properties":{"type":"work"}}'
 stdout '"field":"properties.type"'
-stdout 'top-level'
+stdout 'type is a column, not a property; supply it as a top-level field'
 
 # update cannot turn a thing into a comment: type is work-only, and a comment is
 # captured with `things comment`, not by retyping a thing.
 things-id W2 new --body '{"title":"w3"}'
 ! things update $W2 --body '{"type":"comment","status":"done","message":"m"}'
 stdout '"field":"type"'
+stdout 'comment is no longer a thing type'
 stdout 'things comment'
-
-# update rejects an invalid type.
-! things update $W2 --body '{"type":"frob"}'
-stdout '"field":"type"'

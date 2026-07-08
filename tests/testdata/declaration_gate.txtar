@@ -1,39 +1,17 @@
 # The declaration gate: a thing may not enter a post-observed status (planned,
 # active, submitted) without BOTH a non-empty outcome and non-empty conditions.
-# The outcome states the goal, the conditions state how it's verified. observed
-# and the terminal statuses (done, canceled) are ungated. Existing rows are
-# grandfathered — the gate fires on the mutation, not retroactively.
+# The detailed schema validation matrix lives in internal/schema; this script
+# keeps the CLI/apply-to-DB wiring checks.
 
 env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-# Creating directly at planned with neither field is rejected, naming both.
+# Creating directly at planned without a declaration is rejected by the schema
+# before CreateThing runs.
 ! things new --body '{"title":"premature","type":"work","status":"planned"}'
 stdout '"field":"outcome,conditions"'
 stdout 'required to enter status'
-
-# Outcome alone is not enough — conditions is still required, and the error names
-# just the missing field.
-! things new --body '{"title":"no-conds","type":"work","status":"planned","outcome":"ship it"}'
-stdout '"field":"conditions"'
-stdout 'required to enter status'
-
-# Conditions alone is not enough — outcome is still required.
-! things new --body '{"title":"no-outcome","type":"work","status":"planned","conditions":"merged"}'
-stdout '"field":"outcome"'
-stdout 'required to enter status'
-
-# Whitespace-only values count as empty.
-! things new --body '{"title":"blank-conds","type":"work","status":"planned","outcome":"ship it","conditions":"   "}'
-stdout '"field":"conditions"'
-
-# active and submitted are gated the same way (declaration required to advance
-# past observed, not planned-only).
-! things new --body '{"title":"premature2","type":"work","status":"active","outcome":"o"}'
-stdout '"field":"conditions"'
-! things new --body '{"title":"premature3","type":"work","status":"submitted","outcome":"o"}'
-stdout '"field":"conditions"'
 
 # With both fields, the create succeeds (--fields all to confirm the stored pair).
 things new --fields all --body '{"title":"ok","type":"work","status":"planned","outcome":"ship it","conditions":"merged to main"}'
@@ -46,37 +24,33 @@ things-id OBS new --body '{"title":"captured","type":"work"}'
 things show $OBS
 stdout '"status":"observed"'
 
-# Transitioning observed → planned without either field is rejected, naming both.
+# Transitioning observed → planned without either field is rejected after the
+# patch is overlaid onto the stored row and the merged document is validated.
 ! things update $OBS --body '{"status":"planned"}'
-stdout '"field":"outcome,conditions"'
-stdout 'required to enter status'
-
-# Supplying only an outcome on the transition still fails on conditions.
-! things update $OBS --body '{"status":"planned","outcome":"do the thing"}'
-stdout '"field":"conditions"'
+stdout '"field":"conditions,outcome"'
+stdout 'must not be blank'
 
 # Supplying both on the same call lets the transition through.
 things update $OBS --body '{"status":"planned","outcome":"do the thing","conditions":"it works"}'
 stdout '"status":"planned"'
 
-# observed → active is gated too (closes the observed→active bypass): a fresh
-# observed row can't jump straight to active without a declaration.
-things-id OBS2 new --body '{"title":"captured2","type":"work"}'
-! things update $OBS2 --body '{"status":"active"}'
-stdout '"field":"outcome,conditions"'
-
 # Clearing conditions out from under the planned OBS row is rejected — it would
-# be left in a gated status with empty conditions.
+# leave the merged row in a gated status with empty conditions.
 ! things update $OBS --body '{"conditions":""}'
 stdout '"field":"conditions"'
+stdout 'must not be blank'
+
+# Null-clearing conditions on the same declared planned row re-trips the gate
+# too: the null-clear semantics turn the field into "" in the merged document
+# (same as the empty-string case above), so this is also the pattern
+# (blank-string) branch, not the required (absent-key) branch.
+! things update $OBS --body '{"conditions":null}'
+stdout '"field":"conditions"'
+stdout 'must not be blank'
 stdout 'required to enter status'
 
-# Clearing the outcome is likewise rejected.
-! things update $OBS --body '{"outcome":""}'
-stdout '"field":"outcome"'
-
-# A title-only edit on a planned thing does not re-trigger the gate (the gate
-# fires on transitions, not on every write).
+# A title-only edit on a valid planned thing passes because the merged row still
+# satisfies the gate.
 things update $OBS --body '{"title":"renamed"}'
 stdout '"title":"renamed"'
 

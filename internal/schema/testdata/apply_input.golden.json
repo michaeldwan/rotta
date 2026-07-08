@@ -1,0 +1,549 @@
+{
+  "$id": "https://things.dev/schema/apply/input.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One op in the `things apply` NDJSON stream (one JSON value per line, all in one transaction). $ref handles resolve forward-only at runtime.",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "planned",
+                  "active",
+                  "submitted"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "conditions": {
+                "oneOf": [
+                  {
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+                    "properties": {
+                      "@file": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "@file"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "outcome": {
+                "oneOf": [
+                  {
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+                    "properties": {
+                      "@file": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "@file"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "outcome",
+              "conditions"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "done",
+                  "canceled"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "message": {
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": [
+              "message"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "body": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+              "properties": {
+                "@file": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "@file"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "conditions": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+              "properties": {
+                "@file": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "@file"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "op": {
+          "const": "new"
+        },
+        "outcome": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+              "properties": {
+                "@file": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "@file"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "priority": {
+          "enum": [
+            -1,
+            0,
+            1
+          ],
+          "type": "integer"
+        },
+        "properties": {
+          "additionalProperties": true,
+          "description": "Free-form property bag. Keys that name a column (title, status, priority, …) plus the deprecated \"kind\" are reserved as top-level fields and rejected here.",
+          "properties": {
+            "body": false,
+            "conditions": false,
+            "created_at": false,
+            "created_by": false,
+            "created_host": false,
+            "created_session": false,
+            "id": false,
+            "kind": false,
+            "outcome": false,
+            "priority": false,
+            "scope": false,
+            "scopes": false,
+            "status": false,
+            "subtype": false,
+            "title": false,
+            "type": false,
+            "updated_at": false,
+            "updated_by": false,
+            "updated_host": false,
+            "updated_session": false
+          },
+          "type": "object"
+        },
+        "ref": {
+          "description": "Optional handle, e.g. $plan, usable as an id in any later op.",
+          "pattern": "^\\$.+",
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "observed",
+            "planned",
+            "active",
+            "submitted",
+            "done",
+            "canceled"
+          ],
+          "type": "string"
+        },
+        "subtype": {
+          "allOf": [
+            {
+              "pattern": "^$|\\S"
+            },
+            {
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+            }
+          ],
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "work"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "title"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+              "properties": {
+                "@file": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "@file"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conditions": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+              "properties": {
+                "@file": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "@file"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "op": {
+          "const": "update"
+        },
+        "outcome": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+              "properties": {
+                "@file": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "@file"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "priority": {
+          "enum": [
+            -1,
+            0,
+            1
+          ],
+          "type": "integer"
+        },
+        "properties": {
+          "additionalProperties": true,
+          "description": "Free-form property bag. Keys that name a column (title, status, priority, …) plus the deprecated \"kind\" are reserved as top-level fields and rejected here. On update, a null value deletes that key.",
+          "properties": {
+            "body": {
+              "type": "null"
+            },
+            "conditions": {
+              "type": "null"
+            },
+            "created_at": {
+              "type": "null"
+            },
+            "created_by": {
+              "type": "null"
+            },
+            "created_host": {
+              "type": "null"
+            },
+            "created_session": {
+              "type": "null"
+            },
+            "id": {
+              "type": "null"
+            },
+            "kind": {
+              "type": "null"
+            },
+            "outcome": {
+              "type": "null"
+            },
+            "priority": {
+              "type": "null"
+            },
+            "scope": {
+              "type": "null"
+            },
+            "scopes": {
+              "type": "null"
+            },
+            "status": {
+              "type": "null"
+            },
+            "subtype": {
+              "type": "null"
+            },
+            "title": {
+              "type": "null"
+            },
+            "type": {
+              "type": "null"
+            },
+            "updated_at": {
+              "type": "null"
+            },
+            "updated_by": {
+              "type": "null"
+            },
+            "updated_host": {
+              "type": "null"
+            },
+            "updated_session": {
+              "type": "null"
+            }
+          },
+          "type": "object"
+        },
+        "status": {
+          "enum": [
+            "observed",
+            "planned",
+            "active",
+            "submitted",
+            "done",
+            "canceled"
+          ],
+          "type": "string"
+        },
+        "subtype": {
+          "oneOf": [
+            {
+              "allOf": [
+                {
+                  "pattern": "^$|\\S"
+                },
+                {
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                }
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "work"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "link"
+        },
+        "source": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "child_of",
+            "contributes_to",
+            "blocks",
+            "duplicate_of",
+            "supersedes",
+            "relates_to",
+            "addresses"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "source",
+        "target",
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "unlink"
+        },
+        "source": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "child_of",
+            "contributes_to",
+            "blocks",
+            "duplicate_of",
+            "supersedes",
+            "relates_to",
+            "addresses"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "source",
+        "target",
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "op": {
+          "const": "delete"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    }
+  ]
+}

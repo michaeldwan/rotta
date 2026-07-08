@@ -665,8 +665,10 @@ func (p TreePanel) priorityFacet(value int) string {
 }
 
 // priorityGlyph maps the priority column to a direction arrow: 1 (more
-// important) → ↑, 0 (normal) → ·, -1 (less important) → ↓. The bound is {-1,0,1}
-// (validatePriority); an out-of-bound value falls through to the neutral dot.
+// important) → ↑, 0 (normal) → ·, -1 (less important) → ↓. The bound is
+// {-1,0,1} (schema-enforced on write, constrainPriority in
+// internal/db/schema_extend.go); an out-of-bound value falls through to the
+// neutral dot.
 func priorityGlyph(value int) string {
 	switch {
 	case value > 0:

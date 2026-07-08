@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/opline"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
@@ -15,10 +16,10 @@ type UpdateCmd struct {
 	MessagePayload
 }
 
-type updateLine struct {
-	ID string `json:"id,omitempty"`
-	db.UpdateParams
-}
+// updateLine is opline.UpdateLine: the payload's wire shape lives there (not
+// here, package main) so internal/schema can reflect the same type this
+// decodes into.
+type updateLine = opline.UpdateLine
 
 func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 	conn, err := database.Conn(ctx)
@@ -37,7 +38,7 @@ func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 	positionalUsed := false
 	return runStream(c.Reader, os.Stdout, "update", func(enc *json.Encoder, raw []byte) bool {
 		var line updateLine
-		if err := strictDecode(raw, &line); err != nil {
+		if err := validateRawThenStrictDecode("update", raw, &line); err != nil {
 			return writeLineError(enc, err, raw)
 		}
 		// Reconcile the positional id and the --message flag against the payload
@@ -54,7 +55,7 @@ func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 		}
 		line.Message = msg
 
-		res, err := a.applyUpdate(applyUpdateOp{updateLine: line})
+		res, err := a.applyUpdate(applyUpdateOp{UpdateLine: line}, raw)
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}

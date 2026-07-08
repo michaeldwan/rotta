@@ -1,7 +1,6 @@
 package db
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -46,12 +45,9 @@ func TestCreateThingWithBody(t *testing.T) {
 	assert.Equal(t, "Details here", thing.Body)
 }
 
-func TestCreateThingMissingTitle(t *testing.T) {
-	_, conn := connForTest(t)
-
-	_, err := CreateThing(conn, CreateParams{})
-	require.Error(t, err, "expected error for missing title")
-}
+// Required/non-empty title is schema-first now (internal/schema.Validate, run
+// by the applier before CreateThing is reached). The rule is covered by
+// internal/schema tests; tests/testdata exercises the command path.
 
 func TestGetThing(t *testing.T) {
 	_, conn := connForTest(t)
@@ -329,14 +325,9 @@ func TestPriorityColumn(t *testing.T) {
 		assert.Equal(t, 1, got.Priority)
 	})
 
-	t.Run("create rejects out-of-range", func(t *testing.T) {
-		two := 2
-		_, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "bad", Priority: &two})
-		require.Error(t, err)
-		var ve *ValidationError
-		require.ErrorAs(t, err, &ve)
-		assert.Equal(t, "priority", ve.Field)
-	})
+	// Priority-range rejection is schema-first now (internal/schema.Validate,
+	// run by the applier before CreateThing/UpdateThing are reached). The rule
+	// is covered by internal/schema tests; tests/testdata exercises the command path.
 
 	t.Run("update sets and leaves unchanged", func(t *testing.T) {
 		created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "u", Priority: &one})
@@ -353,25 +344,12 @@ func TestPriorityColumn(t *testing.T) {
 		assert.Equal(t, -1, again.Priority)
 	})
 
-	t.Run("update rejects out-of-range", func(t *testing.T) {
-		created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "ur"})
-		require.NoError(t, err)
-		five := 5
-		_, _, err = UpdateThing(conn, created.ID, UpdateParams{Priority: &five})
-		require.Error(t, err)
-	})
 }
 
-func TestUpdateThingInvalidStatus(t *testing.T) {
-	_, conn := connForTest(t)
-
-	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "Task"})
-	require.NoError(t, err)
-
-	bad := Status("invalid")
-	_, _, err = UpdateThing(conn, created.ID, UpdateParams{Status: &bad})
-	require.Error(t, err, "expected error for invalid status")
-}
+// Status-enum-membership rejection on update is schema-first now
+// (internal/schema.Validate, run by the applier before UpdateThing is
+// reached). The rule is covered by internal/schema tests;
+// tests/testdata exercises the command path.
 
 func TestUpdateThingEmpty(t *testing.T) {
 	_, conn := connForTest(t)
@@ -551,77 +529,11 @@ func TestCreateThingDefaultsTypeToWork(t *testing.T) {
 	assert.Equal(t, Status("observed"), thing.Status)
 }
 
-// `comment` is no longer a thing type: CreateThing rejects it with a hint
-// pointing at `things comment`.
-func TestCreateThingRejectsCommentType(t *testing.T) {
-	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{Title: "x", Type: "comment"})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "type", ve.Field)
-	assert.Contains(t, ve.Message, "things comment")
-}
-
-func TestCreateThingRejectsInvalidType(t *testing.T) {
-	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{Title: "x", Type: "frob"})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "type", ve.Field)
-	assert.Contains(t, ve.Message, "must be")
-	assert.Contains(t, ve.Message, ThingTypeWork)
-}
-
-// Legacy type values get a migration hint rather than the generic message.
-func TestCreateThingRejectsLegacyTypeWithHint(t *testing.T) {
-	_, conn := connForTest(t)
-	for _, legacy := range []string{"issue", "plan", "task", "note"} {
-		t.Run(legacy, func(t *testing.T) {
-			_, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingType(legacy)})
-			var ve *ValidationError
-			require.ErrorAs(t, err, &ve)
-			assert.Equal(t, "type", ve.Field)
-			assert.Contains(t, ve.Message, "type collapse")
-			assert.Contains(t, ve.Message, "work")
-		})
-	}
-}
-
-func TestCreateThingRejectsPropertiesType(t *testing.T) {
-	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{
-		Title: "x",
-		Type:  ThingTypeWork,
-		Properties: map[string]json.RawMessage{
-			"type": json.RawMessage(`"task"`),
-		},
-	})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "properties.type", ve.Field)
-	assert.Contains(t, ve.Message, "top-level")
-}
-
-// TestCreateThingRejectsPropertiesPriority guards the contract step: priority
-// lives on the column, so supplying it under properties (in either its int or
-// string form) must error and point at the top-level field, not silently
-// write a bag row the column-aware reads ignore.
-func TestCreateThingRejectsPropertiesPriority(t *testing.T) {
-	_, conn := connForTest(t)
-	for _, value := range []string{`1`, `"high"`} {
-		_, err := CreateThing(conn, CreateParams{
-			Title: "x",
-			Type:  ThingTypeWork,
-			Properties: map[string]json.RawMessage{
-				"priority": json.RawMessage(value),
-			},
-		})
-		var ve *ValidationError
-		require.ErrorAs(t, err, &ve)
-		assert.Equal(t, "properties.priority", ve.Field)
-		assert.Contains(t, ve.Message, "top-level")
-	}
-}
+// Type-enum membership (including comment and legacy-value rejection) and
+// reserved-property-keys rejection are schema-first now
+// (internal/schema.Validate, run by the applier before CreateThing is
+// reached). The rule is covered by internal/schema tests;
+// tests/testdata exercises the command path.
 
 func TestGetThingIncludesType(t *testing.T) {
 	_, conn := connForTest(t)
@@ -637,32 +549,9 @@ func TestGetThingIncludesType(t *testing.T) {
 	assert.Equal(t, "question", got.Subtype)
 }
 
-// A thing's type is work-only; converting one to a comment is rejected — a
-// comment is not a things row, it is captured with `things comment`.
-func TestUpdateThingRejectsCommentType(t *testing.T) {
-	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
-	require.NoError(t, err)
-
-	comment := ThingType("comment")
-	_, _, err = UpdateThing(conn, created.ID, UpdateParams{Type: &comment, Status: new(Status("done")), Message: "m"})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "type", ve.Field)
-	assert.Contains(t, ve.Message, "things comment")
-}
-
-func TestUpdateThingRejectsInvalidType(t *testing.T) {
-	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
-	require.NoError(t, err)
-
-	bad := ThingType("frob")
-	_, _, err = UpdateThing(conn, created.ID, UpdateParams{Type: &bad})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "type", ve.Field)
-}
+// Type-enum membership on update is schema-first now (internal/schema.Validate,
+// run by the applier before UpdateThing is reached). The rule is covered by
+// internal/schema tests; tests/testdata exercises the command path.
 
 func TestCreateThingWithOutcomeAndConditions(t *testing.T) {
 	_, conn := connForTest(t)
@@ -717,49 +606,10 @@ func TestUpdateThingClearsOutcomeWithEmptyString(t *testing.T) {
 	assert.Empty(t, updated.Outcome)
 }
 
-func TestCreateThingRejectsPropertiesOutcome(t *testing.T) {
-	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{
-		Title: "x",
-		Type:  ThingTypeWork,
-		Properties: map[string]json.RawMessage{
-			"outcome": json.RawMessage(`"sneaky"`),
-		},
-	})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "properties.outcome", ve.Field)
-	assert.Contains(t, ve.Message, "top-level")
-}
-
-func TestCreateThingRejectsPropertiesConditions(t *testing.T) {
-	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{
-		Title: "x",
-		Type:  ThingTypeWork,
-		Properties: map[string]json.RawMessage{
-			"conditions": json.RawMessage(`"sneaky"`),
-		},
-	})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "properties.conditions", ve.Field)
-	assert.Contains(t, ve.Message, "top-level")
-}
-
-func TestUpdateThingRejectsPropertiesOutcome(t *testing.T) {
-	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
-	require.NoError(t, err)
-	_, _, err = UpdateThing(conn, created.ID, UpdateParams{
-		Properties: map[string]json.RawMessage{
-			"outcome": json.RawMessage(`"sneaky"`),
-		},
-	})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "properties.outcome", ve.Field)
-}
+// Reserved-property-keys rejection (outcome/conditions live on columns, not
+// the properties bag) is schema-first now (internal/schema.Validate, run by
+// the applier before CreateThing/UpdateThing are reached). The rule is
+// covered by internal/schema tests; tests/testdata exercises the command path.
 
 func TestStatusSubmittedAccepted(t *testing.T) {
 	_, conn := connForTest(t)
@@ -831,14 +681,10 @@ func TestListThingsFilterBySubmitted(t *testing.T) {
 	assert.NotEqual(t, observed.ID, got[0].ID)
 }
 
-func TestStatusInvalidStillRejected(t *testing.T) {
-	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: "frobbed"})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "status", ve.Field)
-	assert.Contains(t, ve.Message, "submitted")
-}
+// Status-enum-membership rejection on create is schema-first now
+// (internal/schema.Validate, run by the applier before CreateThing is
+// reached). The rule is covered by internal/schema tests;
+// tests/testdata exercises the command path.
 
 // The IfStatus guard is a compare-and-swap on the status value: the update lands
 // only when the row still holds the observed status. A match writes; a mismatch
@@ -894,41 +740,15 @@ func TestUpdateThingIfStatusGuardNoOp(t *testing.T) {
 	assert.Equal(t, Status("planned"), updated.Status)
 }
 
-// Terminal-status transitions require a non-empty message on both create
-// and update. Non-terminal updates and creates remain free of the rule.
-func TestCreateAtTerminalRequiresMessage(t *testing.T) {
-	for _, status := range []Status{"done", "canceled"} {
-		t.Run(string(status), func(t *testing.T) {
-			_, conn := connForTest(t)
-			_, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: status})
-			var ve *ValidationError
-			require.ErrorAs(t, err, &ve)
-			assert.Equal(t, "message", ve.Field)
-			assert.Contains(t, ve.Message, status)
-
-			// Whitespace-only counts as empty.
-			_, err = CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: status, Message: "   "})
-			require.ErrorAs(t, err, &ve)
-
-			// With a message: succeeds.
-			got, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Status: status, Message: "reason"})
-			require.NoError(t, err)
-			assert.Equal(t, status, got.Status)
-		})
-	}
-}
-
-func TestUpdateToTerminalRequiresMessage(t *testing.T) {
+// The terminal-message gate is schema-first now (internal/schema.Validate, run
+// by the applier before CreateThing/UpdateThing are reached). The storage layer
+// still owns routing a supplied status-transition message to a comment.
+func TestUpdateToTerminalRoutesMessageToComment(t *testing.T) {
 	for _, status := range []Status{"done", "canceled"} {
 		t.Run(string(status), func(t *testing.T) {
 			_, conn := connForTest(t)
 			thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork})
 			require.NoError(t, err)
-
-			_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &status})
-			var ve *ValidationError
-			require.ErrorAs(t, err, &ve)
-			assert.Equal(t, "message", ve.Field)
 
 			got, _, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &status, Message: "done deal"})
 			require.NoError(t, err)
@@ -1006,8 +826,7 @@ func TestCreateTerminalRoutesMessageToComment(t *testing.T) {
 	assert.Equal(t, Status("done"), comments[0].ToStatus)
 
 	// A non-terminal create carrying a message routes no comment — only a
-	// terminal create has a transition to tag (non-terminal create is out of
-	// scope; validateTerminalMessage requires a message only for terminal status).
+	// terminal create has a transition to tag.
 	nonTerm, err := CreateThing(conn, CreateParams{Title: "n", Type: ThingTypeWork, Status: StatusActive, Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c"), Message: "stray"})
 	require.NoError(t, err)
 	comments, err = GetOwnComments(conn, nonTerm.ID)
@@ -1016,16 +835,15 @@ func TestCreateTerminalRoutesMessageToComment(t *testing.T) {
 }
 
 // TestUpdateSameStatusWithMessageRoutesComment proves a message survives when an
-// update re-asserts the same status — the case where validateTerminalMessage
-// requires a message, so it must not be silently dropped. The comment is tagged
-// done→done, an honest record of the assertion.
+// update re-asserts the same status. The comment is tagged done→done, an honest
+// record of the assertion.
 func TestUpdateSameStatusWithMessageRoutesComment(t *testing.T) {
 	_, conn := connForTest(t)
 	done := Status("done")
 	thing, err := CreateThing(conn, CreateParams{Title: "t", Type: ThingTypeWork, Outcome: NewProseLiteral("o"), Status: done, Message: "first close"})
 	require.NoError(t, err)
 
-	// Re-assert done with a fresh message. validateTerminalMessage requires it.
+	// Re-assert done with a fresh message.
 	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "second close"})
 	require.NoError(t, err)
 
@@ -1112,51 +930,10 @@ func TestCreateWorkBlankSubtypeRejected(t *testing.T) {
 	assert.Equal(t, "subtype", ve.Field)
 }
 
-func TestCreateRejectsPropertiesKind(t *testing.T) {
-	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{
-		Title:      "q",
-		Type:       ThingTypeWork,
-		Properties: map[string]json.RawMessage{"kind": json.RawMessage(`"question"`)},
-	})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "properties.kind", ve.Field)
-	assert.Contains(t, ve.Message, "subtype")
-}
-
-// UpdateThing must mirror the create-path guards: writing a column key through
-// properties would land a bag row that the column-aware reads ignore — a value
-// the writer believes they set but nothing reads. The guard covers every column
-// name, not just the ones that were once properties — title/status prove it.
-func TestUpdateRejectsColumnProperties(t *testing.T) {
-	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Type: ThingTypeWork})
-	require.NoError(t, err)
-
-	cases := []struct {
-		name  string
-		prop  string
-		value string
-	}{
-		{"type", "type", `"plan"`},
-		{"kind", "kind", `"question"`},
-		{"priority int", "priority", `1`},
-		{"priority string", "priority", `"high"`},
-		{"title", "title", `"shadow"`},
-		{"status", "status", `"bogus"`},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := UpdateThing(conn, created.ID, UpdateParams{
-				Properties: map[string]json.RawMessage{tc.prop: json.RawMessage(tc.value)},
-			})
-			var ve *ValidationError
-			require.ErrorAs(t, err, &ve)
-			assert.Equal(t, "properties."+tc.prop, ve.Field)
-		})
-	}
-}
+// Reserved-property-keys rejection (create and update) is schema-first now
+// (internal/schema.Validate, run by the applier before CreateThing/UpdateThing
+// are reached). The rule is covered by internal/schema tests;
+// tests/testdata exercises the command path.
 
 func TestQuestionLifecycle(t *testing.T) {
 	_, conn := connForTest(t)
@@ -1309,22 +1086,10 @@ func TestCreateThingScopesBlankValueRejected(t *testing.T) {
 	assert.Equal(t, "scopes", ve.Field)
 }
 
-// The singular `scope` property key is rejected loudly (it is the former name of
-// the scopes field), not silently stored as an inert property.
-func TestCreateThingSingularScopePropertyRejected(t *testing.T) {
-	_, conn := connForTest(t)
-	_, err := CreateThing(conn, CreateParams{
-		Title: "t",
-		Type:  ThingTypeWork,
-		Properties: map[string]json.RawMessage{
-			"scope": json.RawMessage(`["mine"]`),
-		},
-	})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "properties.scope", ve.Field)
-	assert.Contains(t, ve.Message, "scopes", "the error redirects to the scopes field")
-}
+// The singular `scope` property key alias rejection is schema-first now
+// (internal/schema.Validate, run by the applier before CreateThing is
+// reached — ReservedPropertyKeys includes the alias). The rule is covered by
+// internal/schema tests; tests/testdata exercises the command path.
 
 func TestCreateThingScopesPersistsToColumn(t *testing.T) {
 	_, conn := connForTest(t)

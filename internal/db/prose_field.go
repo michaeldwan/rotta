@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/invopop/jsonschema"
+	orderedmap "github.com/pb33f/ordered-map/v2"
+
 	"github.com/michaeldwan/things/internal/input"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
@@ -51,6 +54,54 @@ func (p *ProseField) UnmarshalJSON(raw []byte) error {
 		return nil
 	}
 	return fmt.Errorf("must be string or {\"@file\":...}")
+}
+
+// MarshalJSON reproduces the wire shape UnmarshalJSON accepted: the
+// {"@file":"path"} sentinel for an unresolved file ref, a plain string
+// otherwise. Symmetric with UnmarshalJSON so a decoded-then-marshaled value
+// round-trips — needed to re-serialize a params struct for schema validation
+// without losing the ref/literal distinction (the struct's fields are
+// unexported, so the default reflection-based marshaler would emit `{}`).
+func (p ProseField) MarshalJSON() ([]byte, error) {
+	if p.isRef {
+		return json.Marshal(struct {
+			File string `json:"@file"`
+		}{p.path})
+	}
+	return json.Marshal(p.literal)
+}
+
+// JSONSchema reflects ProseField as the oneOf UnmarshalJSON accepts: a plain
+// string, or the {"@file": path} sentinel object.
+func (ProseField) JSONSchema() *jsonschema.Schema {
+	return &jsonschema.Schema{
+		OneOf: []*jsonschema.Schema{
+			{Type: "string"},
+			fileRefSchema(),
+		},
+	}
+}
+
+// FileRefSchemaDescription documents the {"@file": path} sentinel object
+// ProseField's UnmarshalJSON accepts as an alternative to a literal string.
+// Exported so internal/schema's hand-authored fileRefSchema (which describes
+// the identical shape without going through invopop reflection) can share
+// the same text instead of a second copy drifting out of sync.
+const FileRefSchemaDescription = `Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.`
+
+// fileRefSchema describes the {"@file": path} sentinel object ProseField's
+// UnmarshalJSON accepts as an alternative to a literal string.
+func fileRefSchema() *jsonschema.Schema {
+	one := uint64(1)
+	props := orderedmap.New[string, *jsonschema.Schema]()
+	props.Set("@file", &jsonschema.Schema{Type: "string", MinLength: &one})
+	return &jsonschema.Schema{
+		Type:                 "object",
+		Description:          FileRefSchemaDescription,
+		Properties:           props,
+		Required:             []string{"@file"},
+		AdditionalProperties: jsonschema.FalseSchema,
+	}
 }
 
 // NewProseLiteral returns a ProseField holding s as literal user prose.

@@ -34,4 +34,4 @@ stdout '"scopes":\["project:single"\]'
 # column, supplied via the top-level scopes field, not the properties bag.
 ! things new --body '{"title":"t5","type":"work","properties":{"scope":["mine"]}}'
 stdout '"field":"properties.scope"'
-stdout 'scopes'
+stdout 'scope is the former name of scopes; supply it as the top-level scopes field'

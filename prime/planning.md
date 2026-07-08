@@ -64,9 +64,10 @@ to every child via child_of; the children are the executable leaves.
   it's a spec bug. The set must be SUFFICIENT: all conditions passing has to mean the outcome
   is delivered. The tool gates both: a thing can't enter planned/active/submitted without a
   non-empty outcome AND non-empty conditions — the transition is rejected naming whichever is
-  missing. observed stays free (evidence declares neither); done/canceled are ungated. So
-  every leaf you file at planned carries both, and the observed→planned step is where you
-  declare them.
+  missing. observed stays free (evidence declares neither); done/canceled are ungated. Legacy
+  rows that already violate this gate can still receive unrelated edits; touching status,
+  outcome, or conditions rechecks the gate. So every leaf you file at planned carries both,
+  and the observed→planned step is where you declare them.
 
 - WIRE ORDER WITH EDGES. Execution order lives in `blocks` edges: if leaf B cannot start
   until A lands, that is a `blocks` edge A→B. Decomposition is `child_of` leaf→plan.
@@ -87,7 +88,7 @@ to every child via child_of; the children are the executable leaves.
     things apply --body @- <<'JSON'
     {"op":"new","ref":"$p","title":"<plan>","type":"work","subtype":"plan","status":"planned","body":{"@file":"plan_body.md"},"outcome":"<plan outcome>","conditions":"1. <walkable>. 2. <walkable>."}
     {"op":"new","ref":"$a","title":"<leaf A>","type":"work","status":"planned","outcome":"<A outcome>","conditions":"1. <walkable>."}
-    {"op":"new","ref":"$b","title":"<leaf B>","type":"work","status":"planned","outcome":"<B outcome>"}
+    {"op":"new","ref":"$b","title":"<leaf B>","type":"work","status":"planned","outcome":"<B outcome>","conditions":"1. <walkable>."}
     {"op":"link","source":"$a","target":"$p","type":"child_of"}
     {"op":"link","source":"$b","target":"$p","type":"child_of"}
     {"op":"link","source":"$a","target":"$b","type":"blocks"}

@@ -4,25 +4,14 @@ things-id A new --body '{"title":"target","type":"work"}'
 ! things update $A --body '{}'
 stdout '"code":"empty_update"'
 
-# Invalid status: code=validation, field=status.
-! things update $A --body '{"status": "bogus"}'
-stdout '"code":"validation"'
-stdout '"field":"status"'
-
-# Control character in title: code=validation, field=title.
-! things update $A --body '{"title":"bad\nline","type":"work"}'
-stdout '"code":"validation"'
-stdout '"field":"title"'
-stdout 'control character'
-
 # Not found: code=not_found.
 ! things update nonexistent --body '{"title":"x","type":"work"}'
 stdout '"code":"not_found"'
 
-# Unknown top-level key: code=invalid_json.
+# Unknown top-level key: code=validation from raw schema validation.
 ! things update $A --body '{"tags": ["foo"]}'
-stdout '"code":"invalid_json"'
-stdout 'unknown field'
+stdout '"code":"validation"'
+stdout 'additional properties.*tags'
 
 # --- Positional id vs payload id reconciliation ---
 
@@ -35,6 +24,11 @@ stdout 'pick one'
 ! things update $A --body '{"id":"'$A'","title":"new"}'
 stdout '"code":"validation"'
 stdout 'pick one'
+
+# Explicit null id is invalid before the positional id can fill it.
+! things update $A --body '{"id":null,"title":"new"}'
+stdout '"code":"validation"'
+stdout '"field":"id"'
 
 # Bulk requires id in payload when no positional given.
 stdin two.ndjson

@@ -9,6 +9,7 @@ import (
 
 	"zombiezen.com/go/sqlite"
 
+	"github.com/michaeldwan/things/internal/jsonutil"
 	"github.com/michaeldwan/things/internal/provenance"
 )
 
@@ -179,14 +180,14 @@ func FacetDistribution(conn *sqlite.Conn, key string) (buckets []FacetBucket, un
 					return fmt.Errorf("thing %s: value for multi-value facet is not an array: %w", thingID, err)
 				}
 				for _, el := range arr {
-					if isJSONNull(el) {
+					if jsonutil.IsNull(el) {
 						continue
 					}
 					add(thingID, el)
 				}
 				return nil
 			}
-			if isJSONNull(raw) {
+			if jsonutil.IsNull(raw) {
 				return nil
 			}
 			add(thingID, raw)

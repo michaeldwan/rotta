@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/schema"
 	"github.com/michaeldwan/things/internal/thingserr"
 	"github.com/michaeldwan/things/internal/view"
 	"zombiezen.com/go/sqlite"
@@ -233,7 +234,7 @@ func (s *Server) handleThing(w http.ResponseWriter, r *http.Request) {
 // statusWriteRequest is the body of POST /api/things/{id}/status. From is the
 // status the client observed (the compare-and-swap guard); Status is the target.
 // Message routes to a comment homed on the thing and is required for terminal
-// targets (done/canceled), enforced by the same db gate the CLI hits.
+// targets (done/canceled).
 type statusWriteRequest struct {
 	Status  string `json:"status"`
 	From    string `json:"from"`
@@ -268,7 +269,6 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &thingserr.ValidationError{Field: "status", Message: "required"})
 		return
 	}
-
 	conn, err := s.database.Conn(r.Context())
 	if err != nil {
 		writeError(w, err)
@@ -276,37 +276,43 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.database.Put(conn)
 
-	// IfStatus carries the observed status into the in-tx compare-and-swap guard;
-	// a mismatch comes back as StatusConflictError and maps to 409. All other
-	// validation and gates (valid status, terminal-message, outcome) are the db
-	// layer's, identical to `things update`.
 	status := db.Status(req.Status)
 	from := db.Status(req.From)
-	// Same close semantics as the CLI: a done transition over a parent with open
-	// descendants surfaces OpenDescendantsError (a strict completion gate), while a
-	// cancel cascades by default over the exclusively-owned subtree. outcome
-	// carries the cascade as a ClosureOutcome, same as `things update` returns.
-	thing, outcome, err := db.UpdateThing(conn, r.PathValue("id"), db.UpdateParams{
-		Status:   &status,
-		IfStatus: &from,
-		Message:  req.Message,
+	var thing db.Thing
+	var outcome db.ClosureOutcome
+	err = db.WithTx(conn, func() error {
+		before, err := db.GetThing(conn, r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		if before.Status != from {
+			return &thingserr.StatusConflictError{Expected: string(from), Current: string(before.Status)}
+		}
+		if err := schema.ValidateMergedUpdate(before, db.UpdateParams{Status: &status, Message: req.Message}); err != nil {
+			return err
+		}
+
+		// The stale-view check stays before schema validation so stale status writes
+		// report 409 even when the requested transition would also fail a gate.
+		var updateErr error
+		thing, outcome, updateErr = db.UpdateLoadedThing(conn, before, db.UpdateParams{
+			Status:   &status,
+			IfStatus: &from,
+			Message:  req.Message,
+		})
+		return updateErr
 	})
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, statusWriteResponse{Thing: thing, Effects: db.EffectsFromClosure(outcome)})
-}
-
-// statusWriteResponse is the status-write endpoint's response: the updated
-// thing plus its cascade effects, flattened onto one JSON object (Thing is
-// embedded, so its fields marshal at the top level, matching the CLI's
-// `things update` output shape — effects is a normal field alongside id,
-// title, status, and the rest). Effects is empty (and omitted) for a write
-// that triggers no cascade.
-type statusWriteResponse struct {
-	db.Thing
-	Effects []db.Effect `json:"effects,omitempty"`
+	// db.ThingResult flattens the thing and its cascade effects onto one JSON
+	// object (Thing is embedded, so its fields marshal at the top level,
+	// matching the CLI's `things update` output shape — effects is a normal
+	// field alongside id, title, status, and the rest). Effects is empty (and
+	// omitted) for a write that triggers no cascade. Same struct cmd/things's
+	// emit path marshals, so the two surfaces can't drift.
+	writeJSON(w, http.StatusOK, db.ThingResult{Thing: thing, Effects: db.EffectsFromClosure(outcome)})
 }
 
 // handleMeta serves the vocabularies the UI's controls need, sourced from the db

@@ -3,26 +3,95 @@
 // self-documentation and validation surface, and the substrate any future
 // surface (MCP, code-mode) compiles from.
 //
-// Enum value lists are sourced from the db package's exported accessors, so a
-// new status or edge type flows into the schemas without a second edit. The
-// structural and cross-field rules a static schema can express (required
-// fields, enum membership, unknown-key rejection, the declaration gate, record
-// field/status rules, the terminal-message rule on create) are encoded here and
-// pinned to the real validators by the parity test in this package.
+// The new/update/link/unlink/delete/apply input schemas are reflected via
+// invopop/jsonschema from the real input structs (db.CreateParams,
+// db.UpdateParams, db.CreateEdgeParams, and the internal/opline wire shapes
+// apply's ops and the standalone update/link/delete commands decode into) —
+// see those types' JSONSchema()/JSONSchemaExtend() methods for the semantic
+// layer: dynamic enums sourced from the db package's exported accessors (so a
+// new status or edge type flows into the schemas without a second edit), the
+// prose oneOf (string | {"@file":...}), the create-path declaration and
+// terminal-message gates, and the property-level bounds (title, priority, the
+// properties-bag reserved keys) reflection alone can't express. comment/list
+// stay hand-authored below, unchanged.
 //
 // Rules a static schema cannot express are documented inline and left to the
 // CLI: title control-character scanning beyond the BMP, edge self-loop
-// rejection (value equality across two fields), cycle detection, $ref
-// resolution in apply (stateful/runtime), and every update-path cross-field
-// gate (declaration/terminal-message depend on the merged row state, not the
-// payload alone).
+// rejection (value equality across two fields), cycle detection, and $ref
+// resolution in apply (stateful/runtime). Updates are overlaid onto the stored
+// row and the merged document is validated against the same schema as create,
+// so cross-field gates live in one place.
 package schema
 
 import (
+	"encoding/json"
 	"maps"
+	"sync"
+
+	"github.com/invopop/jsonschema"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/opline"
 )
+
+// reflector is the shared invopop/jsonschema reflector for every reflected
+// input schema. DoNotReference inlines every type fully (no $defs/$ref):
+// simpler and more readable for a self-documentation endpoint than a
+// definitions map, at the cost of repeating shared types (Status, ProseField,
+// …) inline wherever they appear.
+var reflector = &jsonschema.Reflector{
+	DoNotReference: true,
+	// Anonymous suppresses invopop's default of stamping every reflected root
+	// with a $id derived from the Go package path — reflectInput sets the
+	// real $id itself, and an apply oneOf branch (reflectOp) carries none. Left
+	// on, two branches reflected from the same Go type (EdgeOp, for both link
+	// and unlink) would collide on the same auto-derived $id.
+	Anonymous: true,
+}
+
+// reflectInput reflects v as a standalone command's root input schema: full
+// $id and description, draft-2020-12 dialect (invopop's default matches
+// Dialect).
+func reflectInput(id, desc string, v any) map[string]any {
+	s := reflector.Reflect(v)
+	s.ID = jsonschema.ID(id)
+	s.Description = desc
+	return toMap(s)
+}
+
+// reflectOp reflects v as one branch of apply's oneOf: no standalone $id or
+// description (apply's top-level schema carries those), and no per-branch
+// $schema — reflector.Reflect stamps that on every root call, but only the
+// enclosing apply document should declare the dialect.
+func reflectOp(v any) map[string]any {
+	s := reflector.Reflect(v)
+	s.Version = ""
+	return toMap(s)
+}
+
+// toMap converts a reflected *jsonschema.Schema to the map[string]any Command
+// carries, round-tripping through its custom MarshalJSON.
+func toMap(s *jsonschema.Schema) map[string]any {
+	b, err := json.Marshal(s)
+	if err != nil {
+		panic(err) // reflection-time only: never driven by user input
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		panic(err)
+	}
+	return m
+}
+
+// withOpConst pins one apply oneOf branch's "op" property to a const value —
+// the discriminator oneOf needs, since every op struct declares Op as a plain
+// string (the same Go type backs multiple op consts, e.g. EdgeOp for both
+// link and unlink).
+func withOpConst(m map[string]any, op string) map[string]any {
+	props, _ := m["properties"].(map[string]any)
+	props["op"] = map[string]any{"const": op}
+	return m
+}
 
 // Dialect is the JSON Schema dialect every emitted schema declares.
 const Dialect = "https://json-schema.org/draft/2020-12/schema"
@@ -39,41 +108,46 @@ type Command struct {
 	Output map[string]any `json:"output,omitempty"`
 }
 
-// nonWhitespace matches any string containing at least one non-whitespace
-// character — the schema analog of strings.TrimSpace(s) != "", used wherever a
-// validator treats a whitespace-only string as empty.
-const nonWhitespace = `\S`
-
-// titlePattern forbids C0, DEL, and C1 control characters, mirroring
-// validateTitle for the codepoints expressible in an ECMA-262 pattern.
-const titlePattern = `^[^\x00-\x1f\x7f-\x9f]*$`
+var commandsCache struct {
+	once   sync.Once
+	list   []Command
+	byName map[string]Command
+}
 
 // Commands returns every command's schema, in a stable order.
 func Commands() []Command {
-	return []Command{
-		newCmd(),
-		commentCmd(),
-		showCmd(),
-		listCmd(),
-		updateCmd(),
-		deleteCmd(),
-		linkCmd(),
-		unlinkCmd(),
-		applyCmd(),
-		treeCmd(),
-		readyCmd(),
-		facetsCmd(),
-	}
+	initCommands()
+	return commandsCache.list
 }
 
 // For returns the schema for a single command by name.
 func For(name string) (Command, bool) {
-	for _, c := range Commands() {
-		if c.Name == name {
-			return c, true
+	initCommands()
+	c, ok := commandsCache.byName[name]
+	return c, ok
+}
+
+func initCommands() {
+	commandsCache.once.Do(func() {
+		commandsCache.list = []Command{
+			newCmd(),
+			commentCmd(),
+			showCmd(),
+			listCmd(),
+			updateCmd(),
+			deleteCmd(),
+			linkCmd(),
+			unlinkCmd(),
+			applyCmd(),
+			treeCmd(),
+			readyCmd(),
+			facetsCmd(),
 		}
-	}
-	return Command{}, false
+		commandsCache.byName = make(map[string]Command, len(commandsCache.list))
+		for _, c := range commandsCache.list {
+			commandsCache.byName[c.Name] = c
+		}
+	})
 }
 
 // Names returns the command names in stable order, for error messages.
@@ -108,7 +182,7 @@ func strSchema() map[string]any { return map[string]any{"type": "string"} }
 func fileRefSchema() map[string]any {
 	return map[string]any{
 		"type":                 "object",
-		"description":          "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+		"description":          db.FileRefSchemaDescription,
 		"additionalProperties": false,
 		"properties": map[string]any{
 			"@file": map[string]any{"type": "string", "minLength": 1},
@@ -124,21 +198,6 @@ func proseFieldSchema() map[string]any {
 			fileRefSchema(),
 		},
 	}
-}
-
-func nonEmptyProseFieldSchema() map[string]any {
-	return map[string]any{
-		"oneOf": []any{
-			map[string]any{"type": "string", "pattern": nonWhitespace},
-			fileRefSchema(),
-		},
-	}
-}
-
-// prioritySchema describes the priority column: an integer bounded to {-1, 0, 1}
-// (1 = more important, 0 = normal, -1 = less). Mirrors db.validatePriority.
-func prioritySchema() map[string]any {
-	return map[string]any{"type": "integer", "enum": []any{-1, 0, 1}}
 }
 
 func enumSchema(vals []string) map[string]any {
@@ -179,72 +238,12 @@ func toAny(ss []string) []any {
 	return out
 }
 
-// propertiesField is the schema for a thing's free-form properties bag: an
-// object that rejects the keys reclaimed as top-level columns (mirrors
-// rejectColumnProperties) but accepts any other key.
-func propertiesField() map[string]any {
-	return map[string]any{
-		"type":                 "object",
-		"description":          "Free-form property bag. Keys that name a column (title, status, priority, …) plus the deprecated \"kind\" are reserved as top-level fields and rejected here.",
-		"properties":           reservedPropertyKeys(),
-		"additionalProperties": true,
-	}
-}
-
-// reservedPropertyKeys marks the keys forbidden inside the properties bag as
-// not-allowed, mirroring db.rejectColumnProperties. Sourced from
-// db.ReservedPropertyKeys (columns + deprecated aliases) so it can't drift.
-func reservedPropertyKeys() map[string]any {
-	keys := map[string]any{}
-	for _, k := range db.ReservedPropertyKeys() {
-		keys[k] = false
-	}
-	return keys
-}
-
 // --- shared cross-field clauses (create path) -----------------------------
-
-// declarationGateClause: a status in the post-observed set requires a non-empty
-// outcome and conditions. Mirrors validateDeclarationGate.
-func declarationGateClause() any {
-	return map[string]any{
-		"if": map[string]any{
-			"properties": map[string]any{
-				"status": map[string]any{"enum": toAny(db.StatusesRequiringDeclaration())},
-			},
-			"required": []any{"status"},
-		},
-		"then": map[string]any{
-			"properties": map[string]any{
-				"outcome":    nonEmptyProseFieldSchema(),
-				"conditions": nonEmptyProseFieldSchema(),
-			},
-			"required": []any{"outcome", "conditions"},
-		},
-	}
-}
-
-// terminalMessageClause: landing a thing at a terminal status requires a
-// non-empty message in the payload. Mirrors validateTerminalMessage. The create
-// path produces work only (records are captured via `things comment`, not
-// `new`), so the rule applies unconditionally here. Faithful only on the create
-// path, where the message must accompany the payload; the CLI's --message flag
-// merges into the same field before validation, so the db-layer rule the parity
-// test exercises matches.
-func terminalMessageClause() any {
-	return map[string]any{
-		"if": map[string]any{
-			"properties": map[string]any{"status": enumSchema(db.TerminalStatuses())},
-			"required":   []any{"status"},
-		},
-		"then": map[string]any{
-			"properties": map[string]any{
-				"message": map[string]any{"type": "string", "pattern": nonWhitespace},
-			},
-			"required": []any{"message"},
-		},
-	}
-}
+//
+// The create-path declaration/terminal-message gates now live in
+// db.CreatePathGates, as the reflected new/apply-new-op schemas' allOf. Only
+// comment (hand-authored below, unrelated to those gates) and output schemas
+// still use the small constructors above.
 
 // --- output shapes --------------------------------------------------------
 
@@ -262,22 +261,14 @@ func edgeRefSchema() map[string]any {
 	}
 }
 
-// effectRefSchema describes one entry of a mutation's effects list (db.Effect):
-// record varies structurally by relation (a ClosureDescendant for
+// effectRefSchema describes one entry of a mutation's effects list, reflected
+// from db.Effect itself (db.Effect.JSONSchemaExtend bounds Record to "some
+// object" — it varies structurally by relation, a ClosureDescendant for
 // cascaded_descendant/preserved_boundary, a slim id/status ref for
-// resolved_evidence), so record is left as an open object rather than
-// over-constrained here; reason is relation-dependent and optional.
+// resolved_evidence — so it's left open rather than over-constrained further;
+// reason is relation-dependent and optional).
 func effectRefSchema() map[string]any {
-	return map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{
-			"record":   map[string]any{"type": "object"},
-			"relation": strSchema(),
-			"reason":   strSchema(),
-		},
-		"required": []any{"record", "relation"},
-	}
+	return reflectOp(db.Effect{})
 }
 
 // effectsField is the uniform secondary-effect list a mutation returns
@@ -290,59 +281,61 @@ func effectsField() map[string]any {
 	}
 }
 
-func edgesField() map[string]any {
-	byType := map[string]any{
-		"type":                 "object",
-		"additionalProperties": map[string]any{"type": "array", "items": edgeRefSchema()},
-	}
-	return map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{
-			"outgoing": byType,
-			"incoming": byType,
-		},
-	}
-}
-
-// thingProperties is the full property set of an output Thing. Query commands
+// thingProperties is the base property set of a thing as a read command emits
+// it, reflected from db.Thing itself via invopop (enums sourced from the db
+// accessors through Status/ThingType/EdgeType/EffectiveStatus's JSONSchema()
+// methods, priority's {-1,0,1} bound from Thing.JSONSchemaExtend). No
+// "effects": a read reconstructs no mutation, so it can emit no secondary-effect
+// list — that field belongs only to thingResultProperties below. Query commands
 // project a subset via --fields, so output schemas mark nothing required and
-// reuse this set.
+// reuse this set as-is (the root "required" invopop derives from db.Thing's
+// non-omitempty tags is never surfaced — only the properties map is used, never
+// the enclosing schema).
 func thingProperties() map[string]any {
-	return map[string]any{
-		"id":               strSchema(),
-		"title":            strSchema(),
-		"body":             strSchema(),
-		"status":           enumSchema(db.ValidStatuses()),
-		"effective_status": enumSchema(db.EffectiveStatuses()),
-		"type":             enumSchema(db.ValidThingTypes()),
-		"subtype":          strSchema(),
-		"outcome":          strSchema(),
-		"conditions":       strSchema(),
-		"priority":         prioritySchema(),
-		"created_at":       strSchema(),
-		"updated_at":       strSchema(),
-		"created_by":       strSchema(),
-		"updated_by":       strSchema(),
-		"created_host":     strSchema(),
-		"updated_host":     strSchema(),
-		"created_session":  strSchema(),
-		"updated_session":  strSchema(),
-		// created_identity/updated_identity are the composite `actor@host · session`
-		// glance render db.scanThing derives from the twins above (FormatIdentity).
-		// Carried on every output Thing so the web forest can show who last touched
-		// an active row.
-		"created_identity": strSchema(),
-		"updated_identity": strSchema(),
-		"properties":       map[string]any{"type": "object"},
-		"edges":            edgesField(),
-		"effects":          effectsField(),
-	}
+	return reflectOp(db.Thing{})["properties"].(map[string]any)
 }
 
-func thingOutput(id, desc string, extra map[string]any) map[string]any {
+// thingResultProperties is thingProperties plus "effects" — the shape a thing
+// mutation (new/update/delete, and apply's thing ops) returns: a db.ThingResult,
+// a db.Thing embedded alongside its secondary-effect list. effects is not a
+// db.Thing column (only a mutation result carries it), so reflection can't
+// surface it; it's hand-added here, the one place a mutation-result field is
+// grafted onto the base thing shape.
+func thingResultProperties() map[string]any {
 	props := thingProperties()
-	maps.Copy(props, extra)
+	props["effects"] = effectsField()
+	return props
+}
+
+// ThingPropertyNames returns thingProperties()'s key set — every db.Thing
+// field's JSON name (no "effects"). cmd/things's read --fields AllowSet
+// (thingAllowed) derives its Top membership from this, so a new db.Thing field
+// surfaces in both the read output schema and --fields selectability from one
+// edit.
+func ThingPropertyNames() []string {
+	return propertyNames(thingProperties())
+}
+
+// ThingResultPropertyNames returns thingResultProperties()'s key set — every
+// db.Thing field plus "effects". cmd/things's mutation --fields AllowSet
+// (mutationThingAllowed) derives its Top membership from this, so a new
+// mutation-result field surfaces in both the mutation output schema and
+// --fields selectability from one edit.
+func ThingResultPropertyNames() []string {
+	return propertyNames(thingResultProperties())
+}
+
+func propertyNames(props map[string]any) []string {
+	names := make([]string, 0, len(props))
+	for k := range props {
+		names = append(names, k)
+	}
+	return names
+}
+
+// thingSchema wraps a properties map in the standard closed-object output
+// envelope thingOutput and thingResultOutput share.
+func thingSchema(id, desc string, props map[string]any) map[string]any {
 	return map[string]any{
 		"$schema":              Dialect,
 		"$id":                  id,
@@ -351,6 +344,21 @@ func thingOutput(id, desc string, extra map[string]any) map[string]any {
 		"additionalProperties": false,
 		"properties":           props,
 	}
+}
+
+// thingOutput builds a read command's thing output schema — base thing fields
+// only, no effects. extra folds in a command's synthetic read fields (show's
+// comments/inherited_context/siblings, ready's unblocks).
+func thingOutput(id, desc string, extra map[string]any) map[string]any {
+	props := thingProperties()
+	maps.Copy(props, extra)
+	return thingSchema(id, desc, props)
+}
+
+// thingResultOutput builds a thing mutation's output schema — base thing fields
+// plus effects, the shape new/update/delete and apply's thing ops return.
+func thingResultOutput(id, desc string) map[string]any {
+	return thingSchema(id, desc, thingResultProperties())
 }
 
 func edgeOutput(id, desc string) map[string]any {
@@ -375,35 +383,17 @@ func edgeOutput(id, desc string) map[string]any {
 
 // --- per-command schemas --------------------------------------------------
 
-func createInputProps() map[string]any {
-	return map[string]any{
-		"title":      map[string]any{"type": "string", "minLength": 1, "pattern": titlePattern},
-		"body":       proseFieldSchema(),
-		"status":     enumSchema(db.ValidStatuses()),
-		"type":       map[string]any{"const": db.ThingTypeWork},
-		"subtype":    strSchema(),
-		"outcome":    proseFieldSchema(),
-		"conditions": proseFieldSchema(),
-		"priority":   prioritySchema(),
-		"properties": propertiesField(),
-		"scopes":     map[string]any{"type": "array", "items": strSchema()},
-		"message":    strSchema(),
-	}
-}
-
 func newCmd() Command {
-	input := rootObject(
+	input := reflectInput(
 		"https://things.dev/schema/new/input.json",
 		"Payload for `things new`. Creates work only; title is required, type optional and defaults to work. Comments are captured with `things comment`. status defaults to observed.",
-		createInputProps(),
-		[]string{"title"},
-		[]any{declarationGateClause(), terminalMessageClause()},
+		db.CreateParams{},
 	)
 	return Command{
 		Name:        "new",
 		Description: "Create a new work thing.",
 		Input:       input,
-		Output:      thingOutput("https://things.dev/schema/thing.json", "The created thing — projected to the selected --fields, the working view when --fields is omitted.", nil),
+		Output:      thingResultOutput("https://things.dev/schema/thing.json", "The created thing — projected to the selected --fields, the working view when --fields is omitted."),
 	}
 }
 
@@ -417,7 +407,7 @@ func commentCmd() Command {
 		"https://things.dev/schema/comment/input.json",
 		"Payload for `things comment`. The body is the note's content; an optional title labels it. A single positional id (argv) homes the comment on that thing — a comment must have a home. No status/outcome/subtype/message — a comment is complete when written.",
 		map[string]any{
-			"title": map[string]any{"type": "string", "pattern": titlePattern},
+			"title": map[string]any{"type": "string", "pattern": db.TitlePattern},
 			"body":  proseFieldSchema(),
 		},
 		nil,
@@ -456,79 +446,39 @@ func commentOutput() map[string]any {
 	}
 }
 
-// updateInputProps mirrors UpdateParams: every field optional, the row's
-// existing state supplies anything the patch omits. Cross-field gates
-// (outcome, terminal-message) depend on the merged row and are CLI-only here.
-func updateInputProps() map[string]any {
-	return map[string]any{
-		"id":         strSchema(),
-		"title":      map[string]any{"type": "string", "minLength": 1, "pattern": titlePattern},
-		"body":       proseFieldSchema(),
-		"status":     enumSchema(db.ValidStatuses()),
-		"type":       enumSchema(db.ValidThingTypes()),
-		"subtype":    strSchema(),
-		"outcome":    proseFieldSchema(),
-		"conditions": proseFieldSchema(),
-		"priority":   prioritySchema(),
-		"properties": map[string]any{
-			"type":                 "object",
-			"description":          "Merged into existing properties; a JSON null value deletes that key. Reserved column keys are rejected.",
-			"properties":           reservedPropertyKeys(),
-			"additionalProperties": true,
-		},
-		"message": strSchema(),
-	}
-}
-
 func updateCmd() Command {
-	input := rootObject(
+	input := reflectInput(
 		"https://things.dev/schema/update/input.json",
-		"Payload for `things update`. All fields optional (a patch). id may be positional instead. Cross-field gates (outcome required to advance, message required to land terminal) depend on the merged row state and are enforced by the CLI, not this schema.",
-		updateInputProps(),
-		nil,
-		nil,
+		"Payload for `things update`. All fields optional (a patch). id may be positional instead. The CLI overlays the patch onto the stored row and validates the merged document against the `new` input schema, so cross-field gates and required-field checks are shared with create.",
+		opline.UpdateLine{},
 	)
 	return Command{
 		Name:        "update",
 		Description: "Update a thing.",
 		Input:       input,
-		Output:      thingOutput("https://things.dev/schema/thing.json", "The updated thing — projected to the selected --fields, the working view when --fields is omitted.", nil),
+		Output:      thingResultOutput("https://things.dev/schema/thing.json", "The updated thing — projected to the selected --fields, the working view when --fields is omitted."),
 	}
 }
 
 func deleteCmd() Command {
-	input := rootObject(
+	input := reflectInput(
 		"https://things.dev/schema/delete/input.json",
 		"Payload for `things delete`. id may be positional instead. No required fields — delete tombstones the thing and the rows it owns (properties, comments, incident edges) and cascades by default over the exclusively-owned child_of subtree (boundary descendants held by an outside parent are preserved). Distinct from status:canceled, which stays visible and queryable.",
-		map[string]any{
-			"id": strSchema(),
-		},
-		nil,
-		nil,
+		opline.DeleteLine{},
 	)
 	return Command{
 		Name:        "delete",
 		Description: "Delete a thing and the rows it owns (sync-safe tombstone).",
 		Input:       input,
-		Output:      thingOutput("https://things.dev/schema/thing.json", "The deleted thing, a pre-deletion snapshot — projected to the selected --fields, the working view when --fields is omitted.", nil),
-	}
-}
-
-func linkInputProps() map[string]any {
-	return map[string]any{
-		"source": strSchema(),
-		"target": strSchema(),
-		"type":   enumSchema(db.ValidEdgeTypes()),
+		Output:      thingResultOutput("https://things.dev/schema/thing.json", "The deleted thing, a pre-deletion snapshot — projected to the selected --fields, the working view when --fields is omitted."),
 	}
 }
 
 func linkCmd() Command {
-	input := rootObject(
+	input := reflectInput(
 		"https://things.dev/schema/link/input.json",
 		"Payload for `things link`. source/target may be positional. Self-edges (source == target) are rejected by the CLI.",
-		linkInputProps(),
-		[]string{"type"},
-		nil,
+		opline.LinkLine{},
 	)
 	return Command{
 		Name:        "link",
@@ -539,16 +489,10 @@ func linkCmd() Command {
 }
 
 func unlinkCmd() Command {
-	input := rootObject(
+	input := reflectInput(
 		"https://things.dev/schema/unlink/input.json",
 		"Payload for `things unlink`. source/target may be positional.",
-		map[string]any{
-			"source": strSchema(),
-			"target": strSchema(),
-			"type":   enumSchema(db.ValidEdgeTypes()),
-		},
-		[]string{"type"},
-		nil,
+		opline.LinkLine{},
 	)
 	return Command{
 		Name:        "unlink",
@@ -559,79 +503,31 @@ func unlinkCmd() Command {
 }
 
 // applyCmd schema describes one op in the NDJSON stream: a discriminated union
-// over op. $ref handles ($name) appear as ordinary strings in id/source/target
-// positions; their forward-only resolution is a runtime rule the CLI enforces.
+// over op, reflected from the internal/opline op structs the same dispatch in
+// cmd/things/apply.go decodes into. $ref handles ($name) appear as ordinary
+// strings in id/source/target positions; their forward-only resolution is a
+// runtime rule the CLI enforces. Every branch is reflected from the same
+// EdgeOp type for link and unlink (they share one Go type in the real
+// dispatch too), distinguished only by the op const withOpConst pins in.
 func applyCmd() Command {
-	refField := map[string]any{
-		"type":        "string",
-		"pattern":     `^\$.+`,
-		"description": "Optional handle, e.g. $plan, usable as an id in any later op.",
-	}
-
-	newOpProps := createInputProps()
-	newOpProps["op"] = map[string]any{"const": "new"}
-	newOpProps["ref"] = refField
-	newOp := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties":           newOpProps,
-		"required":             []any{"op", "title"},
-		"allOf":                []any{declarationGateClause(), terminalMessageClause()},
-	}
-
-	updateOpProps := updateInputProps()
-	updateOpProps["op"] = map[string]any{"const": "update"}
-	updateOp := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties":           updateOpProps,
-		"required":             []any{"op", "id"},
-	}
-
-	linkOpProps := linkInputProps()
-	linkOpProps["op"] = map[string]any{"const": "link"}
-	linkOp := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties":           linkOpProps,
-		"required":             []any{"op", "source", "target", "type"},
-	}
-
-	unlinkOpProps := linkInputProps()
-	unlinkOpProps["op"] = map[string]any{"const": "unlink"}
-	unlinkOp := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties":           unlinkOpProps,
-		"required":             []any{"op", "source", "target", "type"},
-	}
-
-	deleteOpProps := map[string]any{
-		"id": strSchema(),
-	}
-	deleteOpProps["op"] = map[string]any{"const": "delete"}
-	deleteOp := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties":           deleteOpProps,
-		// apply has no positional-id fast path, so id must be in the payload —
-		// same rule updateOp encodes. (Standalone deleteCmd takes id positionally,
-		// so its schema leaves id optional; apply cannot.)
-		"required": []any{"op", "id"},
-	}
-
 	input := map[string]any{
 		"$schema":     Dialect,
 		"$id":         "https://things.dev/schema/apply/input.json",
 		"description": "One op in the `things apply` NDJSON stream (one JSON value per line, all in one transaction). $ref handles resolve forward-only at runtime.",
-		"oneOf":       []any{newOp, updateOp, linkOp, unlinkOp, deleteOp},
+		"oneOf": []any{
+			withOpConst(reflectOp(opline.NewOp{}), "new"),
+			withOpConst(reflectOp(opline.UpdateOp{}), "update"),
+			withOpConst(reflectOp(opline.EdgeOp{}), "link"),
+			withOpConst(reflectOp(opline.EdgeOp{}), "unlink"),
+			withOpConst(reflectOp(opline.DeleteOp{}), "delete"),
+		},
 	}
 	output := map[string]any{
 		"$schema":     Dialect,
 		"$id":         "https://things.dev/schema/apply/output.json",
 		"description": "Per-op result, aligned 1:1 with input: a thing (new/update/delete) or an edge (link/unlink). --fields projects each op by its own result type; omitted, each op defaults to its result type's working view (the thing working view for new/update/delete, the trimmed edge default for link/unlink), matching the singular mutations. --fields all restores the full row.",
 		"oneOf": []any{
-			thingOutput("https://things.dev/schema/thing.json", "A thing, projected to the selected --fields.", nil),
+			thingResultOutput("https://things.dev/schema/thing.json", "A thing, projected to the selected --fields."),
 			edgeOutput("https://things.dev/schema/edge.json", "An edge, projected to the selected --fields."),
 		},
 	}

@@ -14,3 +14,12 @@ stdout '"kind":"edge"'
 ! things unlink $A $B --body '{}'
 stdout '"code":"validation"'
 stdout '"field":"type"'
+
+# Explicit null endpoints are invalid before the positional pair can fill them.
+! things unlink $A $B --body '{"source":null,"type":"child_of"}'
+stdout '"code":"validation"'
+stdout '"field":"source"'
+
+! things unlink $A $B --body '{"target":null,"type":"child_of"}'
+stdout '"code":"validation"'
+stdout '"field":"target"'

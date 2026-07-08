@@ -205,10 +205,13 @@ comments without restatement, resolved by a recursive `child_of` walk
 comments under `comments[]` and ancestors' under `inherited_context`. The walk
 follows `thing_id` and `child_of` only, never a comment edge.
 
-**Gates** are enforced on write: advancing past `observed` requires a non-empty
-`outcome`; a terminal transition (`done`/`canceled`) requires a message. These
-keep outcome-less work out of `ready` and force a reason onto every close.
-Closing a parent also accounts for open `child_of` descendants before mutating:
+**Gates** are enforced on write: a row resting in `planned`, `active`, or
+`submitted` requires a non-empty `outcome` and non-empty `conditions`; landing
+at `done`/`canceled` requires a message, including direct terminal creates. Legacy rows that already
+violate the declaration gate can still receive unrelated edits, but touching
+`status`, `outcome`, or `conditions` rechecks it. These keep undeclared work out
+of `ready` and force a reason onto every close. Closing a parent also accounts
+for open `child_of` descendants before mutating:
 an update to `done` fails while any descendant is open (done is a strict
 completion gate — open decomposition contradicts "complete"). An update to
 `canceled` cascades by default, canceling the eligible open descendants;

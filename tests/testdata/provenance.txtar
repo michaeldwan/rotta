@@ -32,10 +32,10 @@ stdout '"created_identity":"alice@workbench"'
 ! stdout '"updated_session":'
 
 # created_by is a column now, not a property: a payload may not set it via the
-# property bag (rejectColumnProperties), so an attempt to override it is rejected.
-# The per-line stream error lands on stdout as a JSON object.
+# property bag. The per-line stream error lands on stdout as a JSON object.
 ! things new --body '{"title":"t2","properties":{"created_by":"manual-override"},"type":"work"}'
-stdout 'created_by is a column, not a property'
+stdout '"field":"properties.created_by"'
+stdout 'created_by is a column, not a property; supply it as a top-level field'
 
 # AI agent env enables the `agent` property and sets the actor columns.
 env CLAUDECODE=1

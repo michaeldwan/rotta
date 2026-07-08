@@ -13,8 +13,10 @@ import (
 	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/opline"
 	"github.com/michaeldwan/things/internal/project"
 	"github.com/michaeldwan/things/internal/provenance"
+	"github.com/michaeldwan/things/internal/schema"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
@@ -50,36 +52,24 @@ type applyEnvelope struct {
 	Op string `json:"op"`
 }
 
-// applyNewOp is a `new` op: the op tag, an optional ref handle, and the same
-// create payload `things new` accepts.
-type applyNewOp struct {
-	Op  string `json:"op"`
-	Ref string `json:"ref,omitempty"`
-	db.CreateParams
-}
+// applyNewOp is opline.NewOp: a `new` op — the op tag, an optional ref handle,
+// and the same create payload `things new` accepts.
+type applyNewOp = opline.NewOp
 
-// applyUpdateOp is an `update` op: the op tag plus `things update`'s payload
-// (id + partial fields). The id may be a $ref.
-type applyUpdateOp struct {
-	Op string `json:"op"`
-	updateLine
-}
+// applyUpdateOp is opline.UpdateOp: an `update` op — the op tag plus `things
+// update`'s payload (id + partial fields). The id may be a $ref.
+type applyUpdateOp = opline.UpdateOp
 
-// applyEdgeOp backs both `link` and `unlink`: the op tag plus `things link`'s
-// payload (source/target + edge fields). source/target may be $refs.
-type applyEdgeOp struct {
-	Op string `json:"op"`
-	linkLine
-}
+// applyEdgeOp is opline.EdgeOp: backs both `link` and `unlink` — the op tag
+// plus `things link`'s payload (source/target + edge fields). source/target
+// may be $refs.
+type applyEdgeOp = opline.EdgeOp
 
-// applyDeleteOp is a `delete` op: the op tag plus `things delete`'s payload (id).
-// The id may be a $ref. Mirrors standalone `things delete` — same DeleteThing
-// call, same default cascade over the exclusively-owned child_of subtree, same
-// pre-deletion snapshot result.
-type applyDeleteOp struct {
-	Op string `json:"op"`
-	deleteLine
-}
+// applyDeleteOp is opline.DeleteOp: a `delete` op — the op tag plus `things
+// delete`'s payload (id). The id may be a $ref. Mirrors standalone `things
+// delete` — same DeleteThing call, same default cascade over the
+// exclusively-owned child_of subtree, same pre-deletion snapshot result.
+type applyDeleteOp = opline.DeleteOp
 
 type applyRawOp struct {
 	op  string
@@ -162,6 +152,9 @@ func decodeApplyOps(r io.Reader) ([]applyRawOp, error) {
 				Detail: jsonErrorDetail(err, len(ops)+1, inputBuf.Bytes()),
 			}
 		}
+		if err := schema.ValidateRaw("apply", raw); err != nil {
+			return nil, applyLineErr(len(ops)+1, "", err)
+		}
 		var env applyEnvelope
 		if err := json.Unmarshal(raw, &env); err != nil {
 			return nil, applyLineErr(len(ops)+1, "", &thingserr.InvalidJSONError{Detail: err.Error()})
@@ -200,6 +193,9 @@ func newApplier(conn *sqlite.Conn) *applier {
 	}
 }
 
+// apply dispatches op by its tag. op.raw was already schema-validated by
+// decodeApplyOps against the identical bytes, before the write transaction
+// opened — no need to re-validate here.
 func (a *applier) apply(op applyRawOp) (opResult, error) {
 	switch op.op {
 	case "new":
@@ -213,7 +209,7 @@ func (a *applier) apply(op applyRawOp) (opResult, error) {
 		if err := strictDecode(op.raw, &line); err != nil {
 			return opResult{}, err
 		}
-		return a.applyUpdate(line)
+		return a.applyUpdate(line, op.raw)
 	case "link", "unlink":
 		var line applyEdgeOp
 		if err := strictDecode(op.raw, &line); err != nil {
@@ -244,7 +240,21 @@ func (a *applier) applyNew(line applyNewOp) (opResult, error) {
 	}
 
 	params := line.CreateParams
+	// Resolve prose file refs first — decode-adjacent, not a domain validator —
+	// so the declaration/terminal-message gates below see real content, not the
+	// {"@file":...} sentinel: a file resolving to blank text must still trip
+	// the declaration gate, exactly as it did when the gate ran on resolved
+	// prose in the storage layer.
 	if err := db.ResolveCreateProse(&params); err != nil {
+		return opResult{}, err
+	}
+	// Schema-validate the decoded (and now resolved) payload — enum membership,
+	// required title, minLength, priority range, reserved-property-keys, and
+	// the create-path declaration/terminal-message gates — before any domain
+	// validator runs (db.CreateThing's remaining checks are the stateful ones
+	// a static schema can't express). Shared by both write surfaces that reach
+	// this resolver: the singular `things new` command and an apply "new" op.
+	if err := schema.Validate("new", params); err != nil {
 		return opResult{}, err
 	}
 	resolved, resolveErr := a.resolveProject()
@@ -262,22 +272,36 @@ func (a *applier) applyNew(line applyNewOp) (opResult, error) {
 	return opResult{record: thing}, nil
 }
 
-func (a *applier) applyUpdate(line applyUpdateOp) (opResult, error) {
+func (a *applier) applyUpdate(line applyUpdateOp, raw json.RawMessage) (opResult, error) {
 	if line.ID == "" {
 		return opResult{}, &thingserr.ValidationError{Field: "id", Message: "required"}
+	}
+	if err := schema.NormalizeUpdateNulls(raw, &line.UpdateParams); err != nil {
+		return opResult{}, err
+	}
+	// Resolve prose file refs before building the merged document so schema gates
+	// see the stored text, not the {"@file":...} sentinel.
+	if err := db.ResolveUpdateProse(&line.UpdateParams); err != nil {
+		return opResult{}, err
 	}
 	id, err := a.resolveRef(line.ID)
 	if err != nil {
 		return opResult{}, err
 	}
-	existing, err := db.GetThingByPrefix(a.conn, id)
-	if err != nil {
-		return opResult{}, err
-	}
-	if err := db.ResolveUpdateProse(&line.UpdateParams); err != nil {
-		return opResult{}, err
-	}
-	thing, outcome, err := db.UpdateThing(a.conn, existing.ID, line.UpdateParams)
+
+	var thing db.Thing
+	var outcome db.ClosureOutcome
+	err = db.WithTx(a.conn, func() error {
+		existing, err := db.GetThingByPrefix(a.conn, id)
+		if err != nil {
+			return err
+		}
+		if err := schema.ValidateMergedUpdate(existing, line.UpdateParams); err != nil {
+			return err
+		}
+		thing, outcome, err = db.UpdateLoadedThing(a.conn, existing, line.UpdateParams)
+		return err
+	})
 	if err != nil {
 		return opResult{}, err
 	}
@@ -287,6 +311,18 @@ func (a *applier) applyUpdate(line applyUpdateOp) (opResult, error) {
 func (a *applier) applyEdge(line applyEdgeOp, unlink bool) (opResult, error) {
 	if line.Source == "" || line.Target == "" {
 		return opResult{}, &thingserr.ValidationError{Message: "source and target required"}
+	}
+	// Schema-validate the edge type — required, enum membership — before any
+	// domain validator runs. link and unlink reflect the same wire shape
+	// (opline.LinkLine) but publish distinct commands, so validate against
+	// whichever this call is. Self-loop rejection (CreateEdge) stays: it's a
+	// cross-field check a static schema can't express.
+	cmdName := "link"
+	if unlink {
+		cmdName = "unlink"
+	}
+	if err := schema.Validate(cmdName, line.CreateEdgeParams); err != nil {
+		return opResult{}, err
 	}
 	src, err := a.resolveRef(line.Source)
 	if err != nil {
@@ -301,9 +337,6 @@ func (a *applier) applyEdge(line applyEdgeOp, unlink bool) (opResult, error) {
 		return opResult{}, err
 	}
 	if unlink {
-		if line.Type == "" {
-			return opResult{}, &thingserr.ValidationError{Field: "type", Message: "required"}
-		}
 		edge, err := db.DeleteEdge(a.conn, sThing.ID, tThing.ID, db.DeleteEdgeParams{Type: line.Type})
 		if err != nil {
 			return opResult{}, err

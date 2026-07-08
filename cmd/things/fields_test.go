@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/fieldselect"
+	"github.com/michaeldwan/things/internal/schema"
 	"github.com/michaeldwan/things/internal/view"
 )
 
@@ -192,13 +194,15 @@ func TestTreeRejectsChildrenField(t *testing.T) {
 	assert.Nil(t, sel.Paths)
 }
 
-// effects is a normal selectable field carrying a mutation's secondary effects
-// (cancel-cascade descendants, preserved boundaries, addressed-evidence
-// auto-closes). It's on by default for every mutation and every apply op, and
-// selectable by an explicit --fields on the thing mutations (mutationSets),
-// link/unlink (edgeSets), and apply. Pinned so the field can't silently vanish
-// from the mutation vocabulary, and the three former inert splice tokens can't
-// creep back in.
+// effects carries a mutation's secondary effects (cancel-cascade descendants,
+// preserved boundaries, addressed-evidence auto-closes). It's a mutation-result
+// field, not a thing field: on by default for every mutation and every apply op,
+// and selectable by an explicit --fields on the thing mutations (mutationSets),
+// link/unlink (edgeSets), and apply — but rejected on the read commands (list,
+// tree, ready, show), which reconstruct no mutation and so can emit none. Pinned
+// so the field can't silently vanish from the mutation vocabulary, can't leak
+// into the read vocabulary, and the three former inert splice tokens can't creep
+// back in.
 func TestEffectsSelectorScope(t *testing.T) {
 	t.Run("mutation accepts effects", func(t *testing.T) {
 		sel, err := resolveSelector("id,effects", mutationSets)
@@ -215,6 +219,24 @@ func TestEffectsSelectorScope(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"id", "effects"}, paths(sels.thing))
 	})
+
+	// A read reconstructs no mutation, so `things <read> --fields effects` is an
+	// unknown-field error, not a validated no-op that emits {} per row.
+	for _, tc := range []struct {
+		cmd  string
+		sets projectionSets
+	}{
+		{"list", listSets},
+		{"tree", treeSets},
+		{"ready", readySets},
+		{"show", showSets},
+	} {
+		t.Run(tc.cmd+" rejects effects", func(t *testing.T) {
+			_, err := resolveSelector("id,effects", tc.sets)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "unknown field: effects")
+		})
+	}
 
 	// The three former splice tokens are gone: naming any of them now errors as an
 	// unknown field on every mutation surface. Since --fields validation runs before
@@ -263,4 +285,28 @@ func TestRenderTreeKeepsEffectiveStatusOnDescendants(t *testing.T) {
 	require.True(t, ok, "children is the rendered subtree")
 	require.Len(t, children, 1)
 	assert.Equal(t, string(db.EffectiveStatusBlocked), children[0]["effective_status"], "a blocked descendant carries its own effective_status")
+}
+
+// thingAllowed (this package's --fields selectable set) and the published
+// output schema's thingProperties (internal/schema, exposed here via
+// schema.ThingPropertyNames) both derive from db.Thing's fields via invopop
+// reflection, so a new column surfaces in both from one edit. This test
+// enumerates db.Thing's actual JSON tags with the standard reflect package —
+// independent of either derivation — and asserts every one lands in both
+// sets; it would catch a regression where thingAllowed or thingProperties
+// silently fell back to a hand-maintained list that drifted from the struct.
+func TestThingFieldsSurfaceInAllowedAndOutputSchema(t *testing.T) {
+	schemaNames := map[string]bool{}
+	for _, n := range schema.ThingPropertyNames() {
+		schemaNames[n] = true
+	}
+
+	for f := range reflect.TypeFor[db.Thing]().Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" || name == "-" {
+			continue
+		}
+		assert.True(t, thingAllowed.Top[name], "db.Thing field %q must be --fields selectable (thingAllowed)", name)
+		assert.True(t, schemaNames[name], "db.Thing field %q must appear in the output schema (thingProperties)", name)
+	}
 }

@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/schema"
+	"github.com/michaeldwan/things/internal/thingserr"
 	"github.com/michaeldwan/things/internal/view"
 )
 
@@ -98,6 +100,30 @@ func postStatus(t *testing.T, srv *Server, id string, body string) *httptest.Res
 	return rec
 }
 
+type statusWriteError struct {
+	Code   string `json:"code"`
+	Detail struct {
+		Current string `json:"current"`
+		Field   string `json:"field"`
+	} `json:"detail"`
+}
+
+func decodeStatusWriteError(t *testing.T, rec *httptest.ResponseRecorder) statusWriteError {
+	t.Helper()
+	var body statusWriteError
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	return body
+}
+
+func assertThingStatus(t *testing.T, srv *Server, id string, want db.Status) {
+	t.Helper()
+	getRec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/things/"+id, nil))
+	var after db.Thing
+	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &after))
+	assert.Equal(t, want, after.Status)
+}
+
 // planned creates a thing already advanced to "planned" (with the outcome and
 // conditions the gate requires), so a status write has a non-observed `from` to
 // guard on.
@@ -128,7 +154,7 @@ func TestStatusWriteAcceptsMessageOnLiveTransition(t *testing.T) {
 	thing := planned(t, database, "note the move")
 
 	// A message rides every write, not just terminal ones; a non-terminal target
-	// carrying one must still succeed (the message lands on the change row).
+	// carrying one must still succeed (the message lands as a comment).
 	rec := postStatus(t, srv, thing.ID, `{"status":"active","from":"planned","message":"picking this up"}`)
 
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -145,30 +171,19 @@ func TestStatusWriteStaleFromIs409(t *testing.T) {
 	rec := postStatus(t, srv, thing.ID, `{"status":"active","from":"observed"}`)
 
 	require.Equal(t, http.StatusConflict, rec.Code)
-	var body struct {
-		Code   string `json:"code"`
-		Detail struct {
-			Current string `json:"current"`
-		} `json:"detail"`
-	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	body := decodeStatusWriteError(t, rec)
 	assert.Equal(t, "conflict", body.Code)
 	assert.Equal(t, "planned", body.Detail.Current, "409 carries the live status")
-
-	// No write happened: the row still holds its original status.
-	getRec := httptest.NewRecorder()
-	srv.handler().ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/things/"+thing.ID, nil))
-	var after db.Thing
-	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &after))
-	assert.Equal(t, db.Status("planned"), after.Status, "a 409 leaves the row unchanged")
+	assertThingStatus(t, srv, thing.ID, db.StatusPlanned)
 }
 
 func TestStatusWriteTerminalNeedsMessage(t *testing.T) {
 	srv, database := newTestServer(t)
 	thing := planned(t, database, "finish me")
 
-	// done is terminal; without a message the db gate rejects it as a 400 — the
-	// same outcome `things update` produces for a missing terminal message.
+	// done is terminal; without a message the merged-document schema rejects it as
+	// a 400 — the same outcome `things update` produces for a missing terminal
+	// message.
 	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"planned"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	var body struct {
@@ -183,6 +198,78 @@ func TestStatusWriteTerminalNeedsMessage(t *testing.T) {
 	var got db.Thing
 	require.NoError(t, json.Unmarshal(ok.Body.Bytes(), &got))
 	assert.Equal(t, db.Status("done"), got.Status)
+}
+
+func TestStatusWriteRejectsUndeclaredPlanned(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := createThing(t, database, "not declared")
+	plannedStatus := db.StatusPlanned
+	var want *thingserr.ValidationError
+	require.ErrorAs(t, schema.ValidateMergedUpdate(thing, db.UpdateParams{Status: &plannedStatus}), &want)
+
+	rec := postStatus(t, srv, thing.ID, `{"status":"planned","from":"observed"}`)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	body := decodeStatusWriteError(t, rec)
+	assert.Equal(t, "validation", body.Code)
+	assert.Equal(t, want.Field, body.Detail.Field, "web status writes report the shared merged-update schema field")
+	assertThingStatus(t, srv, thing.ID, db.StatusObserved)
+}
+
+func TestStatusWriteLegacyUndeclaredRowUsesSharedMergedUpdateSemantics(t *testing.T) {
+	srv, database := newTestServer(t)
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	defer database.Put(conn)
+	legacy, err := db.CreateThing(conn, db.CreateParams{
+		Title:   "legacy planned row",
+		Status:  db.StatusPlanned,
+		Outcome: db.NewProseLiteral("outcome exists"),
+	})
+	require.NoError(t, err)
+
+	activeStatus := db.StatusActive
+	var want *thingserr.ValidationError
+	require.ErrorAs(t, schema.ValidateMergedUpdate(legacy, db.UpdateParams{Status: &activeStatus}), &want)
+
+	rec := postStatus(t, srv, legacy.ID, `{"status":"active","from":"planned"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	body := decodeStatusWriteError(t, rec)
+	assert.Equal(t, "validation", body.Code)
+	assert.Equal(t, want.Field, body.Detail.Field)
+	assertThingStatus(t, srv, legacy.ID, db.StatusPlanned)
+}
+
+func TestStatusWriteStaleFromWinsBeforeLegacyDeclarationValidation(t *testing.T) {
+	srv, database := newTestServer(t)
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	defer database.Put(conn)
+	legacy, err := db.CreateThing(conn, db.CreateParams{
+		Title:   "legacy planned row",
+		Status:  db.StatusPlanned,
+		Outcome: db.NewProseLiteral("outcome exists"),
+	})
+	require.NoError(t, err)
+
+	rec := postStatus(t, srv, legacy.ID, `{"status":"active","from":"observed"}`)
+	require.Equal(t, http.StatusConflict, rec.Code)
+	body := decodeStatusWriteError(t, rec)
+	assert.Equal(t, "conflict", body.Code)
+	assert.Equal(t, string(db.StatusPlanned), body.Detail.Current)
+}
+
+func TestStatusWriteRejectsTerminalWithoutMessageBeforePersisting(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := createThing(t, database, "no terminal message")
+
+	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"observed"}`)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	body := decodeStatusWriteError(t, rec)
+	assert.Equal(t, "validation", body.Code)
+	assert.Equal(t, "message", body.Detail.Field)
+	assertThingStatus(t, srv, thing.ID, db.StatusObserved)
 }
 
 // TestStatusWriteOpenDescendantsIs409 is the done-transition case: done is a
@@ -293,8 +380,9 @@ func TestStatusWriteMalformedJSONIs400(t *testing.T) {
 	errorCode(t, srv, thing.ID, `{not json`, http.StatusBadRequest, "invalid_json")
 }
 
-// An invalid status value flows through to the db's validateStatus, which the
-// handler surfaces as a 400 validation error — the same outcome as the CLI.
+// An invalid status value is caught by the same merged-document schema check
+// that guards declaration and terminal-message requirements, surfaced as a 400
+// validation error — the same outcome as the CLI.
 func TestStatusWriteInvalidStatusIs400(t *testing.T) {
 	srv, database := newTestServer(t)
 	thing := planned(t, database, "bad target")

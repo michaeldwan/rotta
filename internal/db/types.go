@@ -33,7 +33,7 @@ const (
 )
 
 // enumStrings converts a slice of a named-string enum type to []string for use
-// with functions that accept []string (e.g., oxfordOr, the exported enum
+// with functions that accept []string (e.g., OxfordOr, the exported enum
 // accessors).
 func enumStrings[T ~string](vs []T) []string {
 	out := make([]string, len(vs))

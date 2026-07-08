@@ -19,10 +19,10 @@ stdout '"subtype":"milestone"'
 ! things new --body '{"title":"x","type":"work","subtype":"   "}'
 stdout '"field":"subtype"'
 
-# Supplying kind via properties is rejected — kind is gone.
+# Supplying kind via properties is rejected with the alias redirect.
 ! things new --body '{"title":"q","type":"work","properties":{"kind":"question"}}'
 stdout '"field":"properties.kind"'
-stdout 'subtype'
+stdout 'kind is the former name of subtype; supply it as the top-level subtype field'
 
 # --- Question lifecycle: a question is work (observed -> planned -> submitted -> done) ---
 
@@ -52,6 +52,7 @@ stdout '"subtype":"spike"'
 things-id T new --body '{"title":"t","type":"work","subtype":"bug"}'
 ! things update $T --body '{"type":"comment"}'
 stdout '"field":"type"'
+stdout 'comment is no longer a thing type'
 stdout 'things comment'
 
 # Filter by subtype routes through the column.

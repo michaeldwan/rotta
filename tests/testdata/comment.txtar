@@ -46,13 +46,13 @@ stdout '"thing_id":"'$A'"'
 stderr 'expected "<id>'
 
 # A comment is complete on write: status/outcome/subtype/message are rejected
-# as unknown payload keys.
+# as unknown payload keys by raw schema validation.
 ! things comment $PLAN --body '{"body":"x","status":"active"}'
-stdout 'unknown field'
+stdout 'additional properties.*status'
 ! things comment $PLAN --body '{"body":"x","outcome":"y"}'
-stdout 'unknown field'
+stdout 'additional properties.*outcome'
 ! things comment $PLAN --body '{"body":"x","subtype":"bug"}'
-stdout 'unknown field'
+stdout 'additional properties.*subtype'
 
 # An empty comment (no body, no title) is rejected.
 ! things comment $PLAN --body '{}'

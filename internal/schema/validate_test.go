@@ -1,0 +1,114 @@
+package schema_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/schema"
+	"github.com/michaeldwan/things/internal/thingserr"
+)
+
+// TestValidateMapsEnumViolation pins the {field,code,detail} mapping for a
+// plain enum violation: InstanceLocation -> field, the constant "validation"
+// -> code (via thingserr.ValidationError.ErrorCode), the rendered
+// ErrorKind -> detail.message.
+func TestValidateMapsEnumViolation(t *testing.T) {
+	err := schema.Validate("new", db.CreateParams{Title: "x", Type: "work", Status: "bogus"})
+	require.Error(t, err)
+
+	var ve *thingserr.ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "status", ve.Field)
+	assert.Equal(t, "validation", ve.ErrorCode())
+	assert.Equal(t, map[string]any{
+		"field":   "status",
+		"message": ve.Message,
+	}, ve.ErrorDetail())
+	assert.Contains(t, ve.Message, "observed")
+}
+
+// TestValidateMapsGateViolation pins the same mapping for the create-path
+// declaration gate (a schema allOf/if/then, not a plain property check):
+// a status requiring declaration with both outcome and conditions blank
+// names both fields, not just one — sibling required-field failures at the
+// same instance location must all surface, not collapse to a single leaf
+// (regression: mapValidationError used to pick one via slices.MinFunc and
+// silently drop the other). Fields are sorted, so "conditions" (alphabetically
+// first) leads "outcome".
+func TestValidateMapsGateViolation(t *testing.T) {
+	err := schema.Validate("new", db.CreateParams{Title: "x", Type: "work", Status: "planned"})
+	require.Error(t, err)
+
+	var ve *thingserr.ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "conditions,outcome", ve.Field)
+	assert.Equal(t, "validation", ve.ErrorCode())
+	assert.Equal(t, map[string]any{
+		"field":   "conditions,outcome",
+		"message": ve.Message,
+	}, ve.ErrorDetail())
+}
+
+// TestValidateMapsMissingRequiredGate pins the Required-kind special case
+// (internal/schema/validate.go's mapValidationError): when a gate's required
+// property is genuinely absent from the marshaled instance (not merely
+// blank), field names it directly rather than the containing object.
+func TestValidateMapsMissingRequiredGate(t *testing.T) {
+	err := schema.Validate("new", db.CreateParams{Title: "x", Type: "work", Status: "done"})
+	require.Error(t, err)
+
+	var ve *thingserr.ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "message", ve.Field)
+	assert.Equal(t, "validation", ve.ErrorCode())
+}
+
+func TestValidateRawPreservesExplicitNullIntent(t *testing.T) {
+	require.NoError(t, schema.ValidateRaw("new", []byte(`{"title":"x"}`)))
+
+	err := schema.ValidateRaw("new", []byte(`{"title":"x","status":null}`))
+	require.Error(t, err)
+
+	var ve *thingserr.ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "status", ve.Field)
+	assert.Equal(t, "validation", ve.ErrorCode())
+}
+
+func TestValidateRawUpdatePatchNullSemantics(t *testing.T) {
+	for _, field := range []string{"body", "subtype", "outcome", "conditions"} {
+		t.Run(field+" top-level null clear", func(t *testing.T) {
+			require.NoError(t, schema.ValidateRaw("update", []byte(`{"`+field+`":null}`)))
+		})
+	}
+
+	require.NoError(t, schema.ValidateRaw("update", []byte(`{"properties":{"area":null,"status":null}}`)))
+
+	for _, tc := range []struct {
+		name  string
+		raw   string
+		field string
+	}{
+		{name: "id", raw: `{"id":null}`, field: "id"},
+		{name: "title", raw: `{"title":null}`, field: "title"},
+		{name: "status", raw: `{"status":null}`, field: "status"},
+		{name: "type", raw: `{"type":null}`, field: "type"},
+		{name: "priority", raw: `{"priority":null}`, field: "priority"},
+		{name: "message", raw: `{"message":null}`, field: "message"},
+		{name: "properties", raw: `{"properties":null}`, field: "properties"},
+		{name: "reserved property non-null", raw: `{"properties":{"status":"done"}}`, field: "properties.status"},
+	} {
+		t.Run(tc.name+" null rejected", func(t *testing.T) {
+			err := schema.ValidateRaw("update", []byte(tc.raw))
+			require.Error(t, err)
+
+			var ve *thingserr.ValidationError
+			require.ErrorAs(t, err, &ve)
+			assert.Equal(t, tc.field, ve.Field)
+			assert.Equal(t, "validation", ve.ErrorCode())
+		})
+	}
+}

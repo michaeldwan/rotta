@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/michaeldwan/things/internal/schema"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
@@ -35,6 +36,53 @@ func strictDecode(raw []byte, v any) error {
 		return &thingserr.InvalidJSONError{Detail: "unexpected trailing data"}
 	}
 	return nil
+}
+
+// validateRawThenStrictDecode is the command-boundary input seam: validate the
+// caller's JSON bytes against the published command schema before typed decode
+// can collapse explicit nulls into zero values or otherwise erase wire intent.
+func validateRawThenStrictDecode(cmd string, raw []byte, v any) error {
+	if err := schema.ValidateRaw(cmd, raw); err != nil {
+		return err
+	}
+	return strictDecode(raw, v)
+}
+
+// validateRawWithMessageFallback validates a payload using a command-line
+// --message fallback when the payload omitted message. The command still decodes
+// the original raw bytes, then resolveMessage performs the real invocation
+// reconciliation (including the "payload and flag both supplied" error).
+func validateRawWithMessageFallback(cmd string, raw []byte, fallback string) error {
+	validationRaw, err := rawWithMessageFallback(raw, fallback)
+	if err != nil {
+		return err
+	}
+	return schema.ValidateRaw(cmd, validationRaw)
+}
+
+func rawWithMessageFallback(raw []byte, fallback string) ([]byte, error) {
+	if fallback == "" {
+		return raw, nil
+	}
+	var inst any
+	if err := json.Unmarshal(raw, &inst); err != nil {
+		return nil, &thingserr.InvalidJSONError{Detail: err.Error()}
+	}
+	obj, ok := inst.(map[string]any)
+	if !ok {
+		return raw, nil
+	}
+	if message, ok := obj["message"]; ok {
+		if s, ok := message.(string); !ok || s != "" {
+			return raw, nil
+		}
+	}
+	obj["message"] = fallback
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 type lineErrorEnvelope struct {

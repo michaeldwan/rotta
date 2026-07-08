@@ -57,13 +57,9 @@ func TestCreateEdge(t *testing.T) {
 	assert.NotEmpty(t, edge.CreatedAt, "created_at empty")
 }
 
-func TestCreateEdgeInvalidType(t *testing.T) {
-	_, conn := connForTest(t)
-	a := mkThing(t, conn, "a")
-	b := mkThing(t, conn, "b")
-	_, _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "bogus"})
-	require.Error(t, err, "expected error for invalid edge type")
-}
+// Edge-type enum membership is schema-first now (internal/schema.Validate,
+// run by the applier before CreateEdge is reached). The rule is covered by
+// internal/schema tests; tests/testdata exercises the command path.
 
 func TestCreateEdgeSelfLoop(t *testing.T) {
 	_, conn := connForTest(t)
@@ -322,16 +318,6 @@ func TestAddressesIsNotCycleChecked(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "addresses"})
 	require.NoError(t, err)
-}
-
-func TestEdgeTypeErrorMessageMentionsAddresses(t *testing.T) {
-	_, conn := connForTest(t)
-	a := mkThing(t, conn, "a")
-	b := mkThing(t, conn, "b")
-	_, _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "bogus"})
-	var ve *ValidationError
-	require.ErrorAs(t, err, &ve)
-	assert.Contains(t, ve.Message, "addresses")
 }
 
 func TestListThingsLeavesEdgesNil(t *testing.T) {

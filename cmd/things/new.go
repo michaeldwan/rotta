@@ -28,6 +28,9 @@ func (c *NewCmd) Run(ctx context.Context, database *db.DB) error {
 	a := newApplier(conn)
 
 	return runStream(c.Reader, os.Stdout, "new", func(enc *json.Encoder, raw []byte) bool {
+		if err := validateRawWithMessageFallback("new", raw, c.Message); err != nil {
+			return writeLineError(enc, err, raw)
+		}
 		var params db.CreateParams
 		if err := strictDecode(raw, &params); err != nil {
 			return writeLineError(enc, err, raw)

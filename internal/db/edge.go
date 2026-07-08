@@ -2,7 +2,6 @@ package db
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -93,8 +92,6 @@ const siblingOrderBy = `
 // walks transitively.
 var validEdgeTypes = []EdgeType{EdgeTypeChildOf, EdgeTypeContributesTo, EdgeTypeBlocks, EdgeTypeDuplicateOf, EdgeTypeSupersedes, EdgeTypeRelatesTo, EdgeTypeAddresses}
 
-var validEdgeTypesMsg = oxfordOr(enumStrings(validEdgeTypes))
-
 // edgeInverseNames maps an edge type to its incoming-direction view name.
 // Outgoing edges are surfaced under their type name; the incoming view on the
 // target uses the inverse name when one is defined, else the type name.
@@ -117,12 +114,11 @@ func incomingName(edgeType EdgeType) string {
 // non-addresses edge, or one whose source isn't yet done). For child_of and
 // blocks, rejects edges that would create a cycle.
 func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams) (Edge, []CascadedResolution, error) {
-	if !slices.Contains(validEdgeTypes, p.Type) {
-		return Edge{}, nil, &ValidationError{
-			Field:   "type",
-			Message: fmt.Sprintf("invalid value %q (must be %s)", p.Type, validEdgeTypesMsg),
-		}
-	}
+	// Edge-type enum membership is schema-first now (internal/schema.Validate,
+	// run by the applier before this is reached) — see
+	// internal/schema/schema.go's package doc. Self-loop stays: it's a
+	// cross-field (source vs target) equality check a static schema can't
+	// express.
 	if sourceID == targetID {
 		return Edge{}, nil, &ValidationError{Field: "source_id,target_id", Message: "self-edge not allowed"}
 	}

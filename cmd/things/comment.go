@@ -64,7 +64,7 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 	targetsUsed := false
 	return runStream(c.Reader, os.Stdout, "comment", func(enc *json.Encoder, raw []byte) bool {
 		var line commentLine
-		if err := strictDecode(raw, &line); err != nil {
+		if err := validateRawThenStrictDecode("comment", raw, &line); err != nil {
 			return writeLineError(enc, err, raw)
 		}
 		if err := db.ResolveProse("body", &line.Body); err != nil {

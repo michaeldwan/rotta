@@ -1,8 +1,8 @@
 package db
 
 import (
-	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -25,7 +25,7 @@ import (
 //	canceled  — closed without landing. Terminal, requires a message.
 var validStatuses = []Status{StatusObserved, StatusPlanned, StatusActive, StatusSubmitted, StatusDone, StatusCanceled}
 
-var validStatusesMsg = oxfordOr(enumStrings(validStatuses))
+var validStatusesMsg = OxfordOr(enumStrings(validStatuses))
 
 // liveStatuses is the non-terminal subset — work still in flight. It's the
 // default filter for `list` (the closest analog to the old open-only default,
@@ -42,37 +42,6 @@ var liveStatuses = []Status{StatusObserved, StatusPlanned, StatusActive, StatusS
 // not planned-only).
 var statusesRequiringDeclaration = []Status{StatusPlanned, StatusActive, StatusSubmitted}
 
-func requiresDeclaration(status Status) bool {
-	return slices.Contains(statusesRequiringDeclaration, status)
-}
-
-// validateDeclarationGate enforces "outcome and conditions required to advance
-// past observed": a thing may not rest in a post-observed status without both a
-// non-empty outcome and non-empty conditions. The error names whichever
-// field(s) are missing (outcome, conditions, or both). Shared by the create and
-// update paths so the gate can't drift between them — the same reason
-// validateTerminalMessage is a shared helper. Whitespace-only values count as
-// empty.
-func validateDeclarationGate(status Status, outcome, conditions string) error {
-	if !requiresDeclaration(status) {
-		return nil
-	}
-	var missing []string
-	if strings.TrimSpace(outcome) == "" {
-		missing = append(missing, "outcome")
-	}
-	if strings.TrimSpace(conditions) == "" {
-		missing = append(missing, "conditions")
-	}
-	if len(missing) == 0 {
-		return nil
-	}
-	return &ValidationError{
-		Field:   strings.Join(missing, ","),
-		Message: fmt.Sprintf("required to enter status %q", status),
-	}
-}
-
 // terminalStatuses require a message on the operation landing the thing
 // there. done means landed; canceled means closed without landing. Both
 // are provenance-critical transitions.
@@ -80,25 +49,6 @@ var terminalStatuses = []Status{StatusDone, StatusCanceled}
 
 // isTerminalStatus reports whether a status is closed (done or canceled).
 func isTerminalStatus(s Status) bool { return slices.Contains(terminalStatuses, s) }
-
-// validateTerminalMessage enforces "message required when a thing is being
-// landed at a terminal value." Every thing is now work; a terminal landing
-// (done/canceled) must carry a message. Called from CreateThing (status always
-// present) and from UpdateThing only when p.Status is explicitly supplied — so
-// a title-fix on an already-done thing does not need a fresh message.
-// Whitespace-only messages count as empty.
-func validateTerminalMessage(status Status, message string) error {
-	if !isTerminalStatus(status) {
-		return nil
-	}
-	if strings.TrimSpace(message) != "" {
-		return nil
-	}
-	return &ValidationError{
-		Field:   "message",
-		Message: fmt.Sprintf("required for terminal status %q", status),
-	}
-}
 
 func validateStatus(s Status) error {
 	if !slices.Contains(validStatuses, s) {
@@ -116,43 +66,12 @@ func validateStatus(s Status) error {
 // rather than dropped, to avoid a things-table rebuild + wire/codec churn
 // entangled with the separate sync-decoupling work (01ks0cyvg); fully dropping
 // it is a fast-follow gated on that.
+//
+// Type-enum membership (including the comment/legacy-value rejection hints) is
+// schema-first for the write path: internal/schema.Validate, run by the applier
+// before a create/update reaches this package. validThingTypes stays, feeding
+// ValidThingTypes() — the schema's enum source.
 var validThingTypes = []ThingType{ThingTypeWork}
-
-// validThingTypesMsg renders the enum for error messages with an Oxford "or".
-var validThingTypesMsg = oxfordOr(enumStrings(validThingTypes))
-
-// legacyTypeMigration maps pre-collapse type values to their migration hint.
-// They're rejected with the hint rather than the generic "invalid value"
-// message so an agent (or a stale skill) hitting the old vocabulary learns
-// where it went.
-var legacyTypeMigration = map[string]string{
-	"issue": "work (subtype \"issue\")",
-	"plan":  "work (subtype \"plan\")",
-	"task":  "work",
-	"note":  "work (subtype \"question\") or a comment",
-}
-
-func validateType(s ThingType) error {
-	if slices.Contains(validThingTypes, s) {
-		return nil
-	}
-	if s == "comment" {
-		return &ValidationError{
-			Field:   "type",
-			Message: fmt.Sprintf("comment is no longer a thing type; use `things comment` to capture a note (must be %s)", validThingTypesMsg),
-		}
-	}
-	if hint, ok := legacyTypeMigration[string(s)]; ok {
-		return &ValidationError{
-			Field:   "type",
-			Message: fmt.Sprintf("type %q was removed in the type collapse; use %s (valid types: %s)", s, hint, validThingTypesMsg),
-		}
-	}
-	return &ValidationError{
-		Field:   "type",
-		Message: fmt.Sprintf("invalid value %q (must be %s)", s, validThingTypesMsg),
-	}
-}
 
 // validateSubtype enforces the subtype rule: subtype is a free-form reading aid
 // (issue, plan, bug, idea, milestone, question, …) carried by a work thing. It
@@ -213,21 +132,20 @@ func normalizeScopes(scopes []string) ([]string, error) {
 // reads — redirect it to a loud error instead.
 var propertyKeyAliases = map[string]string{"kind": "subtype", "scope": "scopes"}
 
-// columnKeySet is the set of things column names (ColumnKeys, derived from
-// thingColumns). A properties-bag key matching a column would silently shadow
-// it, so rejectColumnProperties refuses it.
-var columnKeySet = func() map[string]bool {
-	set := make(map[string]bool, len(ColumnKeys()))
-	for _, c := range ColumnKeys() {
-		set[c] = true
-	}
-	return set
-}()
+// PropertyKeyAliases returns the deprecated properties keys and the top-level
+// fields callers should use instead.
+func PropertyKeyAliases() map[string]string {
+	return maps.Clone(propertyKeyAliases)
+}
 
 // ReservedPropertyKeys returns every key forbidden inside the properties bag:
 // the column names (a bag key matching one would silently shadow the column)
-// plus the deprecated aliases. rejectColumnProperties enforces this at write
-// time; the input schema marks the same keys as not-allowed.
+// plus the deprecated aliases. Reserved-property-key rejection and the
+// priority-range check that once lived alongside this (rejectColumnProperties,
+// validatePriority) are schema-first for the write path now
+// (internal/schema.Validate, run by the applier before a create/update reaches
+// this package) — this function stays as the schema's key source
+// (constrainPropertiesBag in internal/db/schema_extend.go).
 func ReservedPropertyKeys() []string {
 	keys := ColumnKeys()
 	for alias := range propertyKeyAliases {
@@ -236,49 +154,10 @@ func ReservedPropertyKeys() []string {
 	return keys
 }
 
-// rejectColumnProperties refuses properties-bag keys that name a real column.
-// The bag is free-form, so a key like "priority" or "status" would otherwise
-// land a row the column-aware reads ignore — a value the writer believes they
-// set but nothing reads. The set is derived from the columns themselves, not a
-// hand-maintained list, so it covers every column uniformly and can't drift. A
-// deprecated alias (e.g. "kind") gets a redirect to the field that replaced it.
-func rejectColumnProperties(props map[string]json.RawMessage) error {
-	for k := range props {
-		switch {
-		case propertyKeyAliases[k] != "":
-			return &ValidationError{
-				Field:   "properties." + k,
-				Message: k + " is the former name of " + propertyKeyAliases[k] + "; supply it as the top-level " + propertyKeyAliases[k] + " field",
-			}
-		case columnKeySet[k]:
-			return &ValidationError{
-				Field:   "properties." + k,
-				Message: k + " is a column, not a property; supply it as a top-level field",
-			}
-		}
-	}
-	return nil
-}
-
-// validatePriority enforces the priority bound: a supplied value must be one of
-// {-1, 0, 1} (1 = more important, 0 = normal, -1 = less). nil means "not
-// supplied" — the column keeps its DEFAULT 0 on create, or is left unchanged on
-// update.
-func validatePriority(p *int) error {
-	if p == nil {
-		return nil
-	}
-	switch *p {
-	case -1, 0, 1:
-		return nil
-	}
-	return &ValidationError{
-		Field:   "priority",
-		Message: fmt.Sprintf("invalid value %d (must be -1, 0, or 1)", *p),
-	}
-}
-
-func oxfordOr(items []string) string {
+// OxfordOr joins items with commas and a trailing "or", e.g. "a, b, or c".
+// Exported for callers outside this package that build the same kind of
+// enum-membership message (e.g. internal/schema's type-migration hint).
+func OxfordOr(items []string) string {
 	switch len(items) {
 	case 0:
 		return ""

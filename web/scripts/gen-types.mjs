@@ -56,6 +56,18 @@ const thingTs = await compile(showSchema, "Thing", {
   style: { singleQuote: false },
 });
 
+// Effect is a mutation-result field, not a thing column, so it lives on the
+// mutation output schemas — not on `show` (a read, which emits no effects). Pull
+// it from `update`'s effects array items (db.Effect: a cancel cascading over open
+// child_of descendants, or an addressed-evidence auto-close) so StatusWriteResponse
+// below can carry it without redeclaring the shape.
+const effectSchema = thingsSchema("update").properties.effects.items;
+const effectTs = await compile(effectSchema, "Effect", {
+  bannerComment: "",
+  additionalProperties: false,
+  style: { singleQuote: false },
+});
+
 const handWritten = `
 /** One forest node: a thing and its child_of subtree. Mirrors view.ForestNode —
  * the shape GET /api/forest returns. The "N/M done" rollup is folded client-side
@@ -108,12 +120,13 @@ export interface StatusConflictDetail {
   current: string;
 }
 
-/** POST /api/things/{id}/status response: the updated thing, effects included —
- * effects (db.Effect: a cancel cascading over open child_of descendants, or an
- * addressed-evidence auto-close) is already part of Thing's own schema, so no
- * override is needed here. effects is empty when the write triggered no cascade. */
-export type StatusWriteResponse = Thing;
+/** POST /api/things/{id}/status response: the updated thing plus its effects (the
+ * handler returns db.ThingResult, a Thing embedded alongside its effects list).
+ * effects is a mutation-result field, absent from the base Thing (read) shape, so
+ * it's added here explicitly. effects is omitted when the write triggered no
+ * cascade — hence optional. */
+export type StatusWriteResponse = Thing & { effects?: Effect[] };
 `;
 
-writeFileSync(outFile, header + thingTs.trimEnd() + "\n" + handWritten);
+writeFileSync(outFile, header + thingTs.trimEnd() + "\n" + effectTs.trimEnd() + "\n" + handWritten);
 console.log(`wrote ${outFile}`);

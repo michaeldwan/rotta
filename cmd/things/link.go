@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/opline"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
@@ -16,11 +17,10 @@ type LinkCmd struct {
 	Payload
 }
 
-type linkLine struct {
-	Source string `json:"source,omitempty"`
-	Target string `json:"target,omitempty"`
-	db.CreateEdgeParams
-}
+// linkLine is opline.LinkLine: the payload's wire shape lives there (not
+// here, package main) so internal/schema can reflect the same type this
+// decodes into.
+type linkLine = opline.LinkLine
 
 func (c *LinkCmd) Run(ctx context.Context, database *db.DB) error {
 	return runEdgeStream(ctx, database, c.Source, c.Target, &c.Payload, c.Fields, "link", false)
@@ -62,7 +62,7 @@ func runEdgeStream(
 	positionalUsed := false
 	return runStream(payload.Reader, os.Stdout, cmd, func(enc *json.Encoder, raw []byte) bool {
 		var line linkLine
-		if err := strictDecode(raw, &line); err != nil {
+		if err := validateRawThenStrictDecode(cmd, raw, &line); err != nil {
 			return writeLineError(enc, err, raw)
 		}
 
@@ -74,7 +74,7 @@ func runEdgeStream(
 		}
 		line.Source, line.Target = sourceID, targetID
 
-		res, err := a.applyEdge(applyEdgeOp{linkLine: line}, unlink)
+		res, err := a.applyEdge(applyEdgeOp{LinkLine: line}, unlink)
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}

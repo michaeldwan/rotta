@@ -1,0 +1,248 @@
+{
+  "$id": "https://things.dev/schema/new/input.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "planned",
+              "active",
+              "submitted"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "conditions": {
+            "oneOf": [
+              {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+                "properties": {
+                  "@file": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "@file"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+                "properties": {
+                  "@file": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "@file"
+                ],
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "required": [
+          "outcome",
+          "conditions"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "done",
+              "canceled"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "message": {
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      }
+    }
+  ],
+  "description": "Payload for `things new`. Creates work only; title is required, type optional and defaults to work. Comments are captured with `things comment`. status defaults to observed.",
+  "properties": {
+    "body": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+          "properties": {
+            "@file": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "@file"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "conditions": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+          "properties": {
+            "@file": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "@file"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "message": {
+      "type": "string"
+    },
+    "outcome": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+          "properties": {
+            "@file": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "@file"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "priority": {
+      "enum": [
+        -1,
+        0,
+        1
+      ],
+      "type": "integer"
+    },
+    "properties": {
+      "additionalProperties": true,
+      "description": "Free-form property bag. Keys that name a column (title, status, priority, …) plus the deprecated \"kind\" are reserved as top-level fields and rejected here.",
+      "properties": {
+        "body": false,
+        "conditions": false,
+        "created_at": false,
+        "created_by": false,
+        "created_host": false,
+        "created_session": false,
+        "id": false,
+        "kind": false,
+        "outcome": false,
+        "priority": false,
+        "scope": false,
+        "scopes": false,
+        "status": false,
+        "subtype": false,
+        "title": false,
+        "type": false,
+        "updated_at": false,
+        "updated_by": false,
+        "updated_host": false,
+        "updated_session": false
+      },
+      "type": "object"
+    },
+    "scopes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "status": {
+      "enum": [
+        "observed",
+        "planned",
+        "active",
+        "submitted",
+        "done",
+        "canceled"
+      ],
+      "type": "string"
+    },
+    "subtype": {
+      "allOf": [
+        {
+          "pattern": "^$|\\S"
+        },
+        {
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+        }
+      ],
+      "type": "string"
+    },
+    "title": {
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "work"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "title"
+  ],
+  "type": "object"
+}

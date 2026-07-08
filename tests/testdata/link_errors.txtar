@@ -39,6 +39,15 @@ stdout '"edge_type":"blocks"'
 ! things link $A $B --body '{"type":"child_of"}'
 stdout '"code":"duplicate_edge"'
 
+# Explicit null endpoints are invalid before the positional pair can fill them.
+! things link $A $B --body '{"source":null,"type":"child_of"}'
+stdout '"code":"validation"'
+stdout '"field":"source"'
+
+! things link $A $B --body '{"target":null,"type":"child_of"}'
+stdout '"code":"validation"'
+stdout '"field":"target"'
+
 # Only one positional supplied — top-level error (CLI usage, not per-line data).
 ! things link $A --body '{"type":"child_of"}'
 stderr '"code":"validation"'

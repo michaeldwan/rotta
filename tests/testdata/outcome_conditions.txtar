@@ -43,12 +43,12 @@ things show $T
 # outcome via properties is rejected — it is a column, not a property.
 ! things new --body '{"title":"x","type":"work","properties":{"outcome":"sneaky"}}'
 stdout '"field":"properties.outcome"'
-stdout 'top-level'
+stdout 'outcome is a column, not a property; supply it as a top-level field'
 
 # conditions via properties is likewise rejected.
 ! things new --body '{"title":"x","type":"work","properties":{"conditions":"sneaky"}}'
 stdout '"field":"properties.conditions"'
-stdout 'top-level'
+stdout 'conditions is a column, not a property; supply it as a top-level field'
 
 # Unknown keys are still rejected (regression guard on strict decode).
 ! things new --body '{"title":"x","type":"work","outcom":"typo"}'

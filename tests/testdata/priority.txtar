@@ -52,7 +52,7 @@ things list --filter '{"properties":{"priority":[1]}}'
 ! things new --body '{"title":"x","type":"work","properties":{"priority":1}}'
 stdout 'properties.priority'
 ! things new --body '{"title":"x","type":"work","properties":{"priority":"high"}}'
-stdout 'top-level'
+stdout 'priority is a column, not a property; supply it as a top-level field'
 
 things-id REJ new --body '{"title":"rej","type":"work"}'
 ! things update $REJ --body '{"properties":{"priority":1}}'

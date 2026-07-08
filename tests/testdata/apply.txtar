@@ -70,7 +70,8 @@ things list --filter '{"search":"rollback file ref"}'
 # --- A failing middle op rolls back the entire batch ---
 stdin rollback.json
 ! exec $THINGS_BIN apply --body=@-
-stderr 'op 2 .*type: invalid value'
+stderr 'op 2: type'
+stderr 'value must be'
 stderr '"code":"validation"'
 
 # alpha never landed — the batch was atomic.
@@ -99,16 +100,25 @@ things apply --body '{"op":"update","id":"'$STANDALONE'","title":"renamed standa
 stdout '"title":"renamed standalone"'
 
 # --- The declaration gate fires through apply: a new op landing directly at a
-# gated status without conditions is rejected, naming the missing field ---
+# gated status without conditions is rejected, naming the missing field. The
+# create-path gate is schema-first now (internal/schema.Validate) — restored to
+# a plain-language message naming the attempted status. ---
 ! things apply --body '{"op":"new","title":"undeclared","type":"work","status":"planned","outcome":"o"}'
 stderr '"field":"conditions"'
 stderr 'required to enter status'
+
+# Apply-new uses raw schema validation before typed decode: absent defaultable
+# fields still default, but explicit null is rejected and the batch rolls back.
+! things apply --body '{"op":"new","title":"apply null status","status":null}'
+stderr '"field":"status"'
+things list --filter '{"search":"apply null status"}'
+! stdout '"title":"apply null status"'
 
 # An update op that would advance a row into a gated status without a declaration
 # is rejected the same way.
 things-id GATED new --body '{"title":"gated","type":"work"}'
 ! things apply --body '{"op":"update","id":"'$GATED'","status":"planned"}'
-stderr '"field":"outcome,conditions"'
+stderr '"field":"conditions,outcome"'
 
 # --- No --message flag; messages are per-op, so Kong rejects it ---
 ! things apply --body '{"op":"new","title":"x","type":"work"}' --message 'whole batch'

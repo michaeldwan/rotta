@@ -96,11 +96,13 @@ Status carries the progression (work only):
   TARGET, fixed at planning; the path that reaches them (the decomposition, the
   route) is free to reroute in flight. Changing the target is re-planning, not routing.
   Two tool-enforced gates, nothing else: a non-empty "outcome" AND non-empty
-  "conditions" to reach planned/active/submitted (the transition is rejected
-  naming whichever is missing); a "message" to land at done/canceled (work only
-  — on both update transitions and direct creates at terminal status). observed
-  and terminal are ungated; existing rows are grandfathered until their status,
-  outcome, or conditions is next set.
+  "conditions" for a row to rest in planned/active/submitted (the write is
+  rejected naming whichever is missing); a "message" to land at done/canceled
+  (work only — on both update transitions and direct creates at terminal
+  status). observed and terminal are exempt from the declaration gate; terminal
+  writes still require a message. Legacy rows that already violate the
+  declaration gate can still receive unrelated edits; touching status, outcome,
+  or conditions rechecks the gate.
   "conditions" scales with size — a line on a small leaf, fuller on a plan —
   but is never empty on gated work.
   Closing a parent accounts for open child_of descendants first: an update to

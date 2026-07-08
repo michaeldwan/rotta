@@ -1,0 +1,202 @@
+{
+  "$id": "https://things.dev/schema/update/input.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Payload for `things update`. All fields optional (a patch). id may be positional instead. The CLI overlays the patch onto the stored row and validates the merged document against the `new` input schema, so cross-field gates and required-field checks are shared with create.",
+  "properties": {
+    "body": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+          "properties": {
+            "@file": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "@file"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "conditions": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+          "properties": {
+            "@file": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "@file"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "id": {
+      "type": "string"
+    },
+    "message": {
+      "type": "string"
+    },
+    "outcome": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
+          "properties": {
+            "@file": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "@file"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "priority": {
+      "enum": [
+        -1,
+        0,
+        1
+      ],
+      "type": "integer"
+    },
+    "properties": {
+      "additionalProperties": true,
+      "description": "Free-form property bag. Keys that name a column (title, status, priority, …) plus the deprecated \"kind\" are reserved as top-level fields and rejected here. On update, a null value deletes that key.",
+      "properties": {
+        "body": {
+          "type": "null"
+        },
+        "conditions": {
+          "type": "null"
+        },
+        "created_at": {
+          "type": "null"
+        },
+        "created_by": {
+          "type": "null"
+        },
+        "created_host": {
+          "type": "null"
+        },
+        "created_session": {
+          "type": "null"
+        },
+        "id": {
+          "type": "null"
+        },
+        "kind": {
+          "type": "null"
+        },
+        "outcome": {
+          "type": "null"
+        },
+        "priority": {
+          "type": "null"
+        },
+        "scope": {
+          "type": "null"
+        },
+        "scopes": {
+          "type": "null"
+        },
+        "status": {
+          "type": "null"
+        },
+        "subtype": {
+          "type": "null"
+        },
+        "title": {
+          "type": "null"
+        },
+        "type": {
+          "type": "null"
+        },
+        "updated_at": {
+          "type": "null"
+        },
+        "updated_by": {
+          "type": "null"
+        },
+        "updated_host": {
+          "type": "null"
+        },
+        "updated_session": {
+          "type": "null"
+        }
+      },
+      "type": "object"
+    },
+    "status": {
+      "enum": [
+        "observed",
+        "planned",
+        "active",
+        "submitted",
+        "done",
+        "canceled"
+      ],
+      "type": "string"
+    },
+    "subtype": {
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "pattern": "^$|\\S"
+            },
+            {
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+            }
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "title": {
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "work"
+      ],
+      "type": "string"
+    }
+  },
+  "type": "object"
+}

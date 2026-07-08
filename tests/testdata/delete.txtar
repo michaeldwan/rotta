@@ -49,6 +49,15 @@ stdout '"code":"not_found"'
 ! things delete
 stderr 'no payload provided'
 
+# A positional id plus an empty payload is still the singular fast path, but an
+# explicit null id in that payload is invalid before the positional id can fill it.
+things-id NULLDEL new --body '{"title":"null delete guard","type":"work"}'
+! things delete $NULLDEL --body '{"id":null}'
+stdout '"code":"validation"'
+stdout '"field":"id"'
+things show $NULLDEL
+stdout '"title":"null delete guard"'
+
 # --- --fields projects the pre-deletion snapshot (default is the working view; --fields all opts into the full row) ---
 
 # explicit --fields projects the pre-deletion snapshot to just those columns.

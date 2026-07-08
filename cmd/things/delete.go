@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/opline"
 )
 
 type DeleteCmd struct {
@@ -16,11 +17,12 @@ type DeleteCmd struct {
 	Payload
 }
 
-// deleteLine carries just the target id: a delete cascades by default over the
-// exclusively-owned child_of subtree, so there is nothing to opt into.
-type deleteLine struct {
-	ID string `json:"id,omitempty"`
-}
+// deleteLine is opline.DeleteLine: carries just the target id (a delete
+// cascades by default over the exclusively-owned child_of subtree, so there
+// is nothing else to opt into). The wire shape lives in opline (not here,
+// package main) so internal/schema can reflect the same type this decodes
+// into.
+type deleteLine = opline.DeleteLine
 
 func (c *DeleteCmd) Run(ctx context.Context, database *db.DB) error {
 	conn, err := database.Conn(ctx)
@@ -49,7 +51,7 @@ func (c *DeleteCmd) Run(ctx context.Context, database *db.DB) error {
 	positionalUsed := false
 	return runStream(reader, os.Stdout, "delete", func(enc *json.Encoder, raw []byte) bool {
 		var line deleteLine
-		if err := strictDecode(raw, &line); err != nil {
+		if err := validateRawThenStrictDecode("delete", raw, &line); err != nil {
 			return writeLineError(enc, err, raw)
 		}
 
@@ -61,7 +63,7 @@ func (c *DeleteCmd) Run(ctx context.Context, database *db.DB) error {
 		}
 		line.ID = id
 
-		res, err := a.applyDelete(applyDeleteOp{deleteLine: line})
+		res, err := a.applyDelete(applyDeleteOp{DeleteLine: line})
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}

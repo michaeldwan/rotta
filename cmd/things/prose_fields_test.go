@@ -176,6 +176,13 @@ func TestProseLiteralStringsAndUpdateOmitNil(t *testing.T) {
 	assert.Nil(t, update.Conditions)
 }
 
+// TestProseFileRefDeclarationGateUsesResolvedContents pins that a file ref
+// resolving to blank content still trips the declaration gate. The gate is
+// schema-first on the create path now (internal/schema.Validate, run by the
+// applier), so this drives the real applier — bare db.CreateThing/UpdateThing
+// calls no longer run it (see internal/db/thing.go's storage-boundary docs) —
+// and the applier resolves prose before schema-validating so the gate sees real
+// content, not the {"@file":...} sentinel.
 func TestProseFileRefDeclarationGateUsesResolvedContents(t *testing.T) {
 	conn := testConn(t)
 	dir := t.TempDir()
@@ -183,19 +190,17 @@ func TestProseFileRefDeclarationGateUsesResolvedContents(t *testing.T) {
 
 	var create db.CreateParams
 	require.NoError(t, strictDecode([]byte(`{"title":"x","status":"planned","outcome":{"@file":"`+outcomePath+`"}}`), &create))
-	require.NoError(t, db.ResolveCreateProse(&create))
-	_, err := db.CreateThing(conn, create)
+	a := newApplier(conn)
+	_, err := a.applyNew(applyNewOp{CreateParams: create})
 	require.Error(t, err)
 	assert.Equal(t, "validation", thingserr.AsStructured(err).ErrorCode())
 
 	thing, err := db.CreateThing(conn, db.CreateParams{Title: "x"})
 	require.NoError(t, err)
-	status := db.StatusPlanned
-	var update updateLine
-	require.NoError(t, strictDecode([]byte(`{"status":"planned","outcome":{"@file":"`+outcomePath+`"}}`), &update))
-	require.NoError(t, db.ResolveUpdateProse(&update.UpdateParams))
-	update.Status = &status
-	_, _, err = db.UpdateThing(conn, thing.ID, update.UpdateParams)
+	raw := json.RawMessage(`{"id":"` + thing.ID + `","status":"planned","outcome":{"@file":"` + outcomePath + `"}}`)
+	var update applyUpdateOp
+	require.NoError(t, strictDecode(raw, &update))
+	_, err = a.applyUpdate(update, raw)
 	require.Error(t, err)
 	assert.Equal(t, "validation", thingserr.AsStructured(err).ErrorCode())
 }

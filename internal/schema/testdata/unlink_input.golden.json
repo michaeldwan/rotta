@@ -1,0 +1,30 @@
+{
+  "$id": "https://things.dev/schema/unlink/input.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Payload for `things unlink`. source/target may be positional.",
+  "properties": {
+    "source": {
+      "type": "string"
+    },
+    "target": {
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "child_of",
+        "contributes_to",
+        "blocks",
+        "duplicate_of",
+        "supersedes",
+        "relates_to",
+        "addresses"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "type"
+  ],
+  "type": "object"
+}

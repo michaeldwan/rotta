@@ -6,9 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/invopop/jsonschema"
 	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/id"
+	"github.com/michaeldwan/things/internal/jsonutil"
 	"github.com/michaeldwan/things/internal/provenance"
 )
 
@@ -72,16 +74,24 @@ func FormatIdentity(actor, host, session string) string {
 }
 
 type CreateParams struct {
-	Title      string     `json:"title"`
-	Body       ProseField `json:"body"`
-	Status     Status     `json:"status"`
-	Type       ThingType  `json:"type"`
+	Title string     `json:"title"`
+	Body  ProseField `json:"body"`
+	// Status and Type carry omitempty even though the wire decode treats an
+	// absent key and an explicit zero value identically (both default: status
+	// to observed in createThing, type to work in CreateThing) — schema.Validate
+	// re-marshals a decoded CreateParams to check it against the compiled
+	// schema, and without omitempty the zero value round-trips as an explicit
+	// "" that the enum schema (a strict string enum, no "" member) would then
+	// reject even when the caller never supplied the field.
+	Status     Status     `json:"status,omitempty"`
+	Type       ThingType  `json:"type,omitempty"`
 	Subtype    string     `json:"subtype,omitempty"`
 	Outcome    ProseField `json:"outcome"`
 	Conditions ProseField `json:"conditions"`
 	// Priority is a bounded signed integer {-1,0,1}: 1 = more important, 0 =
 	// normal, -1 = less. nil leaves the column at its DEFAULT 0; a supplied value
-	// is validated to the bound (validatePriority).
+	// is validated to the bound schema-first (constrainPriority in
+	// internal/db/schema_extend.go).
 	Priority *int `json:"priority,omitempty"`
 	// Scopes is the caller-supplied typed-scope write path onto the things.scopes
 	// column — the replacement for the old properties.scope. Bare values are
@@ -91,11 +101,21 @@ type CreateParams struct {
 	// property key is rejected (propertyKeyAliases) so callers reach for this.
 	Scopes     []string                   `json:"scopes,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
-	// Message is required when Status is terminal (validateTerminalMessage). It
-	// is not stored on the thing, and — unlike an UpdateThing status transition,
-	// which routes its message to a comment — a create does not write a comment,
-	// so a create-time message is validated but not persisted.
+	// Message is required by the schema when Status is terminal. It is not stored
+	// on the thing; terminal creates route it to a status-transition comment, the
+	// same as UpdateThing.
 	Message string `json:"message,omitempty"`
+}
+
+// JSONSchemaExtend applies the property-level constraints reflection alone
+// can't express (ApplyCreateConstraints) and the two create-path gates
+// (CreatePathGates): title is the only required field — status, type,
+// outcome/conditions all default or are conditionally required via the gate,
+// not unconditionally.
+func (CreateParams) JSONSchemaExtend(s *jsonschema.Schema) {
+	ApplyCreateConstraints(s)
+	s.Required = []string{"title"}
+	s.AllOf = CreatePathGates()
 }
 
 // UpdateParams: nil fields are not changed. Properties are merged; a JSON null
@@ -103,15 +123,22 @@ type CreateParams struct {
 // "leave unchanged" (nil) from "explicitly set" — including an explicit "" set,
 // which is rejected when the row's type requires a subtype.
 type UpdateParams struct {
-	Title      *string     `json:"title"`
-	Body       *ProseField `json:"body"`
-	Status     *Status     `json:"status"`
-	Type       *ThingType  `json:"type"`
+	// Every field carries omitempty: a nil pointer is "leave unchanged", and
+	// without omitempty it would marshal as an explicit JSON null —
+	// schema.Validate re-marshals a decoded UpdateParams to check it against
+	// the compiled schema, and null satisfies none of these fields' schemas
+	// (a string pattern, an enum, or the prose oneOf), so an unset field would
+	// wrongly fail validation.
+	Title      *string     `json:"title,omitempty"`
+	Body       *ProseField `json:"body,omitempty"`
+	Status     *Status     `json:"status,omitempty"`
+	Type       *ThingType  `json:"type,omitempty"`
 	Subtype    *string     `json:"subtype,omitempty"`
 	Outcome    *ProseField `json:"outcome,omitempty"`
 	Conditions *ProseField `json:"conditions,omitempty"`
 	// Priority is a pointer so callers can distinguish "leave unchanged" (nil)
-	// from "set" — a supplied value is validated to {-1,0,1} (validatePriority).
+	// from "set" — a supplied value is validated to {-1,0,1} schema-first
+	// (constrainPriority in internal/db/schema_extend.go).
 	Priority   *int                       `json:"priority,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message, when supplied alongside a Status field, is routed to a comment
@@ -126,6 +153,15 @@ type UpdateParams struct {
 	// StatusConflictError and rolls the update back. nil means no guard
 	// (last-writer-wins, the CLI default). Not a stored field.
 	IfStatus *Status `json:"-"`
+}
+
+// JSONSchemaExtend applies the update patch constraints. Every field is still
+// optional, so there is no required list and no create-path gate here: the
+// applier overlays the patch onto the stored row and validates that merged
+// document against the create schema before calling UpdateThing.
+func (UpdateParams) JSONSchemaExtend(s *jsonschema.Schema) {
+	ApplyUpdateConstraints(s)
+	s.Required = nil
 }
 
 // ListParams: Type and Subtype route to dedicated columns. Properties filter
@@ -201,8 +237,8 @@ const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.cre
 
 // ColumnKeys returns the names of the things columns, derived from thingColumns
 // so it can't drift. A properties-bag key matching one of these would silently
-// shadow the real column, so both the runtime guard (rejectColumnProperties) and
-// the input schema reject them.
+// shadow the real column, so the input schema (constrainPropertiesBag in
+// internal/db/schema_extend.go, sourced from ReservedPropertyKeys) rejects them.
 func ColumnKeys() []string { return strings.Split(thingColumns, ", ") }
 
 func scanThing(stmt *sqlite.Stmt) Thing {
@@ -283,9 +319,8 @@ func ParseMS(s string) (int64, error) {
 // CreateThing inserts a new work thing — the surface behind `things new` and
 // apply's `new` op. Type is optional and defaults to work, the only type a
 // things row can carry; a comment is captured with `things comment` (see
-// CreateComment), never typed into `new` — validateType rejects it with that
-// pointer. Status defaults to "observed". Supplying type inside properties is
-// rejected — the top-level field is canonical.
+// CreateComment), never typed into `new`. Status defaults to "observed".
+// Supplying type inside properties is rejected — the top-level field is canonical.
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if p.Type == "" {
 		p.Type = ThingTypeWork
@@ -293,26 +328,15 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	return createThing(conn, p)
 }
 
-// createThing is the shared insert worker. A title is always required (every
-// thing is work). Callers set p.Type before calling.
+// createThing is the shared insert worker. Schema validation owns enum
+// membership, required fields, priority range, reserved-property keys, and the
+// declaration/terminal-message gates. Storage keeps the title control-character
+// scan, subtype validation, and the prose-resolved-by-storage-time invariant.
 func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
-	if p.Title == "" {
-		return Thing{}, &ValidationError{Field: "title", Message: "required"}
-	}
 	if err := validateTitle(p.Title); err != nil {
 		return Thing{}, err
 	}
-
-	if err := rejectColumnProperties(p.Properties); err != nil {
-		return Thing{}, err
-	}
-	if err := validateType(p.Type); err != nil {
-		return Thing{}, err
-	}
 	if err := validateSubtype(p.Subtype); err != nil {
-		return Thing{}, err
-	}
-	if err := validatePriority(p.Priority); err != nil {
 		return Thing{}, err
 	}
 
@@ -320,18 +344,8 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	status := p.Status
 	if status == "" {
 		status = StatusObserved
-	} else {
-		if err := validateStatus(status); err != nil {
-			return Thing{}, err
-		}
-	}
-	if err := validateTerminalMessage(status, p.Message); err != nil {
-		return Thing{}, err
 	}
 	if err := requireResolved(p.Body, p.Outcome, p.Conditions); err != nil {
-		return Thing{}, err
-	}
-	if err := validateDeclarationGate(status, p.Outcome.Literal(), p.Conditions.Literal()); err != nil {
 		return Thing{}, err
 	}
 
@@ -405,8 +419,8 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 			return err
 		}
 		// Route a terminal-create's required message to a tagged comment, mirroring
-		// UpdateThing. validateTerminalMessage above requires a message on a
-		// done/canceled create; without this it would land nowhere now that
+		// UpdateThing. The schema requires a message on a done/canceled create;
+		// without this it would land nowhere now that
 		// changes.message is gone. The gate is the terminal status, not just a
 		// non-empty message: a non-terminal create's message has no transition to
 		// tag (the gate only fires on terminal), so routing it would invent a
@@ -428,7 +442,7 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 
 	for k, v := range p.Properties {
-		if isJSONNull(v) {
+		if jsonutil.IsNull(v) {
 			continue
 		}
 		if thing.Properties == nil {
@@ -657,38 +671,40 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 // open descendants (each with a generated provenance comment) and preserves
 // boundary descendants shared with a parent outside the closing subtree.
 func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, ClosureOutcome, error) {
+	var thing Thing
+	var outcome ClosureOutcome
+	err := WithTx(conn, func() error {
+		before, err := GetThing(conn, thingID)
+		if err != nil {
+			return err
+		}
+		var updateErr error
+		thing, outcome, updateErr = UpdateLoadedThing(conn, before, p)
+		return updateErr
+	})
+	if err != nil {
+		return Thing{}, ClosureOutcome{}, fmt.Errorf("update thing: %w", err)
+	}
+	return thing, outcome, nil
+}
+
+// UpdateLoadedThing applies p to before. The caller supplies the row that should
+// be updated, so callers that need to validate a merged update can load and
+// validate once, then write from the same snapshot.
+func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, ClosureOutcome, error) {
+	thingID := before.ID
 	var outcome ClosureOutcome
 	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Outcome == nil && p.Conditions == nil && p.Priority == nil && p.Properties == nil {
 		return Thing{}, outcome, &EmptyUpdateError{}
 	}
 
+	// Schema validation owns enum membership, title non-emptiness, priority range,
+	// reserved-property keys, and declaration/terminal-message gates. Storage keeps
+	// checks that need runtime state or Go-only values.
 	if p.Title != nil {
 		if err := validateTitle(*p.Title); err != nil {
 			return Thing{}, outcome, err
 		}
-	}
-
-	if p.Status != nil {
-		if err := validateStatus(*p.Status); err != nil {
-			return Thing{}, outcome, err
-		}
-		// Terminal-message validation needs the resulting type (the rule is
-		// scoped to work), which isn't known until we load `before` inside the
-		// transaction — see below.
-	}
-
-	if p.Type != nil {
-		if err := validateType(*p.Type); err != nil {
-			return Thing{}, outcome, err
-		}
-	}
-
-	if err := validatePriority(p.Priority); err != nil {
-		return Thing{}, outcome, err
-	}
-
-	if err := rejectColumnProperties(p.Properties); err != nil {
-		return Thing{}, outcome, err
 	}
 
 	for _, f := range []*ProseField{p.Body, p.Outcome, p.Conditions} {
@@ -703,207 +719,169 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 	actor := provenance.CurrentActor()
 	host := provenance.CurrentHost()
 	session := provenance.CurrentSession()
-	err := WithTx(conn, func() error {
-		before, err := GetThing(conn, thingID)
+	// IfStatus guard (see UpdateParams.IfStatus). Guarding on the status value
+	// here — not updated_at or data_version — gives disjoint-field semantics: a
+	// concurrent edit to an unrelated field doesn't trip it.
+	if p.IfStatus != nil && before.Status != *p.IfStatus {
+		return Thing{}, outcome, &StatusConflictError{Expected: string(*p.IfStatus), Current: string(before.Status)}
+	}
+
+	resultSubtype := before.Subtype
+	if p.Subtype != nil {
+		resultSubtype = *p.Subtype
+	}
+	if err := validateSubtype(resultSubtype); err != nil {
+		return Thing{}, outcome, err
+	}
+	resultStatus := before.Status
+	if p.Status != nil {
+		resultStatus = *p.Status
+	}
+
+	// Parent-closure guard: a terminal transition accounts for the target's
+	// open child_of descendants before mutating anything. done is a strict
+	// completion gate (open decomposition contradicts "complete"); canceled
+	// cascades. The analysis is read-only and runs in-tx for a consistent
+	// snapshot. cascadeTargets are the eligible open descendants the cancel
+	// cascade will close after the parent update lands.
+	var cascadeTargets []ClosureDescendant
+	if p.Status != nil && isTerminalStatus(resultStatus) {
+		closure, err := AnalyzeChildClosure(conn, thingID)
 		if err != nil {
-			return err
+			return Thing{}, outcome, err
 		}
+		if resultStatus == StatusCanceled {
+			cascadeTargets = closure.OpenDescendants
+			outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
+		} else if len(closure.OpenDescendants) > 0 {
+			// done — strict completion gate, no cascade.
+			return Thing{}, outcome, &OpenDescendantsError{Op: "mark done", Open: openDescendantRefs(closure.OpenDescendants)}
+		}
+	}
 
-		// IfStatus guard (see UpdateParams.IfStatus). Guarding on the status value
-		// here — not updated_at or data_version — gives disjoint-field semantics: a
-		// concurrent edit to an unrelated field doesn't trip it.
-		if p.IfStatus != nil && before.Status != *p.IfStatus {
-			return &StatusConflictError{Expected: string(*p.IfStatus), Current: string(before.Status)}
+	nowMs := time.Now().UnixMilli()
+	var sets []string
+	var args []any
+	if p.Title != nil {
+		sets = append(sets, "title = ?")
+		args = append(args, *p.Title)
+	}
+	if p.Body != nil {
+		sets = append(sets, "body = ?")
+		args = append(args, p.Body.Literal())
+	}
+	if p.Status != nil {
+		sets = append(sets, "status = ?")
+		args = append(args, *p.Status)
+	}
+	if p.Type != nil {
+		sets = append(sets, "type = ?")
+		args = append(args, *p.Type)
+	}
+	if p.Subtype != nil {
+		sets = append(sets, "subtype = ?")
+		if *p.Subtype == "" {
+			args = append(args, nil)
+		} else {
+			args = append(args, *p.Subtype)
 		}
+	}
+	if p.Outcome != nil {
+		sets = append(sets, "outcome = ?")
+		if p.Outcome.Literal() == "" {
+			args = append(args, nil)
+		} else {
+			args = append(args, p.Outcome.Literal())
+		}
+	}
+	if p.Conditions != nil {
+		sets = append(sets, "conditions = ?")
+		if p.Conditions.Literal() == "" {
+			args = append(args, nil)
+		} else {
+			args = append(args, p.Conditions.Literal())
+		}
+	}
+	if p.Priority != nil {
+		sets = append(sets, "priority = ?")
+		args = append(args, *p.Priority)
+	}
+	sets = append(sets, "updated_at = ?", "updated_by = ?", "updated_host = ?", "updated_session = ?")
+	args = append(args, nowMs, actor, host, session, thingID)
+	if err := Exec(conn,
+		"UPDATE things SET "+strings.Join(sets, ", ")+" WHERE id = ?",
+		args...,
+	); err != nil {
+		return Thing{}, outcome, err
+	}
+	if err := SetProperties(conn, thingID, p.Properties); err != nil {
+		return Thing{}, outcome, err
+	}
+	// Route a status update's message to a comment homed on the thing, tagged
+	// with the from→to it accompanied — the close narration now lands on the
+	// read surface (`things show`) instead of changes.message. The trigger is a
+	// status field carrying a non-empty message, not a changed status value:
+	// re-asserting a terminal status (status=done on an already-done thing) can
+	// carry fresh narration, so gating on a value change would discard it. A non-status edit's
+	// message is not a transition and is not routed. The comment is homed on
+	// the thing.
+	if p.Status != nil && strings.TrimSpace(p.Message) != "" {
+		if _, err := CreateComment(conn, CreateCommentParams{
+			Body:       p.Message,
+			FromStatus: before.Status,
+			ToStatus:   resultStatus,
+		}, []string{thingID}); err != nil {
+			return Thing{}, outcome, err
+		}
+	}
 
-		resultSubtype := before.Subtype
-		if p.Subtype != nil {
-			resultSubtype = *p.Subtype
-		}
-		if err := validateSubtype(resultSubtype); err != nil {
-			return err
-		}
-		resultStatus := before.Status
-		if p.Status != nil {
-			resultStatus = *p.Status
-		}
-		resultOutcome := before.Outcome
-		if p.Outcome != nil {
-			resultOutcome = p.Outcome.Literal()
-		}
-		resultConditions := before.Conditions
-		if p.Conditions != nil {
-			resultConditions = p.Conditions.Literal()
-		}
-		// Terminal-message rule: only fires when this update supplies a status (a
-		// title-fix on an already-done thing needs no fresh message).
-		if p.Status != nil {
-			if err := validateTerminalMessage(resultStatus, p.Message); err != nil {
-				return err
-			}
-		}
-		// Declaration gate: a thing may not rest in a post-observed status without
-		// both an outcome and conditions. Only fires when this update touches
-		// status, outcome, or conditions, so an unrelated edit (e.g. a title fix)
-		// to a legacy undeclared row is not retroactively blocked — the gate is on
-		// transitions, not a stored invariant swept over every write. Clearing
-		// conditions on a gated row is caught here (resultConditions goes empty).
-		if p.Status != nil || p.Outcome != nil || p.Conditions != nil {
-			if err := validateDeclarationGate(resultStatus, resultOutcome, resultConditions); err != nil {
-				return err
-			}
-		}
-
-		// Parent-closure guard: a terminal transition accounts for the target's
-		// open child_of descendants before mutating anything. done is a strict
-		// completion gate (open decomposition contradicts "complete"); canceled
-		// cascades. The analysis is read-only and runs in-tx for a consistent
-		// snapshot. cascadeTargets are the eligible open descendants the cancel
-		// cascade will close after the parent update lands.
-		var cascadeTargets []ClosureDescendant
-		if p.Status != nil && isTerminalStatus(resultStatus) {
-			closure, err := AnalyzeChildClosure(conn, thingID)
-			if err != nil {
-				return err
-			}
-			if resultStatus == StatusCanceled {
-				cascadeTargets = closure.OpenDescendants
-				outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
-			} else if len(closure.OpenDescendants) > 0 {
-				// done — strict completion gate, no cascade.
-				return &OpenDescendantsError{Op: "mark done", Open: openDescendantRefs(closure.OpenDescendants)}
-			}
-		}
-
-		nowMs := time.Now().UnixMilli()
-		var sets []string
-		var args []any
-		if p.Title != nil {
-			sets = append(sets, "title = ?")
-			args = append(args, *p.Title)
-		}
-		if p.Body != nil {
-			sets = append(sets, "body = ?")
-			args = append(args, p.Body.Literal())
-		}
-		if p.Status != nil {
-			sets = append(sets, "status = ?")
-			args = append(args, *p.Status)
-		}
-		if p.Type != nil {
-			sets = append(sets, "type = ?")
-			args = append(args, *p.Type)
-		}
-		if p.Subtype != nil {
-			sets = append(sets, "subtype = ?")
-			if *p.Subtype == "" {
-				args = append(args, nil)
-			} else {
-				args = append(args, *p.Subtype)
-			}
-		}
-		if p.Outcome != nil {
-			sets = append(sets, "outcome = ?")
-			if p.Outcome.Literal() == "" {
-				args = append(args, nil)
-			} else {
-				args = append(args, p.Outcome.Literal())
-			}
-		}
-		if p.Conditions != nil {
-			sets = append(sets, "conditions = ?")
-			if p.Conditions.Literal() == "" {
-				args = append(args, nil)
-			} else {
-				args = append(args, p.Conditions.Literal())
-			}
-		}
-		if p.Priority != nil {
-			sets = append(sets, "priority = ?")
-			args = append(args, *p.Priority)
-		}
-		sets = append(sets, "updated_at = ?", "updated_by = ?", "updated_host = ?", "updated_session = ?")
-		args = append(args, nowMs, actor, host, session, thingID)
+	// Cancel the eligible open descendants the cascade covers. Each carries a
+	// generated provenance comment naming the canceling ancestor: the parent
+	// holds the human rationale, descendants carry resolvable provenance. The
+	// direct status write mirrors the parent UPDATE above rather than recursing
+	// through UpdateThing — cascadeTargets are already the eligible open subset,
+	// so re-running the guard per descendant would be redundant.
+	for _, d := range cascadeTargets {
 		if err := Exec(conn,
-			"UPDATE things SET "+strings.Join(sets, ", ")+" WHERE id = ?",
-			args...,
+			"UPDATE things SET status = ?, updated_at = ?, updated_by = ?, updated_host = ?, updated_session = ? WHERE id = ?",
+			StatusCanceled, nowMs, actor, host, session, d.ID,
 		); err != nil {
-			return err
+			return Thing{}, outcome, err
 		}
-		if err := SetProperties(conn, thingID, p.Properties); err != nil {
-			return err
+		if _, err := CreateComment(conn, CreateCommentParams{
+			Body:       fmt.Sprintf("Canceled because ancestor %s was canceled.", thingID),
+			FromStatus: d.Status,
+			ToStatus:   StatusCanceled,
+		}, []string{d.ID}); err != nil {
+			return Thing{}, outcome, err
 		}
-		// Route a status update's message to a comment homed on the thing, tagged
-		// with the from→to it accompanied — the close narration now lands on the
-		// read surface (`things show`) instead of changes.message. The trigger is a
-		// status field carrying a non-empty message, not a changed status value:
-		// re-asserting a terminal status (status=done on an already-done thing) is
-		// exactly where validateTerminalMessage *requires* a message, so gating on
-		// a value change would discard mandatory narration. A non-status edit's
-		// message is not a transition and is not routed. The comment is homed on
-		// the thing.
-		if p.Status != nil && strings.TrimSpace(p.Message) != "" {
-			if _, err := CreateComment(conn, CreateCommentParams{
-				Body:       p.Message,
-				FromStatus: before.Status,
-				ToStatus:   resultStatus,
-			}, []string{thingID}); err != nil {
-				return err
-			}
-		}
+		canceled := d
+		canceled.Status = StatusCanceled
+		outcome.CascadedDescendants = append(outcome.CascadedDescendants, canceled)
+	}
 
-		// Cancel the eligible open descendants the cascade covers. Each carries a
-		// generated provenance comment naming the canceling ancestor: the parent
-		// holds the human rationale, descendants carry resolvable provenance. The
-		// direct status write mirrors the parent UPDATE above rather than recursing
-		// through UpdateThing — cascadeTargets are already the eligible open subset,
-		// so re-running the guard per descendant would be redundant.
-		for _, d := range cascadeTargets {
-			if err := Exec(conn,
-				"UPDATE things SET status = ?, updated_at = ?, updated_by = ?, updated_host = ?, updated_session = ? WHERE id = ?",
-				StatusCanceled, nowMs, actor, host, session, d.ID,
-			); err != nil {
-				return err
-			}
-			if _, err := CreateComment(conn, CreateCommentParams{
-				Body:       fmt.Sprintf("Canceled because ancestor %s was canceled.", thingID),
-				FromStatus: d.Status,
-				ToStatus:   StatusCanceled,
-			}, []string{d.ID}); err != nil {
-				return err
-			}
-			canceled := d
-			canceled.Status = StatusCanceled
-			outcome.CascadedDescendants = append(outcome.CascadedDescendants, canceled)
+	// Auto-materialize addressed evidence. When this update transitions the
+	// thing to done, each evidence thing it addresses whose addresser set is now
+	// fully done is written done in this same transaction (addresses edge kept,
+	// provenance comment homed) — so the resolution is gone on every surface, not
+	// only where a caller reads effective_status. Gated on a real transition
+	// (before ≠ done) so re-asserting done doesn't re-close; evidence whose
+	// addresser was already done (not landed by this update) stays the
+	// derived-`addressed` backstop's job, not this cascade's.
+	if before.Status != StatusDone && resultStatus == StatusDone {
+		targets, err := addressedTargets(conn, thingID)
+		if err != nil {
+			return Thing{}, outcome, err
 		}
-
-		// Auto-materialize addressed evidence. When this update transitions the
-		// thing to done, each evidence thing it addresses whose addresser set is now
-		// fully done is written done in this same transaction (addresses edge kept,
-		// provenance comment homed) — so the resolution is gone on every surface, not
-		// only where a caller reads effective_status. Gated on a real transition
-		// (before ≠ done) so re-asserting done doesn't re-close; evidence whose
-		// addresser was already done (not landed by this update) stays the
-		// derived-`addressed` backstop's job, not this cascade's.
-		if before.Status != StatusDone && resultStatus == StatusDone {
-			targets, err := addressedTargets(conn, thingID)
+		for _, tgt := range targets {
+			res, err := resolveAddressedEvidence(conn, tgt, thingID, nowMs)
 			if err != nil {
-				return err
+				return Thing{}, outcome, err
 			}
-			for _, tgt := range targets {
-				res, err := resolveAddressedEvidence(conn, tgt, thingID, nowMs)
-				if err != nil {
-					return err
-				}
-				if res != nil {
-					outcome.Cascaded = append(outcome.Cascaded, *res)
-				}
+			if res != nil {
+				outcome.Cascaded = append(outcome.Cascaded, *res)
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		return Thing{}, ClosureOutcome{}, fmt.Errorf("update thing: %w", err)
 	}
 
 	thing, err := GetThing(conn, thingID)
