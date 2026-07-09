@@ -54,10 +54,9 @@ func (e *ParseError) Error() string {
 
 func (e *ParseError) Unwrap() error { return e.Err }
 
-// Load reads sync-state.json from dir. Returns ErrNoState if the file does
-// not exist, or *ParseError if it exists but cannot be decoded.
-func Load(dir string) (*State, error) {
-	path := filepath.Join(dir, stateFile)
+// Load reads a sync state file. Returns ErrNoState if the file does not exist,
+// or *ParseError if it exists but cannot be decoded.
+func Load(path string) (*State, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -72,15 +71,15 @@ func Load(dir string) (*State, error) {
 	return &s, nil
 }
 
-// Save writes sync-state.json atomically: temp file + rename. A crash
-// mid-write leaves the previous file intact.
-func (s *State) Save(dir string) error {
+// Save writes the sync state atomically: temp file + rename. A crash mid-write
+// leaves the previous file intact.
+func (s *State) Save(path string) error {
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return fmt.Errorf("state: marshal: %w", err)
 	}
 	data = append(data, '\n')
-	if err := syncfs.WriteAtomic(filepath.Join(dir, stateFile), data); err != nil {
+	if err := syncfs.WriteAtomic(path, data); err != nil {
 		return fmt.Errorf("state: save: %w", err)
 	}
 	return nil
@@ -116,13 +115,12 @@ type Lock struct {
 	f *os.File
 }
 
-// AcquireSyncLock takes an exclusive non-blocking lock on `dir/sync.lock`.
-// Returns ErrLockHeld if another process already holds it.
-func AcquireSyncLock(dir string) (*Lock, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("state: mkdir %s: %w", dir, err)
+// AcquireSyncLock takes an exclusive non-blocking lock on path. Returns
+// ErrLockHeld if another process already holds it.
+func AcquireSyncLock(path string) (*Lock, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("state: mkdir %s: %w", filepath.Dir(path), err)
 	}
-	path := filepath.Join(dir, lockFile)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("state: open %s: %w", path, err)
@@ -155,17 +153,4 @@ func (l *Lock) Release() error {
 		return fmt.Errorf("state: close lock: %w", cerr)
 	}
 	return nil
-}
-
-// ConfigDir resolves the per-install state directory: $XDG_CONFIG_HOME/things
-// or $HOME/.config/things if XDG is unset.
-func ConfigDir() (string, error) {
-	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
-		return filepath.Join(x, "things"), nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("state: home dir: %w", err)
-	}
-	return filepath.Join(home, ".config", "things"), nil
 }

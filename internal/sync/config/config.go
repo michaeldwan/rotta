@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -42,13 +41,6 @@ type Remote struct {
 // recognized; a Filter with no recognized field set is rejected at load time.
 type Filter struct {
 	Scope string `json:"scope"`
-}
-
-// GitDir is the path to this remote's bare sync repo (sync-<name>.git) under the
-// given config dir. Centralizes the sync-<name>.git convention documented on
-// Name so setup and sync build the path one way.
-func (r Remote) GitDir(configDir string) string {
-	return filepath.Join(configDir, "sync-"+r.Name+".git")
 }
 
 // ScopeFilters returns the remote's scope match values as a flat slice — the OR
@@ -152,9 +144,8 @@ func (r Remote) Validate() error {
 // ErrNotFound is returned by Load when config.json does not exist.
 var ErrNotFound = errors.New("config: config.json not found")
 
-// Load reads dir/config.json and validates it.
-func Load(dir string) (*Config, error) {
-	path := filepath.Join(dir, FileName)
+// Load reads and validates a sync config file.
+func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotFound
@@ -207,14 +198,14 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// Save writes config.json to dir, atomically (temp file + rename).
-func (c *Config) Save(dir string) error {
+// Save writes the sync config atomically (temp file + rename).
+func (c *Config) Save(path string) error {
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return fmt.Errorf("config: marshal: %w", err)
 	}
 	data = append(data, '\n')
-	if err := syncfs.WriteAtomic(filepath.Join(dir, FileName), data); err != nil {
+	if err := syncfs.WriteAtomic(path, data); err != nil {
 		return fmt.Errorf("config: save: %w", err)
 	}
 	return nil

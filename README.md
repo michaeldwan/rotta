@@ -206,11 +206,18 @@ the others.
 
 If you only want the binary without agent integrations, run `mise run binstall`.
 
-There's nothing to configure per project. In any git repo, `things` uses the
-origin remote as the project boundary automatically — `list`, `ready`, and `tree`
-scope to it without a flag. For a non-repo directory (a notes folder, say), drop a
-`.things.toml` with `project = "<name>"` at the root. Run `things prime` anytime
-to see what boundary resolved.
+There's nothing to configure per project. The local store lives in `$THINGS_DIR`,
+defaulting to `$XDG_CONFIG_HOME/things` (`~/.config/things` when unset), with
+`things.db`, backups, sync config/state, and the sync lock inside it. `THINGS_DB`
+and `--db` still work briefly as exact DB-path compatibility; when used, the DB
+path is exact and its parent directory holds the sibling storage files. Don't
+combine them with `THINGS_DIR`.
+
+In any git repo, `things` uses the origin remote as the project boundary
+automatically — `list`, `ready`, and `tree` scope to it without a flag. For a
+non-repo directory (a notes folder, say), drop a `.things.toml` with
+`project = "<name>"` at the root. Run `things prime` anytime to see what boundary
+resolved.
 
 Then point your agent at a fresh project and say "let's plan it."
 
@@ -238,7 +245,7 @@ Point it at an empty git repo and seed it:
 $ things sync setup git@github.com:you/my-things-sync.git
 ```
 
-That writes `~/.config/things/config.json` (the remote) and `sync-state.json`
+That writes `config.json` (the remote) and `sync-state.json` inside `$THINGS_DIR`
 (this machine's identity, derived automatically — no fields to fill in), then
 does the first push. On a second machine, run the same command against the same
 URL — the initial pull brings the backlog down. If `sync-state.json` ever goes
@@ -268,7 +275,7 @@ $ things sync setup git@github.com:team/things.git \
     --name team --filters git:github.com/team/project
 ```
 
-That leaves `~/.config/things/config.json` holding both remotes:
+That leaves `$THINGS_DIR/config.json` holding both remotes:
 
 ```json
 {
@@ -350,7 +357,7 @@ never from a type. Planning fixes a target — the outcome and the conditions th
 test it — and a first path; execution is free to reroute the path while the
 target holds still; verification grades the outcome, not the implementation. An agent learns the full model — and the per-activity procedure
 — by running `things prime` and `things prime <topic>` (the topics:
-`planning`, `working`, `executing`, `verifying`, `triage`, `start-project`).
+`planning`, `working`, `executing`, `verifying`, `triage`, `operating`, `start-project`).
 
 ## Going deeper
 

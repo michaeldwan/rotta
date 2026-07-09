@@ -6,27 +6,34 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/michaeldwan/things/internal/backup"
+	"github.com/michaeldwan/things/internal/storage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
-// backupExists reports whether path.backup exists.
-func backupExists(path string) bool {
-	_, err := os.Stat(backupPath(path))
-	return err == nil
+// backupExists reports whether the backups dir contains any recognized backup.
+func backupExists(t *testing.T, path string) bool {
+	t.Helper()
+	backups, err := backup.List(backupsDir(path))
+	require.NoError(t, err)
+	for _, file := range backups {
+		assert.Equal(t, backup.Name(file.CreatedAt, file.Reason), filepath.Base(file.Path))
+	}
+	return len(backups) > 0
 }
 
 // requireBackupSchemaVersion opens the backup read-only and returns its user_version.
-func requireBackupSchemaVersion(t *testing.T, backup string) int {
+func requireBackupSchemaVersion(t *testing.T, snapshotPath string) int {
 	t.Helper()
-	conn, err := sqlite.OpenConn(backup, sqlite.OpenReadOnly)
-	require.NoError(t, err, "open backup %s", backup)
+	conn, err := sqlite.OpenConn(snapshotPath, sqlite.OpenReadOnly)
+	require.NoError(t, err, "open backup %s", snapshotPath)
 	defer conn.Close()
 
 	v, err := DatabaseSchemaVersion(conn)
-	require.NoError(t, err, "read backup %s user_version", backup)
+	require.NoError(t, err, "read backup %s user_version", snapshotPath)
 	return v
 }
 
@@ -34,10 +41,18 @@ func requireBackupSchemaVersion(t *testing.T, backup string) int {
 // backup, because VACUUM INTO writes a self-contained database.
 func requireNoBackupSidecars(t *testing.T, path string) {
 	t.Helper()
-	for _, suffix := range []string{"-wal", "-shm"} {
-		_, err := os.Stat(backupPath(path) + suffix)
-		assert.True(t, errors.Is(err, os.ErrNotExist), "backup must not create %s file", suffix)
+	backups, err := backup.List(backupsDir(path))
+	require.NoError(t, err)
+	for _, file := range backups {
+		for _, suffix := range []string{"-wal", "-shm"} {
+			_, err := os.Stat(file.Path + suffix)
+			assert.True(t, errors.Is(err, os.ErrNotExist), "backup must not create %s file", suffix)
+		}
 	}
+}
+
+func backupsDir(path string) string {
+	return storage.FromDBPath(path).BackupsDir()
 }
 
 func previousTargetSchemaVersion(t *testing.T) int {
@@ -68,13 +83,19 @@ func TestBackupBeforeMigration(t *testing.T) {
 	require.NoError(t, err, "migrate DB to current")
 	defer db.Close()
 
-	require.True(t, backupExists(path), "backup should exist after migration")
-	assert.Equal(t, previous, requireBackupSchemaVersion(t, backupPath(path)),
+	backups, err := backup.List(backupsDir(path))
+	require.NoError(t, err)
+	require.Len(t, backups, 1, "migration should create exactly one backup")
+	assert.NoFileExists(t, path+".backup", "migration should not write the legacy sidecar")
+	backupFile := backups[0]
+	assert.Equal(t, backup.Premigrate, backupFile.Reason)
+	assert.Equal(t, backup.Name(backupFile.CreatedAt, backup.Premigrate), filepath.Base(backupFile.Path))
+	assert.Equal(t, previous, requireBackupSchemaVersion(t, backupFile.Path),
 		"backup should be at the pre-migration version")
 	requireNoBackupSidecars(t, path)
 
 	// The backup is a complete DB: seeded row survives and is readable read-only.
-	bconn, err := sqlite.OpenConn(backupPath(path), sqlite.OpenReadOnly)
+	bconn, err := sqlite.OpenConn(backupFile.Path, sqlite.OpenReadOnly)
 	require.NoError(t, err, "open backup read-only")
 	defer bconn.Close()
 	rowCount := 0
@@ -105,15 +126,12 @@ func TestNoBackupWhenCurrent(t *testing.T) {
 	require.NoError(t, err, "first open should create and migrate DB")
 	require.NoError(t, db.Close(), "close current DB")
 
-	// Clear any backup that might have been created. (There should not be one,
-	// but this makes the assertion independent of that detail.)
-	_ = os.Remove(backupPath(path))
-
 	db, err = Open(path)
 	require.NoError(t, err, "re-open current DB")
 	defer db.Close()
 
-	assert.False(t, backupExists(path), "current DB should not create or recreate a backup")
+	assert.False(t, backupExists(t, path), "current DB should not create or recreate a backup")
+	assert.NoFileExists(t, path+".backup", "current DB should not write the legacy sidecar")
 }
 
 func TestNoBackupForNewDB(t *testing.T) {
@@ -123,27 +141,6 @@ func TestNoBackupForNewDB(t *testing.T) {
 	require.NoError(t, err, "open fresh DB")
 	defer db.Close()
 
-	assert.False(t, backupExists(path), "fresh DB should not create a backup")
-}
-
-func TestBackupOverwritesExisting(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "test.db")
-	previous := previousTargetSchemaVersion(t)
-
-	db, err := OpenAtVersion(path, previous)
-	require.NoError(t, err, "open DB one version behind")
-	require.NoError(t, db.Close(), "close one-version-behind DB")
-
-	// Pre-seed the backup path with junk so we can prove the migration replaces it.
-	backup := backupPath(path)
-	require.NoError(t, os.WriteFile(backup, []byte("not a database"), 0o644), "write junk backup")
-
-	db, err = Open(path)
-	require.NoError(t, err, "migrate DB to current")
-	defer db.Close()
-
-	require.True(t, backupExists(path), "backup should exist after migration")
-	assert.Equal(t, previous, requireBackupSchemaVersion(t, backup),
-		"backup should be a valid DB at the pre-migration version, replacing junk")
-	requireNoBackupSidecars(t, path)
+	assert.False(t, backupExists(t, path), "fresh DB should not create a backup")
+	assert.NoFileExists(t, path+".backup", "fresh DB should not write the legacy sidecar")
 }

@@ -19,7 +19,7 @@ func TestLoad_ValidMinimal(t *testing.T) {
 	dir := t.TempDir()
 	writeJSON(t, dir, `{"remotes":[{"name":"default","remote":"https://example.com/repo.git"}]}`)
 
-	c, err := Load(dir)
+	c, err := Load(filepath.Join(dir, FileName))
 	require.NoError(t, err)
 	require.Len(t, c.Remotes, 1)
 	assert.Equal(t, "default", c.Remotes[0].Name)
@@ -34,7 +34,7 @@ func TestLoad_ValidMultiRemoteWithFilters(t *testing.T) {
 		{"name":"work-project","remote":"git@github.com:team/p.git","branch":"prod","filters":[{"scope":"git:github.com/team/project"}]}
 	]}`)
 
-	c, err := Load(dir)
+	c, err := Load(filepath.Join(dir, FileName))
 	require.NoError(t, err)
 	require.Len(t, c.Remotes, 2)
 	assert.Empty(t, c.Remotes[0].Filters, "unfiltered remote has no filters")
@@ -45,7 +45,7 @@ func TestLoad_ValidMultiRemoteWithFilters(t *testing.T) {
 
 func TestLoad_NotFound(t *testing.T) {
 	dir := t.TempDir()
-	_, err := Load(dir)
+	_, err := Load(filepath.Join(dir, FileName))
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -53,7 +53,7 @@ func TestLoad_NoRemotes(t *testing.T) {
 	dir := t.TempDir()
 	writeJSON(t, dir, `{"remotes":[]}`)
 
-	_, err := Load(dir)
+	_, err := Load(filepath.Join(dir, FileName))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "at least one remote")
 }
@@ -65,7 +65,7 @@ func TestLoad_DuplicateName(t *testing.T) {
 		{"name":"dup","remote":"b"}
 	]}`)
 
-	_, err := Load(dir)
+	_, err := Load(filepath.Join(dir, FileName))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "duplicate remote name")
 }
@@ -75,7 +75,7 @@ func TestLoad_InvalidName(t *testing.T) {
 		dir := t.TempDir()
 		writeJSON(t, dir, `{"remotes":[{"name":"`+name+`","remote":"a"}]}`)
 
-		_, err := Load(dir)
+		_, err := Load(filepath.Join(dir, FileName))
 		require.Error(t, err, "name %q should be rejected", name)
 		assert.Contains(t, err.Error(), "invalid")
 	}
@@ -85,7 +85,7 @@ func TestLoad_MissingRemoteURL(t *testing.T) {
 	dir := t.TempDir()
 	writeJSON(t, dir, `{"remotes":[{"name":"default"}]}`)
 
-	_, err := Load(dir)
+	_, err := Load(filepath.Join(dir, FileName))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "remote URL is required")
 }
@@ -94,7 +94,7 @@ func TestLoad_UnknownTopLevelField(t *testing.T) {
 	dir := t.TempDir()
 	writeJSON(t, dir, `{"remotes":[{"name":"default","remote":"a"}],"backend":"git"}`)
 
-	_, err := Load(dir)
+	_, err := Load(filepath.Join(dir, FileName))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "backend")
 }
@@ -103,7 +103,7 @@ func TestLoad_UnknownRemoteField(t *testing.T) {
 	dir := t.TempDir()
 	writeJSON(t, dir, `{"remotes":[{"name":"default","remote":"a","timeout":"30s"}]}`)
 
-	_, err := Load(dir)
+	_, err := Load(filepath.Join(dir, FileName))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "timeout")
 }
@@ -112,7 +112,7 @@ func TestLoad_UnknownFilterType(t *testing.T) {
 	dir := t.TempDir()
 	writeJSON(t, dir, `{"remotes":[{"name":"default","remote":"a","filters":[{"label":"x"}]}]}`)
 
-	_, err := Load(dir)
+	_, err := Load(filepath.Join(dir, FileName))
 	require.Error(t, err, "unknown filter field rejected by DisallowUnknownFields")
 	assert.Contains(t, err.Error(), "label")
 }
@@ -121,7 +121,7 @@ func TestLoad_EmptyFilter(t *testing.T) {
 	dir := t.TempDir()
 	writeJSON(t, dir, `{"remotes":[{"name":"default","remote":"a","filters":[{}]}]}`)
 
-	_, err := Load(dir)
+	_, err := Load(filepath.Join(dir, FileName))
 	require.Error(t, err, "filter with no recognized match type rejected")
 	assert.Contains(t, err.Error(), "no recognized match type")
 }
@@ -156,7 +156,7 @@ func TestValidate_AcceptsLiteralBracketScope(t *testing.T) {
 
 	dir := t.TempDir()
 	writeJSON(t, dir, `{"remotes":[{"name":"work","remote":"a","filters":[{"scope":"git:github.com/work/["}]}]}`)
-	_, loadErr := Load(dir)
+	_, loadErr := Load(filepath.Join(dir, FileName))
 	require.NoError(t, loadErr, "literal bracket scope accepted at config.Load")
 }
 
@@ -170,7 +170,7 @@ func TestLoad_DuplicateNameCaseInsensitive(t *testing.T) {
 		{"name":"work","remote":"b"}
 	]}`)
 
-	_, err := Load(dir)
+	_, err := Load(filepath.Join(dir, FileName))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "duplicate remote name")
 }
@@ -234,7 +234,7 @@ func TestValidate_RejectsRemoteHelperTransport(t *testing.T) {
 	dir := t.TempDir()
 	writeJSON(t, dir, `{"remotes":[{"name":"default","remote":"ext::sh -c evil"}]}`)
 
-	_, err := Load(dir)
+	_, err := Load(filepath.Join(dir, FileName))
 	require.Error(t, err, "an ext:: remote-helper URL must be rejected at load")
 	assert.Contains(t, err.Error(), "remote-helper")
 }
@@ -245,9 +245,9 @@ func TestSaveLoad_RoundTrip(t *testing.T) {
 		{Name: "default", Remote: "git@github.com:me/r.git", Branch: "main"},
 		{Name: "work", Remote: "git@github.com:team/r.git", Branch: "prod", Filters: []Filter{{Scope: "git:github.com/team/project"}}},
 	}}
-	require.NoError(t, c.Save(dir))
+	require.NoError(t, c.Save(filepath.Join(dir, FileName)))
 
-	got, err := Load(dir)
+	got, err := Load(filepath.Join(dir, FileName))
 	require.NoError(t, err)
 	assert.Equal(t, c, got)
 }

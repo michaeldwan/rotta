@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/storage"
 	"github.com/michaeldwan/things/internal/sync/config"
 	gitengine "github.com/michaeldwan/things/internal/sync/git"
 	"github.com/michaeldwan/things/internal/sync/state"
@@ -103,20 +104,21 @@ func TestSyncWithRetryPropagatesNonRejectionError(t *testing.T) {
 func TestLoadSyncEnvHealsMissingState(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", root)
-	dir := filepath.Join(root, "things") // matches state.ConfigDir
+	dir := filepath.Join(root, "things")
 	require.NoError(t, os.MkdirAll(dir, 0o755), "mkdir config dir")
+	store, err := storage.Resolve(storage.Options{})
+	require.NoError(t, err)
 
 	// A config exists...
 	cfg := &config.Config{Remotes: []config.Remote{
 		{Name: "default", Remote: "file:///remote.git", Branch: "main"},
 	}}
-	require.NoError(t, cfg.Save(dir), "save config")
+	require.NoError(t, cfg.Save(store.SyncConfigPath()), "save config")
 
 	// ...but sync-state.json does not.
-	_, err := state.Load(dir)
+	_, err = state.Load(store.SyncStatePath())
 	require.ErrorIs(t, err, state.ErrNoState, "precondition: no state file")
-
-	env, err := loadSyncEnv()
+	env, err := loadSyncEnv(store)
 	require.NoError(t, err, "loadSyncEnv must recover from missing state")
 	require.NotNil(t, env.st)
 	assert.Equal(t, state.DeriveActorID(), env.st.ActorID, "healed state carries the derived actor_id")
@@ -124,7 +126,7 @@ func TestLoadSyncEnvHealsMissingState(t *testing.T) {
 
 	// The healed state was persisted with that same actor_id — an unsaved
 	// bootstrap would re-derive/re-mint on the next run.
-	got, err := state.Load(dir)
+	got, err := state.Load(store.SyncStatePath())
 	require.NoError(t, err, "healed state must be written to disk")
 	assert.Equal(t, env.st.ActorID, got.ActorID, "persisted actor_id matches the healed one")
 }
@@ -162,9 +164,11 @@ func TestSyncSetupRejectsInvalidRemoteWithoutWriting(t *testing.T) {
 		t.Run(tc.desc, func(t *testing.T) {
 			root := t.TempDir()
 			t.Setenv("XDG_CONFIG_HOME", root)
-			dir := filepath.Join(root, "things") // matches state.ConfigDir
+			dir := filepath.Join(root, "things")
 
-			err := tc.cmd.Run(context.Background())
+			store, err := storage.Resolve(storage.Options{})
+			require.NoError(t, err)
+			err = tc.cmd.Run(context.Background(), store)
 			require.Error(t, err, "invalid input must be rejected")
 			assert.Contains(t, err.Error(), tc.want)
 
@@ -186,20 +190,22 @@ func TestSyncSetupRejectsInvalidRemoteWithoutWriting(t *testing.T) {
 func TestSyncSetupNameCollisionBeatsReachability(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", root)
-	dir := filepath.Join(root, "things") // matches state.ConfigDir
+	dir := filepath.Join(root, "things")
 	require.NoError(t, os.MkdirAll(dir, 0o755), "mkdir config dir")
+	store, err := storage.Resolve(storage.Options{})
+	require.NoError(t, err)
 
 	// A config already holding a remote named "default".
 	cfg := &config.Config{Remotes: []config.Remote{
 		{Name: "default", Remote: "file:///remote.git", Branch: "main"},
 	}}
-	require.NoError(t, cfg.Save(dir), "save config")
+	require.NoError(t, cfg.Save(store.SyncConfigPath()), "save config")
 
 	// Re-run against the same name, no --force, pointed at an unreachable URL:
 	// CheckRemote would error if it ran, so a network error here means the
 	// collision check ran too late.
 	cmd := &SyncSetupCmd{URL: "file:///nonexistent/unreachable.git", Branch: "main", Name: "default"}
-	err := cmd.Run(context.Background())
+	err = cmd.Run(context.Background(), store)
 	require.Error(t, err, "colliding name without --force must error")
 	assert.Contains(t, err.Error(), "pass --force", "collision message, not a network error")
 	assert.Contains(t, err.Error(), "already exists")

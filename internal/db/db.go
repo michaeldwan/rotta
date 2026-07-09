@@ -15,12 +15,15 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitemigration"
 	"zombiezen.com/go/sqlite/sqlitex"
 
+	"github.com/michaeldwan/things/internal/backup"
 	"github.com/michaeldwan/things/internal/id"
+	"github.com/michaeldwan/things/internal/storage"
 )
 
 //go:embed migrations/*.sql
@@ -453,21 +456,51 @@ type DB struct {
 	wmClosed bool
 }
 
-// backupPath returns the path for a one-off pre-migration backup file that
-// lives next to the database and is overwritten each time migrations run.
-func backupPath(path string) string {
-	return path + ".backup"
+type openOptions struct {
+	periodicBackup bool
+	now            func() time.Time
+}
+
+// OpenOption changes DB open behavior.
+type OpenOption func(*openOptions)
+
+// WithPeriodicBackup controls whether Open runs the periodic backup policy.
+// When enabled, a due backup or prune failure makes Open fail.
+func WithPeriodicBackup(enabled bool) OpenOption {
+	return func(opts *openOptions) {
+		opts.periodicBackup = enabled
+	}
+}
+
+func withOpenNow(now func() time.Time) OpenOption {
+	return func(opts *openOptions) {
+		opts.now = now
+	}
+}
+
+func collectOpenOptions(options []OpenOption) openOptions {
+	opts := openOptions{now: time.Now}
+	for _, option := range options {
+		option(&opts)
+	}
+	return opts
 }
 
 // Open creates or opens the SQLite database at path. It creates parent
 // directories as needed, runs migrations to the current schema version, and
 // sets connection pragmas.
-func Open(path string) (*DB, error) {
+func Open(path string, options ...OpenOption) (*DB, error) {
+	store := storage.FromDBPath(path)
+	return OpenStorage(store, options...)
+}
+
+// OpenStorage opens the database in the resolved storage layout.
+func OpenStorage(store storage.Resolved, options ...OpenOption) (*DB, error) {
 	set, err := loadMigrationSet()
 	if err != nil {
 		return nil, err
 	}
-	return openWithMigrationSet(path, set)
+	return openWithMigrationSet(store.DBPath(), store.BackupsDir(), set, options...)
 }
 
 // OpenAtVersion opens the DB after applying embedded migrations whose filename
@@ -485,7 +518,8 @@ func OpenAtVersion(path string, n int) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openWithMigrationSet(path, limited)
+	store := storage.FromDBPath(path)
+	return openWithMigrationSet(store.DBPath(), store.BackupsDir(), limited)
 }
 
 func openWithSchema(path string, s sqlitemigration.Schema) (*DB, error) {
@@ -497,10 +531,12 @@ func openWithSchema(path string, s sqlitemigration.Schema) (*DB, error) {
 		}
 		files[i] = migrationFileMeta{version: i + 1, sql: sql, opts: opts}
 	}
-	return openWithMigrationSet(path, migrationSet{files: files})
+	store := storage.FromDBPath(path)
+	return openWithMigrationSet(store.DBPath(), store.BackupsDir(), migrationSet{files: files})
 }
 
-func openWithMigrationSet(path string, set migrationSet) (*DB, error) {
+func openWithMigrationSet(path string, backupsDir string, set migrationSet, options ...OpenOption) (*DB, error) {
+	opts := collectOpenOptions(options)
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("db: create directory %s: %w", dir, err)
@@ -549,19 +585,10 @@ func openWithMigrationSet(path string, set migrationSet) (*DB, error) {
 	// does no backup I/O. Compare against the target of this migration set, not
 	// the global target, because OpenAtVersion applies a truncated schema.
 	if fileExisted && v < set.targetVersion() {
-		backup := backupPath(path)
-		if err := os.Remove(backup); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if _, err := backup.Create(conn, backupsDir, backup.Premigrate, opts.now()); err != nil {
 			pool.Put(conn)
 			pool.Close()
-			return nil, fmt.Errorf("db: remove stale backup %s: %w", backup, err)
-		}
-
-		if err := sqlitex.ExecuteTransient(conn, "VACUUM INTO ?;", &sqlitex.ExecOptions{
-			Args: []any{backup},
-		}); err != nil {
-			pool.Put(conn)
-			pool.Close()
-			return nil, fmt.Errorf("db: backup %s: %w", backup, err)
+			return nil, fmt.Errorf("db: backup %s: %w", path, err)
 		}
 	}
 
@@ -569,6 +596,14 @@ func openWithMigrationSet(path string, set migrationSet) (*DB, error) {
 		pool.Put(conn)
 		pool.Close()
 		return nil, fmt.Errorf("db: migrate %s: %w", path, err)
+	}
+
+	if opts.periodicBackup {
+		if _, _, err := backup.RunPeriodic(conn, backupsDir, opts.now(), !fileExisted); err != nil {
+			pool.Put(conn)
+			pool.Close()
+			return nil, fmt.Errorf("db: periodic backup %s: %w", path, err)
+		}
 	}
 
 	pool.Put(conn)

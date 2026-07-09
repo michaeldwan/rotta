@@ -257,5 +257,5 @@ Other rules:
   - Conventional properties (free-form): area (facet).
 
 Procedure (boots-on-ground how-to, fetched when you're doing that activity):
-  things prime <topic> — planning · working · executing · verifying · triage · start-project
+  things prime <topic> — planning · working · executing · verifying · triage · start-project · operating
 

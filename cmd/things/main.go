@@ -7,19 +7,20 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/alecthomas/kong"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/storage"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
 type CLI struct {
-	DB string `help:"Path to database file." default:"${db_path}" env:"THINGS_DB"`
+	DB string `help:"Path to database file."`
 
 	New     NewCmd     `cmd:"" help:"Create a new work thing."`
 	Comment CommentCmd `cmd:"" help:"Capture a comment, optionally attached to things."`
@@ -39,6 +40,7 @@ type CLI struct {
 	Prime   PrimeCmd   `cmd:"" help:"Print session-stable context for an agent."`
 	Setup   SetupCmd   `cmd:"" help:"Install plugins that wire things into agent tools."`
 	Sync    SyncCmd    `cmd:"" help:"Sync the local DB against a configured remote."`
+	Backup  BackupCmd  `cmd:"" help:"Create, list, and prune local DB backups."`
 	Version VersionCmd `cmd:"" help:"Print version information."`
 }
 
@@ -76,12 +78,17 @@ func (v *VersionCmd) Run() error {
 	return nil
 }
 
-func defaultDBPath() string {
-	dir := os.Getenv("XDG_CONFIG_HOME")
-	if dir == "" {
-		dir = filepath.Join(os.Getenv("HOME"), ".config")
+func triggersBackup(command string) bool {
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
+		return false
 	}
-	return filepath.Join(dir, "things", "things.db")
+	switch fields[0] {
+	case "new", "comment", "show", "list", "update", "delete", "link", "unlink", "apply", "tree", "ready", "facets":
+		return true
+	default:
+		return false
+	}
 }
 
 func main() {
@@ -89,6 +96,7 @@ func main() {
 	defer cancel()
 
 	cli := CLI{}
+	selected := ""
 
 	var cleanups []func()
 	defer func() {
@@ -100,10 +108,12 @@ func main() {
 	kctx := kong.Parse(&cli,
 		kong.Name("things"),
 		kong.Description("A structured, queryable, syncable task system."),
-		kong.Vars{"db_path": defaultDBPath()},
 		kong.BindTo(ctx, (*context.Context)(nil)),
-		kong.BindSingletonProvider(func() (*db.DB, error) {
-			d, err := db.Open(cli.DB)
+		kong.BindSingletonProvider(func() (storage.Resolved, error) {
+			return storage.Resolve(storage.Options{DBPath: cli.DB})
+		}),
+		kong.BindSingletonProvider(func(store storage.Resolved) (*db.DB, error) {
+			d, err := db.OpenStorage(store, db.WithPeriodicBackup(triggersBackup(selected)))
 			if err != nil {
 				return nil, err
 			}
@@ -115,6 +125,7 @@ func main() {
 			return d, nil
 		}),
 	)
+	selected = kctx.Command()
 
 	err := kctx.Run()
 	if err != nil {

@@ -1,0 +1,102 @@
+# things backup — create, list, prune.
+
+env THINGS_ACTOR=tester
+env AI_AGENT=
+env CLAUDECODE=
+
+# create writes a manual snapshot under the configured storage dir and reports it as NDJSON.
+env THINGS_DB=
+env THINGS_DIR=$WORK/create-store
+things backup create
+stdout '"path":"'$WORK'/create-store/backups/things-[0-9]{8}T[0-9]{6}Z-manual\.db"'
+stdout '"reason":"manual"'
+stdout '"created_at":"'
+stdout '"size":'
+exists $WORK/create-store/things.db
+exists $WORK/create-store/backups
+
+env THINGS_DIR=
+
+# periodic backups are lazy: first-run skips an empty DB, then an existing DB gets one
+# periodic snapshot when due and no second one inside the 2h interval.
+mkdir $WORK/periodic
+env THINGS_DB=$WORK/periodic/periodic.db
+things list
+assert-backup-count $WORK/periodic/periodic.db periodic 0
+things new --body '{"title":"periodic one","outcome":"stored","conditions":"new exits zero"}'
+assert-backup-count $WORK/periodic/periodic.db periodic 1
+things new --body '{"title":"periodic two","outcome":"stored","conditions":"new exits zero"}'
+assert-backup-count $WORK/periodic/periodic.db periodic 1
+
+# A fresh DB skips periodic creation on the invocation that creates it.
+mkdir $WORK/fresh
+env THINGS_DB=$WORK/fresh/fresh.db
+things new --body '{"title":"fresh","outcome":"stored","conditions":"new exits zero"}'
+assert-backup-count $WORK/fresh/fresh.db periodic 0
+
+# Periodic backup errors fail DB open when normal DB-opening commands opt in.
+mkdir $WORK/unwritable
+env THINGS_DB=$WORK/unwritable/unwritable.db
+things list
+mkdir $WORK/unwritable/backups
+chmod 0500 $WORK/unwritable/backups
+! things list
+stderr '"error":"db: periodic backup '
+
+# list emits existing backups newest-first with path, reason, created_at, and size.
+mkdir $WORK/backups-list/backups
+cp one.db $WORK/backups-list/backups/things-20260707T120000Z-manual.db
+cp two.db $WORK/backups-list/backups/things-20260708T120000Z-periodic.db
+cp one.db $WORK/backups-list/backups/notes.txt
+# Compatibility DB-path overrides still derive the backup dir from the DB's parent.
+env THINGS_DB=$WORK/backups-list/list.db
+things backup list
+stdout '"path":"'$WORK'/backups-list/backups/things-20260708T120000Z-periodic\.db".*\n.*"path":"'$WORK'/backups-list/backups/things-20260707T120000Z-manual\.db"'
+stdout '"reason":"periodic"'
+stdout '"reason":"manual"'
+stdout '"created_at":"2026-07-08T12:00:00Z"'
+stdout '"size":'
+! stdout 'notes.txt'
+
+# list and prune do not need the live DB to open; backups are for recovery from a bad DB.
+env THINGS_DB=$WORK/corrupt/list.db
+mkdir $WORK/corrupt/backups
+cp one.db $WORK/corrupt/backups/things-20260708T120000Z-manual.db
+cp one.db $WORK/corrupt/backups/things-20000101T000000Z-manual.db
+cp corrupt.db $WORK/corrupt/list.db
+things backup list
+stdout 'things-20260708T120000Z-manual\.db'
+things backup prune
+stdout 'things-20000101T000000Z-manual\.db'
+stdout '"reason":"manual"'
+stdout '"created_at":"2000-01-01T00:00:00Z"'
+stdout '"size":'
+
+# prune applies retention and reports deleted backup paths.
+env THINGS_DB=$WORK/prune.db
+mkdir $WORK/backups
+cp one.db $WORK/backups/things-20000101T000000Z-manual.db
+things backup prune
+stdout '"path":"'$WORK'/backups/things-20000101T000000Z-manual\.db"'
+stdout '"reason":"manual"'
+stdout '"created_at":"2000-01-01T00:00:00Z"'
+stdout '"size":'
+! exists $WORK/backups/things-20000101T000000Z-manual.db
+
+# operating topic documents the operator flow.
+things prime operating
+stdout 'things backup create'
+stdout 'things backup list'
+stdout 'things backup prune'
+stdout '2h'
+stdout 'keep every backup from the last 24h'
+stdout 'newest backup per UTC day out to 3 days'
+stdout 'Copy the chosen backup `\.db` to the live DB path'
+stdout 'THINGS_DIR'
+
+-- one.db --
+one
+-- two.db --
+two
+-- corrupt.db --
+not sqlite

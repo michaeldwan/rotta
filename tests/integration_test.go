@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/michaeldwan/things/internal/backup"
 	"github.com/rogpeppe/go-internal/testscript"
 	"zombiezen.com/go/sqlite/sqlitex"
 )
@@ -44,7 +45,7 @@ func newThingsCmd(ts *testscript.TestScript, args []string) *exec.Cmd {
 	cmd.Dir = ts.MkAbs(".")
 	cmd.Stderr = ts.Stderr()
 	for _, k := range []string{
-		"HOME", "PATH", "THINGS_DB", "THINGS_BIN",
+		"HOME", "PATH", "THINGS_DIR", "THINGS_DB", "THINGS_BIN",
 		"THINGS_ACTOR", "USER", "AI_AGENT", "CLAUDECODE",
 		"THINGS_HOST", "THINGS_SESSION", "CLAUDE_CODE_SESSION_ID",
 		"THINGS_PROJECT",
@@ -81,10 +82,11 @@ func TestScript(t *testing.T) {
 			return nil
 		},
 		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
-			"things":             cmdThings,
-			"things-id":          cmdThingsID,
-			"stamp-user-version": cmdStampUserVersion,
-			"sync-snapshot":      cmdSyncSnapshot,
+			"things":              cmdThings,
+			"things-id":           cmdThingsID,
+			"assert-backup-count": cmdAssertBackupCount,
+			"stamp-user-version":  cmdStampUserVersion,
+			"sync-snapshot":       cmdSyncSnapshot,
 		},
 	})
 }
@@ -136,6 +138,33 @@ func cmdThings(ts *testscript.TestScript, neg bool, args []string) {
 		if err != nil {
 			ts.Fatalf("unexpected failure: %v", err)
 		}
+	}
+}
+
+func cmdAssertBackupCount(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("assert-backup-count does not support negation")
+	}
+	if len(args) != 3 {
+		ts.Fatalf("usage: assert-backup-count <db-path> <reason> <count>")
+	}
+	want, err := strconv.Atoi(args[2])
+	if err != nil {
+		ts.Fatalf("assert-backup-count: parse count: %v", err)
+	}
+	dbPath := absScriptPath(ts, args[0])
+	files, err := backup.List(filepath.Join(filepath.Dir(dbPath), "backups"))
+	if err != nil {
+		ts.Fatalf("assert-backup-count: list: %v", err)
+	}
+	got := 0
+	for _, file := range files {
+		if string(file.Reason) == args[1] {
+			got++
+		}
+	}
+	if got != want {
+		ts.Fatalf("assert-backup-count %s: got %d, want %d", args[1], got, want)
 	}
 }
 

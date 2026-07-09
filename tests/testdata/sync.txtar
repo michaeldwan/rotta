@@ -1,4 +1,4 @@
-# Simulated two-machine sync. Two XDG_CONFIG_HOME dirs + one bare git repo.
+# Simulated two-machine sync. Two local storage dirs + one bare git repo.
 
 # Git author identity for commit-tree (HOME is sandboxed, no global gitconfig).
 env GIT_AUTHOR_NAME=Test
@@ -25,8 +25,8 @@ stdout '"things":\{"added":1,'
 stdout '"changelog":\[\{"kind":"added","id":"'$T1'","title":"From A"\}\]'
 
 # sync-state.json + config exist on machine A.
-exists $WORK/a/things/sync-state.json
-exists $WORK/a/things/config.json
+exists $WORK/a/sync-state.json
+exists $WORK/a/config.json
 
 # Remote now has the sync branch.
 exec git --git-dir=$WORK/remote.git show-ref refs/heads/main
@@ -50,8 +50,13 @@ stdout '"title":"From A"'
 
 # --- Mutate on B and sync; A should see the change ---
 things update $T1 --body '{"title":"Updated on B"}'
+# Remove backups created by earlier commands so this sync run proves the direct
+# sync DB-open path also runs the periodic backup hook.
+rm -rf $WORK/b/backups
 things sync
 stdout '"sync":"ok"'
+exec ls $WORK/b/backups
+stdout 'things-[0-9]{8}T[0-9]{6}Z-periodic\.db'
 
 env XDG_CONFIG_HOME=$WORK/a
 env THINGS_DB=$WORK/a/things.db
@@ -160,7 +165,7 @@ things new --body '{"title":"personal x thing"}'
 things sync setup file://$WORK/work-remote.git --branch main --filters git:github.com/work/*
 stdout '"setup":"ok"'
 # The wildcard pattern persists verbatim in config.json.
-grep '"scope": "git:github.com/work/\*"' $WORK/e/things/config.json
+grep '"scope": "git:github.com/work/\*"' $WORK/e/config.json
 # The filtered seeding push carried only the bounded match — one thing.
 stdout '"things":\{"added":1,'
 

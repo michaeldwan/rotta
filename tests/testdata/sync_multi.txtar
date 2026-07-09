@@ -18,9 +18,9 @@ exec git init --bare remote-work.git
 #     config.json, so we seed it directly rather than via `sync setup`.
 env XDG_CONFIG_HOME=$WORK/a
 env THINGS_DB=$WORK/a/things.db
-mkdir $WORK/a/things
-cp config.json $WORK/a/things/config.json
-cp state.json $WORK/a/things/sync-state.json
+mkdir $WORK/a
+cp config.json $WORK/a/config.json
+cp state.json $WORK/a/sync-state.json
 
 # Two things with distinct scopes: one inside the work project, one elsewhere.
 things-id TWORK new --body '{"title":"work item","scopes":["github.com/team/project"]}'
@@ -41,12 +41,12 @@ stdout '"things":\{"added":2,'
 stdout '"things":\{"added":1,'
 
 # Each remote has its own bare repo: sync-<name>.git in the config dir.
-exists $WORK/a/things/sync-default.git
-exists $WORK/a/things/sync-work.git
+exists $WORK/a/sync-default.git
+exists $WORK/a/sync-work.git
 
 # Each remote's git state is stored under its name in the backends map.
-grep '"default"' $WORK/a/things/sync-state.json
-grep '"work"' $WORK/a/things/sync-state.json
+grep '"default"' $WORK/a/sync-state.json
+grep '"work"' $WORK/a/sync-state.json
 
 # `sync status` emits one line per remote, carrying the remote name.
 things sync status
@@ -87,7 +87,7 @@ stdout '"name":"work"'
 #     config.json (here: drop "work") is flagged as orphaned on stderr. Nothing
 #     prunes it; the warning surfaces the drift. The status output itself still
 #     lists only the configured remotes.
-cp config-default-only.json $WORK/a/things/config.json
+cp config-default-only.json $WORK/a/config.json
 things sync status
 stderr 'backend "work"'
 stderr 'orphaned'

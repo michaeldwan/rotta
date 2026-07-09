@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/storage"
 	"github.com/michaeldwan/things/internal/sync/config"
 	"github.com/michaeldwan/things/internal/sync/engine"
 	gitengine "github.com/michaeldwan/things/internal/sync/git"
@@ -53,23 +54,18 @@ type syncResult struct {
 	PrePushCommit string       // engine commit before the push (its parent)
 }
 
-// syncEnv bundles the per-install paths used by every sync sub-command.
+// syncEnv bundles the per-install state used by every sync sub-command.
 type syncEnv struct {
-	configDir string
-	cfg       *config.Config
-	st        *state.State
+	cfg *config.Config
+	st  *state.State
 }
 
-func loadSyncEnv() (*syncEnv, error) {
-	dir, err := state.ConfigDir()
+func loadSyncEnv(store storage.Resolved) (*syncEnv, error) {
+	cfg, err := config.Load(store.SyncConfigPath())
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := config.Load(dir)
-	if err != nil {
-		return nil, err
-	}
-	st, err := state.Load(dir)
+	st, err := state.Load(store.SyncStatePath())
 	if errors.Is(err, state.ErrNoState) {
 		// config.json exists but sync-state.json is missing (hand-copied config,
 		// a new machine, or a deleted state file). Recreate derived state via the
@@ -77,28 +73,23 @@ func loadSyncEnv() (*syncEnv, error) {
 		// sync-state.json exists on disk again; the ActorID itself is derived
 		// deterministically (DeriveActorID), so a retry would re-derive the same
 		// value — what persistence buys is the file, not a stable id.
-		st, err = loadOrInitState(dir)
+		st, err = loadOrInitState(store.SyncStatePath())
 		if err != nil {
 			return nil, err
 		}
-		if err := st.Save(dir); err != nil {
+		if err := st.Save(store.SyncStatePath()); err != nil {
 			return nil, fmt.Errorf("sync: bootstrap state: %w", err)
 		}
 	} else if err != nil {
 		return nil, err
 	}
-	return &syncEnv{configDir: dir, cfg: cfg, st: st}, nil
+	return &syncEnv{cfg: cfg, st: st}, nil
 }
 
-func (c *SyncSetupCmd) Run(ctx context.Context) error {
-	dir, err := state.ConfigDir()
-	if err != nil {
-		return err
-	}
-
+func (c *SyncSetupCmd) Run(ctx context.Context, store storage.Resolved) error {
 	// Load-or-init the existing config so setup is additive: a missing config is
 	// treated as empty rather than an error. loadOrInitConfig is setup-only.
-	cfg, err := loadOrInitConfig(dir)
+	cfg, err := loadOrInitConfig(store.SyncConfigPath())
 	if err != nil {
 		return fmt.Errorf("sync setup: load config: %w", err)
 	}
@@ -124,7 +115,7 @@ func (c *SyncSetupCmd) Run(ctx context.Context) error {
 	// 'pass --force' without a network round-trip.
 	i := indexOfRemote(cfg.Remotes, c.Name)
 	if i >= 0 && !c.Force {
-		return fmt.Errorf("sync setup: remote %q already exists in %s (pass --force to overwrite)", c.Name, filepath.Join(dir, config.FileName))
+		return fmt.Errorf("sync setup: remote %q already exists in %s (pass --force to overwrite)", c.Name, store.SyncConfigPath())
 	}
 
 	// Reachability test, routed through the canonical sync/git plumbing.
@@ -134,7 +125,7 @@ func (c *SyncSetupCmd) Run(ctx context.Context) error {
 
 	// loadOrInitState is shared with loadSyncEnv's self-healing path, so it stays
 	// separable from the per-remote write logic below.
-	st, err := loadOrInitState(dir)
+	st, err := loadOrInitState(store.SyncStatePath())
 	if err != nil {
 		return fmt.Errorf("sync setup: load state: %w", err)
 	}
@@ -147,7 +138,7 @@ func (c *SyncSetupCmd) Run(ctx context.Context) error {
 		// the new remote persisted-but-unseeded; the next `things sync` retries
 		// and seeds it (setup is retry-forward, not transactional).
 		cfg.Remotes[i] = remote
-		if err := os.RemoveAll(remote.GitDir(dir)); err != nil {
+		if err := os.RemoveAll(store.SyncGitDir(remote.Name)); err != nil {
 			return fmt.Errorf("sync setup: remove stale bare repo: %w", err)
 		}
 		st.Backends[c.Name] = state.Backend{}
@@ -166,17 +157,17 @@ func (c *SyncSetupCmd) Run(ctx context.Context) error {
 	// which the next sync simply re-seeds. The zeroed backend surviving an early
 	// sync failure is the property this ordering protects; ActorID is derived
 	// deterministically, so it re-derives identically regardless.
-	if err := st.Save(dir); err != nil {
+	if err := st.Save(store.SyncStatePath()); err != nil {
 		return fmt.Errorf("sync setup: save state: %w", err)
 	}
-	if err := cfg.Save(dir); err != nil {
+	if err := cfg.Save(store.SyncConfigPath()); err != nil {
 		return fmt.Errorf("sync setup: save config: %w", err)
 	}
 
 	// Run an initial sync for just the affected remote. With an empty remote
 	// this is a seeding push; with a populated remote it's a pull+merge into
 	// local. Either way: identical path on every subsequent sync.
-	if err := runSync(ctx, dir, st, []config.Remote{remote}); err != nil {
+	if err := runSync(ctx, store, st, []config.Remote{remote}); err != nil {
 		return fmt.Errorf("sync setup: initial sync: %w", err)
 	}
 
@@ -186,17 +177,17 @@ func (c *SyncSetupCmd) Run(ctx context.Context) error {
 		"remote":   remote.Remote,
 		"branch":   remote.Branch,
 		"actor_id": st.ActorID,
-		"config":   filepath.Join(dir, config.FileName),
-		"state":    filepath.Join(dir, "sync-state.json"),
+		"config":   store.SyncConfigPath(),
+		"state":    store.SyncStatePath(),
 	})
 	return nil
 }
 
-// loadOrInitConfig loads dir/config.json, treating a missing file as an empty
+// loadOrInitConfig loads a sync config file, treating a missing file as an empty
 // config so callers that may run before any config exists (setup) don't have to
 // special-case ErrNotFound.
-func loadOrInitConfig(dir string) (*config.Config, error) {
-	cfg, err := config.Load(dir)
+func loadOrInitConfig(path string) (*config.Config, error) {
+	cfg, err := config.Load(path)
 	if errors.Is(err, config.ErrNotFound) {
 		return &config.Config{}, nil
 	}
@@ -206,11 +197,11 @@ func loadOrInitConfig(dir string) (*config.Config, error) {
 	return cfg, nil
 }
 
-// loadOrInitState loads dir/sync-state.json, treating a missing file as an empty
+// loadOrInitState loads a sync state file, treating a missing file as an empty
 // state, and ensures the actor id and backends map are populated. Kept separate
 // so setup (and, later, loadSyncEnv's self-healing path) share one bootstrap.
-func loadOrInitState(dir string) (*state.State, error) {
-	st, err := state.Load(dir)
+func loadOrInitState(path string) (*state.State, error) {
+	st, err := state.Load(path)
 	if errors.Is(err, state.ErrNoState) {
 		st = &state.State{}
 	} else if err != nil {
@@ -239,8 +230,8 @@ func scopeFilters(scopes []string) []config.Filter {
 	return filters
 }
 
-func (c *SyncRunCmd) Run(ctx context.Context) error {
-	env, err := loadSyncEnv()
+func (c *SyncRunCmd) Run(ctx context.Context, store storage.Resolved) error {
+	env, err := loadSyncEnv(store)
 	if err != nil {
 		return err
 	}
@@ -253,7 +244,7 @@ func (c *SyncRunCmd) Run(ctx context.Context) error {
 		}
 		remotes = []config.Remote{r}
 	}
-	return runSync(ctx, env.configDir, env.st, remotes)
+	return runSync(ctx, store, env.st, remotes)
 }
 
 // warnOrphanedBackends prints a stderr notice for each sync-state backend whose
@@ -301,18 +292,8 @@ func indexOfRemote(remotes []config.Remote, name string) int {
 	return -1
 }
 
-// syncDBPath resolves the local DB the sync engine operates on: $THINGS_DB if
-// set, else <configDir>/things.db. Matches the CLI's default --db resolution
-// (main.go defaultDBPath / the THINGS_DB env tag).
-func syncDBPath(dir string) string {
-	if p := os.Getenv("THINGS_DB"); p != "" {
-		return p
-	}
-	return filepath.Join(dir, "things.db")
-}
-
-func (c *SyncStatusCmd) Run(ctx context.Context) error {
-	env, err := loadSyncEnv()
+func (c *SyncStatusCmd) Run(ctx context.Context, store storage.Resolved) error {
+	env, err := loadSyncEnv(store)
 	if err != nil {
 		return err
 	}
@@ -340,15 +321,15 @@ func (c *SyncStatusCmd) Run(ctx context.Context) error {
 // recorded and reported but does not skip the rest; if any remote failed the
 // combined error surfaces so the process exits non-zero. Used by both setup's
 // initial sync and the `things sync` command.
-func runSync(ctx context.Context, dir string, st *state.State, remotes []config.Remote) error {
-	lock, err := state.AcquireSyncLock(dir)
+func runSync(ctx context.Context, store storage.Resolved, st *state.State, remotes []config.Remote) error {
+	lock, err := state.AcquireSyncLock(store.SyncLockPath())
 	if err != nil {
 		return err
 	}
 	defer lock.Release()
 
-	dbPath := syncDBPath(dir)
-	local, err := db.Open(dbPath)
+	dbPath := store.DBPath()
+	local, err := db.OpenStorage(store, db.WithPeriodicBackup(true))
 	if err != nil {
 		return fmt.Errorf("sync: open local db: %w", err)
 	}
@@ -356,7 +337,7 @@ func runSync(ctx context.Context, dir string, st *state.State, remotes []config.
 
 	var errs []error
 	for _, r := range remotes {
-		out, err := syncRemote(ctx, dir, st, r, local, dbPath)
+		out, err := syncRemote(ctx, store, st, r, local, dbPath)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("remote %q: %w", r.Name, err))
 			emitJSON(map[string]any{"name": r.Name, "error": err.Error()})
@@ -367,7 +348,7 @@ func runSync(ctx context.Context, dir string, st *state.State, remotes []config.
 
 	// Persist all advanced backend state once at the end. Each successful
 	// remote already updated st.Backends[name] in place.
-	if err := st.Save(dir); err != nil {
+	if err := st.Save(store.SyncStatePath()); err != nil {
 		return fmt.Errorf("sync: save state: %w", err)
 	}
 	return errors.Join(errs...)
@@ -377,7 +358,7 @@ func runSync(ctx context.Context, dir string, st *state.State, remotes []config.
 // (sync-<name>.git) and engine state (st.Backends[<name>]). On success it
 // updates st.Backends[<name>] in place (the caller persists) and returns the
 // NDJSON summary line for this remote.
-func syncRemote(ctx context.Context, dir string, st *state.State, r config.Remote, local *db.DB, dbPath string) (map[string]any, error) {
+func syncRemote(ctx context.Context, store storage.Resolved, st *state.State, r config.Remote, local *db.DB, dbPath string) (map[string]any, error) {
 	be := st.Backends[r.Name]
 	var es gitengine.State
 	if len(be.EngineState) > 0 {
@@ -385,7 +366,7 @@ func syncRemote(ctx context.Context, dir string, st *state.State, r config.Remot
 	}
 
 	scopes := r.ScopeFilters()
-	gitDir := r.GitDir(dir)
+	gitDir := store.SyncGitDir(r.Name)
 	eng, err := gitengine.New(gitengine.Config{Remote: r.Remote, Branch: r.Branch, Scopes: scopes, GitDir: gitDir}, es)
 	if err != nil {
 		return nil, err

@@ -62,7 +62,7 @@ stdout 'do NOT take --fields'
 
 # Procedure topic index line listing the `things prime <topic>` topics. The
 # prime.Topics/embedded-files/index-line invariant is enforced in prime_test.go.
-stdout 'things prime <topic> — planning . working . executing . verifying . triage . start-project'
+stdout 'things prime <topic> — planning . working . executing . verifying . triage . start-project . operating'
 
 # The `things comment` capture command is documented in the command list.
 stdout 'things comment'

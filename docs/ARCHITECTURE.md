@@ -13,9 +13,17 @@ resolution, sync, and config. This is the *mechanics* doc.
 
 ## Storage
 
-One SQLite database per machine holds everything. Path is `$THINGS_DB`, default
-`$XDG_CONFIG_HOME/things/things.db`. There is no server and no per-machine
-state outside that file plus the sync config.
+One local storage directory per machine holds the active store. `$THINGS_DIR` is
+canonical and defaults to `$XDG_CONFIG_HOME/things` (or
+`~/.config/things` when `XDG_CONFIG_HOME` is unset). The SQLite DB is
+`things.db` inside that directory. There is no server. Per-machine recovery state
+lives in the same directory: sync config/state, the sync lock, and local backups
+under `backups/`.
+
+`THINGS_DB` and `--db` are short-term exact DB-path compatibility shims. When one
+is used, that file remains the DB path and its parent directory becomes the local
+storage directory for backups and sync state. `THINGS_DIR` can't be combined with
+either compatibility DB-path override.
 
 The DB layer is `internal/db`, built on `zombiezen.com/go/sqlite` with a
 `sqlitex.Pool` (size 10). Connections open with WAL journaling,
@@ -252,8 +260,9 @@ closing subtree are preserved either way.
   prefix and reports ambiguity.
 
 Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`,
-`apply`, `tree`, `ready`, `facets`, `schema`, `prime`, `sync`, `setup`,
-`version` (plus human-only `tui` and `web`).
+`apply`, `tree`, `ready`, `facets`, `schema`, `prime`, `sync`, `backup`, `setup`,
+`version` (plus human-only `tui` and `web`). `backup` is documented in the
+`things prime operating` topic.
 
 ---
 
@@ -409,6 +418,8 @@ can't silently rot:
 - **`.things.toml`** (per project, in a repo) — currently just
   `project = "..."`, the boundary override for non-repo directories.
 
-Environment: `$THINGS_DB` (database path), `$THINGS_PROJECT` (boundary override),
+Environment: `$THINGS_DIR` (canonical local storage directory), `$THINGS_DB`
+(short-term exact DB-path compatibility), `$THINGS_PROJECT` (boundary override),
 and the session id read from the harness (`CLAUDE_CODE_SESSION_ID` /
-`THINGS_SESSION`) for change provenance.
+`THINGS_SESSION`) for change provenance. The global `--db` flag is the CLI form
+of the same temporary exact DB-path compatibility.

@@ -18,7 +18,7 @@ var FS embed.FS
 // both the CLI (to validate --topic) and the skill generator's coupling test (to
 // reject a manifest entry pointing at a topic the binary can't serve) read, so a
 // topic rename can't leave one side stale.
-var Topics = []string{"planning", "working", "executing", "verifying", "triage", "start-project"}
+var Topics = []string{"planning", "working", "executing", "verifying", "triage", "start-project", "operating"}
 
 // Harnesses is the set of named harnesses a topic can be tailored for, via
 // `things prime <topic> --harness <harness>` and the <topic>.<harness>.md

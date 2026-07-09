@@ -24,11 +24,11 @@ stdout '"name":"default"'
 things sync setup file://$WORK/remote2.git --name second
 stdout '"setup":"ok"'
 stdout '"name":"second"'
-grep '"name": "default"' $WORK/a/things/config.json
-grep '"name": "second"' $WORK/a/things/config.json
+grep '"name": "default"' $WORK/a/config.json
+grep '"name": "second"' $WORK/a/config.json
 # Each remote got its own bare repo.
-exists $WORK/a/things/sync-default.git
-exists $WORK/a/things/sync-second.git
+exists $WORK/a/sync-default.git
+exists $WORK/a/sync-second.git
 
 # --- Case 2: --filters on a fresh install writes an OR list of scope filters into
 #     the named remote. ---
@@ -36,8 +36,8 @@ env XDG_CONFIG_HOME=$WORK/b
 env THINGS_DB=$WORK/b/things.db
 things sync setup file://$WORK/remote1.git --filters a --filters b
 stdout '"setup":"ok"'
-grep '"scope": "a"' $WORK/b/things/config.json
-grep '"scope": "b"' $WORK/b/things/config.json
+grep '"scope": "a"' $WORK/b/config.json
+grep '"scope": "b"' $WORK/b/config.json
 
 # --- Case 3: re-running against an existing name without --force is a non-zero
 #     error naming --force; with --force it overwrites that remote entirely and
@@ -50,19 +50,19 @@ things sync setup file://$WORK/remote2.git --name second --filters keep
 stdout '"setup":"ok"'
 # Capture the second remote's engine state so we can prove --force on default
 # doesn't touch it.
-exists $WORK/c/things/sync-second.git
+exists $WORK/c/sync-second.git
 
 # Re-run against `default` without --force: non-zero, message names --force.
 ! things sync setup file://$WORK/remote3.git
 stderr '--force'
 # config.json still points default at remote1 (nothing was overwritten).
-grep 'remote1.git' $WORK/c/things/config.json
+grep 'remote1.git' $WORK/c/config.json
 
 # With --force and no --filters: default's URL/branch/filters are replaced wholesale.
 # Seed a filter first, then confirm a forced re-run without --filters clears it.
 things sync setup file://$WORK/remote1.git --force --filters wipeme
 stdout '"setup":"ok"'
-grep '"scope": "wipeme"' $WORK/c/things/config.json
+grep '"scope": "wipeme"' $WORK/c/config.json
 things sync setup file://$WORK/remote3.git --force
 stdout '"setup":"ok"'
 # The forced overwrite reset default's engine state and deleted its old bare
@@ -70,12 +70,12 @@ stdout '"setup":"ok"'
 # empty. A retained backend would have carried a non-empty parent commit.
 stdout '"pushed":\{"commit":"[0-9a-f]{40}","parent":"",'
 # default now points at remote3, and the previously-seeded filter is gone.
-grep 'remote3.git' $WORK/c/things/config.json
-! grep '"scope": "wipeme"' $WORK/c/things/config.json
+grep 'remote3.git' $WORK/c/config.json
+! grep '"scope": "wipeme"' $WORK/c/config.json
 # The `second` remote and its filter are untouched by the forced default rewrite.
-grep '"name": "second"' $WORK/c/things/config.json
-grep '"scope": "keep"' $WORK/c/things/config.json
-exists $WORK/c/things/sync-second.git
+grep '"name": "second"' $WORK/c/config.json
+grep '"scope": "keep"' $WORK/c/config.json
+exists $WORK/c/sync-second.git
 
 # --- Case 4: a missing sync-state.json next to an existing config.json self-heals.
 #     Deleting the state file (hand-copied config, new machine, deleted state) and
@@ -83,13 +83,13 @@ exists $WORK/c/things/sync-second.git
 #     not error out. Reuses the $WORK/a install from Case 1. ---
 env XDG_CONFIG_HOME=$WORK/a
 env THINGS_DB=$WORK/a/things.db
-exists $WORK/a/things/sync-state.json
-rm $WORK/a/things/sync-state.json
-! exists $WORK/a/things/sync-state.json
+exists $WORK/a/sync-state.json
+rm $WORK/a/sync-state.json
+! exists $WORK/a/sync-state.json
 things sync status
 stdout '"actor_id":"[^"]+"'
-exists $WORK/a/things/sync-state.json
-grep '"actor_id"' $WORK/a/things/sync-state.json
+exists $WORK/a/sync-state.json
+grep '"actor_id"' $WORK/a/sync-state.json
 
 # --- Case 5: an invalid --name is rejected before any write. The bad name never
 #     reaches config.json (which would brick every later config.Load), and no
@@ -100,8 +100,8 @@ env XDG_CONFIG_HOME=$WORK/d
 env THINGS_DB=$WORK/d/things.db
 ! things sync setup file://$WORK/remote1.git --name 'bad name'
 stderr 'invalid'
-! exists $WORK/d/things/config.json
-! exists $WORK/d/things/sync-default.git
+! exists $WORK/d/config.json
+! exists $WORK/d/sync-default.git
 
 # --- Case 6: a remote-helper transport URL (ext::) is rejected before any write
 #     and before the reachability probe runs any command. The dangerous URL never
@@ -112,5 +112,5 @@ env THINGS_DB=$WORK/e/things.db
 ! things sync setup 'ext::sh -c touch pwned'
 stderr 'remote-helper'
 ! exists pwned
-! exists $WORK/e/things/config.json
-! exists $WORK/e/things/sync-default.git
+! exists $WORK/e/config.json
+! exists $WORK/e/sync-default.git

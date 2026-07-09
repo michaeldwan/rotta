@@ -56,7 +56,7 @@ func TestExplicitMigrationsRejectDBOlderThanEarliestMigration(t *testing.T) {
 	pool.Put(conn)
 	require.NoError(t, pool.Close())
 
-	db, err := openWithMigrationSet(path, migrationSet{files: []migrationFileMeta{
+	db, err := openWithMigrationSet(path, backupsDir(path), migrationSet{files: []migrationFileMeta{
 		{version: 3, sql: `CREATE TABLE current (id INTEGER PRIMARY KEY);`},
 	}})
 	require.Error(t, err)
@@ -84,11 +84,11 @@ ALTER TABLE children_new RENAME TO children;`,
 	}
 	version2.opts = migrationOptsForSQL(version2.sql)
 
-	db, err := openWithMigrationSet(path, migrationSet{files: []migrationFileMeta{version1}})
+	db, err := openWithMigrationSet(path, backupsDir(path), migrationSet{files: []migrationFileMeta{version1}})
 	require.NoError(t, err, "create DB with intentionally orphaned child")
 	require.NoError(t, db.Close())
 
-	db, err = openWithMigrationSet(path, migrationSet{files: []migrationFileMeta{version1, version2}})
+	db, err = openWithMigrationSet(path, backupsDir(path), migrationSet{files: []migrationFileMeta{version1, version2}})
 	require.NoError(t, err, "marked rebuild migration should run with foreign keys disabled")
 	defer db.Close()
 	conn, err := db.Conn(t.Context())
