@@ -116,18 +116,18 @@ func TestSubtreeDepthCapPrunesChildren(t *testing.T) {
 	assert.Empty(t, boundary.Children, "the depth cap prunes the boundary node's children")
 }
 
-func TestForestDerivesEffectiveStatus(t *testing.T) {
+func TestForestDerivesFrontier(t *testing.T) {
 	conn := testConn(t)
 
-	// An active thing reads as effective_status `active` — in-flight, not pickable.
+	// An active thing reads as frontier `active` — in-flight, not pickable.
 	// The forest folds this derivation onto every node's Thing.
 	mkThing(t, conn, db.CreateParams{Title: "lonely", Status: db.StatusActive, Outcome: db.NewProseLiteral("ship it"), Conditions: db.NewProseLiteral("c"), Message: "x"})
 
 	forest, err := Forest(conn, nil)
 	require.NoError(t, err)
 	require.Len(t, forest, 1)
-	assert.Equal(t, db.EffectiveStatusActive, forest[0].Thing.EffectiveStatus,
-		"an active root mirrors to effective_status active")
+	assert.Equal(t, db.FrontierActive, forest[0].Thing.Frontier,
+		"an active root mirrors to frontier active")
 }
 
 func childTitles(node *ForestNode) []string {
@@ -209,7 +209,7 @@ func TestActionabilityRank(t *testing.T) {
 	// new status added to db (and absent from want) fails this test rather than
 	// silently defaulting to rankOther. active is hottest; raw planned is the
 	// ready bucket (a planned thing reads as ready/blocked/done_eligible by
-	// effective status but ranks by raw status here); everything else orders below.
+	// frontier but ranks by raw status here); everything else orders below.
 	want := map[db.Status]int{
 		db.StatusActive:    rankActive,
 		db.StatusPlanned:   rankReady,
@@ -225,11 +225,11 @@ func TestActionabilityRank(t *testing.T) {
 			"actionabilityRank if it should rank above rankOther)", status)
 		assert.Equalf(t, bucket, actionabilityRank(db.Thing{Status: status}), "rank of status %q", status)
 	}
-	// A thing whose effective_status is ready joins the ready bucket even if its
+	// A thing whose frontier is ready joins the ready bucket even if its
 	// raw status is not planned (defensive; in practice ready implies planned or
 	// active, both already ranked above).
 	assert.Equal(t, rankReady,
-		actionabilityRank(db.Thing{Status: db.StatusSubmitted, EffectiveStatus: db.EffectiveStatusReady}),
+		actionabilityRank(db.Thing{Status: db.StatusSubmitted, Frontier: db.FrontierReady}),
 		"effective ready joins the ready bucket")
 }
 

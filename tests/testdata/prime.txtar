@@ -45,7 +45,7 @@ stdout 'walk IS the done message'
 stdout 'Handoff is a pointer'
 
 # Derived fields.
-stdout 'effective_status'
+stdout 'frontier'
 stdout 'blocked'
 
 # Facets distribution + unset bucket; schema command surfaced.

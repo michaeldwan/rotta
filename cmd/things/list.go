@@ -11,7 +11,7 @@ import (
 )
 
 type ListCmd struct {
-	Filter string `help:"JSON filter: {\"status\": \"planned\", \"subtype\": [\"question\"], \"priority\": [1,-1], \"search\": \"text\", \"properties\": {\"area\": \"cli\"}}. priority is membership ([1,-1]) or an inclusive range ({\"min\":1}). search matches case-insensitive substrings (OR across terms) over a thing's title/body/outcome/conditions and its comments." optional:""`
+	Filter string `help:"JSON filter: {\"status\": \"planned\", \"frontier\": [\"ready\"], \"subtype\": [\"question\"], \"priority\": [1,-1], \"search\": \"text\", \"properties\": {\"area\": \"cli\"}}. priority is membership ([1,-1]) or an inclusive range ({\"min\":1}). search matches case-insensitive substrings (OR across terms) over a thing's title/body/outcome/conditions and its comments. frontier selects on the derived value WITHIN whatever status already matched (it does not widen the default live-status set); status selects the authored lifecycle value." optional:""`
 	Fields string `help:"Comma-separated dotted paths to project, or a named set: all (full shape) or slim (id,title,status). Default is the working view."`
 	projectFlags
 }
@@ -84,6 +84,7 @@ func parsePropertyFilter(key string, raw json.RawMessage) ([]string, error) {
 func parseListJSON(raw string, params *db.ListParams) error {
 	var parsed struct {
 		Status     json.RawMessage            `json:"status"`
+		Frontier   json.RawMessage            `json:"frontier"`
 		Subtype    json.RawMessage            `json:"subtype"`
 		Priority   json.RawMessage            `json:"priority"`
 		Properties map[string]json.RawMessage `json:"properties"`
@@ -111,6 +112,14 @@ func parseListJSON(raw string, params *db.ListParams) error {
 			return err
 		}
 		params.Status = asEnum[db.Status](vals)
+	}
+
+	if parsed.Frontier != nil {
+		vals, err := parseStringOrArray("frontier", parsed.Frontier)
+		if err != nil {
+			return err
+		}
+		params.Frontier = asEnum[db.Frontier](vals)
 	}
 
 	if parsed.Subtype != nil {

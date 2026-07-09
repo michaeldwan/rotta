@@ -7,11 +7,11 @@ stdout '"body":""'
 stdout '"id":'
 
 # The bare default is the working view: status/priority present, body absent.
-# effective_status rides along too — new derives it onto the confirmation row
+# frontier rides along too — new derives it onto the confirmation row
 # (a fresh thing has no edges, so it mirrors the status).
 things new --body '{"title":"working view"}'
 stdout '"status":"observed"'
-stdout '"effective_status":"observed"'
+stdout '"frontier":"observed"'
 stdout '"priority":0'
 ! stdout '"body"'
 

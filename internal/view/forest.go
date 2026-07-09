@@ -26,7 +26,7 @@ type ForestNode struct {
 }
 
 // Forest composes the whole project forest — every root and its child_of subtree
-// — with each node's effective status derived. It is the shared assembly the web
+// — with each node's frontier derived. It is the shared assembly the web
 // /api/forest handler renders directly; the CLI tree walks the same nodes but
 // projects each from its db.Thing.
 //
@@ -50,8 +50,8 @@ func Forest(conn *sqlite.Conn, scopes []string) ([]*ForestNode, error) {
 	return out, nil
 }
 
-// Subtree composes one root's child_of subtree: it derives each node's effective
-// status from its loaded edges, returning the node with its descendant tree.
+// Subtree composes one root's child_of subtree: it derives each node's
+// frontier from its loaded edges, returning the node with its descendant tree.
 // Forest calls it per root; the CLI tree calls it on its single requested root so
 // the assembly lives in one place.
 //
@@ -68,14 +68,14 @@ func Forest(conn *sqlite.Conn, scopes []string) ([]*ForestNode, error) {
 // `tree --depth N` doesn't load the whole subtree.
 //
 // root must arrive hydrated (edges attached), as db.ListRootThings,
-// db.GetChildren, and db.GetThingByPrefix all return it — the effective-status
+// db.GetChildren, and db.GetThingByPrefix all return it — the frontier
 // derivation reads those edges without a per-node round-trip.
 func Subtree(conn *sqlite.Conn, root db.Thing, maxDepth int) (*ForestNode, error) {
 	return subtree(conn, root, 0, maxDepth)
 }
 
 func subtree(conn *sqlite.Conn, t db.Thing, depth, maxDepth int) (*ForestNode, error) {
-	t.EffectiveStatus = db.DeriveEffectiveStatusFromEdges(t)
+	t.Frontier, t.FrontierReasons = db.DeriveFrontierFromEdges(t)
 	node := &ForestNode{Thing: t}
 	rank := actionabilityRank(t)
 	if maxDepth > 0 && depth >= maxDepth {
@@ -101,7 +101,7 @@ func subtree(conn *sqlite.Conn, t db.Thing, depth, maxDepth int) (*ForestNode, e
 
 // actionability buckets for the sibling sort; lower surfaces earlier. active is
 // the hottest, then planned/ready, then everything else. The buckets key off raw
-// status (active/planned) and the derived effective_status (a planned thing with
+// status (active/planned) and the derived frontier (a planned thing with
 // no open blocker reads as ready). rankOther is a deliberate single bucket:
 // blocked, submitted, observed, done, and canceled all order below actionable
 // work and separate only by the priority/created_at/id tiebreak. The set of
@@ -120,7 +120,7 @@ func actionabilityRank(t db.Thing) int {
 	case db.StatusPlanned:
 		return rankReady
 	}
-	if t.EffectiveStatus == db.EffectiveStatusReady {
+	if t.Frontier == db.FrontierReady {
 		return rankReady
 	}
 	return rankOther

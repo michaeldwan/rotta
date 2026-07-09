@@ -74,8 +74,8 @@ func (s *Server) handleForest(w http.ResponseWriter, r *http.Request) {
 		scopes = []string{scope}
 	}
 
-	// view.Forest is the shared assembly (roots + child_of subtrees, effective
-	// status derived, N/M-done rollup folded); the UI renders from it directly.
+	// view.Forest is the shared assembly (roots + child_of subtrees, frontier
+	// derived, N/M-done rollup folded); the UI renders from it directly.
 	forest, err := view.Forest(conn, scopes)
 	if err != nil {
 		writeError(w, err)

@@ -111,16 +111,16 @@ func TestDetailProvenanceBlockRendered(t *testing.T) {
 	assert.Contains(t, out, "by  claude", "updated_by missing: %q", out)
 }
 
-// Condition 2: status + effective_status + conditions + N/M progress are visible.
+// Condition 2: status + frontier + conditions + N/M progress are visible.
 func TestDetailStateBlock(t *testing.T) {
 	p := newDetailPanel(100, 200)
 	p.SetData(detailData{
 		thing: db.Thing{
-			ID:              "abc123",
-			Title:           "Plan: TUI",
-			Status:          "planned",
-			EffectiveStatus: db.EffectiveStatusReady,
-			Conditions:      "Pane scrolls past one screenful.",
+			ID:         "abc123",
+			Title:      "Plan: TUI",
+			Status:     "planned",
+			Frontier:   db.FrontierReady,
+			Conditions: "Pane scrolls past one screenful.",
 		},
 		doneDesc:    3,
 		totalDesc:   5,
@@ -129,7 +129,7 @@ func TestDetailStateBlock(t *testing.T) {
 	out := p.View()
 	assert.Contains(t, out, "status:", "status missing: %q", out)
 	assert.Contains(t, out, "planned", "raw status missing: %q", out)
-	assert.Contains(t, out, db.EffectiveStatusReady, "effective_status missing: %q", out)
+	assert.Contains(t, out, db.FrontierReady, "frontier missing: %q", out)
 	assert.Contains(t, out, "CONDITIONS", "conditions header missing: %q", out)
 	assert.Contains(t, out, "Pane scrolls past one screenful.", "conditions text missing: %q", out)
 	assert.Contains(t, out, "3/5 done", "N/M progress missing: %q", out)

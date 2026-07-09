@@ -1,5 +1,5 @@
 -- Read-only views that pre-filter tombstoned rows. The queries that traverse the
--- thing/edge graph (ready, effective_status, tree, inherited context) join these
+-- thing/edge graph (ready, frontier, tree, inherited context) join these
 -- many times over; selecting from a live-only relation drops the repeated
 -- `deleted_at IS NULL` at each join and makes "exclude deleted" the default a new
 -- query inherits rather than a predicate it must remember.

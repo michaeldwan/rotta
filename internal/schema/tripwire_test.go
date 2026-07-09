@@ -18,7 +18,7 @@ import (
 // parity tests this package used to carry (retired alongside it, now that
 // validation is schema-first and output is struct-reflected): one tripwire
 // per Go type that hand-authors a JSONSchema() or JSONSchemaExtend() hook (db.Status,
-// db.EdgeType, db.EffectiveStatus, db.ProseField, db.Effect, db.CreateParams,
+// db.EdgeType, db.Frontier, db.ProseField, db.Effect, db.CreateParams,
 // db.UpdateParams, db.Thing, and the internal/opline wire types), asserting the
 // hook's schema and the type's real marshaled output
 // agree. A hook silently drifting from what reflection alone would produce —
@@ -72,7 +72,7 @@ func validates(t *testing.T, sch *jsonschemav6.Schema, v any) bool {
 	return sch.Validate(inst) == nil
 }
 
-// --- enum types: Status, EdgeType, EffectiveStatus ------------------------
+// --- enum types: Status, EdgeType, Frontier ------------------------
 
 func TestStatusJSONSchemaAgreesWithAccessor(t *testing.T) {
 	sch := compileType(t, "https://things.dev/schema/tripwire/status.json", db.Status(""))
@@ -90,12 +90,12 @@ func TestEdgeTypeJSONSchemaAgreesWithAccessor(t *testing.T) {
 	assert.False(t, validates(t, sch, db.EdgeType("bogus")), "an unknown edge type must be rejected")
 }
 
-func TestEffectiveStatusJSONSchemaAgreesWithAccessor(t *testing.T) {
-	sch := compileType(t, "https://things.dev/schema/tripwire/effective_status.json", db.EffectiveStatus(""))
-	for _, v := range db.EffectiveStatuses() {
-		assert.True(t, validates(t, sch, db.EffectiveStatus(v)), "EffectiveStatus(%q) should validate against EffectiveStatus.JSONSchema()", v)
+func TestFrontierJSONSchemaAgreesWithAccessor(t *testing.T) {
+	sch := compileType(t, "https://things.dev/schema/tripwire/frontier.json", db.Frontier(""))
+	for _, v := range db.Frontiers() {
+		assert.True(t, validates(t, sch, db.Frontier(v)), "Frontier(%q) should validate against Frontier.JSONSchema()", v)
 	}
-	assert.False(t, validates(t, sch, db.EffectiveStatus("bogus")), "an unknown effective_status must be rejected")
+	assert.False(t, validates(t, sch, db.Frontier("bogus")), "an unknown frontier must be rejected")
 }
 
 // --- db.ProseField: custom Marshal/UnmarshalJSON + JSONSchema -------------

@@ -30,15 +30,15 @@ func TerminalStatuses() []string { return enumStrings(terminalStatuses) }
 // ValidEdgeTypes returns the edge type enum in canonical order.
 func ValidEdgeTypes() []string { return enumStrings(validEdgeTypes) }
 
-// EffectiveStatuses returns the full set of values the derived effective_status
+// Frontiers returns the full set of values the derived frontier
 // field can take: the four derived names plus the raw statuses it mirrors
 // otherwise.
-func EffectiveStatuses() []string {
+func Frontiers() []string {
 	derived := []string{
-		string(EffectiveStatusReady),
-		string(EffectiveStatusBlocked),
-		string(EffectiveStatusDoneEligible),
-		string(EffectiveStatusAddressed),
+		string(FrontierReady),
+		string(FrontierBlocked),
+		string(FrontierDoneEligible),
+		string(FrontierAddressed),
 	}
 	return append(derived, enumStrings(validStatuses)...)
 }
@@ -53,11 +53,11 @@ func (EdgeType) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Type: "string", Enum: stringsToEnum(ValidEdgeTypes())}
 }
 
-// JSONSchema reflects EffectiveStatus as a string enum sourced from
-// EffectiveStatuses — the output-side counterpart to Status/EdgeType above,
+// JSONSchema reflects Frontier as a string enum sourced from
+// Frontiers — the output-side counterpart to Status/EdgeType above,
 // used when Thing (and anything embedding it) is reflected for an output schema.
-func (EffectiveStatus) JSONSchema() *jsonschema.Schema {
-	return &jsonschema.Schema{Type: "string", Enum: stringsToEnum(EffectiveStatuses())}
+func (Frontier) JSONSchema() *jsonschema.Schema {
+	return &jsonschema.Schema{Type: "string", Enum: stringsToEnum(Frontiers())}
 }
 
 // stringsToEnum converts a []string enum value list to the []any Schema.Enum

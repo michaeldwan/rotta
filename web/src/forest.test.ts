@@ -78,11 +78,11 @@ describe("flattenForest", () => {
     expect(ids(forest, { ...noFilter, showAll: true }).sort()).toEqual(["done", "open"]);
   });
 
-  it("hides a root terminal by effective_status, not just raw status", () => {
-    // status is live but effective_status is terminal — hiddenStatus checks both.
+  it("hides a root terminal by frontier, not just raw status", () => {
+    // status is live but frontier is terminal — hiddenStatus checks both.
     const forest: Forest = [
       node(thing({ id: "open", title: "Open", status: "active" })),
-      node(thing({ id: "eff", title: "Eff terminal", status: "active", effective_status: "canceled" })),
+      node(thing({ id: "eff", title: "Eff terminal", status: "active", frontier: "canceled" })),
     ];
     expect(ids(forest)).toEqual(["open"]);
     expect(ids(forest, { ...noFilter, showAll: true }).sort()).toEqual(["eff", "open"]);
@@ -261,22 +261,28 @@ describe("ancestorIds", () => {
 describe("facet lenses (status / subtype)", () => {
   const forest: Forest = [
     node(thing({ id: "p", title: "Plan", status: "active", subtype: "plan" }), [
-      node(thing({ id: "ready", title: "ready leaf", status: "planned", effective_status: "ready" })),
-      node(thing({ id: "blocked", title: "blocked leaf", status: "planned", effective_status: "blocked" })),
+      node(thing({ id: "ready", title: "ready leaf", status: "planned", frontier: "ready" })),
+      node(thing({ id: "blocked", title: "blocked leaf", status: "planned", frontier: "blocked" })),
       node(thing({ id: "bug", title: "a bug", status: "observed", subtype: "issue" })),
     ]),
   ];
 
   it("keeps only rows matching the status facet, plus their ancestors", () => {
-    // status=ready matches by effective_status; the parent stays visible as an
+    // status=ready matches by frontier; the parent stays visible as an
     // ancestor of the match, the other leaves drop.
     expect(ids(forest, { ...noFilter, status: ["ready"] })).toEqual(["p", "ready"]);
   });
 
-  it("matches the status facet by raw status too", () => {
-    // status=observed matches the bug by its raw status (its effective is the same
-    // here), independent of effective_status.
+  it("matches the status facet by frontier, which mirrors raw status when unset", () => {
+    // The bug has no frontier set, so effective() falls back to its raw status
+    // "observed" — status=observed still reaches it.
     expect(ids(forest, { ...noFilter, status: ["observed"] })).toEqual(["p", "bug"]);
+  });
+
+  it("matches frontier only — a raw status with a different derived frontier is not reached by its raw value", () => {
+    // "blocked" is authored status=planned but derives to frontier=blocked, so
+    // status=planned (the raw value) must NOT reach it — only frontier does.
+    expect(ids(forest, { ...noFilter, status: ["planned"] })).toEqual([]);
   });
 
   it("unions multiple status values", () => {
@@ -382,8 +388,8 @@ describe("priorityGlyph / prop / effective", () => {
     expect(prop(t, "rank")).toBe("");
   });
 
-  it("falls back from effective_status to raw status", () => {
-    expect(effective(thing({ id: "x", title: "x", status: "planned", effective_status: "ready" }))).toBe("ready");
+  it("falls back from frontier to raw status", () => {
+    expect(effective(thing({ id: "x", title: "x", status: "planned", frontier: "ready" }))).toBe("ready");
     expect(effective(thing({ id: "x", title: "x", status: "active" }))).toBe("active");
   });
 });

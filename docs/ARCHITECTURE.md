@@ -175,7 +175,7 @@ columns, twinned across create and update:
 
 Columns store the triple structured; reads render the composite `actor@host ·
 session` (the `created_identity` / `updated_identity` projections in `show` /
-`list`, derived like `effective_status`, never stored). The `comments` table
+`list`, derived like `frontier`, never stored). The `comments` table
 already carried `created_by` + `session`; this propagates the pattern to `things`
 and adds `host`. The pattern motivates the agent-facing rule in `prime`: a status
 you didn't set is another actor's write, not corruption — read the identity and
@@ -200,7 +200,7 @@ real double-picking appears.
 The schema is deliberately small; the interesting behavior is computed at read
 time, not stored.
 
-**`effective_status`** is derived on `show` / `list` / `ready` from a thing's
+**`frontier`** is derived on `show` / `list` / `ready` from a thing's
 raw status, its edges, and its children — `ready`, `blocked`, `done_eligible`,
 `addressed`, or a pass-through of the raw status. It is the single source of
 "what state is this really in"; nothing re-derives pickability from `status`

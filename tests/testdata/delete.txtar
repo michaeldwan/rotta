@@ -14,10 +14,10 @@ things comment $PLAN --body '{"body":"a note on the plan"}'
 things delete $PLAN
 stdout '"id":"'$PLAN'"'
 stdout '"title":"plan: ship it"'
-# effective_status still rides the working view, derived from the still-live
+# frontier still rides the working view, derived from the still-live
 # edges before they're tombstoned. $PLAN is observed (not actionable), so it
 # mirrors the status.
-stdout '"effective_status":"observed"'
+stdout '"frontier":"observed"'
 # the cascaded child rides the result line as an effect carrying a slim ref
 # (id/title/status).
 stdout '"effects":\[\{"record":\{"id":"'$CHILD'","title":"a leaf","status":"observed"\},"relation":"cascaded_descendant"\}\]'
@@ -29,7 +29,7 @@ stdout 'not found'
 ! things show $CHILD
 stdout 'not found'
 
-# --- delete derives effective_status from the still-live edges, not a bare
+# --- delete derives frontier from the still-live edges, not a bare
 # status mirror: an actionable leaf with an open blocker reads `blocked` on the
 # pre-deletion snapshot. This guards the ordering — edges must be read before
 # the tombstone, since things_live drops the row's edges once it's deleted. ---
@@ -37,7 +37,7 @@ things-id BLOCKER new --body '{"title":"the blocker"}'
 things-id BLOCKED new --body '{"title":"blocked leaf","status":"planned","outcome":"ships","conditions":"verified"}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
 things delete $BLOCKED
-stdout '"effective_status":"blocked"'
+stdout '"frontier":"blocked"'
 # the edge graph itself is not echoed on the delete snapshot.
 ! stdout '"edges"'
 

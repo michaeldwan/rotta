@@ -61,10 +61,10 @@ func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
 // to keep the field's presence stable — it is structural, not a projectable
 // field, so sel narrows what each node shows, never whether the tree recurses.
 //
-// view.Subtree derives effective_status onto every node's Thing (subtree() calls
-// DeriveEffectiveStatusFromEdges recursively), and the default working view
+// view.Subtree derives frontier onto every node's Thing (subtree() calls
+// DeriveFrontierFromEdges recursively), and the default working view
 // carries it, so every node — root and descendant alike — shows its own
-// effective_status. renderTree can't route through projectRecord: it needs the
+// frontier. renderTree can't route through projectRecord: it needs the
 // intermediate map[string]any to attach children before the whole tree is
 // ordered once at the top, whereas projectRecord orders per record.
 func renderTree(n *view.ForestNode, sel fieldselect.Selector) (map[string]any, error) {

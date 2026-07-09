@@ -55,7 +55,7 @@ type ListReadyParams struct {
 // ListReady returns the actionable frontier: every thing that is individually
 // pickable right now.
 //
-// A thing is returned iff its own effective_status is `ready` — i.e. it is
+// A thing is returned iff its own `frontier` field is `ready` — i.e. it is
 // actionable (status planned), carries an outcome (evidence with no
 // outcome is excluded structurally), and is held open by nothing:
 //   - no not-done `blocks` predecessor (transitive), AND
@@ -237,8 +237,8 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		    GROUP BY e.target_id
 		    HAVING SUM(CASE WHEN c.status NOT IN (` + terminalStatusSQL + `) THEN 1 ELSE 0 END) = 0
 		  ),
-		  -- Things whose own effective_status is 'ready'. Mirrors
-		  -- deriveEffectiveStatus: actionable (planned), with an outcome
+		  -- Things whose own frontier is 'ready'. Mirrors
+		  -- deriveFrontier: actionable (planned), with an outcome
 		  -- (evidence is excluded structurally), not blocked, no open child, no
 		  -- open addresser, not a done-eligible container. observed/submitted
 		  -- aren't actionable, so they never qualify.
@@ -309,7 +309,7 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	if err := attachEdgesBulk(conn, things); err != nil {
 		return nil, err
 	}
-	if err := attachEffectiveStatusBulk(conn, things); err != nil {
+	if err := attachFrontierBulk(conn, things); err != nil {
 		return nil, err
 	}
 	for i := range candidates {

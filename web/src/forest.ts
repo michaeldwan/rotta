@@ -53,7 +53,7 @@ export interface FlattenOptions {
   // matches nothing (a search with no hits, or one still in flight).
   searchIds: ReadonlySet<string> | null;
   // status / subtype are the facet lenses (the URL's ?status= / ?subtype=): a row
-  // matches when its (effective or raw) status / its subtype is in the set. An
+  // matches when its frontier / its subtype is in the set. An
   // empty set is no constraint.
   status: string[];
   subtype: string[];
@@ -95,12 +95,12 @@ function propValues(thing: Thing, key: string): string[] {
   return [];
 }
 
-// statusInSet matches a row against the status facet by either its raw status or
-// its effective_status, so ?status=planned reaches a planned row whatever its
-// derived effective state, and ?status=ready reaches it by the derived one.
+// statusInSet matches a row against the status facet by its frontier — the
+// derived value, same as `things ready` and the CLI's `frontier` filter key.
+// frontier mirrors raw status when no derivation applies, so ?status=planned
+// still reaches a planned row with no special-casing.
 function statusInSet(thing: Thing, wanted: string[]): boolean {
-  if (wanted.includes(thing.status)) return true;
-  return thing.effective_status != null && wanted.includes(thing.effective_status);
+  return wanted.includes(effective(thing));
 }
 
 // rawProp reads a property's JSON value from the bag. Properties are JSON values
@@ -118,14 +118,14 @@ export function prop(thing: Thing, key: string): string {
   return typeof v === "string" ? v : "";
 }
 
-// effective returns the status word the row shows: effective_status, falling
+// effective returns the status word the row shows: frontier, falling
 // back to raw status — same as the tree's STATUS column.
 export function effective(thing: Thing): string {
-  return thing.effective_status || thing.status;
+  return thing.frontier || thing.status;
 }
 
 function isTerminal(thing: Thing): boolean {
-  return TERMINAL.has(thing.status) || TERMINAL.has(thing.effective_status ?? "");
+  return TERMINAL.has(thing.status) || TERMINAL.has(thing.frontier ?? "");
 }
 
 // buildVisibleMap builds the lens-visibility map: a node is visible when its own

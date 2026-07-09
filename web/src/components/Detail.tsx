@@ -122,8 +122,8 @@ function DetailBody(props: {
   const stateParts = createMemo(() => {
     const parts: { label: string; value: string; cls?: string }[] = [];
     parts.push({ label: "status", value: t().status, cls: `status-${t().status}` });
-    if (t().effective_status && t().effective_status !== t().status) {
-      parts.push({ label: "effective", value: t().effective_status!, cls: `status-${t().effective_status}` });
+    if (t().frontier && t().frontier !== t().status) {
+      parts.push({ label: "effective", value: t().frontier!, cls: `status-${t().frontier}` });
     }
     // Priority is NOT NULL DEFAULT 0, so it always renders (TUI shows it
     // unconditionally too) as a sign-colored direction arrow.

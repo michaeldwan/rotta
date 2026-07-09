@@ -50,7 +50,7 @@ Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` a
 
 `things prime` — and `things prime <topic>` (planning · working · executing ·
 verifying · triage · operating · start-project) — is the canonical guide to using the tool: commands,
-the model, `effective_status`, the gates, `ready`. Its text is
+the model, `frontier`, the gates, `ready`. Its text is
 hand-written, but tests couple it to the code so it can't silently drift —
 `TestPrimeTopicsConsistent` pins the topic set and `TestPrimeHeaderCoversCLICommands`
 asserts every Kong command is documented (or deliberately excluded). It's also

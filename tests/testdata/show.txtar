@@ -6,4 +6,4 @@ stdout '"title":"Test thing"'
 # Show by prefix (first 6 chars, unique with one item).
 things list
 stdout '"Test thing"'
-stdout '"effective_status":"observed"'
+stdout '"frontier":"observed"'

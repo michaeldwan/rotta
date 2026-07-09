@@ -214,11 +214,11 @@ export async function readPlanFinalState(
   try {
     stdout = await runThings(hostThingsBin, ["show", planId, "--fields", "all"], thingsDb, env);
   } catch {
-    return { found: false, effectiveStatus: null, withholdArtifacts: 0 };
+    return { found: false, frontier: null, withholdArtifacts: 0 };
   }
 
   const detail = JSON.parse(stdout) as {
-    effective_status?: string;
+    frontier?: string;
     comments?: { body?: string }[];
   };
   const withholdArtifacts = (detail.comments ?? []).filter(
@@ -226,7 +226,7 @@ export async function readPlanFinalState(
   ).length;
   return {
     found: true,
-    effectiveStatus: detail.effective_status ?? null,
+    frontier: detail.frontier ?? null,
     withholdArtifacts,
   };
 }

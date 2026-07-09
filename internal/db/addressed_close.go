@@ -25,7 +25,7 @@ type CascadedResolution struct {
 }
 
 // resolveAddressedEvidence auto-materializes an addressed piece of evidence to
-// done in the current transaction. It reuses effective_status's evidence-closure
+// done in the current transaction. It reuses frontier's evidence-closure
 // rule via derivationFromEdges — evidence (no outcome), ≥1 non-canceled
 // addresser, all done — so the stored auto-close can never diverge from the
 // derived `addressed` backstop. When the target qualifies it writes status=done,

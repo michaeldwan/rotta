@@ -283,7 +283,7 @@ func effectsField() map[string]any {
 
 // thingProperties is the base property set of a thing as a read command emits
 // it, reflected from db.Thing itself via invopop (enums sourced from the db
-// accessors through Status/EdgeType/EffectiveStatus's JSONSchema() methods,
+// accessors through Status/EdgeType/Frontier's JSONSchema() methods,
 // priority's {-1,0,1} bound from Thing.JSONSchemaExtend). No
 // "effects": a read reconstructs no mutation, so it can emit no secondary-effect
 // list — that field belongs only to thingResultProperties below. Query commands

@@ -5,26 +5,26 @@ env CLAUDECODE=
 # A planned task with an outcome and no blockers is "ready".
 things-id READY new --body '{"title":"ready task","body":"do the thing","status":"planned","outcome":"do the thing","conditions":"verified"}'
 things show $READY
-stdout '"effective_status":"ready"'
+stdout '"frontier":"ready"'
 
 # A captured task with no outcome is "observed" (the old unscoped state, now
 # stored as a status that mirrors through).
 things-id OBSERVED new --body '{"title":"observed task"}'
 things show $OBSERVED
-stdout '"effective_status":"observed"'
+stdout '"frontier":"observed"'
 
 # Body content no longer drives a derived state: a captured thing is observed
 # regardless of whether it has a body.
 things-id OBSERVED2 new --body '{"title":"with body","body":"some detail"}'
 things show $OBSERVED2
-stdout '"effective_status":"observed"'
+stdout '"frontier":"observed"'
 
 # A planned task with an open `blocks` predecessor is "blocked".
 things-id BLOCKER new --body '{"title":"blocker","body":"x","status":"planned","outcome":"o","conditions":"verified"}'
 things-id BLOCKED new --body '{"title":"blocked","body":"x","status":"planned","outcome":"o","conditions":"verified"}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
 things show $BLOCKED
-stdout '"effective_status":"blocked"'
+stdout '"frontier":"blocked"'
 
 # An open incoming `addresses` edge suppresses readiness: the target is already
 # being worked, so a has-outcome target derives "blocked", not "ready".
@@ -32,40 +32,40 @@ things-id ISSUE new --body '{"title":"issue","body":"x","status":"planned","outc
 things-id PLAN new --body '{"title":"plan","body":"x","status":"planned","outcome":"o","conditions":"verified"}'
 things link $PLAN $ISSUE --body '{"type":"addresses"}'
 things show $ISSUE
-stdout '"effective_status":"blocked"'
+stdout '"frontier":"blocked"'
 
 # `relates_to` is tangential and does NOT block.
 things-id REL new --body '{"title":"rel","body":"x","status":"planned","outcome":"o","conditions":"verified"}'
 things-id RELATED new --body '{"title":"related","body":"x","status":"planned","outcome":"o","conditions":"verified"}'
 things link $RELATED $REL --body '{"type":"relates_to"}'
 things show $REL
-stdout '"effective_status":"ready"'
+stdout '"frontier":"ready"'
 
 # Once the addresser lands, the has-outcome target returns to "ready".
 things update $PLAN --body '{"status":"done"}' --message 'shipped'
 things show $ISSUE
-stdout '"effective_status":"ready"'
+stdout '"frontier":"ready"'
 
 # Terminal statuses mirror status.
 things update $READY --body '{"status":"done"}' --message 'shipped'
 things show $READY
-stdout '"effective_status":"done"'
+stdout '"frontier":"done"'
 
 # submitted mirrors status (not derived to anything else).
 things-id V new --body '{"title":"v","body":"x","status":"planned","outcome":"o","conditions":"verified"}'
 things update $V --body '{"status":"submitted"}'
 things show $V
-stdout '"effective_status":"submitted"'
+stdout '"frontier":"submitted"'
 
 # Resolving the blocker (done) flips blocked → ready.
 things update $BLOCKER --body '{"status":"done"}' --message 'shipped'
 things show $BLOCKED
-stdout '"effective_status":"ready"'
+stdout '"frontier":"ready"'
 
-# list also surfaces effective_status on each row.
+# list also surfaces frontier on each row.
 things list
-stdout '"effective_status":"observed"'
-stdout '"effective_status":"ready"'
+stdout '"frontier":"observed"'
+stdout '"frontier":"ready"'
 
 # --- Edge-derived states: open children, evidence closure, container rollup ---
 
@@ -74,22 +74,22 @@ stdout '"effective_status":"ready"'
 things-id PARENT new --body '{"title":"parent","body":"x","status":"planned","outcome":"o","conditions":"verified"}'
 things-id CHILD new --body '{"title":"child","body":"x","status":"planned","outcome":"o","conditions":"verified"}'
 things link $CHILD $PARENT --body '{"type":"child_of"}'
-things show $PARENT --fields effective_status
-stdout '"effective_status":"blocked"'
+things show $PARENT --fields frontier
+stdout '"frontier":"blocked"'
 things update $CHILD --body '{"status":"done"}' --message 'child done'
-things show $PARENT --fields effective_status
-stdout '"effective_status":"ready"'
+things show $PARENT --fields frontier
+stdout '"frontier":"ready"'
 
 # Evidence (outcome-less work) sits at observed and flips to addressed when all
 # of its addressing work lands done.
 things-id EVIDENCE new --body '{"title":"a complaint","body":"this hurts"}'
 things-id FIX new --body '{"title":"the fix","body":"x","status":"planned","outcome":"o","conditions":"verified"}'
 things link $FIX $EVIDENCE --body '{"type":"addresses"}'
-things show $EVIDENCE --fields effective_status
-stdout '"effective_status":"observed"'
+things show $EVIDENCE --fields frontier
+stdout '"frontier":"observed"'
 things update $FIX --body '{"status":"done"}' --message 'fix shipped'
-things show $EVIDENCE --fields effective_status
-stdout '"effective_status":"addressed"'
+things show $EVIDENCE --fields frontier
+stdout '"frontier":"addressed"'
 
 # A container with contributes_to contributors rolls up to done_eligible only
 # once every contributor is terminal; landing it never touches the contributors.
@@ -99,16 +99,16 @@ things-id CONTRIB2 new --body '{"title":"contrib2","body":"x","status":"planned"
 things link $CONTRIB1 $MILESTONE --body '{"type":"contributes_to"}'
 things link $CONTRIB2 $MILESTONE --body '{"type":"contributes_to"}'
 # Both contributors open → the container is plain ready.
-things show $MILESTONE --fields effective_status
-stdout '"effective_status":"ready"'
+things show $MILESTONE --fields frontier
+stdout '"frontier":"ready"'
 # One done, one still open → still ready (not all terminal).
 things update $CONTRIB1 --body '{"status":"done"}' --message 'c1 done'
-things show $MILESTONE --fields effective_status
-stdout '"effective_status":"ready"'
+things show $MILESTONE --fields frontier
+stdout '"frontier":"ready"'
 # All contributors terminal → done_eligible.
 things update $CONTRIB2 --body '{"status":"done"}' --message 'c2 done'
-things show $MILESTONE --fields effective_status
-stdout '"effective_status":"done_eligible"'
+things show $MILESTONE --fields frontier
+stdout '"frontier":"done_eligible"'
 # Landing the container leaves the contributors done (it never reopened them).
-things show $CONTRIB1 --fields effective_status
-stdout '"effective_status":"done"'
+things show $CONTRIB1 --fields frontier
+stdout '"frontier":"done"'

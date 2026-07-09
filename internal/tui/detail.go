@@ -463,15 +463,15 @@ func (p DetailPanel) renderHeadline(t db.Thing, w int) string {
 	return b.String()
 }
 
-// renderState is the colored at-a-glance line: status + effective_status, then
+// renderState is the colored at-a-glance line: status + frontier, then
 // priority/area, then the plan progress rollup, then the conditions block.
 func (p DetailPanel) renderState(t db.Thing, now time.Time, loc *time.Location) string {
 	var b strings.Builder
 
 	status := sanitizeInline(string(t.Status))
 	parts := []string{"status: " + p.styles.Status(status).Render(status)}
-	if t.EffectiveStatus != "" && string(t.EffectiveStatus) != string(t.Status) {
-		eff := sanitizeInline(string(t.EffectiveStatus))
+	if t.Frontier != "" && string(t.Frontier) != string(t.Status) {
+		eff := sanitizeInline(string(t.Frontier))
 		parts = append(parts, "effective: "+p.styles.Status(eff).Render(eff))
 	}
 	parts = append(parts, "priority: "+p.styles.Priority(t.Priority).Render(priorityGlyph(t.Priority)))

@@ -55,12 +55,12 @@ var (
 
 	// baseDefaults is the shared working view every list-shaped command starts
 	// from — narrow columns you scan a batch by. Per-command defaults extend it
-	// with their synthetic fields. effective_status is in base and carried
+	// with their synthetic fields. frontier is in base and carried
 	// uniformly, including on tree descendants (view.Subtree derives it onto
 	// every node). properties.area is excluded so the default stays a static,
 	// project-independent slice (group by a facet with an explicit --fields
 	// ...,properties.area when wanted).
-	baseDefaults = []string{"id", "title", "status", "effective_status", "subtype", "priority"}
+	baseDefaults = []string{"id", "title", "status", "frontier", "subtype", "priority"}
 	// list carries updated_identity by default: filtering to status=active is the
 	// single-pane "what's in flight, by whom" query, and the claimant is the actor
 	// who last touched the row (`actor@host · session`). Omitted when empty (legacy
@@ -118,7 +118,7 @@ var (
 
 	// mutationSets is the vocabulary for the thing-returning mutations (new,
 	// update, delete). An omitted --fields yields the working view
-	// (id,title,status,effective_status,subtype,priority) — a mutation confirms
+	// (id,title,status,frontier,subtype,priority) — a mutation confirms
 	// the write with the scan shape, and the full row is the deliberate
 	// `--fields all` ask, not the default dump. Validation is against
 	// mutationThingAllowed (base thing fields + effects; a db.ThingResult has no
@@ -298,7 +298,7 @@ var canonicalKeyOrder = []string{
 	// edges, id,thing_id,body,… for comments — instead of sinking these keys to
 	// the tail (they're absent from the thing shape, so this never reorders things).
 	"id", "thing_id", "source_id", "target_id",
-	"title", "status", "effective_status", "type", "subtype", "body",
+	"title", "status", "frontier", "frontier_reasons", "type", "subtype", "body",
 	"outcome", "conditions", "priority",
 	"scopes", "properties", "edges",
 	"created_at", "updated_at",

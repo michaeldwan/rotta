@@ -59,6 +59,20 @@ func validateStatus(s Status) error {
 	return nil
 }
 
+// validFrontiersMsg mirrors validStatusesMsg for the frontier filter's error
+// message, sourced from Frontiers() so it can't drift from the enum.
+var validFrontiersMsg = OxfordOr(Frontiers())
+
+func validateFrontier(f Frontier) error {
+	if !slices.Contains(Frontiers(), string(f)) {
+		return &ValidationError{
+			Field:   "frontier",
+			Message: fmt.Sprintf("invalid value %q (must be %s)", f, validFrontiersMsg),
+		}
+	}
+	return nil
+}
+
 // validateSubtype enforces the subtype rule: subtype is a free-form reading aid
 // (issue, plan, bug, idea, milestone, question, …) carried by a work thing. It
 // has zero system behavior, so there's no allowlist — any non-blank string is

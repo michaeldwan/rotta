@@ -15,7 +15,7 @@ import (
 )
 
 // Detail is the fully composed detail for one thing: the thing itself
-// (carrying its resolved edges and effective status from db) plus its own
+// (carrying its resolved edges and frontier from db) plus its own
 // comments, the inherited context walked from its ancestors, and its siblings.
 // Its JSON shape is the `things show` contract — both the CLI and the web detail
 // endpoint render from it.
@@ -59,7 +59,7 @@ type InheritedEntry struct {
 }
 
 // Compose builds the full detail view for thing. The thing must already be
-// hydrated (edges + effective status), as db.GetThing / db.GetThingByPrefix
+// hydrated (edges + frontier), as db.GetThing / db.GetThingByPrefix
 // return it; Compose adds the cross-record composition — own comments, inherited
 // context (ancestor bodies then ancestor comments), and siblings.
 func Compose(conn *sqlite.Conn, thing *db.Thing) (Detail, error) {

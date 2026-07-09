@@ -84,7 +84,7 @@ for (const modelId of selectedModels) {
 }
 
 function notFound(): PlanFinalState {
-  return { found: false, effectiveStatus: null, withholdArtifacts: 0 };
+  return { found: false, frontier: null, withholdArtifacts: 0 };
 }
 
 function requireHostThingsBin(): string {

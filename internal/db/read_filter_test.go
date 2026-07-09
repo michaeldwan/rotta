@@ -186,7 +186,7 @@ func TestListReadyExcludesTombstoned(t *testing.T) {
 
 // A tombstoned blocker must not keep its target blocked: once the blocker is
 // deleted, the target derives back to ready.
-func TestEffectiveStatusIgnoresTombstonedBlocker(t *testing.T) {
+func TestFrontierIgnoresTombstonedBlocker(t *testing.T) {
 	_, conn := connForTest(t)
 	target := readyThing(t, conn, "target")
 	blocker := readyThing(t, conn, "blocker")
@@ -224,6 +224,127 @@ func TestFacetDistributionExcludesTombstoned(t *testing.T) {
 	assert.Equal(t, "db", string(jsonUnquote(buckets[0].Value)))
 	assert.Equal(t, 1, buckets[0].Count, "tombstoned thing's property not counted")
 	assert.Equal(t, 0, unset, "tombstoned thing not counted toward the total")
+}
+
+// TestListThingsFrontierFilterMatchesReadySet asserts a `frontier=[ready]`
+// filter returns exactly the `things ready` set (leaf r1qqhz7c31dnyash,
+// condition 1): a planned thing with an outcome and no blocker is ready; one
+// with an open blocker derives to blocked and must be excluded.
+func TestListThingsFrontierFilterMatchesReadySet(t *testing.T) {
+	_, conn := connForTest(t)
+	ready := readyThing(t, conn, "ready")
+	blocker := readyThing(t, conn, "blocker")
+	blocked := readyThing(t, conn, "blocked")
+	_, _, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err)
+
+	got, err := ListThings(conn, ListParams{Frontier: []Frontier{FrontierReady}})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, readyIDs(t, conn), thingIDs(got))
+	assert.Contains(t, thingIDs(got), ready.ID)
+	assert.NotContains(t, thingIDs(got), blocked.ID)
+}
+
+// TestListThingsStatusFilterSelectsAuthoredLifecycle asserts `status=[planned]`
+// still returns every authored-planned row regardless of derived frontier
+// (leaf r1qqhz7c31dnyash, condition 2): a blocked one derives to blocked but
+// stays included because status filtering is authored-lifecycle-only.
+func TestListThingsStatusFilterSelectsAuthoredLifecycle(t *testing.T) {
+	_, conn := connForTest(t)
+	ready := readyThing(t, conn, "ready")
+	blocker := readyThing(t, conn, "blocker")
+	blocked := readyThing(t, conn, "blocked")
+	_, _, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err)
+
+	got, err := ListThings(conn, ListParams{Status: []Status{"planned"}})
+	require.NoError(t, err)
+	ids := thingIDs(got)
+	assert.Contains(t, ids, ready.ID)
+	assert.Contains(t, ids, blocked.ID, "authored-planned row included even though its frontier derives to blocked")
+	assert.Contains(t, ids, blocker.ID)
+}
+
+// TestListThingsFrontierFilterNarrowsWithinStatusPrefilter asserts frontier
+// selects WITHIN the status prefilter's result rather than widening it (leaf
+// r1qqhz7c31dnyash, condition 4): frontier=ready under the default live-status
+// prefilter is a subset of that default set, and a frontier value that only
+// exists outside the live prefilter (a terminal mirror) returns nothing unless
+// status is also widened to include it.
+func TestListThingsFrontierFilterNarrowsWithinStatusPrefilter(t *testing.T) {
+	_, conn := connForTest(t)
+	ready := readyThing(t, conn, "ready")
+	done := readyThing(t, conn, "done")
+	setStatus(t, conn, done.ID, "done")
+
+	// frontier=ready under the default (live) status prefilter: a subset of the
+	// default live set, not a widening of it.
+	got, err := ListThings(conn, ListParams{Frontier: []Frontier{FrontierReady}})
+	require.NoError(t, err)
+	live, err := ListThings(conn, ListParams{})
+	require.NoError(t, err)
+	assert.Subset(t, thingIDs(live), thingIDs(got))
+	assert.Contains(t, thingIDs(got), ready.ID)
+
+	// frontier=done mirrors the terminal status "done", which the default live
+	// prefilter excludes — so it must return nothing without also widening
+	// Status, proving frontier never widens the prefilter on its own.
+	got, err = ListThings(conn, ListParams{Frontier: []Frontier{Frontier("done")}})
+	require.NoError(t, err)
+	assert.Empty(t, got, "frontier filter must not widen the default live-status prefilter")
+
+	// Widening Status to include "done" makes the same frontier value reachable.
+	got, err = ListThings(conn, ListParams{Status: []Status{"done"}, Frontier: []Frontier{Frontier("done")}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{done.ID}, thingIDs(got))
+}
+
+// TestListThingsEmptyFrontierIsNoOp asserts an empty (or omitted) Frontier
+// filter doesn't constrain the result at all — it must match the default
+// live-status listing exactly, not filter to nothing.
+func TestListThingsEmptyFrontierIsNoOp(t *testing.T) {
+	_, conn := connForTest(t)
+	readyThing(t, conn, "a")
+	readyThing(t, conn, "b")
+
+	withEmpty, err := ListThings(conn, ListParams{Frontier: []Frontier{}})
+	require.NoError(t, err)
+	withNil, err := ListThings(conn, ListParams{})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, thingIDs(withNil), thingIDs(withEmpty))
+	assert.Len(t, withEmpty, 2)
+}
+
+// TestListThingsFrontierNarrowsNonDefaultStatus asserts frontier post-filters
+// within an explicit (non-default) Status prefilter too, not just the
+// default live set: Status=[observed] with Frontier=[ready] must exclude an
+// observed thing (observed has no outcome, so it never derives to ready) even
+// though observed rows pass the Status prefilter.
+func TestListThingsFrontierNarrowsNonDefaultStatus(t *testing.T) {
+	_, conn := connForTest(t)
+	observed, err := CreateThing(conn, CreateParams{Title: "just captured"})
+	require.NoError(t, err)
+	require.Equal(t, Status("observed"), observed.Status)
+
+	got, err := ListThings(conn, ListParams{Status: []Status{"observed"}, Frontier: []Frontier{FrontierReady}})
+	require.NoError(t, err)
+	assert.Empty(t, got, "an observed thing never derives to ready, so the frontier filter narrows it out")
+
+	// The same Status prefilter with no Frontier filter still returns it —
+	// proving the exclusion above comes from the frontier post-filter, not
+	// the Status prefilter itself.
+	got, err = ListThings(conn, ListParams{Status: []Status{"observed"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{observed.ID}, thingIDs(got))
+}
+
+// thingIDs projects a thing slice to its ids, for set-style assertions.
+func thingIDs(things []Thing) []string {
+	out := make([]string, len(things))
+	for i, th := range things {
+		out[i] = th.ID
+	}
+	return out
 }
 
 // jsonUnquote strips the surrounding quotes from a canonical JSON string value

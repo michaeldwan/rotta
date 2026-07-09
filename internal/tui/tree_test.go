@@ -135,19 +135,19 @@ func stripANSI(s string) string {
 	return b.String()
 }
 
-func TestTreeRowRendersEffectiveStatusWord(t *testing.T) {
+func TestTreeRowRendersFrontierWord(t *testing.T) {
 	node := mkNode("a", "Title A")
 	node.Thing.Status = "planned"
-	node.Thing.EffectiveStatus = "ready"
+	node.Thing.Frontier = "ready"
 	p := newTree(t, []*view.ForestNode{node})
 	row := stripANSI(p.renderRow(p.rows[0]))
-	assert.Contains(t, row, "ready", "effective_status word")
+	assert.Contains(t, row, "ready", "frontier word")
 	assert.NotContains(t, row, "planned", "raw status must not appear")
 }
 
 func TestTreeRowDropsID(t *testing.T) {
 	node := mkNode("01krpyt5krzd7fmzg0fmgpqt6p", "Title A")
-	node.Thing.EffectiveStatus = "ready"
+	node.Thing.Frontier = "ready"
 	p := newTree(t, []*view.ForestNode{node})
 	row := stripANSI(p.renderRow(p.rows[0]))
 	assert.NotContains(t, row, "01krpyt5kr", "ID prefix must not appear in the row")
@@ -155,7 +155,7 @@ func TestTreeRowDropsID(t *testing.T) {
 
 func TestTreeRowFacetsDimWhenUnset(t *testing.T) {
 	node := mkNode("a", "Title A")
-	node.Thing.EffectiveStatus = "ready"
+	node.Thing.Frontier = "ready"
 	p := newTree(t, []*view.ForestNode{node})
 	row := stripANSI(p.renderRow(p.rows[0]))
 	// Only area renders the unset em dash; priority is the column (default 0), so
@@ -172,7 +172,7 @@ func TestTreeRowPriorityRendersAsArrow(t *testing.T) {
 	}
 	for value, glyph := range cases {
 		node := mkNode("a", "Title A")
-		node.Thing.EffectiveStatus = "ready"
+		node.Thing.Frontier = "ready"
 		node.Thing.Priority = value
 		p := newTree(t, []*view.ForestNode{node})
 		row := stripANSI(p.renderRow(p.rows[0]))
@@ -182,9 +182,9 @@ func TestTreeRowPriorityRendersAsArrow(t *testing.T) {
 
 func TestTreeRowsAreColumnAligned(t *testing.T) {
 	short := mkNode("a", "A")
-	short.Thing.EffectiveStatus = "ready"
+	short.Thing.Frontier = "ready"
 	long := mkNode("b", strings.Repeat("X", 40))
-	long.Thing.EffectiveStatus = "blocked"
+	long.Thing.Frontier = "blocked"
 	p := newTree(t, []*view.ForestNode{short, long})
 	// The PRIORITY/AREA right rail must start at the same column on every row,
 	// regardless of title width. Locate the em-dash facet column.
@@ -198,7 +198,7 @@ func TestTreeRowStaysSingleLine(t *testing.T) {
 	// A title and area both longer than their columns must truncate, never wrap:
 	// the viewport assumes exactly one physical line per node.
 	node := mkNode("a", strings.Repeat("X", 200))
-	node.Thing.EffectiveStatus = "ready"
+	node.Thing.Frontier = "ready"
 	node.Thing.Properties = map[string]json.RawMessage{"area": json.RawMessage(`"infrastructure-platform"`)}
 	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
 	p.SetSize(60, 100)
@@ -211,7 +211,7 @@ func TestTreeRowClipsToPanelWidth(t *testing.T) {
 	// On a panel narrower than the fixed columns, the row must still clip to
 	// p.width so app.go's Width(leftW) wrap doesn't push it onto a second line.
 	node := mkNode("a", "Title")
-	node.Thing.EffectiveStatus = "blocked"
+	node.Thing.Frontier = "blocked"
 	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
 	p.SetSize(20, 100) // 20 < statusColWidth+priorityColWidth+areaColWidth+gaps
 	p.SetForest([]*view.ForestNode{node})
@@ -303,17 +303,17 @@ func TestTreeRendersForestOrderWithSubtreeIntact(t *testing.T) {
 		"TUI renders the given order, parent then subtree, without re-sorting")
 }
 
-func TestTreeDefaultHidesTerminalEffectiveStatus(t *testing.T) {
-	// A row whose raw status is live but whose effective_status is terminal is
-	// hidden by default — exercises hiddenStatus's effective_status branch.
+func TestTreeDefaultHidesTerminalFrontier(t *testing.T) {
+	// A row whose raw status is live but whose frontier is terminal is
+	// hidden by default — exercises hiddenStatus's frontier branch.
 	doneEff := withStatus(mkNode("de", "DoneEff"), "submitted")
-	doneEff.Thing.EffectiveStatus = "done"
+	doneEff.Thing.Frontier = "done"
 	forest := []*view.ForestNode{
 		withStatus(mkNode("act", "Act"), "active"),
 		doneEff,
 	}
 	p := newTree(t, forest)
-	assert.Equal(t, []string{"act"}, rowIDs(p), "terminal effective_status hidden by default")
+	assert.Equal(t, []string{"act"}, rowIDs(p), "terminal frontier hidden by default")
 }
 
 func TestTreeDefaultHidesDoneAndCanceled(t *testing.T) {
@@ -672,7 +672,7 @@ func TestPadToHeight(t *testing.T) {
 // invariant. (The escape-stripping itself is covered in sanitize_test.go.)
 func TestTreeRowKeepsTitleOnOneLine(t *testing.T) {
 	node := mkNode("a", "ops\nINJECTED\ttail")
-	node.Thing.EffectiveStatus = "ready"
+	node.Thing.Frontier = "ready"
 	p := newTree(t, []*view.ForestNode{node})
 	row := p.renderRow(p.rows[0])
 	assert.Equal(t, 1, strings.Count(row, "\n")+1, "a multi-line title must still render on one row")

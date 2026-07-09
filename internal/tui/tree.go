@@ -423,9 +423,9 @@ func (p *TreePanel) nodeMatches(n *view.ForestNode) bool {
 var terminalStatuses = db.TerminalStatuses()
 
 // hiddenStatus reports whether a thing is filtered out by default: terminal
-// (done/canceled) by raw status or effective_status.
+// (done/canceled) by raw status or frontier.
 func hiddenStatus(t db.Thing) bool {
-	return slices.Contains(terminalStatuses, string(t.Status)) || slices.Contains(terminalStatuses, string(t.EffectiveStatus))
+	return slices.Contains(terminalStatuses, string(t.Status)) || slices.Contains(terminalStatuses, string(t.Frontier))
 }
 
 // subtreeProgress counts a collapsed node's child_of descendants, how many are
@@ -581,14 +581,14 @@ func (p TreePanel) freshnessLevel(touchedMS int64) int {
 }
 
 // statusColWidth fits the longest word the STATUS column can show.
-// db.EffectiveStatuses() is the full set rendered there (the four derived
+// db.Frontiers() is the full set rendered there (the four derived
 // names plus the raw statuses they fall back to), so widening that enum widens
 // the column automatically.
 var statusColWidth = maxStatusWidth()
 
 func maxStatusWidth() int {
 	w := 0
-	for _, s := range db.EffectiveStatuses() {
+	for _, s := range db.Frontiers() {
 		w = max(w, len(s))
 	}
 	return w
@@ -602,9 +602,9 @@ func (p TreePanel) renderRow(r treeRow) string {
 	level := p.freshnessLevel(r.lastTouchedMS)
 	freshCol := padCol(p.styles.Freshness(level).Render(freshnessGlyphs[level]), freshColWidth)
 
-	// STATUS column: effective_status as a colored word, falling back to raw
+	// STATUS column: frontier as a colored word, falling back to raw
 	// status if the derivation didn't run.
-	status := string(r.thing.EffectiveStatus)
+	status := string(r.thing.Frontier)
 	if status == "" {
 		status = string(r.thing.Status)
 	}

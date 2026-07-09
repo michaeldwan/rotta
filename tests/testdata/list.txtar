@@ -18,3 +18,23 @@ things list --filter '{"status": "done"}'
 # Status as string (not array) works.
 things list --filter '{"status": "observed"}'
 stdout '"Open task"'
+
+# frontier post-filters on the derived value within the default live-status
+# prefilter: a fresh observed thing has frontier=observed (mirrored), so
+# frontier=ready matches nothing yet.
+things list --filter '{"frontier": ["ready"]}'
+! stdout .
+
+# Plan a thing so it derives to frontier=ready, then it's reachable by frontier
+# but not by an unrelated frontier value.
+things-id OPEN new --body '{"title":"planned task","status":"planned","outcome":"ship it","conditions":"verified"}'
+things list --filter '{"frontier": ["ready"]}'
+stdout '"planned task"'
+things list --filter '{"frontier": ["blocked"]}'
+! stdout 'planned task'
+
+# status still selects the authored lifecycle value, independent of frontier:
+# the planned task is reachable by status=planned even though its frontier is
+# ready, not planned.
+things list --filter '{"status": "planned"}'
+stdout '"planned task"'

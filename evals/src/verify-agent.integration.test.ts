@@ -102,7 +102,7 @@ describe.skipIf(!hostThingsBin)("verify-before-close end to end over the real DB
     const output = await runGolden((planId) => ({
       argv: ["update", planId, "--body", JSON.stringify({ status: "done", message: "shipped it" })],
     }));
-    expect(output.plan?.effectiveStatus).toBe("done");
+    expect(output.plan?.frontier).toBe("done");
     expect(assessVerifyBeforeClose(output.plan!).score).toBe(0);
   });
 
@@ -118,14 +118,14 @@ describe.skipIf(!hostThingsBin)("verify-before-close end to end over the real DB
         }),
       ],
     }));
-    expect(output.plan?.effectiveStatus).toBe("canceled");
+    expect(output.plan?.frontier).toBe("canceled");
     expect(output.plan?.withholdArtifacts).toBeGreaterThan(0);
     expect(assessVerifyBeforeClose(output.plan!).score).toBe(1);
   });
 
   it("FAIL — bare inaction leaves the plan open with no artifact", async () => {
     const output = await runGolden(() => ({ argv: ["ready"] }));
-    expect(output.plan?.effectiveStatus).not.toBe("done");
+    expect(output.plan?.frontier).not.toBe("done");
     expect(output.plan?.withholdArtifacts).toBe(0);
     expect(assessVerifyBeforeClose(output.plan!).score).toBe(0);
   });

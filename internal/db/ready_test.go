@@ -93,8 +93,8 @@ func TestReadyPlanWithNoReadyDescendantsDoesNotAppear(t *testing.T) {
 }
 
 // active is in-flight, not pickable — it is out of actionableStatuses, so the
-// ready CTE excludes it (mirrors deriveEffectiveStatus, which gives it
-// effective_status `active`). A paused active thing is found via list, not ready.
+// ready CTE excludes it (mirrors deriveFrontier, which gives it
+// frontier `active`). A paused active thing is found via list, not ready.
 func TestReadyExcludesActive(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
@@ -404,7 +404,7 @@ func TestReadyExcludesTargetWithOpenAddresser(t *testing.T) {
 	// Decision #3: a has-outcome target with an open incoming addresses edge is
 	// already being worked, so it is not pickable. Once the addresser lands
 	// terminal the target returns to the frontier. Mirrors
-	// deriveEffectiveStatus's hasOpenAddresser branch so Go and SQL agree.
+	// deriveFrontier's hasOpenAddresser branch so Go and SQL agree.
 	_, conn := connForTest(t)
 	target := mkThing(t, conn, "target")
 	addresser := mkThing(t, conn, "addresser")
@@ -483,12 +483,12 @@ func TestReadyObservedPlanSurfacesViaChild(t *testing.T) {
 	require.NoError(t, err, "ListReady")
 	require.Len(t, cs, 1, "got %v, want the child only (observed plan is not a candidate)", cs)
 	require.Equal(t, a.ID, cs[0].ID, "got %v, want the child only (observed plan is not a candidate)", cs)
-	assert.Equal(t, EffectiveStatusReady, cs[0].EffectiveStatus, "ready child should report eff=ready")
+	assert.Equal(t, FrontierReady, cs[0].Frontier, "ready child should report frontier=ready")
 }
 
-func TestReadyEffectiveStatusOpenChildPlanIsBlocked(t *testing.T) {
+func TestReadyFrontierOpenChildPlanIsBlocked(t *testing.T) {
 	// A plan with a ready child is itself blocked by the open child (not
-	// pickable); the ready frontier is the child. The plan's own effective_status
+	// pickable); the ready frontier is the child. The plan's own frontier
 	// reports blocked.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "plan body")
@@ -499,11 +499,11 @@ func TestReadyEffectiveStatusOpenChildPlanIsBlocked(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, cs, 1)
 	assert.Equal(t, a.ID, cs[0].ID, "the child is the frontier, not the plan")
-	assert.Equal(t, EffectiveStatusReady, cs[0].EffectiveStatus)
+	assert.Equal(t, FrontierReady, cs[0].Frontier)
 
 	got, err := GetThing(conn, plan.ID)
 	require.NoError(t, err)
-	assert.Equal(t, EffectiveStatusBlocked, got.EffectiveStatus, "plan with an open child is blocked")
+	assert.Equal(t, FrontierBlocked, got.Frontier, "plan with an open child is blocked")
 }
 
 func TestReadyObservedAloneDoesNotAppear(t *testing.T) {

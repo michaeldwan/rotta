@@ -38,7 +38,7 @@ aggressively, but never silently, never by age alone.
     records that shouldn't exist (test row, mistake, leaked secret) — tombstones the thing
     and its rows, syncs, no undo.
   - SWEEP ADDRESSED EVIDENCE. An observation whose addressers all land done usually
-    auto-closes to done on the addresser's close. The derived effective_status=addressed is
+    auto-closes to done on the addresser's close. The derived frontier=addressed is
     the backstop for the strays the auto-close can't reach — evidence with open child_of
     descendants, or resolved before the auto-close shipped. Cancel or close those with a
     message; don't let resolved evidence linger. And an open (non-terminal, non-canceled)

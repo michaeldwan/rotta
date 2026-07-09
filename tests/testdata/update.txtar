@@ -47,7 +47,7 @@ stdout '"status":"planned"'
 things update $A --body '{"title":"full again"}'
 stdout '"title":"full again"'
 stdout '"status":'
-stdout '"effective_status":'
+stdout '"frontier":'
 ! stdout '"body"'
 ! stdout '"created_at"'
 

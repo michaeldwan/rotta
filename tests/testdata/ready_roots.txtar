@@ -10,7 +10,7 @@
 #   │   └── B (ready) — pickable
 #   ├── DECISION (comment, done) — never appears
 #   ├── QUESTION (question, planned) — pickable (own work, no children)
-#   └── BLOCKED (planned, open blocks predecessor) — eff=blocked, NOT pickable
+#   └── BLOCKED (planned, open blocks predecessor) — frontier=blocked, NOT pickable
 # - BLOCKER (planned, ready) — pickable, sibling of PLAN
 #
 # Globally the frontier is: LIVE_GRAND, A, B, QUESTION, BLOCKER.
@@ -47,9 +47,9 @@ things-id BLOCKER new --body '{"title":"blocker","body":"upstream","status":"pla
 things-id BLOCKED new --body '{"title":"blocked","body":"downstream","status":"planned","outcome":"o","conditions":"verified"}'
 things link $BLOCKED $PLAN --body '{"type":"child_of"}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
-# Confirm the eff_status the header comment claims for BLOCKED.
-things show $BLOCKED --fields effective_status
-stdout '"effective_status":"blocked"'
+# Confirm the frontier the header comment claims for BLOCKED.
+things show $BLOCKED --fields frontier
+stdout '"frontier":"blocked"'
 
 # Globally the frontier is LIVE_GRAND, A, B, QUESTION, BLOCKER. Every parent with
 # an open child (PLAN, MID) is excluded, as are the done/blocked nodes.
@@ -81,9 +81,9 @@ stdout '"title":"blocker"'
 ! stdout '"title":"mid"'
 ! stdout '"title":"plan"'
 
-# The QUESTION row reports its own effective_status (ready).
-things ready $PLAN --fields id,title,effective_status
-stdout '"title":"open-q","effective_status":"ready"'
+# The QUESTION row reports its own frontier (ready).
+things ready $PLAN --fields id,title,frontier
+stdout '"title":"open-q","frontier":"ready"'
 
 # Answering the question (status=done) drops it from ready.
 things update $QUESTION --body '{"status":"done"}' --message 'answered'

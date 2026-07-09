@@ -12,3 +12,8 @@ stderr '"field":"status"'
 ! things list --filter '{"tags": ["foo"]}'
 stderr '"code":"invalid_json"'
 stderr 'unknown field'
+
+# Invalid frontier value: code=validation, field=frontier.
+! things list --filter '{"frontier": "bogus"}'
+stderr '"code":"validation"'
+stderr '"field":"frontier"'

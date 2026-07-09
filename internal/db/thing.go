@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,27 +17,29 @@ import (
 
 // Thing is a trackable work item.
 //
-// EffectiveStatus is a derived field exposing runtime reality without
+// Frontier is a derived field exposing runtime reality without
 // polluting canonical Status. Populated by show/list code paths via
-// attachEffectiveStatusBulk; empty (and omitted) otherwise.
+// attachFrontierBulk. FrontierReasons names the edge sources responsible
+// for a blocked Frontier; only the blocked case populates it.
 type Thing struct {
-	ID              string          `json:"id"`
-	Title           string          `json:"title"`
-	Body            string          `json:"body"`
-	Status          Status          `json:"status"`
-	EffectiveStatus EffectiveStatus `json:"effective_status,omitempty"`
-	Subtype         string          `json:"subtype,omitempty"`
-	Outcome         string          `json:"outcome,omitempty"`
-	Conditions      string          `json:"conditions,omitempty"`
-	Priority        int             `json:"priority"`
-	CreatedAt       string          `json:"created_at"`
-	UpdatedAt       string          `json:"updated_at"`
-	CreatedBy       string          `json:"created_by,omitempty"`
-	UpdatedBy       string          `json:"updated_by,omitempty"`
-	CreatedHost     string          `json:"created_host,omitempty"`
-	UpdatedHost     string          `json:"updated_host,omitempty"`
-	CreatedSession  string          `json:"created_session,omitempty"`
-	UpdatedSession  string          `json:"updated_session,omitempty"`
+	ID              string           `json:"id"`
+	Title           string           `json:"title"`
+	Body            string           `json:"body"`
+	Status          Status           `json:"status"`
+	Frontier        Frontier         `json:"frontier,omitempty"`
+	FrontierReasons []FrontierReason `json:"frontier_reasons,omitempty"`
+	Subtype         string           `json:"subtype,omitempty"`
+	Outcome         string           `json:"outcome,omitempty"`
+	Conditions      string           `json:"conditions,omitempty"`
+	Priority        int              `json:"priority"`
+	CreatedAt       string           `json:"created_at"`
+	UpdatedAt       string           `json:"updated_at"`
+	CreatedBy       string           `json:"created_by,omitempty"`
+	UpdatedBy       string           `json:"updated_by,omitempty"`
+	CreatedHost     string           `json:"created_host,omitempty"`
+	UpdatedHost     string           `json:"updated_host,omitempty"`
+	CreatedSession  string           `json:"created_session,omitempty"`
+	UpdatedSession  string           `json:"updated_session,omitempty"`
 	// CreatedIdentity/UpdatedIdentity are the composite glance render of the
 	// create/update identity twins — `actor@host · session` (no ` · session`
 	// suffix for a human write, where session is empty). Derived from the columns
@@ -160,6 +163,12 @@ type ListParams struct {
 	Subtype    []string            `json:"subtype,omitempty"`
 	Priority   *PriorityFilter     `json:"-"`
 	Properties map[string][]string `json:"properties,omitempty"`
+	// Frontier post-filters on the derived frontier value, applied after
+	// Status has already selected the underlying row set — it narrows WITHIN
+	// that result rather than widening it. Selecting a frontier value outside
+	// the default live-status prefilter (e.g. a mirrored terminal frontier)
+	// requires also widening Status. Empty means no frontier predicate.
+	Frontier []Frontier `json:"-"`
 	// Scope is the project boundary: any-of match against the things.scopes
 	// column (a thing matches if its scopes array contains any listed
 	// value). Empty means no project filter — the all-projects view.
@@ -430,12 +439,12 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		}
 		thing.Properties[k] = v
 	}
-	// Derive effective status onto the returned row so the mutation confirmation
-	// carries effective_status uniformly with update (which gets it via
+	// Derive frontier onto the returned row so the mutation confirmation
+	// carries frontier uniformly with update (which gets it via
 	// GetThing → hydrateThing). A freshly created thing has no incoming edges, so
 	// the empty-edge derivation reduces to: actionable → ready, otherwise mirror
 	// the status.
-	thing.EffectiveStatus = DeriveEffectiveStatusFromEdges(thing)
+	thing.Frontier, thing.FrontierReasons = DeriveFrontierFromEdges(thing)
 	return thing, nil
 }
 
@@ -517,6 +526,11 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 
 	for _, s := range p.Status {
 		if err := validateStatus(s); err != nil {
+			return nil, err
+		}
+	}
+	for _, f := range p.Frontier {
+		if err := validateFrontier(f); err != nil {
 			return nil, err
 		}
 	}
@@ -629,10 +643,27 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	if err := attachPropertiesBulk(conn, things); err != nil {
 		return nil, err
 	}
-	if err := attachEffectiveStatusBulk(conn, things); err != nil {
+	if err := attachFrontierBulk(conn, things); err != nil {
 		return nil, err
 	}
+	if len(p.Frontier) > 0 {
+		things = filterByFrontier(things, p.Frontier)
+	}
 	return things, nil
+}
+
+// filterByFrontier post-filters an already-derived thing set to those whose
+// Frontier is in wanted. This selects WITHIN whatever the status prefilter
+// already returned — it never widens that set, since frontier isn't part of
+// the SQL query itself.
+func filterByFrontier(things []Thing, wanted []Frontier) []Thing {
+	out := things[:0]
+	for _, t := range things {
+		if slices.Contains(wanted, t.Frontier) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // UpdateThing applies a partial update and returns the full thing after, plus the
@@ -835,7 +866,7 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	// thing to done, each evidence thing it addresses whose addresser set is now
 	// fully done is written done in this same transaction (addresses edge kept,
 	// provenance comment homed) — so the resolution is gone on every surface, not
-	// only where a caller reads effective_status. Gated on a real transition
+	// only where a caller reads frontier. Gated on a real transition
 	// (before ≠ done) so re-asserting done doesn't re-close; evidence whose
 	// addresser was already done (not landed by this update) stays the
 	// derived-`addressed` backstop's job, not this cascade's.
@@ -905,7 +936,7 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, erro
 		outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
 
 		// Capture the still-live edges up front, before anything is tombstoned, so
-		// the returned pre-deletion snapshot can carry effective_status uniformly
+		// the returned pre-deletion snapshot can carry frontier uniformly
 		// with new/update. GetEdges joins things_live on both endpoints, so it must
 		// run while the row is still live — after the tombstone UPDATE below the
 		// join would drop every incident edge. Loaded onto a throwaway probe so the
@@ -943,12 +974,12 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, erro
 			return err
 		}
 
-		// Derive the pre-deletion effective status from the edges captured above
+		// Derive the pre-deletion frontier from the edges captured above
 		// (status/outcome come from the just-scanned row), matching how
 		// update → hydrateThing populates it.
 		snap := thing
 		snap.Edges = probe.Edges
-		thing.EffectiveStatus = DeriveEffectiveStatusFromEdges(snap)
+		thing.Frontier, thing.FrontierReasons = DeriveFrontierFromEdges(snap)
 
 		// Tombstone the root's owned rows (properties, comments, incident edges).
 		// The root's incident-edge tombstone also removes each preserved boundary
@@ -1019,7 +1050,7 @@ func tombstoneThingRows(conn *sqlite.Conn, thingID string, nowMs int64, actor st
 	return tombstoneOwnedRows(conn, thingID, nowMs, actor)
 }
 
-// hydrateThing attaches properties, edges, and the derived effective status to
+// hydrateThing attaches properties, edges, and the derived frontier to
 // a freshly-scanned single Thing. It is the shared enrichment tail used by
 // GetThing and GetThingByPrefix so the two code paths cannot diverge.
 func hydrateThing(conn *sqlite.Conn, thing Thing) (Thing, error) {
@@ -1029,7 +1060,7 @@ func hydrateThing(conn *sqlite.Conn, thing Thing) (Thing, error) {
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
-	thing.EffectiveStatus = DeriveEffectiveStatusFromEdges(thing)
+	thing.Frontier, thing.FrontierReasons = DeriveFrontierFromEdges(thing)
 	return thing, nil
 }
 

@@ -3,22 +3,22 @@ env THINGS_HOST=workbench
 env AI_AGENT=
 env CLAUDECODE=
 
-# A planned thing with an outcome is pickable: effective_status `ready`, present
+# A planned thing with an outcome is pickable: frontier `ready`, present
 # in `things ready`.
 things-id A new --body '{"title":"task","body":"a body","status":"planned","outcome":"o","conditions":"verified"}'
 things show $A
-stdout '"effective_status":"ready"'
+stdout '"frontier":"ready"'
 things ready
 stdout '"title":"task"'
 
 # Pick it up: status=active. active is in-flight, not pickable. show and list
-# report effective_status `active`, and `things ready` no longer lists it.
+# report frontier `active`, and `things ready` no longer lists it.
 things update $A --body '{"status":"active"}'
 things show $A
-stdout '"effective_status":"active"'
+stdout '"frontier":"active"'
 things list --filter '{"status":["active"]}'
 stdout '"id":"'$A'"'
-stdout '"effective_status":"active"'
+stdout '"frontier":"active"'
 # The single-pane query carries the claimant identity by default: who last touched
 # the row, rendered actor@host (the actor who picked it up).
 stdout '"updated_identity":"test-actor@workbench"'

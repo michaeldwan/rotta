@@ -131,7 +131,7 @@ Status carries the progression (work only):
   to done when its last non-canceled addresser lands done (the addresses edge
   kept, the addresser's output reporting it under effects, relation
   resolved_evidence); the derived
-  `addressed` effective_status is the backstop for strays the auto-close can't
+  `addressed` frontier is the backstop for strays the auto-close can't
   reach. Stale evidence dies by manual cancel.
 
 Edges (source→target): child_of (decomposition; body inherits), contributes_to
@@ -141,7 +141,7 @@ Edges (source→target): child_of (decomposition; body inherits), contributes_to
   'addressed_by'), supersedes (true replacement), duplicate_of, relates_to
   (tangential — no context inheritance).
 
-effective_status (derived, on show/list/ready/tree):
+frontier (derived, on show/list/ready/tree):
   ready         — work, planned, has outcome, no unfinished blocks
                   predecessor, no open child, not a done-eligible container.
                   active is in-flight, not pickable: it mirrors to `active` and
@@ -156,7 +156,13 @@ effective_status (derived, on show/list/ready/tree):
   addressed     — evidence whose addressing work all landed done.
   else mirrors raw status (observed, submitted, done, canceled).
 
-things ready — the actionable frontier: every thing whose own effective_status
+frontier_reasons (derived, on show/list/ready/tree): a typed list explaining a
+  `blocked` frontier, naming the edge sources that caused it — [{type,
+  thing_id}, ...] where type is one of open_blocker (an unfinished blocks
+  predecessor), open_child (an open child_of child), open_addresser (an open
+  incoming addresses edge). Empty (and omitted) for every other frontier value.
+
+things ready — the actionable frontier: every thing whose own `frontier` field
   is 'ready'. No roll-up: a parent with an open child surfaces the children, and
   joins only once they land. Comments and answered questions never appear;
   unanswered questions do. 'unblocks' counts what each row would free if landed.
@@ -200,10 +206,15 @@ Multi-actor (the store is shared; concurrent sessions write it). Every write
 Querying:
   - list defaults to the live set {observed,planned,active,submitted}; pass an
     explicit "status" array to include terminal. Filter shape:
-    {"status":[...], "subtype":[...], "priority":[1,-1], "search":"text", "properties":{"area":"cli"}}.
+    {"status":[...], "frontier":[...], "subtype":[...], "priority":[1,-1], "search":"text", "properties":{"area":"cli"}}.
     subtype/priority are top-level filter keys; property values take a
     single value or any-of array. priority is membership ([1,-1]) or an inclusive
-    range object ({"min":1} or {"min":-1,"max":1}).
+    range object ({"min":1} or {"min":-1,"max":1}). status selects the authored
+    lifecycle value; frontier selects on the derived value (same vocabulary as
+    ready/show/tree) WITHIN whatever status already matched — it narrows, it
+    never widens the default live-status prefilter. So frontier=["ready"]
+    returns the ready set; reaching a frontier that mirrors a terminal status
+    (e.g. frontier=["done"]) also requires widening status to include it.
   - To find whether a thing about some topic exists, use the "search" filter —
     the canonical way to find a thing by text, not a `list | grep` pipe. It is a
     case-insensitive substring scan (OR across whitespace-separated terms) over a
@@ -216,7 +227,7 @@ Querying:
     named set: all (the full shape) or slim (the smallest confirmation shape —
     id,title,status for things, source_id,target_id,type for edges, id,thing_id,body for
     comments). list/ready/tree default to the working view
-    (id,title,status,effective_status,subtype,priority — plus ready's unblocks and list's
+    (id,title,status,frontier,subtype,priority — plus ready's unblocks and list's
     updated_identity), carried on every node including tree descendants; show defaults to
     all; the thing mutations (new/update/delete) default to the same working view (the
     full row is the deliberate --fields all ask), link/unlink/comment to a trimmed

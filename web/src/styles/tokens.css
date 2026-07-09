@@ -27,7 +27,7 @@
   --shadow: color-mix(in srgb, #000 60%, transparent);
 
   /* Status colors — keyed to internal/tui/styles.go statusByName.
-   * Raw statuses and the four derived effective_status values. */
+   * Raw statuses and the four derived frontier values. */
   --status-observed: #8a8a8a; /* dim — captured */
   --status-planned: var(--fg); /* default */
   --status-active: #5fd75f; /* xterm 10 — green */

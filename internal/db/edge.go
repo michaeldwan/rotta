@@ -86,8 +86,8 @@ const siblingOrderBy = `
 //
 // contributes_to is the grouping relationship: source contributes to target,
 // e.g. a task contributes to a milestone/release. The container's
-// effective_status rolls up from its contributors (see done_eligible in
-// effective_status.go); closing the container never closes contributors. Like
+// frontier rolls up from its contributors (see done_eligible in
+// frontier.go); closing the container never closes contributors. Like
 // addresses, it's a direct backlink — not cycle-checked, since the rollup never
 // walks transitively.
 var validEdgeTypes = []EdgeType{EdgeTypeChildOf, EdgeTypeContributesTo, EdgeTypeBlocks, EdgeTypeDuplicateOf, EdgeTypeSupersedes, EdgeTypeRelatesTo, EdgeTypeAddresses}
@@ -292,7 +292,7 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 
 // GetChildren returns things with `child_of` edge → parentID, ordered by the
 // priority column descending (higher = more important), then by created_at.
-// Properties and edges are attached, so callers can derive effective_status
+// Properties and edges are attached, so callers can derive frontier
 // from the loaded edges without another query.
 func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	var things []Thing

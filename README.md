@@ -55,7 +55,7 @@ ambiguous spec, or a condition only a human can sign off (taste, approval).
 
 ```console
 $ things ready 01ktya2nqm0
-{"id":"01ktya2nrb","title":"Schema + migration","effective_status":"ready","unblocks":1}
+{"id":"01ktya2nrb","title":"Schema + migration","frontier":"ready","unblocks":1}
 
 $ things update 01ktya2nrb --body '{"status":"active"}'      # claim it
 # ...does the work, then a separate session walks the conditions...
@@ -87,8 +87,8 @@ context comments get drained into their durable home. Then it's back to planning
 
 ```console
 $ things ready
-{"id":"01ks1279vh","title":"tree --depth panics on a cyclic relates_to edge","effective_status":"ready","unblocks":0}
-{"id":"01ktw805my","title":"canceling a parent strands live children silently","effective_status":"ready","unblocks":0}
+{"id":"01ks1279vh","title":"tree --depth panics on a cyclic relates_to edge","frontier":"ready","unblocks":0}
+{"id":"01ktw805my","title":"canceling a parent strands live children silently","frontier":"ready","unblocks":0}
 ```
 
 That's the whole cycle. Plan, do, triage — and the agent stays inside it without

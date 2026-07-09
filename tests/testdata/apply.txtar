@@ -11,14 +11,14 @@ stdout '"title":"add jwt lib"'
 stdout '"type":"child_of"'
 stdout '"type":"blocks"'
 # Default (omitted --fields) projects each op to its result type's working view,
-# matching the singular mutations: thing ops carry effective_status, edge ops
+# matching the singular mutations: thing ops carry frontier, edge ops
 # carry the trimmed edge default. The final update result reflects the committed
 # state (status active) and rides the working view — no full-row body/outcome.
-stdout '"status":"active","effective_status":"active"'
+stdout '"status":"active","frontier":"active"'
 # subtype rides the working view too — the plan op declared subtype:plan, and its
 # new-op result line carries it (proving subtype is in the default projection, not
 # just the full row).
-stdout '"title":"plan: auth","status":"observed","effective_status":"observed","subtype":"plan"'
+stdout '"title":"plan: auth","status":"observed","frontier":"observed","subtype":"plan"'
 ! stdout '"outcome":"auth shipped"'
 ! stdout '"body":'
 # Edge op results carry the trimmed edge default (updated_at/updated_by), not the
@@ -162,13 +162,13 @@ things list --filter '{"search":"ephemeral"}'
 
 # --- The DEFAULT (omitted --fields) projects each op to its result type's
 # working view across a mixed batch: the thing working view on both new lines
-# (carrying effective_status), the trimmed edge default on the link line. The
+# (carrying frontier), the trimmed edge default on the link line. The
 # anchored exact-match proves the default is per-type, matching the singular
 # mutations, not a full-row dump. ---
 stdin fields_mixed.json
 exec $THINGS_BIN apply --body=@-
-stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan","status":"observed","effective_status":"observed","priority":0\}$'
-stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected child","status":"observed","effective_status":"observed","priority":0\}$'
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan","status":"observed","frontier":"observed","priority":0\}$'
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected child","status":"observed","frontier":"observed","priority":0\}$'
 stdout '(?m)^\{"source_id":"[0-9a-z]+","target_id":"[0-9a-z]+","type":"child_of","updated_at":"[^"]+","updated_by":"test-actor"\}$'
 
 # --- --fields all restores the FULL row for thing ops (body, created_at) and the

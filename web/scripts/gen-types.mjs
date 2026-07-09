@@ -1,6 +1,6 @@
 // Generates src/types.gen.ts from `things schema`, so the frontend's Thing type
 // and the Go output shape share one contract source. We pull the `show` command's
-// OUTPUT schema (the full thing shape: every column, edges, effective_status) and
+// OUTPUT schema (the full thing shape: every column, edges, frontier) and
 // compile it to TypeScript. TreeNode/Forest — the {thing, children} wrapper the
 // /api/forest endpoint returns (view.ForestNode) — and StatusConflict
 // are hand-written below because they are HTTP-envelope shapes, not `things schema`

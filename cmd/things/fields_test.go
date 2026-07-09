@@ -48,10 +48,10 @@ func TestNamedFieldSetsExpand(t *testing.T) {
 }
 
 // The reshaped working view: list/ready/tree default to
-// id,title,status,effective_status,subtype,priority plus each command's
+// id,title,status,frontier,subtype,priority plus each command's
 // synthetic column, with type and properties.area dropped.
 func TestWorkingViewDefaults(t *testing.T) {
-	base := []string{"id", "title", "status", "effective_status", "subtype", "priority"}
+	base := []string{"id", "title", "status", "frontier", "subtype", "priority"}
 	tests := []struct {
 		name string
 		sets projectionSets
@@ -150,7 +150,7 @@ func TestResolveApplySelectors(t *testing.T) {
 	t.Run("empty defaults to the working view per result type", func(t *testing.T) {
 		sels, err := resolveApplySelectors("")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"id", "title", "status", "effective_status", "subtype", "priority", "effects"}, paths(sels.thing))
+		assert.Equal(t, []string{"id", "title", "status", "frontier", "subtype", "priority", "effects"}, paths(sels.thing))
 		assert.Equal(t, []string{"source_id", "target_id", "type", "updated_at", "updated_by", "effects"}, paths(sels.edge))
 	})
 
@@ -261,16 +261,16 @@ func TestEffectsSelectorScope(t *testing.T) {
 	}
 }
 
-// view.Subtree derives effective_status onto every node, and the default working
-// view carries it, so renderTree must show each node's own effective_status —
+// view.Subtree derives frontier onto every node, and the default working
+// view carries it, so renderTree must show each node's own frontier —
 // root and descendant alike. A blocked child proves the descendant keeps its own
 // derived value (not the root's, and not stripped): the working-view default
-// projects effective_status onto every node.
-func TestRenderTreeKeepsEffectiveStatusOnDescendants(t *testing.T) {
+// projects frontier onto every node.
+func TestRenderTreeKeepsFrontierOnDescendants(t *testing.T) {
 	root := &view.ForestNode{
-		Thing: db.Thing{ID: "root", Title: "root", EffectiveStatus: db.EffectiveStatusReady},
+		Thing: db.Thing{ID: "root", Title: "root", Frontier: db.FrontierReady},
 		Children: []*view.ForestNode{
-			{Thing: db.Thing{ID: "child", Title: "child", EffectiveStatus: db.EffectiveStatusBlocked}},
+			{Thing: db.Thing{ID: "child", Title: "child", Frontier: db.FrontierBlocked}},
 		},
 	}
 
@@ -280,11 +280,11 @@ func TestRenderTreeKeepsEffectiveStatusOnDescendants(t *testing.T) {
 	node, err := renderTree(root, sel)
 	require.NoError(t, err)
 
-	assert.Equal(t, string(db.EffectiveStatusReady), node["effective_status"], "root shows its own effective_status")
+	assert.Equal(t, string(db.FrontierReady), node["frontier"], "root shows its own frontier")
 	children, ok := node["children"].([]map[string]any)
 	require.True(t, ok, "children is the rendered subtree")
 	require.Len(t, children, 1)
-	assert.Equal(t, string(db.EffectiveStatusBlocked), children[0]["effective_status"], "a blocked descendant carries its own effective_status")
+	assert.Equal(t, string(db.FrontierBlocked), children[0]["frontier"], "a blocked descendant carries its own frontier")
 }
 
 // thingAllowed (this package's --fields selectable set) and the published
