@@ -7,12 +7,12 @@ env CLAUDECODE=
 
 # Both fields are accepted at create and echoed back (--fields all to see the
 # prose columns, which the working-view default projects away).
-things new --fields all --body '{"title":"t","type":"work","outcome":"tests pass","conditions":"no regressions"}'
+things new --fields all --body '{"title":"t","outcome":"tests pass","conditions":"no regressions"}'
 stdout '"outcome":"tests pass"'
 stdout '"conditions":"no regressions"'
 
 # Capture an ID for show / update / list round-trips.
-things-id T new --body '{"title":"t2","type":"work","outcome":"tests pass","conditions":"no regressions"}'
+things-id T new --body '{"title":"t2","outcome":"tests pass","conditions":"no regressions"}'
 
 # show round-trips both fields (show defaults to --fields all).
 things show $T
@@ -30,7 +30,7 @@ stdout '"outcome":"shipped"'
 stdout '"conditions":"review approved"'
 
 # A thing created without them omits both fields (stored NULL, not "").
-things-id BARE new --body '{"title":"bare","type":"work"}'
+things-id BARE new --body '{"title":"bare"}'
 things show $BARE
 ! stdout '"outcome"'
 ! stdout '"conditions"'
@@ -41,15 +41,15 @@ things show $T
 ! stdout '"outcome"'
 
 # outcome via properties is rejected — it is a column, not a property.
-! things new --body '{"title":"x","type":"work","properties":{"outcome":"sneaky"}}'
+! things new --body '{"title":"x","properties":{"outcome":"sneaky"}}'
 stdout '"field":"properties.outcome"'
 stdout 'outcome is a column, not a property; supply it as a top-level field'
 
 # conditions via properties is likewise rejected.
-! things new --body '{"title":"x","type":"work","properties":{"conditions":"sneaky"}}'
+! things new --body '{"title":"x","properties":{"conditions":"sneaky"}}'
 stdout '"field":"properties.conditions"'
 stdout 'conditions is a column, not a property; supply it as a top-level field'
 
 # Unknown keys are still rejected (regression guard on strict decode).
-! things new --body '{"title":"x","type":"work","outcom":"typo"}'
+! things new --body '{"title":"x","outcom":"typo"}'
 stdout 'outcom'

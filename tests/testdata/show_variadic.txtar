@@ -3,26 +3,26 @@ env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-things-id A new --body '{"title":"alpha","type":"work"}'
-things-id B new --body '{"title":"bravo","type":"work"}'
-things-id C new --body '{"title":"charlie","type":"work"}'
+things-id A new --body '{"title":"alpha"}'
+things-id B new --body '{"title":"bravo"}'
+things-id C new --body '{"title":"charlie"}'
 
 # Three ids → three NDJSON lines in input order (A, B, C).
 things show $A $B $C
 stdout '"title":"alpha".*\n.*"title":"bravo".*\n.*"title":"charlie"'
-stdout -count=3 '"type":"work"'
+! stdout '"type":'
 
 # Single id: still one compact line, unchanged shape.
 things show $A
 stdout '"title":"alpha"'
-stdout -count=1 '"type":"work"'
+! stdout '"type":'
 
 # Single-id byte-identity: with a stable field projection, the whole object is
 # anchored start-to-end on exactly one line (same encoder + trailing newline as
 # the pre-variadic json.NewEncoder path), so an encoder regression — pretty-
 # printing, field reorder, missing/extra newline — would fail here.
-things show $A --fields id,title,type,priority
-stdout '^\{"id":"'$A'","title":"alpha","type":"work","priority":0\}\n\z'
+things show $A --fields id,title,priority
+stdout '^\{"id":"'$A'","title":"alpha","priority":0\}\n\z'
 stdout -count=1 '"id":'
 
 # Zero ids: the arg is required (like tree), so a bare `things show` is a usage

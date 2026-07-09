@@ -11,6 +11,42 @@ import (
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
+func TestValidateAllowsPropertiesKindAndScope(t *testing.T) {
+	t.Parallel()
+
+	for _, row := range []struct {
+		name  string
+		cmd   string
+		input any
+	}{
+		{
+			name:  "new properties kind",
+			cmd:   "new",
+			input: map[string]any{"title": "x", "properties": map[string]any{"kind": "question"}},
+		},
+		{
+			name:  "new properties scope",
+			cmd:   "new",
+			input: map[string]any{"title": "x", "properties": map[string]any{"scope": "inbox"}},
+		},
+		{
+			name:  "update properties kind",
+			cmd:   "update",
+			input: map[string]any{"properties": map[string]any{"kind": "question"}},
+		},
+		{
+			name:  "update properties scope",
+			cmd:   "update",
+			input: map[string]any{"properties": map[string]any{"scope": "inbox"}},
+		},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, schema.Validate(row.cmd, row.input))
+		})
+	}
+}
+
 func TestValidateInputErrorMatrix(t *testing.T) {
 	t.Parallel()
 
@@ -40,23 +76,22 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 		{
 			name:    "new control character title",
 			cmd:     "new",
-			input:   map[string]any{"title": "hello\tworld", "type": "work"},
+			input:   map[string]any{"title": "hello\tworld"},
 			field:   "title",
 			code:    "validation",
 			message: "must not contain a control character",
 		},
 		{
-			name:    "new invalid type frob",
-			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "frob"},
-			field:   "type",
-			code:    "validation",
-			message: "value must be 'work'",
+			name:  "new unknown type key",
+			cmd:   "new",
+			input: map[string]any{"title": "x", "type": "work"},
+			field: "type",
+			code:  "validation",
 		},
 		{
 			name:    "new subtype whitespace-only",
 			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "work", "subtype": "   "},
+			input:   map[string]any{"title": "x", "subtype": "   "},
 			field:   "subtype",
 			code:    "validation",
 			message: "must not be blank",
@@ -64,7 +99,7 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 		{
 			name:    "new subtype control character",
 			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "work", "subtype": "bad\tsub"},
+			input:   map[string]any{"title": "x", "subtype": "bad\tsub"},
 			field:   "subtype",
 			code:    "validation",
 			message: "must not contain a control character",
@@ -72,49 +107,9 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 		{
 			name:  "new invalid status",
 			cmd:   "new",
-			input: map[string]any{"title": "x", "status": "bogus", "type": "work"},
+			input: map[string]any{"title": "x", "status": "bogus"},
 			field: "status",
 			code:  "validation",
-		},
-		{
-			name:    "new removed issue type",
-			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "issue"},
-			field:   "type",
-			code:    "validation",
-			message: "type \"issue\" was removed in the type collapse; use work (subtype \"issue\") (valid types: work)",
-		},
-		{
-			name:    "new removed plan type",
-			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "plan"},
-			field:   "type",
-			code:    "validation",
-			message: "type \"plan\" was removed in the type collapse; use work (subtype \"plan\") (valid types: work)",
-		},
-		{
-			name:    "new removed task type",
-			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "task"},
-			field:   "type",
-			code:    "validation",
-			message: "type \"task\" was removed in the type collapse; use work (valid types: work)",
-		},
-		{
-			name:    "new removed note type",
-			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "note"},
-			field:   "type",
-			code:    "validation",
-			message: "type \"note\" was removed in the type collapse; use work (subtype \"question\") or a comment (valid types: work)",
-		},
-		{
-			name:    "new removed comment type",
-			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "comment"},
-			field:   "type",
-			code:    "validation",
-			message: "comment is no longer a thing type; use `things comment` to capture a note (must be work)",
 		},
 		{
 			name:  "new invalid priority",
@@ -132,14 +127,6 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 			message: "status is a column, not a property; supply it as a top-level field",
 		},
 		{
-			name:    "new reserved property scope alias",
-			cmd:     "new",
-			input:   map[string]any{"title": "x", "properties": map[string]any{"scope": "inbox"}},
-			field:   "properties.scope",
-			code:    "validation",
-			message: "scope is the former name of scopes; supply it as the top-level scopes field",
-		},
-		{
 			// db.CreateParams has no omitempty on Outcome/Conditions (see the
 			// struct's doc comment), so a zero-value struct marshals them as
 			// explicit "" rather than omitting the keys — this hits the
@@ -147,7 +134,7 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 			// (Required) branch the map-input rows below exercise.
 			name:    "new declaration missing outcome and conditions",
 			cmd:     "new",
-			input:   db.CreateParams{Title: "x", Type: db.ThingTypeWork, Status: db.StatusPlanned},
+			input:   db.CreateParams{Title: "x", Status: db.StatusPlanned},
 			field:   "conditions,outcome",
 			code:    "validation",
 			message: `must not be blank; required to enter status "planned"`,
@@ -155,7 +142,7 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 		{
 			name:    "new declaration missing conditions",
 			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "work", "status": "planned", "outcome": "ship it"},
+			input:   map[string]any{"title": "x", "status": "planned", "outcome": "ship it"},
 			field:   "conditions",
 			code:    "validation",
 			message: `required to enter status "planned"`,
@@ -163,7 +150,7 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 		{
 			name:    "new declaration missing outcome",
 			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "work", "status": "planned", "conditions": "merged"},
+			input:   map[string]any{"title": "x", "status": "planned", "conditions": "merged"},
 			field:   "outcome",
 			code:    "validation",
 			message: `required to enter status "planned"`,
@@ -171,7 +158,7 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 		{
 			name:    "new declaration blank conditions",
 			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "work", "status": "planned", "outcome": "ship it", "conditions": "   "},
+			input:   map[string]any{"title": "x", "status": "planned", "outcome": "ship it", "conditions": "   "},
 			field:   "conditions",
 			code:    "validation",
 			message: `must not be blank; required to enter status "planned"`,
@@ -179,7 +166,7 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 		{
 			name:    "new terminal missing message",
 			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "work", "status": "done"},
+			input:   map[string]any{"title": "x", "status": "done"},
 			field:   "message",
 			code:    "validation",
 			message: `required for terminal status "done"`,
@@ -187,7 +174,7 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 		{
 			name:    "new terminal blank message",
 			cmd:     "new",
-			input:   map[string]any{"title": "x", "type": "work", "status": "done", "message": "   "},
+			input:   map[string]any{"title": "x", "status": "done", "message": "   "},
 			field:   "message",
 			code:    "validation",
 			message: `must not be blank; required for terminal status "done"`,
@@ -232,12 +219,11 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 			code:  "validation",
 		},
 		{
-			name:    "update removed issue type",
-			cmd:     "update",
-			input:   map[string]any{"type": "issue"},
-			field:   "type",
-			code:    "validation",
-			message: "type \"issue\" was removed in the type collapse; use work (subtype \"issue\") (valid types: work)",
+			name:  "update unknown type key",
+			cmd:   "update",
+			input: map[string]any{"type": "work"},
+			field: "type",
+			code:  "validation",
 		},
 		{
 			name:  "update invalid priority",
@@ -260,20 +246,6 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 			field:   "properties.status",
 			code:    "validation",
 			message: "status is a column, not a property; supply it as a top-level field",
-		},
-		{
-			name:  "update reserved property kind",
-			cmd:   "update",
-			input: map[string]any{"properties": map[string]any{"kind": "question"}},
-			field: "properties.kind",
-			code:  "validation",
-		},
-		{
-			name:  "update reserved property type",
-			cmd:   "update",
-			input: map[string]any{"properties": map[string]any{"type": "work"}},
-			field: "properties.type",
-			code:  "validation",
 		},
 		{
 			name:  "link missing type",

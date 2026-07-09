@@ -14,7 +14,7 @@ import (
 	"github.com/michaeldwan/things/internal/provenance"
 )
 
-// Thing is a task, note, or other trackable item.
+// Thing is a trackable work item.
 //
 // EffectiveStatus is a derived field exposing runtime reality without
 // polluting canonical Status. Populated by show/list code paths via
@@ -25,7 +25,6 @@ type Thing struct {
 	Body            string          `json:"body"`
 	Status          Status          `json:"status"`
 	EffectiveStatus EffectiveStatus `json:"effective_status,omitempty"`
-	Type            ThingType       `json:"type"`
 	Subtype         string          `json:"subtype,omitempty"`
 	Outcome         string          `json:"outcome,omitempty"`
 	Conditions      string          `json:"conditions,omitempty"`
@@ -74,17 +73,9 @@ func FormatIdentity(actor, host, session string) string {
 }
 
 type CreateParams struct {
-	Title string     `json:"title"`
-	Body  ProseField `json:"body"`
-	// Status and Type carry omitempty even though the wire decode treats an
-	// absent key and an explicit zero value identically (both default: status
-	// to observed in createThing, type to work in CreateThing) — schema.Validate
-	// re-marshals a decoded CreateParams to check it against the compiled
-	// schema, and without omitempty the zero value round-trips as an explicit
-	// "" that the enum schema (a strict string enum, no "" member) would then
-	// reject even when the caller never supplied the field.
+	Title      string     `json:"title"`
+	Body       ProseField `json:"body"`
 	Status     Status     `json:"status,omitempty"`
-	Type       ThingType  `json:"type,omitempty"`
 	Subtype    string     `json:"subtype,omitempty"`
 	Outcome    ProseField `json:"outcome"`
 	Conditions ProseField `json:"conditions"`
@@ -94,11 +85,10 @@ type CreateParams struct {
 	// internal/db/schema_extend.go).
 	Priority *int `json:"priority,omitempty"`
 	// Scopes is the caller-supplied typed-scope write path onto the things.scopes
-	// column — the replacement for the old properties.scope. Bare values are
-	// classified by the shared classifier; already-typed kind:value ids are kept.
+	// column. Bare values are classified by the shared classifier;
+	// already-typed kind:value ids are kept.
 	// When non-empty it wins over provenance: stampProvenanceScope only fills the
-	// resolved project when the caller left this empty. The singular `scope`
-	// property key is rejected (propertyKeyAliases) so callers reach for this.
+	// resolved project when the caller left this empty.
 	Scopes     []string                   `json:"scopes,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message is required by the schema when Status is terminal. It is not stored
@@ -109,9 +99,9 @@ type CreateParams struct {
 
 // JSONSchemaExtend applies the property-level constraints reflection alone
 // can't express (ApplyCreateConstraints) and the two create-path gates
-// (CreatePathGates): title is the only required field — status, type,
-// outcome/conditions all default or are conditionally required via the gate,
-// not unconditionally.
+// (CreatePathGates): title is the only required field — status and
+// outcome/conditions default or are conditionally required via the gate, not
+// unconditionally.
 func (CreateParams) JSONSchemaExtend(s *jsonschema.Schema) {
 	ApplyCreateConstraints(s)
 	s.Required = []string{"title"}
@@ -120,8 +110,7 @@ func (CreateParams) JSONSchemaExtend(s *jsonschema.Schema) {
 
 // UpdateParams: nil fields are not changed. Properties are merged; a JSON null
 // value deletes that key. Subtype is a pointer so callers can distinguish
-// "leave unchanged" (nil) from "explicitly set" — including an explicit "" set,
-// which is rejected when the row's type requires a subtype.
+// "leave unchanged" (nil) from "explicitly set" — including an explicit "" set.
 type UpdateParams struct {
 	// Every field carries omitempty: a nil pointer is "leave unchanged", and
 	// without omitempty it would marshal as an explicit JSON null —
@@ -132,7 +121,6 @@ type UpdateParams struct {
 	Title      *string     `json:"title,omitempty"`
 	Body       *ProseField `json:"body,omitempty"`
 	Status     *Status     `json:"status,omitempty"`
-	Type       *ThingType  `json:"type,omitempty"`
 	Subtype    *string     `json:"subtype,omitempty"`
 	Outcome    *ProseField `json:"outcome,omitempty"`
 	Conditions *ProseField `json:"conditions,omitempty"`
@@ -164,12 +152,11 @@ func (UpdateParams) JSONSchemaExtend(s *jsonschema.Schema) {
 	s.Required = nil
 }
 
-// ListParams: Type and Subtype route to dedicated columns. Properties filter
-// supports single or multi-value matching; each key maps to one or more
-// acceptable JSON literals (any-of / OR).
+// ListParams: Subtype routes to a dedicated column. Properties filter supports
+// single or multi-value matching; each key maps to one or more acceptable JSON
+// literals (any-of / OR).
 type ListParams struct {
 	Status     []Status            `json:"status"`
-	Type       []ThingType         `json:"type,omitempty"`
 	Subtype    []string            `json:"subtype,omitempty"`
 	Priority   *PriorityFilter     `json:"-"`
 	Properties map[string][]string `json:"properties,omitempty"`
@@ -229,11 +216,11 @@ func inClause[T any](col string, vals []T) (string, []any) {
 	return col + " IN (" + ph[:len(ph)-2] + ")", args
 }
 
-const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session, scopes"
+const thingColumns = "id, title, body, status, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session, scopes"
 
 // thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
 // things as `t`. Keep in lockstep with thingColumns and scanThing.
-const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.outcome, t.conditions, t.priority, t.created_by, t.created_host, t.updated_host, t.created_session, t.updated_session, t.scopes"
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.subtype, t.created_at, t.updated_at, t.updated_by, t.outcome, t.conditions, t.priority, t.created_by, t.created_host, t.updated_host, t.created_session, t.updated_session, t.scopes"
 
 // ColumnKeys returns the names of the things columns, derived from thingColumns
 // so it can't drift. A properties-bag key matching one of these would silently
@@ -243,35 +230,34 @@ func ColumnKeys() []string { return strings.Split(thingColumns, ", ") }
 
 func scanThing(stmt *sqlite.Stmt) Thing {
 	subtype := ""
-	if stmt.ColumnType(5) != sqlite.TypeNull {
-		subtype = stmt.ColumnText(5)
+	if stmt.ColumnType(4) != sqlite.TypeNull {
+		subtype = stmt.ColumnText(4)
 	}
 	outcome := ""
-	if stmt.ColumnType(9) != sqlite.TypeNull {
-		outcome = stmt.ColumnText(9)
+	if stmt.ColumnType(8) != sqlite.TypeNull {
+		outcome = stmt.ColumnText(8)
 	}
 	conditions := ""
-	if stmt.ColumnType(10) != sqlite.TypeNull {
-		conditions = stmt.ColumnText(10)
+	if stmt.ColumnType(9) != sqlite.TypeNull {
+		conditions = stmt.ColumnText(9)
 	}
 	t := Thing{
 		ID:             stmt.ColumnText(0),
 		Title:          stmt.ColumnText(1),
 		Body:           stmt.ColumnText(2),
 		Status:         Status(stmt.ColumnText(3)),
-		Type:           ThingType(stmt.ColumnText(4)),
 		Subtype:        subtype,
 		Outcome:        outcome,
 		Conditions:     conditions,
-		Priority:       int(stmt.ColumnInt64(11)),
-		CreatedAt:      FormatMS(stmt.ColumnInt64(6)),
-		UpdatedAt:      FormatMS(stmt.ColumnInt64(7)),
-		UpdatedBy:      stmt.ColumnText(8),
-		CreatedBy:      stmt.ColumnText(12),
-		CreatedHost:    stmt.ColumnText(13),
-		UpdatedHost:    stmt.ColumnText(14),
-		CreatedSession: stmt.ColumnText(15),
-		UpdatedSession: stmt.ColumnText(16),
+		Priority:       int(stmt.ColumnInt64(10)),
+		CreatedAt:      FormatMS(stmt.ColumnInt64(5)),
+		UpdatedAt:      FormatMS(stmt.ColumnInt64(6)),
+		UpdatedBy:      stmt.ColumnText(7),
+		CreatedBy:      stmt.ColumnText(11),
+		CreatedHost:    stmt.ColumnText(12),
+		UpdatedHost:    stmt.ColumnText(13),
+		CreatedSession: stmt.ColumnText(14),
+		UpdatedSession: stmt.ColumnText(15),
 	}
 	t.CreatedIdentity = FormatIdentity(t.CreatedBy, t.CreatedHost, t.CreatedSession)
 	t.UpdatedIdentity = FormatIdentity(t.UpdatedBy, t.UpdatedHost, t.UpdatedSession)
@@ -283,7 +269,7 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 	// degrading to nil would drop the thing out of every scope filter, so fail
 	// loudly instead — scanThing has no error return, and a corrupt column is
 	// not recoverable here.
-	if raw := stmt.ColumnText(17); raw != "" {
+	if raw := stmt.ColumnText(16); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &t.Scopes); err != nil {
 			panic(fmt.Sprintf("scanThing: malformed things.scopes for %s: %v", t.ID, err))
 		}
@@ -317,14 +303,9 @@ func ParseMS(s string) (int64, error) {
 }
 
 // CreateThing inserts a new work thing — the surface behind `things new` and
-// apply's `new` op. Type is optional and defaults to work, the only type a
-// things row can carry; a comment is captured with `things comment` (see
+// apply's `new` op. A comment is captured with `things comment` (see
 // CreateComment), never typed into `new`. Status defaults to "observed".
-// Supplying type inside properties is rejected — the top-level field is canonical.
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
-	if p.Type == "" {
-		p.Type = ThingTypeWork
-	}
 	return createThing(conn, p)
 }
 
@@ -371,7 +352,6 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		Title:          p.Title,
 		Body:           p.Body.Literal(),
 		Status:         status,
-		Type:           p.Type,
 		CreatedAt:      FormatMS(nowMs),
 		UpdatedAt:      FormatMS(nowMs),
 		CreatedBy:      actor,
@@ -410,8 +390,8 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, outcomeArg, conditionsArg, priority, actor, host, host, session, session, string(scopesJSON),
+			"INSERT INTO things (id, title, body, status, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, subtypeArg, nowMs, nowMs, actor, outcomeArg, conditionsArg, priority, actor, host, host, session, session, string(scopesJSON),
 		); err != nil {
 			return err
 		}
@@ -565,7 +545,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		}
 	}
 	statusPlaceholders := make([]string, len(p.Status))
-	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties) + len(p.Scope) + searchTermArgs*len(searchTerms) + len(idPrefixTerms)
+	argCap := len(p.Status) + len(p.Subtype) + len(p.Properties) + len(p.Scope) + searchTermArgs*len(searchTerms) + len(idPrefixTerms)
 	for _, vals := range p.Properties {
 		argCap += len(vals)
 	}
@@ -579,11 +559,6 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	q.WriteString("SELECT " + thingColumns + " FROM things_live WHERE status IN (")
 	q.WriteString(strings.Join(statusPlaceholders, ", "))
 	q.WriteString(")")
-	if clause, cArgs := inClause("type", p.Type); clause != "" {
-		q.WriteString(" AND ")
-		q.WriteString(clause)
-		args = append(args, cArgs...)
-	}
 	if clause, cArgs := inClause("subtype", p.Subtype); clause != "" {
 		q.WriteString(" AND ")
 		q.WriteString(clause)
@@ -694,7 +669,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, ClosureOutcome, error) {
 	thingID := before.ID
 	var outcome ClosureOutcome
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Outcome == nil && p.Conditions == nil && p.Priority == nil && p.Properties == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Subtype == nil && p.Outcome == nil && p.Conditions == nil && p.Priority == nil && p.Properties == nil {
 		return Thing{}, outcome, &EmptyUpdateError{}
 	}
 
@@ -773,10 +748,6 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	if p.Status != nil {
 		sets = append(sets, "status = ?")
 		args = append(args, *p.Status)
-	}
-	if p.Type != nil {
-		sets = append(sets, "type = ?")
-		args = append(args, *p.Type)
 	}
 	if p.Subtype != nil {
 		sets = append(sets, "subtype = ?")

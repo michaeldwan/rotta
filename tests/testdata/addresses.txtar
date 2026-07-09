@@ -3,8 +3,8 @@ env AI_AGENT=
 env CLAUDECODE=
 
 # Realistic flow: an issue captures the motivation; a plan addresses it.
-things-id ISSUE new --body '{"title":"login fails on safari","type":"work"}'
-things-id PLAN new --body '{"title":"plan: rework auth","type":"work"}'
+things-id ISSUE new --body '{"title":"login fails on safari"}'
+things-id PLAN new --body '{"title":"plan: rework auth"}'
 
 things link $PLAN $ISSUE --body '{"type":"addresses"}'
 stdout '"type":"addresses"'
@@ -20,7 +20,7 @@ stdout '"incoming":\{"addressed_by":\['
 ! stdout '"incoming":\{"addresses"'
 
 # submitted is the acceptance step between active and done.
-things-id T new --body '{"title":"t","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id T new --body '{"title":"t","status":"planned","outcome":"o","conditions":"verified"}'
 things update $T --body '{"status":"active"}'
 things update $T --body '{"status":"submitted"}'
 stdout '"status":"submitted"'
@@ -28,7 +28,7 @@ things update $T --body '{"status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
 # Create directly at submitted also works (outcome required past observed).
-things new --body '{"title":"v","type":"work","status":"submitted","outcome":"o","conditions":"verified"}'
+things new --body '{"title":"v","status":"submitted","outcome":"o","conditions":"verified"}'
 stdout '"status":"submitted"'
 
 # Unlink removes the addresses edge.

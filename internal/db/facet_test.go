@@ -90,7 +90,7 @@ func TestDeclareFacetRequiresKey(t *testing.T) {
 func TestUndeclareFacetPreservesPropertyValues(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Title: "T", Type: "work"})
+	thing, err := CreateThing(conn, CreateParams{Title: "T"})
 	require.NoError(t, err)
 	require.NoError(t, SetProperty(conn, thing.ID, "area", json.RawMessage(`"sync"`)))
 

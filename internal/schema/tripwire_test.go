@@ -18,9 +18,9 @@ import (
 // parity tests this package used to carry (retired alongside it, now that
 // validation is schema-first and output is struct-reflected): one tripwire
 // per Go type that hand-authors a JSONSchema() or JSONSchemaExtend() hook (db.Status,
-// db.ThingType, db.EdgeType, db.EffectiveStatus, db.ProseField, db.Effect,
-// db.CreateParams, db.UpdateParams, db.Thing, and the internal/opline wire
-// types), asserting the hook's schema and the type's real marshaled output
+// db.EdgeType, db.EffectiveStatus, db.ProseField, db.Effect, db.CreateParams,
+// db.UpdateParams, db.Thing, and the internal/opline wire types), asserting the
+// hook's schema and the type's real marshaled output
 // agree. A hook silently drifting from what reflection alone would produce —
 // the class of bug the parity tests used to catch structurally — fails one of
 // these instead.
@@ -72,7 +72,7 @@ func validates(t *testing.T, sch *jsonschemav6.Schema, v any) bool {
 	return sch.Validate(inst) == nil
 }
 
-// --- enum types: Status, ThingType, EdgeType, EffectiveStatus -------------
+// --- enum types: Status, EdgeType, EffectiveStatus ------------------------
 
 func TestStatusJSONSchemaAgreesWithAccessor(t *testing.T) {
 	sch := compileType(t, "https://things.dev/schema/tripwire/status.json", db.Status(""))
@@ -80,14 +80,6 @@ func TestStatusJSONSchemaAgreesWithAccessor(t *testing.T) {
 		assert.True(t, validates(t, sch, s), "Status(%q) should validate against Status.JSONSchema()", s)
 	}
 	assert.False(t, validates(t, sch, db.Status("bogus")), "an unknown status must be rejected")
-}
-
-func TestThingTypeJSONSchemaAgreesWithAccessor(t *testing.T) {
-	sch := compileType(t, "https://things.dev/schema/tripwire/thing_type.json", db.ThingType(""))
-	for _, v := range db.ValidThingTypes() {
-		assert.True(t, validates(t, sch, db.ThingType(v)), "ThingType(%q) should validate against ThingType.JSONSchema()", v)
-	}
-	assert.False(t, validates(t, sch, db.ThingType("task")), "a legacy/unknown type must be rejected")
 }
 
 func TestEdgeTypeJSONSchemaAgreesWithAccessor(t *testing.T) {
@@ -210,10 +202,10 @@ func TestThingJSONSchemaAgreesWithPriorityBound(t *testing.T) {
 	sch := compileType(t, "https://things.dev/schema/tripwire/thing.json", db.Thing{})
 
 	for _, p := range []int{-1, 0, 1} {
-		thing := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved, Type: db.ThingTypeWork, Priority: p}
+		thing := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved, Priority: p}
 		assert.True(t, validates(t, sch, thing), "priority %d must validate", p)
 	}
-	thing := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved, Type: db.ThingTypeWork, Priority: 5}
+	thing := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved, Priority: 5}
 	assert.False(t, validates(t, sch, thing), "an out-of-bound priority must be rejected")
 }
 
@@ -225,23 +217,23 @@ func TestThingJSONSchemaAgreesWithPriorityBound(t *testing.T) {
 // priority bound, the declaration/terminal-message gates) accept/reject real
 // CreateParams values the way the domain validators they replaced did.
 func TestCreateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
-	valid := db.CreateParams{Title: "x", Type: db.ThingTypeWork}
+	valid := db.CreateParams{Title: "x"}
 	require.NoError(t, schema.Validate("new", valid), "a minimal valid create payload must pass")
 
-	badTitle := db.CreateParams{Title: "a\x00b", Type: db.ThingTypeWork}
+	badTitle := db.CreateParams{Title: "a\x00b"}
 	assert.Error(t, schema.Validate("new", badTitle), "a control character in title must be rejected")
 
 	twoPriority := 2
-	badPriority := db.CreateParams{Title: "x", Type: db.ThingTypeWork, Priority: &twoPriority}
+	badPriority := db.CreateParams{Title: "x", Priority: &twoPriority}
 	assert.Error(t, schema.Validate("new", badPriority), "an out-of-bound priority must be rejected")
 
-	undeclaredPlanned := db.CreateParams{Title: "x", Type: db.ThingTypeWork, Status: db.StatusPlanned}
+	undeclaredPlanned := db.CreateParams{Title: "x", Status: db.StatusPlanned}
 	assert.Error(t, schema.Validate("new", undeclaredPlanned), "planned with no outcome/conditions must trip the declaration gate")
 
-	declaredPlanned := db.CreateParams{Title: "x", Type: db.ThingTypeWork, Status: db.StatusPlanned, Outcome: db.NewProseLiteral("ship it"), Conditions: db.NewProseLiteral("merged")}
+	declaredPlanned := db.CreateParams{Title: "x", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("ship it"), Conditions: db.NewProseLiteral("merged")}
 	assert.NoError(t, schema.Validate("new", declaredPlanned), "planned with outcome+conditions must pass")
 
-	terminalNoMessage := db.CreateParams{Title: "x", Type: db.ThingTypeWork, Status: db.StatusDone}
+	terminalNoMessage := db.CreateParams{Title: "x", Status: db.StatusDone}
 	assert.Error(t, schema.Validate("new", terminalNoMessage), "done with no message must trip the terminal-message gate")
 }
 
@@ -273,7 +265,7 @@ func TestUpdateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
 		})
 	}
 
-	for _, field := range []string{"id", "title", "status", "type", "priority", "message", "properties"} {
+	for _, field := range []string{"id", "title", "status", "priority", "message", "properties"} {
 		t.Run(field+" null rejected", func(t *testing.T) {
 			assert.Error(t, schema.Validate("update", map[string]any{field: nil}),
 				"published update schema must still reject null for non-clear fields")
@@ -317,8 +309,8 @@ func TestOplineOpTypesJSONSchemaAgreeWithApplyRequiredFields(t *testing.T) {
 
 	// NewOp: op+title required (the create-path gates also apply, covered by
 	// TestCreateParamsJSONSchemaAgreesWithHandValidators).
-	assert.True(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Type: db.ThingTypeWork}}))
-	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Type: db.ThingTypeWork}}), "missing title must be rejected")
+	assert.True(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x"}}))
+	assert.False(t, applyValid(t, opline.NewOp{Op: "new"}), "missing title must be rejected")
 
 	// NewOp shadows (doesn't inherit) CreateParams.JSONSchemaExtend, calling
 	// db.ApplyCreateConstraints/CreatePathGates directly instead (see the
@@ -326,10 +318,10 @@ func TestOplineOpTypesJSONSchemaAgreeWithApplyRequiredFields(t *testing.T) {
 	// constraints and gates actually apply through that direct call, not
 	// just the op+title required pair.
 	newBadPriority := 2
-	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "hello\tworld", Type: db.ThingTypeWork}}), "a control character in title must be rejected")
-	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Type: db.ThingTypeWork, Subtype: "   "}}), "a whitespace-only subtype must be rejected")
-	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Type: db.ThingTypeWork, Priority: &newBadPriority}}), "an out-of-bound priority must be rejected")
-	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Type: db.ThingTypeWork, Status: db.StatusPlanned}}), "planned with no outcome/conditions must trip the declaration gate")
+	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "hello\tworld"}}), "a control character in title must be rejected")
+	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Subtype: "   "}}), "a whitespace-only subtype must be rejected")
+	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Priority: &newBadPriority}}), "an out-of-bound priority must be rejected")
+	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Status: db.StatusPlanned}}), "planned with no outcome/conditions must trip the declaration gate")
 
 	// UpdateOp: op+id required, unlike the standalone command's optional id.
 	assert.True(t, applyValid(t, opline.UpdateOp{Op: "update", UpdateLine: opline.UpdateLine{ID: "x"}}))

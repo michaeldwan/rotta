@@ -35,8 +35,7 @@ func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	// it being a viable candidate. The declaration gate requires both fields for
 	// any post-observed status. Tests that care about observed/blocked behavior
 	// set status explicitly or call CreateThing directly.
-	thing, err := CreateThing(conn, CreateParams{
-		Type: ThingTypeWork, Title: title, Body: NewProseLiteral(title + " body"),
+	thing, err := CreateThing(conn, CreateParams{Title: title, Body: NewProseLiteral(title + " body"),
 		Status: "planned", Outcome: NewProseLiteral(title + " outcome"),
 		Conditions: NewProseLiteral(title + " conditions"),
 	})
@@ -252,9 +251,9 @@ func TestGetThingPopulatesEdges(t *testing.T) {
 
 func TestAddressesEdgeSurfacing(t *testing.T) {
 	_, conn := connForTest(t)
-	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "plan"})
+	plan, err := CreateThing(conn, CreateParams{Title: "plan"})
 	require.NoError(t, err)
-	issue, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "issue"})
+	issue, err := CreateThing(conn, CreateParams{Title: "issue"})
 	require.NoError(t, err)
 
 	_, _, err = CreateEdge(conn, plan.ID, issue.ID, CreateEdgeParams{Type: "addresses"})
@@ -284,9 +283,9 @@ func TestAddressesEdgeSurfacing(t *testing.T) {
 
 func TestContributesToEdgeSurfacing(t *testing.T) {
 	_, conn := connForTest(t)
-	milestone, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "milestone"})
+	milestone, err := CreateThing(conn, CreateParams{Title: "milestone"})
 	require.NoError(t, err)
-	task, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "task"})
+	task, err := CreateThing(conn, CreateParams{Title: "task"})
 	require.NoError(t, err)
 
 	_, _, err = CreateEdge(conn, task.ID, milestone.ID, CreateEdgeParams{Type: "contributes_to"})

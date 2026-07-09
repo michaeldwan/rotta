@@ -8,7 +8,7 @@ The vertical slice of `things` should stand on its own as a system-wide tool. Th
 
 Today the DB is system-wide (`$XDG_CONFIG_HOME/things/things.db`) but the sync transport is hard-coded to this repo's `origin/sync` branch via shell scripts in `scripts/`. The scripts work but they're scaffolding from inside the workshop — to use `things` for real on other projects, sync has to ship inside the binary, pointed at the user's own remote, and reconcile changes row-by-row instead of file-swapping.
 
-This document is the design. The execution plan lives in `things` as a `type=work subtype=plan` with child tasks.
+This document is the design. The execution plan lives in `things` as work with `subtype=plan` and child tasks.
 
 ## Scope
 
@@ -27,7 +27,7 @@ This document is the design. The execution plan lives in `things` as a `type=wor
 
 - Auto-sync trigger ("inline pull if stale, push after mutations"). Design is done; sequencing is a discipline call, not a learning one.
 
-**Deferred (filed as `type=work subtype=idea` for future planning):**
+**Deferred (filed as work with `subtype=idea` for future planning):**
 
 - Multi-project context-awareness (scoping, default views, query ergonomics for using `things` across N projects simultaneously). The natural next forcing function after v1 sync lands.
 - Friends/sharing milestone (distribution polish, setup ceremony for strangers, sharing slices). Builds on v1 sync + multi-project.
@@ -79,10 +79,10 @@ The conflict resolution rules are part of the data-model contract, not the engin
 
 ## Schema for sync
 
-The sync-bearing schema is declared in the single squashed init
-`internal/db/migrations/001_init.sql` (the 19 historical migrations that built
-it were collapsed there; git history holds their rationale). The columns and
-indexes that make a row syncable:
+The sync-bearing schema is the latest shape produced by the embedded migration
+set in `internal/db/migrations/`. The squashed init (`001_init.sql`) is only the
+baseline; later forward migrations are part of the current sync contract too.
+The columns and indexes that make a row syncable:
 
 ```sql
 -- Things, properties, edges, facets, comments carry ms-precision INTEGER

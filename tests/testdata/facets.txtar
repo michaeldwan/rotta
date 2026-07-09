@@ -24,13 +24,13 @@ things facets area
 cmp stdout expected-empty.txt
 
 # Populate single-value facet.
-things new --body '{"title":"a1","type":"work","properties":{"area":"sync"}}'
-things new --body '{"title":"a2","type":"work","properties":{"area":"sync"}}'
-things new --body '{"title":"a3","type":"work","properties":{"area":"sync"}}'
-things new --body '{"title":"b1","type":"work","properties":{"area":"cli"}}'
-things new --body '{"title":"b2","type":"work","properties":{"area":"cli"}}'
-things new --body '{"title":"c1","type":"work","properties":{"area":"tui"}}'
-things new --body '{"title":"none","type":"work"}'
+things new --body '{"title":"a1","properties":{"area":"sync"}}'
+things new --body '{"title":"a2","properties":{"area":"sync"}}'
+things new --body '{"title":"a3","properties":{"area":"sync"}}'
+things new --body '{"title":"b1","properties":{"area":"cli"}}'
+things new --body '{"title":"b2","properties":{"area":"cli"}}'
+things new --body '{"title":"c1","properties":{"area":"tui"}}'
+things new --body '{"title":"none"}'
 
 # Distribution: sorted count desc, then value asc; unset row last.
 things facets area

@@ -3,7 +3,7 @@
 ## What this is
 
 A structured, queryable, syncable task system for agents and humans.
-See `docs/VISION.md` for why `things` exists, `docs/WORKFLOW.md` for the model and the cycle, and `docs/ARCHITECTURE.md` for the full design. A `things` row is always `work` (the compiled top-level `type` is `work`-only); behavior comes from status and edges, not type. A comment is the other noun, but it is *not* a `things` row — it lives in the standalone `comments` table with one home (`thing_id`), captured via `things comment`. A plan is just `work` with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
+See `docs/VISION.md` for why `things` exists, `docs/WORKFLOW.md` for the model and the cycle, and `docs/ARCHITECTURE.md` for the full design. A `things` row is always work; behavior comes from status and edges, not from a type field. A comment is the other noun, but it is *not* a `things` row — it lives in the standalone `comments` table with one home (`thing_id`), captured via `things comment`. A plan is just work with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
 
 ## The DB is a scratchpad, not an archive
 

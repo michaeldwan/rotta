@@ -34,7 +34,7 @@ exec git init --bare remote-local-newer.git
 
 env XDG_CONFIG_HOME=$WORK/local-newer
 env THINGS_DB=$WORK/local-newer/things.db
-things new --body '{"title":"local row","type":"work"}'
+things new --body '{"title":"local row"}'
 things sync setup file://$WORK/remote-local-newer.git --branch main
 stdout '"setup":"ok"'
 stamp-user-version $WORK/local-newer/things.db 999

@@ -21,30 +21,30 @@ env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
 
-things-id PLAN new --body '{"title":"plan","body":"plan body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id PLAN new --body '{"title":"plan","body":"plan body","status":"planned","outcome":"o","conditions":"verified"}'
 
 # done parent with a live grandchild.
-things-id DONE_PARENT new --body '{"title":"done-parent","body":"x","type":"work","status":"done","message":"shipped"}'
-things-id LIVE_GRAND new --body '{"title":"live-grand","body":"still actionable","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id DONE_PARENT new --body '{"title":"done-parent","body":"x","status":"done","message":"shipped"}'
+things-id LIVE_GRAND new --body '{"title":"live-grand","body":"still actionable","status":"planned","outcome":"o","conditions":"verified"}'
 things link $DONE_PARENT $PLAN --body '{"type":"child_of"}'
 things link $LIVE_GRAND $DONE_PARENT --body '{"type":"child_of"}'
 
 # planned middle parent with two ready children.
-things-id MID new --body '{"title":"mid","body":"mid body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
-things-id A new --body '{"title":"a","body":"a body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
-things-id B new --body '{"title":"b","body":"b body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id MID new --body '{"title":"mid","body":"mid body","status":"planned","outcome":"o","conditions":"verified"}'
+things-id A new --body '{"title":"a","body":"a body","status":"planned","outcome":"o","conditions":"verified"}'
+things-id B new --body '{"title":"b","body":"b body","status":"planned","outcome":"o","conditions":"verified"}'
 things link $MID $PLAN --body '{"type":"child_of"}'
 things link $A $MID --body '{"type":"child_of"}'
 things link $B $MID --body '{"type":"child_of"}'
 
 # a comment homed on the plan (never a ready item) and a planned question (work).
 things comment $PLAN --body '{"title":"decided","body":"we picked X"}'
-things-id QUESTION new --body '{"title":"open-q","body":"what about Y?","type":"work","subtype":"question","status":"planned","outcome":"answer recorded","conditions":"verified"}'
+things-id QUESTION new --body '{"title":"open-q","body":"what about Y?","subtype":"question","status":"planned","outcome":"answer recorded","conditions":"verified"}'
 things link $QUESTION $PLAN --body '{"type":"child_of"}'
 
 # blocked task — has an open blocks predecessor.
-things-id BLOCKER new --body '{"title":"blocker","body":"upstream","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
-things-id BLOCKED new --body '{"title":"blocked","body":"downstream","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id BLOCKER new --body '{"title":"blocker","body":"upstream","status":"planned","outcome":"o","conditions":"verified"}'
+things-id BLOCKED new --body '{"title":"blocked","body":"downstream","status":"planned","outcome":"o","conditions":"verified"}'
 things link $BLOCKED $PLAN --body '{"type":"child_of"}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
 # Confirm the eff_status the header comment claims for BLOCKED.

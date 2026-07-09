@@ -16,9 +16,9 @@ import (
 
 const migration016 = "016_ratify_accidental_schema_version.sql"
 
-// TestMigration016FreshDBLandsAtVersion16 proves the current migration set
-// intentionally lands fresh databases at user_version 16.
-func TestMigration016FreshDBLandsAtVersion16(t *testing.T) {
+// TestMigration016FreshDBLandsAtTargetVersion proves the current migration set
+// lands fresh databases at the embedded target version.
+func TestMigration016FreshDBLandsAtTargetVersion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 
 	d, err := Open(path)
@@ -28,8 +28,7 @@ func TestMigration016FreshDBLandsAtVersion16(t *testing.T) {
 	require.NoError(t, err)
 	defer d.Put(conn)
 
-	assert.Equal(t, 16, TargetSchemaVersion(), "migration 016 must be embedded")
-	assert.Equal(t, 16, int(scanInt(t, conn, "PRAGMA user_version")), "fresh DB lands at schema version 16")
+	assert.Equal(t, TargetSchemaVersion(), int(scanInt(t, conn, "PRAGMA user_version")), "fresh DB lands at target schema version")
 }
 
 // TestMigration016MigratesFrom15WithoutSchemaOrDataChanges proves 016 only
@@ -62,7 +61,8 @@ func TestMigration016MigratesFrom15WithoutSchemaOrDataChanges(t *testing.T) {
 }
 
 // TestMigration016AlreadyStampedDBOpens proves a database whose schema matches
-// 015 but whose PRAGMA user_version was already stamped 16 opens successfully.
+// 015 but whose PRAGMA user_version was already stamped 16 opens successfully
+// and migrates onward to the current target version.
 func TestMigration016AlreadyStampedDBOpens(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "test.db")
@@ -82,7 +82,7 @@ func TestMigration016AlreadyStampedDBOpens(t *testing.T) {
 	require.NoError(t, err)
 	defer d.Put(conn)
 
-	assert.Equal(t, 16, int(scanInt(t, conn, "PRAGMA user_version")))
+	assert.Equal(t, TargetSchemaVersion(), int(scanInt(t, conn, "PRAGMA user_version")))
 	assert.Equal(t, int64(1), scanInt(t, conn, `SELECT COUNT(*) FROM things WHERE id = 't016parent'`), "seeded data remains readable")
 }
 

@@ -10,11 +10,11 @@ env CLAUDECODE=
 #         └── c1 (created under c)
 # Siblings list by priority desc, then created_at — so a, b, c in creation order.
 
-things-id PLAN new --body '{"title":"plan","type":"work"}'
-things-id A new --body '{"title":"a","type":"work"}'
-things-id B new --body '{"title":"b","type":"work"}'
-things-id C new --body '{"title":"c","type":"work"}'
-things-id C1 new --body '{"title":"c1","type":"work"}'
+things-id PLAN new --body '{"title":"plan"}'
+things-id A new --body '{"title":"a"}'
+things-id B new --body '{"title":"b"}'
+things-id C new --body '{"title":"c"}'
+things-id C1 new --body '{"title":"c1"}'
 
 things link $A $PLAN --body '{"type":"child_of"}'
 things link $B $PLAN --body '{"type":"child_of"}'
@@ -29,7 +29,7 @@ stdout '"title":"a".*"title":"b".*"title":"c".*"title":"c1"'
 # Default working view carries effective_status on every node, descendants
 # included: the nested grandchild c1 shows its own effective_status.
 stdout '"title":"c1","status":"observed","effective_status":"observed"'
-! stdout '"type":"work"'
+! stdout '"type":'
 
 # Regression: --fields narrows per-node fields but must NOT flatten the tree.
 # A field list that omits the (former) "children" field still recurses.
@@ -80,7 +80,7 @@ stdout '"title":"c","children":\[\]'
 ! stdout '"status":'
 
 # Regression: unlinking child_of must remove the child from the tree.
-things-id D new --body '{"title":"d","type":"work"}'
+things-id D new --body '{"title":"d"}'
 things link $D $PLAN --body '{"type":"child_of"}'
 things tree $PLAN
 stdout '"title":"d"'
@@ -92,9 +92,9 @@ things tree $PLAN
 # through view.Subtree's per-node derivation: a planned child held open by an
 # unfinished blocks predecessor shows effective_status "blocked" in the default
 # tree (the root stays observed).
-things-id P2 new --body '{"title":"p2","type":"work"}'
-things-id BLOCKED new --body '{"title":"blocked-child","type":"work","status":"planned","outcome":"done when x","conditions":"verified"}'
-things-id BLOCKER new --body '{"title":"blocker","type":"work"}'
+things-id P2 new --body '{"title":"p2"}'
+things-id BLOCKED new --body '{"title":"blocked-child","status":"planned","outcome":"done when x","conditions":"verified"}'
+things-id BLOCKER new --body '{"title":"blocker"}'
 things link $BLOCKED $P2 --body '{"type":"child_of"}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
 things tree $P2

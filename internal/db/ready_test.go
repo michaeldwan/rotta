@@ -81,7 +81,7 @@ func TestReadyPlanWithNoReadyDescendantsDoesNotAppear(t *testing.T) {
 	// A plan that is itself non-actionable (observed — no outcome) and has no
 	// actionable descendant has no business in ready.
 	_, conn := connForTest(t)
-	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Subtype: "plan", Title: "p", Body: NewProseLiteral("body")})
+	plan, err := CreateThing(conn, CreateParams{Subtype: "plan", Title: "p", Body: NewProseLiteral("body")})
 	require.NoError(t, err, "create observed plan")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
@@ -437,7 +437,6 @@ func TestReadyOpenQuestionIncluded(t *testing.T) {
 	// planned it appears in ready output.
 	_, conn := connForTest(t)
 	q, err := CreateThing(conn, CreateParams{
-		Type:       ThingTypeWork,
 		Subtype:    "question",
 		Title:      "what about Y?",
 		Body:       NewProseLiteral("open question awaiting answer"),
@@ -475,7 +474,7 @@ func TestReadyObservedPlanSurfacesViaChild(t *testing.T) {
 	// parent doesn't collapse it. Replaces the retired "unscoped plan" case:
 	// body-emptiness no longer drives a derived state; status does.
 	_, conn := connForTest(t)
-	plan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Subtype: "plan", Title: "p", Body: NewProseLiteral("body")})
+	plan, err := CreateThing(conn, CreateParams{Subtype: "plan", Title: "p", Body: NewProseLiteral("body")})
 	require.NoError(t, err, "create observed plan")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
@@ -511,7 +510,7 @@ func TestReadyObservedAloneDoesNotAppear(t *testing.T) {
 	// An observed task (no outcome) with no children has neither own-readiness
 	// nor descendant-readiness, so it must not appear.
 	_, conn := connForTest(t)
-	stub, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "stub"})
+	stub, err := CreateThing(conn, CreateParams{Title: "stub"})
 	require.NoError(t, err, "CreateThing")
 	got := readyIDs(t, conn)
 	assert.NotContains(t, got, stub.ID, "observed stub must not be ready; got %v", got)

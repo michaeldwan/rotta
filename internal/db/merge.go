@@ -57,7 +57,7 @@ const changelogCap = 20
 // PRECONDITION: the snapshot must be schema-compatible with this binary. Merge
 // is a DB↔DB row reconciliation — by the time it runs, the wire `schema_version`
 // (which lives in meta.json, not in the snapshot DB) is gone, so Merge cannot
-// re-check it and does NOT validate status/type values. git.Engine.Pull makes
+// re-check it and does NOT validate status values. git.Engine.Pull makes
 // the snapshot compatible before Merge sees it: a newer remote is refused
 // (ErrSchemaTooNew) and an older one is forward-migrated to the local version.
 // Any future caller that builds a snapshot from an untrusted or off-version

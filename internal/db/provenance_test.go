@@ -19,9 +19,9 @@ func TestProvenanceStampedOnAllWrites(t *testing.T) {
 	t.Setenv("THINGS_ACTOR", "test-actor")
 	_, conn := connForTest(t)
 
-	parent, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "parent"})
+	parent, err := CreateThing(conn, CreateParams{Title: "parent"})
 	require.NoError(t, err, "CreateThing parent")
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child", Body: NewProseLiteral("child body")})
+	child, err := CreateThing(conn, CreateParams{Title: "child", Body: NewProseLiteral("child body")})
 	require.NoError(t, err, "CreateThing child")
 
 	assert.Equal(t, "test-actor", updatedBy(t, conn, "things", "id", parent.ID), "CreateThing updated_by")
@@ -70,7 +70,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	_, conn := connForTest(t)
 
 	// --- Thing: Create and read back ---
-	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "round-trip"})
+	created, err := CreateThing(conn, CreateParams{Title: "round-trip"})
 	require.NoError(t, err, "CreateThing")
 	assert.Equal(t, "alice", created.UpdatedBy, "CreateThing.UpdatedBy")
 
@@ -97,7 +97,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	assert.Equal(t, "bob", listed[0].UpdatedBy, "ListThings[0].UpdatedBy")
 
 	// --- Edge: Create and read via struct ---
-	child, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "child", Body: NewProseLiteral("child body")})
+	child, err := CreateThing(conn, CreateParams{Title: "child", Body: NewProseLiteral("child body")})
 	require.NoError(t, err, "CreateThing child")
 	edge, _, err := CreateEdge(conn, child.ID, created.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "CreateEdge")
@@ -122,7 +122,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	// --- ListReady (scanThing + extra column path) ---
 	// Use a standalone ready thing — child is collapsed beneath its parent
 	// under the roots-only rule, so it would not appear here.
-	orphan, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "orphan", Body: NewProseLiteral("orphan body"), Status: "planned", Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c")})
+	orphan, err := CreateThing(conn, CreateParams{Title: "orphan", Body: NewProseLiteral("orphan body"), Status: "planned", Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c")})
 	require.NoError(t, err, "CreateThing orphan")
 	ready, err := ListReady(conn, ListReadyParams{})
 	require.NoError(t, err, "ListReady")
@@ -146,11 +146,10 @@ func TestProvenanceRoundTrip(t *testing.T) {
 
 	// --- WalkPlanAncestors (scanThing path) ---
 	plan, err := CreateThing(conn, CreateParams{
-		Type:  ThingTypeWork,
 		Title: "plan",
 	})
 	require.NoError(t, err, "CreateThing plan")
-	planChild, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "plan-child"})
+	planChild, err := CreateThing(conn, CreateParams{Title: "plan-child"})
 	require.NoError(t, err, "CreateThing plan-child")
 	_, _, err = CreateEdge(conn, planChild.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link plan-child")
@@ -160,7 +159,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	assert.Equal(t, "alice", ancestors[0].UpdatedBy, "WalkPlanAncestors[0].UpdatedBy")
 
 	// --- GetSiblings (scanThing path) ---
-	sibling, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "sibling"})
+	sibling, err := CreateThing(conn, CreateParams{Title: "sibling"})
 	require.NoError(t, err, "CreateThing sibling")
 	_, _, err = CreateEdge(conn, sibling.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link sibling")
@@ -183,7 +182,7 @@ func TestIdentityColumnsStampedOnCreateAndUpdate(t *testing.T) {
 	t.Setenv("THINGS_SESSION", "abcd1234ef")
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "stamp me"})
+	created, err := CreateThing(conn, CreateParams{Title: "stamp me"})
 	require.NoError(t, err, "CreateThing")
 	assert.Equal(t, "claude-code/2.1", created.CreatedBy, "created_by")
 	assert.Equal(t, "lab", created.CreatedHost, "created_host")

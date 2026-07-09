@@ -7,7 +7,7 @@ env CLAUDECODE=
 
 # A comment homed on a thing: one call, body round-trips, and the home id is
 # echoed back. A comment is not a work thing — no type/status fields.
-things-id PLAN new --body '{"title":"plan","body":"plan body","type":"work"}'
+things-id PLAN new --body '{"title":"plan","body":"plan body"}'
 things comment $PLAN --body '{"body":"use the 3 test files in internal/foo"}'
 stdout '"body":"use the 3 test files in internal/foo"'
 stdout '"thing_id":"'$PLAN'"'
@@ -23,7 +23,7 @@ things show $PLAN --fields edges
 
 # Inheritance: a child sees the ancestor body AND the ancestor's comment in
 # inherited_context, the comment tagged kind=comment.
-things-id CHILD new --body '{"title":"child","type":"work"}'
+things-id CHILD new --body '{"title":"child"}'
 things link $CHILD $PLAN --body '{"type":"child_of"}'
 things show $CHILD --fields inherited_context
 stdout '"body":"plan body"'
@@ -31,8 +31,8 @@ stdout 'use the 3 test files'
 stdout '"kind":"comment"'
 
 # A comment has a single home: two distinct targets in one call is rejected.
-things-id A new --body '{"title":"a","type":"work"}'
-things-id B new --body '{"title":"b","type":"work"}'
+things-id A new --body '{"title":"a"}'
+things-id B new --body '{"title":"b"}'
 ! things comment $A $B --body '{"body":"applies to both"}'
 stdout 'exactly one home'
 

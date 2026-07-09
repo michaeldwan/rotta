@@ -2,8 +2,8 @@ env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-things-id PLAN new --body '{"title":"plan: ship it","type":"work","priority":1}'
-things-id CHILD new --body '{"title":"a leaf","type":"work"}'
+things-id PLAN new --body '{"title":"plan: ship it","priority":1}'
+things-id CHILD new --body '{"title":"a leaf"}'
 
 things link $CHILD $PLAN --body '{"type":"child_of"}'
 things comment $PLAN --body '{"body":"a note on the plan"}'
@@ -33,8 +33,8 @@ stdout 'not found'
 # status mirror: an actionable leaf with an open blocker reads `blocked` on the
 # pre-deletion snapshot. This guards the ordering — edges must be read before
 # the tombstone, since things_live drops the row's edges once it's deleted. ---
-things-id BLOCKER new --body '{"title":"the blocker","type":"work"}'
-things-id BLOCKED new --body '{"title":"blocked leaf","type":"work","status":"planned","outcome":"ships","conditions":"verified"}'
+things-id BLOCKER new --body '{"title":"the blocker"}'
+things-id BLOCKED new --body '{"title":"blocked leaf","status":"planned","outcome":"ships","conditions":"verified"}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
 things delete $BLOCKED
 stdout '"effective_status":"blocked"'
@@ -51,7 +51,7 @@ stderr 'no payload provided'
 
 # A positional id plus an empty payload is still the singular fast path, but an
 # explicit null id in that payload is invalid before the positional id can fill it.
-things-id NULLDEL new --body '{"title":"null delete guard","type":"work"}'
+things-id NULLDEL new --body '{"title":"null delete guard"}'
 ! things delete $NULLDEL --body '{"id":null}'
 stdout '"code":"validation"'
 stdout '"field":"id"'
@@ -61,7 +61,7 @@ stdout '"title":"null delete guard"'
 # --- --fields projects the pre-deletion snapshot (default is the working view; --fields all opts into the full row) ---
 
 # explicit --fields projects the pre-deletion snapshot to just those columns.
-things-id GONE new --body '{"title":"to be projected","type":"work","priority":1,"properties":{"area":"cli"}}'
+things-id GONE new --body '{"title":"to be projected","priority":1,"properties":{"area":"cli"}}'
 things delete $GONE --fields id,title,priority
 stdout '"id":"'$GONE'"'
 stdout '"title":"to be projected"'
@@ -70,12 +70,12 @@ stdout '"priority":1'
 ! stdout '"created_at"'
 
 # compact is retired: no longer a named set, it fails as an unknown field.
-things-id GONEC new --body '{"title":"compact gone","type":"work"}'
+things-id GONEC new --body '{"title":"compact gone"}'
 ! things delete $GONEC --fields compact
 stderr 'unknown field: compact'
 
 # slim → id,title,status only.
-things-id GONE2 new --body '{"title":"slim delete","type":"work"}'
+things-id GONE2 new --body '{"title":"slim delete"}'
 things delete $GONE2 --fields slim
 stdout '"title":"slim delete"'
 stdout '"status":'
@@ -83,7 +83,7 @@ stdout '"status":'
 ! stdout '"body"'
 
 # explicit dotted-path list narrows to exactly the named paths.
-things-id GONE3 new --body '{"title":"explicit delete","type":"work"}'
+things-id GONE3 new --body '{"title":"explicit delete"}'
 things delete $GONE3 --fields id,title
 stdout '"id":"'$GONE3'"'
 stdout '"title":"explicit delete"'
@@ -91,14 +91,14 @@ stdout '"title":"explicit delete"'
 ! stdout '"type"'
 
 # an explicit --fields id,effects is a valid selector, matching update and apply.
-things-id FDP new --body '{"title":"fd-parent","type":"work"}'
-things-id FDC new --body '{"title":"fd-child","type":"work"}'
+things-id FDP new --body '{"title":"fd-parent"}'
+things-id FDC new --body '{"title":"fd-child"}'
 things link $FDC $FDP --body '{"type":"child_of"}'
 things delete $FDP --fields id,effects
 stdout '"id":"'$FDP'","effects":\[\{"record":\{"id":"'$FDC'","title":"fd-child","status":"observed"\},"relation":"cascaded_descendant"\}\]'
 
 # unknown field errors command-level, before the delete (the thing survives).
-things-id KEEP new --body '{"title":"survivor","type":"work"}'
+things-id KEEP new --body '{"title":"survivor"}'
 ! things delete $KEEP --fields nope
 stderr 'fields: unknown field: nope'
 things show $KEEP
@@ -107,10 +107,10 @@ stdout '"title":"survivor"'
 # --- bulk delete: an NDJSON stream of ids in one --body. Each line cascades by
 # default over its own child_of subtree; the two objects are a
 # whitespace-separated NDJSON stream. ---
-things-id BP new --body '{"title":"bulk parent","type":"work"}'
-things-id BC new --body '{"title":"bulk child","type":"work"}'
+things-id BP new --body '{"title":"bulk parent"}'
+things-id BC new --body '{"title":"bulk child"}'
 things link $BC $BP --body '{"type":"child_of"}'
-things-id BX new --body '{"title":"bulk solo","type":"work"}'
+things-id BX new --body '{"title":"bulk solo"}'
 
 things delete --body '{"id":"'$BP'"} {"id":"'$BX'"}'
 # the parent line cascaded its child; the solo line deleted just itself.
@@ -125,7 +125,7 @@ stdout 'not found'
 # --body. stdin is never an implicit source, so the bare pipe is ignored and
 # the positional id alone drives the delete (agents and scripts run with stdin
 # wired to a pipe). ---
-things-id SOLO new --body '{"title":"pipe delete","type":"work"}'
+things-id SOLO new --body '{"title":"pipe delete"}'
 stdin empty.txt
 exec $THINGS_BIN delete $SOLO
 stdout '"id":"'$SOLO'"'

@@ -129,7 +129,7 @@ func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[s
 	for k, v := range props {
 		p[k] = json.RawMessage(v)
 	}
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Properties: p})
+	thing, err := CreateThing(conn, CreateParams{Title: title, Properties: p})
 	require.NoError(t, err, "CreateThing(%s)", title)
 	return thing
 }
@@ -138,14 +138,14 @@ func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[s
 // things.scopes column — the column scope filtering reads.
 func mkThingScoped(t *testing.T, conn *sqlite.Conn, title string, scopes ...string) Thing {
 	t.Helper()
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Scopes: scopes})
+	thing, err := CreateThing(conn, CreateParams{Title: title, Scopes: scopes})
 	require.NoError(t, err, "CreateThing(%s)", title)
 	return thing
 }
 
 func mkThingWithPriority(t *testing.T, conn *sqlite.Conn, title string, priority int) Thing {
 	t.Helper()
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: title, Priority: &priority})
+	thing, err := CreateThing(conn, CreateParams{Title: title, Priority: &priority})
 	require.NoError(t, err, "CreateThing(%s)", title)
 	return thing
 }

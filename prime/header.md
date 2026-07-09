@@ -51,8 +51,8 @@ things apply — one transaction, the one-call "plan + children + edges" form:
     Edges are link ops; 'new' carries no inline edge fields.
   - All-or-nothing: a failing op rolls back the whole batch, exits non-zero, and
     names it. Output is NDJSON aligned 1:1 with input (real ids substituted).
-      things apply --body '{"op":"new","ref":"$p","title":"plan","type":"work","subtype":"plan"}
-      {"op":"new","ref":"$c","title":"step 1","type":"work","status":"planned","outcome":"done when X"}
+      things apply --body '{"op":"new","ref":"$p","title":"plan","subtype":"plan"}
+      {"op":"new","ref":"$c","title":"step 1","status":"planned","outcome":"done when X"}
       {"op":"link","source":"$c","target":"$p","type":"child_of"}'
 
 THE MODEL — two nouns; behavior comes from status and edges, never from a type tag.
@@ -78,7 +78,7 @@ THE MODEL — two nouns; behavior comes from status and edges, never from a type
   noticing about the ARTIFACT is work at status=observed ("the sink is in the
   wrong place"); a noticing about your own PROCESS is a comment ("I wasted four
   turns before realizing the sink moved"). Artifact → work; process → comment. A
-  question is work: type=work subtype=question, its openness blocks its parent's
+  question is work with `subtype=question`; its openness blocks its parent's
   readiness.
 
 Status carries the progression (work only):
@@ -200,8 +200,8 @@ Multi-actor (the store is shared; concurrent sessions write it). Every write
 Querying:
   - list defaults to the live set {observed,planned,active,submitted}; pass an
     explicit "status" array to include terminal. Filter shape:
-    {"status":[...], "type":[...], "subtype":[...], "priority":[1,-1], "search":"text", "properties":{"area":"cli"}}.
-    type/subtype/priority are top-level filter keys; property values take a
+    {"status":[...], "subtype":[...], "priority":[1,-1], "search":"text", "properties":{"area":"cli"}}.
+    subtype/priority are top-level filter keys; property values take a
     single value or any-of array. priority is membership ([1,-1]) or an inclusive
     range object ({"min":1} or {"min":-1,"max":1}).
   - To find whether a thing about some topic exists, use the "search" filter —
@@ -238,8 +238,8 @@ Other rules:
     remove ambiguity — completeness is pinning the decisions that matter, not
     adding words.
   - Unknown top-level JSON keys are rejected ({"tite":"x"} fails loudly); keys
-    inside "properties" are free-form (except the reserved "kind", a tombstone
-    that errors and points you to top-level "subtype"). Titles forbid control
+    inside "properties" are free-form except keys that shadow current top-level
+    fields/columns. Titles forbid control
     characters. An unknown --fields path errors — with a properties.<key> hint when the
     bare name is a plausible property key (--fields area suggests properties.area); a
     missing value is omitted.

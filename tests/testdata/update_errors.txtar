@@ -1,11 +1,11 @@
-things-id A new --body '{"title":"target","type":"work"}'
+things-id A new --body '{"title":"target"}'
 
 # Empty update: code=empty_update.
 ! things update $A --body '{}'
 stdout '"code":"empty_update"'
 
 # Not found: code=not_found.
-! things update nonexistent --body '{"title":"x","type":"work"}'
+! things update nonexistent --body '{"title":"x"}'
 stdout '"code":"not_found"'
 
 # Unknown top-level key: code=validation from raw schema validation.
@@ -16,7 +16,7 @@ stdout 'additional properties.*tags'
 # --- Positional id vs payload id reconciliation ---
 
 # Mismatched ids — error, even when the payload id is real.
-! things update $A --body '{"id":"01krjf17gyv2xr915gsx9eheav","title":"new","type":"work"}'
+! things update $A --body '{"id":"01krjf17gyv2xr915gsx9eheav","title":"new"}'
 stdout '"code":"validation"'
 stdout 'pick one'
 

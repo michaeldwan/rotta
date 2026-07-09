@@ -326,8 +326,8 @@ func TestCodecSubtypeRoundTrip(t *testing.T) {
 		err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args})
 		require.NoError(t, err, "exec %q", q)
 	}
-	exec("INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES ('01n', 'q?', '', 'observed', 'note', 'question', 1000, 1500, '01actor-a')")
-	exec("INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by) VALUES ('01t', 't',  '', 'observed', 'task', NULL,       1000, 1500, '01actor-a')")
+	exec("INSERT INTO things (id, title, body, status, subtype, created_at, updated_at, updated_by) VALUES ('01n', 'q?', '', 'observed', 'question', 1000, 1500, '01actor-a')")
+	exec("INSERT INTO things (id, title, body, status, subtype, created_at, updated_at, updated_by) VALUES ('01t', 't',  '', 'observed', NULL,       1000, 1500, '01actor-a')")
 	src.Put(conn)
 
 	files, err := Export(context.Background(), src, nil)
@@ -372,7 +372,7 @@ func TestCodecScopesRoundTrip(t *testing.T) {
 		err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args})
 		require.NoError(t, err, "exec %q", q)
 	}
-	exec(`INSERT INTO things (id, title, body, status, type, scopes, created_at, updated_at, updated_by) VALUES ('01s', 's', '', 'observed', 'work', '["git:github.com/acme/widgets","project:alpha"]', 1000, 1500, '01actor-a')`)
+	exec(`INSERT INTO things (id, title, body, status, scopes, created_at, updated_at, updated_by) VALUES ('01s', 's', '', 'observed', '["git:github.com/acme/widgets","project:alpha"]', 1000, 1500, '01actor-a')`)
 	src.Put(conn)
 
 	files, err := Export(context.Background(), src, nil)
@@ -411,8 +411,8 @@ func TestCodecOutcomeConditionsRoundTrip(t *testing.T) {
 		err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args})
 		require.NoError(t, err, "exec %q", q)
 	}
-	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, outcome, conditions) VALUES ('01a', 'a', '', 'planned', 'task', 1000, 1500, '01actor-a', 'tests pass', 'no regressions')")
-	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('01b', 'b', '', 'observed', 'task', 1000, 1500, '01actor-a')")
+	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, outcome, conditions) VALUES ('01a', 'a', '', 'planned', 1000, 1500, '01actor-a', 'tests pass', 'no regressions')")
+	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES ('01b', 'b', '', 'observed', 1000, 1500, '01actor-a')")
 	src.Put(conn)
 
 	files, err := Export(context.Background(), src, nil)
@@ -459,8 +459,8 @@ func TestCodecPriorityRoundTrip(t *testing.T) {
 		err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args})
 		require.NoError(t, err, "exec %q", q)
 	}
-	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, priority) VALUES ('01p', 'p', '', 'observed', 'task', 1000, 1500, '01actor-a', -1)")
-	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, priority) VALUES ('01q', 'q', '', 'observed', 'task', 1000, 1500, '01actor-a', 1)")
+	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, priority) VALUES ('01p', 'p', '', 'observed', 1000, 1500, '01actor-a', -1)")
+	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, priority) VALUES ('01q', 'q', '', 'observed', 1000, 1500, '01actor-a', 1)")
 	src.Put(conn)
 
 	files, err := Export(context.Background(), src, nil)
@@ -505,10 +505,10 @@ func TestCodecIdentityColumnsRoundTrip(t *testing.T) {
 	}
 	// Agent-shaped row (all six populated) and a human-shaped row (host set,
 	// session empty).
-	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, created_by, created_host, updated_host, created_session, updated_session) " +
-		"VALUES ('01a', 'agent', '', 'observed', 'work', 1000, 1500, 'claude-code/2.1', 'claude-code/2.1', 'lab', 'lab', 'abcd1234', 'abcd1234')")
-	exec("INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, created_by, created_host, updated_host, created_session, updated_session) " +
-		"VALUES ('01b', 'human', '', 'observed', 'work', 1000, 1500, 'md', 'md', 'desktop', 'desktop', '', '')")
+	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, created_by, created_host, updated_host, created_session, updated_session) " +
+		"VALUES ('01a', 'agent', '', 'observed', 1000, 1500, 'claude-code/2.1', 'claude-code/2.1', 'lab', 'lab', 'abcd1234', 'abcd1234')")
+	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, created_by, created_host, updated_host, created_session, updated_session) " +
+		"VALUES ('01b', 'human', '', 'observed', 1000, 1500, 'md', 'md', 'desktop', 'desktop', '', '')")
 	src.Put(conn)
 
 	files, err := Export(context.Background(), src, nil)
@@ -546,8 +546,8 @@ func TestCodecForwardCompatOldSchemaImport(t *testing.T) {
 	sconn, err := src.Conn(context.Background())
 	require.NoError(t, err, "Conn")
 	require.NoError(t, sqlitex.ExecuteTransient(sconn,
-		"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, created_by, created_host, updated_host, created_session, updated_session) "+
-			"VALUES ('01a', 'new-schema', '', 'observed', 'work', 1000, 1500, 'md', 'md', 'lab', 'lab', 'abcd1234', 'abcd1234')",
+		"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, created_by, created_host, updated_host, created_session, updated_session) "+
+			"VALUES ('01a', 'new-schema', '', 'observed', 1000, 1500, 'md', 'md', 'lab', 'lab', 'abcd1234', 'abcd1234')",
 		nil), "insert new-schema thing")
 	src.Put(sconn)
 

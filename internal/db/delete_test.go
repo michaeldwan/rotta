@@ -31,14 +31,13 @@ func TestDeleteThingCascade(t *testing.T) {
 	// descendant would trip the parent-closure guard, which TestDeleteGuard* cover
 	// separately; this test is about owned-row and incident-edge tombstoning.
 	thing, err := CreateThing(conn, CreateParams{
-		Type:       ThingTypeWork,
 		Title:      "delete me",
 		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"sync"`)},
 	})
 	require.NoError(t, err)
-	blocker, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "blocker"})
+	blocker, err := CreateThing(conn, CreateParams{Title: "blocker"})
 	require.NoError(t, err)
-	peer, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "peer"})
+	peer, err := CreateThing(conn, CreateParams{Title: "peer"})
 	require.NoError(t, err)
 
 	_, _, err = CreateEdge(conn, blocker.ID, thing.ID, CreateEdgeParams{Type: "blocks"})
@@ -76,7 +75,6 @@ func TestDeleteThingIsAtomic(t *testing.T) {
 	_, conn := connForTest(t)
 
 	thing, err := CreateThing(conn, CreateParams{
-		Type:       ThingTypeWork,
 		Title:      "atomic",
 		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"sync"`)},
 	})
@@ -109,7 +107,7 @@ func TestDeleteThingNotFound(t *testing.T) {
 func TestDeleteThingAlreadyDeleted(t *testing.T) {
 	_, conn := connForTest(t)
 
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "twice"})
+	thing, err := CreateThing(conn, CreateParams{Title: "twice"})
 	require.NoError(t, err)
 	_, _, err = DeleteThing(conn, thing.ID)
 	require.NoError(t, err)

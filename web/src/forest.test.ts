@@ -21,7 +21,6 @@ function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
   return {
     body: "",
     status: "planned",
-    type: "work",
     priority: 0,
     created_at: "2026-06-19T00:00:00.000Z",
     updated_at: "2026-06-19T00:00:00.000Z",

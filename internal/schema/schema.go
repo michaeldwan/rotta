@@ -283,8 +283,8 @@ func effectsField() map[string]any {
 
 // thingProperties is the base property set of a thing as a read command emits
 // it, reflected from db.Thing itself via invopop (enums sourced from the db
-// accessors through Status/ThingType/EdgeType/EffectiveStatus's JSONSchema()
-// methods, priority's {-1,0,1} bound from Thing.JSONSchemaExtend). No
+// accessors through Status/EdgeType/EffectiveStatus's JSONSchema() methods,
+// priority's {-1,0,1} bound from Thing.JSONSchemaExtend). No
 // "effects": a read reconstructs no mutation, so it can emit no secondary-effect
 // list — that field belongs only to thingResultProperties below. Query commands
 // project a subset via --fields, so output schemas mark nothing required and
@@ -386,7 +386,7 @@ func edgeOutput(id, desc string) map[string]any {
 func newCmd() Command {
 	input := reflectInput(
 		"https://things.dev/schema/new/input.json",
-		"Payload for `things new`. Creates work only; title is required, type optional and defaults to work. Comments are captured with `things comment`. status defaults to observed.",
+		"Payload for `things new`. Creates work only; title is required. Comments are captured with `things comment`. status defaults to observed.",
 		db.CreateParams{},
 	)
 	return Command{
@@ -596,12 +596,11 @@ func listCmd() Command {
 	filter := map[string]any{
 		"$schema":              Dialect,
 		"$id":                  "https://things.dev/schema/list/filter.json",
-		"description":          "Value of --filter. status/type/subtype accept a string or array of strings (any-of). search is a case-insensitive substring query (OR across whitespace-separated terms) over a thing's title/body/outcome/conditions and its comments. properties maps each key to a value or array of values (any-of).",
+		"description":          "Value of --filter. status/subtype accept a string or array of strings (any-of). search is a case-insensitive substring query (OR across whitespace-separated terms) over a thing's title/body/outcome/conditions and its comments. properties maps each key to a value or array of values (any-of).",
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
 			"status":  stringOrArray(),
-			"type":    stringOrArray(),
 			"subtype": stringOrArray(),
 			"search":  strSchema(),
 			"properties": map[string]any{

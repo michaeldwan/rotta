@@ -1,7 +1,7 @@
-# Create a thing, then show it (--fields all to confirm the invariant type column).
-things new --fields all --body '{"title": "Test thing", "body": "Original body", "type": "work"}'
+# Create a thing, then show it.
+things new --fields all --body '{"title": "Test thing", "body": "Original body"}'
 stdout '"title":"Test thing"'
-stdout '"type":"work"'
+! stdout '"type":'
 
 # Show by prefix (first 6 chars, unique with one item).
 things list

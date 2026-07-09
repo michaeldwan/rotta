@@ -181,7 +181,7 @@
         },
         "properties": {
           "additionalProperties": true,
-          "description": "Free-form property bag. Keys that name a column (title, status, priority, …) plus the deprecated \"kind\" are reserved as top-level fields and rejected here.",
+          "description": "Free-form property bag. Keys that name a column (title, status, priority, …) are reserved as top-level fields and rejected here.",
           "properties": {
             "body": false,
             "conditions": false,
@@ -190,15 +190,12 @@
             "created_host": false,
             "created_session": false,
             "id": false,
-            "kind": false,
             "outcome": false,
             "priority": false,
-            "scope": false,
             "scopes": false,
             "status": false,
             "subtype": false,
             "title": false,
-            "type": false,
             "updated_at": false,
             "updated_by": false,
             "updated_host": false,
@@ -242,12 +239,6 @@
         "title": {
           "minLength": 1,
           "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
-          "type": "string"
-        },
-        "type": {
-          "enum": [
-            "work"
-          ],
           "type": "string"
         }
       },
@@ -351,7 +342,7 @@
         },
         "properties": {
           "additionalProperties": true,
-          "description": "Free-form property bag. Keys that name a column (title, status, priority, …) plus the deprecated \"kind\" are reserved as top-level fields and rejected here. On update, a null value deletes that key.",
+          "description": "Free-form property bag. Keys that name a column (title, status, priority, …) are reserved as top-level fields and rejected here. On update, a null value deletes that key.",
           "properties": {
             "body": {
               "type": "null"
@@ -374,16 +365,10 @@
             "id": {
               "type": "null"
             },
-            "kind": {
-              "type": "null"
-            },
             "outcome": {
               "type": "null"
             },
             "priority": {
-              "type": "null"
-            },
-            "scope": {
               "type": "null"
             },
             "scopes": {
@@ -396,9 +381,6 @@
               "type": "null"
             },
             "title": {
-              "type": "null"
-            },
-            "type": {
               "type": "null"
             },
             "updated_at": {
@@ -448,12 +430,6 @@
         "title": {
           "minLength": 1,
           "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
-          "type": "string"
-        },
-        "type": {
-          "enum": [
-            "work"
-          ],
           "type": "string"
         }
       },

@@ -13,8 +13,8 @@ env CLAUDECODE=
 
 # --- Update path: landing the sole addresser done closes the evidence ---
 
-things-id EVID new --body '{"title":"login fails on safari","type":"work"}'
-things-id FIX new --body '{"title":"rework auth","type":"work","status":"planned","outcome":"auth reworked","conditions":"safari login passes"}'
+things-id EVID new --body '{"title":"login fails on safari"}'
+things-id FIX new --body '{"title":"rework auth","status":"planned","outcome":"auth reworked","conditions":"safari login passes"}'
 things link $FIX $EVID --body '{"type":"addresses"}'
 
 # The evidence sits observed while the fix is open.
@@ -42,8 +42,8 @@ stdout '"to_status":"done"'
 
 # --- Link path: linking an already-done addresser closes the evidence ---
 
-things-id EVID2 new --body '{"title":"crash on logout","type":"work"}'
-things-id FIX2 new --body '{"title":"guard logout","type":"work","status":"planned","outcome":"logout guarded","conditions":"no crash"}'
+things-id EVID2 new --body '{"title":"crash on logout"}'
+things-id FIX2 new --body '{"title":"guard logout","status":"planned","outcome":"logout guarded","conditions":"no crash"}'
 things update $FIX2 --body '{"status":"done"}' --message 'shipped'
 
 # Linking the done addresser cascades on the link result.
@@ -56,8 +56,8 @@ stdout '"status":"done"'
 
 # --- has-outcome target is never auto-closed ---
 
-things-id WORK new --body '{"title":"declared work","type":"work","status":"planned","outcome":"done when merged","conditions":"CI green"}'
-things-id FIX3 new --body '{"title":"the fix","type":"work","status":"planned","outcome":"o","conditions":"c"}'
+things-id WORK new --body '{"title":"declared work","status":"planned","outcome":"done when merged","conditions":"CI green"}'
+things-id FIX3 new --body '{"title":"the fix","status":"planned","outcome":"o","conditions":"c"}'
 things link $FIX3 $WORK --body '{"type":"addresses"}'
 things update $FIX3 --body '{"status":"done"}' --message 'shipped'
 ! stdout '"relation":"resolved_evidence"'
@@ -68,8 +68,8 @@ stdout '"status":"planned"'
 
 # --- A link that closes nothing carries no resolved_evidence effect ---
 
-things-id EVID3 new --body '{"title":"flaky test","type":"work"}'
-things-id OPEN new --body '{"title":"open fix","type":"work","status":"planned","outcome":"o","conditions":"c"}'
+things-id EVID3 new --body '{"title":"flaky test"}'
+things-id OPEN new --body '{"title":"open fix","status":"planned","outcome":"o","conditions":"c"}'
 things link $OPEN $EVID3 --body '{"type":"addresses"}'
 ! stdout '"relation":"resolved_evidence"'
 things show $EVID3
@@ -99,11 +99,11 @@ stdout '"relation":"resolved_evidence"'
 stdout '"reason":"addressed by '
 
 -- apply_cascade.json --
-{"op":"new","ref":"$ev","title":"zzuniqueevid banner typo","type":"work"}
-{"op":"new","ref":"$fix","title":"fix banner","type":"work","status":"done","message":"shipped","outcome":"o","conditions":"c"}
+{"op":"new","ref":"$ev","title":"zzuniqueevid banner typo"}
+{"op":"new","ref":"$fix","title":"fix banner","status":"done","message":"shipped","outcome":"o","conditions":"c"}
 {"op":"link","source":"$fix","target":"$ev","type":"addresses"}
 -- apply_update_cascade.json --
-{"op":"new","ref":"$ev2","title":"apply update evidence","type":"work"}
-{"op":"new","ref":"$fix2","title":"apply update fix","type":"work","status":"planned","outcome":"o","conditions":"c"}
+{"op":"new","ref":"$ev2","title":"apply update evidence"}
+{"op":"new","ref":"$fix2","title":"apply update fix","status":"planned","outcome":"o","conditions":"c"}
 {"op":"link","source":"$fix2","target":"$ev2","type":"addresses"}
 {"op":"update","id":"$fix2","status":"done","message":"shipped"}

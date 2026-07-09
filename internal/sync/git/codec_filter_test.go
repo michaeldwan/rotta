@@ -65,8 +65,8 @@ func populateScoped(t *testing.T, d *db.DB) {
 		if deletedAt > 0 {
 			dat, dby = deletedAt, "01actor-a"
 		}
-		exec(`INSERT INTO things (id, title, body, status, type, scopes, created_at, updated_at, updated_by, deleted_at, deleted_by)
-			VALUES (?, 'T', '', 'observed', 'work', ?, 1000, 1500, '01actor-a', ?, ?)`, id, scopes, dat, dby)
+		exec(`INSERT INTO things (id, title, body, status, scopes, created_at, updated_at, updated_by, deleted_at, deleted_by)
+			VALUES (?, 'T', '', 'observed', ?, 1000, 1500, '01actor-a', ?, ?)`, id, scopes, dat, dby)
 	}
 
 	// in1, in2 match the filter (in2 tombstoned). out1 is a different scope;

@@ -5,9 +5,9 @@ env THINGS_ACTOR=test
 env AI_AGENT=
 env CLAUDECODE=
 
-things new --body '{"title":"Extension support","type":"work"}'
-things new --body '{"title":"Beta rollout","type":"work"}'
-things-id OPAQUE new --body '{"title":"Opaque title","type":"work"}'
+things new --body '{"title":"Extension support"}'
+things new --body '{"title":"Beta rollout"}'
+things-id OPAQUE new --body '{"title":"Opaque title"}'
 things comment $OPAQUE --body '{"body":"this discusses the marshaling bug"}'
 
 # A term in the thing's own title matches.

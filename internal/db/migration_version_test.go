@@ -76,5 +76,5 @@ func TestTargetSchemaVersionUsesEmbeddedMigrationFilenameVersions(t *testing.T) 
 	require.NoError(t, err)
 
 	assert.Equal(t, set.targetVersion(), TargetSchemaVersion())
-	assert.Equal(t, 16, TargetSchemaVersion(), "current embedded migrations intentionally target schema version 16")
+	assert.Equal(t, 17, TargetSchemaVersion(), "current embedded migrations intentionally target schema version 17")
 }

@@ -44,7 +44,7 @@ reroute. Execution reroutes the path as the work teaches it, and that is expecte
 failure. Changing the target is not rerouting — it is re-planning, a deliberate return to
 this conversation. Identify the value, define the outcome, diff the world.
 
-ONCE THE SHAPE HOLDS — file the plan. A plan is `type=work subtype=plan` whose body inherits
+ONCE THE SHAPE HOLDS — file the plan. A plan is work with `subtype=plan` whose body inherits
 to every child via child_of; the children are the executable leaves.
 
 - SETTLE EVERY USER-VISIBLE CHOICE IN THE TICKET. The forks you resolved with the human get
@@ -86,9 +86,9 @@ to every child via child_of; the children are the executable leaves.
     Context an implementer needs before touching the leaves.
     EOF
     things apply --body @- <<'JSON'
-    {"op":"new","ref":"$p","title":"<plan>","type":"work","subtype":"plan","status":"planned","body":{"@file":"plan_body.md"},"outcome":"<plan outcome>","conditions":"1. <walkable>. 2. <walkable>."}
-    {"op":"new","ref":"$a","title":"<leaf A>","type":"work","status":"planned","outcome":"<A outcome>","conditions":"1. <walkable>."}
-    {"op":"new","ref":"$b","title":"<leaf B>","type":"work","status":"planned","outcome":"<B outcome>","conditions":"1. <walkable>."}
+    {"op":"new","ref":"$p","title":"<plan>","subtype":"plan","status":"planned","body":{"@file":"plan_body.md"},"outcome":"<plan outcome>","conditions":"1. <walkable>. 2. <walkable>."}
+    {"op":"new","ref":"$a","title":"<leaf A>","status":"planned","outcome":"<A outcome>","conditions":"1. <walkable>."}
+    {"op":"new","ref":"$b","title":"<leaf B>","status":"planned","outcome":"<B outcome>","conditions":"1. <walkable>."}
     {"op":"link","source":"$a","target":"$p","type":"child_of"}
     {"op":"link","source":"$b","target":"$p","type":"child_of"}
     {"op":"link","source":"$a","target":"$b","type":"blocks"}

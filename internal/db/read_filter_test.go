@@ -16,7 +16,6 @@ func readyThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	status := Status("planned")
 	outcome := NewProseLiteral("ship it")
 	thing, err := CreateThing(conn, CreateParams{
-		Type:       ThingTypeWork,
 		Title:      title,
 		Status:     status,
 		Outcome:    outcome,
@@ -84,7 +83,7 @@ func TestListThingsExcludesTombstoned(t *testing.T) {
 
 func TestListThingsPropertyFilterExcludesTombstonedValue(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, err := CreateThing(conn, CreateParams{Type: ThingTypeWork, Title: "keep"})
+	thing, err := CreateThing(conn, CreateParams{Title: "keep"})
 	require.NoError(t, err)
 	require.NoError(t, SetProperty(conn, thing.ID, "junk", json.RawMessage(`"here"`)))
 
@@ -207,13 +206,11 @@ func TestFacetDistributionExcludesTombstoned(t *testing.T) {
 	require.NoError(t, DeclareFacet(conn, Facet{Key: "area", MultiValue: false}))
 
 	_, err := CreateThing(conn, CreateParams{
-		Type:       ThingTypeWork,
 		Title:      "keep",
 		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"db"`)},
 	})
 	require.NoError(t, err)
 	drop, err := CreateThing(conn, CreateParams{
-		Type:       ThingTypeWork,
 		Title:      "drop",
 		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"db"`)},
 	})

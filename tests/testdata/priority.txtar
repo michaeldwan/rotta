@@ -6,9 +6,9 @@ env CLAUDECODE=
 # as a top-level key, sorted higher-first (DESC). See the priority plan.
 
 # --- Filter: membership ([1,-1]) and inclusive range ({"min":...}/{"max":...}) ---
-things new --body '{"title":"more","type":"work","priority":1}'
-things new --body '{"title":"normal","type":"work"}'
-things new --body '{"title":"less","type":"work","priority":-1}'
+things new --body '{"title":"more","priority":1}'
+things new --body '{"title":"normal"}'
+things new --body '{"title":"less","priority":-1}'
 
 # Membership: only the listed values match.
 things list --filter '{"priority":[1,-1]}'
@@ -49,12 +49,12 @@ things list --filter '{"properties":{"priority":[1]}}'
 # Priority lives on the column; supplying it in the properties bag is rejected on
 # both new and update (any value form). Per-line failures stream as NDJSON {"error":...}
 # on stdout and the process exits non-zero.
-! things new --body '{"title":"x","type":"work","properties":{"priority":1}}'
+! things new --body '{"title":"x","properties":{"priority":1}}'
 stdout 'properties.priority'
-! things new --body '{"title":"x","type":"work","properties":{"priority":"high"}}'
+! things new --body '{"title":"x","properties":{"priority":"high"}}'
 stdout 'priority is a column, not a property; supply it as a top-level field'
 
-things-id REJ new --body '{"title":"rej","type":"work"}'
+things-id REJ new --body '{"title":"rej"}'
 ! things update $REJ --body '{"properties":{"priority":1}}'
 stdout 'properties.priority'
 
@@ -71,10 +71,10 @@ stderr 'range filter must be an object'
 stderr 'range filter must set min and/or max'
 
 # --- Sort: tree and ready surface higher priority first (DESC) ---
-things-id PLAN new --body '{"title":"plan","type":"work","outcome":"o"}'
-things-id LO new --body '{"title":"lo","type":"work","priority":-1,"outcome":"o","conditions":"verified","status":"planned"}'
-things-id MID new --body '{"title":"mid","type":"work","priority":0,"outcome":"o","conditions":"verified","status":"planned"}'
-things-id HI new --body '{"title":"hi","type":"work","priority":1,"outcome":"o","conditions":"verified","status":"planned"}'
+things-id PLAN new --body '{"title":"plan","outcome":"o"}'
+things-id LO new --body '{"title":"lo","priority":-1,"outcome":"o","conditions":"verified","status":"planned"}'
+things-id MID new --body '{"title":"mid","priority":0,"outcome":"o","conditions":"verified","status":"planned"}'
+things-id HI new --body '{"title":"hi","priority":1,"outcome":"o","conditions":"verified","status":"planned"}'
 things link $LO $PLAN --body '{"type":"child_of"}'
 things link $MID $PLAN --body '{"type":"child_of"}'
 things link $HI $PLAN --body '{"type":"child_of"}'

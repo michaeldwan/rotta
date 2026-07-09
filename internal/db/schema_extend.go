@@ -59,7 +59,7 @@ func ApplyUpdateConstraints(s *jsonschema.Schema) {
 	allowNullClears(s, "body", "subtype", "outcome", "conditions")
 }
 
-const propertiesBagDescription = `Free-form property bag. Keys that name a column (title, status, priority, …) plus the deprecated "kind" are reserved as top-level fields and rejected here.`
+const propertiesBagDescription = `Free-form property bag. Keys that name a column (title, status, priority, …) are reserved as top-level fields and rejected here.`
 
 // constrainTitle applies the control-character pattern every title goes
 // through (validateTitle/rejectControlChars) and the non-emptiness bound the
@@ -109,9 +109,8 @@ func constrainPriority(s *jsonschema.Schema) {
 	prop.Enum = []any{-1, 0, 1}
 }
 
-// constrainPropertiesBag marks the keys reserved for real columns (plus
-// deprecated aliases, from ReservedPropertyKeys) as not-allowed inside the
-// properties bag, and documents the field with desc.
+// constrainPropertiesBag marks the keys reserved for real columns as
+// not-allowed inside the properties bag, and documents the field with desc.
 // invopop reflects the bare map[string]json.RawMessage field as an
 // unconstrained object; this layers the reserved-key rejection on top.
 func constrainPropertiesBag(s *jsonschema.Schema, desc string) {

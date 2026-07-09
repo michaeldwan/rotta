@@ -9,18 +9,18 @@ env CLAUDECODE=
 
 # Creating directly at planned without a declaration is rejected by the schema
 # before CreateThing runs.
-! things new --body '{"title":"premature","type":"work","status":"planned"}'
+! things new --body '{"title":"premature","status":"planned"}'
 stdout '"field":"outcome,conditions"'
 stdout 'required to enter status'
 
 # With both fields, the create succeeds (--fields all to confirm the stored pair).
-things new --fields all --body '{"title":"ok","type":"work","status":"planned","outcome":"ship it","conditions":"merged to main"}'
+things new --fields all --body '{"title":"ok","status":"planned","outcome":"ship it","conditions":"merged to main"}'
 stdout '"status":"planned"'
 stdout '"outcome":"ship it"'
 stdout '"conditions":"merged to main"'
 
 # A bare capture defaults to observed and needs no declaration.
-things-id OBS new --body '{"title":"captured","type":"work"}'
+things-id OBS new --body '{"title":"captured"}'
 things show $OBS
 stdout '"status":"observed"'
 
@@ -59,5 +59,5 @@ things update $OBS --body '{"status":"canceled"}' --message 'dropped'
 stdout '"status":"canceled"'
 
 # Creating directly at a terminal status with no declaration succeeds.
-things new --body '{"title":"drop","type":"work","status":"canceled"}' --message 'never started'
+things new --body '{"title":"drop","status":"canceled"}' --message 'never started'
 stdout '"status":"canceled"'

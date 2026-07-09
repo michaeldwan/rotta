@@ -87,7 +87,6 @@ func TestApplyUpdateNullSemantics(t *testing.T) {
 	}{
 		{field: "title", raw: `{"title":null}`},
 		{field: "status", raw: `{"status":null}`},
-		{field: "type", raw: `{"type":null}`},
 		{field: "priority", raw: `{"priority":null}`},
 		{field: "message", raw: `{"message":null}`},
 		{field: "properties", raw: `{"properties":null}`},
@@ -115,7 +114,6 @@ func TestApplyUpdateRequiredFieldEmptyValues(t *testing.T) {
 	}{
 		{name: "title", field: "title", raw: `{"title":""}`},
 		{name: "status", field: "status", raw: `{"status":""}`},
-		{name: "type", field: "type", raw: `{"type":""}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := json.RawMessage(`{"id":"` + thing.ID + `",` + strings.TrimPrefix(tc.raw, "{"))
@@ -234,29 +232,6 @@ func TestApplyUpdateTerminalDeclarationEditDoesNotNeedFreshMessage(t *testing.T)
 	got, err := db.GetThing(conn, thing.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "new outcome", got.Outcome)
-}
-
-func TestRemovedTypesUseMigrationHints(t *testing.T) {
-	conn := testConn(t)
-	a := newApplier(conn)
-
-	for _, tc := range []struct {
-		name string
-		typ  db.ThingType
-		want string
-	}{
-		{name: "issue", typ: db.ThingType("issue"), want: `type "issue" was removed in the type collapse; use work (subtype "issue") (valid types: work)`},
-		{name: "plan", typ: db.ThingType("plan"), want: `type "plan" was removed in the type collapse; use work (subtype "plan") (valid types: work)`},
-		{name: "task", typ: db.ThingType("task"), want: `type "task" was removed in the type collapse; use work (valid types: work)`},
-		{name: "note", typ: db.ThingType("note"), want: `type "note" was removed in the type collapse; use work (subtype "question") or a comment (valid types: work)`},
-		{name: "comment", typ: db.ThingType("comment"), want: "comment is no longer a thing type; use `things comment` to capture a note (must be work)"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := a.applyNew(applyNewOp{CreateParams: db.CreateParams{Title: "x", Type: tc.typ}})
-			assertValidationField(t, err, "type")
-			assert.Contains(t, err.Error(), tc.want)
-		})
-	}
 }
 
 func assertValidationField(t *testing.T, err error, field string) {

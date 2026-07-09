@@ -23,8 +23,8 @@ cp config.json $WORK/a/things/config.json
 cp state.json $WORK/a/things/sync-state.json
 
 # Two things with distinct scopes: one inside the work project, one elsewhere.
-things-id TWORK new --body '{"title":"work item","type":"work","scopes":["github.com/team/project"]}'
-things-id TOTHER new --body '{"title":"other item","type":"work","scopes":["github.com/other/thing"]}'
+things-id TWORK new --body '{"title":"work item","scopes":["github.com/team/project"]}'
+things-id TOTHER new --body '{"title":"other item","scopes":["github.com/other/thing"]}'
 
 # Sync runs every remote: one NDJSON summary line per remote, each named, each
 # reporting its own genesis push.

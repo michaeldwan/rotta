@@ -31,29 +31,24 @@ stdout '"title":"nested"'
 
 -- pretty_single.json --
 {
-  "title": "pretty task",
-  "type": "work"
+  "title": "pretty task"
 }
 -- pretty_multi.json --
 {
-  "title": "first",
-  "type": "work"
+  "title": "first"
 }
 {
-  "title": "second",
-  "type": "work"
+  "title": "second"
 }
 -- mixed.json --
-{"title":"min","type":"work"}
+{"title":"min"}
 {
-  "title": "pretty",
-  "type": "work"
+  "title": "pretty"
 }
-{"title":"also min","type":"work"}
+{"title":"also min"}
 -- nested.json --
 {
   "title": "nested",
-  "type": "work",
   "body": "some details",
   "properties": {
     "area": "sync",

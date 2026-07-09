@@ -7,9 +7,9 @@ import "github.com/invopop/jsonschema"
 // validators use rather than re-typing them. Each returns a fresh copy so a
 // caller can't mutate package state.
 //
-// Status, ThingType, and EdgeType additionally implement JSONSchema() so the
-// reflected input schemas' enums are sourced from these same accessors — a new
-// status or edge type flows into the published schema with no second edit.
+// Status and EdgeType additionally implement JSONSchema() so the reflected
+// input schemas' enums are sourced from these same accessors — a new status or
+// edge type flows into the published schema with no second edit.
 
 // ValidStatuses returns the canonical status enum in lifecycle order.
 func ValidStatuses() []string { return enumStrings(validStatuses) }
@@ -26,9 +26,6 @@ func StatusesRequiringDeclaration() []string { return enumStrings(statusesRequir
 
 // TerminalStatuses returns the statuses that require a message to land.
 func TerminalStatuses() []string { return enumStrings(terminalStatuses) }
-
-// ValidThingTypes returns the collapsed type enum in canonical order.
-func ValidThingTypes() []string { return enumStrings(validThingTypes) }
 
 // ValidEdgeTypes returns the edge type enum in canonical order.
 func ValidEdgeTypes() []string { return enumStrings(validEdgeTypes) }
@@ -51,20 +48,14 @@ func (Status) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Type: "string", Enum: stringsToEnum(ValidStatuses())}
 }
 
-// JSONSchema reflects ThingType as a string enum sourced from ValidThingTypes.
-func (ThingType) JSONSchema() *jsonschema.Schema {
-	return &jsonschema.Schema{Type: "string", Enum: stringsToEnum(ValidThingTypes())}
-}
-
 // JSONSchema reflects EdgeType as a string enum sourced from ValidEdgeTypes.
 func (EdgeType) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Type: "string", Enum: stringsToEnum(ValidEdgeTypes())}
 }
 
 // JSONSchema reflects EffectiveStatus as a string enum sourced from
-// EffectiveStatuses — the output-side counterpart to Status/ThingType/
-// EdgeType above, used when Thing (and anything embedding it) is reflected
-// for an output schema.
+// EffectiveStatuses — the output-side counterpart to Status/EdgeType above,
+// used when Thing (and anything embedding it) is reflected for an output schema.
 func (EffectiveStatus) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Type: "string", Enum: stringsToEnum(EffectiveStatuses())}
 }

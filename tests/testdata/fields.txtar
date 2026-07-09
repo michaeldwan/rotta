@@ -4,8 +4,8 @@ env CLAUDECODE=
 
 # Build a thing with body, properties, and an edge so projection has something
 # to chew on.
-things-id A new --body '{"title":"alpha","body":"some body","priority":1,"properties":{"area":"spine","rank":1000},"type":"work","status":"planned","outcome":"o","conditions":"verified"}'
-things-id B new --body '{"title":"bravo","body":"bravo body","type":"work","status":"planned","outcome":"o","conditions":"verified"}'
+things-id A new --body '{"title":"alpha","body":"some body","priority":1,"properties":{"area":"spine","rank":1000},"status":"planned","outcome":"o","conditions":"verified"}'
+things-id B new --body '{"title":"bravo","body":"bravo body","status":"planned","outcome":"o","conditions":"verified"}'
 # A relates_to B. relates_to does not affect ready candidacy, so both
 # alpha and bravo stay independent roots — alpha appears as itself with
 # an outgoing relates_to edge to bravo.
@@ -158,8 +158,8 @@ stderr '"code":"validation"'
 env THINGS_SESSION=sess1
 
 # link's explicit --fields projects the edge to only those columns.
-things-id E new --body '{"title":"echo","type":"work"}'
-things-id F new --body '{"title":"foxtrot","type":"work"}'
+things-id E new --body '{"title":"echo"}'
+things-id F new --body '{"title":"foxtrot"}'
 things link $E $F --body '{"type":"relates_to"}' --fields source_id,target_id,type
 stdout '^\{"source_id":"[^"]+","target_id":"[^"]+","type":"relates_to"\}$'
 

@@ -315,8 +315,13 @@ func timestampViolations(t *testing.T, prior []migrationFile, delta migrationFil
 	// type, body), not by id: migration 011 rewrites ids, so an id lookup would
 	// miss the row and report a false timestamp violation. The titles/values are
 	// unique so each query hits exactly one seeded row.
-	exec(`INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('g1','guard-thing','','observed','work',1000,?,?)`, sentinelMs, sentinelBy)
-	exec(`INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('g2','guard-thing-2','','observed','work',1000,?,?)`, sentinelMs, sentinelBy)
+	if migrationGuardHasColumn(t, conn, "things", "type") {
+		exec(`INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('g1','guard-thing','','observed','work',1000,?,?)`, sentinelMs, sentinelBy)
+		exec(`INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES ('g2','guard-thing-2','','observed','work',1000,?,?)`, sentinelMs, sentinelBy)
+	} else {
+		exec(`INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES ('g1','guard-thing','','observed',1000,?,?)`, sentinelMs, sentinelBy)
+		exec(`INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES ('g2','guard-thing-2','','observed',1000,?,?)`, sentinelMs, sentinelBy)
+	}
 	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by) VALUES ('g1','area','"guardprop"',?,?)`, sentinelMs, sentinelBy)
 	exec(`INSERT INTO edges (source_id, target_id, type, created_at, created_by, updated_at, updated_by) VALUES ('g1','g2','blocks',1000,'x',?,?)`, sentinelMs, sentinelBy)
 	exec(`UPDATE facets SET updated_at = ?, updated_by = ? WHERE key = 'area'`, sentinelMs, sentinelBy)
@@ -369,4 +374,18 @@ func timestampViolations(t *testing.T, prior []migrationFile, delta migrationFil
 		}
 	}
 	return violations
+}
+
+func migrationGuardHasColumn(t *testing.T, conn *sqlite.Conn, table, column string) bool {
+	t.Helper()
+	found := false
+	require.NoError(t, sqlitex.ExecuteTransient(conn, "PRAGMA table_info("+table+")", &sqlitex.ExecOptions{
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			if stmt.ColumnText(1) == column {
+				found = true
+			}
+			return nil
+		},
+	}))
+	return found
 }

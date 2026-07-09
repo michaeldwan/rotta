@@ -5,8 +5,8 @@ env CLAUDECODE=
 
 # Create with explicit properties (--fields all to inspect the property bag and
 # provenance columns the working-view default projects away).
-things new --fields all --body '{"title":"a","properties":{"label":"x","tags":["x","y"]},"type":"work"}'
-stdout '"type":"work"'
+things new --fields all --body '{"title":"a","properties":{"label":"x","tags":["x","y"]}}'
+! stdout '"type":'
 stdout '"label":"x"'
 stdout '"tags":\["x","y"\]'
 stdout '"created_by":"test-actor"'
@@ -16,12 +16,12 @@ things list --filter '{"status":"observed","properties":{"label":"x"}}'
 stdout '"title":"a"'
 
 # Other things created without that property don't appear.
-things new --body '{"title":"b","type":"work"}'
+things new --body '{"title":"b"}'
 things list --filter '{"properties":{"label":"x"}}'
 stdout '"title":"a"'
 ! stdout '"title":"b"'
 
 # Update with null deletes a key.
-things new --body '{"title":"c","properties":{"k":"v"},"type":"work"}'
+things new --body '{"title":"c","properties":{"k":"v"}}'
 things list --filter '{"properties":{"k":"v"}}'
 stdout '"title":"c"'

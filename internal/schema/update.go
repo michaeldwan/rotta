@@ -39,7 +39,7 @@ func NormalizeUpdateNulls(raw json.RawMessage, p *db.UpdateParams) error {
 			p.Conditions = &v
 		case "properties":
 			return &thingserr.ValidationError{Field: field, Message: "must be an object; use null values inside properties to delete keys"}
-		case "id", "title", "status", "type", "priority", "message":
+		case "id", "title", "status", "priority", "message":
 			return &thingserr.ValidationError{Field: field, Message: "must not be null"}
 		}
 	}
@@ -74,10 +74,6 @@ func mergeUpdateDocument(before db.Thing, patch db.UpdateParams) map[string]any 
 	if patch.Status != nil {
 		status = *patch.Status
 	}
-	thingType := before.Type
-	if patch.Type != nil {
-		thingType = *patch.Type
-	}
 	subtype := before.Subtype
 	if patch.Subtype != nil {
 		subtype = *patch.Subtype
@@ -99,7 +95,6 @@ func mergeUpdateDocument(before db.Thing, patch db.UpdateParams) map[string]any 
 	merged := map[string]any{
 		"title":      title,
 		"body":       body,
-		"type":       thingType,
 		"outcome":    outcome,
 		"conditions": conditions,
 		"priority":   priority,

@@ -322,13 +322,19 @@ func leafField(leaf *jsonschema.ValidationError) string {
 			field = field + "." + missing
 		}
 	}
+	if addl, ok := leaf.ErrorKind.(*kind.AdditionalProperties); ok && len(addl.Properties) > 0 {
+		props := slices.Sorted(slices.Values(addl.Properties))
+		unknown := strings.Join(props, ",")
+		if field == "" {
+			field = unknown
+		} else {
+			field = field + "." + unknown
+		}
+	}
 	return field
 }
 
 func leafMessage(leaf *jsonschema.ValidationError, status string) string {
-	if msg, ok := typeMigrationMessage(leaf); ok {
-		return msg
-	}
 	if msg, ok := reservedPropertyMessage(leaf); ok {
 		return msg
 	}
@@ -453,45 +459,12 @@ func leafPropertyName(leaf *jsonschema.ValidationError) string {
 	return leaf.InstanceLocation[len(leaf.InstanceLocation)-1]
 }
 
-func typeMigrationMessage(leaf *jsonschema.ValidationError) (string, bool) {
-	if len(leaf.InstanceLocation) != 1 || leaf.InstanceLocation[0] != "type" {
-		return "", false
-	}
-	enum, ok := leaf.ErrorKind.(*kind.Enum)
-	if !ok {
-		return "", false
-	}
-	got, ok := enum.Got.(string)
-	if !ok {
-		return "", false
-	}
-
-	validTypes := db.OxfordOr(db.ValidThingTypes())
-	if got == "comment" {
-		return fmt.Sprintf("comment is no longer a thing type; use `things comment` to capture a note (must be %s)", validTypes), true
-	}
-	if hint, ok := legacyTypeMigration[got]; ok {
-		return fmt.Sprintf("type %q was removed in the type collapse; use %s (valid types: %s)", got, hint, validTypes), true
-	}
-	return "", false
-}
-
-var legacyTypeMigration = map[string]string{
-	"issue": "work (subtype \"issue\")",
-	"plan":  "work (subtype \"plan\")",
-	"task":  "work",
-	"note":  "work (subtype \"question\") or a comment",
-}
-
 func reservedPropertyMessage(leaf *jsonschema.ValidationError) (string, bool) {
 	if len(leaf.InstanceLocation) != 2 || leaf.InstanceLocation[0] != "properties" {
 		return "", false
 	}
 
 	key := leaf.InstanceLocation[1]
-	if target, ok := db.PropertyKeyAliases()[key]; ok {
-		return fmt.Sprintf("%s is the former name of %s; supply it as the top-level %s field", key, target, target), true
-	}
 	if slices.Contains(db.ColumnKeys(), key) {
 		return fmt.Sprintf("%s is a column, not a property; supply it as a top-level field", key), true
 	}

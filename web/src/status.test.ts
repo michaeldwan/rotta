@@ -65,7 +65,6 @@ describe("reactionOf", () => {
     title: "x",
     body: "",
     status: "canceled",
-    type: "work",
     priority: 0,
     created_at: "2026-06-26T00:00:00.000Z",
     updated_at: "2026-06-26T00:00:00.000Z",

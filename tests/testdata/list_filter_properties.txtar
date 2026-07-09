@@ -2,10 +2,10 @@ env THINGS_ACTOR=test
 env AI_AGENT=
 env CLAUDECODE=
 
-things new --body '{"title":"task one","type":"work","properties":{"area":"alpha"}}'
-things new --body '{"title":"plan one","type":"work","properties":{"area":"beta"}}'
-things new --body '{"title":"task two","type":"work","properties":{"area":"alpha"}}'
-things new --body '{"title":"task three","type":"work","properties":{"area":"gamma"}}'
+things new --body '{"title":"task one","properties":{"area":"alpha"}}'
+things new --body '{"title":"plan one","properties":{"area":"beta"}}'
+things new --body '{"title":"task two","properties":{"area":"alpha"}}'
+things new --body '{"title":"task three","properties":{"area":"gamma"}}'
 
 # Filter to area=beta (single value).
 things list --filter '{"properties":{"area":"beta"}}'

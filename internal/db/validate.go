@@ -2,7 +2,6 @@ package db
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -60,19 +59,6 @@ func validateStatus(s Status) error {
 	return nil
 }
 
-// Thing type enum — collapsed to a single value. A comment is no longer a
-// things row (it lives in the standalone comments table), so `work` is the only
-// type a things row can carry. The column is kept (frozen to this constant)
-// rather than dropped, to avoid a things-table rebuild + wire/codec churn
-// entangled with the separate sync-decoupling work (01ks0cyvg); fully dropping
-// it is a fast-follow gated on that.
-//
-// Type-enum membership (including the comment/legacy-value rejection hints) is
-// schema-first for the write path: internal/schema.Validate, run by the applier
-// before a create/update reaches this package. validThingTypes stays, feeding
-// ValidThingTypes() — the schema's enum source.
-var validThingTypes = []ThingType{ThingTypeWork}
-
 // validateSubtype enforces the subtype rule: subtype is a free-form reading aid
 // (issue, plan, bug, idea, milestone, question, …) carried by a work thing. It
 // has zero system behavior, so there's no allowlist — any non-blank string is
@@ -121,42 +107,16 @@ func normalizeScopes(scopes []string) ([]string, error) {
 	return out, nil
 }
 
-// propertyKeyAliases maps a deprecated properties key to the top-level field it
-// should be supplied as. Rejected like column-name keys, but with a redirect to
-// the current field. ReservedPropertyKeys and the input schema both source from
-// this, so adding an alias is one edit.
-// 'scope' (singular) is the former properties key; scope now lives on the
-// things.scopes column, supplied via the top-level scopes field. The
-// column-derived reserved set only covers 'scopes' (plural), so without this
-// alias a caller passing properties.scope would write an inert property nothing
-// reads — redirect it to a loud error instead.
-var propertyKeyAliases = map[string]string{"kind": "subtype", "scope": "scopes"}
-
-// PropertyKeyAliases returns the deprecated properties keys and the top-level
-// fields callers should use instead.
-func PropertyKeyAliases() map[string]string {
-	return maps.Clone(propertyKeyAliases)
-}
-
 // ReservedPropertyKeys returns every key forbidden inside the properties bag:
-// the column names (a bag key matching one would silently shadow the column)
-// plus the deprecated aliases. Reserved-property-key rejection and the
-// priority-range check that once lived alongside this (rejectColumnProperties,
-// validatePriority) are schema-first for the write path now
-// (internal/schema.Validate, run by the applier before a create/update reaches
-// this package) — this function stays as the schema's key source
-// (constrainPropertiesBag in internal/db/schema_extend.go).
-func ReservedPropertyKeys() []string {
-	keys := ColumnKeys()
-	for alias := range propertyKeyAliases {
-		keys = append(keys, alias)
-	}
-	return keys
-}
+// the column names. A bag key matching one would silently shadow the column.
+// Reserved-property-key rejection and the priority-range check that once lived
+// alongside this (rejectColumnProperties, validatePriority) are schema-first
+// for the write path now (internal/schema.Validate, run by the applier before a
+// create/update reaches this package) — this function stays as the schema's key
+// source (constrainPropertiesBag in internal/db/schema_extend.go).
+func ReservedPropertyKeys() []string { return ColumnKeys() }
 
 // OxfordOr joins items with commas and a trailing "or", e.g. "a, b, or c".
-// Exported for callers outside this package that build the same kind of
-// enum-membership message (e.g. internal/schema's type-migration hint).
 func OxfordOr(items []string) string {
 	switch len(items) {
 	case 0:

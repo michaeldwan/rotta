@@ -25,7 +25,6 @@ func TestMergeUpdateDocument(t *testing.T) {
 		Title:      "before title",
 		Body:       "before body",
 		Status:     db.StatusObserved,
-		Type:       db.ThingTypeWork,
 		Subtype:    "idea",
 		Outcome:    "before outcome",
 		Conditions: "before conditions",
@@ -58,7 +57,7 @@ func TestMergeUpdateDocument(t *testing.T) {
 
 	t.Run("subtype omitted from the merged doc when stored and patched both empty", func(t *testing.T) {
 		t.Parallel()
-		bare := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved, Type: db.ThingTypeWork}
+		bare := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved}
 		merged := mergeUpdateDocument(bare, db.UpdateParams{})
 		_, present := merged["subtype"]
 		assert.False(t, present, "an always-empty subtype should not force the key into the merged doc")
@@ -66,7 +65,7 @@ func TestMergeUpdateDocument(t *testing.T) {
 
 	t.Run("subtype present when the patch sets it, even to empty", func(t *testing.T) {
 		t.Parallel()
-		bare := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved, Type: db.ThingTypeWork}
+		bare := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved}
 		empty := ""
 		merged := mergeUpdateDocument(bare, db.UpdateParams{Subtype: &empty})
 		v, present := merged["subtype"]
@@ -76,7 +75,7 @@ func TestMergeUpdateDocument(t *testing.T) {
 
 	t.Run("scopes omitted from the merged doc when the stored row has none", func(t *testing.T) {
 		t.Parallel()
-		bare := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved, Type: db.ThingTypeWork}
+		bare := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved}
 		merged := mergeUpdateDocument(bare, db.UpdateParams{})
 		_, present := merged["scopes"]
 		assert.False(t, present)
@@ -94,12 +93,12 @@ func TestMergeUpdateDocument(t *testing.T) {
 
 	t.Run("status entering the merged doc is gated by patchRequiresMergedStatus", func(t *testing.T) {
 		t.Parallel()
-		observed := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved, Type: db.ThingTypeWork}
+		observed := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved}
 		merged := mergeUpdateDocument(observed, db.UpdateParams{})
 		_, present := merged["status"]
 		assert.False(t, present, "an unrelated patch on a status that doesn't require declarations must not pull status in")
 
-		planned := db.Thing{ID: "x", Title: "t", Status: db.StatusPlanned, Type: db.ThingTypeWork}
+		planned := db.Thing{ID: "x", Title: "t", Status: db.StatusPlanned}
 		newOutcome := db.NewProseLiteral("ship it")
 		mergedPlanned := mergeUpdateDocument(planned, db.UpdateParams{Outcome: &newOutcome})
 		v, present := mergedPlanned["status"]

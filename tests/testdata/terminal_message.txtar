@@ -2,7 +2,7 @@ env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-things-id A new --body '{"title":"Land me","type":"work"}'
+things-id A new --body '{"title":"Land me"}'
 
 # --- Update path ---
 
@@ -36,23 +36,23 @@ stdout '"title":"Landed \(renamed\)"'
 # keeps the CLI wiring and message-routing checks.
 
 # Work landing directly at done with no message → rejected.
-! things new --body '{"title":"w","type":"work","status":"done"}'
+! things new --body '{"title":"w","status":"done"}'
 stdout 'required for terminal status'
 
 # With a real message → succeeds.
-things new --body '{"title":"w2","type":"work","status":"done"}' --message 'shipped'
+things new --body '{"title":"w2","status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
 # The create message is not dropped — it routes to a comment homed on the new
 # thing, tagged to_status=done with an empty from_status (no prior status).
-things-id W new --body '{"title":"walk-home","type":"work","status":"done"}' --message 'the walk'
+things-id W new --body '{"title":"walk-home","status":"done"}' --message 'the walk'
 things show $W
 stdout '"body":"the walk"'
 stdout '"to_status":"done"'
 
 # A non-terminal create carrying a message routes NO comment — only a terminal
 # create has a transition to tag (out of scope for non-terminal create).
-things-id N new --body '{"title":"nonterm","type":"work","status":"active","outcome":"o","conditions":"verified"}' --message 'stray'
+things-id N new --body '{"title":"nonterm","status":"active","outcome":"o","conditions":"verified"}' --message 'stray'
 things show $N
 ! stdout '"comments"'
 
@@ -85,8 +85,8 @@ stdout '"title":"clean2"'
 
 # --- link/unlink reject a message: edges have no narration ---
 
-things-id P new --body '{"title":"plan","type":"work"}'
-things-id I new --body '{"title":"issue","type":"work"}'
+things-id P new --body '{"title":"plan"}'
+things-id I new --body '{"title":"issue"}'
 things link $P $I --body '{"type":"addresses"}'
 stdout '"type":"addresses"'
 
@@ -99,13 +99,13 @@ stdout 'additional properties.*message'
 stderr 'unknown flag --message'
 
 -- bulk.ndjson --
-{"title":"good1","type":"work"}
-{"title":"bad","type":"work","status":"done"}
-{"title":"good2","type":"work"}
+{"title":"good1"}
+{"title":"bad","status":"done"}
+{"title":"good2"}
 -- broadcast.ndjson --
-{"title":"imp1","type":"work","status":"done"}
-{"title":"imp2","type":"work","status":"canceled"}
+{"title":"imp1","status":"done"}
+{"title":"imp2","status":"canceled"}
 -- broadcast_conflict.ndjson --
-{"title":"clean1","type":"work"}
-{"title":"bad","type":"work","status":"done","message":"per-line"}
-{"title":"clean2","type":"work"}
+{"title":"clean1"}
+{"title":"bad","status":"done","message":"per-line"}
+{"title":"clean2"}

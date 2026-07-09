@@ -21,9 +21,8 @@ stdout '"additionalProperties": false'
 # Status enum sourced from the validators.
 stdout '"observed"'
 stdout '"submitted"'
-# type enum collapsed to work-only (a comment is no longer a thing type).
-stdout '"work"'
-! stdout '"comment"'
+# New work input has no top-level work-type enum. Edge schemas still use type.
+! stdout '"work"'
 # Required fields and the outcome gate clause.
 stdout '"required":'
 stdout '"pattern": "\\\\S"'

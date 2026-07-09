@@ -1,6 +1,6 @@
 # Create a thing with title only. The default output is the working view; opt
 # into --fields all to see the empty body round-trip.
-things new --fields all --body '{"title":"My first task","type":"work"}'
+things new --fields all --body '{"title":"My first task"}'
 stdout '"title":"My first task"'
 stdout '"status":"observed"'
 stdout '"body":""'
@@ -9,19 +9,19 @@ stdout '"id":'
 # The bare default is the working view: status/priority present, body absent.
 # effective_status rides along too — new derives it onto the confirmation row
 # (a fresh thing has no edges, so it mirrors the status).
-things new --body '{"title":"working view","type":"work"}'
+things new --body '{"title":"working view"}'
 stdout '"status":"observed"'
 stdout '"effective_status":"observed"'
 stdout '"priority":0'
 ! stdout '"body"'
 
 # Create a thing with title and body; --fields all surfaces the stored body.
-things new --fields all --body '{"title": "Second task", "body": "Some details", "type": "work"}'
+things new --fields all --body '{"title": "Second task", "body": "Some details"}'
 stdout '"title":"Second task"'
 stdout '"body":"Some details"'
 
 # Status is honored on create.
-things new --body '{"title": "Imported done item", "status": "done", "type": "work"}' --message 'historical import'
+things new --body '{"title": "Imported done item", "status": "done"}' --message 'historical import'
 stdout '"status":"done"'
 
 # --- Wire format: --body sources ---
@@ -61,7 +61,7 @@ stdout 'missing.md'
 # --- --fields overrides the default working-view confirmation row ---
 
 # explicit list: only id + title, nothing else.
-things new --fields id,title --body '{"title":"projected","type":"work","body":"hidden","priority":1}'
+things new --fields id,title --body '{"title":"projected","body":"hidden","priority":1}'
 stdout '"id":"'
 stdout '"title":"projected"'
 ! stdout '"status"'
@@ -70,19 +70,19 @@ stdout '"title":"projected"'
 ! stdout '"priority"'
 
 # named set slim → id,title,status only.
-things new --fields slim --body '{"title":"slim one","type":"work"}'
+things new --fields slim --body '{"title":"slim one"}'
 stdout '"title":"slim one"'
 stdout '"status":"observed"'
 ! stdout '"body"'
 ! stdout '"priority"'
 
 # compact is retired: it is no longer a named set and fails as an unknown field.
-! things new --fields compact --body '{"title":"compact one","type":"work"}'
+! things new --fields compact --body '{"title":"compact one"}'
 stderr 'unknown field: compact'
 
 # named set all → the full shape (body, timestamps); this is how you opt back
 # into the full row now that the default is the working view.
-things new --fields all --body '{"title":"all one","type":"work"}'
+things new --fields all --body '{"title":"all one"}'
 stdout '"title":"all one"'
 stdout '"body":""'
 stdout '"created_at"'
@@ -90,17 +90,17 @@ stdout '"updated_at"'
 
 # an unknown field is a command-level validation error (stderr, before any
 # write), with the properties.<key> hint — not a per-line envelope.
-! things new --fields bogus --body '{"title":"noop","type":"work"}'
+! things new --fields bogus --body '{"title":"noop"}'
 stderr 'fields: unknown field: bogus \(did you mean properties.bogus\?\)'
 
 -- payload.json --
-{"title": "from file", "type": "work"}
+{"title": "from file"}
 -- one.ndjson --
-{"title":"piped","type":"work"}
+{"title":"piped"}
 -- three.ndjson --
-{"title":"a","type":"work"}
-{"title":"b","type":"work"}
-{"title":"c","type":"work"}
+{"title":"a"}
+{"title":"b"}
+{"title":"c"}
 -- body.md --
 body line 1
 body line 2

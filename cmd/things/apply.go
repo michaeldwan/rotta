@@ -24,7 +24,7 @@ import (
 //
 // Input is NDJSON (or pretty-printed JSON), one op per value:
 //
-//	{"op":"new",    "ref":"$plan", "title":"...", "type":"work", ...}
+//	{"op":"new",    "ref":"$plan", "title":"...", ...}
 //	{"op":"update", "id":"$plan",  "status":"active", ...}
 //	{"op":"link",   "source":"$child", "target":"$plan", "type":"child_of"}
 //	{"op":"unlink", "source":"...", "target":"...", "type":"relates_to"}

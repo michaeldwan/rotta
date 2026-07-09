@@ -1,5 +1,5 @@
-# Free-form subtypes on work, the question lifecycle, and the work-only type
-# rule on update. Comment capture lives in comment.txtar.
+# Free-form subtypes on work and the question lifecycle. Comment capture lives
+# in comment.txtar.
 
 env THINGS_ACTOR=tester
 env AI_AGENT=
@@ -8,25 +8,24 @@ env CLAUDECODE=
 # --- Subtype: free-form reading aid on work, no allowlist ---
 
 # Any non-blank subtype is accepted on work.
-things new --body '{"title":"q","type":"work","subtype":"question"}'
+things new --body '{"title":"q","subtype":"question"}'
 stdout '"subtype":"question"'
-things new --body '{"title":"b","type":"work","subtype":"bug"}'
+things new --body '{"title":"b","subtype":"bug"}'
 stdout '"subtype":"bug"'
-things new --body '{"title":"m","type":"work","subtype":"milestone"}'
+things new --body '{"title":"m","subtype":"milestone"}'
 stdout '"subtype":"milestone"'
 
 # A blank/whitespace subtype is rejected.
-! things new --body '{"title":"x","type":"work","subtype":"   "}'
+! things new --body '{"title":"x","subtype":"   "}'
 stdout '"field":"subtype"'
 
-# Supplying kind via properties is rejected with the alias redirect.
-! things new --body '{"title":"q","type":"work","properties":{"kind":"question"}}'
-stdout '"field":"properties.kind"'
-stdout 'kind is the former name of subtype; supply it as the top-level subtype field'
+# `kind` in properties is an ordinary property, not a redirect.
+things new --fields all --body '{"title":"q","properties":{"kind":"question"}}'
+stdout '"kind":"question"'
 
 # --- Question lifecycle: a question is work (observed -> planned -> submitted -> done) ---
 
-things-id Q new --body '{"title":"why?","type":"work","subtype":"question"}'
+things-id Q new --body '{"title":"why?","subtype":"question"}'
 things show $Q
 stdout '"status":"observed"'
 stdout '"subtype":"question"'
@@ -43,23 +42,10 @@ stdout '"status":"done"'
 # --- Update-side rules ---
 
 # A work subtype is free-form: relabeling to any non-blank string succeeds.
-things-id Q2 new --body '{"title":"q2","type":"work","subtype":"question"}'
+things-id Q2 new --body '{"title":"q2","subtype":"question"}'
 things update $Q2 --body '{"subtype":"spike"}'
 stdout '"subtype":"spike"'
-
-# A thing's type is work-only: update cannot turn one into a comment (a comment
-# is captured with `things comment`, not by retyping a thing).
-things-id T new --body '{"title":"t","type":"work","subtype":"bug"}'
-! things update $T --body '{"type":"comment"}'
-stdout '"field":"type"'
-stdout 'comment is no longer a thing type'
-stdout 'things comment'
 
 # Filter by subtype routes through the column.
 things list --filter '{"subtype":["question"]}'
 stdout '"subtype":"question"'
-
-# Filter by type routes through the column; work is the only thing type. type is
-# not a default column, so project it with --fields all to observe it.
-things list --fields all --filter '{"type":["work"],"status":["observed"]}'
-stdout '"type":"work"'

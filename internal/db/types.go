@@ -25,13 +25,6 @@ const (
 	EdgeTypeAddresses     EdgeType = "addresses"
 )
 
-// ThingType represents the top-level type of a Thing.
-type ThingType string
-
-const (
-	ThingTypeWork ThingType = "work"
-)
-
 // enumStrings converts a slice of a named-string enum type to []string for use
 // with functions that accept []string (e.g., OxfordOr, the exported enum
 // accessors).

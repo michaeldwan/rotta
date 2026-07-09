@@ -57,10 +57,9 @@ var (
 	// from — narrow columns you scan a batch by. Per-command defaults extend it
 	// with their synthetic fields. effective_status is in base and carried
 	// uniformly, including on tree descendants (view.Subtree derives it onto
-	// every node). type is excluded — it's invariant `work` on every row, a dead
-	// column in a scan; properties.area is excluded so the default stays a
-	// static, project-independent slice (group by a facet with an explicit
-	// --fields ...,properties.area when wanted).
+	// every node). properties.area is excluded so the default stays a static,
+	// project-independent slice (group by a facet with an explicit --fields
+	// ...,properties.area when wanted).
 	baseDefaults = []string{"id", "title", "status", "effective_status", "subtype", "priority"}
 	// list carries updated_identity by default: filtering to status=active is the
 	// single-pane "what's in flight, by whom" query, and the claimant is the actor

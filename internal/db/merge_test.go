@@ -144,7 +144,7 @@ func mergeInsertComment(t *testing.T, conn *sqlite.Conn, id, thingID, body strin
 func mergeSeedHomeThing(t *testing.T, conn *sqlite.Conn, thingID string) {
 	t.Helper()
 	require.NoError(t, sqlitex.ExecuteTransient(conn,
-		"INSERT OR IGNORE INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, '', '', 'planned', 'work', 1, 1, '01actor')",
+		"INSERT OR IGNORE INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, '', '', 'planned', 1, 1, '01actor')",
 		&sqlitex.ExecOptions{Args: []any{thingID}}))
 }
 
@@ -756,7 +756,7 @@ func TestMergeAddressesEdgeRoundTrip(t *testing.T) {
 func TestMergeCarriesOutcomeConditions(t *testing.T) {
 	fx := newMergeFixture(t)
 	err := sqlitex.ExecuteTransient(fx.remoteConn,
-		"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by, outcome, conditions) VALUES (?, 'A', '', 'planned', 'task', 1000, 1000, '01actor-r', ?, ?)",
+		"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, outcome, conditions) VALUES (?, 'A', '', 'planned', 1000, 1000, '01actor-r', ?, ?)",
 		&sqlitex.ExecOptions{Args: []any{"01a", "tests pass", "no regressions"}})
 	require.NoError(t, err)
 

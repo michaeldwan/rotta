@@ -13,7 +13,7 @@ exec git init --bare remote.git
 env XDG_CONFIG_HOME=$WORK/a
 env THINGS_DB=$WORK/a/things.db
 
-things-id T1 new --body '{"title":"From A","type":"work"}'
+things-id T1 new --body '{"title":"From A"}'
 
 things sync setup file://$WORK/remote.git --branch main
 stdout '"setup":"ok"'
@@ -43,13 +43,13 @@ stdout '"setup":"ok"'
 stdout '"pulled":\{"things":\{"added":1,'
 stdout '"changelog":\[\{"kind":"added","id":"'$T1'","title":"From A"\}\]'
 
-# Verify T1 is visible on machine B with its type intact.
+# Verify T1 is visible on machine B.
 things show $T1
 stdout '"title":"From A"'
-stdout '"type":"work"'
+! stdout '"type":'
 
 # --- Mutate on B and sync; A should see the change ---
-things update $T1 --body '{"title":"Updated on B","type":"work"}'
+things update $T1 --body '{"title":"Updated on B"}'
 things sync
 stdout '"sync":"ok"'
 
@@ -82,7 +82,7 @@ stdout 'from .*@.* — .* things,.* props,.* edges'
 # commit. The legacy `merge` key is gone in favor of `pulled`.
 env XDG_CONFIG_HOME=$WORK/b
 env THINGS_DB=$WORK/b/things.db
-things update $T1 --body '{"title":"Another from B","type":"work"}'
+things update $T1 --body '{"title":"Another from B"}'
 things sync
 stdout '"sync":"ok"'
 stdout '"pulled":'
@@ -151,11 +151,11 @@ env XDG_CONFIG_HOME=$WORK/e
 env THINGS_DB=$WORK/e/things.db
 
 env THINGS_PROJECT=github.com/work/api
-things new --body '{"title":"work api thing","type":"work"}'
+things new --body '{"title":"work api thing"}'
 env THINGS_PROJECT=github.com/work/team/api
-things new --body '{"title":"work team api thing","type":"work"}'
+things new --body '{"title":"work team api thing"}'
 env THINGS_PROJECT=github.com/personal/x
-things new --body '{"title":"personal x thing","type":"work"}'
+things new --body '{"title":"personal x thing"}'
 
 things sync setup file://$WORK/work-remote.git --branch main --filters git:github.com/work/*
 stdout '"setup":"ok"'

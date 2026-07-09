@@ -10,8 +10,8 @@ env CLAUDECODE=
 
 # (a) A direct comment surfaces in comments[] with full provenance, and never in
 # edges — even when the thing also has real work-relations.
-things-id T new --body '{"title":"t","type":"work"}'
-things-id OTHER new --body '{"title":"other","type":"work"}'
+things-id T new --body '{"title":"t"}'
+things-id OTHER new --body '{"title":"other"}'
 things link $T $OTHER --body '{"type":"blocks"}'
 things-id CID comment $T --body '{"body":"a first-class note"}'
 
@@ -29,8 +29,8 @@ stdout 'blocks'
 
 # (b) An ancestor's comment inherits into a child's inherited_context with the
 # same provenance shape; the plan shows it in its own comments[].
-things-id P new --body '{"title":"plan","body":"plan body","type":"work"}'
-things-id L new --body '{"title":"leaf","type":"work"}'
+things-id P new --body '{"title":"plan","body":"plan body"}'
+things-id L new --body '{"title":"leaf"}'
 things link $L $P --body '{"type":"child_of"}'
 things comment $P --body '{"body":"guidance for the workstream"}'
 
@@ -45,8 +45,8 @@ stdout 'guidance for the workstream'
 
 # Provenance is comment-only: an ancestor plan-BODY entry in inherited_context
 # carries id/title/body and nothing else — no kind, no created_by/session.
-things-id P2 new --body '{"title":"plan2","body":"bare plan body","type":"work"}'
-things-id L2 new --body '{"title":"leaf2","type":"work"}'
+things-id P2 new --body '{"title":"plan2","body":"bare plan body"}'
+things-id L2 new --body '{"title":"leaf2"}'
 things link $L2 $P2 --body '{"type":"child_of"}'
 things show $L2 --fields inherited_context
 stdout 'bare plan body'
@@ -57,6 +57,6 @@ stdout 'bare plan body'
 # (c) list and ready never carry a comments field.
 things list
 ! stdout '"comments"'
-things-id R new --body '{"title":"r","type":"work","status":"planned","outcome":"do r","conditions":"verified"}'
+things-id R new --body '{"title":"r","status":"planned","outcome":"do r","conditions":"verified"}'
 things ready
 ! stdout '"comments"'

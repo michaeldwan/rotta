@@ -8,7 +8,7 @@
 # Literal --body always wins and never inspects stdin: an open (here, populated)
 # stdin pipe alongside a literal --body is NOT a collision — the literal is used.
 stdin payload.json
-exec $THINGS_BIN new --body '{"title":"from literal","type":"work"}'
+exec $THINGS_BIN new --body '{"title":"from literal"}'
 stdout '"title":"from literal"'
 
 # No --body, no explicit stdin → missing-payload error names every input form.

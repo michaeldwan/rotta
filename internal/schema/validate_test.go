@@ -16,7 +16,7 @@ import (
 // -> code (via thingserr.ValidationError.ErrorCode), the rendered
 // ErrorKind -> detail.message.
 func TestValidateMapsEnumViolation(t *testing.T) {
-	err := schema.Validate("new", db.CreateParams{Title: "x", Type: "work", Status: "bogus"})
+	err := schema.Validate("new", db.CreateParams{Title: "x", Status: "bogus"})
 	require.Error(t, err)
 
 	var ve *thingserr.ValidationError
@@ -39,7 +39,7 @@ func TestValidateMapsEnumViolation(t *testing.T) {
 // silently drop the other). Fields are sorted, so "conditions" (alphabetically
 // first) leads "outcome".
 func TestValidateMapsGateViolation(t *testing.T) {
-	err := schema.Validate("new", db.CreateParams{Title: "x", Type: "work", Status: "planned"})
+	err := schema.Validate("new", db.CreateParams{Title: "x", Status: "planned"})
 	require.Error(t, err)
 
 	var ve *thingserr.ValidationError
@@ -57,7 +57,7 @@ func TestValidateMapsGateViolation(t *testing.T) {
 // property is genuinely absent from the marshaled instance (not merely
 // blank), field names it directly rather than the containing object.
 func TestValidateMapsMissingRequiredGate(t *testing.T) {
-	err := schema.Validate("new", db.CreateParams{Title: "x", Type: "work", Status: "done"})
+	err := schema.Validate("new", db.CreateParams{Title: "x", Status: "done"})
 	require.Error(t, err)
 
 	var ve *thingserr.ValidationError
@@ -95,7 +95,6 @@ func TestValidateRawUpdatePatchNullSemantics(t *testing.T) {
 		{name: "id", raw: `{"id":null}`, field: "id"},
 		{name: "title", raw: `{"title":null}`, field: "title"},
 		{name: "status", raw: `{"status":null}`, field: "status"},
-		{name: "type", raw: `{"type":null}`, field: "type"},
 		{name: "priority", raw: `{"priority":null}`, field: "priority"},
 		{name: "message", raw: `{"message":null}`, field: "message"},
 		{name: "properties", raw: `{"properties":null}`, field: "properties"},

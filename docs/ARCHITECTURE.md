@@ -47,13 +47,13 @@ re-inserted by the next pull).
 id, title, body, status, created_at, updated_at,
 created_by, updated_by, created_host, updated_host,
 created_session, updated_session,
-type, subtype, outcome, conditions, priority, deleted_at, deleted_by
+subtype, outcome, conditions, priority, deleted_at, deleted_by
 ```
 
 The one work table. `status` is the progression enum
-(`observed → planned → active → submitted → done`, `canceled` as exit). `type`
-is frozen to `work` (the column survives for a future drop; see WORKFLOW.md).
-`subtype` is a free-form reading aid with zero system behavior. `outcome` and
+(`observed → planned → active → submitted → done`, `canceled` as exit). There is
+no `type` column on things; every row is work, and behavior comes from status and
+edges. `subtype` is a free-form reading aid with zero system behavior. `outcome` and
 `conditions` carry the spec that gates advancement and verification. `priority`
 is a signed-int column (`INTEGER NOT NULL DEFAULT 0`), validated to {-1, 0, 1}
 on write (1 = more important, 0 = normal, -1 = less); higher sorts first.

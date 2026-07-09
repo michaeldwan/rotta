@@ -4,8 +4,8 @@
 
 # Target lives in project alpha; its only open blocker lives in project beta and
 # is itself ready (planned + outcome).
-things-id TARGET new --body '{"title":"target","type":"work","status":"planned","outcome":"ship it","conditions":"verified","scopes":["project:alpha"]}'
-things-id BLOCKER new --body '{"title":"cross-blocker","type":"work","status":"planned","outcome":"do the prereq","conditions":"verified","scopes":["project:beta"]}'
+things-id TARGET new --body '{"title":"target","status":"planned","outcome":"ship it","conditions":"verified","scopes":["project:alpha"]}'
+things-id BLOCKER new --body '{"title":"cross-blocker","status":"planned","outcome":"do the prereq","conditions":"verified","scopes":["project:beta"]}'
 things link $BLOCKER $TARGET --body '{"type":"blocks"}'
 
 # Bounded to alpha: the frontier is empty (target is blocked; its blocker is in
@@ -21,8 +21,8 @@ stdout '"title":"cross-blocker"'
 ! stderr 'outside the current project'
 
 # A bounded call whose closure is fully in-project gets no hint.
-things-id TARGET2 new --body '{"title":"target2","type":"work","status":"planned","outcome":"ship two","conditions":"verified","scopes":["project:alpha"]}'
-things-id INPROJ new --body '{"title":"in-project-prereq","type":"work","status":"planned","outcome":"prep two","conditions":"verified","scopes":["project:alpha"]}'
+things-id TARGET2 new --body '{"title":"target2","status":"planned","outcome":"ship two","conditions":"verified","scopes":["project:alpha"]}'
+things-id INPROJ new --body '{"title":"in-project-prereq","status":"planned","outcome":"prep two","conditions":"verified","scopes":["project:alpha"]}'
 things link $INPROJ $TARGET2 --body '{"type":"blocks"}'
 things ready $TARGET2 --project alpha
 stdout '"title":"in-project-prereq"'
@@ -31,9 +31,9 @@ stdout '"title":"in-project-prereq"'
 # Partial frontier: a target with one in-project AND one cross-project prereq
 # yields the in-project item on stdout, and STILL hints — the cross-project work
 # would otherwise hide behind a non-empty result that reads as the whole frontier.
-things-id TARGET3 new --body '{"title":"target3","type":"work","status":"planned","outcome":"ship three","conditions":"verified","scopes":["project:alpha"]}'
-things-id INPROJ3 new --body '{"title":"in-project-prereq3","type":"work","status":"planned","outcome":"prep alpha","conditions":"verified","scopes":["project:alpha"]}'
-things-id CROSS3 new --body '{"title":"cross-prereq3","type":"work","status":"planned","outcome":"prep beta","conditions":"verified","scopes":["project:beta"]}'
+things-id TARGET3 new --body '{"title":"target3","status":"planned","outcome":"ship three","conditions":"verified","scopes":["project:alpha"]}'
+things-id INPROJ3 new --body '{"title":"in-project-prereq3","status":"planned","outcome":"prep alpha","conditions":"verified","scopes":["project:alpha"]}'
+things-id CROSS3 new --body '{"title":"cross-prereq3","status":"planned","outcome":"prep beta","conditions":"verified","scopes":["project:beta"]}'
 things link $INPROJ3 $TARGET3 --body '{"type":"blocks"}'
 things link $CROSS3 $TARGET3 --body '{"type":"blocks"}'
 things ready $TARGET3 --project alpha
@@ -43,7 +43,7 @@ stderr '1 actionable prerequisite\(s\).*outside the current project'
 
 # A genuinely empty closure under --all-projects gets no hint (no boundary to
 # blame, projectScope is empty).
-things-id LONE new --body '{"title":"lone-done","type":"work","status":"done","message":"closed","scopes":["project:alpha"]}'
+things-id LONE new --body '{"title":"lone-done","status":"done","message":"closed","scopes":["project:alpha"]}'
 things ready $LONE --all-projects
 ! stdout '"id"'
 ! stderr 'outside the current project'

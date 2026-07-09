@@ -11,7 +11,7 @@ import (
 )
 
 type ListCmd struct {
-	Filter string `help:"JSON filter: {\"status\": \"planned\", \"type\": [\"work\"], \"subtype\": [\"question\"], \"priority\": [1,-1], \"search\": \"text\", \"properties\": {\"area\": \"cli\"}}. priority is membership ([1,-1]) or an inclusive range ({\"min\":1}). search matches case-insensitive substrings (OR across terms) over a thing's title/body/outcome/conditions and its comments." optional:""`
+	Filter string `help:"JSON filter: {\"status\": \"planned\", \"subtype\": [\"question\"], \"priority\": [1,-1], \"search\": \"text\", \"properties\": {\"area\": \"cli\"}}. priority is membership ([1,-1]) or an inclusive range ({\"min\":1}). search matches case-insensitive substrings (OR across terms) over a thing's title/body/outcome/conditions and its comments." optional:""`
 	Fields string `help:"Comma-separated dotted paths to project, or a named set: all (full shape) or slim (id,title,status). Default is the working view."`
 	projectFlags
 }
@@ -79,12 +79,11 @@ func parsePropertyFilter(key string, raw json.RawMessage) ([]string, error) {
 	return []string{string(raw)}, nil
 }
 
-// parseListJSON handles status as either a string or array of strings,
+// parseListJSON handles status/subtype as either a string or array of strings,
 // plus an optional properties object for filtering (single value or any-of array).
 func parseListJSON(raw string, params *db.ListParams) error {
 	var parsed struct {
 		Status     json.RawMessage            `json:"status"`
-		Type       json.RawMessage            `json:"type"`
 		Subtype    json.RawMessage            `json:"subtype"`
 		Priority   json.RawMessage            `json:"priority"`
 		Properties map[string]json.RawMessage `json:"properties"`
@@ -112,14 +111,6 @@ func parseListJSON(raw string, params *db.ListParams) error {
 			return err
 		}
 		params.Status = asEnum[db.Status](vals)
-	}
-
-	if parsed.Type != nil {
-		vals, err := parseStringOrArray("type", parsed.Type)
-		if err != nil {
-			return err
-		}
-		params.Type = asEnum[db.ThingType](vals)
 	}
 
 	if parsed.Subtype != nil {
@@ -197,8 +188,8 @@ func parsePriorityFilter(raw json.RawMessage) (*db.PriorityFilter, error) {
 }
 
 // asEnum retypes a []string of filter values into a slice of a named-string enum
-// (db.Status, db.ThingType). The db layer validates the values; this only carries
-// the type. Invalid strings stay strings of the enum type and are rejected there.
+// (db.Status). The db layer validates the values; this only carries the type.
+// Invalid strings stay strings of the enum type and are rejected there.
 func asEnum[T ~string](ss []string) []T {
 	out := make([]T, len(ss))
 	for i, s := range ss {
