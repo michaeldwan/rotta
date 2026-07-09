@@ -154,13 +154,19 @@ user-facing judgment. Those can't be driven headlessly.
   instructions — not hardcoded.
 - **No invented ordinals.** Reference leaves by id/title; the `blocks` edges carry
   order.
-- **Model tier, set explicitly, never inherited.** IMPLEMENT and ACCEPT above name a
-  tier — cheap = fastest small model, standard = default workhorse, deep = most
-  capable. Set the model explicitly
-  on every spawn; an omitted model inherits this session's, not the named tier. Map a
-  tier to a concrete model using whatever the harness provides, or an installed
-  `model-selection` skill if one exists (none does today) — this topic names tiers,
-  never a concrete model. Mechanism is harness-specific: see the overlay for your
-  harness; with no overlay and no per-spawn lever, run the step in the orchestrator's
-  own session on the target tier and say so. This orchestrator's own model is not
-  pinned by prime.
+- **Model — you pick it, before each spawn, from where the demand sits.** The spawns
+  above don't all deserve the same model. Reason in functional tiers so this doesn't
+  rot as models ship: cheap = the fastest small model, standard = the default
+  workhorse, deep = the most capable. Where the demand is: IMPLEMENT and ACCEPT run
+  mostly against a spec the plan already reasoned through — execution and a conditions
+  check, not open-ended comprehension — so standard carries them; a genuinely hard
+  leaf earns deep, and you read the spec before spawning, so you know which. The
+  orchestrator loop itself is dispatch and judgment, not comprehension load, so it
+  runs on whatever your session is on; prime doesn't pin it. You hold the knob: decide
+  the model before each spawn and pass one your harness is actually configured for.
+  When you can't confidently name a configured model for a tier, let the spawn inherit
+  your session's model and say so. Inheriting is a fallback, not a free default: an
+  expensive session that inherits everywhere runs the whole per-leaf fan-out at that
+  price. So prefer a cheaper configured model for the mechanical steps (IMPLEMENT,
+  ACCEPT) when you can name one — and when you can't, inheriting is still the right
+  call. Mechanism is harness-specific: see the overlay for your harness.

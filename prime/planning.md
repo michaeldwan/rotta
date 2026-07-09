@@ -95,13 +95,12 @@ to every child via child_of; the children are the executable leaves.
     JSON
 
 - HAND TO FRESH EYES. Spawn a subagent to review the filed plan — never review your own plan
-  in the context that wrote it. Spawn it on the **deep** tier (cheap/standard/deep — the
-  fastest small model, the default workhorse, the most capable): plan comprehension
-  benefits most from a capable model, so this blind review gets the most capable tier.
-  Set the model explicitly on the spawn call; never let it inherit this session's model.
-  If your harness has no per-spawn model lever, run the
-  review in the orchestrator's own session on the deep tier instead and say explicitly
-  that you're doing so. The review checklist:
+  in the context that wrote it. This review is where the demand actually sits: catching
+  what the planner missed is comprehension work, so give it your most capable model —
+  deep, in functional terms (cheap/standard/deep = the fastest small model, the default
+  workhorse, the most capable). You pick it before spawning, from what your harness is
+  configured for; if you can't name a configured deep model, run the review on your own
+  session's model and say so. The review checklist:
   - EXECUTABILITY PER LEAF: could an agent who never saw this conversation pick up this leaf
     and ship it without a question? Motivation, reading list, deliverables, walkable
     conditions, and a verification path all present. Durable, reachable context — the
