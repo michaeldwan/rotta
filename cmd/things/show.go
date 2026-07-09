@@ -14,7 +14,7 @@ import (
 var showAllowed = thingAllowed.With("inherited_context", "siblings", "comments")
 
 type ShowCmd struct {
-	IDs    []string `arg:"" name:"id" help:"Thing IDs or prefixes; one NDJSON object per id, in input order."`
+	IDs    []string `arg:"" name:"id" help:"Thing IDs or prefixes; one JSON Lines (JSONL) object per id, in input order."`
 	Fields string   `help:"Comma-separated dotted paths to project, or a named set: all (default, full shape) or slim (id,title,status)."`
 }
 

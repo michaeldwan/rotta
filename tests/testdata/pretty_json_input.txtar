@@ -1,10 +1,10 @@
 # Pretty-printed JSON input is parsed correctly.
 #
-# The NDJSON stream reader uses json.Decoder, so multi-line pretty-printed
+# The JSON Lines stream reader uses json.Decoder, so multi-line pretty-printed
 # JSON objects are consumed as complete values regardless of whitespace.
 # This is the fix for the heredoc trap where agents naturally pretty-print
 # payloads and each physical line was previously misinterpreted as a
-# separate NDJSON record.
+# separate JSON Lines record.
 
 # Single pretty-printed object via --body=@file.
 things new --body=@pretty_single.json
@@ -17,7 +17,7 @@ exec $THINGS_BIN new --body=@-
 stdout '"title":"first"'
 stdout '"title":"second"'
 
-# Mixed: minified NDJSON alongside pretty-printed objects.
+# Mixed: minified JSON Lines alongside pretty-printed objects.
 stdin mixed.json
 exec $THINGS_BIN new --body=@-
 stdout '"title":"min"'

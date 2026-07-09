@@ -21,10 +21,10 @@ stderr 'stdin'
 ! things new --body=@/nope/missing.json
 stderr 'open '
 
-# Explicit stdin via @- (and its - alias) reads NDJSON. Per-line failure: exit
+# Explicit stdin via @- (and its - alias) reads JSON Lines. Per-line failure: exit
 # nonzero, error envelope to stdout, other lines still emit. Crucially: no
 # top-level error dump to stderr — partial failures are stdout-only.
-stdin partial.ndjson
+stdin partial.jsonl
 ! exec $THINGS_BIN new --body @-
 stdout '"title":"first"'
 stdout '"error":'
@@ -35,7 +35,7 @@ stdout '"title":"third"'
 
 -- payload.json --
 {"title": "from stdin"}
--- partial.ndjson --
+-- partial.jsonl --
 {"title":"first"}
 {"body":"missing title"}
 {"title":"third"}

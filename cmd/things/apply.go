@@ -22,7 +22,7 @@ import (
 
 // ApplyCmd runs a batch of op-tagged operations in ONE transaction.
 //
-// Input is NDJSON (or pretty-printed JSON), one op per value:
+// Input is JSONL (or pretty-printed JSON), one op per value:
 //
 //	{"op":"new",    "ref":"$plan", "title":"...", ...}
 //	{"op":"update", "id":"$plan",  "status":"active", ...}
@@ -38,7 +38,7 @@ import (
 //
 // The whole batch is all-or-nothing: a single failing op rolls back every
 // preceding op, exits non-zero, and reports the failing op's position. On
-// success, per-op results stream as NDJSON aligned 1:1 with the input, with
+// success, per-op results stream as JSONL aligned 1:1 with the input, with
 // real ids substituted — each op lands exactly as if it had been issued
 // individually.
 type ApplyCmd struct {

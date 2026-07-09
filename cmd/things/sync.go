@@ -357,7 +357,7 @@ func runSync(ctx context.Context, store storage.Resolved, st *state.State, remot
 // syncRemote runs one remote's pull→merge→push cycle against its own bare repo
 // (sync-<name>.git) and engine state (st.Backends[<name>]). On success it
 // updates st.Backends[<name>] in place (the caller persists) and returns the
-// NDJSON summary line for this remote.
+// JSONL summary line for this remote.
 func syncRemote(ctx context.Context, store storage.Resolved, st *state.State, r config.Remote, local *db.DB, dbPath string) (map[string]any, error) {
 	be := st.Backends[r.Name]
 	var es gitengine.State

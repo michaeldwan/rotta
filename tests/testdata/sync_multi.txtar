@@ -26,7 +26,7 @@ cp state.json $WORK/a/sync-state.json
 things-id TWORK new --body '{"title":"work item","scopes":["github.com/team/project"]}'
 things-id TOTHER new --body '{"title":"other item","scopes":["github.com/other/thing"]}'
 
-# Sync runs every remote: one NDJSON summary line per remote, each named, each
+# Sync runs every remote: one JSON Lines summary line per remote, each named, each
 # reporting its own genesis push.
 things sync
 stdout '"name":"default"'

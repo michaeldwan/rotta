@@ -31,17 +31,17 @@ things new --body=@payload.json
 stdout '"title":"from file"'
 
 # Canonical stdin via --body=@- — uses exec because testscript wires stdin to exec.
-stdin one.ndjson
+stdin one.jsonl
 exec $THINGS_BIN new --body=@-
 stdout '"title":"piped"'
 
 # --body=- alias for stdin.
-stdin one.ndjson
+stdin one.jsonl
 exec $THINGS_BIN new --body=-
 stdout '"title":"piped"'
 
-# NDJSON multi-line via @-: 3 lines in → 3 lines out.
-stdin three.ndjson
+# JSON Lines multi-line via @-: 3 lines in → 3 lines out.
+stdin three.jsonl
 exec $THINGS_BIN new --body=@-
 stdout '"title":"a"'
 stdout '"title":"b"'
@@ -95,9 +95,9 @@ stderr 'fields: unknown field: bogus \(did you mean properties.bogus\?\)'
 
 -- payload.json --
 {"title": "from file"}
--- one.ndjson --
+-- one.jsonl --
 {"title":"piped"}
--- three.ndjson --
+-- three.jsonl --
 {"title":"a"}
 {"title":"b"}
 {"title":"c"}

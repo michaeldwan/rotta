@@ -5,7 +5,7 @@ env CLAUDECODE=
 # --- A full plan tree files in ONE call: plan + children + edges + a status move ---
 stdin plan_tree.json
 exec $THINGS_BIN apply --body=@-
-# 7 input ops -> 7 NDJSON result lines, real ids substituted.
+# 7 input ops -> 7 JSON Lines result lines, real ids substituted.
 stdout '"title":"plan: auth"'
 stdout '"title":"add jwt lib"'
 stdout '"type":"child_of"'

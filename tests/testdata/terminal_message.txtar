@@ -63,7 +63,7 @@ stdout '"body":"chose X over Y"'
 
 # --- Multi-line bulk: one error, others still process ---
 
-stdin bulk.ndjson
+stdin bulk.jsonl
 ! exec $THINGS_BIN new --body=@-
 stdout '"title":"good1"'
 stdout '"title":"good2"'
@@ -71,13 +71,13 @@ stdout '"error":"message: required for terminal status'
 
 # --- Multi-line bulk: --message broadcasts to every line ---
 
-stdin broadcast.ndjson
+stdin broadcast.jsonl
 exec $THINGS_BIN new --body=@- --message 'imported batch'
 stdout '"title":"imp1".*"status":"done"'
 stdout '"title":"imp2".*"status":"canceled"'
 
 # Dual-source still fires per-line when one line embeds its own message.
-stdin broadcast_conflict.ndjson
+stdin broadcast_conflict.jsonl
 ! exec $THINGS_BIN new --body=@- --message 'batch'
 stdout '"title":"clean1"'
 stdout '"error":"message: message specified twice'
@@ -98,14 +98,14 @@ stdout 'additional properties.*message'
 ! things link $P $I --body '{"type":"addresses"}' --message 'restored'
 stderr 'unknown flag --message'
 
--- bulk.ndjson --
+-- bulk.jsonl --
 {"title":"good1"}
 {"title":"bad","status":"done"}
 {"title":"good2"}
--- broadcast.ndjson --
+-- broadcast.jsonl --
 {"title":"imp1","status":"done"}
 {"title":"imp2","status":"canceled"}
--- broadcast_conflict.ndjson --
+-- broadcast_conflict.jsonl --
 {"title":"clean1"}
 {"title":"bad","status":"done","message":"per-line"}
 {"title":"clean2"}

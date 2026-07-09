@@ -83,7 +83,7 @@ func thingTombstoned(t *testing.T, d *db.DB, id string) bool {
 	return deleted
 }
 
-// snapshotOf exports `from` through the NDJSON codec into a fresh on-disk DB and
+// snapshotOf exports `from` through the JSON Lines codec into a fresh on-disk DB and
 // returns its path (closed, WAL flushed) — the shape db.Merge ATTACHes as a peer
 // snapshot. This is the real pull path: codec out, codec in, then merge.
 func snapshotOf(t *testing.T, from *db.DB) string {

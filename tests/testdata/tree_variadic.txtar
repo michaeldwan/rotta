@@ -1,4 +1,4 @@
-# tree is variadic: one NDJSON tree object per id, in input order, with per-line
+# tree is variadic: one JSON Lines tree object per id, in input order, with per-line
 # errors for both unresolved prefixes and project-boundary-guard failures.
 env THINGS_ACTOR=test-actor
 env AI_AGENT=

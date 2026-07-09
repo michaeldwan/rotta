@@ -229,11 +229,11 @@ func cmdSyncSnapshot(ts *testscript.TestScript, neg bool, args []string) {
 		}
 	}
 	run("init")
-	writeScriptFile(ts, work, "things.ndjson", nil)
-	writeScriptFile(ts, work, "properties.ndjson", nil)
-	writeScriptFile(ts, work, "edges.ndjson", nil)
-	writeScriptFile(ts, work, "comments.ndjson", nil)
-	writeScriptFile(ts, work, "facets.ndjson", nil)
+	writeScriptFile(ts, work, "things.jsonl", nil)
+	writeScriptFile(ts, work, "properties.jsonl", nil)
+	writeScriptFile(ts, work, "edges.jsonl", nil)
+	writeScriptFile(ts, work, "comments.jsonl", nil)
+	writeScriptFile(ts, work, "facets.jsonl", nil)
 	writeScriptFile(ts, work, "meta.json", fmt.Appendf(nil, `{"schema_version":%d}`+"\n", version))
 	run("add", ".")
 	run("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "synthetic sync snapshot")

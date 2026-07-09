@@ -103,7 +103,7 @@ type Command struct {
 	// Input is the JSON Schema for the command's payload, or nil for
 	// query-only commands that take no JSON body.
 	Input map[string]any `json:"input,omitempty"`
-	// Output is the JSON Schema for one output line (NDJSON commands emit one
+	// Output is the JSON Schema for one output line (JSON Lines commands emit one
 	// such value per line).
 	Output map[string]any `json:"output,omitempty"`
 }
@@ -502,7 +502,7 @@ func unlinkCmd() Command {
 	}
 }
 
-// applyCmd schema describes one op in the NDJSON stream: a discriminated union
+// applyCmd schema describes one op in the JSON Lines stream: a discriminated union
 // over op, reflected from the internal/opline op structs the same dispatch in
 // cmd/things/apply.go decodes into. $ref handles ($name) appear as ordinary
 // strings in id/source/target positions; their forward-only resolution is a
@@ -513,7 +513,7 @@ func applyCmd() Command {
 	input := map[string]any{
 		"$schema":     Dialect,
 		"$id":         "https://things.dev/schema/apply/input.json",
-		"description": "One op in the `things apply` NDJSON stream (one JSON value per line, all in one transaction). $ref handles resolve forward-only at runtime.",
+		"description": "One op in the `things apply` JSON Lines stream (one JSON value per line, all in one transaction). $ref handles resolve forward-only at runtime.",
 		"oneOf": []any{
 			withOpConst(reflectOp(opline.NewOp{}), "new"),
 			withOpConst(reflectOp(opline.UpdateOp{}), "update"),

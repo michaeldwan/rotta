@@ -1,7 +1,7 @@
 {
   "$id": "https://things.dev/schema/apply/input.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "One op in the `things apply` NDJSON stream (one JSON value per line, all in one transaction). $ref handles resolve forward-only at runtime.",
+  "description": "One op in the `things apply` JSON Lines stream (one JSON value per line, all in one transaction). $ref handles resolve forward-only at runtime.",
   "oneOf": [
     {
       "additionalProperties": false,

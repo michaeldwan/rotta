@@ -42,7 +42,7 @@ func (c *DeleteCmd) Run(ctx context.Context, database *db.DB) error {
 	// needed. When an id is given and no --body was passed, drive one delete from
 	// the id. c.Reader is nil here: AfterApply only sets it from --body, and with
 	// no --body input.Resolve returns no reader. Bulk delete (no positional id)
-	// reads NDJSON from stdin via an explicit `--body @-` (or -).
+	// reads JSON Lines from stdin via an explicit `--body @-` (or -).
 	reader := c.Reader
 	if c.ID != "" && c.Body == "" {
 		reader = io.NopCloser(strings.NewReader("{}"))

@@ -140,7 +140,7 @@ func jsonErrorDetail(err error, valueNum int, input []byte) string {
 	return fmt.Sprintf("value %d at byte %d: %s (near %q)", valueNum, offset, synErr.Error(), snippet)
 }
 
-// emitEach streams one NDJSON line per id in input order — a rendered result,
+// emitEach streams one JSONL line per id in input order — a rendered result,
 // or a per-line error envelope. For each id it calls render to produce the
 // output value; a render error (e.g. an unresolved id) becomes an error
 // envelope keyed on that id and the loop continues. If any id errored, it
@@ -171,7 +171,7 @@ func emitEach(w io.Writer, ids []string, render func(id string) (any, error)) er
 type lineFunc func(enc *json.Encoder, raw []byte) bool
 
 // runStream reads JSON values from r, invokes fn per value, and writes results
-// (or per-value error envelopes) to w. Input may be NDJSON (one minified
+// (or per-value error envelopes) to w. Input may be JSON Lines (one minified
 // object per line) or pretty-printed JSON (objects spanning multiple lines).
 // The decoder reads complete JSON values regardless of whitespace, so heredocs
 // containing pretty-printed JSON work correctly.

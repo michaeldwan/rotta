@@ -7,12 +7,12 @@ binary that needs to open it.
 BACKUPS.
 
 - `things backup create` takes a manual snapshot now. It writes a self-contained `.db`
-  under `$THINGS_DIR/backups/` and prints one NDJSON object with `path`, `reason`,
+  under `$THINGS_DIR/backups/` and prints one JSON Lines (JSONL) object with `path`, `reason`,
   `created_at`, and `size`. `THINGS_DB` and `--db` are short-term exact DB-path
   compatibility; when one is used, backups live under the DB path's parent directory.
-- `things backup list` prints one NDJSON object per backup, newest first: `path`,
+- `things backup list` prints one JSON Lines object per backup, newest first: `path`,
   `reason`, `created_at`, and `size`.
-- `things backup prune` applies retention now and prints one NDJSON object per deleted
+- `things backup prune` applies retention now and prints one JSON Lines object per deleted
   backup, with `path`, `reason`, `created_at`, and `size`.
 
 The automatic cadence is opportunistic, not a daemon: a DB-opening CLI invocation

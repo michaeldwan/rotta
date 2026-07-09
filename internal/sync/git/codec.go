@@ -1,9 +1,9 @@
-// Package git is the v1 sync engine: git transport with NDJSON wire format.
+// Package git is the v1 sync engine: git transport with JSON Lines wire format.
 //
 // The codec converts between a SQLite DB and six canonical files:
 //
-//	things.ndjson      properties.ndjson      edges.ndjson
-//	comments.ndjson    facets.ndjson          meta.json
+//	things.jsonl      properties.jsonl      edges.jsonl
+//	comments.jsonl    facets.jsonl          meta.json
 //
 // The codec is GENERIC: column order and names come from the live schema
 // (PRAGMA table_info), not hand-maintained lists. Only the handful of columns
@@ -11,15 +11,15 @@
 // the one bool, the omit-when-empty columns). Adding a column to a synced table
 // requires no codec change — it rides the wire automatically.
 //
-// All NDJSON rows are byte-deterministic: columns in schema order, rows sorted
+// All JSON Lines rows are byte-deterministic: columns in schema order, rows sorted
 // by primary key, ISO8601 ms timestamps, NULL/absent keys omitted, no internal
 // whitespace, final newline. Two machines holding the same logical state produce
 // byte-identical output — the round-trip and determinism tests in codec_test.go
 // lock that in.
 //
-// facets.ndjson carries spine-key declarations and merges LWW on key, same rule
+// facets.jsonl carries spine-key declarations and merges LWW on key, same rule
 // as properties/edges; on import the wire row supersedes the init seed (ON
-// CONFLICT DO UPDATE). comments.ndjson carries the standalone comments table and
+// CONFLICT DO UPDATE). comments.jsonl carries the standalone comments table and
 // merges LWW on id with a deleted_at tombstone — same rule as properties, keyed
 // by id.
 //
@@ -294,7 +294,7 @@ func createMatchedThings(conn *sqlite.Conn, scopes []string) error {
 	return db.Exec(conn, q, args...)
 }
 
-// exportTable dumps one table as deterministic NDJSON: columns in schema order,
+// exportTable dumps one table as deterministic JSON Lines: columns in schema order,
 // rows sorted by primary key, per-column treatments applied. An optional where
 // clause (already prefixed with "WHERE") narrows a filtered export.
 func exportTable(conn *sqlite.Conn, table, where string) ([]byte, error) {
@@ -406,7 +406,7 @@ func Import(ctx context.Context, database *db.DB, files *Files) error {
 	})
 }
 
-// importTable inserts each NDJSON line into the named table, mapping present JSON
+// importTable inserts each JSON Lines line into the named table, mapping present JSON
 // keys onto same-named columns and reversing each column's wire treatment.
 func importTable(conn *sqlite.Conn, raw []byte, spec tableSpec) error {
 	cols, err := tableColumns(conn, spec.name)
@@ -550,11 +550,11 @@ func (f *Files) WriteFiles(dir string) error {
 		name string
 		data []byte
 	}{
-		{"things.ndjson", f.Things},
-		{"properties.ndjson", f.Properties},
-		{"edges.ndjson", f.Edges},
-		{"comments.ndjson", f.Comments},
-		{"facets.ndjson", f.Facets},
+		{"things.jsonl", f.Things},
+		{"properties.jsonl", f.Properties},
+		{"edges.jsonl", f.Edges},
+		{"comments.jsonl", f.Comments},
+		{"facets.jsonl", f.Facets},
 		{"meta.json", f.Meta},
 	} {
 		if err := os.WriteFile(dir+"/"+e.name, e.data, 0o644); err != nil {

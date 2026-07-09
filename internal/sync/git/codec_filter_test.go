@@ -14,8 +14,8 @@ import (
 	"github.com/michaeldwan/things/internal/db"
 )
 
-// ndjsonField collects the value of one field across every NDJSON line.
-func ndjsonField(t *testing.T, raw []byte, field string) []string {
+// jsonlField collects the value of one field across every JSON Lines line.
+func jsonlField(t *testing.T, raw []byte, field string) []string {
 	t.Helper()
 	var out []string
 	sc := bufio.NewScanner(bytes.NewReader(raw))
@@ -35,7 +35,7 @@ func ndjsonField(t *testing.T, raw []byte, field string) []string {
 	return out
 }
 
-func ndjsonLineCount(raw []byte) int {
+func jsonlLineCount(raw []byte) int {
 	n := 0
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	for sc.Scan() {
@@ -101,18 +101,18 @@ func TestExportFiltered(t *testing.T) {
 	require.NoError(t, err)
 
 	// Things: in1 and the tombstoned in2; out1 and none excluded.
-	assert.ElementsMatch(t, []string{"in1", "in2"}, ndjsonField(t, files.Things, "id"),
+	assert.ElementsMatch(t, []string{"in1", "in2"}, jsonlField(t, files.Things, "id"),
 		"filtered things: in-scope only, including tombstoned in2")
 
 	// Properties and comments follow the matched set by thing_id.
-	assert.ElementsMatch(t, []string{"in1"}, ndjsonField(t, files.Properties, "thing_id"))
-	assert.ElementsMatch(t, []string{"01cmt-in"}, ndjsonField(t, files.Comments, "id"),
+	assert.ElementsMatch(t, []string{"in1"}, jsonlField(t, files.Properties, "thing_id"))
+	assert.ElementsMatch(t, []string{"01cmt-in"}, jsonlField(t, files.Comments, "id"),
 		"out-of-scope comment dropped (also covers floating: no matched thing)")
 
 	// Edges: only the both-ends-in edge survives.
-	assert.Equal(t, 1, ndjsonLineCount(files.Edges), "cross-boundary and both-out edges dropped")
-	assert.ElementsMatch(t, []string{"in1"}, ndjsonField(t, files.Edges, "source_id"))
-	assert.ElementsMatch(t, []string{"in2"}, ndjsonField(t, files.Edges, "target_id"))
+	assert.Equal(t, 1, jsonlLineCount(files.Edges), "cross-boundary and both-out edges dropped")
+	assert.ElementsMatch(t, []string{"in1"}, jsonlField(t, files.Edges, "source_id"))
+	assert.ElementsMatch(t, []string{"in2"}, jsonlField(t, files.Edges, "target_id"))
 
 	// Facets excluded entirely from a filtered export.
 	assert.Empty(t, files.Facets, "facets excluded from filtered export")
@@ -131,7 +131,7 @@ func TestExportFilteredWildcard(t *testing.T) {
 	files, err := Export(context.Background(), d, &ExportOptions{Scopes: []string{"git:proj/*"}})
 	require.NoError(t, err)
 
-	assert.ElementsMatch(t, []string{"in1", "in2", "out1"}, ndjsonField(t, files.Things, "id"),
+	assert.ElementsMatch(t, []string{"in1", "in2", "out1"}, jsonlField(t, files.Things, "id"),
 		"wildcard matches every proj/<segment> scope, excludes the unscoped thing")
 }
 
@@ -144,8 +144,8 @@ func TestExportNilOptsUnfiltered(t *testing.T) {
 	files, err := Export(context.Background(), d, nil)
 	require.NoError(t, err)
 
-	assert.ElementsMatch(t, []string{"in1", "in2", "out1", "none"}, ndjsonField(t, files.Things, "id"))
-	assert.Equal(t, 3, ndjsonLineCount(files.Edges), "all edges present when unfiltered")
+	assert.ElementsMatch(t, []string{"in1", "in2", "out1", "none"}, jsonlField(t, files.Things, "id"))
+	assert.Equal(t, 3, jsonlLineCount(files.Edges), "all edges present when unfiltered")
 	assert.NotEmpty(t, files.Facets, "facets present in unfiltered export")
 
 	// An empty Scopes slice is also unfiltered.

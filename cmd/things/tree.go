@@ -10,7 +10,7 @@ import (
 )
 
 type TreeCmd struct {
-	IDs    []string `arg:"" name:"id" help:"Root thing IDs or prefixes; one NDJSON tree object per id, in input order."`
+	IDs    []string `arg:"" name:"id" help:"Root thing IDs or prefixes; one JSON Lines (JSONL) tree object per id, in input order."`
 	Depth  int      `help:"Max depth to walk (0 = unlimited)." default:"0"`
 	Fields string   `help:"Comma-separated dotted paths to project per node, or a named set: all (full shape) or slim (id,title,status). Default is the working view. The children subtree is always rendered regardless of this flag."`
 	projectFlags

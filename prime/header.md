@@ -3,14 +3,14 @@ things — a structured task system for agents and humans.
 Commands:
   things new    --body '{"title": "...", "body": "...", "status": "observed", "properties": {...}}' [--fields ...]  (creates work)
   things comment <id> --body '{"body": "..."}' [--fields ...]   (a note homed on the id)
-  things show   <id>... [--fields id,title,...|all|slim]   (one NDJSON line per id, in order)
+  things show   <id>... [--fields id,title,...|all|slim]   (one JSON Lines (JSONL) line per id, in order)
   things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...] [--project <id> | --all-projects]
   things update <id> --body '{"title": "...", "status": "done", ...}' [--fields ...]
   things delete <id> [--fields ...]   (tombstone the thing + rows it owns; distinct from status:canceled)
   things link   <source> <target> --body '{"type": "child_of"}' [--fields ...]
   things unlink <source> <target> --body '{"type": "child_of"}' [--fields ...]
-  things apply  --body '<op-tagged NDJSON>' [--fields ...]   (one transaction, $ref handles)
-  things tree   <id>... [--depth N] [--fields ...] [--project <id> | --all-projects]   (one NDJSON tree object per id, in order)
+  things apply  --body '<op-tagged JSON Lines>' [--fields ...]   (one transaction, $ref handles)
+  things tree   <id>... [--depth N] [--fields ...] [--project <id> | --all-projects]   (one JSON Lines tree object per id, in order)
   things ready  [<target>...] [--fields ...] [--project <id> | --all-projects]
   things facets [<key>]
   things schema [<command>]   (JSON Schema for inputs/outputs; no arg = index of all)
@@ -27,8 +27,8 @@ Input on mutations (new, comment, update, link, unlink, apply) — choose a --bo
   prose fields (body/outcome/conditions on new, update, and apply new/update ops;
   body on comment) may be {"@file":"path"} to store that file's raw contents.
 
-NDJSON wire format (new, comment, update, link, unlink):
-  - stdin and stdout are NDJSON — one JSON object per line, no top-level arrays.
+JSON Lines (JSONL) wire format (new, comment, update, link, unlink):
+  - stdin and stdout are JSON Lines — one JSON object per line, no top-level arrays.
     N input lines → N output lines, positionally aligned. A per-line failure is
     {"error":...,"code":...,"input":{...}} on that line; others still process;
     the process exits non-zero if any line errored.
@@ -36,8 +36,8 @@ NDJSON wire format (new, comment, update, link, unlink):
     applies to a single payload line. Supplying both positional and in-payload
     is an error. For multi-line bulk, put the id(s) in each payload line.
 
-Variadic reads (show, tree) — positional ids in, NDJSON out:
-  - Take one or more positional ids and stream one NDJSON line per id in input
+Variadic reads (show, tree) — positional ids in, JSON Lines out:
+  - Take one or more positional ids and stream one JSON Lines line per id in input
     order. No stdin; the ids ARE the input. An unresolved id (or, for tree, a
     root outside the active project) streams a per-line
     {"error":...,"code":...,"input":"<id>"} envelope on its line and the rest
@@ -50,7 +50,7 @@ things apply — one transaction, the one-call "plan + children + edges" form:
     any LATER line uses $name wherever an id is accepted. Refs are forward-only.
     Edges are link ops; 'new' carries no inline edge fields.
   - All-or-nothing: a failing op rolls back the whole batch, exits non-zero, and
-    names it. Output is NDJSON aligned 1:1 with input (real ids substituted).
+    names it. Output is JSON Lines aligned 1:1 with input (real ids substituted).
       things apply --body '{"op":"new","ref":"$p","title":"plan","subtype":"plan"}
       {"op":"new","ref":"$c","title":"step 1","status":"planned","outcome":"done when X"}
       {"op":"link","source":"$c","target":"$p","type":"child_of"}'

@@ -64,7 +64,7 @@ func TestEnginePushThenPullRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, snap)
 
-	// Compare exported NDJSON of local vs snapshot — must match byte-for-byte.
+	// Compare exported JSON Lines of local vs snapshot — must match byte-for-byte.
 	fa, err := Export(context.Background(), local, nil)
 	require.NoError(t, err)
 	snapDB, err := db.Open(snap.Path)
@@ -231,11 +231,11 @@ func TestEnginePullForwardMigratesOlderSchema(t *testing.T) {
 
 	remote := setupBareRemote(t)
 	writeSyntheticCommit(t, remote, map[string][]byte{
-		"things.ndjson":     files.Things,
-		"properties.ndjson": files.Properties,
-		"edges.ndjson":      files.Edges,
-		"comments.ndjson":   files.Comments,
-		"facets.ndjson":     files.Facets,
+		"things.jsonl":     files.Things,
+		"properties.jsonl": files.Properties,
+		"edges.jsonl":      files.Edges,
+		"comments.jsonl":   files.Comments,
+		"facets.jsonl":     files.Facets,
 		"meta.json":         files.Meta,
 	})
 
@@ -282,9 +282,9 @@ func TestEnginePullForwardMigratesOlderSchema(t *testing.T) {
 func TestEnginePullRefusesNewerSchema(t *testing.T) {
 	remote := setupBareRemote(t)
 	writeSyntheticCommit(t, remote, map[string][]byte{
-		"things.ndjson":     nil,
-		"properties.ndjson": nil,
-		"edges.ndjson":      nil,
+		"things.jsonl":     nil,
+		"properties.jsonl": nil,
+		"edges.jsonl":      nil,
 		"meta.json":         []byte(`{"schema_version":99}` + "\n"),
 	})
 
@@ -304,9 +304,9 @@ func TestEnginePullRefusesSubBaselineSchema(t *testing.T) {
 	// table-less snapshot and fail deep inside Import with "no such table".
 	remote := setupBareRemote(t)
 	writeSyntheticCommit(t, remote, map[string][]byte{
-		"things.ndjson":     []byte(`{"id":"01pre","title":"pre-baseline","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
-		"properties.ndjson": nil,
-		"edges.ndjson":      nil,
+		"things.jsonl":     []byte(`{"id":"01pre","title":"pre-baseline","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
+		"properties.jsonl": nil,
+		"edges.jsonl":      nil,
 		"meta.json":         []byte(`{"schema_version":0}` + "\n"),
 	})
 
@@ -322,17 +322,17 @@ func TestEnginePullRefusesSubBaselineSchema(t *testing.T) {
 
 func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
 	// A current-version snapshot that entirely omits the optional wire files
-	// (facets.ndjson, comments.ndjson) and carries empty properties/edges still
+	// (facets.jsonl, comments.jsonl) and carries empty properties/edges still
 	// imports cleanly. Guards the optional-file tolerance in Pull, which the
 	// version-refusal rewrite would otherwise leave untested. Uses the live
 	// schema version so it tracks the enum import actually accepts.
 	remote := setupBareRemote(t)
 	meta := fmt.Appendf(nil, `{"schema_version":%d}`+"\n", currentSchemaVersion(t))
 	writeSyntheticCommit(t, remote, map[string][]byte{
-		"things.ndjson":     []byte(`{"id":"01okA","title":"v4 thing","status":"planned","outcome":"ship","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
-		"properties.ndjson": nil,
-		"edges.ndjson":      nil,
-		// facets.ndjson and comments.ndjson omitted from the tree entirely.
+		"things.jsonl":     []byte(`{"id":"01okA","title":"v4 thing","status":"planned","outcome":"ship","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
+		"properties.jsonl": nil,
+		"edges.jsonl":      nil,
+		// facets.jsonl and comments.jsonl omitted from the tree entirely.
 		"meta.json": meta,
 	})
 
@@ -352,7 +352,7 @@ func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
 	defer snapDB.Put(conn)
 
 	assert.Equal(t, 1, countRows(t, conn, "things"), "thing imports despite missing optional files")
-	assert.Equal(t, 0, countRows(t, conn, "comments"), "omitted comments.ndjson -> no comment rows")
+	assert.Equal(t, 0, countRows(t, conn, "comments"), "omitted comments.jsonl -> no comment rows")
 }
 
 func TestEnginePullImportsPre015CommentScope(t *testing.T) {
@@ -373,7 +373,7 @@ func TestEnginePullImportsPre015CommentScope(t *testing.T) {
 	require.NoError(t, v14.Close())
 	require.Contains(t, string(files.Meta), `"schema_version": 14`, "dump is stamped at the v14 wire version")
 
-	// Hand-author comments.ndjson with scope as a RAW JSON ARRAY — not via Export.
+	// Hand-author comments.jsonl with scope as a RAW JSON ARRAY — not via Export.
 	// Export and Import share rawJSONCols, so an Export-built fixture would
 	// round-trip even with the entry removed and mask the regression. Pinning the
 	// raw-array wire is what makes this test fail when comments.scope is absent.
@@ -381,11 +381,11 @@ func TestEnginePullImportsPre015CommentScope(t *testing.T) {
 
 	remote := setupBareRemote(t)
 	writeSyntheticCommit(t, remote, map[string][]byte{
-		"things.ndjson":     files.Things,
-		"properties.ndjson": files.Properties,
-		"edges.ndjson":      files.Edges,
-		"comments.ndjson":   comments,
-		"facets.ndjson":     files.Facets,
+		"things.jsonl":     files.Things,
+		"properties.jsonl": files.Properties,
+		"edges.jsonl":      files.Edges,
+		"comments.jsonl":   comments,
+		"facets.jsonl":     files.Facets,
 		"meta.json":         files.Meta,
 	})
 
@@ -427,6 +427,98 @@ func countRows(t *testing.T, conn *sqlite.Conn, table string) int {
 		return nil
 	}))
 	return n
+}
+
+// TestEnginePullImportsLegacyNdjsonSnapshot proves a remote that still carries
+// .ndjson filenames (pre-rename) imports correctly via the .jsonl-first/.ndjson-
+// fallback reader.
+func TestEnginePullImportsLegacyNdjsonSnapshot(t *testing.T) {
+	ctx := context.Background()
+	local := openTestDB(t, "legacy-local.db")
+	populate(t, local)
+	files, err := Export(ctx, local, nil)
+	require.NoError(t, err)
+
+	remote := setupBareRemote(t)
+	writeSyntheticCommit(t, remote, map[string][]byte{
+		"things.ndjson":     files.Things,
+		"properties.ndjson": files.Properties,
+		"edges.ndjson":      files.Edges,
+		"comments.ndjson":   files.Comments,
+		"facets.ndjson":     files.Facets,
+		"meta.json":         files.Meta,
+	})
+
+	gitDir := filepath.Join(t.TempDir(), "legacy-engine.git")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{})
+	require.NoError(t, err)
+
+	snap, err := eng.Pull(ctx)
+	require.NoError(t, err, "pull must import a legacy .ndjson snapshot")
+	require.NotNil(t, snap)
+
+	snapDB, err := db.Open(snap.Path)
+	require.NoError(t, err)
+	defer snapDB.Close()
+	conn, err := snapDB.Conn(ctx)
+	require.NoError(t, err)
+	defer snapDB.Put(conn)
+
+	assert.Equal(t, 2, countRows(t, conn, "things"), "things imported from legacy .ndjson")
+	assert.Equal(t, 2, countRows(t, conn, "properties"), "properties imported from legacy .ndjson")
+	assert.Equal(t, 1, countRows(t, conn, "edges"), "edges imported from legacy .ndjson")
+}
+
+// TestEnginePushReplacesLegacyNdjsonWithJsonl proves that after pulling a legacy
+// .ndjson snapshot and pushing back, the remote tree contains only .jsonl files
+// and no stale .ndjson entries.
+func TestEnginePushReplacesLegacyNdjsonWithJsonl(t *testing.T) {
+	ctx := context.Background()
+	local := openTestDB(t, "transition-local.db")
+	populate(t, local)
+	files, err := Export(ctx, local, nil)
+	require.NoError(t, err)
+
+	remote := setupBareRemote(t)
+	writeSyntheticCommit(t, remote, map[string][]byte{
+		"things.ndjson":     files.Things,
+		"properties.ndjson": files.Properties,
+		"edges.ndjson":      files.Edges,
+		"comments.ndjson":   files.Comments,
+		"facets.ndjson":     files.Facets,
+		"meta.json":         files.Meta,
+	})
+
+	gitDir := filepath.Join(t.TempDir(), "transition-engine.git")
+	eng, err := New(Config{Remote: remote, Branch: "main", GitDir: gitDir}, State{})
+	require.NoError(t, err)
+
+	_, err = eng.Pull(ctx)
+	require.NoError(t, err)
+
+	localPath := filepath.Join(t.TempDir(), "transition-local-push.db")
+	ldb, err := db.Open(localPath)
+	require.NoError(t, err)
+	populate(t, ldb)
+	ldb.Close()
+
+	require.NoError(t, eng.Push(ctx, engineSnap(localPath)))
+
+	// Verify the latest tree has .jsonl files and no .ndjson files.
+	out, err := exec.Command("git", "-C", remote, "ls-tree", "-r", "--name-only", "HEAD").CombinedOutput()
+	require.NoErrorf(t, err, "ls-tree: %s", out)
+	treeFiles := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for _, f := range treeFiles {
+		assert.NotContains(t, f, ".ndjson", "stale .ndjson file must not remain in tree after push: %s", f)
+	}
+	var hasThingsJSONL bool
+	for _, f := range treeFiles {
+		if f == "things.jsonl" {
+			hasThingsJSONL = true
+			break
+		}
+	}
+	assert.True(t, hasThingsJSONL, "tree must contain things.jsonl after push")
 }
 
 // operandInjectionGuard is git's message when the `--` separator forces a

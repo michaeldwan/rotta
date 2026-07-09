@@ -98,7 +98,7 @@ cd $WORK/bare
 stderr 'cannot resolve a project'
 ! things ready
 stderr 'cannot resolve a project'
-# new streams per-line failures to stdout (NDJSON), exiting non-zero.
+# new streams per-line failures to stdout (JSON Lines), exiting non-zero.
 ! things new --body '{"title":"orphan"}'
 stdout 'cannot resolve a project'
 

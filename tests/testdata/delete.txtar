@@ -104,9 +104,9 @@ stderr 'fields: unknown field: nope'
 things show $KEEP
 stdout '"title":"survivor"'
 
-# --- bulk delete: an NDJSON stream of ids in one --body. Each line cascades by
+# --- bulk delete: a JSON Lines stream of ids in one --body. Each line cascades by
 # default over its own child_of subtree; the two objects are a
-# whitespace-separated NDJSON stream. ---
+# whitespace-separated JSON Lines stream. ---
 things-id BP new --body '{"title":"bulk parent"}'
 things-id BC new --body '{"title":"bulk child"}'
 things link $BC $BP --body '{"type":"child_of"}'

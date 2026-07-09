@@ -114,29 +114,37 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 
 	files := &Files{}
 	for _, p := range []struct {
-		name     string
+		names    []string
 		into     *[]byte
 		optional bool
 	}{
-		{"things.ndjson", &files.Things, false},
-		{"properties.ndjson", &files.Properties, false},
-		{"edges.ndjson", &files.Edges, false},
-		{"meta.json", &files.Meta, false},
-		// facets.ndjson and comments.ndjson are absent from older snapshots
+		{[]string{"things.jsonl", "things.ndjson"}, &files.Things, false},
+		{[]string{"properties.jsonl", "properties.ndjson"}, &files.Properties, false},
+		{[]string{"edges.jsonl", "edges.ndjson"}, &files.Edges, false},
+		{[]string{"meta.json"}, &files.Meta, false},
+		// facets.jsonl and comments.jsonl are absent from older snapshots
 		// (pre-v3 / pre-v7). Missing files are tolerated; an older remote is
 		// forward-migrated, a newer one is refused. A pre-drop snapshot's
 		// changes.ndjson is simply not fetched — the table is gone, so the codec
-		// no longer imports it.
-		{"facets.ndjson", &files.Facets, true},
-		{"comments.ndjson", &files.Comments, true},
+		// no longer imports it. The reader tries .jsonl first and falls back to
+		// legacy .ndjson so existing remotes still import.
+		{[]string{"facets.jsonl", "facets.ndjson"}, &files.Facets, true},
+		{[]string{"comments.jsonl", "comments.ndjson"}, &files.Comments, true},
 	} {
-		data, gerr := runGitOutBytes(e.cfg.GitDir, "show", commitSHA+":"+p.name)
+		var data []byte
+		var gerr error
+		for _, name := range p.names {
+			data, gerr = runGitOutBytes(e.cfg.GitDir, "show", commitSHA+":"+name)
+			if gerr == nil {
+				break
+			}
+		}
 		if gerr != nil {
 			if p.optional {
 				continue
 			}
 			os.RemoveAll(tmpDir)
-			return nil, fmt.Errorf("git show %s: %w", p.name, gerr)
+			return nil, fmt.Errorf("git show %s: %w", p.names[0], gerr)
 		}
 		*p.into = data
 	}
@@ -169,7 +177,7 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 
 	// OpenAtVersion accepts 0 or an exact embedded migration filename version. For
 	// sync, version 0 and below-earliest remotes were refused above, so this opens
-	// the snapshot at the remote's exact wire shape, imports its NDJSON, then — if
+	// the snapshot at the remote's exact wire shape, imports its JSON Lines, then — if
 	// the remote is older — reopens at the full schema so the migration runner
 	// forward-migrates the imported rows to TargetSchemaVersion before Merge.
 	atRemote, err := db.OpenAtVersion(snapDBPath, meta.SchemaVersion)
@@ -285,11 +293,11 @@ func (e *Engine) hashTree(files *Files) (string, error) {
 		name string
 		data []byte
 	}{
-		{"things.ndjson", files.Things},
-		{"properties.ndjson", files.Properties},
-		{"edges.ndjson", files.Edges},
-		{"comments.ndjson", files.Comments},
-		{"facets.ndjson", files.Facets},
+		{"things.jsonl", files.Things},
+		{"properties.jsonl", files.Properties},
+		{"edges.jsonl", files.Edges},
+		{"comments.jsonl", files.Comments},
+		{"facets.jsonl", files.Facets},
 		{"meta.json", files.Meta},
 	} {
 		sha, err := hashObject(e.cfg.GitDir, f.data)
@@ -299,7 +307,7 @@ func (e *Engine) hashTree(files *Files) (string, error) {
 		blobs[f.name] = sha
 	}
 	var tree bytes.Buffer
-	for _, n := range []string{"comments.ndjson", "edges.ndjson", "facets.ndjson", "meta.json", "properties.ndjson", "things.ndjson"} {
+	for _, n := range []string{"comments.jsonl", "edges.jsonl", "facets.jsonl", "meta.json", "properties.jsonl", "things.jsonl"} {
 		fmt.Fprintf(&tree, "100644 blob %s\t%s\n", blobs[n], n)
 	}
 	treeSHA, err := runGitInOut(e.cfg.GitDir, tree.Bytes(), "mktree")

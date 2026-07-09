@@ -18,7 +18,7 @@ This document is the design. The execution plan lives in `things` as work with `
 - Single git backend, single bucket — no scoping, filters, or multi-backend (scope filters + multiple remotes landed as a fast-follow; see "Filtered export" and the multi-remote config below)
 - Per-install config (`config.json`) pointing at a user-chosen git remote/branch
 - Pluggable engine interface so v2 can swap transports without touching the rest
-- Row-level NDJSON merge engine for v1
+- Row-level JSON Lines (JSONL) merge engine for v1
 - `actor_id` per install (a persisted install identity surfaced by `sync status`, not written into commits) + ms-precision `updated_at`; LWW tiebreaks on `updated_host` for `things`, `updated_by` for the rest (see the merge-rule section below)
 - Soft-delete columns on `edges` and `properties` (deletion is a sync correctness requirement)
 - Cross-version handling keyed on the DB's `PRAGMA user_version`: an older remote is forward-migrated on pull, a newer one is refused (an early design used a `meta` table for the version; the squash dropped it — the version is now sourced directly from `user_version`)
@@ -66,14 +66,14 @@ Three layers, with the engine boundary doing the heavy lifting for future iterat
 │     Pull(ctx) (Snapshot, error)                         │
 │     Push(ctx, Snapshot) error                           │
 │   }                                                     │
-│  • wire format (NDJSON in v1's git engine)              │
+│  • wire format (JSON Lines in v1's git engine)          │
 │  • transport (git in v1; HTTP/worker someday)           │
 │  • engine-private state lives under its own key in      │
 │    sync-state.json                                      │
 └─────────────────────────────────────────────────────────┘
 ```
 
-`Snapshot` is a temp SQLite DB with the same schema. Engines produce/consume one of these; the merge logic is identical regardless of how the snapshot got assembled. NDJSON-on-the-wire is an implementation detail of the v1 git engine — a future blob engine could ship `things.db` directly with no other changes to the merge.
+`Snapshot` is a temp SQLite DB with the same schema. Engines produce/consume one of these; the merge logic is identical regardless of how the snapshot got assembled. JSON Lines on the wire is an implementation detail of the v1 git engine — a future blob engine could ship `things.db` directly with no other changes to the merge.
 
 The conflict resolution rules are part of the data-model contract, not the engine. If a future engine wanted different conflict semantics, that would be a data-model change requiring coordinated rollout — engines don't get to redefine correctness.
 
@@ -123,7 +123,7 @@ A pull reconciles the remote's `meta.json` version against this binary's explici
 - `remote < db.EarliestSchemaVersion()` → refuse with a clear “upgrade with an older binary first” error: this binary no longer embeds a migration path from that old wire shape.
 - `remote` is not `db.SupportedSchemaVersion(remote)` → refuse before import: the remote names a version this binary does not embed.
 - `remote == db.TargetSchemaVersion()` → import directly.
-- otherwise `remote < db.TargetSchemaVersion()` → forward-migrate the snapshot before merge: open it with `db.OpenAtVersion(path, remoteVer)` so its schema matches the remote's wire shape, import the NDJSON (whose columns line up at that version), then reopen with `db.Open` so the migration runner applies embedded migrations with filename versions greater than `remoteVer` and advances `user_version` to `TargetSchemaVersion`. The merge then sees a snapshot already at the local schema.
+- otherwise `remote < db.TargetSchemaVersion()` → forward-migrate the snapshot before merge: open it with `db.OpenAtVersion(path, remoteVer)` so its schema matches the remote's wire shape, import the JSON Lines (whose columns line up at that version), then reopen with `db.Open` so the migration runner applies embedded migrations with filename versions greater than `remoteVer` and advances `user_version` to `TargetSchemaVersion`. The merge then sees a snapshot already at the local schema.
 
 This is two machines, one user, so a newer binary can pull an older supported remote and carry it forward — a schema change never strands the remote, and no machine ever has to republish it from scratch. The two unpullable cases are a remote newer than this binary and a remote older than the earliest migration this binary still embeds.
 
@@ -138,7 +138,7 @@ Forward migration is only correct if every machine's migrations produce identica
 
 Storage: `INTEGER` epoch ms. Fast integer compare, smaller indexes, no format-ambiguity, fits SQLite STRICT. Go converts at the DB boundary via `time.Unix(0, ms*1e6)` / `t.UnixMilli()`.
 
-Wire (NDJSON): canonical ISO8601 ms string, exactly 24 chars, always UTC `Z`, always 3 ms digits including trailing zeros. Diff-readable in git, debuggable cross-machine, easy to grep. Conversion lives in the wire codec.
+Wire (JSON Lines): canonical ISO8601 ms string, exactly 24 chars, always UTC `Z`, always 3 ms digits including trailing zeros. Diff-readable in git, debuggable cross-machine, easy to grep. Conversion lives in the wire codec.
 
 This split — fast integers in the DB, readable strings on the wire — costs one conversion per row at the sync boundary and buys us both ends of the tradeoff.
 
@@ -162,26 +162,28 @@ The rule "later wins" handles the case where you unlink on machine A at T1, chan
 
 ## Wire format
 
-The v1 git engine exports the local DB as five NDJSON files plus one JSON metadata file, commits them parented on the previously-observed remote HEAD, pushes the commit to the configured remote/branch, and inverts the process on pull. Every sync that changes the tree adds a real linear history entry — no orphaned roots, no force-push.
+The v1 git engine exports the local DB as five JSON Lines files plus one JSON metadata file, commits them parented on the previously-observed remote HEAD, pushes the commit to the configured remote/branch, and inverts the process on pull. Every sync that changes the tree adds a real linear history entry — no orphaned roots, no force-push.
 
 ```
-things.ndjson         # one row per thing, sorted by id
-properties.ndjson     # one row per (thing_id, key)
-edges.ndjson          # one row per (source_id, target_id, type)
-comments.ndjson       # one row per comment, sorted by id
-facets.ndjson         # one row per declared facet key
-meta.json             # { "schema_version": N }
+things.jsonl         # one row per thing, sorted by id
+properties.jsonl     # one row per (thing_id, key)
+edges.jsonl          # one row per (source_id, target_id, type)
+comments.jsonl       # one row per comment, sorted by id
+facets.jsonl         # one row per declared facet key
+meta.json            # { "schema_version": N }
 ```
 
-Every NDJSON file is sorted by its table's primary key. `meta.json` carries only the schema version (a per-push timestamp or exporter would break the tree-equality "nothing changed" check; that provenance lives in the git commit instead).
+Every JSON Lines file is sorted by its table's primary key. `meta.json` carries only the schema version (a per-push timestamp or exporter would break the tree-equality "nothing changed" check; that provenance lives in the git commit instead).
 
-No separate tombstones file — `deleted_at` is a column in `properties.ndjson`, `edges.ndjson`, `facets.ndjson`, and `comments.ndjson`.
+No separate tombstones file — `deleted_at` is a column in `properties.jsonl`, `edges.jsonl`, `facets.jsonl`, and `comments.jsonl`.
 
-Every synced table merges by last-writer-wins. `facets.ndjson` follows the same LWW rule as properties/edges (max(updated_at, deleted_at), `updated_by` tiebreak). Pre-v3 snapshots are missing `facets.ndjson`; the engine tolerates them by treating the data as empty for that pull.
+Every synced table merges by last-writer-wins. `facets.jsonl` follows the same LWW rule as properties/edges (max(updated_at, deleted_at), `updated_by` tiebreak). Pre-v3 snapshots are missing `facets.jsonl`; the engine tolerates them by treating the data as empty for that pull.
+
+**Legacy import.** Remotes created before the `.jsonl` rename may still carry `.ndjson` files. The reader tries `.jsonl` first and falls back to `.ndjson` for every logical file, so existing snapshots continue to import without manual migration. On push, the engine writes `.jsonl` only; the old `.ndjson` files disappear from the tree because the new commit replaces the entire tree.
 
 ### Determinism rules
 
-Two machines exporting the same logical state must produce byte-identical NDJSON. Otherwise git diffs look noisy when nothing changed, and the wire format becomes unreviewable.
+Two machines exporting the same logical state must produce byte-identical JSON Lines. Otherwise git diffs look noisy when nothing changed, and the wire format becomes unreviewable.
 
 The codec is generic: column order and names come from the live schema
 (`PRAGMA table_info`), not hand-maintained lists. Only the handful of columns
@@ -204,7 +206,7 @@ Round-trip and determinism tests (`internal/sync/git/codec_test.go`) lock these 
 
 On pull, the engine:
 
-1. Fetches the remote branch, extracts the NDJSON files.
+1. Fetches the remote branch, extracts the JSON Lines files.
 2. Imports them into a temp SQLite DB with the same schema as a `Snapshot`.
 3. Hands the `Snapshot` to `db.Merge(localDB, snapshot)`.
 
@@ -216,7 +218,7 @@ On pull, the engine:
 
 On push, the engine:
 
-1. Exports the merged local DB as NDJSON.
+1. Exports the merged local DB as JSON Lines.
 2. Builds a git tree from the files (via plumbing — same approach as the existing scripts).
 3. Commits the tree parented on the last commit observed by Pull (parentless only for the genesis push to a branchless remote). The commit subject carries provenance: `sync: snapshot <ts> from <user>@<host> — N things, M props, K edges`.
 4. Pushes (regular, non-force). On non-fast-forward rejection (race with another machine), re-Pulls, re-Merges, and retries once. After the second rejection, returns an error.
@@ -294,7 +296,7 @@ non-zero if any remote failed. Each remote uses its own bare repo
 (`sync-<name>.git` in the config dir) and its own `engine_state` under its name
 in the `backends` map, so the remotes never share git history. `things sync run
 --remote <name>` drives only the named remote. `things sync status` emits one
-NDJSON line per remote.
+JSON Lines line per remote.
 
 ### Filtered export
 

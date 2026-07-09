@@ -298,7 +298,7 @@ func TestOplineLineTypesJSONSchemaAgreeWithRequiredFields(t *testing.T) {
 // wrapper type's JSONSchemaExtend override — the stricter required list apply
 // needs since it has no positional-argument fast path — matches what the
 // compiled `apply` oneOf schema actually enforces. That "apply" schema is the
-// one published for external consumers of the NDJSON apply stream (`things
+// one published for external consumers of the JSON Lines apply stream (`things
 // schema apply`); cmd/things/apply.go itself never calls schema.Validate("apply",
 // ...) — it validates each op against the command schema that owns its
 // invariants ("new" for new and merged update documents, "link"/"unlink" for

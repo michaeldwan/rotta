@@ -47,7 +47,7 @@ things list --filter '{"properties":{"priority":[1]}}'
 
 # --- Reject: priority under properties errors, pointing at the top-level field ---
 # Priority lives on the column; supplying it in the properties bag is rejected on
-# both new and update (any value form). Per-line failures stream as NDJSON {"error":...}
+# both new and update (any value form). Per-line failures stream as JSON Lines {"error":...}
 # on stdout and the process exits non-zero.
 ! things new --body '{"title":"x","properties":{"priority":1}}'
 stdout 'properties.priority'
@@ -83,6 +83,6 @@ things link $HI $PLAN --body '{"type":"child_of"}'
 things tree $PLAN
 stdout '"title":"hi".*"title":"mid".*"title":"lo"'
 
-# ready surfaces the same leaves higher-priority first (NDJSON, one per line).
+# ready surfaces the same leaves higher-priority first (JSON Lines, one per line).
 things ready $PLAN
 stdout '(?s)"title":"hi".*"title":"mid".*"title":"lo"'

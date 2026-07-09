@@ -4,7 +4,7 @@ env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
 
-# create writes a manual snapshot under the configured storage dir and reports it as NDJSON.
+# create writes a manual snapshot under the configured storage dir and reports it as JSON Lines.
 env THINGS_DB=
 env THINGS_DIR=$WORK/create-store
 things backup create

@@ -7,7 +7,7 @@
 // command and for the matching op in an `apply` batch.
 //
 // Each Op type additionally wraps its Line/params type with the op tag (and,
-// for `new`, a $ref handle) `things apply` reads from the NDJSON stream.
+// for `new`, a $ref handle) `things apply` reads from the JSON Lines stream.
 // Unlike the standalone commands, apply has no positional-argument fast path,
 // so id/source/target must be required in the payload there even though the
 // standalone Line types leave them optional — hence the JSONSchemaExtend

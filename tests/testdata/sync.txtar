@@ -134,7 +134,7 @@ env XDG_CONFIG_HOME=$WORK/d
 env THINGS_DB=$WORK/d/things.db
 things sync setup file://$WORK/remote.git --branch main
 stdout '"setup":"ok"'
-# The comment arrived via comments.ndjson and surfaces under its home with body
+# The comment arrived via comments.jsonl and surfaces under its home with body
 # and provenance — never as a things row or an edge.
 things show $T1 --fields comments
 stdout 'a synced note'

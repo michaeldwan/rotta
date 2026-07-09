@@ -245,17 +245,17 @@ closing subtree are preserved either way.
   zero-quoting path for bodies with quotes or newlines. Separately, prose fields
   (`body`, `outcome`, `conditions`; comment `body`) accept `{ "@file": "path" }`
   as a field value to store that file's raw contents.
-- **Stdin and stdout are NDJSON** — one object per line, N input lines → N output
+- **Stdin and stdout are JSON Lines (JSONL)** — one object per line, N input lines → N output
   lines, positionally aligned. A per-line failure is emitted as
   `{"error":…,"input":{…}}` on that line; the others still process and the
   process exits non-zero if any line errored.
 - **Singular fast path:** a positional id (or source/target for link/unlink)
   applies to a single payload line; supplying both positional and in-payload ids
   is an error.
-- **`apply`** runs op-tagged NDJSON as one transaction, with `$ref` handles so a
+- **`apply`** runs op-tagged JSON Lines as one transaction, with `$ref` handles so a
   later op can reference a thing created earlier in the same batch.
 - **`list`** takes a literal JSON `--filter` (no file/stdin polymorphism — filters
-  are small inline payloads). Output is NDJSON.
+  are small inline payloads). Output is JSON Lines.
 - **Prefix resolution** (`GetThingByPrefix`) matches the shortest unique id
   prefix and reports ambiguity.
 
@@ -383,7 +383,7 @@ backend. `sync.md` is the canonical design; the mechanics in brief:
   (`sync setup --name`), each with an optional OR list of scope `filters` that
   narrow what exports to it; see `sync.md` for the model. The 3-way body merge
   remains deferred (v1 LWWs the whole row, below).
-- **Row-level NDJSON merge.** Each table serializes to NDJSON; merge is
+- **Row-level JSON Lines (JSONL) merge.** Each table serializes to JSON Lines; merge is
   last-writer-wins per row, tiebroken on `(updated_at, updated_host)` (see the
   identity model for why host, not actor). v1 LWWs the
   whole `things` row including body (the 3-way body merge is deferred). The

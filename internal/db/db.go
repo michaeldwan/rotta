@@ -506,7 +506,7 @@ func OpenStorage(store storage.Resolved, options ...OpenOption) (*DB, error) {
 // OpenAtVersion opens the DB after applying embedded migrations whose filename
 // version is <= n, leaving PRAGMA user_version at n. migrate-on-pull uses it to
 // build a snapshot whose schema matches an older remote's wire version before
-// importing that remote's NDJSON; the caller then reopens with Open to
+// importing that remote's JSON Lines; the caller then reopens with Open to
 // forward-migrate the snapshot to the current version. n must be 0 (an empty DB)
 // or an exact embedded migration filename version.
 func OpenAtVersion(path string, n int) (*DB, error) {

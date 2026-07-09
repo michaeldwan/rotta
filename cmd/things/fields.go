@@ -239,7 +239,7 @@ func projectRecord[T record](v T, sel fieldselect.Selector) (any, error) {
 // --fields still shapes the output; every line goes through projectRecord,
 // including `all`, which re-shapes to canonical order like the read commands.
 // A projection failure streams as a per-line error envelope, matching the
-// surrounding NDJSON contract; returns true iff a line error was written.
+// surrounding JSONL contract; returns true iff a line error was written.
 // Selector validity is enforced command-level before any writes via
 // resolveSelector, so the error path here is effectively a marshalling backstop.
 func emitProjected[T record](enc *json.Encoder, v T, sel fieldselect.Selector, raw []byte) bool {

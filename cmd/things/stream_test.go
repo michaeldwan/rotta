@@ -149,7 +149,7 @@ func TestRunStream(t *testing.T) {
 
 func TestRunStreamCountsValues(t *testing.T) {
 	// N input JSON values → N output lines (positional alignment).
-	t.Run("minified_ndjson", func(t *testing.T) {
+	t.Run("minified_jsonl", func(t *testing.T) {
 		var buf bytes.Buffer
 		in := reader(strings.Repeat(`{"k":"v"}`+"\n", 5))
 		require.NoError(t, runStream(in, &buf, "test", echoLine))
