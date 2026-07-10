@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/michaeldwan/things/internal/thingserr"
 )
 
 const dbFile = "things.db"
@@ -20,10 +22,26 @@ type Resolved struct {
 // Options controls storage resolution.
 type Options struct {
 	DBPath string
+
+	// Release marks the binary as an installed release build (built with
+	// -tags release, surfaced as devhelpers.IsRelease). Untagged from-source
+	// builds (go run, go build without the tag, the test binary) leave this
+	// false and are resolved exclusively from THINGS_ISOLATED_DIR — this is
+	// the fail-safe default that keeps branch code off the live store.
+	Release bool
 }
 
 // Resolve applies the local storage override rules.
+//
+// Release binaries keep the historical precedence: THINGS_DIR / THINGS_DB /
+// --db / default (~/.config/things). Non-release binaries ignore all of
+// that and resolve only from THINGS_ISOLATED_DIR, erroring if it is unset,
+// so a from-source build can never reach the live store by accident.
 func Resolve(opts Options) (Resolved, error) {
+	if !opts.Release {
+		return resolveIsolated()
+	}
+
 	thingsDir := os.Getenv("THINGS_DIR")
 	thingsDB := os.Getenv("THINGS_DB")
 	if thingsDir != "" && thingsDB != "" {
@@ -41,14 +59,51 @@ func Resolve(opts Options) (Resolved, error) {
 	if thingsDB != "" {
 		return fromExactDBPath(thingsDB), nil
 	}
-	dir, err := defaultDir()
+	dir, err := DefaultDir()
 	if err != nil {
 		return Resolved{}, err
 	}
 	return fromDir(dir), nil
 }
 
-func defaultDir() (string, error) {
+// LiveDefaultDir returns the directory a release binary would resolve to for
+// the live store, for callers (the things-dev seeder) that need to find it
+// without going through Resolve itself — so the THINGS_DIR/default part of
+// the precedence lives in one place rather than being re-derived. It only
+// covers the directory-based part of Resolve's release precedence
+// (THINGS_DIR, else DefaultDir): THINGS_DB and --db name an exact database
+// file, not a directory to seed from, so a caller relying on THINGS_DB alone
+// gets an explicit error here rather than LiveDefaultDir silently resolving
+// to the wrong (default) directory.
+func LiveDefaultDir() (string, error) {
+	if dir := os.Getenv("THINGS_DIR"); dir != "" {
+		return dir, nil
+	}
+	if db := os.Getenv("THINGS_DB"); db != "" {
+		return "", fmt.Errorf("storage: THINGS_DB=%s is set but names an exact database file, not a "+
+			"directory to seed from; set THINGS_DIR instead, or unset THINGS_DB to use the default", db)
+	}
+	return DefaultDir()
+}
+
+func resolveIsolated() (Resolved, error) {
+	dir := os.Getenv("THINGS_ISOLATED_DIR")
+	if dir == "" {
+		return Resolved{}, &thingserr.ValidationError{
+			Field: "THINGS_ISOLATED_DIR",
+			Message: "a from-source things build (things-dev or a bare go run/go build) refuses to " +
+				"resolve a store without THINGS_ISOLATED_DIR set, so branch code can never touch the " +
+				"live store; set THINGS_ISOLATED_DIR to a throwaway directory, or use the installed " +
+				"release `things` binary for real work — if this IS the installed binary, it predates " +
+				"build stamping and needs a rebuild: `mise run binstall`",
+		}
+	}
+	return fromDir(dir), nil
+}
+
+// DefaultDir returns the default storage directory: XDG_CONFIG_HOME/things
+// if XDG_CONFIG_HOME is set, else ~/.config/things.
+func DefaultDir() (string, error) {
 	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
 		return filepath.Join(x, "things"), nil
 	}

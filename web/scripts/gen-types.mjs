@@ -6,8 +6,8 @@
 // are hand-written below because they are HTTP-envelope shapes, not `things schema`
 // payloads.
 //
-// `things schema` is static (it reads no DB), but THINGS_DB is set to a throwaway
-// path regardless so this never touches the live store.
+// `things schema` is static (it reads no DB), but THINGS_ISOLATED_DIR is set to a
+// throwaway dir regardless so this never touches the live store.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,11 +19,11 @@ const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const outFile = fileURLToPath(new URL("../src/types.gen.ts", import.meta.url));
 
 // `things schema show` via the source (go run), so generation tracks the current
-// schema without a build step — same contract the `bin/things` wrapper uses.
+// schema without a build step.
 function thingsSchema(command) {
   const env = {
     ...process.env,
-    THINGS_DB: join(mkdtempSync(join(tmpdir(), "things-gen-")), "t.db"),
+    THINGS_ISOLATED_DIR: mkdtempSync(join(tmpdir(), "things-gen-")),
   };
   const out = execFileSync(
     "go",

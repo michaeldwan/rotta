@@ -45,7 +45,7 @@ func newThingsCmd(ts *testscript.TestScript, args []string) *exec.Cmd {
 	cmd.Dir = ts.MkAbs(".")
 	cmd.Stderr = ts.Stderr()
 	for _, k := range []string{
-		"HOME", "PATH", "THINGS_DIR", "THINGS_DB", "THINGS_BIN",
+		"HOME", "PATH", "THINGS_ISOLATED_DIR", "THINGS_BIN",
 		"THINGS_ACTOR", "USER", "AI_AGENT", "CLAUDECODE",
 		"THINGS_HOST", "THINGS_SESSION", "CLAUDE_CODE_SESSION_ID",
 		"THINGS_PROJECT",
@@ -69,7 +69,7 @@ func TestScript(t *testing.T) {
 				return err
 			}
 			env.Setenv("HOME", home)
-			env.Setenv("THINGS_DB", filepath.Join(env.WorkDir, "test.db"))
+			env.Setenv("THINGS_ISOLATED_DIR", filepath.Join(env.WorkDir, "store"))
 			// Default project boundary for scripts that don't exercise
 			// resolution. Tests that do (project.txtar, scope.txtar) clear it
 			// with `env THINGS_PROJECT=` and set up a .things.toml or git remote.

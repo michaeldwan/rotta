@@ -18,10 +18,14 @@ export function ensureHostThingsBinary(): Promise<string> {
 
     const hostThingsBin = path.join(buildRoot, "things");
     try {
-      await execFileAsync("go", ["build", "-o", hostThingsBin, "./cmd/things"], {
-        cwd: repoRoot,
-        maxBuffer: 10 * 1024 * 1024,
-      });
+      await execFileAsync(
+        "go",
+        ["build", "-tags", "release", "-o", hostThingsBin, "./cmd/things"],
+        {
+          cwd: repoRoot,
+          maxBuffer: 10 * 1024 * 1024,
+        },
+      );
     } catch (error) {
       rmSync(buildRoot, { recursive: true, force: true });
       throw error;

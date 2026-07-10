@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+export THINGS_ISOLATED_DIR="$root/storage/things-dev"
+
+# things-dev web must not fight `things web` for a port. Only set the default
+# if the caller hasn't already exported one, so an explicit override wins.
+export THINGS_WEB_PORT="${THINGS_WEB_PORT:-7718}"
+
+# Idempotent: seed only when the store doesn't already exist. See
+# devhelpers.Seed (via scripts/dev-seed) for the seeding logic (live-store
+# resolution, lockfile, sync-file stripping, atomic move into place).
+[[ -f "$THINGS_ISOLATED_DIR/things.db" ]] || go run "$root/scripts/dev-seed" "$THINGS_ISOLATED_DIR"
+
+exec go run "$root/cmd/things" "$@"

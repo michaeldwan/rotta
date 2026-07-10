@@ -283,7 +283,7 @@ package (`webassets`) that embeds its own built output via `//go:embed all:dist`
 `web-build` runs the Vite build into `web/dist`, and `internal/web` imports
 `webassets` to serve it. This mirrors `prime/`, which embeds its own committed
 files in place. `node_modules` is never staged (Go embeds only `dist`). `mise setup` bootstraps a fresh worktree
-by running `web-build` and `embed-assets` so `bin/things` serves the real SPA and
+by running `web-build` and `embed-assets` so `bin/things-dev` serves the real SPA and
 bakes the setup assets.
 
 The skills themselves are not hand-written per-harness files. Each `SKILL.md` is a

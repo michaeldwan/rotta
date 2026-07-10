@@ -17,7 +17,7 @@ exec git init --bare remote-work.git
 #     work filtered to a project scope). Additional remotes are added by editing
 #     config.json, so we seed it directly rather than via `sync setup`.
 env XDG_CONFIG_HOME=$WORK/a
-env THINGS_DB=$WORK/a/things.db
+env THINGS_ISOLATED_DIR=$WORK/a
 mkdir $WORK/a
 cp config.json $WORK/a/config.json
 cp state.json $WORK/a/sync-state.json
@@ -57,7 +57,7 @@ stdout '"last_synced_at":'
 # --- Routing: a fresh install pulling the WORK remote sees only the in-scope
 #     thing — the filtered export excluded the other one.
 env XDG_CONFIG_HOME=$WORK/c
-env THINGS_DB=$WORK/c/things.db
+env THINGS_ISOLATED_DIR=$WORK/c
 things sync setup remote-work.git --branch main
 stdout '"setup":"ok"'
 things list --all-projects
@@ -66,7 +66,7 @@ stdout 'work item'
 
 # --- The DEFAULT remote is unfiltered: a fresh install pulling it sees both.
 env XDG_CONFIG_HOME=$WORK/d
-env THINGS_DB=$WORK/d/things.db
+env THINGS_ISOLATED_DIR=$WORK/d
 things sync setup remote-all.git --branch main
 stdout '"setup":"ok"'
 things list --all-projects
@@ -75,7 +75,7 @@ stdout 'other item'
 
 # --- `sync run --remote <name>` drives exactly one remote.
 env XDG_CONFIG_HOME=$WORK/a
-env THINGS_DB=$WORK/a/things.db
+env THINGS_ISOLATED_DIR=$WORK/a
 things sync run --remote work
 stdout '"name":"work"'
 ! stdout '"name":"default"'

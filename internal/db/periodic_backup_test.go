@@ -14,7 +14,7 @@ import (
 
 func resolvedTestStorage(t *testing.T) storage.Resolved {
 	t.Helper()
-	store, err := storage.Resolve(storage.Options{DBPath: filepath.Join(t.TempDir(), "things.db")})
+	store, err := storage.Resolve(storage.Options{DBPath: filepath.Join(t.TempDir(), "things.db"), Release: true})
 	require.NoError(t, err)
 	return store
 }

@@ -106,7 +106,7 @@ func TestLoadSyncEnvHealsMissingState(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", root)
 	dir := filepath.Join(root, "things")
 	require.NoError(t, os.MkdirAll(dir, 0o755), "mkdir config dir")
-	store, err := storage.Resolve(storage.Options{})
+	store, err := storage.Resolve(storage.Options{Release: true})
 	require.NoError(t, err)
 
 	// A config exists...
@@ -166,7 +166,7 @@ func TestSyncSetupRejectsInvalidRemoteWithoutWriting(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", root)
 			dir := filepath.Join(root, "things")
 
-			store, err := storage.Resolve(storage.Options{})
+			store, err := storage.Resolve(storage.Options{Release: true})
 			require.NoError(t, err)
 			err = tc.cmd.Run(context.Background(), store)
 			require.Error(t, err, "invalid input must be rejected")
@@ -192,7 +192,7 @@ func TestSyncSetupNameCollisionBeatsReachability(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", root)
 	dir := filepath.Join(root, "things")
 	require.NoError(t, os.MkdirAll(dir, 0o755), "mkdir config dir")
-	store, err := storage.Resolve(storage.Options{})
+	store, err := storage.Resolve(storage.Options{Release: true})
 	require.NoError(t, err)
 
 	// A config already holding a remote named "default".

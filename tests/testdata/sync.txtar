@@ -11,7 +11,7 @@ exec git init --bare remote.git
 
 # --- Machine A: setup against an empty remote and push initial state ---
 env XDG_CONFIG_HOME=$WORK/a
-env THINGS_DB=$WORK/a/things.db
+env THINGS_ISOLATED_DIR=$WORK/a
 
 things-id T1 new --body '{"title":"From A"}'
 
@@ -34,7 +34,7 @@ stdout 'refs/heads/main'
 
 # --- Machine B: setup against the populated remote, expect A's data to pull in ---
 env XDG_CONFIG_HOME=$WORK/b
-env THINGS_DB=$WORK/b/things.db
+env THINGS_ISOLATED_DIR=$WORK/b
 
 things sync setup file://$WORK/remote.git --branch main
 stdout '"setup":"ok"'
@@ -59,7 +59,7 @@ exec ls $WORK/b/backups
 stdout 'things-[0-9]{8}T[0-9]{6}Z-periodic\.db'
 
 env XDG_CONFIG_HOME=$WORK/a
-env THINGS_DB=$WORK/a/things.db
+env THINGS_ISOLATED_DIR=$WORK/a
 things sync
 stdout '"sync":"ok"'
 things show $T1
@@ -86,7 +86,7 @@ stdout 'from .*@.* — .* things,.* props,.* edges'
 # (empty) pull and the actual push, with a `pushed` block carrying the new
 # commit. The legacy `merge` key is gone in favor of `pulled`.
 env XDG_CONFIG_HOME=$WORK/b
-env THINGS_DB=$WORK/b/things.db
+env THINGS_ISOLATED_DIR=$WORK/b
 things update $T1 --body '{"title":"Another from B"}'
 things sync
 stdout '"sync":"ok"'
@@ -121,7 +121,7 @@ stdout '"pushed":null'
 # on T1 on machine B, push it, and a fresh machine D pulling the baseline must see
 # it under T1's comments[] with its home (thing_id) and provenance intact.
 env XDG_CONFIG_HOME=$WORK/b
-env THINGS_DB=$WORK/b/things.db
+env THINGS_ISOLATED_DIR=$WORK/b
 things comment $T1 --body '{"body":"a synced note"}'
 stdout '"thing_id":"'$T1'"'
 things sync
@@ -131,7 +131,7 @@ stdout '"sync":"ok"'
 stdout '"comments":\{"added":1,'
 
 env XDG_CONFIG_HOME=$WORK/d
-env THINGS_DB=$WORK/d/things.db
+env THINGS_ISOLATED_DIR=$WORK/d
 things sync setup file://$WORK/remote.git --branch main
 stdout '"setup":"ok"'
 # The comment arrived via comments.jsonl and surfaces under its home with body
@@ -153,7 +153,7 @@ things list
 exec git init --bare work-remote.git
 
 env XDG_CONFIG_HOME=$WORK/e
-env THINGS_DB=$WORK/e/things.db
+env THINGS_ISOLATED_DIR=$WORK/e
 
 env THINGS_PROJECT=github.com/work/api
 things new --body '{"title":"work api thing"}'
@@ -171,7 +171,7 @@ stdout '"things":\{"added":1,'
 
 # A fresh machine pulling the filtered remote sees the bounded match only.
 env XDG_CONFIG_HOME=$WORK/f
-env THINGS_DB=$WORK/f/things.db
+env THINGS_ISOLATED_DIR=$WORK/f
 things sync setup file://$WORK/work-remote.git --branch main
 stdout '"setup":"ok"'
 things list --all-projects

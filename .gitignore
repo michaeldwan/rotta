@@ -58,3 +58,8 @@ session-*.md
 
 # vitest-evals report artifacts
 evals/eval-results/
+
+# things-dev isolated store (seeded from live, sync stripped) plus its
+# lockfile and seed staging dirs; never committed, wiped with the worktree.
+# Root-anchored so it only matches the top-level dev store, not internal/storage/.
+/storage/

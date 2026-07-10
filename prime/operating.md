@@ -4,6 +4,31 @@ OPERATING — keep the local store recoverable
 recovery path when the live SQLite file is corrupt, accidentally changed, or ahead of the
 binary that needs to open it.
 
+LIVE VS. ISOLATED STORES.
+
+Two build kinds resolve storage differently, selected at build time via the
+`release` build tag (`-tags release`):
+
+- **release** (an installed, tagged binary) resolves the live store the normal way:
+  `THINGS_DIR` (default `~/.config/things`), `THINGS_DB`/`--db` for exact DB-path
+  compatibility, or the default. This is the live backlog, synced to a remote — real
+  work runs here.
+- **non-release** (any from-source build: `go run`, a local `go build` output, a test
+  binary) ignores `THINGS_DIR`/`THINGS_DB`/`--db`/the default entirely and resolves
+  storage **only** from `THINGS_ISOLATED_DIR`. If it's unset, the binary refuses to
+  resolve a store and errors instead of falling back to anything live. This is a
+  fail-safe: an untagged binary can never silently touch the live store, so branch
+  code being tested against a from-source build can't corrupt or migrate the real
+  backlog by accident.
+
+So: use an installed, release-tagged binary for real work against the live store;
+point `THINGS_ISOLATED_DIR` at a throwaway or seeded directory for anything running
+from source (manual experiments, scratch records, exercising a migration). A project
+may wire a wrapper that sets `THINGS_ISOLATED_DIR` automatically for its from-source
+entry point — check the project's own docs for that convention — but the guarantee
+holds regardless: without `THINGS_ISOLATED_DIR`, a non-release binary cannot resolve
+a store at all.
+
 BACKUPS.
 
 - `things backup create` takes a manual snapshot now. It writes a self-contained `.db`

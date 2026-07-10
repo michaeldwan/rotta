@@ -126,16 +126,16 @@ dir = "web"
 run = "npm run dev"
 
 [tasks.setup]
-description = "Bootstrap a fresh worktree: install deps and build every generated/copied embed asset so bin/things works"
+description = "Bootstrap a fresh worktree: install deps and build every generated/copied embed asset so bin/things-dev works"
 # A fresh checkout has empty embed dirs (only the committed .gitkeep anchors), so
-# `bin/things` (go run) compiles but serves no SPA and bakes no setup assets. The
+# `bin/things-dev` (go run) compiles but serves no SPA and bakes no setup assets. The
 # depends tasks populate them: mise auto-installs the [deps.*] node/bun packages,
 # web-build builds the SPA into web/dist (embedded in place), and embed-assets stages the
 # harness payload into cmd/things/embedded. They write disjoint trees, so the
-# default parallel run is safe. After this, bin/things and a plain `go build`
+# default parallel run is safe. After this, bin/things-dev and a plain `go build`
 # produce a fully working binary.
 depends = ["web-build", "embed-assets"]
-run = "echo 'worktree ready — bin/things now serves the SPA and bakes the setup assets'"
+run = "echo 'worktree ready — bin/things-dev now serves the SPA and bakes the setup assets'"
 
 [tasks.build]
 description = "Build the things CLI (stage embeds first, then bake into the binary)"
@@ -182,6 +182,9 @@ set -euo pipefail
 go vet ./...
 modernize ./...
 staticcheck ./...
+# Keep the release-tag build compiling so it can't rot unnoticed — it's
+# never exercised by the untagged `go build`/`go test` the rest of lint runs.
+go build -tags release -o /dev/null ./cmd/things
 """
 
 [tasks.fmt]
@@ -220,7 +223,7 @@ depends = ["lint", "test"]
 [tasks.binstall]
 description = "Install the things binary to ~/bin (stage embeds first, then bake into the binary)"
 depends = ["web-build", "embed-assets"]
-run = "go build -o ~/bin/things ./cmd/things"
+run = 'go build -tags release -o ~/bin/things ./cmd/things'
 
 [tasks.eval]
 description = "Run the pi-driven `things` eval suite on vitest-evals (creds-gated; skips real runs without CLOUDFLARE_* auth). NEVER part of test/CI. Writes a report to evals/eval-results/latest.json. Pass a name to run one eval: `mise run eval planning`."
@@ -233,9 +236,26 @@ description = "Serve the report UI for the last `mise run eval` (transcripts, ju
 dir = "evals"
 run = "npm run eval:report"
 
+[tasks."data:seed"]
+description = "Seed the dev store from the live store (idempotent — a no-op once already seeded)"
+run = """
+set -euo pipefail
+target="${THINGS_ISOLATED_DIR:-$(git rev-parse --show-toplevel)/storage/things-dev}"
+go run ./scripts/dev-seed "$target"
+"""
+
+[tasks."data:reset"]
+description = "Wipe and reseed the dev store from the live store, so bin/things-dev picks up fresh test data"
+run = """
+set -euo pipefail
+target="${THINGS_ISOLATED_DIR:-$(git rev-parse --show-toplevel)/storage/things-dev}"
+rm -rf "$target"
+go run ./scripts/dev-seed "$target"
+"""
+
 [tasks.dogfood]
 description = "Install binary and set up agent integrations"
 depends = ["binstall"]
 run = """
-./bin/things setup all
+~/bin/things setup all
 """

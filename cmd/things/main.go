@@ -15,6 +15,7 @@ import (
 	"github.com/alecthomas/kong"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/devhelpers"
 	"github.com/michaeldwan/things/internal/storage"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
@@ -110,7 +111,7 @@ func main() {
 		kong.Description("A structured, queryable, syncable task system."),
 		kong.BindTo(ctx, (*context.Context)(nil)),
 		kong.BindSingletonProvider(func() (storage.Resolved, error) {
-			return storage.Resolve(storage.Options{DBPath: cli.DB})
+			return storage.Resolve(storage.Options{DBPath: cli.DB, Release: devhelpers.IsRelease})
 		}),
 		kong.BindSingletonProvider(func(store storage.Resolved) (*db.DB, error) {
 			d, err := db.OpenStorage(store, db.WithPeriodicBackup(triggersBackup(selected)))

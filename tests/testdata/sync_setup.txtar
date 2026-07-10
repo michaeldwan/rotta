@@ -14,7 +14,7 @@ exec git init --bare remote2.git
 exec git init --bare remote3.git
 
 env XDG_CONFIG_HOME=$WORK/a
-env THINGS_DB=$WORK/a/things.db
+env THINGS_ISOLATED_DIR=$WORK/a
 
 # --- Case 1: adding a second, differently-named remote is additive: no --force,
 #     and config.json ends up with both remotes. ---
@@ -33,7 +33,7 @@ exists $WORK/a/sync-second.git
 # --- Case 2: --filters on a fresh install writes an OR list of scope filters into
 #     the named remote. ---
 env XDG_CONFIG_HOME=$WORK/b
-env THINGS_DB=$WORK/b/things.db
+env THINGS_ISOLATED_DIR=$WORK/b
 things sync setup file://$WORK/remote1.git --filters a --filters b
 stdout '"setup":"ok"'
 grep '"scope": "a"' $WORK/b/config.json
@@ -43,7 +43,7 @@ grep '"scope": "b"' $WORK/b/config.json
 #     error naming --force; with --force it overwrites that remote entirely and
 #     resets only its state, leaving a second remote and its state alone. ---
 env XDG_CONFIG_HOME=$WORK/c
-env THINGS_DB=$WORK/c/things.db
+env THINGS_ISOLATED_DIR=$WORK/c
 things sync setup file://$WORK/remote1.git
 stdout '"setup":"ok"'
 things sync setup file://$WORK/remote2.git --name second --filters keep
@@ -82,7 +82,7 @@ exists $WORK/c/sync-second.git
 #     running `sync status` must succeed and recreate it with a derived actor_id,
 #     not error out. Reuses the $WORK/a install from Case 1. ---
 env XDG_CONFIG_HOME=$WORK/a
-env THINGS_DB=$WORK/a/things.db
+env THINGS_ISOLATED_DIR=$WORK/a
 exists $WORK/a/sync-state.json
 rm $WORK/a/sync-state.json
 ! exists $WORK/a/sync-state.json
@@ -97,7 +97,7 @@ grep '"actor_id"' $WORK/a/sync-state.json
 #     reject is covered by TestSyncSetupRejectsInvalidRemoteWithoutWriting, since
 #     testscript can't pass an empty-string flag value.) ---
 env XDG_CONFIG_HOME=$WORK/d
-env THINGS_DB=$WORK/d/things.db
+env THINGS_ISOLATED_DIR=$WORK/d
 ! things sync setup file://$WORK/remote1.git --name 'bad name'
 stderr 'invalid'
 ! exists $WORK/d/config.json
@@ -108,7 +108,7 @@ stderr 'invalid'
 #     reaches config.json or spawns a bare repo — mirrors the invalid-name reject.
 #     Fresh install at $WORK/e. ---
 env XDG_CONFIG_HOME=$WORK/e
-env THINGS_DB=$WORK/e/things.db
+env THINGS_ISOLATED_DIR=$WORK/e
 ! things sync setup 'ext::sh -c touch pwned'
 stderr 'remote-helper'
 ! exists pwned

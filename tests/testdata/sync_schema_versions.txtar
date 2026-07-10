@@ -12,7 +12,7 @@ exec git init --bare remote-newer.git
 sync-snapshot remote-newer.git 999
 
 env XDG_CONFIG_HOME=$WORK/newer
-env THINGS_DB=$WORK/newer/things.db
+env THINGS_ISOLATED_DIR=$WORK/newer
 ! things sync setup file://$WORK/remote-newer.git --branch main
 stderr 'remote schema version is newer than this binary supports'
 stderr 'remote=999 local='
@@ -23,7 +23,7 @@ exec git init --bare remote-too-old.git
 sync-snapshot remote-too-old.git 0
 
 env XDG_CONFIG_HOME=$WORK/too-old
-env THINGS_DB=$WORK/too-old/things.db
+env THINGS_ISOLATED_DIR=$WORK/too-old
 ! things sync setup file://$WORK/remote-too-old.git --branch main
 stderr 'older than earliest supported schema version'
 stderr 'upgrade with an older binary first'
@@ -33,7 +33,7 @@ stderr 'upgrade with an older binary first'
 exec git init --bare remote-local-newer.git
 
 env XDG_CONFIG_HOME=$WORK/local-newer
-env THINGS_DB=$WORK/local-newer/things.db
+env THINGS_ISOLATED_DIR=$WORK/local-newer
 things new --body '{"title":"local row"}'
 things sync setup file://$WORK/remote-local-newer.git --branch main
 stdout '"setup":"ok"'

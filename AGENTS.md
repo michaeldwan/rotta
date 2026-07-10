@@ -17,9 +17,14 @@ See `docs/VISION.md` for why `things` exists, `docs/WORKFLOW.md` for the model a
 
 ## Running
 
-Use `things` to run the CLI. The `bin/` wrapper is on `PATH` and runs `go run` against the latest source — no build step, always current.
+Two commands, two purposes:
 
-**Never test against the live DB.** Bare `things` reads/writes the real store in `$THINGS_DIR` (default `~/.config/things`, with `things.db` inside), which is *this project's actual backlog* and syncs to a remote. Manual experiments, scratch records, repro steps, and "let me just try the command" all belong in a throwaway store — every such invocation must set `THINGS_DIR` to a temp directory, e.g. `THINGS_DIR=$(mktemp -d) things new ...`. `THINGS_DB` and `--db` still work briefly as exact DB-path compatibility, but prefer `THINGS_DIR` for isolation because it moves the DB, backups, sync config/state, and sync lock together. Test records in the live store are not free to undo: `things delete <id>` exists and is sync-safe (it tombstones the row via `deleted_at`), but the tombstone also syncs to the remote and there is no undelete — so cleaning up a mistaken write is itself a destructive, irreversible change to the shared backlog. Don't create the mess: isolate the store.
+- **`things`** — the installed release binary (`~/bin/things`, built by `mise run binstall`). Use it for all real work: this project's actual backlog, in `$THINGS_DIR` (default `~/.config/things`), which syncs to a remote.
+- **`things-dev`** (`bin/things-dev`) — worktree source (`go run`) against an isolated `storage/things-dev/` store, seeded from live on first use (sync config/state stripped) and reset with `mise run data:reset`. Use it for all branch testing: manual experiments, scratch records, repro steps, exercising a migration.
+
+From-source builds (`bin/things-dev`, a bare `go run`, or a local `go build` output) refuse to resolve a store unless `THINGS_ISOLATED_DIR` is set — they ignore `THINGS_DIR`/`THINGS_DB`/`--db`/the default entirely, so they can't silently touch the live store. `things-dev` sets `THINGS_ISOLATED_DIR` for you; there's no manual convention to remember. Only the release binary (built with `-tags release`) resolves the live store via `THINGS_DIR`/`THINGS_DB`/`--db`/default.
+
+Test records that do land in the live store are not free to undo: `things delete <id>` exists and is sync-safe (it tombstones the row via `deleted_at`), but the tombstone also syncs to the remote and there is no undelete — so cleaning up a mistaken write is itself a destructive, irreversible change to the shared backlog. Don't create the mess: use `things-dev`.
 
 ## Code style
 

@@ -236,7 +236,7 @@ func TestEnginePullForwardMigratesOlderSchema(t *testing.T) {
 		"edges.jsonl":      files.Edges,
 		"comments.jsonl":   files.Comments,
 		"facets.jsonl":     files.Facets,
-		"meta.json":         files.Meta,
+		"meta.json":        files.Meta,
 	})
 
 	gitDir := filepath.Join(t.TempDir(), "fwd-engine.git")
@@ -285,7 +285,7 @@ func TestEnginePullRefusesNewerSchema(t *testing.T) {
 		"things.jsonl":     nil,
 		"properties.jsonl": nil,
 		"edges.jsonl":      nil,
-		"meta.json":         []byte(`{"schema_version":99}` + "\n"),
+		"meta.json":        []byte(`{"schema_version":99}` + "\n"),
 	})
 
 	gitDir := filepath.Join(t.TempDir(), "engine.git")
@@ -307,7 +307,7 @@ func TestEnginePullRefusesSubBaselineSchema(t *testing.T) {
 		"things.jsonl":     []byte(`{"id":"01pre","title":"pre-baseline","status":"open","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
 		"properties.jsonl": nil,
 		"edges.jsonl":      nil,
-		"meta.json":         []byte(`{"schema_version":0}` + "\n"),
+		"meta.json":        []byte(`{"schema_version":0}` + "\n"),
 	})
 
 	gitDir := filepath.Join(t.TempDir(), "engine.git")
@@ -386,7 +386,7 @@ func TestEnginePullImportsPre015CommentScope(t *testing.T) {
 		"edges.jsonl":      files.Edges,
 		"comments.jsonl":   comments,
 		"facets.jsonl":     files.Facets,
-		"meta.json":         files.Meta,
+		"meta.json":        files.Meta,
 	})
 
 	gitDir := filepath.Join(t.TempDir(), "pre015-engine.git")
@@ -511,14 +511,7 @@ func TestEnginePushReplacesLegacyNdjsonWithJsonl(t *testing.T) {
 	for _, f := range treeFiles {
 		assert.NotContains(t, f, ".ndjson", "stale .ndjson file must not remain in tree after push: %s", f)
 	}
-	var hasThingsJSONL bool
-	for _, f := range treeFiles {
-		if f == "things.jsonl" {
-			hasThingsJSONL = true
-			break
-		}
-	}
-	assert.True(t, hasThingsJSONL, "tree must contain things.jsonl after push")
+	assert.Contains(t, treeFiles, "things.jsonl", "tree must contain things.jsonl after push")
 }
 
 // operandInjectionGuard is git's message when the `--` separator forces a
