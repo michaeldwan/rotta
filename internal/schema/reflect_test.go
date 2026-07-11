@@ -35,21 +35,20 @@ func TestNewInputStatusEnumFromAccessor(t *testing.T) {
 	}
 }
 
-// TestNewInputCreatePathGates asserts the reflected `new` input schema's
-// allOf carries both create-path gates: declaration (outcome+conditions
-// required to enter a status in db.StatusesRequiringDeclaration) and
-// terminal-message (message required to land a status in
-// db.TerminalStatuses). These are the schema-owned gates used by create and by
-// update's merged-document validation.
+// TestNewInputCreatePathGates asserts the reflected `new` input schema's allOf
+// carries the one remaining schema-owned gate: terminal-message (a message is
+// required to land a status in db.TerminalStatuses). The goal requirement counts
+// stored rows, so the storage layer owns it and it can't live in a static
+// payload schema.
 func TestNewInputCreatePathGates(t *testing.T) {
 	c, ok := schema.For("new")
 	require.True(t, ok)
 
 	allOf, ok := c.Input["allOf"].([]any)
 	require.True(t, ok, "input schema missing allOf")
-	require.Len(t, allOf, 2, "expected exactly the declaration and terminal-message gates")
+	require.Len(t, allOf, 1, "expected exactly the terminal-message gate")
 
-	var sawDeclaration, sawTerminal bool
+	var sawTerminal bool
 	for _, clause := range allOf {
 		m, ok := clause.(map[string]any)
 		require.True(t, ok)
@@ -65,15 +64,10 @@ func TestNewInputCreatePathGates(t *testing.T) {
 		thenRequired, ok := thenClause["required"].([]any)
 		require.True(t, ok, "gate then missing required")
 
-		switch {
-		case containsAll(statusEnum, db.StatusesRequiringDeclaration()) && containsAny(thenRequired, "outcome"):
-			sawDeclaration = true
-			assert.Contains(t, thenRequired, "conditions")
-		case containsAll(statusEnum, db.TerminalStatuses()) && containsAny(thenRequired, "message"):
+		if containsAll(statusEnum, db.TerminalStatuses()) && containsAny(thenRequired, "message") {
 			sawTerminal = true
 		}
 	}
-	assert.True(t, sawDeclaration, "declaration gate (outcome+conditions required) not found in allOf")
 	assert.True(t, sawTerminal, "terminal-message gate (message required) not found in allOf")
 }
 

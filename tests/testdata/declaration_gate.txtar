@@ -1,56 +1,57 @@
 # The declaration gate: a thing may not enter a post-observed status (planned,
-# active, submitted) without BOTH a non-empty outcome and non-empty conditions.
-# The detailed schema validation matrix lives in internal/schema; this script
-# keeps the CLI/apply-to-DB wiring checks.
+# active, submitted) without at least one declared goal. This replaced the old
+# outcome/conditions requirement — the columns still exist and still store text,
+# but the gate counts goal rows now, in the storage layer (db.CreateThing /
+# db.UpdateLoadedThing). This script keeps the CLI/apply-to-DB wiring checks.
 
 env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-# Creating directly at planned without a declaration is rejected by the schema
-# before CreateThing runs.
+# Creating directly at planned with no declared goal is rejected, naming the
+# goals field with a plain-language message.
 ! things new --body '{"title":"premature","status":"planned"}'
-stdout '"field":"outcome,conditions"'
-stdout 'required to enter status'
+stdout '"field":"goals"'
+stdout 'at least one goal required to enter status'
 
-# With both fields, the create succeeds (--fields all to confirm the stored pair).
-things new --fields all --body '{"title":"ok","status":"planned","outcome":"ship it","conditions":"merged to main"}'
+# With a goal, the create succeeds. --fields all to confirm the stored goal and
+# its derived state.
+things new --fields all --body '{"title":"ok","status":"planned","goals":[{"outcome":"ship it","verification":"merged to main"}]}'
 stdout '"status":"planned"'
 stdout '"outcome":"ship it"'
-stdout '"conditions":"merged to main"'
+stdout '"verification":"merged to main"'
+stdout '"state":"declared"'
 
 # A bare capture defaults to observed and needs no declaration.
 things-id OBS new --body '{"title":"captured"}'
 things show $OBS
 stdout '"status":"observed"'
 
-# Transitioning observed → planned without either field is rejected after the
-# patch is overlaid onto the stored row and the merged document is validated.
+# Transitioning observed → planned with no goal is rejected after the status
+# patch is applied — the gate fires on the transition into a gated status.
 ! things update $OBS --body '{"status":"planned"}'
-stdout '"field":"conditions,outcome"'
-stdout 'must not be blank'
+stdout '"field":"goals"'
+stdout 'at least one goal required to enter status'
 
-# Supplying both on the same call lets the transition through.
-things update $OBS --body '{"status":"planned","outcome":"do the thing","conditions":"it works"}'
+# Supplying a goal on the same call lets the transition through.
+things update $OBS --body '{"status":"planned","goals":[{"outcome":"do the thing","verification":"it works"}]}'
 stdout '"status":"planned"'
 
-# Clearing conditions out from under the planned OBS row is rejected — it would
-# leave the merged row in a gated status with empty conditions.
-! things update $OBS --body '{"conditions":""}'
-stdout '"field":"conditions"'
-stdout 'must not be blank'
+# An empty goals array is a no-op now (omission never deletes; removal is
+# explicit by id), so it neither clears goals nor trips the gate.
+things update $OBS --fields goals --body '{"goals":[]}'
+stdout '"outcome":"do the thing"'
 
-# Null-clearing conditions on the same declared planned row re-trips the gate
-# too: the null-clear semantics turn the field into "" in the merged document
-# (same as the empty-string case above), so this is also the pattern
-# (blank-string) branch, not the required (absent-key) branch.
-! things update $OBS --body '{"conditions":null}'
-stdout '"field":"conditions"'
-stdout 'must not be blank'
-stdout 'required to enter status'
+# Removing the last live goal out from under the planned OBS row IS rejected — it
+# would leave the row in a gated status with no declared goal. The reconciliation
+# rolls back with the update.
+things-goal-id OBSG show $OBS --fields goals
+! things update $OBS --body '{"goals":[{"id":"'$OBSG'","remove":true}]}'
+stdout '"field":"goals"'
+stdout 'at least one goal required to enter status'
 
-# A title-only edit on a valid planned thing passes because the merged row still
-# satisfies the gate.
+# A title-only edit on a valid planned thing passes: it touches neither status
+# nor goals, so the gate stays quiet (the row still holds its goal).
 things update $OBS --body '{"title":"renamed"}'
 stdout '"title":"renamed"'
 

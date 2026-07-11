@@ -1,55 +1,20 @@
-# outcome and conditions are first-class top-level columns: accepted on
-# new/update, surfaced on show, projectable on list, rejected via properties.
+# Legacy top-level outcome and conditions are rejected. Goals are the only
+# authoring surface for outcome and verification.
 
-env THINGS_ACTOR=tester
-env AI_AGENT=
-env CLAUDECODE=
+! things new --body '{"title":"t","outcome":"tests pass"}'
+stdout 'additional properties.*outcome'
 
-# Both fields are accepted at create and echoed back (--fields all to see the
-# prose columns, which the working-view default projects away).
-things new --fields all --body '{"title":"t","outcome":"tests pass","conditions":"no regressions"}'
-stdout '"outcome":"tests pass"'
-stdout '"conditions":"no regressions"'
+! things new --body '{"title":"t","conditions":"no regressions"}'
+stdout 'additional properties.*conditions'
 
-# Capture an ID for show / update / list round-trips.
-things-id T new --body '{"title":"t2","outcome":"tests pass","conditions":"no regressions"}'
+! things update missing --body '{"outcome":"shipped"}'
+stdout 'additional properties.*outcome'
 
-# show round-trips both fields (show defaults to --fields all).
-things show $T
-stdout '"outcome":"tests pass"'
-stdout '"conditions":"no regressions"'
+! things show missing --fields outcome
+stderr 'fields: unknown field: outcome'
 
-# update replaces them, like title/body (--fields all to see the prose columns).
-things update $T --fields all --body '{"outcome":"shipped","conditions":"review approved"}'
-stdout '"outcome":"shipped"'
-stdout '"conditions":"review approved"'
+things new --fields properties --body '{"title":"x","properties":{"outcome":"sneaky"}}'
+stdout '"properties":.*"outcome":"sneaky"'
 
-# list surfaces them on request via --fields projection.
-things list --fields id,outcome,conditions
-stdout '"outcome":"shipped"'
-stdout '"conditions":"review approved"'
-
-# A thing created without them omits both fields (stored NULL, not "").
-things-id BARE new --body '{"title":"bare"}'
-things show $BARE
-! stdout '"outcome"'
-! stdout '"conditions"'
-
-# Setting outcome to "" via update clears it back to absent.
-things update $T --body '{"outcome":""}'
-things show $T
-! stdout '"outcome"'
-
-# outcome via properties is rejected — it is a column, not a property.
-! things new --body '{"title":"x","properties":{"outcome":"sneaky"}}'
-stdout '"field":"properties.outcome"'
-stdout 'outcome is a column, not a property; supply it as a top-level field'
-
-# conditions via properties is likewise rejected.
-! things new --body '{"title":"x","properties":{"conditions":"sneaky"}}'
-stdout '"field":"properties.conditions"'
-stdout 'conditions is a column, not a property; supply it as a top-level field'
-
-# Unknown keys are still rejected (regression guard on strict decode).
-! things new --body '{"title":"x","outcom":"typo"}'
-stdout 'outcom'
+things new --fields properties --body '{"title":"x","properties":{"conditions":"sneaky"}}'
+stdout '"properties":.*"conditions":"sneaky"'

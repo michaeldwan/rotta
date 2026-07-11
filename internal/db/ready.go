@@ -10,8 +10,8 @@ import (
 // sqlStatusList renders a slice of status literals as a SQL value list:
 // {"done","canceled"} -> "'done', 'canceled'". Only for compile-time-known
 // status enums (never user input) — values are wrapped in single quotes with no
-// escaping. Lets the ready CTE share one source of truth with the Go derivation
-// (actionableStatuses) instead of hardcoding the status literals in three places.
+// escaping. Lets terminalStatusSQL render the terminalStatuses constant once so
+// the ready CTE's "not closed" filters stay in lockstep with it.
 func sqlStatusList(statuses []Status) string {
 	quoted := make([]string, len(statuses))
 	for i, s := range statuses {
@@ -29,10 +29,6 @@ func sqlEnum[T ~string](v T) string { return "'" + string(v) + "'" }
 // Precomputed so the `status NOT IN (...)` filters that exclude closed things
 // stay in lockstep with the terminalStatuses constant.
 var terminalStatusSQL = sqlStatusList(terminalStatuses)
-
-// Symmetry with terminalStatusSQL: render the actionable set once so the ready
-// CTE's "pickable" predicate stays in lockstep with actionableStatuses.
-var actionableStatusSQL = sqlStatusList(actionableStatuses)
 
 // ReadyCandidate is a thing that is eligible to be picked up right now,
 // annotated with `unblocks`: how many not-done things have an incoming
@@ -56,15 +52,18 @@ type ListReadyParams struct {
 // pickable right now.
 //
 // A thing is returned iff its own `frontier` field is `ready` — i.e. it is
-// actionable (status planned), carries an outcome (evidence with no
-// outcome is excluded structurally), and is held open by nothing:
+// actionable (status planned), has every declared goal reviewed (≥1 live
+// goal, none unapproved or stale — a reviewer must stamp a plan's goals
+// approved before it reaches the frontier), and is held open by nothing:
 //   - no not-done `blocks` predecessor (transitive), AND
-//   - no open `child_of` child — unfinished decomposition is not pickable;
-//     open questions are the motivating case, not a special case, AND
+//   - no open `child_of` child that carries an approved (or achieved) goal —
+//     committed work. A non-terminal child with no approved goal (raw
+//     evidence) never blocks; unfinished committed decomposition is not
+//     pickable, AND
 //   - no open `addresses` addresser — other work is already tackling it, so
 //     picking it up invites duplicate work, AND
-//   - it is not a done-eligible container (all `contributes_to` contributors
-//     terminal — a human lands those, they aren't work to pick up).
+//   - it is not reviewable (own goals all achieved & fresh — a human lands
+//     those, they aren't work to pick up).
 //
 // There is no ancestor roll-up. A plan with three ready children surfaces the
 // three children, not the plan: the plan has open children, so it is not
@@ -207,54 +206,28 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 
 	q := `
 		WITH RECURSIVE` + blockersCTE + scopeCTE + blockedCTE + `,
-		  -- Parents with an open child_of child: unfinished decomposition is
-		  -- not pickable (open questions are the motivating case). Mirrors
-		  -- derivation.hasOpenChild.
-		  open_children(id) AS (
-		    SELECT DISTINCT e.target_id FROM edges_live e
-		    JOIN things_live c ON c.id = e.source_id
-		    WHERE e.type = ` + sqlEnum(EdgeTypeChildOf) + `
-		      AND c.status NOT IN (` + terminalStatusSQL + `)
-		  ),
-		  -- Targets with an open (non-terminal) incoming addresses edge: other
-		  -- work is already tackling them, so picking them up invites duplicate
-		  -- work. Canceled addressers are terminal, so they don't suppress.
-		  -- Mirrors derivation.hasOpenAddresser.
-		  open_addressers(id) AS (
-		    SELECT DISTINCT e.target_id FROM edges_live e
-		    JOIN things_live a ON a.id = e.source_id
-		    WHERE e.type = ` + sqlEnum(EdgeTypeAddresses) + `
-		      AND a.status NOT IN (` + terminalStatusSQL + `)
-		  ),
-		  -- Containers whose contributes_to contributors are all terminal:
-		  -- done_eligible (a human lands them), not pickable work. GROUP BY
-		  -- yields a row only for targets with ≥1 contributor, so the HAVING
-		  -- requires all-terminal. Mirrors derivation.containerDone.
-		  done_containers(id) AS (
-		    SELECT e.target_id FROM edges_live e
-		    JOIN things_live c ON c.id = e.source_id
-		    WHERE e.type = ` + sqlEnum(EdgeTypeContributesTo) + `
-		    GROUP BY e.target_id
-		    HAVING SUM(CASE WHEN c.status NOT IN (` + terminalStatusSQL + `) THEN 1 ELSE 0 END) = 0
-		  ),
-		  -- Things whose own frontier is 'ready'. Mirrors
-		  -- deriveFrontier: actionable (planned), with an outcome
-		  -- (evidence is excluded structurally), not blocked, no open child, no
-		  -- open addresser, not a done-eligible container. observed/submitted
-		  -- aren't actionable, so they never qualify.
+		  -- Individually pickable things: the per-thing frontier value (the
+		  -- things_frontier view, migration 024) reads 'ready', held open by no
+		  -- blocker. The view already encodes actionable + goals reviewed + not
+		  -- blocked-by-a-direct-edge + no open committed child + no open addresser
+		  -- + not reviewable, so this only adds ready.go's own membership layer:
+		  -- exclude anything blocked_things holds. blocked_things is the transitive
+		  -- blocks walk in global mode and the closure-local check in targeted mode;
+		  -- it is a superset of the view's direct-blocker exclusion, so ANDing it in
+		  -- reproduces the pre-view predicate exactly, including the known
+		  -- direct-vs-transitive asymmetry (a thing blocked only through a done node
+		  -- reads frontier 'ready' but is excluded here in global mode).
 		  ready_things(id) AS (
-		    SELECT t.id FROM things_live t
-		    WHERE t.status IN (` + actionableStatusSQL + `)
-		      AND COALESCE(t.outcome, '') <> ''
-		      AND t.id NOT IN (SELECT id FROM blocked_things)
-		      AND t.id NOT IN (SELECT id FROM open_children)
-		      AND t.id NOT IN (SELECT id FROM open_addressers)
-		      AND t.id NOT IN (SELECT id FROM done_containers)` + projectPred + `
+		    SELECT tf.id FROM things_frontier tf
+		    JOIN things_live t ON t.id = tf.id
+		    WHERE tf.frontier = 'ready'
+		      AND tf.id NOT IN (SELECT id FROM blocked_things)` + projectPred + `
 		  ),
 		  -- ready_things IS the candidate set: every member is individually
-		  -- pickable (actionable, outcome, no open blocker, no open child, not
-		  -- a done container). No ancestor roll-up — a parent with an open child
-		  -- is excluded by open_children, so the actionable frontier (the leaves)
+		  -- pickable (actionable, goals approved, no open blocker, no open child, not
+		  -- a done container). No ancestor roll-up — a parent with an open committed
+		  -- child reads frontier 'blocked' in things_frontier, so it fails the
+		  -- frontier='ready' test above and the actionable frontier (the leaves)
 		  -- surfaces directly. A parent becomes pickable only once its children
 		  -- land, at which point it has no open child and joins ready_things.
 		  scoped_candidates(id) AS (
@@ -307,6 +280,9 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		return nil, err
 	}
 	if err := attachEdgesBulk(conn, things); err != nil {
+		return nil, err
+	}
+	if err := attachGoalsBulk(conn, things); err != nil {
 		return nil, err
 	}
 	if err := attachFrontierBulk(conn, things); err != nil {

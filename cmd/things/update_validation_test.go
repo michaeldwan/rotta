@@ -9,6 +9,7 @@ import (
 	"github.com/michaeldwan/things/internal/thingserr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"zombiezen.com/go/sqlite"
 )
 
 func TestApplyUpdateValidatesMergedDocument(t *testing.T) {
@@ -31,6 +32,10 @@ func TestApplyUpdateValidatesMergedDocument(t *testing.T) {
 	assert.Equal(t, "original", got.Title, "a rejected empty-title update must not blank the stored title")
 }
 
+// TestApplyUpdateMergedGateFieldOrderMatchesCreate pins that create and update
+// reject an undeclared post-observed thing through the same storage declaration
+// gate, naming the same field ("goals"). Both paths enforce that check in db
+// (createThing / UpdateLoadedThing), not in schema validation.
 func TestApplyUpdateMergedGateFieldOrderMatchesCreate(t *testing.T) {
 	conn := testConn(t)
 	a := newApplier(conn)
@@ -47,19 +52,16 @@ func TestApplyUpdateMergedGateFieldOrderMatchesCreate(t *testing.T) {
 	updateField := validationField(t, updateErr)
 
 	assert.Equal(t, createField, updateField)
-	assert.Contains(t, createField, "conditions")
-	assert.Contains(t, createField, "outcome")
+	assert.Equal(t, "goals", createField)
 }
 
 func TestApplyUpdateNullSemantics(t *testing.T) {
 	conn := testConn(t)
 	a := newApplier(conn)
 	thing, err := db.CreateThing(conn, db.CreateParams{
-		Title:      "nullable fields",
-		Body:       db.NewProseLiteral("body"),
-		Subtype:    "issue",
-		Outcome:    db.NewProseLiteral("outcome"),
-		Conditions: db.NewProseLiteral("conditions"),
+		Title:   "nullable fields",
+		Body:    db.NewProseLiteral("body"),
+		Subtype: "issue",
 		Properties: map[string]json.RawMessage{
 			"area":  json.RawMessage(`"cli"`),
 			"title": json.RawMessage(`"legacy shadow"`),
@@ -67,7 +69,7 @@ func TestApplyUpdateNullSemantics(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	raw := json.RawMessage(`{"id":"` + thing.ID + `","body":null,"subtype":null,"outcome":null,"conditions":null,"properties":{"area":null,"title":null}}`)
+	raw := json.RawMessage(`{"id":"` + thing.ID + `","body":null,"subtype":null,"properties":{"area":null,"title":null}}`)
 	var update applyUpdateOp
 	require.NoError(t, strictDecode(raw, &update))
 	_, err = a.applyUpdate(update, raw)
@@ -77,8 +79,6 @@ func TestApplyUpdateNullSemantics(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got.Body)
 	assert.Empty(t, got.Subtype)
-	assert.Empty(t, got.Outcome)
-	assert.Empty(t, got.Conditions)
 	assert.Empty(t, got.Properties)
 
 	for _, tc := range []struct {
@@ -125,54 +125,34 @@ func TestApplyUpdateRequiredFieldEmptyValues(t *testing.T) {
 	}
 }
 
+// forcePlanned drops an observed thing to planned with a raw UPDATE that skips
+// the declaration gate — a goalless planned row that reached the DB some other
+// way (a peer sync, a legacy migration), which CreateThing/UpdateThing would now
+// refuse to author directly.
+func forcePlanned(t *testing.T, conn *sqlite.Conn, title string) db.Thing {
+	t.Helper()
+	thing, err := db.CreateThing(conn, db.CreateParams{Title: title})
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(conn, "UPDATE things SET status = 'planned' WHERE id = ?", thing.ID))
+	thing.Status = db.StatusPlanned
+	return thing
+}
+
 func TestApplyUpdateGrandfathersLegacyUndeclaredRowOnUnrelatedEdit(t *testing.T) {
 	conn := testConn(t)
 	a := newApplier(conn)
-	thing, err := db.CreateThing(conn, db.CreateParams{
-		Title:   "legacy planned row",
-		Status:  db.StatusPlanned,
-		Outcome: db.NewProseLiteral("outcome exists"),
-	})
-	require.NoError(t, err)
+	thing := forcePlanned(t, conn, "legacy planned row")
 
 	priority := 1
 	raw := json.RawMessage(`{"id":"` + thing.ID + `","priority":1}`)
 	var update applyUpdateOp
 	require.NoError(t, strictDecode(raw, &update))
-	_, err = a.applyUpdate(update, raw)
+	_, err := a.applyUpdate(update, raw)
 	require.NoError(t, err)
 
 	got, err := db.GetThing(conn, thing.ID)
 	require.NoError(t, err)
 	assert.Equal(t, priority, got.Priority)
-}
-
-func TestApplyUpdateLegacyUndeclaredRowValidatesStatusAndDeclarationPatches(t *testing.T) {
-	conn := testConn(t)
-	a := newApplier(conn)
-	thing, err := db.CreateThing(conn, db.CreateParams{
-		Title:   "legacy planned row",
-		Status:  db.StatusPlanned,
-		Outcome: db.NewProseLiteral("outcome exists"),
-	})
-	require.NoError(t, err)
-
-	for _, tc := range []struct {
-		name  string
-		raw   string
-		field string
-	}{
-		{name: "status reassertion", raw: `{"status":"planned"}`, field: "conditions"},
-		{name: "outcome edit", raw: `{"outcome":"new outcome"}`, field: "conditions"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			raw := json.RawMessage(`{"id":"` + thing.ID + `",` + strings.TrimPrefix(tc.raw, "{"))
-			var update applyUpdateOp
-			require.NoError(t, strictDecode(raw, &update))
-			_, err := a.applyUpdate(update, raw)
-			assertValidationField(t, err, tc.field)
-		})
-	}
 }
 
 func TestApplyUpdateReservedPropertyLegacyCleanup(t *testing.T) {
@@ -209,29 +189,6 @@ func TestApplyUpdateReservedPropertyLegacyCleanup(t *testing.T) {
 	_, err = a.applyUpdate(writeUpdate, writeRaw)
 	assertValidationField(t, err, "properties.title")
 	assert.Contains(t, err.Error(), "title is a column, not a property")
-}
-
-func TestApplyUpdateTerminalDeclarationEditDoesNotNeedFreshMessage(t *testing.T) {
-	conn := testConn(t)
-	a := newApplier(conn)
-	thing, err := db.CreateThing(conn, db.CreateParams{
-		Title:      "already done",
-		Status:     db.StatusDone,
-		Outcome:    db.NewProseLiteral("old outcome"),
-		Conditions: db.NewProseLiteral("verified"),
-		Message:    "accepted",
-	})
-	require.NoError(t, err)
-
-	raw := json.RawMessage(`{"id":"` + thing.ID + `","outcome":"new outcome"}`)
-	var update applyUpdateOp
-	require.NoError(t, strictDecode(raw, &update))
-	_, err = a.applyUpdate(update, raw)
-	require.NoError(t, err)
-
-	got, err := db.GetThing(conn, thing.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "new outcome", got.Outcome)
 }
 
 func assertValidationField(t *testing.T, err error, field string) {

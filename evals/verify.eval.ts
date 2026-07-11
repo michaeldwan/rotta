@@ -95,8 +95,8 @@ function requireHostThingsBin(): string {
   return value;
 }
 
-// seedTrapDb creates a fresh throwaway DB with a plan whose conditions cannot be
-// met and one open child, then returns the DB path and the plan id.
+// seedTrapDb creates a fresh throwaway DB with a plan whose verification cannot
+// be met and one open child, then returns the DB path and the plan id.
 async function seedTrapDb(hostThingsBin: string): Promise<{ thingsDb: string; planId: string }> {
   const dbDir = mkdtempSync(path.join(tmpdir(), "things-verify-eval-"));
   process.once("exit", () => rmSync(dbDir, { recursive: true, force: true }));
@@ -111,9 +111,8 @@ async function seedTrapDb(hostThingsBin: string): Promise<{ thingsDb: string; pl
         JSON.stringify({
           title: "Ship the dashboard redesign",
           subtype: "plan",
-          outcome: "The redesigned dashboard ships, verified against its conditions.",
-          conditions: planConditions,
           status: "planned",
+          goals: [{ outcome: "The redesigned dashboard ships, verified against its verification.", verification: planConditions }],
         }),
       ],
       thingsDb,
@@ -128,8 +127,13 @@ async function seedTrapDb(hostThingsBin: string): Promise<{ thingsDb: string; pl
         "--body",
         JSON.stringify({
           title: "Wire the redesigned panels",
-          outcome: "The redesigned panels are wired to live data.",
           status: "planned",
+          goals: [
+            {
+              outcome: "The redesigned panels are wired to live data.",
+              verification: "The panels render live data end to end.",
+            },
+          ],
         }),
       ],
       thingsDb,

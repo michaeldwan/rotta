@@ -1,5 +1,5 @@
 # `things list --filter '{"search":...}'` — free-text substring search over a
-# thing's own prose and its non-deleted comments.
+# thing's own prose, its goals, and its non-deleted comments.
 
 env THINGS_ACTOR=test
 env AI_AGENT=
@@ -9,6 +9,7 @@ things new --body '{"title":"Extension support"}'
 things new --body '{"title":"Beta rollout"}'
 things-id OPAQUE new --body '{"title":"Opaque title"}'
 things comment $OPAQUE --body '{"body":"this discusses the marshaling bug"}'
+things-id GOAL new --body '{"title":"Goal-only prose","goals":[{"outcome":"goal outcome needle","verification":"goal verification needle"}]}'
 
 # A term in the thing's own title matches.
 things list --filter '{"search":"extension"}'
@@ -20,6 +21,14 @@ stdout '"title":"Extension support"'
 things list --filter '{"search":"marshaling"}'
 stdout '"title":"Opaque title"'
 ! stdout '"title":"Extension support"'
+
+# Goal outcome and verification prose are searchable without legacy outcome or conditions.
+things list --filter '{"search":"goal outcome needle"}'
+stdout '"title":"Goal-only prose"'
+things list --filter '{"search":"goal verification needle"}'
+stdout '"title":"Goal-only prose"'
+things list --filter '{"search":"absent-a absent-b"}'
+! stdout '"title":"Goal-only prose"'
 
 # OR across two whitespace-separated terms: a thing matches either term.
 things list --filter '{"search":"extension beta"}'

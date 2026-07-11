@@ -12,6 +12,9 @@ import (
 //
 // scopes is the project filter: a non-empty list restricts roots to those whose
 // scopes column contains one of the values (scopeMatchSQL); nil/empty returns all.
+//
+// Properties, edges, goals, and the derived frontier are all attached in bulk so
+// the forest walk reads each root's frontier without a per-node query.
 func ListRootThings(conn *sqlite.Conn, scopes []string) ([]Thing, error) {
 	scopePred := ""
 	var args []any
@@ -40,6 +43,12 @@ func ListRootThings(conn *sqlite.Conn, scopes []string) ([]Thing, error) {
 		return nil, err
 	}
 	if err := attachEdgesBulk(conn, things); err != nil {
+		return nil, err
+	}
+	if err := attachGoalsBulk(conn, things); err != nil {
+		return nil, err
+	}
+	if err := attachFrontierBulk(conn, things); err != nil {
 		return nil, err
 	}
 	return things, nil

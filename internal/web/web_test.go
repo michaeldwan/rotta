@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/michaeldwan/things/internal/db"
-	"github.com/michaeldwan/things/internal/schema"
-	"github.com/michaeldwan/things/internal/thingserr"
 	"github.com/michaeldwan/things/internal/view"
 )
 
@@ -124,16 +122,30 @@ func assertThingStatus(t *testing.T, srv *Server, id string, want db.Status) {
 	assert.Equal(t, want, after.Status)
 }
 
-// planned creates a thing already advanced to "planned" (with the outcome and
-// conditions the gate requires), so a status write has a non-observed `from` to
-// guard on.
+// planned creates a thing already advanced to "planned" with a declared goal,
+// so a status write has a non-observed `from` to guard on.
 func planned(t *testing.T, database *db.DB, title string) db.Thing {
 	t.Helper()
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
 	defer database.Put(conn)
-	thing, err := db.CreateThing(conn, db.CreateParams{Title: title, Status: "planned", Outcome: db.NewProseLiteral("land it"), Conditions: db.NewProseLiteral("verified")})
+	thing, err := db.CreateThing(conn, db.CreateParams{Title: title, Status: "planned", Goals: []db.GoalDeclaration{{Outcome: "land it", Verification: "verified"}}})
 	require.NoError(t, err)
+	return thing
+}
+
+// forcePlanned creates an observed thing, then drops it to planned with a raw
+// UPDATE that bypasses the declaration gate — simulating a goalless planned row
+// that reached the DB some other way (a peer sync, a legacy migration), which
+// db.CreateThing/UpdateThing would now refuse to author directly.
+func forcePlanned(t *testing.T, database *db.DB, title string) db.Thing {
+	t.Helper()
+	thing := createThing(t, database, title)
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	defer database.Put(conn)
+	require.NoError(t, db.Exec(conn, "UPDATE things SET status = 'planned' WHERE id = ?", thing.ID))
+	thing.Status = db.StatusPlanned
 	return thing
 }
 
@@ -203,54 +215,38 @@ func TestStatusWriteTerminalNeedsMessage(t *testing.T) {
 func TestStatusWriteRejectsUndeclaredPlanned(t *testing.T) {
 	srv, database := newTestServer(t)
 	thing := createThing(t, database, "not declared")
-	plannedStatus := db.StatusPlanned
-	var want *thingserr.ValidationError
-	require.ErrorAs(t, schema.ValidateMergedUpdate(thing, db.UpdateParams{Status: &plannedStatus}), &want)
 
+	// observed → planned with no declared goal trips the storage declaration gate.
+	// The gate lives in db.UpdateLoadedThing, so the web write path enforces it
+	// exactly as the CLI
+	// does, and names the goals field.
 	rec := postStatus(t, srv, thing.ID, `{"status":"planned","from":"observed"}`)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	body := decodeStatusWriteError(t, rec)
 	assert.Equal(t, "validation", body.Code)
-	assert.Equal(t, want.Field, body.Detail.Field, "web status writes report the shared merged-update schema field")
+	assert.Equal(t, "goals", body.Detail.Field, "the storage declaration gate names the goals field")
 	assertThingStatus(t, srv, thing.ID, db.StatusObserved)
 }
 
 func TestStatusWriteLegacyUndeclaredRowUsesSharedMergedUpdateSemantics(t *testing.T) {
 	srv, database := newTestServer(t)
-	conn, err := database.Conn(context.Background())
-	require.NoError(t, err)
-	defer database.Put(conn)
-	legacy, err := db.CreateThing(conn, db.CreateParams{
-		Title:   "legacy planned row",
-		Status:  db.StatusPlanned,
-		Outcome: db.NewProseLiteral("outcome exists"),
-	})
-	require.NoError(t, err)
+	legacy := forcePlanned(t, database, "legacy planned row")
 
-	activeStatus := db.StatusActive
-	var want *thingserr.ValidationError
-	require.ErrorAs(t, schema.ValidateMergedUpdate(legacy, db.UpdateParams{Status: &activeStatus}), &want)
-
+	// A goalless planned row (e.g. synced from a peer) advancing to active trips
+	// the same storage declaration gate the CLI enforces — the web write path and
+	// the CLI share db.UpdateLoadedThing, so the rejection can't drift.
 	rec := postStatus(t, srv, legacy.ID, `{"status":"active","from":"planned"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	body := decodeStatusWriteError(t, rec)
 	assert.Equal(t, "validation", body.Code)
-	assert.Equal(t, want.Field, body.Detail.Field)
+	assert.Equal(t, "goals", body.Detail.Field)
 	assertThingStatus(t, srv, legacy.ID, db.StatusPlanned)
 }
 
 func TestStatusWriteStaleFromWinsBeforeLegacyDeclarationValidation(t *testing.T) {
 	srv, database := newTestServer(t)
-	conn, err := database.Conn(context.Background())
-	require.NoError(t, err)
-	defer database.Put(conn)
-	legacy, err := db.CreateThing(conn, db.CreateParams{
-		Title:   "legacy planned row",
-		Status:  db.StatusPlanned,
-		Outcome: db.NewProseLiteral("outcome exists"),
-	})
-	require.NoError(t, err)
+	legacy := forcePlanned(t, database, "legacy planned row")
 
 	rec := postStatus(t, srv, legacy.ID, `{"status":"active","from":"observed"}`)
 	require.Equal(t, http.StatusConflict, rec.Code)
@@ -474,11 +470,13 @@ func TestSearchMatchesTextAndScope(t *testing.T) {
 	defer database.Put(conn)
 
 	alpha, err := db.CreateThing(conn, db.CreateParams{
-		Title:      "alpha launch",
-		Body:       db.NewProseLiteral("ordinary body"),
-		Outcome:    db.NewProseLiteral("reviewable web dashboard"),
-		Conditions: db.NewProseLiteral("manual walk"),
-		Scopes:     []string{"project:alpha"},
+		Title:  "alpha launch",
+		Body:   db.NewProseLiteral("ordinary body"),
+		Scopes: []string{"project:alpha"},
+		Goals: []db.GoalDeclaration{{
+			Outcome:      "reviewable web dashboard",
+			Verification: "goal-verification-needle",
+		}},
 	})
 	require.NoError(t, err)
 	beta, err := db.CreateThing(conn, db.CreateParams{
@@ -492,7 +490,6 @@ func TestSearchMatchesTextAndScope(t *testing.T) {
 	done, err := db.CreateThing(conn, db.CreateParams{
 		Title:   "closed work",
 		Status:  db.StatusDone,
-		Outcome: db.NewProseLiteral("closed"),
 		Message: "accepted",
 		Scopes:  []string{"project:alpha"},
 	})
@@ -520,6 +517,10 @@ func TestSearchMatchesTextAndScope(t *testing.T) {
 	fullWord := search("?q=dashboard&scope=project:alpha")
 	require.Len(t, fullWord, 1)
 	assert.Equal(t, alpha.ID, fullWord[0].ID)
+
+	verification := search("?q=goal-verification-needle&scope=project:alpha")
+	require.Len(t, verification, 1)
+	assert.Equal(t, alpha.ID, verification[0].ID)
 
 	// scope=all searches every project (same as omitting scope), so the alpha-only
 	// match still surfaces.
@@ -753,10 +754,8 @@ func TestForestActiveCarriesClaimant(t *testing.T) {
 		conn, err := database.Conn(context.Background())
 		require.NoError(t, err)
 		defer database.Put(conn)
-		outcome := db.NewProseLiteral("ship it")
-		conditions := db.NewProseLiteral("verified")
 		status := db.StatusActive
-		_, _, err = db.UpdateThing(conn, active.ID, db.UpdateParams{Outcome: &outcome, Conditions: &conditions, Status: &status})
+		_, _, err = db.UpdateThing(conn, active.ID, db.UpdateParams{Status: &status, Goals: &[]db.GoalDeclaration{{Outcome: "ship it", Verification: "verified"}}})
 		require.NoError(t, err)
 	}()
 
@@ -830,6 +829,67 @@ func TestThingByIDComposedDetail(t *testing.T) {
 	assert.Equal(t, "a note on the leaf", got.Comments[0].Body)
 	require.Len(t, got.InheritedContext, 1, "ancestor context is inherited down")
 	assert.Equal(t, "plan context inherited down", got.InheritedContext[0].Body)
+}
+
+// TestThingByIDIncludesGoalsWithDerivedState asserts the detail endpoint carries
+// each goal with its derived review state and staleness — condition for
+// cesn1w5c0asjytg4. A freshly declared goal reads state "declared", is_stale
+// false; stamping it approved advances state and leaves it fresh; editing the
+// goal's text afterward moves its content_digest off the stamp's bound_digest, so
+// goals_current flips is_stale true without moving state off "approved" — the
+// flagged, edited-since-approved case the SPA has to surface.
+func TestThingByIDIncludesGoalsWithDerivedState(t *testing.T) {
+	srv, database := newTestServer(t)
+
+	var goalID string
+	created := func() db.Thing {
+		conn, err := database.Conn(context.Background())
+		require.NoError(t, err)
+		defer database.Put(conn)
+		thing, err := db.CreateThing(conn, db.CreateParams{
+			Title: "ship the checklist",
+			Goals: []db.GoalDeclaration{{Outcome: "goals render in the web dashboard", Verification: "load the detail pane and look"}},
+		})
+		require.NoError(t, err)
+		require.Len(t, thing.Goals, 1)
+		goalID = thing.Goals[0].ID
+		return thing
+	}()
+
+	fetch := func() db.Goal {
+		rec := httptest.NewRecorder()
+		srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/things/"+created.ID, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		var got db.Thing
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		require.Len(t, got.Goals, 1)
+		return got.Goals[0]
+	}
+
+	g := fetch()
+	assert.Equal(t, "declared", g.State, "an unstamped goal reads declared")
+	assert.False(t, g.IsStale, "an unstamped goal is never stale")
+
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	_, err = db.CreateStamp(conn, goalID, db.CreateStampParams{Verdict: db.VerdictApproved})
+	require.NoError(t, err)
+	database.Put(conn)
+
+	g = fetch()
+	assert.Equal(t, "approved", g.State, "an approved stamp advances the derived state")
+	assert.False(t, g.IsStale, "a stamp bound to the goal's content_digest is fresh")
+
+	conn, err = database.Conn(context.Background())
+	require.NoError(t, err)
+	_, _, err = db.UpdateThing(conn, created.ID, db.UpdateParams{
+		Goals: &[]db.GoalDeclaration{{ID: &goalID, Outcome: "goals render in the web dashboard, revised"}}})
+	require.NoError(t, err)
+	database.Put(conn)
+
+	g = fetch()
+	assert.Equal(t, "approved", g.State, "state doesn't move on its own; staleness flags it instead")
+	assert.True(t, g.IsStale, "editing the goal's text past its stamped digest flips is_stale")
 }
 
 func TestThingByIDMissingIs404(t *testing.T) {

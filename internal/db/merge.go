@@ -19,6 +19,8 @@ type SyncStats struct {
 	Edges      KindCounts `json:"edges"`
 	Comments   KindCounts `json:"comments"`
 	Facets     KindCounts `json:"facets"`
+	Goals      KindCounts `json:"goals"`
+	Stamps     KindCounts `json:"stamps"`
 
 	// Changelog is the named list of things that changed (added/updated), capped
 	// at changelogCap entries. More is how many further changed things were
@@ -101,7 +103,7 @@ func Merge(ctx context.Context, db *DB, snapshotPath string) (SyncStats, error) 
 			return cerr
 		}
 		for _, t := range []classTable{
-			tblThings, tblProperties, tblEdges, tblComments, tblFacets,
+			tblThings, tblProperties, tblEdges, tblComments, tblFacets, tblGoals, tblStamps,
 		} {
 			if err := upsertTable(conn, t); err != nil {
 				return err
@@ -146,46 +148,94 @@ func PushStats(ctx context.Context, db *DB, parentSnapshotPath string) (SyncStat
 // classTable describes how one synced table is compared. lww builds the
 // last-writer-wins expression for a given table alias; tombstone marks tables
 // that carry deleted_at (so a winning source tombstone classifies as removed);
-// tiebreakCol names the column that breaks an equal-timestamp LWW tie, or ""
-// for none (see the var block below for each table's choice).
+// tiebreakCols names the columns that break an equal-timestamp LWW tie, most
+// significant first — the next column decides only when every earlier one also
+// ties (see the var block below for each table's choice, and winPred for the
+// chain). An empty slice means no tiebreak.
 type classTable struct {
-	name        string
-	pk          []string
-	lww         func(alias string) string
-	tombstone   bool
-	tiebreakCol string
+	name         string
+	pk           []string
+	lww          func(alias string) string
+	tombstone    bool
+	tiebreakCols []string
 }
 
 func tombstoneLWW(a string) string {
 	return "MAX(" + a + ".updated_at, COALESCE(" + a + ".deleted_at, 0))"
 }
 
+func appendOnlyLWW(a string) string {
+	return "MAX(" + a + ".created_at, COALESCE(" + a + ".deleted_at, 0))"
+}
+
 // The per-table classifier configuration. Each merge upsert and the classifier
 // reference these descriptors directly, so the LWW rule has one definition per
-// table. Every synced table uses the same tombstone-aware LWW; things tiebreaks
-// on updated_host, the rest on updated_by (they have no host column).
+// table. things, properties, edges, comments, facets, and goals use
+// tombstoneLWW (an updated_at/deleted_at timestamp) with a single tiebreak:
+// things tiebreaks on updated_host, the rest on updated_by (they have no host
+// column). stamps is the exception on both counts: it uses appendOnlyLWW
+// (created_at/deleted_at — stamps are append-only and have no updated_at) and
+// tiebreaks on two columns, actor then bound_digest.
+//
+// Here is why stamps needs that second tiebreak. Every other table's rows only
+// ever change through a live local write, which always advances the row's LWW
+// timestamp — so a same-timestamp tie only happens between two writes that are
+// also identical in substance, and the single actor/updated_by tiebreak just
+// picks one deterministically. Stamps are different: migration 025 backfills
+// bound_digest once, offline, on each peer independently, reusing the SAME
+// (id, created_at, actor) — deriving it from that peer's own
+// possibly-unsynced-with-a-sibling-peer goal text. Two peers that migrate
+// while holding diverged, not-yet-synced edits to the same goal can
+// therefore port the same append-only stamp row to two DIFFERENT bound_digest
+// byte values under an otherwise-identical (created_at, actor) — a tie the
+// single-tiebreak rule would never resolve, since the row never gets a new
+// timestamp to win on (append-only stamps are never re-touched by a later local
+// write the way an editable row is). bound_digest as a second tiebreak converges
+// that split instead of leaving it permanent: whichever peer's ported value
+// compares lexically greater becomes every peer's answer once they've synced (in
+// either direction, any number of times) — and a real 16-byte digest always
+// compares greater than the 1-byte x'00' sentinel migration 025 uses for an
+// already-stale stamp, so where a real digest exists it wins over "stale by
+// default".
 var (
-	tblThings     = classTable{"things", []string{"id"}, tombstoneLWW, true, "updated_host"}
-	tblProperties = classTable{"properties", []string{"thing_id", "key"}, tombstoneLWW, true, "updated_by"}
-	tblEdges      = classTable{"edges", []string{"source_id", "target_id", "type"}, tombstoneLWW, true, "updated_by"}
-	tblComments   = classTable{"comments", []string{"id"}, tombstoneLWW, true, "updated_by"}
-	tblFacets     = classTable{"facets", []string{"key"}, tombstoneLWW, true, "updated_by"}
+	tblThings     = classTable{"things", []string{"id"}, tombstoneLWW, true, []string{"updated_host"}}
+	tblProperties = classTable{"properties", []string{"thing_id", "key"}, tombstoneLWW, true, []string{"updated_by"}}
+	tblEdges      = classTable{"edges", []string{"source_id", "target_id", "type"}, tombstoneLWW, true, []string{"updated_by"}}
+	tblComments   = classTable{"comments", []string{"id"}, tombstoneLWW, true, []string{"updated_by"}}
+	tblFacets     = classTable{"facets", []string{"key"}, tombstoneLWW, true, []string{"updated_by"}}
+	tblGoals      = classTable{"goals", []string{"id"}, tombstoneLWW, true, []string{"updated_by"}}
+	tblStamps     = classTable{"stamps", []string{"id"}, appendOnlyLWW, true, []string{"actor", "bound_digest"}}
 )
 
 // winPred is the "src wins over dst" LWW predicate for two table aliases: a
-// later effective timestamp, or an equal one broken by the lexically-larger
-// tiebreakCol. The tiebreak column is COALESCE'd to an empty string so legacy
-// rows with a NULL/absent value compare deterministically. src/dst are SQL aliases —
-// "src"/"dst" in the classifier, "r"/"l" in the merge upserts — so the one rule
-// serves both call sites.
+// later effective timestamp, or an equal one broken by the first tiebreakCols
+// entry that differs, most significant first. Each tiebreak column is
+// COALESCE'd to an empty string so a legacy row with a NULL/absent value
+// compares deterministically. src/dst are SQL aliases — "src"/"dst" in the
+// classifier, "r"/"l" in the merge upserts — so the one rule serves both call
+// sites.
+//
+// bound_digest is a BLOB, so its comparison is SQLite's byte-by-byte memcmp,
+// not a numeric or textual one. The stamp tiebreak in the var block above only
+// converges (see that comment) because the x'00' sentinel migration 025 uses
+// for an already-stale stamp stays strictly less than any real 16-byte digest
+// under that comparison — changing the sentinel or the COALESCE default would
+// need to preserve that ordering.
 func (t classTable) winPred(src, dst string) string {
-	p := t.lww(src) + " > " + t.lww(dst)
-	if t.tiebreakCol != "" {
-		srcTb := "COALESCE(" + src + "." + t.tiebreakCol + ", '')"
-		dstTb := "COALESCE(" + dst + "." + t.tiebreakCol + ", '')"
-		p += " OR (" + t.lww(src) + " = " + t.lww(dst) + " AND " + srcTb + " > " + dstTb + ")"
+	var p strings.Builder
+	p.WriteString(t.lww(src) + " > " + t.lww(dst))
+	// tied accumulates the "every prior lww/tiebreak column is equal" prefix each
+	// tiebreak column extends; a Builder keeps the growth out of a loop-carried
+	// string concat (the lint the += form tripped).
+	var tied strings.Builder
+	tied.WriteString(t.lww(src) + " = " + t.lww(dst))
+	for _, col := range t.tiebreakCols {
+		srcTb := "COALESCE(" + src + "." + col + ", '')"
+		dstTb := "COALESCE(" + dst + "." + col + ", '')"
+		p.WriteString(" OR (" + tied.String() + " AND " + srcTb + " > " + dstTb + ")")
+		tied.WriteString(" AND " + srcTb + " = " + dstTb)
 	}
-	return "(" + p + ")"
+	return "(" + p.String() + ")"
 }
 
 // upsertWinPred is the WHERE clause each merge upsert gates on: take the src row
@@ -243,6 +293,8 @@ func classify(conn *sqlite.Conn, srcDB, dstDB string) (SyncStats, error) {
 		{tblEdges, &stats.Edges},
 		{tblComments, &stats.Comments},
 		{tblFacets, &stats.Facets},
+		{tblGoals, &stats.Goals},
+		{tblStamps, &stats.Stamps},
 	} {
 		counts, err := classifyCounts(conn, srcDB, dstDB, e.t)
 		if err != nil {
@@ -352,6 +404,12 @@ func quoteLiteral(s string) string {
 // overwrote them), not a first-writer-wins guarantee. Overwriting them is the
 // convergent choice: two machines that independently created the same edge/facet
 // now agree on created_at after merge instead of each keeping its own.
+// Goals and stamps merge through the same generic upsert as every other table.
+// The digest-based staleness model (migration 025) authors content_digest and
+// bound_digest as plain columns and drops the goal_content_bump /
+// stamp_bind_version triggers, so a merge carries both digests on the winning
+// row and nothing recomputes them mid-merge — there is no authoring trigger left
+// to suppress.
 func upsertTable(conn *sqlite.Conn, t classTable) error {
 	cols, err := TableColumns(conn, t.name)
 	if err != nil {

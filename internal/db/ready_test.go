@@ -92,9 +92,9 @@ func TestReadyPlanWithNoReadyDescendantsDoesNotAppear(t *testing.T) {
 	assert.NotContains(t, got, a.ID, "expected no candidates, got %v", got)
 }
 
-// active is in-flight, not pickable — it is out of actionableStatuses, so the
-// ready CTE excludes it (mirrors deriveFrontier, which gives it
-// frontier `active`). A paused active thing is found via list, not ready.
+// active is in-flight, not pickable — the things_frontier view gives it frontier
+// `active` (not `ready`), so ListReady excludes it. A paused active thing is
+// found via list, not ready.
 func TestReadyExcludesActive(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
@@ -401,10 +401,10 @@ func TestReadyCommentExcluded(t *testing.T) {
 }
 
 func TestReadyExcludesTargetWithOpenAddresser(t *testing.T) {
-	// Decision #3: a has-outcome target with an open incoming addresses edge is
+	// Decision #3: a target with a goal and an open incoming addresses edge is
 	// already being worked, so it is not pickable. Once the addresser lands
-	// terminal the target returns to the frontier. Mirrors
-	// deriveFrontier's hasOpenAddresser branch so Go and SQL agree.
+	// terminal the target returns to the frontier. The things_frontier view's
+	// open-addresser branch drives both ListReady and the frontier field, so they agree.
 	_, conn := connForTest(t)
 	target := mkThing(t, conn, "target")
 	addresser := mkThing(t, conn, "addresser")
@@ -437,14 +437,14 @@ func TestReadyOpenQuestionIncluded(t *testing.T) {
 	// planned it appears in ready output.
 	_, conn := connForTest(t)
 	q, err := CreateThing(conn, CreateParams{
-		Subtype:    "question",
-		Title:      "what about Y?",
-		Body:       NewProseLiteral("open question awaiting answer"),
-		Status:     "planned",
-		Outcome:    NewProseLiteral("answer recorded"),
-		Conditions: NewProseLiteral("answer recorded in a comment"),
+		Subtype: "question",
+		Title:   "what about Y?",
+		Body:    NewProseLiteral("open question awaiting answer"),
+		Status:  "planned",
+		Goals:   []GoalDeclaration{{Outcome: "answer recorded", Verification: "answer recorded in a comment"}},
 	})
 	require.NoError(t, err, "create question")
+	q = stampFirstGoalApproved(t, conn, q)
 
 	got := readyIDs(t, conn)
 	assert.Contains(t, got, q.ID, "planned question should appear; got %v", got)
@@ -643,11 +643,112 @@ func TestReadyClosureExcludesContributesTo(t *testing.T) {
 	assert.NotContains(t, got, target.ID, "target is blocked; got %v", got)
 }
 
+// TestReadyExcludesReviewable covers the reviewable exclusion: a thing whose own
+// goal is achieved & fresh reads frontier `reviewable`, not `ready`, in the
+// things_frontier view — a human lands it, it isn't work to pick up. Mirrors
+// TestFrontier_ReviewableAndBulkAgree at the frontier-field level; this asserts
+// the same rule through `ListReady`.
+func TestReadyExcludesReviewable(t *testing.T) {
+	_, conn := connForTest(t)
+	thing := mkThing(t, conn, "milestone")
+	assert.Contains(t, readyIDs(t, conn), thing.ID, "approved-only goal: ready")
+
+	thing = stampFirstGoalAchieved(t, conn, thing)
+	assert.NotContains(t, readyIDs(t, conn), thing.ID, "achieved goal: reviewable, not ready")
+}
+
+// Reviewable requires every own goal to be achieved and fresh. One achieved
+// goal alongside an approved-only goal leaves work to pick up, so both GetThing
+// and ListReady must report it as ready. This pins ALL rather than ANY in the
+// view's reviewable (unachieved-goal) check.
+func TestReviewableRequiresEveryGoalAchieved(t *testing.T) {
+	_, conn := connForTest(t)
+	thing := stampFirstGoalAchieved(t, conn, mkThing(t, conn, "multi-goal thing"))
+
+	second, err := CreateGoal(conn, thing.ID, CreateGoalParams{
+		Outcome:      "second outcome",
+		Verification: "second verification",
+	})
+	require.NoError(t, err)
+	stampSeq(t, conn, second.ID, VerdictApproved, "")
+
+	thing, err = GetThing(conn, thing.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FrontierReady, thing.Frontier, "an approved-only goal keeps the thing ready")
+	assert.Contains(t, readyIDs(t, conn), thing.ID, "ListReady agrees with GetThing")
+
+	stampSeq(t, conn, second.ID, VerdictAchieved, "")
+
+	thing, err = GetThing(conn, thing.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FrontierReviewable, thing.Frontier, "all goals achieved and fresh makes the thing reviewable")
+	assert.NotContains(t, readyIDs(t, conn), thing.ID, "reviewable work is not pickable")
+}
+
+// TestReadyEvidenceChildDoesNotBlock covers the goal-gated open-child rule in
+// the things_frontier view: a non-terminal child_of child with no approved goal
+// (raw evidence, still declared) never blocks its parent's readiness — only
+// committed work (an approved/achieved goal) does. Mirrors
+// TestFrontier_EvidenceChildDoesNotBlockParent at the frontier-field level;
+// this asserts the same rule through `ListReady`.
+func TestReadyEvidenceChildDoesNotBlock(t *testing.T) {
+	_, conn := connForTest(t)
+	parent := mkThing(t, conn, "parent")
+	evidence, err := CreateThing(conn, CreateParams{Title: "raw evidence", Body: NewProseLiteral("x")})
+	require.NoError(t, err)
+	link(t, conn, evidence.ID, parent.ID, "child_of")
+
+	assert.Contains(t, readyIDs(t, conn), parent.ID, "a raw-evidence child never blocks readiness")
+}
+
 // adjacent reports whether x and y sit next to each other in xs, in either
 // order. Used where two siblings must group together but their intra-group
 // order is an arbitrary (id) tiebreak.
 func adjacent(xs []string, x, y string) bool {
 	return contiguous(xs, []string{x, y}) || contiguous(xs, []string{y, x})
+}
+
+// TestReadyGoalApprovalGates covers this leaf's headline condition at the Go
+// level, including staleness — which has no CLI edit path yet (goals are
+// append-only through `update`), so the txtar (ready_goal_approval.txtar)
+// covers unapproved/rejected only and this test covers the full set,
+// including stale, via a direct SQL edit to the goal's outcome.
+func TestReadyGoalApprovalGates(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{
+		Title: "leaf", Body: NewProseLiteral("x"), Status: "planned",
+		Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}},
+	})
+	require.NoError(t, err)
+	require.Len(t, thing.Goals, 1)
+	goalID := thing.Goals[0].ID
+
+	assert.NotContains(t, readyIDs(t, conn), thing.ID, "declared, unstamped goal: not ready")
+
+	stampSeq(t, conn, goalID, VerdictApproved, "")
+	assert.Contains(t, readyIDs(t, conn), thing.ID, "approved goal: ready")
+
+	stampSeq(t, conn, goalID, VerdictRejected, "not value-framed")
+	assert.NotContains(t, readyIDs(t, conn), thing.ID, "rejected goal drops back to declared: not ready")
+
+	stampSeq(t, conn, goalID, VerdictApproved, "")
+	assert.Contains(t, readyIDs(t, conn), thing.ID, "re-approved: ready")
+
+	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{
+		Goals: &[]GoalDeclaration{{ID: new(goalID), Outcome: "a materially different value"}}})
+	require.NoError(t, err)
+	assert.NotContains(t, readyIDs(t, conn), thing.ID, "editing the goal text stales the approval: not ready")
+
+	stampSeq(t, conn, goalID, VerdictApproved, "")
+	assert.Contains(t, readyIDs(t, conn), thing.ID, "re-approving against the revised text: ready")
+}
+
+// stampSeq lands a stamp on goalID. CreateStamp assigns its monotonic
+// write_order, so adjacent fixture stamps don't need timing guards.
+func stampSeq(t *testing.T, conn *sqlite.Conn, goalID string, verdict Verdict, note string) {
+	t.Helper()
+	_, err := CreateStamp(conn, goalID, CreateStampParams{Verdict: verdict, Note: note})
+	require.NoError(t, err)
 }
 
 func contiguous(xs, sub []string) bool {

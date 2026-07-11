@@ -751,30 +751,6 @@ func TestMergeAddressesEdgeRoundTrip(t *testing.T) {
 	assert.Equal(t, "addresses", typ, "addresses edge should be present locally")
 }
 
-// TestMergeCarriesOutcomeConditions confirms the new outcome/conditions columns
-// ride along under the same full-row LWW as the rest of the thing.
-func TestMergeCarriesOutcomeConditions(t *testing.T) {
-	fx := newMergeFixture(t)
-	err := sqlitex.ExecuteTransient(fx.remoteConn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, outcome, conditions) VALUES (?, 'A', '', 'planned', 1000, 1000, '01actor-r', ?, ?)",
-		&sqlitex.ExecOptions{Args: []any{"01a", "tests pass", "no regressions"}})
-	require.NoError(t, err)
-
-	stats := mergeNow(t, fx)
-	assert.Equal(t, 1, stats.Things.Added)
-
-	var outcome, conditions string
-	require.NoError(t, QueryRow(fx.localConn,
-		"SELECT outcome, conditions FROM things WHERE id = ?",
-		func(stmt *sqlite.Stmt) error {
-			outcome = stmt.ColumnText(0)
-			conditions = stmt.ColumnText(1)
-			return nil
-		}, "01a"))
-	assert.Equal(t, "tests pass", outcome)
-	assert.Equal(t, "no regressions", conditions)
-}
-
 // TestPushStatsAllOutcomesAllTables mirrors TestSyncStatsAllOutcomesAllTables
 // for PushStats: same four outcome cells per table, but counting from main
 // (= what's about to be pushed) against the parent snapshot. fx.local plays
@@ -864,7 +840,7 @@ func TestPushStatsEmptyParent(t *testing.T) {
 // schema column.
 func TestMergeUpsertColumnSetEqualsSchema(t *testing.T) {
 	fx := newMergeFixture(t)
-	for _, tbl := range []classTable{tblThings, tblProperties, tblEdges, tblComments, tblFacets} {
+	for _, tbl := range []classTable{tblThings, tblProperties, tblEdges, tblComments, tblFacets, tblGoals, tblStamps} {
 		cols, err := TableColumns(fx.localConn, tbl.name)
 		require.NoError(t, err, "table_info(%s)", tbl.name)
 		schema := ColumnNames(cols)
@@ -885,7 +861,7 @@ func TestMergeUpsertColumnSetEqualsSchema(t *testing.T) {
 // that signal. It's the PK-drift counterpart to TestMergeUpsertColumnSetEqualsSchema.
 func TestClassTablePKMatchesSchema(t *testing.T) {
 	fx := newMergeFixture(t)
-	for _, tbl := range []classTable{tblThings, tblProperties, tblEdges, tblComments, tblFacets} {
+	for _, tbl := range []classTable{tblThings, tblProperties, tblEdges, tblComments, tblFacets, tblGoals, tblStamps} {
 		cols, err := TableColumns(fx.localConn, tbl.name)
 		require.NoError(t, err, "table_info(%s)", tbl.name)
 		assert.Equal(t, PKColumns(cols), tbl.pk,
@@ -945,4 +921,161 @@ func TestPushStatsFacetsLWWTombstoneWins(t *testing.T) {
 
 	stats := pushStatsNow(t, fx)
 	assert.Equal(t, 1, stats.Facets.Removed, "Facets.Removed")
+}
+
+// mergeInsertGoal seeds a goal, authoring content_digest exactly as the Go path
+// does (via the things_content_digest SQL scalar over outcome + 'verify'), so a
+// merged goal carries the same staleness key a real write would.
+func mergeInsertGoal(t *testing.T, conn *sqlite.Conn, id, thingID, outcome string, position int, updatedAt int64, updatedBy string) {
+	t.Helper()
+	mergeSeedHomeThing(t, conn, thingID)
+	require.NoError(t, Exec(conn,
+		"INSERT INTO goals (id, thing_id, outcome, verification, position, content_digest, created_at, updated_at, updated_by) VALUES (?, ?, ?, 'verify', ?, things_content_digest(?, 'verify'), 1, ?, ?)",
+		id, thingID, outcome, position, outcome, updatedAt, updatedBy))
+}
+
+// mergeEditGoalOutcome rewrites a goal's outcome and recomputes content_digest,
+// mirroring the Go author path (a raw UPDATE fires no trigger, so the digest must
+// be rewritten with the text).
+func mergeEditGoalOutcome(t *testing.T, conn *sqlite.Conn, goalID, outcome string, updatedAt int64, updatedBy string) {
+	t.Helper()
+	require.NoError(t, Exec(conn,
+		"UPDATE goals SET outcome = ?, content_digest = things_content_digest(?, 'verify'), updated_at = ?, updated_by = ? WHERE id = ?",
+		outcome, outcome, updatedAt, updatedBy, goalID))
+}
+
+// mergeInsertStamp binds bound_digest to the goal's current content_digest, as
+// CreateStamp does — the frozen copy the stamp blessed.
+func mergeInsertStamp(t *testing.T, conn *sqlite.Conn, id, goalID string, createdAt int64, actor string) {
+	t.Helper()
+	require.NoError(t, Exec(conn,
+		"INSERT INTO stamps (id, goal_id, verdict, actor, bound_digest, created_at) VALUES (?, ?, 'approved', ?, (SELECT content_digest FROM goals WHERE id = ?), ?)",
+		id, goalID, actor, goalID, createdAt))
+}
+
+// A merge carries each goal's content_digest and each stamp's bound_digest on the
+// winning row, so an approval a peer authored against its own text stays fresh
+// after the merge — the digests move together, nothing re-binds them.
+func TestMergeGoalsPreserveDigestFreshness(t *testing.T) {
+	fx := newMergeFixture(t)
+	for _, conn := range []*sqlite.Conn{fx.localConn, fx.remoteConn} {
+		mergeInsertGoal(t, conn, "goal-1", "owner", "one", 1, 1000, "seed")
+		mergeInsertGoal(t, conn, "goal-2", "owner", "two", 2, 1000, "seed")
+	}
+
+	mergeEditGoalOutcome(t, fx.localConn, "goal-1", "one-local", 2000, "local")
+	mergeInsertStamp(t, fx.localConn, "stamp-1", "goal-1", 2100, "local")
+	mergeEditGoalOutcome(t, fx.remoteConn, "goal-2", "two-remote", 2000, "remote")
+	mergeInsertStamp(t, fx.remoteConn, "stamp-2", "goal-2", 2100, "remote")
+
+	stats := mergeNow(t, fx)
+	assert.Equal(t, 1, stats.Goals.Updated)
+	assert.Equal(t, 1, stats.Stamps.Added)
+
+	goals, err := GetGoals(fx.localConn, "owner")
+	require.NoError(t, err)
+	require.Len(t, goals, 2)
+	for _, goal := range goals {
+		assert.Equal(t, "approved", goal.State, goal.ID)
+		assert.False(t, goal.IsStale, goal.ID)
+	}
+}
+
+// The regression this leaf kills: merging a remote stamp must NOT re-bind it to
+// the local goal's current digest and thereby un-stale an approval the goal was
+// edited past. Local approved goal-1, then edited it (now stale); remote holds
+// only the older stamp. After the merge the goal is still stale, because
+// bound_digest is an immutable authored column no trigger recomputes.
+func TestMergeRemoteStampDoesNotResurrectStaleApproval(t *testing.T) {
+	fx := newMergeFixture(t)
+	for _, conn := range []*sqlite.Conn{fx.localConn, fx.remoteConn} {
+		mergeInsertGoal(t, conn, "goal-1", "owner", "one", 1, 1000, "seed")
+		mergeInsertStamp(t, conn, "stamp-1", "goal-1", 1100, "seed")
+	}
+	// Local edits the goal past its approval — now stale locally.
+	mergeEditGoalOutcome(t, fx.localConn, "goal-1", "one-edited", 2000, "local")
+	require.True(t, goalByID(t, fx.localConn, "owner", "goal-1").IsStale, "stale before merge")
+
+	mergeNow(t, fx)
+
+	assert.True(t, goalByID(t, fx.localConn, "owner", "goal-1").IsStale,
+		"merging the remote copy of the stamp must not un-stale the locally-edited goal")
+}
+
+// The migration-port divergence this leaf's stamps tiebreak exists for: two
+// peers independently run migration 025 while holding an unsynced, diverged
+// edit to the same goal, so they port the SAME append-only stamp row (identical
+// id/created_at/actor — a migration never mints a new stamp id) to two DIFFERENT
+// bound_digest values. That tie is invisible to the (created_at, actor)
+// tiebreak alone, since the row is never touched by a later local write the way
+// an editable row is — without a further tiebreak it would split forever. Model
+// the divergent port directly (rather than running the migration twice) by
+// seeding the same stamp id with two different bound_digest values, one real
+// digest and one the x'00' sentinel migration 025 binds when it can't tell
+// whether the current text is what the stamp blessed.
+func TestMergeStampBoundDigestTiebreakConvergesRealDigestOverSentinel(t *testing.T) {
+	fx := newMergeFixture(t)
+	realDigest := ContentDigest("one", "verify")
+	for _, conn := range []*sqlite.Conn{fx.localConn, fx.remoteConn} {
+		mergeSeedHomeThing(t, conn, "owner")
+		require.NoError(t, Exec(conn,
+			"INSERT INTO goals (id, thing_id, outcome, verification, position, content_digest, created_at, updated_at, updated_by) VALUES ('goal-1', 'owner', 'one', 'verify', 1, ?, 1000, 1000, 'seed')",
+			realDigest))
+	}
+	// Local, migrating while it still held stale-relative-to-then-current-text
+	// data, ported the stamp to the sentinel (permanently stale); remote ported
+	// the SAME stamp id/created_at/actor as fresh (real digest). mergeNow merges
+	// remote INTO local (remote is the upsert source, local the destination), so
+	// this is the direction that actually exercises the tiebreak: for local to
+	// change at all, the incoming remote row must win the tie against local's
+	// existing row.
+	require.NoError(t, Exec(fx.localConn,
+		"INSERT INTO stamps (id, goal_id, verdict, actor, bound_digest, created_at) VALUES ('stamp-1', 'goal-1', 'approved', 'seed', x'00', 1100)"))
+	require.NoError(t, Exec(fx.remoteConn,
+		"INSERT INTO stamps (id, goal_id, verdict, actor, bound_digest, created_at) VALUES ('stamp-1', 'goal-1', 'approved', 'seed', ?, 1100)",
+		realDigest))
+
+	mergeNow(t, fx)
+
+	assert.False(t, goalByID(t, fx.localConn, "owner", "goal-1").IsStale,
+		"the incoming real digest must win the tiebreak over local's sentinel, converging local from stale to fresh")
+	var boundDigest []byte
+	require.NoError(t, QueryRow(fx.localConn, "SELECT bound_digest FROM stamps WHERE id = 'stamp-1'",
+		func(stmt *sqlite.Stmt) error {
+			boundDigest = make([]byte, stmt.ColumnLen(0))
+			stmt.ColumnBytes(0, boundDigest)
+			return nil
+		}))
+	assert.Equal(t, realDigest, boundDigest, "local now holds the winning (real-digest) copy of the row")
+}
+
+func TestMergeConcurrentGoalAppendsHaveContiguousReadPositions(t *testing.T) {
+	fx := newMergeFixture(t)
+	mergeInsertGoal(t, fx.localConn, "goal-a", "owner", "local", 1, 1000, "local")
+	mergeInsertGoal(t, fx.remoteConn, "goal-b", "owner", "remote", 1, 1000, "remote")
+
+	mergeNow(t, fx)
+
+	// Both goals now persist stored position 1 (each device's local append),
+	// simulating the offline-collision this ticket is about. GetGoals — the
+	// single-thing path show/GetThing use — must renumber them contiguous 1..N.
+	goals, err := GetGoals(fx.localConn, "owner")
+	require.NoError(t, err)
+	require.Len(t, goals, 2)
+	assert.Equal(t, []int{1, 2}, []int{goals[0].Position, goals[1].Position})
+	assert.Equal(t, []string{"goal-a", "goal-b"}, []string{goals[0].ID, goals[1].ID})
+
+	// ListThings/tree/ready go through attachGoalsBulk, the divergent pair this
+	// ticket is about: it must renumber the same raw stored positions the same
+	// way, so a caller sees identical position values whichever path answered.
+	things, err := ListThings(fx.localConn, ListParams{})
+	require.NoError(t, err)
+	var owner *Thing
+	for i := range things {
+		if things[i].ID == "owner" {
+			owner = &things[i]
+		}
+	}
+	require.NotNil(t, owner, "owner thing present in ListThings")
+	assert.Equal(t, goals, owner.Goals, "GetGoals (single-thing) and attachGoalsBulk (ListThings) must agree on every field, position included")
 }

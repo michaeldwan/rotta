@@ -297,10 +297,13 @@ var canonicalKeyOrder = []string{
 	// comment rows lead with their subjects — source_id,target_id,type,… for
 	// edges, id,thing_id,body,… for comments — instead of sinking these keys to
 	// the tail (they're absent from the thing shape, so this never reorders things).
-	"id", "thing_id", "source_id", "target_id",
+	"id", "thing_id", "source_id", "target_id", "goal_id",
 	"title", "status", "frontier", "frontier_reasons", "type", "subtype", "body",
-	"outcome", "conditions", "priority",
+	"goals", "priority",
 	"scopes", "properties", "edges",
+	// goal stamp-derivation fields (surfaced on a goal read via goals_current):
+	// the verdict and its optional rationale.
+	"verdict", "note",
 	"created_at", "updated_at",
 	"created_by", "updated_by",
 	"created_host", "updated_host",
@@ -313,9 +316,10 @@ var canonicalKeyOrder = []string{
 	// its per-entry sub-fields.
 	"effects", "record", "relation",
 	// comment / inherited-context entry sub-fields (id/title/body/created_at
-	// already ranked above). session here is the comment column; created_by is
-	// ranked above with the thing twins. reason is the comment and effect-entry field.
-	"session", "from_status", "to_status", "kind", "reason",
+	// already ranked above). session here is the comment/stamp column; created_by
+	// is ranked above with the thing twins. reason is the comment and
+	// effect-entry field. actor/host are stamp-only provenance columns.
+	"session", "actor", "host", "from_status", "to_status", "kind", "reason",
 }
 
 // canonicalOrder is the shared ordering bound to canonicalKeyOrder, built once.

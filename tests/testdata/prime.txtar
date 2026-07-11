@@ -39,9 +39,9 @@ stdout 'observed'
 stdout 'planned'
 stdout 'submitted'
 
-# Work-discipline rules: done is a fresh-eyes conditions walk, and handoff is a pointer.
+# Work-discipline rules: achievement is a fresh-eyes goal walk, and handoff is a pointer.
 stdout 'fresh-eyes gate'
-stdout 'walk IS the done message'
+stdout 'walk IS the stamp'
 stdout 'Handoff is a pointer'
 
 # Derived fields.

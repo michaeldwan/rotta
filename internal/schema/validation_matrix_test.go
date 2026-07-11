@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/schema"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
@@ -126,43 +125,9 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 			code:    "validation",
 			message: "status is a column, not a property; supply it as a top-level field",
 		},
-		{
-			// db.CreateParams has no omitempty on Outcome/Conditions (see the
-			// struct's doc comment), so a zero-value struct marshals them as
-			// explicit "" rather than omitting the keys — this hits the
-			// gate's blank-string (Pattern) branch, not the absent-key
-			// (Required) branch the map-input rows below exercise.
-			name:    "new declaration missing outcome and conditions",
-			cmd:     "new",
-			input:   db.CreateParams{Title: "x", Status: db.StatusPlanned},
-			field:   "conditions,outcome",
-			code:    "validation",
-			message: `must not be blank; required to enter status "planned"`,
-		},
-		{
-			name:    "new declaration missing conditions",
-			cmd:     "new",
-			input:   map[string]any{"title": "x", "status": "planned", "outcome": "ship it"},
-			field:   "conditions",
-			code:    "validation",
-			message: `required to enter status "planned"`,
-		},
-		{
-			name:    "new declaration missing outcome",
-			cmd:     "new",
-			input:   map[string]any{"title": "x", "status": "planned", "conditions": "merged"},
-			field:   "outcome",
-			code:    "validation",
-			message: `required to enter status "planned"`,
-		},
-		{
-			name:    "new declaration blank conditions",
-			cmd:     "new",
-			input:   map[string]any{"title": "x", "status": "planned", "outcome": "ship it", "conditions": "   "},
-			field:   "conditions",
-			code:    "validation",
-			message: `must not be blank; required to enter status "planned"`,
-		},
+		// Goal presence is checked in the storage layer, so a planned payload with
+		// no goal is schema-valid here. Its rejection is exercised in internal/db
+		// and tests/testdata, not here.
 		{
 			name:    "new terminal missing message",
 			cmd:     "new",

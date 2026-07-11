@@ -279,6 +279,27 @@ func prepareConn(conn *sqlite.Conn) error {
 	if err := registerScopeMatch(conn); err != nil {
 		return err
 	}
+	if err := registerContentDigest(conn); err != nil {
+		return err
+	}
+	return nil
+}
+
+// registerContentDigest installs things_content_digest(outcome, verification),
+// the scalar migration 025 uses to backfill goals.content_digest and
+// stamps.bound_digest. It calls ContentDigest, so the migration and the Go
+// author path compute byte-identical digests. Deterministic: the result depends
+// only on the two text arguments.
+func registerContentDigest(conn *sqlite.Conn) error {
+	if err := conn.CreateFunction("things_content_digest", &sqlite.FunctionImpl{
+		NArgs:         2,
+		Deterministic: true,
+		Scalar: func(_ sqlite.Context, args []sqlite.Value) (sqlite.Value, error) {
+			return sqlite.BlobValue(ContentDigest(args[0].Text(), args[1].Text())), nil
+		},
+	}); err != nil {
+		return fmt.Errorf("db: register things_content_digest: %w", err)
+	}
 	return nil
 }
 

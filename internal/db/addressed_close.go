@@ -26,12 +26,12 @@ type CascadedResolution struct {
 
 // resolveAddressedEvidence auto-materializes an addressed piece of evidence to
 // done in the current transaction. It reuses frontier's evidence-closure
-// rule via derivationFromEdges — evidence (no outcome), ≥1 non-canceled
-// addresser, all done — so the stored auto-close can never diverge from the
-// derived `addressed` backstop. When the target qualifies it writes status=done,
+// rule via the things_frontier view's evidence_closed signal — evidence (no
+// goals), ≥1 non-canceled addresser, all done — so the stored auto-close can
+// never diverge from the derived `addressed` backstop. When the target qualifies it writes status=done,
 // keeps the addresses edge for provenance, and homes a synthesized "resolved by
-// <addresser>" status-change comment. has-outcome targets carry their own
-// acceptance bar and never qualify (evidenceClosed only fires for outcome-less
+// <addresser>" status-change comment. Targets with goals carry their own
+// acceptance bar and never qualify (evidenceClosed only fires for goalless
 // things), so they are never auto-closed.
 //
 // addresserID is the addresser whose landing done triggered the recompute; it
@@ -44,10 +44,14 @@ func resolveAddressedEvidence(conn *sqlite.Conn, targetID, addresserID string, n
 	if err != nil {
 		return nil, err
 	}
-	// evidenceClosed only fires for outcome-less, fully-addressed evidence. The
+	// evidence_closed only fires for goalless, fully-addressed evidence. The
 	// explicit terminal check keeps an already-closed target from re-closing (and
-	// re-narrating), which evidenceClosed alone wouldn't prevent.
-	if isTerminalStatus(target.Status) || !derivationFromEdges(target).evidenceClosed {
+	// re-narrating), which evidence_closed alone wouldn't prevent.
+	closed, err := evidenceClosedForThing(conn, targetID)
+	if err != nil {
+		return nil, err
+	}
+	if isTerminalStatus(target.Status) || !closed {
 		return nil, nil
 	}
 

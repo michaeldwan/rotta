@@ -10,10 +10,12 @@
 // see those types' JSONSchema()/JSONSchemaExtend() methods for the semantic
 // layer: dynamic enums sourced from the db package's exported accessors (so a
 // new status or edge type flows into the schemas without a second edit), the
-// prose oneOf (string | {"@file":...}), the create-path declaration and
-// terminal-message gates, and the property-level bounds (title, priority, the
-// properties-bag reserved keys) reflection alone can't express. comment/list
-// stay hand-authored below, unchanged.
+// prose oneOf (string | {"@file":...}), the create-path terminal-message gate,
+// and the property-level bounds (title, priority, the properties-bag reserved
+// keys) reflection alone can't express. (The declaration requirement — a
+// post-observed status needs a declared goal — is not here: it counts goal rows,
+// a stateful check the db storage layer owns.) comment/list stay hand-authored
+// below, unchanged.
 //
 // Rules a static schema cannot express are documented inline and left to the
 // CLI: title control-character scanning beyond the BMP, edge self-loop
@@ -240,10 +242,11 @@ func toAny(ss []string) []any {
 
 // --- shared cross-field clauses (create path) -----------------------------
 //
-// The create-path declaration/terminal-message gates now live in
-// db.CreatePathGates, as the reflected new/apply-new-op schemas' allOf. Only
-// comment (hand-authored below, unrelated to those gates) and output schemas
-// still use the small constructors above.
+// The create-path terminal-message gate now lives in db.CreatePathGates, as the
+// reflected new/apply-new-op schemas' allOf (the declaration requirement is a
+// storage-layer goal-count check, no longer a schema gate). Only comment
+// (hand-authored below, unrelated to that gate) and output schemas still use the
+// small constructors above.
 
 // --- output shapes --------------------------------------------------------
 
@@ -596,7 +599,7 @@ func listCmd() Command {
 	filter := map[string]any{
 		"$schema":              Dialect,
 		"$id":                  "https://things.dev/schema/list/filter.json",
-		"description":          "Value of --filter. status/subtype accept a string or array of strings (any-of). search is a case-insensitive substring query (OR across whitespace-separated terms) over a thing's title/body/outcome/conditions and its comments. properties maps each key to a value or array of values (any-of).",
+		"description":          "Value of --filter. status/subtype accept a string or array of strings (any-of). search is a case-insensitive substring query (OR across whitespace-separated terms) over a thing's title/body, its goals' outcome/verification, and its comments. properties maps each key to a value or array of values (any-of).",
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{

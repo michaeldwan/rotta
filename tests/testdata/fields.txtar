@@ -4,8 +4,12 @@ env CLAUDECODE=
 
 # Build a thing with body, properties, and an edge so projection has something
 # to chew on.
-things-id A new --body '{"title":"alpha","body":"some body","priority":1,"properties":{"area":"spine","rank":1000},"status":"planned","outcome":"o","conditions":"verified"}'
-things-id B new --body '{"title":"bravo","body":"bravo body","status":"planned","outcome":"o","conditions":"verified"}'
+things-id A new --body '{"title":"alpha","body":"some body","priority":1,"properties":{"area":"spine","rank":1000},"status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-goal-id GA show $A --fields goals
+things update $A --body '{"goals":[{"id":"'$GA'","stamp":{"verdict":"approved"}}]}'
+things-id B new --body '{"title":"bravo","body":"bravo body","status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-goal-id GB show $B --fields goals
+things update $B --body '{"goals":[{"id":"'$GB'","stamp":{"verdict":"approved"}}]}'
 # A relates_to B. relates_to does not affect ready candidacy, so both
 # alpha and bravo stay independent roots — alpha appears as itself with
 # an outgoing relates_to edge to bravo.

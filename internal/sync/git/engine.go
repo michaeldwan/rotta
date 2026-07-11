@@ -130,6 +130,8 @@ func (e *Engine) Pull(ctx context.Context) (*engine.Snapshot, error) {
 		// legacy .ndjson so existing remotes still import.
 		{[]string{"facets.jsonl", "facets.ndjson"}, &files.Facets, true},
 		{[]string{"comments.jsonl", "comments.ndjson"}, &files.Comments, true},
+		{[]string{"goals.jsonl"}, &files.Goals, true},
+		{[]string{"stamps.jsonl"}, &files.Stamps, true},
 	} {
 		var data []byte
 		var gerr error
@@ -275,16 +277,16 @@ func (e *Engine) commitMessage(files *Files) string {
 	if host == "" {
 		host = "unknown"
 	}
-	return fmt.Sprintf("sync: snapshot %s from %s@%s — %d things, %d props, %d edges, %d comments, %d facets",
+	return fmt.Sprintf("sync: snapshot %s from %s@%s — %d things, %d props, %d edges, %d comments, %d facets, %d goals, %d stamps",
 		ts, who, host,
 		countLines(files.Things), countLines(files.Properties), countLines(files.Edges),
-		countLines(files.Comments), countLines(files.Facets),
+		countLines(files.Comments), countLines(files.Facets), countLines(files.Goals), countLines(files.Stamps),
 	)
 }
 
 func countLines(b []byte) int { return bytes.Count(b, []byte{'\n'}) }
 
-// hashTree hashes the six wire files into the engine's object DB and writes a
+// hashTree hashes the eight wire files into the engine's object DB and writes a
 // tree object, returning its SHA. The file order is fixed so mktree input is
 // deterministic.
 func (e *Engine) hashTree(files *Files) (string, error) {
@@ -298,6 +300,8 @@ func (e *Engine) hashTree(files *Files) (string, error) {
 		{"edges.jsonl", files.Edges},
 		{"comments.jsonl", files.Comments},
 		{"facets.jsonl", files.Facets},
+		{"goals.jsonl", files.Goals},
+		{"stamps.jsonl", files.Stamps},
 		{"meta.json", files.Meta},
 	} {
 		sha, err := hashObject(e.cfg.GitDir, f.data)
@@ -307,7 +311,7 @@ func (e *Engine) hashTree(files *Files) (string, error) {
 		blobs[f.name] = sha
 	}
 	var tree bytes.Buffer
-	for _, n := range []string{"comments.jsonl", "edges.jsonl", "facets.jsonl", "meta.json", "properties.jsonl", "things.jsonl"} {
+	for _, n := range []string{"comments.jsonl", "edges.jsonl", "facets.jsonl", "goals.jsonl", "meta.json", "properties.jsonl", "stamps.jsonl", "things.jsonl"} {
 		fmt.Fprintf(&tree, "100644 blob %s\t%s\n", blobs[n], n)
 	}
 	treeSHA, err := runGitInOut(e.cfg.GitDir, tree.Bytes(), "mktree")

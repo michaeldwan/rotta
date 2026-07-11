@@ -9,8 +9,8 @@ Two modes: GC alone, or GC then plan — when a project is forming from vague th
 you want the pile sharp first.
 
 GUARDRAILS — don't slide into planning:
-  - Surfacing, not deciding. If you're typing an `outcome` or `conditions`, or settling a
-    fix, you've crossed into planning — stop.
+  - Surfacing, not deciding. If you're writing a goal's `outcome` or `verification`, or
+    settling a fix, you've crossed into planning — stop.
   - If the human picks a theme to plan, say "this is planning now" and switch to `things
     prime planning`.
 
@@ -18,7 +18,7 @@ THE LENS — read every item by it: what's the objective (the value of the work)
 would you verify it? Can't answer both → removal candidate.
 
 Before filing or merging, check what exists: `things list --filter '{"search":"..."}'` —
-scans title/body/outcome/conditions/comments. Not `list | grep`.
+scans title/body, goals' outcome/verification, and comments. Not `list | grep`.
 
 THREE JOBS:
 
@@ -54,14 +54,16 @@ point at, don't fix A or B.
     verification, angles linked by `relates_to`:
       things new --body '{"title":"THEME: ...","status":"observed","body":"objective ... / verification ..."}'
       things link <umbrella> <angle> --body '{"type":"relates_to"}'
-    Leave its `outcome` empty — filling it is planning. Surface the candidate, don't commit
-    it. Observations may stay observed.
+    Leave it with no declared goal — declaring one is planning. Surface the candidate,
+    don't commit it. Observations may stay observed.
 
 MAKE THE REST TRUSTWORTHY — repair, not removal; survivors get truer.
   - Re-verify each `ready` item against the lens — done ones exit via REMOVE, rotted ones
     get fixed here.
-  - Tighten vague or backfilled outcomes: `things update <id> --body '{"outcome":"..."}'`.
-  - Plan rerouted mid-flight? Re-check its live leaves still cover its outcome — all
+  - Tighten a vague or backfilled goal: `things update <id> --body
+    '{"goals":[{"outcome":"...","verification":"..."}]}'` — redeclaring a goal drops it
+    back to `declared` for re-review.
+  - Plan rerouted mid-flight? Re-check its live leaves still cover its goals — all
     children `done` can still miss the point. If not, file the gap or re-plan.
 
 THE SWEEP — order is where to look, not what to decide:

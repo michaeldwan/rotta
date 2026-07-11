@@ -27,7 +27,9 @@ things list --filter '{"frontier": ["ready"]}'
 
 # Plan a thing so it derives to frontier=ready, then it's reachable by frontier
 # but not by an unrelated frontier value.
-things-id OPEN new --body '{"title":"planned task","status":"planned","outcome":"ship it","conditions":"verified"}'
+things-id OPEN new --body '{"title":"planned task","status":"planned","goals":[{"outcome":"ship it","verification":"verified"}]}'
+things-goal-id GOPEN show $OPEN --fields goals
+things update $OPEN --body '{"goals":[{"id":"'$GOPEN'","stamp":{"verdict":"approved"}}]}'
 things list --filter '{"frontier": ["ready"]}'
 stdout '"planned task"'
 things list --filter '{"frontier": ["blocked"]}'

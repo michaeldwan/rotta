@@ -9,20 +9,19 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-// readyThing creates a planned thing with an outcome — actionable on its own,
-// so it surfaces in ListReady unless excluded.
+// readyThing creates a planned thing with an outcome, and its goal stamped
+// approved — actionable on its own, so it surfaces in ListReady unless
+// excluded.
 func readyThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
 	status := Status("planned")
-	outcome := NewProseLiteral("ship it")
 	thing, err := CreateThing(conn, CreateParams{
-		Title:      title,
-		Status:     status,
-		Outcome:    outcome,
-		Conditions: NewProseLiteral("verified"),
+		Title:  title,
+		Status: status,
+		Goals:  []GoalDeclaration{{Outcome: "ship it", Verification: "verified"}},
 	})
 	require.NoError(t, err)
-	return thing
+	return stampFirstGoalApproved(t, conn, thing)
 }
 
 func thingTitles(things []Thing) []string {

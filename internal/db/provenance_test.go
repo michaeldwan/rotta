@@ -122,8 +122,9 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	// --- ListReady (scanThing + extra column path) ---
 	// Use a standalone ready thing — child is collapsed beneath its parent
 	// under the roots-only rule, so it would not appear here.
-	orphan, err := CreateThing(conn, CreateParams{Title: "orphan", Body: NewProseLiteral("orphan body"), Status: "planned", Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c")})
+	orphan, err := CreateThing(conn, CreateParams{Title: "orphan", Body: NewProseLiteral("orphan body"), Status: "planned", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
 	require.NoError(t, err, "CreateThing orphan")
+	orphan = stampFirstGoalApproved(t, conn, orphan)
 	ready, err := ListReady(conn, ListReadyParams{})
 	require.NoError(t, err, "ListReady")
 	found := false

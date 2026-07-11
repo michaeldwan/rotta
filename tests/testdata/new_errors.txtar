@@ -3,11 +3,11 @@
 stderr '"code":"invalid_json"'
 
 # Unknown top-level key (typo protection): code=validation from raw schema validation.
-! things new --body '{"title": "x", "tags": ["foo"]}'
+! things new --body '{"title":"x","tags":["foo"]}'
 stdout '"code":"validation"'
 stdout 'additional properties.*tags'
 
-! things new --body '{"title": "x", "priorty": "high"}'
+! things new --body '{"title":"x","priorty":"high"}'
 stdout '"code":"validation"'
 stdout 'additional properties.*priorty'
 

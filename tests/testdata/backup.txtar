@@ -19,14 +19,14 @@ exists $WORK/create-store/backups
 env THINGS_ISOLATED_DIR=$WORK/periodic
 things list
 assert-backup-count $WORK/periodic/things.db periodic 0
-things new --body '{"title":"periodic one","outcome":"stored","conditions":"new exits zero"}'
+things new --body '{"title":"periodic one"}'
 assert-backup-count $WORK/periodic/things.db periodic 1
-things new --body '{"title":"periodic two","outcome":"stored","conditions":"new exits zero"}'
+things new --body '{"title":"periodic two"}'
 assert-backup-count $WORK/periodic/things.db periodic 1
 
 # A fresh DB skips periodic creation on the invocation that creates it.
 env THINGS_ISOLATED_DIR=$WORK/fresh
-things new --body '{"title":"fresh","outcome":"stored","conditions":"new exits zero"}'
+things new --body '{"title":"fresh"}'
 assert-backup-count $WORK/fresh/things.db periodic 0
 
 # Periodic backup errors fail DB open when normal DB-opening commands opt in.

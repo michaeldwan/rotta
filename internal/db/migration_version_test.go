@@ -12,7 +12,7 @@ import (
 func migrationTestFS(names ...string) fstest.MapFS {
 	files := fstest.MapFS{}
 	for _, name := range names {
-		files["migrations/"+name] = &fstest.MapFile{Data: []byte(fmt.Sprintf("-- %s\nSELECT 1;\n", name))}
+		files["migrations/"+name] = &fstest.MapFile{Data: fmt.Appendf(nil, "-- %s\nSELECT 1;\n", name)}
 	}
 	return files
 }
@@ -76,5 +76,5 @@ func TestTargetSchemaVersionUsesEmbeddedMigrationFilenameVersions(t *testing.T) 
 	require.NoError(t, err)
 
 	assert.Equal(t, set.targetVersion(), TargetSchemaVersion())
-	assert.Equal(t, 17, TargetSchemaVersion(), "current embedded migrations intentionally target schema version 17")
+	assert.Equal(t, 27, TargetSchemaVersion(), "current embedded migrations intentionally target schema version 27")
 }

@@ -227,11 +227,12 @@ func TestCreateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
 	badPriority := db.CreateParams{Title: "x", Priority: &twoPriority}
 	assert.Error(t, schema.Validate("new", badPriority), "an out-of-bound priority must be rejected")
 
-	undeclaredPlanned := db.CreateParams{Title: "x", Status: db.StatusPlanned}
-	assert.Error(t, schema.Validate("new", undeclaredPlanned), "planned with no outcome/conditions must trip the declaration gate")
-
-	declaredPlanned := db.CreateParams{Title: "x", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("ship it"), Conditions: db.NewProseLiteral("merged")}
-	assert.NoError(t, schema.Validate("new", declaredPlanned), "planned with outcome+conditions must pass")
+	// The declaration requirement (a post-observed status needs a declared goal)
+	// is no longer a schema gate — it counts goal rows in the storage layer — so a
+	// planned payload with no declaration is schema-valid here; its rejection is
+	// exercised in internal/db and tests/testdata.
+	planned := db.CreateParams{Title: "x", Status: db.StatusPlanned}
+	assert.NoError(t, schema.Validate("new", planned), "planned is schema-valid; the goal-count gate lives in storage")
 
 	terminalNoMessage := db.CreateParams{Title: "x", Status: db.StatusDone}
 	assert.Error(t, schema.Validate("new", terminalNoMessage), "done with no message must trip the terminal-message gate")
@@ -258,7 +259,7 @@ func TestUpdateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
 	assert.NoError(t, schema.Validate("update", db.UpdateParams{Status: &status}),
 		"cross-field gates are checked after the patch is overlaid onto the stored row")
 
-	for _, field := range []string{"body", "subtype", "outcome", "conditions"} {
+	for _, field := range []string{"body", "subtype"} {
 		t.Run(field+" null clear", func(t *testing.T) {
 			assert.NoError(t, schema.Validate("update", map[string]any{field: nil}),
 				"published update schema must allow the null-clear fields the CLI accepts")
@@ -305,7 +306,7 @@ func TestOplineLineTypesJSONSchemaAgreeWithRequiredFields(t *testing.T) {
 // edges), and delete isn't schema-validated at all (strictDecode's unknown-key
 // rejection plus a manual required-id check already cover its trivial payload).
 func TestOplineOpTypesJSONSchemaAgreeWithApplyRequiredFields(t *testing.T) {
-	applyValid := func(t *testing.T, v any) bool { return schema.Validate("apply", v) == nil }
+	applyValid := func(_ *testing.T, v any) bool { return schema.Validate("apply", v) == nil }
 
 	// NewOp: op+title required (the create-path gates also apply, covered by
 	// TestCreateParamsJSONSchemaAgreesWithHandValidators).
@@ -321,12 +322,14 @@ func TestOplineOpTypesJSONSchemaAgreeWithApplyRequiredFields(t *testing.T) {
 	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "hello\tworld"}}), "a control character in title must be rejected")
 	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Subtype: "   "}}), "a whitespace-only subtype must be rejected")
 	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Priority: &newBadPriority}}), "an out-of-bound priority must be rejected")
-	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Status: db.StatusPlanned}}), "planned with no outcome/conditions must trip the declaration gate")
+	// planned with no declared goal is schema-valid (the goal-count gate is a
+	// storage-layer check now, not a schema gate).
+	assert.True(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Status: db.StatusPlanned}}), "planned is schema-valid through the apply new-op schema too")
 
 	// UpdateOp: op+id required, unlike the standalone command's optional id.
 	assert.True(t, applyValid(t, opline.UpdateOp{Op: "update", UpdateLine: opline.UpdateLine{ID: "x"}}))
 	assert.False(t, applyValid(t, opline.UpdateOp{Op: "update"}), "missing id must be rejected")
-	for _, field := range []string{"body", "subtype", "outcome", "conditions"} {
+	for _, field := range []string{"body", "subtype"} {
 		assert.True(t, applyValid(t, map[string]any{"op": "update", "id": "x", field: nil}), "apply update must publish the same null-clear schema for %s", field)
 	}
 	assert.False(t, applyValid(t, map[string]any{"op": "update", "id": "x", "title": nil}), "apply update must still reject required-field nulls")

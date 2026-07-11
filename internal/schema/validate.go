@@ -211,30 +211,26 @@ func branchOpConst(branch map[string]any) string {
 
 // mapValidationError translates a jsonschema/v6 error tree into a single
 // thingserr.ValidationError{field, message}. Field is a comma-joined list of
-// every distinct instance location that failed (a dotted path per location,
-// mirroring the former declaration gate's "outcome,conditions" style);
+// every distinct instance location that failed (a dotted path per location).
 // message is the corresponding set of leaf-most ErrorKind LocalizedStrings,
 // joined the same way.
 //
 // Every error jsonschema/v6 returns from Schema.Validate is wrapped in a
 // synthetic root node (ErrorKind kind.Schema, "doesn't validate with $id")
 // whose Causes hold the real complaints; a failing oneOf/allOf branch nests
-// further, and an object with several failing sibling properties (e.g. both
-// outcome and conditions blank under the declaration gate) collects one Cause
-// per property. collectFieldErrors walks this tree: where a level's Causes
-// all share one instance location, they're alternate explanations of the
-// same failure (e.g. oneOf's two branches) — descend into the most specific
+// further, and an object with several failing sibling properties collects one
+// Cause per property. collectFieldErrors walks this tree: where a level's
+// Causes all share one instance location, they're alternate explanations of
+// the same failure (e.g. oneOf's two branches) — descend into the most specific
 // one, exactly as a single-leaf walk would. Where a level's Causes span more
-// than one instance location, they're independent sibling failures (e.g.
-// outcome and conditions both blank) — every location is walked and
-// reported, not just one.
+// than one instance location, they're independent sibling failures — every
+// location is walked and reported, not just one.
 //
 // Where a level has more than one Cause, objValidate built that list by
 // ranging over the instance's decoded JSON object — a Go map, so its
 // iteration order (and thus Causes' order) is randomized per run. Sorting a
 // copy before descending picks the same cause(s) every time for the same
-// input, so field/message stay reproducible instead of flipping between
-// "outcome" and "conditions" from one invocation to the next.
+// input, so field/message stay reproducible.
 func mapValidationError(ve *jsonschema.ValidationError, status string) *thingserr.ValidationError {
 	leaves := collectFieldErrors(ve, status)
 	fields := make([]string, len(leaves))
@@ -307,11 +303,9 @@ func sameLocation(a, b *jsonschema.ValidationError) bool {
 // A "required" failure's InstanceLocation is the object missing the
 // property, not the (nonexistent) property itself — plain InstanceLocation
 // would leave field empty (or pointing at a container) for exactly the
-// cases callers most want named: the declaration and terminal-message gates.
-// kind.Required carries the missing names directly; append them (comma-joined
-// for a multi-field gate, mirroring the former declaration gate's
-// "outcome,conditions" style) so field still names the field(s) that need
-// fixing.
+// cases callers most want named: the terminal-message gate. kind.Required
+// carries the missing names directly; append them (comma-joined for a
+// multi-field requirement) so field still names the field(s) that need fixing.
 func leafField(leaf *jsonschema.ValidationError) string {
 	field := strings.Join(leaf.InstanceLocation, ".")
 	if req, ok := leaf.ErrorKind.(*kind.Required); ok && len(req.Missing) > 0 {
@@ -350,20 +344,18 @@ func leafMessage(leaf *jsonschema.ValidationError, status string) string {
 	return leaf.ErrorKind.LocalizedString(printer)
 }
 
-// gateMessage restores the declaration and terminal-message gates' plain-
-// language errors — formerly validateDeclarationGate and
-// validateTerminalMessage in internal/db/validate.go — in place of the raw
-// jsonschema/v6 text a failing "pattern" or "required" keyword would
+// gateMessage restores the terminal-message gate's plain-language error —
+// formerly validateTerminalMessage in internal/db/validate.go — in place of the
+// raw jsonschema/v6 text a failing "pattern" or "required" keyword would
 // otherwise surface (e.g. `'   ' does not match pattern '\S'` or `missing
-// property 'message'`). Both gates are expressed in the schema as an
-// if/then: a "required" failure means the field was absent from the merged
-// document (the create path, where outcome/conditions/message may be
-// entirely unset), while a "pattern" failure against db.NonBlankPattern means
-// the field was present but blank (the update path, where a stored prose
-// field is always a string, so clearing it to "" trips the pattern instead of
-// "required"). Both need the same message; only the ErrorKind differs. status
-// is the value the row is being moved to — threaded down from the validated
-// instance so the message can name it, matching the old validators' behavior.
+// property 'message'`). The gate is expressed in the schema as an if/then: a
+// "required" failure means message was absent from the merged document, while a
+// "pattern" failure against db.NonBlankPattern means it was present but blank.
+// Both need the same message; only the ErrorKind differs. status is the value
+// the row is being moved to — threaded down from the validated instance so the
+// message can name it. (The declaration requirement — a post-observed status
+// needs a declared goal — is no longer a schema gate; it counts goal rows in the
+// storage layer and surfaces its own error there.)
 func gateMessage(leaf *jsonschema.ValidationError, status string) (string, bool) {
 	field := leafPropertyName(leaf)
 	switch ek := leaf.ErrorKind.(type) {
@@ -371,38 +363,15 @@ func gateMessage(leaf *jsonschema.ValidationError, status string) (string, bool)
 		if ek.Want != db.NonBlankPattern {
 			return "", false
 		}
-		switch field {
-		case "outcome", "conditions":
-			return fmt.Sprintf("must not be blank; required to enter status %q", status), true
-		case "message":
+		if field == "message" {
 			return fmt.Sprintf("must not be blank; required for terminal status %q", status), true
 		}
 	case *kind.Required:
-		switch {
-		case isDeclarationGateMissing(ek.Missing):
-			return fmt.Sprintf("required to enter status %q", status), true
-		case slices.Equal(ek.Missing, []string{"message"}):
+		if slices.Equal(ek.Missing, []string{"message"}) {
 			return fmt.Sprintf("required for terminal status %q", status), true
 		}
 	}
 	return "", false
-}
-
-// isDeclarationGateMissing reports whether missing is the declaration gate's
-// Required.Missing list: outcome, conditions, or both, and never empty. The
-// gate always requires exactly {outcome, conditions}, so a Required failure
-// on it lists a non-empty subset of that pair — distinct from the
-// terminal-message gate's single-field {message}, handled separately above.
-func isDeclarationGateMissing(missing []string) bool {
-	if len(missing) == 0 || len(missing) > 2 {
-		return false
-	}
-	for _, m := range missing {
-		if m != "outcome" && m != "conditions" {
-			return false
-		}
-	}
-	return true
 }
 
 // titleMessage restores validateTitle's plain-language errors for the two
@@ -446,7 +415,7 @@ func subtypeMessage(leaf *jsonschema.ValidationError) (string, bool) {
 
 // leafPropertyName returns the last element of leaf's InstanceLocation — the
 // schema property name a "pattern" or "minLength" keyword failure points at
-// directly, e.g. "title" or "conditions". Unlike leafField, which builds the
+// directly, e.g. "title" or "subtype". Unlike leafField, which builds the
 // client-facing field string (and, for "required" failures, appends the
 // missing property names since InstanceLocation there is the containing
 // object, not the absent property), this is the raw property under test —

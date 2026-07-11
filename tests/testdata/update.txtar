@@ -1,4 +1,4 @@
-things-id A new --body '{"title": "Update me", "body": "Original"}'
+things-id A new --body '{"title":"Update me","body":"Original"}'
 
 # Update title, body unchanged (--fields all to confirm the body carried over).
 things update $A --fields all --body '{"title":"Updated title"}'
@@ -6,7 +6,7 @@ stdout '"title":"Updated title"'
 stdout '"body":"Original"'
 
 # Update status.
-things update $A --body '{"status": "done"}' --message 'shipped'
+things update $A --body '{"status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
 # --- Wire format: --body=@file proves the source-polymorphism wiring ---
@@ -14,11 +14,9 @@ stdout '"status":"done"'
 things update $A --body=@payload.json
 stdout '"title":"from-file"'
 
-# Per-field @file refs update prose fields (--fields all to inspect them).
-things update $A --fields all --body '{"body":{"@file":"body.md"},"outcome":{"@file":"outcome.md"},"conditions":{"@file":"conditions.md"}}'
+# A per-field @file ref updates the body (--fields all to inspect it).
+things update $A --fields all --body '{"body":{"@file":"body.md"}}'
 stdout '"body":"updated body\\nwith two lines\\n"'
-stdout '"outcome":"updated outcome\\n"'
-stdout '"conditions":"updated conditions\\n"'
 
 ! things update $A --body '{"body":{"@file":"missing.md"}}'
 stdout '"code":"validation"'
@@ -37,7 +35,7 @@ stdout '"status":'
 ! stdout '"priority"'
 
 # explicit list narrows to exactly the named paths.
-things update $A --fields id,status --body '{"status":"planned"}'
+things update $A --fields id,status --body '{"status":"planned","goals":[{"outcome":"o","verification":"v"}]}'
 stdout '"id":"'
 stdout '"status":"planned"'
 ! stdout '"title"'

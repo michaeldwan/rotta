@@ -16,12 +16,12 @@ stdout '"priority":0'
 ! stdout '"body"'
 
 # Create a thing with title and body; --fields all surfaces the stored body.
-things new --fields all --body '{"title": "Second task", "body": "Some details"}'
+things new --fields all --body '{"title":"Second task","body":"Some details"}'
 stdout '"title":"Second task"'
 stdout '"body":"Some details"'
 
 # Status is honored on create.
-things new --body '{"title": "Imported done item", "status": "done"}' --message 'historical import'
+things new --body '{"title":"Imported done item","status":"done"}' --message 'historical import'
 stdout '"status":"done"'
 
 # --- Wire format: --body sources ---
@@ -47,12 +47,11 @@ stdout '"title":"a"'
 stdout '"title":"b"'
 stdout '"title":"c"'
 
-# Per-field @file refs are distinct from whole-payload --body=@file (--fields all
-# to inspect the stored prose columns).
-things new --fields all --body '{"title":"field files","status":"planned","body":{"@file":"body.md"},"outcome":{"@file":"outcome.md"},"conditions":{"@file":"conditions.md"}}'
+# A per-field body ref is distinct from whole-payload --body=@file.
+things new --fields all --body '{"title":"field files","status":"planned","body":{"@file":"body.md"},"goals":[{"outcome":"outcome line","verification":"condition line"}]}'
 stdout '"body":"body line 1\\nbody line 2\\n"'
-stdout '"outcome":"outcome line\\n"'
-stdout '"conditions":"condition line\\n"'
+stdout '"outcome":"outcome line"'
+stdout '"verification":"condition line"'
 
 ! things new --body '{"title":"missing field file","body":{"@file":"missing.md"}}'
 stdout '"code":"validation"'

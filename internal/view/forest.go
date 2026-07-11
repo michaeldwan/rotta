@@ -50,10 +50,12 @@ func Forest(conn *sqlite.Conn, scopes []string) ([]*ForestNode, error) {
 	return out, nil
 }
 
-// Subtree composes one root's child_of subtree: it derives each node's
-// frontier from its loaded edges, returning the node with its descendant tree.
-// Forest calls it per root; the CLI tree calls it on its single requested root so
-// the assembly lives in one place.
+// Subtree composes one root's child_of subtree, returning the node with its
+// descendant tree. Each node's frontier is read straight off its db.Thing —
+// db.ListRootThings, db.GetChildren, and db.GetThingByPrefix all attach it in a
+// bulk pass over the things_frontier view, so the walk stays one round-trip per
+// level, never one per node. Forest calls it per root; the CLI tree calls it on
+// its single requested root so the assembly lives in one place.
 //
 // Siblings at every level — and the roots themselves — are sorted by
 // subtree-max actionability (a node ranks by its most actionable descendant, so
@@ -67,15 +69,19 @@ func Forest(conn *sqlite.Conn, scopes []string) ([]*ForestNode, error) {
 // unlimited. The cap gates the db round-trips, not just the output, so a shallow
 // `tree --depth N` doesn't load the whole subtree.
 //
-// root must arrive hydrated (edges attached), as db.ListRootThings,
-// db.GetChildren, and db.GetThingByPrefix all return it — the frontier
-// derivation reads those edges without a per-node round-trip.
+// root must arrive with its frontier attached, as db.ListRootThings,
+// db.GetChildren, and db.GetThingByPrefix all return it — each bulk-populates
+// Frontier/FrontierReasons from the things_frontier view, so the walk reads the
+// value without a per-node round-trip.
 func Subtree(conn *sqlite.Conn, root db.Thing, maxDepth int) (*ForestNode, error) {
 	return subtree(conn, root, 0, maxDepth)
 }
 
 func subtree(conn *sqlite.Conn, t db.Thing, depth, maxDepth int) (*ForestNode, error) {
-	t.Frontier, t.FrontierReasons = db.DeriveFrontierFromEdges(t)
+	// t arrives with Frontier/FrontierReasons and goals already attached —
+	// ListRootThings, GetChildren, and GetThingByPrefix bulk-load them alongside
+	// properties and edges, so every node on this walk is self-describing with no
+	// per-node round-trip.
 	node := &ForestNode{Thing: t}
 	rank := actionabilityRank(t)
 	if maxDepth > 0 && depth >= maxDepth {

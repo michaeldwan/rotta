@@ -186,6 +186,59 @@
   color: color-mix(in srgb, var(--fg) 92%, var(--fg-dim));
 }
 
+/* Goals checklist — replaces the outcome/conditions prose block once a thing
+ * carries goals. One row per goal: a state-colored marker + the outcome as the
+ * headline + a state badge + an optional stale flag, then the verification
+ * text below as subordinate detail (echoes internal/tui/detail.go renderGoals'
+ * marker-then-indent shape). */
+.goal {
+  margin-bottom: var(--sp-3);
+}
+.goal:last-child {
+  margin-bottom: 0;
+}
+
+.goalHeadline {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.goalMarker {
+  font-family: var(--font-mono);
+  flex: 0 0 auto;
+}
+
+.goalOutcome {
+  font-weight: 600;
+}
+
+.goalStateBadge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.goalStale {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--warn);
+  border: 1px solid var(--warn);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.goalVerification {
+  margin-top: var(--sp-1);
+  margin-left: calc(var(--sp-2) + 1ch);
+  color: var(--fg-dim);
+}
+
 /* Edges grouped by relation: a dim relation label over target rows. The rows are
  * buttons, but the visual treatment stays inline with the document. */
 .edgeGroup {

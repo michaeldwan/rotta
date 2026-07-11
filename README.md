@@ -10,15 +10,15 @@ of what's actually pickable, what blocks what, or what "done" means.
 
 `things` is a local-first, queryable task store built for the agent first and the
 human second. The discipline, in one line: **identify the value, define the
-outcome, diff the world to make it happen.** Planning fixes a target —
-the outcome (the end state, the value) and the conditions that test it — and a
-first path to reach it. From there **the target holds still and the path is
-free to reroute** as the work teaches you. You **verify the outcome, not the
-implementation**, so the plan is free to change everything about *how* without
-ever touching *what for*. "What can I pick up right now?" is a real query that
-accounts for blockers and unfinished sub-work. "Done" is a gate, not a checkbox.
-And the whole thing runs on one SQLite database on your machine — no service, no
-account, no cloud.
+outcome, diff the world to make it happen.** Planning fixes a target — one or
+more GOALS, each an outcome (the end state, the value) fused to the verification
+that tests it — and a first path to reach it. From there **the target holds
+still and the path is free to reroute** as the work teaches you. You **verify
+the outcome, not the implementation**, so the plan is free to change everything
+about *how* without ever touching *what for*. "What can I pick up right now?" is
+a real query that accounts for blockers and unfinished sub-work. "Done" is a
+gate, not a checkbox. And the whole thing runs on one SQLite database on your
+machine — no service, no account, no cloud.
 
 ## You drive it with three sentences
 
@@ -28,12 +28,14 @@ the rest with the CLI.
 ### "let's plan it"
 
 You describe what you want. The agent shapes it into a plan — a parent with
-executable leaves, each carrying an outcome and walkable success conditions — and
-files the whole tree in one transaction. Then a *separate* agent reviews the plan
-before you commit: could a cold agent ship every leaf from the repo and the graph
-alone, with none of this planning conversation? If anything load-bearing is still
-stuck in the chat, the plan fails review and gets fixed — so the spec is sound,
-and self-contained, before any code gets written.
+executable leaves, each carrying one or more GOALS (an outcome fused to a
+walkable verification) — and files the whole tree in one transaction. Then a
+*separate* agent reviews the plan before you commit: could a cold agent ship
+every leaf from the repo and the graph alone, with none of this planning
+conversation? If anything load-bearing is still stuck in the chat, the plan
+fails review and gets fixed — so the spec is sound, and self-contained, before
+any code gets written. Once it holds, that reviewer stamps every goal
+`approved`.
 
 ```console
 $ things tree 01ktya2nqm0
@@ -49,18 +51,19 @@ You get a reviewed, executable plan — not a wall of prose you have to babysit.
 ### "do <plan-id>"
 
 The agent runs the loop on its own: pick the next actionable leaf, read its full
-context, do the work, hand the result to fresh eyes for verification, close it,
-repeat. It engages you only when it has to — a blocker outside the plan, an
-ambiguous spec, or a condition only a human can sign off (taste, approval).
+context, do the work, hand the result to fresh eyes who walk each goal and stamp
+it, repeat. It engages you only when it has to — a blocker outside the plan, an
+ambiguous spec, or a goal only a human can sign off (taste, approval).
 
 ```console
 $ things ready 01ktya2nqm0
 {"id":"01ktya2nrb","title":"Schema + migration","frontier":"ready","unblocks":1}
 
 $ things update 01ktya2nrb --body '{"status":"active"}'      # claim it
-# ...does the work, then a separate session walks the conditions...
-$ things update 01ktya2nrb --body '{"status":"done","message":"migration applied; \
-  conditions 1-3 walked against the schema, all pass"}'
+# ...does the work, then a separate session walks the goals...
+$ things update 01ktya2nrb --body '{"goals":[{"id":"01ktya2ns1","stamp":{"verdict":"achieved","note":"migration applied; \
+  ran against the schema, matches"}}]}'
+$ things update 01ktya2nrb --body '{"status":"planned"}'     # release the claim — now reviewable
 ```
 
 `ready` only ever shows work that's genuinely pickable — it hides anything with an
@@ -96,24 +99,25 @@ you holding its hand.
 
 ## The loop runs on a fixed anchor
 
-The route can change every pass; the outcome can't. `plan` sets the outcome and
-must clear review before any leaf runs; the loop picks ready work, does it, and
-verifies **the outcome, not the implementation** — not the steps the route
-happened to take. A failed check or a fresh discovery loops straight back into
-`ready`, which re-derives what's pickable from the graph as it now stands.
+The route can change every pass; the goals can't. `plan` declares every goal and
+must clear review (each goal stamped `approved`) before any leaf runs; the loop
+picks ready work, does it, and verifies **the outcome, not the implementation**
+— not the steps the route happened to take. A failed check or a fresh discovery
+loops straight back into `ready`, which re-derives what's pickable from the
+graph as it now stands.
 
 ```mermaid
 flowchart LR
   PLAN["plan"]
   subgraph route ["the route — re-derived every pass"]
     direction LR
-    RDY["ready"] --> EX["execute"] --> V{"verify<br/>vs outcome"}
+    RDY["ready"] --> EX["execute"] --> V{"verify<br/>vs goals"}
     V -->|"fail / new work"| RDY
   end
   PLAN -->|"review: could a cold agent ship every leaf?"| RDY
-  V -->|"outcome met"| DONE(["done"])
-  OUT{{"outcome — fixed"}}
-  PLAN -. sets .-> OUT
+  V -->|"goals achieved"| REV(["reviewable"])
+  OUT{{"goals — fixed"}}
+  PLAN -. sets & approves .-> OUT
   V -. grades against .-> OUT
 ```
 
@@ -149,7 +153,7 @@ never a concrete model name, so the guidance doesn't rot as models ship:
 | Planning's blind plan review | deep | Comprehension is the work — catching what the planner missed pays for the capable model. |
 | Execution orchestrator (the loop itself) | *(unpinned — runs on your session's model)* | It's judgment and dispatch, not comprehension load, so any driver model works. |
 | A leaf's worker (IMPLEMENT) | standard | The plan already did the comprehension; execution shouldn't need the frontier tier by default. |
-| Fresh-eyes verifier (ACCEPT) | standard | Walking conditions against an artifact is a check, not open-ended reasoning. |
+| Fresh-eyes verifier (ACCEPT) | standard | Walking goals against an artifact is a check, not open-ended reasoning. |
 | Code-review invocation | standard | The one call is coordination — the project's configured review skill makes its own internal model choices. |
 
 These are leanings, not a policy the agent has to satisfy. The orchestrator decides
@@ -174,12 +178,13 @@ own session); see `things prime executing` for your harness's mechanism.
   inherit to its leaves and arrive with `things show <id>`. A new session rebinds
   from a branch and an id — no handoff essay. And mid-flight, an agent narrates
   what it learns by *appending* a comment, never by editing the spec — so context
-  accretes without anyone rewriting (and risking corrupting) the outcome it's
+  accretes without anyone rewriting (and risking corrupting) a goal it's
   working toward.
-- **Work closed without verification.** `done` is a fresh-eyes gate: the
-  conditions get walked against the actual artifact by a separate session, and
-  that walk *is* the close message. It grades the outcome, not the steps the route
-  took. The agent that did the work can't rubber-stamp it.
+- **Work closed without verification.** `reviewable` is a fresh-eyes gate: each
+  goal's verification gets walked against the actual artifact by a separate
+  session, and that walk *is* the stamp's note. It grades the outcome, not the
+  steps the route took. The agent that did the work can't rubber-stamp it — and
+  closing to `done` is still a human call.
 - **Discoveries filed into the void.** Hit a bug mid-task? It's one call to
   capture it as work, linked to what you were doing — not a stray line in a chat
   log nobody reads again.
@@ -349,13 +354,17 @@ See **docs/sync.md** for the merge rules, conflict handling, and the wire format
 ## The model, in one breath
 
 Two nouns. **Work** is the thing to be done — it carries a status (`observed →
-planned → active → submitted → done`), an outcome, conditions, and edges to other
-work. **Comments** are notes: context or a stated decision, captured in one call,
-inheriting down to descendants. That's it. Issues, plans, tasks, and questions
-are all just work wearing a `subtype` label; behavior comes from status and edges,
-never from a type. Planning fixes a target — the outcome and the conditions that
-test it — and a first path; execution is free to reroute the path while the
-target holds still; verification grades the outcome, not the implementation. An agent learns the full model — and the per-activity procedure
+planned → active → submitted → done`), one or more goals, and edges to other
+work. A **goal** fuses an outcome to its verification and moves `declared →
+approved → achieved` via append-only stamps — a verdict nested in that goal's
+entry on `update`/`apply`: `{"goals":[{"id":"<goal-id>","stamp":{"verdict":"..."}}]}`.
+**Comments** are notes: context or a stated decision,
+captured in one call, inheriting down to descendants. That's it. Issues, plans,
+tasks, and questions are all just work wearing a `subtype` label; behavior comes
+from status and edges, never from a type. Planning fixes a target — one or more
+goals, each an outcome and the verification that tests it — and a first path;
+execution is free to reroute the path while the target holds still; verification
+grades the outcome, not the implementation. An agent learns the full model — and the per-activity procedure
 — by running `things prime` and `things prime <topic>` (the topics:
 `planning`, `working`, `executing`, `verifying`, `triage`, `operating`, `start-project`).
 

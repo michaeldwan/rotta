@@ -180,16 +180,34 @@ func TestListThingsSearch(t *testing.T) {
 		assert.Equal(t, "Extension support", things[0].Title)
 	})
 
-	t.Run("matches across outcome and conditions", func(t *testing.T) {
+	t.Run("matches goal outcome and verification without legacy prose", func(t *testing.T) {
 		_, conn := connForTest(t)
-		_, err := CreateThing(conn, CreateParams{Title: "Task", Status: "planned",
-			Outcome: NewProseLiteral("the plugin loads cleanly"), Conditions: NewProseLiteral("no panics"),
+		thing, err := CreateThing(conn, CreateParams{
+			Title: "Task",
+			Goals: []GoalDeclaration{{
+				Outcome:      "the goal-outcome-needle landed",
+				Verification: "the goal-verification-needle passed",
+			}},
 		})
 		require.NoError(t, err)
 
-		things, err := ListThings(conn, ListParams{Search: "plugin"})
-		require.NoError(t, err)
-		require.Len(t, things, 1)
+		for _, search := range []string{"goal-outcome-needle", "goal-verification-needle"} {
+			things, err := ListThings(conn, ListParams{Search: search})
+			require.NoError(t, err)
+			require.Len(t, things, 1)
+			assert.Equal(t, thing.ID, things[0].ID)
+		}
+
+		require.NoError(t, Exec(conn, "UPDATE goals SET deleted_at = 1 WHERE thing_id = ?", thing.ID))
+		for _, search := range []string{
+			"goal-outcome-needle",
+			"goal-verification-needle",
+			"absent-goal-prose",
+		} {
+			things, err := ListThings(conn, ListParams{Search: search})
+			require.NoError(t, err)
+			assert.Empty(t, things)
+		}
 	})
 
 	t.Run("matches a term only present in a comment", func(t *testing.T) {
@@ -273,6 +291,40 @@ func TestListThingsSearch(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, things, 1, "search %q is a no-op", q)
 		}
+	})
+
+	// A multi-term search ORs across terms the way "ORs across whitespace-
+	// separated terms" proves for title hits alone, but here each term lands on a
+	// different searched field (goal prose, a title, a comment) — proving the OR
+	// unions across field types within searchMatchSQL, not just across things
+	// matched on the same field.
+	t.Run("ORs across terms landing on different fields", func(t *testing.T) {
+		_, conn := connForTest(t)
+		goalThing, err := CreateThing(conn, CreateParams{
+			Title: "opaque goal-bearing thing",
+			Goals: []GoalDeclaration{{
+				Outcome:      "the goal-only-needle landed",
+				Verification: "v",
+			}},
+		})
+		require.NoError(t, err)
+		titleThing, err := CreateThing(conn, CreateParams{Title: "title-only-needle thing"})
+		require.NoError(t, err)
+		commentThing, err := CreateThing(conn, CreateParams{Title: "opaque comment-bearing thing"})
+		require.NoError(t, err)
+		addComment(conn, commentThing.ID, "", "mentions comment-only-needle here")
+		unrelated, err := CreateThing(conn, CreateParams{Title: "unrelated"})
+		require.NoError(t, err)
+
+		things, err := ListThings(conn, ListParams{Search: "goal-only-needle title-only-needle comment-only-needle"})
+		require.NoError(t, err)
+		gotIDs := make([]string, len(things))
+		for i, th := range things {
+			gotIDs[i] = th.ID
+		}
+		assert.ElementsMatch(t, []string{goalThing.ID, titleThing.ID, commentThing.ID}, gotIDs,
+			"each term matches a different field, and the OR unions all three without pulling in the unrelated thing")
+		assert.NotContains(t, gotIDs, unrelated.ID)
 	})
 }
 
@@ -504,67 +556,10 @@ func insertProperty(t *testing.T, conn *sqlite.Conn, thingID, key, jsonValue str
 	require.NoErrorf(t, err, "insertProperty(%s, %s)", thingID, key)
 }
 
-func TestCreateThingWithOutcomeAndConditions(t *testing.T) {
-	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{
-		Title:      "x",
-		Outcome:    NewProseLiteral("tests pass"),
-		Conditions: NewProseLiteral("no regressions"),
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "tests pass", created.Outcome)
-	assert.Equal(t, "no regressions", created.Conditions)
-
-	// Round-trips through a fresh read (stored as columns, not properties).
-	got, err := GetThing(conn, created.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "tests pass", got.Outcome)
-	assert.Equal(t, "no regressions", got.Conditions)
-}
-
-func TestCreateThingOmitsEmptyOutcomeConditions(t *testing.T) {
-	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x"})
-	require.NoError(t, err)
-	got, err := GetThing(conn, created.ID)
-	require.NoError(t, err)
-	assert.Empty(t, got.Outcome)
-	assert.Empty(t, got.Conditions)
-}
-
-func TestUpdateThingOutcomeAndConditions(t *testing.T) {
-	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x"})
-	require.NoError(t, err)
-
-	outcome := NewProseLiteral("shipped")
-	conditions := NewProseLiteral("review approved")
-	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Outcome: &outcome, Conditions: &conditions})
-	require.NoError(t, err)
-	assert.Equal(t, "shipped", updated.Outcome)
-	assert.Equal(t, "review approved", updated.Conditions)
-}
-
-func TestUpdateThingClearsOutcomeWithEmptyString(t *testing.T) {
-	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "x", Outcome: NewProseLiteral("set")})
-	require.NoError(t, err)
-
-	empty := NewProseLiteral("")
-	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Outcome: &empty})
-	require.NoError(t, err)
-	assert.Empty(t, updated.Outcome)
-}
-
-// Reserved-property-keys rejection (outcome/conditions live on columns, not
-// the properties bag) is schema-first now (internal/schema.Validate, run by
-// the applier before CreateThing/UpdateThing are reached). The rule is
-// covered by internal/schema tests; tests/testdata exercises the command path.
-
 func TestStatusSubmittedAccepted(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "t", Status: "submitted", Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c")})
+	created, err := CreateThing(conn, CreateParams{Title: "t", Status: "submitted", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
 	require.NoError(t, err)
 	assert.Equal(t, Status("submitted"), created.Status)
 
@@ -580,9 +575,8 @@ func TestStatusFullLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Status("observed"), created.Status)
 
-	// observed → planned needs an outcome and conditions; the rest of the arc
-	// carries them forward.
-	planned := UpdateParams{Status: new(Status("planned")), Outcome: new(NewProseLiteral("ship it")), Conditions: new(NewProseLiteral("verified"))}
+	// observed → planned needs a declared goal.
+	planned := UpdateParams{Status: new(Status("planned")), Goals: &[]GoalDeclaration{{Outcome: "ship it", Verification: "verified"}}}
 	_, _, err = UpdateThing(conn, created.ID, planned)
 	require.NoError(t, err)
 
@@ -605,7 +599,7 @@ func TestStatusTransitionsUnrestricted(t *testing.T) {
 	for _, target := range []Status{"active", "canceled", "observed"} {
 		// Start at submitted (carries a full declaration) so transitions that need
 		// one are satisfied; observed needs none.
-		created, err := CreateThing(conn, CreateParams{Title: "t", Status: "submitted", Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c")})
+		created, err := CreateThing(conn, CreateParams{Title: "t", Status: "submitted", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
 		require.NoError(t, err)
 		p := UpdateParams{Status: new(target)}
 		if isTerminalStatus(target) {
@@ -621,7 +615,7 @@ func TestListThingsFilterBySubmitted(t *testing.T) {
 	_, conn := connForTest(t)
 	observed, err := CreateThing(conn, CreateParams{Title: "o"})
 	require.NoError(t, err)
-	sub, err := CreateThing(conn, CreateParams{Title: "s", Status: "submitted", Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c")})
+	sub, err := CreateThing(conn, CreateParams{Title: "s", Status: "submitted", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
 	require.NoError(t, err)
 
 	got, err := ListThings(conn, ListParams{Status: []Status{"submitted"}})
@@ -642,7 +636,7 @@ func TestListThingsFilterBySubmitted(t *testing.T) {
 // untouched.
 func TestUpdateThingIfStatusGuardHit(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "guard hit", Outcome: NewProseLiteral("land it"), Conditions: NewProseLiteral("verify")})
+	created, err := CreateThing(conn, CreateParams{Title: "guard hit", Goals: []GoalDeclaration{{Outcome: "land it", Verification: "verify"}}})
 	require.NoError(t, err)
 	require.Equal(t, Status("observed"), created.Status)
 
@@ -656,7 +650,7 @@ func TestUpdateThingIfStatusGuardHit(t *testing.T) {
 
 func TestUpdateThingIfStatusGuardMiss(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "guard miss", Outcome: NewProseLiteral("land it")})
+	created, err := CreateThing(conn, CreateParams{Title: "guard miss"})
 	require.NoError(t, err)
 
 	_, _, err = UpdateThing(conn, created.ID, UpdateParams{
@@ -679,7 +673,7 @@ func TestUpdateThingIfStatusGuardMiss(t *testing.T) {
 // The endpoint can produce exactly this input, so pin it.
 func TestUpdateThingIfStatusGuardNoOp(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "no-op", Status: "planned", Outcome: NewProseLiteral("land it"), Conditions: NewProseLiteral("verify")})
+	created, err := CreateThing(conn, CreateParams{Title: "no-op", Status: "planned", Goals: []GoalDeclaration{{Outcome: "land it", Verification: "verify"}}})
 	require.NoError(t, err)
 
 	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{
@@ -722,7 +716,7 @@ func TestUpdateToTerminalRoutesMessageToComment(t *testing.T) {
 // comment carries no transition tag.
 func TestUpdateStatusRoutesMessageToComment(t *testing.T) {
 	_, conn := connForTest(t)
-	thing, err := CreateThing(conn, CreateParams{Title: "t", Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c")})
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
 	require.NoError(t, err)
 
 	// Status flip with a message → one tagged comment.
@@ -777,7 +771,7 @@ func TestCreateTerminalRoutesMessageToComment(t *testing.T) {
 
 	// A non-terminal create carrying a message routes no comment — only a
 	// terminal create has a transition to tag.
-	nonTerm, err := CreateThing(conn, CreateParams{Title: "n", Status: StatusActive, Outcome: NewProseLiteral("o"), Conditions: NewProseLiteral("c"), Message: "stray"})
+	nonTerm, err := CreateThing(conn, CreateParams{Title: "n", Status: StatusActive, Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}, Message: "stray"})
 	require.NoError(t, err)
 	comments, err = GetOwnComments(conn, nonTerm.ID)
 	require.NoError(t, err)
@@ -790,7 +784,7 @@ func TestCreateTerminalRoutesMessageToComment(t *testing.T) {
 func TestUpdateSameStatusWithMessageRoutesComment(t *testing.T) {
 	_, conn := connForTest(t)
 	done := Status("done")
-	thing, err := CreateThing(conn, CreateParams{Title: "t", Outcome: NewProseLiteral("o"), Status: done, Message: "first close"})
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Status: done, Message: "first close"})
 	require.NoError(t, err)
 
 	// Re-assert done with a fresh message.
@@ -892,9 +886,9 @@ func TestQuestionLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Status("observed"), q.Status)
 
-	// Planning the question declares its outcome and conditions; it then advances
-	// to submitted (proposed answer) and done (answered).
-	planned := UpdateParams{Status: new(Status("planned")), Outcome: new(NewProseLiteral("answer recorded")), Conditions: new(NewProseLiteral("answer recorded in a comment"))}
+	// Planning the question declares its goal; it then advances to submitted
+	// (proposed answer) and done (answered).
+	planned := UpdateParams{Status: new(Status("planned")), Goals: &[]GoalDeclaration{{Outcome: "answer recorded", Verification: "answer recorded in a comment"}}}
 	_, _, err = UpdateThing(conn, q.ID, planned)
 	require.NoError(t, err)
 

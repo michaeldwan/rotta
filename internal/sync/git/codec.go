@@ -1,9 +1,10 @@
 // Package git is the v1 sync engine: git transport with JSON Lines wire format.
 //
-// The codec converts between a SQLite DB and six canonical files:
+// The codec converts between a SQLite DB and eight canonical files:
 //
 //	things.jsonl      properties.jsonl      edges.jsonl
-//	comments.jsonl    facets.jsonl          meta.json
+//	comments.jsonl    facets.jsonl          goals.jsonl
+//	stamps.jsonl      meta.json
 //
 // The codec is GENERIC: column order and names come from the live schema
 // (PRAGMA table_info), not hand-maintained lists. Only the handful of columns
@@ -35,6 +36,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -88,7 +90,18 @@ var boolCols = map[string]bool{
 // intCols are INTEGER columns emitted as bare JSON numbers (not quoted strings,
 // the default-path treatment) and imported back as int64. Keyed "table.column".
 var intCols = map[string]bool{
-	"things.priority": true,
+	"things.priority":    true,
+	"goals.position":     true,
+	"stamps.write_order": true,
+}
+
+// blobCols are BLOB columns emitted as lowercase-hex strings and imported back as
+// []byte. Keyed "table.column". The goal/stamp content digests are the staleness
+// keys (migration 025); hex keeps them ASCII-safe on the wire and byte-exact on
+// round-trip.
+var blobCols = map[string]bool{
+	"goals.content_digest": true,
+	"stamps.bound_digest":  true,
 }
 
 // omitEmptyCols are NOT NULL TEXT columns (DEFAULT ”) omitted from the wire
@@ -128,22 +141,25 @@ const (
 type tableSpec struct {
 	name     string
 	conflict conflictPolicy
+	since    int
 }
 
 // syncedTables is the wire order. Each table's columns and PK come from PRAGMA
 // table_info at runtime.
 var syncedTables = []tableSpec{
-	{"things", conflictReplace},
-	{"properties", conflictReplace},
-	{"edges", conflictReplace},
-	{"comments", conflictReplace},
-	{"facets", conflictUpdate},
+	{"things", conflictReplace, 1},
+	{"properties", conflictReplace, 1},
+	{"edges", conflictReplace, 1},
+	{"comments", conflictReplace, 7},
+	{"facets", conflictUpdate, 3},
+	{"goals", conflictReplace, 18},
+	{"stamps", conflictReplace, 19},
 }
 
 // Files is the in-memory result of an export.
 type Files struct {
-	Things, Properties, Edges, Comments, Facets []byte
-	Meta                                        []byte
+	Things, Properties, Edges, Comments, Facets, Goals, Stamps []byte
+	Meta                                                       []byte
 }
 
 func (f *Files) byName(table string) *[]byte {
@@ -158,6 +174,10 @@ func (f *Files) byName(table string) *[]byte {
 		return &f.Comments
 	case "facets":
 		return &f.Facets
+	case "goals":
+		return &f.Goals
+	case "stamps":
+		return &f.Stamps
 	}
 	return nil
 }
@@ -197,6 +217,8 @@ var filteredWhere = map[string]string{
 	"properties": `WHERE "thing_id" IN (SELECT id FROM matched_things)`,
 	"comments":   `WHERE "thing_id" IN (SELECT id FROM matched_things)`,
 	"edges":      `WHERE "source_id" IN (SELECT id FROM matched_things) AND "target_id" IN (SELECT id FROM matched_things)`,
+	"goals":      `WHERE "thing_id" IN (SELECT id FROM matched_things)`,
+	"stamps":     `WHERE "goal_id" IN (SELECT id FROM goals WHERE "thing_id" IN (SELECT id FROM matched_things))`,
 }
 
 // Export reads the DB and produces the wire files, stamping meta.json with
@@ -243,6 +265,9 @@ func Export(ctx context.Context, database *db.DB, opts *ExportOptions) (*Files, 
 
 	var f Files
 	for _, spec := range syncedTables {
+		if version < spec.since {
+			continue
+		}
 		where := ""
 		if filtered {
 			if spec.name == "facets" {
@@ -363,6 +388,12 @@ func encodeRow(buf *bytes.Buffer, table string, cols []columnInfo, stmt *sqlite.
 			if stmt.ColumnType(i) != sqlite.TypeNull {
 				emit(c.Name, []byte(strconv.FormatInt(stmt.ColumnInt64(i), 10)))
 			}
+		case blobCols[key]:
+			if stmt.ColumnType(i) != sqlite.TypeNull {
+				blob := make([]byte, stmt.ColumnLen(i))
+				stmt.ColumnBytes(i, blob)
+				emit(c.Name, jsonString(hex.EncodeToString(blob)))
+			}
 		case omitEmptyCols[key]:
 			if s := stmt.ColumnText(i); s != "" {
 				emit(c.Name, jsonString(s))
@@ -396,8 +427,15 @@ func Import(ctx context.Context, database *db.DB, files *Files) error {
 	}
 	defer database.Put(conn)
 
+	version, err := db.DatabaseSchemaVersion(conn)
+	if err != nil {
+		return err
+	}
 	return db.WithTx(conn, func() error {
 		for _, spec := range syncedTables {
+			if version < spec.since {
+				continue
+			}
 			if err := importTable(conn, *files.byName(spec.name), spec); err != nil {
 				return fmt.Errorf("import %s: %w", spec.name, err)
 			}
@@ -514,6 +552,19 @@ func decodeValue(table string, c columnInfo, raw json.RawMessage) (any, bool, er
 			return nil, false, err
 		}
 		return v, false, nil
+	case blobCols[key]:
+		if string(raw) == "null" {
+			return nil, true, nil
+		}
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return nil, false, err
+		}
+		b, err := hex.DecodeString(s)
+		if err != nil {
+			return nil, false, err
+		}
+		return b, false, nil
 	case timestampCols[c.Name]:
 		if string(raw) == "null" {
 			return nil, true, nil
@@ -544,7 +595,7 @@ func decodeValue(table string, c columnInfo, raw json.RawMessage) (any, bool, er
 	}
 }
 
-// WriteFiles writes the six wire files into dir.
+// WriteFiles writes the eight wire files into dir.
 func (f *Files) WriteFiles(dir string) error {
 	for _, e := range []struct {
 		name string
@@ -555,6 +606,8 @@ func (f *Files) WriteFiles(dir string) error {
 		{"edges.jsonl", f.Edges},
 		{"comments.jsonl", f.Comments},
 		{"facets.jsonl", f.Facets},
+		{"goals.jsonl", f.Goals},
+		{"stamps.jsonl", f.Stamps},
 		{"meta.json", f.Meta},
 	} {
 		if err := os.WriteFile(dir+"/"+e.name, e.data, 0o644); err != nil {

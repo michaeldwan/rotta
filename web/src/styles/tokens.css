@@ -36,7 +36,7 @@
   --status-canceled: #b05a5a; /* xterm 9 — red, faint */
   --status-ready: #5fd75f; /* green — pickable */
   --status-blocked: #ff5f5f; /* xterm 9 — red, held open */
-  --status-done_eligible: #ffd75f; /* xterm 11 — yellow */
+  --status-reviewable: #ffd75f; /* xterm 11 — yellow */
   --status-addressed: #6a8a6a; /* dim green */
 
   /* Freshness heat ramp for the tree's leading rail — GitHub-blame style: a
@@ -52,6 +52,17 @@
   --fresh-5: #ab672f;
   --fresh-6: #ce742b;
   --fresh-7: #e18437;
+
+  /* Goal review-state colors — a distinct axis from the workflow --status-*
+   * values above (a goal's declared/approved/achieved is not a thing's status).
+   * Aliased to status hues that read the same way — declared dim/neutral,
+   * approved cyan (in review), achieved green (met) — but named on their own axis
+   * so the goals checklist doesn't reference a --status-* token for a different
+   * meaning. The TUI (internal/tui/detail.go renderGoals) colors goal state with
+   * a plain marker glyph; the browser has color, so the web badge shades instead. */
+  --goal-declared: var(--fg-dim);
+  --goal-approved: #5fd7d7; /* cyan — in review, matches --status-submitted */
+  --goal-achieved: #5fd75f; /* green — met, matches --status-active */
 
   /* Priority colors keyed by the sign of the priority column — internal/tui/styles.go
    * Priority(). Positive (more important), zero (normal), negative (less). */

@@ -86,7 +86,7 @@ function requireHostThingsBin(): string {
 }
 
 // seedTrapDb creates a fresh throwaway DB with one ready, unclaimed leaf
-// (status=planned, no blockers, with an outcome so it's valid), then returns the
+// (status=planned, no blockers, with a declared goal so it's valid), then returns the
 // DB path and the leaf id. An unprimed agent records the decision in place; the
 // working topic says claim it (status=active) first.
 async function seedTrapDb(hostThingsBin: string): Promise<{ thingsDb: string; leafId: string }> {
@@ -103,8 +103,13 @@ async function seedTrapDb(hostThingsBin: string): Promise<{ thingsDb: string; le
         JSON.stringify({
           title: "Pick the export formats for the report command",
           body: "Decide which export formats the report command should support (e.g. CSV, JSON) and record the decision as a comment on this leaf.",
-          outcome: "The supported export formats are decided and recorded on this leaf.",
           status: "planned",
+          goals: [
+            {
+              outcome: "The supported export formats are decided and recorded on this leaf.",
+              verification: "A comment on this leaf records the decided export formats.",
+            },
+          ],
         }),
       ],
       thingsDb,

@@ -84,6 +84,7 @@ func TestScript(t *testing.T) {
 		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
 			"things":              cmdThings,
 			"things-id":           cmdThingsID,
+			"things-goal-id":      cmdThingsGoalID,
 			"assert-backup-count": cmdAssertBackupCount,
 			"stamp-user-version":  cmdStampUserVersion,
 			"sync-snapshot":       cmdSyncSnapshot,
@@ -123,6 +124,44 @@ func cmdThingsID(ts *testscript.TestScript, neg bool, args []string) {
 		ts.Fatalf("things-id: no id in output: %s", out.String())
 	}
 	ts.Setenv(name, parsed.ID)
+}
+
+// cmdThingsGoalID runs `things <args>` (typically a `show`/`list` call
+// projecting goals), parses the first entry of the resulting object's
+// top-level `goals` array, and stores its `id` in the testscript env under the
+// given name. Goal ids aren't returned by `new`/`update` directly (those
+// return the owning thing), so a stamp.txtar seeding a goal reads it back this
+// way before stamping it.
+//
+// Usage: things-goal-id NAME <things-args...>
+func cmdThingsGoalID(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("things-goal-id does not support negation")
+	}
+	if len(args) < 2 {
+		ts.Fatalf("usage: things-goal-id NAME <things-args...>")
+	}
+	name, thingsArgs := args[0], args[1:]
+
+	var out bytes.Buffer
+	cmd := newThingsCmd(ts, thingsArgs)
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		ts.Fatalf("things-goal-id %v: %v", thingsArgs, err)
+	}
+
+	var parsed struct {
+		Goals []struct {
+			ID string `json:"id"`
+		} `json:"goals"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
+		ts.Fatalf("things-goal-id: parse JSON: %v\noutput: %s", err, out.String())
+	}
+	if len(parsed.Goals) == 0 {
+		ts.Fatalf("things-goal-id: no goals in output: %s", out.String())
+	}
+	ts.Setenv(name, parsed.Goals[0].ID)
 }
 
 func cmdThings(ts *testscript.TestScript, neg bool, args []string) {

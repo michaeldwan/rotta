@@ -7,7 +7,7 @@ import type { Forest, TreeNode, Thing } from "./types.gen";
 // default done/canceled filter (per-node, hiding terminal subtrees at any depth),
 // same N/M-done rollup. Search is the one
 // deliberate divergence — the q lens is a server full-text substring search (the
-// searchIds set, via /api/search over title/body/outcome/conditions/comments),
+// searchIds set, via /api/search over title/body, goals' outcome/verification, and comments),
 // not the TUI's client-side fuzzy title find.
 
 // Terminal statuses the default filter hides (db.TerminalStatuses()).
@@ -48,7 +48,7 @@ export interface FlattenOptions {
   // showAll turns off the default done/canceled filter (TUI's `a` toggle).
   showAll: boolean;
   // searchIds is the full-text search result set (the URL's ?q=, served by
-  // /api/search over title/body/outcome/conditions/comments): a row matches when
+  // /api/search over title/body, goals' outcome/verification, and comments): a row matches when
   // its id is in the set. null is no search constraint (q empty); an empty set
   // matches nothing (a search with no hits, or one still in flight).
   searchIds: ReadonlySet<string> | null;

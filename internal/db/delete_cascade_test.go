@@ -23,6 +23,26 @@ func TestDeleteCascadesOpenDescendantByDefault(t *testing.T) {
 	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM things WHERE id = ?", child.ID), "child tombstoned")
 }
 
+// Goals are homed children: deleting a thing tombstones its own goals, and the
+// cascade over a closing descendant tombstones that descendant's goals too.
+func TestDeleteTombstonesGoals(t *testing.T) {
+	_, conn := connForTest(t)
+	parent := mkThing(t, conn, "parent")
+	child := mkThing(t, conn, "child")
+	link(t, conn, child.ID, parent.ID, EdgeTypeChildOf)
+
+	pg, err := CreateGoal(conn, parent.ID, CreateGoalParams{Outcome: "parent value", Verification: "parent check"})
+	require.NoError(t, err)
+	cg, err := CreateGoal(conn, child.ID, CreateGoalParams{Outcome: "child value", Verification: "child check"})
+	require.NoError(t, err)
+
+	_, _, err = DeleteThing(conn, parent.ID)
+	require.NoError(t, err)
+
+	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM goals WHERE id = ?", pg.ID), "root's own goal tombstoned")
+	assert.True(t, tombstoned(t, conn, "SELECT deleted_at FROM goals WHERE id = ?", cg.ID), "cascaded child's goal tombstoned")
+}
+
 // A default delete tombstones the parent and every eligible descendant — their
 // rows and owned edges — and reports them. A grandchild proves the cascade walks
 // the full closing subtree, not just direct children.

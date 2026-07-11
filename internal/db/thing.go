@@ -29,8 +29,6 @@ type Thing struct {
 	Frontier        Frontier         `json:"frontier,omitempty"`
 	FrontierReasons []FrontierReason `json:"frontier_reasons,omitempty"`
 	Subtype         string           `json:"subtype,omitempty"`
-	Outcome         string           `json:"outcome,omitempty"`
-	Conditions      string           `json:"conditions,omitempty"`
 	Priority        int              `json:"priority"`
 	CreatedAt       string           `json:"created_at"`
 	UpdatedAt       string           `json:"updated_at"`
@@ -53,6 +51,11 @@ type Thing struct {
 	Scopes     []string                   `json:"scopes,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	Edges      *EdgesByDirection          `json:"edges,omitempty"`
+	// Goals are the thing's declared goals with their derived review state, read
+	// from goals_current and ordered by position. Populated by hydrateThing (show,
+	// tree root, mutation results), attachGoalsBulk (list), and view.Subtree (tree
+	// descendants). Empty (and omitted) for a thing with no goals.
+	Goals []Goal `json:"goals,omitempty"`
 }
 
 // FormatIdentity renders a per-write identity as the composite glance string
@@ -76,12 +79,15 @@ func FormatIdentity(actor, host, session string) string {
 }
 
 type CreateParams struct {
-	Title      string     `json:"title"`
-	Body       ProseField `json:"body"`
-	Status     Status     `json:"status,omitempty"`
-	Subtype    string     `json:"subtype,omitempty"`
-	Outcome    ProseField `json:"outcome"`
-	Conditions ProseField `json:"conditions"`
+	Title   string     `json:"title"`
+	Body    ProseField `json:"body"`
+	Status  Status     `json:"status,omitempty"`
+	Subtype string     `json:"subtype,omitempty"`
+	// Goals are the thing's declared goals, authored in this create. A thing
+	// entering a declaration-requiring status (planned/active/submitted) needs at
+	// least one. Goals author in payload order (or by explicit
+	// position; see orderGoalDeclarations) at contiguous positions 1..N.
+	Goals []GoalDeclaration `json:"goals,omitempty"`
 	// Priority is a bounded signed integer {-1,0,1}: 1 = more important, 0 =
 	// normal, -1 = less. nil leaves the column at its DEFAULT 0; a supplied value
 	// is validated to the bound schema-first (constrainPriority in
@@ -103,7 +109,7 @@ type CreateParams struct {
 // JSONSchemaExtend applies the property-level constraints reflection alone
 // can't express (ApplyCreateConstraints) and the two create-path gates
 // (CreatePathGates): title is the only required field — status and
-// outcome/conditions default or are conditionally required via the gate, not
+// goals are conditionally required through the storage gate, not
 // unconditionally.
 func (CreateParams) JSONSchemaExtend(s *jsonschema.Schema) {
 	ApplyCreateConstraints(s)
@@ -121,12 +127,17 @@ type UpdateParams struct {
 	// the compiled schema, and null satisfies none of these fields' schemas
 	// (a string pattern, an enum, or the prose oneOf), so an unset field would
 	// wrongly fail validation.
-	Title      *string     `json:"title,omitempty"`
-	Body       *ProseField `json:"body,omitempty"`
-	Status     *Status     `json:"status,omitempty"`
-	Subtype    *string     `json:"subtype,omitempty"`
-	Outcome    *ProseField `json:"outcome,omitempty"`
-	Conditions *ProseField `json:"conditions,omitempty"`
+	Title   *string     `json:"title,omitempty"`
+	Body    *ProseField `json:"body,omitempty"`
+	Status  *Status     `json:"status,omitempty"`
+	Subtype *string     `json:"subtype,omitempty"`
+	// Goals, when non-nil, is a merge payload reconciled entry-by-entry into the
+	// thing's live goals (ReconcileGoals): match by id to edit/remove/stamp,
+	// no id to append. Goals it doesn't name keep their identity, rank, stamps,
+	// and approval — omission never deletes. A nil slice leaves goals untouched;
+	// an empty array is a no-op. A pointer so absent (leave) stays distinct from
+	// `[]` (an explicit, if empty, merge) through decode and the schema re-marshal.
+	Goals *[]GoalDeclaration `json:"goals,omitempty"`
 	// Priority is a pointer so callers can distinguish "leave unchanged" (nil)
 	// from "set" — a supplied value is validated to {-1,0,1} schema-first
 	// (constrainPriority in internal/db/schema_extend.go).
@@ -175,8 +186,8 @@ type ListParams struct {
 	Scope []string `json:"-"`
 	// Search is a query parsed from the filter JSON in the CLI (like Scope).
 	// Split on whitespace; a thing matches when ANY term is a case-insensitive
-	// substring of its title/body/outcome/conditions or any non-deleted
-	// comment's title/body. ID-looking terms of at least IDSearchPrefixMin chars
+	// substring of its title/body, a goal's outcome/verification, or any
+	// non-deleted comment's title/body. ID-looking terms of at least IDSearchPrefixMin chars
 	// also match thing IDs by prefix only. Empty means no search predicate.
 	Search string `json:"-"`
 }
@@ -225,11 +236,11 @@ func inClause[T any](col string, vals []T) (string, []any) {
 	return col + " IN (" + ph[:len(ph)-2] + ")", args
 }
 
-const thingColumns = "id, title, body, status, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session, scopes"
+const thingColumns = "id, title, body, status, subtype, created_at, updated_at, updated_by, priority, created_by, created_host, updated_host, created_session, updated_session, scopes"
 
 // thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
 // things as `t`. Keep in lockstep with thingColumns and scanThing.
-const thingColumnsT = "t.id, t.title, t.body, t.status, t.subtype, t.created_at, t.updated_at, t.updated_by, t.outcome, t.conditions, t.priority, t.created_by, t.created_host, t.updated_host, t.created_session, t.updated_session, t.scopes"
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.subtype, t.created_at, t.updated_at, t.updated_by, t.priority, t.created_by, t.created_host, t.updated_host, t.created_session, t.updated_session, t.scopes"
 
 // ColumnKeys returns the names of the things columns, derived from thingColumns
 // so it can't drift. A properties-bag key matching one of these would silently
@@ -242,31 +253,21 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 	if stmt.ColumnType(4) != sqlite.TypeNull {
 		subtype = stmt.ColumnText(4)
 	}
-	outcome := ""
-	if stmt.ColumnType(8) != sqlite.TypeNull {
-		outcome = stmt.ColumnText(8)
-	}
-	conditions := ""
-	if stmt.ColumnType(9) != sqlite.TypeNull {
-		conditions = stmt.ColumnText(9)
-	}
 	t := Thing{
 		ID:             stmt.ColumnText(0),
 		Title:          stmt.ColumnText(1),
 		Body:           stmt.ColumnText(2),
 		Status:         Status(stmt.ColumnText(3)),
 		Subtype:        subtype,
-		Outcome:        outcome,
-		Conditions:     conditions,
-		Priority:       int(stmt.ColumnInt64(10)),
+		Priority:       int(stmt.ColumnInt64(8)),
 		CreatedAt:      FormatMS(stmt.ColumnInt64(5)),
 		UpdatedAt:      FormatMS(stmt.ColumnInt64(6)),
 		UpdatedBy:      stmt.ColumnText(7),
-		CreatedBy:      stmt.ColumnText(11),
-		CreatedHost:    stmt.ColumnText(12),
-		UpdatedHost:    stmt.ColumnText(13),
-		CreatedSession: stmt.ColumnText(14),
-		UpdatedSession: stmt.ColumnText(15),
+		CreatedBy:      stmt.ColumnText(9),
+		CreatedHost:    stmt.ColumnText(10),
+		UpdatedHost:    stmt.ColumnText(11),
+		CreatedSession: stmt.ColumnText(12),
+		UpdatedSession: stmt.ColumnText(13),
 	}
 	t.CreatedIdentity = FormatIdentity(t.CreatedBy, t.CreatedHost, t.CreatedSession)
 	t.UpdatedIdentity = FormatIdentity(t.UpdatedBy, t.UpdatedHost, t.UpdatedSession)
@@ -278,7 +279,7 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 	// degrading to nil would drop the thing out of every scope filter, so fail
 	// loudly instead — scanThing has no error return, and a corrupt column is
 	// not recoverable here.
-	if raw := stmt.ColumnText(16); raw != "" {
+	if raw := stmt.ColumnText(14); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &t.Scopes); err != nil {
 			panic(fmt.Sprintf("scanThing: malformed things.scopes for %s: %v", t.ID, err))
 		}
@@ -320,8 +321,10 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 
 // createThing is the shared insert worker. Schema validation owns enum
 // membership, required fields, priority range, reserved-property keys, and the
-// declaration/terminal-message gates. Storage keeps the title control-character
-// scan, subtype validation, and the prose-resolved-by-storage-time invariant.
+// terminal-message gate. Storage keeps the checks that need runtime state or
+// Go-only values: the declaration gate (which counts goal rows), the title
+// control-character scan, subtype validation, and the prose-resolved-by-storage-time
+// invariant.
 func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if err := validateTitle(p.Title); err != nil {
 		return Thing{}, err
@@ -335,8 +338,14 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if status == "" {
 		status = StatusObserved
 	}
-	if err := requireResolved(p.Body, p.Outcome, p.Conditions); err != nil {
+	if err := requireResolved(p.Body); err != nil {
 		return Thing{}, err
+	}
+	// Declaration gate: entering a post-observed status needs at least one
+	// declared goal. On create the thing has no prior goals, so the authored set
+	// is the whole count.
+	if StatusRequiresDeclaration(status) && len(p.Goals) == 0 {
+		return Thing{}, goalDeclarationError(status)
 	}
 
 	// Normalize the caller-supplied scopes onto the column: already-typed
@@ -374,8 +383,6 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	thing.UpdatedIdentity = thing.CreatedIdentity
 
 	thing.Subtype = p.Subtype
-	thing.Outcome = p.Outcome.Literal()
-	thing.Conditions = p.Conditions.Literal()
 	// priority stores the column DEFAULT (0) when unspecified; reflect that on the
 	// returned thing so it matches what a subsequent read scans back.
 	priority := 0
@@ -388,23 +395,17 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if p.Subtype != "" {
 		subtypeArg = p.Subtype
 	}
-	// outcome / conditions store NULL when empty, keeping absence honest and
-	// distinguishable from a deliberately-empty string (mirrors subtype).
-	var outcomeArg, conditionsArg any
-	if p.Outcome.Literal() != "" {
-		outcomeArg = p.Outcome.Literal()
-	}
-	if p.Conditions.Literal() != "" {
-		conditionsArg = p.Conditions.Literal()
-	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, subtype, created_at, updated_at, updated_by, outcome, conditions, priority, created_by, created_host, updated_host, created_session, updated_session, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, subtypeArg, nowMs, nowMs, actor, outcomeArg, conditionsArg, priority, actor, host, host, session, session, string(scopesJSON),
+			"INSERT INTO things (id, title, body, status, subtype, created_at, updated_at, updated_by, priority, created_by, created_host, updated_host, created_session, updated_session, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, subtypeArg, nowMs, nowMs, actor, priority, actor, host, host, session, session, string(scopesJSON),
 		); err != nil {
 			return err
 		}
 		if err := SetProperties(conn, thing.ID, p.Properties); err != nil {
+			return err
+		}
+		if err := AuthorGoals(conn, thing.ID, p.Goals); err != nil {
 			return err
 		}
 		// Route a terminal-create's required message to a tagged comment, mirroring
@@ -439,12 +440,25 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		}
 		thing.Properties[k] = v
 	}
-	// Derive frontier onto the returned row so the mutation confirmation
-	// carries frontier uniformly with update (which gets it via
-	// GetThing → hydrateThing). A freshly created thing has no incoming edges, so
-	// the empty-edge derivation reduces to: actionable → ready, otherwise mirror
-	// the status.
-	thing.Frontier, thing.FrontierReasons = DeriveFrontierFromEdges(thing)
+	// Reflect the authored goals (with derived state) onto the confirmation, so a
+	// create echoes goals the same way GetThing → hydrateThing does on read.
+	// Loaded before frontier derivation below, which reads thing.Goals to gate
+	// readiness on goal approval.
+	goals, err := GetGoals(conn, thing.ID)
+	if err != nil {
+		return Thing{}, err
+	}
+	thing.Goals = goals
+	// Read frontier onto the returned row so the mutation confirmation carries it
+	// uniformly with update (which gets it via GetThing → hydrateThing). A freshly
+	// created thing has no incoming edges, so the view reduces to: actionable with
+	// all goals approved → ready, otherwise mirror the status (a freshly created
+	// planned thing has only just-declared goals, so it reads blocked, not ready).
+	frontier, reasons, err := frontierForThing(conn, thing.ID)
+	if err != nil {
+		return Thing{}, err
+	}
+	thing.Frontier, thing.FrontierReasons = frontier, reasons
 	return thing, nil
 }
 
@@ -471,15 +485,16 @@ func GetThing(conn *sqlite.Conn, thingID string) (Thing, error) {
 
 // searchMatchSQL renders one term's predicate for the free-text search filter: a
 // case-insensitive substring match (instr(lower(col), lower(?)) > 0) against a
-// thing's own prose and its non-deleted comments. tbl is the things table/view
-// alias (e.g. "things_live"). It emits 6 positional placeholders in this order —
-// title, body, outcome, conditions, comment-title, comment-body — so the caller
-// must append the term 6 times, once per placeholder. Mirrors scopeMatchSQL.
+// thing's own prose, its live goals, and its non-deleted comments. tbl is the
+// things table/view alias (e.g. "things_live"). It emits 6 positional
+// placeholders in this order — title, body, goal-outcome, goal-verification,
+// comment-title, comment-body — so the caller must append the term 6 times, once
+// per placeholder. Mirrors scopeMatchSQL.
 func searchMatchSQL(tbl string) string {
 	return "instr(lower(" + tbl + ".title), lower(?)) > 0" +
 		" OR instr(lower(" + tbl + ".body), lower(?)) > 0" +
-		" OR instr(lower(" + tbl + ".outcome), lower(?)) > 0" +
-		" OR instr(lower(" + tbl + ".conditions), lower(?)) > 0" +
+		" OR EXISTS (SELECT 1 FROM goals_current g WHERE g.thing_id = " + tbl + ".id" +
+		" AND (instr(lower(g.outcome), lower(?)) > 0 OR instr(lower(g.verification), lower(?)) > 0))" +
 		" OR EXISTS (SELECT 1 FROM comments c WHERE c.thing_id = " + tbl + ".id" +
 		" AND c.deleted_at IS NULL" +
 		" AND (instr(lower(c.title), lower(?)) > 0 OR instr(lower(c.body), lower(?)) > 0))"
@@ -605,8 +620,8 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	}
 	if len(searchTerms) > 0 {
 		// OR across terms (recall over precision): a thing matches if any term
-		// is an ASCII case-insensitive substring of its own prose or any
-		// non-deleted comment's prose. ID-looking terms also match thing IDs by
+		// is an ASCII case-insensitive substring of its own prose, a live goal,
+		// or any non-deleted comment's prose. ID-looking terms also match thing IDs by
 		// prefix only. The whole block ANDs with the rest of the filter.
 		// searchMatchSQL owns the per-term predicate and positional args.
 		q.WriteString(" AND (")
@@ -641,6 +656,9 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		return nil, fmt.Errorf("list things: %w", err)
 	}
 	if err := attachPropertiesBulk(conn, things); err != nil {
+		return nil, err
+	}
+	if err := attachGoalsBulk(conn, things); err != nil {
 		return nil, err
 	}
 	if err := attachFrontierBulk(conn, things); err != nil {
@@ -700,7 +718,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, ClosureOutcome, error) {
 	thingID := before.ID
 	var outcome ClosureOutcome
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Subtype == nil && p.Outcome == nil && p.Conditions == nil && p.Priority == nil && p.Properties == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Subtype == nil && p.Priority == nil && p.Properties == nil && p.Goals == nil {
 		return Thing{}, outcome, &EmptyUpdateError{}
 	}
 
@@ -713,7 +731,7 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		}
 	}
 
-	for _, f := range []*ProseField{p.Body, p.Outcome, p.Conditions} {
+	for _, f := range []*ProseField{p.Body} {
 		if f == nil {
 			continue
 		}
@@ -725,6 +743,9 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	actor := provenance.CurrentActor()
 	host := provenance.CurrentHost()
 	session := provenance.CurrentSession()
+	// One clock for the whole update: the thing row, any goal reconciliation, and
+	// the routed comments all stamp the same nowMs.
+	nowMs := time.Now().UnixMilli()
 	// IfStatus guard (see UpdateParams.IfStatus). Guarding on the status value
 	// here — not updated_at or data_version — gives disjoint-field semantics: a
 	// concurrent edit to an unrelated field doesn't trip it.
@@ -742,6 +763,34 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	resultStatus := before.Status
 	if p.Status != nil {
 		resultStatus = *p.Status
+	}
+
+	// Reconcile the goals payload BEFORE the declaration gate so the gate counts
+	// the resulting live goals, not the patch's entry count — a merge entry may
+	// edit or stamp a goal (count unchanged), append one, or remove one, so
+	// len(*p.Goals) is not the resulting total. A nil slice leaves goals
+	// untouched; an empty array is a no-op (omission never deletes). This is one
+	// transaction, so a later gate/guard failure rolls the reconciliation back.
+	if p.Goals != nil {
+		if err := ReconcileGoals(conn, thingID, *p.Goals, nowMs, actor); err != nil {
+			return Thing{}, outcome, err
+		}
+	}
+
+	// Declaration gate: a thing in a post-observed status needs at least one
+	// declared goal. It fires only when this patch sets the status (a move or a
+	// reassertion) or changes the goal set — not on an unrelated edit (priority,
+	// body, …) to an
+	// already-planned row, so a legacy/synced goalless row isn't retroactively
+	// blocked on every touch. The count is the live goals AFTER reconciliation.
+	if StatusRequiresDeclaration(resultStatus) && (p.Status != nil || p.Goals != nil) {
+		n, err := CountLiveGoals(conn, thingID)
+		if err != nil {
+			return Thing{}, outcome, err
+		}
+		if n == 0 {
+			return Thing{}, outcome, goalDeclarationError(resultStatus)
+		}
 	}
 
 	// Parent-closure guard: a terminal transition accounts for the target's
@@ -765,7 +814,6 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		}
 	}
 
-	nowMs := time.Now().UnixMilli()
 	var sets []string
 	var args []any
 	if p.Title != nil {
@@ -788,22 +836,6 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 			args = append(args, *p.Subtype)
 		}
 	}
-	if p.Outcome != nil {
-		sets = append(sets, "outcome = ?")
-		if p.Outcome.Literal() == "" {
-			args = append(args, nil)
-		} else {
-			args = append(args, p.Outcome.Literal())
-		}
-	}
-	if p.Conditions != nil {
-		sets = append(sets, "conditions = ?")
-		if p.Conditions.Literal() == "" {
-			args = append(args, nil)
-		} else {
-			args = append(args, p.Conditions.Literal())
-		}
-	}
 	if p.Priority != nil {
 		sets = append(sets, "priority = ?")
 		args = append(args, *p.Priority)
@@ -819,6 +851,8 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	if err := SetProperties(conn, thingID, p.Properties); err != nil {
 		return Thing{}, outcome, err
 	}
+	// Goals were already reconciled above (before the declaration gate), so the
+	// gate could count the resulting set.
 	// Route a status update's message to a comment homed on the thing, tagged
 	// with the from→to it accompanied — the close narration now lands on the
 	// read surface (`things show`) instead of changes.message. The trigger is a
@@ -935,15 +969,13 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, erro
 		cascadeTargets := closure.EligibleDescendants
 		outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
 
-		// Capture the still-live edges up front, before anything is tombstoned, so
-		// the returned pre-deletion snapshot can carry frontier uniformly
-		// with new/update. GetEdges joins things_live on both endpoints, so it must
-		// run while the row is still live — after the tombstone UPDATE below the
-		// join would drop every incident edge. Loaded onto a throwaway probe so the
-		// snapshot's edges field stays unpopulated (delete echoes columns, not the
-		// edge graph).
-		probe := Thing{ID: thingID}
-		if err := loadEdges(conn, &probe); err != nil {
+		// Read the pre-deletion frontier up front, before anything is tombstoned, so
+		// the returned snapshot carries it uniformly with new/update. The
+		// things_frontier view joins things_live/edges_live, so it must run while the
+		// row and its edges are still live — after the tombstone UPDATE below it
+		// would derive from a severed graph.
+		snapFrontier, snapReasons, err := frontierForThing(conn, thingID)
+		if err != nil {
 			return err
 		}
 
@@ -973,13 +1005,13 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, erro
 		if err := loadProperties(conn, &thing); err != nil {
 			return err
 		}
-
-		// Derive the pre-deletion frontier from the edges captured above
-		// (status/outcome come from the just-scanned row), matching how
-		// update → hydrateThing populates it.
-		snap := thing
-		snap.Edges = probe.Edges
-		thing.Frontier, thing.FrontierReasons = DeriveFrontierFromEdges(snap)
+		// Load goals onto the pre-deletion snapshot so it echoes them the way
+		// hydrateThing does on read (the frontier itself was already read from the
+		// view above, before any tombstone).
+		if err := loadGoals(conn, &thing); err != nil {
+			return err
+		}
+		thing.Frontier, thing.FrontierReasons = snapFrontier, snapReasons
 
 		// Tombstone the root's owned rows (properties, comments, incident edges).
 		// The root's incident-edge tombstone also removes each preserved boundary
@@ -1028,6 +1060,14 @@ func tombstoneOwnedRows(conn *sqlite.Conn, thingID string, nowMs int64, actor st
 		nowMs, nowMs, actor, thingID); err != nil {
 		return fmt.Errorf("tombstone comments: %w", err)
 	}
+	// Goals are homed children like comments; the goals table carries deleted_at
+	// and updated_by but no deleted_by, so the actor rides only on updated_by.
+	if err := Exec(conn,
+		`UPDATE goals SET deleted_at = ?, updated_at = ?, updated_by = ?
+		 WHERE thing_id = ? AND deleted_at IS NULL`,
+		nowMs, nowMs, actor, thingID); err != nil {
+		return fmt.Errorf("tombstone goals: %w", err)
+	}
 	if err := Exec(conn,
 		`UPDATE edges SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
 		 WHERE (source_id = ? OR target_id = ?) AND deleted_at IS NULL`,
@@ -1060,7 +1100,14 @@ func hydrateThing(conn *sqlite.Conn, thing Thing) (Thing, error) {
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
-	thing.Frontier, thing.FrontierReasons = DeriveFrontierFromEdges(thing)
+	if err := loadGoals(conn, &thing); err != nil {
+		return Thing{}, err
+	}
+	frontier, reasons, err := frontierForThing(conn, thing.ID)
+	if err != nil {
+		return Thing{}, err
+	}
+	thing.Frontier, thing.FrontierReasons = frontier, reasons
 	return thing, nil
 }
 
@@ -1081,6 +1128,15 @@ func loadProperties(conn *sqlite.Conn, t *Thing) error {
 	if len(props) > 0 {
 		t.Properties = props
 	}
+	return nil
+}
+
+func loadGoals(conn *sqlite.Conn, t *Thing) error {
+	goals, err := GetGoals(conn, t.ID)
+	if err != nil {
+		return err
+	}
+	t.Goals = goals
 	return nil
 }
 
@@ -1124,6 +1180,26 @@ func attachPropertiesBulk(conn *sqlite.Conn, things []Thing) error {
 			t.Properties = map[string]json.RawMessage{}
 		}
 		t.Properties[stmt.ColumnText(1)] = json.RawMessage(stmt.ColumnText(2))
+		return nil
+	}, args...)
+}
+
+// attachGoalsBulk loads goals (with derived state, from goals_current) for many
+// things in a single query, ordered by position so each thing's Goals slice
+// arrives sorted. Mirrors attachPropertiesBulk; scanGoalCurrent shares the
+// projection with the per-thing GetGoals read path (thing_id is column 1).
+func attachGoalsBulk(conn *sqlite.Conn, things []Thing) error {
+	if len(things) == 0 {
+		return nil
+	}
+	byID, placeholders, args := bulkKeys(things, 1)
+	q := "SELECT " + goalsCurrentColumns + " FROM goals_current WHERE thing_id IN (" +
+		strings.Join(placeholders, ", ") + ") ORDER BY thing_id, position, id"
+	return Query(conn, q, func(stmt *sqlite.Stmt) error {
+		g := scanGoalCurrent(stmt)
+		if t := byID[g.ThingID]; t != nil {
+			t.Goals = append(t.Goals, g)
+		}
 		return nil
 	}, args...)
 }

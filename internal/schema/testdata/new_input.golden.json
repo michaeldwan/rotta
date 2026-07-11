@@ -8,74 +8,6 @@
         "properties": {
           "status": {
             "enum": [
-              "planned",
-              "active",
-              "submitted"
-            ]
-          }
-        },
-        "required": [
-          "status"
-        ]
-      },
-      "then": {
-        "properties": {
-          "conditions": {
-            "oneOf": [
-              {
-                "pattern": "\\S",
-                "type": "string"
-              },
-              {
-                "additionalProperties": false,
-                "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
-                "properties": {
-                  "@file": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "@file"
-                ],
-                "type": "object"
-              }
-            ]
-          },
-          "outcome": {
-            "oneOf": [
-              {
-                "pattern": "\\S",
-                "type": "string"
-              },
-              {
-                "additionalProperties": false,
-                "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
-                "properties": {
-                  "@file": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "@file"
-                ],
-                "type": "object"
-              }
-            ]
-          }
-        },
-        "required": [
-          "outcome",
-          "conditions"
-        ]
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "status": {
-            "enum": [
               "done",
               "canceled"
             ]
@@ -121,50 +53,74 @@
         }
       ]
     },
-    "conditions": {
-      "oneOf": [
-        {
-          "type": "string"
-        },
-        {
-          "additionalProperties": false,
-          "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
-          "properties": {
-            "@file": {
-              "minLength": 1,
-              "type": "string"
-            }
-          },
+    "goals": {
+      "description": "Goals declared on this thing (outcome fused to verification, 1:1). A thing entering a declaration-requiring status (planned/active/submitted) needs at least one. Each entry authors a fresh goal — id/stamp/remove are merge-only and rejected here. Goals land in payload order unless position is set.",
+      "items": {
+        "additionalProperties": false,
+        "else": {
           "required": [
-            "@file"
-          ],
-          "type": "object"
-        }
-      ]
+            "outcome",
+            "verification"
+          ]
+        },
+        "if": {
+          "required": [
+            "id"
+          ]
+        },
+        "properties": {
+          "id": {
+            "description": "Merge-only (update/apply): names a live goal to edit, remove, or stamp. Rejected on create — new authors fresh goals.",
+            "type": "string"
+          },
+          "outcome": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "position": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "remove": {
+            "description": "Merge-only (update/apply): tombstone the matched goal (id required). Rejected on create.",
+            "type": "boolean"
+          },
+          "stamp": {
+            "additionalProperties": false,
+            "description": "Merge-only (update/apply): record a verdict on the matched goal, inserted after any field edit. Rejected on create.",
+            "properties": {
+              "note": {
+                "description": "Free text explaining the verdict — what was checked, what's missing on a rejected/unmet.",
+                "type": "string"
+              },
+              "verdict": {
+                "description": "The reviewer's call on the matched goal. Always inserted, never updated — an append-only history row, distinct from a field edit's last-write-wins.",
+                "enum": [
+                  "approved",
+                  "rejected",
+                  "achieved",
+                  "unmet"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "verdict"
+            ],
+            "type": "object"
+          },
+          "verification": {
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "then": true,
+        "type": "object"
+      },
+      "type": "array"
     },
     "message": {
       "type": "string"
-    },
-    "outcome": {
-      "oneOf": [
-        {
-          "type": "string"
-        },
-        {
-          "additionalProperties": false,
-          "description": "Read this field's raw contents from the named file, relative to the current working directory. Distinct from --body @file, which reads the whole payload.",
-          "properties": {
-            "@file": {
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          "required": [
-            "@file"
-          ],
-          "type": "object"
-        }
-      ]
     },
     "priority": {
       "enum": [
@@ -179,13 +135,11 @@
       "description": "Free-form property bag. Keys that name a column (title, status, priority, …) are reserved as top-level fields and rejected here.",
       "properties": {
         "body": false,
-        "conditions": false,
         "created_at": false,
         "created_by": false,
         "created_host": false,
         "created_session": false,
         "id": false,
-        "outcome": false,
         "priority": false,
         "scopes": false,
         "status": false,

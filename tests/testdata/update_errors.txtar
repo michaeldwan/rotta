@@ -9,7 +9,7 @@ stdout '"code":"empty_update"'
 stdout '"code":"not_found"'
 
 # Unknown top-level key: code=validation from raw schema validation.
-! things update $A --body '{"tags": ["foo"]}'
+! things update $A --body '{"tags":["foo"]}'
 stdout '"code":"validation"'
 stdout 'additional properties.*tags'
 

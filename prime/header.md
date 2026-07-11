@@ -24,8 +24,9 @@ Input on mutations (new, comment, update, link, unlink, apply) — choose a --bo
     {"title": "...", "body": "...\\nmulti-line is fine"}
     JSON
   Per-field file refs are separate from the whole-payload --body @file source:
-  prose fields (body/outcome/conditions on new, update, and apply new/update ops;
-  body on comment) may be {"@file":"path"} to store that file's raw contents.
+  prose fields (body on new, update, and apply new/update ops; body on comment)
+  may be {"@file":"path"} to store that file's raw contents. Goal outcome/verification
+  are literal strings only — no {"@file":...} sentinel support yet.
 
 JSON Lines (JSONL) wire format (new, comment, update, link, unlink):
   - stdin and stdout are JSON Lines — one JSON object per line, no top-level arrays.
@@ -52,7 +53,7 @@ things apply — one transaction, the one-call "plan + children + edges" form:
   - All-or-nothing: a failing op rolls back the whole batch, exits non-zero, and
     names it. Output is JSON Lines aligned 1:1 with input (real ids substituted).
       things apply --body '{"op":"new","ref":"$p","title":"plan","subtype":"plan"}
-      {"op":"new","ref":"$c","title":"step 1","status":"planned","outcome":"done when X"}
+      {"op":"new","ref":"$c","title":"step 1","status":"planned","goals":[{"outcome":"X is true","verification":"run Y and see Z"}]}
       {"op":"link","source":"$c","target":"$p","type":"child_of"}'
 
 THE MODEL — two nouns; behavior comes from status and edges, never from a type tag.
@@ -65,7 +66,7 @@ THE MODEL — two nouns; behavior comes from status and edges, never from a type
             content; it lives in a standalone comments table with a single,
             mandatory home (the id, stored as thing_id; a comment's scope is its
             owning thing's), takes no
-            status/outcome/subtype. A comment is an utterance
+            status/goals/subtype. A comment is an utterance
             ABOUT a thing — attributed, append-only — versus the body, which is
             what the thing IS; reach for it rather than bolting a dated, signed
             section into a body. Use it for context or a stated decision ("use
@@ -84,27 +85,56 @@ THE MODEL — two nouns; behavior comes from status and edges, never from a type
 Status carries the progression (work only):
   observed → planned → active → submitted → done | canceled
     observed  — noticed, no commitment. The default when new omits status.
-    planned   — outcome declared; the observed→planned step IS planning.
+    planned   — every goal declared; the observed→planned step IS planning.
     active    — claimed, in flight.
-    submitted — doer believes it's done against the outcome, asking to confirm.
+    submitted — doer believes it's done against its goals, asking to confirm.
     done      — confirmer accepts (terminal).
     canceled  — closed without landing (terminal).
-  "outcome" is the end state the work delivers — its value, stated as something
-  true once it lands, not the activity of getting there. "conditions" are the test
-  of that outcome: the criteria that prove the end state landed, and they must be
-  sufficient — all green has to mean the value is real. Together they are the
-  TARGET, fixed at planning; the path that reaches them (the decomposition, the
-  route) is free to reroute in flight. Changing the target is re-planning, not routing.
-  Two tool-enforced gates, nothing else: a non-empty "outcome" AND non-empty
-  "conditions" for a row to rest in planned/active/submitted (the write is
-  rejected naming whichever is missing); a "message" to land at done/canceled
-  (work only — on both update transitions and direct creates at terminal
-  status). observed and terminal are exempt from the declaration gate; terminal
-  writes still require a message. Legacy rows that already violate the
-  declaration gate can still receive unrelated edits; touching status, outcome,
-  or conditions rechecks the gate.
-  "conditions" scales with size — a line on a small leaf, fuller on a plan —
-  but is never empty on gated work.
+
+  A thing has one or more GOALS. Each goal is one row fusing an "outcome" (the
+  end state, stated as something true once it lands, not the activity of getting
+  there) to its "verification" (how you confirm the outcome holds — a command,
+  a file, a test, or explicitly human-checkable). Together a goal's outcome and
+  verification are the TARGET, fixed at planning; the path that reaches them (the
+  decomposition, the route) is free to reroute in flight. Changing the target —
+  redeclaring a goal's outcome or verification — is re-planning, not routing.
+
+  Goals in a `new`/`update`/`apply` payload merge by id, the same way
+  `properties` merges by key: `{"id":"<goal-id>", "outcome"?, "verification"?,
+  "position"?}` edits that goal in place; no `id` appends a fresh declared goal;
+  `{"id":"<goal-id>","remove":true}` tombstones that goal only. A goal the
+  payload doesn't name is left alone — omission never deletes. `{"id":"<goal-id>"}`
+  with no other field is an error (a bare id mutates nothing, so it's a typo, not
+  a no-op); an id naming no live goal on the thing, or named twice in one
+  payload, also errors. `new` (and apply's `new` op) has no live goals to match
+  against, so it authors every entry as fresh and rejects `id`/`stamp`/`remove`.
+
+  A goal moves declared → approved → achieved via append-only STAMPS, each
+  carrying actor/session/host provenance. A stamp is a `stamp` object nested in
+  that goal's entry on an `update`/`apply` payload:
+  `{"goals":[{"id":"<goal-id>","stamp":{"verdict":"..."}}]}` — there is no
+  standalone stamp command. When one entry both edits and stamps the same goal,
+  the edit applies first (recomputing the goal's content digest), then the stamp
+  binds to the digest just written — revise and approve the revision in one call.
+  rejected (drops an approved/declared goal back to declared) and unmet (drops an
+  achieved goal back to approved) are stamp verdicts, not states of their own —
+  they live in the stamp history and move the derived state back a gate.
+  STALENESS IS DERIVED, NOT AUTHORED: a goal's content digest is a hash of its
+  outcome and verification; a stamp binds the digest it blessed; a goal is stale
+  when its current digest no longer matches the latest stamp's bound digest.
+  Editing a goal reopens exactly that goal for re-review, leaving its siblings'
+  identity and stamps untouched — position/metadata edits don't change the digest.
+  Position is a stored integer. Reordering removes the goal from its old slot,
+  closes that gap, then inserts it at N while shifting later goals; local writes
+  keep positions contiguous from 1 through N. Reads sort by (position, id).
+
+  Two tool-enforced gates, nothing else: at least one declared goal for a row to
+  rest in planned/active/submitted (the write is rejected naming "goals" if none
+  exist); a "message" to land at done/canceled (work only — on both update
+  transitions and direct creates at terminal status). observed and terminal are
+  exempt from the declaration gate; terminal writes still require a message.
+  Legacy rows that already violate the declaration gate can still receive
+  unrelated edits; touching status or goals rechecks the gate.
   Closing a parent accounts for open child_of descendants first: an update to
   done fails while any descendant is open (done is a strict completion gate).
   Canceling a parent and `things delete` cascade by default over the
@@ -113,26 +143,27 @@ Status carries the progression (work only):
   preserved, not touched), and the descendants that closed come back in the
   output's effects.
 
-  Done is a fresh-eyes gate, not a human gate: work lands done only once its
-  conditions are walked against the artifact and each holds — by fresh eyes (a
-  subagent or separate session, never the context that did the work), and that
-  walk IS the done message. The conditions are the contract — grade against them,
-  not the route: the plan was free to reroute, so an unexpected implementation that
-  meets them still passes; bounce a failed condition, not a different choice. A human-only condition (e.g. approval) halts it and
-  engages the user; otherwise the loop never blocks on human attention, which
-  owns direction-setting alone. Handoff is a pointer — a branch and an id: the
-  done/submitted message tells the story, the thing carries the context the next
-  agent needs; if a handoff needs explaining prose, the thing is defective.
+  Achievement is a fresh-eyes gate, not a human gate: a goal reaches "achieved"
+  only once its verification is walked against the artifact and holds — by fresh
+  eyes (a subagent or separate session, never the context that did the work),
+  and that walk IS the stamp's note. The verification is the contract — grade
+  against it, not the route: the plan was free to reroute, so an unexpected
+  implementation that meets it still passes; stamp a goal unmet, not a different
+  choice. A human-checkable goal (e.g. approval) halts it and engages the user;
+  otherwise the loop never blocks on human attention, which owns direction-setting
+  alone. Once every goal on a `planned` thing is stamped achieved and fresh, it
+  derives `reviewable` — a human lands it done. Handoff is a pointer — a branch
+  and an id: the done/submitted message tells the story, the thing carries the
+  context the next agent needs; if a handoff needs explaining prose, the thing is
+  defective.
 
-  Evidence is work that never declares an outcome: a bug report or observation
-  that motivates work without committing anyone. It can't reach planned, so it
-  never appears in ready — no flag needed: with no outcome it fails the gate that
-  guards planned. It auto-closes
-  to done when its last non-canceled addresser lands done (the addresses edge
-  kept, the addresser's output reporting it under effects, relation
-  resolved_evidence); the derived
-  `addressed` frontier is the backstop for strays the auto-close can't
-  reach. Stale evidence dies by manual cancel.
+  Evidence is work that never declares a goal: a bug report or observation that
+  motivates work without committing anyone. It can't reach planned, so it never
+  appears in ready — no flag needed: with no goal it fails the gate that guards
+  planned. It auto-closes to done when its last non-canceled addresser lands done
+  (the addresses edge kept, the addresser's output reporting it under effects,
+  relation resolved_evidence); the derived `addressed` frontier is the backstop
+  for strays the auto-close can't reach. Stale evidence dies by manual cancel.
 
 Edges (source→target): child_of (decomposition; body inherits), contributes_to
   (grouping toward a container; surfaces on target as 'contributors'; landing
@@ -142,25 +173,36 @@ Edges (source→target): child_of (decomposition; body inherits), contributes_to
   (tangential — no context inheritance).
 
 frontier (derived, on show/list/ready/tree):
-  ready         — work, planned, has outcome, no unfinished blocks
-                  predecessor, no open child, not a done-eligible container.
-                  active is in-flight, not pickable: it mirrors to `active` and
-                  is absent from `ready`.
-  blocked       — a planned thing held open by an unfinished blocks
-                  predecessor, an open child_of child, OR an open (non-terminal)
-                  incoming addresses edge — work already being tackled by other
-                  work isn't pickable. (An active thing with an open blocker
-                  stays `active`, not blocked — active is in-flight, not pickable.)
-  done_eligible — a planned container, ≥1 contributor, all terminal. A
-                  human lands it.
-  addressed     — evidence whose addressing work all landed done.
+  ready       — work, planned, every goal approved and fresh (achieved goals
+                mixed with approved-but-not-yet-achieved ones still count), no
+                unfinished blocks predecessor, no open committed child, not
+                reviewable. active is in-flight, not pickable: it mirrors to
+                `active` and is absent from `ready`.
+  blocked     — a planned thing held open by an unfinished blocks
+                predecessor, an open child_of child that carries an approved
+                (or achieved) goal — committed work; a non-terminal child with
+                no approved goal (raw evidence) never blocks — an open
+                (non-terminal) incoming addresses edge — work already being
+                tackled by other work isn't pickable — OR a goal that is
+                unapproved (no live stamp yet, or its latest stamp is rejected)
+                or has gone stale (its text moved past the version the last
+                stamp blessed), including a thing with zero live goals. (An active
+                thing with an open blocker stays `active`, not blocked —
+                active is in-flight, not pickable.)
+  reviewable  — a planned thing whose own goals are all achieved and fresh,
+                and whose child_of children are all terminal (in the same
+                committed sense as blocked). A human lands it.
+  addressed   — evidence whose addressing work all landed done.
   else mirrors raw status (observed, submitted, done, canceled).
 
 frontier_reasons (derived, on show/list/ready/tree): a typed list explaining a
   `blocked` frontier, naming the edge sources that caused it — [{type,
   thing_id}, ...] where type is one of open_blocker (an unfinished blocks
-  predecessor), open_child (an open child_of child), open_addresser (an open
-  incoming addresses edge). Empty (and omitted) for every other frontier value.
+  predecessor), open_child (an open child_of child carrying an approved goal),
+  open_addresser (an open incoming addresses edge), goal_unapproved (a goal
+  that is unapproved or stale — thing_id here is the goal's own id, not a
+  thing). A thing blocked purely on having zero live goals names no reason (no
+  goal exists to name). Empty (and omitted) for every other frontier value.
 
 things ready — the actionable frontier: every thing whose own `frontier` field
   is 'ready'. No roll-up: a parent with an open child surfaces the children, and
@@ -218,7 +260,7 @@ Querying:
   - To find whether a thing about some topic exists, use the "search" filter —
     the canonical way to find a thing by text, not a `list | grep` pipe. It is a
     case-insensitive substring scan (OR across whitespace-separated terms) over a
-    thing's title/body/outcome/conditions plus its comments, ANDed with the rest
+    thing's title/body, its goals' outcome/verification, plus its comments, ANDed with the rest
     of the filter:
       things list --filter '{"search":"extension plugin"}'
   - --fields: shapes any record-output command's output — new, comment, show, list,
@@ -245,9 +287,9 @@ Querying:
   - schema: 'things schema [<command>]' emits JSON Schema for inputs/outputs.
 
 Other rules:
-  - Prose fields (outcome/conditions/body/comment): fewest plain words that
-    remove ambiguity — completeness is pinning the decisions that matter, not
-    adding words.
+  - Prose fields (body/comment; a goal's outcome/verification): fewest plain
+    words that remove ambiguity — completeness is pinning the decisions that
+    matter, not adding words.
   - Unknown top-level JSON keys are rejected ({"tite":"x"} fails loudly); keys
     inside "properties" are free-form except keys that shadow current top-level
     fields/columns. Titles forbid control
@@ -255,7 +297,8 @@ Other rules:
     bare name is a plausible property key (--fields area suggests properties.area); a
     missing value is omitted.
   - update: title/body/status replace (omit to leave); properties merge (null
-    deletes a key).
+    deletes a key); goals merge by id (edit/append/remove/stamp — see GOALS above;
+    omission never deletes).
   - 'message' is a payload field on new/update; the --message flag is an
     invocation-level fallback for bulk lines (per-line wins; supplying both for
     one op errors). Edges carry no message: link/unlink reject both a 'message'
@@ -264,7 +307,7 @@ Other rules:
     -1 = less; default 0), validated to that set on write. Higher sorts first, so
     tree/ready surface priority 1 before 0 before -1; note this INVERTS the P0/P1
     convention where a lower number means higher priority. Set it on new/update
-    bodies as a top-level field ({"priority":1}), like outcome/conditions/subtype.
+    bodies as a top-level field ({"priority":1}), like goals/subtype.
   - Conventional properties (free-form): area (facet).
 
 Procedure (boots-on-ground how-to, fetched when you're doing that activity):

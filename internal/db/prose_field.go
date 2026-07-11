@@ -154,34 +154,16 @@ func ResolveProse(field string, p *ProseField) error {
 	return nil
 }
 
-// ResolveCreateProse resolves every prose file ref on create params.
+// ResolveCreateProse resolves the prose file ref on create params.
 func ResolveCreateProse(p *CreateParams) error {
-	if err := ResolveProse("body", &p.Body); err != nil {
-		return err
-	}
-	if err := ResolveProse("outcome", &p.Outcome); err != nil {
-		return err
-	}
-	return ResolveProse("conditions", &p.Conditions)
+	return ResolveProse("body", &p.Body)
 }
 
-// ResolveUpdateProse resolves every supplied prose file ref on update params;
-// nil (unset) fields are left alone.
+// ResolveUpdateProse resolves the supplied prose file ref on update params; a
+// nil (unset) Body is left alone.
 func ResolveUpdateProse(p *UpdateParams) error {
-	for _, f := range []struct {
-		name  string
-		value *ProseField
-	}{
-		{"body", p.Body},
-		{"outcome", p.Outcome},
-		{"conditions", p.Conditions},
-	} {
-		if f.value == nil {
-			continue
-		}
-		if err := ResolveProse(f.name, f.value); err != nil {
-			return err
-		}
+	if p.Body == nil {
+		return nil
 	}
-	return nil
+	return ResolveProse("body", p.Body)
 }

@@ -1,5 +1,5 @@
 # Create a thing, then show it.
-things new --fields all --body '{"title": "Test thing", "body": "Original body"}'
+things new --fields all --body '{"title":"Test thing","body":"Original body"}'
 stdout '"title":"Test thing"'
 ! stdout '"type":'
 

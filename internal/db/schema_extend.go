@@ -32,9 +32,11 @@ const SubtypeValuePattern = `^$|\S`
 
 // ApplyCreateConstraints patches a reflected create-payload schema with the
 // property-level rules struct reflection and tags can't express on their own:
-// title's non-empty/control-character bound, priority's {-1,0,1} bound, and
-// the properties-bag reserved-key rejection (formerly rejectColumnProperties,
-// now schema-only — see ReservedPropertyKeys).
+// title's non-empty/control-character bound, priority's {-1,0,1} bound, the
+// properties-bag reserved-key rejection (formerly rejectColumnProperties,
+// now schema-only — see ReservedPropertyKeys), and the goals-array description
+// (create-authoring text; ApplyUpdateConstraints overrides it with the
+// merge-by-id text).
 // Called from CreateParams.JSONSchemaExtend and, separately, from the apply
 // "new" op's JSONSchemaExtend (opline.NewOp) — the op struct declares its own
 // JSONSchemaExtend (to add its op-specific required list and the gates),
@@ -45,21 +47,49 @@ func ApplyCreateConstraints(s *jsonschema.Schema) {
 	constrainSubtype(s)
 	constrainPriority(s)
 	constrainPropertiesBag(s, propertiesBagDescription)
+	constrainGoals(s, goalsCreateDescription)
 }
 
 // ApplyUpdateConstraints starts from the create constraints, then documents
 // the update-only null operations. The patch schema allows top-level null only
-// for clearable prose/label fields (body, subtype, outcome, conditions) and
-// allows properties.<key>:null as a delete operation, including reserved keys
+// for clearable prose/label fields (body, subtype) and allows
+// properties.<key>:null as a delete operation, including reserved keys
 // that may exist on legacy/external rows. Other top-level nulls, including
 // properties:null, are rejected before the merged document is built.
 func ApplyUpdateConstraints(s *jsonschema.Schema) {
 	ApplyCreateConstraints(s)
 	constrainUpdatePropertiesBag(s)
-	allowNullClears(s, "body", "subtype", "outcome", "conditions")
+	constrainGoals(s, goalsUpdateDescription)
+	allowNullClears(s, "body", "subtype")
 }
 
 const propertiesBagDescription = `Free-form property bag. Keys that name a column (title, status, priority, …) are reserved as top-level fields and rejected here.`
+
+// goalsCreateDescription documents the goals array on new/apply's new op:
+// fresh authoring, no merge fields.
+const goalsCreateDescription = `Goals declared on this thing (outcome fused to verification, 1:1). A thing entering a declaration-requiring status (planned/active/submitted) needs at least one. Each entry authors a fresh goal — id/stamp/remove are merge-only and rejected here. Goals land in payload order unless position is set.`
+
+// goalsUpdateDescription documents the goals array on update/apply's update
+// op: overrides goalsCreateDescription (constrainGoals runs a second time in
+// ApplyUpdateConstraints, same as the properties bag). A merge payload
+// reconciled entry-by-entry into the thing's live goals: match by id to
+// edit/remove/stamp in place, omit id to append. Goals the payload doesn't
+// name keep their identity, rank, stamps, and approval — omission never
+// deletes. A bare {id} with no other field is an error.
+const goalsUpdateDescription = `Merge payload reconciled into the thing's live goals: {id, outcome?/verification?/position?} edits that goal in place (a real prose edit reopens it for re-review); no id appends a fresh declared goal; {id, remove:true} tombstones it; {id, stamp:{verdict, note?}} records a verdict, applied after any edit in the same entry so it binds the edit. Goals the payload doesn't name are untouched — omission never deletes. A bare {id} with no other field is an error.`
+
+// constrainGoals documents the reflected "goals" array property with desc.
+// invopop reflects the []GoalDeclaration/*[]GoalDeclaration field itself with
+// no description (Go doc comments aren't reflected); create and update need
+// different text since the same GoalDeclaration shape means "author" on one
+// and "merge" on the other.
+func constrainGoals(s *jsonschema.Schema, desc string) {
+	prop, ok := s.Properties.Get("goals")
+	if !ok {
+		return
+	}
+	prop.Description = desc
+}
 
 // constrainTitle applies the control-character pattern every title goes
 // through (validateTitle/rejectControlChars) and the non-emptiness bound the
@@ -175,30 +205,14 @@ func (Thing) JSONSchemaExtend(s *jsonschema.Schema) {
 	constrainPriority(s)
 }
 
-// CreatePathGates returns the two cross-field rules the merged-document schema
-// can express — declaration (outcome+conditions required to enter a
-// post-observed status) and terminal-message (message required to land
-// terminal) — as an allOf.
+// CreatePathGates returns the cross-field rules the merged-document schema can
+// express. The declaration requirement (a post-observed status needs a declared
+// goal) is no longer here: it gates on goal rows, which are stateful and can't
+// be seen by a static schema over the payload — it lives in the storage layer
+// (createThing / UpdateLoadedThing) with the other stateful checks. Only the
+// terminal-message gate (message required to land terminal) remains schema-side.
 func CreatePathGates() []*jsonschema.Schema {
-	return []*jsonschema.Schema{declarationGate(), terminalMessageGate()}
-}
-
-func declarationGate() *jsonschema.Schema {
-	statusIn := orderedmap.New[string, *jsonschema.Schema]()
-	statusIn.Set("status", &jsonschema.Schema{Enum: stringsToEnum(StatusesRequiringDeclaration())})
-	then := orderedmap.New[string, *jsonschema.Schema]()
-	then.Set("outcome", nonEmptyProseOrFileSchema())
-	then.Set("conditions", nonEmptyProseOrFileSchema())
-	return &jsonschema.Schema{
-		If: &jsonschema.Schema{
-			Properties: statusIn,
-			Required:   []string{"status"},
-		},
-		Then: &jsonschema.Schema{
-			Properties: then,
-			Required:   []string{"outcome", "conditions"},
-		},
-	}
+	return []*jsonschema.Schema{terminalMessageGate()}
 }
 
 func terminalMessageGate() *jsonschema.Schema {
@@ -214,20 +228,6 @@ func terminalMessageGate() *jsonschema.Schema {
 		Then: &jsonschema.Schema{
 			Properties: then,
 			Required:   []string{"message"},
-		},
-	}
-}
-
-// nonEmptyProseOrFileSchema is the declaration gate's stricter outcome/
-// conditions shape: a non-whitespace-only string, or the {"@file": path}
-// sentinel (whose non-emptiness ResolveProse enforces when the file is read).
-// Distinct from ProseField.JSONSchema's permissive string branch, which
-// allows an empty literal outside the gate.
-func nonEmptyProseOrFileSchema() *jsonschema.Schema {
-	return &jsonschema.Schema{
-		OneOf: []*jsonschema.Schema{
-			{Type: "string", Pattern: NonBlankPattern},
-			fileRefSchema(),
 		},
 	}
 }

@@ -55,14 +55,14 @@ re-inserted by the next pull).
 id, title, body, status, created_at, updated_at,
 created_by, updated_by, created_host, updated_host,
 created_session, updated_session,
-subtype, outcome, conditions, priority, deleted_at, deleted_by
+subtype, priority, deleted_at, deleted_by
 ```
 
 The one work table. `status` is the progression enum
 (`observed → planned → active → submitted → done`, `canceled` as exit). There is
 no `type` column on things; every row is work, and behavior comes from status and
-edges. `subtype` is a free-form reading aid with zero system behavior. `outcome` and
-`conditions` carry the spec that gates advancement and verification. `priority`
+edges. `subtype` is a free-form reading aid with zero system behavior.
+`priority`
 is a signed-int column (`INTEGER NOT NULL DEFAULT 0`), validated to {-1, 0, 1}
 on write (1 = more important, 0 = normal, -1 = less); higher sorts first.
 The forest surfaces — the CLI `tree`, the TUI, and the web SPA — share one
@@ -92,6 +92,153 @@ that would otherwise read as the whole story — `ready` prints a stderr note
 pointing at `--all-projects` rather than letting the result mislead. The count is
 the size difference between the all-projects and bounded closure frontiers
 (`cmd/things/ready.go`).
+
+### `goals`
+
+```
+id, thing_id, outcome, verification, position, content_digest,
+created_at, created_by, created_session, created_host, updated_at, updated_by,
+deleted_at
+```
+
+A thing has one or more goals. Each goal is one row fusing an `outcome` (a
+value-bearing fact) to its `verification` (how you confirm it) — 1:1, so
+sufficiency is structural: no outcome without a check, no orphan check. `position`
+is the stored order. Local edits remove a goal from its old slot, close that gap,
+and insert it at the requested slot while shifting later goals, so live positions
+stay contiguous from 1 through N. `content_digest` is the first 128 bits of
+SHA-256 over `outcome`, a NUL (0x00) separator, and `verification`
+(`db.ContentDigest`) — the NUL keeps the split unambiguous (without it, moving a
+character across the boundary, e.g. "ab"+"c" vs "a"+"bc", would hash
+identically) — authored in Go on the one path that writes goal text — no
+trigger. It is the staleness key: a stamp
+records the digest it blessed, and the goal is stale when its current digest no
+longer matches (migration 025 replaced the earlier `content_version` counter and
+its `goal_content_bump` trigger with this, which also removed a sync bug — see
+`stamps` below). Migration 018 ported each thing's former prose into a single
+goal, verbatim (no parsing — the two lists didn't correspond), each wrapped in a
+`[MIGRATED — replace with value-framed goals before approving]` note. Migration
+021 then removed the old columns.
+
+Goals are authored inline in `new`/`update`/`apply` payloads — there is no
+separate `things goal` command. `new` (and `apply`'s `new` op) treats the array
+as fresh authoring: `"goals":[{"outcome":"...","verification":"..."}]`.
+`update`/`apply`'s `update` op treats it as a merge, reconciled entry-by-entry
+against the thing's live goals, matched by an optional `id` (`ReconcileGoals`
+in `internal/db/goal.go`):
+  - `{"id":"<goal-id>","outcome":"...", "verification":"...", "position":...}` —
+    edits that goal in place. A real edit to `outcome`/`verification` recomputes
+    `content_digest`, so that goal alone reopens for re-review; its siblings'
+    identity and stamps are untouched. A position edit shifts siblings to keep
+    their stored order contiguous.
+  - no `id` — appends a fresh declared goal.
+  - `{"id":"<goal-id>","remove":true}` — tombstones that goal only.
+  - A goal the payload doesn't name is left alone: omission never deletes.
+  - `{"id":"<goal-id>"}` with no other field is rejected — a bare id mutates
+    nothing, so it's treated as a typo rather than a silent no-op. An unknown or
+    duplicate id in one payload also errors.
+
+This replaced an earlier design that tombstoned every live goal and re-authored
+the array from scratch on any update — that path deleted unnamed siblings and
+reset every stamp's staleness binding on an unrelated edit.
+
+### `stamps`
+
+```
+id, goal_id, verdict, note, actor, session, host, bound_digest,
+write_order, created_at, deleted_at
+```
+
+A stamp is a reviewer's immutable, append-only verdict on one goal, recorded by
+nesting a `stamp` object inside that goal's entry in an `update`/`apply`
+payload: `{"goals":[{"id":"<goal-id>","stamp":{"verdict":"...","note":"..."}}]}`.
+There is no standalone stamp command — stamping folds into the same goals merge
+`ReconcileGoals` performs, so a stamp can land in the same call as the edit it
+blesses: any field edit on that goal entry applies first (recomputing
+`content_digest`), then the stamp inserts and binds to the digest just written.
+`verdict` is one of `approved`, `achieved` (forward-moving) or `rejected`, `unmet`
+(drop-back — `rejected` returns an approved goal to `declared`, `unmet` returns an
+achieved goal to `approved`). `declared` is not a stamp verdict — it is the
+derived state of a goal that has never been stamped (`goals_current.state` with no
+live stamp); the verdict enum (`CreateStamp` in `internal/db/stamp.go`) rejects
+it. `bound_digest` is the goal's `content_digest` at insert, set by `CreateStamp`
+(never by the caller). It is a plain authored column, not trigger-filled: because
+nothing recomputes it after the row lands, a sync merge or codec import can carry
+a remote stamp in without silently re-binding it to the local goal's current text
+— the corruption the earlier `stamp_bind_version` trigger caused (it fired on
+merge too, un-staling an approval a peer had edited past) is now unrepresentable.
+Stamps are kept for the review trail, not concurrency control (this is a local
+single-user tool).
+
+`goals_current` is a view (migration 027 is the current definition) that is the
+shared read path (CLI, TUI, web) for a goal plus its derived review state: every
+live goal LEFT JOINed to its latest live stamp (ties broken by `created_at`, then
+`write_order`, then `id`), so a goal with no stamp still appears at `state =
+'declared'`. `state` maps the latest verdict to the gate it
+lands the goal at (`achieved`→achieved, `approved`/`unmet`→approved,
+`declared`/`rejected`/no stamp→declared). `is_stale` is `1` when a stamp exists
+and the goal's `content_digest` no longer equals that stamp's `bound_digest` —
+staleness is always derived at read time, never authored. Editing a goal's
+outcome or verification reopens exactly that goal for re-review; the rest of the
+thing's goals are unaffected.
+
+### `things_frontier` / `frontier_reasons`
+
+These are views (migration 024), not tables — there is no schema to declare,
+only the SQL that computes them. `things_frontier` computes one row per live
+thing: `frontier`, the same derived value the `Derivation` section below
+describes, plus `evidence_closed`. `frontier_reasons` explains a `blocked`
+value by naming each contributing edge source, one row per `(thing_id, type,
+source_id)` — `open_blocker`, `open_child`, `open_addresser`, or
+`goal_unapproved`.
+
+The predicate matches `ready`'s rules (`internal/db/ready.go`'s doc comment
+spells them out in prose): a thing is `blocked` if it has a non-terminal
+`blocks` predecessor, a non-terminal `child_of` child carrying an approved (or
+achieved) goal, a non-terminal `addresses` addresser, an unapproved-or-stale
+goal, or no live goal at all. This only applies to a `planned` thing: not
+blocked and every goal `achieved` and fresh reads `reviewable`; not blocked
+otherwise reads `ready`. For anything not `planned`, `evidence_closed` instead
+flags goalless work whose addressers have all landed, which `frontier`
+surfaces as `addressed`; everything else passes its raw `status` through
+unchanged (`observed`, `active`, `submitted`, `done`, `canceled`).
+
+Before this view, that same predicate was encoded three times: `deriveFrontier`
+(Go, one thing at a time from loaded edges), `attachFrontierBulk` (Go, bulk SQL
+passes), and `ready.go`'s `ready_things` CTE (pure SQL) — kept in step only by
+comments cross-referencing each other. The view makes it structural instead:
+Go reads the derived value rather than re-deriving it, the same shape
+`goals_current` already used for goal state. `internal/db/frontier.go` is now
+a thin reader — `attachFrontierBulk` runs one bulk `SELECT ... FROM
+things_frontier WHERE id IN (...)` and one bulk join against `frontier_reasons`,
+sorts the reasons for a deterministic order, and assigns them onto each
+`Thing`; it holds no set logic of its own.
+
+The view owns the PER-THING frontier only — whether *this* thing, in
+isolation, reads ready/blocked/reviewable/addressed. `ready.go` layers a
+different kind of logic on top: which *set* of things the frontier command
+returns. In global mode that's a transitive walk (blockedness propagates
+through a done node: `c blocks b(done) blocks a` still leaves `a` blocked, a
+case the view's direct-only check doesn't need to see because `ready.go`
+handles the transitive closure separately). In targeted mode it's the
+completion closure of named target roots. Both consume the view's per-thing
+`frontier = 'ready'` value as the base membership test, then apply their own
+walk on top — they don't recompute the predicate. The known asymmetry this
+produces (a thing blocked only through a done node reads `things_frontier`
+'ready' directly, yet the global `ready` walk still excludes it) is preserved
+by the split, not resolved by it.
+
+Why SQL views and not Go: the predicate is a pure function of data already in
+SQLite (`things_live`, `edges_live`, `goals_current`), so computing it in SQL
+means one bulk query instead of loading edges and goals into Go structs to
+re-derive the same thing. It also collapses what were three call sites (single
+read, bulk read, `ready`'s CTE) onto one definition, and keeps the predicate
+readable as one `CASE` expression instead of scattered across Go conditionals.
+The views are additive and touch no rows — they aren't in the sync codec's
+synced-tables list, so they never reach the wire and carry no staleness or
+trigger concerns of their own; `is_stale` and `content_digest`, the concepts
+that make `goals_current` need real staleness handling, live on `goals`, which
+`things_frontier` only reads.
 
 ### `properties`
 
@@ -200,11 +347,15 @@ real double-picking appears.
 The schema is deliberately small; the interesting behavior is computed at read
 time, not stored.
 
-**`frontier`** is derived on `show` / `list` / `ready` from a thing's
-raw status, its edges, and its children — `ready`, `blocked`, `done_eligible`,
-`addressed`, or a pass-through of the raw status. It is the single source of
-"what state is this really in"; nothing re-derives pickability from `status`
-directly. (Full rules: WORKFLOW.md.)
+**`frontier`** is derived on `show` / `list` / `ready` from a thing's raw status,
+its edges, its children, and its goals' derived state (`goals_current.state` /
+`is_stale`) — `ready`, `blocked`, `reviewable`, `addressed`, or a pass-through of
+the raw status. It is the single source of "what state is this really in";
+nothing re-derives pickability from `status` directly. `reviewable` is `ready`'s
+counterpart at the other end of the cycle — a `planned` thing whose own goals are
+all `achieved` and fresh, and whose `child_of` children are all terminal (renamed
+from `done_eligible` when goal-review replaced the flat declaration gate).
+(Full rules: WORKFLOW.md.)
 
 **Context inheritance** is the core primitive. A "plan" is not a type — it is any
 work with `child_of` children. An agent on a leaf sees every ancestor's body and
@@ -214,18 +365,20 @@ comments under `comments[]` and ancestors' under `inherited_context`. The walk
 follows `thing_id` and `child_of` only, never a comment edge.
 
 **Gates** are enforced on write: a row resting in `planned`, `active`, or
-`submitted` requires a non-empty `outcome` and non-empty `conditions`; landing
-at `done`/`canceled` requires a message, including direct terminal creates. Legacy rows that already
-violate the declaration gate can still receive unrelated edits, but touching
-`status`, `outcome`, or `conditions` rechecks it. These keep undeclared work out
-of `ready` and force a reason onto every close. Closing a parent also accounts
-for open `child_of` descendants before mutating:
-an update to `done` fails while any descendant is open (done is a strict
-completion gate — open decomposition contradicts "complete"). An update to
-`canceled` cascades by default, canceling the eligible open descendants;
-`delete` cascades by default too, tombstoning every eligible descendant
-(terminal ones included). Boundary descendants shared with a parent outside the
-closing subtree are preserved either way.
+`submitted` requires at least one declared goal (see `goals` above) — the write
+is rejected naming `goals` if none exist; landing at `done`/`canceled` requires a
+message, including direct terminal creates. Legacy rows that already violate the
+declaration gate can still receive unrelated edits, but touching `status` or
+`goals` rechecks it. These keep undeclared work out of `ready` and force a reason
+onto every close. A goal reaching `achieved` is itself gated by fresh-eyes review
+(a stamp, not a self-report) — see `stamps` above and WORKFLOW.md. Closing a
+parent also accounts for open `child_of` descendants before mutating: an update
+to `done` fails while any descendant is open (done is a strict completion gate —
+open decomposition contradicts "complete"). An update to `canceled` cascades by
+default, canceling the eligible open descendants; `delete` cascades by default
+too, tombstoning every eligible descendant (terminal ones included). Boundary
+descendants shared with a parent outside the closing subtree are preserved
+either way.
 
 ---
 
@@ -243,8 +396,9 @@ closing subtree are preserved either way.
   literal `--body` always wins and never inspects stdin, so an agent shell's
   empty stdin pipe can't trip a source collision. A heredoc piped to `@-` is the
   zero-quoting path for bodies with quotes or newlines. Separately, prose fields
-  (`body`, `outcome`, `conditions`; comment `body`) accept `{ "@file": "path" }`
-  as a field value to store that file's raw contents.
+  (`body`; comment `body`) accept `{ "@file": "path" }` as a field value to store
+  that file's raw contents — a goal's `outcome`/`verification` are literal
+  strings only, no `@file` sentinel support yet.
 - **Stdin and stdout are JSON Lines (JSONL)** — one object per line, N input lines → N output
   lines, positionally aligned. A per-line failure is emitted as
   `{"error":…,"input":{…}}` on that line; the others still process and the
@@ -260,9 +414,11 @@ closing subtree are preserved either way.
   prefix and reports ambiguity.
 
 Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`,
-`apply`, `tree`, `ready`, `facets`, `schema`, `prime`, `sync`, `backup`, `setup`,
-`version` (plus human-only `tui` and `web`). `backup` is documented in the
-`things prime operating` topic.
+`apply`, `tree`, `ready`, `facets`, `schema`, `prime`, `sync`, `backup`,
+`setup`, `version` (plus human-only `tui` and `web`). `backup` is documented in the
+`things prime operating` topic. There is no standalone `stamp` command — a
+verdict is a nested field in the `goals` payload on `update`/`apply` (see
+`stamps` above).
 
 ---
 

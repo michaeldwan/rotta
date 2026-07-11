@@ -5,7 +5,9 @@ env CLAUDECODE=
 
 # A planned thing with an outcome is pickable: frontier `ready`, present
 # in `things ready`.
-things-id A new --body '{"title":"task","body":"a body","status":"planned","outcome":"o","conditions":"verified"}'
+things-id A new --body '{"title":"task","body":"a body","status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-goal-id GA show $A --fields goals
+things update $A --body '{"goals":[{"id":"'$GA'","stamp":{"verdict":"approved"}}]}'
 things show $A
 stdout '"frontier":"ready"'
 things ready

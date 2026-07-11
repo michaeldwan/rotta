@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/prime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -98,6 +101,75 @@ func TestRenderExecutingHarnessFragments(t *testing.T) {
 		assert.NotContainsf(t, out, piMarker, "neutral variant (%q) must omit the Pi section", neutral)
 		assert.NotContainsf(t, out, ccMarker, "neutral variant (%q) must omit the Workflow note", neutral)
 	}
+}
+
+// TestExecutingPlanReviewPause couples the execution guide to the frontier it
+// describes. L is reviewable but still planned, so it remains nonterminal: it
+// blocks M, leaves ready(plan) empty, and must be landed before M becomes ready.
+// The guide must tell an orchestrator to pause and resume rather than Finish the
+// plan at that empty frontier.
+func TestExecutingPlanReviewPause(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "things.db"))
+	require.NoError(t, err)
+	defer database.Close()
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	defer database.Put(conn)
+
+	newThing := func(title string) db.Thing {
+		t.Helper()
+		thing, err := db.CreateThing(conn, db.CreateParams{
+			Title:  title,
+			Status: db.StatusPlanned,
+			Goals:  []db.GoalDeclaration{{Outcome: title + " outcome", Verification: title + " check"}},
+		})
+		require.NoError(t, err)
+		_, err = db.CreateStamp(conn, thing.Goals[0].ID, db.CreateStampParams{Verdict: db.VerdictApproved})
+		require.NoError(t, err)
+		return thing
+	}
+	plan := newThing("plan")
+	leaf := newThing("L")
+	blocked := newThing("M")
+	for _, edge := range []struct {
+		source string
+		target string
+		typ    db.EdgeType
+	}{
+		{source: leaf.ID, target: plan.ID, typ: db.EdgeTypeChildOf},
+		{source: blocked.ID, target: plan.ID, typ: db.EdgeTypeChildOf},
+		{source: leaf.ID, target: blocked.ID, typ: db.EdgeTypeBlocks},
+	} {
+		_, _, err := db.CreateEdge(conn, edge.source, edge.target, db.CreateEdgeParams{Type: edge.typ})
+		require.NoError(t, err)
+	}
+	_, err = db.CreateStamp(conn, leaf.Goals[0].ID, db.CreateStampParams{Verdict: db.VerdictAchieved})
+	require.NoError(t, err)
+
+	ready, err := db.ListReady(conn, db.ListReadyParams{Targets: []string{plan.ID}})
+	require.NoError(t, err)
+	assert.Empty(t, ready, "L is reviewable and M is blocked, so no closure member is ready")
+
+	leaf, err = db.GetThing(conn, leaf.ID)
+	require.NoError(t, err)
+	assert.Equal(t, db.FrontierReviewable, leaf.Frontier)
+	blocked, err = db.GetThing(conn, blocked.ID)
+	require.NoError(t, err)
+	assert.Equal(t, db.FrontierBlocked, blocked.Frontier)
+
+	status := db.StatusDone
+	_, _, err = db.UpdateThing(conn, leaf.ID, db.UpdateParams{Status: &status, Message: "human accepted L"})
+	require.NoError(t, err)
+	ready, err = db.ListReady(conn, db.ListReadyParams{Targets: []string{plan.ID}})
+	require.NoError(t, err)
+	require.Len(t, ready, 1)
+	assert.Equal(t, blocked.ID, ready[0].ID, "landing L resumes the drive at M")
+
+	out, err := renderTopic("executing", "")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Empty frontier — pause or finish")
+	assert.Contains(t, out, "Do NOT run Finish or stamp")
+	assert.Contains(t, out, "The user resumes with the original target ids")
 }
 
 // TestPrimeNoTemplateDirectives guards that no {{...}} template conditional

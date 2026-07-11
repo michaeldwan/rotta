@@ -157,7 +157,7 @@ func TestMigration011RemapsProse(t *testing.T) {
 	pool.Put(conn)
 	require.NoError(t, pool.Close())
 
-	d, err := Open(path)
+	d, err := openWithSchema(path, schemaThrough(t, "011_remap_ids.sql"))
 	require.NoError(t, err, "migration 011 must apply cleanly")
 	defer d.Close()
 	conn2, err := d.Conn(ctx)

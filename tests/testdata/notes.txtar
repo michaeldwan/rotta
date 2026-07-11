@@ -30,7 +30,7 @@ things show $Q
 stdout '"status":"observed"'
 stdout '"subtype":"question"'
 
-things update $Q --body '{"status":"planned","outcome":"answer recorded","conditions":"verified"}'
+things update $Q --body '{"status":"planned","goals":[{"outcome":"answer recorded","verification":"verified"}]}'
 stdout '"status":"planned"'
 
 things update $Q --body '{"status":"submitted"}'

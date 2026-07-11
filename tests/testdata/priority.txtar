@@ -71,10 +71,16 @@ stderr 'range filter must be an object'
 stderr 'range filter must set min and/or max'
 
 # --- Sort: tree and ready surface higher priority first (DESC) ---
-things-id PLAN new --body '{"title":"plan","outcome":"o"}'
-things-id LO new --body '{"title":"lo","priority":-1,"outcome":"o","conditions":"verified","status":"planned"}'
-things-id MID new --body '{"title":"mid","priority":0,"outcome":"o","conditions":"verified","status":"planned"}'
-things-id HI new --body '{"title":"hi","priority":1,"outcome":"o","conditions":"verified","status":"planned"}'
+things-id PLAN new --body '{"title":"plan"}'
+things-id LO new --body '{"title":"lo","priority":-1,"status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-goal-id GLO show $LO --fields goals
+things update $LO --body '{"goals":[{"id":"'$GLO'","stamp":{"verdict":"approved"}}]}'
+things-id MID new --body '{"title":"mid","priority":0,"status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-goal-id GMID show $MID --fields goals
+things update $MID --body '{"goals":[{"id":"'$GMID'","stamp":{"verdict":"approved"}}]}'
+things-id HI new --body '{"title":"hi","priority":1,"status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-goal-id GHI show $HI --fields goals
+things update $HI --body '{"goals":[{"id":"'$GHI'","stamp":{"verdict":"approved"}}]}'
 things link $LO $PLAN --body '{"type":"child_of"}'
 things link $MID $PLAN --body '{"type":"child_of"}'
 things link $HI $PLAN --body '{"type":"child_of"}'

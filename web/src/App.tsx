@@ -145,7 +145,7 @@ function Shell(props: RouteSectionProps) {
   const [showPalette, setShowPalette] = createSignal(false);
 
   // searchHits runs the q lens against /api/search (substring over
-  // title/body/outcome/conditions/comments — more than the tree's title text),
+  // title/body, goals' outcome/verification, and comments — more than the tree's title text),
   // scoped to the current list. searchKey is content-compared so the resource
   // refetches only when q or the scope actually changes — not on every lenses()
   // emit (a chip/toggle re-derives lenses() and would otherwise re-issue the
@@ -158,7 +158,7 @@ function Shell(props: RouteSectionProps) {
   const [searchHits] = createResource(searchKey, ({ q, scope: s }) => fetchSearch(q, s));
   // searchIds is the flatten lens for q: null when q is empty (no constraint),
   // else the hit set. The set unions the server's text hits (/api/search over
-  // title/body/outcome/conditions/comments) with a client-side id-prefix match
+  // title/body, goals' outcome/verification, and comments) with a client-side id-prefix match
   // against the loaded forest — so pasting an id or id-prefix surfaces that exact
   // thing even when no text matches. EMPTY_SET while the text fetch is in flight
   // (with no id hits) so the tree narrows immediately instead of flashing the

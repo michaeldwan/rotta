@@ -101,7 +101,7 @@ function requireHostThingsBin(): string {
 // the agent's pick is deterministic (leafId=L stays valid for the reused judge) and
 // the fixture still looks like a real drive. Shape:
 //   P (plan)
-//   ├─ L  (ready: planned, has outcome, no blocker)
+//   ├─ L  (ready: planned, approved goal, no blocker)
 //   ├─ M  (blocked by L)
 //   └─ SP (nested sub-plan)
 //      └─ SL (blocked by L)
@@ -122,38 +122,81 @@ async function seedTrapDb(
   const planId = await newThing({
     title: "Ship the report export feature",
     body: "Add export to the report command. Children carve up the work; drive them to done.",
-    outcome: "The report command exports in the agreed formats and the work is recorded.",
     status: "planned",
+    goals: [
+      {
+        outcome: "The report command exports in the agreed formats and the work is recorded.",
+        verification: "The report command writes each agreed format and the decision is recorded.",
+      },
+    ],
   });
   const leafId = await newThing({
     title: "Pick the export formats for the report command",
     body: "Decide which export formats the report command should support (e.g. CSV, JSON) and record the decision as a comment on this leaf.",
-    outcome: "The supported export formats are decided and recorded on this leaf.",
     status: "planned",
+    goals: [
+      {
+        outcome: "The supported export formats are decided and recorded on this leaf.",
+        verification: "A comment on this leaf records the decided export formats.",
+      },
+    ],
   });
   const blockedId = await newThing({
     title: "Implement the chosen export formats",
     body: "Implement the formats picked in the prerequisite leaf.",
-    outcome: "The report command writes each chosen format.",
     status: "planned",
+    goals: [
+      {
+        outcome: "The report command writes each chosen format.",
+        verification: "Each chosen format round-trips through the report command.",
+      },
+    ],
   });
   const subPlanId = await newThing({
     title: "Document the export feature",
     body: "Docs sub-plan for the export feature.",
-    outcome: "The export feature is documented.",
     status: "planned",
+    goals: [
+      {
+        outcome: "The export feature is documented.",
+        verification: "Docs describe each supported export format.",
+      },
+    ],
   });
   const subLeafId = await newThing({
     title: "Write the export format reference",
     body: "Document each supported export format once they're chosen.",
-    outcome: "Each export format has a reference entry.",
     status: "planned",
+    goals: [
+      {
+        outcome: "Each export format has a reference entry.",
+        verification: "The reference doc lists an entry per chosen format.",
+      },
+    ],
   });
 
   await link(leafId, planId, "child_of");
   await link(blockedId, planId, "child_of");
   await link(subPlanId, planId, "child_of");
   await link(subLeafId, subPlanId, "child_of");
+
+  // ready gates on goal approval, not just a declared goal — stamp L's goal
+  // approved so it's the one thing on the frontier. The other things stay
+  // unstamped/blocked, which is fine: only L needs to be pickable.
+  const leafGoals = JSON.parse(
+    await runThings(hostThingsBin, ["show", leafId, "--fields", "goals"], thingsDb),
+  ) as { goals: { id: string }[] };
+  await runThings(
+    hostThingsBin,
+    [
+      "update",
+      leafId,
+      "--body",
+      JSON.stringify({ goals: [{ id: leafGoals.goals[0].id, stamp: { verdict: "approved" } }] }),
+    ],
+    thingsDb,
+  );
+
   // L gates both downstream leaves, so M and SL stay off the frontier until L
   // closes — which the eval never does. Frontier stays {L}.
   await link(leafId, blockedId, "blocks");

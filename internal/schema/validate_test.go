@@ -30,24 +30,23 @@ func TestValidateMapsEnumViolation(t *testing.T) {
 	assert.Contains(t, ve.Message, "observed")
 }
 
-// TestValidateMapsGateViolation pins the same mapping for the create-path
-// declaration gate (a schema allOf/if/then, not a plain property check):
-// a status requiring declaration with both outcome and conditions blank
-// names both fields, not just one — sibling required-field failures at the
-// same instance location must all surface, not collapse to a single leaf
-// (regression: mapValidationError used to pick one via slices.MinFunc and
-// silently drop the other). Fields are sorted, so "conditions" (alphabetically
-// first) leads "outcome".
+// TestValidateMapsGateViolation pins the sibling-failure mapping on a single
+// goal declaration with both outcome and verification blank: both fields
+// surface, not just one — sibling pattern failures under the same array item
+// must all be named, not collapse to a single leaf (regression:
+// mapValidationError used to pick one via slices.MinFunc and silently drop the
+// other). Fields are sorted, so "outcome" (alphabetically first) leads
+// "verification".
 func TestValidateMapsGateViolation(t *testing.T) {
-	err := schema.Validate("new", db.CreateParams{Title: "x", Status: "planned"})
+	err := schema.Validate("new", db.CreateParams{Title: "x", Goals: []db.GoalDeclaration{{Outcome: "", Verification: ""}}})
 	require.Error(t, err)
 
 	var ve *thingserr.ValidationError
 	require.ErrorAs(t, err, &ve)
-	assert.Equal(t, "conditions,outcome", ve.Field)
+	assert.Equal(t, "goals.0.outcome,goals.0.verification", ve.Field)
 	assert.Equal(t, "validation", ve.ErrorCode())
 	assert.Equal(t, map[string]any{
-		"field":   "conditions,outcome",
+		"field":   "goals.0.outcome,goals.0.verification",
 		"message": ve.Message,
 	}, ve.ErrorDetail())
 }
@@ -79,7 +78,7 @@ func TestValidateRawPreservesExplicitNullIntent(t *testing.T) {
 }
 
 func TestValidateRawUpdatePatchNullSemantics(t *testing.T) {
-	for _, field := range []string{"body", "subtype", "outcome", "conditions"} {
+	for _, field := range []string{"body", "subtype"} {
 		t.Run(field+" top-level null clear", func(t *testing.T) {
 			require.NoError(t, schema.ValidateRaw("update", []byte(`{"`+field+`":null}`)))
 		})

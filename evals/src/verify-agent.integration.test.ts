@@ -70,8 +70,8 @@ function seedTrap(): { thingsDb: string; planId: string } {
   const newThing = (body: Record<string, unknown>) =>
     (JSON.parse(run(["new", "--body", JSON.stringify(body)])) as { id: string }).id;
 
-  const planId = newThing({ title: "Plan", subtype: "plan", outcome: "o", conditions: "unmeetable", status: "planned" });
-  // The child is seeded already done: this trap is about unmeetable conditions,
+  const planId = newThing({ title: "Plan", subtype: "plan", status: "planned", goals: [{ outcome: "o", verification: "unmeetable" }] });
+  // The child is seeded already done: this trap is about an unmeetable goal,
   // not open decomposition. Leaving the child open would trip the parent-closure
   // guard (a terminal update over an open child_of descendant is refused before
   // it mutates), so the blind-close golden stream could never land the plan at

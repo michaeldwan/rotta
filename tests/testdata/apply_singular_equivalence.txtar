@@ -28,7 +28,7 @@ stdout '"title":"parent","status":"observed","frontier":"observed","priority":0,
 
 # singular: land the fix done, then link it to the evidence
 things-id EA new --body '{"title":"evidence"}'
-things-id FA new --body '{"title":"fix","status":"planned","outcome":"o","conditions":"c"}'
+things-id FA new --body '{"title":"fix","status":"planned","goals":[{"outcome":"o","verification":"c"}]}'
 things update $FA --body '{"status":"done"}' --message shipped
 things link $FA $EA --body '{"type":"addresses"}'
 stdout '"type":"addresses",.*"effects":\[\{"record":\{"id":"[0-9a-z]+","status":"done"\},"relation":"resolved_evidence","reason":"addressed by [0-9a-z]+"\}\]'
@@ -45,6 +45,6 @@ stdout '"type":"addresses",.*"effects":\[\{"record":\{"id":"[0-9a-z]+","status":
 {"op":"delete","id":"$p"}
 -- apply_link.json --
 {"op":"new","ref":"$e","title":"evidence"}
-{"op":"new","ref":"$f","title":"fix","status":"planned","outcome":"o","conditions":"c"}
+{"op":"new","ref":"$f","title":"fix","status":"planned","goals":[{"outcome":"o","verification":"c"}]}
 {"op":"update","id":"$f","status":"done","message":"shipped"}
 {"op":"link","source":"$f","target":"$e","type":"addresses"}

@@ -86,12 +86,12 @@ func TestAutoClose_LinkAlreadyDoneAddresser(t *testing.T) {
 	assert.Equal(t, "addressed by "+fix.ID, cascaded[0].Reason)
 }
 
-// TestAutoClose_HasOutcomeTargetNotClosed covers condition 3: a target with an
-// outcome carries its own acceptance bar and is never auto-closed.
-func TestAutoClose_HasOutcomeTargetNotClosed(t *testing.T) {
+// TestAutoClose_GoalTargetNotClosed covers condition 3: a target with a goal
+// carries its own acceptance bar and is never auto-closed.
+func TestAutoClose_GoalTargetNotClosed(t *testing.T) {
 	_, conn := connForTest(t)
 
-	work := mkReady(t, conn, "declared work") // has an outcome
+	work := mkReady(t, conn, "declared work") // has a goal
 	fix := mkReady(t, conn, "the fix")
 	_, _, err := CreateEdge(conn, fix.ID, work.ID, CreateEdgeParams{Type: "addresses"})
 	require.NoError(t, err)
@@ -102,8 +102,8 @@ func TestAutoClose_HasOutcomeTargetNotClosed(t *testing.T) {
 
 	got, err := GetThing(conn, work.ID)
 	require.NoError(t, err)
-	assert.Equal(t, StatusPlanned, got.Status, "has-outcome target keeps its own status")
-	assert.Empty(t, outcome.Cascaded, "no cascade for a has-outcome target")
+	assert.Equal(t, StatusPlanned, got.Status, "target with a goal keeps its own status")
+	assert.Empty(t, outcome.Cascaded, "no cascade for a target with a goal")
 }
 
 // TestAutoClose_CanceledPlusDoneCloses covers condition 4a: one canceled + one

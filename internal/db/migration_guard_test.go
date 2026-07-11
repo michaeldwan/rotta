@@ -327,6 +327,19 @@ func timestampViolations(t *testing.T, prior []migrationFile, delta migrationFil
 	exec(`UPDATE facets SET updated_at = ?, updated_by = ? WHERE key = 'area'`, sentinelMs, sentinelBy)
 	exec(`INSERT INTO comments (id, thing_id, body, created_at, created_by, updated_at, updated_by) VALUES ('c1','g1','guard-comment',1000,'x',?,?)`, sentinelMs, sentinelBy)
 
+	// goals and stamps only exist from migration 018/019 onward, so seed them
+	// only when the delta chain has already created the table — matching the
+	// things.type guard above. hasGoals/hasStamps also gate which checks below
+	// get evaluated, so a query never targets a table absent from this chain.
+	hasGoals := migrationGuardHasColumn(t, conn, "goals", "id")
+	if hasGoals {
+		exec(`INSERT INTO goals (id, thing_id, outcome, verification, position, created_at, updated_at, updated_by) VALUES ('gl1','g1','guard-goal-outcome','guard-goal-verification',1,1000,?,?)`, sentinelMs, sentinelBy)
+	}
+	hasStamps := hasGoals && migrationGuardHasColumn(t, conn, "stamps", "id")
+	if hasStamps {
+		exec(`INSERT INTO stamps (id, goal_id, verdict, note, actor, created_at) VALUES ('sl1','gl1','declared','guard-stamp',?,?)`, sentinelBy, sentinelMs)
+	}
+
 	pool.Put(conn)
 	require.NoError(t, pool.Close())
 
@@ -358,8 +371,7 @@ func timestampViolations(t *testing.T, prior []migrationFile, delta migrationFil
 		return ms == sentinelMs && by == sentinelBy
 	}
 
-	var violations []string
-	for _, c := range []struct {
+	checks := []struct {
 		table string
 		query string
 	}{
@@ -368,7 +380,24 @@ func timestampViolations(t *testing.T, prior []migrationFile, delta migrationFil
 		{"edges", `SELECT updated_at, updated_by FROM edges WHERE type = 'blocks'`},
 		{"facets", `SELECT updated_at, updated_by FROM facets WHERE key = 'area'`},
 		{"comments", `SELECT updated_at, updated_by FROM comments WHERE body = 'guard-comment'`},
-	} {
+	}
+	if hasGoals {
+		// tblGoals uses tombstoneLWW (updated_at/updated_by), like things/edges/etc.
+		checks = append(checks, struct{ table, query string }{
+			"goals", `SELECT updated_at, updated_by FROM goals WHERE outcome = 'guard-goal-outcome'`,
+		})
+	}
+	if hasStamps {
+		// tblStamps is append-only (appendOnlyLWW): its LWW timestamp is created_at,
+		// not updated_at, and actor stands in for the "by" identity column the
+		// table has no updated_by for.
+		checks = append(checks, struct{ table, query string }{
+			"stamps", `SELECT created_at, actor FROM stamps WHERE note = 'guard-stamp'`,
+		})
+	}
+
+	var violations []string
+	for _, c := range checks {
 		if !preserved(c.query) {
 			violations = append(violations, c.table)
 		}

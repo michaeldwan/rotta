@@ -12,6 +12,11 @@ import (
 
 func mkThing(t *testing.T, conn *sqlite.Conn, p db.CreateParams) db.Thing {
 	t.Helper()
+	// A post-observed status needs a declared goal. Most forest tests only care
+	// about tree shape, so give those rows a generic one.
+	if len(p.Goals) == 0 && db.StatusRequiresDeclaration(p.Status) {
+		p.Goals = []db.GoalDeclaration{{Outcome: p.Title, Verification: "verified"}}
+	}
 	thing, err := db.CreateThing(conn, p)
 	require.NoError(t, err)
 	return thing
@@ -121,7 +126,7 @@ func TestForestDerivesFrontier(t *testing.T) {
 
 	// An active thing reads as frontier `active` — in-flight, not pickable.
 	// The forest folds this derivation onto every node's Thing.
-	mkThing(t, conn, db.CreateParams{Title: "lonely", Status: db.StatusActive, Outcome: db.NewProseLiteral("ship it"), Conditions: db.NewProseLiteral("c"), Message: "x"})
+	mkThing(t, conn, db.CreateParams{Title: "lonely", Status: db.StatusActive, Message: "x"})
 
 	forest, err := Forest(conn, nil)
 	require.NoError(t, err)
@@ -146,8 +151,8 @@ func TestForestSortBuckets(t *testing.T) {
 	// order — is what orders them.
 	plan := mkThing(t, conn, db.CreateParams{Title: "plan"})
 	observed := mkThing(t, conn, db.CreateParams{Title: "observed", Status: db.StatusObserved})
-	active := mkThing(t, conn, db.CreateParams{Title: "active", Status: db.StatusActive, Outcome: db.NewProseLiteral("doing"), Conditions: db.NewProseLiteral("c")})
-	planned := mkThing(t, conn, db.CreateParams{Title: "planned", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("pick"), Conditions: db.NewProseLiteral("c")})
+	active := mkThing(t, conn, db.CreateParams{Title: "active", Status: db.StatusActive})
+	planned := mkThing(t, conn, db.CreateParams{Title: "planned", Status: db.StatusPlanned})
 	for _, c := range []db.Thing{observed, active, planned} {
 		childOf(t, conn, c.ID, plan.ID)
 	}
@@ -171,8 +176,8 @@ func TestForestSortPlanFloatsByActiveDescendant(t *testing.T) {
 	root := mkThing(t, conn, db.CreateParams{Title: "root"})
 	plan := mkThing(t, conn, db.CreateParams{Title: "plan", Status: db.StatusObserved})
 	mid := mkThing(t, conn, db.CreateParams{Title: "mid", Status: db.StatusObserved})
-	task := mkThing(t, conn, db.CreateParams{Title: "task", Status: db.StatusActive, Outcome: db.NewProseLiteral("doing"), Conditions: db.NewProseLiteral("c")})
-	solo := mkThing(t, conn, db.CreateParams{Title: "solo", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("pick"), Conditions: db.NewProseLiteral("c")})
+	task := mkThing(t, conn, db.CreateParams{Title: "task", Status: db.StatusActive})
+	solo := mkThing(t, conn, db.CreateParams{Title: "solo", Status: db.StatusPlanned})
 	childOf(t, conn, plan.ID, root.ID)
 	childOf(t, conn, mid.ID, plan.ID)
 	childOf(t, conn, task.ID, mid.ID)
@@ -193,8 +198,8 @@ func TestForestSortPriorityTiebreakWithinBucket(t *testing.T) {
 	// the tie: 1 sorts above -1.
 	hiP, loP := 1, -1
 	plan := mkThing(t, conn, db.CreateParams{Title: "plan"})
-	lo := mkThing(t, conn, db.CreateParams{Title: "lo", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("x"), Conditions: db.NewProseLiteral("c"), Priority: &loP})
-	hi := mkThing(t, conn, db.CreateParams{Title: "hi", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("y"), Conditions: db.NewProseLiteral("c"), Priority: &hiP})
+	lo := mkThing(t, conn, db.CreateParams{Title: "lo", Status: db.StatusPlanned, Priority: &loP})
+	hi := mkThing(t, conn, db.CreateParams{Title: "hi", Status: db.StatusPlanned, Priority: &hiP})
 	childOf(t, conn, lo.ID, plan.ID)
 	childOf(t, conn, hi.ID, plan.ID)
 
@@ -208,7 +213,7 @@ func TestActionabilityRank(t *testing.T) {
 	// Pin every status to its bucket. The loop is over db.ValidStatuses(), so a
 	// new status added to db (and absent from want) fails this test rather than
 	// silently defaulting to rankOther. active is hottest; raw planned is the
-	// ready bucket (a planned thing reads as ready/blocked/done_eligible by
+	// ready bucket (a planned thing reads as ready/blocked/reviewable by
 	// frontier but ranks by raw status here); everything else orders below.
 	want := map[db.Status]int{
 		db.StatusActive:    rankActive,
@@ -270,12 +275,12 @@ func TestForestSortsChildrenRecursively(t *testing.T) {
 	// A nested plan whose own children have mixed statuses; the sort applies at
 	// every level of the tree, not just the root's immediate children.
 	root := mkThing(t, conn, db.CreateParams{Title: "root"})
-	nested := mkThing(t, conn, db.CreateParams{Title: "nested", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("subplan"), Conditions: db.NewProseLiteral("c")})
+	nested := mkThing(t, conn, db.CreateParams{Title: "nested", Status: db.StatusPlanned})
 	childOf(t, conn, nested.ID, root.ID)
 
-	blockedChild := mkThing(t, conn, db.CreateParams{Title: "blocked-child", Status: db.StatusPlanned, Outcome: db.NewProseLiteral("x"), Conditions: db.NewProseLiteral("c")})
-	blocker := mkThing(t, conn, db.CreateParams{Title: "blocker", Status: db.StatusActive, Outcome: db.NewProseLiteral("block"), Conditions: db.NewProseLiteral("c")})
-	readyChild := mkThing(t, conn, db.CreateParams{Title: "ready-child", Status: db.StatusActive, Outcome: db.NewProseLiteral("y"), Conditions: db.NewProseLiteral("c")})
+	blockedChild := mkThing(t, conn, db.CreateParams{Title: "blocked-child", Status: db.StatusPlanned})
+	blocker := mkThing(t, conn, db.CreateParams{Title: "blocker", Status: db.StatusActive})
+	readyChild := mkThing(t, conn, db.CreateParams{Title: "ready-child", Status: db.StatusActive})
 
 	childOf(t, conn, blockedChild.ID, nested.ID)
 	childOf(t, conn, readyChild.ID, nested.ID)

@@ -2,12 +2,20 @@ env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-# Build a plan with three children. All are planned with an outcome so they're
-# actionable (ready); observed things never surface.
-things-id PLAN new --body '{"title":"plan","body":"plan body","status":"planned","outcome":"o","conditions":"verified"}'
-things-id A new --body '{"title":"first","body":"a body","status":"planned","outcome":"o","conditions":"verified"}'
-things-id B new --body '{"title":"second","body":"b body","status":"planned","outcome":"o","conditions":"verified"}'
-things-id C new --body '{"title":"third","body":"c body","status":"planned","outcome":"o","conditions":"verified"}'
+# Build a plan with three children. All are planned with an outcome, goal
+# approved, so they're actionable (ready); observed things never surface.
+things-id PLAN new --body '{"title":"plan","body":"plan body","status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-goal-id GPLAN show $PLAN --fields goals
+things update $PLAN --body '{"goals":[{"id":"'$GPLAN'","stamp":{"verdict":"approved"}}]}'
+things-id A new --body '{"title":"first","body":"a body","status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-goal-id GA show $A --fields goals
+things update $A --body '{"goals":[{"id":"'$GA'","stamp":{"verdict":"approved"}}]}'
+things-id B new --body '{"title":"second","body":"b body","status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-goal-id GB show $B --fields goals
+things update $B --body '{"goals":[{"id":"'$GB'","stamp":{"verdict":"approved"}}]}'
+things-id C new --body '{"title":"third","body":"c body","status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-goal-id GC show $C --fields goals
+things update $C --body '{"goals":[{"id":"'$GC'","stamp":{"verdict":"approved"}}]}'
 
 things link $A $PLAN --body '{"type":"child_of"}'
 things link $B $PLAN --body '{"type":"child_of"}'
@@ -46,7 +54,9 @@ stdout '"title":"second"'
 # Set b active → b is in-flight, not pickable, so it drops out of ready. Give b a
 # planned child and that child surfaces as the frontier instead.
 things update $B --body '{"status":"active"}'
-things-id D new --body '{"title":"under-active","body":"d body","status":"planned","outcome":"o","conditions":"verified"}'
+things-id D new --body '{"title":"under-active","body":"d body","status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-goal-id GD show $D --fields goals
+things update $D --body '{"goals":[{"id":"'$GD'","stamp":{"verdict":"approved"}}]}'
 things link $D $B --body '{"type":"child_of"}'
 things ready $PLAN
 ! stdout '"title":"second"'

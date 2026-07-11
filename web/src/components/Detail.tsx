@@ -166,18 +166,8 @@ function DetailBody(props: {
         </Show>
       </header>
 
-      <Show when={t().outcome?.trim()}>
-        <section class={styles.section}>
-          <div class={styles.sectionTitle}>Outcome</div>
-          <Markdown text={t().outcome!} />
-        </section>
-      </Show>
-
-      <Show when={t().conditions?.trim()}>
-        <section class={styles.section}>
-          <div class={styles.sectionTitle}>Verification</div>
-          <Markdown text={t().conditions!} class={styles.conditionsMarkdown} />
-        </section>
+      <Show when={(t().goals?.length ?? 0) > 0}>
+        <Goals thing={t()} />
       </Show>
 
       <section class={styles.section}>
@@ -244,6 +234,93 @@ function CopyId(props: { id: string }) {
       <span class={styles.copyFeedback} role="status" aria-live="polite">
         {feedback()}
       </span>
+    </div>
+  );
+}
+
+// goalStateMarker is the leading glyph for a goal's derived review state,
+// read-only here (no stamping UI): "○" declared (not yet reviewed), "◐"
+// approved (reviewed, not yet built), "✓" achieved (verified done). An
+// unrecognized state (forward-compat) falls back to "?" rather than guessing.
+// Mirrors internal/tui/detail.go goalStateMarker so the CLI/TUI/web checklist
+// reads the same across surfaces.
+export function goalStateMarker(state: string): string {
+  switch (state) {
+    case "declared":
+      return "○";
+    case "approved":
+      return "◐";
+    case "achieved":
+      return "✓";
+    default:
+      return "?";
+  }
+}
+
+// goalStateToken maps a goal's derived review state to the CSS custom property
+// that colors its badge. These are the dedicated --goal-* tokens (tokens.css),
+// a distinct axis from the workflow --status-* colors: a goal's
+// declared/approved/achieved is not a thing's status, so the badge never
+// references a --status-* token for a different meaning even though the hues
+// line up. An unrecognized state falls back to the dim neutral.
+export function goalStateToken(state: string): string {
+  switch (state) {
+    case "declared":
+      return "goal-declared";
+    case "approved":
+      return "goal-approved";
+    case "achieved":
+      return "goal-achieved";
+    default:
+      return "fg-dim";
+  }
+}
+
+type GoalEntry = NonNullable<Thing["goals"]>[number];
+
+// Goals renders a thing's goals as a read-only checklist: one row per goal
+// with a state badge, the outcome as the headline, the verification below it,
+// and a stale marker when the goal's text moved past the version its latest
+// stamp bound (goal.is_stale) — the flagged, edited-since-approved case.
+// Goals arrive pre-ordered by position (GetGoals ORDER BY position, id).
+function Goals(props: { thing: Thing }) {
+  const goals = () => props.thing.goals ?? [];
+  return (
+    <section class={styles.section}>
+      <div class={styles.sectionTitle}>Goals</div>
+      <For each={goals()}>{(g: GoalEntry) => <GoalRow goal={g} />}</For>
+    </section>
+  );
+}
+
+function GoalRow(props: { goal: GoalEntry }) {
+  const g = () => props.goal;
+  return (
+    <div class={styles.goal}>
+      <div class={styles.goalHeadline}>
+        <span
+          class={styles.goalMarker}
+          style={{ color: `var(--${goalStateToken(g().state)})` }}
+          aria-hidden="true"
+        >
+          {goalStateMarker(g().state)}
+        </span>
+        <Markdown text={g().outcome} class={styles.goalOutcome} />
+        <span
+          class={styles.goalStateBadge}
+          style={{ color: `var(--${goalStateToken(g().state)})` }}
+        >
+          {g().state}
+        </span>
+        <Show when={g().is_stale}>
+          <span class={styles.goalStale} title="edited since its latest stamp">
+            stale
+          </span>
+        </Show>
+      </div>
+      <Show when={g().verification?.trim()}>
+        <Markdown text={g().verification} class={styles.goalVerification} />
+      </Show>
     </div>
   );
 }

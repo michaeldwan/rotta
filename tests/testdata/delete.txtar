@@ -34,12 +34,20 @@ stdout 'not found'
 # pre-deletion snapshot. This guards the ordering — edges must be read before
 # the tombstone, since things_live drops the row's edges once it's deleted. ---
 things-id BLOCKER new --body '{"title":"the blocker"}'
-things-id BLOCKED new --body '{"title":"blocked leaf","status":"planned","outcome":"ships","conditions":"verified"}'
+things-id BLOCKED new --body '{"title":"blocked leaf","status":"planned","goals":[{"outcome":"ships","verification":"verified"}]}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
 things delete $BLOCKED
 stdout '"frontier":"blocked"'
 # the edge graph itself is not echoed on the delete snapshot.
 ! stdout '"edges"'
+
+# --- delete also derives frontier from the still-live goals, not just edges:
+# a leaf blocked ONLY by an unapproved goal (no open blocker/child/addresser)
+# still reads `blocked` on the pre-deletion snapshot, not `ready`. This guards
+# goals being loaded before frontier is derived, the same way edges are. ---
+things-id GOALBLOCKED new --body '{"title":"goal-blocked leaf","status":"planned","goals":[{"outcome":"ships","verification":"verified"}]}'
+things delete $GOALBLOCKED
+stdout '"frontier":"blocked"'
 
 # --- re-deleting a tombstoned thing is not-found (per-line error on stdout) ---
 ! things delete $PLAN

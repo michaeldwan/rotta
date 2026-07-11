@@ -1,0 +1,47 @@
+# Goals: author them in a payload, then render each with its derived state in
+# show, list, and tree. Positions are contiguous 1..N — payload order by default,
+# or explicit `position` values renumbered — and an update `goals` array replaces
+# the whole set.
+
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+# Author a plan with two goals in payload order.
+things-id P new --body '{"title":"plan","subtype":"plan","status":"planned","goals":[{"outcome":"goal one","verification":"check one"},{"outcome":"goal two","verification":"check two"}]}'
+
+# Author a child leaf whose goals are given out of order via explicit position;
+# they renumber to a contiguous 1..N in position order.
+things-id C new --body '{"title":"leaf","status":"planned","goals":[{"outcome":"second","verification":"v2","position":2},{"outcome":"first","verification":"v1","position":1}]}'
+things link $C $P --body '{"type":"child_of"}'
+
+# show renders each goal with its derived state (show defaults to the full shape).
+things show $P
+stdout '"goals":\['
+stdout '"outcome":"goal one"'
+stdout '"verification":"check one"'
+stdout '"state":"declared"'
+stdout '"is_stale":false'
+
+# The child's explicit positions renumbered 1..N in position order: "first" leads.
+things show $C
+stdout '"outcome":"first".*"position":1'
+stdout '"outcome":"second".*"position":2'
+
+# list renders goals under an explicit --fields (they're out of the default view).
+things list --fields title,goals
+stdout '"title":"plan".*"outcome":"goal one"'
+
+# tree renders each node's goals — root and child alike.
+things tree $P --fields title,goals
+stdout '"outcome":"goal one"'
+stdout '"outcome":"first"'
+
+# An update `goals` array merges entry-by-entry — a no-id entry appends, and the
+# goals it doesn't name are untouched (omission never deletes). So "replaced"
+# lands at the end (rank 3) alongside the existing first/second.
+things update $C --fields goals --body '{"goals":[{"outcome":"replaced","verification":"rv"}]}'
+stdout '"outcome":"replaced"'
+stdout '"outcome":"first"'
+stdout '"outcome":"second"'
+stdout '"outcome":"replaced".*"position":3'

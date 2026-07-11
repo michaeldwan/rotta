@@ -60,6 +60,7 @@ const (
 	KindThing EntityKind = "thing"
 	KindEdge  EntityKind = "edge"
 	KindFacet EntityKind = "facet"
+	KindGoal  EntityKind = "goal"
 )
 
 // NotFoundError is returned when a lookup finds no matching record.

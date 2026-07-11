@@ -61,8 +61,8 @@ func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
 // to keep the field's presence stable — it is structural, not a projectable
 // field, so sel narrows what each node shows, never whether the tree recurses.
 //
-// view.Subtree derives frontier onto every node's Thing (subtree() calls
-// DeriveFrontierFromEdges recursively), and the default working view
+// view.Subtree carries frontier on every node's Thing (the db loader bulk-attaches
+// it from the things_frontier view before the walk), and the default working view
 // carries it, so every node — root and descendant alike — shows its own
 // frontier. renderTree can't route through projectRecord: it needs the
 // intermediate map[string]any to attach children before the whole tree is

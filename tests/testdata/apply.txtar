@@ -45,12 +45,10 @@ things-id FILEBODY list --filter '{"search":"file body task"}'
 things show $FILEBODY --fields body
 stdout '^\{"body":"first line\\nsecond line\\n"\}\n\z'
 
-things apply --fields all --body '{"op":"update","id":"'$FILEBODY'","body":{"@file":"update_body.md"},"outcome":{"@file":"update_outcome.md"},"conditions":{"@file":"update_conditions.md"}}'
+things apply --fields all --body '{"op":"update","id":"'$FILEBODY'","body":{"@file":"update_body.md"}}'
 stdout '"body":"updated by apply\\n"'
-stdout '"outcome":"apply outcome\\n"'
-stdout '"conditions":"apply condition\\n"'
-things show $FILEBODY --fields body,outcome,conditions
-stdout '^\{"body":"updated by apply\\n","outcome":"apply outcome\\n","conditions":"apply condition\\n"\}\n\z'
+things show $FILEBODY --fields body
+stdout '^\{"body":"updated by apply\\n"\}\n\z'
 
 things comment $FILEBODY --body '{"body":{"@file":"comment_body.md"}}'
 stdout '"body":"comment line 1\\ncomment line 2\\n"'
@@ -101,11 +99,12 @@ stdout '"title":"renamed standalone"'
 
 # --- The declaration gate fires through apply: a new op landing directly at a
 # gated status without conditions is rejected, naming the missing field. The
-# create-path gate is schema-first now (internal/schema.Validate) — restored to
-# a plain-language message naming the attempted status. ---
-! things apply --body '{"op":"new","title":"undeclared","status":"planned","outcome":"o"}'
-stderr '"field":"conditions"'
-stderr 'required to enter status'
+# The declaration gate is storage-side now (db.CreateThing counts goal rows) —
+# a post-observed status with no declared goal is rejected, naming the goals
+# field with a plain-language message. ---
+! things apply --body '{"op":"new","title":"undeclared","status":"planned"}'
+stderr '"field":"goals"'
+stderr 'at least one goal required to enter status'
 
 # Apply-new uses raw schema validation before typed decode: absent defaultable
 # fields still default, but explicit null is rejected and the batch rolls back.
@@ -118,7 +117,7 @@ things list --filter '{"search":"apply null status"}'
 # is rejected the same way.
 things-id GATED new --body '{"title":"gated"}'
 ! things apply --body '{"op":"update","id":"'$GATED'","status":"planned"}'
-stderr '"field":"conditions,outcome"'
+stderr '"field":"goals"'
 
 # --- No --message flag; messages are per-op, so Kong rejects it ---
 ! things apply --body '{"op":"new","title":"x"}' --message 'whole batch'
@@ -264,12 +263,12 @@ things list --filter '{"search":"del-child"}'
 {"op":"delete","id":"$p"}
 -- plan_tree.json --
 {"op":"new","ref":"$plan","title":"plan: auth","subtype":"plan"}
-{"op":"new","ref":"$c1","title":"add jwt lib","status":"planned","outcome":"lib added","conditions":"lib importable"}
+{"op":"new","ref":"$c1","title":"add jwt lib","status":"planned","goals":[{"outcome":"lib added","verification":"lib importable"}]}
 {"op":"new","ref":"$c2","title":"wire middleware"}
 {"op":"link","source":"$c1","target":"$plan","type":"child_of"}
 {"op":"link","source":"$c2","target":"$plan","type":"child_of"}
 {"op":"link","source":"$c2","target":"$c1","type":"blocks"}
-{"op":"update","id":"$plan","status":"active","outcome":"auth shipped","conditions":"auth works"}
+{"op":"update","id":"$plan","status":"active","goals":[{"outcome":"auth shipped","verification":"auth works"}]}
 
 -- file_ref_apply.json --
 {"op":"new","ref":"$f","title":"file body task","body":{"@file":"body.md"}}

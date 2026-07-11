@@ -63,7 +63,7 @@ export function fetchThing(id: string): Promise<Thing> {
 }
 
 // fetchSearch runs the full-text search (GET /api/search): case-insensitive
-// substring across title/body/outcome/conditions/comments, optionally narrowed
+// substring across title/body, goals' outcome/verification, and comments, optionally narrowed
 // to one scope. A blank q comes back as an empty list (the server won't dump the
 // live set), so callers gate on a non-empty query before calling. The rows are
 // bare things (no edges/comments hydration) — enough for a result list and a

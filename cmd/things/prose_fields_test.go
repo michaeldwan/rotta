@@ -31,29 +31,21 @@ func TestProseFileRefsCreateAndUpdateStoredContents(t *testing.T) {
 	conn := testConn(t)
 	dir := t.TempDir()
 	bodyPath := writeTestFile(t, dir, "body.md", "body line 1\nbody line 2\n")
-	outcomePath := writeTestFile(t, dir, "outcome.md", "outcome line\n")
-	conditionsPath := writeTestFile(t, dir, "conditions.md", "condition A\ncondition B\n")
 
 	var create db.CreateParams
-	require.NoError(t, strictDecode([]byte(`{"title":"from files","body":{"@file":"`+bodyPath+`"},"outcome":{"@file":"`+outcomePath+`"},"conditions":{"@file":"`+conditionsPath+`"}}`), &create))
+	require.NoError(t, strictDecode([]byte(`{"title":"from files","body":{"@file":"`+bodyPath+`"}}`), &create))
 	require.NoError(t, db.ResolveCreateProse(&create))
 	created, err := db.CreateThing(conn, create)
 	require.NoError(t, err)
 	assert.Equal(t, "body line 1\nbody line 2\n", created.Body)
-	assert.Equal(t, "outcome line\n", created.Outcome)
-	assert.Equal(t, "condition A\ncondition B\n", created.Conditions)
 
 	updateBodyPath := writeTestFile(t, dir, "update-body.md", "updated body\nwith two lines\n")
-	updateOutcomePath := writeTestFile(t, dir, "update-outcome.md", "updated outcome\n")
-	updateConditionsPath := writeTestFile(t, dir, "update-conditions.md", "updated conditions\n")
 	var update updateLine
-	require.NoError(t, strictDecode([]byte(`{"body":{"@file":"`+updateBodyPath+`"},"outcome":{"@file":"`+updateOutcomePath+`"},"conditions":{"@file":"`+updateConditionsPath+`"}}`), &update))
+	require.NoError(t, strictDecode([]byte(`{"body":{"@file":"`+updateBodyPath+`"}}`), &update))
 	require.NoError(t, db.ResolveUpdateProse(&update.UpdateParams))
 	updated, _, err := db.UpdateThing(conn, created.ID, update.UpdateParams)
 	require.NoError(t, err)
 	assert.Equal(t, "updated body\nwith two lines\n", updated.Body)
-	assert.Equal(t, "updated outcome\n", updated.Outcome)
-	assert.Equal(t, "updated conditions\n", updated.Conditions)
 }
 
 func TestProseFileRefCommentBodyStoredContents(t *testing.T) {
@@ -112,8 +104,6 @@ func TestProseFileRefValidationErrors(t *testing.T) {
 		{`{"title":"x","body":{}}`, "body"}, // no @file key → empty path → resolve error
 		{`{"title":"x","body":{"@file":"/no/such/file.md"}}`, "body"},
 		{`{"title":"x","body":{"@file":"` + dir + `"}}`, "body"},
-		{`{"title":"x","outcome":{"@file":""}}`, "outcome"},
-		{`{"title":"x","conditions":{"@file":"/no/such/file.md"}}`, "conditions"},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
 			var params db.CreateParams
@@ -139,17 +129,13 @@ func TestProseLiteralStringsAndUpdateOmitNil(t *testing.T) {
 
 	var create db.CreateParams
 	createRaw, err := json.Marshal(map[string]string{
-		"title":      "x",
-		"body":       createLiteral,
-		"outcome":    "plain outcome",
-		"conditions": "plain conditions",
+		"title": "x",
+		"body":  createLiteral,
 	})
 	require.NoError(t, err)
 	require.NoError(t, strictDecode(createRaw, &create))
 	require.NoError(t, db.ResolveCreateProse(&create))
 	assert.Equal(t, createLiteral, create.Body.Literal())
-	assert.Equal(t, "plain outcome", create.Outcome.Literal())
-	assert.Equal(t, "plain conditions", create.Conditions.Literal())
 
 	created, err := db.CreateThing(conn, create)
 	require.NoError(t, err)
@@ -172,37 +158,6 @@ func TestProseLiteralStringsAndUpdateOmitNil(t *testing.T) {
 	require.NoError(t, strictDecode([]byte(`{}`), &update))
 	require.NoError(t, db.ResolveUpdateProse(&update))
 	assert.Nil(t, update.Body)
-	assert.Nil(t, update.Outcome)
-	assert.Nil(t, update.Conditions)
-}
-
-// TestProseFileRefDeclarationGateUsesResolvedContents pins that a file ref
-// resolving to blank content still trips the declaration gate. The gate is
-// schema-first on the create path now (internal/schema.Validate, run by the
-// applier), so this drives the real applier — bare db.CreateThing/UpdateThing
-// calls no longer run it (see internal/db/thing.go's storage-boundary docs) —
-// and the applier resolves prose before schema-validating so the gate sees real
-// content, not the {"@file":...} sentinel.
-func TestProseFileRefDeclarationGateUsesResolvedContents(t *testing.T) {
-	conn := testConn(t)
-	dir := t.TempDir()
-	outcomePath := writeTestFile(t, dir, "outcome.md", "   \n")
-
-	var create db.CreateParams
-	require.NoError(t, strictDecode([]byte(`{"title":"x","status":"planned","outcome":{"@file":"`+outcomePath+`"}}`), &create))
-	a := newApplier(conn)
-	_, err := a.applyNew(applyNewOp{CreateParams: create})
-	require.Error(t, err)
-	assert.Equal(t, "validation", thingserr.AsStructured(err).ErrorCode())
-
-	thing, err := db.CreateThing(conn, db.CreateParams{Title: "x"})
-	require.NoError(t, err)
-	raw := json.RawMessage(`{"id":"` + thing.ID + `","status":"planned","outcome":{"@file":"` + outcomePath + `"}}`)
-	var update applyUpdateOp
-	require.NoError(t, strictDecode(raw, &update))
-	_, err = a.applyUpdate(update, raw)
-	require.Error(t, err)
-	assert.Equal(t, "validation", thingserr.AsStructured(err).ErrorCode())
 }
 
 // A file ref that reaches storage without the resolve pass is a programmer

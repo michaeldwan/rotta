@@ -85,11 +85,9 @@ const siblingOrderBy = `
 // either end — review tooling is the right place for that.
 //
 // contributes_to is the grouping relationship: source contributes to target,
-// e.g. a task contributes to a milestone/release. The container's
-// frontier rolls up from its contributors (see done_eligible in
-// frontier.go); closing the container never closes contributors. Like
-// addresses, it's a direct backlink — not cycle-checked, since the rollup never
-// walks transitively.
+// e.g. a task contributes to a milestone/release. It is a direct backlink —
+// not cycle-checked — but does not drive any frontier derivation: the
+// reviewable rollup (frontier.go) reads child_of, not contributes_to.
 var validEdgeTypes = []EdgeType{EdgeTypeChildOf, EdgeTypeContributesTo, EdgeTypeBlocks, EdgeTypeDuplicateOf, EdgeTypeSupersedes, EdgeTypeRelatesTo, EdgeTypeAddresses}
 
 // edgeInverseNames maps an edge type to its incoming-direction view name.
@@ -292,8 +290,8 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 
 // GetChildren returns things with `child_of` edge → parentID, ordered by the
 // priority column descending (higher = more important), then by created_at.
-// Properties and edges are attached, so callers can derive frontier
-// from the loaded edges without another query.
+// Properties, edges, goals, and the derived frontier are attached in bulk, so
+// the forest walk reads each child's frontier without a per-node query.
 func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	var things []Thing
 	err := Query(conn, `
@@ -313,6 +311,12 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 		return nil, err
 	}
 	if err := attachEdgesBulk(conn, things); err != nil {
+		return nil, err
+	}
+	if err := attachGoalsBulk(conn, things); err != nil {
+		return nil, err
+	}
+	if err := attachFrontierBulk(conn, things); err != nil {
 		return nil, err
 	}
 	return things, nil

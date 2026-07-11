@@ -10,10 +10,10 @@ import (
 	"github.com/michaeldwan/things/internal/db"
 )
 
-// White-box (package schema, not schema_test): mergeUpdateDocument,
-// patchRequiresMergedStatus, and mergePropertiesForValidation are unexported
-// and otherwise only exercised indirectly through DB-backed integration
-// tests (cmd/things/update_validation_test.go, internal/web/web_test.go).
+// White-box (package schema, not schema_test): mergeUpdateDocument and
+// mergePropertiesForValidation are unexported and otherwise only exercised
+// indirectly through DB-backed integration tests
+// (cmd/things/update_validation_test.go, internal/web/web_test.go).
 // These pin the merge/gate-scoping decisions directly against the pure
 // functions, without a database.
 
@@ -21,15 +21,13 @@ func TestMergeUpdateDocument(t *testing.T) {
 	t.Parallel()
 
 	before := db.Thing{
-		ID:         "x",
-		Title:      "before title",
-		Body:       "before body",
-		Status:     db.StatusObserved,
-		Subtype:    "idea",
-		Outcome:    "before outcome",
-		Conditions: "before conditions",
-		Priority:   1,
-		Scopes:     []string{"inbox"},
+		ID:       "x",
+		Title:    "before title",
+		Body:     "before body",
+		Status:   db.StatusObserved,
+		Subtype:  "idea",
+		Priority: 1,
+		Scopes:   []string{"inbox"},
 	}
 
 	t.Run("empty patch keeps every stored value", func(t *testing.T) {
@@ -37,8 +35,6 @@ func TestMergeUpdateDocument(t *testing.T) {
 		merged := mergeUpdateDocument(before, db.UpdateParams{})
 		assert.Equal(t, "before title", merged["title"])
 		assert.Equal(t, "before body", merged["body"])
-		assert.Equal(t, "before outcome", merged["outcome"])
-		assert.Equal(t, "before conditions", merged["conditions"])
 		assert.Equal(t, 1, merged["priority"])
 		assert.Equal(t, []string{"inbox"}, merged["scopes"])
 		// subtype only enters the merged doc when non-empty or the patch
@@ -52,7 +48,6 @@ func TestMergeUpdateDocument(t *testing.T) {
 		merged := mergeUpdateDocument(before, db.UpdateParams{Title: &newTitle})
 		assert.Equal(t, "after title", merged["title"])
 		assert.Equal(t, "before body", merged["body"], "unrelated field must keep the stored value")
-		assert.Equal(t, "before outcome", merged["outcome"])
 	})
 
 	t.Run("subtype omitted from the merged doc when stored and patched both empty", func(t *testing.T) {
@@ -91,51 +86,18 @@ func TestMergeUpdateDocument(t *testing.T) {
 		assert.Equal(t, "closing it out", withMessage["message"])
 	})
 
-	t.Run("status entering the merged doc is gated by patchRequiresMergedStatus", func(t *testing.T) {
+	t.Run("status enters the merged doc only when the patch supplies one", func(t *testing.T) {
 		t.Parallel()
-		observed := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved}
-		merged := mergeUpdateDocument(observed, db.UpdateParams{})
-		_, present := merged["status"]
-		assert.False(t, present, "an unrelated patch on a status that doesn't require declarations must not pull status in")
-
+		// With the declaration gate gone from the schema, status is pulled into the
+		// merged doc solely so the terminal-message gate runs against the
+		// transition the patch makes — so only a status-carrying patch pulls it in.
 		planned := db.Thing{ID: "x", Title: "t", Status: db.StatusPlanned}
-		newOutcome := db.NewProseLiteral("ship it")
-		mergedPlanned := mergeUpdateDocument(planned, db.UpdateParams{Outcome: &newOutcome})
-		v, present := mergedPlanned["status"]
-		assert.True(t, present, "a declaration-field patch on a status requiring declaration must pull status in")
-		assert.Equal(t, db.StatusPlanned, v)
+		canceled := db.StatusCanceled
+		mergedStatus := mergeUpdateDocument(planned, db.UpdateParams{Status: &canceled})
+		v, present := mergedStatus["status"]
+		assert.True(t, present, "a status patch pulls status in so the terminal-message gate runs")
+		assert.Equal(t, db.StatusCanceled, v)
 	})
-}
-
-func TestPatchRequiresMergedStatus(t *testing.T) {
-	t.Parallel()
-
-	newOutcome := db.NewProseLiteral("ship it")
-	newConditions := db.NewProseLiteral("merged")
-	newStatus := db.StatusActive
-	newPriority := 1
-
-	tests := []struct {
-		name   string
-		status db.Status
-		patch  db.UpdateParams
-		want   bool
-	}{
-		{"status-only patch always requires merged status", db.StatusObserved, db.UpdateParams{Status: &newStatus}, true},
-		{"unrelated patch on a non-declaration status", db.StatusObserved, db.UpdateParams{Outcome: &newOutcome}, false},
-		{"outcome patch on a status requiring declaration", db.StatusPlanned, db.UpdateParams{Outcome: &newOutcome}, true},
-		{"conditions patch on a status requiring declaration", db.StatusActive, db.UpdateParams{Conditions: &newConditions}, true},
-		{"unrelated patch on a status requiring declaration", db.StatusPlanned, db.UpdateParams{Priority: &newPriority}, false},
-		{"no patch fields set", db.StatusPlanned, db.UpdateParams{}, false},
-		{"outcome patch on a terminal status", db.StatusDone, db.UpdateParams{Outcome: &newOutcome}, false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.want, patchRequiresMergedStatus(tt.status, tt.patch))
-		})
-	}
 }
 
 func TestMergePropertiesForValidation(t *testing.T) {

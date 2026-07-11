@@ -17,7 +17,7 @@ import (
 // destroy.
 
 // sanitizeMultiline drops control characters but keeps tab/newline/CR, for text
-// rendered across multiple lines (markdown bodies, wrapped outcome/conditions).
+// rendered across multiple lines (markdown bodies and goal prose).
 func sanitizeMultiline(s string) string {
 	return strings.Map(dropControlKeepLayout, s)
 }

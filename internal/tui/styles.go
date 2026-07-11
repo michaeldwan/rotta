@@ -109,10 +109,10 @@ func DefaultStyles() Styles {
 			string(db.StatusDone):      lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green
 			string(db.StatusCanceled):  lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Faint(true),
 			// Derived frontier values.
-			string(db.FrontierReady):        lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green — pickable
-			string(db.FrontierBlocked):      lipgloss.NewStyle().Foreground(lipgloss.Color("9")),  // red — held open
-			string(db.FrontierDoneEligible): lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — human lands it
-			string(db.FrontierAddressed):    lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green — evidence closed
+			string(db.FrontierReady):      lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green — pickable
+			string(db.FrontierBlocked):    lipgloss.NewStyle().Foreground(lipgloss.Color("9")),  // red — held open
+			string(db.FrontierReviewable): lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — human lands it
+			string(db.FrontierAddressed):  lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green — evidence closed
 		},
 		priorityHigh:   lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — more important
 		priorityNormal: lipgloss.NewStyle(),                                  // default

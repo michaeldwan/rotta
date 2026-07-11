@@ -158,7 +158,11 @@ func searchRank(t db.Thing, q string, terms []string) int {
 	if containsAllTerms(title, terms) {
 		return 3
 	}
-	ownText := strings.ToLower(strings.Join([]string{t.Body, t.Outcome, t.Conditions}, "\n"))
+	goalText := make([]string, 0, len(t.Goals)*2)
+	for _, goal := range t.Goals {
+		goalText = append(goalText, goal.Outcome, goal.Verification)
+	}
+	ownText := strings.ToLower(strings.Join(append([]string{t.Body}, goalText...), "\n"))
 	if strings.Contains(ownText, q) {
 		return 4
 	}

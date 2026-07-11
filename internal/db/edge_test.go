@@ -30,17 +30,20 @@ func orderedIDs(things ...Thing) []string {
 
 func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
-	// Default to a planned thing with an outcome and conditions — the canonical
-	// "ready" leaf under the status-progression model, so ready tests can rely on
-	// it being a viable candidate. The declaration gate requires both fields for
-	// any post-observed status. Tests that care about observed/blocked behavior
-	// set status explicitly or call CreateThing directly.
+	// Default to a planned thing with one approved goal — the canonical "ready"
+	// leaf under the status-progression model, so ready tests can rely on it
+	// being a viable candidate. The declaration gate requires a goal for any
+	// post-observed status; the ready
+	// gate additionally requires that goal be reviewed (approved, not stale), so
+	// the helper stamps it. Tests that care about observed/blocked/unapproved
+	// behavior set status explicitly, skip the stamp, or call CreateThing
+	// directly.
 	thing, err := CreateThing(conn, CreateParams{Title: title, Body: NewProseLiteral(title + " body"),
-		Status: "planned", Outcome: NewProseLiteral(title + " outcome"),
-		Conditions: NewProseLiteral(title + " conditions"),
+		Status: "planned",
+		Goals:  []GoalDeclaration{{Outcome: title + " outcome", Verification: title + " conditions"}},
 	})
 	require.NoErrorf(t, err, "CreateThing(%s)", title)
-	return thing
+	return stampFirstGoalApproved(t, conn, thing)
 }
 
 func TestCreateEdge(t *testing.T) {

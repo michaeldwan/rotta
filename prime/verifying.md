@@ -1,37 +1,52 @@
-VERIFYING — "is it actually done?"
+VERIFYING — "is it actually achieved?"
 
-Done is a fresh-eyes gate — not a human gate, and not self-certification. The context that
-did the work cannot verify it: spawn a subagent or use a separate session. The walk you
-produce IS the close message.
+Achievement is a fresh-eyes gate — not a human gate, and not self-certification. The
+context that did the work cannot verify it: spawn a subagent or use a separate
+session. The walk you produce becomes each stamp's note.
 
-THE WALK. For the thing under review (`things show <id>` gives its outcome and conditions):
-  1. Take each condition in turn. Check it against the ARTIFACT — run the command, inspect
-     the file, run the test. Not against your memory of doing the work; against what is
-     actually there.
-  2. Record what you observed for each: pass (with the evidence) or fail (with what's
-     missing).
+THE WALK. For the thing under review (`things show <id>` gives its goals — each one
+an `outcome` fused to its `verification`):
+  1. Take each goal in turn. Check its `verification` against the ARTIFACT — run the
+     command, inspect the file, run the test. Not against your memory of doing the
+     work; against what is actually there.
+  2. Record what you observed: achieved (with the evidence) or unmet (with what's
+     missing). Stamp that verdict nested in the goal's entry on the thing's `update`
+     payload: `things update <id> --body
+     '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"achieved","note":"<what you checked and saw>"}}]}'`, or
+     `{"goals":[{"id":"<goal-id>","stamp":{"verdict":"unmet","note":"<what's missing>"}}]}`.
+     Every goal gets its own stamp — none skipped, none rubber-stamped, none stamped
+     on the strength of a sibling goal passing.
 
 You grade the outcome, not the route. The plan was free to reroute on the way here; an
-implementation that meets the conditions by an unexpected path still passes. Bounce a thing
-because a condition does not hold — never because the implementer made a choice you would
-not have. The conditions are the contract; the steps that reached them are not under review.
+implementation that meets a goal's verification by an unexpected path still passes.
+Stamp a goal unmet because its verification does not hold — never because the
+implementer made a choice you would not have. The goal is the contract; the steps
+that reached it are not under review.
 
-Write the walk in plain terms a human can skim — what you checked and what you saw, not
-jargon-dense self-congratulation. The close message is read cold by the next person; make
-it land in one pass.
+Write each stamp's note in plain terms a human can skim — what you checked and what
+you saw, not jargon-dense self-congratulation. It's read cold by the next person;
+make it land in one pass.
 
-THREE OUTCOMES:
-  - All conditions hold → land it `done`, the walk as the message.
-  - A condition fails → BOUNCE: the thing goes back with exactly what failed. No partial
-    credit, no "close enough."
-  - A condition is HUMAN-CHECKABLE (approval, taste, a user-facing judgment) → halt and
-    engage the user. You cannot stand in for them.
+OUTCOMES, per goal:
+  - The verification holds → stamp `achieved`.
+  - The verification fails → stamp `unmet` and BOUNCE: the thing goes back with
+    exactly what failed. No partial credit, no "close enough."
+  - The goal is HUMAN-CHECKABLE (approval, taste, a user-facing judgment) → halt and
+    engage the user without stamping either verdict. You cannot stand in for them.
 
-A CONDITION YOU CANNOT CHECK is itself a finding. If the tooling to walk a condition does
-not exist, do not approximate and do not wave it through — file the missing capability as
-work and bounce. An unverifiable condition is a gap in the system, surfaced, not smoothed
-over.
+A GOAL YOU CANNOT CHECK is itself a finding. If the tooling to walk a goal's
+verification does not exist, do not approximate and do not wave it through — file the
+missing capability as work and bounce (unmet). An unverifiable goal is a gap in the
+system, surfaced, not smoothed over.
 
-The walk is mechanical because the conditions were written walkable at planning time. If a
-condition reads "X is robust" with nothing to run against it, that's a planning defect —
-bounce it back as a spec bug, not a pass.
+The walk is mechanical because verifications were written walkable at planning time.
+If one reads "X is robust" with nothing to run against it, that's a planning defect —
+stamp it unmet and bounce it back as a spec bug, not a pass.
+
+WHEN EVERY GOAL IS ACHIEVED: the thing becomes eligible to derive frontier
+`reviewable` — a read over the stamps you just wrote, not something you author
+directly. Stamping the last goal achieved is the end of verifying's job. Whether that
+read actually fires (it also needs the thing's status at `planned`, not `active`) and
+whether to later move status to `done` are calls this topic does not make — see
+`things prime executing`'s ACCEPT/COMMIT steps for what the orchestrator does with a
+verified thing. Verifying never transitions status itself, on a leaf or a plan.

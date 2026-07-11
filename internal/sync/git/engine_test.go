@@ -329,7 +329,7 @@ func TestEnginePullToleratesMissingOptionalFiles(t *testing.T) {
 	remote := setupBareRemote(t)
 	meta := fmt.Appendf(nil, `{"schema_version":%d}`+"\n", currentSchemaVersion(t))
 	writeSyntheticCommit(t, remote, map[string][]byte{
-		"things.jsonl":     []byte(`{"id":"01okA","title":"v4 thing","status":"planned","outcome":"ship","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
+		"things.jsonl":     []byte(`{"id":"01okA","title":"v4 thing","status":"planned","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","updated_by":"01actor"}` + "\n"),
 		"properties.jsonl": nil,
 		"edges.jsonl":      nil,
 		// facets.jsonl and comments.jsonl omitted from the tree entirely.

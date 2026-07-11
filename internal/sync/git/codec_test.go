@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
 	"testing"
@@ -49,6 +50,11 @@ func populate(t *testing.T, d *db.DB) {
 	// exercising the deleted_at tombstone on the wire.
 	exec(`INSERT INTO comments (id, thing_id, title, body, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES ('01cmt-a', '01a', '', 'a homed note', 1500, '01author', 'deadbeef', 1500, '01author', NULL)`)
 	exec(`INSERT INTO comments (id, thing_id, title, body, created_at, created_by, session, updated_at, updated_by, deleted_at) VALUES ('01cmt-b', '01a', '', 'a retracted note', 1500, '01author', '', 1500, '01author', 4000)`)
+	// One approved goal exercises both new wire tables and the BLOB digest
+	// columns (content_digest / bound_digest) on the wire. The stamp binds the
+	// goal's digest, so it reads fresh.
+	exec(`INSERT INTO goals (id, thing_id, outcome, verification, position, content_digest, created_at, updated_at, updated_by) VALUES ('01goal', '01a', 'value', 'check', 1, things_content_digest('value', 'check'), 1500, 1500, '01author')`)
+	exec(`INSERT INTO stamps (id, goal_id, verdict, actor, bound_digest, write_order, created_at) VALUES ('01stamp', '01goal', 'approved', '01reviewer', things_content_digest('value', 'check'), 1, 1600)`)
 }
 
 // seedThing inserts one thing directly, optionally tombstoned. deletedAt == 0
@@ -96,6 +102,81 @@ func snapshotOf(t *testing.T, from *db.DB) string {
 	require.NoError(t, Import(context.Background(), snap, files))
 	require.NoError(t, snap.Close()) // flush WAL before Merge ATTACHes the file
 	return path
+}
+
+// goalStale reads one goal's derived is_stale off a DB through the shared
+// goals_current read path.
+func goalStale(t *testing.T, d *db.DB, thingID, goalID string) bool {
+	t.Helper()
+	conn, err := d.Conn(context.Background())
+	require.NoError(t, err)
+	defer d.Put(conn)
+	goals, err := db.GetGoals(conn, thingID)
+	require.NoError(t, err)
+	for _, g := range goals {
+		if g.ID == goalID {
+			return g.IsStale
+		}
+	}
+	require.Failf(t, "goal not found", "goal %s not found on %s", goalID, thingID)
+	return false
+}
+
+// mutate runs fn against a write connection from d.
+func mutate(t *testing.T, d *db.DB, fn func(conn *sqlite.Conn)) {
+	t.Helper()
+	conn, err := d.Conn(context.Background())
+	require.NoError(t, err)
+	defer d.Put(conn)
+	fn(conn)
+}
+
+// The staleness-through-sync regression, end to end through the codec: peer A
+// approves a goal, edits its outcome past the approval, then syncs to peer B. The
+// goal must read stale on BOTH peers after the merge — and stay stale after a
+// round-trip back to A. The bug this replaces: the old stamp_bind_version trigger
+// fired on merge/import, re-binding the remote stamp to the local goal's current
+// text and silently un-staling it. bound_digest is a plain authored column now,
+// so nothing recomputes it and the merge cannot heal the staleness away.
+func TestRoundTripGoalStalenessSurvivesCrossPeerMergeAndRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	peerA := openTestDB(t, "peerA.db")
+	peerB := openTestDB(t, "peerB.db")
+
+	// A authors a thing with one goal, then seeds B with it.
+	var thingID, goalID string
+	mutate(t, peerA, func(conn *sqlite.Conn) {
+		th, err := db.CreateThing(conn, db.CreateParams{
+			Title:  "cross-peer staleness",
+			Status: db.StatusPlanned,
+			Goals:  []db.GoalDeclaration{{Outcome: "v1 outcome", Verification: "check"}},
+		})
+		require.NoError(t, err)
+		thingID, goalID = th.ID, th.Goals[0].ID
+	})
+	_, err := db.Merge(ctx, peerB, snapshotOf(t, peerA))
+	require.NoError(t, err)
+
+	// A approves the goal, then edits its outcome past the approval.
+	mutate(t, peerA, func(conn *sqlite.Conn) {
+		_, err := db.CreateStamp(conn, goalID, db.CreateStampParams{Verdict: db.VerdictApproved})
+		require.NoError(t, err)
+		_, _, err = db.UpdateThing(conn, thingID, db.UpdateParams{
+			Goals: &[]db.GoalDeclaration{{ID: &goalID, Outcome: "v2 outcome — moved past the approval"}}})
+		require.NoError(t, err)
+	})
+	require.True(t, goalStale(t, peerA, thingID, goalID), "stale on A before sync")
+
+	// Sync A→B: B receives the edited goal and the approval stamp together.
+	_, err = db.Merge(ctx, peerB, snapshotOf(t, peerA))
+	require.NoError(t, err)
+	assert.True(t, goalStale(t, peerB, thingID, goalID),
+		"the approval reads stale on B after the merge — the remote stamp did not un-stale it")
+
+	// Round-trip B→A: still stale on A, nothing healed it.
+	_, err = db.Merge(ctx, peerA, snapshotOf(t, peerB))
+	require.NoError(t, err)
+	assert.True(t, goalStale(t, peerA, thingID, goalID), "still stale on A after the round-trip")
 }
 
 // The motivating bug, end to end through the codec: a deletion must propagate on
@@ -151,6 +232,8 @@ func TestCodecRoundTrip(t *testing.T) {
 		{"edges", files.Edges, files2.Edges},
 		{"comments", files.Comments, files2.Comments},
 		{"facets", files.Facets, files2.Facets},
+		{"goals", files.Goals, files2.Goals},
+		{"stamps", files.Stamps, files2.Stamps},
 	} {
 		assert.True(t, bytes.Equal(p.a, p.b),
 			"%s differs after round-trip:\n--- src\n%s\n--- dst\n%s", p.name, p.a, p.b)
@@ -170,6 +253,14 @@ func TestCodecRoundTrip(t *testing.T) {
 
 	// Session survives the wire on the comment that carries it.
 	require.Contains(t, string(files.Comments), `"session":"deadbeef"`)
+	require.Contains(t, string(files.Goals), `"id":"01goal"`)
+	// The digest BLOBs ride the wire as lowercase-hex strings (32 hex chars = 16
+	// bytes). The fresh approval binds the goal's own digest, so both match.
+	wantDigest := hex.EncodeToString(db.ContentDigest("value", "check"))
+	require.Contains(t, string(files.Goals), `"content_digest":"`+wantDigest+`"`)
+	require.Contains(t, string(files.Stamps), `"goal_id":"01goal"`)
+	require.Contains(t, string(files.Stamps), `"bound_digest":"`+wantDigest+`"`)
+	require.Contains(t, string(files.Stamps), `"write_order":1`)
 }
 
 // TestCodecMetaVersionMatchesUserVersion proves meta.json's schema_version is
@@ -397,54 +488,6 @@ func TestCodecScopesRoundTrip(t *testing.T) {
 		}})
 	require.NoError(t, err, "select")
 	assert.Equal(t, `["git:github.com/acme/widgets","project:alpha"]`, got, "post-import scopes preserved as typed ids")
-}
-
-// TestCodecOutcomeConditionsRoundTrip exercises the nullable outcome/conditions
-// columns: a row with them carries both keys through export → import; a row
-// without them omits the keys on the wire and reads back as NULL.
-func TestCodecOutcomeConditionsRoundTrip(t *testing.T) {
-	src := openTestDB(t, "src.db")
-	conn, err := src.Conn(context.Background())
-	require.NoError(t, err, "Conn")
-	exec := func(q string, args ...any) {
-		t.Helper()
-		err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args})
-		require.NoError(t, err, "exec %q", q)
-	}
-	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by, outcome, conditions) VALUES ('01a', 'a', '', 'planned', 1000, 1500, '01actor-a', 'tests pass', 'no regressions')")
-	exec("INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES ('01b', 'b', '', 'observed', 1000, 1500, '01actor-a')")
-	src.Put(conn)
-
-	files, err := Export(context.Background(), src, nil)
-	require.NoError(t, err, "Export")
-	assert.Contains(t, string(files.Things), `"outcome":"tests pass"`,
-		"expected outcome on row 01a; got:\n%s", files.Things)
-	assert.Contains(t, string(files.Things), `"conditions":"no regressions"`,
-		"expected conditions on row 01a; got:\n%s", files.Things)
-	// Row 01b has NULL outcome/conditions — keys must be omitted.
-	for line := range bytes.SplitSeq(files.Things, []byte{'\n'}) {
-		if bytes.Contains(line, []byte(`"id":"01b"`)) {
-			assert.False(t, bytes.Contains(line, []byte(`"outcome"`)) || bytes.Contains(line, []byte(`"conditions"`)),
-				"bare row should omit outcome/conditions keys: %s", line)
-		}
-	}
-
-	dst := openTestDB(t, "dst.db")
-	require.NoError(t, Import(context.Background(), dst, files), "Import")
-	dconn, err := dst.Conn(context.Background())
-	require.NoError(t, err, "Conn")
-	defer dst.Put(dconn)
-	var outcome, conditions string
-	err = sqlitex.ExecuteTransient(dconn,
-		"SELECT COALESCE(outcome,''), COALESCE(conditions,'') FROM things WHERE id = '01a'",
-		&sqlitex.ExecOptions{ResultFunc: func(stmt *sqlite.Stmt) error {
-			outcome = stmt.ColumnText(0)
-			conditions = stmt.ColumnText(1)
-			return nil
-		}})
-	require.NoError(t, err, "select")
-	assert.Equal(t, "tests pass", outcome, "post-import outcome")
-	assert.Equal(t, "no regressions", conditions, "post-import conditions")
 }
 
 // TestCodecPriorityRoundTrip proves the priority column travels as a bare JSON

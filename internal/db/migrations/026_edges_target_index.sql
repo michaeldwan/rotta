@@ -1,0 +1,11 @@
+-- things_frontier (024) runs five correlated EXISTS subqueries over edges_live
+-- filtered by target_id, but the only edges index (idx_edges_live, 001) leads
+-- with source_id — so each EXISTS is a full scan of edges, per thing, instead
+-- of an index lookup. That made the bulk frontier attach (attachFrontierBulk,
+-- backing list/tree/ready/Forest) ~5*N*E instead of the old shape's ~5*E.
+--
+-- A target_id-leading partial index matching the live-row pattern
+-- (idx_edges_live's WHERE deleted_at IS NULL) fixes the EXISTS lookups here and
+-- also serves ready.go's existing target_id joins (blockers/closure/
+-- unblocks_count), which already filter on deleted_at IS NULL the same way.
+CREATE INDEX idx_edges_target ON edges(target_id, type) WHERE deleted_at IS NULL;

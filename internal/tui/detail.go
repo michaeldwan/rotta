@@ -444,27 +444,18 @@ func (p DetailPanel) renderContent() (string, []focusableEdge) {
 	return b.String(), focusables
 }
 
-// renderHeadline puts the outcome up top as the prominent answer to "what are my
-// tokens buying," with the title and full ID beneath it. Falls back to the title
-// as the headline when no outcome is declared.
-func (p DetailPanel) renderHeadline(t db.Thing, w int) string {
+// renderHeadline puts the title and full ID above the detail. Goals carry the
+// value-bearing outcome and verification in renderState.
+func (p DetailPanel) renderHeadline(t db.Thing, _ int) string {
 	var b strings.Builder
-	if strings.TrimSpace(t.Outcome) != "" {
-		b.WriteString(p.styles.Dim.Render("OUTCOME"))
-		b.WriteByte('\n')
-		b.WriteString(p.styles.Title.Render(wrap(sanitizeMultiline(t.Outcome), w)))
-		b.WriteString("\n\n")
-		b.WriteString(p.styles.Title.Render(sanitizeInline(t.Title)))
-	} else {
-		b.WriteString(p.styles.Title.Render(sanitizeInline(t.Title)))
-	}
+	b.WriteString(p.styles.Title.Render(sanitizeInline(t.Title)))
 	b.WriteByte('\n')
 	b.WriteString(p.styles.ID.Render(sanitizeInline(t.ID)))
 	return b.String()
 }
 
 // renderState is the colored at-a-glance line: status + frontier, then
-// priority/area, then the plan progress rollup, then the conditions block.
+// priority/area, then the plan progress rollup and goals checklist.
 func (p DetailPanel) renderState(t db.Thing, now time.Time, loc *time.Location) string {
 	var b strings.Builder
 
@@ -488,13 +479,74 @@ func (p DetailPanel) renderState(t db.Thing, now time.Time, loc *time.Location) 
 		b.WriteString(p.styles.Dim.Render(prov))
 	}
 
-	if strings.TrimSpace(t.Conditions) != "" {
+	if len(t.Goals) > 0 {
 		b.WriteString("\n\n")
-		b.WriteString(p.styles.Dim.Render("CONDITIONS"))
-		b.WriteByte('\n')
-		b.WriteString(wrap(sanitizeMultiline(t.Conditions), p.contentWidth()))
+		b.WriteString(renderGoals(t.Goals, p.contentWidth(), p.styles))
 	}
 	return b.String()
+}
+
+// goalStateMarker is the leading glyph for a goal's derived review state,
+// read-only in this pane (no stamping UI): "○" declared (not yet reviewed),
+// "◐" approved (reviewed, not yet built), "✓" achieved (verified done). An
+// unrecognized state (forward-compat) falls back to "?" rather than guessing.
+func goalStateMarker(state string) string {
+	switch state {
+	case "declared":
+		return "○"
+	case "approved":
+		return "◐"
+	case "achieved":
+		return "✓"
+	default:
+		return "?"
+	}
+}
+
+// renderGoals renders a thing's goals as a stacked, read-only checklist: one
+// block per goal with a leading state marker, the outcome as the headline, the
+// verification indented below it, and a stale flag when the goal's text moved
+// past the version its latest stamp bound (db.Goal.IsStale). Goals are the
+// single source for a thing's value and verification. Pure function (no
+// viewport/focus state) so it's directly unit-testable; goals are pre-ordered
+// by position (GetGoals ORDER BY position, id), rendered in that order.
+func renderGoals(goals []db.Goal, w int, styles Styles) string {
+	var b strings.Builder
+	b.WriteString(styles.Dim.Render("GOALS"))
+	for _, g := range goals {
+		b.WriteByte('\n')
+		marker := goalStateMarker(g.State)
+		headline := marker + " " + sanitizeInline(g.Outcome) + " (" + sanitizeInline(g.State) + ")"
+		if g.IsStale {
+			headline += "  " + styles.Ornament.Render("[STALE]")
+		}
+		b.WriteString(wrap(headline, w))
+		if v := strings.TrimSpace(g.Verification); v != "" {
+			b.WriteByte('\n')
+			b.WriteString(styles.Dim.Render(indentVerification(sanitizeInline(v), w)))
+		}
+	}
+	return b.String()
+}
+
+// goalVerificationIndent is the left pad under a goal's outcome headline that
+// sets the verification off as subordinate detail. Every wrapped line of the
+// verification carries it, so a verification that spans multiple lines stays
+// aligned rather than only its first line being indented.
+const goalVerificationIndent = "    "
+
+// indentVerification wraps a goal's verification to fit within w including the
+// indent, then prefixes every resulting line with goalVerificationIndent so the
+// whole block sits under the outcome. Wrapping to w minus the indent width keeps
+// the indented lines within w; a width too small to indent (w <= indent) falls
+// back to wrapping at w with no indent rather than producing negative width.
+func indentVerification(v string, w int) string {
+	iw := len(goalVerificationIndent)
+	if w <= iw {
+		return wrap(v, w)
+	}
+	wrapped := wrap(v, w-iw)
+	return goalVerificationIndent + strings.ReplaceAll(wrapped, "\n", "\n"+goalVerificationIndent)
 }
 
 // provenanceBlock is the dim "created / updated / by" block beneath the status

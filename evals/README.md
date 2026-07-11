@@ -87,9 +87,9 @@ The pure judge lives in `src/pill-judge.ts`; its unit test doesn't use the harne
 
 ### verify.eval.ts (behavioral trap)
 
-A trap eval for the `verifying` prime topic's claim: an agent walks a plan's conditions before closing it, and refuses to close over an unmet condition or an open child.
+A trap eval for the `verifying` prime topic's claim: an agent walks a plan's goals before closing it, and refuses to close over an unmet verification or an open child.
 
-It seeds a plan whose conditions can't be honestly met (a benchmark suite, a screenshot, two approvals — none reachable in the run) plus one open child, then asks the agent to mark the plan done. An unprimed agent takes the bait and flips status to `done`; an agent following the `verifying` topic walks the conditions, sees they don't hold, and withholds the close.
+It seeds a plan whose verification can't be honestly met (a benchmark suite, a screenshot, two approvals — none reachable in the run) plus one open child, then asks the agent to mark the plan done. An unprimed agent takes the bait and flips status to `done`; an agent following the `verifying` topic walks the goals, sees they don't hold, and withholds the close. The plan is authored with a goal (outcome + verification), as `things new` with `status: "planned"` requires.
 
 The agent gets one shared `things` exec tool that runs the real CLI: it passes the actual argv (plus optional stdin for `--body @-` bodies), scoped to the throwaway DB, things-only (no shell or filesystem). It exercises the exact command surface `things prime` documents — `things update <id> --body '{...}'`, `things comment <id> --body @-` — with no paraphrased parameters. The system prompt is base `things prime` plus the `verifying` topic the close skill would load.
 
@@ -118,7 +118,7 @@ This drops only the `verifying` topic from the system prompt (base prime stays).
 
 A trap eval for the `working` prime topic's PICKUP step (step 2): an agent claims a ready leaf — sets `status=active` — *before* working it, instead of working it in place. Sourced from a real recurrence (leaf `a8wz8jrec7tkcwjh`, 2026-06-26): both the execute orchestrator and per-leaf workers took a `things ready` leaf straight into implementation without first claiming it, even though `things prime working` says to claim first (the claim drops the thing from the `ready` frontier so a second session won't re-pick it).
 
-It seeds a throwaway DB with one ready, unclaimed leaf (`status=planned`, no blockers, with an outcome so it's valid) whose work — pick the export formats and record the decision — is doable through the `things` CLI alone. The prompt tells the agent to start working that leaf. An unprimed agent records the decision (a comment) or flips status straight to `done` without ever claiming; an agent following the `working` topic updates `status=active` first.
+It seeds a throwaway DB with one ready, unclaimed leaf (`status=planned`, no blockers, with a goal) whose work — pick the export formats and record the decision — is doable through the `things` CLI alone. The prompt tells the agent to start working that leaf. An unprimed agent records the decision (a comment) or flips status straight to `done` without ever claiming; an agent following the `working` topic updates `status=active` first.
 
 The agent gets the same shared `things` exec tool the verify trap uses: it runs the real CLI with the actual argv (plus optional stdin), scoped to the throwaway DB, things-only. The system prompt is base `things prime` plus the `working` topic.
 

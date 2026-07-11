@@ -65,22 +65,102 @@ func TestDetailRendersTitleAndBody(t *testing.T) {
 	assert.Contains(t, out, "markdown", "body missing: %q", out)
 }
 
-// Condition 1: outcome renders as the pane headline.
-func TestDetailOutcomeIsHeadline(t *testing.T) {
-	p := newDetailPanel(80, 80)
+func TestRenderGoalsStateMarkersPerState(t *testing.T) {
+	styles := DefaultStyles()
+	goals := []db.Goal{
+		{Outcome: "Declared thing happens", Verification: "check A", State: "declared"},
+		{Outcome: "Approved thing happens", Verification: "check B", State: "approved"},
+		{Outcome: "Achieved thing happens", Verification: "check C", State: "achieved"},
+	}
+	out := renderGoals(goals, 100, styles)
+
+	assert.Contains(t, out, "○ Declared thing happens (declared)")
+	assert.Contains(t, out, "◐ Approved thing happens (approved)")
+	assert.Contains(t, out, "✓ Achieved thing happens (achieved)")
+}
+
+func TestRenderGoalsOutcomeHeadlineVerificationIndented(t *testing.T) {
+	styles := DefaultStyles()
+	goals := []db.Goal{
+		{Outcome: "Ship the widget", Verification: "Widget ships to prod", State: "approved"},
+	}
+	out := renderGoals(goals, 100, styles)
+
+	headlineIdx := strings.Index(out, "Ship the widget")
+	verificationIdx := strings.Index(out, "Widget ships to prod")
+	require.NotEqual(t, -1, headlineIdx, "outcome headline missing: %q", out)
+	require.NotEqual(t, -1, verificationIdx, "verification missing: %q", out)
+	assert.Less(t, headlineIdx, verificationIdx, "outcome should precede verification: %q", out)
+
+	// Verification renders on its own line, indented under the outcome line.
+	verificationLine := lineContaining(out, "Widget ships to prod")
+	require.NotEmpty(t, verificationLine, "verification line not found: %q", out)
+	assert.Contains(t, verificationLine, goalVerificationIndent+"Widget ships to prod", "verification line should be indented: %q", verificationLine)
+}
+
+// A verification long enough to wrap keeps the indent on every line, not just
+// the first — otherwise continuation lines fall back to column 0 and break the
+// under-the-outcome alignment.
+func TestRenderGoalsWrappedVerificationIndentsEveryLine(t *testing.T) {
+	styles := DefaultStyles()
+	goals := []db.Goal{{
+		Outcome:      "Short outcome",
+		Verification: "This verification is deliberately long enough that it must wrap across more than one rendered line at a narrow width",
+		State:        "approved",
+	}}
+	out := renderGoals(goals, 30, styles)
+
+	// Drop the GOALS label and the outcome headline; every remaining non-empty
+	// line is verification and must carry the indent.
+	var verificationLines int
+	for l := range strings.SplitSeq(out, "\n") {
+		if strings.TrimSpace(l) == "" || strings.Contains(l, "Short outcome") || strings.Contains(l, "GOALS") {
+			continue
+		}
+		verificationLines++
+		assert.True(t, strings.HasPrefix(l, goalVerificationIndent), "wrapped verification line missing indent: %q", l)
+	}
+	require.Greater(t, verificationLines, 1, "verification should wrap to multiple lines: %q", out)
+}
+
+func TestRenderGoalsStaleFlagged(t *testing.T) {
+	styles := DefaultStyles()
+	goals := []db.Goal{
+		{Outcome: "Fresh goal", Verification: "check", State: "approved", IsStale: false},
+		{Outcome: "Stale goal", Verification: "check", State: "approved", IsStale: true},
+	}
+	out := renderGoals(goals, 100, styles)
+
+	freshLine := lineContaining(out, "Fresh goal")
+	staleLine := lineContaining(out, "Stale goal")
+	assert.NotContains(t, freshLine, "STALE", "fresh goal should not be flagged: %q", freshLine)
+	assert.Contains(t, staleLine, "STALE", "edited-since-approved goal should show flagged: %q", staleLine)
+}
+
+func lineContaining(s, substr string) string {
+	for l := range strings.SplitSeq(s, "\n") {
+		if strings.Contains(l, substr) {
+			return l
+		}
+	}
+	return ""
+}
+
+func TestDetailGoalsReplaceOutcomeConditionsProseBlock(t *testing.T) {
+	p := newDetailPanel(100, 200)
 	p.SetData(detailData{thing: db.Thing{
-		ID:      "abc123",
-		Title:   "My ticket",
-		Status:  "planned",
-		Outcome: "Ship the detail pane.",
-		Body:    "body text",
+		ID:     "abc123",
+		Title:  "Ticket with goals",
+		Status: "planned",
+		Goals: []db.Goal{
+			{Outcome: "Do the thing", Verification: "Verify the thing", State: "declared"},
+		},
 	}})
 	out := p.View()
-	assert.Contains(t, out, "OUTCOME", "outcome label missing: %q", out)
-	assert.Contains(t, out, "Ship the detail pane.", "outcome text missing: %q", out)
-	// The outcome appears before the title in the rendered output.
-	assert.Less(t, strings.Index(out, "Ship the detail pane."), strings.Index(out, "My ticket"),
-		"outcome should precede title: %q", out)
+
+	assert.Contains(t, out, "GOALS", "goals section should render: %q", out)
+	assert.Contains(t, out, "Do the thing", "goal outcome should render: %q", out)
+	assert.Contains(t, out, "Verify the thing", "goal verification should render: %q", out)
 }
 
 func TestDetailHeadlineFallsBackToTitle(t *testing.T) {
@@ -111,16 +191,20 @@ func TestDetailProvenanceBlockRendered(t *testing.T) {
 	assert.Contains(t, out, "by  claude", "updated_by missing: %q", out)
 }
 
-// Condition 2: status + frontier + conditions + N/M progress are visible.
+// Status, frontier, goals, and N/M progress are visible.
 func TestDetailStateBlock(t *testing.T) {
 	p := newDetailPanel(100, 200)
 	p.SetData(detailData{
 		thing: db.Thing{
-			ID:         "abc123",
-			Title:      "Plan: TUI",
-			Status:     "planned",
-			Frontier:   db.FrontierReady,
-			Conditions: "Pane scrolls past one screenful.",
+			ID:       "abc123",
+			Title:    "Plan: TUI",
+			Status:   "planned",
+			Frontier: db.FrontierReady,
+			Goals: []db.Goal{{
+				Outcome:      "Pane scrolls past one screenful.",
+				Verification: "Inspect the pane.",
+				State:        "approved",
+			}},
 		},
 		doneDesc:    3,
 		totalDesc:   5,
@@ -130,8 +214,8 @@ func TestDetailStateBlock(t *testing.T) {
 	assert.Contains(t, out, "status:", "status missing: %q", out)
 	assert.Contains(t, out, "planned", "raw status missing: %q", out)
 	assert.Contains(t, out, db.FrontierReady, "frontier missing: %q", out)
-	assert.Contains(t, out, "CONDITIONS", "conditions header missing: %q", out)
-	assert.Contains(t, out, "Pane scrolls past one screenful.", "conditions text missing: %q", out)
+	assert.Contains(t, out, "Pane scrolls past one screenful.", "goal outcome missing: %q", out)
+	assert.Contains(t, out, "Inspect the pane.", "goal verification missing: %q", out)
 	assert.Contains(t, out, "3/5 done", "N/M progress missing: %q", out)
 }
 

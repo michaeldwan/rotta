@@ -19,6 +19,37 @@ func connForTest(t *testing.T) (*DB, *sqlite.Conn) {
 	return db, conn
 }
 
+// stampFirstGoalApproved stamps thing's one goal approved and re-fetches, the
+// shared shape every "make this planned thing ready" test fixture needs since
+// the ready gate requires a live goal be reviewed, not just declared.
+func stampFirstGoalApproved(t *testing.T, conn *sqlite.Conn, thing Thing) Thing {
+	t.Helper()
+	require.Len(t, thing.Goals, 1, "stampFirstGoalApproved(%s): expected exactly one goal", thing.Title)
+	_, err := CreateStamp(conn, thing.Goals[0].ID, CreateStampParams{Verdict: VerdictApproved})
+	require.NoErrorf(t, err, "CreateStamp(%s)", thing.Title)
+	thing, err = GetThing(conn, thing.ID)
+	require.NoErrorf(t, err, "GetThing(%s) after stamp", thing.Title)
+	return thing
+}
+
+// stampFirstGoalAchieved stamps thing's one goal achieved and re-fetches — the
+// shared shape for a "reviewable" fixture: reviewable needs every own goal
+// actually achieved, not just approved.
+//
+// Callers commonly chain this right after stampFirstGoalApproved on the same
+// goal (e.g. mkReady then stampFirstGoalAchieved). CreateStamp assigns a
+// monotonic write_order, so the second stamp wins even when both writes share
+// a millisecond.
+func stampFirstGoalAchieved(t *testing.T, conn *sqlite.Conn, thing Thing) Thing {
+	t.Helper()
+	require.Len(t, thing.Goals, 1, "stampFirstGoalAchieved(%s): expected exactly one goal", thing.Title)
+	_, err := CreateStamp(conn, thing.Goals[0].ID, CreateStampParams{Verdict: VerdictAchieved})
+	require.NoErrorf(t, err, "CreateStamp(%s)", thing.Title)
+	thing, err = GetThing(conn, thing.ID)
+	require.NoErrorf(t, err, "GetThing(%s) after stamp", thing.Title)
+	return thing
+}
+
 func TestExecAndQueryRow(t *testing.T) {
 	_, conn := connForTest(t)
 
