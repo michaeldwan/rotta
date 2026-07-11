@@ -223,7 +223,15 @@ depends = ["lint", "test"]
 [tasks.binstall]
 description = "Install the things binary to ~/bin (stage embeds first, then bake into the binary)"
 depends = ["web-build", "embed-assets"]
-run = 'go build -tags release -o ~/bin/things ./cmd/things'
+run = """
+set -euo pipefail
+branch="$(git branch --show-current)"
+if [ "$branch" != "main" ]; then
+  echo "mise run binstall: refusing on branch '$branch' — this overwrites the single shared ~/bin/things release binary every worktree and session resolves against, and things migrates the live store on connect. Running an unmerged branch's binary against the live store silently upgrades production schema to unreviewed migrations. Switch to the main checkout to install a release build." >&2
+  exit 1
+fi
+go build -tags release -o ~/bin/things ./cmd/things
+"""
 
 [tasks.eval]
 description = "Run the pi-driven `things` eval suite on vitest-evals (creds-gated; skips real runs without CLOUDFLARE_* auth). NEVER part of test/CI. Writes a report to evals/eval-results/latest.json. Pass a name to run one eval: `mise run eval planning`."
