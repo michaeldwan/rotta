@@ -102,8 +102,8 @@ func validateSubtype(subtype string) error {
 			Message: "must not be blank",
 		}
 	}
-	// Single-line label like title: reject control chars so a synced subtype
-	// can't carry escapes into a future facet column.
+	// Single-line label like title: reject control characters before they reach
+	// a rendered facet value.
 	return rejectControlChars("subtype", subtype)
 }
 

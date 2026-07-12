@@ -7,9 +7,9 @@ import (
 
 // The TUI is the one surface that writes stored strings straight to a terminal:
 // the CLI emits JSON (which escapes control chars), but the tree and detail
-// panes render raw titles, bodies, and facets. Those strings reach the pane
-// unsanitized from sync merges, rows written before any validation existed, and
-// fields the write path doesn't guard — so the defense lives here, at the render
+// panes render raw titles, bodies, and facets. Stored rows may predate current
+// validation, and not every rendered field is guarded at write time -- so the
+// defense lives here, at the render
 // boundary, where it covers every source at once. C0 controls (except the
 // layout chars), DEL, and C1 controls are dropped so content can't drive the
 // terminal through ANSI/OSC escape sequences. Sanitize raw values *before*

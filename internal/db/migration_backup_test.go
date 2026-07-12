@@ -55,19 +55,20 @@ func backupsDir(path string) string {
 	return storage.FromDBPath(path).BackupsDir()
 }
 
-func previousTargetSchemaVersion(t *testing.T) int {
+func previousMigrationSet(t *testing.T) migrationSet {
 	t.Helper()
 	set, err := loadMigrationSet()
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, len(set.files), 2, "backup tests need at least two migrations")
-	return set.files[len(set.files)-2].version
+	require.GreaterOrEqual(t, len(set.files), 2, "migration tests need at least two migrations")
+	return migrationSet{files: set.files[:len(set.files)-1]}
 }
 
 func TestBackupBeforeMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
-	previous := previousTargetSchemaVersion(t)
+	previousSet := previousMigrationSet(t)
+	previous := previousSet.targetVersion()
 
-	db, err := OpenAtVersion(path, previous)
+	db, err := openWithMigrationSet(path, backupsDir(path), previousSet)
 	require.NoError(t, err, "open DB one version behind")
 
 	// Seed a row so we can prove the backup captured data, not just schema.

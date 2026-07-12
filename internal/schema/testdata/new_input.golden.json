@@ -137,7 +137,6 @@
         "body": false,
         "created_at": false,
         "created_by": false,
-        "created_host": false,
         "created_session": false,
         "id": false,
         "priority": false,
@@ -147,7 +146,6 @@
         "title": false,
         "updated_at": false,
         "updated_by": false,
-        "updated_host": false,
         "updated_session": false
       },
       "type": "object"

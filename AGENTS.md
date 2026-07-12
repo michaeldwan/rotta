@@ -2,7 +2,7 @@
 
 ## What this is
 
-A structured, queryable, syncable task system for agents and humans.
+A structured, queryable task system for agents and humans.
 See `docs/VISION.md` for why `things` exists, `docs/WORKFLOW.md` for the model and the cycle, and `docs/ARCHITECTURE.md` for the full design. A `things` row is always work; behavior comes from status and edges, not from a type field. A comment is the other noun, but it is *not* a `things` row — it lives in the standalone `comments` table with one home (`thing_id`), captured via `things comment`. A plan is just work with children (its body inherits via `child_of`); the cosmetic `subtype` labels it — list plans with `things list --filter '{"subtype":["plan"]}'`.
 
 ## The DB is a scratchpad, not an archive
@@ -19,12 +19,12 @@ See `docs/VISION.md` for why `things` exists, `docs/WORKFLOW.md` for the model a
 
 Two commands, two purposes:
 
-- **`things`** — the installed release binary (`~/bin/things`, built by `mise run binstall`). Use it for all real work: this project's actual backlog, in `$THINGS_DIR` (default `~/.config/things`), which syncs to a remote.
-- **`things-dev`** (`bin/things-dev`) — worktree source (`go run`) against an isolated `storage/things-dev/` store, seeded from live on first use (sync config/state stripped) and reset with `mise run data:reset`. Use it for all branch testing: manual experiments, scratch records, repro steps, exercising a migration.
+- **`things`** — the installed release binary (`~/bin/things`, built by `mise run binstall`). Use it for all real work: this project's actual backlog, in `$THINGS_DIR` (default `~/.config/things`).
+- **`things-dev`** (`bin/things-dev`) — worktree source (`go run`) against an isolated `storage/things-dev/` store, seeded from live on first use and reset with `mise run data:reset`. Use it for all branch testing: manual experiments, scratch records, repro steps, exercising a migration.
 
 From-source builds (`bin/things-dev`, a bare `go run`, or a local `go build` output) refuse to resolve a store unless `THINGS_ISOLATED_DIR` is set — they ignore `THINGS_DIR`/`THINGS_DB`/`--db`/the default entirely, so they can't silently touch the live store. `things-dev` sets `THINGS_ISOLATED_DIR` for you; there's no manual convention to remember. Only the release binary (built with `-tags release`) resolves the live store via `THINGS_DIR`/`THINGS_DB`/`--db`/default.
 
-Test records that do land in the live store are not free to undo: `things delete <id>` exists and is sync-safe (it tombstones the row via `deleted_at`), but the tombstone also syncs to the remote and there is no undelete — so cleaning up a mistaken write is itself a destructive, irreversible change to the shared backlog. Don't create the mess: use `things-dev`.
+Test records that do land in the live store are not free to undo: `things delete <id>` soft-deletes the row via `deleted_at`, and there is no undelete. Cleaning up a mistaken write is destructive and irreversible. Don't create the mess: use `things-dev`.
 
 ## Code style
 
@@ -35,7 +35,7 @@ Test records that do land in the live store are not free to undo: `things delete
 
 ## Project structure
 
-- `cmd/things/` — CLI entry point. Kong for arg parsing. Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`, `apply`, `tree`, `ready`, `facets`, `schema`, `prime`, `sync`, `backup`, `setup`, `version`. All output is JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material. `backup` is documented in the `things prime operating` topic, not the default prime header. `tui` and `web` are human-only commands (read-only terminal UI and browser dashboard) and are intentionally absent from `prime`.
+- `cmd/things/` — CLI entry point. Kong for arg parsing. Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`, `apply`, `tree`, `ready`, `facets`, `schema`, `prime`, `backup`, `setup`, `version`. All output is JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material. `backup` is documented in the `things prime operating` topic, not the default prime header. `tui` and `web` are human-only commands (read-only terminal UI and browser dashboard) and are intentionally absent from `prime`.
 - `internal/tui/` — Read-only terminal UI (`things tui`). Bubble Tea root model with side-by-side tree + detail panels and 500ms watermark-based polling. Human-facing; agents should keep using the JSON CLI.
 - `internal/web/` — Browser dashboard server (`things web`). Stdlib net/http + ServeMux, peer to internal/tui, consuming internal/db. Binds 127.0.0.1 on a fixed port (7717 by default, `THINGS_WEB_PORT` override, ephemeral fallback when the port is held), with a per-DB lockfile enforcing a single server per database. Serves a JSON API — reads (`/api/forest?scope=` for the scoped tree, `/api/things/{id}` for the composed `view.Detail` — the thing plus its comments, inherited context, and grouped edges, not the bare row — `/api/search?q=&scope=` for substring matches across title/body, goals' outcome/verification, and comments, `/api/things/{id}/scope` for the canonical-entry scope resolution, and `/api/version`) plus a status write (`POST /api/things/{id}/status`, compare-and-swap on the status value, 409 on a stale `from`) — and the SolidJS SPA (source at root `web/`, built by Vite into `web/dist` and embedded in place — `web/` is itself a Go package, `webassets`, exporting an `embed.FS`). Writes go through the same `internal/db` mutation path as the CLI. Freshness reuses the TUI's `db.DB.DataVersion` watermark. Human-facing; agents should keep using the JSON CLI.
 - `internal/db/` — SQLite database layer. `sqlitex.Pool` for connection pooling; migrations are embedded SQL files in `internal/db/migrations/`, named `NNN_name.sql`, parsed by filename version, and applied explicitly on the first connection. Query helpers (`Exec`, `Query`, `QueryRow`, `WithTx`) accept `*sqlite.Conn`. CRUD functions (`CreateThing`, `GetThing`, etc.) are free functions taking a connection.

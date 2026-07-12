@@ -21,8 +21,8 @@ import { CommandPalette } from "./components/CommandPalette";
 import { ChipGroup } from "./components/ChipGroup";
 import styles from "./App.module.css";
 
-// Poll cadence — internal/tui/app.go's pollInterval. A committed change (local or
-// synced) reaches the view within ~500ms.
+// Poll cadence -- internal/tui/app.go's pollInterval. A committed change reaches
+// the view within about 500ms.
 const POLL_MS = 500;
 // Redraw cadence so relative timestamps ("2m ago") advance while data is
 // unchanged — internal/tui/app.go's redrawInterval (30s).

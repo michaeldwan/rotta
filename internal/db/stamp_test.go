@@ -19,8 +19,8 @@ func insertStamp(t *testing.T, conn *sqlite.Conn, goalID, verdict, note, actor s
 	t.Helper()
 	stampID := id.New()
 	require.NoError(t, Exec(conn,
-		"INSERT INTO stamps (id, goal_id, verdict, note, actor, session, host, bound_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT content_digest FROM goals WHERE id = ?), ?)",
-		stampID, goalID, verdict, note, actor, "sess", "host", goalID, createdAt))
+		"INSERT INTO stamps (id, goal_id, verdict, note, actor, session, bound_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, (SELECT content_digest FROM goals WHERE id = ?), ?)",
+		stampID, goalID, verdict, note, actor, "sess", goalID, createdAt))
 	return stampID
 }
 

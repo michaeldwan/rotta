@@ -179,8 +179,7 @@ func configWalkUp(dir string) (string, bool, error) {
 
 // readConfigProject parses .things.toml strictly. The file is intentionally
 // tiny and hand-parsed — one key, no third-party TOML dep, unknown keys
-// rejected so the boundary file cannot silently rot. Mirrors the strict reader
-// in internal/sync/config.
+// rejected so the boundary file cannot silently rot.
 func readConfigProject(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {

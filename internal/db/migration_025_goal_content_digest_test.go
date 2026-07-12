@@ -83,11 +83,9 @@ func TestMigration025PortsStalenessToDigests(t *testing.T) {
 		scanBlob(t, conn, "SELECT bound_digest FROM stamps WHERE id = 's025fresh'"),
 		"the fresh stamp bound the goal's current digest")
 
-	// The stale stamp's bound_digest is the 1-byte x'00' sentinel, not a real
-	// digest — the merge tiebreak in internal/db/merge.go depends on this exact
-	// byte value always comparing less than any real 16-byte digest (see this
-	// migration's header comment). Assert the raw bytes, not just the derived
-	// IsStale, so a future change to the sentinel or the backfill is caught here.
+	// The stale stamp's bound_digest is the 1-byte x'00' sentinel chosen by the
+	// migration, not a real digest. Assert the raw bytes, not just the derived
+	// IsStale, so a future change to the sentinel or backfill is caught here.
 	assert.Equal(t, []byte{0x00}, scanBlob(t, conn, "SELECT bound_digest FROM stamps WHERE id = 's025stale'"),
 		"the stale stamp's bound_digest ports to the 1-byte sentinel")
 

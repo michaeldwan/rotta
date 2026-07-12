@@ -91,7 +91,6 @@ func TestMigration018PortsOutcomeConditionsLossless(t *testing.T) {
 	// Provenance carried from the source thing, not a fresh clock.
 	assert.Equal(t, "md", g.CreatedBy)
 	assert.Equal(t, "sess", g.CreatedSession)
-	assert.Equal(t, "host", g.CreatedHost)
 
 	// t018outcome: outcome wrapped, verification empty (no conditions text).
 	g = goalFor(t, conn, "t018outcome")

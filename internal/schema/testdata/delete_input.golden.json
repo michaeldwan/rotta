@@ -2,7 +2,7 @@
   "$id": "https://things.dev/schema/delete/input.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Payload for `things delete`. id may be positional instead. No required fields — delete tombstones the thing and the rows it owns (properties, comments, incident edges) and cascades by default over the exclusively-owned child_of subtree (boundary descendants held by an outside parent are preserved). Distinct from status:canceled, which stays visible and queryable.",
+  "description": "Payload for `things delete`. id may be positional instead. No required fields — delete locally tombstones the thing and the rows it owns (properties, comments, incident edges) and cascades by default over the exclusively-owned child_of subtree (boundary descendants held by an outside parent are preserved). Distinct from status:canceled, which stays visible and queryable.",
   "properties": {
     "id": {
       "type": "string"

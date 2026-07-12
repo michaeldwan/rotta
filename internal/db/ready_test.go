@@ -316,8 +316,8 @@ func TestReadyMultiParentGroupingDeterministic(t *testing.T) {
 	p1 := mkThing(t, conn, "p1")
 	p2 := mkThing(t, conn, "p2")
 	// Close the parents before wiring children: the terminal guard forbids marking
-	// a parent done over an open descendant, but the done-parent / live-child state
-	// this test pins still arises when descendants land or sync in after the close.
+	// a parent done over an open descendant, but raw writes can still produce the
+	// done-parent/live-child state this test pins.
 	setStatus(t, conn, p1.ID, "done")
 	setStatus(t, conn, p2.ID, "done")
 	shared := mkThing(t, conn, "shared")
@@ -457,9 +457,8 @@ func TestReadyDoneParentDoesNotCollapseLiveChild(t *testing.T) {
 	parent := mkThing(t, conn, "parent")
 	child := mkThing(t, conn, "child")
 	// Close the parent before linking the child: the terminal guard forbids
-	// marking a parent done over an open descendant, but the done-parent /
-	// live-child state still arises (e.g. a child added or synced in after the
-	// close), and this test pins that derivation.
+	// marking a parent done over an open descendant, but linking a child after
+	// the close still produces the done-parent/live-child state pinned here.
 	setStatus(t, conn, parent.ID, "done")
 	link(t, conn, child.ID, parent.ID, "child_of")
 

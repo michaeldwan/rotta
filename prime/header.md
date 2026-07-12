@@ -110,7 +110,7 @@ Status carries the progression (work only):
   against, so it authors every entry as fresh and rejects `id`/`stamp`/`remove`.
 
   A goal moves declared → approved → achieved via append-only STAMPS, each
-  carrying actor/session/host provenance. A stamp is a `stamp` object nested in
+  carrying actor/session provenance. A stamp is a `stamp` object nested in
   that goal's entry on an `update`/`apply` payload:
   `{"goals":[{"id":"<goal-id>","stamp":{"verdict":"..."}}]}` — there is no
   standalone stamp command. When one entry both edits and stamps the same goal,
@@ -232,18 +232,16 @@ Projects (query-time boundary). A scope is a typed 'kind:value' id stored on the
   drops the boundary (mutually exclusive). Orthogonal to ready's positional
   targets, which scope to a completion closure.
 
-Multi-actor (the store is shared; concurrent sessions write it). Every write
-  stamps an identity triple as first-class synced columns: actor (who — a person
-  like `md`, or a harness like `claude-code/<ver>`), host (which machine), and
-  session (which run). 'show'/'list' render the composite as `actor@host ·
-  session` (the created_identity/updated_identity fields, derived projections).
+Multi-actor (concurrent sessions can share a store). Every write stamps actor
+  (who — a person like `md`, or a harness like `claude-code/<ver>`) and session
+  (which run) as first-class columns. 'show'/'list' render the composite as
+  `actor · session` (the created_identity/updated_identity derived projections).
   An empty session reads as a human acting directly — a person at a terminal, not
   a harness run. So a status you didn't set is ANOTHER ACTOR's write, not
   corruption: read the identity to see who, and respect their in-flight work
-  (active = claimed) rather than overwriting it. host (not actor) is the
-  last-writer-wins tiebreak, so rewriting the actor on a row never reverts it.
-  Export your session (THINGS_SESSION, or the harness's session id) or your
-  writes read as human — wire it up so provenance stays attributable.
+  (active = claimed) rather than overwriting it. Export your session
+  (THINGS_SESSION, or the harness's session id) or your writes read as human —
+  wire it up so provenance stays attributable.
 
 Querying:
   - list defaults to the live set {observed,planned,active,submitted}; pass an

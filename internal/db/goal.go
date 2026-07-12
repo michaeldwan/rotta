@@ -41,7 +41,6 @@ type Goal struct {
 	CreatedAt      string `json:"created_at"`
 	CreatedBy      string `json:"created_by,omitempty"`
 	CreatedSession string `json:"created_session,omitempty"`
-	CreatedHost    string `json:"created_host,omitempty"`
 	UpdatedAt      string `json:"updated_at,omitempty"`
 	UpdatedBy      string `json:"updated_by,omitempty"`
 
@@ -53,30 +52,27 @@ type Goal struct {
 	StampedAt    string `json:"stamped_at,omitempty"`
 	StampActor   string `json:"stamp_actor,omitempty"`
 	StampSession string `json:"stamp_session,omitempty"`
-	StampHost    string `json:"stamp_host,omitempty"`
 }
 
-// goalColumns is the base goal projection, positions 0..10, used by scanGoal
+// goalColumns is the base goal projection, positions 0..9, used by scanGoal
 // for reads straight off the goals table (raw stored position, no ROW_NUMBER
 // renumbering — the goals_current reads below inline their own column list so
 // they can renumber position). content_digest is not read into Go — it is an
 // internal staleness key the goals_current view compares, never surfaced.
 // created_at/updated_at are INTEGER epoch-ms (like every other table), read with
 // ColumnInt64 + FormatMS.
-const goalColumns = "id, thing_id, outcome, verification, position, created_at, created_by, created_session, created_host, updated_at, updated_by"
+const goalColumns = "id, thing_id, outcome, verification, position, created_at, created_by, created_session, updated_at, updated_by"
 
 // goalsCurrentColumns is the read projection over the goals_current view for
 // the bulk (multi-thing) path: the stored base goal columns plus the derived
-// review state, with position renumbered contiguous 1..N per thing. Concurrent
-// appends may persist the same stored position on different devices; position
-// plus id gives every peer the same stable order, and ROW_NUMBER PARTITION BY
-// thing_id presents each thing's own sequence as 1..N without mixing rows
-// across things. Keep in lockstep with scanGoalCurrent and the goals_current
-// view (migration 027).
+// review state, with position renumbered contiguous 1..N per thing. Position
+// plus id gives existing duplicate or gapped positions a stable order, and
+// ROW_NUMBER PARTITION BY thing_id keeps each thing's sequence separate. Keep
+// in lockstep with scanGoalCurrent and the goals_current view (migration 028).
 const goalsCurrentColumns = "id, thing_id, outcome, verification, " +
 	"ROW_NUMBER() OVER (PARTITION BY thing_id ORDER BY position, id) AS position, " +
-	"created_at, created_by, created_session, created_host, updated_at, updated_by, " +
-	"verdict, state, is_stale, note, stamped_at, stamp_actor, stamp_session, stamp_host"
+	"created_at, created_by, created_session, updated_at, updated_by, " +
+	"verdict, state, is_stale, note, stamped_at, stamp_actor, stamp_session"
 
 // goalsCurrentReadColumns is the same projection for the single-thing path,
 // where every row already shares one thing_id, so no PARTITION BY is needed:
@@ -84,8 +80,8 @@ const goalsCurrentColumns = "id, thing_id, outcome, verification, " +
 // contiguous 1..N.
 const goalsCurrentReadColumns = "id, thing_id, outcome, verification, " +
 	"ROW_NUMBER() OVER (ORDER BY position, id) AS position, " +
-	"created_at, created_by, created_session, created_host, updated_at, updated_by, " +
-	"verdict, state, is_stale, note, stamped_at, stamp_actor, stamp_session, stamp_host"
+	"created_at, created_by, created_session, updated_at, updated_by, " +
+	"verdict, state, is_stale, note, stamped_at, stamp_actor, stamp_session"
 
 func scanGoal(stmt *sqlite.Stmt) Goal {
 	return Goal{
@@ -97,31 +93,29 @@ func scanGoal(stmt *sqlite.Stmt) Goal {
 		CreatedAt:      FormatMS(stmt.ColumnInt64(5)),
 		CreatedBy:      stmt.ColumnText(6),
 		CreatedSession: stmt.ColumnText(7),
-		CreatedHost:    stmt.ColumnText(8),
-		UpdatedAt:      FormatMS(stmt.ColumnInt64(9)),
-		UpdatedBy:      stmt.ColumnText(10),
+		UpdatedAt:      FormatMS(stmt.ColumnInt64(8)),
+		UpdatedBy:      stmt.ColumnText(9),
 	}
 }
 
 // scanGoalCurrent scans a goals_current row: the base goal columns (positions
-// 0..10, shared with scanGoal) plus the derived stamp state. stamped_at is NULL
+// 0..9, shared with scanGoal) plus the derived stamp state. stamped_at is NULL
 // for a goal with no stamp, and FormatMS(0) renders that as an empty string.
 func scanGoalCurrent(stmt *sqlite.Stmt) Goal {
 	g := scanGoal(stmt)
-	g.Verdict = stmt.ColumnText(11)
-	g.State = stmt.ColumnText(12)
-	g.IsStale = stmt.ColumnInt64(13) != 0
-	g.Note = stmt.ColumnText(14)
-	g.StampedAt = FormatMS(stmt.ColumnInt64(15))
-	g.StampActor = stmt.ColumnText(16)
-	g.StampSession = stmt.ColumnText(17)
-	g.StampHost = stmt.ColumnText(18)
+	g.Verdict = stmt.ColumnText(10)
+	g.State = stmt.ColumnText(11)
+	g.IsStale = stmt.ColumnInt64(12) != 0
+	g.Note = stmt.ColumnText(13)
+	g.StampedAt = FormatMS(stmt.ColumnInt64(14))
+	g.StampActor = stmt.ColumnText(15)
+	g.StampSession = stmt.ColumnText(16)
 	return g
 }
 
 // CreateGoalParams holds the content of a new goal. Provenance (created_by,
-// session, host) is read directly from the process, not passed in — the same
-// source the things identity columns and comments use.
+// session) is read directly from the process, not passed in — the same source
+// the things identity columns and comments use.
 type CreateGoalParams struct {
 	Outcome      string `json:"outcome"`
 	Verification string `json:"verification"`
@@ -150,7 +144,6 @@ func createGoalAtPosition(conn *sqlite.Conn, thingID string, p CreateGoalParams,
 		CreatedAt:      FormatMS(nowMs),
 		CreatedBy:      actor,
 		CreatedSession: provenance.CurrentSession(),
-		CreatedHost:    provenance.CurrentHost(),
 		UpdatedAt:      FormatMS(nowMs),
 		UpdatedBy:      actor,
 	}
@@ -159,8 +152,8 @@ func createGoalAtPosition(conn *sqlite.Conn, thingID string, p CreateGoalParams,
 	// no trigger recomputes it. A stamp binds this same value at approval time;
 	// staleness is content_digest != bound_digest.
 	if err := Exec(conn,
-		"INSERT INTO goals (id, thing_id, outcome, verification, position, content_digest, created_at, created_by, created_session, created_host, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		g.ID, g.ThingID, g.Outcome, g.Verification, g.Position, ContentDigest(g.Outcome, g.Verification), nowMs, g.CreatedBy, g.CreatedSession, g.CreatedHost, nowMs, g.UpdatedBy,
+		"INSERT INTO goals (id, thing_id, outcome, verification, position, content_digest, created_at, created_by, created_session, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		g.ID, g.ThingID, g.Outcome, g.Verification, g.Position, ContentDigest(g.Outcome, g.Verification), nowMs, g.CreatedBy, g.CreatedSession, nowMs, g.UpdatedBy,
 	); err != nil {
 		return Goal{}, fmt.Errorf("create goal: %w", err)
 	}
@@ -507,21 +500,11 @@ func removeGoal(conn *sqlite.Conn, thingID, goalID string, nowMs int64, actor st
 // reorderGoal moves goalID to the caller's requested display position, then
 // renumbers every live goal on thingID to a contiguous 1..N in that new order.
 //
-// The caller's `position` is a DISPLAY position — the 1..N rank a reader sees,
-// which the read views derive with ROW_NUMBER() OVER (ORDER BY position, id). So
-// this works in that same ranked space, not the raw stored `position` column. The
-// distinction is load-bearing: concurrent offline appends on two devices can
-// persist the SAME stored position (nextGoalPosition computes MAX+1 locally, and
-// sync merges the rows without renumbering), and a raw-position compare would then
-// misread a goal's slot — e.g. a goal displayed at rank 2 but stored at position 1
-// would no-op a "move to 1" request. Ranking first sidesteps that, and the
-// contiguous renumber repairs any duplicate/gapped stored positions as it goes.
-//
-// KNOWN LIMITATION (tracked as foundation work under the goals plan): position is
-// a column on the goal row, which merges whole-row LWW on updated_at, so a reorder
-// still bumps updated_at and can lose a concurrent prose edit to the same thing
-// across offline peers. Giving ordering its own merge clock is the structural fix;
-// it is deliberately out of scope here.
+// The caller's `position` is a display position -- the 1..N rank a reader sees,
+// which the read views derive with ROW_NUMBER() OVER (ORDER BY position, id).
+// Working in that ranked space keeps reordering correct for existing rows with
+// duplicate or gapped stored positions. The final renumber repairs those stored
+// positions as it goes.
 func reorderGoal(conn *sqlite.Conn, thingID, goalID string, position int, field string, nowMs int64, actor string) error {
 	ranked, err := liveGoalsRanked(conn, thingID)
 	if err != nil {
@@ -559,11 +542,8 @@ func reorderGoal(conn *sqlite.Conn, thingID, goalID string, position int, field 
 	newOrder = append(newOrder, goalID)
 	newOrder = append(newOrder, rest[dst:]...)
 	for i, id := range newOrder {
-		// Write only the goals whose stored position isn't already their contiguous
-		// rank. This holds the updated_at footprint to the rows the reorder actually
-		// moves (the whole-row LWW clobber window stays as narrow as the old
-		// gap/shift path) while still rewriting any row a duplicate/gapped stored
-		// position left off its rank, which repairs the collision.
+		// Write only goals whose stored position differs from their contiguous
+		// rank, while still repairing duplicate or gapped stored positions.
 		if stored[id] == i+1 {
 			continue
 		}

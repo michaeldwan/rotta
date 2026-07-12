@@ -74,7 +74,7 @@ Repeat until `things ready <id>...` returns no leaves:
    them yourself — `ready` honors the `blocks` edges, so a blocked leaf stays hidden
    until its blocker closes; refer to leaves by id and title, never by an invented
    ordinal). Claim it immediately: `things update <id> --body '{"status":"active"}'` —
-   a durable status=active transition that stamps your session/host/time as synced
+   a durable status=active transition that stamps your actor/session/time as
    provenance, the mutex against another session re-picking it.
 
    The claim is the orchestrator's — a worker's own PICKUP claim per `things prime

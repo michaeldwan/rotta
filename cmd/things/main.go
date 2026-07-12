@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -28,7 +29,7 @@ type CLI struct {
 	Show    ShowCmd    `cmd:"" help:"Show a thing by ID or prefix."`
 	List    ListCmd    `cmd:"" help:"List things."`
 	Update  UpdateCmd  `cmd:"" help:"Update a thing."`
-	Delete  DeleteCmd  `cmd:"" help:"Delete a thing and the rows it owns (sync-safe tombstone)."`
+	Delete  DeleteCmd  `cmd:"" help:"Delete a thing and locally tombstone the rows it owns."`
 	Link    LinkCmd    `cmd:"" help:"Create a typed edge between two things."`
 	Unlink  UnlinkCmd  `cmd:"" help:"Remove a typed edge between two things."`
 	Apply   ApplyCmd   `cmd:"" help:"Run a batch of op-tagged operations in one transaction, with $ref handles."`
@@ -40,7 +41,6 @@ type CLI struct {
 	Web     WebCmd     `cmd:"" help:"Launch the browser dashboard (read-only JSON API + embedded SPA)."`
 	Prime   PrimeCmd   `cmd:"" help:"Print session-stable context for an agent."`
 	Setup   SetupCmd   `cmd:"" help:"Install plugins that wire things into agent tools."`
-	Sync    SyncCmd    `cmd:"" help:"Sync the local DB against a configured remote."`
 	Backup  BackupCmd  `cmd:"" help:"Create, list, and prune local DB backups."`
 	Version VersionCmd `cmd:"" help:"Print version information."`
 }
@@ -79,6 +79,29 @@ func (v *VersionCmd) Run() error {
 	return nil
 }
 
+// cleanupLegacySyncArtifacts is a temporary best-effort cleanup for stores
+// created before sync was removed. It deletes the sync-only artifact patterns
+// from the resolved store directory and swallows every error (including missing
+// files): cleanup must never fail the CLI invocation riding on it. config.json
+// is deliberately left alone — it is a live config file again, not a sync
+// artifact. Delete this shim when the baseline rebuild plan lands.
+func cleanupLegacySyncArtifacts(store storage.Resolved) {
+	dir := string(store.Dir)
+	for _, name := range []string{"sync-state.json", "sync.lock"} {
+		_ = os.Remove(filepath.Join(dir, name))
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, "sync-") && strings.HasSuffix(name, ".git") {
+			_ = os.RemoveAll(filepath.Join(dir, name))
+		}
+	}
+}
+
 func triggersBackup(command string) bool {
 	fields := strings.Fields(command)
 	if len(fields) == 0 {
@@ -108,10 +131,15 @@ func main() {
 
 	kctx := kong.Parse(&cli,
 		kong.Name("things"),
-		kong.Description("A structured, queryable, syncable task system."),
+		kong.Description("A structured, queryable task system."),
 		kong.BindTo(ctx, (*context.Context)(nil)),
 		kong.BindSingletonProvider(func() (storage.Resolved, error) {
-			return storage.Resolve(storage.Options{DBPath: cli.DB, Release: devhelpers.IsRelease})
+			store, err := storage.Resolve(storage.Options{DBPath: cli.DB, Release: devhelpers.IsRelease})
+			if err != nil {
+				return storage.Resolved{}, err
+			}
+			cleanupLegacySyncArtifacts(store)
+			return store, nil
 		}),
 		kong.BindSingletonProvider(func(store storage.Resolved) (*db.DB, error) {
 			d, err := db.OpenStorage(store, db.WithPeriodicBackup(triggersBackup(selected)))

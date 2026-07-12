@@ -19,9 +19,9 @@ import (
 
 const lockRetryTimeout = 30 * time.Second
 
-// Seed copies the live store into targetDir, stripping sync files, unless
-// targetDir already holds a things.db (idempotent no-op). The source is not
-// a parameter: Seed resolves it itself via storage.LiveDefaultDir(), which
+// Seed copies the live store into targetDir, stripping copied web lockfiles,
+// unless targetDir already holds a things.db (idempotent no-op). The source is
+// not a parameter: Seed resolves it itself via storage.LiveDefaultDir(), which
 // reads THINGS_DIR, else the default config dir. Lock and staging live in
 // filepath.Dir(targetDir) — the caller's storage/ root — so concurrent
 // first-time seeds serialize on a lockfile rather than racing to write the
@@ -66,8 +66,8 @@ func Seed(targetDir string) error {
 	if err := copyDir(liveDir, staging); err != nil {
 		return fmt.Errorf("copy live store: %w", err)
 	}
-	if err := stripSyncFiles(staging); err != nil {
-		return fmt.Errorf("strip sync files: %w", err)
+	if err := stripWebLocks(staging); err != nil {
+		return fmt.Errorf("strip web locks: %w", err)
 	}
 	if err := recaptureDB(liveDir, staging); err != nil {
 		return fmt.Errorf("recapture things.db: %w", err)
@@ -88,8 +88,7 @@ func Seed(targetDir string) error {
 	return nil
 }
 
-// acquireLock takes a BSD advisory lock (flock, matching the mechanism
-// internal/sync/state uses for sync.lock) on path, retrying while another
+// acquireLock takes a BSD advisory lock on path, retrying while another
 // process holds it. Unlike an O_EXCL lockfile, the kernel releases a flock
 // automatically when the holding process dies for any reason — including
 // SIGKILL — so a crashed seed can never permanently wedge every future
@@ -137,27 +136,17 @@ func copyDir(src, dst string) error {
 	return nil
 }
 
-// stripSyncFiles removes anything that would let the isolated copy reach the
-// live sync remote or spoof a live `things web` lock: config.json (remote
-// list), sync-state.json (cursor/actor state), sync-*.git (bare mirror
-// repos), and *.web.lock (a copied lock still names the live server's pid
-// and port, which — if that process is still running — makes `things-dev
-// web` defer to it instead of starting its own).
-func stripSyncFiles(dir string) error {
-	for _, name := range []string{"config.json", "sync-state.json"} {
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
-			return err
-		}
+// stripWebLocks prevents an isolated copy from spoofing a live `things web`
+// lock. A copied lock still names the live server's pid and port, which can
+// make `things-dev web` defer to it instead of starting its own server.
+func stripWebLocks(dir string) error {
+	matches, err := filepath.Glob(filepath.Join(dir, "*.web.lock"))
+	if err != nil {
+		return err
 	}
-	for _, pattern := range []string{"sync-*.git", "*.web.lock"} {
-		matches, err := filepath.Glob(filepath.Join(dir, pattern))
-		if err != nil {
+	for _, match := range matches {
+		if err := os.RemoveAll(match); err != nil {
 			return err
-		}
-		for _, m := range matches {
-			if err := os.RemoveAll(m); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

@@ -142,7 +142,6 @@
             "body": false,
             "created_at": false,
             "created_by": false,
-            "created_host": false,
             "created_session": false,
             "id": false,
             "priority": false,
@@ -152,7 +151,6 @@
             "title": false,
             "updated_at": false,
             "updated_by": false,
-            "updated_host": false,
             "updated_session": false
           },
           "type": "object"
@@ -325,9 +323,6 @@
             "created_by": {
               "type": "null"
             },
-            "created_host": {
-              "type": "null"
-            },
             "created_session": {
               "type": "null"
             },
@@ -353,9 +348,6 @@
               "type": "null"
             },
             "updated_by": {
-              "type": "null"
-            },
-            "updated_host": {
               "type": "null"
             },
             "updated_session": {

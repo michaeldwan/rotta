@@ -785,9 +785,9 @@ func (p DetailPanel) visibleRefIDs() []string {
 }
 
 // displayID renders a ref id as its adaptive shortest-unique-prefix (from the
-// precomputed map) and sanitizes it: ids are internally generated Crockford
-// base32, but a sync-merged row could carry an arbitrary one, and this is a
-// single-line label like any other rendered db string. An id missing from the
+// precomputed map) and sanitizes it. Existing rows may contain ids from older
+// formats, and this is a single-line label like any other rendered DB string. An
+// id missing from the
 // map (not in the visible set) falls back to itself.
 func displayID(prefixes map[string]string, id string) string {
 	if short, ok := prefixes[id]; ok {

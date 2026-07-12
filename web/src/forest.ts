@@ -303,7 +303,7 @@ export function ancestorIds(forest: Forest, id: string): { ancestors: string[]; 
 }
 
 // claimant returns the identity to surface on an in-flight row — who is working
-// it — as the `actor@host · session` composite db.FormatIdentity renders into
+// it — as the `actor · session` composite db.FormatIdentity renders into
 // updated_identity (the actor who last touched the row). Returns "" for a
 // non-active row or one with no recorded actor (legacy/human-only writes), so the
 // caller renders the badge only when there's something to show.

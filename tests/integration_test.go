@@ -23,13 +23,23 @@ var thingsPath = sync.OnceValues(func() (string, error) {
 	if p := os.Getenv("THINGS_BIN"); p != "" {
 		return p, nil
 	}
-	bin := filepath.Join(os.TempDir(), "things-test")
-	out, err := exec.Command("go", "build", "-o", bin, "../cmd/things").CombinedOutput()
+	return buildThings("things-test")
+})
+
+var releaseThingsPath = sync.OnceValues(func() (string, error) {
+	return buildThings("things-release-test", "-tags", "release")
+})
+
+func buildThings(name string, buildArgs ...string) (string, error) {
+	bin := filepath.Join(os.TempDir(), name)
+	args := append([]string{"build"}, buildArgs...)
+	args = append(args, "-o", bin, "../cmd/things")
+	out, err := exec.Command("go", args...).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("build: %s\n%s", err, out)
 	}
 	return bin, nil
-})
+}
 
 // newThingsCmd builds an exec.Cmd for the things binary with the testscript's
 // working directory, stderr, and forwarded env. Callers set Stdout.
@@ -39,22 +49,33 @@ func newThingsCmd(ts *testscript.TestScript, args []string) *exec.Cmd {
 	if err != nil {
 		ts.Fatalf("things binary: %v", err)
 	}
+	return newCmd(ts, bin, args, []string{"THINGS_ISOLATED_DIR", "THINGS_BIN"})
+}
+
+func newReleaseThingsCmd(ts *testscript.TestScript, args []string) *exec.Cmd {
+	bin, err := releaseThingsPath()
+	if err != nil {
+		ts.Fatalf("release things binary: %v", err)
+	}
+	return newCmd(ts, bin, args, []string{"THINGS_DIR", "THINGS_DB"})
+}
+
+func newCmd(ts *testscript.TestScript, bin string, args, storageEnv []string) *exec.Cmd {
 	cmd := exec.Command(bin, args...)
 	// Run in the script's current directory (honors `cd`), not the static
 	// $WORK root — project resolution walks up from cwd for .things.toml.
 	cmd.Dir = ts.MkAbs(".")
 	cmd.Stderr = ts.Stderr()
-	for _, k := range []string{
-		"HOME", "PATH", "THINGS_ISOLATED_DIR", "THINGS_BIN",
-		"THINGS_ACTOR", "USER", "AI_AGENT", "CLAUDECODE",
-		"THINGS_HOST", "THINGS_SESSION", "CLAUDE_CODE_SESSION_ID",
-		"THINGS_PROJECT",
-		"XDG_CONFIG_HOME",
-		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL",
+	keys := []string{
+		"HOME", "PATH", "THINGS_ACTOR", "USER", "AI_AGENT", "CLAUDECODE",
+		"THINGS_SESSION", "CLAUDE_CODE_SESSION_ID", "THINGS_PROJECT",
+		"XDG_CONFIG_HOME", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL",
 		"GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
-	} {
-		if v := ts.Getenv(k); v != "" {
-			cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	keys = append(keys, storageEnv...)
+	for _, key := range keys {
+		if value := ts.Getenv(key); value != "" {
+			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
 	return cmd
@@ -83,11 +104,11 @@ func TestScript(t *testing.T) {
 		},
 		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
 			"things":              cmdThings,
+			"things-release":      cmdReleaseThings,
 			"things-id":           cmdThingsID,
 			"things-goal-id":      cmdThingsGoalID,
 			"assert-backup-count": cmdAssertBackupCount,
 			"stamp-user-version":  cmdStampUserVersion,
-			"sync-snapshot":       cmdSyncSnapshot,
 		},
 	})
 }
@@ -165,18 +186,24 @@ func cmdThingsGoalID(ts *testscript.TestScript, neg bool, args []string) {
 }
 
 func cmdThings(ts *testscript.TestScript, neg bool, args []string) {
-	cmd := newThingsCmd(ts, args)
-	cmd.Stdout = ts.Stdout()
+	runThingsCmd(ts, neg, newThingsCmd(ts, args))
+}
 
+func cmdReleaseThings(ts *testscript.TestScript, neg bool, args []string) {
+	runThingsCmd(ts, neg, newReleaseThingsCmd(ts, args))
+}
+
+func runThingsCmd(ts *testscript.TestScript, neg bool, cmd *exec.Cmd) {
+	cmd.Stdout = ts.Stdout()
 	err := cmd.Run()
 	if neg {
 		if err == nil {
 			ts.Fatalf("expected failure, got success")
 		}
-	} else {
-		if err != nil {
-			ts.Fatalf("unexpected failure: %v", err)
-		}
+		return
+	}
+	if err != nil {
+		ts.Fatalf("unexpected failure: %v", err)
 	}
 }
 
@@ -237,51 +264,6 @@ func cmdStampUserVersion(ts *testscript.TestScript, neg bool, args []string) {
 	}
 	if err != nil {
 		ts.Fatalf("stamp-user-version: set user_version: %v", err)
-	}
-}
-
-// cmdSyncSnapshot writes a minimal sync snapshot commit to a bare remote. It
-// lets CLI integration scripts exercise pull-time schema refusals without
-// depending on a second, older/newer things binary.
-func cmdSyncSnapshot(ts *testscript.TestScript, neg bool, args []string) {
-	if neg {
-		ts.Fatalf("sync-snapshot does not support negation")
-	}
-	if len(args) != 2 {
-		ts.Fatalf("usage: sync-snapshot <bare-remote> <schema-version>")
-	}
-	version, err := strconv.Atoi(args[1])
-	if err != nil {
-		ts.Fatalf("sync-snapshot: parse schema version: %v", err)
-	}
-
-	work, err := os.MkdirTemp(ts.MkAbs("."), "sync-snapshot-*")
-	if err != nil {
-		ts.Fatalf("sync-snapshot: temp dir: %v", err)
-	}
-	run := func(args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = work
-		cmd.Stderr = ts.Stderr()
-		if out, err := cmd.Output(); err != nil {
-			ts.Fatalf("sync-snapshot: git %v: %v\n%s", args, err, out)
-		}
-	}
-	run("init")
-	writeScriptFile(ts, work, "things.jsonl", nil)
-	writeScriptFile(ts, work, "properties.jsonl", nil)
-	writeScriptFile(ts, work, "edges.jsonl", nil)
-	writeScriptFile(ts, work, "comments.jsonl", nil)
-	writeScriptFile(ts, work, "facets.jsonl", nil)
-	writeScriptFile(ts, work, "meta.json", fmt.Appendf(nil, `{"schema_version":%d}`+"\n", version))
-	run("add", ".")
-	run("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "synthetic sync snapshot")
-	run("push", absScriptPath(ts, args[0]), "HEAD:refs/heads/main")
-}
-
-func writeScriptFile(ts *testscript.TestScript, dir, name string, data []byte) {
-	if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
-		ts.Fatalf("write %s: %v", name, err)
 	}
 }
 

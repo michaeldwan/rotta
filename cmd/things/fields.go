@@ -63,7 +63,7 @@ var (
 	baseDefaults = []string{"id", "title", "status", "frontier", "subtype", "priority"}
 	// list carries updated_identity by default: filtering to status=active is the
 	// single-pane "what's in flight, by whom" query, and the claimant is the actor
-	// who last touched the row (`actor@host · session`). Omitted when empty (legacy
+	// who last touched the row (`actor · session`). Omitted when empty (legacy
 	// rows, human-only writes with no actor).
 	listDefaults  = fieldselect.Paths(slices.Concat(baseDefaults, []string{"updated_identity"})...)
 	readyDefaults = fieldselect.Paths(slices.Concat(baseDefaults, []string{"unblocks"})...)
@@ -306,7 +306,6 @@ var canonicalKeyOrder = []string{
 	"verdict", "note",
 	"created_at", "updated_at",
 	"created_by", "updated_by",
-	"created_host", "updated_host",
 	"created_session", "updated_session",
 	"created_identity", "updated_identity",
 	"unblocks", "children",
@@ -318,8 +317,8 @@ var canonicalKeyOrder = []string{
 	// comment / inherited-context entry sub-fields (id/title/body/created_at
 	// already ranked above). session here is the comment/stamp column; created_by
 	// is ranked above with the thing twins. reason is the comment and
-	// effect-entry field. actor/host are stamp-only provenance columns.
-	"session", "actor", "host", "from_status", "to_status", "kind", "reason",
+	// effect-entry field. actor is stamp-only provenance.
+	"session", "actor", "from_status", "to_status", "kind", "reason",
 }
 
 // canonicalOrder is the shared ordering bound to canonicalKeyOrder, built once.

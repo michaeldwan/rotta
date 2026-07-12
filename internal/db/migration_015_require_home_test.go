@@ -22,8 +22,10 @@ func TestMigration015DropsFloatingComments(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 
 	const (
-		homeID  = "0123456789abcdef"
-		ghostID = "fedcba9876543210" // a thing_id with no live things row
+		homeID     = "0123456789abcdef"
+		ghostID    = "fedcba9876543210" // a thing_id with no live things row
+		sentinelMs = int64(111000)
+		sentinelBy = "sentinel"
 	)
 
 	pool := openBefore(t, path, "015_comments_require_home.sql")
@@ -63,8 +65,8 @@ func TestMigration015DropsFloatingComments(t *testing.T) {
 	assert.Equal(t, int64(1), scanInt(t, c, `SELECT COUNT(*) FROM comments WHERE body = 'orphan note'`),
 		"the orphan comment is carried through, not aborted on")
 
-	// The surviving homed comment keeps its LWW timestamp — the rebuild copies
-	// updated_at/updated_by verbatim, so it does not look freshly edited.
+	// The surviving homed comment keeps its update provenance -- the rebuild
+	// copies updated_at and updated_by verbatim, so it doesn't look freshly edited.
 	assert.Equal(t, sentinelMs, scanInt(t, c, `SELECT updated_at FROM comments WHERE body = 'keep me'`),
 		"the rebuild preserves updated_at")
 	assert.Equal(t, sentinelBy, scanText(t, c, `SELECT updated_by FROM comments WHERE body = 'keep me'`),

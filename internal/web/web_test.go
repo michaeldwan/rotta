@@ -135,9 +135,8 @@ func planned(t *testing.T, database *db.DB, title string) db.Thing {
 }
 
 // forcePlanned creates an observed thing, then drops it to planned with a raw
-// UPDATE that bypasses the declaration gate — simulating a goalless planned row
-// that reached the DB some other way (a peer sync, a legacy migration), which
-// db.CreateThing/UpdateThing would now refuse to author directly.
+// UPDATE that bypasses the declaration gate -- simulating a legacy goalless
+// planned row that db.CreateThing and db.UpdateThing now refuse to author.
 func forcePlanned(t *testing.T, database *db.DB, title string) db.Thing {
 	t.Helper()
 	thing := createThing(t, database, title)
@@ -233,8 +232,8 @@ func TestStatusWriteLegacyUndeclaredRowUsesSharedMergedUpdateSemantics(t *testin
 	srv, database := newTestServer(t)
 	legacy := forcePlanned(t, database, "legacy planned row")
 
-	// A goalless planned row (e.g. synced from a peer) advancing to active trips
-	// the same storage declaration gate the CLI enforces — the web write path and
+	// A legacy goalless planned row advancing to active trips the same storage
+	// declaration gate the CLI enforces -- the web write path and
 	// the CLI share db.UpdateLoadedThing, so the rejection can't drift.
 	rec := postStatus(t, srv, legacy.ID, `{"status":"active","from":"planned"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -737,13 +736,12 @@ func TestForestNestsChildrenUnderRoots(t *testing.T) {
 
 // TestForestActiveCarriesClaimant pins the wire data the web "what's in flight,
 // by whom" view reads: an active thing's row carries its claimant identity
-// (actor@host · session) in updated_identity. The client renders the badge from
+// (actor · session) in updated_identity. The client renders the badge from
 // it (forest.ts claimant). Sorting active to the top is the client's job
 // (forest.ts actionabilityRank), not the forest endpoint's, so it isn't asserted
 // here.
 func TestForestActiveCarriesClaimant(t *testing.T) {
 	t.Setenv("THINGS_ACTOR", "picker")
-	t.Setenv("THINGS_HOST", "rig")
 	t.Setenv("THINGS_SESSION", "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 
@@ -770,7 +768,7 @@ func TestForestActiveCarriesClaimant(t *testing.T) {
 	// The claimant rides on the wire as the composite identity the client shows on
 	// the active row; the idle row's update carried the same actor but the client
 	// surfaces identity only for active rows.
-	assert.Equal(t, "picker@rig", byID[active.ID].Thing.UpdatedIdentity)
+	assert.Equal(t, "picker", byID[active.ID].Thing.UpdatedIdentity)
 	assert.Contains(t, byID, idle.ID)
 }
 

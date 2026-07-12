@@ -48,7 +48,7 @@ func TestMigration022NormalizesStoredGoalPositions(t *testing.T) {
 	// 025), and mutation results read the things_frontier view (migration 024).
 	// Migration 022 still runs in the chain over the pre-022 gapped seed above, so
 	// its normalization is still what the assertions below prove.
-	database, err := openWithSchema(path, schemaThrough(t, "027_goals_current_drop_dead_declared_branch.sql"))
+	database, err := openWithSchema(path, schemaThrough(t, migration028))
 	require.NoError(t, err)
 	defer database.Close()
 	conn, err = database.Conn(ctx)

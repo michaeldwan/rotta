@@ -36,7 +36,7 @@ aggressively, but never silently, never by age alone.
     ticket BEFORE pruning. The one move you can't re-derive.
   - Cancel ≠ delete. Cancel: work you won't ship, kept queryable. `things delete <id>`:
     records that shouldn't exist (test row, mistake, leaked secret) — tombstones the thing
-    and its rows, syncs, no undo.
+    and its rows, with no undo.
   - SWEEP ADDRESSED EVIDENCE. An observation whose addressers all land done usually
     auto-closes to done on the addresser's close. The derived frontier=addressed is
     the backstop for the strays the auto-close can't reach — evidence with open child_of

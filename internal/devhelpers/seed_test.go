@@ -10,40 +10,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestStripSyncFiles(t *testing.T) {
+func TestStripWebLocks(t *testing.T) {
 	dir := t.TempDir()
-	removed := []string{"config.json", "sync-state.json", "things.db.web.lock"}
-	removedDirs := []string{"sync-default.git"}
-	kept := []string{"things.db", "keep.txt"}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "things.db.web.lock"), []byte("x"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "things.db"), []byte("x"), 0o644))
 
-	for _, name := range removed {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644))
-	}
-	for _, name := range removedDirs {
-		require.NoError(t, os.MkdirAll(filepath.Join(dir, name, "objects"), 0o755))
-	}
-	for _, name := range kept {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644))
-	}
+	require.NoError(t, stripWebLocks(dir))
 
-	require.NoError(t, stripSyncFiles(dir))
-
-	for _, name := range removed {
-		assert.NoFileExists(t, filepath.Join(dir, name))
-	}
-	for _, name := range removedDirs {
-		assert.NoDirExists(t, filepath.Join(dir, name))
-	}
-	for _, name := range kept {
-		assert.FileExists(t, filepath.Join(dir, name))
-	}
+	assert.NoFileExists(t, filepath.Join(dir, "things.db.web.lock"))
+	assert.FileExists(t, filepath.Join(dir, "things.db"))
 }
 
 // writeFixtureDB creates a minimal live-store fixture directory: a things.db
 // (a real SQLite file when sqlite3 is on PATH, so recaptureDB's .backup leg
 // gets exercised end to end; a placeholder file otherwise, in which case
-// recaptureDB short-circuits before ever touching it) plus sync files that
-// Seed must strip.
+// recaptureDB short-circuits before ever touching it) plus the sibling files a
+// real store carries — a config file and a backups dir — and a web lock.
 func writeFixtureDB(t *testing.T, dir string) {
 	t.Helper()
 	dbPath := filepath.Join(dir, "things.db")
@@ -55,8 +37,7 @@ func writeFixtureDB(t *testing.T, dir string) {
 		require.NoError(t, os.WriteFile(dbPath, []byte("sqlite placeholder"), 0o644))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), []byte("{}"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "sync-state.json"), []byte("{}"), 0o644))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "sync-default.git", "objects"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "backups"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "things.db.web.lock"), []byte("x"), 0o644))
 }
 
@@ -71,9 +52,8 @@ func TestSeed(t *testing.T) {
 	require.NoError(t, Seed(targetDir))
 
 	assert.FileExists(t, filepath.Join(targetDir, "things.db"))
-	assert.NoFileExists(t, filepath.Join(targetDir, "config.json"))
-	assert.NoFileExists(t, filepath.Join(targetDir, "sync-state.json"))
-	assert.NoDirExists(t, filepath.Join(targetDir, "sync-default.git"))
+	assert.FileExists(t, filepath.Join(targetDir, "config.json"))
+	assert.DirExists(t, filepath.Join(targetDir, "backups"))
 	assert.NoFileExists(t, filepath.Join(targetDir, "things.db.web.lock"))
 
 	// Idempotent: a second call against an already-seeded target is a no-op,

@@ -25,8 +25,8 @@ func TestDataVersion(t *testing.T) {
 
 	// A commit on another connection (the pooled conn here, distinct from the
 	// pinned watermark conn) advances data_version. The insert carries an
-	// arbitrary updated_at; data_version moves regardless — that's the change a
-	// MAX(updated_at) watermark would miss when a sync imports an older row.
+	// arbitrary updated_at; data_version moves regardless -- unlike a
+	// MAX(updated_at) watermark.
 	mkThing(t, conn, "a")
 	v1, err := database.DataVersion(ctx)
 	require.NoError(t, err, "DataVersion after insert")

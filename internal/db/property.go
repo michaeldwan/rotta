@@ -75,9 +75,8 @@ func GetProperties(conn *sqlite.Conn, thingID string) (map[string]json.RawMessag
 	return out, nil
 }
 
-// DeleteProperty soft-deletes one property by stamping deleted_at. No-op if
-// the property never existed. The soft-delete row is required for sync to
-// propagate the deletion to other machines.
+// DeleteProperty soft-deletes one property by stamping deleted_at. It's a no-op
+// if the property never existed.
 func DeleteProperty(conn *sqlite.Conn, thingID, key string) error {
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()

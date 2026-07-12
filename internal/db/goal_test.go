@@ -256,17 +256,14 @@ func TestReconcilePositionsStayContiguousAfterRemove(t *testing.T) {
 	assert.Equal(t, []string{"g1", "g3"}, []string{goals[0].Outcome, goals[1].Outcome})
 }
 
-// A reorder request names a DISPLAY position, but sync can leave two live goals
-// sharing the same stored `position` — each device computed nextGoalPosition
-// (MAX+1) offline, and the merge keeps both rows. The reorder must move the goal
-// by its ranked slot, not the raw stored column: moving the second-displayed goal
-// to slot 1 must actually move it, even though its raw stored position already
-// reads 1 (which would no-op a raw compare). Regression for that.
+// A reorder request names a display position. Existing rows can have duplicate
+// stored positions, so reordering must use ranked slots rather than comparing
+// the raw position column.
 func TestReconcileReorderUnderDuplicateStoredPositions(t *testing.T) {
 	_, conn := connForTest(t)
 	th := mkApprovedGoals(t, conn, "g1", "g2")
 
-	// Simulate the post-sync collision: force both live goals to stored position 1.
+	// Force both live goals to stored position 1.
 	require.NoError(t, Exec(conn,
 		"UPDATE goals SET position = 1 WHERE thing_id = ? AND deleted_at IS NULL", th.ID))
 
@@ -296,9 +293,8 @@ func TestReconcileReorderUnderDuplicateStoredPositions(t *testing.T) {
 	assert.Equal(t, []int{1, 2}, rawPos, "stored positions renumbered contiguous")
 }
 
-// A reorder bumps updated_at only on the goals it actually moves, not every live
-// goal — so it doesn't widen the whole-row-LWW window onto unmoved goals (their
-// prose stays theirs to lose to a concurrent edit, not the reorder's).
+// A reorder bumps updated_at only on goals it actually moves, not every live
+// goal.
 func TestReconcileReorderWritesOnlyMovedGoals(t *testing.T) {
 	_, conn := connForTest(t)
 	th := mkApprovedGoals(t, conn, "g1", "g2", "g3", "g4")

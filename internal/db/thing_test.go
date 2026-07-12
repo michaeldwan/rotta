@@ -9,8 +9,8 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-// FormatMS is the wire/sync contract: it stays canonical UTC ISO with a Z
-// suffix, independent of the local zone. The TUI render-boundary formatting must
+// FormatMS is the stored and JSON timestamp contract: canonical UTC ISO with a
+// Z suffix, independent of the local zone. TUI render-boundary formatting must
 // never reach back into it. This guards that the stored/JSON timestamp stays UTC
 // even when the process runs in a non-UTC local zone.
 func TestFormatMSStaysUTC(t *testing.T) {

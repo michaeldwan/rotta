@@ -72,11 +72,10 @@ func resolveAddressedEvidence(conn *sqlite.Conn, targetID, addresserID string, n
 	// this target might itself address (evidence addressing evidence is degenerate).
 	// The derived `addressed` backstop covers any deeper chain uniformly.
 	actor := provenance.CurrentActor()
-	host := provenance.CurrentHost()
 	session := provenance.CurrentSession()
 	if err := Exec(conn,
-		"UPDATE things SET status = ?, updated_at = ?, updated_by = ?, updated_host = ?, updated_session = ? WHERE id = ?",
-		StatusDone, nowMs, actor, host, session, targetID,
+		"UPDATE things SET status = ?, updated_at = ?, updated_by = ?, updated_session = ? WHERE id = ?",
+		StatusDone, nowMs, actor, session, targetID,
 	); err != nil {
 		return nil, err
 	}

@@ -81,7 +81,7 @@
   flex: 0 0 auto;
 }
 
-/* The claimant badge on an active row — who is working it (actor@host · session).
+/* The claimant badge on an active row — who is working it (actor · session).
  * Tinted with the active status color so it reads as in-flight; truncates rather
  * than pushing the priority/area columns. */
 .claimant {

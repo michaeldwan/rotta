@@ -33,13 +33,13 @@ func ValidVerdicts() []string { return enumStrings(validVerdicts) }
 func isValidVerdict(v Verdict) bool { return slices.Contains(validVerdicts, v) }
 
 // Stamp is one append-only verdict on a goal — the review-trail row
-// goals_current derives a goal's state and staleness from. actor/session/host
-// are stamped from the process, the same provenance source things and
-// comments use, never passed in by the caller. bound_digest is the goal's
+// goals_current derives a goal's state and staleness from. Actor and session
+// are stamped from the process, the same provenance source things and comments
+// use, never passed in by the caller. bound_digest is the goal's
 // content_digest at stamp time, set by CreateStamp (never caller-supplied); a
 // later edit changes the goal's digest but not this bound copy, so is_stale =
-// content_digest != bound_digest. WriteOrder is a synced local sequence that
-// makes the latest-stamp projection follow write order when timestamps tie.
+// content_digest != bound_digest. WriteOrder is a local sequence that makes the
+// latest-stamp projection follow write order when timestamps tie.
 type Stamp struct {
 	ID         string `json:"id"`
 	GoalID     string `json:"goal_id"`
@@ -47,20 +47,19 @@ type Stamp struct {
 	Note       string `json:"note,omitempty"`
 	Actor      string `json:"actor,omitempty"`
 	Session    string `json:"session,omitempty"`
-	Host       string `json:"host,omitempty"`
 	WriteOrder int64  `json:"write_order"`
 	CreatedAt  string `json:"created_at"`
 }
 
 // CreateStampParams holds the content of a new stamp: the reviewer's verdict
 // and an optional free-text note (the reject/unmet rationale). Provenance
-// (actor, session, host) and bound_digest are never params — see Stamp.
+// Actor, session, and bound_digest are never params — see Stamp.
 type CreateStampParams struct {
 	Verdict Verdict `json:"verdict"`
 	Note    string  `json:"note,omitempty"`
 }
 
-// CreateStamp lands a stamp on goalID: one verdict, carrying actor/session/host
+// CreateStamp lands a stamp on goalID: one verdict, carrying actor/session
 // provenance read directly from the process. goalID must name a live goal —
 // resolving a prefix to that id (GetGoalByPrefix) is the CLI's job; CreateStamp
 // re-checks liveness itself so any caller (a $ref, a direct db consumer) gets
@@ -102,11 +101,10 @@ func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, 
 	stampID := id.New()
 	actor := provenance.CurrentActor()
 	session := provenance.CurrentSession()
-	host := provenance.CurrentHost()
 
 	if err := Exec(conn,
-		"INSERT INTO stamps (id, goal_id, verdict, note, actor, session, host, bound_digest, write_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		stampID, goalID, string(p.Verdict), p.Note, actor, session, host, boundDigest, writeOrder, nowMs,
+		"INSERT INTO stamps (id, goal_id, verdict, note, actor, session, bound_digest, write_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		stampID, goalID, string(p.Verdict), p.Note, actor, session, boundDigest, writeOrder, nowMs,
 	); err != nil {
 		return Stamp{}, fmt.Errorf("create stamp: %w", err)
 	}
@@ -118,16 +116,14 @@ func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, 
 		Note:       p.Note,
 		Actor:      actor,
 		Session:    session,
-		Host:       host,
 		WriteOrder: writeOrder,
 		CreatedAt:  FormatMS(nowMs),
 	}, nil
 }
 
-// nextStampWriteOrder returns the next synced stamp sequence. It is global to
-// the local store rather than per goal, so a write after syncing remote history
-// is ordered after every stamp the writer has seen. Concurrent offline writes
-// have no shared insertion order; created_at and then id only break that tie.
+// nextStampWriteOrder returns the next stamp sequence. It is global to the local
+// store rather than per goal, so every later local write sorts after earlier
+// history when timestamps tie.
 func nextStampWriteOrder(conn *sqlite.Conn) (int64, error) {
 	var writeOrder int64
 	err := QueryRow(conn,

@@ -1,8 +1,8 @@
 OPERATING — keep the local store recoverable
 
-`things` is local-first. Sync moves rows between machines, but local backups are the
-recovery path when the live SQLite file is corrupt, accidentally changed, or ahead of the
-binary that needs to open it.
+`things` keeps its live SQLite store on this machine. Local backups are the recovery path
+when that file is corrupt, accidentally changed, or ahead of the binary that needs to open
+it.
 
 LIVE VS. ISOLATED STORES.
 
@@ -11,8 +11,7 @@ Two build kinds resolve storage differently, selected at build time via the
 
 - **release** (an installed, tagged binary) resolves the live store the normal way:
   `THINGS_DIR` (default `~/.config/things`), `THINGS_DB`/`--db` for exact DB-path
-  compatibility, or the default. This is the live backlog, synced to a remote — real
-  work runs here.
+  compatibility, or the default. This is the live backlog — real work runs here.
 - **non-release** (any from-source build: `go run`, a local `go build` output, a test
   binary) ignores `THINGS_DIR`/`THINGS_DB`/`--db`/the default entirely and resolves
   storage **only** from `THINGS_ISOLATED_DIR`. If it's unset, the binary refuses to
@@ -47,6 +46,6 @@ by that same invocation also skips the periodic snapshot.
 
 Retention is uniform across manual, periodic, and pre-migration backups: keep every backup from the last 24h; for older backups, keep the newest backup per UTC day out to 3 days total; delete anything older.
 
-RECOVERY WITHOUT SYNC.
+RECOVERY.
 
-Pick a backup from `things backup list`, stop anything that might hold the live DB open, then remove the live DB path and its `-wal` / `-shm` sidecar files if they exist. Copy the chosen backup `.db` to the live DB path. The `-wal` and `-shm` files are only valid for the specific main DB they were created alongside; leaving stale ones behind can corrupt the replacement on reopen. Don't use sync as the recovery path for this: sync is for replication after the local store is healthy again.
+Pick a backup from `things backup list`, stop anything that might hold the live DB open, then remove the live DB path and its `-wal` / `-shm` sidecar files if they exist. Copy the chosen backup `.db` to the live DB path. The `-wal` and `-shm` files are only valid for the specific main DB they were created alongside; leaving stale ones behind can corrupt the replacement on reopen.

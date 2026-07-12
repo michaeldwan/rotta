@@ -1,5 +1,4 @@
 env THINGS_ACTOR=test-actor
-env THINGS_HOST=workbench
 env AI_AGENT=
 env CLAUDECODE=
 
@@ -21,9 +20,9 @@ stdout '"frontier":"active"'
 things list --filter '{"status":["active"]}'
 stdout '"id":"'$A'"'
 stdout '"frontier":"active"'
-# The single-pane query carries the claimant identity by default: who last touched
-# the row, rendered actor@host (the actor who picked it up).
-stdout '"updated_identity":"test-actor@workbench"'
+# The single-pane query carries the claimant identity by default: the actor who
+# picked it up.
+stdout '"updated_identity":"test-actor"'
 things ready
 ! stdout '"title":"task"'
 ! stdout .

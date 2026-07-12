@@ -127,7 +127,7 @@ func TestApplyUpdateRequiredFieldEmptyValues(t *testing.T) {
 
 // forcePlanned drops an observed thing to planned with a raw UPDATE that skips
 // the declaration gate — a goalless planned row that reached the DB some other
-// way (a peer sync, a legacy migration), which CreateThing/UpdateThing would now
+// way (for example, a legacy migration), which CreateThing/UpdateThing would now
 // refuse to author directly.
 func forcePlanned(t *testing.T, conn *sqlite.Conn, title string) db.Thing {
 	t.Helper()

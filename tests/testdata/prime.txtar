@@ -10,6 +10,8 @@ stdout 'things facets'
 stdout 'things apply'
 stdout 'one transaction, \$ref handles'
 stdout 'Current context:'
+stdout 'git_remote:'
+! stdout 'git_origin:'
 stdout 'actor:      test-actor'
 # Resolved scope boundary surfaces in the context block (global default). The
 # name-shaped THINGS_PROJECT pin classifies to project:<name>.

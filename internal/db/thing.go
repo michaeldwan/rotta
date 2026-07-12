@@ -34,14 +34,12 @@ type Thing struct {
 	UpdatedAt       string           `json:"updated_at"`
 	CreatedBy       string           `json:"created_by,omitempty"`
 	UpdatedBy       string           `json:"updated_by,omitempty"`
-	CreatedHost     string           `json:"created_host,omitempty"`
-	UpdatedHost     string           `json:"updated_host,omitempty"`
 	CreatedSession  string           `json:"created_session,omitempty"`
 	UpdatedSession  string           `json:"updated_session,omitempty"`
 	// CreatedIdentity/UpdatedIdentity are the composite glance render of the
-	// create/update identity twins — `actor@host · session` (no ` · session`
-	// suffix for a human write, where session is empty). Derived from the columns
-	// above, populated by scanThing; empty (and omitted) when the actor is unset.
+	// create/update identity twins — `actor · session` (no ` · session` suffix
+	// for a human write, where session is empty). Derived from the columns above,
+	// populated by scanThing; empty (and omitted) when the actor is unset.
 	CreatedIdentity string `json:"created_identity,omitempty"`
 	UpdatedIdentity string `json:"updated_identity,omitempty"`
 	// Scopes are the thing's typed scope identifiers (kind:value, e.g.
@@ -58,24 +56,17 @@ type Thing struct {
 	Goals []Goal `json:"goals,omitempty"`
 }
 
-// FormatIdentity renders a per-write identity as the composite glance string
-// `actor@host · session`. The ` · session` suffix is dropped when session is
-// empty — a human write goes through as `md@host`, an agent write as
-// `claude-code/<ver>@host · <sess>`. host is omitted (no `@`) when empty, so a
-// legacy row with only an actor renders as the bare actor. Returns "" when actor
-// is empty, so the caller can omit the field entirely.
-func FormatIdentity(actor, host, session string) string {
+// FormatIdentity renders a per-write identity as `actor · session`. The session
+// suffix is dropped for a human write. It returns "" when actor is empty so the
+// caller can omit the field entirely.
+func FormatIdentity(actor, session string) string {
 	if actor == "" {
 		return ""
 	}
-	s := actor
-	if host != "" {
-		s += "@" + host
-	}
 	if session != "" {
-		s += " · " + session
+		return actor + " · " + session
 	}
-	return s
+	return actor
 }
 
 type CreateParams struct {
@@ -236,11 +227,11 @@ func inClause[T any](col string, vals []T) (string, []any) {
 	return col + " IN (" + ph[:len(ph)-2] + ")", args
 }
 
-const thingColumns = "id, title, body, status, subtype, created_at, updated_at, updated_by, priority, created_by, created_host, updated_host, created_session, updated_session, scopes"
+const thingColumns = "id, title, body, status, subtype, created_at, updated_at, updated_by, priority, created_by, created_session, updated_session, scopes"
 
 // thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
 // things as `t`. Keep in lockstep with thingColumns and scanThing.
-const thingColumnsT = "t.id, t.title, t.body, t.status, t.subtype, t.created_at, t.updated_at, t.updated_by, t.priority, t.created_by, t.created_host, t.updated_host, t.created_session, t.updated_session, t.scopes"
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.subtype, t.created_at, t.updated_at, t.updated_by, t.priority, t.created_by, t.created_session, t.updated_session, t.scopes"
 
 // ColumnKeys returns the names of the things columns, derived from thingColumns
 // so it can't drift. A properties-bag key matching one of these would silently
@@ -264,13 +255,11 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 		UpdatedAt:      FormatMS(stmt.ColumnInt64(6)),
 		UpdatedBy:      stmt.ColumnText(7),
 		CreatedBy:      stmt.ColumnText(9),
-		CreatedHost:    stmt.ColumnText(10),
-		UpdatedHost:    stmt.ColumnText(11),
-		CreatedSession: stmt.ColumnText(12),
-		UpdatedSession: stmt.ColumnText(13),
+		CreatedSession: stmt.ColumnText(10),
+		UpdatedSession: stmt.ColumnText(11),
 	}
-	t.CreatedIdentity = FormatIdentity(t.CreatedBy, t.CreatedHost, t.CreatedSession)
-	t.UpdatedIdentity = FormatIdentity(t.UpdatedBy, t.UpdatedHost, t.UpdatedSession)
+	t.CreatedIdentity = FormatIdentity(t.CreatedBy, t.CreatedSession)
+	t.UpdatedIdentity = FormatIdentity(t.UpdatedBy, t.UpdatedSession)
 	// scopes is a NOT NULL JSON array (DEFAULT '[]') of typed ids, only ever
 	// written via json.Marshal of normalizeScopes' output. An empty array scans
 	// to a nil slice, so the omitempty field drops out of the JSON render. A
@@ -279,7 +268,7 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 	// degrading to nil would drop the thing out of every scope filter, so fail
 	// loudly instead — scanThing has no error return, and a corrupt column is
 	// not recoverable here.
-	if raw := stmt.ColumnText(14); raw != "" {
+	if raw := stmt.ColumnText(12); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &t.Scopes); err != nil {
 			panic(fmt.Sprintf("scanThing: malformed things.scopes for %s: %v", t.ID, err))
 		}
@@ -363,7 +352,6 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
-	host := provenance.CurrentHost()
 	session := provenance.CurrentSession()
 	thing := Thing{
 		ID:             id.New(),
@@ -374,12 +362,10 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		UpdatedAt:      FormatMS(nowMs),
 		CreatedBy:      actor,
 		UpdatedBy:      actor,
-		CreatedHost:    host,
-		UpdatedHost:    host,
 		CreatedSession: session,
 		UpdatedSession: session,
 	}
-	thing.CreatedIdentity = FormatIdentity(actor, host, session)
+	thing.CreatedIdentity = FormatIdentity(actor, session)
 	thing.UpdatedIdentity = thing.CreatedIdentity
 
 	thing.Subtype = p.Subtype
@@ -397,8 +383,8 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, subtype, created_at, updated_at, updated_by, priority, created_by, created_host, updated_host, created_session, updated_session, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, subtypeArg, nowMs, nowMs, actor, priority, actor, host, host, session, session, string(scopesJSON),
+			"INSERT INTO things (id, title, body, status, subtype, created_at, updated_at, updated_by, priority, created_by, created_session, updated_session, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, subtypeArg, nowMs, nowMs, actor, priority, actor, session, session, string(scopesJSON),
 		); err != nil {
 			return err
 		}
@@ -741,7 +727,6 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	}
 
 	actor := provenance.CurrentActor()
-	host := provenance.CurrentHost()
 	session := provenance.CurrentSession()
 	// One clock for the whole update: the thing row, any goal reconciliation, and
 	// the routed comments all stamp the same nowMs.
@@ -780,9 +765,9 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	// Declaration gate: a thing in a post-observed status needs at least one
 	// declared goal. It fires only when this patch sets the status (a move or a
 	// reassertion) or changes the goal set — not on an unrelated edit (priority,
-	// body, …) to an
-	// already-planned row, so a legacy/synced goalless row isn't retroactively
-	// blocked on every touch. The count is the live goals AFTER reconciliation.
+	// body, …) to an already-planned legacy goalless row, so it isn't
+	// retroactively blocked on every touch. The count is the live goals after
+	// reconciliation.
 	if StatusRequiresDeclaration(resultStatus) && (p.Status != nil || p.Goals != nil) {
 		n, err := CountLiveGoals(conn, thingID)
 		if err != nil {
@@ -840,8 +825,8 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		sets = append(sets, "priority = ?")
 		args = append(args, *p.Priority)
 	}
-	sets = append(sets, "updated_at = ?", "updated_by = ?", "updated_host = ?", "updated_session = ?")
-	args = append(args, nowMs, actor, host, session, thingID)
+	sets = append(sets, "updated_at = ?", "updated_by = ?", "updated_session = ?")
+	args = append(args, nowMs, actor, session, thingID)
 	if err := Exec(conn,
 		"UPDATE things SET "+strings.Join(sets, ", ")+" WHERE id = ?",
 		args...,
@@ -879,8 +864,8 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	// so re-running the guard per descendant would be redundant.
 	for _, d := range cascadeTargets {
 		if err := Exec(conn,
-			"UPDATE things SET status = ?, updated_at = ?, updated_by = ?, updated_host = ?, updated_session = ? WHERE id = ?",
-			StatusCanceled, nowMs, actor, host, session, d.ID,
+			"UPDATE things SET status = ?, updated_at = ?, updated_by = ?, updated_session = ? WHERE id = ?",
+			StatusCanceled, nowMs, actor, session, d.ID,
 		); err != nil {
 			return Thing{}, outcome, err
 		}
@@ -924,17 +909,15 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	return thing, outcome, err
 }
 
-// DeleteThing hard-deletes a thing by stamping a deleted_at tombstone on it and
+// DeleteThing logically deletes a thing by stamping deleted_at on it and
 // on every row it owns — its properties, its homed comments, and every edge
 // where it is the source or the target — all in one transaction. Returns the
 // pre-deletion thing plus the ClosureOutcome of a cascade (empty for a
 // non-cascading delete), or NotFoundError if the thing does not exist or is
 // already deleted.
 //
-// The owned-row tombstone is explicit because a soft-delete is an UPDATE, not a
-// SQL DELETE, so the schema's ON DELETE CASCADE never fires; without the
-// explicit tombstone writes the owned rows would resurrect orphaned on a peer's
-// next pull.
+// The owned-row tombstones are explicit because a soft delete is an UPDATE, not
+// a SQL DELETE, so the schema's ON DELETE CASCADE never fires.
 //
 // Parent-closure guard: deleting a parent no longer silently detaches its child
 // work into new roots. A delete cascades by default over the exclusively-owned
@@ -947,9 +930,7 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 //
 // Delete is distinct from canceled. Canceled is a work decision that stays
 // visible and queryable; delete means the row should not exist anywhere, so it
-// is filtered from every read path. The tombstone (rather than a hard DELETE)
-// is what lets the deletion win the sync merge — an absent row always loses to
-// a peer that still holds the thing live.
+// is filtered from every read path while retaining deletion metadata.
 func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, error) {
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
@@ -982,7 +963,7 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, erro
 		// Tombstone the thing, detecting a live row via RETURNING — independent
 		// of read-path filtering, so an already-tombstoned thing matches no row
 		// and reads as not found. updated_at moves with deleted_at so the
-		// deletion is the row's effective LWW timestamp (MAX of the two).
+		// deletion is also the row's latest update.
 		var found bool
 		if err := QueryRow(conn,
 			`UPDATE things SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?

@@ -207,8 +207,7 @@ func TestMigration011RemapsProse(t *testing.T) {
 }
 
 // TestMigration011Deterministic runs the migration on two independent copies of
-// one seeded DB and asserts both the ids and the migrated prose are byte-identical
-// — the property that lets independently-migrating installs converge under sync.
+// one seeded DB and asserts both the ids and migrated prose are byte-identical.
 func TestMigration011Deterministic(t *testing.T) {
 	ctx := context.Background()
 

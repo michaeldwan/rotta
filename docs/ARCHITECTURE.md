@@ -1,13 +1,11 @@
 # things — architecture
 
 How `things` is built: storage, schema, derivation, the CLI contract, project
-resolution, sync, and config. This is the *mechanics* doc.
+resolution, and config. This is the *mechanics* doc.
 
 - **What `things` is and why** → `VISION.md` (why it exists) and `WORKFLOW.md`
   (the model and the cycle — nouns, status, edges). Vocabulary and semantics live
   there; this doc does not restate them.
-- **Sync design in depth** → `sync.md` is canonical. The section below is a
-  summary.
 
 ---
 
@@ -16,13 +14,12 @@ resolution, sync, and config. This is the *mechanics* doc.
 One local storage directory per machine holds the active store. `$THINGS_DIR` is
 canonical and defaults to `$XDG_CONFIG_HOME/things` (or
 `~/.config/things` when `XDG_CONFIG_HOME` is unset). The SQLite DB is
-`things.db` inside that directory. There is no server. Per-machine recovery state
-lives in the same directory: sync config/state, the sync lock, and local backups
-under `backups/`.
+`things.db` inside that directory. There is no server. Local backups live under
+`backups/` in the same directory.
 
 `THINGS_DB` and `--db` are short-term exact DB-path compatibility shims. When one
 is used, that file remains the DB path and its parent directory becomes the local
-storage directory for backups and sync state. `THINGS_DIR` can't be combined with
+storage directory for backups. `THINGS_DIR` can't be combined with
 either compatibility DB-path override.
 
 The DB layer is `internal/db`, built on `zombiezen.com/go/sqlite` with a
@@ -42,19 +39,17 @@ passed down — functions never touch the pool directly.
 
 ## Schema
 
-Tables are `STRICT`; lookup tables are `WITHOUT ROWID`. Every sync-replicated
-table carries `updated_at` / `updated_by` (last-writer-wins metadata) and
-soft-delete columns (`deleted_at` / `deleted_by`); live-row reads filter on
-`deleted_at IS NULL` via partial indexes. Soft delete, not hard delete, is what
-makes deletion propagate across sync (a removed row that simply vanished would be
-re-inserted by the next pull).
+Tables are `STRICT`; lookup tables are `WITHOUT ROWID`. Mutable tables carry
+`updated_at` / `updated_by` provenance and soft-delete columns (`deleted_at` /
+`deleted_by`); live-row reads filter on `deleted_at IS NULL` via partial indexes.
+Soft deletion keeps removed rows available for diagnostics and preserves the
+option to add recovery tooling later.
 
 ### `things`
 
 ```
 id, title, body, status, created_at, updated_at,
-created_by, updated_by, created_host, updated_host,
-created_session, updated_session,
+created_by, updated_by, created_session, updated_session,
 subtype, priority, deleted_at, deleted_by
 ```
 
@@ -97,7 +92,7 @@ the size difference between the all-projects and bounded closure frontiers
 
 ```
 id, thing_id, outcome, verification, position, content_digest,
-created_at, created_by, created_session, created_host, updated_at, updated_by,
+created_at, created_by, created_session, updated_at, updated_by,
 deleted_at
 ```
 
@@ -111,12 +106,11 @@ SHA-256 over `outcome`, a NUL (0x00) separator, and `verification`
 (`db.ContentDigest`) — the NUL keeps the split unambiguous (without it, moving a
 character across the boundary, e.g. "ab"+"c" vs "a"+"bc", would hash
 identically) — authored in Go on the one path that writes goal text — no
-trigger. It is the staleness key: a stamp
-records the digest it blessed, and the goal is stale when its current digest no
-longer matches (migration 025 replaced the earlier `content_version` counter and
-its `goal_content_bump` trigger with this, which also removed a sync bug — see
-`stamps` below). Migration 018 ported each thing's former prose into a single
-goal, verbatim (no parsing — the two lists didn't correspond), each wrapped in a
+trigger. It is the staleness key: a stamp records the digest it blessed, and the
+goal is stale when its current digest no longer matches (migration 025 replaced
+the earlier `content_version` counter and its `goal_content_bump` trigger with
+this -- see `stamps` below). Migration 018 ported each thing's former prose into
+a single goal, verbatim (no parsing — the two lists didn't correspond), each wrapped in a
 `[MIGRATED — replace with value-framed goals before approving]` note. Migration
 021 then removed the old columns.
 
@@ -145,7 +139,7 @@ reset every stamp's staleness binding on an unrelated edit.
 ### `stamps`
 
 ```
-id, goal_id, verdict, note, actor, session, host, bound_digest,
+id, goal_id, verdict, note, actor, session, bound_digest,
 write_order, created_at, deleted_at
 ```
 
@@ -163,14 +157,14 @@ derived state of a goal that has never been stamped (`goals_current.state` with 
 live stamp); the verdict enum (`CreateStamp` in `internal/db/stamp.go`) rejects
 it. `bound_digest` is the goal's `content_digest` at insert, set by `CreateStamp`
 (never by the caller). It is a plain authored column, not trigger-filled: because
-nothing recomputes it after the row lands, a sync merge or codec import can carry
-a remote stamp in without silently re-binding it to the local goal's current text
-— the corruption the earlier `stamp_bind_version` trigger caused (it fired on
-merge too, un-staling an approval a peer had edited past) is now unrepresentable.
+nothing recomputes it after the row lands, later goal edits can't silently
+re-bind it to the current text. The corruption the earlier `stamp_bind_version`
+trigger caused -- un-staling an approval after the goal changed -- is now
+unrepresentable.
 Stamps are kept for the review trail, not concurrency control (this is a local
 single-user tool).
 
-`goals_current` is a view (migration 027 is the current definition) that is the
+`goals_current` is a view (migration 028 is the current definition) that is the
 shared read path (CLI, TUI, web) for a goal plus its derived review state: every
 live goal LEFT JOINed to its latest live stamp (ties broken by `created_at`, then
 `write_order`, then `id`), so a goal with no stamp still appears at `state =
@@ -234,9 +228,8 @@ means one bulk query instead of loading edges and goals into Go structs to
 re-derive the same thing. It also collapses what were three call sites (single
 read, bulk read, `ready`'s CTE) onto one definition, and keeps the predicate
 readable as one `CASE` expression instead of scattered across Go conditionals.
-The views are additive and touch no rows — they aren't in the sync codec's
-synced-tables list, so they never reach the wire and carry no staleness or
-trigger concerns of their own; `is_stale` and `content_digest`, the concepts
+The views are additive and touch no rows, so they carry no staleness or trigger
+concerns of their own; `is_stale` and `content_digest`, the concepts
 that make `goals_current` need real staleness handling, live on `goals`, which
 `things_frontier` only reads.
 
@@ -297,48 +290,26 @@ deleted_at, deleted_by
 Declares known property keys and their behavior (whether multi-valued, how
 auto-populated). Surfaced by `things facets`.
 
-### No schema `meta` table
-
-Sync negotiation uses `meta.json` on the wire, but that file is stamped from the
-DB's `PRAGMA user_version` via `db.DatabaseSchemaVersion`; the squashed init
-dropped the old table row that once mirrored the version.
-
 ---
 
 ## Identity model
 
-The store is multi-actor: one DB per machine, but several sessions (and humans)
-write it, and sync merges their rows. So every write records *who* made it, not
-just *when*. Each `things` row carries an identity triple as first-class synced
-columns, twinned across create and update:
+The store is multi-actor: several sessions and humans can write one DB. Every
+write records *who* made it, not just *when*. Each `things` row carries two
+provenance fields, twinned across create and update:
 
-- **actor** (`created_by` / `updated_by`) — who acted: a person like `md`, or a
+- **actor** (`created_by` / `updated_by`) -- who acted: a person like `md`, or a
   harness like `claude-code/<ver>`.
-- **host** (`created_host` / `updated_host`) — which machine. Always resolves
-  (`os.Hostname` fallback in `internal/provenance`).
-- **session** (`created_session` / `updated_session`) — which run, read from the
+- **session** (`created_session` / `updated_session`) -- which run, read from the
   harness (`THINGS_SESSION` / `CLAUDE_CODE_SESSION_ID`). Empty means a human
   acted directly, with no harness run around the write.
 
-Columns store the triple structured; reads render the composite `actor@host ·
-session` (the `created_identity` / `updated_identity` projections in `show` /
-`list`, derived like `frontier`, never stored). The `comments` table
-already carried `created_by` + `session`; this propagates the pattern to `things`
-and adds `host`. The pattern motivates the agent-facing rule in `prime`: a status
-you didn't set is another actor's write, not corruption — read the identity and
-respect in-flight (`active`) work rather than overwriting it.
-
-**Why host is the origin and the tiebreak.** Sync's last-writer-wins picks a
-winner by `(updated_at, <tiebreak>)` when two rows share a timestamp. The
-tiebreak is `updated_host`, not `updated_by` — so rewriting the actor on a row
-(say a harness version bump) can never revert the row's content, an incident the
-earlier actor-keyed tiebreak caused (2026-05-17). host is also a readable origin
-("which machine was I on") and sound on the one-DB-per-machine fleet, where it
-uniquely identifies the writing install — preferred over an opaque per-install
-`actor_id`. Coordination and liveness (a claim store, heartbeats, reaping stale
-claims) were designed alongside this and deliberately deferred: identity records
-who acted, but the store does not arbitrate concurrent claims. Revisit only if
-real double-picking appears.
+Reads render actor and session together in the `created_identity` and
+`updated_identity` projections in `show` and `list`. The pattern motivates the
+agent-facing rule in `prime`: a status you didn't set is another actor's write,
+not corruption -- read the identity and respect in-flight (`active`) work rather
+than overwriting it. Identity records who acted, but the store doesn't arbitrate
+concurrent claims.
 
 ---
 
@@ -414,7 +385,7 @@ either way.
   prefix and reports ambiguity.
 
 Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`,
-`apply`, `tree`, `ready`, `facets`, `schema`, `prime`, `sync`, `backup`,
+`apply`, `tree`, `ready`, `facets`, `schema`, `prime`, `backup`,
 `setup`, `version` (plus human-only `tui` and `web`). `backup` is documented in the
 `things prime operating` topic. There is no standalone `stamp` command — a
 verdict is a nested field in the `goals` payload on `update`/`apply` (see
@@ -530,47 +501,10 @@ location:
 
 ---
 
-## Sync
-
-Local-first: the local DB is the source of truth; sync replicates rows to a
-backend. `sync.md` is the canonical design; the mechanics in brief:
-
-- **Manual** `things sync` over a git backend. A config names one or more remotes
-  (`sync setup --name`), each with an optional OR list of scope `filters` that
-  narrow what exports to it; see `sync.md` for the model. The 3-way body merge
-  remains deferred (v1 LWWs the whole row, below).
-- **Row-level JSON Lines (JSONL) merge.** Each table serializes to JSON Lines; merge is
-  last-writer-wins per row, tiebroken on `(updated_at, updated_host)` (see the
-  identity model for why host, not actor). v1 LWWs the
-  whole `things` row including body (the 3-way body merge is deferred). The
-  effective timestamp on every tombstone-bearing table — `things`, `properties`,
-  `edges`, `comments`, `facets` — is `MAX(updated_at, COALESCE(deleted_at, 0))`,
-  so a delete competes with an edit on the same clock.
-- **Deletion is a sync fact**, carried by the `deleted_at`/`deleted_by` columns
-  rather than by row removal — see Schema above for why. `things delete <id>`
-  tombstones the thing and the rows it owns; an absent row would simply be
-  re-inserted by a peer that still holds it live.
-- **Cross-version safety.** A `schema_version` rides in `meta.json`; it is the
-  DB's `PRAGMA user_version`, read live via `db.DatabaseSchemaVersion` — there
-  is no separate wire-version constant. That value is the explicit migration
-  filename version, not the number of embedded files. On pull an older supported
-  remote is forward-migrated to this binary's `db.TargetSchemaVersion` before
-  merge (open the snapshot at the remote's version, import its rows, reopen to
-  run later embedded migrations); a newer remote is refused (`ErrSchemaTooNew`)
-  with an error telling the user to upgrade this binary. A remote older than the
-  earliest embedded migration is refused with an “upgrade with an older binary
-  first” message; see `sync.md` for the migrate-on-pull model.
-
----
-
 ## Config
 
-Two small files, both optional. Strict parsing rejects unknown keys so the file
-can't silently rot:
+One optional project file configures the local boundary:
 
-- **`config.json`** (per install, alongside the DB) — sync only: a `remotes`
-  array, each with `name`, `remote` (URL), `branch`, and an optional `filters`
-  list. Absent → sync is unconfigured; everything else works.
 - **`.things.toml`** (per project, in a repo) — currently just
   `project = "..."`, the boundary override for non-repo directories.
 

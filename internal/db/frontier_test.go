@@ -826,9 +826,8 @@ func TestFrontier_StaleApprovalReadsBlockedThroughGetThingAndListThings(t *testi
 // `OR NOT EXISTS (SELECT 1 FROM goals_current g WHERE g.thing_id = t.id)` branch
 // of things_frontier's blocked predicate: a planned thing with zero live goals.
 // The CLI declaration gate (StatusRequiresDeclaration) makes this unreachable
-// through CreateThing/UpdateThing, but it is still a real branch in the view —
-// reachable today only via a raw row (a legacy/pre-gate row, or one synced in
-// from an older peer). Inserted directly with SQL, bypassing the gate.
+// through CreateThing/UpdateThing, but it remains a real branch for legacy rows.
+// This test inserts one directly with SQL, bypassing the gate.
 func TestFrontier_ZeroLiveGoalsBlocksPlanned(t *testing.T) {
 	_, conn := connForTest(t)
 

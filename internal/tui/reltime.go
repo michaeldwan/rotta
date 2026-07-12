@@ -32,8 +32,8 @@ func formatTime(iso string, now time.Time, loc *time.Location) string {
 	t := time.UnixMilli(ms).In(loc)
 	now = now.In(loc)
 
-	// Only past timestamps get a relative label. A future time (clock skew, or
-	// an updated_at synced from a machine whose clock is ahead) has d < 0, which
+	// Only past timestamps get a relative label. A future time from clock skew
+	// has d < 0, which
 	// would otherwise match the "just now" arm; let it fall through to absolute.
 	d := now.Sub(t)
 	switch {

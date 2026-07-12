@@ -3,8 +3,8 @@
 -- (002+); repair/no-op migrations may reserve versions without changing schema.
 -- The 19 historical migrations that built this schema were collapsed
 -- here — git history holds their rationale. The vestigial `meta` table
--- (schema_version row, read nowhere) was dropped in the squash; the sync wire
--- version now sources from PRAGMA user_version.
+-- (schema_version row, read nowhere) was dropped in the squash;
+-- PRAGMA user_version records the last applied migration version.
 --
 -- The init must remain faithful to the schema the old 001..019 produced:
 -- internal/db/schema_test.go asserts this build's normalized sqlite_master and
@@ -81,8 +81,8 @@ CREATE TABLE changes (
   )
 ) STRICT;
 
--- Facets declare which property keys are spine. Soft-delete mirrors
--- properties/edges so sync LWWs on `key`.
+-- Facets declare which property keys are spine. Soft deletion preserves
+-- retired declarations while excluding them from live reads.
 CREATE TABLE facets (
   key TEXT PRIMARY KEY NOT NULL,
   multi_value INTEGER NOT NULL DEFAULT 0,
@@ -125,7 +125,8 @@ CREATE INDEX idx_changes_edge_exact
   ON changes(edge_source_id, edge_target_id, edge_type, created_at, id)
   WHERE edge_source_id IS NOT NULL;
 
--- Seed the spine facets. Fixed epoch (0) so first-contact sync LWW doesn't flap.
+-- Seed the spine facets. Their zero timestamps distinguish built-in metadata
+-- from declarations created at runtime.
 INSERT INTO facets (key, multi_value, auto_populate, created_at, updated_at, updated_by) VALUES
   ('area',     0, NULL,         0, 0, 'seed'),
   ('priority', 0, NULL,         0, 0, 'seed'),

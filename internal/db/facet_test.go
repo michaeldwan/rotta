@@ -20,8 +20,7 @@ func TestSeededFacets(t *testing.T) {
 		byKey[f.Key] = f
 	}
 
-	// Seeds are deterministic across machines: fixed-epoch timestamps and a
-	// 'seed' updated_by so sync LWW doesn't flap on first contact. The priority
+	// Seeds use fixed-epoch timestamps and a stable 'seed' actor. The priority
 	// facet was retired (migration 008) and the scope facet retired (migration
 	// 014), each once its value moved to its own column.
 	want := map[string]Facet{

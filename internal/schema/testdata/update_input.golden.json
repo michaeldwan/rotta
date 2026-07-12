@@ -121,9 +121,6 @@
         "created_by": {
           "type": "null"
         },
-        "created_host": {
-          "type": "null"
-        },
         "created_session": {
           "type": "null"
         },
@@ -149,9 +146,6 @@
           "type": "null"
         },
         "updated_by": {
-          "type": "null"
-        },
-        "updated_host": {
           "type": "null"
         },
         "updated_session": {

@@ -171,17 +171,6 @@ func TestDetectOmitsSessionProperty(t *testing.T) {
 	assert.False(t, ok, "session should not be a property; it is a column")
 }
 
-// TestHostPrecedence covers Host: the THINGS_HOST override wins over os.Hostname,
-// and an absent override falls back to the real hostname (non-empty on any host
-// the test runs on).
-func TestHostPrecedence(t *testing.T) {
-	s := stubEnv{env: map[string]string{"THINGS_HOST": "lab"}}
-	assert.Equal(t, "lab", Host(s.build()), "THINGS_HOST override")
-
-	bare := stubEnv{env: map[string]string{}}
-	assert.NotEmpty(t, Host(bare.build()), "falls back to os.Hostname")
-}
-
 func TestSessionShorterThanEightPreserved(t *testing.T) {
 	s := stubEnv{env: map[string]string{"THINGS_SESSION": "abc"}}
 	assert.Equal(t, "abc", Session(s.build()), "Session")

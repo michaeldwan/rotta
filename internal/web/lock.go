@@ -13,8 +13,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/michaeldwan/things/internal/sync/syncfs"
 )
 
 // defaultPort is the fixed loopback port `things web` binds by default, so a
@@ -69,8 +67,35 @@ func writeLock(path string, info lockInfo) error {
 	if err != nil {
 		return fmt.Errorf("web: marshal lock: %w", err)
 	}
-	if err := syncfs.WriteAtomic(path, data); err != nil {
+	if err := writeAtomic(path, data); err != nil {
 		return fmt.Errorf("web: write lock: %w", err)
+	}
+	return nil
+}
+
+// writeAtomic writes data through a temporary file in the destination directory
+// so readers never observe a partial lockfile.
+func writeAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("mkdir %s: %w", dir, err)
+	}
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("temp file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write %s: %w", tmpPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("rename %s: %w", tmpPath, err)
 	}
 	return nil
 }

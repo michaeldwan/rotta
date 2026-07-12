@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/michaeldwan/things/internal/config"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
@@ -133,17 +134,8 @@ func (r Resolved) DBPath() string { return r.dbPath }
 // BackupsDir returns the directory that holds local database backups.
 func (r Resolved) BackupsDir() string { return r.Dir.BackupsDir() }
 
-// SyncConfigPath returns the sync config path.
-func (r Resolved) SyncConfigPath() string { return r.Dir.SyncConfigPath() }
-
-// SyncStatePath returns the sync state path.
-func (r Resolved) SyncStatePath() string { return r.Dir.SyncStatePath() }
-
-// SyncLockPath returns the sync lock path.
-func (r Resolved) SyncLockPath() string { return r.Dir.SyncLockPath() }
-
-// SyncGitDir returns the bare git repository path for a sync remote.
-func (r Resolved) SyncGitDir(name string) string { return r.Dir.SyncGitDir(name) }
+// ConfigPath returns the per-install config file path.
+func (r Resolved) ConfigPath() string { return r.Dir.ConfigPath() }
 
 // DBPath returns the default database path under the storage directory.
 func (d Dir) DBPath() string { return filepath.Join(string(d), dbFile) }
@@ -151,14 +143,5 @@ func (d Dir) DBPath() string { return filepath.Join(string(d), dbFile) }
 // BackupsDir returns the directory that holds local database backups.
 func (d Dir) BackupsDir() string { return filepath.Join(string(d), "backups") }
 
-// SyncConfigPath returns the sync config path.
-func (d Dir) SyncConfigPath() string { return filepath.Join(string(d), "config.json") }
-
-// SyncStatePath returns the sync state path.
-func (d Dir) SyncStatePath() string { return filepath.Join(string(d), "sync-state.json") }
-
-// SyncLockPath returns the sync lock path.
-func (d Dir) SyncLockPath() string { return filepath.Join(string(d), "sync.lock") }
-
-// SyncGitDir returns the bare git repository path for a sync remote.
-func (d Dir) SyncGitDir(name string) string { return filepath.Join(string(d), "sync-"+name+".git") }
+// ConfigPath returns the per-install config file path under the storage directory.
+func (d Dir) ConfigPath() string { return filepath.Join(string(d), config.FileName) }

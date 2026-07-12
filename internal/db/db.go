@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -53,9 +52,8 @@ func loadMigrationSet() (migrationSet, error) {
 
 func loadMigrationSetFromFS(fsys fs.FS) (migrationSet, error) {
 	// Migration filenames are the schema-version contract. Invalid names and
-	// duplicate NNN prefixes fail at load time so TargetSchemaVersion,
-	// SupportedSchemaVersion, and OpenAtVersion all speak the same exact-version
-	// vocabulary.
+	// duplicate NNN prefixes fail at load time so schema validation and
+	// TargetSchemaVersion use the same exact-version vocabulary.
 	entries, err := fs.ReadDir(fsys, "migrations")
 	if err != nil {
 		return migrationSet{}, fmt.Errorf("db: read migrations: %w", err)
@@ -120,21 +118,6 @@ func (m migrationSet) earliestVersion() int {
 		return 0
 	}
 	return m.files[0].version
-}
-
-func (m migrationSet) throughVersion(n int) (migrationSet, error) {
-	if !m.supportedVersion(n) {
-		return migrationSet{}, fmt.Errorf("database schema version %d is not an embedded migration version", n)
-	}
-	if n == 0 {
-		return migrationSet{}, nil
-	}
-	idx := sort.Search(len(m.files), func(i int) bool {
-		return m.files[i].version > n
-	})
-	files := make([]migrationFileMeta, idx)
-	copy(files, m.files[:idx])
-	return migrationSet{files: files}, nil
 }
 
 func (m migrationSet) supportedVersion(n int) bool {
@@ -205,31 +188,8 @@ func TargetSchemaVersion() int {
 	return set.targetVersion()
 }
 
-// SupportedSchemaVersion reports whether n is version 0 (an empty DB) or an
-// exact embedded migration filename version this binary knows.
-func SupportedSchemaVersion(n int) bool {
-	set, err := loadMigrationSet()
-	if err != nil {
-		panic("db: failed to load embedded migrations: " + err.Error())
-	}
-	return set.supportedVersion(n)
-}
-
-// EarliestSchemaVersion is the lowest embedded migration filename version this
-// binary can migrate forward from. Version 0 is only an empty DB, not a migrated
-// schema baseline.
-func EarliestSchemaVersion() int {
-	set, err := loadMigrationSet()
-	if err != nil {
-		panic("db: failed to load embedded migrations: " + err.Error())
-	}
-	return set.earliestVersion()
-}
-
 // DatabaseSchemaVersion returns the DB's PRAGMA user_version. For migrated DBs,
-// this is the explicit migration filename version last applied; it is the single
-// version the sync wire is stamped with and gated on (one number, not a separate
-// wire constant).
+// this is the explicit migration filename version last applied.
 func DatabaseSchemaVersion(conn *sqlite.Conn) (int, error) {
 	var v int
 	err := sqlitex.ExecuteTransient(conn, "PRAGMA user_version;", &sqlitex.ExecOptions{
@@ -242,12 +202,6 @@ func DatabaseSchemaVersion(conn *sqlite.Conn) (int, error) {
 		return 0, fmt.Errorf("db: read user_version: %w", err)
 	}
 	return v, nil
-}
-
-// SchemaVersion returns the DB's PRAGMA user_version. Kept for older call sites;
-// new code should use DatabaseSchemaVersion.
-func SchemaVersion(conn *sqlite.Conn) (int, error) {
-	return DatabaseSchemaVersion(conn)
 }
 
 // pragma defines a connection pragma to set and how to verify it.
@@ -276,9 +230,6 @@ func prepareConn(conn *sqlite.Conn) error {
 	if err := registerRemapFuncs(conn); err != nil {
 		return err
 	}
-	if err := registerScopeMatch(conn); err != nil {
-		return err
-	}
 	if err := registerContentDigest(conn); err != nil {
 		return err
 	}
@@ -303,57 +254,6 @@ func registerContentDigest(conn *sqlite.Conn) error {
 	return nil
 }
 
-// registerScopeMatch installs things_scope_match(pattern, value), the scalar the
-// scoped export uses to test a thing's scope against a sync filter. The only
-// wildcards are `*` and `?`, both segment-bounded (they match within one
-// `/`-delimited segment and never cross `/`) — the bounded semantics native
-// SQLite GLOB can't express. Every other character, including path.Match's own
-// `[` class and `\` escape metacharacters, is matched literally (see
-// scopeGlobToMatch), so a filter with no `*`/`?` is an exact string match and
-// existing configs export identically.
-//
-// Deterministic: the result depends only on the two arguments.
-func registerScopeMatch(conn *sqlite.Conn) error {
-	if err := conn.CreateFunction("things_scope_match", &sqlite.FunctionImpl{
-		NArgs:         2,
-		Deterministic: true,
-		Scalar: func(_ sqlite.Context, args []sqlite.Value) (sqlite.Value, error) {
-			// scopeGlobToMatch escapes every metacharacter except `*`/`?`, so
-			// path.Match never returns ErrBadPattern; the err guard is defensive.
-			ok, err := path.Match(scopeGlobToMatch(args[0].Text()), args[1].Text())
-			if err != nil || !ok {
-				return sqlite.IntegerValue(0), nil
-			}
-			return sqlite.IntegerValue(1), nil
-		},
-	}); err != nil {
-		return fmt.Errorf("db: register things_scope_match: %w", err)
-	}
-	return nil
-}
-
-// scopeGlobToMatch translates a scope filter into a path.Match pattern in which
-// only `*` and `?` are wildcards. path.Match also treats `[` (character class)
-// and `\` (escape) as metacharacters; a scope value derived from a path or
-// project name can legitimately contain those (a `[Draft]` folder, `archive\x`),
-// and under a raw path.Match they would silently stop matching literally. So
-// every `\`, `[`, and `]` is backslash-escaped, leaving `*`/`?` as the only
-// special characters and everything else an exact literal.
-func scopeGlobToMatch(pattern string) string {
-	if !strings.ContainsAny(pattern, `\[]`) {
-		return pattern // nothing path.Match would treat as special beyond *?
-	}
-	var b strings.Builder
-	b.Grow(len(pattern) + 8)
-	for _, r := range pattern {
-		if r == '\\' || r == '[' || r == ']' {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
 // ulidToken matches a syntactically valid ULID grammar token: 26 Crockford-ish
 // base32 characters (0-9 and A-Z minus I, L, O, U), case-insensitive, on a word
 // boundary. The prose remap also resolves 6..25-char prefixes of these, so the
@@ -365,8 +265,8 @@ var ulidToken = regexp.MustCompile(`(?i)\b[0-9A-HJKMNP-TV-Z]{6,26}\b`)
 // id.Remap. They exist for that one migration and are harmless afterward —
 // nothing else calls them.
 func registerRemapFuncs(conn *sqlite.Conn) error {
-	// things_remap_id remaps a whole id column value: a deterministic global
-	// hash, so two installs migrating independently produce identical ids.
+	// things_remap_id remaps a whole id column value. The same input always
+	// produces the same id.
 	if err := conn.CreateFunction("things_remap_id", &sqlite.FunctionImpl{
 		NArgs:         1,
 		Deterministic: true,
@@ -524,25 +424,6 @@ func OpenStorage(store storage.Resolved, options ...OpenOption) (*DB, error) {
 	return openWithMigrationSet(store.DBPath(), store.BackupsDir(), set, options...)
 }
 
-// OpenAtVersion opens the DB after applying embedded migrations whose filename
-// version is <= n, leaving PRAGMA user_version at n. migrate-on-pull uses it to
-// build a snapshot whose schema matches an older remote's wire version before
-// importing that remote's JSON Lines; the caller then reopens with Open to
-// forward-migrate the snapshot to the current version. n must be 0 (an empty DB)
-// or an exact embedded migration filename version.
-func OpenAtVersion(path string, n int) (*DB, error) {
-	set, err := loadMigrationSet()
-	if err != nil {
-		return nil, err
-	}
-	limited, err := set.throughVersion(n)
-	if err != nil {
-		return nil, err
-	}
-	store := storage.FromDBPath(path)
-	return openWithMigrationSet(store.DBPath(), store.BackupsDir(), limited)
-}
-
 func openWithSchema(path string, s sqlitemigration.Schema) (*DB, error) {
 	files := make([]migrationFileMeta, len(s.Migrations))
 	for i, sql := range s.Migrations {
@@ -603,8 +484,8 @@ func openWithMigrationSet(path string, backupsDir string, set migrationSet, opti
 
 	// Back up an existing, out-of-date DB before any migration transaction
 	// begins. Fresh DBs and already-current DBs skip this so normal startup
-	// does no backup I/O. Compare against the target of this migration set, not
-	// the global target, because OpenAtVersion applies a truncated schema.
+	// does no backup I/O. Compare against the supplied migration set so tests can
+	// exercise migration boundaries with a reduced set.
 	if fileExisted && v < set.targetVersion() {
 		if _, err := backup.Create(conn, backupsDir, backup.Premigrate, opts.now()); err != nil {
 			pool.Put(conn)
@@ -632,9 +513,8 @@ func openWithMigrationSet(path string, backupsDir string, set migrationSet, opti
 }
 
 // migrateExplicit applies pending migrations by explicit filename version and
-// stamps PRAGMA user_version to that version after each file lands. This is what
-// makes DatabaseSchemaVersion and sync meta.schema_version stable across gaps
-// and baseline squashes.
+// stamps PRAGMA user_version to that version after each file lands. This keeps
+// DatabaseSchemaVersion stable across gaps and baseline squashes.
 func migrateExplicit(ctx context.Context, conn *sqlite.Conn, set migrationSet) error {
 	defer conn.SetInterrupt(conn.SetInterrupt(ctx.Done()))
 
@@ -787,11 +667,9 @@ func (db *DB) Put(conn *sqlite.Conn) {
 }
 
 // DataVersion returns SQLite's PRAGMA data_version, read on a connection pinned
-// for this purpose. The value advances whenever *another* connection commits to
-// the database — including a sync merge that imports rows carrying older
-// updated_at timestamps — so it detects every local dataset change regardless of
-// which table changed or what row timestamps it carries, which a MAX(updated_at)
-// watermark cannot. The read-only TUI polls this to decide when to reload.
+// for this purpose. The value advances whenever another connection commits, so
+// it detects changes regardless of which table or row timestamp changed. The
+// read-only TUI polls this to decide when to reload.
 //
 // The pinned connection is required, not an optimization: data_version is a
 // per-connection counter, so two reads are only comparable when taken on the

@@ -25,9 +25,8 @@ func New() string {
 }
 
 // Remap derives a deterministic id from an existing identifier: the first 16
-// Crockford characters of sha256(oldID). Pure — no time, no randomness — so two
-// installs remapping the same id independently produce identical output and
-// converge under sync's LWW-on-id merge.
+// Crockford characters of sha256(oldID). It has no time or randomness, so the
+// same input always produces the same output.
 func Remap(oldID string) string {
 	sum := sha256.Sum256([]byte(oldID))
 	var b [10]byte

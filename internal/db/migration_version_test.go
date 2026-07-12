@@ -58,23 +58,10 @@ func TestMigrationSetTargetVersionUsesHighestFilenameVersion(t *testing.T) {
 	assert.Equal(t, 3, set.targetVersion(), "target version is the highest parsed filename version, not the file count")
 }
 
-func TestSupportedSchemaVersionUsesEmbeddedMigrationVersions(t *testing.T) {
-	set, err := loadMigrationSet()
-	require.NoError(t, err)
-	require.NotEmpty(t, set.files)
-
-	assert.True(t, SupportedSchemaVersion(0), "version 0 is reserved for an empty DB")
-	for _, f := range set.files {
-		assert.True(t, SupportedSchemaVersion(f.version), "embedded migration version %d should be supported", f.version)
-	}
-	assert.False(t, SupportedSchemaVersion(-1))
-	assert.False(t, SupportedSchemaVersion(TargetSchemaVersion()+1))
-}
-
 func TestTargetSchemaVersionUsesEmbeddedMigrationFilenameVersions(t *testing.T) {
 	set, err := loadMigrationSet()
 	require.NoError(t, err)
 
 	assert.Equal(t, set.targetVersion(), TargetSchemaVersion())
-	assert.Equal(t, 27, TargetSchemaVersion(), "current embedded migrations intentionally target schema version 27")
+	assert.Equal(t, 28, TargetSchemaVersion(), "current embedded migrations intentionally target schema version 28")
 }

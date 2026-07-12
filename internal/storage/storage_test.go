@@ -21,10 +21,6 @@ func TestResolveDefaultXDG(t *testing.T) {
 	assert.Equal(t, Dir(dir), got.Dir)
 	assert.Equal(t, filepath.Join(dir, "things.db"), got.DBPath())
 	assert.Equal(t, filepath.Join(dir, "backups"), got.BackupsDir())
-	assert.Equal(t, filepath.Join(dir, "config.json"), got.SyncConfigPath())
-	assert.Equal(t, filepath.Join(dir, "sync-state.json"), got.SyncStatePath())
-	assert.Equal(t, filepath.Join(dir, "sync.lock"), got.SyncLockPath())
-	assert.Equal(t, filepath.Join(dir, "sync-default.git"), got.SyncGitDir("default"))
 }
 
 func TestResolveThingsDirIsolatesLocalStoragePaths(t *testing.T) {
@@ -38,10 +34,6 @@ func TestResolveThingsDirIsolatesLocalStoragePaths(t *testing.T) {
 	assert.Equal(t, Dir(dir), got.Dir)
 	assert.Equal(t, filepath.Join(dir, "things.db"), got.DBPath())
 	assert.Equal(t, filepath.Join(dir, "backups"), got.BackupsDir())
-	assert.Equal(t, filepath.Join(dir, "config.json"), got.SyncConfigPath())
-	assert.Equal(t, filepath.Join(dir, "sync-state.json"), got.SyncStatePath())
-	assert.Equal(t, filepath.Join(dir, "sync.lock"), got.SyncLockPath())
-	assert.Equal(t, filepath.Join(dir, "sync-work.git"), got.SyncGitDir("work"))
 }
 
 func TestResolveExactThingsDB(t *testing.T) {
@@ -69,7 +61,6 @@ func TestResolveExactDBOption(t *testing.T) {
 
 	assert.Equal(t, Dir(dir), got.Dir)
 	assert.Equal(t, dbPath, got.DBPath())
-	assert.Equal(t, filepath.Join(dir, "sync.lock"), got.SyncLockPath())
 }
 
 func TestResolveNonReleaseUsesIsolatedDir(t *testing.T) {

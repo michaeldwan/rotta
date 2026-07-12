@@ -37,10 +37,9 @@ func openBefore(t *testing.T, path, name string) *sqlitemigration.Pool {
 }
 
 // TestMigration013RetiresCreatedByProperty seeds a legacy row carrying created_by
-// both as the column (backfilled by 012) and as a duplicate property, runs 013, and
-// asserts the property is soft-deleted as a sync-safe tombstone (deleted_at set, LWW
-// timestamp strictly above the live row) while the column is untouched. An unrelated
-// property survives.
+// both as the column (backfilled by 012) and as a duplicate property, runs 013,
+// and asserts the property is soft-deleted with deleted_at later than updated_at
+// while the column is untouched. An unrelated property survives.
 func TestMigration013RetiresCreatedByProperty(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "test.db")
@@ -67,8 +66,8 @@ func TestMigration013RetiresCreatedByProperty(t *testing.T) {
 	require.NoError(t, err)
 	defer d.Put(c)
 
-	// The duplicate created_by property is tombstoned, with a deleted_at that wins
-	// the tombstone-aware LWW (MAX(updated_at, deleted_at)) over the live row.
+	// The duplicate created_by property is tombstoned with deleted_at later than
+	// its last update.
 	deletedAt := scanInt(t, c, `SELECT deleted_at FROM properties WHERE thing_id = ? AND key = 'created_by'`, thingID)
 	updatedAt := scanInt(t, c, `SELECT updated_at FROM properties WHERE thing_id = ? AND key = 'created_by'`, thingID)
 	assert.Greater(t, deletedAt, updatedAt, "tombstone effective timestamp must exceed the live row's")

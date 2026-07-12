@@ -16,8 +16,8 @@ import (
 )
 
 // pollInterval is how often the data poll checks the change-detection watermark,
-// so a committed change (local or synced) reaches the view within ~500ms. This is
-// a load cadence: it only touches the DB and reloads when the watermark advanced.
+// so a committed change reaches the view within about 500ms. This is a load
+// cadence: it only touches the DB and reloads when the watermark advances.
 const pollInterval = 500 * time.Millisecond
 
 // redrawInterval is how often the view re-renders to keep relative timestamps
@@ -60,9 +60,9 @@ type detailMsg struct {
 	restoreOffset *int
 }
 
-// detailGoneMsg reports that a detail load found no such thing — the subject was
-// deleted (or synced away) before its load ran. The pane abandons the dive back
-// to the tree selection rather than surfacing a full-screen error.
+// detailGoneMsg reports that a detail load found no such thing -- the subject was
+// deleted before its load ran. The pane abandons the dive back to the tree
+// selection rather than surfacing a full-screen error.
 type detailGoneMsg struct{ id string }
 
 // diveFrame is one entry of the detail-pane back-stack: the subject the dive
@@ -140,11 +140,9 @@ func redrawCmd() tea.Cmd {
 }
 
 // refresh polls the change-detection watermark and reloads the forest only when
-// it advances. The watermark is SQLite's data_version (see db.DB.DataVersion): it
-// moves on any other-connection commit — including a sync merge that imports rows
-// with older updated_at timestamps — so a reload fires for every local dataset
-// change across every table the view reads, which a MAX(updated_at) watermark
-// could not detect.
+// it advances. SQLite's data_version moves on any other-connection commit, so a
+// reload catches changes across every table the view reads without depending on
+// row timestamps.
 func (m Model) refresh() tea.Cmd {
 	// The closure captures m.watermark by value, so two ticks ~500ms apart can
 	// both load before the first dataMsg is applied. That's harmless: dataMsg
@@ -427,9 +425,9 @@ func (m Model) loadDetailRestoring(id string, restoreOffset *int) tea.Cmd {
 
 		thing, err := db.GetThing(conn, id)
 		if err != nil {
-			// A subject that no longer exists (deleted/synced away mid-dive) is not
-			// a fatal UI error — it's a signal to abandon the dive, not paint the
-			// whole screen as an error. Other errors still surface as errMsg.
+			// A subject deleted mid-dive is not a fatal UI error -- abandon the
+			// dive instead of painting the whole screen as an error. Other errors
+			// still surface as errMsg.
 			if _, ok := errors.AsType[*db.NotFoundError](err); ok {
 				return detailGoneMsg{id: id}
 			}

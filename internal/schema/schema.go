@@ -466,12 +466,12 @@ func updateCmd() Command {
 func deleteCmd() Command {
 	input := reflectInput(
 		"https://things.dev/schema/delete/input.json",
-		"Payload for `things delete`. id may be positional instead. No required fields — delete tombstones the thing and the rows it owns (properties, comments, incident edges) and cascades by default over the exclusively-owned child_of subtree (boundary descendants held by an outside parent are preserved). Distinct from status:canceled, which stays visible and queryable.",
+		"Payload for `things delete`. id may be positional instead. No required fields — delete locally tombstones the thing and the rows it owns (properties, comments, incident edges) and cascades by default over the exclusively-owned child_of subtree (boundary descendants held by an outside parent are preserved). Distinct from status:canceled, which stays visible and queryable.",
 		opline.DeleteLine{},
 	)
 	return Command{
 		Name:        "delete",
-		Description: "Delete a thing and the rows it owns (sync-safe tombstone).",
+		Description: "Delete a thing and locally tombstone the rows it owns.",
 		Input:       input,
 		Output:      thingResultOutput("https://things.dev/schema/thing.json", "The deleted thing, a pre-deletion snapshot — projected to the selected --fields, the working view when --fields is omitted."),
 	}

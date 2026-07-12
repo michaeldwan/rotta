@@ -214,9 +214,8 @@ func FacetDistribution(conn *sqlite.Conn, key string) (buckets []FacetBucket, un
 	return buckets, unset, nil
 }
 
-// UndeclareFacet soft-deletes the declaration by stamping deleted_at. The
-// tombstone is required so the undeclare propagates to peer machines via
-// LWW sync. Property values on things are untouched.
+// UndeclareFacet soft-deletes the declaration. Property values on things are
+// untouched.
 func UndeclareFacet(conn *sqlite.Conn, key string) error {
 	if key == "" {
 		return &ValidationError{Field: "key", Message: "required"}

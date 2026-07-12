@@ -13,7 +13,8 @@ import (
 func TestExplicitMigrationsMoveOlderSupportedDBToTarget(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 
-	db, err := OpenAtVersion(path, previousTargetSchemaVersion(t))
+	previousSet := previousMigrationSet(t)
+	db, err := openWithMigrationSet(path, backupsDir(path), previousSet)
 	require.NoError(t, err, "open DB one version behind")
 	require.NoError(t, db.Close())
 

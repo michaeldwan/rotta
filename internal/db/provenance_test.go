@@ -9,12 +9,8 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-// TestProvenanceStampedOnAllWrites locks in the contract that every write
-// path stamps updated_by (and deleted_by on soft-deletes) with the current
-// actor. The LWW merge in sync uses (updated_at, updated_by) as the tiebreak;
-// if any write path leaves updated_by as the empty-string schema default, a same-ms
-// collision becomes order-dependent on whichever row the merge SQL happens
-// to pick. Regression for things ticket 01krrsgeztpegcrvak67p364gs.
+// TestProvenanceStampedOnAllWrites locks in the contract that every write path
+// stamps updated_by -- and deleted_by on soft deletes -- with the current actor.
 func TestProvenanceStampedOnAllWrites(t *testing.T) {
 	t.Setenv("THINGS_ACTOR", "test-actor")
 	_, conn := connForTest(t)
@@ -170,58 +166,45 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	assert.Equal(t, "alice", siblings[0].UpdatedBy, "GetSiblings[0].UpdatedBy")
 }
 
-// TestIdentityColumnsStampedOnCreateAndUpdate proves the six per-write identity
-// twins land on a create and that an update re-stamps the updated_* trio (and
-// leaves the created_* trio fixed). The composite render fields follow from the
-// columns. Regression for the actor/host/session promotion to first-class columns.
+// TestIdentityColumnsStampedOnCreateAndUpdate proves actor/session identity
+// lands on create and that update re-stamps the updated pair while leaving the
+// created pair fixed. The composite render fields follow from those columns.
 func TestIdentityColumnsStampedOnCreateAndUpdate(t *testing.T) {
 	// Clear the harness's own session signal so the test controls session purely
 	// via THINGS_SESSION (Session falls back to CLAUDE_CODE_SESSION_ID otherwise).
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	t.Setenv("THINGS_ACTOR", "claude-code/2.1")
-	t.Setenv("THINGS_HOST", "lab")
 	t.Setenv("THINGS_SESSION", "abcd1234ef")
 	_, conn := connForTest(t)
 
 	created, err := CreateThing(conn, CreateParams{Title: "stamp me"})
 	require.NoError(t, err, "CreateThing")
 	assert.Equal(t, "claude-code/2.1", created.CreatedBy, "created_by")
-	assert.Equal(t, "lab", created.CreatedHost, "created_host")
-	assert.Equal(t, "lab", created.UpdatedHost, "updated_host")
 	assert.Equal(t, "abcd1234", created.CreatedSession, "created_session (truncated to 8)")
 	assert.Equal(t, "abcd1234", created.UpdatedSession, "updated_session")
-	assert.Equal(t, "claude-code/2.1@lab · abcd1234", created.CreatedIdentity, "created_identity")
-	assert.Equal(t, "claude-code/2.1@lab · abcd1234", created.UpdatedIdentity, "updated_identity")
+	assert.Equal(t, "claude-code/2.1 · abcd1234", created.CreatedIdentity, "created_identity")
+	assert.Equal(t, "claude-code/2.1 · abcd1234", created.UpdatedIdentity, "updated_identity")
 
-	// A second actor/host/session updates the row: updated_* re-stamps, created_*
-	// stays fixed at the original write.
+	// A second actor/session updates the row: updated_* re-stamps, created_* stays
+	// fixed at the original write.
 	t.Setenv("THINGS_ACTOR", "md")
-	t.Setenv("THINGS_HOST", "desktop")
 	t.Setenv("THINGS_SESSION", "")
 	newTitle := "renamed"
 	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Title: &newTitle})
 	require.NoError(t, err, "UpdateThing")
 	assert.Equal(t, "claude-code/2.1", updated.CreatedBy, "created_by unchanged")
-	assert.Equal(t, "lab", updated.CreatedHost, "created_host unchanged")
 	assert.Equal(t, "abcd1234", updated.CreatedSession, "created_session unchanged")
 	assert.Equal(t, "md", updated.UpdatedBy, "updated_by re-stamped")
-	assert.Equal(t, "desktop", updated.UpdatedHost, "updated_host re-stamped")
 	assert.Equal(t, "", updated.UpdatedSession, "updated_session cleared (no session)")
-	assert.Equal(t, "md@desktop", updated.UpdatedIdentity, "updated_identity drops empty session")
+	assert.Equal(t, "md", updated.UpdatedIdentity, "updated_identity drops empty session")
 }
 
-// TestFormatIdentity covers the composite render for the three shapes the glance
-// must distinguish: an agent write (actor@host · session), a human write
-// (actor@host, no session suffix), and a legacy row with only an actor.
+// TestFormatIdentity covers agent and human writes plus an absent actor.
 func TestFormatIdentity(t *testing.T) {
-	assert.Equal(t, "claude-code/2.1@lab · abcd1234",
-		FormatIdentity("claude-code/2.1", "lab", "abcd1234"), "agent write")
-	assert.Equal(t, "md@desktop",
-		FormatIdentity("md", "desktop", ""), "human write drops session suffix")
-	assert.Equal(t, "md",
-		FormatIdentity("md", "", ""), "legacy row: bare actor, no @host")
-	assert.Equal(t, "",
-		FormatIdentity("", "lab", "sess"), "no actor renders empty")
+	assert.Equal(t, "claude-code/2.1 · abcd1234",
+		FormatIdentity("claude-code/2.1", "abcd1234"), "agent write")
+	assert.Equal(t, "md", FormatIdentity("md", ""), "human write")
+	assert.Equal(t, "", FormatIdentity("", "sess"), "no actor renders empty")
 }
 
 func updatedBy(t *testing.T, conn *sqlite.Conn, table, idCol, id string) string {

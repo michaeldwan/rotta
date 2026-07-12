@@ -10,7 +10,7 @@ export THINGS_WEB_PORT="${THINGS_WEB_PORT:-7718}"
 
 # Idempotent: seed only when the store doesn't already exist. See
 # devhelpers.Seed (via scripts/dev-seed) for the seeding logic (live-store
-# resolution, lockfile, sync-file stripping, atomic move into place).
+# resolution, seed locking, copied web-lock stripping, atomic move into place).
 [[ -f "$THINGS_ISOLATED_DIR/things.db" ]] || go run "$root/scripts/dev-seed" "$THINGS_ISOLATED_DIR"
 
 exec go run "$root/cmd/things" "$@"

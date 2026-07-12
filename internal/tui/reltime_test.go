@@ -33,8 +33,8 @@ func TestFormatTime(t *testing.T) {
 		{"exactly 6h crosses to absolute, same day", now.Add(-6 * time.Hour), "today 09:30"},
 		{"same day older than six hours", now.Add(-7 * time.Hour), "today 08:30"},
 		{"prior day is date plus time", now.Add(-25 * time.Hour), "2026-06-17 14:30"},
-		// A future timestamp (clock skew / a sync-merged updated_at ahead of the
-		// local clock) must not collapse to "just now"; it renders absolute.
+		// A future timestamp from clock skew must not collapse to "just now";
+		// it renders absolute.
 		{"future same day is today HH:MM", now.Add(2 * time.Hour), "today 17:30"},
 		{"future on a later day is date plus time", now.Add(25 * time.Hour), "2026-06-19 16:30"},
 	}

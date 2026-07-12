@@ -41,6 +41,11 @@ stderr '"code":"validation"'
 stderr '"field":"command"'
 stderr 'no schema for'
 
+# Delete schema describes local tombstoning without promising sync behavior.
+things schema delete
+stdout 'locally tombstone'
+! stdout 'sync'
+
 # A query command exposes an output schema but no input.
 things schema show
 stdout '"command": "show"'
