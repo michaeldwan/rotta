@@ -4,25 +4,20 @@ package db
 type Status string
 
 const (
-	StatusObserved  Status = "observed"
-	StatusPlanned   Status = "planned"
-	StatusActive    Status = "active"
-	StatusSubmitted Status = "submitted"
-	StatusDone      Status = "done"
-	StatusCanceled  Status = "canceled"
+	StatusObserved Status = "observed"
+	StatusDone     Status = "done"
+	StatusCanceled Status = "canceled"
 )
 
 // EdgeType represents the semantic relationship between two Things.
 type EdgeType string
 
 const (
-	EdgeTypeChildOf       EdgeType = "child_of"
-	EdgeTypeContributesTo EdgeType = "contributes_to"
-	EdgeTypeBlocks        EdgeType = "blocks"
-	EdgeTypeDuplicateOf   EdgeType = "duplicate_of"
-	EdgeTypeSupersedes    EdgeType = "supersedes"
-	EdgeTypeRelatesTo     EdgeType = "relates_to"
-	EdgeTypeAddresses     EdgeType = "addresses"
+	EdgeTypeChildOf     EdgeType = "child_of"
+	EdgeTypeBlocks      EdgeType = "blocks"
+	EdgeTypeDuplicateOf EdgeType = "duplicate_of"
+	EdgeTypeSupersedes  EdgeType = "supersedes"
+	EdgeTypeRelatesTo   EdgeType = "relates_to"
 )
 
 // enumStrings converts a slice of a named-string enum type to []string for use

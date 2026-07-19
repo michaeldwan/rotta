@@ -47,15 +47,15 @@ define the outcome, diff the world.
 
 REFINE AN OBSERVATION IN PLACE — the default. When the intent you're shaping already exists
 as an observed thing (a captured issue or idea), grow that same row into the plan: add goals
-to it and add children under it via `child_of`. Do not spawn a sibling plan that `addresses`
-the observation — that split is friction for the common case, one concern modeled as two
-rows at two lifecycle stages, threaded by an edge that buys nothing. observed → planned is
-real in-place refinement now: observed is where a goal starts, unapproved; planned is where
-you promote it to once every goal has been reviewed and stamped approved (see PROMOTE ONLY
-WHAT'S APPROVED, below). Reserve the separate observation + `addresses` + plan structure for
-genuine N:M — one observation spawning multiple independent plans, or one plan resolving
-several observations. When a genuine split applies, wire it with `addresses` as below; when
-it doesn't, there is no edge to wire — the plan and the observation are the same row.
+to it and add children under it via `child_of`. Do not spawn a sibling plan for the fix and
+leave the observation behind — that split is one concern modeled as two rows at two lifecycle
+stages, threaded by an edge that buys nothing. Refining in place is
+just adding goals: the row stays `observed` throughout, and its frontier moves from
+`observed` to `blocked` to `ready` as you declare each goal and it gets approved — fresh eyes
+for a leaf's goals, the human in conversation for the plan's own goals (see HAND TO FRESH
+EYES, below). This has no exception: the body carries the motivation, the goals
+carry the target, nothing is overwritten, and there is no edge to wire — the plan and the
+observation are the same row.
 
 ONCE THE SHAPE HOLDS — file the plan. A plan is work with `subtype=plan` whose body inherits
 to every child via child_of; the children are the executable leaves.
@@ -75,16 +75,15 @@ to every child via child_of; the children are the executable leaves.
   it confirms that outcome holds — a command to run, a file to inspect, a test that passes —
   or explicitly human-checkable, "the user approves the copy"). "X is robust" is not a
   verification; it's a spec bug. A leaf's goal set must be SUFFICIENT: every goal holding
-  has to mean the leaf's whole value landed. The tool gates entry: a thing can't reach
-  planned/active/submitted without at least one declared goal — the transition is rejected
-  naming the missing field. observed stays free (no goal required); done/canceled are
-  ungated. So every leaf you file carries at least one goal, authored as `declared` — the
-  fresh-eyes review below is what moves a goal past declared.
+  has to mean the leaf's whole value landed. Nothing rejects a goalless leaf, so nothing
+  catches this for you: a leaf with no goal is simply never actionable — it can't derive
+  `ready`, so execution never picks it up. Every leaf you file carries at least one goal,
+  authored as `declared` — the fresh-eyes review below is what moves a goal past declared.
 
 - WIRE ORDER WITH EDGES. Execution order lives in `blocks` edges: if leaf B cannot start
   until A lands, that is a `blocks` edge A→B. Decomposition is `child_of` leaf→plan.
-  Motivation→implementation is `addresses` (plan→issue) — only for the genuine N:M split
-  above; refine-in-place needs no such edge. Fast-follows and deferred ideas are filed as
+  There is no motivation edge: the motivation lives in the body of the row you refined in
+  place. Fast-follows and deferred ideas are filed as
   real things with `blocks`/`relates_to` edges — never titles copied into prose, which rot
   under rename.
 
@@ -93,7 +92,7 @@ to every child via child_of; the children are the executable leaves.
   with `{ "@file": "<path>" }` so multi-line bodies need no JSON escaping. Declare a `ref` on
   each `new` and reference it from later lines. File at `status=observed` (or omit status,
   its default) with goals declared but not yet approved — the fresh-eyes review below is what
-  earns `planned`:
+  earns `ready`:
 
     cat > plan_body.md <<'EOF'
     Why this plan matters.
@@ -122,8 +121,8 @@ to every child via child_of; the children are the executable leaves.
     AGENTS.md, `things prime` — is fair game; the only failure is something load-bearing
     that lives only in this conversation or the planner's head.
   - EDGE WIRING vs BODY CLAIMS: every dependency the prose implies exists as a `blocks` edge;
-    every "child" is `child_of`; no ID copied into prose where an edge belongs; no
-    `addresses` edge unless the N:M split is genuine.
+    every "child" is `child_of`; no ID copied into prose where an edge belongs; no separate
+    fix-row shadowing an observation that should have been refined in place.
   - WALKABLE GOALS: every goal's verification is mechanically checkable or explicitly
     human-checkable. A verification no one can walk is a blocker.
   - SIBLING-FIELD CHECK: does each leaf's goals still agree with its title, body, and
@@ -137,21 +136,31 @@ to every child via child_of; the children are the executable leaves.
   redeclaring the whole array) before continuing. A finding you reject gets a written
   rebuttal in the plan body — never silent dismissal.
 
-  Once the structure holds, walk every goal on the plan and each leaf and stamp a verdict,
-  nested in that goal's entry on the same `update`/`apply` payload:
+  Once the structure holds, the same fresh-eyes reviewer — immediately after the structural
+  pass, not a separate spawn — walks every goal on each LEAF and stamps a verdict, nested in
+  that goal's entry on the same `update`/`apply` payload:
   `things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"approved"}}]}'`
   when the goal is well-formed and worth committing to, or
   `things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"rejected","note":"..."}}]}'`
   with a note when it isn't — a rejected goal drops back to `declared` for the planner to fix
   and resubmit. An edit and its stamp can land in one call: the edit applies first (recomputing
-  the goal's content digest), then the stamp binds to that new digest. This is the same
-  fresh-eyes reviewer, immediately after the structural pass, not a separate spawn.
+  the goal's content digest), then the stamp binds to that new digest.
 
-- PROMOTE ONLY WHAT'S APPROVED. A thing lands ready by construction, not by hope: once every
-  goal on a thing is stamped `approved`, move it from `observed` to `planned`
-  (`things update <id> --body '{"status":"planned"}'`) — for a leaf with no open blocker or
-  committed child this is the moment it becomes `ready`. Promote the plan itself the same
-  way once its own goals are approved. Do not promote a thing with any goal still `declared`
-  or `rejected`; leave it at `observed` until the review lands.
+  The fresh-eyes subagent never stamps the PLAN's own goals. Those goals are the TARGET, not
+  the PATH — the acceptance bar for what the human asked for — and only the human sets that
+  bar. That approval happens back in the planning conversation, not inside the subagent: give
+  the human a plain-english, value-oriented rundown of what the plan's goals deliver and why
+  it matters, not the raw JSON. The human's yes in that conversation IS the approval. Record
+  it yourself, right after they give it —
+  `things update <plan-id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"approved","note":"approved in conversation: <what was said>"}}]}'`
+  — never wait for the human to run a stamp command themselves.
 
-When every thing in the tree is promoted, hand off the plan id.
+- APPROVE EVERY GOAL. There is no promotion step and no status to flip: the approval stamp
+  IS the promotion. A thing lands ready by construction — once every goal on it is stamped
+  `approved` and fresh, a leaf with no open blocker and no open child derives
+  `ready` on its own, still at `status=observed`. A thing with any goal still `declared` or
+  `rejected` derives `blocked` (reason `goal_unapproved`), so a review you never finish
+  leaves the leaf blocked — execution never picks it up unreviewed.
+
+Confirm the tree reads the way you expect — `things ready <plan-id>` should hand back the
+leaves you meant to be pickable — then hand off the plan id.

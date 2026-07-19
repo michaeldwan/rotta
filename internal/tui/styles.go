@@ -47,10 +47,17 @@ type Styles struct {
 	HelpOverlay    lipgloss.Style
 	HelpGroupTitle lipgloss.Style
 
-	// Status icon colors keyed by status string ("observed", "planned",
-	// "active", "submitted", "done", "canceled"). Use Status(s) to look up
+	// Status icon colors keyed by status string ("observed", "done",
+	// "canceled") and by derived frontier value. Use Status(s) to look up
 	// safely.
 	statusByName map[string]lipgloss.Style
+
+	// Claimed styles the "claimed" marker — the db.Thing.Claimed signal that
+	// rides alongside the frontier value (migration 032 split it out of the
+	// frontier enum, so it is no longer a statusByName entry). Blue, matching the
+	// web dashboard's --claimed badge, so a claimed row reads the same on both
+	// surfaces.
+	Claimed lipgloss.Style
 
 	// Priority colors keyed by the sign of the priority column: positive (more
 	// important), zero (normal), negative (less). Use Priority(p) to look up.
@@ -102,18 +109,17 @@ func DefaultStyles() Styles {
 
 		statusByName: map[string]lipgloss.Style{
 			// Raw statuses (also the frontier mirrors).
-			string(db.StatusObserved):  lipgloss.NewStyle().Faint(true),                      // dim — captured, no commitment
-			string(db.StatusPlanned):   lipgloss.NewStyle(),                                  // default
-			string(db.StatusActive):    lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green
-			string(db.StatusSubmitted): lipgloss.NewStyle().Foreground(lipgloss.Color("14")), // cyan — awaiting confirmation
-			string(db.StatusDone):      lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green
-			string(db.StatusCanceled):  lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Faint(true),
-			// Derived frontier values.
+			string(db.StatusObserved): lipgloss.NewStyle().Faint(true),                     // dim — captured, no commitment
+			string(db.StatusDone):     lipgloss.NewStyle().Foreground(lipgloss.Color("8")), // dim green
+			string(db.StatusCanceled): lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Faint(true),
+			// Derived frontier values. claimed is not among them — it's a
+			// separate signal (db.Thing.Claimed), not rendered by this map.
 			string(db.FrontierReady):      lipgloss.NewStyle().Foreground(lipgloss.Color("10")), // green — pickable
 			string(db.FrontierBlocked):    lipgloss.NewStyle().Foreground(lipgloss.Color("9")),  // red — held open
-			string(db.FrontierReviewable): lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — human lands it
-			string(db.FrontierAddressed):  lipgloss.NewStyle().Foreground(lipgloss.Color("8")),  // dim green — evidence closed
+			string(db.FrontierReviewable): lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — awaiting a landing decision
 		},
+		// blue (12) — the claim signal, matching the web --claimed badge.
+		Claimed:        lipgloss.NewStyle().Foreground(lipgloss.Color("12")),
 		priorityHigh:   lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — more important
 		priorityNormal: lipgloss.NewStyle(),                                  // default
 		priorityLow:    lipgloss.NewStyle().Faint(true),                      // dim — less important

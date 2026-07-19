@@ -414,6 +414,7 @@ func (p DetailPanel) renderContent() (string, []focusableEdge) {
 	}
 	add(p.renderHeadline(t, w))
 	add(p.renderState(t, now, loc))
+	add(p.renderReasons(t, prefixes))
 	add(p.renderBodySection(t.Body, md))
 	add(p.renderInherits(md, prefixes, now, loc))
 	if text, edges := p.renderEdges(t, prefixes); text != "" {
@@ -464,6 +465,11 @@ func (p DetailPanel) renderState(t db.Thing, now time.Time, loc *time.Location) 
 	if t.Frontier != "" && string(t.Frontier) != string(t.Status) {
 		eff := sanitizeInline(string(t.Frontier))
 		parts = append(parts, "effective: "+p.styles.Status(eff).Render(eff))
+	}
+	// Claimed rides alongside the frontier value (a separate signal since
+	// migration 032), rendered as its own marker rather than a status recolor.
+	if t.Claimed {
+		parts = append(parts, p.styles.Claimed.Render("claimed"))
 	}
 	parts = append(parts, "priority: "+p.styles.Priority(t.Priority).Render(priorityGlyph(t.Priority)))
 	if area := sanitizeInline(propString(t, "area")); area != "" {
@@ -781,7 +787,66 @@ func (p DetailPanel) visibleRefIDs() []string {
 	for _, e := range p.data.inherited {
 		ids = append(ids, e.ID)
 	}
+	for _, r := range p.data.thing.FrontierReasons {
+		ids = append(ids, r.ThingID)
+	}
 	return ids
+}
+
+// reasonNames builds a thing_id → display-name lookup for the ids a thing's
+// FrontierReasons point at: every edge neighbor's title (both directions) and
+// every goal's outcome. A reason's ThingID is the row responsible — an open
+// blocker/child (an edge neighbor) or, for a goal_unapproved reason, the goal
+// itself — so both sources cover the cases without branching on the reason
+// type. Mirrors web/src/components/Detail.tsx's nameForReasons.
+func reasonNames(t db.Thing) map[string]string {
+	names := make(map[string]string)
+	if t.Edges != nil {
+		for _, byType := range []map[string][]db.EdgeRef{t.Edges.Outgoing, t.Edges.Incoming} {
+			for _, refs := range byType {
+				for _, r := range refs {
+					names[r.ID] = r.Title
+				}
+			}
+		}
+	}
+	for _, g := range t.Goals {
+		names[g.ID] = g.Outcome
+	}
+	return names
+}
+
+// renderReasons emits the "Blocked by" section: why the thing's derived
+// Frontier reads blocked, one row per db.FrontierReason. Like renderEdges, it
+// iterates the raw `Type` string rather than switching on a hardcoded enum —
+// a reason vocabulary change flows through as data with no edit here (see
+// docs/ARCHITECTURE.md on single-writer vocabularies). A reason whose ThingID
+// is one of this thing's own goals (goal_unapproved carries the goal id, not a
+// thing id) names the goal's outcome as plain text — the goal has no row to
+// dive to and is already shown in the state block above. Every other reason
+// names the responsible thing by title + id prefix. Not focusable: unlike
+// Edges, these rows don't currently support Enter-to-dive.
+func (p DetailPanel) renderReasons(t db.Thing, prefixes map[string]string) string {
+	if len(t.FrontierReasons) == 0 {
+		return ""
+	}
+	goalIDs := make(map[string]bool, len(t.Goals))
+	for _, g := range t.Goals {
+		goalIDs[g.ID] = true
+	}
+	names := reasonNames(t)
+	var b strings.Builder
+	b.WriteString(p.styles.Title.Render("Blocked by"))
+	for _, r := range t.FrontierReasons {
+		b.WriteByte('\n')
+		name := sanitizeInline(names[r.ThingID])
+		row := fmt.Sprintf("  %s: %s (%s)", string(r.Type), name, displayID(prefixes, r.ThingID))
+		if goalIDs[r.ThingID] {
+			row = p.styles.Dim.Render(row)
+		}
+		b.WriteString(row)
+	}
+	return b.String()
 }
 
 // displayID renders a ref id as its adaptive shortest-unique-prefix (from the

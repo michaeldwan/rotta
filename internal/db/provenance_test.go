@@ -35,7 +35,7 @@ func TestProvenanceStampedOnAllWrites(t *testing.T) {
 	assert.Equal(t, "test-actor", upd, "DeleteProperty updated_by")
 	assert.Equal(t, "test-actor", del, "DeleteProperty deleted_by")
 
-	edge, _, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	edge, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "CreateEdge")
 	assert.Equal(t, "test-actor", edgeUpdatedBy(t, conn, edge.SourceID, edge.TargetID, edge.Type), "CreateEdge updated_by")
 
@@ -48,7 +48,7 @@ func TestProvenanceStampedOnAllWrites(t *testing.T) {
 	// Resurrect path: a CreateEdge that hits the ON CONFLICT branch must
 	// re-stamp updated_by with the resurrecting actor and clear deleted_by.
 	t.Setenv("THINGS_ACTOR", "second-actor")
-	_, _, err = CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	_, err = CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "CreateEdge resurrect")
 	upd, del = edgeDeletionStamps(t, conn, edge.SourceID, edge.TargetID, edge.Type)
 	assert.Equal(t, "second-actor", upd, "resurrect updated_by")
@@ -95,7 +95,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	// --- Edge: Create and read via struct ---
 	child, err := CreateThing(conn, CreateParams{Title: "child", Body: NewProseLiteral("child body")})
 	require.NoError(t, err, "CreateThing child")
-	edge, _, err := CreateEdge(conn, child.ID, created.ID, CreateEdgeParams{Type: "child_of"})
+	edge, err := CreateEdge(conn, child.ID, created.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "CreateEdge")
 	assert.Equal(t, "alice", edge.UpdatedBy, "CreateEdge.UpdatedBy")
 	assert.NotEmpty(t, edge.UpdatedAt, "CreateEdge.UpdatedAt is empty")
@@ -118,7 +118,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	// --- ListReady (scanThing + extra column path) ---
 	// Use a standalone ready thing — child is collapsed beneath its parent
 	// under the roots-only rule, so it would not appear here.
-	orphan, err := CreateThing(conn, CreateParams{Title: "orphan", Body: NewProseLiteral("orphan body"), Status: "planned", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
+	orphan, err := CreateThing(conn, CreateParams{Title: "orphan", Body: NewProseLiteral("orphan body"), Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
 	require.NoError(t, err, "CreateThing orphan")
 	orphan = stampFirstGoalApproved(t, conn, orphan)
 	ready, err := ListReady(conn, ListReadyParams{})
@@ -148,7 +148,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	require.NoError(t, err, "CreateThing plan")
 	planChild, err := CreateThing(conn, CreateParams{Title: "plan-child"})
 	require.NoError(t, err, "CreateThing plan-child")
-	_, _, err = CreateEdge(conn, planChild.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
+	_, err = CreateEdge(conn, planChild.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link plan-child")
 	ancestors, err := WalkPlanAncestors(conn, planChild.ID)
 	require.NoError(t, err, "WalkPlanAncestors")
@@ -158,7 +158,7 @@ func TestProvenanceRoundTrip(t *testing.T) {
 	// --- GetSiblings (scanThing path) ---
 	sibling, err := CreateThing(conn, CreateParams{Title: "sibling"})
 	require.NoError(t, err, "CreateThing sibling")
-	_, _, err = CreateEdge(conn, sibling.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
+	_, err = CreateEdge(conn, sibling.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link sibling")
 	siblings, err := GetSiblings(conn, planChild.ID)
 	require.NoError(t, err, "GetSiblings")

@@ -600,7 +600,12 @@ function Shell(props: RouteSectionProps) {
         )}
       </Show>
       <div class={styles.chipBar} role="group" aria-label="filters">
-        <ChipGroup label="status" values={metaData()?.statuses ?? []} selected={lenses().status} onToggle={toggleStatus} />
+        {/* The status filter matches by frontier (forest.ts statusInSet compares
+            against effective()), so its chips are fed from db.Frontiers() — the
+            derived vocabulary (ready/blocked/reviewable + the raw statuses) — not
+            db.ValidStatuses(). One writer: the chips and the matcher share it, so
+            a vocabulary change in the enum flows through as data with no UI edit. */}
+        <ChipGroup label="status" values={metaData()?.frontiers ?? []} selected={lenses().status} onToggle={toggleStatus} />
         {/* subtype is a locked-vocab lens like status; its chip vocabulary is
             derived client-side from the distinct subtypes on the loaded forest. */}
         <ChipGroup label="subtype" values={subtypeVocab()} selected={lenses().subtype} onToggle={toggleSubtype} />

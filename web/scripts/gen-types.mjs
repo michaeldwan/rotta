@@ -59,8 +59,8 @@ const thingTs = await compile(showSchema, "Thing", {
 // Effect is a mutation-result field, not a thing column, so it lives on the
 // mutation output schemas — not on `show` (a read, which emits no effects). Pull
 // it from `update`'s effects array items (db.Effect: a cancel cascading over open
-// child_of descendants, or an addressed-evidence auto-close) so StatusWriteResponse
-// below can carry it without redeclaring the shape.
+// child_of descendants) so StatusWriteResponse below can carry it without
+// redeclaring the shape.
 const effectSchema = thingsSchema("update").properties.effects.items;
 const effectTs = await compile(effectSchema, "Effect", {
   bannerComment: "",
@@ -93,12 +93,16 @@ export interface ApiError {
 }
 
 /** GET /api/meta payload — the vocabularies the UI controls read, sourced from
- * db.ValidStatuses / db.TerminalStatuses / db.DistinctScopes / db.ListFacets
- * (web/handlers.go handleMeta). scopes is the project list the scope selector
+ * db.ValidStatuses / db.Frontiers / db.TerminalStatuses / db.DistinctScopes /
+ * db.ListFacets (web/handlers.go handleMeta). statuses is the write control's
+ * lifecycle list; frontiers is the derived-value vocabulary the status filter
+ * matches on (forest.ts statusInSet compares against effective()), so the chips
+ * and the matcher share one writer; scopes is the project list the scope selector
  * offers; facets are the declared property keys the dashboard can expose as
  * filter controls. */
 export interface Meta {
   statuses: string[];
+  frontiers: string[];
   terminal: string[];
   scopes: string[];
   facets: string[];

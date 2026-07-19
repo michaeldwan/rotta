@@ -10,7 +10,7 @@ env AI_AGENT=
 env CLAUDECODE=
 
 # Seed a thing with one goal and read its id back off show.
-things-id T new --body '{"title":"leaf","status":"planned","goals":[{"outcome":"ship","verification":"it ships"}]}'
+things-id T new --body '{"title":"leaf","status":"observed","goals":[{"outcome":"ship","verification":"it ships"}]}'
 things-goal-id G show $T --fields goals
 
 # A merge payload parses and applies: an id-matched edit and a no-id append in

@@ -40,6 +40,11 @@ func openBefore(t *testing.T, path, name string) *sqlitemigration.Pool {
 // both as the column (backfilled by 012) and as a duplicate property, runs 013,
 // and asserts the property is soft-deleted with deleted_at later than updated_at
 // while the column is untouched. An unrelated property survives.
+//
+// It stops at 013's own boundary rather than migrating to HEAD, because 013's
+// output is a tombstone and 034 hard-deletes tombstones. Migrating all the way
+// would assert 013's tombstone against a schema that has since swept it — a
+// question about 034, not about 013.
 func TestMigration013RetiresCreatedByProperty(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "test.db")
@@ -59,12 +64,12 @@ func TestMigration013RetiresCreatedByProperty(t *testing.T) {
 	pool.Put(conn)
 	require.NoError(t, pool.Close())
 
-	d, err := Open(path)
+	// Every migration up to but not including 014 — i.e. through 013.
+	applied := openBefore(t, path, "014_things_scopes.sql")
+	t.Cleanup(func() { assert.NoError(t, applied.Close()) })
+	c, err := applied.Get(ctx)
 	require.NoError(t, err, "migration 013 must apply cleanly")
-	defer d.Close()
-	c, err := d.Conn(ctx)
-	require.NoError(t, err)
-	defer d.Put(c)
+	t.Cleanup(func() { applied.Put(c) })
 
 	// The duplicate created_by property is tombstoned with deleted_at later than
 	// its last update.

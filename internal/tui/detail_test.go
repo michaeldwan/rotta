@@ -25,7 +25,7 @@ func TestDetailRefreshTimesPreservesScrollAndContent(t *testing.T) {
 	p.SetData(detailData{thing: db.Thing{
 		ID:        "abc123",
 		Title:     "Aged ticket",
-		Status:    "active",
+		Status:    "observed",
 		Body:      strings.Repeat("body line\n\n", 40),
 		CreatedAt: "2020-01-02T08:30:00.000Z",
 	}})
@@ -151,7 +151,7 @@ func TestDetailGoalsReplaceOutcomeConditionsProseBlock(t *testing.T) {
 	p.SetData(detailData{thing: db.Thing{
 		ID:     "abc123",
 		Title:  "Ticket with goals",
-		Status: "planned",
+		Status: "observed",
 		Goals: []db.Goal{
 			{Outcome: "Do the thing", Verification: "Verify the thing", State: "declared"},
 		},
@@ -179,7 +179,7 @@ func TestDetailProvenanceBlockRendered(t *testing.T) {
 	p.SetData(detailData{thing: db.Thing{
 		ID:        "abc123",
 		Title:     "Aged ticket",
-		Status:    "planned",
+		Status:    "observed",
 		CreatedAt: "2020-01-02T08:30:00.000Z",
 		UpdatedBy: "claude",
 	}})
@@ -198,7 +198,7 @@ func TestDetailStateBlock(t *testing.T) {
 		thing: db.Thing{
 			ID:       "abc123",
 			Title:    "Plan: TUI",
-			Status:   "planned",
+			Status:   "observed",
 			Frontier: db.FrontierReady,
 			Goals: []db.Goal{{
 				Outcome:      "Pane scrolls past one screenful.",
@@ -212,16 +212,31 @@ func TestDetailStateBlock(t *testing.T) {
 	})
 	out := p.View()
 	assert.Contains(t, out, "status:", "status missing: %q", out)
-	assert.Contains(t, out, "planned", "raw status missing: %q", out)
+	assert.Contains(t, out, "observed", "raw status missing: %q", out)
 	assert.Contains(t, out, db.FrontierReady, "frontier missing: %q", out)
 	assert.Contains(t, out, "Pane scrolls past one screenful.", "goal outcome missing: %q", out)
 	assert.Contains(t, out, "Inspect the pane.", "goal verification missing: %q", out)
 	assert.Contains(t, out, "3/5 done", "N/M progress missing: %q", out)
 }
 
+// A claimed thing renders its claim marker in the state block, riding alongside
+// the frontier value (the db.Thing.Claimed signal, separate from frontier since
+// migration 032).
+func TestDetailStateBlockRendersClaimed(t *testing.T) {
+	p := newDetailPanel(100, 200)
+	p.SetData(detailData{thing: db.Thing{
+		ID:       "abc123",
+		Title:    "Claimed work",
+		Status:   "observed",
+		Frontier: db.FrontierReady,
+		Claimed:  true,
+	}})
+	assert.Contains(t, p.View(), "claimed", "claimed marker missing: %q", p.View())
+}
+
 func TestDetailNoProgressForLeaf(t *testing.T) {
 	p := newDetailPanel(80, 80)
-	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "Leaf", Status: "active"}})
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "Leaf", Status: "observed"}})
 	out := p.View()
 	assert.NotContains(t, out, "progress:", "a leaf has no progress rollup: %q", out)
 }
@@ -231,7 +246,7 @@ func TestDetailNoProgressForLeaf(t *testing.T) {
 func TestDetailInheritedBodiesAndComments(t *testing.T) {
 	p := newDetailPanel(100, 400)
 	p.SetData(detailData{
-		thing: db.Thing{ID: "child", Title: "Subtask", Status: "active", Body: "leaf body"},
+		thing: db.Thing{ID: "child", Title: "Subtask", Status: "observed", Body: "leaf body"},
 		inherited: []inheritedItem{
 			// Single-word bodies so substring matching survives Glamour's per-word
 			// ANSI styling of the rendered markdown.
@@ -257,7 +272,7 @@ func TestDetailInheritedBodiesAndComments(t *testing.T) {
 func TestDetailCommentThread(t *testing.T) {
 	p := newDetailPanel(100, 400)
 	p.SetData(detailData{
-		thing: db.Thing{ID: "t", Title: "T", Status: "active", Body: "x"},
+		thing: db.Thing{ID: "t", Title: "T", Status: "observed", Body: "x"},
 		comments: []commentItem{
 			// Single-word bodies so substring matching survives Glamour's per-word
 			// ANSI styling of the rendered markdown.
@@ -287,10 +302,10 @@ func TestDetailCommentThread(t *testing.T) {
 func TestDetailLifecycleOrnament(t *testing.T) {
 	p := newDetailPanel(100, 400)
 	p.SetData(detailData{
-		thing: db.Thing{ID: "t", Title: "T", Status: "active", Body: "x"},
+		thing: db.Thing{ID: "t", Title: "T", Status: "observed", Body: "x"},
 		comments: []commentItem{
 			// Lifecycle: {from} → {to} ornament plus the unchanged byline + body block.
-			{ID: "c1", Body: "shippednote", CreatedBy: "agent-1", Session: "s1", CreatedAt: "2026-06-16T09:00:00.000Z", FromStatus: db.StatusActive, ToStatus: db.StatusDone},
+			{ID: "c1", Body: "shippednote", CreatedBy: "agent-1", Session: "s1", CreatedAt: "2026-06-16T09:00:00.000Z", FromStatus: db.StatusObserved, ToStatus: db.StatusDone},
 			// Plain deliberate note: full byline + rendered body, no ornament.
 			{ID: "c2", Body: "deliberatenote", CreatedBy: "agent-2", Session: "s2", CreatedAt: "2026-06-16T09:05:00.000Z"},
 		},
@@ -298,7 +313,7 @@ func TestDetailLifecycleOrnament(t *testing.T) {
 	out := p.View()
 	assert.Contains(t, out, "Comments (2)", "comment count header missing: %q", out)
 	// Lifecycle ornament: arrow-joined transition above the byline.
-	assert.Contains(t, out, "active → done", "transition ornament missing: %q", out)
+	assert.Contains(t, out, "observed → done", "transition ornament missing: %q", out)
 	// The lifecycle comment keeps its full byline and body block.
 	assert.Contains(t, out, "session s1", "lifecycle comment byline missing: %q", out)
 	assert.Contains(t, out, "shippednote", "lifecycle comment body missing: %q", out)
@@ -328,7 +343,7 @@ func TestDetailOrnamentOmitsEmptyFrom(t *testing.T) {
 
 func TestDetailNoCommentsPlaceholder(t *testing.T) {
 	p := newDetailPanel(80, 80)
-	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "T", Status: "active"}})
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "T", Status: "observed"}})
 	out := p.View()
 	assert.Contains(t, out, "Comments (0)", "empty comment header missing: %q", out)
 	assert.Contains(t, out, "no comments yet", "empty comment placeholder missing: %q", out)
@@ -348,6 +363,42 @@ func TestDetailRendersEdges(t *testing.T) {
 	assert.Contains(t, out, "Blocked Thing", "edge target title missing: %q", out)
 }
 
+// TestDetailRendersFrontierReasons is vocabulary-agnostic on purpose: it
+// asserts on the raw reason type string and the responsible row's title,
+// never on a hardcoded switch over known reason types (see
+// docs/ARCHITECTURE.md on single-writer vocabularies). Covers both a reason
+// naming an edge neighbor (open_child) and one naming a goal (goal_unapproved).
+func TestDetailRendersFrontierReasons(t *testing.T) {
+	p := newDetailPanel(80, 200)
+	thing := db.Thing{
+		ID: "t", Title: "T", Status: "observed", Frontier: db.FrontierBlocked,
+		Edges: &db.EdgesByDirection{
+			Outgoing: map[string][]db.EdgeRef{"child_of": {{ID: "child-id-1", Title: "Open Child", Status: "observed"}}},
+		},
+		Goals: []db.Goal{{ID: "goal-id-1", Outcome: "ship it", State: "declared"}},
+		FrontierReasons: []db.FrontierReason{
+			{Type: db.FrontierReasonOpenChild, ThingID: "child-id-1"},
+			{Type: db.FrontierReasonGoalUnapproved, ThingID: "goal-id-1"},
+		},
+	}
+	p.SetData(detailData{thing: thing})
+	out := p.View()
+	assert.Contains(t, out, "Blocked by", "reasons header missing: %q", out)
+	assert.Contains(t, out, "open_child", "raw reason type missing: %q", out)
+	assert.Contains(t, out, "Open Child", "edge-neighbor reason must name the responsible row: %q", out)
+	assert.Contains(t, out, "goal_unapproved", "raw reason type missing: %q", out)
+	assert.Contains(t, out, "ship it", "goal reason must name the goal's outcome: %q", out)
+}
+
+// A thing with no frontier reasons renders no "Blocked by" section at all —
+// the section is conditional on having something to explain.
+func TestDetailOmitsReasonsSectionWhenUnblocked(t *testing.T) {
+	p := newDetailPanel(80, 80)
+	p.SetData(detailData{thing: db.Thing{ID: "t", Title: "T", Status: "observed"}})
+	out := p.View()
+	assert.NotContains(t, out, "Blocked by", "no reasons: %q", out)
+}
+
 // Condition 5: the pane scrolls past one screenful — content taller than the
 // viewport is reachable by scrolling (no clipHeight truncation indicator), and
 // scrolling down reveals content that the top view hid.
@@ -356,7 +407,7 @@ func TestDetailViewportScrolls(t *testing.T) {
 	// A long body pushes the comment thread well below the 6-line viewport.
 	long := strings.Repeat("line of body content\n", 50)
 	p.SetData(detailData{
-		thing:    db.Thing{ID: "x", Title: "T", Status: "active", Body: long},
+		thing:    db.Thing{ID: "x", Title: "T", Status: "observed", Body: long},
 		comments: []commentItem{{ID: "c1", Body: "bottommarker", CreatedBy: "agent-z", CreatedAt: "t"}},
 	})
 
@@ -379,13 +430,13 @@ func TestDetailViewportScrolls(t *testing.T) {
 func TestDetailNewSelectionResetsScroll(t *testing.T) {
 	p := newDetailPanel(80, 6)
 	long := strings.Repeat("line\n", 50)
-	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "First", Status: "active", Body: long}})
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "First", Status: "observed", Body: long}})
 	for range 30 {
 		p, _ = p.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
 	}
 	require.Positive(t, p.vp.YOffset, "precondition: scrolled down")
 
-	p.SetData(detailData{thing: db.Thing{ID: "y", Title: "Second selection", Status: "active", Body: long}})
+	p.SetData(detailData{thing: db.Thing{ID: "y", Title: "Second selection", Status: "observed", Body: long}})
 	assert.Equal(t, 0, p.vp.YOffset, "new selection should reset scroll to top")
 	assert.Contains(t, p.View(), "Second selection", "headline of new selection should be visible at top")
 }
@@ -395,7 +446,7 @@ func TestDetailNewSelectionResetsScroll(t *testing.T) {
 func TestDetailJScrollsViewport(t *testing.T) {
 	p := newDetailPanel(80, 6)
 	long := strings.Repeat("line\n", 50)
-	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "T", Status: "active", Body: long}})
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "T", Status: "observed", Body: long}})
 	require.Equal(t, 0, p.vp.YOffset, "precondition: at top")
 
 	for range 10 {
@@ -409,7 +460,7 @@ func TestDetailJScrollsViewport(t *testing.T) {
 func TestDetailSameSelectionRefreshPreservesScroll(t *testing.T) {
 	p := newDetailPanel(80, 6)
 	long := strings.Repeat("line\n", 50)
-	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "Dwelt", Status: "active", Body: long}})
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "Dwelt", Status: "observed", Body: long}})
 	for range 30 {
 		p, _ = p.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
 	}
@@ -417,6 +468,6 @@ func TestDetailSameSelectionRefreshPreservesScroll(t *testing.T) {
 	require.Positive(t, scrolled, "precondition: scrolled down")
 
 	// Same ID, refreshed body (e.g. a poll picked up an edit): scroll must hold.
-	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "Dwelt", Status: "active", Body: long + "more\n"}})
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "Dwelt", Status: "observed", Body: long + "more\n"}})
 	assert.Equal(t, scrolled, p.vp.YOffset, "same-selection refresh preserves scroll")
 }

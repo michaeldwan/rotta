@@ -46,9 +46,9 @@ describe("things argv parsing", () => {
   it("resolves --body @- from stdin", () => {
     const parsed = parseThingsCall({
       argv: ["new", "--body", "@-"],
-      stdin: JSON.stringify({ status: "active" }),
+      stdin: JSON.stringify({ status: "observed" }),
     });
-    expect(parsedBodyStatus(parsed)).toBe("active");
+    expect(parsedBodyStatus(parsed)).toBe("observed");
   });
 
   it("accepts --body=value joined form", () => {

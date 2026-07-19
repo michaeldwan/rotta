@@ -8,8 +8,24 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
+// setStatus is a plumbing helper for tests that exercise ready/frontier
+// derivation, not the done-requires-an-achieved-goal gate itself — so when the
+// target status is done, it first stamps every live goal achieved (mkThing's
+// default fixture leaves a goal merely approved), the same shortcut a caller
+// walking a real leaf to done would take by stamping its goals first.
 func setStatus(t *testing.T, conn *sqlite.Conn, id string, status Status) {
 	t.Helper()
+	if status == StatusDone {
+		thing, err := GetThing(conn, id)
+		require.NoError(t, err, "GetThing(%s) before marking done", id)
+		for _, g := range thing.Goals {
+			if g.State == string(VerdictAchieved) && !g.IsStale {
+				continue
+			}
+			_, err := CreateStamp(conn, g.ID, CreateStampParams{Verdict: VerdictAchieved})
+			require.NoError(t, err, "stamp goal %s achieved on %s", g.ID, id)
+		}
+	}
 	p := UpdateParams{Status: &status}
 	if isTerminalStatus(status) {
 		p.Message = "test fixture: " + string(status)
@@ -92,17 +108,6 @@ func TestReadyPlanWithNoReadyDescendantsDoesNotAppear(t *testing.T) {
 	assert.NotContains(t, got, a.ID, "expected no candidates, got %v", got)
 }
 
-// active is in-flight, not pickable — the things_frontier view gives it frontier
-// `active` (not `ready`), so ListReady excludes it. A paused active thing is
-// found via list, not ready.
-func TestReadyExcludesActive(t *testing.T) {
-	_, conn := connForTest(t)
-	a := mkThing(t, conn, "a")
-	setStatus(t, conn, a.ID, "active")
-	got := readyIDs(t, conn)
-	assert.NotContains(t, got, a.ID, "active is in-flight, not pickable; got %v", got)
-}
-
 func TestReadyExcludesDoneAndCanceled(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
@@ -120,7 +125,7 @@ func TestReadyBlockedByDirectBlocker(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
 	// b blocks a → a not ready, b still ready.
-	_, _, err := CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	_, err := CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "blocks")
 	got := readyIDs(t, conn)
 	assert.Contains(t, got, b.ID, "got %v, expected b ready and a not", got)
@@ -131,6 +136,135 @@ func TestReadyBlockedByDirectBlocker(t *testing.T) {
 	assert.Contains(t, got, a.ID, "got %v, expected a ready after blocker done", got)
 }
 
+func TestReadyAncestorBlockerGatesPlanSubtree(t *testing.T) {
+	// The ticket's repro: B blocks P, P has children C1..Cn. The children have
+	// no direct blocker, but they can't be finished while B is open (P can't
+	// be), so the blocker gates the whole subtree (migration 037): global ready
+	// omits them, `ready P` returns only B, and finishing B restores them.
+	_, conn := connForTest(t)
+	plan := mkPlan(t, conn, "p", "plan body")
+	c1 := mkThing(t, conn, "c1")
+	c2 := mkThing(t, conn, "c2")
+	b := mkThing(t, conn, "b")
+	link(t, conn, c1.ID, plan.ID, "child_of")
+	link(t, conn, c2.ID, plan.ID, "child_of")
+	link(t, conn, b.ID, plan.ID, "blocks")
+
+	got := readyIDs(t, conn)
+	assert.Contains(t, got, b.ID, "the blocker is the only actionable work; got %v", got)
+	assert.NotContains(t, got, c1.ID, "children of a blocked plan must not be ready; got %v", got)
+	assert.NotContains(t, got, c2.ID, "children of a blocked plan must not be ready; got %v", got)
+	assert.NotContains(t, got, plan.ID, "the blocked plan itself is not ready; got %v", got)
+
+	got = readyIDs(t, conn, plan.ID)
+	assert.Equal(t, []string{b.ID}, got, "ready P must return only the blocker")
+
+	setStatus(t, conn, b.ID, "done")
+	got = readyIDs(t, conn)
+	assert.Contains(t, got, c1.ID, "children return once the blocker lands; got %v", got)
+	assert.Contains(t, got, c2.ID, "children return once the blocker lands; got %v", got)
+}
+
+func TestReadyAncestorBlockerGatesThroughDoneIntermediate(t *testing.T) {
+	// Depth, and descent through a terminal intermediate: B blocks P, mid is a
+	// DONE child of P, grand is mid's open child. grand is still inside P's
+	// subtree — the gate descends through the done container the same way the
+	// targeted closure does — so grand is not ready until B lands.
+	_, conn := connForTest(t)
+	plan := mkPlan(t, conn, "p", "plan body")
+	mid := mkThing(t, conn, "mid")
+	grand := mkThing(t, conn, "grand")
+	b := mkThing(t, conn, "b")
+	// Land mid before filing grand under it — the done gate rejects closing a
+	// parent over an open child, but new work can land under a done container.
+	setStatus(t, conn, mid.ID, "done")
+	link(t, conn, mid.ID, plan.ID, "child_of")
+	link(t, conn, grand.ID, mid.ID, "child_of")
+	link(t, conn, b.ID, plan.ID, "blocks")
+
+	got := readyIDs(t, conn)
+	assert.NotContains(t, got, grand.ID, "a grandchild of a blocked plan must not be ready, even through a done intermediate; got %v", got)
+	assert.Contains(t, got, b.ID, "the blocker is the actionable work; got %v", got)
+
+	setStatus(t, conn, b.ID, "done")
+	got = readyIDs(t, conn)
+	assert.Contains(t, got, grand.ID, "grandchild returns once the blocker lands; got %v", got)
+}
+
+func TestReadyAncestorBlockerMultiParentGatesShared(t *testing.T) {
+	// Multi-parent: c is a child of BOTH a blocked plan and a clean plan. The
+	// blocked plan's subtree is gated in full, and c is in it, so c is not
+	// ready — any blocked ancestor gates a child, even when another parent
+	// path is clear. Deliberate: the goal is that ready never hands out a leaf
+	// whose ancestor plan is blocked, and c still can't help finish the
+	// blocked plan. (The multi-parent design ticket may revisit this; this
+	// test pins the chosen behavior.)
+	_, conn := connForTest(t)
+	blocked := mkPlan(t, conn, "blocked-plan", "")
+	clean := mkPlan(t, conn, "clean-plan", "")
+	c := mkThing(t, conn, "c")
+	b := mkThing(t, conn, "b")
+	link(t, conn, c.ID, blocked.ID, "child_of")
+	link(t, conn, c.ID, clean.ID, "child_of")
+	link(t, conn, b.ID, blocked.ID, "blocks")
+
+	got := readyIDs(t, conn)
+	assert.NotContains(t, got, c.ID, "a child with any blocked ancestor is gated; got %v", got)
+
+	got = readyIDs(t, conn, clean.ID)
+	assert.NotContains(t, got, c.ID, "targeting the clean parent doesn't lift the gate; got %v", got)
+}
+
+func TestReadyTerminalAncestorBlockerDoesNotGate(t *testing.T) {
+	// A blocker on a terminal ancestor gates nothing: the block was sequencing
+	// for work that already settled. c starts as a shared child of the blocked
+	// plan and a keeper plan, so canceling the blocked plan spares it (the
+	// cancel cascade holds out a child with a second live parent). Once the
+	// blocked plan is canceled, its open blocker b stops gating c.
+	_, conn := connForTest(t)
+	plan := mkPlan(t, conn, "p", "plan body")
+	keeper := mkPlan(t, conn, "keeper", "")
+	c := mkThing(t, conn, "c")
+	b := mkThing(t, conn, "b")
+	link(t, conn, c.ID, plan.ID, "child_of")
+	link(t, conn, c.ID, keeper.ID, "child_of")
+	link(t, conn, b.ID, plan.ID, "blocks")
+
+	got := readyIDs(t, conn)
+	assert.NotContains(t, got, c.ID, "c is gated while the blocked plan is live; got %v", got)
+
+	setStatus(t, conn, plan.ID, "canceled")
+	got = readyIDs(t, conn)
+	assert.Contains(t, got, c.ID, "a canceled ancestor's blocker must not gate; got %v", got)
+}
+
+func TestReadyTransitiveDoneBlockerDoesNotGateChildren(t *testing.T) {
+	// The deliberate direct-vs-transitive asymmetry (migration 037 header,
+	// docs/ARCHITECTURE.md): ancestor_blockers hands down a plan's DIRECT live
+	// blockers only, so a plan blocked only transitively — through a done
+	// blocker node — does NOT gate its children. c blocks b, b blocks plan; b
+	// is done, c is open. The plan is blocked transitively (ready.go's global
+	// walk), but its child x stays ready because the transitive-through-done
+	// blockedness does not propagate to the subtree. Pins the asymmetry so a
+	// later "make ancestor_blockers transitive" change can't break it silently.
+	_, conn := connForTest(t)
+	plan := mkPlan(t, conn, "p", "plan body")
+	x := mkThing(t, conn, "x")
+	b := mkThing(t, conn, "b")
+	c := mkThing(t, conn, "c")
+	link(t, conn, x.ID, plan.ID, "child_of")
+	_, err := CreateEdge(conn, b.ID, plan.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err, "b blocks plan")
+	_, err = CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	require.NoError(t, err, "c blocks b")
+	setStatus(t, conn, b.ID, "done")
+
+	got := readyIDs(t, conn)
+	assert.Contains(t, got, x.ID, "a plan blocked only transitively through a done node must not gate its child; got %v", got)
+	assert.NotContains(t, got, plan.ID, "the plan is still blocked transitively via c → b; got %v", got)
+	assert.Contains(t, got, c.ID, "c is the actionable blocker; got %v", got)
+}
+
 func TestReadyBlockedTransitively(t *testing.T) {
 	_, conn := connForTest(t)
 	a := mkThing(t, conn, "a")
@@ -138,9 +272,9 @@ func TestReadyBlockedTransitively(t *testing.T) {
 	c := mkThing(t, conn, "c")
 	// c blocks b, b blocks a. b is done. c is open. a should still be blocked
 	// transitively via c → b → a.
-	_, _, err := CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	_, err := CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "c blocks b")
-	_, _, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	_, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "b blocks a")
 	setStatus(t, conn, b.ID, "done")
 
@@ -159,7 +293,6 @@ func TestReadyFrontierIsDeepestActionableLeaf(t *testing.T) {
 	grand := mkThing(t, conn, "grand")
 	link(t, conn, child.ID, parent.ID, "child_of")
 	link(t, conn, grand.ID, child.ID, "child_of")
-	setStatus(t, conn, parent.ID, "active")
 
 	got := readyIDs(t, conn)
 	assert.Contains(t, got, grand.ID, "the leaf grand should be the frontier; got %v", got)
@@ -167,14 +300,13 @@ func TestReadyFrontierIsDeepestActionableLeaf(t *testing.T) {
 	assert.NotContains(t, got, child.ID, "ancestors with open children should be excluded; got %v", got)
 }
 
-func TestReadyActivePlanWithOpenChildExcluded(t *testing.T) {
-	// An active plan with a ready child is still gated by the open child; the
-	// child surfaces, not the plan.
+func TestReadyPlanWithOpenChildExcluded(t *testing.T) {
+	// A plan with a ready child is gated by the open child; the child surfaces,
+	// not the plan.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "plan body")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
-	setStatus(t, conn, plan.ID, "active")
 
 	got := readyIDs(t, conn)
 	assert.Contains(t, got, a.ID, "ready child should surface; got %v", got)
@@ -189,9 +321,9 @@ func TestReadyMutualBlockDeadlockExcludesBoth(t *testing.T) {
 	a := mkThing(t, conn, "a")
 	b := mkThing(t, conn, "b")
 	c := mkThing(t, conn, "c")
-	_, _, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	_, err := CreateEdge(conn, a.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "a blocks b")
-	_, _, err = CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	_, err = CreateEdge(conn, c.ID, a.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "c blocks a")
 	got := readyIDs(t, conn)
 	assert.NotContains(t, got, a.ID, "a and b should be blocked; got %v", got)
@@ -242,7 +374,7 @@ func TestReadyUnblocksCount(t *testing.T) {
 	d := mkThing(t, conn, "d")
 	// a blocks b, a blocks c, a blocks d. d is done → unblocks(a) = 2.
 	for _, target := range []string{b.ID, c.ID, d.ID} {
-		_, _, err := CreateEdge(conn, a.ID, target, CreateEdgeParams{Type: "blocks"})
+		_, err := CreateEdge(conn, a.ID, target, CreateEdgeParams{Type: "blocks"})
 		require.NoError(t, err, "a blocks %s", target)
 	}
 	setStatus(t, conn, d.ID, "done")
@@ -348,11 +480,11 @@ func TestReadyDeepTransitiveBlockerChain(t *testing.T) {
 	b := mkThing(t, conn, "b")
 	c := mkThing(t, conn, "c")
 	d := mkThing(t, conn, "d")
-	_, _, err := CreateEdge(conn, d.ID, c.ID, CreateEdgeParams{Type: "blocks"})
+	_, err := CreateEdge(conn, d.ID, c.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "d blocks c")
-	_, _, err = CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"})
+	_, err = CreateEdge(conn, c.ID, b.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "c blocks b")
-	_, _, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
+	_, err = CreateEdge(conn, b.ID, a.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err, "b blocks a")
 
 	got := readyIDs(t, conn)
@@ -400,54 +532,21 @@ func TestReadyCommentExcluded(t *testing.T) {
 	assert.NotContains(t, got, plan.ID, "plan with an open child should be excluded; got %v", got)
 }
 
-func TestReadyExcludesTargetWithOpenAddresser(t *testing.T) {
-	// Decision #3: a target with a goal and an open incoming addresses edge is
-	// already being worked, so it is not pickable. Once the addresser lands
-	// terminal the target returns to the frontier. The things_frontier view's
-	// open-addresser branch drives both ListReady and the frontier field, so they agree.
-	_, conn := connForTest(t)
-	target := mkThing(t, conn, "target")
-	addresser := mkThing(t, conn, "addresser")
-	// addresser addresses target (target -> addresser via incoming addresses).
-	link(t, conn, addresser.ID, target.ID, "addresses")
-
-	got := readyIDs(t, conn)
-	assert.NotContains(t, got, target.ID, "target with an open addresser must be excluded; got %v", got)
-	assert.Contains(t, got, addresser.ID, "the addresser itself is still pickable; got %v", got)
-
-	setStatus(t, conn, addresser.ID, "done")
-	got = readyIDs(t, conn)
-	assert.Contains(t, got, target.ID, "target returns to ready once the addresser lands; got %v", got)
-}
-
-func TestReadyCanceledAddresserLeavesTargetReady(t *testing.T) {
-	// A canceled addresser is terminal, so it does not suppress readiness.
-	_, conn := connForTest(t)
-	target := mkThing(t, conn, "target")
-	addresser := mkThing(t, conn, "abandoned addresser")
-	link(t, conn, addresser.ID, target.ID, "addresses")
-	setStatus(t, conn, addresser.ID, "canceled")
-
-	got := readyIDs(t, conn)
-	assert.Contains(t, got, target.ID, "a canceled-only addresser leaves the target ready; got %v", got)
-}
-
 func TestReadyOpenQuestionIncluded(t *testing.T) {
-	// A question is real unresolved work (outcome "answer recorded"). Once
-	// planned it appears in ready output.
+	// A question is real unresolved work (outcome "answer recorded"). Once its
+	// goal is approved it appears in ready output.
 	_, conn := connForTest(t)
 	q, err := CreateThing(conn, CreateParams{
 		Subtype: "question",
 		Title:   "what about Y?",
 		Body:    NewProseLiteral("open question awaiting answer"),
-		Status:  "planned",
 		Goals:   []GoalDeclaration{{Outcome: "answer recorded", Verification: "answer recorded in a comment"}},
 	})
 	require.NoError(t, err, "create question")
 	q = stampFirstGoalApproved(t, conn, q)
 
 	got := readyIDs(t, conn)
-	assert.Contains(t, got, q.ID, "planned question should appear; got %v", got)
+	assert.Contains(t, got, q.ID, "open question should appear; got %v", got)
 }
 
 func TestReadyDoneParentDoesNotCollapseLiveChild(t *testing.T) {
@@ -623,28 +722,9 @@ func TestReadyClosureMultiTargetUnion(t *testing.T) {
 	assert.Equal(t, 1, sharedCount, "shared dependency must appear exactly once; got %v", got)
 }
 
-func TestReadyClosureExcludesContributesTo(t *testing.T) {
-	// Plan condition 7: the closure walks child_of and blocks only. A ready
-	// contributes_to contributor must NOT be pulled into a target's frontier,
-	// while a ready blocks predecessor in the same shape IS — proving the edge
-	// type, not mere readiness, decides membership.
-	_, conn := connForTest(t)
-	target := mkThing(t, conn, "target")
-	contributor := mkThing(t, conn, "contributor") // contributes_to target, otherwise ready
-	blocker := mkThing(t, conn, "blocker")         // blocks target, otherwise ready
-	link(t, conn, contributor.ID, target.ID, "contributes_to")
-	link(t, conn, blocker.ID, target.ID, "blocks")
-
-	got := readyIDs(t, conn, target.ID)
-	assert.Contains(t, got, blocker.ID, "a blocks predecessor must be in the closure; got %v", got)
-	assert.NotContains(t, got, contributor.ID, "contributes_to must not be walked; got %v", got)
-	// target itself is blocked by the open blocker, so it is not a frontier item.
-	assert.NotContains(t, got, target.ID, "target is blocked; got %v", got)
-}
-
 // TestReadyExcludesReviewable covers the reviewable exclusion: a thing whose own
 // goal is achieved & fresh reads frontier `reviewable`, not `ready`, in the
-// things_frontier view — a human lands it, it isn't work to pick up. Mirrors
+// things_frontier view — it's awaiting a landing decision, not work to pick up. Mirrors
 // TestFrontier_ReviewableAndBulkAgree at the frontier-field level; this asserts
 // the same rule through `ListReady`.
 func TestReadyExcludesReviewable(t *testing.T) {
@@ -684,20 +764,18 @@ func TestReviewableRequiresEveryGoalAchieved(t *testing.T) {
 	assert.NotContains(t, readyIDs(t, conn), thing.ID, "reviewable work is not pickable")
 }
 
-// TestReadyEvidenceChildDoesNotBlock covers the goal-gated open-child rule in
-// the things_frontier view: a non-terminal child_of child with no approved goal
-// (raw evidence, still declared) never blocks its parent's readiness — only
-// committed work (an approved/achieved goal) does. Mirrors
-// TestFrontier_EvidenceChildDoesNotBlockParent at the frontier-field level;
-// this asserts the same rule through `ListReady`.
-func TestReadyEvidenceChildDoesNotBlock(t *testing.T) {
+// TestReadyGoallessChildBlocks covers the open-child rule in the things_frontier
+// view: every open direct child_of child holds its parent open, goalless ones
+// included (migration 035). Mirrors TestFrontier_GoallessChildBlocksParent at the
+// frontier-field level; this asserts the same rule through `ListReady`.
+func TestReadyGoallessChildBlocks(t *testing.T) {
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "parent")
 	evidence, err := CreateThing(conn, CreateParams{Title: "raw evidence", Body: NewProseLiteral("x")})
 	require.NoError(t, err)
 	link(t, conn, evidence.ID, parent.ID, "child_of")
 
-	assert.Contains(t, readyIDs(t, conn), parent.ID, "a raw-evidence child never blocks readiness")
+	assert.NotContains(t, readyIDs(t, conn), parent.ID, "a parent with an unplanned child is not pickable")
 }
 
 // adjacent reports whether x and y sit next to each other in xs, in either
@@ -715,7 +793,7 @@ func adjacent(xs []string, x, y string) bool {
 func TestReadyGoalApprovalGates(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{
-		Title: "leaf", Body: NewProseLiteral("x"), Status: "planned",
+		Title: "leaf", Body: NewProseLiteral("x"),
 		Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}},
 	})
 	require.NoError(t, err)

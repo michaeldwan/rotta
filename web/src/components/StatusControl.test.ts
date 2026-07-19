@@ -11,11 +11,11 @@ describe("effectLabel", () => {
     expect(effectLabel(effect)).toBe("open child (c1)");
   });
 
-  it("falls back to the bare id for a titleless record (resolved_evidence)", () => {
+  // record is an open object on the wire, so a title is never guaranteed.
+  it("falls back to the bare id for a titleless record", () => {
     const effect: Effect = {
-      record: { id: "e1", status: "done" },
-      relation: "resolved_evidence",
-      reason: "addressed by x",
+      record: { id: "e1", status: "canceled" },
+      relation: "preserved_boundary",
     };
     expect(effectLabel(effect)).toBe("e1");
   });

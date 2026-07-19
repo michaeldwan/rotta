@@ -36,8 +36,8 @@ func TestUpdateDoneGuardsOpenDescendant(t *testing.T) {
 	assert.Empty(t, outcome.CascadedDescendants)
 
 	// Nothing mutated.
-	assert.Equal(t, StatusPlanned, statusOf(t, conn, parent.ID))
-	assert.Equal(t, StatusPlanned, statusOf(t, conn, child.ID))
+	assert.Equal(t, StatusObserved, statusOf(t, conn, parent.ID))
+	assert.Equal(t, StatusObserved, statusOf(t, conn, child.ID))
 }
 
 // Canceling a parent cascades by default, canceling the parent and its eligible
@@ -78,6 +78,7 @@ func TestUpdateCancelSkipsTerminalDescendants(t *testing.T) {
 	parent := mkThing(t, conn, "parent")
 	open := mkThing(t, conn, "open-child")
 	closed := mkThing(t, conn, "closed-child")
+	closed = stampFirstGoalAchieved(t, conn, closed)
 	setStatus(t, conn, closed.ID, StatusDone)
 	link(t, conn, open.ID, parent.ID, EdgeTypeChildOf)
 	link(t, conn, closed.ID, parent.ID, EdgeTypeChildOf)
@@ -110,8 +111,8 @@ func TestUpdateCancelCascadePreservesBoundary(t *testing.T) {
 
 	assert.Equal(t, []string{shared.ID}, ids(outcome.PreservedBoundaryDescendants))
 	assert.Empty(t, outcome.CascadedDescendants, "the shared child is the only descendant and it is preserved")
-	assert.Equal(t, StatusPlanned, statusOf(t, conn, shared.ID), "shared child survives under its outside parent")
-	assert.Equal(t, StatusPlanned, statusOf(t, conn, under.ID), "cascade does not reach through the boundary")
+	assert.Equal(t, StatusObserved, statusOf(t, conn, shared.ID), "shared child survives under its outside parent")
+	assert.Equal(t, StatusObserved, statusOf(t, conn, under.ID), "cascade does not reach through the boundary")
 }
 
 // A terminal transition over a subtree whose descendants are already terminal
@@ -122,9 +123,11 @@ func TestUpdateDoneAllowsTerminalDescendants(t *testing.T) {
 	child := mkThing(t, conn, "child")
 	// Close the child before linking so the parent's later done transition sees no
 	// open descendant.
+	child = stampFirstGoalAchieved(t, conn, child)
 	setStatus(t, conn, child.ID, StatusDone)
 	link(t, conn, child.ID, parent.ID, EdgeTypeChildOf)
 
+	parent = stampFirstGoalAchieved(t, conn, parent)
 	_, _, err := UpdateThing(conn, parent.ID, UpdateParams{Status: doneP(), Message: "shipped"})
 	require.NoError(t, err)
 	assert.Equal(t, StatusDone, statusOf(t, conn, parent.ID))

@@ -1,74 +1,167 @@
-# Working with `things`
+# The `things` workflow
 
-`things` runs on a three-part cycle: **plan**, **do**, **triage**. You drive it with three sentences; the agent does the rest with the CLI. This doc is how the cycle works and the model it runs on. For the actual commands and the step-by-step procedure an agent follows, run `things prime` — its text is hand-written, but coupling tests (`TestPrimeTopicsConsistent`, `TestPrimeHeaderCoversCLICommands`) hold it to the code, so it never drifts from what the tool actually does.
+Why the tool exists, the model it runs on, and what the human does versus what agents do.
+
+## Why this exists
+
+You work through agents now. The work you want done — "fix the opencode plugin", "add file attachments", "set up binary distributions" — gets done by agent sessions. The two places intent lives today both fail:
+
+**The session cannot be the unit of work.** One session holds the kickoff prompt, the refinement, the plan, the implementation, the iteration, the review. It degrades as it grows, it dies when it ends, and nothing survives it. It can't run in parallel, can't be handed off, can't run autonomously, and offers no way to manage context deliberately. It cannot scale past one sitting.
+
+**The plan file cannot be the unit of intent.** A plan written as a markdown file is a monolithic declaration made before the work starts. It cannot change shape as execution reveals new information, and it has no home for discoveries made along the way — they either derail the work or evaporate.
+
+`things` replaces both. The jobs it does:
+
+1. **Get the work you set out to do done — and done correctly.** The tool forces you to say what you're actually setting out to do, what "done" means, and what "correct" means. Nothing runs without a goal, and declaring the goal is often the harder part.
+2. **Give intent a durable home outside any session.** Sessions come and go; the work persists, carries its own context, and any agent can pick it up cold.
+3. **Keep the goal fixed while the path changes.** What you approved is the outcome. The route to it — the tasks, their order — changes as execution learns things, without touching the outcome.
+4. **Nothing discovered gets lost.** Things worth addressing separately are captured where they came up, without derailing the work in flight.
+5. **Automate the iteration loop.** Instead of one-shot execution and hoping, the loop keeps correcting toward what you actually want: execute, verify, put the real thing in your hands, fold your reaction back in, go again. Corrections and refinements are the loop working, not rework.
+
+## The model
+
+Every record is one of three **types**, written on the row:
+
+- **An observation** — a noticing, captured by you or an agent: a bug, an idea, a friction, a hot take. Observations wait to be read, folded into plans, or closed.
+- **A task** — work to do inside a plan. A task's spec is its title, body, and inherited context, and it closes on the executor's own judgment that the work is complete. If its result needs verification to be trusted, it isn't a task — it's a plan of its own, nested inside this one, with that one goal. The test for the line: *if this were done wrong, would the plan's verification catch it?* "Update the imports" — the build catches it: a task. "The migration must not lose rows" — the final demo won't prove it: a nested plan.
+- **A plan** — work with goals. A record becomes a plan the moment its first goal is declared — that's planning starting — and it's ready to execute once you've approved its goals, by which point planning has made it whole: context complete, the decomposition into tasks written, the whole thing validated by review agents. Everything but kicking it off.
+
+`subtype` is a separate, freeform-ish classification with no behavior — bug, feature, chore, the way default labels work on a GitHub issue.
+
+| type | goals | in `ready` | closes |
+|---|---|---|---|
+| observation | never | never | converted by planning, or `canceled` |
+| task | never | when unblocked, under an open plan | `done` with the executor's message |
+| plan | required | when goals approved, unblocked | `done` when every goal achieved and no child observation is open |
+
+**Tasks are work to do; plans are outcomes to check.** Completing a plan's tasks is what makes its outcomes possible — verification is what confirms they're real.
+
+**Types change as a consequence of what you do.** Capture creates observations; decomposition creates tasks. Declaring a goal on an observation makes it a plan — planning has started. Declaring a goal on a task makes it a plan, nested where it sits. Removing a plan's last goal drops it back. And planning, when it absorbs an observation, converts it into the work it calls for — a plan of its own, or a task inside the plan being shaped — so the observation's context travels with the work. When several observations converge on one plan, the richest grows into the plan and the rest are absorbed: converted to its tasks where they map to steps, closed with a pointer where they don't.
+
+```mermaid
+flowchart LR
+    cap(["capture"]) --> obs["observation"]
+    dec(["decomposition"]) --> task["task"]
+    obs -->|"goals declared,<br/>or folded in by planning"| plan["plan"]
+    obs -->|"folded in by planning"| task
+    task -->|"goals declared"| plan
+
+    classDef entry fill:#00000008,stroke:#999,stroke-dasharray:3
+    class cap,dec entry
+```
+
+**Plans nest, and approval authority comes from position.** A plan can contain tasks and nested plans, to any depth. The goals of the plan *you kick off* are yours to approve; every nested plan's goals — written during planning or added mid-execution when the path demands a verified checkpoint — are approved and verified by review agents. The autonomous loop never blocks on your input.
+
+```mermaid
+flowchart TD
+    plan["<b>a plan — yours</b><br/>goals approved with you<br/>context complete, tasks written"]
+    plan --> t1["task"]
+    plan --> sp["nested plan<br/>one goal, review-agent approved"]
+    plan --> t2["task"]
+
+    classDef yours fill:#e8d44d22,stroke:#b89b00,stroke-width:2px
+    classDef system fill:#4d9de022,stroke:#2b6cb0,stroke-dasharray:3
+    class plan yours
+    class t1,t2,sp system
+```
+
+**The plan you kick off is yours; everything inside it is the system's.** In every diagram in this doc, a highlighted node is a moment that involves you; everything else runs without you.
+
+**A goal pairs an outcome with its verification.** The *outcome* is the end state, the value, stated as something true of the finished world. The *verification* is how you'd confirm that outcome is actually true in reality — not that the steps ran, but that the result is there. Every goal carries both; there is no way to declare an outcome without saying how you'd confirm it. The bar is value, not activity: "edited the files" is not an outcome, "tests pass" is not a verification. A goal states the specific reason this effort was worth human attention and agent tokens — and if that reason can't be articulated, the work isn't worth doing. Identify the value, define the outcome, diff the world to make it happen — and verify it did.
+
+**Context lives on the work and inherits down.** A piece of work's body, and any note, decision, or constraint attached to it, flows to every descendant — write it once where it belongs and every task under it reads it. This is what makes work self-sufficient: everything an implementor needs is in the work itself plus the repo. A handoff that has to say "also, here's something the work doesn't mention" is a failed plan. So is a plan that points at an uncommitted file for the specifics.
+
+**The tool enforces two role boundaries; the rest is judgment.** Execution requires approved goals, and the builder of work cannot be its verifier. Everything else — who decomposes how, which model runs what, when to run inline — is left to the agents and the project's conventions.
 
 ## The cycle
 
+```mermaid
+flowchart LR
+    capture["capture<br/>anything, zero friction"] --> plan["plan<br/>your intent → a plan"]
+    plan --> execute["execute<br/>autonomous"]
+    execute -->|"verification passes"| check["check<br/>did it achieve your objective?"]
+    check -->|"refine — normal, not failure"| plan
+    check -->|"you call it good"| land["land<br/>wrap up, plan closed"]
+
+    classDef you fill:#e8d44d22,stroke:#b89b00,stroke-width:2px
+    classDef system fill:#4d9de022,stroke:#2b6cb0
+    class plan,check you
+    class capture,execute,land system
+```
+
+### Capture
+
+Anything on anyone's mind — yours or an agent's — enters as an observation. An observation lands under the plan it emerged from; the inbox is where the rest wait — the observations not colocated with active work. An observation under a plan came out of that plan's work, so you can always tell what this plan surfaced from what was already lying around.
+
+There's no scheduled triage. Observations get read when planning touches related work: agents search for observations about the same underlying problem and fold what they find into the understanding. The point is depth, not scope. This is not "you asked for style changes on the pricing page, and there's a captured idea about a free plan, so I'll build that too." It's that the backlog holds observations about the problem you're describing that you didn't know existed — the same failure filed twice under different words, a pattern across sessions, the underlying need behind three surface complaints. You should be able to describe something and have the agents reach a *deeper* understanding than you started with, because they read the observations you hadn't. Work isn't "fixing tickets" — it's finding the patterns and the underlying need among the observations, and purging them once a completed plan resolves them.
+
 ### Plan
 
-You describe what you want. The agent turns it into a graph of work — a parent with executable leaves, each carrying one or more GOALS (an outcome fused to its verification — see below) — and files the whole tree in one transaction. Then a *separate* agent reviews the plan before you commit to it, walking every goal and stamping a verdict. The bar isn't "is this a good idea" — it's: *could a cold agent ship every leaf from the repo and the graph alone, with none of this planning conversation?* External context that's durable and reachable — the codebase, AGENTS.md, `things prime` — is fair game; context that exists only in the planner's head or the chat about to be discarded is the failure. That review is what proves the frontloaded thinking actually landed in the store, and it fixes the plan before any code is written rather than discovering the gap three leaves deep.
+Planning turns your intent into a plan, and it moves through stages — each one taking the work from fuzzier to clearer. The stages scale with the stakes: for a small fix the goal may be two lines, your approval a single word, and the review quick — but every stage still happens.
 
-Planning is the `observed → planned` transition, at any size. It fixes a *target* — one or more goals, each an outcome (the end state, the value the work delivers, stated as something true of the finished world) fused to its verification (how you'd confirm that outcome holds) — and a *first path*: the decomposition that's your best current route there. Declaring a goal *is* the planning step; if an outcome isn't worth articulating, the work isn't worth doing. A declared goal isn't yet trusted — a fresh-eyes reviewer stamps it `approved` before the work it targets can go `ready`. The discipline in one line: identify the value, define the outcome, diff the world to make it happen.
+1. **You start it** — a prompt describing what you want, or pointing at an observation to flesh out.
+2. **Intent gets extracted.** However many turns it takes, the conversation moves from exploration and vibes to concrete: expectations, design, approach, implementation.
+3. **Goals get dialed in.** You and the agent go back and forth until the goals describe the value you mean, and you approve them. This stage exists because you can't build the right thing without saying what it is, and can't be done without saying what done means — once the expected outcome is declared and its verification accepted, the check at the end can't surprise you. That's not the approval doing the work; it's the result of taking the time to define the work before approving it.
+4. **Cold review.** Agents *without the conversation context* attack the plan: hunting defects and ambiguities, proposing how *they* would achieve the goals step by step. What they're looking for: could a stranger ship this from the plan and the repo alone; are the outcome-steering decisions actually made; does each verification, run literally, establish its outcome; what's ambiguous, likely to shift as the work runs, or silently assumed. This review is core, not optional — it's what proves the thinking landed in the plan rather than staying in the chat. The detailed checklist lives in the agents' instructions, not in this doc.
+5. **The plan hardens.** The coordinating agent folds reviewer findings back in — multiple iterations are fine. You're still present, so anything that needs clarification or changes what you approved gets re-confirmed now, while the plan is cheap to change.
+6. **Ready.** Goals approved — the plan is recorded and execution-ready, waiting for you to kick it off when you want. What's fixed from here is the goals: they're what you approved and what you expect, and they don't change while you're away. The plan's contents — tasks, ordering, context — can and will keep moving.
 
-### Do
+The bar for the finished plan: *could a cold agent — no visibility into this conversation or the sessions that filed the original observations — ship it from the plan and the repo alone, and achieve every goal, proven by review agents' verification?*
 
-The agent runs the loop on its own: ask `things ready` for the next actionable leaf, read its full context — the leaf's body plus every decision inherited from its ancestors — do the work, hand the result to fresh eyes who walk its goals and stamp each `achieved` or `unmet`, halt at `reviewable`, repeat, until every one of the plan's own goals is achieved. What fresh eyes grade is the outcome, not the route it took to get there — so the path can reroute as much as the work demands and the bar never moves. It pulls you in only when it has to: a blocker outside the plan, an ambiguous spec, or a goal only you can sign off.
+**The plan makes the decisions.** Everything that steers the outcome is decided during planning: approach, design, sequencing, algorithms, style, which way to go at every fork you'd care about. What's left to implementors is what doesn't steer the outcome — function names, file layout, the mechanical details. Two failure modes: a plan so vague it leaves outcome-steering decisions to implementors, and a plan so detailed it encodes things the work itself will change — task two citing line numbers that task one's work will move — so it invalidates itself as it runs.
 
-The path is free to reroute as it goes. Discover a bug, file it and link it. Learn that a step was wrong, supersede it. Learn something that doesn't change the spec but the next doer needs to know — *append a comment*, don't edit the body. You add notes as you go without touching a goal's outcome, so context grows while the spec stays accurate, and it inherits down the graph to whoever picks up next. The graph changes shape under the agent, and `ready` always reflects the current shape — so the next pick is against the plan as it is now, not as it was authored.
+**And the decisions rest on verified ground.** When planning hits an assumption about how something actually behaves — a library, a schema, a runtime — it probes the real thing right then, during planning, and bakes the finding in. A task that exists to find out whether the plan works is a sign planning isn't done; keep shaping until it is.
 
-One thing rerouting can't be allowed to lose: a plan that rerouted freely can have every leaf green and still not deliver its outcome, because the decomposition drifted out from under it. Closing a plan walks the *plan's own* goals against what actually shipped, not just the sum of its leaves — and triage re-checks that the live leaf set still covers them. Leaf-green is necessary, not sufficient.
+### Execute
 
-### Triage
+Autonomous, inside the approved plan. The tasks were written during planning; the system claims and runs them. Rerouting is a response to new information: when execution genuinely learns something — a task turns out unnecessary, a new step becomes needed, two streams can run in parallel, a spike resolves which path is right — the system adapts the tasks and keeps going. A well-planned piece of work may execute exactly as written; that's success, not rigidity.
 
-When you've got a minute, you process the pile. New observations become planned work or get dropped. Submitted work gets accepted or sent back. Comments get drained to their durable home. Diverged work gets canceled, superseded, or relinked. Then it's back to planning.
+The scope rule sorts every discovery: what stands in the way of the plan's goals becomes a task — it gets done this iteration. Everything else is captured as an observation under the plan — in the moment, in context, not saved up for a handoff — where it waits, out of `ready`, for check. Nothing in this stage requests your attention: if execution blocks on a question only you can answer, that's a planning defect, and it comes back to you as one. Coming back is the correct move, not a failure to hide — the defect is in the plan, never in the asking.
 
-Triage is the only phase bounded by your attention. Plan and do scale with agent throughput; triage is where a human sets direction and keeps the graph honest. The trigger is your presence, not a calendar — there's no sprint metronome. And a session is planning *or* working, never both: the two want different states of mind, and blurring them is how plans get edited mid-execution and execution starts re-planning.
+An executor that comes to believe a goal is wrong doesn't edit the goal — and doesn't silently obey it into wasted work, either. Execution returns to you early and explains why the goal can't be reached as written, rather than presenting finished work.
 
-## The model you're working with
+The stage ends when the plan's verification passes: every goal's verification walked against the artifact by review agents who didn't build it, plus the project's standing quality bar — tests green, a real code review over the whole of what changed, whatever the project's convention demands. That combination is what earns your attention: the minimum a human should have to see before spending effort looking, like a pull request with a passing check run. A walk that fails never reaches you — the findings go back into execution and the stage continues.
 
-Two nouns.
+Completing every task doesn't prove the outcomes arrived — the decomposition may have drifted while rerouting. The plan's own goals are always verified against what actually shipped.
 
-- **Work** — the thing to be done. It carries a status, one or more goals, and edges to other work.
-- **Comment** — a note: context, a decision, or a process observation. Captured in one call, attached to a piece of work, and inherited down to every descendant. A comment is complete the moment it's written — no status, never picked up.
+### Check
 
-Everything else is one of those two. Issues, plans, tasks, and questions are all just work; a `subtype` label (`bug`, `idea`, …) is a reading aid with no behavior behind it. Behavior comes from status and edges, never from a type.
+Now you're looking at the finished thing: runnable, demoable, inspectable, with a summary of what changed. You judge whatever you choose to judge — the deliverable, the design, the implementation quality, the code itself. The questions underneath, neither of which is "did the agents follow the plan":
 
-**A goal fuses an outcome to its verification.** Work carries one or more goals, each one row pairing an `outcome` (the end state, the value, stated as something true of the finished world) with its `verification` (how you'd confirm that outcome holds) — 1:1, so sufficiency is structural: no outcome without a check. A goal moves `declared → approved → achieved` via append-only stamps — a verdict nested in that goal's entry in the `update`/`apply` payload, `{"goals":[{"id":"<goal-id>","stamp":{"verdict":"..."}}]}` — each carrying who/which-run/which-machine vouched for it. `rejected` and `unmet` are stamp verdicts that drop a goal back a gate, not states of their own. Editing a goal's outcome or verification (`{"id":"<goal-id>","outcome":"...","verification":"..."}` in the same payload) reopens exactly that goal for re-review — staleness is derived from the edit, never authored; the rest of the thing's goals are untouched, and a goal the payload doesn't name is never deleted.
+1. Even if the declared goals were achieved exactly as written — **did they achieve your objective?**
+2. Now that you can see and use what you imagined — **is it actually what you wanted?**
 
-**Status carries the progression:**
+How much ceremony check gets is up to you, and it varies by project: run it locally, cut a beta build, deploy to staging, publish a draft and circulate it, open a pull request and let reviewers in.
 
-```
-observed → planned → active → submitted → done
-                                        ↘ canceled
-```
+Check's agenda is your feedback plus the observations that accumulated under the plan during execution. Open observations don't delay check — they're part of what check reviews. Every item lands one of four ways:
 
-`observed` is a noticing, no commitment. `planned` means every goal is declared. `active` is claimed and in flight. `submitted` is the doer saying it's complete. Once fresh eyes stamp every goal achieved, the thing derives `reviewable` — `done` is a human landing it from there. `canceled` is the decision not to ship.
+- **Fixed on the spot** — something real, small, and mechanical, touching no goal: an unset env var, a typo'd flag. Fixed in the conversation, noted, nothing more spun up.
+- **Refine** — the plan's value isn't delivered without it. It goes back through planning — sometimes one sentence of clarification, sometimes real work of extracting what you actually meant — lands as tasks or nested plans, and the next iteration executes it. An observation folded in is converted into that work, context and all.
+- **Defer** — real, but separate value. Moved to the inbox, linked back to this plan; doesn't block calling the plan good.
+- **Dismissed** — nothing was actually wrong: a misunderstanding, user error, or not worth acting on. Closed with a line, or nothing filed at all.
 
-Two gates, and only two, are enforced by the tool: at least one declared **goal** to leave `observed`, and a **message** on any terminal close. The goal-declaration gate keeps half-baked work out of `ready`. The message gate makes every close carry its reason. Everything else — who moves what, whether a goal is any good — is judgment, and it lives in the skills, not the schema.
+Check and planning are the same posture — you're present, and goals may move. What differs is what's in front of you: planning starts from intent, check starts from a built thing. That's why refinement "goes back through planning": feedback that needs scope or intent clarified *is* planning, whatever stage the cycle says you're in. One rule holds the whole cycle together:
 
-**The target is fixed; the path is free to reroute.** This is the move the whole tool is built around. A leaf's goals are set at planning and held still; the path to them — the leaves, their order, the route — is free to reroute as execution teaches you. That's the normal mode of work. Changing the target is something else: re-planning, a deliberate return to the planning posture, never a quiet edit mid-execution to make a goal match whatever got built. Verification grades the fixed target — a goal's verification against the artifact, not the route that reached it. That's what lets the path move freely without the work ever losing its point.
+> **The goals you approved change only when you're present.** Planning and check are where they get written and corrected — with you. Everywhere between, they hold still and only the path reroutes. Nested plans' goals are part of the path: review agents manage those, and your plan's goals never move because of them.
 
-**Edges are the graph.** They're real structure the tool reads, not prose an agent has to infer:
+Each trip through execute and check is one iteration of the loop. Iterations repeat until it's right, and the plan is the unit that persists across all of them — one plan for the work, not a new one per round of feedback.
 
-- `child_of` — decomposition. A parent's body and comments inherit down to every child. This is what makes a plan a plan.
-- `blocks` — sequencing. A leaf with an unfinished blocker isn't pickable.
-- `addresses` — motivation. Links the work that fixes something to the thing that motivated it.
-- `supersedes`, `duplicate_of`, `relates_to`, `contributes_to` — replacement, dedup, tangential links, and grouping toward a milestone or release.
+### Land
 
-`ready` is the payoff. It's not a stored flag — it's a query for work that's `planned`, every goal approved and fresh, no unfinished blocker, and no open committed children. Bare `things ready` is the all-work frontier. Pass one or more positional targets — `things ready <id> [<id>...]` — to ask "what can I do now to get these done": ready returns the frontier of the targets' combined *completion closure* — each target plus its `child_of` descendants plus the unfinished `blocks` prerequisites that gate them (and those prerequisites' own decomposition), stopping at terminal nodes. So a blocker outside a target's child subtree still surfaces, which descendant-only scoping would miss. Multiple targets union their closures. If `things ready` shows something, you can start it. Setting a thing `active` (picking it up) takes it out of `ready` — it's in-flight, not pickable — so a paused active thing is found via `list --filter '{"status":["active"]}'`, not `ready`.
+You call it good and you wrap up — landing the work at whatever completion point the project's convention names: a commit, a submitted PR, a published draft. Crossing that point is always yours to trigger: no earlier approval carries forward as permission to merge, push, or publish. That endpoint is where the tool's job ends. `things` is the developer's working notebook — your inner monologue and scratch process, driveable by agents instead of just your mind and hands. It runs the loop to completion and stops there; what happens to the completed work beyond that point — team processes, merge trains, releases — is outside its boundary, and keeping that boundary is what keeps the tool focused.
 
-## Keeping the graph truthful
+Landing is short because the work already did it: discoveries were captured the moment they surfaced, and check dispositioned them. A plan cannot close over open child observations — the tool enforces it.
 
-A plan that reroutes only works if someone gardens it. The graph picks up cruft as it goes — work that diverged, observations that never grew into anything, comments that have served their purpose. Left alone, `ready` starts surfacing zombies and the queue stops telling the truth.
+## The workflow, start to finish
 
-That's triage's job. Supersede or cancel the work that's dead, with a reason. Drain comments into the artifact or a doc once they've done their steering. Promote a decision that proved project-wide into AGENTS.md, then let the ticket close. The graph stays trustworthy because you prune it, not because it prunes itself.
+1. Something occurs to you — or to an agent mid-task. It's **captured** as an **observation**, under the plan it emerged from or in the inbox, and everyone keeps working.
+2. You decide something's worth doing. **Planning** starts: intent extracted, related observations folded in, **goals** dialed in until you **approve** them.
+3. **Cold review** hardens the plan — context-free agents hunt defects until it's **ready**: goals approved, execution-ready, waiting on you.
+4. You kick it off. **Execution** runs the tasks autonomously — in-path discoveries become tasks, everything else lands as observations under the plan — and ends when **verification** passes: review agents confirming every goal's outcome is really there.
+5. **Check**: you judge the finished thing against what you meant, with the plan's accumulated observations on the table. Every item is fixed on the spot, **refined** into the next **iteration**, **deferred** to the inbox, or **dismissed**.
+6. Iterations repeat until you call it **good**.
+7. **Land**: you put the work across the project's completion point; the plan closes — the tool won't close it over an unprocessed observation.
 
-## The human surface is small
+## A notebook, not a roadmap
 
-The point of the cycle is that the agent stays inside it without you holding its hand. Three things legitimately pull you back in:
-
-- A **blocker outside the plan** — something the agent can't resolve from the work in front of it.
-- An **ambiguous spec** — the agent should halt and ask, not guess. Guessing is the failure the whole tool is built to make expensive.
-- A **goal only you can check** — taste, or an explicit approval. That halts verification and engages you; approval is part of closing the work, not a separate gate.
-
-Everything else the agent carries on its own — and the conversation it carries it in is disposable, because the state that matters is in `things`.
+The database is a working notebook, not an archive: losing it should be an annoyance, not a catastrophe. Durable truth lives in the repo — code, docs, git history. Observations exist to be found when related work is read, folded into plans, and purged once a completed plan resolves them. Nothing should linger that you or the agents feel obligated to keep tending; the notebook is only as good as it is current.

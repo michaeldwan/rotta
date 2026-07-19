@@ -91,9 +91,9 @@ func TestMergeUpdateDocument(t *testing.T) {
 		// With the declaration gate gone from the schema, status is pulled into the
 		// merged doc solely so the terminal-message gate runs against the
 		// transition the patch makes — so only a status-carrying patch pulls it in.
-		planned := db.Thing{ID: "x", Title: "t", Status: db.StatusPlanned}
+		observed := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved}
 		canceled := db.StatusCanceled
-		mergedStatus := mergeUpdateDocument(planned, db.UpdateParams{Status: &canceled})
+		mergedStatus := mergeUpdateDocument(observed, db.UpdateParams{Status: &canceled})
 		v, present := mergedStatus["status"]
 		assert.True(t, present, "a status patch pulls status in so the terminal-message gate runs")
 		assert.Equal(t, db.StatusCanceled, v)

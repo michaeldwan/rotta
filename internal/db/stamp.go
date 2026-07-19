@@ -3,6 +3,7 @@ package db
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"zombiezen.com/go/sqlite"
@@ -27,10 +28,24 @@ const (
 
 var validVerdicts = []Verdict{VerdictApproved, VerdictRejected, VerdictAchieved, VerdictUnmet}
 
+// blankHalfGatedVerdicts are the verdicts CreateStamp requires a non-blank
+// outcome+verification for. approved/achieved bless a goal forward a gate
+// (see the Verdict doc comment) and so are gated on their face. unmet's
+// meaning is backward — it drops an achieved goal back to approved — but
+// goals_current maps unmet to state approved unconditionally (migration 019),
+// so stamping unmet on a goal that was never achieved has the same effect as
+// approving it: it would leak a one-sided goal into the approved state the
+// guard exists to refuse. rejected is exempt: it drops a goal to declared,
+// the state a one-sided goal is already allowed to sit in, so it must still
+// succeed on a one-sided goal — that is how it gets sent back for repair.
+var blankHalfGatedVerdicts = []Verdict{VerdictApproved, VerdictAchieved, VerdictUnmet}
+
 // ValidVerdicts returns the canonical stamp-verdict enum.
 func ValidVerdicts() []string { return enumStrings(validVerdicts) }
 
 func isValidVerdict(v Verdict) bool { return slices.Contains(validVerdicts, v) }
+
+func isBlankHalfGated(v Verdict) bool { return slices.Contains(blankHalfGatedVerdicts, v) }
 
 // Stamp is one append-only verdict on a goal — the review-trail row
 // goals_current derives a goal's state and staleness from. Actor and session
@@ -76,13 +91,16 @@ func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, 
 	}
 
 	var boundDigest []byte
+	var outcome, verification string
 	found := false
 	if err := QueryRow(conn,
-		"SELECT content_digest FROM goals WHERE id = ? AND deleted_at IS NULL",
+		"SELECT content_digest, outcome, verification FROM goals WHERE id = ? AND deleted_at IS NULL",
 		func(stmt *sqlite.Stmt) error {
 			found = true
 			boundDigest = make([]byte, stmt.ColumnLen(0))
 			stmt.ColumnBytes(0, boundDigest)
+			outcome = stmt.ColumnText(1)
+			verification = stmt.ColumnText(2)
 			return nil
 		},
 		goalID,
@@ -91,6 +109,35 @@ func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, 
 	}
 	if !found {
 		return Stamp{}, &NotFoundError{Kind: KindGoal, ID: goalID}
+	}
+
+	// approved/achieved bless the goal as finishable, so both halves must
+	// actually say something — a goal that says only half of it (or nothing)
+	// can't be approved. unmet is gated too: goals_current maps unmet to
+	// state approved unconditionally, so a blank-half unmet would land the
+	// same approved state the guard refuses for approved itself. rejected
+	// stays exempt: it drops the goal to declared, so sending a one-sided
+	// goal back for repair must still work.
+	if isBlankHalfGated(p.Verdict) {
+		blankOutcome := strings.TrimSpace(outcome) == ""
+		blankVerification := strings.TrimSpace(verification) == ""
+		switch {
+		case blankOutcome && blankVerification:
+			return Stamp{}, &ValidationError{
+				Field:   "verdict",
+				Message: fmt.Sprintf("cannot stamp %q: goal has a blank outcome and a blank verification", p.Verdict),
+			}
+		case blankOutcome:
+			return Stamp{}, &ValidationError{
+				Field:   "verdict",
+				Message: fmt.Sprintf("cannot stamp %q: goal has a blank outcome", p.Verdict),
+			}
+		case blankVerification:
+			return Stamp{}, &ValidationError{
+				Field:   "verdict",
+				Message: fmt.Sprintf("cannot stamp %q: goal has a blank verification", p.Verdict),
+			}
+		}
 	}
 
 	nowMs := time.Now().UnixMilli()

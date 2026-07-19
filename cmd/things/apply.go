@@ -25,7 +25,7 @@ import (
 // Input is JSONL (or pretty-printed JSON), one op per value:
 //
 //	{"op":"new",    "ref":"$plan", "title":"...", ...}
-//	{"op":"update", "id":"$plan",  "status":"active", ...}
+//	{"op":"update", "id":"$plan",  "status":"done", ...}
 //	{"op":"link",   "source":"$child", "target":"$plan", "type":"child_of"}
 //	{"op":"unlink", "source":"...", "target":"...", "type":"relates_to"}
 //	{"op":"delete", "id":"$child"}
@@ -343,11 +343,11 @@ func (a *applier) applyEdge(line applyEdgeOp, unlink bool) (opResult, error) {
 		}
 		return opResult{record: edge}, nil
 	}
-	edge, cascaded, err := db.CreateEdge(a.conn, sThing.ID, tThing.ID, line.CreateEdgeParams)
+	edge, err := db.CreateEdge(a.conn, sThing.ID, tThing.ID, line.CreateEdgeParams)
 	if err != nil {
 		return opResult{}, err
 	}
-	return opResult{record: edge, effects: db.EffectsFromResolutions(cascaded)}, nil
+	return opResult{record: edge}, nil
 }
 
 func (a *applier) applyDelete(line applyDeleteOp) (opResult, error) {

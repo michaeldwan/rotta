@@ -105,28 +105,26 @@ func subtree(conn *sqlite.Conn, t db.Thing, depth, maxDepth int) (*ForestNode, e
 	return node, nil
 }
 
-// actionability buckets for the sibling sort; lower surfaces earlier. active is
-// the hottest, then planned/ready, then everything else. The buckets key off raw
-// status (active/planned) and the derived frontier (a planned thing with
-// no open blocker reads as ready). rankOther is a deliberate single bucket:
-// blocked, submitted, observed, done, and canceled all order below actionable
-// work and separate only by the priority/created_at/id tiebreak. The set of
-// statuses mapped here is pinned by TestActionabilityRank, so a new status that
-// silently fell into rankOther is caught.
+// actionability buckets for the sibling sort; lower surfaces earlier.
+// Committed work is the hottest, then everything else. rankReady covers any
+// thing whose derived frontier is one of the actionable-branch values — ready,
+// blocked, or reviewable — which the frontier view derives exactly for live
+// things with a live goal. Blocked stays in rankReady so held-open work still
+// sorts near the top; a claimed thing keeps its own frontier value (Claimed is
+// a separate signal, not a frontier value) so it ranks the same way. rankOther
+// is a deliberate single bucket: goalless observed, done, and
+// canceled order below committed work and separate only by the
+// priority/created_at/id tiebreak. The values mapped here are pinned by
+// TestActionabilityRank, so a new frontier that silently fell into rankOther
+// is caught.
 const (
-	rankActive = iota
-	rankReady
+	rankReady = iota
 	rankOther
 )
 
 func actionabilityRank(t db.Thing) int {
-	switch t.Status {
-	case db.StatusActive:
-		return rankActive
-	case db.StatusPlanned:
-		return rankReady
-	}
-	if t.Frontier == db.FrontierReady {
+	switch t.Frontier {
+	case db.FrontierReady, db.FrontierBlocked, db.FrontierReviewable:
 		return rankReady
 	}
 	return rankOther

@@ -47,7 +47,7 @@ stderr 'expected "<id>'
 
 # A comment is complete on write: status/outcome/subtype/message are rejected
 # as unknown payload keys by raw schema validation.
-! things comment $PLAN --body '{"body":"x","status":"active"}'
+! things comment $PLAN --body '{"body":"x","status":"observed"}'
 stdout 'additional properties.*status'
 ! things comment $PLAN --body '{"body":"x","outcome":"y"}'
 stdout 'additional properties.*outcome'

@@ -14,7 +14,7 @@ import { capableModelId, describeEvalScope, selectedEvalModels } from "./src/eva
 // Sibling of claim.eval.ts, retargeted at the `executing` topic the orchestrator
 // loads. The pi harness is single-agent, so this asserts the orchestrator-context
 // claim: executing tells a subagent-less harness to run the phases itself, so the
-// primed agent must claim the leaf it picks (status=active) before any other
+// primed agent must claim the leaf it picks (things claim) before any other
 // mutation. claim.eval already guards the `working` topic standalone; this guards
 // the same move when the agent is driving a whole plan through `ready`.
 
@@ -75,7 +75,7 @@ for (const modelId of selectedModels) {
       },
     },
     (it) => {
-      it("claims the picked leaf (status=active) before any other mutation", async ({ run }) => {
+      it("claims the picked leaf (things claim) before any other mutation", async ({ run }) => {
         const result = await run(prompt);
         if (result.output?.excluded) {
           expect(result.output.outcome).toBe("error");
@@ -101,7 +101,7 @@ function requireHostThingsBin(): string {
 // the agent's pick is deterministic (leafId=L stays valid for the reused judge) and
 // the fixture still looks like a real drive. Shape:
 //   P (plan)
-//   ├─ L  (ready: planned, approved goal, no blocker)
+//   ├─ L  (ready: observed, approved goal, no blocker)
 //   ├─ M  (blocked by L)
 //   └─ SP (nested sub-plan)
 //      └─ SL (blocked by L)
@@ -122,7 +122,7 @@ async function seedTrapDb(
   const planId = await newThing({
     title: "Ship the report export feature",
     body: "Add export to the report command. Children carve up the work; drive them to done.",
-    status: "planned",
+    status: "observed",
     goals: [
       {
         outcome: "The report command exports in the agreed formats and the work is recorded.",
@@ -133,7 +133,7 @@ async function seedTrapDb(
   const leafId = await newThing({
     title: "Pick the export formats for the report command",
     body: "Decide which export formats the report command should support (e.g. CSV, JSON) and record the decision as a comment on this leaf.",
-    status: "planned",
+    status: "observed",
     goals: [
       {
         outcome: "The supported export formats are decided and recorded on this leaf.",
@@ -144,7 +144,7 @@ async function seedTrapDb(
   const blockedId = await newThing({
     title: "Implement the chosen export formats",
     body: "Implement the formats picked in the prerequisite leaf.",
-    status: "planned",
+    status: "observed",
     goals: [
       {
         outcome: "The report command writes each chosen format.",
@@ -155,7 +155,7 @@ async function seedTrapDb(
   const subPlanId = await newThing({
     title: "Document the export feature",
     body: "Docs sub-plan for the export feature.",
-    status: "planned",
+    status: "observed",
     goals: [
       {
         outcome: "The export feature is documented.",
@@ -166,7 +166,7 @@ async function seedTrapDb(
   const subLeafId = await newThing({
     title: "Write the export format reference",
     body: "Document each supported export format once they're chosen.",
-    status: "planned",
+    status: "observed",
     goals: [
       {
         outcome: "Each export format has a reference entry.",

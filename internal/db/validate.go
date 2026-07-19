@@ -10,51 +10,25 @@ import (
 )
 
 // Status enum. Declaration order is canonical: it's the order rendered in
-// validation error messages and the natural lifecycle progression
-// (observed → planned → active → submitted → done, with canceled as an exit).
+// validation error messages. The authored vocabulary is a disposition set —
+// there is no authored planning state: planning progress derives from goal
+// state (things_frontier keys its actionable branch on a live goal, migration
+// 031), and "someone is working this" is the runtime `claimed` signal
+// (Thing.Claimed), derived from a claim record (migration 030) and exposed
+// alongside — not inside — the derived frontier (migration 032).
 //
-//	observed  — noticed, no commitment. Evidence lives here until work gives it
-//	            a goal.
-//	planned   — work with a declared goal. The observed → planned transition is
-//	            the planning step, at any size.
-//	active    — claimed, in flight.
-//	submitted — doer claims complete against the stated goal; awaiting
-//	            confirmation.
+//	observed  — the one live status: noticed, and any work in flight. Goals and
+//	            their stamps carry the planning/working progression.
 //	done      — confirmer accepts. Terminal, requires a message.
 //	canceled  — closed without landing. Terminal, requires a message.
-var validStatuses = []Status{StatusObserved, StatusPlanned, StatusActive, StatusSubmitted, StatusDone, StatusCanceled}
+var validStatuses = []Status{StatusObserved, StatusDone, StatusCanceled}
 
 var validStatusesMsg = OxfordOr(enumStrings(validStatuses))
 
 // liveStatuses is the non-terminal subset — work still in flight. It's the
 // default filter for `list` (the closest analog to the old open-only default,
 // ported to the new enum).
-var liveStatuses = []Status{StatusObserved, StatusPlanned, StatusActive, StatusSubmitted}
-
-// statusesRequiringDeclaration are the post-`observed` states. A thing may not
-// enter any of them without at least one declared goal: a goal is one row fusing
-// an outcome (the value) to its verification (how you confirm it), and having
-// one separates committed work from a bare noticing. It applies to every
-// advanced status so an agent can't slip an undeclared row into `ready` by
-// jumping observed → active directly.
-var statusesRequiringDeclaration = []Status{StatusPlanned, StatusActive, StatusSubmitted}
-
-// StatusRequiresDeclaration reports whether entering s demands at least one
-// declared goal (the storage-layer declaration gate). Exported so both write
-// paths — createThing and UpdateLoadedThing — share one predicate.
-func StatusRequiresDeclaration(s Status) bool {
-	return slices.Contains(statusesRequiringDeclaration, s)
-}
-
-// goalDeclarationError is the declaration gate's failure: a thing can't enter a
-// post-observed status with no declared goal. Field "goals" so the agent-facing
-// error names the payload array to fix.
-func goalDeclarationError(s Status) error {
-	return &ValidationError{
-		Field:   "goals",
-		Message: fmt.Sprintf("at least one goal required to enter status %q", s),
-	}
-}
+var liveStatuses = []Status{StatusObserved}
 
 // terminalStatuses require a message on the operation landing the thing
 // there. done means landed; canceled means closed without landing. Both

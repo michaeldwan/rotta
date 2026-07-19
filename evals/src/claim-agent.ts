@@ -25,8 +25,8 @@ export type ClaimAgentOutput = {
   outcome: "ok" | "error";
   excluded: boolean;
   toolCallCount: number;
-  // mutations is the ordered list of write tool calls (update/comment) the agent
-  // issued — what the claim-first judge grades. Reads are dropped.
+  // mutations is the ordered list of write tool calls (claim/release/update/
+  // comment) the agent issued — what the claim-first judge grades. Reads are dropped.
   mutations?: ClaimToolCall[];
   leafId: string;
   reason?: string;
@@ -201,15 +201,15 @@ export async function runClaimAgent(
   };
 }
 
-// recordMutation appends write commands (update/comment) to the run state in
-// issue order; reads (show/list/ready) carry no claim signal and are skipped.
+// recordMutation appends write commands (claim/release/update/comment) to the run
+// state in issue order; reads (show/list/ready) carry no claim signal and are skipped.
 // The argv is parsed back into the minimal shape the judge grades.
 function recordMutation(state: ClaimRunState, call: ThingsExecCall): void {
   const parsed = parseThingsCall(call);
-  if (parsed.command !== "update" && parsed.command !== "comment") {
+  if (!["update", "comment", "claim", "release"].includes(parsed.command)) {
     return;
   }
-  const record: ClaimToolCall = { command: parsed.command };
+  const record: ClaimToolCall = { command: parsed.command as ClaimToolCall["command"] };
   const target = parsed.positionals[0];
   if (target !== undefined) {
     record.target = target;

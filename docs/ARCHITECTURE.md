@@ -53,8 +53,10 @@ created_by, updated_by, created_session, updated_session,
 subtype, priority, deleted_at, deleted_by
 ```
 
-The one work table. `status` is the progression enum
-(`observed → planned → active → submitted → done`, `canceled` as exit). There is
+The one work table. `status` is the authored disposition enum — exactly
+`{observed, done, canceled}` (`internal/db/validate.go`), with `observed` the one
+live value and the other two terminal. Progress is not stored here: it derives
+into `frontier` (below). There is
 no `type` column on things; every row is work, and behavior comes from status and
 edges. `subtype` is a free-form reading aid with zero system behavior.
 `priority`
@@ -63,8 +65,8 @@ on write (1 = more important, 0 = normal, -1 = less); higher sorts first.
 The forest surfaces — the CLI `tree`, the TUI, and the web SPA — share one
 sibling order, computed once in `view.Forest` and consumed verbatim by all
 three: subtree-max actionability (a node ranks by its most actionable
-descendant, so active sorts above planned/ready, which sorts above everything
-else, and a plan surfaces by the hottest work inside it), then priority
+descendant, so ready sorts above everything else, and a plan surfaces by
+the hottest work inside it), then priority
 descending, then created_at, then id. The `ready` command keeps the
 priority-descending order. Body is markdown. The `created_*`/`updated_*`
 identity twins are the per-write provenance — see the identity model below.
@@ -164,6 +166,16 @@ unrepresentable.
 Stamps are kept for the review trail, not concurrency control (this is a local
 single-user tool).
 
+`CreateStamp` refuses `approved`, `achieved`, or `unmet` when the goal's
+`outcome` or `verification` is blank or whitespace-only. `approved`/`achieved`
+bless the goal forward, so a one-sided goal can't be blessed. `unmet` is gated
+too even though its meaning is backward (dropping an achieved goal to
+approved): `goals_current` maps a latest `unmet` stamp to state `approved`
+unconditionally, so stamping `unmet` on a one-sided goal would land it at the
+same approved state the guard refuses for `approved` itself. `rejected` stays
+exempt — it drops the goal to `declared`, so it must still work on a
+one-sided goal: that is how a reviewer sends it back for repair.
+
 `goals_current` is a view (migration 028 is the current definition) that is the
 shared read path (CLI, TUI, web) for a goal plus its derived review state: every
 live goal LEFT JOINed to its latest live stamp (ties broken by `created_at`, then
@@ -181,21 +193,38 @@ thing's goals are unaffected.
 These are views (migration 024), not tables — there is no schema to declare,
 only the SQL that computes them. `things_frontier` computes one row per live
 thing: `frontier`, the same derived value the `Derivation` section below
-describes, plus `evidence_closed`. `frontier_reasons` explains a `blocked`
+describes. `frontier_reasons` explains a `blocked`
 value by naming each contributing edge source, one row per `(thing_id, type,
-source_id)` — `open_blocker`, `open_child`, `open_addresser`, or
-`goal_unapproved`.
+source_id)` — `open_blocker`, `ancestor_blocker`, `open_child`,
+`unplanned_child`, or `goal_unapproved`. The two child reasons split the same set
+by whether the open child has a goal: `open_child` when it does (decided, real
+work in flight — declared goals included), `unplanned_child` when it does not
+(nobody has decided what it is).
 
 The predicate matches `ready`'s rules (`internal/db/ready.go`'s doc comment
 spells them out in prose): a thing is `blocked` if it has a non-terminal
-`blocks` predecessor, a non-terminal `child_of` child carrying an approved (or
-achieved) goal, a non-terminal `addresses` addresser, an unapproved-or-stale
-goal, or no live goal at all. This only applies to a `planned` thing: not
-blocked and every goal `achieved` and fresh reads `reviewable`; not blocked
-otherwise reads `ready`. For anything not `planned`, `evidence_closed` instead
-flags goalless work whose addressers have all landed, which `frontier`
-surfaces as `addressed`; everything else passes its raw `status` through
-unchanged (`observed`, `active`, `submitted`, `done`, `canceled`).
+`blocks` predecessor — its own, or one inherited from a live `child_of`
+ancestor via the `ancestor_blockers` view (migration 037): a blocked plan gates
+its entire subtree, so `ready` never hands out a leaf whose plan is waiting on
+a prerequisite. The inherited check is a recursive descent, but it stays
+direct-per-ancestor — each ancestor contributes only its own direct live
+blockers, and the descent passes through terminal intermediates the same way
+the targeted-ready closure does. A thing is also `blocked` if it has a
+non-terminal direct `child_of` child of any kind
+(migration 035 dropped the goal condition, so the view agrees with the done gate
+about which children hold a parent open), or an unapproved-or-stale goal. The
+child rule is direct-only on purpose:
+`AnalyzeChildClosure` (the done gate) walks the recursive descendant closure and
+holds out preserved boundary descendants, while the view is a per-thing
+derivation over direct incoming edges — the same asymmetry `blocks` already has,
+where `ready.go` does the transitive walk. This applies only on the view's actionable branch — a non-terminal thing
+that has at least one live goal (migration 031 keyed this on goal existence,
+replacing the old `status = 'planned'` test): not blocked and every goal
+`achieved` and fresh reads `reviewable`; not blocked otherwise reads `ready`.
+Off that branch, everything passes its raw `status` through unchanged
+(`observed`, `done`, `canceled`) — the derivation never overwrites an authored
+status with a name of its own. Migration 036 removed the one branch that did:
+it sat above the pass-through, so it renamed deliberate cancels and hid them.
 
 Before this view, that same predicate was encoded three times: `deriveFrontier`
 (Go, one thing at a time from loaded edges), `attachFrontierBulk` (Go, bulk SQL
@@ -209,7 +238,7 @@ sorts the reasons for a deterministic order, and assigns them onto each
 `Thing`; it holds no set logic of its own.
 
 The view owns the PER-THING frontier only — whether *this* thing, in
-isolation, reads ready/blocked/reviewable/addressed. `ready.go` layers a
+isolation, reads ready/blocked/reviewable. `ready.go` layers a
 different kind of logic on top: which *set* of things the frontier command
 returns. In global mode that's a transitive walk (blockedness propagates
 through a done node: `c blocks b(done) blocks a` still leaves `a` blocked, a
@@ -220,7 +249,9 @@ completion closure of named target roots. Both consume the view's per-thing
 walk on top — they don't recompute the predicate. The known asymmetry this
 produces (a thing blocked only through a done node reads `things_frontier`
 'ready' directly, yet the global `ready` walk still excludes it) is preserved
-by the split, not resolved by it.
+by the split, not resolved by it — and it extends to ancestor gating: a plan
+blocked only transitively through a done node does not gate its children,
+because `ancestor_blockers` sees each ancestor's direct live blockers only.
 
 Why SQL views and not Go: the predicate is a pure function of data already in
 SQLite (`things_live`, `edges_live`, `goals_current`), so computing it in SQL
@@ -275,7 +306,7 @@ via `things comment`; `deleted_at` is the retraction tombstone.
 
 Comments also carry status-transition narration. When an `update` changes status,
 the close `message` (and any narration) lands as a comment tagged with the
-`from_status`/`to_status` of that transition (e.g. `active→done`); both are NULL
+`from_status`/`to_status` of that transition (e.g. `observed→done`); both are NULL
 for a freestanding `things comment`. This is the only narration surface — there is
 no separate audit table — so the transition history reads inline from `things
 show` alongside ordinary comments.
@@ -307,9 +338,21 @@ provenance fields, twinned across create and update:
 Reads render actor and session together in the `created_identity` and
 `updated_identity` projections in `show` and `list`. The pattern motivates the
 agent-facing rule in `prime`: a status you didn't set is another actor's write,
-not corruption -- read the identity and respect in-flight (`active`) work rather
-than overwriting it. Identity records who acted, but the store doesn't arbitrate
-concurrent claims.
+not corruption -- read the identity and respect in-flight (`claimed`, a signal
+alongside `frontier`) work rather than overwriting it. Identity records who
+acted; the store arbitrates the claim itself. `things claim` admits one holder at
+a time: a live claim held by a different session is rejected with `claim_held`,
+naming the holder, and a terminal thing is rejected outright (nothing left to
+work). Re-claiming from the session that already holds it is idempotent. The rejection
+is a check -- `SetClaim` reads the existing claim and compares its session -- and
+the write lock is what makes that check trustworthy: `WithTx` opens an IMMEDIATE
+transaction, so the read and the upsert that follows cannot interleave with
+another session's, and two claimers can't both read "unclaimed" and both write. A claim never outlives the work -- every
+terminal path (a done/canceled transition, the cancel cascade) and the delete
+tombstone clear it in the same
+transaction, so a closed thing never reports a holder and reopening it resurrects
+no dead lease. Releasing is unrestricted: `things release` drops any session's
+claim, which is what makes a claim a coordination lease rather than a lock.
 
 ---
 
@@ -320,13 +363,37 @@ time, not stored.
 
 **`frontier`** is derived on `show` / `list` / `ready` from a thing's raw status,
 its edges, its children, and its goals' derived state (`goals_current.state` /
-`is_stale`) — `ready`, `blocked`, `reviewable`, `addressed`, or a pass-through of
+`is_stale`) — `ready`, `blocked`, `reviewable`, or a pass-through of
 the raw status. It is the single source of "what state is this really in";
 nothing re-derives pickability from `status` directly. `reviewable` is `ready`'s
-counterpart at the other end of the cycle — a `planned` thing whose own goals are
-all `achieved` and fresh, and whose `child_of` children are all terminal (renamed
-from `done_eligible` when goal-review replaced the flat declaration gate).
-(Full rules: WORKFLOW.md.)
+counterpart at the other end of the cycle — a non-terminal thing with at least one
+goal, all of them `achieved` and fresh, and whose `child_of` children are all
+terminal — renamed from `done_eligible` when goal-review replaced the flat
+declaration gate.
+
+**`claimed`** is a signal, not a member of `frontier` — it rides alongside
+whatever frontier value a thing already reads instead of overriding it (a
+`ready` or `reviewable` thing can carry `claimed` too). It's the runtime
+replacement for the retired `active` status: a row in the local `claims` table
+(`thing_id` → `session`, `claimed_at`, written by `things claim` and cleared by
+`things release`) sets `Thing.Claimed` and excludes the thing from `things
+ready` while live. A claim never touches the thing's own row, so claiming is not
+an edit. (Full rules: WORKFLOW.md.)
+
+**A derived signal is not landed until a human surface renders it**, and that
+render ships in the same leaf that introduces the signal — never as a followup.
+The API serves the whole model, but the human surfaces (the TUI, the web SPA)
+have to pick each new signal up by hand; a field that rides to the browser typed
+but unread is invisible to the people the signal is for. Adding a `frontier`
+value, a `frontier_reasons` type, or a signal like `claimed` therefore includes:
+the CLI/TUI/web rendering, and — for a filter vocabulary — a single writer both
+the control and the matcher read (`db.Frontiers()` feeds `/api/meta`'s `frontiers`
+key, which the status chips and `forest.ts`'s `statusInSet` both consume, so a
+vocabulary change flows through as data with no UI edit). This rule exists
+because `claimed` shipped in the Tier 1 claim work with no surface at all: the
+TUI lost its old `db.FrontierClaimed` styling and the web `--status-claimed`
+token went dead, and the gap was caught by a code review, not by anyone using the
+tool. Tier 3's deferred disposition and stale signal inherit the rule.
 
 **Context inheritance** is the core primitive. A "plan" is not a type — it is any
 work with `child_of` children. An agent on a leaf sees every ancestor's body and
@@ -335,13 +402,15 @@ comments without restatement, resolved by a recursive `child_of` walk
 comments under `comments[]` and ancestors' under `inherited_context`. The walk
 follows `thing_id` and `child_of` only, never a comment edge.
 
-**Gates** are enforced on write: a row resting in `planned`, `active`, or
-`submitted` requires at least one declared goal (see `goals` above) — the write
-is rejected naming `goals` if none exist; landing at `done`/`canceled` requires a
-message, including direct terminal creates. Legacy rows that already violate the
-declaration gate can still receive unrelated edits, but touching `status` or
-`goals` rechecks it. These keep undeclared work out of `ready` and force a reason
-onto every close. A goal reaching `achieved` is itself gated by fresh-eyes review
+**Gates** are enforced on write: landing at `done`/`canceled` requires a
+message, including direct terminal creates, which forces a reason onto every
+close. That is the only gate the schema enforces on status (`CreatePathGates`);
+the parent-closure check below is a storage-level guard on the same transition.
+Declaring a goal is not gated —
+migration 031 turned the old declaration gate (a row could not rest in
+`planned`/`submitted` without a goal) into the frontier derivation above, so
+undeclared work stays out of `ready` because it never derives `ready`, not
+because a write is refused. A goal reaching `achieved` is itself gated by fresh-eyes review
 (a stamp, not a self-report) — see `stamps` above and WORKFLOW.md. Closing a
 parent also accounts for open `child_of` descendants before mutating: an update
 to `done` fails while any descendant is open (done is a strict completion gate —

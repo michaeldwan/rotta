@@ -27,16 +27,15 @@ things list --filter '{"frontier": ["ready"]}'
 
 # Plan a thing so it derives to frontier=ready, then it's reachable by frontier
 # but not by an unrelated frontier value.
-things-id OPEN new --body '{"title":"planned task","status":"planned","goals":[{"outcome":"ship it","verification":"verified"}]}'
+things-id OPEN new --body '{"title":"ready task","status":"observed","goals":[{"outcome":"ship it","verification":"verified"}]}'
 things-goal-id GOPEN show $OPEN --fields goals
 things update $OPEN --body '{"goals":[{"id":"'$GOPEN'","stamp":{"verdict":"approved"}}]}'
 things list --filter '{"frontier": ["ready"]}'
-stdout '"planned task"'
+stdout '"ready task"'
 things list --filter '{"frontier": ["blocked"]}'
-! stdout 'planned task'
+! stdout 'ready task'
 
-# status still selects the authored lifecycle value, independent of frontier:
-# the planned task is reachable by status=planned even though its frontier is
-# ready, not planned.
-things list --filter '{"status": "planned"}'
-stdout '"planned task"'
+# status still selects the authored disposition, independent of frontier: the
+# task is reachable by status=observed even though its frontier is ready.
+things list --filter '{"status": "observed"}'
+stdout '"ready task"'

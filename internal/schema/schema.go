@@ -12,9 +12,7 @@
 // new status or edge type flows into the schemas without a second edit), the
 // prose oneOf (string | {"@file":...}), the create-path terminal-message gate,
 // and the property-level bounds (title, priority, the properties-bag reserved
-// keys) reflection alone can't express. (The declaration requirement — a
-// post-observed status needs a declared goal — is not here: it counts goal rows,
-// a stateful check the db storage layer owns.) comment/list stay hand-authored
+// keys) reflection alone can't express. comment/list stay hand-authored
 // below, unchanged.
 //
 // Rules a static schema cannot express are documented inline and left to the
@@ -243,10 +241,9 @@ func toAny(ss []string) []any {
 // --- shared cross-field clauses (create path) -----------------------------
 //
 // The create-path terminal-message gate now lives in db.CreatePathGates, as the
-// reflected new/apply-new-op schemas' allOf (the declaration requirement is a
-// storage-layer goal-count check, no longer a schema gate). Only comment
-// (hand-authored below, unrelated to that gate) and output schemas still use the
-// small constructors above.
+// reflected new/apply-new-op schemas' allOf. Only comment (hand-authored below,
+// unrelated to that gate) and output schemas still use the small constructors
+// above.
 
 // --- output shapes --------------------------------------------------------
 
@@ -266,17 +263,15 @@ func edgeRefSchema() map[string]any {
 
 // effectRefSchema describes one entry of a mutation's effects list, reflected
 // from db.Effect itself (db.Effect.JSONSchemaExtend bounds Record to "some
-// object" — it varies structurally by relation, a ClosureDescendant for
-// cascaded_descendant/preserved_boundary, a slim id/status ref for
-// resolved_evidence — so it's left open rather than over-constrained further;
-// reason is relation-dependent and optional).
+// object" — the list is meant to carry structurally different records per
+// relation, so it's left open rather than over-constrained further).
 func effectRefSchema() map[string]any {
 	return reflectOp(db.Effect{})
 }
 
-// effectsField is the uniform secondary-effect list a mutation returns
-// alongside its primary record — cancel-cascade descendants, preserved
-// boundaries, and addressed-evidence auto-closes, distinguished by relation.
+// effectsField is the uniform secondary-effect list a thing mutation returns
+// alongside its primary record — cancel-cascade descendants and preserved
+// boundaries, distinguished by relation.
 func effectsField() map[string]any {
 	return map[string]any{
 		"type":  "array",
@@ -379,7 +374,6 @@ func edgeOutput(id, desc string) map[string]any {
 			"created_by": strSchema(),
 			"updated_at": strSchema(),
 			"updated_by": strSchema(),
-			"effects":    effectsField(),
 		},
 	}
 }

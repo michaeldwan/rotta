@@ -25,21 +25,33 @@ stdout '--all-projects'
 stdout 'work'
 stdout 'comment'
 stdout 'things comment'
-stdout 'addresses'
-stdout 'addressed_by'
 
 # The retired type/category vocabulary does not appear.
 ! stdout 'commentary'
 ! stdout '[Rr]ecords'
 
+# The retired observation+fix split's vocabulary does not appear: the edge type,
+# the derived frontier value, its inverse name, and its blocked reason are all
+# gone (migration 036), so prime must not still teach them.
+! stdout 'addresses'
+! stdout 'addressed_by'
+! stdout 'open_addresser'
+
 # Observation disambiguation: artifact-noticing is work, process-noticing is a comment.
 stdout 'Artifact . work'
 stdout 'process . comment'
 
-# Status progression documented.
+# The authored disposition set is documented; the retired planned/submitted
+# values must not resurface (migration 031) — a status named here that the CLI
+# rejects breaks a primed agent's first write. TestPrimeNamesNoRetiredStatus
+# holds every topic and harness fragment to this; here it's the rendered header.
+# Whole-word: the frontier reason `unplanned_child` contains "planned" without
+# naming the status.
 stdout 'observed'
-stdout 'planned'
-stdout 'submitted'
+stdout 'done'
+stdout 'canceled'
+! stdout '\bplanned\b'
+! stdout '\bsubmitted\b'
 
 # Work-discipline rules: achievement is a fresh-eyes goal walk, and handoff is a pointer.
 stdout 'fresh-eyes gate'

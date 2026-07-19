@@ -18,9 +18,12 @@ things schema new
 stdout '"command": "new"'
 stdout '"\$id": "https://things.dev/schema/new/input.json"'
 stdout '"additionalProperties": false'
-# Status enum sourced from the validators.
+# Status enum sourced from the validators — the disposition set only; the
+# retired planned/submitted values must not resurface.
 stdout '"observed"'
-stdout '"submitted"'
+stdout '"canceled"'
+! stdout '"planned"'
+! stdout '"submitted"'
 # New work input has no top-level work-type enum. Edge schemas still use type.
 ! stdout '"work"'
 # Required fields and the outcome gate clause.

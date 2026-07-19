@@ -57,6 +57,6 @@ stdout 'bare plan body'
 # (c) list and ready never carry a comments field.
 things list
 ! stdout '"comments"'
-things-id R new --body '{"title":"r","status":"planned","goals":[{"outcome":"do r","verification":"verified"}]}'
+things-id R new --body '{"title":"r","status":"observed","goals":[{"outcome":"do r","verification":"verified"}]}'
 things ready
 ! stdout '"comments"'

@@ -46,7 +46,10 @@ stamp it unmet and bounce it back as a spec bug, not a pass.
 WHEN EVERY GOAL IS ACHIEVED: the thing becomes eligible to derive frontier
 `reviewable` — a read over the stamps you just wrote, not something you author
 directly. Stamping the last goal achieved is the end of verifying's job. Whether that
-read actually fires (it also needs the thing's status at `planned`, not `active`) and
+read actually fires (it also needs no open blocker and no open child_of
+child of any kind — a goalless child holds it back too, since the thing couldn't be landed
+over it. A live claim doesn't hold it back: `claimed` is a signal alongside
+`reviewable`, not a competing frontier value) and
 whether to later move status to `done` are calls this topic does not make — see
-`things prime executing`'s ACCEPT/COMMIT steps for what the orchestrator does with a
+`things prime executing`'s ACCEPT and CLOSE steps for what the orchestrator does with a
 verified thing. Verifying never transitions status itself, on a leaf or a plan.

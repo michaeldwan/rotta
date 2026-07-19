@@ -24,27 +24,23 @@ stdin apply_delete.json
 exec $THINGS_BIN apply --body=@-
 stdout '"title":"parent","status":"observed","frontier":"observed","priority":0,"effects":\[\{"record":\{"id":"[0-9a-z]+","title":"child","status":"observed"\},"relation":"cascaded_descendant"\}\]'
 
-# --- link addresses-done → resolved_evidence auto-close, two ways ---
+# --- link, two ways: an edge mutation carries no effects either way ---
 
-# singular: land the fix done, then link it to the evidence
+# singular
 things-id EA new --body '{"title":"evidence"}'
-things-id FA new --body '{"title":"fix","status":"planned","goals":[{"outcome":"o","verification":"c"}]}'
-things update $FA --body '{"status":"done"}' --message shipped
-things link $FA $EA --body '{"type":"addresses"}'
-stdout '"type":"addresses",.*"effects":\[\{"record":\{"id":"[0-9a-z]+","status":"done"\},"relation":"resolved_evidence","reason":"addressed by [0-9a-z]+"\}\]'
+things-id FA new --body '{"title":"fix","status":"observed","goals":[{"outcome":"o","verification":"c"}]}'
+things link $FA $EA --body '{"type":"relates_to"}'
+stdout '"type":"relates_to"'
+! stdout 'effects'
 
-# apply: the same op as a self-contained batch — same result shape (same pattern)
-stdin apply_link.json
-exec $THINGS_BIN apply --body=@-
-stdout '"type":"addresses",.*"effects":\[\{"record":\{"id":"[0-9a-z]+","status":"done"\},"relation":"resolved_evidence","reason":"addressed by [0-9a-z]+"\}\]'
+# apply: the same op as a self-contained batch — same result shape.
+things-id FB new --body '{"title":"fix","status":"observed","goals":[{"outcome":"o","verification":"c"}]}'
+things apply --body '{"op":"new","ref":"$e","title":"evidence"}{"op":"link","source":"'$FB'","target":"$e","type":"relates_to"}'
+stdout '"type":"relates_to"'
+! stdout 'effects'
 
 -- apply_delete.json --
 {"op":"new","ref":"$p","title":"parent"}
 {"op":"new","ref":"$c","title":"child"}
 {"op":"link","source":"$c","target":"$p","type":"child_of"}
 {"op":"delete","id":"$p"}
--- apply_link.json --
-{"op":"new","ref":"$e","title":"evidence"}
-{"op":"new","ref":"$f","title":"fix","status":"planned","goals":[{"outcome":"o","verification":"c"}]}
-{"op":"update","id":"$f","status":"done","message":"shipped"}
-{"op":"link","source":"$f","target":"$e","type":"addresses"}

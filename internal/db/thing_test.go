@@ -145,9 +145,9 @@ func TestListThingsFilterByStatus(t *testing.T) {
 
 	insertThing(t, conn, "01aaa0000000000000000000aa", "Open", "observed")
 	insertThing(t, conn, "01aab0000000000000000000bb", "Done", "done")
-	insertThing(t, conn, "01aac0000000000000000000cc", "Active", "active")
+	insertThing(t, conn, "01aac0000000000000000000cc", "Canceled", "canceled")
 
-	things, err := ListThings(conn, ListParams{Status: []Status{"done", "active"}})
+	things, err := ListThings(conn, ListParams{Status: []Status{"done", "canceled"}})
 	require.NoError(t, err)
 	require.Len(t, things, 2)
 }
@@ -344,14 +344,208 @@ func TestUpdateThingTitle(t *testing.T) {
 func TestUpdateThingStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
-	created, err := CreateThing(conn, CreateParams{Title: "Task"})
+	created, err := CreateThing(conn, CreateParams{Title: "Task", Goals: []GoalDeclaration{{Outcome: "shipped", Verification: "shipped"}}})
 	require.NoError(t, err)
+	created = stampFirstGoalAchieved(t, conn, created)
 
 	newStatus := Status("done")
 	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Status: &newStatus, Message: "shipped"})
 	require.NoError(t, err)
 	assert.Equal(t, Status("done"), updated.Status)
 	assert.Equal(t, "Task", updated.Title)
+}
+
+// done requires at least one goal, every one achieved and fresh: done means
+// finished, and a thing nobody declared a goal for has nothing to consider
+// finished. Each case below is a state the gate must refuse, and the refusal
+// must name the cause and both remedies (plan it or cancel it) — the error is
+// the whole user-facing surface of this rule.
+func TestUpdateDoneRequiresAchievedGoal(t *testing.T) {
+	done := StatusDone
+
+	t.Run("goalless is refused, naming no goals and both remedies", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing, err := CreateThing(conn, CreateParams{Title: "goalless"})
+		require.NoError(t, err)
+
+		_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "shipped"})
+		var gErr *UnachievedGoalsError
+		require.ErrorAs(t, err, &gErr)
+		assert.Equal(t, thing.ID, gErr.ThingID)
+		assert.Empty(t, gErr.Unachieved, "a goalless thing has no goal to name")
+		assert.Equal(t, "unachieved_goals", gErr.ErrorCode())
+		assert.Contains(t, gErr.Error(), "it has no goals")
+		assert.Contains(t, gErr.Error(), "plan it")
+		assert.Contains(t, gErr.Error(), "cancel it")
+
+		after, err := GetThing(conn, thing.ID)
+		require.NoError(t, err)
+		assert.Equal(t, StatusObserved, after.Status, "the refusal left the row untouched")
+	})
+
+	// A goal short of achieved blocks done and is named in the error, so the
+	// caller can see which goal is holding the close and at what gate.
+	for _, tc := range []struct {
+		name string
+		// stamp is the verdict to put on the goal first; empty means leave it
+		// unstamped, which reads as declared.
+		stamp Verdict
+		state string
+	}{
+		{name: "declared goal", stamp: "", state: "declared"},
+		{name: "approved but not achieved", stamp: VerdictApproved, state: "approved"},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			_, conn := connForTest(t)
+			thing, err := CreateThing(conn, CreateParams{Title: "unachieved", Goals: []GoalDeclaration{{Outcome: "ship it", Verification: "it ships"}}})
+			require.NoError(t, err)
+			if tc.stamp != "" {
+				_, err := CreateStamp(conn, thing.Goals[0].ID, CreateStampParams{Verdict: tc.stamp})
+				require.NoError(t, err)
+			}
+
+			_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "shipped"})
+			var gErr *UnachievedGoalsError
+			require.ErrorAs(t, err, &gErr)
+			require.Len(t, gErr.Unachieved, 1)
+			assert.Equal(t, thing.Goals[0].ID, gErr.Unachieved[0].ID)
+			assert.Equal(t, tc.state, gErr.Unachieved[0].State)
+			assert.False(t, gErr.Unachieved[0].Stale)
+			assert.Contains(t, gErr.Error(), "not achieved and fresh")
+			assert.Contains(t, gErr.Error(), "plan it")
+			assert.Contains(t, gErr.Error(), "cancel it")
+		})
+	}
+
+	// Achieved is not enough on its own: editing the goal's text after the stamp
+	// moves its digest past what the stamp blessed, so the achievement no longer
+	// describes the goal as it now reads.
+	t.Run("achieved but stale is refused", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing, err := CreateThing(conn, CreateParams{Title: "stale", Goals: []GoalDeclaration{{Outcome: "ship it", Verification: "it ships"}}})
+		require.NoError(t, err)
+		goalID := thing.Goals[0].ID
+		thing = stampFirstGoalAchieved(t, conn, thing)
+		require.Equal(t, "achieved", thing.Goals[0].State, "precondition: achieved before the edit")
+
+		// Rewrite the goal's outcome — the achieved stamp goes stale against it.
+		_, _, err = UpdateThing(conn, thing.ID, UpdateParams{
+			Goals: &[]GoalDeclaration{{ID: &goalID, Outcome: "ship something else"}},
+		})
+		require.NoError(t, err)
+
+		_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "shipped"})
+		var gErr *UnachievedGoalsError
+		require.ErrorAs(t, err, &gErr)
+		require.Len(t, gErr.Unachieved, 1)
+		assert.Equal(t, "achieved", gErr.Unachieved[0].State)
+		assert.True(t, gErr.Unachieved[0].Stale, "the stamp no longer covers the goal's current text")
+	})
+
+	// Every goal must be achieved, not just one: a second goal short of achieved
+	// holds the close open on its own.
+	t.Run("one achieved goal does not carry an unachieved sibling", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing, err := CreateThing(conn, CreateParams{Title: "two goals", Goals: []GoalDeclaration{
+			{Outcome: "first", Verification: "v1"},
+			{Outcome: "second", Verification: "v2"},
+		}})
+		require.NoError(t, err)
+		require.Len(t, thing.Goals, 2)
+		_, err = CreateStamp(conn, thing.Goals[0].ID, CreateStampParams{Verdict: VerdictAchieved})
+		require.NoError(t, err)
+
+		_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "shipped"})
+		var gErr *UnachievedGoalsError
+		require.ErrorAs(t, err, &gErr)
+		require.Len(t, gErr.Unachieved, 1, "only the unachieved sibling is named")
+		assert.Equal(t, thing.Goals[1].ID, gErr.Unachieved[0].ID)
+	})
+
+	// The payload is one transaction, so a goal stamped achieved in the same
+	// update that closes the thing satisfies the gate — the reconciliation runs
+	// before the gate reads the goals.
+	t.Run("stamping achieved in the closing update satisfies the gate", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing, err := CreateThing(conn, CreateParams{Title: "one call", Goals: []GoalDeclaration{{Outcome: "ship it", Verification: "it ships"}}})
+		require.NoError(t, err)
+		goalID := thing.Goals[0].ID
+
+		updated, _, err := UpdateThing(conn, thing.ID, UpdateParams{
+			Status:  &done,
+			Message: "shipped",
+			Goals:   &[]GoalDeclaration{{ID: &goalID, Stamp: &StampInput{Verdict: string(VerdictAchieved)}}},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, StatusDone, updated.Status)
+	})
+
+	// canceled is the universal exit: it applies to anything, goalless included.
+	// That is what leaves a filing you won't finish an honest way out.
+	t.Run("canceled is free on a goalless thing", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing, err := CreateThing(conn, CreateParams{Title: "goalless"})
+		require.NoError(t, err)
+
+		canceled := StatusCanceled
+		updated, _, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &canceled, Message: "not doing it"})
+		require.NoError(t, err)
+		assert.Equal(t, StatusCanceled, updated.Status)
+	})
+
+	// The gate is on the transition, not the stored row: legacy goalless-done
+	// rows (and the direct terminal create that still writes one) stay as they
+	// are. Reopening such a row and trying to close it again goes through the
+	// gate like anything else — it cannot re-close without a goal. That is the
+	// rule holding, not a regression.
+	t.Run("a goalless-done row reopened cannot close again without a goal", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing, err := CreateThing(conn, CreateParams{Title: "legacy", Status: StatusDone, Message: "closed long ago"})
+		require.NoError(t, err)
+		require.Equal(t, StatusDone, thing.Status, "precondition: a goalless done row exists")
+
+		reopened := StatusObserved
+		_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &reopened})
+		require.NoError(t, err)
+
+		_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "re-close"})
+		var gErr *UnachievedGoalsError
+		require.ErrorAs(t, err, &gErr, "the reopened row must earn done like anything else")
+	})
+
+	// The gate only fires on the transition into done, not on re-asserting an
+	// already-done status. A legacy goalless-done row must accept
+	// status=done with a message — the explicitly supported done→done
+	// narration path — without tripping the goal gate.
+	t.Run("a goalless-done row accepts done again with a message", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing, err := CreateThing(conn, CreateParams{Title: "legacy", Status: StatusDone})
+		require.NoError(t, err)
+		require.Equal(t, StatusDone, thing.Status, "precondition: a goalless done row exists")
+
+		updated, _, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "shipped after all"})
+		require.NoError(t, err)
+		assert.Equal(t, StatusDone, updated.Status)
+
+		comments, err := GetOwnComments(conn, thing.ID)
+		require.NoError(t, err)
+		require.Len(t, comments, 1, "the message landed as a comment")
+		assert.Equal(t, "shipped after all", comments[0].Body)
+	})
+}
+
+// A non-status update on a thing whose goals aren't achieved is untouched by the
+// gate: it fires on the transition to done, not on every write to a thing that
+// happens to be short of it.
+func TestUpdateNonStatusEditSkipsGoalGate(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{Title: "editable", Goals: []GoalDeclaration{{Outcome: "ship it", Verification: "it ships"}}})
+	require.NoError(t, err)
+
+	newTitle := "retitled"
+	updated, _, err := UpdateThing(conn, thing.ID, UpdateParams{Title: &newTitle})
+	require.NoError(t, err)
+	assert.Equal(t, "retitled", updated.Title)
 }
 
 func TestPriorityColumn(t *testing.T) {
@@ -556,18 +750,6 @@ func insertProperty(t *testing.T, conn *sqlite.Conn, thingID, key, jsonValue str
 	require.NoErrorf(t, err, "insertProperty(%s, %s)", thingID, key)
 }
 
-func TestStatusSubmittedAccepted(t *testing.T) {
-	_, conn := connForTest(t)
-
-	created, err := CreateThing(conn, CreateParams{Title: "t", Status: "submitted", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
-	require.NoError(t, err)
-	assert.Equal(t, Status("submitted"), created.Status)
-
-	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Status: new(Status("done")), Message: "shipped"})
-	require.NoError(t, err)
-	assert.Equal(t, Status("done"), updated.Status)
-}
-
 func TestStatusFullLifecycle(t *testing.T) {
 	_, conn := connForTest(t)
 
@@ -575,54 +757,37 @@ func TestStatusFullLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Status("observed"), created.Status)
 
-	// observed → planned needs a declared goal.
-	planned := UpdateParams{Status: new(Status("planned")), Goals: &[]GoalDeclaration{{Outcome: "ship it", Verification: "verified"}}}
-	_, _, err = UpdateThing(conn, created.ID, planned)
+	// Committing the work declares a goal; the status stays observed.
+	declared := UpdateParams{Goals: &[]GoalDeclaration{{Outcome: "ship it", Verification: "verified"}}}
+	mid, _, err := UpdateThing(conn, created.ID, declared)
 	require.NoError(t, err)
+	assert.Equal(t, Status("observed"), mid.Status)
+	mid = stampFirstGoalAchieved(t, conn, mid)
 
-	for _, s := range []Status{"active", "submitted", "done"} {
-		p := UpdateParams{Status: new(s)}
-		if isTerminalStatus(s) {
-			p.Message = "transition to " + string(s)
-		}
-		updated, _, err := UpdateThing(conn, created.ID, p)
-		require.NoError(t, err, "transition to %s", s)
-		assert.Equal(t, s, updated.Status)
-	}
+	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Status: new(Status("done")), Message: "shipped"})
+	require.NoError(t, err)
+	assert.Equal(t, Status("done"), updated.Status)
 }
 
 // The validator has no state machine; any valid status is reachable from any
-// other (subject only to the two declared gates). Lock that in so a future
-// ill-considered transition table doesn't silently restrict the lifecycle.
+// other. Lock that in so a future ill-considered transition table doesn't
+// silently restrict the lifecycle.
 func TestStatusTransitionsUnrestricted(t *testing.T) {
 	_, conn := connForTest(t)
-	for _, target := range []Status{"active", "canceled", "observed"} {
-		// Start at submitted (carries a full declaration) so transitions that need
-		// one are satisfied; observed needs none.
-		created, err := CreateThing(conn, CreateParams{Title: "t", Status: "submitted", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
+	for _, target := range []Status{"done", "canceled", "observed"} {
+		created, err := CreateThing(conn, CreateParams{Title: "t", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
 		require.NoError(t, err)
+		if target == StatusDone {
+			created = stampFirstGoalAchieved(t, conn, created)
+		}
 		p := UpdateParams{Status: new(target)}
 		if isTerminalStatus(target) {
 			p.Message = "transition to " + string(target)
 		}
 		updated, _, err := UpdateThing(conn, created.ID, p)
-		require.NoErrorf(t, err, "submitted → %s", target)
+		require.NoErrorf(t, err, "observed → %s", target)
 		assert.Equal(t, target, updated.Status)
 	}
-}
-
-func TestListThingsFilterBySubmitted(t *testing.T) {
-	_, conn := connForTest(t)
-	observed, err := CreateThing(conn, CreateParams{Title: "o"})
-	require.NoError(t, err)
-	sub, err := CreateThing(conn, CreateParams{Title: "s", Status: "submitted", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
-	require.NoError(t, err)
-
-	got, err := ListThings(conn, ListParams{Status: []Status{"submitted"}})
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, sub.ID, got[0].ID)
-	assert.NotEqual(t, observed.ID, got[0].ID)
 }
 
 // Status-enum-membership rejection on create is schema-first now
@@ -639,13 +804,15 @@ func TestUpdateThingIfStatusGuardHit(t *testing.T) {
 	created, err := CreateThing(conn, CreateParams{Title: "guard hit", Goals: []GoalDeclaration{{Outcome: "land it", Verification: "verify"}}})
 	require.NoError(t, err)
 	require.Equal(t, Status("observed"), created.Status)
+	created = stampFirstGoalAchieved(t, conn, created)
 
 	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{
-		Status:   new(Status("planned")),
+		Status:   new(Status("done")),
 		IfStatus: new(Status("observed")),
+		Message:  "landed",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, Status("planned"), updated.Status, "matching guard lets the status flip")
+	assert.Equal(t, Status("done"), updated.Status, "matching guard lets the status flip")
 }
 
 func TestUpdateThingIfStatusGuardMiss(t *testing.T) {
@@ -654,12 +821,13 @@ func TestUpdateThingIfStatusGuardMiss(t *testing.T) {
 	require.NoError(t, err)
 
 	_, _, err = UpdateThing(conn, created.ID, UpdateParams{
-		Status:   new(Status("active")),
-		IfStatus: new(Status("planned")), // row actually holds "observed"
+		Status:   new(Status("canceled")),
+		IfStatus: new(Status("done")), // row actually holds "observed"
+		Message:  "never lands",
 	})
 	var conflict *StatusConflictError
 	require.ErrorAs(t, err, &conflict)
-	assert.Equal(t, "planned", conflict.Expected)
+	assert.Equal(t, "done", conflict.Expected)
 	assert.Equal(t, "observed", conflict.Current, "conflict carries the live status")
 
 	// The guard miss rolled back: the row still holds its original status.
@@ -673,15 +841,15 @@ func TestUpdateThingIfStatusGuardMiss(t *testing.T) {
 // The endpoint can produce exactly this input, so pin it.
 func TestUpdateThingIfStatusGuardNoOp(t *testing.T) {
 	_, conn := connForTest(t)
-	created, err := CreateThing(conn, CreateParams{Title: "no-op", Status: "planned", Goals: []GoalDeclaration{{Outcome: "land it", Verification: "verify"}}})
+	created, err := CreateThing(conn, CreateParams{Title: "no-op", Goals: []GoalDeclaration{{Outcome: "land it", Verification: "verify"}}})
 	require.NoError(t, err)
 
 	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{
-		Status:   new(Status("planned")),
-		IfStatus: new(Status("planned")),
+		Status:   new(Status("observed")),
+		IfStatus: new(Status("observed")),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, Status("planned"), updated.Status)
+	assert.Equal(t, Status("observed"), updated.Status)
 }
 
 // The terminal-message gate is schema-first now (internal/schema.Validate, run
@@ -691,8 +859,16 @@ func TestUpdateToTerminalRoutesMessageToComment(t *testing.T) {
 	for _, status := range []Status{"done", "canceled"} {
 		t.Run(string(status), func(t *testing.T) {
 			_, conn := connForTest(t)
-			thing, err := CreateThing(conn, CreateParams{Title: "t"})
+			params := CreateParams{Title: "t"}
+			if status == StatusDone {
+				// done requires an achieved, fresh goal; canceled stays free.
+				params.Goals = []GoalDeclaration{{Outcome: "o", Verification: "c"}}
+			}
+			thing, err := CreateThing(conn, params)
 			require.NoError(t, err)
+			if status == StatusDone {
+				thing = stampFirstGoalAchieved(t, conn, thing)
+			}
 
 			got, _, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &status, Message: "done deal"})
 			require.NoError(t, err)
@@ -718,21 +894,22 @@ func TestUpdateStatusRoutesMessageToComment(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{Title: "t", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
 	require.NoError(t, err)
+	thing = stampFirstGoalAchieved(t, conn, thing)
 
 	// Status flip with a message → one tagged comment.
-	active := StatusActive
-	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &active, Message: "starting"})
+	done := Status("done")
+	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "landed"})
 	require.NoError(t, err)
 	comments, err := GetOwnComments(conn, thing.ID)
 	require.NoError(t, err)
 	require.Len(t, comments, 1)
-	assert.Equal(t, "starting", comments[0].Body)
+	assert.Equal(t, "landed", comments[0].Body)
 	assert.Equal(t, StatusObserved, comments[0].FromStatus)
-	assert.Equal(t, StatusActive, comments[0].ToStatus)
+	assert.Equal(t, StatusDone, comments[0].ToStatus)
 
 	// Plain status flip with no message → no new comment.
-	submitted := Status("submitted")
-	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &submitted})
+	reopened := Status("observed")
+	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &reopened})
 	require.NoError(t, err)
 	comments, err = GetOwnComments(conn, thing.ID)
 	require.NoError(t, err)
@@ -771,7 +948,7 @@ func TestCreateTerminalRoutesMessageToComment(t *testing.T) {
 
 	// A non-terminal create carrying a message routes no comment — only a
 	// terminal create has a transition to tag.
-	nonTerm, err := CreateThing(conn, CreateParams{Title: "n", Status: StatusActive, Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}, Message: "stray"})
+	nonTerm, err := CreateThing(conn, CreateParams{Title: "n", Status: StatusObserved, Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}, Message: "stray"})
 	require.NoError(t, err)
 	comments, err = GetOwnComments(conn, nonTerm.ID)
 	require.NoError(t, err)
@@ -784,8 +961,9 @@ func TestCreateTerminalRoutesMessageToComment(t *testing.T) {
 func TestUpdateSameStatusWithMessageRoutesComment(t *testing.T) {
 	_, conn := connForTest(t)
 	done := Status("done")
-	thing, err := CreateThing(conn, CreateParams{Title: "t", Status: done, Message: "first close"})
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Status: done, Message: "first close", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
 	require.NoError(t, err)
+	thing = stampFirstGoalAchieved(t, conn, thing)
 
 	// Re-assert done with a fresh message.
 	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "second close"})
@@ -886,15 +1064,16 @@ func TestQuestionLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Status("observed"), q.Status)
 
-	// Planning the question declares its goal; it then advances to submitted
-	// (proposed answer) and done (answered).
-	planned := UpdateParams{Status: new(Status("planned")), Goals: &[]GoalDeclaration{{Outcome: "answer recorded", Verification: "answer recorded in a comment"}}}
-	_, _, err = UpdateThing(conn, q.ID, planned)
+	// Committing to answer the question declares its goal; the status stays
+	// observed until the answer lands it done.
+	declared := UpdateParams{Goals: &[]GoalDeclaration{{Outcome: "answer recorded", Verification: "answer recorded in a comment"}}}
+	q, _, err = UpdateThing(conn, q.ID, declared)
 	require.NoError(t, err)
 
-	submitted := Status("submitted")
-	_, _, err = UpdateThing(conn, q.ID, UpdateParams{Status: &submitted})
-	require.NoError(t, err)
+	// Answering the question is achieving its goal: done requires the goal
+	// stamped achieved and fresh, not just declared.
+	q = stampFirstGoalApproved(t, conn, q)
+	q = stampFirstGoalAchieved(t, conn, q)
 
 	done := Status("done")
 	got, _, err := UpdateThing(conn, q.ID, UpdateParams{Status: &done, Message: "answered: yes"})

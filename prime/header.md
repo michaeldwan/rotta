@@ -4,7 +4,7 @@ Commands:
   things new    --body '{"title": "...", "body": "...", "status": "observed", "properties": {...}}' [--fields ...]  (creates work)
   things comment <id> --body '{"body": "..."}' [--fields ...]   (a note homed on the id)
   things show   <id>... [--fields id,title,...|all|slim]   (one JSON Lines (JSONL) line per id, in order)
-  things list   [--filter '{"status": ["planned"], "properties": {...}}'] [--fields ...] [--project <id> | --all-projects]
+  things list   [--filter '{"frontier": ["ready"], "properties": {...}}'] [--fields ...] [--project <id> | --all-projects]
   things update <id> --body '{"title": "...", "status": "done", ...}' [--fields ...]
   things delete <id> [--fields ...]   (tombstone the thing + rows it owns; distinct from status:canceled)
   things link   <source> <target> --body '{"type": "child_of"}' [--fields ...]
@@ -12,6 +12,8 @@ Commands:
   things apply  --body '<op-tagged JSON Lines>' [--fields ...]   (one transaction, $ref handles)
   things tree   <id>... [--depth N] [--fields ...] [--project <id> | --all-projects]   (one JSON Lines tree object per id, in order)
   things ready  [<target>...] [--fields ...] [--project <id> | --all-projects]
+  things claim  <id>...   (mark work as being worked now → sets the claimed signal, out of `ready`)
+  things release <id>...   (clear the claimed signal)
   things facets [<key>]
   things schema [<command>]   (JSON Schema for inputs/outputs; no arg = index of all)
 
@@ -53,15 +55,17 @@ things apply — one transaction, the one-call "plan + children + edges" form:
   - All-or-nothing: a failing op rolls back the whole batch, exits non-zero, and
     names it. Output is JSON Lines aligned 1:1 with input (real ids substituted).
       things apply --body '{"op":"new","ref":"$p","title":"plan","subtype":"plan"}
-      {"op":"new","ref":"$c","title":"step 1","status":"planned","goals":[{"outcome":"X is true","verification":"run Y and see Z"}]}
+      {"op":"new","ref":"$c","title":"step 1","goals":[{"outcome":"X is true","verification":"run Y and see Z"}]}
       {"op":"link","source":"$c","target":"$p","type":"child_of"}'
 
 THE MODEL — two nouns; behavior comes from status and edges, never from a type tag.
   work    — the thing-to-be-done. Issues, plans, tasks, milestones, and
-            questions are all work, distinguished only by the free-form
-            "subtype" reading aid (any non-blank string; zero behavior). A plan
-            is just work with children whose body inherits to descendants via
-            child_of ('show' surfaces it as inherited_context).
+            questions are all work; the free-form "subtype" reading aid (any
+            non-blank string) labels which, and nothing keys off it — zero
+            behavior. What makes a plan a plan is structural, not the label:
+            work with children, whose body inherits to descendants via child_of
+            ('show' surfaces it as inherited_context). subtype=plan is just the
+            cosmetic tag you filter on.
   comment — a note, one call: 'things comment <id>'. The body is the
             content; it lives in a standalone comments table with a single,
             mandatory home (the id, stored as thing_id; a comment's scope is its
@@ -78,18 +82,19 @@ THE MODEL — two nouns; behavior comes from status and edges, never from a type
   "Observation" splits two ways — say which before filing: a maybe-actionable
   noticing about the ARTIFACT is work at status=observed ("the sink is in the
   wrong place"); a noticing about your own PROCESS is a comment ("I wasted four
-  turns before realizing the sink moved"). Artifact → work; process → comment. A
-  question is work with `subtype=question`; its openness blocks its parent's
-  readiness.
+  turns before realizing the sink moved"). Artifact → work; process → comment.
 
-Status carries the progression (work only):
-  observed → planned → active → submitted → done | canceled
-    observed  — noticed, no commitment. The default when new omits status.
-    planned   — every goal declared; the observed→planned step IS planning.
-    active    — claimed, in flight.
-    submitted — doer believes it's done against its goals, asking to confirm.
+Status is the authored disposition (work only) — what a human declares, not where
+the work has got to:
+  observed → done | canceled
+    observed  — the one live status: noticed, and any work in flight. The default
+                when new omits status.
     done      — confirmer accepts (terminal).
     canceled  — closed without landing (terminal).
+  Progress is NOT authored. Planning is giving a thing a goal and getting it
+  approved; the derived `frontier` below reports where the work stands.
+  "Someone is working this" is NOT a status either: it is the `claimed` signal,
+  set by `things claim <id>` and cleared by `things release <id>` (see frontier below).
 
   A thing has one or more GOALS. Each goal is one row fusing an "outcome" (the
   end state, stated as something true once it lands, not the activity of getting
@@ -119,6 +124,9 @@ Status carries the progression (work only):
   rejected (drops an approved/declared goal back to declared) and unmet (drops an
   achieved goal back to approved) are stamp verdicts, not states of their own —
   they live in the stamp history and move the derived state back a gate.
+  approved/achieved require both outcome and verification non-blank — a goal
+  that says only half of it can't be stamped forward, only rejected (still
+  legal on a one-sided goal, since that's how it goes back for repair).
   STALENESS IS DERIVED, NOT AUTHORED: a goal's content digest is a hash of its
   outcome and verification; a stamp binds the digest it blessed; a goal is stale
   when its current digest no longer matches the latest stamp's bound digest.
@@ -128,13 +136,11 @@ Status carries the progression (work only):
   closes that gap, then inserts it at N while shifting later goals; local writes
   keep positions contiguous from 1 through N. Reads sort by (position, id).
 
-  Two tool-enforced gates, nothing else: at least one declared goal for a row to
-  rest in planned/active/submitted (the write is rejected naming "goals" if none
-  exist); a "message" to land at done/canceled (work only — on both update
-  transitions and direct creates at terminal status). observed and terminal are
-  exempt from the declaration gate; terminal writes still require a message.
-  Legacy rows that already violate the declaration gate can still receive
-  unrelated edits; touching status or goals rechecks the gate.
+  One schema-enforced gate on the payload: a "message" to land at done/canceled
+  (work only — on both update transitions and direct creates at terminal
+  status). Declaring a goal is not gated — a goal is what makes a thing
+  actionable, so the frontier derives from it rather than a write being
+  rejected for its absence. (Closing a parent has its own check, below.)
   Closing a parent accounts for open child_of descendants first: an update to
   done fails while any descendant is open (done is a strict completion gate).
   Canceling a parent and `things delete` cascade by default over the
@@ -151,71 +157,106 @@ Status carries the progression (work only):
   implementation that meets it still passes; stamp a goal unmet, not a different
   choice. A human-checkable goal (e.g. approval) halts it and engages the user;
   otherwise the loop never blocks on human attention, which owns direction-setting
-  alone. Once every goal on a `planned` thing is stamped achieved and fresh, it
-  derives `reviewable` — a human lands it done. Handoff is a pointer — a branch
-  and an id: the done/submitted message tells the story, the thing carries the
+  alone. Once every goal on a thing is stamped achieved and fresh, it
+  derives `reviewable` — its confirmer lands it done. Handoff is a pointer — a branch
+  and an id: the done message tells the story, the thing carries the
   context the next agent needs; if a handoff needs explaining prose, the thing is
   defective.
 
-  Evidence is work that never declares a goal: a bug report or observation that
-  motivates work without committing anyone. It can't reach planned, so it never
-  appears in ready — no flag needed: with no goal it fails the gate that guards
-  planned. It auto-closes to done when its last non-canceled addresser lands done
-  (the addresses edge kept, the addresser's output reporting it under effects,
-  relation resolved_evidence); the derived `addressed` frontier is the backstop
-  for strays the auto-close can't reach. Stale evidence dies by manual cancel.
+  DONE REQUIRES AN ACHIEVED GOAL: a transition to done is rejected unless the
+  thing carries at least one goal and every goal is stamped achieved and fresh
+  — done means finished, and there is nothing to consider finished without a
+  goal that says what finishing meant. canceled carries no such requirement; it
+  is the universal exit and applies to anything, including a goalless filing.
+  That leaves exactly two honest outcomes for a filing you're not going to
+  finish: plan it (give it a goal, achieve it, close it) or cancel it. A filing
+  replaced by better work is the cancel case — cancel it and link it to the
+  survivor (`duplicate_of`, or `supersedes` for a true replacement), which says
+  "replaced by better work" rather than lying that it was finished. The gate
+  is on the transition, not a one-time migration — a goalless thing already
+  stored done (a legacy row) stays done untouched, but if it's reopened it
+  cannot close done again without a goal.
 
-Edges (source→target): child_of (decomposition; body inherits), contributes_to
-  (grouping toward a container; surfaces on target as 'contributors'; landing
-  the container never closes contributors), blocks (sequencing), addresses
-  (motivation→implementation, e.g. plan addresses issue; surfaces as
-  'addressed_by'), supersedes (true replacement), duplicate_of, relates_to
+  Evidence is work that never declares a goal: a bug report or observation that
+  motivates work without committing anyone. With no goal it never derives
+  `ready`, so it never appears in ready — no flag needed. Nothing closes it for
+  you: when you decide to act on it, upgrade it in place — expand the body, give
+  it a goal, decompose it if it has parts. Evidence that no longer matters dies
+  by manual cancel.
+
+Edges (source→target): child_of (decomposition; body inherits), blocks
+  (sequencing), supersedes (true replacement), duplicate_of, relates_to
   (tangential — no context inheritance).
 
 frontier (derived, on show/list/ready/tree):
-  ready       — work, planned, every goal approved and fresh (achieved goals
-                mixed with approved-but-not-yet-achieved ones still count), no
-                unfinished blocks predecessor, no open committed child, not
-                reviewable. active is in-flight, not pickable: it mirrors to
-                `active` and is absent from `ready`.
-  blocked     — a planned thing held open by an unfinished blocks
-                predecessor, an open child_of child that carries an approved
-                (or achieved) goal — committed work; a non-terminal child with
-                no approved goal (raw evidence) never blocks — an open
-                (non-terminal) incoming addresses edge — work already being
-                tackled by other work isn't pickable — OR a goal that is
+  ready       — live work with at least one goal, every goal approved and fresh
+                (achieved goals mixed with approved-but-not-yet-achieved ones
+                still count), no unfinished blocks predecessor, no open child,
+                and not reviewable. `things ready`
+                additionally excludes a thing with a live claim (see `claimed`
+                below) — claiming doesn't change which frontier value a thing
+                reads, only whether `ready` hands it out.
+  blocked     — live work with a goal, held open by an unfinished blocks
+                predecessor — its own, or one on a live child_of ancestor: a
+                blocked plan gates its entire subtree, so a child leaf with no
+                blocker of its own still reads blocked (reason
+                ancestor_blocker) until the plan's blocker lands — ANY open
+                child_of child — goalless ones included,
+                because you can't land a parent over work filed under it and the
+                done gate rejects it either way; the reason says which kind
+                (open_child vs unplanned_child) — OR a goal that is
                 unapproved (no live stamp yet, or its latest stamp is rejected)
                 or has gone stale (its text moved past the version the last
-                stamp blessed), including a thing with zero live goals. (An active
-                thing with an open blocker stays `active`, not blocked —
-                active is in-flight, not pickable.)
-  reviewable  — a planned thing whose own goals are all achieved and fresh,
-                and whose child_of children are all terminal (in the same
-                committed sense as blocked). A human lands it.
-  addressed   — evidence whose addressing work all landed done.
-  else mirrors raw status (observed, submitted, done, canceled).
+                stamp blessed). A goalless thing never reads `blocked` — the
+                derivation needs a goal. A claim doesn't unblock it either — a
+                claimed thing with an open blocker still reads `blocked`.
+  reviewable  — live work with at least one goal, all of them achieved and
+                fresh, and whose child_of children are all terminal. Its
+                confirmer lands it done: a human, or — for a member inside a
+                given target's closure during a `things prime executing` drive,
+                never the target itself — the orchestrator, on the strength of
+                the fresh-eyes achieved stamps.
+  else mirrors raw status (observed, done, canceled). Nothing derived ever
+  overwrites a status you authored.
+
+claimed (signal, not a frontier value — on show/list): whether a live claim
+  record (`things claim`) is held on the thing right now. It rides alongside
+  whatever frontier value the thing already reads instead of replacing it — a
+  claimed thing can read `ready`, `blocked`, or `reviewable` with `claimed`
+  layered on top (`"claimed":true`; omitted when false). `things claim <id>`
+  sets it and drops the thing out of `things ready`; `things release <id>`
+  clears it. A claim is local runtime state (session + time) and never edits
+  the thing's own row. One holder at a time: claiming a thing another session
+  holds is rejected with `claim_held` (re-claiming your own is idempotent), and
+  claiming a terminal thing is rejected — there's nothing left to work. Closing a
+  thing clears its claim, so a closed thing never reports a holder.
 
 frontier_reasons (derived, on show/list/ready/tree): a typed list explaining a
   `blocked` frontier, naming the edge sources that caused it — [{type,
   thing_id}, ...] where type is one of open_blocker (an unfinished blocks
-  predecessor), open_child (an open child_of child carrying an approved goal),
-  open_addresser (an open incoming addresses edge), goal_unapproved (a goal
+  predecessor), ancestor_blocker (an unfinished blocks predecessor of a live
+  child_of ancestor — thing_id is the blocker to go land, not the blocked
+  ancestor), open_child (an open child_of child that has a goal — real work
+  still in flight), unplanned_child (an open child_of child with no goal —
+  nobody has decided what it is yet), goal_unapproved (a goal
   that is unapproved or stale — thing_id here is the goal's own id, not a
-  thing). A thing blocked purely on having zero live goals names no reason (no
-  goal exists to name). Empty (and omitted) for every other frontier value.
+  thing). Empty (and omitted) for every other frontier value.
 
 things ready — the actionable frontier: every thing whose own `frontier` field
-  is 'ready'. No roll-up: a parent with an open child surfaces the children, and
-  joins only once they land. Comments and answered questions never appear;
-  unanswered questions do. 'unblocks' counts what each row would free if landed.
+  is 'ready' and that no live claim is holding (`claimed` — someone is already on
+  it). No roll-up: a parent with an open child surfaces the children, and
+  joins only once they land. Comments never appear — they aren't `things` rows.
+  'unblocks' counts what each row would free if landed.
   With no arguments, the frontier is all work. Pass one or more positional
   <target> ids to ask "what can I do now to get these done": ready returns the
   frontier of the targets' combined completion closure — each target, its
   transitive child_of descendants, AND the transitive unfinished blocks
   predecessors that gate them (plus those predecessors' own child_of
   decomposition), stopping at terminal nodes. So a blocker OUTSIDE a target's
-  child subtree still surfaces. Multiple targets union their closures (a shared
-  dependency appears once). Targets are an orthogonal axis to --project: the
+  child subtree still surfaces. A blocked plan's children never surface in
+  either mode — the plan's blocker gates its whole subtree — so `ready <plan>`
+  returns the blocker, not the gated leaves. Multiple targets union their
+  closures (a shared dependency appears once). Targets are an orthogonal axis to --project: the
   closure can reach a prerequisite in another project, but the boundary still
   filters the frontier, so cross-project prerequisites are dropped from the
   result — whenever that happens (empty result or partial) ready prints a stderr
@@ -239,12 +280,13 @@ Multi-actor (concurrent sessions can share a store). Every write stamps actor
   An empty session reads as a human acting directly — a person at a terminal, not
   a harness run. So a status you didn't set is ANOTHER ACTOR's write, not
   corruption: read the identity to see who, and respect their in-flight work
-  (active = claimed) rather than overwriting it. Export your session
+  (a `claimed` signal marks a leaf someone is working) rather than overwriting it.
+  Export your session
   (THINGS_SESSION, or the harness's session id) or your writes read as human —
   wire it up so provenance stays attributable.
 
 Querying:
-  - list defaults to the live set {observed,planned,active,submitted}; pass an
+  - list defaults to the live set {observed}; pass an
     explicit "status" array to include terminal. Filter shape:
     {"status":[...], "frontier":[...], "subtype":[...], "priority":[1,-1], "search":"text", "properties":{"area":"cli"}}.
     subtype/priority are top-level filter keys; property values take a
@@ -267,8 +309,9 @@ Querying:
     named set: all (the full shape) or slim (the smallest confirmation shape —
     id,title,status for things, source_id,target_id,type for edges, id,thing_id,body for
     comments). list/ready/tree default to the working view
-    (id,title,status,frontier,subtype,priority — plus ready's unblocks and list's
-    updated_identity), carried on every node including tree descendants; show defaults to
+    (id,title,status,frontier,claimed,subtype,priority — claimed is omitted when
+    false, so it shows only on a thing someone holds — plus ready's unblocks and
+    list's updated_identity), carried on every node including tree descendants; show defaults to
     all; the thing mutations (new/update/delete) default to the same working view (the
     full row is the deliberate --fields all ask), link/unlink/comment to a trimmed
     default. apply projects each op by its own result type, so an omitted --fields gives

@@ -13,12 +13,10 @@
     "type": {
       "enum": [
         "child_of",
-        "contributes_to",
         "blocks",
         "duplicate_of",
         "supersedes",
-        "relates_to",
-        "addresses"
+        "relates_to"
       ],
       "type": "string"
     }

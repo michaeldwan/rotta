@@ -123,20 +123,18 @@ func TestProseFieldJSONSchemaAgreesWithMarshal(t *testing.T) {
 // --- db.Effect: JSONSchemaExtend -------------------------------------------
 
 // TestEffectJSONSchemaAgreesWithConstructors proves Effect.JSONSchemaExtend's
-// "record is some object" bound accepts every shape EffectsFromClosure/
-// EffectsFromResolutions actually construct (a ClosureDescendant for
-// cascaded_descendant/preserved_boundary, the slim id/status ref for
-// resolved_evidence).
+// "record is some object" bound accepts every shape EffectsFromClosure
+// actually constructs (a ClosureDescendant, for both cascaded_descendant and
+// preserved_boundary).
 func TestEffectJSONSchemaAgreesWithConstructors(t *testing.T) {
 	sch := compileType(t, "https://things.dev/schema/tripwire/effect.json", db.Effect{})
 
 	outcome := db.ClosureOutcome{
 		CascadedDescendants:          []db.ClosureDescendant{{ID: "a", Title: "A", Status: db.StatusCanceled}},
-		PreservedBoundaryDescendants: []db.ClosureDescendant{{ID: "b", Title: "B", Status: db.StatusActive}},
-		Cascaded:                     []db.CascadedResolution{{ID: "c", Status: db.StatusDone, Reason: "addressed by d"}},
+		PreservedBoundaryDescendants: []db.ClosureDescendant{{ID: "b", Title: "B", Status: db.StatusObserved}},
 	}
 	effects := db.EffectsFromClosure(outcome)
-	require.Len(t, effects, 3, "expected one effect per cascade/boundary/resolution entry")
+	require.Len(t, effects, 2, "expected one effect per cascade/boundary entry")
 	for _, e := range effects {
 		assert.True(t, validates(t, sch, e), "Effect{relation:%s} must validate against Effect's reflected schema", e.Relation)
 	}
@@ -147,31 +145,68 @@ func TestEffectJSONSchemaAgreesWithConstructors(t *testing.T) {
 		"a non-object record must be rejected")
 }
 
-// TestEffectsScopedToMutationOutputs pins "effects" to the mutation output
-// schemas only. effects reports what a write caused (cascaded descendants,
-// preserved boundaries, addressed-evidence auto-closes); a read reconstructs no
-// mutation, so its output schema must not advertise a field it can never emit.
-// The matching cmd-side invariant — `things list --fields effects` is an
-// unknown-field error — is pinned in cmd/things's TestEffectsSelectorScope.
+// TestEffectsScopedToMutationOutputs pins "effects" to the THING mutation
+// output schemas only. effects reports what a write caused (cascaded
+// descendants, preserved boundaries). Two kinds of command must not advertise
+// it: a read, which reconstructs no mutation, and an edge mutation, which
+// causes nothing — linking or unlinking cascades no close now the
+// addressed-evidence auto-close is gone (migration 036). Either way the rule is
+// the same: an output schema may not advertise a field it can never emit.
+// The matching cmd-side invariant — `things list --fields effects` and
+// `things link --fields effects` are both unknown-field errors — is pinned in
+// cmd/things's TestEffectsSelectorScope.
 func TestEffectsScopedToMutationOutputs(t *testing.T) {
 	withEffects := map[string]bool{
 		"new": true, "update": true, "delete": true, // thing mutations
-		"link": true, "unlink": true, // edge mutations
-		"apply": true, // both oneOf branches (thing + edge results)
+		// link/unlink are absent on purpose: an edge mutation has no effects.
 	}
 	for _, c := range schema.Commands() {
 		if c.Output == nil {
 			continue // query commands with no output payload schema
+		}
+		if c.Name == "apply" {
+			continue // a mixed oneOf — asserted per-branch below
 		}
 		assert.Equal(t, withEffects[c.Name], outputAdvertisesEffects(c.Output),
 			"command %q output schema effects-advertisement", c.Name)
 	}
 }
 
+// apply emits both result types, so its output is a oneOf whose branches
+// deliberately disagree: the thing branch advertises effects, the edge branch
+// must not. Asserted per-branch rather than through outputAdvertisesEffects,
+// which answers "do ALL branches carry it" and so can't express a mix.
+func TestApplyOutputAdvertisesEffectsOnTheThingBranchOnly(t *testing.T) {
+	var apply *schema.Command
+	cmds := schema.Commands()
+	for i := range cmds {
+		if cmds[i].Name == "apply" {
+			apply = &cmds[i]
+		}
+	}
+	require.NotNil(t, apply, "apply command must exist")
+
+	branches, ok := apply.Output["oneOf"].([]any)
+	require.True(t, ok, "apply output must be a oneOf")
+	require.Len(t, branches, 2, "expected the thing and edge result branches")
+
+	var withEffects, withoutEffects int
+	for _, b := range branches {
+		if hasEffectsProperty(b.(map[string]any)) {
+			withEffects++
+		} else {
+			withoutEffects++
+		}
+	}
+	assert.Equal(t, 1, withEffects, "exactly the thing branch advertises effects")
+	assert.Equal(t, 1, withoutEffects, "exactly the edge branch does not")
+}
+
 // outputAdvertisesEffects reports whether every object an output schema admits
 // carries an "effects" property — the flat object directly, or every branch of a
-// oneOf (apply). A partial oneOf (some branches with, some without) reads as
-// false, since it would let one op type advertise effects the sibling can't.
+// oneOf. A partial oneOf (some branches with, some without) reads as false; the
+// one schema that is legitimately partial is apply's, which is asserted
+// per-branch above instead.
 func outputAdvertisesEffects(out map[string]any) bool {
 	if branches, ok := out["oneOf"].([]any); ok {
 		for _, b := range branches {
@@ -227,12 +262,10 @@ func TestCreateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
 	badPriority := db.CreateParams{Title: "x", Priority: &twoPriority}
 	assert.Error(t, schema.Validate("new", badPriority), "an out-of-bound priority must be rejected")
 
-	// The declaration requirement (a post-observed status needs a declared goal)
-	// is no longer a schema gate — it counts goal rows in the storage layer — so a
-	// planned payload with no declaration is schema-valid here; its rejection is
-	// exercised in internal/db and tests/testdata.
-	planned := db.CreateParams{Title: "x", Status: db.StatusPlanned}
-	assert.NoError(t, schema.Validate("new", planned), "planned is schema-valid; the goal-count gate lives in storage")
+	// A goalless observed payload is schema-valid: goals are optional at create —
+	// declaring one is what makes the thing actionable, not a status gate.
+	observed := db.CreateParams{Title: "x", Status: db.StatusObserved}
+	assert.NoError(t, schema.Validate("new", observed), "a goalless observed create is schema-valid")
 
 	terminalNoMessage := db.CreateParams{Title: "x", Status: db.StatusDone}
 	assert.Error(t, schema.Validate("new", terminalNoMessage), "done with no message must trip the terminal-message gate")
@@ -255,7 +288,7 @@ func TestUpdateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
 	assert.Error(t, schema.Validate("update", db.UpdateParams{Priority: &badPriority}),
 		"an out-of-bound priority must be rejected")
 
-	status := db.StatusPlanned
+	status := db.StatusObserved
 	assert.NoError(t, schema.Validate("update", db.UpdateParams{Status: &status}),
 		"cross-field gates are checked after the patch is overlaid onto the stored row")
 
@@ -322,9 +355,7 @@ func TestOplineOpTypesJSONSchemaAgreeWithApplyRequiredFields(t *testing.T) {
 	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "hello\tworld"}}), "a control character in title must be rejected")
 	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Subtype: "   "}}), "a whitespace-only subtype must be rejected")
 	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Priority: &newBadPriority}}), "an out-of-bound priority must be rejected")
-	// planned with no declared goal is schema-valid (the goal-count gate is a
-	// storage-layer check now, not a schema gate).
-	assert.True(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Status: db.StatusPlanned}}), "planned is schema-valid through the apply new-op schema too")
+	assert.True(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Status: db.StatusObserved}}), "a goalless observed create is schema-valid through the apply new-op schema too")
 
 	// UpdateOp: op+id required, unlike the standalone command's optional id.
 	assert.True(t, applyValid(t, opline.UpdateOp{Op: "update", UpdateLine: opline.UpdateLine{ID: "x"}}))

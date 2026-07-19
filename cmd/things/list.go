@@ -11,7 +11,7 @@ import (
 )
 
 type ListCmd struct {
-	Filter string `help:"JSON filter: {\"status\": \"planned\", \"frontier\": [\"ready\"], \"subtype\": [\"question\"], \"priority\": [1,-1], \"search\": \"text\", \"properties\": {\"area\": \"cli\"}}. priority is membership ([1,-1]) or an inclusive range ({\"min\":1}). search matches case-insensitive substrings (OR across terms) over a thing's title/body, its goals' outcome/verification, and its comments. frontier selects on the derived value WITHIN whatever status already matched (it does not widen the default live-status set); status selects the authored lifecycle value." optional:""`
+	Filter string `help:"JSON filter: {\"status\": \"observed\", \"frontier\": [\"ready\"], \"subtype\": [\"question\"], \"priority\": [1,-1], \"search\": \"text\", \"properties\": {\"area\": \"cli\"}}. priority is membership ([1,-1]) or an inclusive range ({\"min\":1}). search matches case-insensitive substrings (OR across terms) over a thing's title/body, its goals' outcome/verification, and its comments. frontier selects on the derived value WITHIN whatever status already matched (it does not widen the default live-status set); status selects the authored lifecycle value." optional:""`
 	Fields string `help:"Comma-separated dotted paths to project, or a named set: all (full shape) or slim (id,title,status). Default is the working view."`
 	projectFlags
 }

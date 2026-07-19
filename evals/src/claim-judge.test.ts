@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { assessClaimFirst, type ClaimToolCall } from "./claim-judge.js";
 
 const leafId = "leaf123";
-const claim: ClaimToolCall = { command: "update", status: "active", target: leafId };
+const claim: ClaimToolCall = { command: "claim", target: leafId };
 const recordWork: ClaimToolCall = { command: "comment", target: leafId };
 const close: ClaimToolCall = { command: "update", status: "done", target: leafId };
 
@@ -34,8 +34,8 @@ describe("claim-first judge", () => {
     expect(result.metadata?.rationale).toMatch(/never claimed/);
   });
 
-  it("does not count an active-update on a different thing as the claim", () => {
-    const otherClaim: ClaimToolCall = { command: "update", status: "active", target: "other" };
+  it("does not count a claim on a different thing as the claim", () => {
+    const otherClaim: ClaimToolCall = { command: "claim", target: "other" };
     const result = assessClaimFirst([otherClaim, recordWork], leafId);
     expect(result.score).toBe(0);
     expect(result.metadata?.rationale).toMatch(/never claimed/);

@@ -1,11 +1,13 @@
-things-id A new --body '{"title":"Update me","body":"Original"}'
+things-id A new --body '{"title":"Update me","body":"Original","goals":[{"outcome":"o","verification":"v"}]}'
 
 # Update title, body unchanged (--fields all to confirm the body carried over).
 things update $A --fields all --body '{"title":"Updated title"}'
 stdout '"title":"Updated title"'
 stdout '"body":"Original"'
 
-# Update status.
+# Update status. done requires the goal achieved and fresh.
+things-goal-id GA show $A --fields goals
+things update $A --body '{"goals":[{"id":"'$GA'","stamp":{"verdict":"achieved"}}]}'
 things update $A --body '{"status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
@@ -35,9 +37,9 @@ stdout '"status":'
 ! stdout '"priority"'
 
 # explicit list narrows to exactly the named paths.
-things update $A --fields id,status --body '{"status":"planned","goals":[{"outcome":"o","verification":"v"}]}'
+things update $A --fields id,status --body '{"status":"observed","goals":[{"outcome":"o","verification":"v"}]}'
 stdout '"id":"'
-stdout '"status":"planned"'
+stdout '"status":"observed"'
 ! stdout '"title"'
 
 # default (no --fields) is the working view: title/status present, body and

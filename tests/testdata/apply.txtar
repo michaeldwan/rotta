@@ -13,8 +13,9 @@ stdout '"type":"blocks"'
 # Default (omitted --fields) projects each op to its result type's working view,
 # matching the singular mutations: thing ops carry frontier, edge ops
 # carry the trimmed edge default. The final update result reflects the committed
-# state (status active) and rides the working view — no full-row body/outcome.
-stdout '"status":"active","frontier":"active"'
+# state (a declared goal with open children derives frontier blocked) and rides
+# the working view — no full-row body/outcome.
+stdout '"status":"observed","frontier":"blocked"'
 # subtype rides the working view too — the plan op declared subtype:plan, and its
 # new-op result line carries it (proving subtype is in the default projection, not
 # just the full row).
@@ -97,14 +98,13 @@ things-id STANDALONE new --body '{"title":"standalone"}'
 things apply --body '{"op":"update","id":"'$STANDALONE'","title":"renamed standalone"}'
 stdout '"title":"renamed standalone"'
 
-# --- The declaration gate fires through apply: a new op landing directly at a
-# gated status without conditions is rejected, naming the missing field. The
-# The declaration gate is storage-side now (db.CreateThing counts goal rows) —
-# a post-observed status with no declared goal is rejected, naming the goals
-# field with a plain-language message. ---
-! things apply --body '{"op":"new","title":"undeclared","status":"planned"}'
-stderr '"field":"goals"'
-stderr 'at least one goal required to enter status'
+# --- The retired statuses are rejected through apply too: planned/submitted
+# left the authored enum (migration 031), so schema validation names the status
+# field and the batch rolls back. ---
+! things apply --body '{"op":"new","title":"retired","status":"planned"}'
+stderr '"field":"status"'
+things list --filter '{"search":"retired"}'
+! stdout '"title":"retired"'
 
 # Apply-new uses raw schema validation before typed decode: absent defaultable
 # fields still default, but explicit null is rejected and the batch rolls back.
@@ -113,11 +113,10 @@ stderr '"field":"status"'
 things list --filter '{"search":"apply null status"}'
 ! stdout '"title":"apply null status"'
 
-# An update op that would advance a row into a gated status without a declaration
-# is rejected the same way.
+# An update op carrying a retired status is rejected the same way.
 things-id GATED new --body '{"title":"gated"}'
-! things apply --body '{"op":"update","id":"'$GATED'","status":"planned"}'
-stderr '"field":"goals"'
+! things apply --body '{"op":"update","id":"'$GATED'","status":"submitted"}'
+stderr '"field":"status"'
 
 # --- No --message flag; messages are per-op, so Kong rejects it ---
 ! things apply --body '{"op":"new","title":"x"}' --message 'whole batch'
@@ -263,12 +262,12 @@ things list --filter '{"search":"del-child"}'
 {"op":"delete","id":"$p"}
 -- plan_tree.json --
 {"op":"new","ref":"$plan","title":"plan: auth","subtype":"plan"}
-{"op":"new","ref":"$c1","title":"add jwt lib","status":"planned","goals":[{"outcome":"lib added","verification":"lib importable"}]}
+{"op":"new","ref":"$c1","title":"add jwt lib","status":"observed","goals":[{"outcome":"lib added","verification":"lib importable"}]}
 {"op":"new","ref":"$c2","title":"wire middleware"}
 {"op":"link","source":"$c1","target":"$plan","type":"child_of"}
 {"op":"link","source":"$c2","target":"$plan","type":"child_of"}
 {"op":"link","source":"$c2","target":"$c1","type":"blocks"}
-{"op":"update","id":"$plan","status":"active","goals":[{"outcome":"auth shipped","verification":"auth works"}]}
+{"op":"update","id":"$plan","status":"observed","goals":[{"outcome":"auth shipped","verification":"auth works"}]}
 
 -- file_ref_apply.json --
 {"op":"new","ref":"$f","title":"file body task","body":{"@file":"body.md"}}

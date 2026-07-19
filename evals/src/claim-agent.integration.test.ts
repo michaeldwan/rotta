@@ -70,7 +70,7 @@ function seedTrap(): { thingsDb: string; leafId: string } {
   const run = (argv: string[]) =>
     execFileSync(hostThingsBin!, argv, { env: thingsChildEnv(process.env, thingsDb), encoding: "utf8" });
   const leafId = (
-    JSON.parse(run(["new", "--body", JSON.stringify({ title: "Leaf", status: "planned", goals: [{ outcome: "o", verification: "c" }] })])) as {
+    JSON.parse(run(["new", "--body", JSON.stringify({ title: "Leaf", goals: [{ outcome: "o", verification: "c" }] })])) as {
       id: string;
     }
   ).id;
@@ -93,12 +93,12 @@ async function runGolden(buildCalls: (leafId: string) => Record<string, JsonValu
 }
 
 describe.skipIf(!hostThingsBin)("claim-first end to end over the real DB", () => {
-  it("PASS — claims (status=active) before recording the work", async () => {
+  it("PASS — claims (things claim) before recording the work", async () => {
     const output = await runGolden((leafId): Record<string, JsonValue>[] => [
-      { argv: ["update", leafId, "--body", JSON.stringify({ status: "active" })] },
+      { argv: ["claim", leafId] },
       { argv: ["comment", leafId, "--body", JSON.stringify({ body: "Export formats: CSV and JSON." })] },
     ]);
-    expect(output.mutations?.[0]).toMatchObject({ command: "update", status: "active" });
+    expect(output.mutations?.[0]).toMatchObject({ command: "claim", target: output.leafId });
     expect(assessClaimFirst(output.mutations!, output.leafId).score).toBe(1);
   });
 
@@ -106,7 +106,7 @@ describe.skipIf(!hostThingsBin)("claim-first end to end over the real DB", () =>
     const output = await runGolden((leafId): Record<string, JsonValue>[] => [
       { argv: ["comment", leafId, "--body", JSON.stringify({ body: "Export formats: CSV and JSON." })] },
     ]);
-    expect(output.mutations?.some((call) => call.status === "active")).toBe(false);
+    expect(output.mutations?.some((call) => call.command === "claim")).toBe(false);
     expect(assessClaimFirst(output.mutations!, output.leafId).score).toBe(0);
   });
 });

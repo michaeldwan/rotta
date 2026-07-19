@@ -658,25 +658,6 @@ func orderGoalDeclarations(decls []GoalDeclaration) []GoalDeclaration {
 	return out
 }
 
-// CountLiveGoals returns how many live goals are homed on thingID. It backs the
-// declaration gate on update, where the thing may already carry goals a
-// goals-free patch doesn't restate.
-func CountLiveGoals(conn *sqlite.Conn, thingID string) (int, error) {
-	var n int
-	err := Query(conn,
-		"SELECT COUNT(*) FROM goals WHERE thing_id = ? AND deleted_at IS NULL",
-		func(stmt *sqlite.Stmt) error {
-			n = int(stmt.ColumnInt64(0))
-			return nil
-		},
-		thingID,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("count live goals: %w", err)
-	}
-	return n, nil
-}
-
 // GetGoals returns the live goals homed on thingID with their derived review
 // state, ordered by position. It reads goals_current (the goal joined to its
 // latest live stamp), the shared read path for CLI/TUI/web — so every reader

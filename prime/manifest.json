@@ -9,7 +9,7 @@
     {
       "name": "triage",
       "topic": "triage",
-      "description": "Garden the `things` backlog — survey what's open, blocked, stale, or unaddressed across a project and tidy the pile so the next session can find the frontier. Use when the user says 'triage the backlog', 'what's the state of everything', 'go through the pile', 'what's blocked', or 'clean up the things'.",
+      "description": "Garden the `things` backlog — survey what's open, blocked, stale, or unplanned across a project and tidy the pile so the next session can find the frontier. Use when the user says 'triage the backlog', 'what's the state of everything', 'go through the pile', 'what's blocked', or 'clean up the things'.",
       "harnesses": ["claude-code", "opencode", "pi", "codex"]
     },
     {
@@ -21,7 +21,7 @@
     {
       "name": "execute",
       "topic": "executing",
-      "description": "Drive one or more things plans/tasks to done autonomously — for each leaf (in dependency order via `things ready`) spawn a worker that implements → simplifies → code review, then a fresh-eyes agent that accepts → close → commit. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or leaves) as arguments.",
+      "description": "Drive one or more things plans/tasks to done autonomously — for each leaf (in dependency order via `things ready`) spawn a worker that implements → simplifies → code review, then fresh eyes that accept; the orchestrator closes each verified leaf and commits, halting once at the given target's own reviewable for your sign-off. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or leaves) as arguments.",
       "harnesses": ["claude-code", "opencode", "pi", "codex"]
     }
   ]

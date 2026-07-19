@@ -20,8 +20,8 @@ func connForTest(t *testing.T) (*DB, *sqlite.Conn) {
 }
 
 // stampFirstGoalApproved stamps thing's one goal approved and re-fetches, the
-// shared shape every "make this planned thing ready" test fixture needs since
-// the ready gate requires a live goal be reviewed, not just declared.
+// shared shape every "make this thing ready" test fixture needs since the
+// ready gate requires a live goal be reviewed, not just declared.
 func stampFirstGoalApproved(t *testing.T, conn *sqlite.Conn, thing Thing) Thing {
 	t.Helper()
 	require.Len(t, thing.Goals, 1, "stampFirstGoalApproved(%s): expected exactly one goal", thing.Title)

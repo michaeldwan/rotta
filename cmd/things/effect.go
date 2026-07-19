@@ -8,12 +8,12 @@ import (
 
 // opResult is the uniform value every op resolver returns: the primary record
 // (a db.Thing for new/update/delete, a db.Edge for link/unlink) plus its flat
-// effects list. It is the write engine's return type — apply's batch loop and
+// effects list, which only the thing mutations populate. It is the write engine's return type — apply's batch loop and
 // the singular commands consume it identically through emitOpResult, so no
 // transport re-derives the project→emit step. The effects list itself
-// (db.Effect, db.EffectsFromClosure, db.EffectsFromResolutions) lives in
-// internal/db so internal/web's status-write handler can build the same
-// effects list without importing this package.
+// (db.Effect, db.EffectsFromClosure) lives in internal/db so internal/web's
+// status-write handler can build the same effects list without importing this
+// package.
 type opResult struct {
 	record  any
 	effects []db.Effect

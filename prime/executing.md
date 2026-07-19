@@ -1,20 +1,22 @@
-EXECUTING — drive work to its next human review point
+EXECUTING — drive a target's whole closure to done, halt only at the target itself
 
 You are handed one or more `things` ids (each a plan or a leaf) and told to drive
 them as far as an autonomous run can. You are the ORCHESTRATOR: for each leaf,
 claim it, hand the engineering to a worker, then hand the goal walk to FRESH EYES.
-You do not implement leaves in your own context. The run stops at `reviewable`,
-stamped goals in hand — it never closes a thing to `done` on its own; that
-transition is a human call. A plan with children therefore
-has two human review points: land each reviewable child, then land the now-reviewable
-plan.
+You do not implement leaves in your own context. Everything INSIDE a target's
+closure — every leaf, every blocker, every nested sub-plan — auto-lands: once fresh
+eyes stamp its goals achieved, you close it to `done` and commit. The fresh-eyes
+stamp IS the acceptance; closing that verified work is the orchestrator's job, not a
+step you hand back to the user. The run halts exactly once per target, at the
+target's OWN `reviewable` — landing the given target is the human's single review
+point, and the one close the orchestrator never makes on its own.
 
 The per-leaf engineering — what one worker does to take a claimed leaf to a
 review-clean implementation — lives in `things prime working`. The worker loads it
 and follows it; this topic does not restate that loop. The worker runs working.md's
-engineering through self-review and stops there: the fresh-eyes verify and the halt
-at reviewable are the orchestrator's, not the worker's (step 3 ACCEPT and step 4
-COMMIT below). What lives here is the orchestration around the worker: resolving the
+engineering through self-review and stops there: the fresh-eyes verify and the leaf
+close are the orchestrator's, not the worker's (step 3 ACCEPT and step 4 CLOSE
+below). What lives here is the orchestration around the worker: resolving the
 target, choosing isolation, the fan-out, the fresh-eyes ACCEPT split, the caps, the
 staged plan review, and worktree/commit/merge.
 
@@ -59,12 +61,13 @@ it behind a blocker — but if it's blocked, say so and confirm before overridin
 
 **Multiple targets, each reaches reviewable on its own terms.** With several target
 ids, resolve one combined frontier via `things ready <id>...`, but each target keeps
-its own rule: a plan target passes the closure pause check before Finish, an
-independent leaf target is its own lone-leaf closure. Never synthesize a parent spanning the
-targets — there is no single halt across unrelated targets. The drive loop below
-repeats over the combined frontier until `things ready <id>...` returns no leaves
-across ALL targets. An empty frontier is not completion proof: run the closure pause
-check before Finish. Finish runs once per plan-target, not once globally.
+its own rule: a plan target is Finished — its own goals verified, then left at
+`reviewable` — once its interior lands; an independent leaf target reaches `reviewable`
+as its own lone-leaf closure. Never synthesize a parent spanning the targets — there is
+no single halt across unrelated targets. The drive loop below repeats over the combined
+frontier until `things ready <id>...` returns no leaves across ALL targets — at which
+point every target reads `reviewable` (the run is complete) or the run is stuck (surface
+it). Finish runs once per plan-target, not once globally.
 
 ## Drive loop
 
@@ -73,14 +76,39 @@ Repeat until `things ready <id>...` returns no leaves:
 1. **Pick and claim the top ready leaf.** Take the top frontier leaf (don't pre-order
    them yourself — `ready` honors the `blocks` edges, so a blocked leaf stays hidden
    until its blocker closes; refer to leaves by id and title, never by an invented
-   ordinal). Claim it immediately: `things update <id> --body '{"status":"active"}'` —
-   a durable status=active transition that stamps your actor/session/time as
-   provenance, the mutex against another session re-picking it.
+   ordinal). Claim it immediately: `things claim <id>` — the leaf carries the `claimed`
+   signal and drops out of `ready`, so a concurrent picker reading the same store won't
+   re-grab it. A claim is local runtime state: it stamps session + time in the claims
+   table and never touches the leaf's own row, so claiming is not an edit.
 
    The claim is the orchestrator's — a worker's own PICKUP claim per `things prime
-   working` is then an idempotent no-op.
+   working` is then an idempotent no-op. That no-op is what same-session reclaim
+   buys: re-claiming a leaf your session already holds succeeds, so the worker
+   never has to know whether the orchestrator got there first.
 
-2. **IMPLEMENT** — spawn a worker subagent, given the leaf id only, on the **standard**
+   **The claim can be refused.** Only one session holds a leaf at a time, so
+   `things claim` is a gate, not a formality — never treat it as one and start
+   working on a leaf whose claim errored. Two refusals:
+
+   - `claim_held` — another session got there first. `detail.holder` names it.
+     Discard the pick, rerun `things ready <id>...`, and take the next leaf; the
+     held leaf is gone from `ready` already. Do NOT `things release` it to take it
+     for yourself: release is unrestricted, so that silently evicts an agent who
+     is mid-implementation.
+   - a terminal leaf — done or canceled, so there is nothing left to work.
+     Something closed it since your `ready` read. Rerun `ready`.
+
+   Both stream as a JSONL error object on stdout, positionally aligned with the
+   arguments, and exit non-zero. In a multi-id claim, read per line: the other
+   claims still landed.
+
+2. **IMPLEMENT** — first, is the thing you picked a plan (does it have child_of
+   children)? A plan surfaces in `ready` only once all its children are terminal, so
+   its work already shipped as those children — there's nothing to build. Skip straight
+   to step 3 ACCEPT to walk its OWN goals, then close it in step 4 like any other
+   interior member; a given target-plan is the one exception — it halts at Finish
+   instead of closing. Otherwise it's a leaf: spawn a worker subagent, given the leaf
+   id only, on the **standard**
    tier by default. Read the leaf spec before spawning; elevate that one leaf to **deep**
    by your own judgment when it's genuinely hard — a per-run call, not a schema tag,
    nothing in the leaf's fields marks it. The worker reads the spec
@@ -111,67 +139,69 @@ Repeat until `things ready <id>...` returns no leaves:
    On any unmet goal, hand the evidence back to step 2. Cap at 2 accept↔implement
    cycles, then surface the leaf to the user.
 
-4. **COMMIT — halt at reviewable.** Once every goal on the leaf is stamped
-   `achieved`, release the claim: `things update <id> --body '{"status":"planned"}'`.
-   `reviewable` only derives for a `planned` thing — the leaf sat at `active` since
-   step 1's claim, and an active thing's frontier mirrors `active` regardless of goal
-   state, so this un-claim is what lets `reviewable` derive. It is not a close: it's
-   the same kind of durable status transition as the step-1 claim, just releasing it
-   rather than taking it. Commit the diff, with the leaf id in the message subject and
-   the stamp walk in the body. In a multi-leaf fan-out this is the per-leaf checkpoint
-   commit.
+4. **CLOSE and COMMIT.** Once every goal on the member is stamped `achieved` (a leaf, or
+   an interior sub-plan routed here by step 2), close it:
+   `things update <id> --body '{"status":"done","message":"<what the fresh-eyes walk accepted>"}'`.
+   The achieved stamps make the close legal (`done` is rejected unless every goal is
+   achieved and fresh) and the fresh-eyes walk from step 3 is the acceptance behind it
+   — inside a target's closure the orchestrator closes verified work, it does not hand
+   a reviewable leaf back to the user. Closing clears the leaf's claim on its own, so
+   there's no separate `things release`. Then commit the diff, with the leaf id in the
+   message subject and the stamp walk in the body. In a multi-leaf fan-out this is the
+   per-leaf checkpoint commit.
 
-   Do not transition `status` to `done`. The run's job ends at reviewable — closing
-   is a human call the orchestrator does not make on its own. A reviewable leaf also
-   already falls off `things ready`, so the drive loop below moves on to the next
-   leaf without any close step.
+   The one thing you do NOT close this way is a given TARGET, and this step-4 close is
+   the only place that distinction bites. A target is picked by the loop like anything
+   else — a leaf target once you've implemented it, a target plan once its last child
+   lands and it flips from `blocked` to `ready` (step 2 sent that picked plan straight to
+   ACCEPT). But here you do not close it: with its own goals stamped `achieved` it reads
+   `reviewable`, and landing it `done` is the human's call — the run's one halt per
+   target. Verifying a target plan's own goals is Finish, below. A closed non-target
+   member falls off `things ready`, so the drive loop moves on.
 
 Re-query `ready` and continue.
 
-## Empty frontier — pause or finish
+## Empty frontier — complete or stuck
 
-When `ready <id>...` returns no leaves, inspect each target's completion closure
-before doing anything else. The empty result means only that no work is pickable. It
-does **not** mean the closure finished: a `planned`/`reviewable` leaf is nonterminal,
-and can still block its successor or parent.
+The loop halts on its own the moment it reaches a given target: step 4 leaves the
+target at `reviewable` instead of closing it, and that halt is the end of the run for
+that target. So when `ready <id>...` returns no leaves, the run has either finished or
+jammed — check each target's frontier (`things show <id> --fields all`) to tell which.
+First, one resume check: if any NON-target member reads `reviewable` — an interrupted
+earlier run verified it but never closed it — close it now (its goals are already
+stamped) and re-query `ready`. A clean run never leaves one there; a resumed one can.
 
-For a plan target, start with `things tree <plan-id> --fields all`. For every
-nonterminal descendant, follow its incoming `blocks` sources with `things show
-<id> --fields all`; include those predecessors and their child_of descendants. Keep
-walking until every non-target closure member is accounted for. For a leaf target,
-start with `things show <leaf-id> --fields all` and follow its blockers the same way.
-
-- **Any non-target closure member is `reviewable`: stop. Do NOT run Finish or stamp
-  the plan. Report the exact reviewable ids and why they still gate the target. A
-  human reviews and lands each one, for example:
-
-  ```bash
-  things update <leaf-id> --body '{"status":"done","message":"<what the review accepted>"}'
-  ```
-
-  Then stop this run. The user resumes with the original target ids; `things ready
-  <id>...` derives the newly unblocked leaf and the drive loop continues.
-- **Any other non-target closure member is nonterminal:** the target is still open,
-  not ready for Finish. Report its blocker and stop or keep driving when it becomes
-  ready. Never treat an empty frontier as permission to verify the plan.
-- **Every non-target closure member is terminal:** only now is the closure complete.
-  Continue to Finish below.
+- **Every target reads `reviewable`** (and every other closure member is terminal): the
+  run is complete. The loop verified each target's own goals and left it at `reviewable`
+  for the human; nothing is left to auto-land. Report the run and hand the targets over
+  (Merge, below).
+- **A target is still nonterminal with nothing pickable:** the run is stuck — a closure
+  member could not auto-land and the target is blocked behind it. Find it: for a plan
+  target start with `things tree <plan-id> --fields all`, for a leaf target `things show
+  <leaf-id> --fields all`; for every nonterminal member follow its incoming `blocks`
+  sources (`things show <id> --fields all`) and their child_of descendants until every
+  member is accounted for. The stuck member is a goal that's human-checkable (approval,
+  taste, a user-facing call), or one still `unmet` after the step-3 accept↔implement
+  cap. Stop and surface it: report the exact ids and what blocks each, with a
+  recommendation. This is the run raising a decision it can't make, not the normal halt.
+  The user resolves it and resumes with the original target ids; `things ready <id>...`
+  re-derives the now-unblocked work and the loop continues.
 
 ## Finish
 
-After the closure check passes, verify each plan-target that was among the given ids
-— this runs once per plan-target, not once globally, and an independent leaf target
-has no separate Finish (its lone-leaf closure in the drive loop already stamped it
-reviewable). For each plan-target, verify the plan's own goals (`things show
-<plan-id> --fields all`). This is a real walk, not a formality: the route morphed leaf
-by leaf, so all-green children don't prove the plan met its outcome — the decomposition
-can drift until every child is done and the plan still misses what it was for. Walk the
-plan's goals against what actually shipped. Use fresh eyes if available (**standard**
-tier, same as step 3), self-review fallback if not. Report per-goal, and stamp each
-`achieved` or `unmet` exactly as step 3 does.
+Finish is what the loop does when the thing it picked is a given plan-target: step 2
+sent it here the moment its last child landed and it flipped to `ready`. Verify the
+plan's own goals (`things show <plan-id> --fields all`) — this runs once per plan-target,
+not once globally. It's a real walk, not a formality: the route morphed leaf by leaf, so
+all-green children don't prove the plan met its outcome — the decomposition can drift
+until every child is done and the plan still misses what it was for. Walk the plan's
+goals against what actually shipped. Use fresh eyes if available (**standard** tier, same
+as step 3), self-review fallback if not. Report per-goal, and stamp each `achieved` or
+`unmet` exactly as step 3 does. An independent leaf target has no separate Finish — step
+3 already walked its own goals in the loop; step 4 just left it at `reviewable`.
 
-Once every goal on the plan is stamped achieved, the plan derives `reviewable`:
-the closure check already established that every child is terminal. That is the
+Once every goal on the plan is stamped achieved, the plan derives `reviewable`: its
+children all landed in the loop, and now its own goals are achieved too. That is the
 plan's human review point; the human can land the plan or send it back. The
 autonomous run stops before that human decision.
 

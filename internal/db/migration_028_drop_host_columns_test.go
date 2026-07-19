@@ -55,10 +55,8 @@ func TestMigration028DropsHostWithoutChangingRows(t *testing.T) {
 
 	database, err := openWithSchema(path, schemaThrough(t, migration028))
 	require.NoError(t, err)
-	defer database.Close()
 	conn, err = database.Conn(ctx)
 	require.NoError(t, err)
-	defer database.Put(conn)
 
 	after := migration028DataSnapshot(t, conn)
 	assert.Equal(t, before, after, "migration must preserve every non-host value, including tombstones")
@@ -74,6 +72,21 @@ func TestMigration028DropsHostWithoutChangingRows(t *testing.T) {
 	assert.Equal(t, int64(2), scanInt(t, conn, `SELECT COUNT(*) FROM things`))
 	assert.Equal(t, int64(2), scanInt(t, conn, `SELECT COUNT(*) FROM goals`))
 	assert.Equal(t, int64(2), scanInt(t, conn, `SELECT COUNT(*) FROM stamps`))
+	database.Put(conn)
+	require.NoError(t, database.Close())
+
+	// Reopen at the full current schema for the GetThing-based assertions below:
+	// it reads the things_frontier view and the claims table (added in 030), so
+	// it needs the full chain applied, the way migration022's test does for the
+	// same reason. This is a fresh Open, not a schemaThrough snapshot, since the
+	// snapshot-equality assertion above only holds one migration hop past the
+	// seed — status='planned' collapses to 'observed' once 031 runs too.
+	full, err := Open(path)
+	require.NoError(t, err, "apply the rest of the migration chain")
+	defer full.Close()
+	conn, err = full.Conn(ctx)
+	require.NoError(t, err)
+	defer full.Put(conn)
 
 	thing, err := GetThing(conn, "thing-live")
 	require.NoError(t, err)

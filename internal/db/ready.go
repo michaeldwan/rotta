@@ -52,18 +52,22 @@ type ListReadyParams struct {
 // pickable right now.
 //
 // A thing is returned iff its own `frontier` field is `ready` — i.e. it is
-// actionable (status planned), has every declared goal reviewed (≥1 live
-// goal, none unapproved or stale — a reviewer must stamp a plan's goals
+// actionable (live, with ≥1 live goal), has every declared goal reviewed
+// (none unapproved or stale — a reviewer must stamp a plan's goals
 // approved before it reaches the frontier), and is held open by nothing:
-//   - no not-done `blocks` predecessor (transitive), AND
-//   - no open `child_of` child that carries an approved (or achieved) goal —
-//     committed work. A non-terminal child with no approved goal (raw
-//     evidence) never blocks; unfinished committed decomposition is not
-//     pickable, AND
-//   - no open `addresses` addresser — other work is already tackling it, so
-//     picking it up invites duplicate work, AND
-//   - it is not reviewable (own goals all achieved & fresh — a human lands
-//     those, they aren't work to pick up).
+//   - no not-done `blocks` predecessor (transitive), and no not-done `blocks`
+//     predecessor on a live `child_of` ancestor — a blocked plan gates its
+//     whole subtree (ancestor_blockers, migration 037), AND
+//   - no open direct `child_of` child, of any kind — a parent with unfinished
+//     decomposition under it is not pickable, and it can't be landed either:
+//     the done gate (AnalyzeChildClosure) rejects it. Goalless children count
+//     too (migration 035), which is what keeps the two rules from disagreeing,
+//     AND
+//   - it is not reviewable (own goals all achieved & fresh — those are
+//     awaiting a landing decision, not work to pick up), AND
+//   - no live claim (`things claim`) — someone is already working it. claimed
+//     is a signal (Thing.Claimed), not a frontier value, so ready.go excludes
+//     it directly rather than reading it off `frontier`.
 //
 // There is no ancestor roll-up. A plan with three ready children surfaces the
 // three children, not the plan: the plan has open children, so it is not
@@ -71,9 +75,9 @@ type ListReadyParams struct {
 // point it has no open child. This is the inverse of the old roots-collapsing
 // model, which surfaced the plan and hid the children.
 //
-// Comments and answered questions, both at status=done, never appear
-// because done is not actionable. Unanswered questions appear once planned
-// (they carry the "answer recorded" outcome).
+// Comments never appear (they aren't things rows). Done work never appears
+// because done is not actionable — this holds uniformly across every subtype,
+// since subtype carries no behavior of its own.
 //
 // `Targets`, when non-empty, restricts the result to the completion closure of
 // the named target roots — the actionable frontier needed to complete them.
@@ -153,9 +157,8 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		//     anything open, so its own prerequisites are irrelevant. This is why a
 		//     target whose only blocker is done comes back ready, not blocked.
 		//
-		// Edges walked are child_of and blocks only; contributes_to (the
-		// non-transitive milestone rollup) is deliberately excluded. Multiple
-		// targets yield the union of their closures (UNION dedups shared members).
+		// Edges walked are child_of and blocks only. Multiple targets yield the
+		// union of their closures (UNION dedups shared members).
 		seedClause, seedArgs := inClause("id", p.Targets)
 		scopeCTE = `
 		  closure(id, status) AS (
@@ -207,21 +210,28 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	q := `
 		WITH RECURSIVE` + blockersCTE + scopeCTE + blockedCTE + `,
 		  -- Individually pickable things: the per-thing frontier value (the
-		  -- things_frontier view, migration 024) reads 'ready', held open by no
-		  -- blocker. The view already encodes actionable + goals reviewed + not
-		  -- blocked-by-a-direct-edge + no open committed child + no open addresser
-		  -- + not reviewable, so this only adds ready.go's own membership layer:
-		  -- exclude anything blocked_things holds. blocked_things is the transitive
-		  -- blocks walk in global mode and the closure-local check in targeted mode;
-		  -- it is a superset of the view's direct-blocker exclusion, so ANDing it in
-		  -- reproduces the pre-view predicate exactly, including the known
-		  -- direct-vs-transitive asymmetry (a thing blocked only through a done node
-		  -- reads frontier 'ready' but is excluded here in global mode).
+		  -- things_frontier view, migration 037) reads 'ready', held open by no
+		  -- blocker, and held by no live claim. The view already encodes
+		  -- actionable + goals reviewed + not blocked-by-a-direct-edge + not
+		  -- gated by an ancestor's blocker (ancestor_blockers — so a blocked
+		  -- plan's subtree is out in both global and targeted mode) + no open
+		  -- direct child + not reviewable, so this only
+		  -- adds ready.go's own membership layer: exclude anything blocked_things
+		  -- holds, and exclude anything with a live claim. blocked_things is the
+		  -- transitive blocks walk in global mode and the closure-local check in
+		  -- targeted mode; it is a superset of the view's direct-blocker
+		  -- exclusion, so ANDing it in reproduces the pre-view predicate exactly,
+		  -- including the known direct-vs-transitive asymmetry (a thing blocked
+		  -- only through a done node reads frontier 'ready' but is excluded here
+		  -- in global mode). The claim exclusion replaces the old claimed_flag
+		  -- CASE branch (migration 032): claimed no longer changes the frontier
+		  -- value itself, so ready.go filters it out directly here instead.
 		  ready_things(id) AS (
 		    SELECT tf.id FROM things_frontier tf
 		    JOIN things_live t ON t.id = tf.id
 		    WHERE tf.frontier = 'ready'
-		      AND tf.id NOT IN (SELECT id FROM blocked_things)` + projectPred + `
+		      AND tf.id NOT IN (SELECT id FROM blocked_things)
+		      AND NOT EXISTS (SELECT 1 FROM claims_live cl WHERE cl.thing_id = tf.id)` + projectPred + `
 		  ),
 		  -- ready_things IS the candidate set: every member is individually
 		  -- pickable (actionable, goals approved, no open blocker, no open child, not

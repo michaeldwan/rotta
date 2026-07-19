@@ -44,7 +44,7 @@ func TestHeaderShowsKeyHintsFromKeymap(t *testing.T) {
 
 func TestHeaderFilterStateFlipsWithShowAll(t *testing.T) {
 	def := stripANSI(renderHeader("proj", false))
-	assert.Contains(t, def, "showing: active+planned")
+	assert.Contains(t, def, "showing: live")
 	assert.Contains(t, def, "hidden: done/canceled")
 
 	all := stripANSI(renderHeader("proj", true))

@@ -42,18 +42,12 @@ type ChildClosure struct {
 }
 
 // ClosureOutcome is the operation metadata an update's cascades produce: the
-// child_of cancel cascade's canceled descendants and preserved boundary
-// descendants, plus the addressed-evidence auto-close's resolved evidence. All
-// are empty for an update that triggers no cascade. It is operation metadata
-// surfaced in the command's output, never stored thing state.
+// child_of cancel cascade's canceled descendants and its preserved boundary
+// descendants. Both are empty for an update that triggers no cascade. It is
+// operation metadata surfaced in the command's output, never stored thing state.
 type ClosureOutcome struct {
 	CascadedDescendants          []ClosureDescendant
 	PreservedBoundaryDescendants []ClosureDescendant
-	// Cascaded is the evidence auto-closed because this update landed an addresser
-	// done, completing the evidence's closure. Set only by UpdateThing (and by
-	// CreateEdge, which returns the same slice directly); DeleteThing shares this
-	// struct but never populates it. See resolveAddressedEvidence.
-	Cascaded []CascadedResolution
 }
 
 // openDescendantRefs converts open descendants into the slim refs an

@@ -43,7 +43,7 @@ func TestMutationOutputsValidateAgainstPublishedSchemas(t *testing.T) {
 	require.NoError(t, err)
 	child, err := db.CreateThing(conn, db.CreateParams{Title: "child"})
 	require.NoError(t, err)
-	_, _, err = db.CreateEdge(conn, child.ID, parent.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
+	_, err = db.CreateEdge(conn, child.ID, parent.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
 	require.NoError(t, err)
 	deleteRes, err := a.applyDelete(applyDeleteOp{DeleteLine: deleteLine{ID: parent.ID}})
 	require.NoError(t, err)

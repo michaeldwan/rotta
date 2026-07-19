@@ -10,15 +10,12 @@ import (
 
 func mkPlan(t *testing.T, conn *sqlite.Conn, title, body string) Thing {
 	t.Helper()
-	// Planned + outcome, goal stamped approved: an actionable container that
-	// collapses its ready children beneath it (the ancestor branch in ListReady
-	// requires status planned|active). Tests wanting a non-actionable container
-	// create an observed plan directly.
+	// A declared goal stamped approved: an actionable container. Tests wanting
+	// a non-actionable container create a goalless observed thing directly.
 	thing, err := CreateThing(conn, CreateParams{
-		Title:  title,
-		Body:   NewProseLiteral(body),
-		Status: "planned",
-		Goals:  []GoalDeclaration{{Outcome: title + " outcome", Verification: title + " conditions"}},
+		Title: title,
+		Body:  NewProseLiteral(body),
+		Goals: []GoalDeclaration{{Outcome: title + " outcome", Verification: title + " conditions"}},
 	})
 	require.NoError(t, err, "create plan")
 	return stampFirstGoalApproved(t, conn, thing)
@@ -26,7 +23,7 @@ func mkPlan(t *testing.T, conn *sqlite.Conn, title, body string) Thing {
 
 func link(t *testing.T, conn *sqlite.Conn, source, target string, edgeType EdgeType) {
 	t.Helper()
-	_, _, err := CreateEdge(conn, source, target, CreateEdgeParams{Type: edgeType})
+	_, err := CreateEdge(conn, source, target, CreateEdgeParams{Type: edgeType})
 	require.NoError(t, err, "link %s -%s-> %s", source, edgeType, target)
 }
 

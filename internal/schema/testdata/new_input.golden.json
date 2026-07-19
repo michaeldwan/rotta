@@ -54,7 +54,7 @@
       ]
     },
     "goals": {
-      "description": "Goals declared on this thing (outcome fused to verification, 1:1). A thing entering a declaration-requiring status (planned/active/submitted) needs at least one. Each entry authors a fresh goal — id/stamp/remove are merge-only and rejected here. Goals land in payload order unless position is set.",
+      "description": "Goals declared on this thing (outcome fused to verification, 1:1). Declaring one is what makes the thing actionable work — a goalless thing is bare evidence and never reaches the ready frontier. Each entry authors a fresh goal — id/stamp/remove are merge-only and rejected here. Goals land in payload order unless position is set.",
       "items": {
         "additionalProperties": false,
         "else": {
@@ -159,9 +159,6 @@
     "status": {
       "enum": [
         "observed",
-        "planned",
-        "active",
-        "submitted",
         "done",
         "canceled"
       ],

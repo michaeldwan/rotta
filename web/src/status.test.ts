@@ -11,8 +11,7 @@ describe("isTerminal", () => {
   });
 
   it("is false for a live status", () => {
-    expect(isTerminal("active", terminal)).toBe(false);
-    expect(isTerminal("planned", terminal)).toBe(false);
+    expect(isTerminal("observed", terminal)).toBe(false);
   });
 
   it("never hardcodes — an empty terminal set makes nothing terminal", () => {
@@ -23,16 +22,16 @@ describe("isTerminal", () => {
 describe("classifyError", () => {
   it("maps a 409 conflict to the live current status for reconciliation", () => {
     const err = new ApiRequestError(
-      'status conflict: expected "planned", current is "active"',
+      'status conflict: expected "observed", current is "done"',
       "conflict",
-      { expected: "planned", current: "active" },
+      { expected: "observed", current: "done" },
       409,
     );
     const outcome = classifyError(err);
     expect(outcome).toEqual({
       kind: "conflict",
-      current: "active",
-      message: 'status conflict: expected "planned", current is "active"',
+      current: "done",
+      message: 'status conflict: expected "observed", current is "done"',
     });
   });
 
@@ -82,9 +81,9 @@ describe("reactionOf", () => {
 
   it("conflict recovers: shows the changed-under-you notice and reloads to the live value", () => {
     const error = new ApiRequestError(
-      'status conflict: expected "planned", current is "active"',
+      'status conflict: expected "observed", current is "done"',
       "conflict",
-      { expected: "planned", current: "active" },
+      { expected: "observed", current: "done" },
       409,
     );
     const reaction = reactionOf({ ok: false, error });
@@ -92,8 +91,8 @@ describe("reactionOf", () => {
     expect(reaction.effects).toEqual([]);
     expect(reaction.notice).toEqual({
       kind: "conflict",
-      current: "active",
-      message: 'status conflict: expected "planned", current is "active"',
+      current: "done",
+      message: 'status conflict: expected "observed", current is "done"',
     });
   });
 
@@ -108,9 +107,9 @@ describe("reactionOf", () => {
 
 describe("asConflict", () => {
   it("narrows a conflict to the typed conflict object", () => {
-    expect(asConflict({ kind: "conflict", current: "active", message: "x" })).toEqual({
+    expect(asConflict({ kind: "conflict", current: "done", message: "x" })).toEqual({
       kind: "conflict",
-      current: "active",
+      current: "done",
       message: "x",
     });
   });

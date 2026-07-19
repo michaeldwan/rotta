@@ -97,8 +97,8 @@ function propValues(thing: Thing, key: string): string[] {
 
 // statusInSet matches a row against the status facet by its frontier — the
 // derived value, same as `things ready` and the CLI's `frontier` filter key.
-// frontier mirrors raw status when no derivation applies, so ?status=planned
-// still reaches a planned row with no special-casing.
+// frontier mirrors raw status when no derivation applies, so ?status=observed
+// still reaches a goalless observed row with no special-casing.
 function statusInSet(thing: Thing, wanted: string[]): boolean {
   return wanted.includes(effective(thing));
 }
@@ -300,16 +300,6 @@ export function ancestorIds(forest: Forest, id: string): { ancestors: string[]; 
     if (walk(root)) return { ancestors: [...path], found: true };
   }
   return { ancestors: [], found: false };
-}
-
-// claimant returns the identity to surface on an in-flight row — who is working
-// it — as the `actor · session` composite db.FormatIdentity renders into
-// updated_identity (the actor who last touched the row). Returns "" for a
-// non-active row or one with no recorded actor (legacy/human-only writes), so the
-// caller renders the badge only when there's something to show.
-export function claimant(thing: Thing): string {
-  if (thing.status !== "active") return "";
-  return thing.updated_identity ?? "";
 }
 
 // walkForest visits every thing in the forest, depth-first, regardless of

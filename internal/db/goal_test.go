@@ -15,7 +15,7 @@ import (
 // positions 1..N when no explicit position is given.
 func TestCreateGoalsAuthorInPayloadOrder(t *testing.T) {
 	_, conn := connForTest(t)
-	th, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusPlanned,
+	th, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusObserved,
 		Goals: []GoalDeclaration{{Outcome: "first", Verification: "fv"}, {Outcome: "second", Verification: "sv"}}})
 	require.NoError(t, err)
 	require.Len(t, th.Goals, 2)
@@ -28,7 +28,7 @@ func TestCreateGoalsAuthorInPayloadOrder(t *testing.T) {
 func TestCreateGoalsExplicitPositionReorders(t *testing.T) {
 	_, conn := connForTest(t)
 	two, one := 2, 1
-	th, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusPlanned,
+	th, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusObserved,
 		Goals: []GoalDeclaration{
 			{Outcome: "late", Verification: "v", Position: &two},
 			{Outcome: "early", Verification: "v", Position: &one},
@@ -49,7 +49,7 @@ func mkApprovedGoals(t *testing.T, conn *sqlite.Conn, outcomes ...string) Thing 
 	for i, o := range outcomes {
 		decls[i] = GoalDeclaration{Outcome: o, Verification: o + " check"}
 	}
-	th, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusPlanned, Goals: decls})
+	th, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusObserved, Goals: decls})
 	require.NoError(t, err)
 	for _, g := range th.Goals {
 		_, err := CreateStamp(conn, g.ID, CreateStampParams{Verdict: VerdictApproved})
@@ -165,7 +165,7 @@ func TestReconcileUnknownIDErrors(t *testing.T) {
 // derived state. The goal starts unstamped (declared). (Condition 4, first half.)
 func TestReconcileStampByID(t *testing.T) {
 	_, conn := connForTest(t)
-	th, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusPlanned,
+	th, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusObserved,
 		Goals: []GoalDeclaration{{Outcome: "g1", Verification: "g1 check"}}})
 	require.NoError(t, err)
 	require.Equal(t, "declared", goalByID(t, conn, th.ID, th.Goals[0].ID).State)
@@ -183,7 +183,7 @@ func TestReconcileStampByID(t *testing.T) {
 // isolates the bind-after-edit ordering.
 func TestReconcileEditThenStampBindsBumpedVersion(t *testing.T) {
 	_, conn := connForTest(t)
-	th, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusPlanned,
+	th, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusObserved,
 		Goals: []GoalDeclaration{{Outcome: "g1", Verification: "g1 check"}}})
 	require.NoError(t, err)
 
@@ -329,7 +329,7 @@ func TestAuthorGoalsRejectsMergeFields(t *testing.T) {
 		"remove": {Outcome: "o", Verification: "v", Remove: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusPlanned,
+			_, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusObserved,
 				Goals: []GoalDeclaration{decl}})
 			require.Error(t, err)
 			var ve *ValidationError
@@ -350,7 +350,7 @@ func TestAuthorGoalsRejectsBlankFields(t *testing.T) {
 		"verification": {Outcome: "o", Verification: "   "},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusPlanned,
+			_, err := CreateThing(conn, CreateParams{Title: "t", Status: StatusObserved,
 				Goals: []GoalDeclaration{decl}})
 			require.Error(t, err)
 			var ve *ValidationError
@@ -470,9 +470,8 @@ func TestReconcileEditSingleFieldLeavesOtherUnchanged(t *testing.T) {
 }
 
 // mkGoalless creates a bare observed thing with no goals, for the goal/stamp
-// tests that author goals themselves — mkThing now seeds one declared goal
-// (the declaration gate), which would shift the positions and counts these
-// tests assert.
+// tests that author goals themselves — mkThing seeds one declared goal, which
+// would shift the positions and counts these tests assert.
 func mkGoalless(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
 	thing, err := CreateThing(conn, CreateParams{Title: title, Body: NewProseLiteral(title + " body")})

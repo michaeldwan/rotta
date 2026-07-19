@@ -137,12 +137,21 @@ func stripANSI(s string) string {
 
 func TestTreeRowRendersFrontierWord(t *testing.T) {
 	node := mkNode("a", "Title A")
-	node.Thing.Status = "planned"
+	node.Thing.Status = "observed"
 	node.Thing.Frontier = "ready"
 	p := newTree(t, []*view.ForestNode{node})
 	row := stripANSI(p.renderRow(p.rows[0]))
 	assert.Contains(t, row, "ready", "frontier word")
-	assert.NotContains(t, row, "planned", "raw status must not appear")
+	assert.NotContains(t, row, "observed", "raw status must not appear")
+}
+
+func TestTreeRowRendersClaimedMarker(t *testing.T) {
+	node := mkNode("a", "Title A")
+	node.Thing.Frontier = "ready"
+	node.Thing.Claimed = true
+	p := newTree(t, []*view.ForestNode{node})
+	row := stripANSI(p.renderRow(p.rows[0]))
+	assert.Contains(t, row, "claimed", "claimed marker missing; row=%q", row)
 }
 
 func TestTreeRowDropsID(t *testing.T) {
@@ -226,7 +235,7 @@ func TestTreePlanRowShowsProgressRollup(t *testing.T) {
 	c2 := mkNode("c2", "C2")
 	c2.Thing.Status = "done"
 	c3 := mkNode("c3", "C3")
-	c3.Thing.Status = "planned"
+	c3.Thing.Status = "observed"
 	parent := mkNode("p", "Plan", c1, c2, c3)
 	p := newTree(t, []*view.ForestNode{parent})
 	require.Equal(t, "p", p.rows[0].thing.ID, "first row is the plan")
@@ -290,12 +299,12 @@ func TestTreeRendersForestOrderWithSubtreeIntact(t *testing.T) {
 	// renders the order it is given. This pins that the TUI does not reorder and
 	// flattens depth-first — a parent row leads, then its subtree, before the
 	// next sibling.
-	task := withStatus(mkNode("task", "Task"), "active")
+	task := withStatus(mkNode("task", "Task"), "observed")
 	mid := withStatus(mkNode("mid", "Mid"), "observed")
 	mid.Children = []*view.ForestNode{task}
 	plan := withStatus(mkNode("plan", "Plan"), "observed")
 	plan.Children = []*view.ForestNode{mid}
-	solo := withStatus(mkNode("solo", "Solo"), "planned")
+	solo := withStatus(mkNode("solo", "Solo"), "observed")
 
 	// Forest already in canonical order (plan ahead of solo).
 	p := newTree(t, []*view.ForestNode{plan, solo})
@@ -306,10 +315,10 @@ func TestTreeRendersForestOrderWithSubtreeIntact(t *testing.T) {
 func TestTreeDefaultHidesTerminalFrontier(t *testing.T) {
 	// A row whose raw status is live but whose frontier is terminal is
 	// hidden by default — exercises hiddenStatus's frontier branch.
-	doneEff := withStatus(mkNode("de", "DoneEff"), "submitted")
+	doneEff := withStatus(mkNode("de", "DoneEff"), "observed")
 	doneEff.Thing.Frontier = "done"
 	forest := []*view.ForestNode{
-		withStatus(mkNode("act", "Act"), "active"),
+		withStatus(mkNode("act", "Act"), "observed"),
 		doneEff,
 	}
 	p := newTree(t, forest)
@@ -318,7 +327,7 @@ func TestTreeDefaultHidesTerminalFrontier(t *testing.T) {
 
 func TestTreeDefaultHidesDoneAndCanceled(t *testing.T) {
 	forest := []*view.ForestNode{
-		withStatus(mkNode("act", "Act"), "active"),
+		withStatus(mkNode("act", "Act"), "observed"),
 		withStatus(mkNode("dn", "Done"), "done"),
 		withStatus(mkNode("cn", "Canceled"), "canceled"),
 	}
@@ -328,7 +337,7 @@ func TestTreeDefaultHidesDoneAndCanceled(t *testing.T) {
 
 func TestTreeToggleShowsDoneAndCanceled(t *testing.T) {
 	forest := []*view.ForestNode{
-		withStatus(mkNode("act", "Act"), "active"),
+		withStatus(mkNode("act", "Act"), "observed"),
 		withStatus(mkNode("dn", "Done"), "done"),
 	}
 	p := newTree(t, forest)
@@ -340,9 +349,9 @@ func TestTreeToggleShowsDoneAndCanceled(t *testing.T) {
 }
 
 func TestTreeTerminalRootHiddenUntilToggle(t *testing.T) {
-	// A done root (even with an active child) is a terminal node, so it and its
+	// A done root (even with a live child) is a terminal node, so it and its
 	// whole subtree are hidden by default. ToggleAll reveals them.
-	child := withStatus(mkNode("kid", "Kid"), "active")
+	child := withStatus(mkNode("kid", "Kid"), "observed")
 	plan := withStatus(mkNode("plan", "Plan"), "done")
 	plan.Children = []*view.ForestNode{child}
 	forest := []*view.ForestNode{plan}
@@ -353,16 +362,16 @@ func TestTreeTerminalRootHiddenUntilToggle(t *testing.T) {
 }
 
 func TestTreeNonTerminalRootHidesDoneLeaf(t *testing.T) {
-	// The done/canceled filter is per-node: a done leaf under an active root is
-	// hidden by default while its active sibling stays. ToggleAll reveals it.
+	// The done/canceled filter is per-node: a done leaf under a live root is
+	// hidden by default while its live sibling stays. ToggleAll reveals it.
 	doneKid := withStatus(mkNode("dk", "DoneKid"), "done")
-	activeKid := withStatus(mkNode("ak", "ActiveKid"), "active")
-	plan := withStatus(mkNode("plan", "Plan"), "active")
-	plan.Children = []*view.ForestNode{doneKid, activeKid}
+	liveKid := withStatus(mkNode("ak", "LiveKid"), "observed")
+	plan := withStatus(mkNode("plan", "Plan"), "observed")
+	plan.Children = []*view.ForestNode{doneKid, liveKid}
 	forest := []*view.ForestNode{plan}
 	p := newTree(t, forest)
 	assert.ElementsMatch(t, []string{"plan", "ak"}, rowIDs(p),
-		"done leaf hidden under an active root; active sibling stays")
+		"done leaf hidden under a live root; live sibling stays")
 	p, _ = p.Update(keypress("a")) // ToggleAll reveals the done leaf
 	assert.ElementsMatch(t, []string{"plan", "dk", "ak"}, rowIDs(p),
 		"show-all reveals the done leaf")
@@ -372,12 +381,12 @@ func TestTreeToggleSnapsCursorOffHiddenRow(t *testing.T) {
 	// Reveal done, move the cursor onto the done row, toggle back off: the
 	// cursor must snap to a still-visible row.
 	forest := []*view.ForestNode{
-		withStatus(mkNode("act", "Act"), "active"),
+		withStatus(mkNode("act", "Act"), "observed"),
 		withStatus(mkNode("dn", "Done"), "done"),
 	}
 	p := newTree(t, forest)
 	p, _ = p.Update(keypress("a")) // show all
-	// Move cursor to the done row (it sorts after active).
+	// Move cursor to the done row (it sorts after the live row).
 	for p.SelectedID() != "dn" {
 		p, _ = p.Update(keypress("j"))
 	}
@@ -561,9 +570,9 @@ func TestTreeFindBypassesStatusFilter(t *testing.T) {
 	// everything and bypasses the done/canceled filter, so the done match
 	// surfaces even with show-all off; the non-matching "bravo" is excluded.
 	forest := []*view.ForestNode{
-		withStatus(mkNode("live", "alpha live"), "active"),
+		withStatus(mkNode("live", "alpha live"), "observed"),
 		withStatus(mkNode("dead", "alpha done"), "done"),
-		withStatus(mkNode("other", "bravo"), "active"),
+		withStatus(mkNode("other", "bravo"), "observed"),
 	}
 	p := newTree(t, forest)
 	require.False(t, p.ShowAll(), "setup: show-all off")
@@ -576,7 +585,7 @@ func TestTreeFindSurfacesMatchInsideClosedRoot(t *testing.T) {
 	// Branch 3: a match buried inside a closed (done) root surfaces under an
 	// active query with its full ancestor chain, even with show-all off.
 	leaf := mkNode("leaf", "needle")
-	mid := withStatus(mkNode("mid", "Mid"), "active")
+	mid := withStatus(mkNode("mid", "Mid"), "observed")
 	mid.Children = []*view.ForestNode{leaf}
 	root := withStatus(mkNode("root", "Root"), "done")
 	root.Children = []*view.ForestNode{mid}
@@ -588,17 +597,17 @@ func TestTreeFindSurfacesMatchInsideClosedRoot(t *testing.T) {
 }
 
 func TestTreeStatusFilterAppliedToDescendants(t *testing.T) {
-	// Branch 4: the done/canceled filter is per-node. A done child under an active
+	// Branch 4: the done/canceled filter is per-node. A done child under a live
 	// root is hidden along with its whole subtree (the canceled grandchild too),
-	// so only the active root remains in the default empty-query view.
+	// so only the live root remains in the default empty-query view.
 	gc := withStatus(mkNode("gc", "GC"), "canceled")
 	doneChild := withStatus(mkNode("dc", "DoneChild"), "done")
 	doneChild.Children = []*view.ForestNode{gc}
-	root := withStatus(mkNode("root", "Root"), "active")
+	root := withStatus(mkNode("root", "Root"), "observed")
 	root.Children = []*view.ForestNode{doneChild}
 	p := newTree(t, []*view.ForestNode{root})
 	assert.Equal(t, []string{"root"}, rowIDs(p),
-		"done child and its subtree hidden under an active root")
+		"done child and its subtree hidden under a live root")
 	p, _ = p.Update(keypress("a")) // ToggleAll reveals the terminal subtree
 	assert.ElementsMatch(t, []string{"root", "dc", "gc"}, rowIDs(p),
 		"show-all reveals the done/canceled descendants")

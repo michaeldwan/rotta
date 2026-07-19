@@ -74,7 +74,7 @@ func filterState(showAll bool) string {
 	if showAll {
 		return "showing: all"
 	}
-	return "showing: active+planned · hidden: done/canceled"
+	return "showing: live · hidden: done/canceled"
 }
 
 // keyHints joins the keymap's short-help bindings into a single hint string, so

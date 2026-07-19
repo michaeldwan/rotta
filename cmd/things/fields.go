@@ -57,14 +57,19 @@ var (
 	// from — narrow columns you scan a batch by. Per-command defaults extend it
 	// with their synthetic fields. frontier is in base and carried
 	// uniformly, including on tree descendants (view.Subtree derives it onto
-	// every node). properties.area is excluded so the default stays a static,
+	// every node). claimed rides alongside it — a live claim (`things claim`)
+	// doesn't change frontier, so without claimed in the default view a
+	// claimed thing would look identical to an unclaimed one in a scanned
+	// list; omitempty drops it when false, so it costs nothing on the common
+	// unclaimed row. properties.area is excluded so the default stays a static,
 	// project-independent slice (group by a facet with an explicit --fields
 	// ...,properties.area when wanted).
-	baseDefaults = []string{"id", "title", "status", "frontier", "subtype", "priority"}
-	// list carries updated_identity by default: filtering to status=active is the
-	// single-pane "what's in flight, by whom" query, and the claimant is the actor
-	// who last touched the row (`actor · session`). Omitted when empty (legacy
-	// rows, human-only writes with no actor).
+	baseDefaults = []string{"id", "title", "status", "frontier", "claimed", "subtype", "priority"}
+	// list carries updated_identity by default: it's the "who last touched this"
+	// projection (`actor · session`) for scanning a list of live work. Note this
+	// is the last writer, NOT the claimant — claiming writes only the claims table
+	// and never bumps updated_by. Omitted when empty (legacy rows, human-only
+	// writes with no actor).
 	listDefaults  = fieldselect.Paths(slices.Concat(baseDefaults, []string{"updated_identity"})...)
 	readyDefaults = fieldselect.Paths(slices.Concat(baseDefaults, []string{"unblocks"})...)
 	treeDefaults  = fieldselect.Paths(baseDefaults...)
@@ -78,15 +83,15 @@ var (
 	// one definition rather than re-derive per command. Top mirrors the db.Edge /
 	// db.Comment JSON tags; edges and comments carry no free-form sub-maps, so no
 	// Prefixes.
+	// No "effects": an edge mutation produces no secondary effect. The one that
+	// could was link's addressed-evidence auto-close, gone with the rest of that
+	// machinery (migration 036).
 	edgeAllowed = fieldselect.AllowSet{Top: map[string]bool{
 		"source_id": true, "target_id": true, "type": true,
 		"created_at": true, "updated_at": true,
 		"created_by": true, "updated_by": true,
-		// effects carries link's addressed-evidence auto-closes, same as the
-		// thing mutations — on by default, droppable by a narrow --fields.
-		"effects": true,
 	}}
-	edgeDefault = fieldselect.Paths("source_id", "target_id", "type", "updated_at", "updated_by", "effects")
+	edgeDefault = fieldselect.Paths("source_id", "target_id", "type", "updated_at", "updated_by")
 	edgeSlim    = fieldselect.Paths("source_id", "target_id", "type")
 
 	commentAllowed = fieldselect.AllowSet{Top: map[string]bool{
@@ -133,14 +138,13 @@ var (
 	commentSets = projectionSets{allowed: commentAllowed, def: commentDefault, slim: commentSlim}
 
 	// applyAllowed is the union of the result types apply emits — a thing op
-	// yields a db.ThingResult, an edge op a db.EdgeResult. An explicit apply
+	// yields a db.ThingResult, an edge op a bare db.Edge. An explicit apply
 	// --fields list validates against this union up-front, so a field valid for
 	// either type passes; each op then projects against its own type, where a
 	// field belonging to the sibling type is a silent miss (see
 	// resolveApplySelectors). Built from mutationThingAllowed (base thing +
 	// effects, carrying the properties./edges. prefixes) plus edge's top-level
-	// names. effects is in both mutationThingAllowed and edgeAllowed, so an apply
-	// --fields naming it validates identically to the standalone mutations.
+	// names.
 	applyAllowed = mutationThingAllowed.With(slices.Sorted(maps.Keys(edgeAllowed.Top))...)
 )
 
@@ -272,18 +276,18 @@ func emitResult(enc *json.Encoder, rec any, effects []db.Effect, sel fieldselect
 	return false
 }
 
-// wrapResult joins a mutation's primary record and effects list into the
-// struct emitResult marshals: db.ThingResult for a db.Thing record,
-// db.EdgeResult for a db.Edge record. Thing/Edge is embedded, so its fields
-// promote to the top level — there is no top-level "record" wrapper key, only
-// the "effects" field alongside id/title/status/… (or source_id/target_id/…
-// for an edge).
+// wrapResult joins a mutation's primary record and effects list into the value
+// emitResult marshals: a db.ThingResult for a db.Thing record, the db.Edge
+// itself for an edge. Thing is embedded in ThingResult, so its fields promote to
+// the top level — there is no top-level "record" wrapper key, only the "effects"
+// field alongside id/title/status/…. An edge needs no wrapper at all: only thing
+// mutations produce effects, so there is nothing to join it to.
 func wrapResult(rec any, effects []db.Effect) (any, error) {
 	switch v := rec.(type) {
 	case db.Thing:
 		return db.ThingResult{Thing: v, Effects: effects}, nil
 	case db.Edge:
-		return db.EdgeResult{Edge: v, Effects: effects}, nil
+		return v, nil
 	default:
 		return nil, fmt.Errorf("emitResult: unsupported record type %T", rec)
 	}
@@ -298,7 +302,7 @@ var canonicalKeyOrder = []string{
 	// edges, id,thing_id,body,… for comments — instead of sinking these keys to
 	// the tail (they're absent from the thing shape, so this never reorders things).
 	"id", "thing_id", "source_id", "target_id", "goal_id",
-	"title", "status", "frontier", "frontier_reasons", "type", "subtype", "body",
+	"title", "status", "frontier", "frontier_reasons", "claimed", "type", "subtype", "body",
 	"goals", "priority",
 	"scopes", "properties", "edges",
 	// goal stamp-derivation fields (surfaced on a goal read via goals_current):
@@ -311,8 +315,7 @@ var canonicalKeyOrder = []string{
 	"unblocks", "children",
 	"comments", "inherited_context", "siblings",
 	// effects is the uniform secondary-effect list (cancel-cascade descendants,
-	// preserved boundaries, addressed-evidence auto-closes); record / relation are
-	// its per-entry sub-fields.
+	// preserved boundaries); record / relation are its per-entry sub-fields.
 	"effects", "record", "relation",
 	// comment / inherited-context entry sub-fields (id/title/body/created_at
 	// already ranked above). session here is the comment/stamp column; created_by

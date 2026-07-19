@@ -9,16 +9,14 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-// readyThing creates a planned thing with an outcome, and its goal stamped
+// readyThing creates a thing with a declared goal, stamped
 // approved — actionable on its own, so it surfaces in ListReady unless
 // excluded.
 func readyThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
-	status := Status("planned")
 	thing, err := CreateThing(conn, CreateParams{
-		Title:  title,
-		Status: status,
-		Goals:  []GoalDeclaration{{Outcome: "ship it", Verification: "verified"}},
+		Title: title,
+		Goals: []GoalDeclaration{{Outcome: "ship it", Verification: "verified"}},
 	})
 	require.NoError(t, err)
 	return stampFirstGoalApproved(t, conn, thing)
@@ -50,8 +48,8 @@ func TestGetThingByPrefixSkipsTombstoned(t *testing.T) {
 	// by creation time, so the shared prefix is constructed explicitly here.
 	const aID = "abcdef0000000000"
 	const bID = "abcdef1111111111"
-	insertThing(t, conn, aID, "a", "planned")
-	insertThing(t, conn, bID, "b", "planned")
+	insertThing(t, conn, aID, "a", "observed")
+	insertThing(t, conn, bID, "b", "observed")
 
 	// Before delete the shared prefix is ambiguous.
 	const prefix = "abcdef"
@@ -74,7 +72,7 @@ func TestListThingsExcludesTombstoned(t *testing.T) {
 	_, _, err := DeleteThing(conn, drop.ID)
 	require.NoError(t, err)
 
-	got, err := ListThings(conn, ListParams{Status: []Status{"planned"}})
+	got, err := ListThings(conn, ListParams{Status: []Status{"observed"}})
 	require.NoError(t, err)
 	assert.Contains(t, thingTitles(got), "keep")
 	assert.NotContains(t, thingTitles(got), "drop")
@@ -119,9 +117,9 @@ func TestGetChildrenExcludesTombstoned(t *testing.T) {
 	parent := readyThing(t, conn, "parent")
 	keep := readyThing(t, conn, "child-keep")
 	drop := readyThing(t, conn, "child-drop")
-	_, _, err := CreateEdge(conn, keep.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	_, err := CreateEdge(conn, keep.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
-	_, _, err = CreateEdge(conn, drop.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	_, err = CreateEdge(conn, drop.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 	_, _, err = DeleteThing(conn, drop.ID)
 	require.NoError(t, err)
@@ -138,9 +136,9 @@ func TestWalkPlanAncestorsExcludesTombstoned(t *testing.T) {
 	gp := readyThing(t, conn, "grandparent")
 	parent := readyThing(t, conn, "mid-parent")
 	leaf := readyThing(t, conn, "leaf")
-	_, _, err := CreateEdge(conn, parent.ID, gp.ID, CreateEdgeParams{Type: "child_of"})
+	_, err := CreateEdge(conn, parent.ID, gp.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
-	_, _, err = CreateEdge(conn, leaf.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	_, err = CreateEdge(conn, leaf.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 	// Tombstone the parent directly rather than through DeleteThing: the delete
 	// guard now refuses to strand the live leaf, but this test only needs a
@@ -159,7 +157,7 @@ func TestGetSiblingsExcludesTombstoned(t *testing.T) {
 	keep := readyThing(t, conn, "sib-keep")
 	drop := readyThing(t, conn, "sib-drop")
 	for _, c := range []Thing{me, keep, drop} {
-		_, _, err := CreateEdge(conn, c.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+		_, err := CreateEdge(conn, c.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 		require.NoError(t, err)
 	}
 	_, _, err := DeleteThing(conn, drop.ID)
@@ -189,7 +187,7 @@ func TestFrontierIgnoresTombstonedBlocker(t *testing.T) {
 	_, conn := connForTest(t)
 	target := readyThing(t, conn, "target")
 	blocker := readyThing(t, conn, "blocker")
-	_, _, err := CreateEdge(conn, blocker.ID, target.ID, CreateEdgeParams{Type: "blocks"})
+	_, err := CreateEdge(conn, blocker.ID, target.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
 	// While the blocker is live, the target is not ready.
@@ -234,7 +232,7 @@ func TestListThingsFrontierFilterMatchesReadySet(t *testing.T) {
 	ready := readyThing(t, conn, "ready")
 	blocker := readyThing(t, conn, "blocker")
 	blocked := readyThing(t, conn, "blocked")
-	_, _, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
+	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
 	got, err := ListThings(conn, ListParams{Frontier: []Frontier{FrontierReady}})
@@ -244,8 +242,8 @@ func TestListThingsFrontierFilterMatchesReadySet(t *testing.T) {
 	assert.NotContains(t, thingIDs(got), blocked.ID)
 }
 
-// TestListThingsStatusFilterSelectsAuthoredLifecycle asserts `status=[planned]`
-// still returns every authored-planned row regardless of derived frontier
+// TestListThingsStatusFilterSelectsAuthoredLifecycle asserts `status=[observed]`
+// still returns every authored-observed row regardless of derived frontier
 // (leaf r1qqhz7c31dnyash, condition 2): a blocked one derives to blocked but
 // stays included because status filtering is authored-lifecycle-only.
 func TestListThingsStatusFilterSelectsAuthoredLifecycle(t *testing.T) {
@@ -253,14 +251,14 @@ func TestListThingsStatusFilterSelectsAuthoredLifecycle(t *testing.T) {
 	ready := readyThing(t, conn, "ready")
 	blocker := readyThing(t, conn, "blocker")
 	blocked := readyThing(t, conn, "blocked")
-	_, _, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
+	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
-	got, err := ListThings(conn, ListParams{Status: []Status{"planned"}})
+	got, err := ListThings(conn, ListParams{Status: []Status{"observed"}})
 	require.NoError(t, err)
 	ids := thingIDs(got)
 	assert.Contains(t, ids, ready.ID)
-	assert.Contains(t, ids, blocked.ID, "authored-planned row included even though its frontier derives to blocked")
+	assert.Contains(t, ids, blocked.ID, "authored-observed row included even though its frontier derives to blocked")
 	assert.Contains(t, ids, blocker.ID)
 }
 

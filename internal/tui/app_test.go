@@ -22,7 +22,7 @@ func newSizedModel(t *testing.T, w, h int, scopeLabel string) Model {
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	m = updated.(Model)
 	m.tree.SetForest([]*view.ForestNode{
-		{Thing: db.Thing{ID: "a", Title: "Alpha", Status: "active"}},
+		{Thing: db.Thing{ID: "a", Title: "Alpha", Status: "observed"}},
 		{Thing: db.Thing{ID: "b", Title: "Beta", Status: "done"}},
 	})
 	return m
@@ -72,7 +72,7 @@ func TestLoadDetailMapsComposedView(t *testing.T) {
 	require.NoError(t, err, "create plan")
 	leaf, err := db.CreateThing(conn, db.CreateParams{Title: "leaf"})
 	require.NoError(t, err, "create leaf")
-	_, _, err = db.CreateEdge(conn, leaf.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
+	_, err = db.CreateEdge(conn, leaf.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
 	require.NoError(t, err, "link child_of")
 	_, err = db.CreateComment(conn, db.CreateCommentParams{Body: "leaf note"}, []string{leaf.ID})
 	require.NoError(t, err, "leaf comment")
@@ -106,7 +106,7 @@ func TestViewRendersHeaderWithScopeAndHints(t *testing.T) {
 		"header shows the resolved project")
 	assert.Contains(t, header, "scope: all projects",
 		"header shows the in-view scope honestly")
-	assert.Contains(t, header, "showing: active+planned",
+	assert.Contains(t, header, "showing: live",
 		"header shows the active filter state")
 	assert.Contains(t, header, "find", "header shows key hints")
 }
@@ -155,8 +155,8 @@ func TestFocusGatesDirectionalKeys(t *testing.T) {
 	// Replace the forest with two visible (active) rows so j has somewhere to go;
 	// the default helper's second row is done and thus hidden.
 	m.tree.SetForest([]*view.ForestNode{
-		{Thing: db.Thing{ID: "a", Title: "Alpha", Status: "active"}},
-		{Thing: db.Thing{ID: "b", Title: "Beta", Status: "active"}},
+		{Thing: db.Thing{ID: "a", Title: "Alpha", Status: "observed"}},
+		{Thing: db.Thing{ID: "b", Title: "Beta", Status: "observed"}},
 	})
 	require.Equal(t, "a", m.tree.SelectedID(), "setup: cursor on first row")
 
@@ -209,9 +209,9 @@ func TestModelCommitThenNavigateThenEscClears(t *testing.T) {
 	// Esc clears back to the default list since no other nav layer is active.
 	m := newSizedModel(t, 120, 24, "proj")
 	m.tree.SetForest([]*view.ForestNode{
-		{Thing: db.Thing{ID: "a", Title: "alpha one", Status: "active"}},
-		{Thing: db.Thing{ID: "b", Title: "alpha two", Status: "active"}},
-		{Thing: db.Thing{ID: "c", Title: "bravo", Status: "active"}},
+		{Thing: db.Thing{ID: "a", Title: "alpha one", Status: "observed"}},
+		{Thing: db.Thing{ID: "b", Title: "alpha two", Status: "observed"}},
+		{Thing: db.Thing{ID: "c", Title: "bravo", Status: "observed"}},
 	})
 
 	m = findInModel(t, m, "alpha")
@@ -238,8 +238,8 @@ func TestModelCommitThenNavigateThenEscClears(t *testing.T) {
 func TestViewShowsPersistentFilterIndicatorAfterCommit(t *testing.T) {
 	m := newSizedModel(t, 220, 24, "proj")
 	m.tree.SetForest([]*view.ForestNode{
-		{Thing: db.Thing{ID: "a", Title: "alpha", Status: "active"}},
-		{Thing: db.Thing{ID: "b", Title: "bravo", Status: "active"}},
+		{Thing: db.Thing{ID: "a", Title: "alpha", Status: "observed"}},
+		{Thing: db.Thing{ID: "b", Title: "bravo", Status: "observed"}},
 	})
 	m = findInModel(t, m, "alpha")
 	updated, _ := m.Update(keypress("enter"))
@@ -326,7 +326,7 @@ func TestViewHeaderFilterStateReflectsShowAllToggle(t *testing.T) {
 	m := newSizedModel(t, 120, 24, "proj")
 
 	before := stripANSI(m.View())
-	assert.Contains(t, before, "showing: active+planned")
+	assert.Contains(t, before, "showing: live")
 
 	// Toggle the show-all filter via its real binding and re-render.
 	updated, _ := m.Update(keypress("a"))

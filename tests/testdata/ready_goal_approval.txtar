@@ -1,4 +1,4 @@
-# ready derives from goal-approval: a planned thing with a declared-but-unstamped
+# ready derives from goal-approval: a thing with a declared-but-unstamped
 # goal is not pickable — a reviewer must stamp every goal approved before the
 # thing reaches the frontier. This is the query-layer gate; there is no prime
 # prose or skill step involved. (Staleness — an approval invalidated by an
@@ -9,9 +9,9 @@ env THINGS_ACTOR=tester
 env AI_AGENT=
 env CLAUDECODE=
 
-# A planned thing with a declared, unstamped goal is omitted from `things ready`
+# A thing with a declared, unstamped goal is omitted from `things ready`
 # and its own frontier reads `blocked` with a goal_unapproved reason.
-things-id T new --body '{"title":"leaf","body":"x","status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id T new --body '{"title":"leaf","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id G show $T --fields goals
 things show $T --fields frontier,frontier_reasons
 stdout '"frontier":"blocked"'

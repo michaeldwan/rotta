@@ -36,6 +36,28 @@ stdin two.jsonl
 stdout '"code":"validation"'
 stdout 'required'
 
+# --- Goal gates: closing work and stamping a blank-half goal ---
+
+# A goalless thing can't close done: the done gate refuses it with
+# code=unachieved_goals and names the exit (plan it or cancel it).
+things-id D new --body '{"title":"goalless, never planned"}'
+! things update $D --body '{"status":"done","message":"shipped"}'
+stdout '"code":"unachieved_goals"'
+stdout 'plan it .* or cancel it'
+
+# A goal can never be stored with a blank half in the first place — the same
+# non-blank check CreateStamp's blank-half guard applies (internal/db/stamp.go)
+# is enforced redundantly at every write path ahead of it (the goal schema
+# pattern, and the create/edit gates in internal/db/goal.go), so a live goal
+# reaching a stamp attempt is never blank. This pins that first line of
+# defense: an attempt to blank a goal's verification in the same call that
+# stamps it forward is refused before the stamp lands.
+things-id E new --body '{"title":"blank verification stamp","goals":[{"outcome":"o","verification":"v"}]}'
+things-goal-id GE show $E
+! things update $E --body '{"goals":[{"id":"'$GE'","verification":" ","stamp":{"verdict":"approved"}}]}'
+stdout '"code":"validation"'
+stdout 'verification'
+
 -- two.jsonl --
 {"title":"missing id A"}
 {"title":"missing id B"}

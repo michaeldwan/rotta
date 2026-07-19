@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -51,6 +52,43 @@ func TestPrimeTopicsConsistent(t *testing.T) {
 		assert.Containsf(t, prime.Topics, stem,
 			"embedded base %q is not in prime.Topics (orphan/dead file shipped to harnesses)", name)
 	}
+}
+
+// TestPrimeNamesNoRetiredStatus pins every embedded prime file to the live
+// authored vocabulary. Migration 031 retired `planned` and `submitted` across
+// the code while prime/ went untouched, so prime went on teaching a status the
+// CLI rejects — and prime is installed into other projects' harnesses, so a
+// retired value here breaks a primed agent's first write with a validation
+// error. Covers header.md, every base topic, and the per-harness fragments,
+// which ship too.
+// Matching is whole-word: `unplanned_child` (a frontier reason) contains
+// "planned" without naming the status.
+func TestPrimeNamesNoRetiredStatus(t *testing.T) {
+	retired := []*regexp.Regexp{
+		regexp.MustCompile(`\bplanned\b`),
+		regexp.MustCompile(`\bsubmitted\b`),
+	}
+
+	entries, err := prime.FS.ReadDir(".")
+	require.NoError(t, err)
+
+	var checked int
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".md") {
+			continue
+		}
+		content, err := prime.FS.ReadFile(name)
+		require.NoErrorf(t, err, "reading embedded %s", name)
+		checked++
+		for _, status := range retired {
+			assert.NotRegexpf(t, status, string(content),
+				"prime/%s names the retired status %q, which the CLI rejects "+
+					"(validStatuses is observed/done/canceled) — an agent copying "+
+					"this example gets a validation error", name, status)
+		}
+	}
+	assert.NotZero(t, checked, "no embedded prime files were checked")
 }
 
 // TestRenderTopicNeutralIsBase guards that a topic rendered for the
@@ -103,12 +141,13 @@ func TestRenderExecutingHarnessFragments(t *testing.T) {
 	}
 }
 
-// TestExecutingPlanReviewPause couples the execution guide to the frontier it
-// describes. L is reviewable but still planned, so it remains nonterminal: it
-// blocks M, leaves ready(plan) empty, and must be landed before M becomes ready.
-// The guide must tell an orchestrator to pause and resume rather than Finish the
-// plan at that empty frontier.
-func TestExecutingPlanReviewPause(t *testing.T) {
+// TestExecutingClosesMembersAndResumes couples the execution guide to the frontier
+// it describes. L is reviewable but still nonterminal: it blocks M, leaves
+// ready(plan) empty, and must be landed before M becomes ready. Under the drive
+// loop the orchestrator closes each verified member itself, so landing L is what
+// resumes the drive at M; the guide must say the run closes verified work and halts
+// once at the target, not that it pauses each leaf for a human.
+func TestExecutingClosesMembersAndResumes(t *testing.T) {
 	database, err := db.Open(filepath.Join(t.TempDir(), "things.db"))
 	require.NoError(t, err)
 	defer database.Close()
@@ -120,7 +159,7 @@ func TestExecutingPlanReviewPause(t *testing.T) {
 		t.Helper()
 		thing, err := db.CreateThing(conn, db.CreateParams{
 			Title:  title,
-			Status: db.StatusPlanned,
+			Status: db.StatusObserved,
 			Goals:  []db.GoalDeclaration{{Outcome: title + " outcome", Verification: title + " check"}},
 		})
 		require.NoError(t, err)
@@ -140,7 +179,7 @@ func TestExecutingPlanReviewPause(t *testing.T) {
 		{source: blocked.ID, target: plan.ID, typ: db.EdgeTypeChildOf},
 		{source: leaf.ID, target: blocked.ID, typ: db.EdgeTypeBlocks},
 	} {
-		_, _, err := db.CreateEdge(conn, edge.source, edge.target, db.CreateEdgeParams{Type: edge.typ})
+		_, err := db.CreateEdge(conn, edge.source, edge.target, db.CreateEdgeParams{Type: edge.typ})
 		require.NoError(t, err)
 	}
 	_, err = db.CreateStamp(conn, leaf.Goals[0].ID, db.CreateStampParams{Verdict: db.VerdictAchieved})
@@ -158,18 +197,19 @@ func TestExecutingPlanReviewPause(t *testing.T) {
 	assert.Equal(t, db.FrontierBlocked, blocked.Frontier)
 
 	status := db.StatusDone
-	_, _, err = db.UpdateThing(conn, leaf.ID, db.UpdateParams{Status: &status, Message: "human accepted L"})
+	_, _, err = db.UpdateThing(conn, leaf.ID, db.UpdateParams{Status: &status, Message: "closed L on the fresh-eyes stamp"})
 	require.NoError(t, err)
 	ready, err = db.ListReady(conn, db.ListReadyParams{Targets: []string{plan.ID}})
 	require.NoError(t, err)
 	require.Len(t, ready, 1)
-	assert.Equal(t, blocked.ID, ready[0].ID, "landing L resumes the drive at M")
+	assert.Equal(t, blocked.ID, ready[0].ID, "closing L (its goals achieved) resumes the drive at M")
 
 	out, err := renderTopic("executing", "")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Empty frontier — pause or finish")
-	assert.Contains(t, out, "Do NOT run Finish or stamp")
-	assert.Contains(t, out, "The user resumes with the original target ids")
+	assert.Contains(t, out, "Empty frontier — complete or stuck")
+	assert.Contains(t, out, "The run halts exactly once per target")
+	assert.Contains(t, out, "the orchestrator closes verified work")
+	assert.Contains(t, out, "resumes with the original target")
 }
 
 // TestPrimeNoTemplateDirectives guards that no {{...}} template conditional

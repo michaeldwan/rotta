@@ -34,7 +34,9 @@ var (
 	_ Structured = (*EmptyUpdateError)(nil)
 	_ Structured = (*EdgeNotFoundError)(nil)
 	_ Structured = (*StatusConflictError)(nil)
+	_ Structured = (*ClaimHeldError)(nil)
 	_ Structured = (*OpenDescendantsError)(nil)
+	_ Structured = (*UnachievedGoalsError)(nil)
 	_ Structured = (*RequestTooLargeError)(nil)
 	_ Structured = (*InternalError)(nil)
 )
@@ -235,6 +237,26 @@ func (e *StatusConflictError) ErrorDetail() map[string]any {
 	return map[string]any{"expected": e.Expected, "current": e.Current}
 }
 
+// ClaimHeldError is returned when SetClaim finds a live claim on the thing held
+// by a different session. A claim is a coordination lease: admission rejects
+// only on this held-by-another case, never on the thing's lifecycle state — a
+// re-claim by the same session that already holds it is not this error, it's
+// an idempotent no-op.
+type ClaimHeldError struct {
+	ThingID string
+	Holder  string // the session currently holding the claim
+}
+
+func (e *ClaimHeldError) Error() string {
+	return fmt.Sprintf("%s is already claimed by session %q", e.ThingID, e.Holder)
+}
+
+func (e *ClaimHeldError) ErrorCode() string { return "claim_held" }
+
+func (e *ClaimHeldError) ErrorDetail() map[string]any {
+	return map[string]any{"thing_id": e.ThingID, "holder": e.Holder}
+}
+
 // ClosureRef is the slim descendant reference an OpenDescendantsError carries in
 // its detail: enough to name a stranded descendant without re-querying the row.
 // It mirrors db.ClosureDescendant, redeclared here so thingserr stays free of a
@@ -272,6 +294,54 @@ func (e *OpenDescendantsError) ErrorDetail() map[string]any {
 		open[i] = map[string]any{"id": d.ID, "title": d.Title, "status": d.Status}
 	}
 	return map[string]any{"open_descendants": open}
+}
+
+// UnachievedGoalRef is the slim goal reference an UnachievedGoalsError carries
+// in its detail: enough to name a goal blocking the transition without
+// re-querying the row.
+type UnachievedGoalRef struct {
+	ID      string `json:"id"`
+	Outcome string `json:"outcome"`
+	State   string `json:"state"`
+	Stale   bool   `json:"stale"`
+}
+
+// UnachievedGoalsError is returned when a transition to done finds no goal, or
+// finds a goal that isn't both achieved and fresh. done asserts an outcome was
+// verified; with nothing achieved there is nothing to consider done. Canceled
+// carries no such requirement — it applies to anything, including goalless
+// things — so this error is specific to the done transition.
+type UnachievedGoalsError struct {
+	ThingID string
+	// Unachieved lists each goal blocking the transition. Empty when the thing
+	// has no goals at all.
+	Unachieved []UnachievedGoalRef
+}
+
+func (e *UnachievedGoalsError) Error() string {
+	if len(e.Unachieved) == 0 {
+		return fmt.Sprintf("cannot mark %s done: it has no goals, so there is nothing to consider done — plan it (give it a goal and achieve it) or cancel it", e.ThingID)
+	}
+	refs := make([]string, len(e.Unachieved))
+	for i, g := range e.Unachieved {
+		state := g.State
+		if g.Stale {
+			state += ", stale"
+		}
+		refs[i] = fmt.Sprintf("%s (%s)", g.ID, state)
+	}
+	return fmt.Sprintf("cannot mark %s done: %d goal(s) not achieved and fresh: %s — plan it (finish and stamp them achieved) or cancel it",
+		e.ThingID, len(e.Unachieved), strings.Join(refs, ", "))
+}
+
+func (e *UnachievedGoalsError) ErrorCode() string { return "unachieved_goals" }
+
+func (e *UnachievedGoalsError) ErrorDetail() map[string]any {
+	unachieved := make([]map[string]any, len(e.Unachieved))
+	for i, g := range e.Unachieved {
+		unachieved[i] = map[string]any{"id": g.ID, "outcome": g.Outcome, "state": g.State, "stale": g.Stale}
+	}
+	return map[string]any{"thing_id": e.ThingID, "unachieved_goals": unachieved}
 }
 
 // RequestTooLargeError is returned when a request body exceeds the server's

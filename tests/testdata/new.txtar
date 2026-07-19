@@ -48,7 +48,7 @@ stdout '"title":"b"'
 stdout '"title":"c"'
 
 # A per-field body ref is distinct from whole-payload --body=@file.
-things new --fields all --body '{"title":"field files","status":"planned","body":{"@file":"body.md"},"goals":[{"outcome":"outcome line","verification":"condition line"}]}'
+things new --fields all --body '{"title":"field files","status":"observed","body":{"@file":"body.md"},"goals":[{"outcome":"outcome line","verification":"condition line"}]}'
 stdout '"body":"body line 1\\nbody line 2\\n"'
 stdout '"outcome":"outcome line"'
 stdout '"verification":"condition line"'

@@ -67,7 +67,7 @@ const propertiesBagDescription = `Free-form property bag. Keys that name a colum
 
 // goalsCreateDescription documents the goals array on new/apply's new op:
 // fresh authoring, no merge fields.
-const goalsCreateDescription = `Goals declared on this thing (outcome fused to verification, 1:1). A thing entering a declaration-requiring status (planned/active/submitted) needs at least one. Each entry authors a fresh goal — id/stamp/remove are merge-only and rejected here. Goals land in payload order unless position is set.`
+const goalsCreateDescription = `Goals declared on this thing (outcome fused to verification, 1:1). Declaring one is what makes the thing actionable work — a goalless thing is bare evidence and never reaches the ready frontier. Each entry authors a fresh goal — id/stamp/remove are merge-only and rejected here. Goals land in payload order unless position is set.`
 
 // goalsUpdateDescription documents the goals array on update/apply's update
 // op: overrides goalsCreateDescription (constrainGoals runs a second time in
@@ -206,11 +206,11 @@ func (Thing) JSONSchemaExtend(s *jsonschema.Schema) {
 }
 
 // CreatePathGates returns the cross-field rules the merged-document schema can
-// express. The declaration requirement (a post-observed status needs a declared
-// goal) is no longer here: it gates on goal rows, which are stateful and can't
-// be seen by a static schema over the payload — it lives in the storage layer
-// (createThing / UpdateLoadedThing) with the other stateful checks. Only the
-// terminal-message gate (message required to land terminal) remains schema-side.
+// express. Only the terminal-message gate (message required to land terminal)
+// remains: the old declaration gate (a post-observed status needs a declared
+// goal) was retired with the planned/submitted statuses themselves (migration
+// 031) — a goal now makes a thing actionable via the frontier derivation, so
+// there is no status to gate.
 func CreatePathGates() []*jsonschema.Schema {
 	return []*jsonschema.Schema{terminalMessageGate()}
 }

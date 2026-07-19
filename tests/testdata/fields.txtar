@@ -4,10 +4,10 @@ env CLAUDECODE=
 
 # Build a thing with body, properties, and an edge so projection has something
 # to chew on.
-things-id A new --body '{"title":"alpha","body":"some body","priority":1,"properties":{"area":"spine","rank":1000},"status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id A new --body '{"title":"alpha","body":"some body","priority":1,"properties":{"area":"spine","rank":1000},"status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GA show $A --fields goals
 things update $A --body '{"goals":[{"id":"'$GA'","stamp":{"verdict":"approved"}}]}'
-things-id B new --body '{"title":"bravo","body":"bravo body","status":"planned","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id B new --body '{"title":"bravo","body":"bravo body","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GB show $B --fields goals
 things update $B --body '{"goals":[{"id":"'$GB'","stamp":{"verdict":"approved"}}]}'
 # A relates_to B. relates_to does not affect ready candidacy, so both
@@ -21,7 +21,7 @@ things link $A $B --body '{"type":"relates_to"}'
 things list
 stdout '"id":"'
 stdout '"title":"alpha"'
-stdout '"status":"planned"'
+stdout '"status":"observed"'
 stdout '"frontier"'
 stdout '"priority":1'
 ! stdout '"type"'
@@ -71,13 +71,13 @@ stderr 'unknown field: compact'
 
 # slim is the smallest confirmation shape: id,title,status.
 things list --fields slim
-stdout '^\{"id":"[^"]+","title":"alpha","status":"planned"\}$'
+stdout '^\{"id":"[^"]+","title":"alpha","status":"observed"\}$'
 
 # Edges are addressable via dotted prefix on commands that load them.
 # (list intentionally leaves edges nil — see ListThings — so requesting
 # edges via list yields nothing; ready and show populate edges.)
 things ready --fields id,title,edges.outgoing
-stdout '"edges":\{"outgoing":\{"relates_to":\[\{"id":"[^"]+","title":"bravo","status":"planned","updated_at":"[^"]+","updated_by":"test-actor"\}\]\}\}'
+stdout '"edges":\{"outgoing":\{"relates_to":\[\{"id":"[^"]+","title":"bravo","status":"observed","updated_at":"[^"]+","updated_by":"test-actor"\}\]\}\}'
 
 # ready shares the same selector machinery and supports the synthetic
 # `unblocks` field as a default and an explicit selection. Its default is the
@@ -95,7 +95,7 @@ stdout '"unblocks":0'
 # Default key order puts id and title first (not alphabetical), so the wire
 # format is scannable.
 things ready --fields id,title,status,unblocks
-stdout '^\{"id":"[^"]+","title":"[^"]+","status":"planned","unblocks":0\}$'
+stdout '^\{"id":"[^"]+","title":"[^"]+","status":"observed","unblocks":0\}$'
 
 # compact is retired on ready too: it fails as an unknown field.
 ! things ready --fields compact
@@ -104,7 +104,7 @@ stderr 'unknown field: compact'
 # ready's slim is the same minimal id,title,status row as every other
 # thing-emitting command.
 things ready --fields slim
-stdout '^\{"id":"[^"]+","title":"alpha","status":"planned"\}$'
+stdout '^\{"id":"[^"]+","title":"alpha","status":"observed"\}$'
 ! stdout '"unblocks"'
 
 # tree's default is the working view: frontier present, type/properties
@@ -149,7 +149,7 @@ stderr 'unknown field: compact'
 
 # slim is the smallest confirmation shape: id,title,status.
 things show $A --fields slim
-stdout '^\{"id":"[^"]+","title":"alpha","status":"planned"\}$'
+stdout '^\{"id":"[^"]+","title":"alpha","status":"observed"\}$'
 
 # An unknown --fields name on show gets the same properties.<key> hint as list.
 ! things show $A --fields bogus
@@ -180,7 +180,7 @@ things unlink $E $F --body '{"type":"relates_to"}' --fields source_id,type
 stdout '^\{"source_id":"[^"]+","type":"relates_to"\}$'
 
 # link --fields all restores the full edge row (created_at/created_by included).
-things link $E $F --body '{"type":"addresses"}' --fields all
+things link $E $F --body '{"type":"duplicate_of"}' --fields all
 stdout '"created_at"'
 stdout '"created_by":"test-actor"'
 

@@ -1,6 +1,6 @@
 import { For, createEffect, on } from "solid-js";
 import type { TreeRow } from "../forest";
-import { effective, prop, priorityGlyph, priorityToken, progressRollup, freshnessLevel, claimant } from "../forest";
+import { effective, prop, priorityGlyph, priorityToken, progressRollup, freshnessLevel } from "../forest";
 import styles from "./Tree.module.css";
 
 interface TreeProps {
@@ -60,8 +60,11 @@ export function Tree(props: TreeProps) {
           const status = () => effective(row.thing);
           const priority = () => row.thing.priority;
           const area = () => prop(row.thing, "area");
-          const who = () => claimant(row.thing);
           const fresh = () => freshnessLevel(row.lastTouchedMS, props.freshSorted);
+          const claimed = () => row.thing.claimed === true;
+          // hasReasons drives the "why is this blocked" hint — the detail pane names
+          // the reasons; the row just flags that an explanation exists.
+          const hasReasons = () => (row.thing.frontier_reasons?.length ?? 0) > 0;
           return (
             <div
               data-id={row.thing.id}
@@ -97,13 +100,22 @@ export function Tree(props: TreeProps) {
                   {row.hasChildren ? (row.expanded ? "▾" : "▸") : ""}
                 </span>
                 <span class={styles.titleText}>{row.thing.title}</span>
+                {/* claimed rides alongside the frontier value as a badge (not a
+                    color swap): a claimed-and-ready row must read differently from
+                    an unclaimed one. */}
+                {claimed() && (
+                  <span class={styles.claimed} title="a session holds a live claim on this thing">
+                    claimed
+                  </span>
+                )}
+                {/* hint that the detail pane can explain why this is blocked. */}
+                {hasReasons() && (
+                  <span class={styles.reasonHint} title="blocked — open to see why" aria-hidden="true">
+                    ⓘ
+                  </span>
+                )}
                 {row.hasChildren && (
                   <span class={styles.rollup}>{progressRollup(row.doneDesc, row.totalDesc)}</span>
-                )}
-                {who() && (
-                  <span class={styles.claimant} title={`active — ${who()}`}>
-                    {who()}
-                  </span>
                 )}
               </span>
               {/* The priority column is NOT NULL DEFAULT 0, so every row has a

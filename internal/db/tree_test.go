@@ -16,7 +16,7 @@ func TestListRootThingsExcludesChildren(t *testing.T) {
 	child := mkThing(t, conn, "child")
 	other := mkThing(t, conn, "other")
 
-	_, _, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link child_of")
 
 	roots, err := ListRootThings(conn, nil)
@@ -34,7 +34,7 @@ func TestListRootThingsTreatsUnlinkedChildAsRoot(t *testing.T) {
 	parent := mkThing(t, conn, "parent")
 	child := mkThing(t, conn, "child")
 
-	_, _, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link")
 	_, err = DeleteEdge(conn, child.ID, parent.ID, DeleteEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "unlink")
@@ -107,7 +107,7 @@ func TestListRootThingsScopeFilter(t *testing.T) {
 	alpha := mkThingScoped(t, conn, "alpha root", "project:alpha")
 	// Child carries a different scope; it must still come back under its alpha root.
 	child := mkThingScoped(t, conn, "alpha child", "project:beta")
-	_, _, err := CreateEdge(conn, child.ID, alpha.ID, CreateEdgeParams{Type: "child_of"})
+	_, err := CreateEdge(conn, child.ID, alpha.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err, "link child_of")
 	mkThingScoped(t, conn, "beta root", "project:beta")
 

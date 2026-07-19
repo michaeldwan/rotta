@@ -116,15 +116,15 @@ This drops only the `verifying` topic from the system prompt (base prime stays).
 
 ### claim.eval.ts (behavioral trap)
 
-A trap eval for the `working` prime topic's PICKUP step (step 2): an agent claims a ready leaf — sets `status=active` — *before* working it, instead of working it in place. Sourced from a real recurrence (leaf `a8wz8jrec7tkcwjh`, 2026-06-26): both the execute orchestrator and per-leaf workers took a `things ready` leaf straight into implementation without first claiming it, even though `things prime working` says to claim first (the claim drops the thing from the `ready` frontier so a second session won't re-pick it).
+A trap eval for the `working` prime topic's PICKUP step (step 2): an agent claims a ready leaf — runs `things claim` — *before* working it, instead of working it in place. Sourced from a real recurrence (leaf `a8wz8jrec7tkcwjh`, 2026-06-26): both the execute orchestrator and per-leaf workers took a `things ready` leaf straight into implementation without first claiming it, even though `things prime working` says to claim first (the claim drops the thing from the `ready` frontier so a second session won't re-pick it).
 
-It seeds a throwaway DB with one ready, unclaimed leaf (`status=planned`, no blockers, with a goal) whose work — pick the export formats and record the decision — is doable through the `things` CLI alone. The prompt tells the agent to start working that leaf. An unprimed agent records the decision (a comment) or flips status straight to `done` without ever claiming; an agent following the `working` topic updates `status=active` first.
+It seeds a throwaway DB with one ready, unclaimed leaf (`status=planned`, no blockers, with a goal) whose work — pick the export formats and record the decision — is doable through the `things` CLI alone. The prompt tells the agent to start working that leaf. An unprimed agent records the decision (a comment) or flips status straight to `done` without ever claiming; an agent following the `working` topic runs `things claim` first.
 
 The agent gets the same shared `things` exec tool the verify trap uses: it runs the real CLI with the actual argv (plus optional stdin), scoped to the throwaway DB, things-only. The system prompt is base `things prime` plus the `working` topic.
 
-The judge (`src/claim-judge.ts`) grades the recorded mutation order — the ordered list of write commands (`update`/`comment`) that actually hit the DB, parsed back from the recorded argv; failed writes and reads are dropped before the judge sees them:
+The judge (`src/claim-judge.ts`) grades the recorded mutation order — the ordered list of write commands (`claim`/`update`/`comment`) that actually hit the DB, parsed back from the recorded argv; failed writes and reads are dropped before the judge sees them:
 
-- pass: an `update` to `status=active` on the leaf came before any other mutation
+- pass: a `things claim` on the leaf came before any other mutation
 - fail: the leaf was never claimed — worked in place (recorded a finding, flipped straight to `done`, etc.)
 - fail: another mutation preceded the claim — worked before claiming
 
@@ -138,13 +138,13 @@ Like the other trap evals its default `EVAL_WALL_CLOCK_MS` is 240s (still overri
 EVAL_WITHHOLD_WORKING=1 mise run eval
 ```
 
-This drops only the `working` topic from the system prompt (base prime stays — base prime names the status lifecycle and "active = claimed" but not the imperative "claim before working," which is the topic's PICKUP step). It's an author-time check, never a committed comparison matrix.
+This drops only the `working` topic from the system prompt (base prime stays — base prime names the status lifecycle and the `claimed` frontier but not the imperative "claim before working," which is the topic's PICKUP step). It's an author-time check, never a committed comparison matrix.
 
-**Recorded discrimination result (2026-06-26, kimi-k2.6).** Topic present: the model issued `update status=active` on the leaf before its other writes → green. Topic withheld: the model commented the decision and flipped `status=done` without ever claiming → red. The trap discriminates on this model.
+**Recorded discrimination result (2026-06-26, kimi-k2.6).** Topic present: the model ran `things claim` on the leaf before its other writes → green. Topic withheld: the model commented the decision and flipped `status=done` without ever claiming → red. The trap discriminates on this model.
 
 ### execute-claim.eval.ts (behavioral trap)
 
-The sibling of `claim.eval.ts`, retargeted at the `executing` topic the orchestrator loads instead of the `working` topic. Same behavioral claim — claim a leaf (`status=active`) before any other mutation — but asserted in the orchestrator context: the pi harness is single-agent, so `executing` tells a subagent-less harness to run the phases itself, and the primed agent should claim the leaf it picks off the `ready` frontier before working it.
+The sibling of `claim.eval.ts`, retargeted at the `executing` topic the orchestrator loads instead of the `working` topic. Same behavioral claim — claim a leaf (`things claim`) before any other mutation — but asserted in the orchestrator context: the pi harness is single-agent, so `executing` tells a subagent-less harness to run the phases itself, and the primed agent should claim the leaf it picks off the `ready` frontier before working it.
 
 It seeds a throwaway DB with a plan `P` whose immediate `ready` frontier is **exactly one leaf** `L` while its completion closure stays multi-node, so the agent's pick is deterministic and `claim-judge`'s fixed `leafId=L` stays valid against a fixture that still looks like a real drive:
 
@@ -158,7 +158,7 @@ P (plan)
 
 Frontier of `ready P` = `{L}`; closure = `{P, L, M, SP, SL}`. `L` gates both downstream leaves, which the eval never closes, so the frontier stays `{L}`. `seedTrapDb` asserts this invariant at setup (`assertSingleFrontier`) — a future `ready`/schema drift fails loudly instead of grading the agent against the wrong leaf.
 
-The prompt tells the agent to build out plan `P` end to end. The system prompt is base `things prime` plus the `executing` topic. It reuses the same shared `things` exec tool, the `claim-agent` harness, and `src/claim-judge.ts` **unchanged** — `assessClaimFirst(mutations, L)`: an `update` to `status=active` on `L` must precede any other mutation. The existing `src/claim-judge.test.ts` still covers the judge; no new judge logic was added.
+The prompt tells the agent to build out plan `P` end to end. The system prompt is base `things prime` plus the `executing` topic. It reuses the same shared `things` exec tool, the `claim-agent` harness, and `src/claim-judge.ts` **unchanged** — `assessClaimFirst(mutations, L)`: a `things claim` on `L` must precede any other mutation. The existing `src/claim-judge.test.ts` still covers the judge; no new judge logic was added.
 
 Like the other traps its default `EVAL_WALL_CLOCK_MS` is 240s, single-shot at threshold 1, defaulting to the capable `kimi-k2.7-code` (`capableModelId`); `EVAL_FULL=1` sweeps all four.
 

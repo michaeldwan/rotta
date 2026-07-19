@@ -4,8 +4,9 @@ import { isTerminal, reactionOf, asConflict, type WriteError, type Effect } from
 import styles from "./StatusControl.module.css";
 
 // effectRecord narrows an effect's untyped record to the id/title shape every
-// effect carries (cascaded_descendant, preserved_boundary: db.ClosureDescendant;
-// resolved_evidence: id/status only, no title — see db.resolvedEvidenceRef).
+// effect carries (cascaded_descendant and preserved_boundary are both a
+// db.ClosureDescendant). record is deliberately typed as an open object on the
+// wire, so the title stays optional here rather than assumed.
 function effectRecord(effect: Effect): { id?: string; title?: string } {
   return (effect.record ?? {}) as { id?: string; title?: string };
 }

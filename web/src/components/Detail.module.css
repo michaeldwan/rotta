@@ -239,6 +239,75 @@
   color: var(--fg-dim);
 }
 
+/* Stamp provenance under a goal: verdict word (colored on the --goal-* axis) +
+ * who/when, then an optional note. Indented like the verification so it reads as
+ * subordinate detail of the goal. */
+.goalStamp {
+  margin-top: var(--sp-1);
+  margin-left: calc(var(--sp-2) + 1ch);
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.goalVerdict {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.goalStampMeta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+.goalStampNote {
+  flex: 1 1 100%;
+  color: var(--fg-dim);
+}
+
+/* Frontier reasons ("Blocked by"): a raw-type label then the responsible row as a
+ * click-through, built like Edges so the vocabulary stays data-driven. */
+.reasonRow {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-1);
+}
+.reasonType {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--status-blocked);
+}
+
+/* A goal reason has no thing to navigate to (the goal is in the Goals section
+   below), so it reads as plain text aligned with the click-through rows. */
+.reasonTarget {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  padding: 3px var(--sp-2) 3px var(--sp-3);
+  margin-left: 3px;
+  border-left: 1px solid var(--rule);
+}
+
+/* Claim badge in the title row — a pill in the claim hue, riding alongside the
+ * title rather than recoloring the state dot. */
+.claimedBadge {
+  flex: 0 0 auto;
+  align-self: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--claimed);
+  border: 1px solid var(--claimed);
+  border-radius: 3px;
+  padding: 0 var(--sp-1);
+}
+
 /* Edges grouped by relation: a dim relation label over target rows. The rows are
  * buttons, but the visual treatment stays inline with the document. */
 .edgeGroup {

@@ -28,14 +28,20 @@ type Thing struct {
 	Status          Status           `json:"status"`
 	Frontier        Frontier         `json:"frontier,omitempty"`
 	FrontierReasons []FrontierReason `json:"frontier_reasons,omitempty"`
-	Subtype         string           `json:"subtype,omitempty"`
-	Priority        int              `json:"priority"`
-	CreatedAt       string           `json:"created_at"`
-	UpdatedAt       string           `json:"updated_at"`
-	CreatedBy       string           `json:"created_by,omitempty"`
-	UpdatedBy       string           `json:"updated_by,omitempty"`
-	CreatedSession  string           `json:"created_session,omitempty"`
-	UpdatedSession  string           `json:"updated_session,omitempty"`
+	// Claimed reports whether a live claim (things claim) is held on this thing
+	// right now. It rides alongside Frontier rather than inside it — a claimed
+	// thing still reads its true derived frontier (ready, reviewable, blocked)
+	// and Claimed is layered on top. Populated everywhere Frontier is, by
+	// attachFrontierBulk/frontierForThing (internal/db/frontier.go).
+	Claimed        bool   `json:"claimed,omitempty"`
+	Subtype        string `json:"subtype,omitempty"`
+	Priority       int    `json:"priority"`
+	CreatedAt      string `json:"created_at"`
+	UpdatedAt      string `json:"updated_at"`
+	CreatedBy      string `json:"created_by,omitempty"`
+	UpdatedBy      string `json:"updated_by,omitempty"`
+	CreatedSession string `json:"created_session,omitempty"`
+	UpdatedSession string `json:"updated_session,omitempty"`
 	// CreatedIdentity/UpdatedIdentity are the composite glance render of the
 	// create/update identity twins — `actor · session` (no ` · session` suffix
 	// for a human write, where session is empty). Derived from the columns above,
@@ -74,10 +80,10 @@ type CreateParams struct {
 	Body    ProseField `json:"body"`
 	Status  Status     `json:"status,omitempty"`
 	Subtype string     `json:"subtype,omitempty"`
-	// Goals are the thing's declared goals, authored in this create. A thing
-	// entering a declaration-requiring status (planned/active/submitted) needs at
-	// least one. Goals author in payload order (or by explicit
-	// position; see orderGoalDeclarations) at contiguous positions 1..N.
+	// Goals are the thing's declared goals, authored in this create. Declaring
+	// one is what makes the thing actionable (things_frontier keys its
+	// actionable branch on a live goal). Goals author in payload order (or by
+	// explicit position; see orderGoalDeclarations) at contiguous positions 1..N.
 	Goals []GoalDeclaration `json:"goals,omitempty"`
 	// Priority is a bounded signed integer {-1,0,1}: 1 = more important, 0 =
 	// normal, -1 = less. nil leaves the column at its DEFAULT 0; a supplied value
@@ -98,10 +104,9 @@ type CreateParams struct {
 }
 
 // JSONSchemaExtend applies the property-level constraints reflection alone
-// can't express (ApplyCreateConstraints) and the two create-path gates
-// (CreatePathGates): title is the only required field — status and
-// goals are conditionally required through the storage gate, not
-// unconditionally.
+// can't express (ApplyCreateConstraints) and the create-path gate
+// (CreatePathGates): title is the only required field — a message is required
+// only when status is terminal.
 func (CreateParams) JSONSchemaExtend(s *jsonschema.Schema) {
 	ApplyCreateConstraints(s)
 	s.Required = []string{"title"}
@@ -311,9 +316,8 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 // createThing is the shared insert worker. Schema validation owns enum
 // membership, required fields, priority range, reserved-property keys, and the
 // terminal-message gate. Storage keeps the checks that need runtime state or
-// Go-only values: the declaration gate (which counts goal rows), the title
-// control-character scan, subtype validation, and the prose-resolved-by-storage-time
-// invariant.
+// Go-only values: the title control-character scan, subtype validation, and the
+// prose-resolved-by-storage-time invariant.
 func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if err := validateTitle(p.Title); err != nil {
 		return Thing{}, err
@@ -330,13 +334,6 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if err := requireResolved(p.Body); err != nil {
 		return Thing{}, err
 	}
-	// Declaration gate: entering a post-observed status needs at least one
-	// declared goal. On create the thing has no prior goals, so the authored set
-	// is the whole count.
-	if StatusRequiresDeclaration(status) && len(p.Goals) == 0 {
-		return Thing{}, goalDeclarationError(status)
-	}
-
 	// Normalize the caller-supplied scopes onto the column: already-typed
 	// kind:value ids are kept, bare values classified by the shared classifier.
 	// No provenance fallback here — stampProvenanceScope owns filling the
@@ -437,14 +434,15 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	thing.Goals = goals
 	// Read frontier onto the returned row so the mutation confirmation carries it
 	// uniformly with update (which gets it via GetThing → hydrateThing). A freshly
-	// created thing has no incoming edges, so the view reduces to: actionable with
-	// all goals approved → ready, otherwise mirror the status (a freshly created
-	// planned thing has only just-declared goals, so it reads blocked, not ready).
-	frontier, reasons, err := frontierForThing(conn, thing.ID)
+	// created thing has no incoming edges, so the view reduces to: actionable
+	// (has a live goal) with all goals approved → ready, otherwise mirror the
+	// status (a freshly created thing with goals has only just-declared ones, so
+	// it reads blocked, not ready).
+	frontier, reasons, claimed, err := frontierForThing(conn, thing.ID)
 	if err != nil {
 		return Thing{}, err
 	}
-	thing.Frontier, thing.FrontierReasons = frontier, reasons
+	thing.Frontier, thing.FrontierReasons, thing.Claimed = frontier, reasons, claimed
 	return thing, nil
 }
 
@@ -709,7 +707,7 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	}
 
 	// Schema validation owns enum membership, title non-emptiness, priority range,
-	// reserved-property keys, and declaration/terminal-message gates. Storage keeps
+	// reserved-property keys, and the terminal-message gate. Storage keeps
 	// checks that need runtime state or Go-only values.
 	if p.Title != nil {
 		if err := validateTitle(*p.Title); err != nil {
@@ -750,31 +748,13 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		resultStatus = *p.Status
 	}
 
-	// Reconcile the goals payload BEFORE the declaration gate so the gate counts
-	// the resulting live goals, not the patch's entry count — a merge entry may
-	// edit or stamp a goal (count unchanged), append one, or remove one, so
-	// len(*p.Goals) is not the resulting total. A nil slice leaves goals
+	// Reconcile the goals payload before the row update — a merge entry may
+	// edit or stamp a goal, append one, or remove one. A nil slice leaves goals
 	// untouched; an empty array is a no-op (omission never deletes). This is one
-	// transaction, so a later gate/guard failure rolls the reconciliation back.
+	// transaction, so a later guard failure rolls the reconciliation back.
 	if p.Goals != nil {
 		if err := ReconcileGoals(conn, thingID, *p.Goals, nowMs, actor); err != nil {
 			return Thing{}, outcome, err
-		}
-	}
-
-	// Declaration gate: a thing in a post-observed status needs at least one
-	// declared goal. It fires only when this patch sets the status (a move or a
-	// reassertion) or changes the goal set — not on an unrelated edit (priority,
-	// body, …) to an already-planned legacy goalless row, so it isn't
-	// retroactively blocked on every touch. The count is the live goals after
-	// reconciliation.
-	if StatusRequiresDeclaration(resultStatus) && (p.Status != nil || p.Goals != nil) {
-		n, err := CountLiveGoals(conn, thingID)
-		if err != nil {
-			return Thing{}, outcome, err
-		}
-		if n == 0 {
-			return Thing{}, outcome, goalDeclarationError(resultStatus)
 		}
 	}
 
@@ -796,6 +776,31 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		} else if len(closure.OpenDescendants) > 0 {
 			// done — strict completion gate, no cascade.
 			return Thing{}, outcome, &OpenDescendantsError{Op: "mark done", Open: openDescendantRefs(closure.OpenDescendants)}
+		}
+	}
+
+	// Goal gate: done requires at least one goal, all achieved and fresh —
+	// done means finished, and there is nothing to consider finished without a
+	// goal that says what finishing meant. canceled carries no such
+	// requirement; it is the universal exit and applies to anything, including
+	// goalless things. Reads goals post-reconciliation (above), so a goal
+	// declared or stamped achieved in this same update counts. No migration
+	// retrofits existing goalless-done rows — this only gates the transition,
+	// so a goalless thing that is already done can still be re-asserted done
+	// (e.g. to carry narration) without tripping the gate.
+	if p.Status != nil && resultStatus == StatusDone && before.Status != StatusDone {
+		goals, err := GetGoals(conn, thingID)
+		if err != nil {
+			return Thing{}, outcome, err
+		}
+		var unachieved []UnachievedGoalRef
+		for _, g := range goals {
+			if g.State != string(VerdictAchieved) || g.IsStale {
+				unachieved = append(unachieved, UnachievedGoalRef{ID: g.ID, Outcome: g.Outcome, State: g.State, Stale: g.IsStale})
+			}
+		}
+		if len(goals) == 0 || len(unachieved) > 0 {
+			return Thing{}, outcome, &UnachievedGoalsError{ThingID: thingID, Unachieved: unachieved}
 		}
 	}
 
@@ -836,8 +841,6 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	if err := SetProperties(conn, thingID, p.Properties); err != nil {
 		return Thing{}, outcome, err
 	}
-	// Goals were already reconciled above (before the declaration gate), so the
-	// gate could count the resulting set.
 	// Route a status update's message to a comment homed on the thing, tagged
 	// with the from→to it accompanied — the close narration now lands on the
 	// read surface (`things show`) instead of changes.message. The trigger is a
@@ -856,24 +859,33 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		}
 	}
 
+	// A claim never outlives the work: a terminal transition drops the thing's
+	// claim in this same transaction. Otherwise a closed thing keeps reading
+	// claimed, and reopening it resurrects a lease from a session that is long
+	// gone — which then fails admission naming a holder that no longer exists.
+	// Gated on the resulting status, not on a change, so re-asserting done on a
+	// row someone has since claimed still clears it.
+	if p.Status != nil && isTerminalStatus(resultStatus) {
+		if err := ClearClaim(conn, thingID); err != nil {
+			return Thing{}, outcome, err
+		}
+	}
+
 	// Cancel the eligible open descendants the cascade covers. Each carries a
 	// generated provenance comment naming the canceling ancestor: the parent
 	// holds the human rationale, descendants carry resolvable provenance. The
-	// direct status write mirrors the parent UPDATE above rather than recursing
+	// direct close mirrors the parent UPDATE above rather than recursing
 	// through UpdateThing — cascadeTargets are already the eligible open subset,
 	// so re-running the guard per descendant would be redundant.
 	for _, d := range cascadeTargets {
-		if err := Exec(conn,
-			"UPDATE things SET status = ?, updated_at = ?, updated_by = ?, updated_session = ? WHERE id = ?",
-			StatusCanceled, nowMs, actor, session, d.ID,
-		); err != nil {
-			return Thing{}, outcome, err
-		}
-		if _, err := CreateComment(conn, CreateCommentParams{
-			Body:       fmt.Sprintf("Canceled because ancestor %s was canceled.", thingID),
-			FromStatus: d.Status,
-			ToStatus:   StatusCanceled,
-		}, []string{d.ID}); err != nil {
+		if err := closeThingRow(conn, d.ID, closeParams{
+			From:      d.Status,
+			To:        StatusCanceled,
+			Narration: fmt.Sprintf("Canceled because ancestor %s was canceled.", thingID),
+			NowMs:     nowMs,
+			Actor:     actor,
+			Session:   session,
+		}); err != nil {
 			return Thing{}, outcome, err
 		}
 		canceled := d
@@ -881,32 +893,58 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		outcome.CascadedDescendants = append(outcome.CascadedDescendants, canceled)
 	}
 
-	// Auto-materialize addressed evidence. When this update transitions the
-	// thing to done, each evidence thing it addresses whose addresser set is now
-	// fully done is written done in this same transaction (addresses edge kept,
-	// provenance comment homed) — so the resolution is gone on every surface, not
-	// only where a caller reads frontier. Gated on a real transition
-	// (before ≠ done) so re-asserting done doesn't re-close; evidence whose
-	// addresser was already done (not landed by this update) stays the
-	// derived-`addressed` backstop's job, not this cascade's.
-	if before.Status != StatusDone && resultStatus == StatusDone {
-		targets, err := addressedTargets(conn, thingID)
-		if err != nil {
-			return Thing{}, outcome, err
-		}
-		for _, tgt := range targets {
-			res, err := resolveAddressedEvidence(conn, tgt, thingID, nowMs)
-			if err != nil {
-				return Thing{}, outcome, err
-			}
-			if res != nil {
-				outcome.Cascaded = append(outcome.Cascaded, *res)
-			}
-		}
-	}
-
 	thing, err := GetThing(conn, thingID)
 	return thing, outcome, err
+}
+
+// closeParams carries what closeThingRow stamps. A struct rather than a
+// positional list because From/To and Actor/Session are same-typed adjacent
+// pairs: transposed, they compile clean and write a backwards transition or
+// swapped provenance.
+type closeParams struct {
+	From      Status
+	To        Status
+	Narration string
+	NowMs     int64
+	Actor     string
+	Session   string
+}
+
+// closeThingRow writes thingID's terminal status, homes the comment narrating
+// the transition, and drops any claim on it — the three writes that together
+// take a thing out of play. Its one caller is the cancel cascade above, which
+// closes a thing without recursing through UpdateThing; it establishes its own
+// eligibility first, so this performs no guard of its own.
+//
+// It is deliberately the ONLY such caller. This bypasses UpdateLoadedThing's
+// gates, so every use of it is a status written on a thing nobody asked to
+// operate on. The cancel cascade earns that: canceling an ancestor is an
+// explicit instruction to take the subtree out of play, and it writes `canceled`
+// — never `done`, which would assert an outcome was verified. The
+// addressed-evidence auto-close used to call this too, and that is exactly why
+// it is gone (migration 036): it inferred `done` from an edge.
+//
+// The claim drop lives here so that a path closing a thing cannot write the
+// status and the comment but leave the claim behind — a closed thing reporting a
+// live holder, and a reopened one resurrecting a dead lease.
+//
+// Runs in the caller's transaction: the writes commit or roll back with the
+// update that triggered them.
+func closeThingRow(conn *sqlite.Conn, thingID string, p closeParams) error {
+	if err := Exec(conn,
+		"UPDATE things SET status = ?, updated_at = ?, updated_by = ?, updated_session = ? WHERE id = ?",
+		p.To, p.NowMs, p.Actor, p.Session, thingID,
+	); err != nil {
+		return err
+	}
+	if _, err := CreateComment(conn, CreateCommentParams{
+		Body:       p.Narration,
+		FromStatus: p.From,
+		ToStatus:   p.To,
+	}, []string{thingID}); err != nil {
+		return err
+	}
+	return ClearClaim(conn, thingID)
 }
 
 // DeleteThing logically deletes a thing by stamping deleted_at on it and
@@ -955,7 +993,7 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, erro
 		// things_frontier view joins things_live/edges_live, so it must run while the
 		// row and its edges are still live — after the tombstone UPDATE below it
 		// would derive from a severed graph.
-		snapFrontier, snapReasons, err := frontierForThing(conn, thingID)
+		snapFrontier, snapReasons, snapClaimed, err := frontierForThing(conn, thingID)
 		if err != nil {
 			return err
 		}
@@ -992,7 +1030,7 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, erro
 		if err := loadGoals(conn, &thing); err != nil {
 			return err
 		}
-		thing.Frontier, thing.FrontierReasons = snapFrontier, snapReasons
+		thing.Frontier, thing.FrontierReasons, thing.Claimed = snapFrontier, snapReasons, snapClaimed
 
 		// Tombstone the root's owned rows (properties, comments, incident edges).
 		// The root's incident-edge tombstone also removes each preserved boundary
@@ -1055,6 +1093,12 @@ func tombstoneOwnedRows(conn *sqlite.Conn, thingID string, nowMs int64, actor st
 		nowMs, actor, nowMs, actor, thingID, thingID); err != nil {
 		return fmt.Errorf("tombstone edges: %w", err)
 	}
+	// Claims hard-delete: they carry no deleted_at, and the claims FK cascade
+	// fires only on a hard DELETE of the thing, never on this soft-delete UPDATE.
+	// Clear it explicitly so a deleted thing leaves no dangling claim behind.
+	if err := ClearClaim(conn, thingID); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -1084,11 +1128,11 @@ func hydrateThing(conn *sqlite.Conn, thing Thing) (Thing, error) {
 	if err := loadGoals(conn, &thing); err != nil {
 		return Thing{}, err
 	}
-	frontier, reasons, err := frontierForThing(conn, thing.ID)
+	frontier, reasons, claimed, err := frontierForThing(conn, thing.ID)
 	if err != nil {
 		return Thing{}, err
 	}
-	thing.Frontier, thing.FrontierReasons = frontier, reasons
+	thing.Frontier, thing.FrontierReasons, thing.Claimed = frontier, reasons, claimed
 	return thing, nil
 }
 

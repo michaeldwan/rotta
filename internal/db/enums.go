@@ -27,14 +27,14 @@ func TerminalStatuses() []string { return enumStrings(terminalStatuses) }
 func ValidEdgeTypes() []string { return enumStrings(validEdgeTypes) }
 
 // Frontiers returns the full set of values the derived frontier
-// field can take: the four derived names plus the raw statuses it mirrors
-// otherwise.
+// field can take: the three derived names plus the raw statuses it mirrors
+// otherwise. claimed is not among them — it's a separate signal (Thing.Claimed)
+// that rides alongside whatever frontier value a thing reads.
 func Frontiers() []string {
 	derived := []string{
 		string(FrontierReady),
 		string(FrontierBlocked),
 		string(FrontierReviewable),
-		string(FrontierAddressed),
 	}
 	return append(derived, enumStrings(validStatuses)...)
 }

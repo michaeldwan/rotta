@@ -321,10 +321,13 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 
 // handleMeta serves the vocabularies the UI's controls need, sourced from the db
 // at request time so the front-end never hardcodes a curated subset: statuses is
-// the full lifecycle list (db.ValidStatuses), terminal is the subset whose write
-// requires a message (db.TerminalStatuses), scopes is the set of project values
-// the scope selector offers (db.DistinctScopes), and facets is the declared
-// property-facet boundary the dashboard can render controls for (db.ListFacets).
+// the full lifecycle list (db.ValidStatuses) the write control offers, frontiers
+// is the derived-value vocabulary (db.Frontiers) the status filter matches on —
+// the same set forest.ts's statusInSet compares against, so the chips and the
+// matcher share one writer — terminal is the subset whose write requires a
+// message (db.TerminalStatuses), scopes is the set of project values the scope
+// selector offers (db.DistinctScopes), and facets is the declared property-facet
+// boundary the dashboard can render controls for (db.ListFacets).
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.database.Conn(r.Context())
 	if err != nil {
@@ -349,10 +352,11 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"statuses": db.ValidStatuses(),
-		"terminal": db.TerminalStatuses(),
-		"scopes":   scopes,
-		"facets":   facetKeys,
+		"statuses":  db.ValidStatuses(),
+		"frontiers": db.Frontiers(),
+		"terminal":  db.TerminalStatuses(),
+		"scopes":    scopes,
+		"facets":    facetKeys,
 	})
 }
 
@@ -402,11 +406,13 @@ func statusForCode(code string) int {
 		return http.StatusNotFound
 	case "validation", "invalid_json", "ambiguous_prefix", "empty_update":
 		return http.StatusBadRequest
-	case "conflict", "open_descendants":
+	case "conflict", "open_descendants", "unachieved_goals":
 		// conflict: the status compare-and-swap missed — the row moved since the
 		// client read it. open_descendants: a terminal close was refused because the
-		// target still has open child_of descendants. Both are "the current state
-		// conflicts with your request", the human-facing 409 signal.
+		// target still has open child_of descendants. unachieved_goals: a close was
+		// refused because the target has no goal, or not every goal is achieved and
+		// fresh. All three are "the current state conflicts with your request", the
+		// human-facing 409 signal.
 		return http.StatusConflict
 	case "too_large":
 		return http.StatusRequestEntityTooLarge

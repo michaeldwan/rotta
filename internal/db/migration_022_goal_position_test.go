@@ -45,10 +45,12 @@ func TestMigration022NormalizesStoredGoalPositions(t *testing.T) {
 
 	// Reopen at the full current schema, not just through 022: the UpdateThing
 	// append below is a Go write path (which authors content_digest, added in
-	// 025), and mutation results read the things_frontier view (migration 024).
-	// Migration 022 still runs in the chain over the pre-022 gapped seed above, so
-	// its normalization is still what the assertions below prove.
-	database, err := openWithSchema(path, schemaThrough(t, migration028))
+	// 025), and mutation results read the things_frontier view. Open applies the
+	// whole embedded set, so this tracks the current schema without naming a
+	// migration that goes stale on the next one. Migration 022 still runs in the
+	// chain over the pre-022 gapped seed above, so its normalization is still what
+	// the assertions below prove.
+	database, err := Open(path)
 	require.NoError(t, err)
 	defer database.Close()
 	conn, err = database.Conn(ctx)

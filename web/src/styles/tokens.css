@@ -29,15 +29,18 @@
   /* Status colors — keyed to internal/tui/styles.go statusByName.
    * Raw statuses and the four derived frontier values. */
   --status-observed: #8a8a8a; /* dim — captured */
-  --status-planned: var(--fg); /* default */
-  --status-active: #5fd75f; /* xterm 10 — green */
-  --status-submitted: #5fd7d7; /* xterm 14 — cyan */
   --status-done: #6a8a6a; /* xterm 8 — dim green */
   --status-canceled: #b05a5a; /* xterm 9 — red, faint */
   --status-ready: #5fd75f; /* green — pickable */
   --status-blocked: #ff5f5f; /* xterm 9 — red, held open */
   --status-reviewable: #ffd75f; /* xterm 11 — yellow */
-  --status-addressed: #6a8a6a; /* dim green */
+
+  /* Claim badge — a signal that rides ALONGSIDE the frontier value, not a status
+   * hue swap (migration 032 split claimed out of the frontier enum). Its own token
+   * on its own axis so it reads as "someone is on this" regardless of ready/blocked.
+   * Replaces the retired --status-claimed, which went dead when claimed left the
+   * frontier vocabulary. */
+  --claimed: #5f87ff; /* blue — a session is on it */
 
   /* Freshness heat ramp for the tree's leading rail — GitHub-blame style: a
    * fixed-width bar colored by recency, warm/bright at the newest end fading to
@@ -61,8 +64,8 @@
    * meaning. The TUI (internal/tui/detail.go renderGoals) colors goal state with
    * a plain marker glyph; the browser has color, so the web badge shades instead. */
   --goal-declared: var(--fg-dim);
-  --goal-approved: #5fd7d7; /* cyan — in review, matches --status-submitted */
-  --goal-achieved: #5fd75f; /* green — met, matches --status-active */
+  --goal-approved: #5fd7d7; /* cyan — in review */
+  --goal-achieved: #5fd75f; /* green — met, matches --status-ready */
 
   /* Priority colors keyed by the sign of the priority column — internal/tui/styles.go
    * Priority(). Positive (more important), zero (normal), negative (less). */

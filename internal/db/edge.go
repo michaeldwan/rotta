@@ -80,45 +80,23 @@ const siblingOrderBy = `
 
 // Edge type enum. Declaration order is canonical (used in error messages).
 //
-// addresses is the motivation→plan relationship: source addresses target,
-// e.g. a plan addresses an issue. The DB doesn't enforce type pairings on
-// either end — review tooling is the right place for that.
-//
-// contributes_to is the grouping relationship: source contributes to target,
-// e.g. a task contributes to a milestone/release. It is a direct backlink —
-// not cycle-checked — but does not drive any frontier derivation: the
-// reviewable rollup (frontier.go) reads child_of, not contributes_to.
-var validEdgeTypes = []EdgeType{EdgeTypeChildOf, EdgeTypeContributesTo, EdgeTypeBlocks, EdgeTypeDuplicateOf, EdgeTypeSupersedes, EdgeTypeRelatesTo, EdgeTypeAddresses}
+// Every type surfaces under its own name in both directions: an edge's incoming
+// view on the target is keyed by the type name, same as the outgoing view on the
+// source. `addresses` was the one type with a distinct inverse name
+// (`addressed_by`); it is gone (migration 036), and so is the inverse-name
+// indirection it existed for.
+var validEdgeTypes = []EdgeType{EdgeTypeChildOf, EdgeTypeBlocks, EdgeTypeDuplicateOf, EdgeTypeSupersedes, EdgeTypeRelatesTo}
 
-// edgeInverseNames maps an edge type to its incoming-direction view name.
-// Outgoing edges are surfaced under their type name; the incoming view on the
-// target uses the inverse name when one is defined, else the type name.
-// Other edge types (child_of, blocks, etc.) surface the type name in both
-// directions today.
-var edgeInverseNames = map[EdgeType]string{
-	EdgeTypeAddresses:     "addressed_by",
-	EdgeTypeContributesTo: "contributors",
-}
-
-func incomingName(edgeType EdgeType) string {
-	if name, ok := edgeInverseNames[edgeType]; ok {
-		return name
-	}
-	return string(edgeType)
-}
-
-// CreateEdge inserts an edge between two existing things, returning the edge and
-// any evidence the addressed-evidence cascade auto-closed (empty for a
-// non-addresses edge, or one whose source isn't yet done). For child_of and
+// CreateEdge inserts an edge between two existing things. For child_of and
 // blocks, rejects edges that would create a cycle.
-func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams) (Edge, []CascadedResolution, error) {
+func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams) (Edge, error) {
 	// Edge-type enum membership is schema-first now (internal/schema.Validate,
 	// run by the applier before this is reached) — see
 	// internal/schema/schema.go's package doc. Self-loop stays: it's a
 	// cross-field (source vs target) equality check a static schema can't
 	// express.
 	if sourceID == targetID {
-		return Edge{}, nil, &ValidationError{Field: "source_id,target_id", Message: "self-edge not allowed"}
+		return Edge{}, &ValidationError{Field: "source_id,target_id", Message: "self-edge not allowed"}
 	}
 
 	nowMs := time.Now().UnixMilli()
@@ -133,7 +111,6 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 		UpdatedBy: actor,
 	}
 
-	var cascaded []CascadedResolution
 	err := WithTx(conn, func() error {
 		// child_of and blocks impose ordering; cycles break their semantics.
 		if p.Type == EdgeTypeChildOf || p.Type == EdgeTypeBlocks {
@@ -164,41 +141,12 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 		if conn.Changes() == 0 {
 			return &DuplicateEdgeError{SourceID: sourceID, TargetID: targetID, EdgeType: string(p.Type)}
 		}
-
-		// Auto-materialize addressed evidence. Linking an `addresses` edge from an
-		// already-done addresser can complete the target evidence's closure, so
-		// recompute it in this same transaction — the counterpart to UpdateThing's
-		// transition-to-done path. Only a done source can complete closure (an open
-		// addresser keeps evidence un-addressed), so gate on it to skip the recompute
-		// otherwise.
-		if p.Type == EdgeTypeAddresses {
-			var sourceDone bool
-			if err := QueryRow(conn,
-				"SELECT status FROM things_live WHERE id = ?",
-				func(stmt *sqlite.Stmt) error {
-					sourceDone = stmt.ColumnText(0) == string(StatusDone)
-					return nil
-				},
-				sourceID,
-			); err != nil {
-				return err
-			}
-			if sourceDone {
-				res, err := resolveAddressedEvidence(conn, targetID, sourceID, nowMs)
-				if err != nil {
-					return err
-				}
-				if res != nil {
-					cascaded = append(cascaded, *res)
-				}
-			}
-		}
 		return nil
 	})
 	if err != nil {
-		return Edge{}, nil, fmt.Errorf("create edge: %w", err)
+		return Edge{}, fmt.Errorf("create edge: %w", err)
 	}
-	return edge, cascaded, nil
+	return edge, nil
 }
 
 // wouldCycle reports whether (source -> target) of given type would create
@@ -281,8 +229,7 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 			if t.Edges.Incoming == nil {
 				t.Edges.Incoming = map[string][]EdgeRef{}
 			}
-			inName := incomingName(EdgeType(etype))
-			t.Edges.Incoming[inName] = append(t.Edges.Incoming[inName], EdgeRef{ID: srcID, Title: srcTitle, Status: srcStatus, UpdatedAt: edgeUpdatedAt, UpdatedBy: edgeUpdatedBy})
+			t.Edges.Incoming[etype] = append(t.Edges.Incoming[etype], EdgeRef{ID: srcID, Title: srcTitle, Status: srcStatus, UpdatedAt: edgeUpdatedAt, UpdatedBy: edgeUpdatedBy})
 		}
 		return nil
 	}, args...)

@@ -15,14 +15,14 @@ import (
 // incoming.
 func edgesThing(body string) db.Thing {
 	return db.Thing{
-		ID: "subj", Title: "Subject", Status: "active", Body: body,
+		ID: "subj", Title: "Subject", Status: "observed", Body: body,
 		Edges: &db.EdgesByDirection{
 			Outgoing: map[string][]db.EdgeRef{
-				"child_of": {{ID: "parent0001", Title: "Parent", Status: "active"}},
-				"blocks":   {{ID: "blocked001", Title: "Blocked", Status: "active"}},
+				"child_of": {{ID: "parent0001", Title: "Parent", Status: "observed"}},
+				"blocks":   {{ID: "blocked001", Title: "Blocked", Status: "observed"}},
 			},
 			Incoming: map[string][]db.EdgeRef{
-				"child_of": {{ID: "child00001", Title: "Child", Status: "active"}},
+				"child_of": {{ID: "child00001", Title: "Child", Status: "observed"}},
 			},
 		},
 	}
@@ -36,7 +36,7 @@ func (p DetailPanel) firstFocusableLine() int { return p.focusables[0].line }
 func TestDetailNavZeroEdgesScrollOnly(t *testing.T) {
 	p := newDetailPanel(40, 6)
 	long := strings.Repeat("body line\n", 40)
-	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "T", Status: "active", Body: long}})
+	p.SetData(detailData{thing: db.Thing{ID: "x", Title: "T", Status: "observed", Body: long}})
 	require.Empty(t, p.focusables, "no edges means no focusables")
 
 	p = p.MoveFocus(true)

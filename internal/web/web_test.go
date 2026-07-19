@@ -50,7 +50,7 @@ func linkChildOf(t *testing.T, database *db.DB, childID, parentID string) {
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
 	defer database.Put(conn)
-	_, _, err = db.CreateEdge(conn, childID, parentID, db.CreateEdgeParams{Type: "child_of"})
+	_, err = db.CreateEdge(conn, childID, parentID, db.CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 }
 
@@ -122,80 +122,100 @@ func assertThingStatus(t *testing.T, srv *Server, id string, want db.Status) {
 	assert.Equal(t, want, after.Status)
 }
 
-// planned creates a thing already advanced to "planned" with a declared goal,
-// so a status write has a non-observed `from` to guard on.
-func planned(t *testing.T, database *db.DB, title string) db.Thing {
+// committed creates a thing with a declared goal — committed work whose status
+// stays observed (planning-ness derives from the goal, not a status flip).
+func committed(t *testing.T, database *db.DB, title string) db.Thing {
 	t.Helper()
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
 	defer database.Put(conn)
-	thing, err := db.CreateThing(conn, db.CreateParams{Title: title, Status: "planned", Goals: []db.GoalDeclaration{{Outcome: "land it", Verification: "verified"}}})
+	thing, err := db.CreateThing(conn, db.CreateParams{Title: title, Goals: []db.GoalDeclaration{{Outcome: "land it", Verification: "verified"}}})
 	require.NoError(t, err)
 	return thing
 }
 
-// forcePlanned creates an observed thing, then drops it to planned with a raw
-// UPDATE that bypasses the declaration gate -- simulating a legacy goalless
-// planned row that db.CreateThing and db.UpdateThing now refuse to author.
-func forcePlanned(t *testing.T, database *db.DB, title string) db.Thing {
+// achieveFirstGoal stamps thing's one goal achieved — done requires at least
+// one goal achieved and fresh, so any fixture that lands a thing done needs
+// this first.
+func achieveFirstGoal(t *testing.T, database *db.DB, thing db.Thing) db.Thing {
 	t.Helper()
-	thing := createThing(t, database, title)
+	require.Len(t, thing.Goals, 1, "achieveFirstGoal(%s): expected exactly one goal", thing.Title)
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
 	defer database.Put(conn)
-	require.NoError(t, db.Exec(conn, "UPDATE things SET status = 'planned' WHERE id = ?", thing.ID))
-	thing.Status = db.StatusPlanned
-	return thing
+	_, err = db.CreateStamp(conn, thing.Goals[0].ID, db.CreateStampParams{Verdict: db.VerdictAchieved})
+	require.NoError(t, err)
+	updated, err := db.GetThing(conn, thing.ID)
+	require.NoError(t, err)
+	return updated
+}
+
+// closed creates a committed thing already landed done, so a status write has a
+// non-observed `from` to guard on.
+func closed(t *testing.T, database *db.DB, title string) db.Thing {
+	t.Helper()
+	thing := committed(t, database, title)
+	thing = achieveFirstGoal(t, database, thing)
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	defer database.Put(conn)
+	status := db.StatusDone
+	updated, _, err := db.UpdateThing(conn, thing.ID, db.UpdateParams{Status: &status, Message: "landed"})
+	require.NoError(t, err)
+	return updated
 }
 
 func TestStatusWriteFlipsOnMatchingFrom(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := planned(t, database, "advance me")
+	thing := closed(t, database, "reopen me")
 
-	rec := postStatus(t, srv, thing.ID, `{"status":"active","from":"planned"}`)
+	// done → observed is the non-terminal flip left in the disposition enum: a
+	// reopen, needing no message.
+	rec := postStatus(t, srv, thing.ID, `{"status":"observed","from":"done"}`)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got db.Thing
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	assert.Equal(t, db.Status("active"), got.Status, "a matching from flips the status")
+	assert.Equal(t, db.Status("observed"), got.Status, "a matching from flips the status")
 }
 
 func TestStatusWriteAcceptsMessageOnLiveTransition(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := planned(t, database, "note the move")
+	thing := closed(t, database, "note the move")
 
 	// A message rides every write, not just terminal ones; a non-terminal target
 	// carrying one must still succeed (the message lands as a comment).
-	rec := postStatus(t, srv, thing.ID, `{"status":"active","from":"planned","message":"picking this up"}`)
+	rec := postStatus(t, srv, thing.ID, `{"status":"observed","from":"done","message":"reopening this"}`)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got db.Thing
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	assert.Equal(t, db.Status("active"), got.Status, "a live transition with a message succeeds")
+	assert.Equal(t, db.Status("observed"), got.Status, "a live transition with a message succeeds")
 }
 
 func TestStatusWriteStaleFromIs409(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := planned(t, database, "moved underneath")
+	thing := closed(t, database, "moved underneath")
 
-	// The row holds "planned"; the client thinks it's still "observed".
-	rec := postStatus(t, srv, thing.ID, `{"status":"active","from":"observed"}`)
+	// The row holds "done"; the client thinks it's still "observed".
+	rec := postStatus(t, srv, thing.ID, `{"status":"canceled","from":"observed","message":"scrap"}`)
 
 	require.Equal(t, http.StatusConflict, rec.Code)
 	body := decodeStatusWriteError(t, rec)
 	assert.Equal(t, "conflict", body.Code)
-	assert.Equal(t, "planned", body.Detail.Current, "409 carries the live status")
-	assertThingStatus(t, srv, thing.ID, db.StatusPlanned)
+	assert.Equal(t, "done", body.Detail.Current, "409 carries the live status")
+	assertThingStatus(t, srv, thing.ID, db.StatusDone)
 }
 
 func TestStatusWriteTerminalNeedsMessage(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := planned(t, database, "finish me")
+	thing := committed(t, database, "finish me")
+	thing = achieveFirstGoal(t, database, thing)
 
 	// done is terminal; without a message the merged-document schema rejects it as
 	// a 400 — the same outcome `things update` produces for a missing terminal
 	// message.
-	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"planned"}`)
+	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"observed"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	var body struct {
 		Code string `json:"code"`
@@ -204,54 +224,25 @@ func TestStatusWriteTerminalNeedsMessage(t *testing.T) {
 	assert.Equal(t, "validation", body.Code)
 
 	// With a message the same terminal transition succeeds.
-	ok := postStatus(t, srv, thing.ID, `{"status":"done","from":"planned","message":"landed"}`)
+	ok := postStatus(t, srv, thing.ID, `{"status":"done","from":"observed","message":"landed"}`)
 	require.Equal(t, http.StatusOK, ok.Code)
 	var got db.Thing
 	require.NoError(t, json.Unmarshal(ok.Body.Bytes(), &got))
 	assert.Equal(t, db.Status("done"), got.Status)
 }
 
-func TestStatusWriteRejectsUndeclaredPlanned(t *testing.T) {
+func TestStatusWriteRejectsRetiredStatus(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := createThing(t, database, "not declared")
+	thing := createThing(t, database, "no retired states")
 
-	// observed → planned with no declared goal trips the storage declaration gate.
-	// The gate lives in db.UpdateLoadedThing, so the web write path enforces it
-	// exactly as the CLI
-	// does, and names the goals field.
+	// planned left the authored enum (migration 031); the shared merged-document
+	// schema rejects it the same way `things update` does.
 	rec := postStatus(t, srv, thing.ID, `{"status":"planned","from":"observed"}`)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	body := decodeStatusWriteError(t, rec)
 	assert.Equal(t, "validation", body.Code)
-	assert.Equal(t, "goals", body.Detail.Field, "the storage declaration gate names the goals field")
 	assertThingStatus(t, srv, thing.ID, db.StatusObserved)
-}
-
-func TestStatusWriteLegacyUndeclaredRowUsesSharedMergedUpdateSemantics(t *testing.T) {
-	srv, database := newTestServer(t)
-	legacy := forcePlanned(t, database, "legacy planned row")
-
-	// A legacy goalless planned row advancing to active trips the same storage
-	// declaration gate the CLI enforces -- the web write path and
-	// the CLI share db.UpdateLoadedThing, so the rejection can't drift.
-	rec := postStatus(t, srv, legacy.ID, `{"status":"active","from":"planned"}`)
-	require.Equal(t, http.StatusBadRequest, rec.Code)
-	body := decodeStatusWriteError(t, rec)
-	assert.Equal(t, "validation", body.Code)
-	assert.Equal(t, "goals", body.Detail.Field)
-	assertThingStatus(t, srv, legacy.ID, db.StatusPlanned)
-}
-
-func TestStatusWriteStaleFromWinsBeforeLegacyDeclarationValidation(t *testing.T) {
-	srv, database := newTestServer(t)
-	legacy := forcePlanned(t, database, "legacy planned row")
-
-	rec := postStatus(t, srv, legacy.ID, `{"status":"active","from":"observed"}`)
-	require.Equal(t, http.StatusConflict, rec.Code)
-	body := decodeStatusWriteError(t, rec)
-	assert.Equal(t, "conflict", body.Code)
-	assert.Equal(t, string(db.StatusPlanned), body.Detail.Current)
 }
 
 func TestStatusWriteRejectsTerminalWithoutMessageBeforePersisting(t *testing.T) {
@@ -273,14 +264,14 @@ func TestStatusWriteRejectsTerminalWithoutMessageBeforePersisting(t *testing.T) 
 // cascading is the point there.
 func TestStatusWriteOpenDescendantsIs409(t *testing.T) {
 	srv, database := newTestServer(t)
-	parent := planned(t, database, "parent with live work")
-	child := planned(t, database, "open child")
+	parent := committed(t, database, "parent with live work")
+	child := committed(t, database, "open child")
 	linkChildOf(t, database, child.ID, parent.ID)
 
 	// Closing the parent to done while an open child_of descendant remains hits
 	// the strict completion gate — done never cascades, so it surfaces as a 409
 	// (open_descendants), not a 500.
-	rec := postStatus(t, srv, parent.ID, `{"status":"done","from":"planned","message":"done?"}`)
+	rec := postStatus(t, srv, parent.ID, `{"status":"done","from":"observed","message":"done?"}`)
 
 	require.Equal(t, http.StatusConflict, rec.Code)
 	var body struct {
@@ -294,7 +285,26 @@ func TestStatusWriteOpenDescendantsIs409(t *testing.T) {
 	srv.handler().ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/things/"+parent.ID, nil))
 	var after db.Thing
 	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &after))
-	assert.Equal(t, db.Status("planned"), after.Status, "a 409 leaves the parent unchanged")
+	assert.Equal(t, db.Status("observed"), after.Status, "a 409 leaves the parent unchanged")
+}
+
+// TestStatusWriteUnachievedGoalsIs409 mirrors the open_descendants case above:
+// a goalless thing has nothing to consider finished, so done is refused as a
+// state conflict (unachieved_goals), not a 500.
+func TestStatusWriteUnachievedGoalsIs409(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := createThing(t, database, "goalless")
+
+	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"observed","message":"done?"}`)
+
+	require.Equal(t, http.StatusConflict, rec.Code)
+	var body struct {
+		Code string `json:"code"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, "unachieved_goals", body.Code)
+
+	assertThingStatus(t, srv, thing.ID, db.StatusObserved)
 }
 
 // TestStatusWriteCancelCascadesWithEffects is the cancel-transition case: a
@@ -304,11 +314,11 @@ func TestStatusWriteOpenDescendantsIs409(t *testing.T) {
 // uses.
 func TestStatusWriteCancelCascadesWithEffects(t *testing.T) {
 	srv, database := newTestServer(t)
-	parent := planned(t, database, "parent with live work")
-	child := planned(t, database, "open child")
+	parent := committed(t, database, "parent with live work")
+	child := committed(t, database, "open child")
 	linkChildOf(t, database, child.ID, parent.ID)
 
-	rec := postStatus(t, srv, parent.ID, `{"status":"canceled","from":"planned","message":"scrapping this"}`)
+	rec := postStatus(t, srv, parent.ID, `{"status":"canceled","from":"observed","message":"scrapping this"}`)
 
 	require.Equal(t, http.StatusOK, rec.Code, "a cancel cascades rather than 409ing")
 	var body struct {
@@ -344,34 +354,34 @@ func errorCode(t *testing.T, srv *Server, id, body string, wantStatus int, wantC
 
 func TestStatusWriteMissingIDIs404(t *testing.T) {
 	srv, _ := newTestServer(t)
-	errorCode(t, srv, "nope", `{"status":"active","from":"observed"}`, http.StatusNotFound, "not_found")
+	errorCode(t, srv, "nope", `{"status":"observed","from":"observed"}`, http.StatusNotFound, "not_found")
 }
 
 // from is mandatory: it's the status the compare-and-swap guards on. An omitted
 // from is a missing-field 400, not a stale-view 409 against an empty guard.
 func TestStatusWriteMissingFromIs400(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := planned(t, database, "no from")
-	errorCode(t, srv, thing.ID, `{"status":"active"}`, http.StatusBadRequest, "validation")
+	thing := committed(t, database, "no from")
+	errorCode(t, srv, thing.ID, `{"status":"observed"}`, http.StatusBadRequest, "validation")
 }
 
 func TestStatusWriteMissingStatusIs400(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := planned(t, database, "no status")
-	errorCode(t, srv, thing.ID, `{"from":"planned"}`, http.StatusBadRequest, "validation")
+	thing := committed(t, database, "no status")
+	errorCode(t, srv, thing.ID, `{"from":"observed"}`, http.StatusBadRequest, "validation")
 }
 
 // DisallowUnknownFields rejects junk payloads as invalid_json (400), the same as
 // malformed JSON — distinct from the validation path the missing-field cases hit.
 func TestStatusWriteUnknownFieldIs400(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := planned(t, database, "junk field")
-	errorCode(t, srv, thing.ID, `{"status":"active","from":"planned","bogus":1}`, http.StatusBadRequest, "invalid_json")
+	thing := committed(t, database, "junk field")
+	errorCode(t, srv, thing.ID, `{"status":"observed","from":"observed","bogus":1}`, http.StatusBadRequest, "invalid_json")
 }
 
 func TestStatusWriteMalformedJSONIs400(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := planned(t, database, "malformed")
+	thing := committed(t, database, "malformed")
 	errorCode(t, srv, thing.ID, `{not json`, http.StatusBadRequest, "invalid_json")
 }
 
@@ -380,15 +390,15 @@ func TestStatusWriteMalformedJSONIs400(t *testing.T) {
 // validation error — the same outcome as the CLI.
 func TestStatusWriteInvalidStatusIs400(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := planned(t, database, "bad target")
-	errorCode(t, srv, thing.ID, `{"status":"frobbed","from":"planned"}`, http.StatusBadRequest, "validation")
+	thing := committed(t, database, "bad target")
+	errorCode(t, srv, thing.ID, `{"status":"frobbed","from":"observed"}`, http.StatusBadRequest, "validation")
 }
 
 func TestStatusWriteOversizeBodyIs413(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := planned(t, database, "too big")
+	thing := committed(t, database, "too big")
 	// A valid-JSON body past the 64 KiB cap: oversized, not malformed, so 413.
-	big := `{"status":"active","from":"planned","message":"` + strings.Repeat("x", 70<<10) + `"}`
+	big := `{"status":"observed","from":"observed","message":"` + strings.Repeat("x", 70<<10) + `"}`
 	errorCode(t, srv, thing.ID, big, http.StatusRequestEntityTooLarge, "too_large")
 }
 
@@ -400,13 +410,18 @@ func TestMetaServesStatusVocabularyFromEnums(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var body struct {
-		Statuses []string `json:"statuses"`
-		Terminal []string `json:"terminal"`
+		Statuses  []string `json:"statuses"`
+		Frontiers []string `json:"frontiers"`
+		Terminal  []string `json:"terminal"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	// The control's options and terminal set come straight from the db enums — not
-	// a curated subset — so the UI can never drift from the validators.
+	// The control's options, filter vocabulary, and terminal set come straight from
+	// the db enums — not a curated subset — so the UI can never drift from the
+	// validators. frontiers is the derived-value set the status filter matches on
+	// (forest.ts statusInSet compares against effective()), served as its own key
+	// so the chips and the matcher share one writer.
 	assert.Equal(t, db.ValidStatuses(), body.Statuses)
+	assert.Equal(t, db.Frontiers(), body.Frontiers)
 	assert.Equal(t, db.TerminalStatuses(), body.Terminal)
 }
 
@@ -659,7 +674,7 @@ func TestSearchScopeMatchesVisibleForestClosure(t *testing.T) {
 		Scopes: []string{"project:beta"},
 	})
 	require.NoError(t, err)
-	_, _, err = db.CreateEdge(conn, child.ID, alphaRoot.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
+	_, err = db.CreateEdge(conn, child.ID, alphaRoot.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
 	require.NoError(t, err)
 	outsideRoot, err := db.CreateThing(conn, db.CreateParams{
 		Title:  "visible child needle outside",
@@ -734,26 +749,24 @@ func TestForestNestsChildrenUnderRoots(t *testing.T) {
 	assert.Equal(t, child.ID, forest[0].Children[0].Thing.ID)
 }
 
-// TestForestActiveCarriesClaimant pins the wire data the web "what's in flight,
-// by whom" view reads: an active thing's row carries its claimant identity
-// (actor · session) in updated_identity. The client renders the badge from
-// it (forest.ts claimant). Sorting active to the top is the client's job
-// (forest.ts actionabilityRank), not the forest endpoint's, so it isn't asserted
-// here.
-func TestForestActiveCarriesClaimant(t *testing.T) {
+// TestForestRowCarriesUpdatedIdentity pins the wire data the web "who last
+// touched this" view reads: an in-flight row carries its actor · session in
+// updated_identity. The client renders the badge from it (forest.ts). Sorting
+// is the client's job (forest.ts actionabilityRank), not the forest endpoint's,
+// so it isn't asserted here.
+func TestForestRowCarriesUpdatedIdentity(t *testing.T) {
 	t.Setenv("THINGS_ACTOR", "picker")
 	t.Setenv("THINGS_SESSION", "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 
 	srv, database := newTestServer(t)
 	idle := createThing(t, database, "idle work")
-	active := createThing(t, database, "active work")
+	worked := createThing(t, database, "worked item")
 	func() {
 		conn, err := database.Conn(context.Background())
 		require.NoError(t, err)
 		defer database.Put(conn)
-		status := db.StatusActive
-		_, _, err = db.UpdateThing(conn, active.ID, db.UpdateParams{Status: &status, Goals: &[]db.GoalDeclaration{{Outcome: "ship it", Verification: "verified"}}})
+		_, _, err = db.UpdateThing(conn, worked.ID, db.UpdateParams{Goals: &[]db.GoalDeclaration{{Outcome: "ship it", Verification: "verified"}}})
 		require.NoError(t, err)
 	}()
 
@@ -763,12 +776,11 @@ func TestForestActiveCarriesClaimant(t *testing.T) {
 		byID[n.Thing.ID] = n
 	}
 
-	require.Contains(t, byID, active.ID)
-	assert.Equal(t, db.Status("active"), byID[active.ID].Thing.Status)
-	// The claimant rides on the wire as the composite identity the client shows on
-	// the active row; the idle row's update carried the same actor but the client
-	// surfaces identity only for active rows.
-	assert.Equal(t, "picker", byID[active.ID].Thing.UpdatedIdentity)
+	require.Contains(t, byID, worked.ID)
+	assert.Equal(t, db.Status("observed"), byID[worked.ID].Thing.Status)
+	// The identity rides on the wire as the composite the client shows on the
+	// worked row; the idle row's update carried the same actor.
+	assert.Equal(t, "picker", byID[worked.ID].Thing.UpdatedIdentity)
 	assert.Contains(t, byID, idle.ID)
 }
 
@@ -801,7 +813,7 @@ func TestThingByIDComposedDetail(t *testing.T) {
 		require.NoError(t, err)
 		child, err := db.CreateThing(conn, db.CreateParams{Title: "the leaf"})
 		require.NoError(t, err)
-		_, _, err = db.CreateEdge(conn, child.ID, parent.ID, db.CreateEdgeParams{Type: "child_of"})
+		_, err = db.CreateEdge(conn, child.ID, parent.ID, db.CreateEdgeParams{Type: "child_of"})
 		require.NoError(t, err)
 		_, err = db.CreateComment(conn, db.CreateCommentParams{Body: "a note on the leaf"}, []string{child.ID})
 		require.NoError(t, err)

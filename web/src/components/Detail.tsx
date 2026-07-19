@@ -2,7 +2,7 @@ import { createResource, createSignal, Show, For, createMemo, onCleanup } from "
 import type { Thing } from "../types.gen";
 import type { TreeRow } from "../forest";
 import { fetchThing } from "../api";
-import { prop, progressRollup, priorityGlyph, priorityToken } from "../forest";
+import { prop, progressRollup, priorityGlyph, priorityToken, effective } from "../forest";
 import { formatTime } from "../time";
 import { StatusControl } from "./StatusControl";
 import { Markdown } from "./Markdown";
@@ -121,10 +121,12 @@ function DetailBody(props: {
 
   const stateParts = createMemo(() => {
     const parts: { label: string; value: string; cls?: string }[] = [];
-    parts.push({ label: "status", value: t().status, cls: `status-${t().status}` });
-    if (t().frontier && t().frontier !== t().status) {
-      parts.push({ label: "effective", value: t().frontier!, cls: `status-${t().frontier}` });
-    }
+    // One state word, the derived frontier (effective()) — the same value the tree
+    // row and the title dot show. Raw status is dropped: it's always `observed`
+    // until a thing is terminal (when frontier mirrors it), so a separate `status`
+    // part carried no information and read as noise beside every live thing.
+    const state = effective(t());
+    parts.push({ label: "status", value: state, cls: `status-${state}` });
     // Priority is NOT NULL DEFAULT 0, so it always renders (TUI shows it
     // unconditionally too) as a sign-colored direction arrow.
     parts.push({ label: "priority", value: priorityGlyph(priority()), cls: priorityToken(priority()) });
@@ -139,10 +141,17 @@ function DetailBody(props: {
     <div class={styles.body}>
       <header class={styles.header}>
         <div class={styles.titleRow}>
-          {/* The dot gives the pane an at-a-glance state identity in the status
-              hue, echoing the colored status text in the meta line below. */}
-          <span class={styles.statusDot} style={{ color: `var(--status-${t().status})` }} />
+          {/* The dot gives the pane an at-a-glance state identity in the derived
+              (effective) hue — ready green, blocked red, reviewable yellow —
+              echoing the colored state word in the meta line below and the tree
+              row. Reading raw status here painted it grey on every live thing. */}
+          <span class={styles.statusDot} style={{ color: `var(--status-${effective(t())})` }} />
           <h1 class={styles.title}>{t().title}</h1>
+          <Show when={t().claimed}>
+            <span class={styles.claimedBadge} title="a session holds a live claim on this thing">
+              claimed
+            </span>
+          </Show>
         </div>
         <CopyId id={t().id} />
         <div class={styles.metaLine}>
@@ -165,6 +174,8 @@ function DetailBody(props: {
           {(id) => <StatusControl id={id} current={t().status} onChanged={props.onChanged} />}
         </Show>
       </header>
+
+      <BlockedBy thing={t()} prefixes={prefixes()} onNavigate={props.onNavigate} />
 
       <Show when={(t().goals?.length ?? 0) > 0}>
         <Goals thing={t()} />
@@ -321,7 +332,121 @@ function GoalRow(props: { goal: GoalEntry }) {
       <Show when={g().verification?.trim()}>
         <Markdown text={g().verification} class={styles.goalVerification} />
       </Show>
+      <GoalStamp goal={g()} />
     </div>
+  );
+}
+
+// GoalStamp shows a goal's stamp provenance — who recorded the latest verdict and
+// when, plus the verdict word and any note — so "who approved this and when" is
+// answerable without opening the CLI. It renders on the goal's own --goal-* color
+// axis (goalStateToken), never a --status-* token. Nothing shows for an unstamped
+// goal (a bare `declared` goal never reviewed): stamped_at is the tell.
+function GoalStamp(props: { goal: GoalEntry }) {
+  const g = () => props.goal;
+  const meta = createMemo(() => {
+    const parts: string[] = [];
+    if (g().stamp_actor?.trim()) parts.push(g().stamp_actor!);
+    if (g().stamp_session?.trim()) parts.push(g().stamp_session!);
+    if (g().stamped_at?.trim()) parts.push(formatTime(g().stamped_at!));
+    return parts.join(" · ");
+  });
+  return (
+    <Show when={g().stamped_at?.trim() || g().verdict?.trim()}>
+      <div class={styles.goalStamp}>
+        <Show when={g().verdict?.trim()}>
+          <span class={styles.goalVerdict} style={{ color: `var(--${goalStateToken(g().state)})` }}>
+            {g().verdict}
+          </span>
+        </Show>
+        <Show when={meta()}>
+          <span class={styles.goalStampMeta}>{meta()}</span>
+        </Show>
+        <Show when={g().note?.trim()}>
+          <Markdown text={g().note!} class={styles.goalStampNote} />
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
+type FrontierReason = NonNullable<Thing["frontier_reasons"]>[number];
+
+// nameForReasons builds an id → display-name lookup for the ids a thing's
+// frontier_reasons point at: every edge neighbor's title (both directions) and
+// every goal's outcome. A reason's thing_id is the row responsible — an open
+// blocker/child (an edge neighbor) or, for a goal reason, the goal itself
+// (FrontierReason carries the goal id there) — so both sources cover the cases
+// without the component branching on the reason type.
+export function nameForReasons(thing: Thing): Map<string, string> {
+  const byId = new Map<string, string>();
+  const edges = thing.edges;
+  for (const byType of [edges?.outgoing, edges?.incoming]) {
+    for (const refs of Object.values(byType ?? {})) {
+      for (const r of refs) if (r.id && r.title) byId.set(r.id, r.title);
+    }
+  }
+  for (const g of thing.goals ?? []) if (g.id && g.outcome) byId.set(g.id, g.outcome);
+  return byId;
+}
+
+// BlockedBy renders a thing's frontier_reasons — why the derived value reads
+// blocked — so a reviewer never has to open a blocker to learn what's holding
+// this open. It is built like Edges: iterate the reasons, use the raw `type`
+// string as the label, no hardcoded enum, so a vocabulary change (a reason type
+// added or removed) flows through as data with no edit here. Each reason names
+// the responsible row by title with a click-through (onNavigate resolves its
+// scope); a goal_unapproved reason names the goal, which is also visible in the
+// Goals section below. The reasons are pre-sorted server-side (sortFrontierReasons).
+function BlockedBy(props: {
+  thing: Thing;
+  prefixes: Map<string, string>;
+  onNavigate: (id: string) => void;
+}) {
+  const reasons = () => props.thing.frontier_reasons ?? [];
+  const names = createMemo(() => nameForReasons(props.thing));
+  // The responsible row's name (an edge neighbor's title, or a goal reason's
+  // outcome), or "" when it can't be resolved — then only the id shows, exactly
+  // as Edges renders a ref with an empty title.
+  const nameOf = (r: FrontierReason) => names().get(r.thing_id) ?? "";
+  // A reason whose id is one of this thing's own goals (goal_unapproved carries
+  // the goal id, not a thing id) has no thing to navigate to — the goal is already
+  // shown in the Goals section below — so it renders as plain text, not a dead
+  // click-through. Detected structurally (id ∈ our goals), not by matching the
+  // type string, so it stays vocabulary-agnostic.
+  const goalIds = createMemo(() => new Set((props.thing.goals ?? []).map((g) => g.id)));
+  return (
+    <Show when={reasons().length > 0}>
+      <section class={styles.section}>
+        <div class={styles.sectionTitle}>Blocked by</div>
+        <For each={reasons()}>
+          {(r) => (
+            <div class={styles.reasonRow}>
+              <span class={styles.reasonType}>{r.type}</span>
+              <Show
+                when={!goalIds().has(r.thing_id)}
+                fallback={
+                  <span class={styles.reasonTarget}>
+                    <span class={styles.edgeTitle}>{nameOf(r)}</span>{" "}
+                    <span class={styles.refId}>{shortId(props.prefixes, r.thing_id)}</span>
+                  </span>
+                }
+              >
+                <button
+                  type="button"
+                  class={styles.edge}
+                  onClick={() => props.onNavigate(r.thing_id)}
+                  aria-label={`Go to ${nameOf(r) || shortId(props.prefixes, r.thing_id)}`}
+                >
+                  <span class={styles.edgeTitle}>{nameOf(r)}</span>{" "}
+                  <span class={styles.refId}>{shortId(props.prefixes, r.thing_id)}</span>
+                </button>
+              </Show>
+            </div>
+          )}
+        </For>
+      </section>
+    </Show>
   );
 }
 

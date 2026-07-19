@@ -48,10 +48,10 @@ func TestNamedFieldSetsExpand(t *testing.T) {
 }
 
 // The reshaped working view: list/ready/tree default to
-// id,title,status,frontier,subtype,priority plus each command's
+// id,title,status,frontier,claimed,subtype,priority plus each command's
 // synthetic column, with type and properties.area dropped.
 func TestWorkingViewDefaults(t *testing.T) {
-	base := []string{"id", "title", "status", "frontier", "subtype", "priority"}
+	base := []string{"id", "title", "status", "frontier", "claimed", "subtype", "priority"}
 	tests := []struct {
 		name string
 		sets projectionSets
@@ -102,9 +102,9 @@ func TestProjectRecord(t *testing.T) {
 	t.Run("thing", func(t *testing.T) {
 		sel, err := resolveSelector("slim", listSets)
 		require.NoError(t, err)
-		out, err := projectRecord(db.Thing{ID: "a", Title: "t", Status: db.StatusPlanned, Body: "b"}, sel)
+		out, err := projectRecord(db.Thing{ID: "a", Title: "t", Status: db.StatusObserved, Body: "b"}, sel)
 		require.NoError(t, err)
-		assert.JSONEq(t, `{"id":"a","title":"t","status":"planned"}`, marshal(t, out))
+		assert.JSONEq(t, `{"id":"a","title":"t","status":"observed"}`, marshal(t, out))
 	})
 
 	t.Run("edge", func(t *testing.T) {
@@ -127,10 +127,10 @@ func TestProjectRecord(t *testing.T) {
 	t.Run("canonical order", func(t *testing.T) {
 		sel, err := resolveSelector("all", listSets)
 		require.NoError(t, err)
-		out, err := projectRecord(db.Thing{ID: "a", Title: "t", Status: db.StatusPlanned}, sel)
+		out, err := projectRecord(db.Thing{ID: "a", Title: "t", Status: db.StatusObserved}, sel)
 		require.NoError(t, err)
 		b := marshal(t, out)
-		assert.Regexp(t, `^\{"id":"a","title":"t","status":"planned"`, b)
+		assert.Regexp(t, `^\{"id":"a","title":"t","status":"observed"`, b)
 	})
 }
 
@@ -150,8 +150,8 @@ func TestResolveApplySelectors(t *testing.T) {
 	t.Run("empty defaults to the working view per result type", func(t *testing.T) {
 		sels, err := resolveApplySelectors("")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"id", "title", "status", "frontier", "subtype", "priority", "effects"}, paths(sels.thing))
-		assert.Equal(t, []string{"source_id", "target_id", "type", "updated_at", "updated_by", "effects"}, paths(sels.edge))
+		assert.Equal(t, []string{"id", "title", "status", "frontier", "claimed", "subtype", "priority", "effects"}, paths(sels.thing))
+		assert.Equal(t, []string{"source_id", "target_id", "type", "updated_at", "updated_by"}, paths(sels.edge))
 	})
 
 	t.Run("slim expands per result type", func(t *testing.T) {
@@ -194,25 +194,25 @@ func TestTreeRejectsChildrenField(t *testing.T) {
 	assert.Nil(t, sel.Paths)
 }
 
-// effects carries a mutation's secondary effects (cancel-cascade descendants,
-// preserved boundaries, addressed-evidence auto-closes). It's a mutation-result
-// field, not a thing field: on by default for every mutation and every apply op,
-// and selectable by an explicit --fields on the thing mutations (mutationSets),
-// link/unlink (edgeSets), and apply — but rejected on the read commands (list,
-// tree, ready, show), which reconstruct no mutation and so can emit none. Pinned
-// so the field can't silently vanish from the mutation vocabulary, can't leak
-// into the read vocabulary, and the three former inert splice tokens can't creep
-// back in.
+// effects carries a thing mutation's secondary effects (cancel-cascade
+// descendants, preserved boundaries). It's a mutation-result field, not a thing
+// field: on by default for every thing mutation and every apply op, and
+// selectable by an explicit --fields on the thing mutations (mutationSets) and
+// apply — but rejected on the read commands (list, tree, ready, show), which
+// reconstruct no mutation and so can emit none, and on link/unlink (edgeSets),
+// which produce no effect at all now the addressed-evidence auto-close is gone
+// (migration 036). Pinned so the field can't silently vanish from the mutation
+// vocabulary and can't leak into the vocabularies that must not carry it.
 func TestEffectsSelectorScope(t *testing.T) {
 	t.Run("mutation accepts effects", func(t *testing.T) {
 		sel, err := resolveSelector("id,effects", mutationSets)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"id", "effects"}, paths(sel))
 	})
-	t.Run("edge accepts effects", func(t *testing.T) {
-		sel, err := resolveSelector("source_id,effects", edgeSets)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"source_id", "effects"}, paths(sel))
+	t.Run("edge rejects effects", func(t *testing.T) {
+		_, err := resolveSelector("source_id,effects", edgeSets)
+		require.Error(t, err, "an edge mutation produces no effects, so naming the field is an error")
+		assert.Contains(t, err.Error(), "unknown field: effects")
 	})
 	t.Run("apply accepts effects", func(t *testing.T) {
 		sels, err := resolveApplySelectors("id,effects")

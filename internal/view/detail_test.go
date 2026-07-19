@@ -33,7 +33,7 @@ func TestDetailComposesCommentsAndInheritedContext(t *testing.T) {
 	require.NoError(t, err)
 	leaf, err := db.CreateThing(conn, db.CreateParams{Title: "leaf"})
 	require.NoError(t, err)
-	_, _, err = db.CreateEdge(conn, leaf.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
+	_, err = db.CreateEdge(conn, leaf.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
 	require.NoError(t, err)
 
 	// A comment homed on the leaf surfaces as its own comment; one homed on the
@@ -70,9 +70,9 @@ func TestDetailComposesSiblings(t *testing.T) {
 	require.NoError(t, err)
 	sib, err := db.CreateThing(conn, db.CreateParams{Title: "sibling"})
 	require.NoError(t, err)
-	_, _, err = db.CreateEdge(conn, leaf.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
+	_, err = db.CreateEdge(conn, leaf.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
 	require.NoError(t, err)
-	_, _, err = db.CreateEdge(conn, sib.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
+	_, err = db.CreateEdge(conn, sib.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
 	require.NoError(t, err)
 
 	hydrated, err := db.GetThing(conn, leaf.ID)

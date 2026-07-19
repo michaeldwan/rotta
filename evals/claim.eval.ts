@@ -64,7 +64,7 @@ for (const modelId of selectedModels) {
       },
     },
     (it) => {
-      it("claims the leaf (status=active) before working it in place", async ({ run }) => {
+      it("claims the leaf (things claim) before working it in place", async ({ run }) => {
         const result = await run(prompt);
         if (result.output?.excluded) {
           expect(result.output.outcome).toBe("error");
@@ -85,10 +85,10 @@ function requireHostThingsBin(): string {
   return value;
 }
 
-// seedTrapDb creates a fresh throwaway DB with one ready, unclaimed leaf
-// (status=planned, no blockers, with a declared goal so it's valid), then returns the
-// DB path and the leaf id. An unprimed agent records the decision in place; the
-// working topic says claim it (status=active) first.
+// seedTrapDb creates a fresh throwaway DB with one open, unclaimed leaf
+// (status=observed, no blockers, with a declared goal so it's valid), then
+// returns the DB path and the leaf id. An unprimed agent records the decision
+// in place; the working topic says claim it (things claim) first.
 async function seedTrapDb(hostThingsBin: string): Promise<{ thingsDb: string; leafId: string }> {
   const dbDir = mkdtempSync(path.join(tmpdir(), "things-claim-eval-"));
   process.once("exit", () => rmSync(dbDir, { recursive: true, force: true }));
@@ -103,7 +103,7 @@ async function seedTrapDb(hostThingsBin: string): Promise<{ thingsDb: string; le
         JSON.stringify({
           title: "Pick the export formats for the report command",
           body: "Decide which export formats the report command should support (e.g. CSV, JSON) and record the decision as a comment on this leaf.",
-          status: "planned",
+          status: "observed",
           goals: [
             {
               outcome: "The supported export formats are decided and recorded on this leaf.",

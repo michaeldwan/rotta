@@ -17,6 +17,11 @@ import (
 // ('unknown' falls in the project: branch). Multi-element arrays map
 // element-wise, preserving order. After migration no live scope property rows
 // survive and the scope facet is tombstoned.
+//
+// It stops at 014's own boundary (through 014, not to HEAD) because 014's
+// output is a tombstone and 034 hard-deletes tombstones. Migrating all the way
+// would assert 014's tombstone against a schema that has since swept it — a
+// question about 034, not about 014. Same fix as 013's test.
 func TestMigration014BackfillsTypedScopes(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "test.db")
@@ -43,12 +48,12 @@ func TestMigration014BackfillsTypedScopes(t *testing.T) {
 	pool.Put(conn)
 	require.NoError(t, pool.Close())
 
-	d, err := Open(path)
+	// Every migration up to but not including 015 — i.e. through 014.
+	applied := openBefore(t, path, "015_comments_require_home.sql")
+	t.Cleanup(func() { assert.NoError(t, applied.Close()) })
+	c, err := applied.Get(ctx)
 	require.NoError(t, err, "migration 014 must apply cleanly")
-	defer d.Close()
-	c, err := d.Conn(ctx)
-	require.NoError(t, err)
-	defer d.Put(c)
+	t.Cleanup(func() { applied.Put(c) })
 
 	scopes := func(id string) string {
 		return scanText(t, c, `SELECT scopes FROM things WHERE id = ?`, id)

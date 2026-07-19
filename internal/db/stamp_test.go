@@ -137,7 +137,7 @@ func TestStampWriteOrderPreservesLastVerdictInOneTransaction(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{
 		Title:  "stamp order",
-		Status: StatusPlanned,
+		Status: StatusObserved,
 		Goals:  []GoalDeclaration{{Outcome: "o", Verification: "v"}},
 	})
 	require.NoError(t, err)
@@ -199,4 +199,102 @@ func TestCreateStampRejectsBadVerdictAndDeadGoal(t *testing.T) {
 		int64(1000), int64(1000), "editor", goal.ID))
 	_, err = CreateStamp(conn, goal.ID, CreateStampParams{Verdict: VerdictApproved})
 	require.ErrorAs(t, err, &nfe, "a tombstoned goal reads the same as a nonexistent one")
+}
+
+// A blank-half-gated verdict (approved/achieved/unmet) cannot land on a goal
+// that says only half of it, or nothing: CreateStamp must refuse when outcome
+// and/or verification is blank or whitespace-only, and name which half is
+// missing. unmet is gated alongside approved/achieved even though its meaning
+// is backward, because goals_current maps unmet to state approved
+// unconditionally — a blank-half unmet would leak the approved state the
+// guard refuses. rejected is the one true exemption: it drops the goal to
+// declared, so it must still succeed on a one-sided goal.
+func TestCreateStampRejectsBlankHalfOnForwardVerdict(t *testing.T) {
+	_, conn := connForTest(t)
+	thing := mkGoalless(t, conn, "goal owner")
+
+	cases := []struct {
+		name         string
+		outcome      string
+		verification string
+		wantSubstr   string
+	}{
+		{"blank outcome", "", "how you check", "blank outcome"},
+		{"blank verification", "value delivered", "", "blank verification"},
+		{"both blank", "", "", "blank outcome and a blank verification"},
+		{"whitespace-only outcome", "   ", "how you check", "blank outcome"},
+		{"whitespace-only verification", "value delivered", "\t\n ", "blank verification"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			goal, err := CreateGoal(conn, thing.ID, CreateGoalParams{Outcome: tc.outcome, Verification: tc.verification})
+			require.NoError(t, err)
+
+			for _, verdict := range []Verdict{VerdictApproved, VerdictAchieved, VerdictUnmet} {
+				_, err := CreateStamp(conn, goal.ID, CreateStampParams{Verdict: verdict})
+				var ve *ValidationError
+				require.ErrorAsf(t, err, &ve, "%s stamp on a %s goal must be rejected", verdict, tc.name)
+				assert.Contains(t, ve.Message, tc.wantSubstr)
+			}
+
+			// rejected is the one backward verdict exempt from the guard — it
+			// drops the goal to declared, so it must still succeed on the same
+			// one-sided/blank goal.
+			_, err = CreateStamp(conn, goal.ID, CreateStampParams{Verdict: VerdictRejected})
+			assert.NoError(t, err, "rejected must still land on a one-sided goal")
+		})
+	}
+}
+
+// A single update payload can carry a goal stamp and a status change together
+// (UpdateThing runs the whole thing in one transaction). If the stamp guard
+// fires on a blank-half goal, the whole update must roll back — the status
+// change must not land alongside the refused stamp.
+func TestUpdateThingRollsBackStatusWhenBlankHalfStampRejected(t *testing.T) {
+	_, conn := connForTest(t)
+	thing := mkGoalless(t, conn, "combined payload")
+	goal, err := CreateGoal(conn, thing.ID, CreateGoalParams{Outcome: "value delivered", Verification: ""})
+	require.NoError(t, err)
+	goalID := goal.ID
+
+	status := StatusDone
+	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{
+		Status:  &status,
+		Goals:   &[]GoalDeclaration{{ID: new(goalID), Stamp: &StampInput{Verdict: "approved"}}},
+		Message: "shipping it",
+	})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve, "the blank-half guard must fire and refuse the whole update")
+	assert.Contains(t, ve.Message, "blank verification")
+
+	got, err := GetThing(conn, thing.ID)
+	require.NoError(t, err)
+	assert.Equal(t, StatusObserved, got.Status, "the status change must not land alongside the refused stamp")
+	assert.Equal(t, "declared", got.Goals[0].State, "the stamp must not have landed either")
+}
+
+// The pure-stamp merge path — a goals[] entry that carries only {id, stamp}
+// and never touches outcome/verification — reaches reconcileMatched's
+// CreateStamp call directly, skipping editGoalFields entirely (goal.go's
+// reconcileMatched). This is the migration-018 shape: a one-sided goal
+// approved without ever being edited. Prove the guard fires there too, not
+// only on a direct CreateStamp call.
+func TestReconcileGoalsPureStampRejectsBlankHalf(t *testing.T) {
+	_, conn := connForTest(t)
+	thing := mkGoalless(t, conn, "goal owner")
+	goal, err := CreateGoal(conn, thing.ID, CreateGoalParams{Outcome: "value delivered", Verification: ""})
+	require.NoError(t, err)
+
+	err = ReconcileGoals(conn, thing.ID, []GoalDeclaration{
+		{ID: new(goal.ID), Stamp: &StampInput{Verdict: string(VerdictApproved)}},
+	}, 1000, "reviewer")
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve, "a pure-stamp merge entry must not approve a one-sided goal")
+	assert.Contains(t, ve.Message, "blank verification")
+
+	goals, err := GetGoals(conn, thing.ID)
+	require.NoError(t, err)
+	require.Len(t, goals, 1)
+	assert.Equal(t, "declared", goals[0].State, "the rejected stamp must not have landed")
 }

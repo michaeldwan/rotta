@@ -9,7 +9,6 @@ import (
 	"github.com/michaeldwan/things/internal/thingserr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"zombiezen.com/go/sqlite"
 )
 
 func TestApplyUpdateValidatesMergedDocument(t *testing.T) {
@@ -32,27 +31,32 @@ func TestApplyUpdateValidatesMergedDocument(t *testing.T) {
 	assert.Equal(t, "original", got.Title, "a rejected empty-title update must not blank the stored title")
 }
 
-// TestApplyUpdateMergedGateFieldOrderMatchesCreate pins that create and update
-// reject an undeclared post-observed thing through the same storage declaration
-// gate, naming the same field ("goals"). Both paths enforce that check in db
-// (createThing / UpdateLoadedThing), not in schema validation.
-func TestApplyUpdateMergedGateFieldOrderMatchesCreate(t *testing.T) {
+// TestApplyRejectsRetiredStatuses pins that the retired authored states —
+// planned and submitted, collapsed into observed by migration 031 — are
+// rejected on both create and update with an error naming the status field,
+// through the same schema validation both write paths share.
+func TestApplyRejectsRetiredStatuses(t *testing.T) {
 	conn := testConn(t)
 	a := newApplier(conn)
-
-	_, createErr := a.applyNew(applyNewOp{CreateParams: db.CreateParams{Title: "x", Status: db.StatusPlanned}})
-	createField := validationField(t, createErr)
-
 	thing, err := db.CreateThing(conn, db.CreateParams{Title: "x"})
 	require.NoError(t, err)
-	raw := json.RawMessage(`{"id":"` + thing.ID + `","status":"planned"}`)
-	var update applyUpdateOp
-	require.NoError(t, strictDecode(raw, &update))
-	_, updateErr := a.applyUpdate(update, raw)
-	updateField := validationField(t, updateErr)
 
-	assert.Equal(t, createField, updateField)
-	assert.Equal(t, "goals", createField)
+	for _, retired := range []string{"planned", "submitted"} {
+		t.Run(retired, func(t *testing.T) {
+			_, createErr := a.applyNew(applyNewOp{CreateParams: db.CreateParams{Title: "x", Status: db.Status(retired)}})
+			assertValidationField(t, createErr, "status")
+
+			raw := json.RawMessage(`{"id":"` + thing.ID + `","status":"` + retired + `"}`)
+			var update applyUpdateOp
+			require.NoError(t, strictDecode(raw, &update))
+			_, updateErr := a.applyUpdate(update, raw)
+			assertValidationField(t, updateErr, "status")
+
+			got, err := db.GetThing(conn, thing.ID)
+			require.NoError(t, err)
+			assert.Equal(t, db.StatusObserved, got.Status, "a rejected retired status must not land")
+		})
+	}
 }
 
 func TestApplyUpdateNullSemantics(t *testing.T) {
@@ -123,36 +127,6 @@ func TestApplyUpdateRequiredFieldEmptyValues(t *testing.T) {
 			assertValidationField(t, err, tc.field)
 		})
 	}
-}
-
-// forcePlanned drops an observed thing to planned with a raw UPDATE that skips
-// the declaration gate — a goalless planned row that reached the DB some other
-// way (for example, a legacy migration), which CreateThing/UpdateThing would now
-// refuse to author directly.
-func forcePlanned(t *testing.T, conn *sqlite.Conn, title string) db.Thing {
-	t.Helper()
-	thing, err := db.CreateThing(conn, db.CreateParams{Title: title})
-	require.NoError(t, err)
-	require.NoError(t, db.Exec(conn, "UPDATE things SET status = 'planned' WHERE id = ?", thing.ID))
-	thing.Status = db.StatusPlanned
-	return thing
-}
-
-func TestApplyUpdateGrandfathersLegacyUndeclaredRowOnUnrelatedEdit(t *testing.T) {
-	conn := testConn(t)
-	a := newApplier(conn)
-	thing := forcePlanned(t, conn, "legacy planned row")
-
-	priority := 1
-	raw := json.RawMessage(`{"id":"` + thing.ID + `","priority":1}`)
-	var update applyUpdateOp
-	require.NoError(t, strictDecode(raw, &update))
-	_, err := a.applyUpdate(update, raw)
-	require.NoError(t, err)
-
-	got, err := db.GetThing(conn, thing.ID)
-	require.NoError(t, err)
-	assert.Equal(t, priority, got.Priority)
 }
 
 func TestApplyUpdateReservedPropertyLegacyCleanup(t *testing.T) {

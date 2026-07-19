@@ -125,9 +125,8 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 			code:    "validation",
 			message: "status is a column, not a property; supply it as a top-level field",
 		},
-		// Goal presence is checked in the storage layer, so a planned payload with
-		// no goal is schema-valid here. Its rejection is exercised in internal/db
-		// and tests/testdata, not here.
+		// Goals are optional at create — declaring one is what makes a thing
+		// actionable (the frontier derivation), so a goalless payload is valid.
 		{
 			name:    "new terminal missing message",
 			cmd:     "new",

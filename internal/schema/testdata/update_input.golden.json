@@ -157,9 +157,6 @@
     "status": {
       "enum": [
         "observed",
-        "planned",
-        "active",
-        "submitted",
         "done",
         "canceled"
       ],

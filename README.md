@@ -34,16 +34,17 @@ walkable verification) — and files the whole tree in one transaction. Then a
 every leaf from the repo and the graph alone, with none of this planning
 conversation? If anything load-bearing is still stuck in the chat, the plan
 fails review and gets fixed — so the spec is sound, and self-contained, before
-any code gets written. Once it holds, that reviewer stamps every goal
-`approved`.
+any code gets written. Once it holds, that reviewer stamps each leaf's goals
+`approved` — fresh eyes for a leaf's goals, you in conversation for the plan's
+own, since that bar is yours to set.
 
 ```console
 $ things tree 01ktya2nqm0
-{"id":"01ktya2nqm0","title":"Add email signup","subtype":"plan","status":"planned",
+{"id":"01ktya2nqm0","title":"Add email signup","subtype":"plan","status":"observed","frontier":"blocked",
  "children":[
-   {"id":"01ktya2nrb","title":"Schema + migration","status":"planned"},
-   {"id":"01ktyh59zf","title":"Signup endpoint","status":"planned"},
-   {"id":"01ktymk11c","title":"Confirmation email","status":"planned"}]}
+   {"id":"01ktya2nrb","title":"Schema + migration","status":"observed","frontier":"ready"},
+   {"id":"01ktyh59zf","title":"Signup endpoint","status":"observed","frontier":"blocked"},
+   {"id":"01ktymk11c","title":"Confirmation email","status":"observed","frontier":"blocked"}]}
 ```
 
 You get a reviewed, executable plan — not a wall of prose you have to babysit.
@@ -52,18 +53,20 @@ You get a reviewed, executable plan — not a wall of prose you have to babysit.
 
 The agent runs the loop on its own: pick the next actionable leaf, read its full
 context, do the work, hand the result to fresh eyes who walk each goal and stamp
-it, repeat. It engages you only when it has to — a blocker outside the plan, an
-ambiguous spec, or a goal only a human can sign off (taste, approval).
+it, close the leaf once it holds, repeat — halting once at the end, when the whole
+plan is verified and ready for your sign-off. It engages you only when it has to — a
+blocker outside the plan, an ambiguous spec, or a goal only a human can sign off
+(taste, approval).
 
 ```console
 $ things ready 01ktya2nqm0
 {"id":"01ktya2nrb","title":"Schema + migration","frontier":"ready","unblocks":1}
 
-$ things update 01ktya2nrb --body '{"status":"active"}'      # claim it
+$ things claim 01ktya2nrb                                    # claim it — drops out of `ready`
 # ...does the work, then a separate session walks the goals...
 $ things update 01ktya2nrb --body '{"goals":[{"id":"01ktya2ns1","stamp":{"verdict":"achieved","note":"migration applied; \
   ran against the schema, matches"}}]}'
-$ things update 01ktya2nrb --body '{"status":"planned"}'     # release the claim — now reviewable
+$ things update 01ktya2nrb --body '{"status":"done","message":"migration verified by fresh eyes"}'  # close it — the achieved stamp is the acceptance, and closing clears the claim
 ```
 
 `ready` only ever shows work that's genuinely pickable — it hides anything with an
@@ -71,8 +74,8 @@ unfinished blocker or an open child. The queue tells the truth.
 
 To run an entire plan end-to-end without babysitting it, the local `/things:execute` skill
 drives the loop autonomously inside an isolated `git worktree` — implementing
-each ready leaf, reviewing it, verifying it with fresh eyes, committing, then stopping at a
-manual merge hand-off. To start, create the worktree from your default-branch checkout
+each ready leaf, reviewing it, verifying it with fresh eyes, closing and committing it, then
+stopping once the whole plan is verified — for your sign-off and merge. To start, create the worktree from your default-branch checkout
 (where `<branch>` is a short name for this run):
 
 ```console
@@ -84,8 +87,8 @@ Start the agent in that directory and run `/things:execute <id>`.
 
 ### "let's triage"
 
-When you've got a minute, you process the pile: new observations become planned
-work or get dropped, escalations get routed, finished work gets confirmed,
+When you've got a minute, you process the pile: new observations get a goal
+or get dropped, escalations get routed, finished work gets confirmed,
 context comments get drained into their durable home. Then it's back to planning.
 
 ```console
@@ -184,7 +187,7 @@ own session); see `things prime executing` for your harness's mechanism.
   goal's verification gets walked against the actual artifact by a separate
   session, and that walk *is* the stamp's note. It grades the outcome, not the
   steps the route took. The agent that did the work can't rubber-stamp it — and
-  closing to `done` is still a human call.
+  nothing reaches `done` without that independent achieved stamp behind it.
 - **Discoveries filed into the void.** Hit a bug mid-task? It's one call to
   capture it as work, linked to what you were doing — not a stray line in a chat
   log nobody reads again.
@@ -256,8 +259,9 @@ automatically. `things prime` prints whichever scope resolved.
 ## The model, in one breath
 
 Two nouns. **Work** is the thing to be done — it carries a status (`observed →
-planned → active → submitted → done`), one or more goals, and edges to other
-work. A **goal** fuses an outcome to its verification and moves `declared →
+done | canceled`, what you author), one or more goals, and edges to other
+work. Where it actually stands is derived, not authored: a `frontier` of
+`ready`/`blocked`/`reviewable` computed from them. A **goal** fuses an outcome to its verification and moves `declared →
 approved → achieved` via append-only stamps — a verdict nested in that goal's
 entry on `update`/`apply`: `{"goals":[{"id":"<goal-id>","stamp":{"verdict":"..."}}]}`.
 **Comments** are notes: context or a stated decision,

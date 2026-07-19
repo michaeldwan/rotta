@@ -89,14 +89,14 @@ things tree $PLAN
 ! stdout '"title":"d"'
 
 # A genuinely-blocked descendant renders its own frontier end-to-end,
-# through view.Subtree's per-node derivation: a planned child held open by an
+# through view.Subtree's per-node derivation: a child held open by an
 # unfinished blocks predecessor shows frontier "blocked" in the default
 # tree (the root stays observed).
 things-id P2 new --body '{"title":"p2"}'
-things-id BLOCKED new --body '{"title":"blocked-child","status":"planned","goals":[{"outcome":"done when x","verification":"verified"}]}'
+things-id BLOCKED new --body '{"title":"blocked-child","status":"observed","goals":[{"outcome":"done when x","verification":"verified"}]}'
 things-id BLOCKER new --body '{"title":"blocker"}'
 things link $BLOCKED $P2 --body '{"type":"child_of"}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
 things tree $P2
 stdout '"title":"p2","status":"observed","frontier":"observed"'
-stdout '"title":"blocked-child","status":"planned","frontier":"blocked"'
+stdout '"title":"blocked-child","status":"observed","frontier":"blocked"'
