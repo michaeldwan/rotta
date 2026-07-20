@@ -410,11 +410,13 @@ Declaring a goal is not gated —
 migration 031 turned the old declaration gate (a row could not rest in
 `planned`/`submitted` without a goal) into the frontier derivation above, so
 undeclared work stays out of `ready` because it never derives `ready`, not
-because a write is refused. A goal reaching `achieved` is itself gated by fresh-eyes review
-(a stamp, not a self-report) — see `stamps` above and WORKFLOW.md. Closing a
-parent also accounts for open `child_of` descendants before mutating: an update
-to `done` fails while any descendant is open (done is a strict completion gate —
-open decomposition contradicts "complete"). An update to `canceled` cascades by
+because a write is refused. A transition to `done` requires at least one goal and
+rejects the write unless every goal is achieved and fresh (`unachieved_goals`). A goal
+reaching `achieved` is itself gated by fresh-eyes review (a stamp, not a self-report) —
+see `stamps` above and WORKFLOW.md. Closing a parent also accounts for open
+`child_of` descendants before mutating: an update to `done` fails while any descendant
+is open (done is a strict completion gate — open decomposition contradicts
+"complete"). An update to `canceled` cascades by
 default, canceling the eligible open descendants; `delete` cascades by default
 too, tombstoning every eligible descendant (terminal ones included). Boundary
 descendants shared with a parent outside the closing subtree are preserved

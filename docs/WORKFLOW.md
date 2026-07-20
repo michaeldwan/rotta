@@ -32,7 +32,7 @@ Every record is one of three **types**, written on the row:
 |---|---|---|---|
 | observation | never | never | converted by planning, or `canceled` |
 | task | never | when unblocked, under an open plan | `done` with the executor's message |
-| plan | required | when goals approved, unblocked | `done` when every goal achieved and no child observation is open |
+| plan | required | when goals approved, unblocked | `done` when every goal is achieved and no child is open |
 
 **Tasks are work to do; plans are outcomes to check.** Completing a plan's tasks is what makes its outcomes possible — verification is what confirms they're real.
 
@@ -150,7 +150,7 @@ Each trip through execute and check is one iteration of the loop. Iterations rep
 
 You call it good and you wrap up — landing the work at whatever completion point the project's convention names: a commit, a submitted PR, a published draft. Crossing that point is always yours to trigger: no earlier approval carries forward as permission to merge, push, or publish. That endpoint is where the tool's job ends. `things` is the developer's working notebook — your inner monologue and scratch process, driveable by agents instead of just your mind and hands. It runs the loop to completion and stops there; what happens to the completed work beyond that point — team processes, merge trains, releases — is outside its boundary, and keeping that boundary is what keeps the tool focused.
 
-Landing is short because the work already did it: discoveries were captured the moment they surfaced, and check dispositioned them. A plan cannot close over open child observations — the tool enforces it.
+Landing is short because the work already did it: discoveries were captured the moment they surfaced, and check dispositioned them. A plan cannot close over open children — the tool enforces it.
 
 ## The workflow, start to finish
 

@@ -60,8 +60,9 @@ MAKE THE REST TRUSTWORTHY — repair, not removal; survivors get truer.
   - Re-verify each `ready` item against the lens — done ones exit via REMOVE, rotted ones
     get fixed here.
   - Tighten a vague or backfilled goal: `things update <id> --body
-    '{"goals":[{"outcome":"...","verification":"..."}]}'` — redeclaring a goal drops it
-    back to `declared` for re-review.
+    '{"goals":[{"id":"<goal-id>","outcome":"...","verification":"..."}]}'` — the edit
+    recomputes its content digest, making the standing stamp stale so exactly that goal
+    reopens for re-review.
   - Plan rerouted mid-flight? Re-check its live leaves still cover its goals — all
     children `done` can still miss the point. If not, file the gap or re-plan.
 
