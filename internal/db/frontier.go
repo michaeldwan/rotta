@@ -10,7 +10,7 @@ import (
 
 // FrontierReasonType enumerates the FrontierReason.Type values, populated for a
 // blocked frontier only. The strings match the `type` column the frontier_reasons
-// view emits (migration 024).
+// view emits (introduced in migration 024, current shape in 040).
 type FrontierReasonType string
 
 const (
@@ -21,27 +21,65 @@ const (
 	// subtree, this thing included (migration 037). ThingID is the blocker
 	// itself, the thing to go land, not the blocked ancestor.
 	FrontierReasonAncestorBlocker FrontierReasonType = "ancestor_blocker"
+	// FrontierReasonAncestorUnapproved names a live `child_of` ancestor plan whose
+	// goals are unsettled — none declared, one not yet approved, or an approval
+	// gone stale (migration 040). That plan has not settled what its subtree is
+	// for, so its whole subtree is gated. ThingID is the ancestor plan itself,
+	// the thing to go get approved.
+	//
+	// One name covers all three states on purpose, where a plan's own reasons
+	// split them into no_goals and goal_unapproved. From a descendant the
+	// remedy is identical — go settle that plan's goals — and "unapproved"
+	// reads true of zero approved goals. Settled when the goal was approved,
+	// not fallen out of the implementation.
+	FrontierReasonAncestorUnapproved FrontierReasonType = "ancestor_unapproved"
 	// FrontierReasonOpenChild names a `child_of` child that is not terminal and
 	// carries a goal in any state, declared included — somebody has decided what
 	// the child is and it is still in flight. A goalless open child yields
 	// FrontierReasonUnplannedChild instead.
 	FrontierReasonOpenChild FrontierReasonType = "open_child"
 	// FrontierReasonUnplannedChild names a `child_of` child that is not terminal
-	// and has no goal — nobody has decided what it is. A goalless thing reads
-	// `observed` and never appears in `things ready`, so the parent's reason is
-	// the only place the tool surfaces that the child is waiting on a decision.
+	// and has no goal. It was coined when goallessness meant "nobody has decided
+	// what this is" — true of an open observation, whose only surfacing is this
+	// reason on its parent. Since the type model landed it also catches every
+	// open TASK, which carries no goals by invariant and is very much planned;
+	// the name is wrong for that case, and a rename is filed separately
+	// (gyfynjprxw59ejvq).
 	FrontierReasonUnplannedChild FrontierReasonType = "unplanned_child"
 	// FrontierReasonGoalUnapproved names a goal that is not yet approved (its
 	// latest stamp is missing, declared, or rejected) or whose approval has
 	// gone stale (the goal text moved past the version the stamp blessed).
 	FrontierReasonGoalUnapproved FrontierReasonType = "goal_unapproved"
+	// FrontierReasonNoGoals marks a plan with no live goals — the legal
+	// mid-shaping state, decomposed but not yet given a target (migration 040).
+	// Nothing can verify it, so it is never ready. ThingID is the plan itself:
+	// unlike every other reason, the row to go act on is the blocked row.
+	FrontierReasonNoGoals FrontierReasonType = "no_goals"
 )
 
+// frontierReasonTypes is the declaration list consumers of the reason vocabulary
+// read instead of re-typing the constants — frontierReasonRank below, and the
+// test pinning prime/header.md's enumeration to what the derivation emits. It
+// does NOT make one edit enough for a new reason type: the rank map is a second
+// hand-maintained list, and TestFrontierReasonRankCoversEveryType fails on the
+// length mismatch when only one of the two is updated. Order is the rank map's,
+// which is also how a blocked thing's reasons sort.
+var frontierReasonTypes = []FrontierReasonType{
+	FrontierReasonOpenBlocker,
+	FrontierReasonAncestorBlocker,
+	FrontierReasonAncestorUnapproved,
+	FrontierReasonOpenChild,
+	FrontierReasonUnplannedChild,
+	FrontierReasonGoalUnapproved,
+	FrontierReasonNoGoals,
+}
+
 // FrontierReason explains one contributor to a derived Frontier value by
-// naming the edge source responsible. ThingID is the id of that source thing
-// (the open blocker, child, or unplanned child), never the target the reason is
-// attached to. For FrontierReasonGoalUnapproved it holds the goal's own id
-// instead — a goal is not a thing, but it's still the row responsible.
+// naming the row responsible. ThingID is usually another thing — the open
+// blocker, the child, the gating ancestor. Two reasons name something else:
+// FrontierReasonGoalUnapproved holds the goal's own id (a goal is not a thing,
+// but it's still the row responsible), and FrontierReasonNoGoals holds the
+// blocked thing itself, because a missing goal has no row of its own to name.
 type FrontierReason struct {
 	Type    FrontierReasonType `json:"type"`
 	ThingID string             `json:"thing_id"`
@@ -64,27 +102,32 @@ const (
 
 // The frontier predicate lives in one place: the things_frontier /
 // frontier_reasons SQL views (introduced in migration 024, current shape in
-// 037). Go reads the derived value rather
+// 040). Go reads the derived value rather
 // than re-deriving it — the same shape goals_current uses for goal state. The
-// views own the PER-THING frontier only, a derivation over direct incoming
-// edges — plus one deliberate ancestor walk, ancestor_blockers (migration 037),
-// which hands a live ancestor's unfinished blocks predecessor down its child_of
-// subtree — goals_current, and the thing's own status. ready.go layers its own
+// views own the PER-THING frontier only, a derivation over the thing's own
+// type, status and goals plus its direct incoming edges — plus two deliberate
+// ancestor walks: ancestor_blockers (migration 037), which hands a live
+// ancestor's unfinished blocks predecessor down its child_of subtree, and
+// unapproved_ancestors (migration 040), which does the same for an ancestor
+// plan whose goals nobody has approved. ready.go layers its own
 // membership logic on top (the transitive blocks walk in global mode, the
 // completion closure in targeted mode, and excluding a live claim); that is a
 // different set and is NOT folded in here (see ready.go and migration 032).
 //
 // frontierReasonRank orders a blocked thing's reasons the way the view can't:
-// blockers first (direct before ancestor-inherited), then children (open
-// before unplanned), then unapproved goals,
-// and by id within each type. The bulk join has no natural row order, so this
-// makes the FrontierReasons list deterministic regardless of path.
+// things above it first (direct blockers, then inherited blockers, then the
+// unapproved ancestor), then children (open before unplanned), then its own
+// goals (unapproved, then none at all), and by id within each type. The bulk
+// join has no natural row order, so this makes the FrontierReasons list
+// deterministic regardless of path.
 var frontierReasonRank = map[FrontierReasonType]int{
-	FrontierReasonOpenBlocker:     0,
-	FrontierReasonAncestorBlocker: 1,
-	FrontierReasonOpenChild:       2,
-	FrontierReasonUnplannedChild:  3,
-	FrontierReasonGoalUnapproved:  4,
+	FrontierReasonOpenBlocker:        0,
+	FrontierReasonAncestorBlocker:    1,
+	FrontierReasonAncestorUnapproved: 2,
+	FrontierReasonOpenChild:          3,
+	FrontierReasonUnplannedChild:     4,
+	FrontierReasonGoalUnapproved:     5,
+	FrontierReasonNoGoals:            6,
 }
 
 func sortFrontierReasons(reasons []FrontierReason) {

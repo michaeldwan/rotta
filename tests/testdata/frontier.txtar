@@ -3,29 +3,29 @@ env AI_AGENT=
 env CLAUDECODE=
 
 # A task with an approved goal and no blockers is "ready".
-things-id READY new --body '{"title":"ready task","body":"do the thing","status":"observed","goals":[{"outcome":"do the thing","verification":"verified"}]}'
+things-id READY new --body '{"title":"ready task","body":"do the thing","status":"open","goals":[{"outcome":"do the thing","verification":"verified"}]}'
 things-goal-id GREADY show $READY --fields goals
 things update $READY --body '{"goals":[{"id":"'$GREADY'","stamp":{"verdict":"approved"}}]}'
 things show $READY
 stdout '"frontier":"ready"'
 
-# A captured task with no outcome is "observed" (the old unscoped state, now
+# A captured task with no outcome is "open" (the old unscoped state, now
 # stored as a status that mirrors through).
-things-id OBSERVED new --body '{"title":"observed task"}'
+things-id OBSERVED new --body '{"title":"open task"}'
 things show $OBSERVED
-stdout '"frontier":"observed"'
+stdout '"frontier":"open"'
 
-# Body content no longer drives a derived state: a captured thing is observed
+# Body content no longer drives a derived state: a captured thing is open
 # regardless of whether it has a body.
 things-id OBSERVED2 new --body '{"title":"with body","body":"some detail"}'
 things show $OBSERVED2
-stdout '"frontier":"observed"'
+stdout '"frontier":"open"'
 
 # A task with an approved goal and an open `blocks` predecessor is "blocked".
-things-id BLOCKER new --body '{"title":"blocker","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id BLOCKER new --body '{"title":"blocker","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GBLOCKER show $BLOCKER --fields goals
 things update $BLOCKER --body '{"goals":[{"id":"'$GBLOCKER'","stamp":{"verdict":"approved"}}]}'
-things-id BLOCKED new --body '{"title":"blocked","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id BLOCKED new --body '{"title":"blocked","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GBLOCKED show $BLOCKED --fields goals
 things update $BLOCKED --body '{"goals":[{"id":"'$GBLOCKED'","stamp":{"verdict":"approved"}}]}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
@@ -33,10 +33,10 @@ things show $BLOCKED
 stdout '"frontier":"blocked"'
 
 # `relates_to` is tangential and does NOT block.
-things-id REL new --body '{"title":"rel","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id REL new --body '{"title":"rel","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GREL show $REL --fields goals
 things update $REL --body '{"goals":[{"id":"'$GREL'","stamp":{"verdict":"approved"}}]}'
-things-id RELATED new --body '{"title":"related","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id RELATED new --body '{"title":"related","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GRELATED show $RELATED --fields goals
 things update $RELATED --body '{"goals":[{"id":"'$GRELATED'","stamp":{"verdict":"approved"}}]}'
 things link $RELATED $REL --body '{"type":"relates_to"}'
@@ -50,7 +50,7 @@ things show $READY
 stdout '"frontier":"done"'
 
 # A declared (unreviewed) goal holds the thing at blocked, naming the goal.
-things-id V new --body '{"title":"v","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id V new --body '{"title":"v","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things show $V
 stdout '"frontier":"blocked"'
 stdout '"type":"goal_unapproved"'
@@ -64,17 +64,17 @@ stdout '"frontier":"ready"'
 
 # list also surfaces frontier on each row.
 things list
-stdout '"frontier":"observed"'
+stdout '"frontier":"open"'
 stdout '"frontier":"ready"'
 
 # --- Edge-derived states: open children, evidence closure, container rollup ---
 
 # A parent with an open child is blocked (decomposition unfinished); it flips to
 # ready once the child lands.
-things-id PARENT new --body '{"title":"parent","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id PARENT new --body '{"title":"parent","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GPARENT show $PARENT --fields goals
 things update $PARENT --body '{"goals":[{"id":"'$GPARENT'","stamp":{"verdict":"approved"}}]}'
-things-id CHILD new --body '{"title":"child","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id CHILD new --body '{"title":"child","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GCHILD show $CHILD --fields goals
 things update $CHILD --body '{"goals":[{"id":"'$GCHILD'","stamp":{"verdict":"approved"}}]}'
 things link $CHILD $PARENT --body '{"type":"child_of"}'
@@ -89,27 +89,27 @@ stdout '"frontier":"ready"'
 # work never writes its status: nothing closes a thing but a person or agent
 # deciding to.
 things-id EVIDENCE new --body '{"title":"a complaint","body":"this hurts"}'
-things-id FIX new --body '{"title":"the fix","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id FIX new --body '{"title":"the fix","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GFIX show $FIX --fields goals
 things update $FIX --body '{"goals":[{"id":"'$GFIX'","stamp":{"verdict":"approved"}}]}'
 things link $FIX $EVIDENCE --body '{"type":"relates_to"}'
 things show $EVIDENCE --fields frontier
-stdout '"frontier":"observed"'
+stdout '"frontier":"open"'
 things update $FIX --body '{"goals":[{"id":"'$GFIX'","stamp":{"verdict":"achieved"}}]}'
 things update $FIX --body '{"status":"done"}' --message 'fix shipped'
 things show $EVIDENCE --fields status,frontier
-stdout '"status":"observed"'
-stdout '"frontier":"observed"'
+stdout '"status":"open"'
+stdout '"frontier":"open"'
 
 # A container rolls up to reviewable only once its own goal is achieved (not
 # just approved) & fresh AND every child_of child is terminal.
-things-id MILESTONE new --body '{"title":"milestone","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id MILESTONE new --body '{"title":"milestone","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GMILESTONE show $MILESTONE --fields goals
 things update $MILESTONE --body '{"goals":[{"id":"'$GMILESTONE'","stamp":{"verdict":"approved"}}]}'
-things-id MCHILD1 new --body '{"title":"mchild1","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id MCHILD1 new --body '{"title":"mchild1","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GMCHILD1 show $MCHILD1 --fields goals
 things update $MCHILD1 --body '{"goals":[{"id":"'$GMCHILD1'","stamp":{"verdict":"approved"}}]}'
-things-id MCHILD2 new --body '{"title":"mchild2","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id MCHILD2 new --body '{"title":"mchild2","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GMCHILD2 show $MCHILD2 --fields goals
 things update $MCHILD2 --body '{"goals":[{"id":"'$GMCHILD2'","stamp":{"verdict":"approved"}}]}'
 things link $MCHILD1 $MILESTONE --body '{"type":"child_of"}'
@@ -139,7 +139,7 @@ stdout '"frontier":"done"'
 # Every open child_of child holds its parent open, goalless ones included — a
 # parent whose own goals are all achieved still reads blocked, not reviewable,
 # and the reason names the child as unplanned_child.
-things-id MILESTONE2 new --body '{"title":"milestone2","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id MILESTONE2 new --body '{"title":"milestone2","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GMILESTONE2 show $MILESTONE2 --fields goals
 things update $MILESTONE2 --body '{"goals":[{"id":"'$GMILESTONE2'","stamp":{"verdict":"achieved"}}]}'
 things-id EVIDENCE_CHILD new --body '{"title":"raw evidence child","body":"x"}'

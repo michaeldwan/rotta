@@ -4,7 +4,11 @@ Achievement is a fresh-eyes gate — not a human gate, and not self-certificatio
 context that did the work cannot verify it: spawn a subagent or use a separate
 session. The walk you produce becomes each stamp's note.
 
-THE WALK. For the thing under review (`things show <id>` gives its goals — each one
+Only a PLAN reaches this topic — goals live on plans, and this walk is a walk of
+goals. A TASK carries none: the plan holding it is what verifies it, and it closes
+on the executor's own message. Handed a task to "verify," say so and stop.
+
+THE WALK. For the plan under review (`things show <id>` gives its goals — each one
 an `outcome` fused to its `verification`):
   1. Take each goal in turn. Check its `verification` against the ARTIFACT — run the
      command, inspect the file, run the test. Not against your memory of doing the
@@ -43,13 +47,13 @@ The walk is mechanical because verifications were written walkable at planning t
 If one reads "X is robust" with nothing to run against it, that's a planning defect —
 stamp it unmet and bounce it back as a spec bug, not a pass.
 
-WHEN EVERY GOAL IS ACHIEVED: the thing becomes eligible to derive frontier
+WHEN EVERY GOAL IS ACHIEVED: the plan becomes eligible to derive frontier
 `reviewable` — a read over the stamps you just wrote, not something you author
 directly. Stamping the last goal achieved is the end of verifying's job. Whether that
 read actually fires (it also needs no open blocker and no open child_of
-child of any kind — a goalless child holds it back too, since the thing couldn't be landed
-over it. A live claim doesn't hold it back: `claimed` is a signal alongside
-`reviewable`, not a competing frontier value) and
+child of any kind — an observation captured under it holds it back too, since the plan
+couldn't be landed over it. A live claim doesn't hold it back: `claimed` is a signal
+alongside `reviewable`, not a competing frontier value) and
 whether to later move status to `done` are calls this topic does not make — see
 `things prime executing`'s ACCEPT and CLOSE steps for what the orchestrator does with a
 verified thing. Verifying never transitions status itself, on a leaf or a plan.

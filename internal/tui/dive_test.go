@@ -18,7 +18,7 @@ func diveModel(t *testing.T) Model {
 	m := New(context.TODO(), nil, "proj")
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 60})
 	m = updated.(Model)
-	m.tree.SetForest([]*view.ForestNode{{Thing: db.Thing{ID: "subj", Title: "Subject", Status: "observed"}}})
+	m.tree.SetForest([]*view.ForestNode{{Thing: db.Thing{ID: "subj", Title: "Subject", Status: "open"}}})
 	m.selID = "subj"
 	m.detailID = "subj"
 	m.detail.SetData(detailData{thing: edgesThing("short body\n")})
@@ -58,13 +58,13 @@ func TestDiveLoadNotDroppedAsStale(t *testing.T) {
 	// The dived target's load lands. selID is still "subj"; the old guard would
 	// drop this. The new guard (keyed on detailID) accepts it.
 	updated, _ = m.Update(detailMsg{id: target, data: detailData{
-		thing: db.Thing{ID: target, Title: "Dived Target", Status: "observed"}}})
+		thing: db.Thing{ID: target, Title: "Dived Target", Status: "open"}}})
 	m = updated.(Model)
 	assert.Contains(t, stripANSI(m.detail.View()), "Dived Target", "dived load updated the pane")
 
 	// A load for the (now non-subject) tree selection is dropped as stale.
 	updated, _ = m.Update(detailMsg{id: "subj", data: detailData{
-		thing: db.Thing{ID: "subj", Title: "Stale Subject", Status: "observed"}}})
+		thing: db.Thing{ID: "subj", Title: "Stale Subject", Status: "open"}}})
 	m = updated.(Model)
 	assert.NotContains(t, stripANSI(m.detail.View()), "Stale Subject", "stale selection load dropped")
 }
@@ -102,9 +102,9 @@ func TestDiveMultiLevel(t *testing.T) {
 
 	// The level-1 target loads with its own edges, focus one, dive again.
 	updated, _ = m.Update(detailMsg{id: level1, data: detailData{thing: db.Thing{
-		ID: level1, Title: "Level1", Status: "observed",
+		ID: level1, Title: "Level1", Status: "open",
 		Edges: &db.EdgesByDirection{Outgoing: map[string][]db.EdgeRef{
-			"blocks": {{ID: "deep000001", Title: "Deep", Status: "observed"}}}}}}})
+			"blocks": {{ID: "deep000001", Title: "Deep", Status: "open"}}}}}}})
 	m = updated.(Model)
 	m.detail = m.detail.MoveFocus(true)
 	require.True(t, func() bool { _, ok := m.detail.FocusedTarget(); return ok }(), "edge focused at level 1")
@@ -159,7 +159,7 @@ func TestDivePopRestoresScrollOffset(t *testing.T) {
 
 	// Dived target loads at top.
 	updated, _ = m.Update(detailMsg{id: m.detailID, data: detailData{
-		thing: db.Thing{ID: m.detailID, Title: "Target", Status: "observed"}}})
+		thing: db.Thing{ID: m.detailID, Title: "Target", Status: "open"}}})
 	m = updated.(Model)
 	require.Equal(t, 0, m.detail.Offset(), "dived target opens at the top")
 
@@ -189,7 +189,7 @@ func TestPollDoesNotClobberDive(t *testing.T) {
 	// Land the dived target with a body that overflows the short viewport.
 	long := "p1\n\np2\n\np3\n\np4\n\np5\n\np6\n\np7\n\np8\n"
 	updated, _ = m.Update(detailMsg{id: target, data: detailData{
-		thing: db.Thing{ID: target, Title: "Dived", Status: "observed", Body: long}}})
+		thing: db.Thing{ID: target, Title: "Dived", Status: "open", Body: long}}})
 	m = updated.(Model)
 	for range 8 {
 		m.detail = m.detail.MoveFocus(true)
@@ -199,7 +199,7 @@ func TestPollDoesNotClobberDive(t *testing.T) {
 
 	// A poll picks up new data. SetForest puts the cursor back on "subj".
 	updated, cmd := m.Update(dataMsg{
-		forest:    []*view.ForestNode{{Thing: db.Thing{ID: "subj", Title: "Subject", Status: "observed"}}},
+		forest:    []*view.ForestNode{{Thing: db.Thing{ID: "subj", Title: "Subject", Status: "open"}}},
 		watermark: 2,
 	})
 	m = updated.(Model)
@@ -212,7 +212,7 @@ func TestPollDoesNotClobberDive(t *testing.T) {
 	// The reload of the dived subject must NOT reset scroll (same id → SetData
 	// preserves offset).
 	updated, _ = m.Update(detailMsg{id: target, data: detailData{
-		thing: db.Thing{ID: target, Title: "Dived", Status: "observed", Body: long}}})
+		thing: db.Thing{ID: target, Title: "Dived", Status: "open", Body: long}}})
 	m = updated.(Model)
 	assert.Equal(t, scrolled, m.detail.Offset(), "poll refresh of the dived subject preserved scroll")
 }
@@ -256,7 +256,7 @@ func TestDetailRefreshKeepsFocusByIdentity(t *testing.T) {
 	// Add an incoming edge that sorts before "child00001" by id, shifting indices.
 	grown := edgesThing("short body\n")
 	grown.Edges.Incoming["child_of"] = append(
-		[]db.EdgeRef{{ID: "aaaa000001", Title: "Earlier", Status: "observed"}},
+		[]db.EdgeRef{{ID: "aaaa000001", Title: "Earlier", Status: "open"}},
 		grown.Edges.Incoming["child_of"]...,
 	)
 	p.SetData(detailData{thing: grown})

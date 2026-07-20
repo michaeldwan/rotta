@@ -10,12 +10,12 @@ things-id C new --body '{"title":"charlie"}'
 # Three ids → three JSON Lines lines in input order (A, B, C).
 things show $A $B $C
 stdout '"title":"alpha".*\n.*"title":"bravo".*\n.*"title":"charlie"'
-! stdout '"type":'
+stdout '"type":"observation"'
 
 # Single id: still one compact line, unchanged shape.
 things show $A
 stdout '"title":"alpha"'
-! stdout '"type":'
+stdout '"type":"observation"'
 
 # Single-id byte-identity: with a stable field projection, the whole object is
 # anchored start-to-end on exactly one line (same encoder + trailing newline as

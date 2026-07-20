@@ -27,7 +27,7 @@ type Comment struct {
 	UpdatedAt string `json:"updated_at,omitempty"`
 	UpdatedBy string `json:"updated_by,omitempty"`
 	// FromStatus/ToStatus tag a comment auto-written by a status flip with the
-	// transition it accompanied (e.g. observed→done). Both empty for a freestanding
+	// transition it accompanied (e.g. open→done). Both empty for a freestanding
 	// `things comment`, which carries no transition.
 	FromStatus Status `json:"from_status,omitempty"`
 	ToStatus   Status `json:"to_status,omitempty"`

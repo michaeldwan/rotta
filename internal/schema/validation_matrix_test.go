@@ -125,7 +125,7 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 			code:    "validation",
 			message: "status is a column, not a property; supply it as a top-level field",
 		},
-		// Goals are optional at create — declaring one is what makes a thing
+		// Goals are optional at create — the authored type is what makes a thing
 		// actionable (the frontier derivation), so a goalless payload is valid.
 		{
 			name:    "new terminal missing message",

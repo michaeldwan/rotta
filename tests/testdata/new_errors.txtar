@@ -14,7 +14,7 @@ stdout 'additional properties.*priorty'
 # Absent defaultable fields still default, but explicit null is rejected before
 # typed decode can erase it.
 things new --body '{"title":"defaults"}'
-stdout '"status":"observed"'
+stdout '"status":"open"'
 stdout '"priority":0'
 
 ! things new --body '{"title":"bad null","status":null}'

@@ -6,13 +6,13 @@ env CLAUDECODE=
 # Create with explicit properties (--fields all to inspect the property bag and
 # provenance columns the working-view default projects away).
 things new --fields all --body '{"title":"a","properties":{"label":"x","tags":["x","y"]}}'
-! stdout '"type":'
+stdout '"type":"observation"'
 stdout '"label":"x"'
 stdout '"tags":\["x","y"\]'
 stdout '"created_by":"test-actor"'
 
 # Capture the new thing's ID by listing.
-things list --filter '{"status":"observed","properties":{"label":"x"}}'
+things list --filter '{"status":"open","properties":{"label":"x"}}'
 stdout '"title":"a"'
 
 # Other things created without that property don't appear.

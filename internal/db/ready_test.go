@@ -94,11 +94,11 @@ func TestReadyPlanSurfacesOnceChildLands(t *testing.T) {
 }
 
 func TestReadyPlanWithNoReadyDescendantsDoesNotAppear(t *testing.T) {
-	// A plan that is itself non-actionable (observed — no outcome) and has no
+	// A plan that is itself non-actionable (open — no outcome) and has no
 	// actionable descendant has no business in ready.
 	_, conn := connForTest(t)
 	plan, err := CreateThing(conn, CreateParams{Subtype: "plan", Title: "p", Body: NewProseLiteral("body")})
-	require.NoError(t, err, "create observed plan")
+	require.NoError(t, err, "create open plan")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 	setStatus(t, conn, a.ID, "done")
@@ -566,21 +566,21 @@ func TestReadyDoneParentDoesNotCollapseLiveChild(t *testing.T) {
 	assert.NotContains(t, got, parent.ID, "done parent must not appear; got %v", got)
 }
 
-func TestReadyObservedPlanSurfacesViaChild(t *testing.T) {
-	// An observed plan (no outcome, not actionable) is not itself a candidate,
-	// but its ready child still surfaces — as the child, since the observed
+func TestReadyOpenPlanSurfacesViaChild(t *testing.T) {
+	// An open plan (no outcome, not actionable) is not itself a candidate,
+	// but its ready child still surfaces — as the child, since the open
 	// parent doesn't collapse it. Replaces the retired "unscoped plan" case:
 	// body-emptiness no longer drives a derived state; status does.
 	_, conn := connForTest(t)
 	plan, err := CreateThing(conn, CreateParams{Subtype: "plan", Title: "p", Body: NewProseLiteral("body")})
-	require.NoError(t, err, "create observed plan")
+	require.NoError(t, err, "create open plan")
 	a := mkThing(t, conn, "a")
 	link(t, conn, a.ID, plan.ID, "child_of")
 
 	cs, err := ListReady(conn, ListReadyParams{})
 	require.NoError(t, err, "ListReady")
-	require.Len(t, cs, 1, "got %v, want the child only (observed plan is not a candidate)", cs)
-	require.Equal(t, a.ID, cs[0].ID, "got %v, want the child only (observed plan is not a candidate)", cs)
+	require.Len(t, cs, 1, "got %v, want the child only (open plan is not a candidate)", cs)
+	require.Equal(t, a.ID, cs[0].ID, "got %v, want the child only (open plan is not a candidate)", cs)
 	assert.Equal(t, FrontierReady, cs[0].Frontier, "ready child should report frontier=ready")
 }
 
@@ -604,14 +604,14 @@ func TestReadyFrontierOpenChildPlanIsBlocked(t *testing.T) {
 	assert.Equal(t, FrontierBlocked, got.Frontier, "plan with an open child is blocked")
 }
 
-func TestReadyObservedAloneDoesNotAppear(t *testing.T) {
-	// An observed task (no outcome) with no children has neither own-readiness
+func TestReadyOpenAloneDoesNotAppear(t *testing.T) {
+	// An open task (no outcome) with no children has neither own-readiness
 	// nor descendant-readiness, so it must not appear.
 	_, conn := connForTest(t)
 	stub, err := CreateThing(conn, CreateParams{Title: "stub"})
 	require.NoError(t, err, "CreateThing")
 	got := readyIDs(t, conn)
-	assert.NotContains(t, got, stub.ID, "observed stub must not be ready; got %v", got)
+	assert.NotContains(t, got, stub.ID, "open stub must not be ready; got %v", got)
 }
 
 // --- Completion-closure ready (plan rnh1cycbdtcd1yqq) -----------------------

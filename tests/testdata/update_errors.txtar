@@ -38,9 +38,10 @@ stdout 'required'
 
 # --- Goal gates: closing work and stamping a blank-half goal ---
 
-# A goalless thing can't close done: the done gate refuses it with
-# code=unachieved_goals and names the exit (plan it or cancel it).
-things-id D new --body '{"title":"goalless, never planned"}'
+# The goal gate is plan-only (close_gates_by_type.txtar walks the full table):
+# a goalless plan can't close done, and the done gate refuses it with
+# code=unachieved_goals, naming the exit (plan it or cancel it).
+things-id D new --body '{"title":"goalless, never planned","type":"plan"}'
 ! things update $D --body '{"status":"done","message":"shipped"}'
 stdout '"code":"unachieved_goals"'
 stdout 'plan it .* or cancel it'

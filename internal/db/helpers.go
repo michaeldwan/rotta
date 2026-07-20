@@ -61,6 +61,17 @@ func Query(conn *sqlite.Conn, query string, scan ScanFunc, args ...any) error {
 // A nested failure rolls back only its own savepoint; the outer transaction
 // decides the batch's fate. This lets the singular CRUD functions compose into
 // one all-or-nothing batch without duplicating their bodies.
+//
+// The top level is also where the type invariants are enforced (see
+// internal/db/type_invariants.go): mutations register the rows they put in
+// play, and the registered checks run against final state after fn succeeds,
+// before the commit. Nesting deliberately does not check — that is what lets a
+// compound apply batch reach a legal end state through steps that are not each
+// legal on their own. That rests on a nested failure aborting the outer
+// transaction, which every caller does today: a nested savepoint that rolled
+// back leaves its registrations behind, and swallowing the failure to continue
+// would have the outer commit check a row this transaction never wrote — the
+// stored-history revalidation the registration rules exist to avoid.
 func WithTx(conn *sqlite.Conn, fn func() error) (err error) {
 	if conn.AutocommitEnabled() {
 		endFn, beginErr := sqlitex.ImmediateTransaction(conn)
@@ -68,7 +79,12 @@ func WithTx(conn *sqlite.Conn, fn func() error) (err error) {
 			return fmt.Errorf("db begin tx: %w", beginErr)
 		}
 		defer endFn(&err)
-		err = fn()
+		beginInvariantChecks(conn)
+		defer endInvariantChecks(conn)
+		if err = fn(); err != nil {
+			return err
+		}
+		err = checkInvariants(conn)
 		return err
 	}
 	release := sqlitex.Save(conn)

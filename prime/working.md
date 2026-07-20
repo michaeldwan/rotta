@@ -11,11 +11,13 @@ got here by being told "do <plan-id>", that whole-plan drive is the driver's job
 
 The PATH is free to reroute as you go — file a bug you discover, append a comment that
 steers the next leaf; `ready` re-derives from the graph as it now stands. That is the job,
-not a deviation. What you do NOT touch is the TARGET: the leaf's GOALS — each an `outcome`
-fused to its `verification` — are fixed. Rerouting the path is working; changing the
-target is re-planning — so if a goal is wrong, unreachable, or was never right, halt and
-escalate. Never quietly edit a goal to match what you happened to build; that turns a
-missed goal into a faked one.
+not a deviation. What you do NOT touch is the TARGET: what the leaf commits to. On a leaf
+of `type=plan` that is its GOALS — each an `outcome` fused to its `verification`. A TASK
+carries no goals; its target is the deliverables its body states, and what checks it is the
+goals of the plan holding it. Either way the target is fixed: rerouting the path is working,
+changing the target is re-planning — so if the target is wrong, unreachable, or was never
+right, halt and escalate. Never quietly edit a goal to match what you happened to build;
+that turns a missed goal into a faked one.
 
 THE WORK. Given a claimed leaf id:
 
@@ -48,15 +50,18 @@ name what's load-bearing, skip the scorekeeping. A reader landing cold should gr
 one pass.
 
 CAPTURE AS YOU GO. When you hit friction, a win, or a missing capability, capture it the
-same turn — don't batch, don't defer. An artifact-noticing ("this output is wrong") is
-work at `status=observed`. A process-noticing ("I burned four turns before realizing X")
+same turn — don't batch, don't defer. An artifact-noticing ("this output is wrong") is an
+observation — a goalless `things new` defaults to exactly that, so it costs one call and
+stays out of `ready`. A process-noticing ("I burned four turns before realizing X")
 is a `things comment`. Zero-cost capture is the point; under-capture is the failure mode.
 
 UPGRADE A FILING IN PLACE. Planning is making something actionable. When what
-you're about to file already exists as an observed thing, don't file a new row
+you're about to file already exists as an open thing, don't file a new row
 that points at it — expand that row into the plan. Keep the title, expand the
 body as much as the work actually needs (there is no "lean body plus goals"
-rule — write what a reader needs), add one or more goals, and break it into
+rule — write what a reader needs), and retype it: `"type":"task"` if it's a step
+the plan above already verifies, or `"type":"plan"` plus one or more goals in the
+same payload, since live goals require that type. Break it into
 children when the work has real parts. The body carries the motivation, the
 goals carry the target; nothing is overwritten and no edge is needed. This has
 no exception for a real fix landing on a real observation — that fix IS the
@@ -66,13 +71,13 @@ is the same rule stated where an executing agent actually reads it.)
 
 DECOMPOSITION IS EXPANDING. Breaking work into children is not a different
 operation from growing a filing — it's growing it at a different granularity.
-A plan is work with children: filing children under a parent expands the
-parent just as much as writing a longer body does. The parent holds open
-until each child is reconciled — closed, superseded, or done — the same way a
-single-row filing holds open until its own goal is met. Reach for children
-when the work has separable parts, for a longer body and more goals when it
-doesn't. Either way you're growing the one filing, never spawning a second row
-to carry what the first one lacked.
+Filing children under a parent expands that parent just as much as writing a
+longer body does. The parent holds open until each child is reconciled —
+closed, superseded, or done — the same way a single-row filing holds open
+until its own goal is met. Reach for children when the work has separable
+parts, for a longer body and more goals when it doesn't. Either way you're
+growing the one filing, never spawning a second row to carry what the first
+one lacked.
 
 TITLES NAME THE PROBLEM, NOT THE FIX. Write a title a reader with zero session
 context can understand — every human and every fresh agent. State the

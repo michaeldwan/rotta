@@ -11,7 +11,7 @@ import (
 )
 
 type ListCmd struct {
-	Filter string `help:"JSON filter: {\"status\": \"observed\", \"frontier\": [\"ready\"], \"subtype\": [\"question\"], \"priority\": [1,-1], \"search\": \"text\", \"properties\": {\"area\": \"cli\"}}. priority is membership ([1,-1]) or an inclusive range ({\"min\":1}). search matches case-insensitive substrings (OR across terms) over a thing's title/body, its goals' outcome/verification, and its comments. frontier selects on the derived value WITHIN whatever status already matched (it does not widen the default live-status set); status selects the authored lifecycle value." optional:""`
+	Filter string `help:"JSON filter: {\"status\": \"open\", \"type\": [\"plan\"], \"unparented\": true, \"frontier\": [\"ready\"], \"subtype\": [\"question\"], \"priority\": [1,-1], \"search\": \"text\", \"properties\": {\"area\": \"cli\"}}. type selects the authored kind (observation/task/plan), any-of like status. unparented keeps only things with no live child_of parent. priority is membership ([1,-1]) or an inclusive range ({\"min\":1}). search matches case-insensitive substrings (OR across terms) over a thing's title/body, its goals' outcome/verification, and its comments. frontier selects on the derived value WITHIN whatever status already matched (it does not widen the default live-status set); status selects the authored lifecycle value." optional:""`
 	Fields string `help:"Comma-separated dotted paths to project, or a named set: all (full shape) or slim (id,title,status). Default is the working view."`
 	projectFlags
 }
@@ -79,11 +79,14 @@ func parsePropertyFilter(key string, raw json.RawMessage) ([]string, error) {
 	return []string{string(raw)}, nil
 }
 
-// parseListJSON handles status/subtype as either a string or array of strings,
-// plus an optional properties object for filtering (single value or any-of array).
+// parseListJSON handles status/type/subtype as either a string or array of
+// strings, unparented as a bool, plus an optional properties object for
+// filtering (single value or any-of array).
 func parseListJSON(raw string, params *db.ListParams) error {
 	var parsed struct {
 		Status     json.RawMessage            `json:"status"`
+		Type       json.RawMessage            `json:"type"`
+		Unparented bool                       `json:"unparented"`
 		Frontier   json.RawMessage            `json:"frontier"`
 		Subtype    json.RawMessage            `json:"subtype"`
 		Priority   json.RawMessage            `json:"priority"`
@@ -113,6 +116,16 @@ func parseListJSON(raw string, params *db.ListParams) error {
 		}
 		params.Status = asEnum[db.Status](vals)
 	}
+
+	if parsed.Type != nil {
+		vals, err := parseStringOrArray("type", parsed.Type)
+		if err != nil {
+			return err
+		}
+		params.Type = asEnum[db.Type](vals)
+	}
+
+	params.Unparented = parsed.Unparented
 
 	if parsed.Frontier != nil {
 		vals, err := parseStringOrArray("frontier", parsed.Frontier)

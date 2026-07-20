@@ -19,6 +19,26 @@ func connForTest(t *testing.T) (*DB, *sqlite.Conn) {
 	return db, conn
 }
 
+// mkTask creates a task and links it under parentID in ONE transaction — the
+// only legal way to author a task, since invariant 2 refuses a root task and
+// the link can't name the id until the create has run. It is the Go-test shape
+// of the `new` + `link` apply batch agents use.
+func mkTask(t *testing.T, conn *sqlite.Conn, title, parentID string) Thing {
+	t.Helper()
+	var task Thing
+	err := WithTx(conn, func() error {
+		var err error
+		task, err = CreateThing(conn, CreateParams{Title: title, Type: TypeTask})
+		if err != nil {
+			return err
+		}
+		_, err = CreateEdge(conn, task.ID, parentID, CreateEdgeParams{Type: EdgeTypeChildOf})
+		return err
+	})
+	require.NoErrorf(t, err, "mkTask(%s)", title)
+	return task
+}
+
 // stampFirstGoalApproved stamps thing's one goal approved and re-fetches, the
 // shared shape every "make this thing ready" test fixture needs since the
 // ready gate requires a live goal be reviewed, not just declared.
@@ -55,8 +75,8 @@ func TestExecAndQueryRow(t *testing.T) {
 
 	// Insert a thing.
 	err := Exec(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-		"thing-1", "Test Thing", "A body", "observed", int64(1735689600000), int64(1735689600000),
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, ?, ?, 'observation', ?, ?)",
+		"thing-1", "Test Thing", "A body", "open", int64(1735689600000), int64(1735689600000),
 	)
 	require.NoError(t, err, "Exec INSERT")
 
@@ -77,7 +97,7 @@ func TestExecAndQueryRow(t *testing.T) {
 	assert.Equal(t, "thing-1", id)
 	assert.Equal(t, "Test Thing", title)
 	assert.Equal(t, "A body", body)
-	assert.Equal(t, "observed", status)
+	assert.Equal(t, "open", status)
 }
 
 func TestQueryRowNoRows(t *testing.T) {
@@ -102,7 +122,7 @@ func TestQueryMultipleRows(t *testing.T) {
 	// Insert two things.
 	for _, id := range []string{"thing-1", "thing-2"} {
 		err := Exec(conn,
-			"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+			"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'observation', ?, ?)",
 			id, "Title "+id, int64(1735689600000), int64(1735689600000),
 		)
 		require.NoError(t, err, "Exec INSERT %s", id)
@@ -126,7 +146,7 @@ func TestExecUpdate(t *testing.T) {
 
 	// Insert then update.
 	err := Exec(conn,
-		"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+		"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'observation', ?, ?)",
 		"thing-1", "Original", int64(1735689600000), int64(1735689600000),
 	)
 	require.NoError(t, err, "Exec INSERT")
@@ -150,7 +170,7 @@ func TestExecDelete(t *testing.T) {
 	_, conn := connForTest(t)
 
 	err := Exec(conn,
-		"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+		"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'observation', ?, ?)",
 		"thing-1", "To Delete", int64(1735689600000), int64(1735689600000),
 	)
 	require.NoError(t, err, "Exec INSERT")
@@ -175,7 +195,7 @@ func TestForeignKeyCascade(t *testing.T) {
 
 	// Insert a thing with a property.
 	err := Exec(conn,
-		"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+		"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'observation', ?, ?)",
 		"thing-1", "Parent", int64(1735689600000), int64(1735689600000),
 	)
 	require.NoError(t, err, "INSERT thing")
@@ -207,7 +227,7 @@ func TestWithTxCommit(t *testing.T) {
 
 	err := WithTx(conn, func() error {
 		return Exec(conn,
-			"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+			"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'observation', ?, ?)",
 			"thing-tx", "Transactional", int64(1735689600000), int64(1735689600000),
 		)
 	})
@@ -232,7 +252,7 @@ func TestWithTxRollback(t *testing.T) {
 	testErr := errors.New("rollback me")
 	err := WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+			"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'observation', ?, ?)",
 			"thing-rb", "Should Not Exist", int64(1735689600000), int64(1735689600000),
 		); err != nil {
 			return err
@@ -252,4 +272,13 @@ func TestWithTxRollback(t *testing.T) {
 	)
 	require.NoError(t, err, "QueryRow")
 	assert.False(t, called, "thing exists after transaction rollback")
+}
+
+// frontierOf reads one thing's derived frontier and its reasons — the pair
+// every frontier assertion needs, without the GetThing boilerplate around it.
+func frontierOf(t *testing.T, conn *sqlite.Conn, id string) (Frontier, []FrontierReason) {
+	t.Helper()
+	got, err := GetThing(conn, id)
+	require.NoErrorf(t, err, "GetThing(%s)", id)
+	return got.Frontier, got.FrontierReasons
 }

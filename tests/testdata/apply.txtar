@@ -15,11 +15,13 @@ stdout '"type":"blocks"'
 # carry the trimmed edge default. The final update result reflects the committed
 # state (a declared goal with open children derives frontier blocked) and rides
 # the working view — no full-row body/outcome.
-stdout '"status":"observed","frontier":"blocked"'
-# subtype rides the working view too — the plan op declared subtype:plan, and its
-# new-op result line carries it (proving subtype is in the default projection, not
-# just the full row).
-stdout '"title":"plan: auth","status":"observed","frontier":"observed","subtype":"plan"'
+stdout '"status":"open","frontier":"blocked"'
+# type and subtype ride the working view too — the plan op authored both, and its
+# new-op result line carries them (proving they are in the default projection,
+# not just the full row). The plan has no goals yet at this op — the last op in
+# the batch declares them — so it reads blocked on no_goals, the legal
+# mid-shaping state.
+stdout '"title":"plan: auth","status":"open","frontier":"blocked","type":"plan","subtype":"plan"'
 ! stdout '"outcome":"auth shipped"'
 ! stdout '"body":'
 # Edge op results carry the trimmed edge default (updated_at/updated_by), not the
@@ -70,7 +72,7 @@ things list --filter '{"search":"rollback file ref"}'
 stdin rollback.json
 ! exec $THINGS_BIN apply --body=@-
 stderr 'op 2: type'
-stderr 'additional properties '''type''' not allowed'
+stderr 'value must be one of .observation., .task., .plan.'
 stderr '"code":"validation"'
 
 # alpha never landed — the batch was atomic.
@@ -165,8 +167,8 @@ things list --filter '{"search":"ephemeral"}'
 # mutations, not a full-row dump. ---
 stdin fields_mixed.json
 exec $THINGS_BIN apply --body=@-
-stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan","status":"observed","frontier":"observed","priority":0\}$'
-stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected child","status":"observed","frontier":"observed","priority":0\}$'
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan","status":"open","frontier":"open","type":"observation","priority":0\}$'
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected child","status":"open","frontier":"open","type":"observation","priority":0\}$'
 stdout '(?m)^\{"source_id":"[0-9a-z]+","target_id":"[0-9a-z]+","type":"child_of","updated_at":"[^"]+","updated_by":"test-actor"\}$'
 
 # --- --fields all restores the FULL row for thing ops (body, created_at) and the
@@ -182,8 +184,8 @@ stdout '(?m)^\{"source_id":"[0-9a-z]+","target_id":"[0-9a-z]+","type":"child_of"
 # projection is per-type, not a single shape forced on both.
 stdin fields_mixed.json
 exec $THINGS_BIN apply --fields slim --body=@-
-stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan","status":"observed"\}$'
-stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected child","status":"observed"\}$'
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan","status":"open"\}$'
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected child","status":"open"\}$'
 stdout '(?m)^\{"source_id":"[0-9a-z]+","target_id":"[0-9a-z]+","type":"child_of"\}$'
 
 # --- An EXPLICIT dotted list validates against the union, then silently misses
@@ -261,13 +263,13 @@ things list --filter '{"search":"del-child"}'
 {"op":"link","source":"$c","target":"$p","type":"child_of"}
 {"op":"delete","id":"$p"}
 -- plan_tree.json --
-{"op":"new","ref":"$plan","title":"plan: auth","subtype":"plan"}
-{"op":"new","ref":"$c1","title":"add jwt lib","status":"observed","goals":[{"outcome":"lib added","verification":"lib importable"}]}
+{"op":"new","ref":"$plan","title":"plan: auth","type":"plan","subtype":"plan"}
+{"op":"new","ref":"$c1","title":"add jwt lib","status":"open","goals":[{"outcome":"lib added","verification":"lib importable"}]}
 {"op":"new","ref":"$c2","title":"wire middleware"}
 {"op":"link","source":"$c1","target":"$plan","type":"child_of"}
 {"op":"link","source":"$c2","target":"$plan","type":"child_of"}
 {"op":"link","source":"$c2","target":"$c1","type":"blocks"}
-{"op":"update","id":"$plan","status":"observed","goals":[{"outcome":"auth shipped","verification":"auth works"}]}
+{"op":"update","id":"$plan","status":"open","goals":[{"outcome":"auth shipped","verification":"auth works"}]}
 
 -- file_ref_apply.json --
 {"op":"new","ref":"$f","title":"file body task","body":{"@file":"body.md"}}

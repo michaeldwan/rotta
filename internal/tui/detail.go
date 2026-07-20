@@ -455,13 +455,16 @@ func (p DetailPanel) renderHeadline(t db.Thing, _ int) string {
 	return b.String()
 }
 
-// renderState is the colored at-a-glance line: status + frontier, then
+// renderState is the colored at-a-glance line: type, status + frontier, then
 // priority/area, then the plan progress rollup and goals checklist.
 func (p DetailPanel) renderState(t db.Thing, now time.Time, loc *time.Location) string {
 	var b strings.Builder
 
+	// Type leads: it says what the row IS, and every other part on this line
+	// (status, frontier, progress) only makes sense once you know that.
+	parts := []string{"type: " + sanitizeInline(string(t.Type))}
 	status := sanitizeInline(string(t.Status))
-	parts := []string{"status: " + p.styles.Status(status).Render(status)}
+	parts = append(parts, "status: "+p.styles.Status(status).Render(status))
 	if t.Frontier != "" && string(t.Frontier) != string(t.Status) {
 		eff := sanitizeInline(string(t.Frontier))
 		parts = append(parts, "effective: "+p.styles.Status(eff).Render(eff))
@@ -794,13 +797,25 @@ func (p DetailPanel) visibleRefIDs() []string {
 }
 
 // reasonNames builds a thing_id → display-name lookup for the ids a thing's
-// FrontierReasons point at: every edge neighbor's title (both directions) and
-// every goal's outcome. A reason's ThingID is the row responsible — an open
-// blocker/child (an edge neighbor) or, for a goal_unapproved reason, the goal
-// itself — so both sources cover the cases without branching on the reason
-// type. Mirrors web/src/components/Detail.tsx's nameForReasons.
-func reasonNames(t db.Thing) map[string]string {
-	names := make(map[string]string)
+// FrontierReasons point at. A reason's ThingID is the row responsible, and it
+// can be any of four things, so four sources feed the map and the caller never
+// branches on the reason type:
+//
+//   - an open blocker or child — an edge neighbor, from t.Edges;
+//   - a goal (goal_unapproved carries the goal id) — from t.Goals;
+//   - the thing itself (no_goals) — its own title;
+//   - a child_of ancestor (ancestor_unapproved) — from `inherited`, which
+//     carries every ancestor, not just the direct parent, so an ancestor
+//     several hops up still resolves to a title instead of a bare id.
+//
+// Mirrors web/src/components/Detail.tsx's nameForReasons.
+func reasonNames(t db.Thing, inherited []inheritedItem) map[string]string {
+	names := map[string]string{t.ID: t.Title}
+	for _, e := range inherited {
+		if e.Kind == "" {
+			names[e.ID] = e.Title
+		}
+	}
 	if t.Edges != nil {
 		for _, byType := range []map[string][]db.EdgeRef{t.Edges.Outgoing, t.Edges.Incoming} {
 			for _, refs := range byType {
@@ -820,28 +835,31 @@ func reasonNames(t db.Thing) map[string]string {
 // Frontier reads blocked, one row per db.FrontierReason. Like renderEdges, it
 // iterates the raw `Type` string rather than switching on a hardcoded enum —
 // a reason vocabulary change flows through as data with no edit here (see
-// docs/ARCHITECTURE.md on single-writer vocabularies). A reason whose ThingID
-// is one of this thing's own goals (goal_unapproved carries the goal id, not a
-// thing id) names the goal's outcome as plain text — the goal has no row to
-// dive to and is already shown in the state block above. Every other reason
-// names the responsible thing by title + id prefix. Not focusable: unlike
-// Edges, these rows don't currently support Enter-to-dive.
+// docs/ARCHITECTURE.md on single-writer vocabularies). A reason that doesn't
+// point at another row is dimmed: one of this thing's own goals
+// (goal_unapproved carries the goal id, not a thing id, and the goal is already
+// shown in the state block above), or this thing itself (no_goals says the row
+// you are looking at is what needs editing). Every other reason names the
+// responsible thing by title + id prefix. Detected structurally — id ∈ our
+// goals, or id == our id — never by matching the type string, so the reason
+// vocabulary stays data. Not focusable: unlike Edges, these rows don't
+// currently support Enter-to-dive.
 func (p DetailPanel) renderReasons(t db.Thing, prefixes map[string]string) string {
 	if len(t.FrontierReasons) == 0 {
 		return ""
 	}
-	goalIDs := make(map[string]bool, len(t.Goals))
+	notAnotherRow := map[string]bool{t.ID: true}
 	for _, g := range t.Goals {
-		goalIDs[g.ID] = true
+		notAnotherRow[g.ID] = true
 	}
-	names := reasonNames(t)
+	names := reasonNames(t, p.data.inherited)
 	var b strings.Builder
 	b.WriteString(p.styles.Title.Render("Blocked by"))
 	for _, r := range t.FrontierReasons {
 		b.WriteByte('\n')
 		name := sanitizeInline(names[r.ThingID])
 		row := fmt.Sprintf("  %s: %s (%s)", string(r.Type), name, displayID(prefixes, r.ThingID))
-		if goalIDs[r.ThingID] {
+		if notAnotherRow[r.ThingID] {
 			row = p.styles.Dim.Render(row)
 		}
 		b.WriteString(row)

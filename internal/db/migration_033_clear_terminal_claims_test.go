@@ -57,7 +57,7 @@ func TestMigration033ClearsTerminalClaims(t *testing.T) {
 
 	// The swept row is claimable again rather than rejected as held by a session
 	// that no longer exists — the reason the sweep exists.
-	setStatus(t, conn, "t033done", StatusObserved)
+	setStatus(t, conn, "t033done", StatusOpen)
 	_, err = SetClaim(conn, "t033done")
 	assert.NoError(t, err, "a reopened, swept thing admits a fresh claim")
 

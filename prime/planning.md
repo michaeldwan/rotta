@@ -45,19 +45,22 @@ the work teaches it, and that is expected, not failure. Changing the target is n
 rerouting — it is re-planning, a deliberate return to this conversation. Identify the value,
 define the outcome, diff the world.
 
-REFINE AN OBSERVATION IN PLACE — the default. When the intent you're shaping already exists
-as an observed thing (a captured issue or idea), grow that same row into the plan: add goals
-to it and add children under it via `child_of`. Do not spawn a sibling plan for the fix and
-leave the observation behind — that split is one concern modeled as two rows at two lifecycle
-stages, threaded by an edge that buys nothing. Refining in place is
-just adding goals: the row stays `observed` throughout, and its frontier moves from
-`observed` to `blocked` to `ready` as you declare each goal and it gets approved — fresh eyes
-for a leaf's goals, the human in conversation for the plan's own goals (see HAND TO FRESH
-EYES, below). This has no exception: the body carries the motivation, the goals
-carry the target, nothing is overwritten, and there is no edge to wire — the plan and the
-observation are the same row.
+REFINE AN OBSERVATION IN PLACE — the default. Read the inbox first — the observations
+nobody has colocated with active work — and fold in what bears on what you're shaping:
+`things list --filter '{"type":["observation"],"unparented":true}'`. When the intent you're
+shaping already exists as an open thing (a captured issue or idea), grow that same row into
+the plan: add goals to it — with `"type":"plan"` in the same payload, since live goals
+require it — and add children under it via `child_of`. Do not spawn a sibling plan for the
+fix and leave the observation behind — that split is one concern modeled as two rows at two
+lifecycle stages, threaded by an edge that buys nothing. Refining in place is just adding
+goals (with the type): the row stays `open` throughout, and its frontier moves from `open`
+to `blocked` to `ready` as you declare each goal and it gets approved — fresh eyes for a
+nested plan's goals, the human in conversation for the plan's own goals (see HAND TO FRESH
+EYES, below). This has no exception: the body carries the motivation, the goals carry the
+target, nothing is overwritten, and there is no edge to wire — the plan and the observation
+are the same row.
 
-ONCE THE SHAPE HOLDS — file the plan. A plan is work with `subtype=plan` whose body inherits
+ONCE THE SHAPE HOLDS — file the plan. A plan is work with `type=plan` whose body inherits
 to every child via child_of; the children are the executable leaves.
 
 - SETTLE EVERY USER-VISIBLE CHOICE IN THE TICKET. The forks you resolved with the human get
@@ -65,20 +68,30 @@ to every child via child_of; the children are the executable leaves.
   says "name it whatever seems right" is a spec bug. Implementer freedom covers only
   invisibles. Deferrals are legal only with a named trigger and owner.
 
-- DECOMPOSE INTO LEAVES. Each child is a vertical slice carrying: a one- or two-sentence
-  motivation (why this leaf, how it fits); a reading list (paths to read first) unless
-  genuinely greenfield; deliverables concrete enough that the implementer isn't guessing at
-  shape — file paths, signatures, sketches, not a full implementation; and one or more
-  GOALS, each fusing an `outcome` (the end state this leaf delivers, stated as something
-  true once it lands — "the signup endpoint persists a user and returns 201", not "build
-  the signup endpoint") to its `verification` (how an agent with the artifact in front of
-  it confirms that outcome holds — a command to run, a file to inspect, a test that passes —
+- DECOMPOSE INTO LEAVES. Each child is a vertical slice carrying a one- or two-sentence
+  motivation (why this leaf, how it fits), a reading list (paths to read first) unless
+  genuinely greenfield, and deliverables concrete enough that the implementer isn't guessing
+  at shape — file paths, signatures, sketches, not a full implementation.
+
+- TYPE EACH LEAF, AND THE TEST IS VERIFICATION. If this leaf were done wrong, would the
+  plan's own goals catch it? Yes → `"type":"task"`: it carries no goals, the plan above is
+  what verifies it, and it's pickable from its position the moment nothing blocks it.
+  No, its result has to be checked on its own terms → `"type":"plan"`, nested where it
+  sits, carrying the GOALS that check it. "Update the imports" is a task — the build
+  catches it. "The migration must not lose rows" is a nested plan — the final demo won't
+  prove it. Getting this wrong fails in two shapes worth recognizing: a would-be task
+  filed as a plan with no goals reads `blocked` on `no_goals` and never surfaces at all,
+  and a would-be plan filed as a task ships on the executor's own say-so with nobody
+  checking the thing you actually cared about.
+
+  A GOAL fuses an `outcome` (the end state this leaf delivers, stated as something true
+  once it lands — "the signup endpoint persists a user and returns 201", not "build the
+  signup endpoint") to its `verification` (how an agent with the artifact in front of it
+  confirms that outcome holds — a command to run, a file to inspect, a test that passes —
   or explicitly human-checkable, "the user approves the copy"). "X is robust" is not a
-  verification; it's a spec bug. A leaf's goal set must be SUFFICIENT: every goal holding
-  has to mean the leaf's whole value landed. Nothing rejects a goalless leaf, so nothing
-  catches this for you: a leaf with no goal is simply never actionable — it can't derive
-  `ready`, so execution never picks it up. Every leaf you file carries at least one goal,
-  authored as `declared` — the fresh-eyes review below is what moves a goal past declared.
+  verification; it's a spec bug. A nested plan's goal set must be SUFFICIENT: every goal
+  holding has to mean that plan's whole value landed. Goals are authored as `declared` —
+  the fresh-eyes review below is what moves a goal past declared.
 
 - WIRE ORDER WITH EDGES. Execution order lives in `blocks` edges: if leaf B cannot start
   until A lands, that is a `blocks` edge A→B. Decomposition is `child_of` leaf→plan.
@@ -90,7 +103,7 @@ to every child via child_of; the children are the executable leaves.
 - FILE THE WHOLE TREE IN ONE `things apply`. Parent, every child, and all edges land together
   or not at all. Write long prose in plain files, then reference those files from prose fields
   with `{ "@file": "<path>" }` so multi-line bodies need no JSON escaping. Declare a `ref` on
-  each `new` and reference it from later lines. File at `status=observed` (or omit status,
+  each `new` and reference it from later lines. File at `status=open` (or omit status,
   its default) with goals declared but not yet approved — the fresh-eyes review below is what
   earns `ready`:
 
@@ -100,13 +113,16 @@ to every child via child_of; the children are the executable leaves.
     Context an implementer needs before touching the leaves.
     EOF
     things apply --body @- <<'JSON'
-    {"op":"new","ref":"$p","title":"<plan>","subtype":"plan","body":{"@file":"plan_body.md"},"goals":[{"outcome":"<plan outcome>","verification":"<how to confirm it>"}]}
-    {"op":"new","ref":"$a","title":"<leaf A>","goals":[{"outcome":"<A outcome>","verification":"<walkable check>"}]}
-    {"op":"new","ref":"$b","title":"<leaf B>","goals":[{"outcome":"<B outcome>","verification":"<walkable check>"}]}
+    {"op":"new","ref":"$p","title":"<plan>","type":"plan","body":{"@file":"plan_body.md"},"goals":[{"outcome":"<plan outcome>","verification":"<how to confirm it>"}]}
+    {"op":"new","ref":"$a","title":"<step the plan's goals already cover>","type":"task"}
+    {"op":"new","ref":"$b","title":"<step needing its own check>","type":"plan","goals":[{"outcome":"<B outcome>","verification":"<walkable check>"}]}
     {"op":"link","source":"$a","target":"$p","type":"child_of"}
     {"op":"link","source":"$b","target":"$p","type":"child_of"}
     {"op":"link","source":"$a","target":"$b","type":"blocks"}
     JSON
+
+  One apply is not just convenience for tasks — a live task must have a live plan-or-task
+  `child_of` parent, and only a single transaction can create it and parent it at once.
 
 - HAND TO FRESH EYES. Spawn a subagent to review the filed plan — never review your own plan
   in the context that wrote it. This review is where the demand actually sits: catching
@@ -116,16 +132,20 @@ to every child via child_of; the children are the executable leaves.
   configured for; if you can't name a configured deep model, run the review on your own
   session's model and say so. The review checklist:
   - EXECUTABILITY PER LEAF: could an agent who never saw this conversation pick up this leaf
-    and ship it without a question? Motivation, reading list, deliverables, walkable goals,
-    and a verification path all present. Durable, reachable context — the codebase,
-    AGENTS.md, `things prime` — is fair game; the only failure is something load-bearing
-    that lives only in this conversation or the planner's head.
+    and ship it without a question? Motivation, reading list and deliverables all present —
+    plus, on a leaf typed `plan`, walkable goals and a verification path. Durable, reachable
+    context — the codebase, AGENTS.md, `things prime` — is fair game; the only failure is
+    something load-bearing that lives only in this conversation or the planner's head.
+  - TYPE PER LEAF: run the verification test on each one. A leaf typed `task` whose result
+    the plan's own goals would NOT catch is the expensive miss — nobody checks it. A leaf
+    typed `plan` with no goals is the cheap one — it reads `blocked` on `no_goals` and the
+    planner notices.
   - EDGE WIRING vs BODY CLAIMS: every dependency the prose implies exists as a `blocks` edge;
     every "child" is `child_of`; no ID copied into prose where an edge belongs; no separate
     fix-row shadowing an observation that should have been refined in place.
   - WALKABLE GOALS: every goal's verification is mechanically checkable or explicitly
     human-checkable. A verification no one can walk is a blocker.
-  - SIBLING-FIELD CHECK: does each leaf's goals still agree with its title, body, and
+  - SIBLING-FIELD CHECK: do each leaf's type and goals still agree with its title, body, and
     deliverables? Partial updates rot one field while leaving the others stale — re-read
     them together and reconcile.
   - SETTLED-SURFACE CHECK: no user-visible choice (names, files, commands, vocabulary) left
@@ -156,11 +176,13 @@ to every child via child_of; the children are the executable leaves.
   — never wait for the human to run a stamp command themselves.
 
 - APPROVE EVERY GOAL. There is no promotion step and no status to flip: the approval stamp
-  IS the promotion. A thing lands ready by construction — once every goal on it is stamped
-  `approved` and fresh, a leaf with no open blocker and no open child derives
-  `ready` on its own, still at `status=observed`. A thing with any goal still `declared` or
-  `rejected` derives `blocked` (reason `goal_unapproved`), so a review you never finish
-  leaves the leaf blocked — execution never picks it up unreviewed.
+  IS the promotion. A nested plan whose goals are all stamped `approved` and fresh, with no
+  open blocker and no open child, derives `ready` on its own, still at `status=open`; one
+  with any goal still `declared` or `rejected` derives `blocked` (reason `goal_unapproved`).
+  The plan's OWN goals gate its whole subtree: until they're approved and fresh, every
+  descendant reads `blocked` (reason `ancestor_unapproved`) — tasks included, since they
+  have nothing of their own to approve. So a review you never finish doesn't leave one leaf
+  blocked, it leaves the whole plan unpickable.
 
 Confirm the tree reads the way you expect — `things ready <plan-id>` should hand back the
 leaves you meant to be pickable — then hand off the plan id.

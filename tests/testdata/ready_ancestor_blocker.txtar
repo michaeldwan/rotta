@@ -7,16 +7,16 @@ env CLAUDECODE=
 # be), so the plan's blocker gates its entire child_of subtree (migration 037):
 # global ready omits the children, `ready P` returns only B, and finishing B
 # restores them.
-things-id PLAN new --body '{"title":"plan","body":"plan body","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id PLAN new --body '{"title":"plan","body":"plan body","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GPLAN show $PLAN --fields goals
 things update $PLAN --body '{"goals":[{"id":"'$GPLAN'","stamp":{"verdict":"approved"}}]}'
-things-id C1 new --body '{"title":"child-one","body":"c1 body","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id C1 new --body '{"title":"child-one","body":"c1 body","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GC1 show $C1 --fields goals
 things update $C1 --body '{"goals":[{"id":"'$GC1'","stamp":{"verdict":"approved"}}]}'
-things-id C2 new --body '{"title":"child-two","body":"c2 body","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id C2 new --body '{"title":"child-two","body":"c2 body","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GC2 show $C2 --fields goals
 things update $C2 --body '{"goals":[{"id":"'$GC2'","stamp":{"verdict":"approved"}}]}'
-things-id B new --body '{"title":"blocker","body":"b body","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id B new --body '{"title":"blocker","body":"b body","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GB show $B --fields goals
 things update $B --body '{"goals":[{"id":"'$GB'","stamp":{"verdict":"approved"}}]}'
 

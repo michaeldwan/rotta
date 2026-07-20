@@ -21,7 +21,7 @@ func TestEffectsFromClosure(t *testing.T) {
 	t.Run("orders descendants, then boundaries", func(t *testing.T) {
 		out := db.ClosureOutcome{
 			CascadedDescendants:          []db.ClosureDescendant{{ID: "c1", Title: "child", Status: db.StatusCanceled}},
-			PreservedBoundaryDescendants: []db.ClosureDescendant{{ID: "b1", Title: "boundary", Status: db.StatusObserved}},
+			PreservedBoundaryDescendants: []db.ClosureDescendant{{ID: "b1", Title: "boundary", Status: db.StatusOpen}},
 		}
 		effects := db.EffectsFromClosure(out)
 		require.Len(t, effects, 2)

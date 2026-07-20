@@ -2,7 +2,7 @@
 # into --fields all to see the empty body round-trip.
 things new --fields all --body '{"title":"My first task"}'
 stdout '"title":"My first task"'
-stdout '"status":"observed"'
+stdout '"status":"open"'
 stdout '"body":""'
 stdout '"id":'
 
@@ -10,8 +10,8 @@ stdout '"id":'
 # frontier rides along too — new derives it onto the confirmation row
 # (a fresh thing has no edges, so it mirrors the status).
 things new --body '{"title":"working view"}'
-stdout '"status":"observed"'
-stdout '"frontier":"observed"'
+stdout '"status":"open"'
+stdout '"frontier":"open"'
 stdout '"priority":0'
 ! stdout '"body"'
 
@@ -48,7 +48,7 @@ stdout '"title":"b"'
 stdout '"title":"c"'
 
 # A per-field body ref is distinct from whole-payload --body=@file.
-things new --fields all --body '{"title":"field files","status":"observed","body":{"@file":"body.md"},"goals":[{"outcome":"outcome line","verification":"condition line"}]}'
+things new --fields all --body '{"title":"field files","status":"open","body":{"@file":"body.md"},"goals":[{"outcome":"outcome line","verification":"condition line"}]}'
 stdout '"body":"body line 1\\nbody line 2\\n"'
 stdout '"outcome":"outcome line"'
 stdout '"verification":"condition line"'
@@ -71,7 +71,7 @@ stdout '"title":"projected"'
 # named set slim → id,title,status only.
 things new --fields slim --body '{"title":"slim one"}'
 stdout '"title":"slim one"'
-stdout '"status":"observed"'
+stdout '"status":"open"'
 ! stdout '"body"'
 ! stdout '"priority"'
 

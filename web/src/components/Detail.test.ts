@@ -38,14 +38,14 @@ describe("goalStateToken", () => {
 // the composed detail — edge neighbors' titles and goals' outcomes — without
 // branching on the reason type, so a new reason type resolves as data.
 describe("nameForReasons", () => {
-  const base = { id: "self", title: "Self", body: "", status: "observed", priority: 0, created_at: "", updated_at: "" } as unknown as Thing;
+  const base = { id: "self", title: "Self", body: "", status: "open", priority: 0, created_at: "", updated_at: "" } as unknown as Thing;
 
   it("names an edge neighbor (any direction) by its title", () => {
     const thing: Thing = {
       ...base,
       edges: {
-        incoming: { child_of: [{ id: "kid", title: "Child work", status: "observed" }] },
-        outgoing: { blocks: [{ id: "blk", title: "Blocker", status: "observed" }] },
+        incoming: { child_of: [{ id: "kid", title: "Child work", status: "open" }] },
+        outgoing: { blocks: [{ id: "blk", title: "Blocker", status: "open" }] },
       },
     };
     const m = nameForReasons(thing);
@@ -59,6 +59,25 @@ describe("nameForReasons", () => {
       goals: [{ id: "g1", outcome: "The thing works", verification: "", state: "declared", is_stale: false, position: 1, thing_id: "self", created_at: "" }],
     };
     expect(nameForReasons(thing).get("g1")).toBe("The thing works");
+  });
+
+  it("names the thing itself (a no_goals reason's id) by its own title", () => {
+    expect(nameForReasons(base).get("self")).toBe("Self");
+  });
+
+  it("names a gating ancestor (an ancestor_unapproved reason's id) from inherited context", () => {
+    // The gating ancestor can be several child_of hops up, so it is not in
+    // thing.edges — inherited_context is the only source that carries it.
+    const thing: Thing = {
+      ...base,
+      inherited_context: [
+        { id: "gp", title: "Unshaped Plan", body: "" },
+        { id: "note", title: "A Note", body: "", kind: "comment" },
+      ],
+    } as unknown as Thing;
+    const m = nameForReasons(thing);
+    expect(m.get("gp")).toBe("Unshaped Plan");
+    expect(m.get("note")).toBeUndefined();
   });
 
   it("has no entry for an unknown id (caller falls back to the short id)", () => {

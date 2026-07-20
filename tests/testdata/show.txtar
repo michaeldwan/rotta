@@ -1,9 +1,10 @@
 # Create a thing, then show it.
 things new --fields all --body '{"title":"Test thing","body":"Original body"}'
 stdout '"title":"Test thing"'
-! stdout '"type":'
+# Goalless create → the observation default; type is stored and always rendered.
+stdout '"type":"observation"'
 
 # Show by prefix (first 6 chars, unique with one item).
 things list
 stdout '"Test thing"'
-stdout '"frontier":"observed"'
+stdout '"frontier":"open"'

@@ -72,7 +72,7 @@ func validates(t *testing.T, sch *jsonschemav6.Schema, v any) bool {
 	return sch.Validate(inst) == nil
 }
 
-// --- enum types: Status, EdgeType, Frontier ------------------------
+// --- enum types: Status, Type, EdgeType, Frontier ------------------
 
 func TestStatusJSONSchemaAgreesWithAccessor(t *testing.T) {
 	sch := compileType(t, "https://things.dev/schema/tripwire/status.json", db.Status(""))
@@ -80,6 +80,15 @@ func TestStatusJSONSchemaAgreesWithAccessor(t *testing.T) {
 		assert.True(t, validates(t, sch, s), "Status(%q) should validate against Status.JSONSchema()", s)
 	}
 	assert.False(t, validates(t, sch, db.Status("bogus")), "an unknown status must be rejected")
+}
+
+func TestTypeJSONSchemaAgreesWithAccessor(t *testing.T) {
+	sch := compileType(t, "https://things.dev/schema/tripwire/type.json", db.Type(""))
+	for _, v := range db.ValidTypes() {
+		assert.True(t, validates(t, sch, db.Type(v)), "Type(%q) should validate against Type.JSONSchema()", v)
+	}
+	assert.False(t, validates(t, sch, db.Type("bogus")), "an unknown type must be rejected")
+	assert.False(t, validates(t, sch, db.Type("")), "an unauthored type must be rejected")
 }
 
 func TestEdgeTypeJSONSchemaAgreesWithAccessor(t *testing.T) {
@@ -131,7 +140,7 @@ func TestEffectJSONSchemaAgreesWithConstructors(t *testing.T) {
 
 	outcome := db.ClosureOutcome{
 		CascadedDescendants:          []db.ClosureDescendant{{ID: "a", Title: "A", Status: db.StatusCanceled}},
-		PreservedBoundaryDescendants: []db.ClosureDescendant{{ID: "b", Title: "B", Status: db.StatusObserved}},
+		PreservedBoundaryDescendants: []db.ClosureDescendant{{ID: "b", Title: "B", Status: db.StatusOpen}},
 	}
 	effects := db.EffectsFromClosure(outcome)
 	require.Len(t, effects, 2, "expected one effect per cascade/boundary entry")
@@ -237,10 +246,10 @@ func TestThingJSONSchemaAgreesWithPriorityBound(t *testing.T) {
 	sch := compileType(t, "https://things.dev/schema/tripwire/thing.json", db.Thing{})
 
 	for _, p := range []int{-1, 0, 1} {
-		thing := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved, Priority: p}
+		thing := db.Thing{ID: "x", Title: "t", Status: db.StatusOpen, Type: db.TypeObservation, Priority: p}
 		assert.True(t, validates(t, sch, thing), "priority %d must validate", p)
 	}
-	thing := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved, Priority: 5}
+	thing := db.Thing{ID: "x", Title: "t", Status: db.StatusOpen, Type: db.TypeObservation, Priority: 5}
 	assert.False(t, validates(t, sch, thing), "an out-of-bound priority must be rejected")
 }
 
@@ -262,10 +271,10 @@ func TestCreateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
 	badPriority := db.CreateParams{Title: "x", Priority: &twoPriority}
 	assert.Error(t, schema.Validate("new", badPriority), "an out-of-bound priority must be rejected")
 
-	// A goalless observed payload is schema-valid: goals are optional at create —
-	// declaring one is what makes the thing actionable, not a status gate.
-	observed := db.CreateParams{Title: "x", Status: db.StatusObserved}
-	assert.NoError(t, schema.Validate("new", observed), "a goalless observed create is schema-valid")
+	// A goalless open payload is schema-valid: goals are optional at create —
+	// the authored type is what makes a thing actionable, not a status gate.
+	open := db.CreateParams{Title: "x", Status: db.StatusOpen}
+	assert.NoError(t, schema.Validate("new", open), "a goalless open create is schema-valid")
 
 	terminalNoMessage := db.CreateParams{Title: "x", Status: db.StatusDone}
 	assert.Error(t, schema.Validate("new", terminalNoMessage), "done with no message must trip the terminal-message gate")
@@ -288,7 +297,7 @@ func TestUpdateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
 	assert.Error(t, schema.Validate("update", db.UpdateParams{Priority: &badPriority}),
 		"an out-of-bound priority must be rejected")
 
-	status := db.StatusObserved
+	status := db.StatusOpen
 	assert.NoError(t, schema.Validate("update", db.UpdateParams{Status: &status}),
 		"cross-field gates are checked after the patch is overlaid onto the stored row")
 
@@ -355,7 +364,7 @@ func TestOplineOpTypesJSONSchemaAgreeWithApplyRequiredFields(t *testing.T) {
 	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "hello\tworld"}}), "a control character in title must be rejected")
 	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Subtype: "   "}}), "a whitespace-only subtype must be rejected")
 	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Priority: &newBadPriority}}), "an out-of-bound priority must be rejected")
-	assert.True(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Status: db.StatusObserved}}), "a goalless observed create is schema-valid through the apply new-op schema too")
+	assert.True(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Status: db.StatusOpen}}), "a goalless open create is schema-valid through the apply new-op schema too")
 
 	// UpdateOp: op+id required, unlike the standalone command's optional id.
 	assert.True(t, applyValid(t, opline.UpdateOp{Op: "update", UpdateLine: opline.UpdateLine{ID: "x"}}))

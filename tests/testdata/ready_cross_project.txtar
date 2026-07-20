@@ -4,10 +4,10 @@
 
 # Target lives in project alpha; its only open blocker lives in project beta and
 # is itself ready (outcome declared, goal approved).
-things-id TARGET new --body '{"title":"target","status":"observed","scopes":["project:alpha"],"goals":[{"outcome":"ship it","verification":"verified"}]}'
+things-id TARGET new --body '{"title":"target","status":"open","scopes":["project:alpha"],"goals":[{"outcome":"ship it","verification":"verified"}]}'
 things-goal-id GTARGET show $TARGET --fields goals
 things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"approved"}}]}'
-things-id BLOCKER new --body '{"title":"cross-blocker","status":"observed","scopes":["project:beta"],"goals":[{"outcome":"do the prereq","verification":"verified"}]}'
+things-id BLOCKER new --body '{"title":"cross-blocker","status":"open","scopes":["project:beta"],"goals":[{"outcome":"do the prereq","verification":"verified"}]}'
 things-goal-id GBLOCKER show $BLOCKER --fields goals
 things update $BLOCKER --body '{"goals":[{"id":"'$GBLOCKER'","stamp":{"verdict":"approved"}}]}'
 things link $BLOCKER $TARGET --body '{"type":"blocks"}'
@@ -25,10 +25,10 @@ stdout '"title":"cross-blocker"'
 ! stderr 'outside the current project'
 
 # A bounded call whose closure is fully in-project gets no hint.
-things-id TARGET2 new --body '{"title":"target2","status":"observed","scopes":["project:alpha"],"goals":[{"outcome":"ship two","verification":"verified"}]}'
+things-id TARGET2 new --body '{"title":"target2","status":"open","scopes":["project:alpha"],"goals":[{"outcome":"ship two","verification":"verified"}]}'
 things-goal-id GTARGET2 show $TARGET2 --fields goals
 things update $TARGET2 --body '{"goals":[{"id":"'$GTARGET2'","stamp":{"verdict":"approved"}}]}'
-things-id INPROJ new --body '{"title":"in-project-prereq","status":"observed","scopes":["project:alpha"],"goals":[{"outcome":"prep two","verification":"verified"}]}'
+things-id INPROJ new --body '{"title":"in-project-prereq","status":"open","scopes":["project:alpha"],"goals":[{"outcome":"prep two","verification":"verified"}]}'
 things-goal-id GINPROJ show $INPROJ --fields goals
 things update $INPROJ --body '{"goals":[{"id":"'$GINPROJ'","stamp":{"verdict":"approved"}}]}'
 things link $INPROJ $TARGET2 --body '{"type":"blocks"}'
@@ -39,13 +39,13 @@ stdout '"title":"in-project-prereq"'
 # Partial frontier: a target with one in-project AND one cross-project prereq
 # yields the in-project item on stdout, and STILL hints — the cross-project work
 # would otherwise hide behind a non-empty result that reads as the whole frontier.
-things-id TARGET3 new --body '{"title":"target3","status":"observed","scopes":["project:alpha"],"goals":[{"outcome":"ship three","verification":"verified"}]}'
+things-id TARGET3 new --body '{"title":"target3","status":"open","scopes":["project:alpha"],"goals":[{"outcome":"ship three","verification":"verified"}]}'
 things-goal-id GTARGET3 show $TARGET3 --fields goals
 things update $TARGET3 --body '{"goals":[{"id":"'$GTARGET3'","stamp":{"verdict":"approved"}}]}'
-things-id INPROJ3 new --body '{"title":"in-project-prereq3","status":"observed","scopes":["project:alpha"],"goals":[{"outcome":"prep alpha","verification":"verified"}]}'
+things-id INPROJ3 new --body '{"title":"in-project-prereq3","status":"open","scopes":["project:alpha"],"goals":[{"outcome":"prep alpha","verification":"verified"}]}'
 things-goal-id GINPROJ3 show $INPROJ3 --fields goals
 things update $INPROJ3 --body '{"goals":[{"id":"'$GINPROJ3'","stamp":{"verdict":"approved"}}]}'
-things-id CROSS3 new --body '{"title":"cross-prereq3","status":"observed","scopes":["project:beta"],"goals":[{"outcome":"prep beta","verification":"verified"}]}'
+things-id CROSS3 new --body '{"title":"cross-prereq3","status":"open","scopes":["project:beta"],"goals":[{"outcome":"prep beta","verification":"verified"}]}'
 things-goal-id GCROSS3 show $CROSS3 --fields goals
 things update $CROSS3 --body '{"goals":[{"id":"'$GCROSS3'","stamp":{"verdict":"approved"}}]}'
 things link $INPROJ3 $TARGET3 --body '{"type":"blocks"}'

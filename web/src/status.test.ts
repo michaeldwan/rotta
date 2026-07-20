@@ -11,7 +11,7 @@ describe("isTerminal", () => {
   });
 
   it("is false for a live status", () => {
-    expect(isTerminal("observed", terminal)).toBe(false);
+    expect(isTerminal("open", terminal)).toBe(false);
   });
 
   it("never hardcodes — an empty terminal set makes nothing terminal", () => {
@@ -22,16 +22,16 @@ describe("isTerminal", () => {
 describe("classifyError", () => {
   it("maps a 409 conflict to the live current status for reconciliation", () => {
     const err = new ApiRequestError(
-      'status conflict: expected "observed", current is "done"',
+      'status conflict: expected "open", current is "done"',
       "conflict",
-      { expected: "observed", current: "done" },
+      { expected: "open", current: "done" },
       409,
     );
     const outcome = classifyError(err);
     expect(outcome).toEqual({
       kind: "conflict",
       current: "done",
-      message: 'status conflict: expected "observed", current is "done"',
+      message: 'status conflict: expected "open", current is "done"',
     });
   });
 
@@ -64,6 +64,7 @@ describe("reactionOf", () => {
     title: "x",
     body: "",
     status: "canceled",
+    type: "observation",
     priority: 0,
     created_at: "2026-06-26T00:00:00.000Z",
     updated_at: "2026-06-26T00:00:00.000Z",
@@ -81,9 +82,9 @@ describe("reactionOf", () => {
 
   it("conflict recovers: shows the changed-under-you notice and reloads to the live value", () => {
     const error = new ApiRequestError(
-      'status conflict: expected "observed", current is "done"',
+      'status conflict: expected "open", current is "done"',
       "conflict",
-      { expected: "observed", current: "done" },
+      { expected: "open", current: "done" },
       409,
     );
     const reaction = reactionOf({ ok: false, error });
@@ -92,7 +93,7 @@ describe("reactionOf", () => {
     expect(reaction.notice).toEqual({
       kind: "conflict",
       current: "done",
-      message: 'status conflict: expected "observed", current is "done"',
+      message: 'status conflict: expected "open", current is "done"',
     });
   });
 

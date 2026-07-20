@@ -23,23 +23,24 @@ stdout '"field":"subtype"'
 things new --fields all --body '{"title":"q","properties":{"kind":"question"}}'
 stdout '"kind":"question"'
 
-# --- Question lifecycle: a question is work. Status only authors observed/done;
+# --- Question lifecycle: a question is work. Status only authors open/done;
 # the frontier tracks the rest. ---
 
 # Goalless: not actionable, so the frontier mirrors the status.
 things-id Q new --body '{"title":"why?","subtype":"question"}'
 things show $Q
-stdout '"status":"observed","frontier":"observed"'
+stdout '"status":"open","frontier":"open"'
 stdout '"subtype":"question"'
 
 # Declaring a goal makes it actionable — blocked until the goal is approved.
-things update $Q --body '{"goals":[{"outcome":"answer recorded","verification":"verified"}]}'
-stdout '"status":"observed","frontier":"blocked"'
+# Goals require type "plan", so the promotion rides in the same payload.
+things update $Q --body '{"type":"plan","goals":[{"outcome":"answer recorded","verification":"verified"}]}'
+stdout '"status":"open","frontier":"blocked"'
 
-# Approving the goal puts it on the ready frontier — still status observed.
+# Approving the goal puts it on the ready frontier — still status open.
 things-goal-id GQ show $Q --fields goals
 things update $Q --body '{"goals":[{"id":"'$GQ'","stamp":{"verdict":"approved"}}]}'
-stdout '"status":"observed","frontier":"ready"'
+stdout '"status":"open","frontier":"ready"'
 
 # Answering the question is achieving its goal: done requires it stamped
 # achieved and fresh, not just approved.

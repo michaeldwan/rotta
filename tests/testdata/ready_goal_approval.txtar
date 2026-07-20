@@ -11,7 +11,7 @@ env CLAUDECODE=
 
 # A thing with a declared, unstamped goal is omitted from `things ready`
 # and its own frontier reads `blocked` with a goal_unapproved reason.
-things-id T new --body '{"title":"leaf","body":"x","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id T new --body '{"title":"leaf","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id G show $T --fields goals
 things show $T --fields frontier,frontier_reasons
 stdout '"frontier":"blocked"'

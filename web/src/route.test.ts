@@ -32,8 +32,8 @@ describe("lensQuery", () => {
   });
 
   it("serializes each active lens, dropping the empties", () => {
-    expect(lensQuery({ query: "foo", showAll: true, status: ["observed", "ready"], subtype: ["plan"], facets: {} })).toBe(
-      "?q=foo&all=1&status=observed%2Cready&subtype=plan",
+    expect(lensQuery({ query: "foo", showAll: true, status: ["open", "ready"], subtype: ["plan"], facets: {} })).toBe(
+      "?q=foo&all=1&status=open%2Cready&subtype=plan",
     );
   });
 
@@ -56,10 +56,10 @@ describe("parseLenses", () => {
   });
 
   it("decodes the query-param half of the grammar", () => {
-    expect(parseLenses({ q: "foo", all: "1", status: "observed,ready", subtype: "plan" })).toEqual({
+    expect(parseLenses({ q: "foo", all: "1", status: "open,ready", subtype: "plan" })).toEqual({
       query: "foo",
       showAll: true,
-      status: ["observed", "ready"],
+      status: ["open", "ready"],
       subtype: ["plan"],
       facets: {},
     });
@@ -75,8 +75,8 @@ describe("parseLenses", () => {
   it("namespaces facets so a facet key can't collide with a reserved param", () => {
     // The f. prefix is the whole point: a facet literally named "status" lands in
     // its own bucket and never shadows the status lens.
-    const lenses = parseLenses({ status: "observed", "f.status": "web" });
-    expect(lenses.status).toEqual(["observed"]);
+    const lenses = parseLenses({ status: "open", "f.status": "web" });
+    expect(lenses.status).toEqual(["open"]);
     expect(lenses.facets).toEqual({ status: ["web"] });
   });
 
@@ -93,7 +93,7 @@ describe("parseLenses", () => {
   });
 
   it("round-trips with lensQuery", () => {
-    const lenses = { query: "x", showAll: true, status: ["observed"], subtype: ["issue"], facets: { area: ["web"] } };
+    const lenses = { query: "x", showAll: true, status: ["open"], subtype: ["issue"], facets: { area: ["web"] } };
     const params = Object.fromEntries(new URLSearchParams(lensQuery(lenses).slice(1)));
     expect(parseLenses(params)).toEqual(lenses);
   });
@@ -101,11 +101,11 @@ describe("parseLenses", () => {
 
 describe("parseList", () => {
   it("splits a comma-joined param into non-empty members", () => {
-    expect(parseList("observed,ready")).toEqual(["observed", "ready"]);
+    expect(parseList("open,ready")).toEqual(["open", "ready"]);
   });
 
   it("trims and drops blanks", () => {
-    expect(parseList(" observed , , ready ")).toEqual(["observed", "ready"]);
+    expect(parseList(" open , , ready ")).toEqual(["open", "ready"]);
   });
 
   it("treats an absent param as empty", () => {
@@ -113,6 +113,6 @@ describe("parseList", () => {
   });
 
   it("joins a repeated param before splitting", () => {
-    expect(parseList(["observed", "ready"])).toEqual(["observed", "ready"]);
+    expect(parseList(["open", "ready"])).toEqual(["open", "ready"]);
   });
 });

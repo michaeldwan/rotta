@@ -24,7 +24,7 @@ func TestMergeUpdateDocument(t *testing.T) {
 		ID:       "x",
 		Title:    "before title",
 		Body:     "before body",
-		Status:   db.StatusObserved,
+		Status:   db.StatusOpen,
 		Subtype:  "idea",
 		Priority: 1,
 		Scopes:   []string{"inbox"},
@@ -52,7 +52,7 @@ func TestMergeUpdateDocument(t *testing.T) {
 
 	t.Run("subtype omitted from the merged doc when stored and patched both empty", func(t *testing.T) {
 		t.Parallel()
-		bare := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved}
+		bare := db.Thing{ID: "x", Title: "t", Status: db.StatusOpen}
 		merged := mergeUpdateDocument(bare, db.UpdateParams{})
 		_, present := merged["subtype"]
 		assert.False(t, present, "an always-empty subtype should not force the key into the merged doc")
@@ -60,7 +60,7 @@ func TestMergeUpdateDocument(t *testing.T) {
 
 	t.Run("subtype present when the patch sets it, even to empty", func(t *testing.T) {
 		t.Parallel()
-		bare := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved}
+		bare := db.Thing{ID: "x", Title: "t", Status: db.StatusOpen}
 		empty := ""
 		merged := mergeUpdateDocument(bare, db.UpdateParams{Subtype: &empty})
 		v, present := merged["subtype"]
@@ -70,7 +70,7 @@ func TestMergeUpdateDocument(t *testing.T) {
 
 	t.Run("scopes omitted from the merged doc when the stored row has none", func(t *testing.T) {
 		t.Parallel()
-		bare := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved}
+		bare := db.Thing{ID: "x", Title: "t", Status: db.StatusOpen}
 		merged := mergeUpdateDocument(bare, db.UpdateParams{})
 		_, present := merged["scopes"]
 		assert.False(t, present)
@@ -91,9 +91,9 @@ func TestMergeUpdateDocument(t *testing.T) {
 		// With the declaration gate gone from the schema, status is pulled into the
 		// merged doc solely so the terminal-message gate runs against the
 		// transition the patch makes — so only a status-carrying patch pulls it in.
-		observed := db.Thing{ID: "x", Title: "t", Status: db.StatusObserved}
+		open := db.Thing{ID: "x", Title: "t", Status: db.StatusOpen}
 		canceled := db.StatusCanceled
-		mergedStatus := mergeUpdateDocument(observed, db.UpdateParams{Status: &canceled})
+		mergedStatus := mergeUpdateDocument(open, db.UpdateParams{Status: &canceled})
 		v, present := mergedStatus["status"]
 		assert.True(t, present, "a status patch pulls status in so the terminal-message gate runs")
 		assert.Equal(t, db.StatusCanceled, v)

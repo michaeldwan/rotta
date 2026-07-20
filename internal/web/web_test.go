@@ -36,6 +36,37 @@ func createThing(t *testing.T, database *db.DB, title string) db.Thing {
 	return thing
 }
 
+// planFixture makes a goalless plan — legal, and the container a task needs.
+func planFixture(t *testing.T, database *db.DB, title string) db.Thing {
+	t.Helper()
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	defer database.Put(conn)
+	thing, err := db.CreateThing(conn, db.CreateParams{Title: title, Type: db.TypePlan})
+	require.NoError(t, err)
+	return thing
+}
+
+// taskFixture creates a task and parents it in one transaction — the only legal
+// way to author one, since a root task violates the second type invariant.
+func taskFixture(t *testing.T, database *db.DB, title, parentID string) db.Thing {
+	t.Helper()
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	defer database.Put(conn)
+	var task db.Thing
+	require.NoError(t, db.WithTx(conn, func() error {
+		var err error
+		task, err = db.CreateThing(conn, db.CreateParams{Title: title, Type: db.TypeTask})
+		if err != nil {
+			return err
+		}
+		_, err = db.CreateEdge(conn, task.ID, parentID, db.CreateEdgeParams{Type: "child_of"})
+		return err
+	}))
+	return task
+}
+
 func idsOf(things []db.Thing) []string {
 	ids := make([]string, 0, len(things))
 	for _, thing := range things {
@@ -123,7 +154,7 @@ func assertThingStatus(t *testing.T, srv *Server, id string, want db.Status) {
 }
 
 // committed creates a thing with a declared goal — committed work whose status
-// stays observed (planning-ness derives from the goal, not a status flip).
+// stays open (planning-ness derives from the goal, not a status flip).
 func committed(t *testing.T, database *db.DB, title string) db.Thing {
 	t.Helper()
 	conn, err := database.Conn(context.Background())
@@ -151,7 +182,7 @@ func achieveFirstGoal(t *testing.T, database *db.DB, thing db.Thing) db.Thing {
 }
 
 // closed creates a committed thing already landed done, so a status write has a
-// non-observed `from` to guard on.
+// non-open `from` to guard on.
 func closed(t *testing.T, database *db.DB, title string) db.Thing {
 	t.Helper()
 	thing := committed(t, database, title)
@@ -169,14 +200,14 @@ func TestStatusWriteFlipsOnMatchingFrom(t *testing.T) {
 	srv, database := newTestServer(t)
 	thing := closed(t, database, "reopen me")
 
-	// done → observed is the non-terminal flip left in the disposition enum: a
+	// done → open is the non-terminal flip left in the disposition enum: a
 	// reopen, needing no message.
-	rec := postStatus(t, srv, thing.ID, `{"status":"observed","from":"done"}`)
+	rec := postStatus(t, srv, thing.ID, `{"status":"open","from":"done"}`)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got db.Thing
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	assert.Equal(t, db.Status("observed"), got.Status, "a matching from flips the status")
+	assert.Equal(t, db.Status("open"), got.Status, "a matching from flips the status")
 }
 
 func TestStatusWriteAcceptsMessageOnLiveTransition(t *testing.T) {
@@ -185,20 +216,20 @@ func TestStatusWriteAcceptsMessageOnLiveTransition(t *testing.T) {
 
 	// A message rides every write, not just terminal ones; a non-terminal target
 	// carrying one must still succeed (the message lands as a comment).
-	rec := postStatus(t, srv, thing.ID, `{"status":"observed","from":"done","message":"reopening this"}`)
+	rec := postStatus(t, srv, thing.ID, `{"status":"open","from":"done","message":"reopening this"}`)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got db.Thing
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	assert.Equal(t, db.Status("observed"), got.Status, "a live transition with a message succeeds")
+	assert.Equal(t, db.Status("open"), got.Status, "a live transition with a message succeeds")
 }
 
 func TestStatusWriteStaleFromIs409(t *testing.T) {
 	srv, database := newTestServer(t)
 	thing := closed(t, database, "moved underneath")
 
-	// The row holds "done"; the client thinks it's still "observed".
-	rec := postStatus(t, srv, thing.ID, `{"status":"canceled","from":"observed","message":"scrap"}`)
+	// The row holds "done"; the client thinks it's still "open".
+	rec := postStatus(t, srv, thing.ID, `{"status":"canceled","from":"open","message":"scrap"}`)
 
 	require.Equal(t, http.StatusConflict, rec.Code)
 	body := decodeStatusWriteError(t, rec)
@@ -215,7 +246,7 @@ func TestStatusWriteTerminalNeedsMessage(t *testing.T) {
 	// done is terminal; without a message the merged-document schema rejects it as
 	// a 400 — the same outcome `things update` produces for a missing terminal
 	// message.
-	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"observed"}`)
+	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"open"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	var body struct {
 		Code string `json:"code"`
@@ -224,7 +255,7 @@ func TestStatusWriteTerminalNeedsMessage(t *testing.T) {
 	assert.Equal(t, "validation", body.Code)
 
 	// With a message the same terminal transition succeeds.
-	ok := postStatus(t, srv, thing.ID, `{"status":"done","from":"observed","message":"landed"}`)
+	ok := postStatus(t, srv, thing.ID, `{"status":"done","from":"open","message":"landed"}`)
 	require.Equal(t, http.StatusOK, ok.Code)
 	var got db.Thing
 	require.NoError(t, json.Unmarshal(ok.Body.Bytes(), &got))
@@ -237,25 +268,25 @@ func TestStatusWriteRejectsRetiredStatus(t *testing.T) {
 
 	// planned left the authored enum (migration 031); the shared merged-document
 	// schema rejects it the same way `things update` does.
-	rec := postStatus(t, srv, thing.ID, `{"status":"planned","from":"observed"}`)
+	rec := postStatus(t, srv, thing.ID, `{"status":"planned","from":"open"}`)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	body := decodeStatusWriteError(t, rec)
 	assert.Equal(t, "validation", body.Code)
-	assertThingStatus(t, srv, thing.ID, db.StatusObserved)
+	assertThingStatus(t, srv, thing.ID, db.StatusOpen)
 }
 
 func TestStatusWriteRejectsTerminalWithoutMessageBeforePersisting(t *testing.T) {
 	srv, database := newTestServer(t)
 	thing := createThing(t, database, "no terminal message")
 
-	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"observed"}`)
+	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"open"}`)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	body := decodeStatusWriteError(t, rec)
 	assert.Equal(t, "validation", body.Code)
 	assert.Equal(t, "message", body.Detail.Field)
-	assertThingStatus(t, srv, thing.ID, db.StatusObserved)
+	assertThingStatus(t, srv, thing.ID, db.StatusOpen)
 }
 
 // TestStatusWriteOpenDescendantsIs409 is the done-transition case: done is a
@@ -271,7 +302,7 @@ func TestStatusWriteOpenDescendantsIs409(t *testing.T) {
 	// Closing the parent to done while an open child_of descendant remains hits
 	// the strict completion gate — done never cascades, so it surfaces as a 409
 	// (open_descendants), not a 500.
-	rec := postStatus(t, srv, parent.ID, `{"status":"done","from":"observed","message":"done?"}`)
+	rec := postStatus(t, srv, parent.ID, `{"status":"done","from":"open","message":"done?"}`)
 
 	require.Equal(t, http.StatusConflict, rec.Code)
 	var body struct {
@@ -285,17 +316,41 @@ func TestStatusWriteOpenDescendantsIs409(t *testing.T) {
 	srv.handler().ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/things/"+parent.ID, nil))
 	var after db.Thing
 	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &after))
-	assert.Equal(t, db.Status("observed"), after.Status, "a 409 leaves the parent unchanged")
+	assert.Equal(t, db.Status("open"), after.Status, "a 409 leaves the parent unchanged")
+}
+
+// TestStatusWriteTaskParentIs409 is the type-invariant case: canceling a plan
+// whose task child is held by a second, non-qualifying parent would strand that
+// task, so the write is refused. It is a state conflict like the two above, not
+// a 500.
+func TestStatusWriteTaskParentIs409(t *testing.T) {
+	srv, database := newTestServer(t)
+	closing := planFixture(t, database, "closing plan")
+	outside := createThing(t, database, "outside observation")
+	task := taskFixture(t, database, "shared step", closing.ID)
+	linkChildOf(t, database, task.ID, outside.ID)
+
+	rec := postStatus(t, srv, closing.ID, `{"status":"canceled","from":"open","message":"dropping it"}`)
+
+	require.Equal(t, http.StatusConflict, rec.Code)
+	var body struct {
+		Code string `json:"code"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, "task_parent_required", body.Code)
+	assertThingStatus(t, srv, closing.ID, db.StatusOpen)
 }
 
 // TestStatusWriteUnachievedGoalsIs409 mirrors the open_descendants case above:
-// a goalless thing has nothing to consider finished, so done is refused as a
-// state conflict (unachieved_goals), not a 500.
+// a goalless plan has nothing to consider finished, so done is refused as a
+// state conflict (unachieved_goals), not a 500. The goal gate is plan-only —
+// see TestStatusWriteObservationDoneNeedsOnlyMessage and
+// TestStatusWriteTaskDoneNeedsOnlyMessage below for the other two types.
 func TestStatusWriteUnachievedGoalsIs409(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := createThing(t, database, "goalless")
+	thing := planFixture(t, database, "goalless plan")
 
-	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"observed","message":"done?"}`)
+	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"open","message":"done?"}`)
 
 	require.Equal(t, http.StatusConflict, rec.Code)
 	var body struct {
@@ -304,7 +359,34 @@ func TestStatusWriteUnachievedGoalsIs409(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	assert.Equal(t, "unachieved_goals", body.Code)
 
-	assertThingStatus(t, srv, thing.ID, db.StatusObserved)
+	assertThingStatus(t, srv, thing.ID, db.StatusOpen)
+}
+
+// TestStatusWriteObservationDoneNeedsOnlyMessage pins the type-conditional
+// close gate at the web CAS path: an observation carries no goal requirement,
+// so a goalless one closes done via CAS on a message alone.
+func TestStatusWriteObservationDoneNeedsOnlyMessage(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := createThing(t, database, "goalless observation")
+	require.Equal(t, db.TypeObservation, thing.Type, "precondition: default type with no goals")
+
+	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"open","message":"addressed directly"}`)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assertThingStatus(t, srv, thing.ID, db.StatusDone)
+}
+
+// TestStatusWriteTaskDoneNeedsOnlyMessage mirrors the observation case for a
+// task: goalless, it still closes done via CAS on a message alone.
+func TestStatusWriteTaskDoneNeedsOnlyMessage(t *testing.T) {
+	srv, database := newTestServer(t)
+	plan := planFixture(t, database, "container plan")
+	task := taskFixture(t, database, "goalless task", plan.ID)
+
+	rec := postStatus(t, srv, task.ID, `{"status":"done","from":"open","message":"step shipped"}`)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assertThingStatus(t, srv, task.ID, db.StatusDone)
 }
 
 // TestStatusWriteCancelCascadesWithEffects is the cancel-transition case: a
@@ -318,7 +400,7 @@ func TestStatusWriteCancelCascadesWithEffects(t *testing.T) {
 	child := committed(t, database, "open child")
 	linkChildOf(t, database, child.ID, parent.ID)
 
-	rec := postStatus(t, srv, parent.ID, `{"status":"canceled","from":"observed","message":"scrapping this"}`)
+	rec := postStatus(t, srv, parent.ID, `{"status":"canceled","from":"open","message":"scrapping this"}`)
 
 	require.Equal(t, http.StatusOK, rec.Code, "a cancel cascades rather than 409ing")
 	var body struct {
@@ -354,7 +436,7 @@ func errorCode(t *testing.T, srv *Server, id, body string, wantStatus int, wantC
 
 func TestStatusWriteMissingIDIs404(t *testing.T) {
 	srv, _ := newTestServer(t)
-	errorCode(t, srv, "nope", `{"status":"observed","from":"observed"}`, http.StatusNotFound, "not_found")
+	errorCode(t, srv, "nope", `{"status":"open","from":"open"}`, http.StatusNotFound, "not_found")
 }
 
 // from is mandatory: it's the status the compare-and-swap guards on. An omitted
@@ -362,13 +444,13 @@ func TestStatusWriteMissingIDIs404(t *testing.T) {
 func TestStatusWriteMissingFromIs400(t *testing.T) {
 	srv, database := newTestServer(t)
 	thing := committed(t, database, "no from")
-	errorCode(t, srv, thing.ID, `{"status":"observed"}`, http.StatusBadRequest, "validation")
+	errorCode(t, srv, thing.ID, `{"status":"open"}`, http.StatusBadRequest, "validation")
 }
 
 func TestStatusWriteMissingStatusIs400(t *testing.T) {
 	srv, database := newTestServer(t)
 	thing := committed(t, database, "no status")
-	errorCode(t, srv, thing.ID, `{"from":"observed"}`, http.StatusBadRequest, "validation")
+	errorCode(t, srv, thing.ID, `{"from":"open"}`, http.StatusBadRequest, "validation")
 }
 
 // DisallowUnknownFields rejects junk payloads as invalid_json (400), the same as
@@ -376,7 +458,7 @@ func TestStatusWriteMissingStatusIs400(t *testing.T) {
 func TestStatusWriteUnknownFieldIs400(t *testing.T) {
 	srv, database := newTestServer(t)
 	thing := committed(t, database, "junk field")
-	errorCode(t, srv, thing.ID, `{"status":"observed","from":"observed","bogus":1}`, http.StatusBadRequest, "invalid_json")
+	errorCode(t, srv, thing.ID, `{"status":"open","from":"open","bogus":1}`, http.StatusBadRequest, "invalid_json")
 }
 
 func TestStatusWriteMalformedJSONIs400(t *testing.T) {
@@ -391,14 +473,14 @@ func TestStatusWriteMalformedJSONIs400(t *testing.T) {
 func TestStatusWriteInvalidStatusIs400(t *testing.T) {
 	srv, database := newTestServer(t)
 	thing := committed(t, database, "bad target")
-	errorCode(t, srv, thing.ID, `{"status":"frobbed","from":"observed"}`, http.StatusBadRequest, "validation")
+	errorCode(t, srv, thing.ID, `{"status":"frobbed","from":"open"}`, http.StatusBadRequest, "validation")
 }
 
 func TestStatusWriteOversizeBodyIs413(t *testing.T) {
 	srv, database := newTestServer(t)
 	thing := committed(t, database, "too big")
 	// A valid-JSON body past the 64 KiB cap: oversized, not malformed, so 413.
-	big := `{"status":"observed","from":"observed","message":"` + strings.Repeat("x", 70<<10) + `"}`
+	big := `{"status":"open","from":"open","message":"` + strings.Repeat("x", 70<<10) + `"}`
 	errorCode(t, srv, thing.ID, big, http.StatusRequestEntityTooLarge, "too_large")
 }
 
@@ -766,7 +848,8 @@ func TestForestRowCarriesUpdatedIdentity(t *testing.T) {
 		conn, err := database.Conn(context.Background())
 		require.NoError(t, err)
 		defer database.Put(conn)
-		_, _, err = db.UpdateThing(conn, worked.ID, db.UpdateParams{Goals: &[]db.GoalDeclaration{{Outcome: "ship it", Verification: "verified"}}})
+		planType := db.TypePlan
+		_, _, err = db.UpdateThing(conn, worked.ID, db.UpdateParams{Type: &planType, Goals: &[]db.GoalDeclaration{{Outcome: "ship it", Verification: "verified"}}})
 		require.NoError(t, err)
 	}()
 
@@ -777,7 +860,10 @@ func TestForestRowCarriesUpdatedIdentity(t *testing.T) {
 	}
 
 	require.Contains(t, byID, worked.ID)
-	assert.Equal(t, db.Status("observed"), byID[worked.ID].Thing.Status)
+	assert.Equal(t, db.Status("open"), byID[worked.ID].Thing.Status)
+	require.Contains(t, byID, idle.ID)
+	assert.Equal(t, db.TypePlan, byID[worked.ID].Thing.Type, "forest rows carry the authored type")
+	assert.Equal(t, db.TypeObservation, byID[idle.ID].Thing.Type, "forest rows carry the authored type")
 	// The identity rides on the wire as the composite the client shows on the
 	// worked row; the idle row's update carried the same actor.
 	assert.Equal(t, "picker", byID[worked.ID].Thing.UpdatedIdentity)
@@ -795,6 +881,8 @@ func TestThingByIDFound(t *testing.T) {
 	var thing db.Thing
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &thing))
 	assert.Equal(t, created.ID, thing.ID)
+	// The SPA renders type on the detail pane, so it has to survive the wire.
+	assert.Equal(t, db.TypeObservation, thing.Type)
 }
 
 // TestThingByIDComposedDetail asserts the detail endpoint returns the composed

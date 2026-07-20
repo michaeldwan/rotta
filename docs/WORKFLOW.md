@@ -23,28 +23,28 @@ You work through agents now. The work you want done — "fix the opencode plugin
 Every record is one of three **types**, written on the row:
 
 - **An observation** — a noticing, captured by you or an agent: a bug, an idea, a friction, a hot take. Observations wait to be read, folded into plans, or closed.
-- **A task** — work to do inside a plan. A task's spec is its title, body, and inherited context, and it closes on the executor's own judgment that the work is complete. If its result needs verification to be trusted, it isn't a task — it's a plan of its own, nested inside this one, with that one goal. The test for the line: *if this were done wrong, would the plan's verification catch it?* "Update the imports" — the build catches it: a task. "The migration must not lose rows" — the final demo won't prove it: a nested plan.
-- **A plan** — work with goals. A record becomes a plan the moment its first goal is declared — that's planning starting — and it's ready to execute once you've approved its goals, by which point planning has made it whole: context complete, the decomposition into tasks written, the whole thing validated by review agents. Everything but kicking it off.
+- **A task** — work to do inside a plan. A task's spec is its title, body, and inherited context, and it closes on the executor's own judgment that the work is complete. If its result needs verification to be trusted, it isn't a task — it's a plan of its own, nested inside this one, with that one goal. The test for the line: *if this were done wrong, would the plan's verification catch it?* "Update the imports" — the build catches it: a task. "The migration must not lose rows" — the final demo won't prove it: a nested plan. Tasks may nest under tasks; either way the chain roots in a plan, which is what verifies the whole of it.
+- **A plan** — work with goals. Declaring goals is planning starting, and a plan is ready to execute once you've approved its goals, by which point planning has made it whole: context complete, the decomposition into tasks written, the whole thing validated by review agents. Everything but kicking it off.
 
 `subtype` is a separate, freeform-ish classification with no behavior — bug, feature, chore, the way default labels work on a GitHub issue.
 
 | type | goals | in `ready` | closes |
 |---|---|---|---|
-| observation | never | never | converted by planning, or `canceled` |
-| task | never | when unblocked, under an open plan | `done` with the executor's message |
-| plan | required | when goals approved, unblocked | `done` when every goal is achieved and no child is open |
+| observation | never | never | `done` (addressed) or `canceled` (dismissed), with a message |
+| task | never | when unblocked, under an open plan (or another task) | `done` with the executor's message |
+| plan | required to close | when goals approved, unblocked, and no open child | `done` when every goal is achieved and no child is open |
 
 **Tasks are work to do; plans are outcomes to check.** Completing a plan's tasks is what makes its outcomes possible — verification is what confirms they're real.
 
-**Types change as a consequence of what you do.** Capture creates observations; decomposition creates tasks. Declaring a goal on an observation makes it a plan — planning has started. Declaring a goal on a task makes it a plan, nested where it sits. Removing a plan's last goal drops it back. And planning, when it absorbs an observation, converts it into the work it calls for — a plan of its own, or a task inside the plan being shaped — so the observation's context travels with the work. When several observations converge on one plan, the richest grows into the plan and the rest are absorbed: converted to its tasks where they map to steps, closed with a pointer where they don't.
+**Type is authored, and changes only when you change it.** Capture creates observations; decomposition creates tasks. Promoting an observation to a plan means declaring its goals and writing the type in the same edit — the tool never retypes a row on its own. It enforces two invariants and nothing else: goals live only on plans, and a task's parent is a plan or a task. A plan with no goals yet is legal — that's the mid-shaping state — and it stays out of `ready`, blocked on `no_goals`, until its goals land. And planning, when it absorbs an observation, converts it into the work it calls for — a plan of its own, or a task inside the plan being shaped — so the observation's context travels with the work. When several observations converge on one plan, the richest grows into the plan and the rest are absorbed: converted to its tasks where they map to steps, closed with a pointer where they don't.
 
 ```mermaid
 flowchart LR
     cap(["capture"]) --> obs["observation"]
     dec(["decomposition"]) --> task["task"]
-    obs -->|"goals declared,<br/>or folded in by planning"| plan["plan"]
+    obs -->|"promoted by planning"| plan["plan"]
     obs -->|"folded in by planning"| task
-    task -->|"goals declared"| plan
+    task -->|"promoted by planning"| plan
 
     classDef entry fill:#00000008,stroke:#999,stroke-dasharray:3
     class cap,dec entry

@@ -20,7 +20,7 @@ stdout '"\$id": "https://things.dev/schema/new/input.json"'
 stdout '"additionalProperties": false'
 # Status enum sourced from the validators — the disposition set only; the
 # retired planned/submitted values must not resurface.
-stdout '"observed"'
+stdout '"open"'
 stdout '"canceled"'
 ! stdout '"planned"'
 ! stdout '"submitted"'

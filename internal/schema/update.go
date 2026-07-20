@@ -11,7 +11,10 @@ import (
 
 // NormalizeUpdateNulls applies the shared update-patch null semantics before a
 // patch is merged and validated. Body and subtype use a top-level null as a
-// clear-to-empty operation. Properties keeps its existing
+// clear-to-empty operation. type is NOT one of them, despite sitting beside
+// subtype on the row: subtype is a freeform label that can legitimately be
+// cleared, while every thing has a type, so a null there is a mistake, not an
+// erasure. Properties keeps its existing
 // bag-level rule: the object itself must be present, and null values inside it
 // delete keys. Required/scalar fields reject null before the merged document is
 // built.
@@ -33,7 +36,7 @@ func NormalizeUpdateNulls(raw json.RawMessage, p *db.UpdateParams) error {
 			p.Subtype = &v
 		case "properties":
 			return &thingserr.ValidationError{Field: field, Message: "must be an object; use null values inside properties to delete keys"}
-		case "id", "title", "status", "priority", "message":
+		case "id", "title", "status", "type", "priority", "message":
 			return &thingserr.ValidationError{Field: field, Message: "must not be null"}
 		}
 	}
@@ -48,7 +51,9 @@ func NormalizeUpdateNulls(raw json.RawMessage, p *db.UpdateParams) error {
 // not retroactively blocked. Status and goals patches run the storage-layer goal
 // check when the resulting status requires a goal. Reserved stored properties
 // are ignored unless this patch writes a new non-null reserved key.
-// db.UpdateThing keeps the stateful storage checks.
+// db.UpdateThing keeps the stateful storage checks, including the two type
+// invariants, which are final-state checks at the transaction boundary rather
+// than schema rules (see mergeUpdateDocument).
 func ValidateMergedUpdate(before db.Thing, patch db.UpdateParams) error {
 	return Validate("new", mergeUpdateDocument(before, patch))
 }
@@ -92,6 +97,15 @@ func mergeUpdateDocument(before db.Thing, patch db.UpdateParams) map[string]any 
 	if subtype != "" || patch.Subtype != nil {
 		merged["subtype"] = subtype
 	}
+	// type is deliberately absent, and stays absent. The two type invariants do
+	// not live in this layer: they are final-state checks in storage
+	// (internal/db/type_invariants.go), registered by the writes that put a row
+	// in play and run at the end of the transaction. That is forced by their
+	// scope — link and unlink move a row across invariant 2 and have no schema
+	// payload to merge here at all, and a task created in one apply op is
+	// parented by a later one, so no op-by-op check could pass it. Nothing in
+	// the `new` schema references type, so including it here would buy no
+	// coverage; storage validates membership on both paths.
 	if len(before.Scopes) > 0 {
 		merged["scopes"] = before.Scopes
 	}

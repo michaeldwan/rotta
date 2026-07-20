@@ -75,7 +75,7 @@ func TestBackupBeforeMigration(t *testing.T) {
 	conn, err := db.Conn(t.Context())
 	require.NoError(t, err, "get connection to one-version-behind DB")
 	require.NoError(t, sqlitex.ExecuteTransient(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at, updated_by) VALUES (?, 'seed', '', 'observed', 1000, 1000, 'x');",
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at, updated_by) VALUES (?, 'seed', '', 'open', 'observation', 1000, 1000, 'x');",
 		&sqlitex.ExecOptions{Args: []any{"thaaaaaaaaaaaaaaa1"}}))
 	db.Put(conn)
 	require.NoError(t, db.Close(), "close one-version-behind DB")

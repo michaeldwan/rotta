@@ -6,6 +6,17 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
+// noLiveParentSQL renders the "no live child_of parent" predicate against tbl —
+// a things table, view, or alias, like scopeMatchSQL's first argument. It is
+// what makes a thing a forest root, and what
+// `list --filter '{"unparented":true}'` selects — one definition so the
+// forest and the filter can't drift apart on what unparented means (a
+// tombstoned child_of edge doesn't count; edges_live filters it out).
+func noLiveParentSQL(tbl string) string {
+	return "NOT EXISTS (SELECT 1 FROM edges_live e WHERE e.source_id = " + tbl +
+		".id AND e.type = " + sqlEnum(EdgeTypeChildOf) + ")"
+}
+
 // ListRootThings returns things with no `child_of` parent — the roots of the
 // forest. Ordered by the priority column descending (higher = more important),
 // then by created_at ascending. Properties and edges are attached.
@@ -27,9 +38,7 @@ func ListRootThings(conn *sqlite.Conn, scopes []string) ([]Thing, error) {
 	q := `
 		SELECT ` + thingColumnsT + `
 		FROM things_live t
-		WHERE NOT EXISTS (
-		  SELECT 1 FROM edges_live e WHERE e.source_id = t.id AND e.type = ` + sqlEnum(EdgeTypeChildOf) + `
-		)` + scopePred + siblingOrderBy
+		WHERE ` + noLiveParentSQL("t") + scopePred + siblingOrderBy
 
 	var things []Thing
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {

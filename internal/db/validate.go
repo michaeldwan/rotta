@@ -11,24 +11,23 @@ import (
 
 // Status enum. Declaration order is canonical: it's the order rendered in
 // validation error messages. The authored vocabulary is a disposition set —
-// there is no authored planning state: planning progress derives from goal
-// state (things_frontier keys its actionable branch on a live goal, migration
-// 031), and "someone is working this" is the runtime `claimed` signal
+// there is no authored planning state: planning progress derives from the
+// authored type and the goal state (things_frontier keys its actionable branch
+// on type IN ('task','plan'), migration 040), and "someone is working this" is
+// the runtime `claimed` signal
 // (Thing.Claimed), derived from a claim record (migration 030) and exposed
 // alongside — not inside — the derived frontier (migration 032).
 //
-//	observed  — the one live status: noticed, and any work in flight. Goals and
+//	open      — the one live status: noticed, and any work in flight. Goals and
 //	            their stamps carry the planning/working progression.
 //	done      — confirmer accepts. Terminal, requires a message.
 //	canceled  — closed without landing. Terminal, requires a message.
-var validStatuses = []Status{StatusObserved, StatusDone, StatusCanceled}
-
-var validStatusesMsg = OxfordOr(enumStrings(validStatuses))
+var validStatuses = []Status{StatusOpen, StatusDone, StatusCanceled}
 
 // liveStatuses is the non-terminal subset — work still in flight. It's the
 // default filter for `list` (the closest analog to the old open-only default,
 // ported to the new enum).
-var liveStatuses = []Status{StatusObserved}
+var liveStatuses = []Status{StatusOpen}
 
 // terminalStatuses require a message on the operation landing the thing
 // there. done means landed; canceled means closed without landing. Both
@@ -38,29 +37,32 @@ var terminalStatuses = []Status{StatusDone, StatusCanceled}
 // isTerminalStatus reports whether a status is closed (done or canceled).
 func isTerminalStatus(s Status) bool { return slices.Contains(terminalStatuses, s) }
 
-func validateStatus(s Status) error {
-	if !slices.Contains(validStatuses, s) {
-		return &ValidationError{
-			Field:   "status",
-			Message: fmt.Sprintf("invalid value %q (must be %s)", s, validStatusesMsg),
-		}
+// validateEnum is the one membership check behind status, type, and frontier.
+// valid is the canonical value list in declaration order, so the rejection
+// message renders the vocabulary the way the enum declares it. OxfordOr runs
+// only on the failure path.
+func validateEnum[T ~string](field string, v T, valid []string) error {
+	if slices.Contains(valid, string(v)) {
+		return nil
 	}
-	return nil
+	return &ValidationError{
+		Field:   field,
+		Message: fmt.Sprintf("invalid value %q (must be %s)", v, OxfordOr(valid)),
+	}
 }
 
-// validFrontiersMsg mirrors validStatusesMsg for the frontier filter's error
-// message, sourced from Frontiers() so it can't drift from the enum.
-var validFrontiersMsg = OxfordOr(Frontiers())
+func validateStatus(s Status) error { return validateEnum("status", s, ValidStatuses()) }
 
-func validateFrontier(f Frontier) error {
-	if !slices.Contains(Frontiers(), string(f)) {
-		return &ValidationError{
-			Field:   "frontier",
-			Message: fmt.Sprintf("invalid value %q (must be %s)", f, validFrontiersMsg),
-		}
-	}
-	return nil
-}
+// Type enum. Declaration order is canonical: it's the order rendered in
+// validation error messages, and it runs uncommitted → committed. See the Type
+// doc comment for what each value means.
+var validTypes = []Type{TypeObservation, TypeTask, TypePlan}
+
+func validateType(t Type) error { return validateEnum("type", t, ValidTypes()) }
+
+// validateFrontier sources its vocabulary from Frontiers() — the three derived
+// names plus the raw statuses the view mirrors — so it can't drift from the enum.
+func validateFrontier(f Frontier) error { return validateEnum("frontier", f, Frontiers()) }
 
 // validateSubtype enforces the subtype rule: subtype is a free-form reading aid
 // (issue, plan, bug, idea, milestone, question, …) carried by a work thing. It

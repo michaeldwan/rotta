@@ -59,14 +59,19 @@ func TestPrimeTopicsConsistent(t *testing.T) {
 // the code while prime/ went untouched, so prime went on teaching a status the
 // CLI rejects — and prime is installed into other projects' harnesses, so a
 // retired value here breaks a primed agent's first write with a validation
-// error. Covers header.md, every base topic, and the per-harness fragments,
-// which ship too.
-// Matching is whole-word: `unplanned_child` (a frontier reason) contains
-// "planned" without naming the status.
+// error. Migration 038 retires `observed` (renamed to `open`) the same way.
+// Covers header.md, every base topic, and the per-harness fragments, which
+// ship too.
+// planned/submitted match is whole-word: `unplanned_child` (a frontier reason)
+// contains "planned" without naming the status. observed can't use a bare
+// word match — prime/verifying.md legitimately says "Record what you
+// observed" (the verb, not the status) — so it matches only status-value
+// context (a preceding "status" key/word).
 func TestPrimeNamesNoRetiredStatus(t *testing.T) {
 	retired := []*regexp.Regexp{
 		regexp.MustCompile(`\bplanned\b`),
 		regexp.MustCompile(`\bsubmitted\b`),
+		regexp.MustCompile(`status["':= ]+observed\b`),
 	}
 
 	entries, err := prime.FS.ReadDir(".")
@@ -84,11 +89,27 @@ func TestPrimeNamesNoRetiredStatus(t *testing.T) {
 		for _, status := range retired {
 			assert.NotRegexpf(t, status, string(content),
 				"prime/%s names the retired status %q, which the CLI rejects "+
-					"(validStatuses is observed/done/canceled) — an agent copying "+
+					"(validStatuses is open/done/canceled) — an agent copying "+
 					"this example gets a validation error", name, status)
 		}
 	}
 	assert.NotZero(t, checked, "no embedded prime files were checked")
+}
+
+// TestPrimeHeaderNamesEveryFrontierReason pins header.md's frontier_reasons
+// enumeration to the vocabulary the derivation actually emits. Migration 040
+// shipped `ancestor_unapproved` and `no_goals` while header.md went on listing
+// five reasons, so a primed agent reading a blocked thing met a reason the
+// documentation never mentioned. There's no way to explain a `blocked` frontier
+// from prime alone if prime doesn't name the reason, and prime is installed into
+// other projects' harnesses where this doc is all an agent has.
+func TestPrimeHeaderNamesEveryFrontierReason(t *testing.T) {
+	header, err := prime.FS.ReadFile("header.md")
+	require.NoError(t, err)
+	for _, reason := range db.FrontierReasonTypes() {
+		assert.Containsf(t, string(header), string(reason),
+			"frontier reason %q is emitted by the derivation but never named in prime/header.md", reason)
+	}
 }
 
 // TestRenderTopicNeutralIsBase guards that a topic rendered for the
@@ -159,7 +180,7 @@ func TestExecutingClosesMembersAndResumes(t *testing.T) {
 		t.Helper()
 		thing, err := db.CreateThing(conn, db.CreateParams{
 			Title:  title,
-			Status: db.StatusObserved,
+			Status: db.StatusOpen,
 			Goals:  []db.GoalDeclaration{{Outcome: title + " outcome", Verification: title + " check"}},
 		})
 		require.NoError(t, err)

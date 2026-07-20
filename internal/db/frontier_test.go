@@ -29,10 +29,10 @@ func TestFrontier_ApprovedGoalIsReady(t *testing.T) {
 	assert.Equal(t, FrontierReady, got.Frontier)
 }
 
-func TestFrontier_ObservedMirrors(t *testing.T) {
-	// observed is the old `unscoped` state, now stored: a captured thing with no
-	// outcome. It mirrors through (not actionable), regardless of body content —
-	// emptiness no longer drives a derived state.
+func TestFrontier_OpenMirrors(t *testing.T) {
+	// open is the pure-lifecycle status: a captured thing with no outcome. It
+	// mirrors through (not actionable), regardless of body content — emptiness
+	// no longer drives a derived state.
 	_, conn := connForTest(t)
 
 	noBody, err := CreateThing(conn, CreateParams{Title: "no body"})
@@ -43,7 +43,7 @@ func TestFrontier_ObservedMirrors(t *testing.T) {
 	for _, id := range []string{noBody.ID, withBody.ID} {
 		got, err := GetThing(conn, id)
 		require.NoError(t, err)
-		assert.Equal(t, Frontier("observed"), got.Frontier)
+		assert.Equal(t, Frontier("open"), got.Frontier)
 	}
 }
 
@@ -117,7 +117,7 @@ func TestFrontier_ListPopulates(t *testing.T) {
 	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
-	observed, err := CreateThing(conn, CreateParams{Title: "no outcome"})
+	openThing, err := CreateThing(conn, CreateParams{Title: "no outcome"})
 	require.NoError(t, err)
 
 	things, err := ListThings(conn, ListParams{})
@@ -129,12 +129,12 @@ func TestFrontier_ListPopulates(t *testing.T) {
 	}
 	assert.Equal(t, FrontierReady, byID[blocker.ID])
 	assert.Equal(t, FrontierBlocked, byID[blocked.ID])
-	assert.Equal(t, Frontier("observed"), byID[observed.ID])
+	assert.Equal(t, Frontier("open"), byID[openThing.ID])
 }
 
-// mkEvidence creates goalless work — the canonical "evidence" shape. With no
-// goal it never derives an actionable value: it mirrors its status until
-// somebody plans it or closes it by hand.
+// mkEvidence creates a goalless observation. It never derives an actionable
+// value — since migration 040 that is its TYPE, not its goallessness — so it
+// mirrors its status until somebody plans it or closes it by hand.
 func mkEvidence(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
 	th, err := CreateThing(conn, CreateParams{Title: title, Body: NewProseLiteral("x")})
@@ -280,15 +280,16 @@ func TestFrontier_ReportsBothChildReasons(t *testing.T) {
 	}, got.FrontierReasons)
 }
 
-// blocked_flag stays inside the has_goal_flag branch: a goalless parent with open
-// children still mirrors its status. Goallessness derives nothing, and a goalless
-// parent can't be landed anyway, so there is nothing for a block to protect.
-func TestFrontier_GoallessParentWithOpenChildrenStaysObserved(t *testing.T) {
+// blocked_flag stays inside the actionable branch: an observation parent with
+// open children still mirrors its status. An observation derives nothing, and
+// it can't be landed on a goal anyway, so there is nothing for a block to
+// protect.
+func TestFrontier_GoallessParentWithOpenChildrenStaysOpen(t *testing.T) {
 	_, conn := connForTest(t)
 
 	parent := mkEvidence(t, conn, "goalless parent")
-	// One child of each kind: has_goal_flag keys on the PARENT's own goal, so
-	// neither shape of child can drag a goalless parent onto the actionable arm.
+	// One child of each kind: the actionable branch keys on the PARENT's own
+	// type, so neither shape of child can drag an observation onto it.
 	goalless := mkEvidence(t, conn, "goalless child")
 	planned := mkReady(t, conn, "child with a goal")
 	_, err := CreateEdge(conn, goalless.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
@@ -298,7 +299,7 @@ func TestFrontier_GoallessParentWithOpenChildrenStaysObserved(t *testing.T) {
 
 	got, err := GetThing(conn, parent.ID)
 	require.NoError(t, err)
-	assert.Equal(t, Frontier("observed"), got.Frontier, "goallessness derives nothing — not even blocked")
+	assert.Equal(t, Frontier("open"), got.Frontier, "goallessness derives nothing — not even blocked")
 	assert.Empty(t, got.FrontierReasons, "reasons explain a blocked value only")
 }
 
@@ -424,7 +425,7 @@ func TestFrontier_ReviewableAndBulkAgree(t *testing.T) {
 	_, _, err := UpdateThing(conn, fix.ID, UpdateParams{Status: &d, Message: "shipped"})
 	require.NoError(t, err)
 
-	things, err := ListThings(conn, ListParams{Status: []Status{"observed", "done"}})
+	things, err := ListThings(conn, ListParams{Status: []Status{"open", "done"}})
 	require.NoError(t, err)
 	byID := map[string]Frontier{}
 	for _, th := range things {
@@ -432,13 +433,13 @@ func TestFrontier_ReviewableAndBulkAgree(t *testing.T) {
 	}
 	assert.Equal(t, FrontierReviewable, byID[milestone.ID])
 	assert.Equal(t, Frontier(StatusDone), byID[fix.ID])
-	assert.Equal(t, Frontier(StatusObserved), byID[evidence.ID], "goalless evidence mirrors its status")
+	assert.Equal(t, Frontier(StatusOpen), byID[evidence.ID], "goalless evidence mirrors its status")
 
 	// Landing the fix left the evidence alone: nothing derives a close, and
 	// nothing stores one either.
 	single, err := GetThing(conn, evidence.ID)
 	require.NoError(t, err)
-	assert.Equal(t, StatusObserved, single.Status, "landing other work never writes this thing's status")
+	assert.Equal(t, StatusOpen, single.Status, "landing other work never writes this thing's status")
 	assert.Equal(t, byID[evidence.ID], single.Frontier, "bulk and single-thing paths agree")
 }
 
@@ -662,6 +663,23 @@ func TestFrontier_GoalUnapprovedReasonBulkAndSingleAgree(t *testing.T) {
 	assert.Equal(t, want, byID[target.ID].FrontierReasons, "bulk path agrees with single-thing path")
 }
 
+// Every declared FrontierReasonType needs a distinct frontierReasonRank entry.
+// A missing one silently reads 0 and sorts ahead of open_blocker, which would
+// reorder somebody's output without failing anything — the exact drift the rank
+// map exists to prevent.
+func TestFrontierReasonRankCoversEveryType(t *testing.T) {
+	all := FrontierReasonTypes()
+	require.Len(t, frontierReasonRank, len(all),
+		"frontierReasonRank and the declared reason types have drifted apart")
+	seen := map[int]FrontierReasonType{}
+	for _, rt := range all {
+		rank, ok := frontierReasonRank[rt]
+		require.Truef(t, ok, "%s has no frontierReasonRank entry", rt)
+		assert.NotContainsf(t, seen, rank, "%s shares rank %d with %s", rt, rank, seen[rank])
+		seen[rank] = rt
+	}
+}
+
 func TestFrontier_ReadyHasNoReasons(t *testing.T) {
 	_, conn := connForTest(t)
 
@@ -732,25 +750,25 @@ func TestFrontier_StaleApprovalReadsBlockedThroughGetThingAndListThings(t *testi
 	assert.Equal(t, []FrontierReason{{Type: FrontierReasonGoalUnapproved, ThingID: goalID}}, byID[thing.ID].FrontierReasons)
 }
 
-// TestFrontier_ZeroLiveGoalsNeverActionable pins the actionable-branch key of
-// things_frontier (migration 031): the branch fires only when a live goal
-// exists, so a goalless row never derives ready/blocked/reviewable — it
-// mirrors its raw status. This is the derivation that replaced the old
-// declaration gate (a hand-set planned status required a goal; now the goal
-// itself is what makes a thing actionable).
-func TestFrontier_ZeroLiveGoalsNeverActionable(t *testing.T) {
+// TestFrontier_ObservationRowNeverActionable pins the actionable-branch key of
+// things_frontier at the row level: the branch fires on TYPE (migration 040),
+// so an observation never derives ready/blocked/reviewable — it mirrors its raw
+// status, goals or no goals. It writes the row with raw SQL rather than
+// CreateThing so the assertion holds even for a shape the write path would
+// refuse.
+func TestFrontier_ObservationRowNeverActionable(t *testing.T) {
 	_, conn := connForTest(t)
 
 	nowMs := time.Now().UnixMilli()
-	const thingID = "goalless-observed-row"
+	const thingID = "goalless-open-row"
 	require.NoError(t, Exec(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-		thingID, "goalless observed row", "x", "observed", nowMs, nowMs))
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, ?, ?, 'observation', ?, ?)",
+		thingID, "goalless open row", "x", "open", nowMs, nowMs))
 
 	got, err := GetThing(conn, thingID)
 	require.NoError(t, err)
 	require.Empty(t, got.Goals, "no goal rows exist for this thing")
-	assert.Equal(t, Frontier("observed"), got.Frontier, "zero live goals: not actionable, mirrors observed")
+	assert.Equal(t, Frontier("open"), got.Frontier, "zero live goals: not actionable, mirrors open")
 	assert.Empty(t, got.FrontierReasons)
 
 	things, err := ListThings(conn, ListParams{})
@@ -759,7 +777,7 @@ func TestFrontier_ZeroLiveGoalsNeverActionable(t *testing.T) {
 	for _, th := range things {
 		byID[th.ID] = th
 	}
-	assert.Equal(t, Frontier("observed"), byID[thingID].Frontier, "bulk path agrees")
+	assert.Equal(t, Frontier("open"), byID[thingID].Frontier, "bulk path agrees")
 }
 
 func TestFrontier_ListBulkManyRows(t *testing.T) {
@@ -813,7 +831,7 @@ func TestFrontierAndDoneGateAgree(t *testing.T) {
 	require.ErrorAs(t, err, &ode, "the done gate must refuse what the frontier already reports as blocked")
 	require.Len(t, ode.Open, 1)
 	assert.Equal(t, child.ID, ode.Open[0].ID, "the gate names the open child by id")
-	assert.Equal(t, StatusObserved, statusOf(t, conn, parent.ID), "the refused done attempt mutated nothing")
+	assert.Equal(t, StatusOpen, statusOf(t, conn, parent.ID), "the refused done attempt mutated nothing")
 
 	_, _, err = UpdateThing(conn, child.ID, UpdateParams{Status: canceledP(), Message: "not worth doing"})
 	require.NoError(t, err)

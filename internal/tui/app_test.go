@@ -22,7 +22,7 @@ func newSizedModel(t *testing.T, w, h int, scopeLabel string) Model {
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	m = updated.(Model)
 	m.tree.SetForest([]*view.ForestNode{
-		{Thing: db.Thing{ID: "a", Title: "Alpha", Status: "observed"}},
+		{Thing: db.Thing{ID: "a", Title: "Alpha", Status: "open"}},
 		{Thing: db.Thing{ID: "b", Title: "Beta", Status: "done"}},
 	})
 	return m
@@ -155,8 +155,8 @@ func TestFocusGatesDirectionalKeys(t *testing.T) {
 	// Replace the forest with two visible (active) rows so j has somewhere to go;
 	// the default helper's second row is done and thus hidden.
 	m.tree.SetForest([]*view.ForestNode{
-		{Thing: db.Thing{ID: "a", Title: "Alpha", Status: "observed"}},
-		{Thing: db.Thing{ID: "b", Title: "Beta", Status: "observed"}},
+		{Thing: db.Thing{ID: "a", Title: "Alpha", Status: "open"}},
+		{Thing: db.Thing{ID: "b", Title: "Beta", Status: "open"}},
 	})
 	require.Equal(t, "a", m.tree.SelectedID(), "setup: cursor on first row")
 
@@ -209,9 +209,9 @@ func TestModelCommitThenNavigateThenEscClears(t *testing.T) {
 	// Esc clears back to the default list since no other nav layer is active.
 	m := newSizedModel(t, 120, 24, "proj")
 	m.tree.SetForest([]*view.ForestNode{
-		{Thing: db.Thing{ID: "a", Title: "alpha one", Status: "observed"}},
-		{Thing: db.Thing{ID: "b", Title: "alpha two", Status: "observed"}},
-		{Thing: db.Thing{ID: "c", Title: "bravo", Status: "observed"}},
+		{Thing: db.Thing{ID: "a", Title: "alpha one", Status: "open"}},
+		{Thing: db.Thing{ID: "b", Title: "alpha two", Status: "open"}},
+		{Thing: db.Thing{ID: "c", Title: "bravo", Status: "open"}},
 	})
 
 	m = findInModel(t, m, "alpha")
@@ -238,8 +238,8 @@ func TestModelCommitThenNavigateThenEscClears(t *testing.T) {
 func TestViewShowsPersistentFilterIndicatorAfterCommit(t *testing.T) {
 	m := newSizedModel(t, 220, 24, "proj")
 	m.tree.SetForest([]*view.ForestNode{
-		{Thing: db.Thing{ID: "a", Title: "alpha", Status: "observed"}},
-		{Thing: db.Thing{ID: "b", Title: "bravo", Status: "observed"}},
+		{Thing: db.Thing{ID: "a", Title: "alpha", Status: "open"}},
+		{Thing: db.Thing{ID: "b", Title: "bravo", Status: "open"}},
 	})
 	m = findInModel(t, m, "alpha")
 	updated, _ := m.Update(keypress("enter"))

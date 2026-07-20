@@ -121,8 +121,9 @@ function DetailBody(props: {
 
   const stateParts = createMemo(() => {
     const parts: { label: string; value: string; cls?: string }[] = [];
+    parts.push({ label: "type", value: t().type });
     // One state word, the derived frontier (effective()) — the same value the tree
-    // row and the title dot show. Raw status is dropped: it's always `observed`
+    // row and the title dot show. Raw status is dropped: it's always `open`
     // until a thing is terminal (when frontier mirrors it), so a separate `status`
     // part carried no information and read as noise beside every live thing.
     const state = effective(t());
@@ -373,13 +374,22 @@ function GoalStamp(props: { goal: GoalEntry }) {
 type FrontierReason = NonNullable<Thing["frontier_reasons"]>[number];
 
 // nameForReasons builds an id → display-name lookup for the ids a thing's
-// frontier_reasons point at: every edge neighbor's title (both directions) and
-// every goal's outcome. A reason's thing_id is the row responsible — an open
-// blocker/child (an edge neighbor) or, for a goal reason, the goal itself
-// (FrontierReason carries the goal id there) — so both sources cover the cases
-// without the component branching on the reason type.
+// frontier_reasons point at. A reason's thing_id is the row responsible, and it
+// can be any of four things, so four sources feed the map and the component
+// never branches on the reason type:
+//
+//   - an open blocker or child — an edge neighbor, from thing.edges;
+//   - a goal (a goal reason carries the goal id) — from thing.goals;
+//   - the thing itself (no_goals) — its own title;
+//   - a child_of ancestor (ancestor_unapproved) — from inherited_context,
+//     which carries every ancestor, not just the direct parent, so an ancestor
+//     several hops up still resolves to a title instead of a bare id.
 export function nameForReasons(thing: Thing): Map<string, string> {
   const byId = new Map<string, string>();
+  if (thing.id && thing.title) byId.set(thing.id, thing.title);
+  for (const a of thing.inherited_context ?? []) {
+    if (!a.kind && a.id && a.title) byId.set(a.id, a.title);
+  }
   const edges = thing.edges;
   for (const byType of [edges?.outgoing, edges?.incoming]) {
     for (const refs of Object.values(byType ?? {})) {
@@ -396,8 +406,9 @@ export function nameForReasons(thing: Thing): Map<string, string> {
 // string as the label, no hardcoded enum, so a vocabulary change (a reason type
 // added or removed) flows through as data with no edit here. Each reason names
 // the responsible row by title with a click-through (onNavigate resolves its
-// scope); a goal_unapproved reason names the goal, which is also visible in the
-// Goals section below. The reasons are pre-sorted server-side (sortFrontierReasons).
+// scope); a reason pointing at one of this thing's goals or at this thing
+// itself renders as plain text instead. The reasons are pre-sorted server-side
+// (sortFrontierReasons).
 function BlockedBy(props: {
   thing: Thing;
   prefixes: Map<string, string>;
@@ -409,12 +420,16 @@ function BlockedBy(props: {
   // outcome), or "" when it can't be resolved — then only the id shows, exactly
   // as Edges renders a ref with an empty title.
   const nameOf = (r: FrontierReason) => names().get(r.thing_id) ?? "";
-  // A reason whose id is one of this thing's own goals (goal_unapproved carries
-  // the goal id, not a thing id) has no thing to navigate to — the goal is already
-  // shown in the Goals section below — so it renders as plain text, not a dead
-  // click-through. Detected structurally (id ∈ our goals), not by matching the
-  // type string, so it stays vocabulary-agnostic.
-  const goalIds = createMemo(() => new Set((props.thing.goals ?? []).map((g) => g.id)));
+  // A reason that doesn't point at another row renders as plain text, not a
+  // click-through that goes nowhere: one of this thing's own goals
+  // (goal_unapproved carries the goal id, not a thing id, and the goal is
+  // already shown in the Goals section below), or this thing itself (no_goals
+  // says the row you are looking at is what needs editing). Detected
+  // structurally — id ∈ our goals, or id === our id — not by matching the type
+  // string, so it stays vocabulary-agnostic.
+  const notAnotherRow = createMemo(
+    () => new Set([props.thing.id, ...(props.thing.goals ?? []).map((g) => g.id)]),
+  );
   return (
     <Show when={reasons().length > 0}>
       <section class={styles.section}>
@@ -424,7 +439,7 @@ function BlockedBy(props: {
             <div class={styles.reasonRow}>
               <span class={styles.reasonType}>{r.type}</span>
               <Show
-                when={!goalIds().has(r.thing_id)}
+                when={!notAnotherRow().has(r.thing_id)}
                 fallback={
                   <span class={styles.reasonTarget}>
                     <span class={styles.edgeTitle}>{nameOf(r)}</span>{" "}

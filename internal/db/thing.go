@@ -22,9 +22,13 @@ import (
 // attachFrontierBulk. FrontierReasons names the edge sources responsible
 // for a blocked Frontier; only the blocked case populates it.
 type Thing struct {
-	ID              string           `json:"id"`
-	Title           string           `json:"title"`
-	Body            string           `json:"body"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	// Type is the authored kind of the thing (observation/task/plan) — what it
+	// is. Status is where it is in its lifecycle. Both are authored; neither
+	// derives from the other.
+	Type            Type             `json:"type"`
 	Status          Status           `json:"status"`
 	Frontier        Frontier         `json:"frontier,omitempty"`
 	FrontierReasons []FrontierReason `json:"frontier_reasons,omitempty"`
@@ -76,14 +80,20 @@ func FormatIdentity(actor, session string) string {
 }
 
 type CreateParams struct {
-	Title   string     `json:"title"`
-	Body    ProseField `json:"body"`
-	Status  Status     `json:"status,omitempty"`
-	Subtype string     `json:"subtype,omitempty"`
-	// Goals are the thing's declared goals, authored in this create. Declaring
-	// one is what makes the thing actionable (things_frontier keys its
-	// actionable branch on a live goal). Goals author in payload order (or by
-	// explicit position; see orderGoalDeclarations) at contiguous positions 1..N.
+	Title  string     `json:"title"`
+	Body   ProseField `json:"body"`
+	Status Status     `json:"status,omitempty"`
+	// Type is the authored kind (observation/task/plan). Omitted, it defaults
+	// from the payload: goals present → plan, else observation. An explicit
+	// value always wins.
+	Type    Type   `json:"type,omitempty"`
+	Subtype string `json:"subtype,omitempty"`
+	// Goals are the thing's declared goals, authored in this create. Type is what
+	// makes the thing actionable, not the goals (things_frontier keys its
+	// actionable branch on type since migration 040) — but a plan with no goals
+	// reads blocked on no_goals, so declaring them is what makes it pickable.
+	// Goals author in payload order (or by explicit position; see
+	// orderGoalDeclarations) at contiguous positions 1..N.
 	Goals []GoalDeclaration `json:"goals,omitempty"`
 	// Priority is a bounded signed integer {-1,0,1}: 1 = more important, 0 =
 	// normal, -1 = less. nil leaves the column at its DEFAULT 0; a supplied value
@@ -123,10 +133,14 @@ type UpdateParams struct {
 	// the compiled schema, and null satisfies none of these fields' schemas
 	// (a string pattern, an enum, or the prose oneOf), so an unset field would
 	// wrongly fail validation.
-	Title   *string     `json:"title,omitempty"`
-	Body    *ProseField `json:"body,omitempty"`
-	Status  *Status     `json:"status,omitempty"`
-	Subtype *string     `json:"subtype,omitempty"`
+	Title  *string     `json:"title,omitempty"`
+	Body   *ProseField `json:"body,omitempty"`
+	Status *Status     `json:"status,omitempty"`
+	// Type retypes the thing when named. nil leaves it alone — an update never
+	// re-derives type from what else the payload carries, so adding goals to a
+	// row does not silently promote it.
+	Type    *Type   `json:"type,omitempty"`
+	Subtype *string `json:"subtype,omitempty"`
 	// Goals, when non-nil, is a merge payload reconciled entry-by-entry into the
 	// thing's live goals (ReconcileGoals): match by id to edit/remove/stamp,
 	// no id to append. Goals it doesn't name keep their identity, rank, stamps,
@@ -166,7 +180,14 @@ func (UpdateParams) JSONSchemaExtend(s *jsonschema.Schema) {
 // single or multi-value matching; each key maps to one or more acceptable JSON
 // literals (any-of / OR).
 type ListParams struct {
-	Status     []Status            `json:"status"`
+	Status []Status `json:"status"`
+	// Type is an any-of match on the authored type column, like Status. Empty
+	// means no type predicate.
+	Type []Type `json:"type,omitempty"`
+	// Unparented restricts the result to things with no live child_of parent —
+	// the forest roots, the same predicate ListRootThings uses. Composed with
+	// Type it is the inbox query: unparented observations.
+	Unparented bool                `json:"unparented,omitempty"`
 	Subtype    []string            `json:"subtype,omitempty"`
 	Priority   *PriorityFilter     `json:"-"`
 	Properties map[string][]string `json:"properties,omitempty"`
@@ -232,11 +253,11 @@ func inClause[T any](col string, vals []T) (string, []any) {
 	return col + " IN (" + ph[:len(ph)-2] + ")", args
 }
 
-const thingColumns = "id, title, body, status, subtype, created_at, updated_at, updated_by, priority, created_by, created_session, updated_session, scopes"
+const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, priority, created_by, created_session, updated_session, scopes"
 
 // thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
 // things as `t`. Keep in lockstep with thingColumns and scanThing.
-const thingColumnsT = "t.id, t.title, t.body, t.status, t.subtype, t.created_at, t.updated_at, t.updated_by, t.priority, t.created_by, t.created_session, t.updated_session, t.scopes"
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.priority, t.created_by, t.created_session, t.updated_session, t.scopes"
 
 // ColumnKeys returns the names of the things columns, derived from thingColumns
 // so it can't drift. A properties-bag key matching one of these would silently
@@ -246,22 +267,23 @@ func ColumnKeys() []string { return strings.Split(thingColumns, ", ") }
 
 func scanThing(stmt *sqlite.Stmt) Thing {
 	subtype := ""
-	if stmt.ColumnType(4) != sqlite.TypeNull {
-		subtype = stmt.ColumnText(4)
+	if stmt.ColumnType(5) != sqlite.TypeNull {
+		subtype = stmt.ColumnText(5)
 	}
 	t := Thing{
 		ID:             stmt.ColumnText(0),
 		Title:          stmt.ColumnText(1),
 		Body:           stmt.ColumnText(2),
 		Status:         Status(stmt.ColumnText(3)),
+		Type:           Type(stmt.ColumnText(4)),
 		Subtype:        subtype,
-		Priority:       int(stmt.ColumnInt64(8)),
-		CreatedAt:      FormatMS(stmt.ColumnInt64(5)),
-		UpdatedAt:      FormatMS(stmt.ColumnInt64(6)),
-		UpdatedBy:      stmt.ColumnText(7),
-		CreatedBy:      stmt.ColumnText(9),
-		CreatedSession: stmt.ColumnText(10),
-		UpdatedSession: stmt.ColumnText(11),
+		Priority:       int(stmt.ColumnInt64(9)),
+		CreatedAt:      FormatMS(stmt.ColumnInt64(6)),
+		UpdatedAt:      FormatMS(stmt.ColumnInt64(7)),
+		UpdatedBy:      stmt.ColumnText(8),
+		CreatedBy:      stmt.ColumnText(10),
+		CreatedSession: stmt.ColumnText(11),
+		UpdatedSession: stmt.ColumnText(12),
 	}
 	t.CreatedIdentity = FormatIdentity(t.CreatedBy, t.CreatedSession)
 	t.UpdatedIdentity = FormatIdentity(t.UpdatedBy, t.UpdatedSession)
@@ -273,7 +295,7 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 	// degrading to nil would drop the thing out of every scope filter, so fail
 	// loudly instead — scanThing has no error return, and a corrupt column is
 	// not recoverable here.
-	if raw := stmt.ColumnText(12); raw != "" {
+	if raw := stmt.ColumnText(13); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &t.Scopes); err != nil {
 			panic(fmt.Sprintf("scanThing: malformed things.scopes for %s: %v", t.ID, err))
 		}
@@ -308,16 +330,21 @@ func ParseMS(s string) (int64, error) {
 
 // CreateThing inserts a new work thing — the surface behind `things new` and
 // apply's `new` op. A comment is captured with `things comment` (see
-// CreateComment), never typed into `new`. Status defaults to "observed".
+// CreateComment), never typed into `new`. Status defaults to "open".
 func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	return createThing(conn, p)
 }
 
-// createThing is the shared insert worker. Schema validation owns enum
-// membership, required fields, priority range, reserved-property keys, and the
-// terminal-message gate. Storage keeps the checks that need runtime state or
-// Go-only values: the title control-character scan, subtype validation, and the
+// createThing is the shared insert worker. Schema validation owns required
+// fields, priority range, reserved-property keys, and the terminal-message
+// gate. Storage keeps the checks that need runtime state or Go-only values:
+// the title control-character scan, subtype validation, and the
 // prose-resolved-by-storage-time invariant.
+//
+// Type membership is checked here as well as in the schema, unlike status:
+// the type column is NOT NULL with no SQL default, so a caller reaching this
+// function directly writes whatever it hands over and an unauthored type is a
+// value no read path can interpret. status has both, and degrades instead.
 func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if err := validateTitle(p.Title); err != nil {
 		return Thing{}, err
@@ -326,10 +353,24 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		return Thing{}, err
 	}
 
-	// Status defaults to observed (captured, no commitment).
+	// Status defaults to open (captured, no commitment).
 	status := p.Status
 	if status == "" {
-		status = StatusObserved
+		status = StatusOpen
+	}
+	// Declaring goals IS planning starting, so a create carrying goals defaults
+	// to plan and a goalless one to observation. This is the only place the tool
+	// picks a type, and only when the author didn't.
+	thingType := p.Type
+	if thingType == "" {
+		if len(p.Goals) > 0 {
+			thingType = TypePlan
+		} else {
+			thingType = TypeObservation
+		}
+	}
+	if err := validateType(thingType); err != nil {
+		return Thing{}, err
 	}
 	if err := requireResolved(p.Body); err != nil {
 		return Thing{}, err
@@ -355,6 +396,7 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		Title:          p.Title,
 		Body:           p.Body.Literal(),
 		Status:         status,
+		Type:           thingType,
 		CreatedAt:      FormatMS(nowMs),
 		UpdatedAt:      FormatMS(nowMs),
 		CreatedBy:      actor,
@@ -380,8 +422,8 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, subtype, created_at, updated_at, updated_by, priority, created_by, created_session, updated_session, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, subtypeArg, nowMs, nowMs, actor, priority, actor, session, session, string(scopesJSON),
+			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, priority, created_by, created_session, updated_session, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, priority, actor, session, session, string(scopesJSON),
 		); err != nil {
 			return err
 		}
@@ -408,7 +450,10 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 				return err
 			}
 		}
-		return nil
+		// A new task has no parent yet — the link that gives it one is a later
+		// op in the same apply — so invariant 2 is in play from the moment the
+		// row exists. Invariant 1 registers inside AuthorGoals above.
+		return registerTaskParentCheck(conn, thing.ID)
 	})
 	if err != nil {
 		return Thing{}, fmt.Errorf("create thing: %w", err)
@@ -434,10 +479,12 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	thing.Goals = goals
 	// Read frontier onto the returned row so the mutation confirmation carries it
 	// uniformly with update (which gets it via GetThing → hydrateThing). A freshly
-	// created thing has no incoming edges, so the view reduces to: actionable
-	// (has a live goal) with all goals approved → ready, otherwise mirror the
-	// status (a freshly created thing with goals has only just-declared ones, so
-	// it reads blocked, not ready).
+	// created thing has no incoming edges, so the view reduces to its own type,
+	// status and goals: an observation mirrors its status; a plan with no goals
+	// reads blocked on no_goals; a plan created WITH goals has only
+	// just-declared ones, so it reads blocked on goal_unapproved, not ready. A
+	// task can't be created unparented, so its ancestor gate is decided by the
+	// link that lands in the same transaction.
 	frontier, reasons, claimed, err := frontierForThing(conn, thing.ID)
 	if err != nil {
 		return Thing{}, err
@@ -528,6 +575,11 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 			return nil, err
 		}
 	}
+	for _, t := range p.Type {
+		if err := validateType(t); err != nil {
+			return nil, err
+		}
+	}
 	for _, f := range p.Frontier {
 		if err := validateFrontier(f); err != nil {
 			return nil, err
@@ -558,7 +610,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		}
 	}
 	statusPlaceholders := make([]string, len(p.Status))
-	argCap := len(p.Status) + len(p.Subtype) + len(p.Properties) + len(p.Scope) + searchTermArgs*len(searchTerms) + len(idPrefixTerms)
+	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties) + len(p.Scope) + searchTermArgs*len(searchTerms) + len(idPrefixTerms)
 	for _, vals := range p.Properties {
 		argCap += len(vals)
 	}
@@ -572,10 +624,18 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	q.WriteString("SELECT " + thingColumns + " FROM things_live WHERE status IN (")
 	q.WriteString(strings.Join(statusPlaceholders, ", "))
 	q.WriteString(")")
+	if clause, cArgs := inClause("type", p.Type); clause != "" {
+		q.WriteString(" AND ")
+		q.WriteString(clause)
+		args = append(args, cArgs...)
+	}
 	if clause, cArgs := inClause("subtype", p.Subtype); clause != "" {
 		q.WriteString(" AND ")
 		q.WriteString(clause)
 		args = append(args, cArgs...)
+	}
+	if p.Unparented {
+		q.WriteString(" AND " + noLiveParentSQL("things_live"))
 	}
 	if p.Priority != nil {
 		if pred, prArgs := p.Priority.predicate("things_live.priority"); pred != "" {
@@ -702,13 +762,15 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, ClosureOutcome, error) {
 	thingID := before.ID
 	var outcome ClosureOutcome
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Subtype == nil && p.Priority == nil && p.Properties == nil && p.Goals == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Priority == nil && p.Properties == nil && p.Goals == nil {
 		return Thing{}, outcome, &EmptyUpdateError{}
 	}
 
 	// Schema validation owns enum membership, title non-emptiness, priority range,
 	// reserved-property keys, and the terminal-message gate. Storage keeps
-	// checks that need runtime state or Go-only values.
+	// checks that need runtime state or Go-only values — plus type membership,
+	// for the reason createThing's doc comment gives: the column is NOT NULL
+	// with no SQL default, so a bad value corrupts rather than degrades.
 	if p.Title != nil {
 		if err := validateTitle(*p.Title); err != nil {
 			return Thing{}, outcome, err
@@ -743,9 +805,25 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	if err := validateSubtype(resultSubtype); err != nil {
 		return Thing{}, outcome, err
 	}
+	// Type changes only when the payload names it: retyping is an authored
+	// write, never a consequence of what else the update carries.
+	if p.Type != nil {
+		if err := validateType(*p.Type); err != nil {
+			return Thing{}, outcome, err
+		}
+	}
 	resultStatus := before.Status
 	if p.Status != nil {
 		resultStatus = *p.Status
+	}
+	// resultType is the type this write lands on, not the type the row started
+	// as — the goal gate below reads it, so a same-payload retype (promote to
+	// plan while declaring and achieving a goal, or demote off plan) is judged
+	// by where the request ends up, the same one-transaction final-state rule
+	// the two type invariants already follow.
+	resultType := before.Type
+	if p.Type != nil {
+		resultType = *p.Type
 	}
 
 	// Reconcile the goals payload before the row update — a merge entry may
@@ -770,6 +848,9 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		if err != nil {
 			return Thing{}, outcome, err
 		}
+		if err := registerBoundaryChecks(conn, closure.PreservedBoundaryDescendants); err != nil {
+			return Thing{}, outcome, err
+		}
 		if resultStatus == StatusCanceled {
 			cascadeTargets = closure.OpenDescendants
 			outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
@@ -779,16 +860,20 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		}
 	}
 
-	// Goal gate: done requires at least one goal, all achieved and fresh —
-	// done means finished, and there is nothing to consider finished without a
-	// goal that says what finishing meant. canceled carries no such
-	// requirement; it is the universal exit and applies to anything, including
+	// Goal gate: plan only. A plan's done means finished, and there is nothing
+	// to consider finished without a goal that says what finishing meant, so
+	// done requires at least one goal, all achieved and fresh. An observation
+	// or a task closes done on the executor's judgment — that is what
+	// delegated/uncommitted means — so neither carries a goal requirement;
+	// the terminal-message gate (schema layer) still applies to both, and is
+	// untouched by this branch. canceled carries no goal requirement for any
+	// type; it is the universal exit and applies to anything, including
 	// goalless things. Reads goals post-reconciliation (above), so a goal
 	// declared or stamped achieved in this same update counts. No migration
 	// retrofits existing goalless-done rows — this only gates the transition,
 	// so a goalless thing that is already done can still be re-asserted done
 	// (e.g. to carry narration) without tripping the gate.
-	if p.Status != nil && resultStatus == StatusDone && before.Status != StatusDone {
+	if p.Status != nil && resultStatus == StatusDone && before.Status != StatusDone && resultType == TypePlan {
 		goals, err := GetGoals(conn, thingID)
 		if err != nil {
 			return Thing{}, outcome, err
@@ -818,6 +903,10 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		sets = append(sets, "status = ?")
 		args = append(args, *p.Status)
 	}
+	if p.Type != nil {
+		sets = append(sets, "type = ?")
+		args = append(args, *p.Type)
+	}
 	if p.Subtype != nil {
 		sets = append(sets, "subtype = ?")
 		if *p.Subtype == "" {
@@ -841,6 +930,33 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	if err := SetProperties(conn, thingID, p.Properties); err != nil {
 		return Thing{}, outcome, err
 	}
+
+	// Register the type invariants this patch put in play, checked against final
+	// state at the end of the transaction. Only the fields that can move a row
+	// across an invariant register anything, which is what keeps stored history
+	// out of it: a title or body edit to a row that already violates an
+	// invariant registers nothing and lands. A goals patch registers invariant 1
+	// inside ReconcileGoals above.
+	if p.Type != nil {
+		if err := registerGoalTypeCheck(conn, thingID); err != nil {
+			return Thing{}, outcome, err
+		}
+	}
+	// The status arm gates on the value actually moving: invariant 2 reads only
+	// live-vs-terminal, so re-asserting a status to attach narration changes
+	// nothing it can see, and registering there would revalidate a stored row
+	// this write did not move.
+	if p.Type != nil || (p.Status != nil && *p.Status != before.Status) {
+		if err := registerTaskParentCheck(conn, thingID); err != nil {
+			return Thing{}, outcome, err
+		}
+	}
+	if p.Type != nil {
+		if err := registerChildTaskParentChecks(conn, thingID); err != nil {
+			return Thing{}, outcome, err
+		}
+	}
+
 	// Route a status update's message to a comment homed on the thing, tagged
 	// with the from→to it accompanied — the close narration now lands on the
 	// read surface (`things show`) instead of changes.message. The trigger is a
@@ -987,6 +1103,9 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, erro
 		// included — delete means the row should not exist anywhere.
 		cascadeTargets := closure.EligibleDescendants
 		outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
+		if err := registerBoundaryChecks(conn, closure.PreservedBoundaryDescendants); err != nil {
+			return err
+		}
 
 		// Read the pre-deletion frontier up front, before anything is tombstoned, so
 		// the returned snapshot carries it uniformly with new/update. The

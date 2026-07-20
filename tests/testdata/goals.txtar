@@ -8,11 +8,11 @@ env AI_AGENT=
 env CLAUDECODE=
 
 # Author a plan with two goals in payload order.
-things-id P new --body '{"title":"plan","subtype":"plan","status":"observed","goals":[{"outcome":"goal one","verification":"check one"},{"outcome":"goal two","verification":"check two"}]}'
+things-id P new --body '{"title":"plan","subtype":"plan","status":"open","goals":[{"outcome":"goal one","verification":"check one"},{"outcome":"goal two","verification":"check two"}]}'
 
 # Author a child leaf whose goals are given out of order via explicit position;
 # they renumber to a contiguous 1..N in position order.
-things-id C new --body '{"title":"leaf","status":"observed","goals":[{"outcome":"second","verification":"v2","position":2},{"outcome":"first","verification":"v1","position":1}]}'
+things-id C new --body '{"title":"leaf","status":"open","goals":[{"outcome":"second","verification":"v2","position":2},{"outcome":"first","verification":"v1","position":1}]}'
 things link $C $P --body '{"type":"child_of"}'
 
 # show renders each goal with its derived state (show defaults to the full shape).

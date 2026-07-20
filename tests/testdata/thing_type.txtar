@@ -1,0 +1,101 @@
+# The authored `type` column end to end: creation defaults, explicit authoring,
+# retyping in place, and the two list filters it enables.
+
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+# --- creation defaults ---
+# Goalless create → observation.
+things-id NOTICE new --body '{"title":"the tree view drops grandchildren"}'
+things show $NOTICE --fields id,type
+stdout '"type":"observation"'
+
+# Goals in the payload → plan. Declaring a goal IS planning starting.
+things-id PLAN new --body '{"title":"fix the tree view","goals":[{"outcome":"grandchildren render","verification":"tree shows depth 2"}]}'
+things show $PLAN --fields id,type
+stdout '"type":"plan"'
+
+# An explicit type always beats the default. A task needs a plan-or-task parent,
+# so this one is captured, linked under the plan, and then retyped — the
+# absorbing-an-observation-as-a-step flow. type_invariants.txtar covers the
+# gates themselves.
+things-id STEP new --body '{"title":"widen the depth cap"}'
+things link $STEP $PLAN --body '{"type":"child_of"}'
+things update $STEP --body '{"type":"task"}'
+things show $STEP --fields id,type
+stdout '"type":"task"'
+
+things-id PROTO new --body '{"title":"proto-plan, goals not dialed in yet","type":"plan"}'
+things show $PROTO --fields id,type
+stdout '"type":"plan"'
+
+# An unknown type is rejected by the published enum, with the vocabulary named.
+! things new --body '{"title":"nope","type":"epic"}'
+stdout '"code":"validation"'
+stdout 'observation'
+stdout 'task'
+stdout 'plan'
+
+# --- retyping is an authored write, in place ---
+# Absorbing the observation as a step under the plan: same id, same row.
+things link $NOTICE $PLAN --body '{"type":"child_of"}'
+things update $NOTICE --body '{"type":"task"}'
+things show $NOTICE --fields id,type
+stdout '"id":"'$NOTICE'"'
+stdout '"type":"task"'
+
+# An update that doesn't name type leaves it alone — adding a goal does not
+# silently promote the row — it is refused with the authored fix.
+! things update $NOTICE --body '{"goals":[{"outcome":"absorbed","verification":"checked"}]}'
+stdout '"code":"goals_require_plan"'
+stdout 'set type in the same payload'
+things show $NOTICE --fields id,type
+stdout '"type":"task"'
+
+# --- list --filter type ---
+
+things list --filter '{"type":["plan"]}' --fields id,title,type
+stdout '"title":"fix the tree view"'
+stdout '"title":"proto-plan, goals not dialed in yet"'
+! stdout '"title":"widen the depth cap"'
+
+# any-of, like status.
+things list --filter '{"type":["task","plan"]}' --fields id,title
+stdout '"title":"widen the depth cap"'
+stdout '"title":"fix the tree view"'
+
+# A string is accepted where an array is.
+things list --filter '{"type":"task"}' --fields id,title
+stdout '"title":"widen the depth cap"'
+! stdout '"title":"fix the tree view"'
+
+# --- list --filter unparented ---
+# Only things with no live child_of parent. STEP and NOTICE are linked under
+# PLAN, so they drop out; PLAN and PROTO stay.
+things list --filter '{"unparented":true}' --fields id,title
+stdout '"title":"fix the tree view"'
+stdout '"title":"proto-plan, goals not dialed in yet"'
+! stdout '"title":"widen the depth cap"'
+
+# The two filters compose. Nothing is an unparented observation right now —
+# NOTICE was retyped to task and is parented.
+things list --filter '{"type":["observation"],"unparented":true}'
+! stdout .
+
+# File a fresh noticing and it lands in exactly that view.
+things new --body '{"title":"facets still lists a retired key"}'
+things list --filter '{"type":["observation"],"unparented":true}' --fields id,title
+stdout '"title":"facets still lists a retired key"'
+! stdout '"title":"fix the tree view"'
+
+# --- type rides the other read surfaces ---
+things tree $PLAN --fields id,title,type
+stdout '"type":"plan"'
+stdout '"type":"task"'
+
+# schema publishes the enum on the write path and the filter keys on the read path.
+things schema new
+stdout '"observation"'
+things schema list
+stdout '"unparented"'

@@ -7,15 +7,15 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-// sqlStatusList renders a slice of status literals as a SQL value list:
+// sqlEnumList renders a slice of enum literals as a SQL value list:
 // {"done","canceled"} -> "'done', 'canceled'". Only for compile-time-known
-// status enums (never user input) — values are wrapped in single quotes with no
-// escaping. Lets terminalStatusSQL render the terminalStatuses constant once so
-// the ready CTE's "not closed" filters stay in lockstep with it.
-func sqlStatusList(statuses []Status) string {
-	quoted := make([]string, len(statuses))
-	for i, s := range statuses {
-		quoted[i] = sqlEnum(s)
+// enums (never user input) — values are wrapped in single quotes with no
+// escaping. Lets terminalStatusSQL and qualifyingParentSQL render their
+// constant once so the predicates built on them stay in lockstep.
+func sqlEnumList[T ~string](vs []T) string {
+	quoted := make([]string, len(vs))
+	for i, v := range vs {
+		quoted[i] = sqlEnum(v)
 	}
 	return strings.Join(quoted, ", ")
 }
@@ -28,7 +28,12 @@ func sqlEnum[T ~string](v T) string { return "'" + string(v) + "'" }
 
 // Precomputed so the `status NOT IN (...)` filters that exclude closed things
 // stay in lockstep with the terminalStatuses constant.
-var terminalStatusSQL = sqlStatusList(terminalStatuses)
+var terminalStatusSQL = sqlEnumList(terminalStatuses)
+
+// qualifyingParentSQL is the set of types a live task's child_of parent may
+// hold under the second type invariant: a plan (which verifies it) or another
+// task (whose own chain roots in a plan).
+var qualifyingParentSQL = sqlEnumList([]Type{TypePlan, TypeTask})
 
 // ReadyCandidate is a thing that is eligible to be picked up right now,
 // annotated with `unblocks`: how many not-done things have an incoming
@@ -52,18 +57,24 @@ type ListReadyParams struct {
 // pickable right now.
 //
 // A thing is returned iff its own `frontier` field is `ready` — i.e. it is
-// actionable (live, with ≥1 live goal), has every declared goal reviewed
-// (none unapproved or stale — a reviewer must stamp a plan's goals
-// approved before it reaches the frontier), and is held open by nothing:
+// actionable (live, and typed task or plan — an observation is not work and
+// never appears), has every declared goal of its own reviewed (none unapproved
+// or stale — a reviewer must stamp a plan's goals approved before it reaches
+// the frontier; a plan with no goals at all is blocked, not ready), and is held
+// open by nothing:
 //   - no not-done `blocks` predecessor (transitive), and no not-done `blocks`
 //     predecessor on a live `child_of` ancestor — a blocked plan gates its
 //     whole subtree (ancestor_blockers, migration 037), AND
+//   - no live `child_of` ancestor plan whose goals are unapproved, stale, or
+//     absent — an unsettled plan gates its whole subtree, so approving a plan's
+//     goals is what releases its tasks (unapproved_ancestors, migration 040),
+//     AND
 //   - no open direct `child_of` child, of any kind — a parent with unfinished
 //     decomposition under it is not pickable, and it can't be landed either:
 //     the done gate (AnalyzeChildClosure) rejects it. Goalless children count
 //     too (migration 035), which is what keeps the two rules from disagreeing,
 //     AND
-//   - it is not reviewable (own goals all achieved & fresh — those are
+//   - it is not reviewable (a plan whose own goals are all achieved & fresh is
 //     awaiting a landing decision, not work to pick up), AND
 //   - no live claim (`things claim`) — someone is already working it. claimed
 //     is a signal (Thing.Claimed), not a frontier value, so ready.go excludes
@@ -210,12 +221,13 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	q := `
 		WITH RECURSIVE` + blockersCTE + scopeCTE + blockedCTE + `,
 		  -- Individually pickable things: the per-thing frontier value (the
-		  -- things_frontier view, migration 037) reads 'ready', held open by no
+		  -- things_frontier view, migration 040) reads 'ready', held open by no
 		  -- blocker, and held by no live claim. The view already encodes
-		  -- actionable + goals reviewed + not blocked-by-a-direct-edge + not
-		  -- gated by an ancestor's blocker (ancestor_blockers — so a blocked
-		  -- plan's subtree is out in both global and targeted mode) + no open
-		  -- direct child + not reviewable, so this only
+		  -- actionable-by-type + goals reviewed + not blocked-by-a-direct-edge +
+		  -- not gated by an ancestor's blocker (ancestor_blockers) or by an
+		  -- unapproved ancestor plan (unapproved_ancestors) — so a blocked or
+		  -- unsettled plan's subtree is out in both global and targeted mode —
+		  -- + no open direct child + not reviewable, so this only
 		  -- adds ready.go's own membership layer: exclude anything blocked_things
 		  -- holds, and exclude anything with a live claim. blocked_things is the
 		  -- transitive blocks walk in global mode and the closure-local check in
@@ -234,8 +246,8 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		      AND NOT EXISTS (SELECT 1 FROM claims_live cl WHERE cl.thing_id = tf.id)` + projectPred + `
 		  ),
 		  -- ready_things IS the candidate set: every member is individually
-		  -- pickable (actionable, goals approved, no open blocker, no open child, not
-		  -- a done container). No ancestor roll-up — a parent with an open committed
+		  -- pickable (a live task or plan, goals approved, no open blocker, no open
+		  -- child, not a done container). No ancestor roll-up — a parent with an open
 		  -- child reads frontier 'blocked' in things_frontier, so it fails the
 		  -- frontier='ready' test above and the actionable frontier (the leaves)
 		  -- surfaces directly. A parent becomes pickable only once its children

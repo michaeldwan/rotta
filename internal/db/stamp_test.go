@@ -137,7 +137,7 @@ func TestStampWriteOrderPreservesLastVerdictInOneTransaction(t *testing.T) {
 	_, conn := connForTest(t)
 	thing, err := CreateThing(conn, CreateParams{
 		Title:  "stamp order",
-		Status: StatusObserved,
+		Status: StatusOpen,
 		Goals:  []GoalDeclaration{{Outcome: "o", Verification: "v"}},
 	})
 	require.NoError(t, err)
@@ -270,7 +270,7 @@ func TestUpdateThingRollsBackStatusWhenBlankHalfStampRejected(t *testing.T) {
 
 	got, err := GetThing(conn, thing.ID)
 	require.NoError(t, err)
-	assert.Equal(t, StatusObserved, got.Status, "the status change must not land alongside the refused stamp")
+	assert.Equal(t, StatusOpen, got.Status, "the status change must not land alongside the refused stamp")
 	assert.Equal(t, "declared", got.Goals[0].State, "the stamp must not have landed either")
 }
 
@@ -286,9 +286,13 @@ func TestReconcileGoalsPureStampRejectsBlankHalf(t *testing.T) {
 	goal, err := CreateGoal(conn, thing.ID, CreateGoalParams{Outcome: "value delivered", Verification: ""})
 	require.NoError(t, err)
 
-	err = ReconcileGoals(conn, thing.ID, []GoalDeclaration{
-		{ID: new(goal.ID), Stamp: &StampInput{Verdict: string(VerdictApproved)}},
-	}, 1000, "reviewer")
+	// ReconcileGoals runs in the caller's transaction (it registers the goals
+	// type invariant there), so drive it inside one the way UpdateThing does.
+	err = WithTx(conn, func() error {
+		return ReconcileGoals(conn, thing.ID, []GoalDeclaration{
+			{ID: new(goal.ID), Stamp: &StampInput{Verdict: string(VerdictApproved)}},
+		}, 1000, "reviewer")
+	})
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve, "a pure-stamp merge entry must not approve a one-sided goal")
 	assert.Contains(t, ve.Message, "blank verification")

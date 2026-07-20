@@ -406,12 +406,15 @@ func statusForCode(code string) int {
 		return http.StatusNotFound
 	case "validation", "invalid_json", "ambiguous_prefix", "empty_update":
 		return http.StatusBadRequest
-	case "conflict", "open_descendants", "unachieved_goals":
+	case "conflict", "open_descendants", "unachieved_goals", "task_parent_required", "goals_require_plan":
 		// conflict: the status compare-and-swap missed — the row moved since the
 		// client read it. open_descendants: a terminal close was refused because the
 		// target still has open child_of descendants. unachieved_goals: a close was
 		// refused because the target has no goal, or not every goal is achieved and
-		// fresh. All three are "the current state conflicts with your request", the
+		// fresh. task_parent_required / goals_require_plan: a type invariant would
+		// not hold once the write landed — the dashboard reaches the first by
+		// canceling a plan whose task child is held by a second, non-qualifying
+		// parent. All are "the current state conflicts with your request", the
 		// human-facing 409 signal.
 		return http.StatusConflict
 	case "too_large":

@@ -14,9 +14,10 @@ const migration031 = "031_collapse_status_to_disposition.sql"
 
 // TestMigration031CollapsesStatusToDisposition seeds a pre-031 store carrying
 // every retired shape — a planned row with an approved goal, a submitted row
-// with an achieved goal, and terminal rows — then applies 031 and asserts:
+// with an achieved goal, and terminal rows — then applies 031 (plus every
+// migration after it, including 038's observed->open rename) and asserts:
 //
-//   - planned and submitted both map to observed, never done (mapping to done
+//   - planned and submitted both map to open, never done (mapping to done
 //     would fabricate a terminal confirmation nobody gave);
 //   - every goal and stamp survives verbatim;
 //   - the recreated things_frontier re-derives each row's place from its goals:
@@ -58,10 +59,11 @@ func TestMigration031CollapsesStatusToDisposition(t *testing.T) {
 	require.NoError(t, err)
 	defer d.Put(conn)
 
-	// planned and submitted collapse to observed; terminal rows are untouched.
-	assert.Equal(t, "observed", migratedStatus(t, conn, "t031planned"), "planned maps to observed")
-	assert.Equal(t, "observed", migratedStatus(t, conn, "t031submitted"), "submitted maps to observed, never done")
-	assert.Equal(t, "observed", migratedStatus(t, conn, "t031observed"))
+	// planned and submitted collapse to observed (031), then rename to open (038);
+	// terminal rows are untouched.
+	assert.Equal(t, "open", migratedStatus(t, conn, "t031planned"), "planned maps to observed, then open")
+	assert.Equal(t, "open", migratedStatus(t, conn, "t031submitted"), "submitted maps to observed, then open, never done")
+	assert.Equal(t, "open", migratedStatus(t, conn, "t031observed"))
 	assert.Equal(t, "done", migratedStatus(t, conn, "t031done"))
 	assert.Equal(t, "canceled", migratedStatus(t, conn, "t031canceled"))
 
@@ -89,7 +91,7 @@ func TestMigration031CollapsesStatusToDisposition(t *testing.T) {
 	assert.Equal(t, FrontierReviewable, submitted.Frontier, "achieved+fresh goal re-derives reviewable")
 	goalless, err := GetThing(conn, "t031observed")
 	require.NoError(t, err)
-	assert.Equal(t, Frontier("observed"), goalless.Frontier, "goalless observed just mirrors")
+	assert.Equal(t, Frontier("open"), goalless.Frontier, "goalless open just mirrors")
 
 	assert.Equal(t, TargetSchemaVersion(), int(scanInt(t, conn, "PRAGMA user_version")))
 }

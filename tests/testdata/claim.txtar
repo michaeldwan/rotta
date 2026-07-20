@@ -7,7 +7,7 @@ env AI_AGENT=
 env CLAUDECODE=
 
 # A leaf with an approved goal reads frontier=ready and is pickable.
-things-id LEAF new --body '{"title":"a leaf","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id LEAF new --body '{"title":"a leaf","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GL show $LEAF --fields goals
 things update $LEAF --body '{"goals":[{"id":"'$GL'","stamp":{"verdict":"approved"}}]}'
 things show $LEAF
@@ -27,7 +27,7 @@ things ready
 ! stdout '"'$LEAF'"'
 
 # list renders the claimed signal too, not just show.
-things list --filter '{"status":["observed"]}'
+things list --filter '{"status":["open"]}'
 stdout '"id":"'$LEAF'".*"claimed":true'
 
 # Release (prefix resolution shares GetThingByPrefix with show/tree; a full id
@@ -83,7 +83,7 @@ stdout 'terminal thing cannot be claimed'
 
 # Reopened, it is claimable again from a session that never held it — the close
 # left no dead lease behind.
-things update $LEAF --body '{"status":"observed","message":"reopened"}'
+things update $LEAF --body '{"status":"open","message":"reopened"}'
 env THINGS_SESSION=holder-c
 things claim $LEAF
 stdout '"thing_id":"'$LEAF'"'
@@ -91,7 +91,7 @@ stdout '"thing_id":"'$LEAF'"'
 # JSONL alignment: one output line per target, in argument order — the rejected
 # claim streams as an error object carrying its input, the claim beside it still
 # lands, and the process exits non-zero.
-things-id OTHER new --body '{"title":"another leaf","status":"observed"}'
+things-id OTHER new --body '{"title":"another leaf","status":"open"}'
 env THINGS_SESSION=holder-d
 ! things claim $LEAF $OTHER
 stdout '(?s)"code":"claim_held".*"input":"'$LEAF'"\}\n\{"thing_id":"'$OTHER'"'

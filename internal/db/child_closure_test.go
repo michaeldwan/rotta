@@ -15,7 +15,7 @@ import (
 func insertClosureThing(t *testing.T, conn *sqlite.Conn, id string, status Status, createdAt int64) {
 	t.Helper()
 	require.NoError(t, Exec(conn,
-		"INSERT INTO things (id, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+		"INSERT INTO things (id, title, status, type, created_at, updated_at) VALUES (?, ?, ?, 'observation', ?, ?)",
 		id, "title "+id, string(status), createdAt, createdAt,
 	))
 }
@@ -33,11 +33,11 @@ func ids(ds []ClosureDescendant) []string {
 func TestAnalyzeChildClosureNestedTree(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertClosureThing(t, conn, "root", StatusObserved, 100)
-	insertClosureThing(t, conn, "a", StatusObserved, 200)
-	insertClosureThing(t, conn, "b", StatusObserved, 300)
-	insertClosureThing(t, conn, "a1", StatusObserved, 400)
-	insertClosureThing(t, conn, "a2", StatusObserved, 500)
+	insertClosureThing(t, conn, "root", StatusOpen, 100)
+	insertClosureThing(t, conn, "a", StatusOpen, 200)
+	insertClosureThing(t, conn, "b", StatusOpen, 300)
+	insertClosureThing(t, conn, "a1", StatusOpen, 400)
+	insertClosureThing(t, conn, "a2", StatusOpen, 500)
 	link(t, conn, "a", "root", EdgeTypeChildOf)
 	link(t, conn, "b", "root", EdgeTypeChildOf)
 	link(t, conn, "a1", "a", EdgeTypeChildOf)
@@ -63,8 +63,8 @@ func TestAnalyzeChildClosureNestedTree(t *testing.T) {
 func TestAnalyzeChildClosureTerminalNotOpen(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertClosureThing(t, conn, "root", StatusObserved, 100)
-	insertClosureThing(t, conn, "open", StatusObserved, 200)
+	insertClosureThing(t, conn, "root", StatusOpen, 100)
+	insertClosureThing(t, conn, "open", StatusOpen, 200)
 	insertClosureThing(t, conn, "closed", StatusDone, 300)
 	insertClosureThing(t, conn, "canceled", StatusCanceled, 400)
 	link(t, conn, "open", "root", EdgeTypeChildOf)
@@ -86,11 +86,11 @@ func TestAnalyzeChildClosureTerminalNotOpen(t *testing.T) {
 func TestAnalyzeChildClosurePreservedBoundary(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertClosureThing(t, conn, "root", StatusObserved, 100)
-	insertClosureThing(t, conn, "outside", StatusObserved, 110)
-	insertClosureThing(t, conn, "shared", StatusObserved, 200)
-	insertClosureThing(t, conn, "under-shared", StatusObserved, 300)
-	insertClosureThing(t, conn, "plain", StatusObserved, 400)
+	insertClosureThing(t, conn, "root", StatusOpen, 100)
+	insertClosureThing(t, conn, "outside", StatusOpen, 110)
+	insertClosureThing(t, conn, "shared", StatusOpen, 200)
+	insertClosureThing(t, conn, "under-shared", StatusOpen, 300)
+	insertClosureThing(t, conn, "plain", StatusOpen, 400)
 	// shared has two live parents: root (inside) and outside (outside the subtree).
 	link(t, conn, "shared", "root", EdgeTypeChildOf)
 	link(t, conn, "shared", "outside", EdgeTypeChildOf)
@@ -115,10 +115,10 @@ func TestAnalyzeChildClosurePreservedBoundary(t *testing.T) {
 func TestAnalyzeChildClosureIgnoresTombstones(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertClosureThing(t, conn, "root", StatusObserved, 100)
-	insertClosureThing(t, conn, "live", StatusObserved, 200)
-	insertClosureThing(t, conn, "gone-thing", StatusObserved, 300)
-	insertClosureThing(t, conn, "severed", StatusObserved, 400)
+	insertClosureThing(t, conn, "root", StatusOpen, 100)
+	insertClosureThing(t, conn, "live", StatusOpen, 200)
+	insertClosureThing(t, conn, "gone-thing", StatusOpen, 300)
+	insertClosureThing(t, conn, "severed", StatusOpen, 400)
 	link(t, conn, "live", "root", EdgeTypeChildOf)
 	link(t, conn, "gone-thing", "root", EdgeTypeChildOf)
 	link(t, conn, "severed", "root", EdgeTypeChildOf)
@@ -141,7 +141,7 @@ func TestAnalyzeChildClosureIgnoresTombstones(t *testing.T) {
 func TestAnalyzeChildClosureNoDescendants(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertClosureThing(t, conn, "root", StatusObserved, 100)
+	insertClosureThing(t, conn, "root", StatusOpen, 100)
 
 	got, err := AnalyzeChildClosure(conn, "root")
 	require.NoError(t, err)
@@ -156,10 +156,10 @@ func TestAnalyzeChildClosureNoDescendants(t *testing.T) {
 func TestAnalyzeChildClosureDiamond(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertClosureThing(t, conn, "root", StatusObserved, 100)
-	insertClosureThing(t, conn, "a", StatusObserved, 200)
-	insertClosureThing(t, conn, "b", StatusObserved, 300)
-	insertClosureThing(t, conn, "c", StatusObserved, 400)
+	insertClosureThing(t, conn, "root", StatusOpen, 100)
+	insertClosureThing(t, conn, "a", StatusOpen, 200)
+	insertClosureThing(t, conn, "b", StatusOpen, 300)
+	insertClosureThing(t, conn, "c", StatusOpen, 400)
 	link(t, conn, "a", "root", EdgeTypeChildOf)
 	link(t, conn, "b", "root", EdgeTypeChildOf)
 	link(t, conn, "c", "a", EdgeTypeChildOf)
@@ -180,9 +180,9 @@ func TestAnalyzeChildClosureDiamond(t *testing.T) {
 func TestAnalyzeChildClosureFixpointMultiPass(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertClosureThing(t, conn, "root", StatusObserved, 100)
-	insertClosureThing(t, conn, "g", StatusObserved, 200)
-	insertClosureThing(t, conn, "mid", StatusObserved, 300)
+	insertClosureThing(t, conn, "root", StatusOpen, 100)
+	insertClosureThing(t, conn, "g", StatusOpen, 200)
+	insertClosureThing(t, conn, "mid", StatusOpen, 300)
 	link(t, conn, "mid", "root", EdgeTypeChildOf)
 	link(t, conn, "g", "mid", EdgeTypeChildOf)
 
@@ -198,8 +198,8 @@ func TestAnalyzeChildClosureFixpointMultiPass(t *testing.T) {
 func TestAnalyzeChildClosureCarriesRowData(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertClosureThing(t, conn, "root", StatusObserved, 100)
-	insertClosureThing(t, conn, "child", StatusObserved, 200)
+	insertClosureThing(t, conn, "root", StatusOpen, 100)
+	insertClosureThing(t, conn, "child", StatusOpen, 200)
 	link(t, conn, "child", "root", EdgeTypeChildOf)
 
 	got, err := AnalyzeChildClosure(conn, "root")
@@ -208,5 +208,5 @@ func TestAnalyzeChildClosureCarriesRowData(t *testing.T) {
 	d := got.EligibleDescendants[0]
 	assert.Equal(t, "child", d.ID)
 	assert.Equal(t, "title child", d.Title)
-	assert.Equal(t, StatusObserved, d.Status)
+	assert.Equal(t, StatusOpen, d.Status)
 }

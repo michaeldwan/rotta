@@ -47,7 +47,7 @@ type Styles struct {
 	HelpOverlay    lipgloss.Style
 	HelpGroupTitle lipgloss.Style
 
-	// Status icon colors keyed by status string ("observed", "done",
+	// Status icon colors keyed by status string ("open", "done",
 	// "canceled") and by derived frontier value. Use Status(s) to look up
 	// safely.
 	statusByName map[string]lipgloss.Style
@@ -109,7 +109,7 @@ func DefaultStyles() Styles {
 
 		statusByName: map[string]lipgloss.Style{
 			// Raw statuses (also the frontier mirrors).
-			string(db.StatusObserved): lipgloss.NewStyle().Faint(true),                     // dim — captured, no commitment
+			string(db.StatusOpen):     lipgloss.NewStyle().Faint(true),                     // dim — captured, no commitment
 			string(db.StatusDone):     lipgloss.NewStyle().Foreground(lipgloss.Color("8")), // dim green
 			string(db.StatusCanceled): lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Faint(true),
 			// Derived frontier values. claimed is not among them — it's a

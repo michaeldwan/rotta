@@ -4,10 +4,10 @@ env CLAUDECODE=
 
 # Build a thing with body, properties, and an edge so projection has something
 # to chew on.
-things-id A new --body '{"title":"alpha","body":"some body","priority":1,"properties":{"area":"spine","rank":1000},"status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id A new --body '{"title":"alpha","body":"some body","priority":1,"properties":{"area":"spine","rank":1000},"status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GA show $A --fields goals
 things update $A --body '{"goals":[{"id":"'$GA'","stamp":{"verdict":"approved"}}]}'
-things-id B new --body '{"title":"bravo","body":"bravo body","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id B new --body '{"title":"bravo","body":"bravo body","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GB show $B --fields goals
 things update $B --body '{"goals":[{"id":"'$GB'","stamp":{"verdict":"approved"}}]}'
 # A relates_to B. relates_to does not affect ready candidacy, so both
@@ -15,16 +15,16 @@ things update $B --body '{"goals":[{"id":"'$GB'","stamp":{"verdict":"approved"}}
 # an outgoing relates_to edge to bravo.
 things link $A $B --body '{"type":"relates_to"}'
 
-# Default list output is the working view: id, title, status, frontier,
-# subtype, priority (+ updated_identity). No body, no edges, no timestamps, and
-# no type or properties columns.
+# Default list output is the working view: id, title, status, frontier, type,
+# subtype, priority (+ updated_identity). No body, no edges, no timestamps, no
+# properties columns.
 things list
 stdout '"id":"'
 stdout '"title":"alpha"'
-stdout '"status":"observed"'
+stdout '"status":"open"'
 stdout '"frontier"'
 stdout '"priority":1'
-! stdout '"type"'
+stdout '"type":"plan"'
 ! stdout '"properties"'
 ! stdout '"body":"some body"'
 ! stdout '"created_at"'
@@ -71,21 +71,21 @@ stderr 'unknown field: compact'
 
 # slim is the smallest confirmation shape: id,title,status.
 things list --fields slim
-stdout '^\{"id":"[^"]+","title":"alpha","status":"observed"\}$'
+stdout '^\{"id":"[^"]+","title":"alpha","status":"open"\}$'
 
 # Edges are addressable via dotted prefix on commands that load them.
 # (list intentionally leaves edges nil — see ListThings — so requesting
 # edges via list yields nothing; ready and show populate edges.)
 things ready --fields id,title,edges.outgoing
-stdout '"edges":\{"outgoing":\{"relates_to":\[\{"id":"[^"]+","title":"bravo","status":"observed","updated_at":"[^"]+","updated_by":"test-actor"\}\]\}\}'
+stdout '"edges":\{"outgoing":\{"relates_to":\[\{"id":"[^"]+","title":"bravo","status":"open","updated_at":"[^"]+","updated_by":"test-actor"\}\]\}\}'
 
 # ready shares the same selector machinery and supports the synthetic
 # `unblocks` field as a default and an explicit selection. Its default is the
-# working view + unblocks: frontier present, type/properties absent.
+# working view + unblocks: frontier and type present, properties absent.
 things ready
 stdout '"unblocks":0'
 stdout '"frontier"'
-! stdout '"type"'
+stdout '"type":"plan"'
 ! stdout '"properties"'
 
 things ready --fields id,title,unblocks
@@ -95,7 +95,7 @@ stdout '"unblocks":0'
 # Default key order puts id and title first (not alphabetical), so the wire
 # format is scannable.
 things ready --fields id,title,status,unblocks
-stdout '^\{"id":"[^"]+","title":"[^"]+","status":"observed","unblocks":0\}$'
+stdout '^\{"id":"[^"]+","title":"[^"]+","status":"open","unblocks":0\}$'
 
 # compact is retired on ready too: it fails as an unknown field.
 ! things ready --fields compact
@@ -104,15 +104,15 @@ stderr 'unknown field: compact'
 # ready's slim is the same minimal id,title,status row as every other
 # thing-emitting command.
 things ready --fields slim
-stdout '^\{"id":"[^"]+","title":"alpha","status":"observed"\}$'
+stdout '^\{"id":"[^"]+","title":"alpha","status":"open"\}$'
 ! stdout '"unblocks"'
 
-# tree's default is the working view: frontier present, type/properties
+# tree's default is the working view: frontier and type present, properties
 # absent (the children subtree is always rendered).
 things tree $A
 stdout '"frontier"'
 stdout '"children":\['
-! stdout '"type"'
+stdout '"type":"plan"'
 ! stdout '"properties"'
 
 # tree's children subtree is structural and always rendered. --fields narrows
@@ -149,7 +149,7 @@ stderr 'unknown field: compact'
 
 # slim is the smallest confirmation shape: id,title,status.
 things show $A --fields slim
-stdout '^\{"id":"[^"]+","title":"alpha","status":"observed"\}$'
+stdout '^\{"id":"[^"]+","title":"alpha","status":"open"\}$'
 
 # An unknown --fields name on show gets the same properties.<key> hint as list.
 ! things show $A --fields bogus

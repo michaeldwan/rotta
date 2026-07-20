@@ -15,12 +15,12 @@ things delete $PLAN
 stdout '"id":"'$PLAN'"'
 stdout '"title":"plan: ship it"'
 # frontier still rides the working view, derived from the still-live
-# edges before they're tombstoned. $PLAN is observed (not actionable), so it
+# edges before they're tombstoned. $PLAN is open (not actionable), so it
 # mirrors the status.
-stdout '"frontier":"observed"'
+stdout '"frontier":"open"'
 # the cascaded child rides the result line as an effect carrying a slim ref
 # (id/title/status).
-stdout '"effects":\[\{"record":\{"id":"'$CHILD'","title":"a leaf","status":"observed"\},"relation":"cascaded_descendant"\}\]'
+stdout '"effects":\[\{"record":\{"id":"'$CHILD'","title":"a leaf","status":"open"\},"relation":"cascaded_descendant"\}\]'
 
 # --- both the parent and its cascaded child are gone: the live-only resolver
 # hides them, so `things show` emits a per-line not-found envelope ---
@@ -34,7 +34,7 @@ stdout 'not found'
 # pre-deletion snapshot. This guards the ordering — edges must be read before
 # the tombstone, since things_live drops the row's edges once it's deleted. ---
 things-id BLOCKER new --body '{"title":"the blocker"}'
-things-id BLOCKED new --body '{"title":"blocked leaf","status":"observed","goals":[{"outcome":"ships","verification":"verified"}]}'
+things-id BLOCKED new --body '{"title":"blocked leaf","status":"open","goals":[{"outcome":"ships","verification":"verified"}]}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
 things delete $BLOCKED
 stdout '"frontier":"blocked"'
@@ -45,7 +45,7 @@ stdout '"frontier":"blocked"'
 # a leaf blocked ONLY by an unapproved goal (no open blocker or child)
 # still reads `blocked` on the pre-deletion snapshot, not `ready`. This guards
 # goals being loaded before frontier is derived, the same way edges are. ---
-things-id GOALBLOCKED new --body '{"title":"goal-blocked leaf","status":"observed","goals":[{"outcome":"ships","verification":"verified"}]}'
+things-id GOALBLOCKED new --body '{"title":"goal-blocked leaf","status":"open","goals":[{"outcome":"ships","verification":"verified"}]}'
 things delete $GOALBLOCKED
 stdout '"frontier":"blocked"'
 
@@ -103,7 +103,7 @@ things-id FDP new --body '{"title":"fd-parent"}'
 things-id FDC new --body '{"title":"fd-child"}'
 things link $FDC $FDP --body '{"type":"child_of"}'
 things delete $FDP --fields id,effects
-stdout '"id":"'$FDP'","effects":\[\{"record":\{"id":"'$FDC'","title":"fd-child","status":"observed"\},"relation":"cascaded_descendant"\}\]'
+stdout '"id":"'$FDP'","effects":\[\{"record":\{"id":"'$FDC'","title":"fd-child","status":"open"\},"relation":"cascaded_descendant"\}\]'
 
 # unknown field errors command-level, before the delete (the thing survives).
 things-id KEEP new --body '{"title":"survivor"}'

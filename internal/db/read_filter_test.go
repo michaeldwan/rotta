@@ -48,8 +48,8 @@ func TestGetThingByPrefixSkipsTombstoned(t *testing.T) {
 	// by creation time, so the shared prefix is constructed explicitly here.
 	const aID = "abcdef0000000000"
 	const bID = "abcdef1111111111"
-	insertThing(t, conn, aID, "a", "observed")
-	insertThing(t, conn, bID, "b", "observed")
+	insertThing(t, conn, aID, "a", "open")
+	insertThing(t, conn, bID, "b", "open")
 
 	// Before delete the shared prefix is ambiguous.
 	const prefix = "abcdef"
@@ -72,7 +72,7 @@ func TestListThingsExcludesTombstoned(t *testing.T) {
 	_, _, err := DeleteThing(conn, drop.ID)
 	require.NoError(t, err)
 
-	got, err := ListThings(conn, ListParams{Status: []Status{"observed"}})
+	got, err := ListThings(conn, ListParams{Status: []Status{"open"}})
 	require.NoError(t, err)
 	assert.Contains(t, thingTitles(got), "keep")
 	assert.NotContains(t, thingTitles(got), "drop")
@@ -84,7 +84,7 @@ func TestListThingsPropertyFilterExcludesTombstonedValue(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, SetProperty(conn, thing.ID, "junk", json.RawMessage(`"here"`)))
 
-	filter := ListParams{Status: []Status{"observed"}, Properties: map[string][]string{"junk": {`"here"`}}}
+	filter := ListParams{Status: []Status{"open"}, Properties: map[string][]string{"junk": {`"here"`}}}
 
 	// Sanity: the filter matches while the value is live.
 	got, err := ListThings(conn, filter)
@@ -242,8 +242,8 @@ func TestListThingsFrontierFilterMatchesReadySet(t *testing.T) {
 	assert.NotContains(t, thingIDs(got), blocked.ID)
 }
 
-// TestListThingsStatusFilterSelectsAuthoredLifecycle asserts `status=[observed]`
-// still returns every authored-observed row regardless of derived frontier
+// TestListThingsStatusFilterSelectsAuthoredLifecycle asserts `status=[open]`
+// still returns every authored-open row regardless of derived frontier
 // (leaf r1qqhz7c31dnyash, condition 2): a blocked one derives to blocked but
 // stays included because status filtering is authored-lifecycle-only.
 func TestListThingsStatusFilterSelectsAuthoredLifecycle(t *testing.T) {
@@ -254,11 +254,11 @@ func TestListThingsStatusFilterSelectsAuthoredLifecycle(t *testing.T) {
 	_, err := CreateEdge(conn, blocker.ID, blocked.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 
-	got, err := ListThings(conn, ListParams{Status: []Status{"observed"}})
+	got, err := ListThings(conn, ListParams{Status: []Status{"open"}})
 	require.NoError(t, err)
 	ids := thingIDs(got)
 	assert.Contains(t, ids, ready.ID)
-	assert.Contains(t, ids, blocked.ID, "authored-observed row included even though its frontier derives to blocked")
+	assert.Contains(t, ids, blocked.ID, "authored-open row included even though its frontier derives to blocked")
 	assert.Contains(t, ids, blocker.ID)
 }
 
@@ -314,25 +314,25 @@ func TestListThingsEmptyFrontierIsNoOp(t *testing.T) {
 
 // TestListThingsFrontierNarrowsNonDefaultStatus asserts frontier post-filters
 // within an explicit (non-default) Status prefilter too, not just the
-// default live set: Status=[observed] with Frontier=[ready] must exclude an
-// observed thing (observed has no outcome, so it never derives to ready) even
-// though observed rows pass the Status prefilter.
+// default live set: Status=[open] with Frontier=[ready] must exclude an
+// open thing (open has no outcome, so it never derives to ready) even
+// though open rows pass the Status prefilter.
 func TestListThingsFrontierNarrowsNonDefaultStatus(t *testing.T) {
 	_, conn := connForTest(t)
-	observed, err := CreateThing(conn, CreateParams{Title: "just captured"})
+	open, err := CreateThing(conn, CreateParams{Title: "just captured"})
 	require.NoError(t, err)
-	require.Equal(t, Status("observed"), observed.Status)
+	require.Equal(t, Status("open"), open.Status)
 
-	got, err := ListThings(conn, ListParams{Status: []Status{"observed"}, Frontier: []Frontier{FrontierReady}})
+	got, err := ListThings(conn, ListParams{Status: []Status{"open"}, Frontier: []Frontier{FrontierReady}})
 	require.NoError(t, err)
-	assert.Empty(t, got, "an observed thing never derives to ready, so the frontier filter narrows it out")
+	assert.Empty(t, got, "an open thing never derives to ready, so the frontier filter narrows it out")
 
 	// The same Status prefilter with no Frontier filter still returns it —
 	// proving the exclusion above comes from the frontier post-filter, not
 	// the Status prefilter itself.
-	got, err = ListThings(conn, ListParams{Status: []Status{"observed"}})
+	got, err = ListThings(conn, ListParams{Status: []Status{"open"}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{observed.ID}, thingIDs(got))
+	assert.Equal(t, []string{open.ID}, thingIDs(got))
 }
 
 // thingIDs projects a thing slice to its ids, for set-style assertions.

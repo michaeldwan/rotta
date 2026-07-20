@@ -135,15 +135,15 @@ func TestSubtreeDepthCapPrunesChildren(t *testing.T) {
 func TestForestDerivesFrontier(t *testing.T) {
 	conn := testConn(t)
 
-	// An observed thing has no goal and no addressers, so its frontier mirrors
+	// An open thing has no goal and no addressers, so its frontier mirrors
 	// its status. The forest folds this derivation onto every node's Thing.
-	mkThing(t, conn, db.CreateParams{Title: "lonely", Status: db.StatusObserved})
+	mkThing(t, conn, db.CreateParams{Title: "lonely", Status: db.StatusOpen})
 
 	forest, err := Forest(conn, nil)
 	require.NoError(t, err)
 	require.Len(t, forest, 1)
-	assert.Equal(t, db.Frontier("observed"), forest[0].Thing.Frontier,
-		"an observed root mirrors to frontier observed")
+	assert.Equal(t, db.Frontier("open"), forest[0].Thing.Frontier,
+		"an open root mirrors to frontier open")
 }
 
 func childTitles(node *ForestNode) []string {
@@ -158,36 +158,36 @@ func TestForestSortBuckets(t *testing.T) {
 	conn := testConn(t)
 
 	// Committed work (the ready bucket) sorts above everything else (here bare
-	// observed). Created in scrambled order so the bucket sort — not creation
+	// open). Created in scrambled order so the bucket sort — not creation
 	// order — is what orders them.
 	plan := mkThing(t, conn, db.CreateParams{Title: "plan"})
-	observed := mkThing(t, conn, db.CreateParams{Title: "observed", Status: db.StatusObserved})
+	open := mkThing(t, conn, db.CreateParams{Title: "open", Status: db.StatusOpen})
 	committed := mkCommitted(t, conn, db.CreateParams{Title: "committed"})
-	for _, c := range []db.Thing{observed, committed} {
+	for _, c := range []db.Thing{open, committed} {
 		childOf(t, conn, c.ID, plan.ID)
 	}
 
 	node, err := Subtree(conn, plan, 0)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"committed", "observed"}, childTitles(node),
+	assert.Equal(t, []string{"committed", "open"}, childTitles(node),
 		"committed (ready) > other, regardless of creation order")
 }
 
 func TestForestSortPlanFloatsByReadyDescendant(t *testing.T) {
 	conn := testConn(t)
 
-	// A plan whose own frontier is unremarkable (goalless observed) but which
-	// contains a deeply nested ready task must float above a standalone observed
+	// A plan whose own frontier is unremarkable (goalless open) but which
+	// contains a deeply nested ready task must float above a standalone open
 	// thing: subtree-max ranks the plan by its hottest descendant, and the
 	// subtree comes with it intact.
 	//   root
-	//   ├── plan (observed) → mid (observed) → task (ready: approved goal)
-	//   └── solo (observed)
+	//   ├── plan (open) → mid (open) → task (ready: approved goal)
+	//   └── solo (open)
 	root := mkThing(t, conn, db.CreateParams{Title: "root"})
-	plan := mkThing(t, conn, db.CreateParams{Title: "plan", Status: db.StatusObserved})
-	mid := mkThing(t, conn, db.CreateParams{Title: "mid", Status: db.StatusObserved})
+	plan := mkThing(t, conn, db.CreateParams{Title: "plan", Status: db.StatusOpen})
+	mid := mkThing(t, conn, db.CreateParams{Title: "mid", Status: db.StatusOpen})
 	task := mkCommitted(t, conn, db.CreateParams{Title: "task"})
-	solo := mkThing(t, conn, db.CreateParams{Title: "solo", Status: db.StatusObserved})
+	solo := mkThing(t, conn, db.CreateParams{Title: "solo", Status: db.StatusOpen})
 	childOf(t, conn, plan.ID, root.ID)
 	childOf(t, conn, mid.ID, plan.ID)
 	childOf(t, conn, task.ID, mid.ID)
@@ -196,7 +196,7 @@ func TestForestSortPlanFloatsByReadyDescendant(t *testing.T) {
 	node, err := Subtree(conn, root, 0)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"plan", "solo"}, childTitles(node),
-		"the plan floats above the standalone observed thing via its ready descendant")
+		"the plan floats above the standalone open thing via its ready descendant")
 	require.Len(t, node.Children[0].Children, 1, "the plan's subtree comes with it")
 	assert.Equal(t, "mid", node.Children[0].Children[0].Thing.Title)
 }
@@ -231,7 +231,7 @@ func TestActionabilityRank(t *testing.T) {
 		db.FrontierReady:               rankReady,
 		db.FrontierBlocked:             rankReady,
 		db.FrontierReviewable:          rankReady,
-		db.Frontier(db.StatusObserved): rankOther,
+		db.Frontier(db.StatusOpen):     rankOther,
 		db.Frontier(db.StatusDone):     rankOther,
 		db.Frontier(db.StatusCanceled): rankOther,
 	}
@@ -282,13 +282,13 @@ func TestForestSortsChildrenRecursively(t *testing.T) {
 	// every level of the tree, not just the root's immediate children. The
 	// blocked-child pins the ranking actionabilityRank documents: it is
 	// committed work with an open blocker, so its frontier reads `blocked`, yet
-	// it still ranks rankReady — above the goalless observed child (rankOther),
+	// it still ranks rankReady — above the goalless open child (rankOther),
 	// not down in the cold bucket.
 	root := mkThing(t, conn, db.CreateParams{Title: "root"})
 	nested := mkCommitted(t, conn, db.CreateParams{Title: "nested"})
 	childOf(t, conn, nested.ID, root.ID)
 
-	coldChild := mkThing(t, conn, db.CreateParams{Title: "cold-child", Status: db.StatusObserved})
+	coldChild := mkThing(t, conn, db.CreateParams{Title: "cold-child", Status: db.StatusOpen})
 	blockedChild := mkCommitted(t, conn, db.CreateParams{Title: "blocked-child"})
 	blocker := mkCommitted(t, conn, db.CreateParams{Title: "blocker"})
 
@@ -302,7 +302,7 @@ func TestForestSortsChildrenRecursively(t *testing.T) {
 	nestedChildren := node.Children[0].Children
 	require.Len(t, nestedChildren, 2)
 	assert.Equal(t, "blocked-child", nestedChildren[0].Thing.Title,
-		"a blocked (frontier) committed child ranks rankReady, above the observed child")
+		"a blocked (frontier) committed child ranks rankReady, above the open child")
 	assert.Equal(t, "cold-child", nestedChildren[1].Thing.Title)
 }
 

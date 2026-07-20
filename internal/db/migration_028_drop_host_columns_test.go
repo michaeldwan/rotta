@@ -80,7 +80,8 @@ func TestMigration028DropsHostWithoutChangingRows(t *testing.T) {
 	// it needs the full chain applied, the way migration022's test does for the
 	// same reason. This is a fresh Open, not a schemaThrough snapshot, since the
 	// snapshot-equality assertion above only holds one migration hop past the
-	// seed — status='planned' collapses to 'observed' once 031 runs too.
+	// seed — status='planned' collapses to 'observed' once 031 runs, then
+	// renames to 'open' once 038 runs.
 	full, err := Open(path)
 	require.NoError(t, err, "apply the rest of the migration chain")
 	defer full.Close()

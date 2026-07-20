@@ -48,17 +48,30 @@ option to add recovery tooling later.
 ### `things`
 
 ```
-id, title, body, status, created_at, updated_at,
+id, title, body, status, type, created_at, updated_at,
 created_by, updated_by, created_session, updated_session,
 subtype, priority, deleted_at, deleted_by
 ```
 
-The one work table. `status` is the authored disposition enum — exactly
-`{observed, done, canceled}` (`internal/db/validate.go`), with `observed` the one
-live value and the other two terminal. Progress is not stored here: it derives
-into `frontier` (below). There is
-no `type` column on things; every row is work, and behavior comes from status and
-edges. `subtype` is a free-form reading aid with zero system behavior.
+The one work table. `type` is the authored kind — exactly
+`{observation, task, plan}` (migration 039, validated in
+`internal/db/validate.go`). It encodes the two facts nothing can derive:
+whether planning has committed to this row, and whether the row carries its own
+verification contract. Observation = uncommitted; task = committed and
+delegated, verified by the plan containing it; plan = committed and
+self-verified, carrying goals. The tool never writes `type` on its own — the one
+exception is a creation-time default, where `new` with goals in the payload
+lands `plan` and a goalless `new` lands `observation`. Two invariants hold on
+every write, checked against the transaction's final state
+(`internal/db/type_invariants.go`): live goals require type `plan`, and a live
+task needs a live plan-or-task `child_of` parent.
+
+`status` is the authored disposition enum — exactly `{open, done, canceled}`
+(migration 038 renamed `observed` to `open`), with `open` the one live value and
+the other two terminal. It is pure lifecycle: it carries no type meaning, so a
+future value like `deferred` slots in without disturbing anything. Progress is
+not stored here either — it derives into `frontier` (below).
+`subtype` is a free-form reading aid with zero system behavior.
 `priority`
 is a signed-int column (`INTEGER NOT NULL DEFAULT 0`), validated to {-1, 0, 1}
 on write (1 = more important, 0 = normal, -1 = less); higher sorts first.
@@ -98,7 +111,8 @@ created_at, created_by, created_session, updated_at, updated_by,
 deleted_at
 ```
 
-A thing has one or more goals. Each goal is one row fusing an `outcome` (a
+A plan has one or more goals; observations and tasks carry none, and invariant 1
+refuses a write that would leave a goal on either. Each goal is one row fusing an `outcome` (a
 value-bearing fact) to its `verification` (how you confirm it) — 1:1, so
 sufficiency is structural: no outcome without a check, no orphan check. `position`
 is the stored order. Local edits remove a goal from its old slot, close that gap,
@@ -194,12 +208,15 @@ These are views (migration 024), not tables — there is no schema to declare,
 only the SQL that computes them. `things_frontier` computes one row per live
 thing: `frontier`, the same derived value the `Derivation` section below
 describes. `frontier_reasons` explains a `blocked`
-value by naming each contributing edge source, one row per `(thing_id, type,
-source_id)` — `open_blocker`, `ancestor_blocker`, `open_child`,
-`unplanned_child`, or `goal_unapproved`. The two child reasons split the same set
-by whether the open child has a goal: `open_child` when it does (decided, real
-work in flight — declared goals included), `unplanned_child` when it does not
-(nobody has decided what it is).
+value by naming what to go act on, one row per `(thing_id, type, source_id)` —
+`open_blocker`, `ancestor_blocker`, `ancestor_unapproved`, `open_child`,
+`unplanned_child`, `goal_unapproved`, or `no_goals`. The two child reasons split
+the same set by whether the open child has a goal: `open_child` when it does
+(decided, real work in flight — declared goals included), `unplanned_child` when
+it does not — every open observation, and, since the type model landed, every
+open task, which carries no goals by invariant. `no_goals` is the one reason
+whose `source_id` is the blocked thing itself, because the goalless plan is the
+row to go edit.
 
 The predicate matches `ready`'s rules (`internal/db/ready.go`'s doc comment
 spells them out in prose): a thing is `blocked` if it has a non-terminal
@@ -217,14 +234,28 @@ child rule is direct-only on purpose:
 `AnalyzeChildClosure` (the done gate) walks the recursive descendant closure and
 holds out preserved boundary descendants, while the view is a per-thing
 derivation over direct incoming edges — the same asymmetry `blocks` already has,
-where `ready.go` does the transitive walk. This applies only on the view's actionable branch — a non-terminal thing
-that has at least one live goal (migration 031 keyed this on goal existence,
-replacing the old `status = 'planned'` test): not blocked and every goal
-`achieved` and fresh reads `reviewable`; not blocked otherwise reads `ready`.
-Off that branch, everything passes its raw `status` through unchanged
-(`observed`, `done`, `canceled`) — the derivation never overwrites an authored
-status with a name of its own. Migration 036 removed the one branch that did:
-it sat above the pass-through, so it renamed deliberate cancels and hid them.
+where `ready.go` does the transitive walk.
+
+Migration 040 keyed all of this to `type`. The actionable branch is now
+`type IN ('task', 'plan')` — a live task or plan — where before it was "has at
+least one live goal" (migration 031, which had itself replaced a
+`status = 'planned'` test). That change is what makes a task pickable: a task
+carries no goals by invariant 1, so under the old test it read `open` forever.
+Two blocking arms came with it. A live `child_of` ancestor plan whose own goals
+are unapproved, stale, or absent gates its whole subtree
+(`ancestor_unapproved`), propagated by the `unapproved_ancestors` view — the
+second deliberate ancestor walk beside `ancestor_blockers`, same seed-then-
+descend shape, a different gating condition. And a plan with no live goals is
+`blocked` on `no_goals`: the legal mid-shaping state, not an error, but nothing
+can verify it, so nobody can pick it up. `reviewable` is a PLAN rollup only —
+"every own goal achieved and fresh" is vacuously true of a goalless row, so
+without the type test every unblocked task would read `reviewable` instead of
+`ready`; a task closes on the executor's judgment and has no review state to sit
+in. Off the actionable branch — every observation, and every terminal row —
+`status` passes through unchanged (`open`, `done`, `canceled`); the derivation
+never overwrites an authored status with a name of its own. Migration 036
+removed the one branch that did: it sat above the pass-through, so it renamed
+deliberate cancels and hid them.
 
 Before this view, that same predicate was encoded three times: `deriveFrontier`
 (Go, one thing at a time from loaded edges), `attachFrontierBulk` (Go, bulk SQL
@@ -306,7 +337,7 @@ via `things comment`; `deleted_at` is the retraction tombstone.
 
 Comments also carry status-transition narration. When an `update` changes status,
 the close `message` (and any narration) lands as a comment tagged with the
-`from_status`/`to_status` of that transition (e.g. `observed→done`); both are NULL
+`from_status`/`to_status` of that transition (e.g. `open→done`); both are NULL
 for a freestanding `things comment`. This is the only narration surface — there is
 no separate audit table — so the transition history reads inline from `things
 show` alongside ordinary comments.
@@ -395,8 +426,9 @@ TUI lost its old `db.FrontierClaimed` styling and the web `--status-claimed`
 token went dead, and the gap was caught by a code review, not by anyone using the
 tool. Tier 3's deferred disposition and stale signal inherit the rule.
 
-**Context inheritance** is the core primitive. A "plan" is not a type — it is any
-work with `child_of` children. An agent on a leaf sees every ancestor's body and
+**Context inheritance** is the core primitive, and it is indifferent to `type`:
+every `child_of` ancestor's context reaches a descendant, whatever the ancestor
+is typed. An agent on a leaf sees every ancestor's body and
 comments without restatement, resolved by a recursive `child_of` walk
 (`internal/db/inherit.go`, `ancestorsCTE`) — `show` surfaces a thing's own
 comments under `comments[]` and ancestors' under `inherited_context`. The walk
@@ -406,12 +438,19 @@ follows `thing_id` and `child_of` only, never a comment edge.
 message, including direct terminal creates, which forces a reason onto every
 close. That is the only gate the schema enforces on status (`CreatePathGates`);
 the parent-closure check below is a storage-level guard on the same transition.
-Declaring a goal is not gated —
-migration 031 turned the old declaration gate (a row could not rest in
-`planned`/`submitted` without a goal) into the frontier derivation above, so
-undeclared work stays out of `ready` because it never derives `ready`, not
-because a write is refused. A transition to `done` requires at least one goal and
-rejects the write unless every goal is achieved and fresh (`unachieved_goals`). A goal
+A plan with no goals yet is not gated — it goes quiet
+through the frontier instead (`blocked`, reason `no_goals`), so an unshaped plan
+stays out of `ready` because it never derives `ready`, not because a write is
+refused. That is the same trade migration 031 made when it retired the old
+declaration gate (a row could not rest in `planned`/`submitted` without a goal),
+and migration 040 kept when it moved the derivation onto `type`.
+
+The `done` goal gate is type-conditional (`internal/db/thing.go`). A PLAN's
+transition to `done` requires at least one goal and rejects the write unless
+every goal is achieved and fresh (`unachieved_goals`) — a plan is the type that
+declares what finishing meant. An OBSERVATION or a TASK carries no goals at all,
+so neither has goal state to check: both close `done` on the message alone, on
+the closer's judgment. `canceled` is the universal exit for every type. A goal
 reaching `achieved` is itself gated by fresh-eyes review (a stamp, not a self-report) —
 see `stamps` above and WORKFLOW.md. Closing a parent also accounts for open
 `child_of` descendants before mutating: an update to `done` fails while any descendant

@@ -1,0 +1,126 @@
+# The two type invariants at the CLI surface: live goals require type "plan",
+# and a live task needs a live plan-or-task child_of parent. Both are checked
+# against the final state of the write, so a compound one-call flow lands even
+# when neither half of it would stand alone. The validation shapes are covered
+# in Go tests (internal/db/type_invariants_test.go); this pins the command
+# surface — exit codes, error codes, and the guidance each message carries.
+
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+things-id OBS new --body '{"title":"the tree view drops grandchildren"}'
+
+# --- invariant 1: live goals require type "plan" ---
+# Landing goals on an observation is refused, naming the authored fix. The tool
+# never promotes the row on its own.
+! things update $OBS --body '{"goals":[{"outcome":"absorbed","verification":"checked"}]}'
+stdout '"code":"goals_require_plan"'
+stdout 'goals require type'
+stdout 'set type in the same payload'
+
+# Nothing was written.
+things show $OBS --fields id,type,goals
+stdout '"type":"observation"'
+! stdout 'absorbed'
+
+# Naming the type in the same payload is the fix, and the promotion is in place.
+things update $OBS --body '{"type":"plan","goals":[{"outcome":"absorbed","verification":"checked"}]}'
+stdout '"id":"'$OBS'"'
+stdout '"type":"plan"'
+
+# Demoting a plan whose goals are still live is the same final state reached
+# from the other side, so it is refused too.
+! things update $OBS --body '{"type":"observation"}'
+stdout '"code":"goals_require_plan"'
+
+# Retype plus goal removal in ONE payload: neither half is legal alone, the
+# final state is, and it lands.
+things-goal-id OBSG show $OBS --fields goals
+things update $OBS --body '{"type":"observation","goals":[{"id":"'$OBSG'","remove":true}]}'
+stdout '"type":"observation"'
+
+# --- invariant 2: a live task needs a live plan-or-task parent ---
+# A root task is refused: nothing would verify it.
+! things new --body '{"title":"widen the depth cap","type":"task"}'
+stdout '"code":"task_parent_required"'
+stdout 'give each one a live plan or task parent'
+
+# An apply `new` op carrying goals at a non-plan type is refused the same way a
+# singular `new` is — the gates are the same code, not a per-command check.
+! things apply --body '{"op":"new","title":"absorbed","type":"observation","goals":[{"outcome":"absorbed","verification":"checked"}]}'
+stderr '"code":"goals_require_plan"'
+
+# `new` plus `link` in one apply is the flow that works — the link needs the id
+# the create hands back, so no ordering parents the task as it is created.
+stdin new_task.json
+exec $THINGS_BIN apply --body=@-
+stdout '"title":"widen the depth cap"'
+stdout '"type":"child_of"'
+
+things-id PLAN list --filter '{"type":["plan"]}' --fields id
+things-id STEP list --filter '{"type":["task"]}' --fields id
+things show $STEP --fields id,type
+stdout '"type":"task"'
+
+# Tasks may nest under tasks; child_of acyclicity roots the chain in a plan.
+things-id NEST new --body '{"title":"raise the depth cap"}'
+things link $NEST $STEP --body '{"type":"child_of"}'
+things update $NEST --body '{"type":"task"}'
+stdout '"type":"task"'
+
+# Retyping the middle task back to an observation would strand the nested task,
+# and the error names it.
+! things update $STEP --body '{"type":"observation"}'
+stdout '"code":"task_parent_required"'
+stdout '"id":"'$NEST'"'
+
+things update $NEST --body '{"type":"observation"}'
+
+# Unlinking the task's last qualifying parent would strand it.
+! things unlink $STEP $PLAN --body '{"type":"child_of"}'
+stdout '"code":"task_parent_required"'
+stdout '"id":"'$STEP'"'
+
+# Linking a second qualifying parent, then unlinking the first, is fine: the
+# invariant asks for a qualifying parent, not for a particular one.
+things-id SECOND new --body '{"title":"another plan","type":"plan"}'
+things link $STEP $SECOND --body '{"type":"child_of"}'
+things unlink $STEP $PLAN --body '{"type":"child_of"}'
+
+# --- the whole property in one batch ---
+# Every intermediate state below is illegal — a root task, then a plan with a
+# task child being demoted — and the batch still lands, because only the final
+# state is checked.
+stdin retype_and_unlink.json
+exec $THINGS_BIN apply --body=@-
+stdout '"title":"a movable step"'
+
+things list --filter '{"type":["task"]}' --fields id,title
+! stdout '"title":"a movable step"'
+
+# A batch whose FINAL state violates an invariant fails as a whole. The error
+# carries no op position: no single op is wrong, the end state is — so it names
+# the offending row instead, and the batch rolls back.
+stdin unparented_batch.json
+! exec $THINGS_BIN apply --body=@-
+stderr '"code":"task_parent_required"'
+stderr 'an unlinked step'
+! stdout .
+
+things list --filter '{"search":"unlinked"}'
+! stdout .
+
+-- new_task.json --
+{"op":"new","ref":"$plan","title":"fix the tree view","type":"plan"}
+{"op":"new","ref":"$step","title":"widen the depth cap","type":"task"}
+{"op":"link","source":"$step","target":"$plan","type":"child_of"}
+-- retype_and_unlink.json --
+{"op":"new","ref":"$p","title":"a throwaway plan","type":"plan"}
+{"op":"new","ref":"$s","title":"a movable step","type":"task"}
+{"op":"link","source":"$s","target":"$p","type":"child_of"}
+{"op":"update","id":"$s","type":"observation"}
+{"op":"unlink","source":"$s","target":"$p","type":"child_of"}
+-- unparented_batch.json --
+{"op":"new","ref":"$p","title":"a plan that never lands","type":"plan"}
+{"op":"new","ref":"$s","title":"an unlinked step","type":"task"}

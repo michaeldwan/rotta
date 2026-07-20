@@ -28,7 +28,7 @@
 
   /* Status colors — keyed to internal/tui/styles.go statusByName.
    * Raw statuses and the four derived frontier values. */
-  --status-observed: #8a8a8a; /* dim — captured */
+  --status-open: #8a8a8a; /* dim — captured */
   --status-done: #6a8a6a; /* xterm 8 — dim green */
   --status-canceled: #b05a5a; /* xterm 9 — red, faint */
   --status-ready: #5fd75f; /* green — pickable */

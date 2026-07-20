@@ -19,9 +19,9 @@ things update $A --body '{"status":"done"}' --message 'shipped'
 stdout '"status":"done"'
 
 # Reset back out of terminal (non-terminal transitions don't need a message).
-# observed needs no outcome, keeping this case about the message rule alone.
-things update $A --body '{"status":"observed"}'
-stdout '"status":"observed"'
+# open needs no outcome, keeping this case about the message rule alone.
+things update $A --body '{"status":"open"}'
+stdout '"status":"open"'
 
 # Payload-field form also satisfies the rule.
 things update $A --body '{"status":"done","message":"shipped via payload"}'
@@ -56,7 +56,7 @@ stdout '"to_status":"done"'
 
 # A non-terminal create carrying a message routes NO comment — only a terminal
 # create has a transition to tag (out of scope for non-terminal create).
-things-id N new --body '{"title":"nonterm","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}' --message 'stray'
+things-id N new --body '{"title":"nonterm","status":"open","goals":[{"outcome":"o","verification":"verified"}]}' --message 'stray'
 things show $N
 ! stdout '"comments"'
 

@@ -4,16 +4,16 @@ env CLAUDECODE=
 
 # Build a plan with three children. Each carries a goal whose stamp is approved,
 # so they derive ready; a goalless thing never surfaces.
-things-id PLAN new --body '{"title":"plan","body":"plan body","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id PLAN new --body '{"title":"plan","body":"plan body","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GPLAN show $PLAN --fields goals
 things update $PLAN --body '{"goals":[{"id":"'$GPLAN'","stamp":{"verdict":"approved"}}]}'
-things-id A new --body '{"title":"first","body":"a body","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id A new --body '{"title":"first","body":"a body","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GA show $A --fields goals
 things update $A --body '{"goals":[{"id":"'$GA'","stamp":{"verdict":"approved"}}]}'
-things-id B new --body '{"title":"second","body":"b body","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id B new --body '{"title":"second","body":"b body","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GB show $B --fields goals
 things update $B --body '{"goals":[{"id":"'$GB'","stamp":{"verdict":"approved"}}]}'
-things-id C new --body '{"title":"third","body":"c body","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id C new --body '{"title":"third","body":"c body","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GC show $C --fields goals
 things update $C --body '{"goals":[{"id":"'$GC'","stamp":{"verdict":"approved"}}]}'
 
@@ -55,7 +55,7 @@ stdout '"title":"second"'
 
 # Give b a committed child (goal approved) → b is held open by it, so b drops out
 # of ready and the child surfaces as the frontier instead.
-things-id D new --body '{"title":"under-second","body":"d body","status":"observed","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id D new --body '{"title":"under-second","body":"d body","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GD show $D --fields goals
 things update $D --body '{"goals":[{"id":"'$GD'","stamp":{"verdict":"approved"}}]}'
 things link $D $B --body '{"type":"child_of"}'

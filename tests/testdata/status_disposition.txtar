@@ -1,8 +1,9 @@
-# The authored status enum is the disposition set: observed / done / canceled.
+# The authored status enum is the disposition set: open / done / canceled.
 # planned and submitted left the vocabulary (migration 031) — planning-ness is
-# not a status you set, it derives from goal state: things_frontier's actionable
-# branch keys on a live goal. This script replaced declaration_gate.txtar, whose
-# gate (post-observed statuses require a goal) became this derivation.
+# not a status you set. It derives: things_frontier's actionable branch keys on
+# the authored type (migration 040), and a plan's goal state decides whether it
+# reads ready or blocked. This script replaced declaration_gate.txtar, whose
+# gate (post-open statuses require a goal) became that derivation.
 
 env THINGS_ACTOR=test-actor
 env AI_AGENT=
@@ -21,31 +22,38 @@ stdout '"field":"status"'
 ! things update $OBS --body '{"status":"submitted"}'
 stdout '"field":"status"'
 
-# A bare capture defaults to observed; goalless, it is not actionable — the
+# A bare capture defaults to open; goalless, it is not actionable — the
 # frontier mirrors the status.
 things show $OBS
-stdout '"status":"observed","frontier":"observed"'
+stdout '"status":"open","frontier":"open"'
 
 # Declaring a goal is the planning step: no status flip, but the thing becomes
-# actionable work — held at blocked until the goal is reviewed.
-things update $OBS --body '{"goals":[{"outcome":"do the thing","verification":"it works"}]}'
-stdout '"status":"observed","frontier":"blocked"'
+# actionable work — held at blocked until the goal is reviewed. Goals require
+# type "plan", so the promotion rides in the same payload.
+things update $OBS --body '{"type":"plan","goals":[{"outcome":"do the thing","verification":"it works"}]}'
+stdout '"status":"open","frontier":"blocked"'
 things show $OBS
 stdout '"type":"goal_unapproved"'
 
-# Approving the goal puts it on the ready frontier — still status observed.
+# Approving the goal puts it on the ready frontier — still status open.
 things-goal-id OBSG show $OBS --fields goals
 things update $OBS --body '{"goals":[{"id":"'$OBSG'","stamp":{"verdict":"approved"}}]}'
-stdout '"status":"observed","frontier":"ready"'
+stdout '"status":"open","frontier":"ready"'
 things ready
 stdout '"title":"captured"'
 
-# Removing the last live goal drops it back off the frontier — no gate, no
-# rejection: the row simply reads as bare evidence again.
+# Removing the last live goal drops it back off the ready frontier — no gate, no
+# rejection, and no retype: it stays a plan, now a goalless one, which is the
+# legal mid-shaping state. It reads blocked on no_goals, naming itself as the
+# row to go edit.
 things update $OBS --body '{"goals":[{"id":"'$OBSG'","remove":true}]}'
-stdout '"status":"observed","frontier":"observed"'
+stdout '"status":"open","frontier":"blocked"'
+things show $OBS
+stdout '"frontier_reasons":\[\{"thing_id":"'$OBS'","type":"no_goals"\}\]'
+things ready
+! stdout '"title":"captured"'
 
-# Terminal transitions still work from observed, message required.
+# Terminal transitions still work from open, message required.
 things update $OBS --body '{"status":"canceled"}' --message 'dropped'
 stdout '"status":"canceled"'
 

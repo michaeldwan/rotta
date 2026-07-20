@@ -32,7 +32,7 @@ func TestCreateThing(t *testing.T) {
 	assert.NotEmpty(t, thing.ID, "ID is empty")
 	assert.Equal(t, "My Task", thing.Title)
 	assert.Empty(t, thing.Body, "Body should be empty")
-	assert.Equal(t, Status("observed"), thing.Status)
+	assert.Equal(t, Status("open"), thing.Status)
 	assert.NotEmpty(t, thing.CreatedAt, "CreatedAt is empty")
 	assert.NotEmpty(t, thing.UpdatedAt, "UpdatedAt is empty")
 }
@@ -112,12 +112,12 @@ func TestGetThingByPrefixAmbiguous(t *testing.T) {
 	// Insert two things with known IDs sharing a prefix.
 	// We'll use Exec directly to control IDs.
 	err := Exec(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'observed', 1735689600000, 1735689600000)",
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, '', 'open', 'observation', 1735689600000, 1735689600000)",
 		"01abc0000000000000000000aa", "Thing A",
 	)
 	require.NoError(t, err)
 	err = Exec(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', 'observed', 1735689600000, 1735689600000)",
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, '', 'open', 'observation', 1735689600000, 1735689600000)",
 		"01abc0000000000000000000bb", "Thing B",
 	)
 	require.NoError(t, err)
@@ -131,7 +131,7 @@ func TestGetThingByPrefixAmbiguous(t *testing.T) {
 func TestListThingsDefaultsToOpen(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertThing(t, conn, "01aaa0000000000000000000aa", "Open Task", "observed")
+	insertThing(t, conn, "01aaa0000000000000000000aa", "Open Task", "open")
 	insertThing(t, conn, "01aab0000000000000000000bb", "Done Task", "done")
 
 	things, err := ListThings(conn, ListParams{})
@@ -143,7 +143,7 @@ func TestListThingsDefaultsToOpen(t *testing.T) {
 func TestListThingsFilterByStatus(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertThing(t, conn, "01aaa0000000000000000000aa", "Open", "observed")
+	insertThing(t, conn, "01aaa0000000000000000000aa", "Open", "open")
 	insertThing(t, conn, "01aab0000000000000000000bb", "Done", "done")
 	insertThing(t, conn, "01aac0000000000000000000cc", "Canceled", "canceled")
 
@@ -272,7 +272,7 @@ func TestListThingsSearch(t *testing.T) {
 
 	t.Run("composes with a status filter", func(t *testing.T) {
 		_, conn := connForTest(t)
-		insertThing(t, conn, "01aaa0000000000000000000aa", "shared keyword open", "observed")
+		insertThing(t, conn, "01aaa0000000000000000000aa", "shared keyword open", "open")
 		insertThing(t, conn, "01aab0000000000000000000bb", "shared keyword closed", "done")
 
 		things, err := ListThings(conn, ListParams{Status: []Status{"done"}, Search: "shared"})
@@ -355,17 +355,18 @@ func TestUpdateThingStatus(t *testing.T) {
 	assert.Equal(t, "Task", updated.Title)
 }
 
-// done requires at least one goal, every one achieved and fresh: done means
-// finished, and a thing nobody declared a goal for has nothing to consider
-// finished. Each case below is a state the gate must refuse, and the refusal
-// must name the cause and both remedies (plan it or cancel it) — the error is
-// the whole user-facing surface of this rule.
+// done requires at least one goal, every one achieved and fresh — but only for
+// a plan: the goal gate is type-conditional (TestUpdateDoneGateByType covers
+// observation and task, which close done on a message alone). Each case below
+// is a plan state the gate must refuse, and the refusal must name the cause
+// and both remedies (plan it or cancel it) — the error is the whole
+// user-facing surface of this rule.
 func TestUpdateDoneRequiresAchievedGoal(t *testing.T) {
 	done := StatusDone
 
-	t.Run("goalless is refused, naming no goals and both remedies", func(t *testing.T) {
+	t.Run("goalless plan is refused, naming no goals and both remedies", func(t *testing.T) {
 		_, conn := connForTest(t)
-		thing, err := CreateThing(conn, CreateParams{Title: "goalless"})
+		thing, err := CreateThing(conn, CreateParams{Title: "goalless", Type: TypePlan})
 		require.NoError(t, err)
 
 		_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "shipped"})
@@ -380,7 +381,7 @@ func TestUpdateDoneRequiresAchievedGoal(t *testing.T) {
 
 		after, err := GetThing(conn, thing.ID)
 		require.NoError(t, err)
-		assert.Equal(t, StatusObserved, after.Status, "the refusal left the row untouched")
+		assert.Equal(t, StatusOpen, after.Status, "the refusal left the row untouched")
 	})
 
 	// A goal short of achieved blocks done and is named in the error, so the
@@ -493,18 +494,19 @@ func TestUpdateDoneRequiresAchievedGoal(t *testing.T) {
 		assert.Equal(t, StatusCanceled, updated.Status)
 	})
 
-	// The gate is on the transition, not the stored row: legacy goalless-done
-	// rows (and the direct terminal create that still writes one) stay as they
-	// are. Reopening such a row and trying to close it again goes through the
+	// The gate is on the transition, not the stored row: a legacy goalless-done
+	// plan row (and the direct terminal create that still writes one) stays as
+	// it is. Reopening such a row and trying to close it again goes through the
 	// gate like anything else — it cannot re-close without a goal. That is the
-	// rule holding, not a regression.
-	t.Run("a goalless-done row reopened cannot close again without a goal", func(t *testing.T) {
+	// rule holding, not a regression. A goalless observation or task in the same
+	// spot re-closes freely (TestUpdateDoneGateByType); this pins the plan case.
+	t.Run("a goalless-done plan reopened cannot close again without a goal", func(t *testing.T) {
 		_, conn := connForTest(t)
-		thing, err := CreateThing(conn, CreateParams{Title: "legacy", Status: StatusDone, Message: "closed long ago"})
+		thing, err := CreateThing(conn, CreateParams{Title: "legacy", Type: TypePlan, Status: StatusDone, Message: "closed long ago"})
 		require.NoError(t, err)
 		require.Equal(t, StatusDone, thing.Status, "precondition: a goalless done row exists")
 
-		reopened := StatusObserved
+		reopened := StatusOpen
 		_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &reopened})
 		require.NoError(t, err)
 
@@ -531,6 +533,103 @@ func TestUpdateDoneRequiresAchievedGoal(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, comments, 1, "the message landed as a comment")
 		assert.Equal(t, "shipped after all", comments[0].Body)
+	})
+}
+
+// The goal gate is type-conditional: it applies to a plan only.
+// TestUpdateDoneRequiresAchievedGoal above pins the plan case; this pins the
+// other two — an observation or a task closes done on a message alone, no
+// goal requirement, but the all-descendants gate (unrelated to the goal gate)
+// still stands for a task the same way it does for a plan.
+func TestUpdateDoneGateByType(t *testing.T) {
+	done := StatusDone
+
+	t.Run("goalless observation closes done on a message alone", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing, err := CreateThing(conn, CreateParams{Title: "noticed and handled"})
+		require.NoError(t, err)
+		require.Equal(t, TypeObservation, thing.Type, "precondition: default type with no goals")
+
+		updated, _, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "addressed directly"})
+		require.NoError(t, err)
+		assert.Equal(t, StatusDone, updated.Status)
+	})
+
+	t.Run("goalless task closes done on a message alone", func(t *testing.T) {
+		_, conn := connForTest(t)
+		plan := mkGoalless(t, conn, "container")
+		task := mkTask(t, conn, "a step", plan.ID)
+
+		updated, _, err := UpdateThing(conn, task.ID, UpdateParams{Status: &done, Message: "step shipped"})
+		require.NoError(t, err)
+		assert.Equal(t, StatusDone, updated.Status)
+	})
+
+	t.Run("a task with an open child still hits the all-descendants gate, not the goal gate", func(t *testing.T) {
+		_, conn := connForTest(t)
+		plan := mkGoalless(t, conn, "container")
+		parentTask := mkTask(t, conn, "a step with unfinished work under it", plan.ID)
+		childTask := mkTask(t, conn, "the unfinished work", parentTask.ID)
+
+		_, _, err := UpdateThing(conn, parentTask.ID, UpdateParams{Status: &done, Message: "trying to close anyway"})
+		var ode *OpenDescendantsError
+		require.ErrorAs(t, err, &ode, "the all-descendants gate is unrelated to type and still applies")
+		require.Len(t, ode.Open, 1)
+		assert.Equal(t, childTask.ID, ode.Open[0].ID)
+	})
+
+	// The gate reads resultType — the type the payload lands on — not the type
+	// the row started as (see the comment on resultType in UpdateLoadedThing).
+	// These two cases pin that against the failure mode a before.Type read
+	// would produce: promoting to plan in the same call that closes done must
+	// still earn the goal, and demoting off plan in the same call must still
+	// close free of the goal requirement.
+	t.Run("promoting to plan and closing done in one call still needs the goal achieved", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing, err := CreateThing(conn, CreateParams{Title: "noticed, not yet planned"})
+		require.NoError(t, err)
+		require.Equal(t, TypeObservation, thing.Type, "precondition: default type with no goals")
+
+		plan := TypePlan
+		_, _, err = UpdateThing(conn, thing.ID, UpdateParams{
+			Type:    &plan,
+			Goals:   &[]GoalDeclaration{{Outcome: "ship it", Verification: "it ships"}},
+			Status:  &done,
+			Message: "trying to skip the gate",
+		})
+		// A goal read straight from before.Type (still "observation" at the start
+		// of the call) would wrongly skip the gate here and land the row done
+		// with an unachieved goal. resultType must read "plan" — the type this
+		// same payload lands on — so the unachieved goal still refuses.
+		var gErr *UnachievedGoalsError
+		require.ErrorAs(t, err, &gErr, "the gate must follow the type the payload lands on, not the type it started as")
+
+		after, err := GetThing(conn, thing.ID)
+		require.NoError(t, err)
+		assert.Equal(t, StatusOpen, after.Status, "the refused write rolled back the whole payload")
+		assert.Equal(t, TypeObservation, after.Type, "including the type change")
+		assert.Empty(t, after.Goals, "and the goal declaration")
+	})
+
+	t.Run("demoting off plan and closing done in one call skips the goal requirement", func(t *testing.T) {
+		_, conn := connForTest(t)
+		plan := mkGoalless(t, conn, "shaped, then dropped to a step")
+		goals := []GoalDeclaration{{Outcome: "ship it", Verification: "it ships"}}
+		plan, _, err := UpdateThing(conn, plan.ID, UpdateParams{Goals: &goals})
+		require.NoError(t, err)
+		require.Len(t, plan.Goals, 1)
+		goalID := plan.Goals[0].ID
+
+		observation := TypeObservation
+		updated, _, err := UpdateThing(conn, plan.ID, UpdateParams{
+			Type:    &observation,
+			Goals:   &[]GoalDeclaration{{ID: &goalID, Remove: true}},
+			Status:  &done,
+			Message: "turned out to be a one-off, not worth a plan",
+		})
+		require.NoError(t, err, "the goal is gone and the type is observation by the time the gate reads it")
+		assert.Equal(t, StatusDone, updated.Status)
+		assert.Equal(t, TypeObservation, updated.Type)
 	})
 }
 
@@ -609,9 +708,9 @@ func TestUpdateThingEmpty(t *testing.T) {
 func TestListThingsFilterByProperty(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertThing(t, conn, "01aaa0000000000000000000aa", "Task One", "observed")
-	insertThing(t, conn, "01aab0000000000000000000bb", "Plan One", "observed")
-	insertThing(t, conn, "01aac0000000000000000000cc", "Task Two", "observed")
+	insertThing(t, conn, "01aaa0000000000000000000aa", "Task One", "open")
+	insertThing(t, conn, "01aab0000000000000000000bb", "Plan One", "open")
+	insertThing(t, conn, "01aac0000000000000000000cc", "Task Two", "open")
 	insertProperty(t, conn, "01aaa0000000000000000000aa", "type", `"task"`)
 	insertProperty(t, conn, "01aab0000000000000000000bb", "type", `"plan"`)
 	insertProperty(t, conn, "01aac0000000000000000000cc", "type", `"task"`)
@@ -629,10 +728,10 @@ func TestListThingsFilterByProperty(t *testing.T) {
 func TestListThingsFilterByPropertyArray(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertThing(t, conn, "01aaa0000000000000000000aa", "A Task", "observed")
-	insertThing(t, conn, "01aab0000000000000000000bb", "A Plan", "observed")
-	insertThing(t, conn, "01aac0000000000000000000cc", "A Bug", "observed")
-	insertThing(t, conn, "01aad0000000000000000000dd", "A Feature", "observed")
+	insertThing(t, conn, "01aaa0000000000000000000aa", "A Task", "open")
+	insertThing(t, conn, "01aab0000000000000000000bb", "A Plan", "open")
+	insertThing(t, conn, "01aac0000000000000000000cc", "A Bug", "open")
+	insertThing(t, conn, "01aad0000000000000000000dd", "A Feature", "open")
 	insertProperty(t, conn, "01aaa0000000000000000000aa", "type", `"task"`)
 	insertProperty(t, conn, "01aab0000000000000000000bb", "type", `"plan"`)
 	insertProperty(t, conn, "01aac0000000000000000000cc", "type", `"bug"`)
@@ -651,7 +750,7 @@ func TestListThingsFilterByPropertyArray(t *testing.T) {
 func TestListThingsFilterByPropertyNoMatch(t *testing.T) {
 	_, conn := connForTest(t)
 
-	insertThing(t, conn, "01aaa0000000000000000000aa", "A Task", "observed")
+	insertThing(t, conn, "01aaa0000000000000000000aa", "A Task", "open")
 	insertProperty(t, conn, "01aaa0000000000000000000aa", "type", `"task"`)
 
 	things, err := ListThings(conn, ListParams{
@@ -734,7 +833,7 @@ func TestUpdateThingRejectsControlCharsInTitle(t *testing.T) {
 func insertThing(t *testing.T, conn *sqlite.Conn, thingID, title, status string) {
 	t.Helper()
 	err := Exec(conn,
-		"INSERT INTO things (id, title, body, status, created_at, updated_at) VALUES (?, ?, '', ?, 1735689600000, 1735689600000)",
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, '', ?, 'observation', 1735689600000, 1735689600000)",
 		thingID, title, status,
 	)
 	require.NoErrorf(t, err, "insertThing(%s)", thingID)
@@ -755,13 +854,17 @@ func TestStatusFullLifecycle(t *testing.T) {
 
 	created, err := CreateThing(conn, CreateParams{Title: "t"})
 	require.NoError(t, err)
-	assert.Equal(t, Status("observed"), created.Status)
+	assert.Equal(t, Status("open"), created.Status)
 
-	// Committing the work declares a goal; the status stays observed.
-	declared := UpdateParams{Goals: &[]GoalDeclaration{{Outcome: "ship it", Verification: "verified"}}}
+	// Committing the work declares a goal and names the plan type in the same
+	// payload (goals require type "plan"); the status stays open.
+	declared := UpdateParams{
+		Type:  new(TypePlan),
+		Goals: &[]GoalDeclaration{{Outcome: "ship it", Verification: "verified"}},
+	}
 	mid, _, err := UpdateThing(conn, created.ID, declared)
 	require.NoError(t, err)
-	assert.Equal(t, Status("observed"), mid.Status)
+	assert.Equal(t, Status("open"), mid.Status)
 	mid = stampFirstGoalAchieved(t, conn, mid)
 
 	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Status: new(Status("done")), Message: "shipped"})
@@ -774,7 +877,7 @@ func TestStatusFullLifecycle(t *testing.T) {
 // silently restrict the lifecycle.
 func TestStatusTransitionsUnrestricted(t *testing.T) {
 	_, conn := connForTest(t)
-	for _, target := range []Status{"done", "canceled", "observed"} {
+	for _, target := range []Status{"done", "canceled", "open"} {
 		created, err := CreateThing(conn, CreateParams{Title: "t", Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
 		require.NoError(t, err)
 		if target == StatusDone {
@@ -785,7 +888,7 @@ func TestStatusTransitionsUnrestricted(t *testing.T) {
 			p.Message = "transition to " + string(target)
 		}
 		updated, _, err := UpdateThing(conn, created.ID, p)
-		require.NoErrorf(t, err, "observed → %s", target)
+		require.NoErrorf(t, err, "open → %s", target)
 		assert.Equal(t, target, updated.Status)
 	}
 }
@@ -796,19 +899,19 @@ func TestStatusTransitionsUnrestricted(t *testing.T) {
 // tests/testdata exercises the command path.
 
 // The IfStatus guard is a compare-and-swap on the status value: the update lands
-// only when the row still holds the observed status. A match writes; a mismatch
+// only when the row still holds the open status. A match writes; a mismatch
 // returns StatusConflictError carrying the current status and leaves the row
 // untouched.
 func TestUpdateThingIfStatusGuardHit(t *testing.T) {
 	_, conn := connForTest(t)
 	created, err := CreateThing(conn, CreateParams{Title: "guard hit", Goals: []GoalDeclaration{{Outcome: "land it", Verification: "verify"}}})
 	require.NoError(t, err)
-	require.Equal(t, Status("observed"), created.Status)
+	require.Equal(t, Status("open"), created.Status)
 	created = stampFirstGoalAchieved(t, conn, created)
 
 	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{
 		Status:   new(Status("done")),
-		IfStatus: new(Status("observed")),
+		IfStatus: new(Status("open")),
 		Message:  "landed",
 	})
 	require.NoError(t, err)
@@ -822,18 +925,18 @@ func TestUpdateThingIfStatusGuardMiss(t *testing.T) {
 
 	_, _, err = UpdateThing(conn, created.ID, UpdateParams{
 		Status:   new(Status("canceled")),
-		IfStatus: new(Status("done")), // row actually holds "observed"
+		IfStatus: new(Status("done")), // row actually holds "open"
 		Message:  "never lands",
 	})
 	var conflict *StatusConflictError
 	require.ErrorAs(t, err, &conflict)
 	assert.Equal(t, "done", conflict.Expected)
-	assert.Equal(t, "observed", conflict.Current, "conflict carries the live status")
+	assert.Equal(t, "open", conflict.Current, "conflict carries the live status")
 
 	// The guard miss rolled back: the row still holds its original status.
 	after, err := GetThing(conn, created.ID)
 	require.NoError(t, err)
-	assert.Equal(t, Status("observed"), after.Status, "a missed guard leaves the row untouched")
+	assert.Equal(t, Status("open"), after.Status, "a missed guard leaves the row untouched")
 }
 
 // A guarded no-op transition (target == current == the guard) passes the guard
@@ -845,11 +948,11 @@ func TestUpdateThingIfStatusGuardNoOp(t *testing.T) {
 	require.NoError(t, err)
 
 	updated, _, err := UpdateThing(conn, created.ID, UpdateParams{
-		Status:   new(Status("observed")),
-		IfStatus: new(Status("observed")),
+		Status:   new(Status("open")),
+		IfStatus: new(Status("open")),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, Status("observed"), updated.Status)
+	assert.Equal(t, Status("open"), updated.Status)
 }
 
 // The terminal-message gate is schema-first now (internal/schema.Validate, run
@@ -880,7 +983,7 @@ func TestUpdateToTerminalRoutesMessageToComment(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, comments, 1)
 			assert.Equal(t, "done deal", comments[0].Body)
-			assert.Equal(t, StatusObserved, comments[0].FromStatus)
+			assert.Equal(t, StatusOpen, comments[0].FromStatus)
 			assert.Equal(t, status, comments[0].ToStatus)
 		})
 	}
@@ -904,11 +1007,11 @@ func TestUpdateStatusRoutesMessageToComment(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, comments, 1)
 	assert.Equal(t, "landed", comments[0].Body)
-	assert.Equal(t, StatusObserved, comments[0].FromStatus)
+	assert.Equal(t, StatusOpen, comments[0].FromStatus)
 	assert.Equal(t, StatusDone, comments[0].ToStatus)
 
 	// Plain status flip with no message → no new comment.
-	reopened := Status("observed")
+	reopened := Status("open")
 	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &reopened})
 	require.NoError(t, err)
 	comments, err = GetOwnComments(conn, thing.ID)
@@ -948,7 +1051,7 @@ func TestCreateTerminalRoutesMessageToComment(t *testing.T) {
 
 	// A non-terminal create carrying a message routes no comment — only a
 	// terminal create has a transition to tag.
-	nonTerm, err := CreateThing(conn, CreateParams{Title: "n", Status: StatusObserved, Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}, Message: "stray"})
+	nonTerm, err := CreateThing(conn, CreateParams{Title: "n", Status: StatusOpen, Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}, Message: "stray"})
 	require.NoError(t, err)
 	comments, err = GetOwnComments(conn, nonTerm.ID)
 	require.NoError(t, err)
@@ -999,22 +1102,22 @@ func TestUpdateNonTerminalSkipsMessageRule(t *testing.T) {
 	require.NoError(t, err)
 
 	// Transitioning back out of terminal also doesn't require a message.
-	// (observed needs no outcome either, keeping this about the message rule.)
-	observed := Status("observed")
-	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &observed})
+	// (open needs no outcome either, keeping this about the message rule.)
+	open := Status("open")
+	_, _, err = UpdateThing(conn, thing.ID, UpdateParams{Status: &open})
 	require.NoError(t, err)
 }
 
 // --- subtype validation ---
 
-func TestCreateWorkQuestionDefaultsObserved(t *testing.T) {
+func TestCreateWorkQuestionDefaultsOpen(t *testing.T) {
 	_, conn := connForTest(t)
 	got, err := CreateThing(conn, CreateParams{
 		Title:   "q",
 		Subtype: "question",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, Status("observed"), got.Status)
+	assert.Equal(t, Status("open"), got.Status)
 	assert.Equal(t, "question", got.Subtype)
 }
 
@@ -1062,11 +1165,14 @@ func TestQuestionLifecycle(t *testing.T) {
 		Subtype: "question",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, Status("observed"), q.Status)
+	assert.Equal(t, Status("open"), q.Status)
 
 	// Committing to answer the question declares its goal; the status stays
-	// observed until the answer lands it done.
-	declared := UpdateParams{Goals: &[]GoalDeclaration{{Outcome: "answer recorded", Verification: "answer recorded in a comment"}}}
+	// open until the answer lands it done.
+	declared := UpdateParams{
+		Type:  new(TypePlan),
+		Goals: &[]GoalDeclaration{{Outcome: "answer recorded", Verification: "answer recorded in a comment"}},
+	}
 	q, _, err = UpdateThing(conn, q.ID, declared)
 	require.NoError(t, err)
 
@@ -1113,7 +1219,7 @@ func TestListFilterBySubtype(t *testing.T) {
 	require.NoError(t, err)
 	_ = d
 
-	got, err := ListThings(conn, ListParams{Status: []Status{"observed"}, Subtype: []string{"question"}})
+	got, err := ListThings(conn, ListParams{Status: []Status{"open"}, Subtype: []string{"question"}})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, q.ID, got[0].ID)

@@ -32,9 +32,9 @@ func TestApplyUpdateValidatesMergedDocument(t *testing.T) {
 }
 
 // TestApplyRejectsRetiredStatuses pins that the retired authored states —
-// planned and submitted, collapsed into observed by migration 031 — are
-// rejected on both create and update with an error naming the status field,
-// through the same schema validation both write paths share.
+// planned and submitted, collapsed into the live disposition by migration 031
+// — are rejected on both create and update with an error naming the status
+// field, through the same schema validation both write paths share.
 func TestApplyRejectsRetiredStatuses(t *testing.T) {
 	conn := testConn(t)
 	a := newApplier(conn)
@@ -54,7 +54,7 @@ func TestApplyRejectsRetiredStatuses(t *testing.T) {
 
 			got, err := db.GetThing(conn, thing.ID)
 			require.NoError(t, err)
-			assert.Equal(t, db.StatusObserved, got.Status, "a rejected retired status must not land")
+			assert.Equal(t, db.StatusOpen, got.Status, "a rejected retired status must not land")
 		})
 	}
 }

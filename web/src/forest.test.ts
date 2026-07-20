@@ -20,7 +20,8 @@ import {
 function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
   return {
     body: "",
-    status: "observed",
+    status: "open",
+    type: "observation",
     priority: 0,
     created_at: "2026-06-19T00:00:00.000Z",
     updated_at: "2026-06-19T00:00:00.000Z",
@@ -49,7 +50,7 @@ function ids(forest: Forest, opts = noFilter): string[] {
 describe("flattenForest", () => {
   it("flattens an expanded tree depth-first in order", () => {
     const forest: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "observed" }), [
+      node(thing({ id: "p", title: "Plan", status: "open" }), [
         node(thing({ id: "c1", title: "Child one" })),
         node(thing({ id: "c2", title: "Child two" })),
       ]),
@@ -61,7 +62,7 @@ describe("flattenForest", () => {
 
   it("hides a collapsed node's subtree but keeps the node", () => {
     const forest: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "observed" }), [node(thing({ id: "c", title: "Child" }))]),
+      node(thing({ id: "p", title: "Plan", status: "open" }), [node(thing({ id: "c", title: "Child" }))]),
     ];
     const { rows } = flattenForest(forest, { ...noFilter, collapsed: new Set(["p"]) });
     expect(rows.map((r) => r.thing.id)).toEqual(["p"]);
@@ -71,7 +72,7 @@ describe("flattenForest", () => {
 
   it("hides terminal roots by default and reveals them with showAll", () => {
     const forest: Forest = [
-      node(thing({ id: "open", title: "Open", status: "observed" })),
+      node(thing({ id: "open", title: "Open", status: "open" })),
       node(thing({ id: "done", title: "Closed", status: "done" })),
     ];
     expect(ids(forest)).toEqual(["open"]);
@@ -81,8 +82,8 @@ describe("flattenForest", () => {
   it("hides a root terminal by frontier, not just raw status", () => {
     // status is live but frontier is terminal — hiddenStatus checks both.
     const forest: Forest = [
-      node(thing({ id: "open", title: "Open", status: "observed" })),
-      node(thing({ id: "eff", title: "Eff terminal", status: "observed", frontier: "canceled" })),
+      node(thing({ id: "open", title: "Open", status: "open" })),
+      node(thing({ id: "eff", title: "Eff terminal", status: "open", frontier: "canceled" })),
     ];
     expect(ids(forest)).toEqual(["open"]);
     expect(ids(forest, { ...noFilter, showAll: true }).sort()).toEqual(["eff", "open"]);
@@ -92,9 +93,9 @@ describe("flattenForest", () => {
     // The done/canceled filter is per-node, not root-only: a done leaf under a
     // shown live parent is hidden by default and revealed only by showAll.
     const forest: Forest = [
-      node(thing({ id: "plan", title: "Plan", status: "observed" }), [
+      node(thing({ id: "plan", title: "Plan", status: "open" }), [
         node(thing({ id: "dk", title: "DoneKid", status: "done" })),
-        node(thing({ id: "pk", title: "LiveKid", status: "observed" })),
+        node(thing({ id: "pk", title: "LiveKid", status: "open" })),
       ]),
     ];
     expect(ids(forest).sort()).toEqual(["pk", "plan"]);
@@ -105,7 +106,7 @@ describe("flattenForest", () => {
     // A done child takes its whole subtree with it — the canceled grandchild and
     // any descendant — so only the live root remains by default.
     const forest: Forest = [
-      node(thing({ id: "root", title: "Root", status: "observed" }), [
+      node(thing({ id: "root", title: "Root", status: "open" }), [
         node(thing({ id: "dc", title: "DoneChild", status: "done" }), [
           node(thing({ id: "gc", title: "GC", status: "canceled" })),
         ]),
@@ -117,7 +118,7 @@ describe("flattenForest", () => {
 
   it("narrows to the search hit set (and its ancestors) when searchIds is set", () => {
     const forest: Forest = [
-      node(thing({ id: "p", title: "Parent", status: "observed" }), [
+      node(thing({ id: "p", title: "Parent", status: "open" }), [
         node(thing({ id: "a", title: "apple" })),
         node(thing({ id: "b", title: "banana" })),
       ]),
@@ -127,7 +128,7 @@ describe("flattenForest", () => {
   });
 
   it("returns no rows when the search hit set is empty", () => {
-    const forest: Forest = [node(thing({ id: "a", title: "apple", status: "observed" }))];
+    const forest: Forest = [node(thing({ id: "a", title: "apple", status: "open" }))];
     expect(ids(forest, { ...noFilter, searchIds: new Set() })).toEqual([]);
   });
 
@@ -147,9 +148,9 @@ describe("flattenForest", () => {
 
   it("rolls up N/M done over the whole subtree regardless of expand state", () => {
     const forest: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "observed" }), [
+      node(thing({ id: "p", title: "Plan", status: "open" }), [
         node(thing({ id: "c1", title: "c1", status: "done" })),
-        node(thing({ id: "c2", title: "c2", status: "observed" }), [
+        node(thing({ id: "c2", title: "c2", status: "open" }), [
           node(thing({ id: "g1", title: "g1", status: "done" })),
         ]),
       ]),
@@ -168,7 +169,7 @@ describe("flattenForest", () => {
 describe("freshness", () => {
   it("lifts a node's freshness to its freshest descendant", () => {
     const forest: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "observed", updated_at: "2026-06-19T00:00:00.000Z" }), [
+      node(thing({ id: "p", title: "Plan", status: "open", updated_at: "2026-06-19T00:00:00.000Z" }), [
         node(thing({ id: "c", title: "c", updated_at: "2026-06-19T05:00:00.000Z" })),
       ]),
     ];
@@ -181,8 +182,8 @@ describe("freshness", () => {
 
   it("collects the sorted distinct lastTouchedMS across visible rows", () => {
     const forest: Forest = [
-      node(thing({ id: "old", title: "old", status: "observed", updated_at: "2026-06-19T00:00:00.000Z" })),
-      node(thing({ id: "new", title: "new", status: "observed", updated_at: "2026-06-19T05:00:00.000Z" })),
+      node(thing({ id: "old", title: "old", status: "open", updated_at: "2026-06-19T00:00:00.000Z" })),
+      node(thing({ id: "new", title: "new", status: "open", updated_at: "2026-06-19T05:00:00.000Z" })),
     ];
     const { freshSorted } = flattenForest(forest, noFilter);
     expect(freshSorted).toEqual([Date.parse("2026-06-19T00:00:00.000Z"), Date.parse("2026-06-19T05:00:00.000Z")]);
@@ -203,13 +204,13 @@ describe("freshness", () => {
     const day = 24 * 60 * 60 * 1000;
     const base = Date.parse("2026-01-01T00:00:00.000Z");
     const forest: Forest = [
-      node(thing({ id: "outlier", title: "outlier", status: "observed", updated_at: new Date(base - 180 * day).toISOString() })),
-      node(thing({ id: "r1", title: "r1", status: "observed", updated_at: new Date(base).toISOString() })),
-      node(thing({ id: "r2", title: "r2", status: "observed", updated_at: new Date(base + 1 * day).toISOString() })),
-      node(thing({ id: "r3", title: "r3", status: "observed", updated_at: new Date(base + 2 * day).toISOString() })),
-      node(thing({ id: "r4", title: "r4", status: "observed", updated_at: new Date(base + 3 * day).toISOString() })),
-      node(thing({ id: "r5", title: "r5", status: "observed", updated_at: new Date(base + 4 * day).toISOString() })),
-      node(thing({ id: "r6", title: "r6", status: "observed", updated_at: new Date(base + 5 * day).toISOString() })),
+      node(thing({ id: "outlier", title: "outlier", status: "open", updated_at: new Date(base - 180 * day).toISOString() })),
+      node(thing({ id: "r1", title: "r1", status: "open", updated_at: new Date(base).toISOString() })),
+      node(thing({ id: "r2", title: "r2", status: "open", updated_at: new Date(base + 1 * day).toISOString() })),
+      node(thing({ id: "r3", title: "r3", status: "open", updated_at: new Date(base + 2 * day).toISOString() })),
+      node(thing({ id: "r4", title: "r4", status: "open", updated_at: new Date(base + 3 * day).toISOString() })),
+      node(thing({ id: "r5", title: "r5", status: "open", updated_at: new Date(base + 4 * day).toISOString() })),
+      node(thing({ id: "r6", title: "r6", status: "open", updated_at: new Date(base + 5 * day).toISOString() })),
     ];
     const { rows, freshSorted } = flattenForest(forest, noFilter);
     const levels = new Map(rows.map((r) => [r.thing.id, freshnessLevel(r.lastTouchedMS, freshSorted)]));
@@ -260,10 +261,10 @@ describe("ancestorIds", () => {
 
 describe("facet lenses (status / subtype)", () => {
   const forest: Forest = [
-    node(thing({ id: "p", title: "Plan", status: "observed", frontier: "blocked", subtype: "plan" }), [
-      node(thing({ id: "ready", title: "ready leaf", status: "observed", frontier: "ready" })),
-      node(thing({ id: "blocked", title: "blocked leaf", status: "observed", frontier: "blocked" })),
-      node(thing({ id: "bug", title: "a bug", status: "observed", subtype: "issue" })),
+    node(thing({ id: "p", title: "Plan", status: "open", frontier: "blocked", subtype: "plan" }), [
+      node(thing({ id: "ready", title: "ready leaf", status: "open", frontier: "ready" })),
+      node(thing({ id: "blocked", title: "blocked leaf", status: "open", frontier: "blocked" })),
+      node(thing({ id: "bug", title: "a bug", status: "open", subtype: "issue" })),
     ]),
   ];
 
@@ -275,15 +276,15 @@ describe("facet lenses (status / subtype)", () => {
 
   it("matches the status facet by frontier, which mirrors raw status when unset", () => {
     // The bug has no frontier set, so effective() falls back to its raw status
-    // "observed" — status=observed still reaches it.
-    expect(ids(forest, { ...noFilter, status: ["observed"] })).toEqual(["p", "bug"]);
+    // "open" — status=open still reaches it.
+    expect(ids(forest, { ...noFilter, status: ["open"] })).toEqual(["p", "bug"]);
   });
 
   it("matches frontier only — a raw status with a different derived frontier is not reached by its raw value", () => {
-    // The "blocked" leaf is authored status=observed but derives to
-    // frontier=blocked, so status=observed (the raw value) must NOT reach it —
+    // The "blocked" leaf is authored status=open but derives to
+    // frontier=blocked, so status=open (the raw value) must NOT reach it —
     // only frontier=blocked does.
-    expect(ids(forest, { ...noFilter, status: ["observed"] })).not.toContain("blocked");
+    expect(ids(forest, { ...noFilter, status: ["open"] })).not.toContain("blocked");
     expect(ids(forest, { ...noFilter, status: ["blocked"] })).toContain("blocked");
   });
 
@@ -313,7 +314,7 @@ describe("facet lenses (status / subtype)", () => {
 
 describe("isMatch (hit vs context)", () => {
   const forest: Forest = [
-    node(thing({ id: "p", title: "Plan", status: "observed" }), [
+    node(thing({ id: "p", title: "Plan", status: "open" }), [
       node(thing({ id: "a", title: "apple" })),
       node(thing({ id: "b", title: "banana" })),
     ]),
@@ -340,7 +341,7 @@ describe("isMatch (hit vs context)", () => {
 
 describe("declared facet lenses (f.<key>)", () => {
   const forest: Forest = [
-    node(thing({ id: "p", title: "Plan", status: "observed" }), [
+    node(thing({ id: "p", title: "Plan", status: "open" }), [
       node(thing({ id: "web", title: "web leaf", properties: { area: "web" } })),
       node(thing({ id: "db", title: "db leaf", properties: { area: "db" } })),
       node(thing({ id: "tagged", title: "tagged leaf", properties: { tags: ["api", "ui"] } })),
@@ -362,7 +363,7 @@ describe("declared facet lenses (f.<key>)", () => {
 
   it("ignores non-string members of a multi-value facet without crashing", () => {
     const f: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "observed" }), [
+      node(thing({ id: "p", title: "Plan", status: "open" }), [
         node(thing({ id: "mixed", title: "mixed tags", properties: { tags: [1, "ui"] } })),
       ]),
     ];
@@ -391,14 +392,14 @@ describe("priorityGlyph / prop / effective", () => {
   });
 
   it("falls back from frontier to raw status", () => {
-    expect(effective(thing({ id: "x", title: "x", status: "observed", frontier: "ready" }))).toBe("ready");
-    expect(effective(thing({ id: "x", title: "x", status: "observed" }))).toBe("observed");
+    expect(effective(thing({ id: "x", title: "x", status: "open", frontier: "ready" }))).toBe("ready");
+    expect(effective(thing({ id: "x", title: "x", status: "open" }))).toBe("open");
   });
 });
 
 describe("idPrefixMatches", () => {
   const forest: Forest = [
-    node(thing({ id: "je9v430hxk2sv1fs", title: "Target", status: "observed" }), [
+    node(thing({ id: "je9v430hxk2sv1fs", title: "Target", status: "open" }), [
       node(thing({ id: "je9v999900000000", title: "Sibling by prefix" })),
       node(thing({ id: "qd0pm4958fxyany9", title: "Unrelated" })),
     ]),
@@ -440,7 +441,7 @@ describe("deriveFacetVocab / deriveSubtypes", () => {
       thing({
         id: "p",
         title: "Plan",
-        status: "observed",
+        status: "open",
         subtype: "plan",
         properties: {
           area: "web",
@@ -490,7 +491,7 @@ describe("deriveFacetVocab / deriveSubtypes", () => {
 describe("pickDeclaredFacets", () => {
   it("passes only declared facet selections into flattenForest", () => {
     const forest: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "observed" }), [
+      node(thing({ id: "p", title: "Plan", status: "open" }), [
         node(thing({ id: "web", title: "web leaf", properties: { area: "web", junk: "hide-me" } })),
         node(thing({ id: "db", title: "db leaf", properties: { area: "db", junk: "hide-me" } })),
       ]),

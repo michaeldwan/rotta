@@ -124,12 +124,25 @@ type CreateGoalParams struct {
 // CreateGoal appends a goal to a thing. Position is assigned max+1 over the
 // thing's live goals, so a new goal lands at the end of the ordered list; the
 // first goal on a thing gets position 1.
+// It owns its transaction so that a caller reaching this door directly still
+// gets invariant 1 — AuthorGoals and ReconcileGoals register at their own
+// entries, but this one is exported and reachable on its own. Called inside an
+// existing transaction it nests as a savepoint, so the registration lands in
+// that transaction's set and is checked once, at its commit.
 func CreateGoal(conn *sqlite.Conn, thingID string, p CreateGoalParams) (Goal, error) {
-	position, err := nextGoalPosition(conn, thingID)
-	if err != nil {
-		return Goal{}, err
-	}
-	return createGoalAtPosition(conn, thingID, p, position)
+	var g Goal
+	err := WithTx(conn, func() error {
+		if err := registerGoalTypeCheck(conn, thingID); err != nil {
+			return err
+		}
+		position, err := nextGoalPosition(conn, thingID)
+		if err != nil {
+			return err
+		}
+		g, err = createGoalAtPosition(conn, thingID, p, position)
+		return err
+	})
+	return g, err
 }
 
 func createGoalAtPosition(conn *sqlite.Conn, thingID string, p CreateGoalParams, position int) (Goal, error) {
@@ -279,6 +292,13 @@ func (GoalDeclaration) JSONSchemaExtend(s *jsonschema.Schema) {
 // are meaningless here and rejected — reconciliation lives on update/apply
 // (ReconcileGoals). Runs in the caller's transaction.
 func AuthorGoals(conn *sqlite.Conn, thingID string, decls []GoalDeclaration) error {
+	// Invariant 1 registers here rather than in the callers, for the same reason
+	// the non-blank guard below lives here: AuthorGoals is a db-layer entry any
+	// caller reaches, and a caller that authored goals without registering the
+	// check would skip the invariant in silence.
+	if err := registerGoalTypeCheck(conn, thingID); err != nil {
+		return err
+	}
 	for i, d := range decls {
 		if d.ID != nil {
 			return &ValidationError{Field: "goals.id", Message: "not accepted on create; goal ids are matched only on update/apply"}
@@ -321,6 +341,17 @@ func AuthorGoals(conn *sqlite.Conn, thingID string, decls []GoalDeclaration) err
 // An id that names no live goal on this thing errors ("unknown goal id"). Runs
 // in the caller's transaction.
 func ReconcileGoals(conn *sqlite.Conn, thingID string, decls []GoalDeclaration, nowMs int64, actor string) error {
+	// An empty payload is a documented no-op — omission never deletes — so it
+	// puts nothing in play. Returning before registration keeps it in the same
+	// class as a title edit: a write that touches nothing invariant 1 cares
+	// about must not revalidate a row that already violates it.
+	if len(decls) == 0 {
+		return nil
+	}
+	// Invariant 1 registers here, not in the caller — see AuthorGoals.
+	if err := registerGoalTypeCheck(conn, thingID); err != nil {
+		return err
+	}
 	live, err := liveGoalIDs(conn, thingID)
 	if err != nil {
 		return err

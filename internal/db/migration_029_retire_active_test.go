@@ -14,9 +14,9 @@ const migration029 = "029_retire_active_status.sql"
 
 // TestMigration029RetiresActiveStatus seeds a row at status=active and one at
 // status=planned in the pre-029 schema and applies the remaining migrations.
-// 029 reverts active to planned; 031 then collapses planned into observed, so
-// after the full chain both rows read observed. Migration 031's own test covers
-// that collapse over a richer fixture.
+// 029 reverts active to planned; 031 then collapses planned into observed,
+// and 038 renames observed to open, so after the full chain both rows read
+// open. Migration 031's own test covers that collapse over a richer fixture.
 func TestMigration029RetiresActiveStatus(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "test.db")
@@ -42,6 +42,6 @@ func TestMigration029RetiresActiveStatus(t *testing.T) {
 	require.NoError(t, err)
 	defer d.Put(conn)
 
-	assert.Equal(t, "observed", migratedStatus(t, conn, "t029active"), "active row migrates to planned (029), then observed (031)")
-	assert.Equal(t, "observed", migratedStatus(t, conn, "t029planned"), "planned row is untouched by 029, collapsed to observed by 031")
+	assert.Equal(t, "open", migratedStatus(t, conn, "t029active"), "active row migrates to planned (029), then observed (031), then open (038)")
+	assert.Equal(t, "open", migratedStatus(t, conn, "t029planned"), "planned row is untouched by 029, collapsed to observed by 031, renamed to open by 038")
 }

@@ -30,7 +30,7 @@
       }
     }
   ],
-  "description": "Payload for `things new`. Creates work only; title is required. Comments are captured with `things comment`. status defaults to observed.",
+  "description": "Payload for `things new`. Creates work only; title is required. Comments are captured with `things comment`. status defaults to open.",
   "properties": {
     "body": {
       "oneOf": [
@@ -54,7 +54,7 @@
       ]
     },
     "goals": {
-      "description": "Goals declared on this thing (outcome fused to verification, 1:1). Declaring one is what makes the thing actionable work — a goalless thing is bare evidence and never reaches the ready frontier. Each entry authors a fresh goal — id/stamp/remove are merge-only and rejected here. Goals land in payload order unless position is set.",
+      "description": "Goals declared on this thing (outcome fused to verification, 1:1). Goals belong to type \"plan\" and are what makes a plan pickable: a plan with none reads blocked (reason no_goals) until you declare one. Type, not goals, is what makes a thing work at all — a task carries no goals and is pickable from its position. Each entry authors a fresh goal — id/stamp/remove are merge-only and rejected here. Goals land in payload order unless position is set.",
       "items": {
         "additionalProperties": false,
         "else": {
@@ -144,6 +144,7 @@
         "status": false,
         "subtype": false,
         "title": false,
+        "type": false,
         "updated_at": false,
         "updated_by": false,
         "updated_session": false
@@ -158,7 +159,7 @@
     },
     "status": {
       "enum": [
-        "observed",
+        "open",
         "done",
         "canceled"
       ],
@@ -178,6 +179,14 @@
     "title": {
       "minLength": 1,
       "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "observation",
+        "task",
+        "plan"
+      ],
       "type": "string"
     }
   },

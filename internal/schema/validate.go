@@ -353,7 +353,7 @@ func leafMessage(leaf *jsonschema.ValidationError, status string) string {
 // "pattern" failure against db.NonBlankPattern means it was present but blank.
 // Both need the same message; only the ErrorKind differs. status is the value
 // the row is being moved to — threaded down from the validated instance so the
-// message can name it. (The declaration requirement — a post-observed status
+// message can name it. (The declaration requirement — a post-open status
 // needs a declared goal — is no longer a schema gate; it counts goal rows in the
 // storage layer and surfaces its own error there.)
 func gateMessage(leaf *jsonschema.ValidationError, status string) (string, bool) {

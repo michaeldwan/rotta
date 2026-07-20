@@ -11,7 +11,7 @@ import (
 func mkPlan(t *testing.T, conn *sqlite.Conn, title, body string) Thing {
 	t.Helper()
 	// A declared goal stamped approved: an actionable container. Tests wanting
-	// a non-actionable container create a goalless observed thing directly.
+	// a non-actionable container create a goalless open thing directly.
 	thing, err := CreateThing(conn, CreateParams{
 		Title: title,
 		Body:  NewProseLiteral(body),

@@ -141,6 +141,12 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 		if conn.Changes() == 0 {
 			return &DuplicateEdgeError{SourceID: sourceID, TargetID: targetID, EdgeType: string(p.Type)}
 		}
+		// Checked against final state at the end of the transaction, so the link
+		// that repairs a just-created task counts even though the create ran
+		// first and had no parent to point at.
+		if p.Type == EdgeTypeChildOf {
+			return registerTaskParentCheck(conn, sourceID)
+		}
 		return nil
 	})
 	if err != nil {
@@ -293,6 +299,11 @@ func DeleteEdge(conn *sqlite.Conn, sourceID, targetID string, p DeleteEdgeParams
 		}
 		if !found {
 			return &EdgeNotFoundError{SourceID: sourceID, TargetID: targetID, EdgeType: string(p.Type)}
+		}
+		// Removing a task's last qualifying parent strands it; removing one of
+		// two leaves the other and passes. Final state decides.
+		if p.Type == EdgeTypeChildOf {
+			return registerTaskParentCheck(conn, sourceID)
 		}
 		return nil
 	})

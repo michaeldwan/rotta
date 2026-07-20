@@ -97,8 +97,8 @@ function propValues(thing: Thing, key: string): string[] {
 
 // statusInSet matches a row against the status facet by its frontier — the
 // derived value, same as `things ready` and the CLI's `frontier` filter key.
-// frontier mirrors raw status when no derivation applies, so ?status=observed
-// still reaches a goalless observed row with no special-casing.
+// frontier mirrors raw status when no derivation applies, so ?status=open
+// still reaches a goalless open row with no special-casing.
 function statusInSet(thing: Thing, wanted: string[]): boolean {
   return wanted.includes(effective(thing));
 }

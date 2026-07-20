@@ -47,7 +47,7 @@ stdout 'process . comment'
 # holds every topic and harness fragment to this; here it's the rendered header.
 # Whole-word: the frontier reason `unplanned_child` contains "planned" without
 # naming the status.
-stdout 'observed'
+stdout 'open'
 stdout 'done'
 stdout 'canceled'
 ! stdout '\bplanned\b'
@@ -82,10 +82,16 @@ stdout 'things prime <topic> — planning . working . executing . verifying . tr
 stdout 'things comment'
 
 # CI guard: retired vocabulary must not regress into prime. The collapse killed
-# the issue|plan|task|note|config types and the open/verified/unscoped statuses;
-# they may only appear as the parenthetical "old ... vocabulary errors" hint,
-# never as a live example. (issue|plan|task are still valid `subtype` values, so
-# we match the retired forms as JSON `"type":"..."` values, not bare words.)
-! stdout '"type": ?"(issue|plan|task|note|config)"'
-! stdout '"status": ?"(open|verified)"'
+# the issue|plan|task|note|config types and the verified|unscoped statuses (open
+# was retired too, then reinstated by migration 038 as the observed->open
+# rename, so it's live vocabulary again and dropped from this guard); observed
+# itself joins the retired list now that 038 landed. Migration 039 reinstates
+# `type` as the authored kind, so plan|task leave this guard the same way open
+# did — they are live values again. issue|note|config stay retired: they were
+# pre-collapse type values and are not in the new enum. They may only appear as
+# the parenthetical "old ... vocabulary errors" hint, never as a live example.
+# (issue is still a valid `subtype` value, so we match the retired forms as
+# JSON `"type":"..."` values, not bare words.)
+! stdout '"type": ?"(issue|note|config)"'
+! stdout '"status": ?"(verified|observed)"'
 ! stdout 'unscoped'

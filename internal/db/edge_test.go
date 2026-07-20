@@ -32,12 +32,12 @@ func mkThing(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
 	// Default to a thing with one approved goal — the canonical "ready"
 	// leaf, so ready tests can rely on it being a viable candidate. A declared
-	// goal makes the thing actionable; the ready gate additionally requires
-	// that goal be reviewed (approved, not stale), so the helper stamps it.
-	// Tests that care about observed/blocked/unapproved behavior skip the
+	// goal types it a plan; the ready gate additionally requires that goal be
+	// reviewed (approved, not stale), so the helper stamps it.
+	// Tests that care about open/blocked/unapproved behavior skip the
 	// stamp or call CreateThing directly.
 	thing, err := CreateThing(conn, CreateParams{Title: title, Body: NewProseLiteral(title + " body"),
-		Status: "observed",
+		Status: "open",
 		Goals:  []GoalDeclaration{{Outcome: title + " outcome", Verification: title + " conditions"}},
 	})
 	require.NoErrorf(t, err, "CreateThing(%s)", title)
@@ -206,7 +206,7 @@ func TestGetEdgesGrouping(t *testing.T) {
 	require.Len(t, gotChildOf, 1, "outgoing child_of")
 	assert.Equal(t, b.ID, gotChildOf[0].ID, "outgoing child_of")
 	assert.Equal(t, "b", gotChildOf[0].Title, "outgoing child_of")
-	assert.Equal(t, Status("observed"), gotChildOf[0].Status, "outgoing child_of")
+	assert.Equal(t, Status("open"), gotChildOf[0].Status, "outgoing child_of")
 
 	gotBlocks := edges.Outgoing["blocks"]
 	require.Len(t, gotBlocks, 1, "outgoing blocks")

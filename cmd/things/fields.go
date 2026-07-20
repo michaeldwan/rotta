@@ -61,10 +61,14 @@ var (
 	// doesn't change frontier, so without claimed in the default view a
 	// claimed thing would look identical to an unclaimed one in a scanned
 	// list; omitempty drops it when false, so it costs nothing on the common
-	// unclaimed row. properties.area is excluded so the default stays a static,
+	// unclaimed row. type is in base because a mixed list is unreadable without
+	// it: an observation, a task, and a plan are scanned differently, and
+	// telling them apart otherwise costs a second lookup per row. subtype stays
+	// alongside it as the freeform reading aid it has always been.
+	// properties.area is excluded so the default stays a static,
 	// project-independent slice (group by a facet with an explicit --fields
 	// ...,properties.area when wanted).
-	baseDefaults = []string{"id", "title", "status", "frontier", "claimed", "subtype", "priority"}
+	baseDefaults = []string{"id", "title", "status", "frontier", "claimed", "type", "subtype", "priority"}
 	// list carries updated_identity by default: it's the "who last touched this"
 	// projection (`actor · session`) for scanning a list of live work. Note this
 	// is the last writer, NOT the claimant — claiming writes only the claims table

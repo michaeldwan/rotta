@@ -47,11 +47,11 @@ func TestNamedFieldSetsExpand(t *testing.T) {
 	}
 }
 
-// The reshaped working view: list/ready/tree default to
-// id,title,status,frontier,claimed,subtype,priority plus each command's
-// synthetic column, with type and properties.area dropped.
+// The working view: list/ready/tree default to
+// id,title,status,frontier,claimed,type,subtype,priority plus each command's
+// synthetic column, with properties.area dropped.
 func TestWorkingViewDefaults(t *testing.T) {
-	base := []string{"id", "title", "status", "frontier", "claimed", "subtype", "priority"}
+	base := []string{"id", "title", "status", "frontier", "claimed", "type", "subtype", "priority"}
 	tests := []struct {
 		name string
 		sets projectionSets
@@ -67,7 +67,7 @@ func TestWorkingViewDefaults(t *testing.T) {
 			require.NoError(t, err)
 			got := paths(def)
 			assert.Equal(t, tt.want, got)
-			assert.NotContains(t, got, "type", "type is dropped from the default")
+			assert.Contains(t, got, "type", "the authored type is part of the scan view")
 			assert.NotContains(t, got, "properties.area", "properties.area is dropped from the default")
 		})
 	}
@@ -102,9 +102,9 @@ func TestProjectRecord(t *testing.T) {
 	t.Run("thing", func(t *testing.T) {
 		sel, err := resolveSelector("slim", listSets)
 		require.NoError(t, err)
-		out, err := projectRecord(db.Thing{ID: "a", Title: "t", Status: db.StatusObserved, Body: "b"}, sel)
+		out, err := projectRecord(db.Thing{ID: "a", Title: "t", Status: db.StatusOpen, Body: "b"}, sel)
 		require.NoError(t, err)
-		assert.JSONEq(t, `{"id":"a","title":"t","status":"observed"}`, marshal(t, out))
+		assert.JSONEq(t, `{"id":"a","title":"t","status":"open"}`, marshal(t, out))
 	})
 
 	t.Run("edge", func(t *testing.T) {
@@ -127,10 +127,10 @@ func TestProjectRecord(t *testing.T) {
 	t.Run("canonical order", func(t *testing.T) {
 		sel, err := resolveSelector("all", listSets)
 		require.NoError(t, err)
-		out, err := projectRecord(db.Thing{ID: "a", Title: "t", Status: db.StatusObserved}, sel)
+		out, err := projectRecord(db.Thing{ID: "a", Title: "t", Status: db.StatusOpen}, sel)
 		require.NoError(t, err)
 		b := marshal(t, out)
-		assert.Regexp(t, `^\{"id":"a","title":"t","status":"observed"`, b)
+		assert.Regexp(t, `^\{"id":"a","title":"t","status":"open"`, b)
 	})
 }
 
@@ -150,7 +150,7 @@ func TestResolveApplySelectors(t *testing.T) {
 	t.Run("empty defaults to the working view per result type", func(t *testing.T) {
 		sels, err := resolveApplySelectors("")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"id", "title", "status", "frontier", "claimed", "subtype", "priority", "effects"}, paths(sels.thing))
+		assert.Equal(t, []string{"id", "title", "status", "frontier", "claimed", "type", "subtype", "priority", "effects"}, paths(sels.thing))
 		assert.Equal(t, []string{"source_id", "target_id", "type", "updated_at", "updated_by"}, paths(sels.edge))
 	})
 

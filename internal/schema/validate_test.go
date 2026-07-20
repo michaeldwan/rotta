@@ -27,7 +27,7 @@ func TestValidateMapsEnumViolation(t *testing.T) {
 		"field":   "status",
 		"message": ve.Message,
 	}, ve.ErrorDetail())
-	assert.Contains(t, ve.Message, "observed")
+	assert.Contains(t, ve.Message, "open")
 }
 
 // TestValidateMapsGateViolation pins the sibling-failure mapping on a single
@@ -75,6 +75,11 @@ func TestValidateRawPreservesExplicitNullIntent(t *testing.T) {
 	require.ErrorAs(t, err, &ve)
 	assert.Equal(t, "status", ve.Field)
 	assert.Equal(t, "validation", ve.ErrorCode())
+
+	err = schema.ValidateRaw("new", []byte(`{"title":"x","type":null}`))
+	require.Error(t, err)
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "type", ve.Field)
 }
 
 func TestValidateRawUpdatePatchNullSemantics(t *testing.T) {
@@ -94,6 +99,9 @@ func TestValidateRawUpdatePatchNullSemantics(t *testing.T) {
 		{name: "id", raw: `{"id":null}`, field: "id"},
 		{name: "title", raw: `{"title":null}`, field: "title"},
 		{name: "status", raw: `{"status":null}`, field: "status"},
+		// type sits beside subtype on the row but is not clearable: subtype's
+		// null clears the label, type's null is rejected.
+		{name: "type", raw: `{"type":null}`, field: "type"},
 		{name: "priority", raw: `{"priority":null}`, field: "priority"},
 		{name: "message", raw: `{"message":null}`, field: "message"},
 		{name: "properties", raw: `{"properties":null}`, field: "properties"},

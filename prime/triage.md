@@ -37,28 +37,32 @@ aggressively, but never silently, never by age alone.
   - Cancel ≠ delete. Cancel: work you won't ship, kept queryable. `things delete <id>`:
     records that shouldn't exist (test row, mistake, leaked secret) — tombstones the thing
     and its rows, with no undo.
-  - SWEEP RESOLVED EVIDENCE. An observation stays open until someone closes it —
-    nothing closes it for you. So an observation whose problem is already fixed will sit
-    there reading `observed` forever. That's the sweep: for each one, decide. Fixed
-    already? Cancel it with a message saying what fixed it (a goalless observation can't
-    close `done` — link `supersedes` from the work that fixed it if that helps the trail).
-    Not worth doing? Cancel it with a reason. Still real? Upgrade it in place — expand the
-    body and give it a goal, which is what makes it reachable from `things ready`.
+  - SWEEP THE OBSERVATIONS. One stays open until someone closes it — nothing closes it
+    for you — so an observation whose problem is already fixed sits there reading `open`
+    forever. Start with the inbox, the ones nobody colocated with active work:
+    `things list --filter '{"type":["observation"],"unparented":true}'`. For each one,
+    decide. Fixed already? Close it `done` with a message naming what fixed it — an
+    observation needs no goal to close, and `supersedes` from the work that fixed it
+    helps the trail. Not worth doing? Cancel it with a reason. Still real? Upgrade it in
+    place: expand the body, then retype it `task` under the plan that absorbs it, or
+    retype it `plan` and declare its goals in the same payload. Retyping is what makes it
+    reachable from `things ready`.
 
 SURFACE THE SIGNAL — the point: reorient around what matters. Tickets circling one problem
 from different angles aren't a menu — they're one problem; understand what they jointly
 point at, don't fix A or B.
   - Lightest surface: name the maybe-related items and ask whether to plan them as one.
-  - To record a grouping: an `observed` umbrella whose body states the shared objective and
+  - To record a grouping: an `open` umbrella whose body states the shared objective and
     verification, angles linked by `relates_to`:
-      things new --body '{"title":"THEME: ...","status":"observed","body":"objective ... / verification ..."}'
+      things new --body '{"title":"THEME: ...","status":"open","body":"objective ... / verification ..."}'
       things link <umbrella> <angle> --body '{"type":"relates_to"}'
     Leave it with no declared goal — declaring one is planning. Surface the candidate,
-    don't commit it. Observations may stay observed.
+    don't commit it. Observations may stay open.
 
 MAKE THE REST TRUSTWORTHY — repair, not removal; survivors get truer.
   - Re-verify each `ready` item against the lens — done ones exit via REMOVE, rotted ones
-    get fixed here.
+    get fixed here. A ready TASK has no goals of its own, so apply the lens to the plan
+    holding it; if that plan can't answer, the task is the symptom, not the problem.
   - Tighten a vague or backfilled goal: `things update <id> --body
     '{"goals":[{"id":"<goal-id>","outcome":"...","verification":"..."}]}'` — the edit
     recomputes its content digest, making the standing stamp stale so exactly that goal

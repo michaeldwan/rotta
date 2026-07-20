@@ -37,9 +37,9 @@ stdout '"status":'
 ! stdout '"priority"'
 
 # explicit list narrows to exactly the named paths.
-things update $A --fields id,status --body '{"status":"observed","goals":[{"outcome":"o","verification":"v"}]}'
+things update $A --fields id,status --body '{"status":"open","goals":[{"outcome":"o","verification":"v"}]}'
 stdout '"id":"'
-stdout '"status":"observed"'
+stdout '"status":"open"'
 ! stdout '"title"'
 
 # default (no --fields) is the working view: title/status present, body and
@@ -67,7 +67,7 @@ stdout '"code":"open_descendants"'
 stdout '"open_descendants"'
 # the parent stayed live — the guard fired before the write.
 things show $PARENT
-stdout '"status":"observed"'
+stdout '"status":"open"'
 
 # cancel cascades by default: it closes the parent and its eligible open
 # descendants, and reports them under effects with relation cascaded_descendant.
@@ -94,7 +94,7 @@ stdout '"status":"canceled"'
 stdout '"relation":"preserved_boundary"'
 ! stdout '"relation":"cascaded_descendant"'
 things show $SHARED
-stdout '"status":"observed"'
+stdout '"status":"open"'
 
 # an explicit --fields effects is a valid selector; it projects the root away and
 # emits just the effects list carrying the cascaded descendant.

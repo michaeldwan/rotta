@@ -37,6 +37,8 @@ var (
 	_ Structured = (*ClaimHeldError)(nil)
 	_ Structured = (*OpenDescendantsError)(nil)
 	_ Structured = (*UnachievedGoalsError)(nil)
+	_ Structured = (*GoalsRequirePlanError)(nil)
+	_ Structured = (*TaskParentError)(nil)
 	_ Structured = (*RequestTooLargeError)(nil)
 	_ Structured = (*InternalError)(nil)
 )
@@ -342,6 +344,69 @@ func (e *UnachievedGoalsError) ErrorDetail() map[string]any {
 		unachieved[i] = map[string]any{"id": g.ID, "outcome": g.Outcome, "state": g.State, "stale": g.Stale}
 	}
 	return map[string]any{"thing_id": e.ThingID, "unachieved_goals": unachieved}
+}
+
+// GoalsRequirePlanError is returned when a write would leave a thing holding
+// live goals at a type other than "plan" — the first type invariant. Declaring
+// a goal is planning starting, so the row that carries goals is the row that
+// carries the plan type. It covers both directions of the same final state:
+// landing goals on an observation or a task, and demoting a plan whose goals
+// are still live.
+type GoalsRequirePlanError struct {
+	ThingID string
+	// Type is the type the write would leave the thing at.
+	Type string
+	// GoalIDs are the live goals that would be left behind, so a demote names
+	// exactly what to tombstone.
+	GoalIDs []string
+}
+
+func (e *GoalsRequirePlanError) Error() string {
+	return fmt.Sprintf("%s would be left at type %q with %d live goal(s) (%s): goals require type \"plan\" — set type in the same payload, or remove the goals in it",
+		e.ThingID, e.Type, len(e.GoalIDs), strings.Join(e.GoalIDs, ", "))
+}
+
+func (e *GoalsRequirePlanError) ErrorCode() string { return "goals_require_plan" }
+
+func (e *GoalsRequirePlanError) ErrorDetail() map[string]any {
+	return map[string]any{"thing_id": e.ThingID, "type": e.Type, "goal_ids": e.GoalIDs}
+}
+
+// TaskRef is the slim thing reference TaskParentError carries in its detail:
+// enough to name an unparented task without re-querying the row.
+type TaskRef struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// TaskParentError is returned when a write would leave a live task without a
+// live plan-or-task child_of parent — the second type invariant. A task is a
+// step inside a plan, verified by the plan that contains it, so a root task or
+// a task under an observation has nothing to verify it. Tasks may nest under
+// tasks; acyclicity makes the chain root in a plan.
+type TaskParentError struct {
+	// Tasks are every task the write would strand, named together so one error
+	// covers a retype that orphans several children.
+	Tasks []TaskRef
+}
+
+func (e *TaskParentError) Error() string {
+	refs := make([]string, len(e.Tasks))
+	for i, t := range e.Tasks {
+		refs[i] = fmt.Sprintf("%s (%s)", t.ID, t.Title)
+	}
+	return fmt.Sprintf("%d task(s) left with no live plan or task parent: %s — in the same call, give each one a live plan or task parent (link one, or keep the one this write takes away), or take it out of the rule: retype it \"observation\", or close it too. A new task's link needs the id the create returns, so use apply.",
+		len(e.Tasks), strings.Join(refs, ", "))
+}
+
+func (e *TaskParentError) ErrorCode() string { return "task_parent_required" }
+
+func (e *TaskParentError) ErrorDetail() map[string]any {
+	tasks := make([]map[string]any, len(e.Tasks))
+	for i, t := range e.Tasks {
+		tasks[i] = map[string]any{"id": t.ID, "title": t.Title}
+	}
+	return map[string]any{"tasks": tasks}
 }
 
 // RequestTooLargeError is returned when a request body exceeds the server's

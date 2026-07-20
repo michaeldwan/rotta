@@ -28,8 +28,7 @@ stdout '"title":"a".*"title":"b".*"title":"c".*"title":"c1"'
 
 # Default working view carries frontier on every node, descendants
 # included: the nested grandchild c1 shows its own frontier.
-stdout '"title":"c1","status":"observed","frontier":"observed"'
-! stdout '"type":'
+stdout '"title":"c1","status":"open","frontier":"open","type":"observation"'
 
 # Regression: --fields narrows per-node fields but must NOT flatten the tree.
 # A field list that omits the (former) "children" field still recurses.
@@ -91,12 +90,12 @@ things tree $PLAN
 # A genuinely-blocked descendant renders its own frontier end-to-end,
 # through view.Subtree's per-node derivation: a child held open by an
 # unfinished blocks predecessor shows frontier "blocked" in the default
-# tree (the root stays observed).
+# tree (the root stays open).
 things-id P2 new --body '{"title":"p2"}'
-things-id BLOCKED new --body '{"title":"blocked-child","status":"observed","goals":[{"outcome":"done when x","verification":"verified"}]}'
+things-id BLOCKED new --body '{"title":"blocked-child","status":"open","goals":[{"outcome":"done when x","verification":"verified"}]}'
 things-id BLOCKER new --body '{"title":"blocker"}'
 things link $BLOCKED $P2 --body '{"type":"child_of"}'
 things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
 things tree $P2
-stdout '"title":"p2","status":"observed","frontier":"observed"'
-stdout '"title":"blocked-child","status":"observed","frontier":"blocked"'
+stdout '"title":"p2","status":"open","frontier":"open"'
+stdout '"title":"blocked-child","status":"open","frontier":"blocked"'

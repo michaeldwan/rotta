@@ -17,24 +17,24 @@ things-id PA new --body '{"title":"parent"}'
 things-id CA new --body '{"title":"child"}'
 things link $CA $PA --body '{"type":"child_of"}'
 things delete $PA
-stdout '"title":"parent","status":"observed","frontier":"observed","priority":0,"effects":\[\{"record":\{"id":"[0-9a-z]+","title":"child","status":"observed"\},"relation":"cascaded_descendant"\}\]'
+stdout '"title":"parent","status":"open","frontier":"open","type":"observation","priority":0,"effects":\[\{"record":\{"id":"[0-9a-z]+","title":"child","status":"open"\},"relation":"cascaded_descendant"\}\]'
 
 # apply: the same op as a self-contained batch — same result shape (same pattern)
 stdin apply_delete.json
 exec $THINGS_BIN apply --body=@-
-stdout '"title":"parent","status":"observed","frontier":"observed","priority":0,"effects":\[\{"record":\{"id":"[0-9a-z]+","title":"child","status":"observed"\},"relation":"cascaded_descendant"\}\]'
+stdout '"title":"parent","status":"open","frontier":"open","type":"observation","priority":0,"effects":\[\{"record":\{"id":"[0-9a-z]+","title":"child","status":"open"\},"relation":"cascaded_descendant"\}\]'
 
 # --- link, two ways: an edge mutation carries no effects either way ---
 
 # singular
 things-id EA new --body '{"title":"evidence"}'
-things-id FA new --body '{"title":"fix","status":"observed","goals":[{"outcome":"o","verification":"c"}]}'
+things-id FA new --body '{"title":"fix","status":"open","goals":[{"outcome":"o","verification":"c"}]}'
 things link $FA $EA --body '{"type":"relates_to"}'
 stdout '"type":"relates_to"'
 ! stdout 'effects'
 
 # apply: the same op as a self-contained batch — same result shape.
-things-id FB new --body '{"title":"fix","status":"observed","goals":[{"outcome":"o","verification":"c"}]}'
+things-id FB new --body '{"title":"fix","status":"open","goals":[{"outcome":"o","verification":"c"}]}'
 things apply --body '{"op":"new","ref":"$e","title":"evidence"}{"op":"link","source":"'$FB'","target":"$e","type":"relates_to"}'
 stdout '"type":"relates_to"'
 ! stdout 'effects'

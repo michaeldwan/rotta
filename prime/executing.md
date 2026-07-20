@@ -2,10 +2,12 @@ EXECUTING — drive a target's whole closure to done, halt only at the target it
 
 You are handed one or more `things` ids (each a plan or a leaf) and told to drive
 them as far as an autonomous run can. You are the ORCHESTRATOR: for each leaf,
-claim it, hand the engineering to a worker, then hand the goal walk to FRESH EYES.
-You do not implement leaves in your own context. Everything INSIDE a target's
-closure — every leaf, every blocker, every nested sub-plan — auto-lands: once fresh
-eyes stamp its goals achieved, you close it to `done` and commit. The fresh-eyes
+claim it, hand the engineering to a worker, then — for a leaf that carries goals —
+hand the walk to FRESH EYES. You do not implement leaves in your own context.
+Everything INSIDE a target's closure — every leaf, every blocker, every nested
+sub-plan — auto-lands: once its goals are stamped achieved, or once the worker
+hands back a clean diff on a TASK, which carries none, you close it to `done` and
+commit. The fresh-eyes
 stamp IS the acceptance; closing that verified work is the orchestrator's job, not a
 step you hand back to the user. The run halts exactly once per target, at the
 target's OWN `reviewable` — landing the given target is the human's single review
@@ -102,8 +104,8 @@ Repeat until `things ready <id>...` returns no leaves:
    arguments, and exit non-zero. In a multi-id claim, read per line: the other
    claims still landed.
 
-2. **IMPLEMENT** — first, is the thing you picked a plan (does it have child_of
-   children)? A plan surfaces in `ready` only once all its children are terminal, so
+2. **IMPLEMENT** — first, is the thing you picked a container: `type=plan` WITH child_of
+   children? A plan surfaces in `ready` only once all its children are terminal, so
    its work already shipped as those children — there's nothing to build. Skip straight
    to step 3 ACCEPT to walk its OWN goals, then close it in step 4 like any other
    interior member; a given target-plan is the one exception — it halts at Finish
@@ -122,7 +124,11 @@ Repeat until `things ready <id>...` returns no leaves:
    you're doing so. The claim in step 1 already happened either way.
 
 3. **ACCEPT** — fresh-eyes verification of the leaf's goals per
-   `things prime verifying`, on the **standard** tier. Spawn a fresh-context agent that
+   `things prime verifying`, on the **standard** tier. This step is for a leaf of
+   `type=plan`; a TASK carries no goals, so there is nothing to walk and nothing to
+   stamp — take the worker's report and go straight to step 4. What checks a task is
+   the goals of the plan holding it, walked at Finish, so a task closing on its
+   worker's word is the model working, not a gap. Spawn a fresh-context agent that
    is NOT the implementer's context; the writer cannot verify its own work, so this fork
    happens even for a lone-leaf in-context run. If your harness cannot spawn a fresh
    context, do the walk yourself but re-read the goals first and evaluate each as
@@ -133,18 +139,20 @@ Repeat until `things ready <id>...` returns no leaves:
    nested in that goal's entry on the leaf's `update` payload:
    `things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"achieved"}}]}'`
    or `things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"unmet","note":"..."}}]}'`.
-   An autonomous run can never close a thing it hasn't stamped this way — a goal
-   with no achieved stamp is not done, full stop.
+   An autonomous run can never close a thing that HAS goals without stamping them this
+   way — a goal with no achieved stamp is not done, full stop.
 
    On any unmet goal, hand the evidence back to step 2. Cap at 2 accept↔implement
    cycles, then surface the leaf to the user.
 
-4. **CLOSE and COMMIT.** Once every goal on the member is stamped `achieved` (a leaf, or
-   an interior sub-plan routed here by step 2), close it:
+4. **CLOSE and COMMIT.** Close the member — a task once its worker hands back, a plan
+   (a leaf plan, or an interior sub-plan routed here by step 2) once every one of its
+   goals is stamped `achieved`:
    `things update <id> --body '{"status":"done","message":"<what the fresh-eyes walk accepted>"}'`.
-   The achieved stamps make the close legal (`done` is rejected unless every goal is
-   achieved and fresh) and the fresh-eyes walk from step 3 is the acceptance behind it
-   — inside a target's closure the orchestrator closes verified work, it does not hand
+   For a plan the achieved stamps are what make the close legal — `done` is rejected
+   unless every goal is achieved and fresh — and the fresh-eyes walk from step 3 is the
+   acceptance behind it. A task has no such gate: the message alone lands it. Either way,
+   inside a target's closure the orchestrator closes verified work, it does not hand
    a reviewable leaf back to the user. Closing clears the leaf's claim on its own, so
    there's no separate `things release`. Then commit the diff, with the leaf id in the
    message subject and the stamp walk in the body. In a multi-leaf fan-out this is the

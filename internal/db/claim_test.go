@@ -361,7 +361,7 @@ func TestReopenAfterCloseLeavesNoClaim(t *testing.T) {
 	require.NoError(t, err)
 
 	setStatus(t, conn, thing.ID, StatusDone)
-	setStatus(t, conn, thing.ID, StatusObserved)
+	setStatus(t, conn, thing.ID, StatusOpen)
 
 	got, err := GetThing(conn, thing.ID)
 	require.NoError(t, err)

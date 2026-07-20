@@ -7,9 +7,10 @@ import "github.com/invopop/jsonschema"
 // validators use rather than re-typing them. Each returns a fresh copy so a
 // caller can't mutate package state.
 //
-// Status and EdgeType additionally implement JSONSchema() so the reflected
-// input schemas' enums are sourced from these same accessors — a new status or
-// edge type flows into the published schema with no second edit.
+// Status, Type, and EdgeType additionally implement JSONSchema() so the
+// reflected input schemas' enums are sourced from these same accessors — a new
+// status, thing type, or edge type flows into the published schema with no
+// second edit.
 
 // ValidStatuses returns the canonical status enum in lifecycle order.
 func ValidStatuses() []string { return enumStrings(validStatuses) }
@@ -22,6 +23,9 @@ func LiveStatuses() []string { return enumStrings(liveStatuses) }
 
 // TerminalStatuses returns the statuses that require a message to land.
 func TerminalStatuses() []string { return enumStrings(terminalStatuses) }
+
+// ValidTypes returns the canonical thing-type enum, uncommitted first.
+func ValidTypes() []string { return enumStrings(validTypes) }
 
 // ValidEdgeTypes returns the edge type enum in canonical order.
 func ValidEdgeTypes() []string { return enumStrings(validEdgeTypes) }
@@ -39,9 +43,22 @@ func Frontiers() []string {
 	return append(derived, enumStrings(validStatuses)...)
 }
 
+// FrontierReasonTypes returns the frontier_reasons vocabulary in the order a
+// blocked thing's reasons sort. Exported so out-of-package couplings — notably
+// the test pinning prime/header.md's enumeration to the shipped set — read the
+// same declaration the derivation does.
+func FrontierReasonTypes() []FrontierReasonType {
+	return append([]FrontierReasonType(nil), frontierReasonTypes...)
+}
+
 // JSONSchema reflects Status as a string enum sourced from ValidStatuses.
 func (Status) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Type: "string", Enum: stringsToEnum(ValidStatuses())}
+}
+
+// JSONSchema reflects Type as a string enum sourced from ValidTypes.
+func (Type) JSONSchema() *jsonschema.Schema {
+	return &jsonschema.Schema{Type: "string", Enum: stringsToEnum(ValidTypes())}
 }
 
 // JSONSchema reflects EdgeType as a string enum sourced from ValidEdgeTypes.

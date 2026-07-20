@@ -36,8 +36,8 @@ func TestUpdateDoneGuardsOpenDescendant(t *testing.T) {
 	assert.Empty(t, outcome.CascadedDescendants)
 
 	// Nothing mutated.
-	assert.Equal(t, StatusObserved, statusOf(t, conn, parent.ID))
-	assert.Equal(t, StatusObserved, statusOf(t, conn, child.ID))
+	assert.Equal(t, StatusOpen, statusOf(t, conn, parent.ID))
+	assert.Equal(t, StatusOpen, statusOf(t, conn, child.ID))
 }
 
 // Canceling a parent cascades by default, canceling the parent and its eligible
@@ -111,8 +111,8 @@ func TestUpdateCancelCascadePreservesBoundary(t *testing.T) {
 
 	assert.Equal(t, []string{shared.ID}, ids(outcome.PreservedBoundaryDescendants))
 	assert.Empty(t, outcome.CascadedDescendants, "the shared child is the only descendant and it is preserved")
-	assert.Equal(t, StatusObserved, statusOf(t, conn, shared.ID), "shared child survives under its outside parent")
-	assert.Equal(t, StatusObserved, statusOf(t, conn, under.ID), "cascade does not reach through the boundary")
+	assert.Equal(t, StatusOpen, statusOf(t, conn, shared.ID), "shared child survives under its outside parent")
+	assert.Equal(t, StatusOpen, statusOf(t, conn, under.ID), "cascade does not reach through the boundary")
 }
 
 // A terminal transition over a subtree whose descendants are already terminal
