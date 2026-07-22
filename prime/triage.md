@@ -1,12 +1,9 @@
 TRIAGE — "what's the state of everything?"
 
-A big backlog is noise you can't reason about, so planning stalls. Triage reorients you
-around the signals in it so planning can begin: GC the pile to something you trust,
-surface the themes worth planning. It doesn't set direction — it clears the space to set
-it. One prompt: "let's triage."
-
-Two modes: GC alone, or GC then plan — when a project is forming from vague themes and
-you want the pile sharp first.
+A big backlog is noise you can't reason about. Triage GCs the pile to something you trust
+and surfaces the themes worth planning — it clears the space to set direction, it doesn't
+set it. Two modes: GC alone, or GC then plan when a project is forming from vague themes
+and you want the pile sharp first. One prompt: "let's triage."
 
 GUARDRAILS — don't slide into planning:
   - Surfacing, not deciding. If you're writing a goal's `outcome` or `verification`, or

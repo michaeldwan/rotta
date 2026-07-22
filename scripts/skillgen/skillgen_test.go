@@ -50,7 +50,7 @@ func TestGeneratorHarnessesMatchPrime(t *testing.T) {
 	assert.Equal(t, prime.Harnesses, harnesses)
 }
 
-// TestManifestCoversAllSkills pins the four skills and their topic mappings,
+// TestManifestCoversAllSkills pins the shipped skills and their topic mappings,
 // including the execute -> executing rename.
 func TestManifestCoversAllSkills(t *testing.T) {
 	m := repoManifest(t)
@@ -61,10 +61,9 @@ func TestManifestCoversAllSkills(t *testing.T) {
 		assert.NotEmpty(t, s.Harnesses, "skill %q ships to no harness", s.Name)
 	}
 	assert.Equal(t, map[string]string{
-		"planning":      "planning",
-		"triage":        "triage",
-		"start-project": "start-project",
-		"execute":       "executing",
+		"planning": "planning",
+		"triage":   "triage",
+		"execute":  "executing",
 	}, topics)
 }
 
@@ -105,7 +104,6 @@ func TestRenderHarnessNamesAndFlags(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		"things-planning",
 		"things-triage",
-		"things-start-project",
 		"things-execute",
 	}, mapKeys(codex))
 	assert.Contains(t, codex["things-execute"], "things prime executing --harness codex")

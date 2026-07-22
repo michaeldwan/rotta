@@ -164,6 +164,37 @@ func TestInstallOpencodeCopiesRealFiles(t *testing.T) {
 		"opencode pointer must carry --harness opencode")
 }
 
+// TestInstallOpencodePrunesRetiredSkillStrandedByRemoval is the end-to-end F2
+// scenario: a machine that ran an older `things setup opencode` has
+// things-start-project on disk from before start-project left the manifest.
+// installOpencode's copy loop only refreshes names still in the current
+// manifest, so without removeRetiredSkills pruning the things-prefixed form
+// too, this dir would never get cleaned up. Confirms the stale dir is gone
+// and the live skills still land correctly alongside it.
+func TestInstallOpencodePrunesRetiredSkillStrandedByRemoval(t *testing.T) {
+	assetRoot := t.TempDir()
+	require.NoError(t, ensureAssets(assetRoot))
+
+	opencodeRoot := t.TempDir()
+	stale := filepath.Join(opencodeRoot, "skills", "things-start-project")
+	require.NoError(t, os.MkdirAll(stale, 0o755))
+	// A real prior install left a `things prime` pointer here — that mark is
+	// what lets cleanup recognize the stranded dir as ours to prune.
+	require.NoError(t, os.WriteFile(filepath.Join(stale, "SKILL.md"),
+		[]byte("things prime start-project --harness opencode\n"), 0o644))
+
+	require.NoError(t, installOpencode(opencodeRoot, assetRoot))
+
+	_, err := os.Lstat(stale)
+	assert.True(t, os.IsNotExist(err), "things-start-project should be pruned as a retired skill")
+
+	for _, name := range []string{"things-planning", "things-triage", "things-execute"} {
+		info, err := os.Lstat(filepath.Join(opencodeRoot, "skills", name))
+		require.NoErrorf(t, err, "live skill %q should still be installed", name)
+		assert.Truef(t, info.IsDir(), "live skill %q should be a directory", name)
+	}
+}
+
 func TestValidateCodexPluginPayload(t *testing.T) {
 	assetRoot := t.TempDir()
 	require.NoError(t, ensureAssets(assetRoot))
@@ -415,9 +446,14 @@ func TestRemoveRetiredSkills(t *testing.T) {
 
 	t.Run("retired name as copied dir is removed", func(t *testing.T) {
 		dir := t.TempDir()
-		require.NoError(t, os.MkdirAll(filepath.Join(dir, "planning", "nested"), 0o755))
+		skill := filepath.Join(dir, "planning")
+		require.NoError(t, os.MkdirAll(filepath.Join(skill, "nested"), 0o755))
+		// A real installed skill dir carries a `things prime` pointer SKILL.md;
+		// that is what marks it ours to prune.
+		require.NoError(t, os.WriteFile(filepath.Join(skill, "SKILL.md"),
+			[]byte("things prime planning --harness opencode\n"), 0o644))
 		require.NoError(t, removeRetiredSkills(dir))
-		_, err := os.Lstat(filepath.Join(dir, "planning"))
+		_, err := os.Lstat(skill)
 		assert.True(t, os.IsNotExist(err), "retired-name directory should be removed")
 	})
 
@@ -430,5 +466,43 @@ func TestRemoveRetiredSkills(t *testing.T) {
 		assert.NoError(t, err, "unrelated user skill should survive")
 		_, err = os.Lstat(filepath.Join(dir, "things-planning"))
 		assert.NoError(t, err, "current things-* skill should survive")
+	})
+
+	// A name that has left manifest.json entirely (start-project) must still be
+	// pruned in both forms — bare (the pre-things- scheme) and things-prefixed
+	// (the live opencode scheme at the time it was removed) — otherwise
+	// removing a skill from the manifest silently stops cleaning up an
+	// already-installed dir from before the removal, stranding it on the
+	// user's machine forever. This is the F2 guard end to end: the copy loop
+	// in installOpencode only refreshes names still in the manifest, so a
+	// retired name's things-<name> dir has no other path to get pruned.
+	t.Run("name removed from the manifest is pruned bare and things-prefixed", func(t *testing.T) {
+		dir := t.TempDir()
+		for _, name := range []string{"start-project", "things-start-project"} {
+			skill := filepath.Join(dir, name)
+			require.NoError(t, os.MkdirAll(skill, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(skill, "SKILL.md"),
+				[]byte("things prime start-project --harness opencode\n"), 0o644))
+		}
+		require.NoError(t, removeRetiredSkills(dir))
+		_, err := os.Lstat(filepath.Join(dir, "start-project"))
+		assert.True(t, os.IsNotExist(err), "the bare retired name should be pruned")
+		_, err = os.Lstat(filepath.Join(dir, "things-start-project"))
+		assert.True(t, os.IsNotExist(err), "the things-prefixed retired name should be pruned")
+	})
+
+	// The opencode skills dir is shared with the user's own skills, so cleanup
+	// must not delete a same-named dir this tool never created. A user skill
+	// named `start-project` carries its own SKILL.md, not a `things prime`
+	// pointer, and must survive.
+	t.Run("user-owned dir with a retired name survives", func(t *testing.T) {
+		dir := t.TempDir()
+		mine := filepath.Join(dir, "start-project")
+		require.NoError(t, os.MkdirAll(mine, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(mine, "SKILL.md"),
+			[]byte("# my own start-project skill\n"), 0o644))
+		require.NoError(t, removeRetiredSkills(dir))
+		_, err := os.Lstat(mine)
+		assert.NoError(t, err, "a user's own same-named skill must not be deleted")
 	})
 }

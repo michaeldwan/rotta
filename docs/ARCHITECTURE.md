@@ -3,9 +3,23 @@
 How `things` is built: storage, schema, derivation, the CLI contract, project
 resolution, and config. This is the *mechanics* doc.
 
-- **What `things` is and why** → `VISION.md` (why it exists) and `WORKFLOW.md`
-  (the model and the cycle — nouns, status, edges). Vocabulary and semantics live
-  there; this doc does not restate them.
+- **What `things` is and why** → `README.md` (the problem and the thesis) and
+  `WORKFLOW.md` (the model and the cycle — nouns, status, edges). Vocabulary and
+  semantics live there; this doc does not restate them. The one rule it does keep is
+  the design principle below, because it governs what gets built here.
+
+---
+
+## Design principle
+
+**Make correct agent behavior the cheapest behavior.** Agents don't lack ability —
+they lack standing and context: an agent that hits a contradiction confabulates
+instead of asking, because guessing is one step and pushing back is five. So every
+feature earns its place by making the right move cost less than the wrong one —
+capturing the bug you just hit, halting on the contradiction, inheriting a decision
+someone already made, refusing work with no declared goal. A feature that doesn't
+lower that cost is decoration, and it gets cut. The tool enforces structure;
+judgment about meaning stays with the agent.
 
 ---
 
@@ -55,16 +69,12 @@ subtype, priority, deleted_at, deleted_by
 
 The one work table. `type` is the authored kind — exactly
 `{observation, task, plan}` (migration 039, validated in
-`internal/db/validate.go`). It encodes the two facts nothing can derive:
-whether planning has committed to this row, and whether the row carries its own
-verification contract. Observation = uncommitted; task = committed and
-delegated, verified by the plan containing it; plan = committed and
-self-verified, carrying goals. The tool never writes `type` on its own — the one
-exception is a creation-time default, where `new` with goals in the payload
-lands `plan` and a goalless `new` lands `observation`. Two invariants hold on
-every write, checked against the transaction's final state
-(`internal/db/type_invariants.go`): live goals require type `plan`, and a live
-task needs a live plan-or-task `child_of` parent.
+`internal/db/validate.go`); WORKFLOW.md defines what each type means. The tool
+never writes `type` on its own — the one exception is a creation-time default,
+where `new` with goals in the payload lands `plan` and a goalless `new` lands
+`observation`. Two invariants hold on every write, checked against the
+transaction's final state (`internal/db/type_invariants.go`): live goals require
+type `plan`, and a live task needs a live plan-or-task `child_of` parent.
 
 `status` is the authored disposition enum — exactly `{open, done, canceled}`
 (migration 038 renamed `observed` to `open`), with `open` the one live value and
@@ -397,9 +407,12 @@ its edges, its children, and its goals' derived state (`goals_current.state` /
 `is_stale`) — `ready`, `blocked`, `reviewable`, or a pass-through of
 the raw status. It is the single source of "what state is this really in";
 nothing re-derives pickability from `status` directly. `reviewable` is `ready`'s
-counterpart at the other end of the cycle — a non-terminal thing with at least one
-goal, all of them `achieved` and fresh, and whose `child_of` children are all
-terminal — renamed from `done_eligible` when goal-review replaced the flat
+counterpart at the other end of the cycle — a non-terminal PLAN whose goals are
+all `achieved` and fresh and whose `child_of` children are all terminal. It is a
+plan rollup, keyed on `type` since migration 040 (see the frontier views above):
+"every own goal achieved and fresh" is vacuously true of a goalless row, so
+without the type test every unblocked task would read `reviewable` instead of
+`ready`. Renamed from `done_eligible` when goal-review replaced the flat
 declaration gate.
 
 **`claimed`** is a signal, not a member of `frontier` — it rides alongside
@@ -494,12 +507,10 @@ either way.
 - **Prefix resolution** (`GetThingByPrefix`) matches the shortest unique id
   prefix and reports ambiguity.
 
-Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`,
-`apply`, `tree`, `ready`, `facets`, `schema`, `prime`, `backup`,
-`setup`, `version` (plus human-only `tui` and `web`). `backup` is documented in the
-`things prime operating` topic. There is no standalone `stamp` command — a
-verdict is a nested field in the `goals` payload on `update`/`apply` (see
-`stamps` above).
+`claim` and `release` write and clear the claim lease described in the identity
+model above. `backup` is documented in the `things prime operating` topic. There is
+no standalone `stamp` command — a verdict is a nested field in the `goals` payload
+on `update`/`apply` (see `stamps` above).
 
 ---
 

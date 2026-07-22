@@ -169,6 +169,24 @@ Repeat until `things ready <id>...` returns no leaves:
 
 Re-query `ready` and continue.
 
+## Rerouting — adapt the path, never the target
+
+Execution learns things the plan didn't foresee: a task turns out unnecessary, a new step
+becomes needed, a spike settles which way to go. Adapting to that is the job, not a
+deviation — the PATH (which tasks, in what order) is free to reroute. What you do not
+touch is the TARGET: the plan's goals, fixed at planning. Rerouting the path is
+execution; changing the target is re-planning. If a goal turns out wrong, unreachable, or
+was never right, that is not yours to edit — halt and return to the human with what you
+found. Never quietly rewrite a goal to match what got built; that turns a missed goal
+into a faked one.
+
+Every discovery sorts one of two ways. What stands in the way of the plan's goals becomes
+a task now — file it, parent it under the plan, and wire its `blocks` order into the run
+this iteration. Everything else is captured as an observation under the plan (`child_of`),
+in context, where it waits out of `ready` for review — not saved up for a handoff, not
+spun into fresh work mid-run. A task that turns out unnecessary is canceled and linked to
+whatever supersedes it, or simply closed if nothing does.
+
 ## Empty frontier — complete or stuck
 
 The loop halts on its own the moment it reaches a given target: step 4 leaves the
@@ -208,10 +226,33 @@ as step 3), self-review fallback if not. Report per-goal, and stamp each `achiev
 `unmet` exactly as step 3 does. An independent leaf target has no separate Finish — step
 3 already walked its own goals in the loop; step 4 just left it at `reviewable`.
 
-Once every goal on the plan is stamped achieved, the plan derives `reviewable`: its
-children all landed in the loop, and now its own goals are achieved too. That is the
-plan's human review point; the human can land the plan or send it back. The
-autonomous run stops before that human decision.
+**Run the project's standing quality bar over the whole diff.** Goal verification is
+per-outcome; the bar is the project's own checks — tests, a code review over the whole of
+what changed — run against everything this run produced together, not one leaf at a time.
+Read the project's instructions for what it declares. `things` defines the slot, never
+the content: a project that declares no bar gets no invented ceremony, and you run
+nothing. Ensure each declared check has a green record for the CURRENT diff — run only
+what's missing or stale, where stale means the diff moved since the recorded run. Record
+each run as a comment on the plan: what ran, the diff it ran against, the result — a
+record a reviewer can read back, not just a claim it passed.
+
+**Sweep the observations the run piled up.** Execution captures discoveries as
+observations under the plan (see Rerouting and `things prime working`), and an open
+`child_of` observation holds the plan out of `reviewable` exactly as an open task does.
+Each one must be resolved before the plan can finish — see `things prime review` for how
+(addressed, dismissed, or unlinked to defer). A plan that verifies clean but still
+carries an open observation is not reviewable; the sweep is what clears it.
+
+Once every goal on the plan is stamped achieved and no open `child_of` child remains —
+the sweep clears the last observations — the plan derives `reviewable`. The quality-bar
+runs live as comments on the plan: evidence a human reviewer reads, not a gate the tool
+enforces. That `reviewable` is the plan's human review point; the human can land the plan
+or send it back. The autonomous run stops before that human decision.
+
+You do not spin up a fresh agent for that review. The run halts, but you are still the
+session holding the diff and the observations you swept — when the human comes back with
+feedback, you continue into `things prime review` from right here and keep all of it. A
+fresh load of that topic is only for a human returning cold to a `reviewable` plan later.
 
 **Merge:** do NOT merge automatically. Summarize the run and surface the commands
 for the user to integrate + clean up. Switch back to the default-branch checkout
@@ -235,10 +276,9 @@ user-facing judgment. Those can't be driven headlessly.
   Use a fresh context when available; fall back to self-review with an explicit
   re-read when not. Self code-review inside the IMPLEMENT step is fine — the
   step-3 acceptance walk is the independent gate.
-- **Code review** means the project's configured code review skill, never a built-in
-  `/code-review` shortcut.
-- **Validation** means the project's validation suite, discovered from project
-  instructions — not hardcoded.
+- **Validation and code review** are the project's own, discovered from its instructions,
+  never hardcoded — the same suite and configured review skill a worker runs per leaf
+  (`things prime working`), here run over the whole diff at Finish.
 - **No invented ordinals.** Reference leaves by id/title; the `blocks` edges carry
   order.
 - **Model — you pick it, before each spawn, from where the demand sits.** The spawns
@@ -256,4 +296,5 @@ user-facing judgment. Those can't be driven headlessly.
   expensive session that inherits everywhere runs the whole per-leaf fan-out at that
   price. So prefer a cheaper configured model for the mechanical steps (IMPLEMENT,
   ACCEPT) when you can name one — and when you can't, inheriting is still the right
-  call. Mechanism is harness-specific: see the overlay for your harness.
+  call. Pass the tier's model through your harness's spawn-tool model parameter; if there
+  is no such lever, run that step in the orchestrator's own session and say so.

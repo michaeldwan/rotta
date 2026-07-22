@@ -21,11 +21,12 @@ func TestPrimeHeaderCoversCLICommands(t *testing.T) {
 	require.NoError(t, err)
 
 	// Commands prime intentionally omits from the agent command reference:
-	// human-only UIs and operational/meta commands.
+	// human-only UIs and operational/meta commands. setup is NOT here — the
+	// header documents it directly (see SETUP), since it's the only place
+	// a foreign project can learn how to install the skills at all.
 	excluded := map[string]bool{
 		"tui":     true, // human-only terminal UI
 		"web":     true, // human-only browser dashboard
-		"setup":   true, // one-time install/meta
 		"backup":  true, // operational — documented in the operating topic, not the prime header
 		"version": true, // meta
 	}

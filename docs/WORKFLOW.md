@@ -71,7 +71,7 @@ flowchart TD
 
 **Context lives on the work and inherits down.** A piece of work's body, and any note, decision, or constraint attached to it, flows to every descendant — write it once where it belongs and every task under it reads it. This is what makes work self-sufficient: everything an implementor needs is in the work itself plus the repo. A handoff that has to say "also, here's something the work doesn't mention" is a failed plan. So is a plan that points at an uncommitted file for the specifics.
 
-**The tool enforces two role boundaries; the rest is judgment.** Execution requires approved goals, and the builder of work cannot be its verifier. Everything else — who decomposes how, which model runs what, when to run inline — is left to the agents and the project's conventions.
+**The tool enforces one role boundary; the rest is discipline and judgment.** Execution requires approved goals — the tool enforces that. The builder of work must not be its verifier, but nothing in the tool checks it: a stamp records who wrote it, yet no write rejects a same-session stamp, so that one holds as a discipline the agents keep, not a gate. Everything else — who decomposes how, which model runs what, when to run inline — is left to the agents and the project's conventions.
 
 ## The cycle
 
@@ -79,13 +79,13 @@ flowchart TD
 flowchart LR
     capture["capture<br/>anything, zero friction"] --> plan["plan<br/>your intent → a plan"]
     plan --> execute["execute<br/>autonomous"]
-    execute -->|"verification passes"| check["check<br/>did it achieve your objective?"]
-    check -->|"refine — normal, not failure"| plan
-    check -->|"you call it good"| land["land<br/>wrap up, plan closed"]
+    execute -->|"verification passes"| review["review<br/>did it achieve your objective?"]
+    review -->|"refine — normal, not failure"| plan
+    review -->|"you call it good"| land["land<br/>wrap up, plan closed"]
 
     classDef you fill:#e8d44d22,stroke:#b89b00,stroke-width:2px
     classDef system fill:#4d9de022,stroke:#2b6cb0
-    class plan,check you
+    class plan,review you
     class capture,execute,land system
 ```
 
@@ -101,7 +101,7 @@ Planning turns your intent into a plan, and it moves through stages — each one
 
 1. **You start it** — a prompt describing what you want, or pointing at an observation to flesh out.
 2. **Intent gets extracted.** However many turns it takes, the conversation moves from exploration and vibes to concrete: expectations, design, approach, implementation.
-3. **Goals get dialed in.** You and the agent go back and forth until the goals describe the value you mean, and you approve them. This stage exists because you can't build the right thing without saying what it is, and can't be done without saying what done means — once the expected outcome is declared and its verification accepted, the check at the end can't surprise you. That's not the approval doing the work; it's the result of taking the time to define the work before approving it.
+3. **Goals get dialed in.** You and the agent go back and forth until the goals describe the value you mean, and you approve them. This stage exists because you can't build the right thing without saying what it is, and can't be done without saying what done means — once the expected outcome is declared and its verification accepted, the review at the end can't surprise you. That's not the approval doing the work; it's the result of taking the time to define the work before approving it.
 4. **Cold review.** Agents *without the conversation context* attack the plan: hunting defects and ambiguities, proposing how *they* would achieve the goals step by step. What they're looking for: could a stranger ship this from the plan and the repo alone; are the outcome-steering decisions actually made; does each verification, run literally, establish its outcome; what's ambiguous, likely to shift as the work runs, or silently assumed. This review is core, not optional — it's what proves the thinking landed in the plan rather than staying in the chat. The detailed checklist lives in the agents' instructions, not in this doc.
 5. **The plan hardens.** The coordinating agent folds reviewer findings back in — multiple iterations are fine. You're still present, so anything that needs clarification or changes what you approved gets re-confirmed now, while the plan is cheap to change.
 6. **Ready.** Goals approved — the plan is recorded and execution-ready, waiting for you to kick it off when you want. What's fixed from here is the goals: they're what you approved and what you expect, and they don't change while you're away. The plan's contents — tasks, ordering, context — can and will keep moving.
@@ -116,7 +116,7 @@ The bar for the finished plan: *could a cold agent — no visibility into this c
 
 Autonomous, inside the approved plan. The tasks were written during planning; the system claims and runs them. Rerouting is a response to new information: when execution genuinely learns something — a task turns out unnecessary, a new step becomes needed, two streams can run in parallel, a spike resolves which path is right — the system adapts the tasks and keeps going. A well-planned piece of work may execute exactly as written; that's success, not rigidity.
 
-The scope rule sorts every discovery: what stands in the way of the plan's goals becomes a task — it gets done this iteration. Everything else is captured as an observation under the plan — in the moment, in context, not saved up for a handoff — where it waits, out of `ready`, for check. Nothing in this stage requests your attention: if execution blocks on a question only you can answer, that's a planning defect, and it comes back to you as one. Coming back is the correct move, not a failure to hide — the defect is in the plan, never in the asking.
+The scope rule sorts every discovery: what stands in the way of the plan's goals becomes a task — it gets done this iteration. Everything else is captured as an observation under the plan — in the moment, in context, not saved up for a handoff — where it waits, out of `ready`, for review. Nothing in this stage requests your attention: if execution blocks on a question only you can answer, that's a planning defect, and it comes back to you as one. Coming back is the correct move, not a failure to hide — the defect is in the plan, never in the asking.
 
 An executor that comes to believe a goal is wrong doesn't edit the goal — and doesn't silently obey it into wasted work, either. Execution returns to you early and explains why the goal can't be reached as written, rather than presenting finished work.
 
@@ -124,33 +124,33 @@ The stage ends when the plan's verification passes: every goal's verification wa
 
 Completing every task doesn't prove the outcomes arrived — the decomposition may have drifted while rerouting. The plan's own goals are always verified against what actually shipped.
 
-### Check
+### Review
 
 Now you're looking at the finished thing: runnable, demoable, inspectable, with a summary of what changed. You judge whatever you choose to judge — the deliverable, the design, the implementation quality, the code itself. The questions underneath, neither of which is "did the agents follow the plan":
 
 1. Even if the declared goals were achieved exactly as written — **did they achieve your objective?**
 2. Now that you can see and use what you imagined — **is it actually what you wanted?**
 
-How much ceremony check gets is up to you, and it varies by project: run it locally, cut a beta build, deploy to staging, publish a draft and circulate it, open a pull request and let reviewers in.
+How much ceremony review gets is up to you, and it varies by project: run it locally, cut a beta build, deploy to staging, publish a draft and circulate it, open a pull request and let reviewers in.
 
-Check's agenda is your feedback plus the observations that accumulated under the plan during execution. Open observations don't delay check — they're part of what check reviews. Every item lands one of four ways:
+Review's agenda is your feedback plus the observations that accumulated under the plan during execution. Open observations don't delay review — they're part of what it looks at. Every item lands one of four ways:
 
 - **Fixed on the spot** — something real, small, and mechanical, touching no goal: an unset env var, a typo'd flag. Fixed in the conversation, noted, nothing more spun up.
 - **Refine** — the plan's value isn't delivered without it. It goes back through planning — sometimes one sentence of clarification, sometimes real work of extracting what you actually meant — lands as tasks or nested plans, and the next iteration executes it. An observation folded in is converted into that work, context and all.
 - **Defer** — real, but separate value. Moved to the inbox, linked back to this plan; doesn't block calling the plan good.
 - **Dismissed** — nothing was actually wrong: a misunderstanding, user error, or not worth acting on. Closed with a line, or nothing filed at all.
 
-Check and planning are the same posture — you're present, and goals may move. What differs is what's in front of you: planning starts from intent, check starts from a built thing. That's why refinement "goes back through planning": feedback that needs scope or intent clarified *is* planning, whatever stage the cycle says you're in. One rule holds the whole cycle together:
+Review and planning are the same posture — you're present, and goals may move. What differs is what's in front of you: planning starts from intent, review starts from a built thing. That's why refinement "goes back through planning": feedback that needs scope or intent clarified *is* planning, whatever stage the cycle says you're in. One rule holds the whole cycle together:
 
-> **The goals you approved change only when you're present.** Planning and check are where they get written and corrected — with you. Everywhere between, they hold still and only the path reroutes. Nested plans' goals are part of the path: review agents manage those, and your plan's goals never move because of them.
+> **The goals you approved change only when you're present.** Planning and review are where they get written and corrected — with you. Everywhere between, they hold still and only the path reroutes. Nested plans' goals are part of the path: review agents manage those, and your plan's goals never move because of them.
 
-Each trip through execute and check is one iteration of the loop. Iterations repeat until it's right, and the plan is the unit that persists across all of them — one plan for the work, not a new one per round of feedback.
+Each trip through execute and review is one iteration of the loop. Iterations repeat until it's right, and the plan is the unit that persists across all of them — one plan for the work, not a new one per round of feedback.
 
 ### Land
 
 You call it good and you wrap up — landing the work at whatever completion point the project's convention names: a commit, a submitted PR, a published draft. Crossing that point is always yours to trigger: no earlier approval carries forward as permission to merge, push, or publish. That endpoint is where the tool's job ends. `things` is the developer's working notebook — your inner monologue and scratch process, driveable by agents instead of just your mind and hands. It runs the loop to completion and stops there; what happens to the completed work beyond that point — team processes, merge trains, releases — is outside its boundary, and keeping that boundary is what keeps the tool focused.
 
-Landing is short because the work already did it: discoveries were captured the moment they surfaced, and check dispositioned them. A plan cannot close over open children — the tool enforces it.
+Landing is short because the work already did it: discoveries were captured the moment they surfaced, and review dispositioned them. A plan cannot close over open children — the tool enforces it.
 
 ## The workflow, start to finish
 
@@ -158,10 +158,12 @@ Landing is short because the work already did it: discoveries were captured the 
 2. You decide something's worth doing. **Planning** starts: intent extracted, related observations folded in, **goals** dialed in until you **approve** them.
 3. **Cold review** hardens the plan — context-free agents hunt defects until it's **ready**: goals approved, execution-ready, waiting on you.
 4. You kick it off. **Execution** runs the tasks autonomously — in-path discoveries become tasks, everything else lands as observations under the plan — and ends when **verification** passes: review agents confirming every goal's outcome is really there.
-5. **Check**: you judge the finished thing against what you meant, with the plan's accumulated observations on the table. Every item is fixed on the spot, **refined** into the next **iteration**, **deferred** to the inbox, or **dismissed**.
+5. **Review**: now the built thing is in front of you, and you judge it against what you meant, with the plan's accumulated observations on the table. Every item is fixed on the spot, **refined** into the next **iteration**, **deferred** to the inbox, or **dismissed**.
 6. Iterations repeat until you call it **good**.
 7. **Land**: you put the work across the project's completion point; the plan closes — the tool won't close it over an unprocessed observation.
 
 ## A notebook, not a roadmap
 
 The database is a working notebook, not an archive: losing it should be an annoyance, not a catastrophe. Durable truth lives in the repo — code, docs, git history. Observations exist to be found when related work is read, folded into plans, and purged once a completed plan resolves them. Nothing should linger that you or the agents feel obligated to keep tending; the notebook is only as good as it is current.
+
+The line that keeps it honest: **nothing in `things` is the only home of anything the project would die without.** Value drains out into the durable record continuously — a decision is enforced while its work is in flight, then embodied in the artifact or promoted to a doc. If something precious has sat in `things` for months, that's a promotion that didn't happen — fix the promotion, don't turn the task store into a vault.

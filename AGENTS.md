@@ -2,12 +2,12 @@
 
 ## What this is
 
-A structured, queryable task system for agents and humans.
-See `docs/VISION.md` for why `things` exists, `docs/WORKFLOW.md` for the model and the cycle, and `docs/ARCHITECTURE.md` for the full design. A `things` row is always work; its kind is the authored `type` field (observation | task | plan), and status and edges carry the rest. A comment is the other noun, but it is *not* a `things` row — it lives in the standalone `comments` table with one home (`thing_id`), captured via `things comment`. A plan is work with `type=plan`, and its body inherits to children via `child_of` — list plans with `things list --filter '{"type":["plan"]}'`. The freeform `subtype` is a separate reading aid (bug, idea, question) with zero behavior.
-
-## The DB is a scratchpad, not an archive
-
-`things` holds *active* work. Source, docs (`docs/VISION.md`, `docs/WORKFLOW.md`, `docs/ARCHITECTURE.md`, `docs/`), and `git log` are the durable record. Terminal (`done`/`canceled`) records are purgeable — if a closed ticket holds rationale with no other home, promote it to a doc, then delete. A decision worth remembering lives in a doc, not as a canceled ticket you have to `--filter` for.
+How to work in the `things` codebase — the build, the dev conventions, and how the
+system is designed now. How to *use* `things` (the model, the commands, the cycle)
+is not here: `things prime` loads it live into every session, including this one.
+For the product itself, see `README.md` for the problem and the thesis,
+`docs/WORKFLOW.md` for the model and the cycle, and `docs/ARCHITECTURE.md` for the
+full design.
 
 ## Tooling
 
@@ -26,6 +26,8 @@ From-source builds (`bin/things-dev`, a bare `go run`, or a local `go build` out
 
 Test records that do land in the live store are not free to undo: `things delete <id>` soft-deletes the row via `deleted_at`, and there is no undelete. Cleaning up a mistaken write is destructive and irreversible. Don't create the mess: use `things-dev`.
 
+The two stores split by job when you work this repo's own backlog. A worker reads its leaf spec from the live store (`things show <id>`) — the backlog lives there, and that is the only place the spec is current. `things-dev` is for building and exercising the code you change, nothing else. Verification follows the same split: a goal's verification runs against the dev store, never live — exercise the branch's behavior with `things-dev`. Two verifiers once checked different stores and had to redo the verification to reconcile their verdicts; the rule is spec from live, behavior verified against the dev store.
+
 ## Code style
 
 - Go standard formatting (`gofmt`).
@@ -35,7 +37,7 @@ Test records that do land in the live store are not free to undo: `things delete
 
 ## Project structure
 
-- `cmd/things/` — CLI entry point. Kong for arg parsing. Commands: `new`, `comment`, `show`, `list`, `update`, `delete`, `link`, `unlink`, `apply`, `tree`, `ready`, `facets`, `schema`, `prime`, `backup`, `setup`, `version`. All output is JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material. `backup` is documented in the `things prime operating` topic, not the default prime header. `tui` and `web` are human-only commands (read-only terminal UI and browser dashboard) and are intentionally absent from `prime`.
+- `cmd/things/` — CLI entry point (Kong for arg parsing). All commands emit JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material (`backup` is documented in the `things prime operating` topic, not the default header). `tui` and `web` are human-only commands (read-only terminal UI and browser dashboard) and are intentionally absent from `prime`.
 - `internal/tui/` — Read-only terminal UI (`things tui`). Bubble Tea root model with side-by-side tree + detail panels and 500ms watermark-based polling. Human-facing; agents should keep using the JSON CLI.
 - `internal/web/` — Browser dashboard server (`things web`). Stdlib net/http + ServeMux, peer to internal/tui, consuming internal/db. Binds 127.0.0.1 on a fixed port (7717 by default, `THINGS_WEB_PORT` override, ephemeral fallback when the port is held), with a per-DB lockfile enforcing a single server per database. Serves a JSON API — reads (`/api/forest?scope=` for the scoped tree, `/api/things/{id}` for the composed `view.Detail` — the thing plus its comments, inherited context, and grouped edges, not the bare row — `/api/search?q=&scope=` for substring matches across title/body, goals' outcome/verification, and comments, `/api/things/{id}/scope` for the canonical-entry scope resolution, and `/api/version`) plus a status write (`POST /api/things/{id}/status`, compare-and-swap on the status value, 409 on a stale `from`) — and the SolidJS SPA (source at root `web/`, built by Vite into `web/dist` and embedded in place — `web/` is itself a Go package, `webassets`, exporting an `embed.FS`). Writes go through the same `internal/db` mutation path as the CLI. Freshness reuses the TUI's `db.DB.DataVersion` watermark. Human-facing; agents should keep using the JSON CLI.
 - `internal/db/` — SQLite database layer. `sqlitex.Pool` for connection pooling; migrations are embedded SQL files in `internal/db/migrations/`, named `NNN_name.sql`, parsed by filename version, and applied explicitly on the first connection. Query helpers (`Exec`, `Query`, `QueryRow`, `WithTx`) accept `*sqlite.Conn`. CRUD functions (`CreateThing`, `GetThing`, etc.) are free functions taking a connection.
@@ -46,32 +48,17 @@ Test records that do land in the live store are not free to undo: `things delete
 ## Architecture notes
 
 - DB connection is acquired once at the CLI boundary (`main.go`), passed down to all functions. Functions accept `*sqlite.Conn`, not the pool.
-- Mutations (`new`, `comment`, `update`, `link`, `unlink`, `apply`) take a JSON payload via `--body` (sources: literal, `@file`, or `@-` for stdin; a heredoc pipes to `@-`). stdin is read only when named explicitly; a literal `--body` always wins and never inspects stdin. Separately, prose fields (`body`; comment `body`) accept `{ "@file": "path" }` as a field value to store that file's raw contents — a goal's `outcome`/`verification` are literal strings only, no `@file` sentinel support yet. Stdin and stdout are JSON Lines (JSONL) — one operation per line, positionally aligned. Per-line failures are streamed as `{"error":"...","input":{...}}` objects; process exits non-zero if any line errored. Positional args identify targets (IDs/prefixes) and serve as the singular fast path. A goal in `new`/`update`/`apply`'s payload merges by id like `properties` merges by key: `{id, outcome?/verification?/position?}` edits that goal in place, no id appends a fresh declared goal, `{id, remove:true}` tombstones it, omission never deletes. Stamping is a nested per-goal object, `{id, stamp:{verdict, note?}}`, folded into the same payload — there is no standalone stamp command.
-- Filter input on `list` is a literal JSON string passed via `--filter`. No source polymorphism — filters are small inline payloads, not the multi-line bodies that motivated `--body`'s file/stdin support. `tree` and `ready` don't currently accept filters; their filter semantics are an open design question.
-- List output is JSON Lines (one JSON object per line).
-- Prefix resolution (`GetThingByPrefix`) supports shortest-unique-prefix matching with ambiguity detection.
-
-## Working the backlog
-
-`things prime` — and `things prime <topic>` (planning · working · executing ·
-verifying · triage · operating · start-project) — is the canonical guide to using the tool: commands,
-the model, `frontier`, the gates, `ready`. Its text is
-hand-written, but tests couple it to the code so it can't silently drift —
-`TestPrimeTopicsConsistent` pins the topic set and `TestPrimeHeaderCoversCLICommands`
-asserts every Kong command is documented (or deliberately excluded). It's also
-installed into other projects' harnesses, so it stays self-contained: never
-point `prime` at this repo's docs, only at the tool's own output. If usage
-guidance is missing or wrong, fix `prime` (and the coupling tests will tell you
-what else to update).
+- The CLI interface contract — the `--body` payload sources, JSONL, the goals-merge and `list --filter` semantics, prefix resolution — lives in `docs/ARCHITECTURE.md` (CLI contract), not here.
 
 ## Changing the tool
 
 - **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references (AGENTS.md, docs/ARCHITECTURE.md, tests).
+- **`prime` is hand-written but coupled to the code** so it can't silently drift — `TestPrimeTopicsConsistent` pins the topic set and `TestPrimeHeaderCoversCLICommands` asserts every Kong command is documented (or deliberately excluded). It ships into other projects' harnesses, so it stays self-contained: never point `prime` at this repo's docs, only at the tool's own output. If usage guidance is missing or wrong, fix `prime`, and the coupling tests will tell you what else to update.
 - **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary. New behavior gets a script; edge cases a ticket calls out get explicit coverage.
 
 ## Dogfooding
 
-We build `things` and use it here, so every session is also an eval. When the tool causes friction, or you reach for something that isn't there, file it directly in `things` (`subtype=issue` for friction, `subtype=idea` for a want) — one call, and triage drains it. Fix the tool, don't codify a workaround.
+We build `things` and use it here, so every session is also an eval. When the tool causes friction, or you reach for something that isn't there, file it directly in `things`. Fix the tool, don't codify a workaround.
 
 Never use harness memory (Claude Code memory, agent rules files, per-session notes) to patch a `things` shortcoming — a process correction, a "remember to do X when the tool does Y," a behavior the prime or a skill should have enforced. Harness memory is siloed to one machine and one harness; a fix parked there silently fails on every other machine and every other agent, and it hides the defect from the one place that reaches everyone. If the tool or a skill behaved wrong, fix it in the tool/skill (e.g. `prime`, the bundled skills) or file it in `things`. Memory is only for genuine user facts, not tool behavior.
 

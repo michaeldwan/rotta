@@ -13,15 +13,9 @@
       "harnesses": ["claude-code", "opencode", "pi", "codex"]
     },
     {
-      "name": "start-project",
-      "topic": "start-project",
-      "description": "Set up `things` task tracking in a project — resolve or configure the project boundary and wire the tool into this harness. Use when the user says 'set up things here', 'set up task tracking', 'start a things project', or when `things` queries fail because no project boundary resolves.",
-      "harnesses": ["claude-code", "opencode", "pi", "codex"]
-    },
-    {
       "name": "execute",
       "topic": "executing",
-      "description": "Drive one or more things plans/tasks to done autonomously — for each leaf (in dependency order via `things ready`) spawn a worker that implements → simplifies → code review, then fresh eyes that accept; the orchestrator closes each verified leaf and commits, halting once at the given target's own reviewable for your sign-off. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or leaves) as arguments.",
+      "description": "Drive one or more filed `things` plans or tasks to done autonomously: an orchestrator claims each ready leaf in dependency order, drives it to a verified close, and halts at the target's own reviewable for your sign-off. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or leaves) as arguments. Procedure lives in `things prime executing`.",
       "harnesses": ["claude-code", "opencode", "pi", "codex"]
     }
   ]

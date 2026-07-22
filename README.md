@@ -8,75 +8,92 @@ that's half-blocked. The problem isn't the agents — it's that the place they
 track work is a markdown file or a ticket system built for humans, with no notion
 of what's actually pickable, what blocks what, or what "done" means.
 
+The agent starts cold every session — no memory of the last one, no channel to the
+agents working beside it. If the worker doesn't remember, the work-state can't live
+in the worker: not in the conversation, not in one agent's head, not in a markdown
+file the next agent has to read end-to-end before it knows which 5% mattered. It has
+to live outside — in something queryable and structured that hands the agent exactly
+what's relevant to the task in front of it, and nothing else. The conversation is
+disposable; the store is what persists.
+
 `things` is a local-first, queryable task store built for the agent first and the
-human second. The discipline, in one line: **identify the value, define the
-outcome, diff the world to make it happen.** Planning fixes a target — one or
-more GOALS, each an outcome (the end state, the value) fused to the verification
-that tests it — and a first path to reach it. From there **the target holds
-still and the path is free to reroute** as the work teaches you. You **verify
-the outcome, not the implementation**, so the plan is free to change everything
-about *how* without ever touching *what for*. "What can I pick up right now?" is
-a real query that accounts for blockers and unfinished sub-work. "Done" is a
-gate, not a checkbox. And the whole thing runs on one SQLite database on your
-machine — no service, no account, no cloud.
+human second — one SQLite database on your machine, no service, no account, no
+cloud.
 
-## You drive it with three sentences
+## The loop you drive by talking
 
-The entire human surface is three spoken prompts. You say them; the agent does
-the rest with the CLI.
+The cycle is **capture → plan → execute → review → land**. You're present for two
+moments — planning and review; the rest runs on its own. `docs/WORKFLOW.md` is the
+full account; here's the shape.
 
-### "let's plan it"
+```mermaid
+flowchart LR
+    capture["capture<br/>anything, zero friction"] --> plan["plan<br/>your intent → a plan"]
+    plan --> execute["execute<br/>autonomous"]
+    execute -->|"verification passes"| review["review<br/>did it achieve your objective?"]
+    review -->|"refine — normal, not failure"| plan
+    review -->|"you call it good"| land["land<br/>wrap up, plan closed"]
 
-You describe what you want. The agent shapes it into a plan — a parent with
-executable leaves, each carrying one or more GOALS (an outcome fused to a
-walkable verification) — and files the whole tree in one transaction. Then a
-*separate* agent reviews the plan before you commit: could a cold agent ship
-every leaf from the repo and the graph alone, with none of this planning
-conversation? If anything load-bearing is still stuck in the chat, the plan
-fails review and gets fixed — so the spec is sound, and self-contained, before
-any code gets written. Once it holds, that reviewer stamps each leaf's goals
-`approved` — fresh eyes for a leaf's goals, you in conversation for the plan's
-own, since that bar is yours to set.
-
-```console
-$ things tree 01ktya2nqm0
-{"id":"01ktya2nqm0","title":"Add email signup","subtype":"plan","status":"observed","frontier":"blocked",
- "children":[
-   {"id":"01ktya2nrb","title":"Schema + migration","status":"observed","frontier":"ready"},
-   {"id":"01ktyh59zf","title":"Signup endpoint","status":"observed","frontier":"blocked"},
-   {"id":"01ktymk11c","title":"Confirmation email","status":"observed","frontier":"blocked"}]}
+    classDef you fill:#e8d44d22,stroke:#b89b00,stroke-width:2px
+    classDef system fill:#4d9de022,stroke:#2b6cb0
+    class plan,review you
+    class capture,execute,land system
 ```
 
-You get a reviewed, executable plan — not a wall of prose you have to babysit.
+**Capture** costs one call, from you or an agent mid-task: a bug, an idea, a
+friction. It lands as an observation under the work it came from and waits — out
+of the way, never lost.
 
-### "do <plan-id>"
-
-The agent runs the loop on its own: pick the next actionable leaf, read its full
-context, do the work, hand the result to fresh eyes who walk each goal and stamp
-it, close the leaf once it holds, repeat — halting once at the end, when the whole
-plan is verified and ready for your sign-off. It engages you only when it has to — a
-blocker outside the plan, an ambiguous spec, or a goal only a human can sign off
-(taste, approval).
+**Plan** — you describe what you want. The agent shapes it into a plan: a parent
+carrying one or more GOALS (an outcome fused to a walkable verification) and
+child tasks that decompose the work, filed in one transaction. Then a *separate*
+agent reviews the plan before you commit — could a cold agent ship every task
+from the repo and the graph alone, with none of this conversation? If anything
+load-bearing is still stuck in the chat, the plan fails review and gets fixed.
+Goals live on the plan; you approve them, and that's the one bar that stays fixed
+while the work runs.
 
 ```console
-$ things ready 01ktya2nqm0
-{"id":"01ktya2nrb","title":"Schema + migration","frontier":"ready","unblocks":1}
-
-$ things claim 01ktya2nrb                                    # claim it — drops out of `ready`
-# ...does the work, then a separate session walks the goals...
-$ things update 01ktya2nrb --body '{"goals":[{"id":"01ktya2ns1","stamp":{"verdict":"achieved","note":"migration applied; \
-  ran against the schema, matches"}}]}'
-$ things update 01ktya2nrb --body '{"status":"done","message":"migration verified by fresh eyes"}'  # close it — the achieved stamp is the acceptance, and closing clears the claim
+$ things tree 7zs8pts6hy2wfkc7
+{"id":"7zs8pts6hy2wfkc7","title":"Add email signup","status":"open","frontier":"blocked","type":"plan","priority":0,"children":[{"id":"b43emv36fckcrz2r","title":"Schema + migration","status":"open","frontier":"ready","type":"task","priority":0,"children":[]},{"id":"kvtvbw6xzcsx4fsk","title":"Signup endpoint","status":"open","frontier":"blocked","type":"task","priority":0,"children":[]},{"id":"tn2gcbvt9kxksr5g","title":"Confirmation email","status":"open","frontier":"blocked","type":"task","priority":0,"children":[]}]}
 ```
 
-`ready` only ever shows work that's genuinely pickable — it hides anything with an
-unfinished blocker or an open child. The queue tells the truth.
+`frontier` is the derived read on each row — `ready`, `blocked`, or `reviewable`,
+computed from goals, blockers, and open sub-work. Here the first task is `ready`
+and the rest wait on it.
 
-To run an entire plan end-to-end without babysitting it, the local `/things:execute` skill
-drives the loop autonomously inside an isolated `git worktree` — implementing
-each ready leaf, reviewing it, verifying it with fresh eyes, closing and committing it, then
-stopping once the whole plan is verified — for your sign-off and merge. To start, create the worktree from your default-branch checkout
-(where `<branch>` is a short name for this run):
+**Execute** is autonomous. The agent picks the next pickable task, reads its full
+context, does the work, and closes it on its own judgment. When a task's result
+needs to be *trusted*, it isn't a task — it's a nested plan with its own goal, and
+fresh eyes walk that goal before it closes. `things ready` only ever shows work
+that's genuinely pickable: nothing with an unfinished blocker or an open child.
+The queue tells the truth. The loop only comes back to you when it has to — a
+blocker outside the plan, a spec too ambiguous to execute, or a goal only a human
+can sign off — and each of those is a planning gap surfaced, not the loop failing.
+
+```console
+$ things ready 7zs8pts6hy2wfkc7
+{"id":"b43emv36fckcrz2r","title":"Schema + migration","status":"open","frontier":"ready","type":"task","priority":0,"unblocks":1}
+```
+
+When every task lands and the plan's goals are verified against what actually
+shipped, the plan turns `reviewable` — that's the loop handing it back to you.
+
+**Review** — now you're looking at the finished thing, runnable and inspectable.
+You judge it against what you meant, with any observations execution surfaced on
+the table. Feedback that clarifies scope or intent *is* planning, so refinement
+loops back through plan — one plan for the work, not a new one per round.
+
+**Land** — you call it good and put the work across the project's completion point:
+a commit, a PR, a published draft. Crossing that line is always yours to trigger;
+the tool won't close a plan over an unprocessed observation.
+
+To run an entire plan end-to-end without babysitting it, the local
+`/things:execute` skill drives the loop autonomously inside an isolated
+`git worktree` — implementing each ready task, reviewing it, verifying goals with
+fresh eyes, closing and committing — then stopping at `reviewable` for your
+sign-off and merge. Create the worktree from your default-branch checkout (where
+`<branch>` is a short name for this run):
 
 ```console
 $ git worktree add -b <branch> ../<branch>
@@ -85,112 +102,82 @@ $ cd ../<branch>
 
 Start the agent in that directory and run `/things:execute <id>`.
 
-### "let's triage"
+## Context rides the graph
 
-When you've got a minute, you process the pile: new observations get a goal
-or get dropped, escalations get routed, finished work gets confirmed,
-context comments get drained into their durable home. Then it's back to planning.
-
-```console
-$ things ready
-{"id":"01ks1279vh","title":"tree --depth panics on a cyclic relates_to edge","frontier":"ready","unblocks":0}
-{"id":"01ktw805my","title":"canceling a parent strands live children silently","frontier":"ready","unblocks":0}
-```
-
-That's the whole cycle. Plan, do, triage — and the agent stays inside it without
-you holding its hand.
-
-## The loop runs on a fixed anchor
-
-The route can change every pass; the goals can't. `plan` declares every goal and
-must clear review (each goal stamped `approved`) before any leaf runs; the loop
-picks ready work, does it, and verifies **the outcome, not the implementation**
-— not the steps the route happened to take. A failed check or a fresh discovery
-loops straight back into `ready`, which re-derives what's pickable from the
-graph as it now stands.
-
-```mermaid
-flowchart LR
-  PLAN["plan"]
-  subgraph route ["the route — re-derived every pass"]
-    direction LR
-    RDY["ready"] --> EX["execute"] --> V{"verify<br/>vs goals"}
-    V -->|"fail / new work"| RDY
-  end
-  PLAN -->|"review: could a cold agent ship every leaf?"| RDY
-  V -->|"goals achieved"| REV(["reviewable"])
-  OUT{{"goals — fixed"}}
-  PLAN -. sets & approves .-> OUT
-  V -. grades against .-> OUT
-```
-
-And context rides the graph down to wherever the work lands:
+A plan's body, decisions, and comments inherit down to every task under it —
+so whoever picks up a task three levels deep reads them in the same call that
+hands them the work.
 
 ```mermaid
 flowchart TB
-  PL["plan"] -->|child_of| L1["leaf"]
-  PL -->|child_of| L2["leaf"]
+  PL["plan"] -->|child_of| T1["task"]
+  PL -->|child_of| T2["task"]
   C>"comment — decision pinned up front,<br/>or a note appended mid-flight"] -. attaches .-> PL
-  C -. inherits down .-> L1
-  C -. inherits down .-> L2
+  C -. inherits down .-> T1
+  C -. inherits down .-> T2
 ```
 
-A comment — a note or a stated decision — attaches to any work and inherits down
-to every descendant. Pin "use a single table for this" to the plan, and whoever
-picks up a leaf three levels down reads it in the same call that hands them the
-work. Context reaches the doer without anyone re-explaining it.
+Pin "use a single table for this" to the plan, and the doer reads it without
+anyone re-explaining it. And mid-flight an agent narrates what it learns by
+*appending* a comment, never by editing the spec — so context accretes without
+anyone corrupting a goal it's working toward.
 
-## Model tiers
+## Where the attention goes
 
-`/things:execute` spawns several subagents per leaf, and they don't all deserve the
-same model. Prime doesn't prescribe one — it tells the orchestrator *where the demand
-sits* and hands it the choice, spawn by spawn. It reasons in three functional tiers,
-never a concrete model name, so the guidance doesn't rot as models ship:
+The discipline, in one line: **identify the value, define the outcome, diff the
+world to make it happen.** Planning fixes a target — one or more GOALS, each an
+outcome (the end state, the value) fused to the verification that tests it — and a
+first path to reach it. From there **the target holds still and the path is free
+to reroute** as the work teaches you. You **verify the outcome, not the
+implementation**, so the plan is free to change everything about *how* without
+ever touching *what for*.
 
-- **cheap** — the fastest small model available
-- **standard** — the default workhorse
-- **deep** — the most capable model available
-
-| Step | Leans | Why |
-|---|---|---|
-| Planning's blind plan review | deep | Comprehension is the work — catching what the planner missed pays for the capable model. |
-| Execution orchestrator (the loop itself) | *(unpinned — runs on your session's model)* | It's judgment and dispatch, not comprehension load, so any driver model works. |
-| A leaf's worker (IMPLEMENT) | standard | The plan already did the comprehension; execution shouldn't need the frontier tier by default. |
-| Fresh-eyes verifier (ACCEPT) | standard | Walking goals against an artifact is a check, not open-ended reasoning. |
-| Code-review invocation | standard | The one call is coordination — the project's configured review skill makes its own internal model choices. |
-
-These are leanings, not a policy the agent has to satisfy. The orchestrator decides
-each spawn's model before spawning, from the models its harness is configured for —
-elevating a genuinely hard leaf to deep by its own judgment, and dropping a mechanical
-step cheaper when it can. When it can't confidently name a configured model for a tier,
-the spawn inherits the session's model — a fallback, not a free default, since an
-expensive session that inherits everywhere runs the whole fan-out at that price. Each
-harness exposes the choice differently (a per-spawn `model` param, a
-config file, or — with no per-spawn lever — running that step in the orchestrator's
-own session); see `things prime executing` for your harness's mechanism.
+That's why planning is where you spend your attention, so execution needs almost
+none. You nail the goal — what "done" and "correct" mean — up front, with fresh
+agents attacking the plan until a cold reader could ship it from the repo and the
+graph alone. Once the goal is fixed, the agent runs the loop unattended: it picks
+the next pickable task, does it, and hands the result to a separate agent — not
+you — that checks the outcome against the goal. Your attention is front-loaded
+onto the one decision that steers everything, not spread thin babysitting each
+step.
 
 ## What it kills
 
 - **Untrustworthy "ready" queues.** `things ready` derives pickability from
   blockers and open sub-work. If it shows up, you can start it.
 - **Plans only their author can run.** A plan passes review only if a cold agent
-  could execute every leaf from the repo and the graph alone. That's the proof the
-  frontloaded thinking landed in the store, not in the conversation you're about
+  could execute every task from the repo and the graph alone. That's the proof the
+  front-loaded thinking landed in the store, not in the conversation you're about
   to throw away.
-- **Context lost between sessions.** A plan's body, decisions, and comments
-  inherit to its leaves and arrive with `things show <id>`. A new session rebinds
-  from a branch and an id — no handoff essay. And mid-flight, an agent narrates
-  what it learns by *appending* a comment, never by editing the spec — so context
-  accretes without anyone rewriting (and risking corrupting) a goal it's
-  working toward.
-- **Work closed without verification.** `reviewable` is a fresh-eyes gate: each
-  goal's verification gets walked against the actual artifact by a separate
-  session, and that walk *is* the stamp's note. It grades the outcome, not the
-  steps the route took. The agent that did the work can't rubber-stamp it — and
-  nothing reaches `done` without that independent achieved stamp behind it.
-- **Discoveries filed into the void.** Hit a bug mid-task? It's one call to
-  capture it as work, linked to what you were doing — not a stray line in a chat
-  log nobody reads again.
+- **Checkbox "done."** A goal isn't a checkbox — it's an outcome fused to a
+  verification, and closing a plan requires that verification walked against the
+  real artifact. `reviewable` is a plan-level gate: fresh eyes confirm every goal's
+  outcome is actually there, grading the outcome, not the steps. The agent that did
+  the work can't rubber-stamp its own result.
+- **Verification that outlives its target.** An achieved stamp is bound to the
+  exact goal it blessed. Re-declare that goal — change what "done" means — and the
+  stamp goes stale, so the plan can't close on a verification of the old target.
+  Checkboxes stay ticked when you rewrite the requirement; these don't.
+- **Context lost between sessions.** A new session rebinds from a branch and an
+  id: `things show <id>` hands it the task plus everything that inherits down to
+  it. No handoff essay, no re-reading the last session's chat.
+- **Discoveries filed into the void.** Hit a bug mid-task? One call captures it as
+  work, linked to what you were doing — not a stray line in a chat log nobody reads
+  again.
+
+## The model, in one line
+
+Two nouns. **Work** is one of three authored types — an **observation** (a
+noticing, no goals), a **task** (a committed step a plan verifies), or a **plan**
+(work with its own goals). **Comments** are notes — context or a stated decision —
+that inherit down to descendants. Status (`open → done | canceled`) and edges
+apply to any type; where the work actually stands is *derived* — a `frontier` of
+`ready`/`blocked`/`reviewable` computed from goals, blockers, and open sub-work.
+
+That's the surface. The full model — goals as outcome+verification, how plans
+nest and who approves them, the cycle stage by stage — lives in `docs/WORKFLOW.md`,
+and agents load it plus the per-activity procedure by running `things prime` and
+`things prime <topic>`.
 
 ## Installing (early testing)
 
@@ -214,18 +201,11 @@ the others.
 
 If you only want the binary without agent integrations, run `mise run binstall`.
 
-There's nothing to configure per project. The local store lives in `$THINGS_DIR`,
-defaulting to `$XDG_CONFIG_HOME/things` (`~/.config/things` when unset), with
-`things.db` and backups inside it. `THINGS_DB`
-and `--db` still work briefly as exact DB-path compatibility; when used, the DB
-path is exact and its parent directory holds the sibling storage files. Don't
-combine them with `THINGS_DIR`.
-
-In any git repo, `things` uses the origin remote as the project boundary
-automatically — `list`, `ready`, and `tree` scope to it without a flag. For a
-non-repo directory (a notes folder, say), drop a `.things.toml` with
-`project = "<name>"` at the root. Run `things prime` anytime to see what boundary
-resolved.
+There's nothing to configure per project. In any git repo, `things` uses the
+origin remote as the project boundary automatically — `list`, `ready`, and `tree`
+scope to it without a flag. For a non-repo directory, drop a `.things.toml` with
+`project = "<name>"` at the root. `docs/ARCHITECTURE.md` covers boundary
+resolution and storage in full; run `things prime` anytime to see what resolved.
 
 Then point your agent at a fresh project and say "let's plan it."
 
@@ -239,47 +219,11 @@ $ git pull
 $ mise run dogfood
 ```
 
-## Projects and scopes
-
-Every thing is stamped at creation with the **scope** of the project it was
-created in. A project resolves two ways -- a thing gets the union of whatever
-resolves:
-
-- **A git repo** -- `things` normalizes the origin remote to `git:<host>/<path>`,
-  e.g. `git:github.com/team/project`. Automatic; nothing to configure.
-- **A named project** -- drop a `.things.toml` with `project = "<name>"` at a
-  directory root, and things created under it are scoped `project:<name>`. This
-  is how a non-repo directory, or a repo you'd rather group by name, gets a
-  stable boundary. Setting `THINGS_PROJECT=<name>` pins the same scope for
-  one-off automation.
-
-`list`, `ready`, and `tree` use these scopes to select the current project
-automatically. `things prime` prints whichever scope resolved.
-
-## The model, in one breath
-
-Two nouns. **Work** is the thing to be done — it carries a status (`observed →
-done | canceled`, what you author), one or more goals, and edges to other
-work. Where it actually stands is derived, not authored: a `frontier` of
-`ready`/`blocked`/`reviewable` computed from them. A **goal** fuses an outcome to its verification and moves `declared →
-approved → achieved` via append-only stamps — a verdict nested in that goal's
-entry on `update`/`apply`: `{"goals":[{"id":"<goal-id>","stamp":{"verdict":"..."}}]}`.
-**Comments** are notes: context or a stated decision,
-captured in one call, inheriting down to descendants. That's it. Issues, plans,
-tasks, and questions are all just work wearing a `subtype` label; behavior comes
-from status and edges, never from a type. Planning fixes a target — one or more
-goals, each an outcome and the verification that tests it — and a first path;
-execution is free to reroute the path while the target holds still; verification
-grades the outcome, not the implementation. An agent learns the full model — and the per-activity procedure
-— by running `things prime` and `things prime <topic>` (the topics:
-`planning`, `working`, `executing`, `verifying`, `triage`, `operating`, `start-project`).
-
 ## Going deeper
 
 | Doc | What it is | Who reads it |
 |---|---|---|
 | **README.md** | This — the canonical overview | Start here |
-| **docs/VISION.md** | Why `things` exists — the problem and the thesis | Anyone sizing it up |
 | **docs/WORKFLOW.md** | How you work with it — the cycle and the model | Anyone adopting or driving it |
 | **docs/ARCHITECTURE.md** | How the tool is built — storage, project boundaries, internals | Contributors and the curious |
 | **docs/JOURNAL.md** | The bootstrap log of building `things` with `things` | Anyone who wants the design story, warts and all |

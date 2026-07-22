@@ -5,10 +5,17 @@ import (
 	"fmt"
 )
 
+// RetiredSkillNames lists skill names removed from manifest.json entirely
+// (not just renamed to a things-* prefix — SkillNames covers that case).
+// cmd/things prunes both the bare and things-<name> form of each entry
+// unconditionally, so a dir from an older opencode install doesn't strand.
+// Append here, never delete — a name keeps getting pruned forever once it's
+// left the manifest.
+var RetiredSkillNames = []string{"start-project"}
+
 // SkillNames returns the bare skill names from the embedded manifest.json, in
-// manifest order. cmd/things reads it to prune retired opencode skill entries
-// (the unprefixed legacy names) so the prune list can't drift from the shipped
-// manifest. It lives here, beside the embedded manifest, the same way Topics does.
+// manifest order. cmd/things uses it to prune stale unprefixed opencode
+// skill dirs without a separate hardcoded list.
 func SkillNames() ([]string, error) {
 	data, err := FS.ReadFile("manifest.json")
 	if err != nil {

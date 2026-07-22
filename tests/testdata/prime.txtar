@@ -3,7 +3,7 @@ env AI_AGENT=
 env CLAUDECODE=
 
 things prime
-stdout 'Commands:'
+stdout 'Commands \('
 stdout 'things new'
 stdout 'things ready'
 stdout 'things facets'
@@ -30,23 +30,18 @@ stdout 'things comment'
 ! stdout 'commentary'
 ! stdout '[Rr]ecords'
 
-# The retired observation+fix split's vocabulary does not appear: the edge type,
-# the derived frontier value, its inverse name, and its blocked reason are all
-# gone (migration 036), so prime must not still teach them.
+# Retired observation+fix split vocabulary (migration 036) does not appear.
 ! stdout 'addresses'
 ! stdout 'addressed_by'
 ! stdout 'open_addresser'
 
 # Observation disambiguation: artifact-noticing is work, process-noticing is a comment.
-stdout 'Artifact . work'
-stdout 'process . comment'
+stdout 'Artifact \('
+stdout 'process \('
 
-# The authored disposition set is documented; the retired planned/submitted
-# values must not resurface (migration 031) — a status named here that the CLI
-# rejects breaks a primed agent's first write. TestPrimeNamesNoRetiredStatus
-# holds every topic and harness fragment to this; here it's the rendered header.
-# Whole-word: the frontier reason `unplanned_child` contains "planned" without
-# naming the status.
+# The authored disposition set is documented; retired planned/submitted
+# (migration 031) must not resurface. Whole-word: `unplanned_child` contains
+# "planned" without naming the status.
 stdout 'open'
 stdout 'done'
 stdout 'canceled'
@@ -67,31 +62,22 @@ stdout 'things facets'
 stdout 'unset bucket'
 stdout 'things schema'
 
-# Uniform --fields contract: the named-set grammar and that mutations take it too,
-# plus the explicit facets/schema exclusion from the projection contract.
-stdout 'all \(the full shape\) or slim'
-stdout 'update, delete, link, unlink, apply, tree, and ready all take it'
-stdout 'facets and schema are introspection commands'
-stdout 'do NOT take --fields'
+# Uniform --fields contract: named-set grammar, applies to every command
+# except the fixed-shape facets/schema.
+stdout '`all`/`slim`'
+stdout 'not\nclaim/release/facets/schema'
 
-# Procedure topic index line listing the `things prime <topic>` topics. The
-# prime.Topics/embedded-files/index-line invariant is enforced in prime_test.go.
-stdout 'things prime <topic> — planning . working . executing . verifying . triage . start-project . operating'
+# Procedure topic index line; prime.Topics/embedded-files invariant is
+# enforced in prime_test.go.
+stdout 'things prime <topic> — planning . working . executing . verifying . review . triage . operating'
 
 # The `things comment` capture command is documented in the command list.
 stdout 'things comment'
 
-# CI guard: retired vocabulary must not regress into prime. The collapse killed
-# the issue|plan|task|note|config types and the verified|unscoped statuses (open
-# was retired too, then reinstated by migration 038 as the observed->open
-# rename, so it's live vocabulary again and dropped from this guard); observed
-# itself joins the retired list now that 038 landed. Migration 039 reinstates
-# `type` as the authored kind, so plan|task leave this guard the same way open
-# did — they are live values again. issue|note|config stay retired: they were
-# pre-collapse type values and are not in the new enum. They may only appear as
-# the parenthetical "old ... vocabulary errors" hint, never as a live example.
-# (issue is still a valid `subtype` value, so we match the retired forms as
-# JSON `"type":"..."` values, not bare words.)
+# CI guard: retired vocabulary must not regress into prime. issue|note|config
+# were pre-collapse type values and stay retired; plan|task|open are live
+# again post migrations 038/039. issue is still a valid `subtype`, so match
+# the retired forms as JSON `"type":"..."` values, not bare words.
 ! stdout '"type": ?"(issue|note|config)"'
 ! stdout '"status": ?"(verified|observed)"'
 ! stdout 'unscoped'

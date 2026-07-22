@@ -46,16 +46,20 @@ stdout 'VERIFYING'
 stdout 'fresh-eyes gate'
 stdout 'BOUNCE'
 
+# review is the human-present stage: the four dispositions by name, the
+# defer mechanics, and the land rule.
+things prime review
+stdout 'REVIEW'
+stdout 'Fixed on the spot'
+stdout 'Refine'
+stdout 'Defer'
+stdout 'Dismissed'
+stdout 'relates_to'
+stdout 'permission to merge, push, or publish'
+
 things prime triage
 stdout 'TRIAGE'
 stdout 'DRAIN COMMENTS off shipped work'
-
-things prime start-project
-stdout 'START-PROJECT'
-stdout 'THINGS_PROJECT'
-# prime is self-contained; it must not point at this repo's docs.
-! stdout 'MODEL.md'
-! stdout 'docs/sync.md'
 
 # Retired vocabulary must not surface in any topic text.
 ! stdout 'commentary'
@@ -66,4 +70,4 @@ stdout 'THINGS_PROJECT'
 stderr '"code":"validation"'
 stderr '"field":"topic"'
 stderr 'no procedure topic'
-stderr 'planning, working, executing, verifying, triage, start-project'
+stderr 'planning, working, executing, verifying, review, triage, operating'

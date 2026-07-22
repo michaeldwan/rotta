@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/michaeldwan/things/prime"
@@ -179,9 +180,15 @@ func setupClaudeCode(asJSON bool) error {
 	}
 	// claude keys its plugin cache by version, and ours is static, so a plain
 	// `install` no-ops when the plugin is already present and never re-copies
-	// edited skills. Uninstall first (best-effort — ignore "not installed") so
-	// the install always lands the current payload. Enabled state survives.
-	_, _ = exec.Command("claude", "plugin", "uninstall", "things@things", "--scope", "user", "-y").CombinedOutput()
+	// edited skills. Uninstall first so the install always lands the current
+	// payload. A not-installed plugin is fine (runAllowingAbsent swallows it),
+	// but any other uninstall failure is fatal: a silently-failed uninstall
+	// leaves the stale cached payload — including a retired skill — and the
+	// install then no-ops over it while setup reports success. Enabled state
+	// survives.
+	if err := runAllowingAbsent(exec.Command("claude", "plugin", "uninstall", "things@things", "--scope", "user", "-y"), "uninstall plugin"); err != nil {
+		return err
+	}
 	if err := runAllowingAlready(exec.Command("claude", "plugin", "install", "things@things", "--scope", "user"), "install plugin"); err != nil {
 		return err
 	}
@@ -531,27 +538,72 @@ func installOpencode(opencodeRoot, assetRoot string) error {
 	return removeRetiredSkills(skillsDir)
 }
 
-// removeRetiredSkills deletes any retired-name entry from skillsDir — a leftover
-// symlink from the old scheme or a copied dir from a prior run — leaving
-// user-owned entries untouched. Removing a name that isn't present is a no-op.
-//
-// The retired names are the bare (unprefixed) manifest skill names: opencode now
-// ships each skill as things-<name>, so the bare <name> an earlier run installed
-// is exactly the stale entry to prune. Reading them from the manifest (via
-// prime.SkillNames) instead of a hardcoded literal keeps the prune list from
-// drifting when a skill is added or renamed. Bare names, not a things-* sweep: a
-// user may own a things-* skill, but these unprefixed verbs were only ever ours.
+// removeRetiredSkills deletes stale skill dirs from skillsDir: the bare
+// (unprefixed) form of every live manifest skill, left over from the old
+// pre-things- scheme, plus both the bare and things-<name> forms of every
+// prime.RetiredSkillNames entry, which the copy loop no longer touches once
+// a skill leaves the manifest. Reads the live set from prime.SkillNames
+// rather than a hardcoded list so it can't drift from the manifest. Only
+// unprefixed verbs and retired names are pruned — an unrelated things-*
+// skill a user owns is left alone. Removing a name that isn't present is a
+// no-op.
 func removeRetiredSkills(skillsDir string) error {
-	names, err := prime.SkillNames()
+	live, err := prime.SkillNames()
 	if err != nil {
 		return err
 	}
-	for _, name := range names {
-		if err := os.RemoveAll(filepath.Join(skillsDir, name)); err != nil {
+	prune := slices.Clone(live)
+	for _, name := range prime.RetiredSkillNames {
+		prune = append(prune, name, "things-"+name)
+	}
+	for _, name := range prune {
+		path := filepath.Join(skillsDir, name)
+		// Delete by name only after confirming the entry is one this tool
+		// installed. The opencode skills dir is shared with the user's own
+		// skills, so a blind RemoveAll on a retired or verb name would nuke a
+		// user's same-named skill that we never created.
+		ours, err := isThingsGeneratedSkill(path)
+		if err != nil {
+			return fmt.Errorf("checking retired skill %q: %w", name, err)
+		}
+		if !ours {
+			continue
+		}
+		if err := os.RemoveAll(path); err != nil {
 			return fmt.Errorf("removing retired skill %q: %w", name, err)
 		}
 	}
 	return nil
+}
+
+// isThingsGeneratedSkill reports whether path is a skill entry this tool
+// installed, so cleanup never deletes a user's own same-named skill in the
+// shared opencode skills dir. Two recognizable forms: a symlink (the old install
+// scheme linked into dist/), or a directory whose SKILL.md is a `things prime`
+// pointer (the current scheme). A missing path, a plain file, or a directory
+// without our pointer is not ours and is left untouched.
+func isThingsGeneratedSkill(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return true, nil
+	}
+	if !info.IsDir() {
+		return false, nil
+	}
+	body, err := os.ReadFile(filepath.Join(path, "SKILL.md"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return strings.Contains(string(body), "things prime"), nil
 }
 
 // copyFile writes src's contents to dst as a real file, replacing any existing
