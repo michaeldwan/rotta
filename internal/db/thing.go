@@ -37,7 +37,12 @@ type Thing struct {
 	// thing still reads its true derived frontier (ready, reviewable, blocked)
 	// and Claimed is layered on top. Populated everywhere Frontier is, by
 	// attachFrontierBulk/frontierForThing (internal/db/frontier.go).
-	Claimed        bool   `json:"claimed,omitempty"`
+	Claimed bool `json:"claimed,omitempty"`
+	// Stale reports whether this live thing has gone more than 14 days without
+	// an update. Like Claimed, it rides alongside Frontier and doesn't affect
+	// pickability. Populated everywhere Frontier is, by
+	// attachFrontierBulk/frontierForThing (internal/db/frontier.go).
+	Stale          bool   `json:"stale,omitempty"`
 	Subtype        string `json:"subtype,omitempty"`
 	Priority       int    `json:"priority"`
 	CreatedAt      string `json:"created_at"`
@@ -187,7 +192,11 @@ type ListParams struct {
 	// Unparented restricts the result to things with no live child_of parent —
 	// the forest roots, the same predicate ListRootThings uses. Composed with
 	// Type it is the inbox query: unparented observations.
-	Unparented bool                `json:"unparented,omitempty"`
+	Unparented bool `json:"unparented,omitempty"`
+	// Stale keeps only live things untouched for more than staleAfter. False
+	// means no constraint; this is intentionally a true-only filter like
+	// Unparented, not an "only fresh" selector.
+	Stale      bool                `json:"stale,omitempty"`
 	Subtype    []string            `json:"subtype,omitempty"`
 	Priority   *PriorityFilter     `json:"-"`
 	Properties map[string][]string `json:"properties,omitempty"`
@@ -485,11 +494,11 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	// just-declared ones, so it reads blocked on goal_unapproved, not ready. A
 	// task can't be created unparented, so its ancestor gate is decided by the
 	// link that lands in the same transaction.
-	frontier, reasons, claimed, err := frontierForThing(conn, thing.ID)
+	frontier, reasons, claimed, stale, err := frontierForThing(conn, thing.ID)
 	if err != nil {
 		return Thing{}, err
 	}
-	thing.Frontier, thing.FrontierReasons, thing.Claimed = frontier, reasons, claimed
+	thing.Frontier, thing.FrontierReasons, thing.Claimed, thing.Stale = frontier, reasons, claimed, stale
 	return thing, nil
 }
 
@@ -711,6 +720,9 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	if len(p.Frontier) > 0 {
 		things = filterByFrontier(things, p.Frontier)
 	}
+	if p.Stale {
+		things = filterStale(things)
+	}
 	return things, nil
 }
 
@@ -722,6 +734,16 @@ func filterByFrontier(things []Thing, wanted []Frontier) []Thing {
 	out := things[:0]
 	for _, t := range things {
 		if slices.Contains(wanted, t.Frontier) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func filterStale(things []Thing) []Thing {
+	out := things[:0]
+	for _, t := range things {
+		if t.Stale {
 			out = append(out, t)
 		}
 	}
@@ -1116,7 +1138,7 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, erro
 		// things_frontier view joins things_live/edges_live, so it must run while the
 		// row and its edges are still live — after the tombstone UPDATE below it
 		// would derive from a severed graph.
-		snapFrontier, snapReasons, snapClaimed, err := frontierForThing(conn, thingID)
+		snapFrontier, snapReasons, snapClaimed, snapStale, err := frontierForThing(conn, thingID)
 		if err != nil {
 			return err
 		}
@@ -1153,7 +1175,7 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, erro
 		if err := loadGoals(conn, &thing); err != nil {
 			return err
 		}
-		thing.Frontier, thing.FrontierReasons, thing.Claimed = snapFrontier, snapReasons, snapClaimed
+		thing.Frontier, thing.FrontierReasons, thing.Claimed, thing.Stale = snapFrontier, snapReasons, snapClaimed, snapStale
 
 		// Tombstone the root's owned rows (properties, comments, incident edges).
 		// The root's incident-edge tombstone also removes each preserved boundary
@@ -1251,11 +1273,11 @@ func hydrateThing(conn *sqlite.Conn, thing Thing) (Thing, error) {
 	if err := loadGoals(conn, &thing); err != nil {
 		return Thing{}, err
 	}
-	frontier, reasons, claimed, err := frontierForThing(conn, thing.ID)
+	frontier, reasons, claimed, stale, err := frontierForThing(conn, thing.ID)
 	if err != nil {
 		return Thing{}, err
 	}
-	thing.Frontier, thing.FrontierReasons, thing.Claimed = frontier, reasons, claimed
+	thing.Frontier, thing.FrontierReasons, thing.Claimed, thing.Stale = frontier, reasons, claimed, stale
 	return thing, nil
 }
 

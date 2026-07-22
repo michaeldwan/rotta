@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"time"
 
 	"zombiezen.com/go/sqlite"
 )
@@ -145,11 +146,14 @@ func sortFrontierReasons(reasons []FrontierReason) {
 	})
 }
 
-// attachFrontierBulk populates Frontier, FrontierReasons, and Claimed on each
-// thing by reading the things_frontier/frontier_reasons/claims_live views —
-// one bulk pass over each. The views own the predicate; this only maps their
-// rows onto the things. It derives from the DB directly, so callers need not
-// have loaded goals or edges first.
+// staleAfter is the period without an update after which live work reads stale.
+const staleAfter = 14 * 24 * time.Hour
+
+// attachFrontierBulk populates Frontier, FrontierReasons, Claimed, and Stale on
+// each thing by reading the things_frontier/frontier_reasons/claims_live views
+// and the row timestamps — one bulk pass over each. The views own the frontier
+// predicate; this only maps derived fields onto the things. It derives from the
+// DB directly, so callers need not have loaded goals or edges first.
 func attachFrontierBulk(conn *sqlite.Conn, things []Thing) error {
 	if len(things) == 0 {
 		return nil
@@ -182,6 +186,19 @@ func attachFrontierBulk(conn *sqlite.Conn, things []Thing) error {
 		return err
 	}
 
+	// Stale signal: live work untouched for more than staleAfter. Unlike a
+	// claim, it has no backing table; updated_at makes it query-time-relative.
+	if err := Query(conn,
+		`SELECT id FROM things_live WHERE id IN (`+in+`) AND status = ? AND updated_at < ?`,
+		func(stmt *sqlite.Stmt) error {
+			if t := byID[stmt.ColumnText(0)]; t != nil {
+				t.Stale = true
+			}
+			return nil
+		}, append(args, StatusOpen, time.Now().Add(-staleAfter).UnixMilli())...); err != nil {
+		return err
+	}
+
 	// Blocked reasons, one row per (thing, type, source). Collected then sorted so
 	// the list is deterministic regardless of the join's row order.
 	reasons := make(map[string][]FrontierReason, len(things))
@@ -206,15 +223,14 @@ func attachFrontierBulk(conn *sqlite.Conn, things []Thing) error {
 	return nil
 }
 
-// frontierForThing reads one thing's derived frontier, reasons, and claimed
-// signal from the views. The single-thing paths (GetThing/GetThingByPrefix,
-// mutation results, the pre-deletion snapshot) use it so they read the same
-// predicate the bulk paths do. The thing must still be live in things_live
-// when this runs.
-func frontierForThing(conn *sqlite.Conn, id string) (Frontier, []FrontierReason, bool, error) {
+// frontierForThing reads one thing's derived frontier, reasons, and signals.
+// The single-thing paths (GetThing/GetThingByPrefix, mutation results, the
+// pre-deletion snapshot) use it so they read the same predicate the bulk paths
+// do. The thing must still be live in things_live when this runs.
+func frontierForThing(conn *sqlite.Conn, id string) (Frontier, []FrontierReason, bool, bool, error) {
 	things := []Thing{{ID: id}}
 	if err := attachFrontierBulk(conn, things); err != nil {
-		return "", nil, false, err
+		return "", nil, false, false, err
 	}
-	return things[0].Frontier, things[0].FrontierReasons, things[0].Claimed, nil
+	return things[0].Frontier, things[0].FrontierReasons, things[0].Claimed, things[0].Stale, nil
 }

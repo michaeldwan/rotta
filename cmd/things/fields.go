@@ -57,18 +57,17 @@ var (
 	// from — narrow columns you scan a batch by. Per-command defaults extend it
 	// with their synthetic fields. frontier is in base and carried
 	// uniformly, including on tree descendants (view.Subtree derives it onto
-	// every node). claimed rides alongside it — a live claim (`things claim`)
-	// doesn't change frontier, so without claimed in the default view a
-	// claimed thing would look identical to an unclaimed one in a scanned
-	// list; omitempty drops it when false, so it costs nothing on the common
-	// unclaimed row. type is in base because a mixed list is unreadable without
-	// it: an observation, a task, and a plan are scanned differently, and
-	// telling them apart otherwise costs a second lookup per row. subtype stays
+	// every node). claimed and stale ride alongside it — a live claim doesn't
+	// change frontier, and neither does neglect. Omitempty drops both when false,
+	// so they cost nothing on the common row. type is in base because a mixed
+	// list is unreadable without it: an observation, a task, and a plan are
+	// scanned differently, and telling them apart otherwise costs a second
+	// lookup per row. subtype stays
 	// alongside it as the freeform reading aid it has always been.
 	// properties.area is excluded so the default stays a static,
 	// project-independent slice (group by a facet with an explicit --fields
 	// ...,properties.area when wanted).
-	baseDefaults = []string{"id", "title", "status", "frontier", "claimed", "type", "subtype", "priority"}
+	baseDefaults = []string{"id", "title", "status", "frontier", "claimed", "stale", "type", "subtype", "priority"}
 	// list carries updated_identity by default: it's the "who last touched this"
 	// projection (`actor · session`) for scanning a list of live work. Note this
 	// is the last writer, NOT the claimant — claiming writes only the claims table
@@ -306,7 +305,7 @@ var canonicalKeyOrder = []string{
 	// edges, id,thing_id,body,… for comments — instead of sinking these keys to
 	// the tail (they're absent from the thing shape, so this never reorders things).
 	"id", "thing_id", "source_id", "target_id", "goal_id",
-	"title", "status", "frontier", "frontier_reasons", "claimed", "type", "subtype", "body",
+	"title", "status", "frontier", "frontier_reasons", "claimed", "stale", "type", "subtype", "body",
 	"goals", "priority",
 	"scopes", "properties", "edges",
 	// goal stamp-derivation fields (surfaced on a goal read via goals_current):

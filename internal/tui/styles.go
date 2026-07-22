@@ -59,6 +59,10 @@ type Styles struct {
 	// surfaces.
 	Claimed lipgloss.Style
 
+	// Stale is the quiet marker for db.Thing.Stale. Its lowercase wording and dim
+	// treatment distinguish stale work from a goal's prominent [STALE] flag.
+	Stale lipgloss.Style
+
 	// Priority colors keyed by the sign of the priority column: positive (more
 	// important), zero (normal), negative (less). Use Priority(p) to look up.
 	priorityHigh   lipgloss.Style
@@ -120,6 +124,7 @@ func DefaultStyles() Styles {
 		},
 		// blue (12) — the claim signal, matching the web --claimed badge.
 		Claimed:        lipgloss.NewStyle().Foreground(lipgloss.Color("12")),
+		Stale:          dim,
 		priorityHigh:   lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — more important
 		priorityNormal: lipgloss.NewStyle(),                                  // default
 		priorityLow:    lipgloss.NewStyle().Faint(true),                      // dim — less important

@@ -595,13 +595,14 @@ func listCmd() Command {
 	filter := map[string]any{
 		"$schema":              Dialect,
 		"$id":                  "https://things.dev/schema/list/filter.json",
-		"description":          "Value of --filter. status/type/subtype accept a string or array of strings (any-of). unparented keeps only things with no live child_of parent; combined with type it is the inbox query, {\"type\":\"observation\",\"unparented\":true}. search is a case-insensitive substring query (OR across whitespace-separated terms) over a thing's title/body, its goals' outcome/verification, and its comments. properties maps each key to a value or array of values (any-of).",
+		"description":          "Value of --filter. status/type/subtype accept a string or array of strings (any-of). unparented keeps only things with no live child_of parent; combined with type it is the inbox query, {\"type\":\"observation\",\"unparented\":true}. stale:true keeps only live things untouched for more than 14 days. search is a case-insensitive substring query (OR across whitespace-separated terms) over a thing's title/body, its goals' outcome/verification, and its comments. properties maps each key to a value or array of values (any-of).",
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
 			"status":     stringOrArray(),
 			"type":       stringOrArray(),
 			"unparented": boolSchema(),
+			"stale":      boolSchema(),
 			"subtype":    stringOrArray(),
 			"search":     strSchema(),
 			"properties": map[string]any{

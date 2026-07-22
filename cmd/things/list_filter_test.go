@@ -38,6 +38,24 @@ func TestParseListJSONTypeRejectsNonString(t *testing.T) {
 	assert.Contains(t, err.Error(), "type")
 }
 
+func TestParseListJSONStale(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		filter string
+		want   bool
+	}{
+		{"absent", `{"status":"open"}`, false},
+		{"true", `{"stale":true}`, true},
+		{"explicit false constrains nothing", `{"stale":false}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var params db.ListParams
+			require.NoError(t, parseListJSON(tc.filter, &params))
+			assert.Equal(t, tc.want, params.Stale)
+		})
+	}
+}
+
 func TestParseListJSONUnparented(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -59,9 +77,10 @@ func TestParseListJSONUnparented(t *testing.T) {
 // TestParseListJSONInbox pins the composition the two new keys exist for.
 func TestParseListJSONInbox(t *testing.T) {
 	var params db.ListParams
-	require.NoError(t, parseListJSON(`{"type":["observation"],"unparented":true}`, &params))
+	require.NoError(t, parseListJSON(`{"type":["observation"],"unparented":true,"stale":true}`, &params))
 	assert.Equal(t, []db.Type{db.TypeObservation}, params.Type)
 	assert.True(t, params.Unparented)
+	assert.True(t, params.Stale)
 }
 
 func TestParseListJSONRejectsUnknownKey(t *testing.T) {

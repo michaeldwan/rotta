@@ -474,6 +474,9 @@ func (p DetailPanel) renderState(t db.Thing, now time.Time, loc *time.Location) 
 	if t.Claimed {
 		parts = append(parts, p.styles.Claimed.Render("claimed"))
 	}
+	if t.Stale {
+		parts = append(parts, p.styles.Stale.Render("stale"))
+	}
 	parts = append(parts, "priority: "+p.styles.Priority(t.Priority).Render(priorityGlyph(t.Priority)))
 	if area := sanitizeInline(propString(t, "area")); area != "" {
 		parts = append(parts, "area: "+area)

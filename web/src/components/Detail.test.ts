@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { goalStateMarker, goalStateToken, nameForReasons } from "./Detail";
+import { detailSignals, goalStateMarker, goalStateToken, nameForReasons } from "./Detail";
 import type { Thing } from "../types.gen";
 
 // These cover the pure state→glyph/color mapping the goals checklist renders
@@ -9,6 +9,18 @@ import type { Thing } from "../types.gen";
 // jsdom/testing-library dependency) — so that's verified by the Go API test
 // (internal/web/web_test.go TestThingByIDIncludesGoalsWithDerivedState) plus a
 // manual `bin/things-dev web` check.
+describe("detailSignals", () => {
+  it("orders claimed and stale for the detail metadata row", () => {
+    expect(detailSignals({ claimed: true, stale: true })).toEqual(["claimed", "stale"]);
+  });
+
+  it("omits inactive signals", () => {
+    expect(detailSignals({})).toEqual([]);
+    expect(detailSignals({ claimed: true })).toEqual(["claimed"]);
+    expect(detailSignals({ stale: true })).toEqual(["stale"]);
+  });
+});
+
 describe("goalStateMarker", () => {
   it("maps declared/approved/achieved to their glyphs", () => {
     expect(goalStateMarker("declared")).toBe("○");

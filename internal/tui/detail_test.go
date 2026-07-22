@@ -221,19 +221,18 @@ func TestDetailStateBlock(t *testing.T) {
 	assert.Contains(t, out, "3/5 done", "N/M progress missing: %q", out)
 }
 
-// A claimed thing renders its claim marker in the state block, riding alongside
-// the frontier value (the db.Thing.Claimed signal, separate from frontier since
-// migration 032).
-func TestDetailStateBlockRendersClaimed(t *testing.T) {
+func TestDetailStateBlockRendersSignals(t *testing.T) {
 	p := newDetailPanel(100, 200)
 	p.SetData(detailData{thing: db.Thing{
 		ID:       "abc123",
-		Title:    "Claimed work",
+		Title:    "Aged work",
 		Status:   "open",
 		Frontier: db.FrontierReady,
 		Claimed:  true,
+		Stale:    true,
 	}})
 	assert.Contains(t, p.View(), "claimed", "claimed marker missing: %q", p.View())
+	assert.Contains(t, p.View(), "stale", "stale marker missing: %q", p.View())
 }
 
 func TestDetailNoProgressForLeaf(t *testing.T) {

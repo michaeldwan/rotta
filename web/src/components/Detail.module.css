@@ -293,19 +293,28 @@
   border-left: 1px solid var(--rule);
 }
 
-/* Claim badge in the title row — a pill in the claim hue, riding alongside the
- * title rather than recoloring the state dot. */
-.claimedBadge {
+/* Thing signals live with the id and copy controls, below the title. Keeping
+ * them out of the status field leaves that field to describe workflow state. */
+.signalBadge {
   flex: 0 0 auto;
-  align-self: center;
   font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--claimed);
-  border: 1px solid var(--claimed);
   border-radius: 3px;
   padding: 0 var(--sp-1);
+}
+
+.claimedBadge {
+  color: var(--claimed);
+  border: 1px solid var(--claimed);
+}
+
+/* Stale is a quiet thing-level scan aid, distinct from .goalStale's
+ * emphasized review warning. */
+.staleBadge {
+  color: var(--fg-dim);
+  border: 1px solid var(--rule);
 }
 
 /* Edges grouped by relation: a dim relation label over target rows. The rows are

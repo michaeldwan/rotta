@@ -145,13 +145,16 @@ func TestTreeRowRendersFrontierWord(t *testing.T) {
 	assert.NotContains(t, row, "open", "raw status must not appear")
 }
 
-func TestTreeRowRendersClaimedMarker(t *testing.T) {
+func TestTreeRowRendersSignals(t *testing.T) {
 	node := mkNode("a", "Title A")
 	node.Thing.Frontier = "ready"
 	node.Thing.Claimed = true
+	node.Thing.Stale = true
 	p := newTree(t, []*view.ForestNode{node})
 	row := stripANSI(p.renderRow(p.rows[0]))
-	assert.Contains(t, row, "claimed", "claimed marker missing; row=%q", row)
+	assert.Contains(t, row, "[claimed]", "claimed marker missing; row=%q", row)
+	assert.Contains(t, row, "[stale]", "stale marker missing; row=%q", row)
+	assert.NotContains(t, row, "[STALE]", "thing-level marker must differ from goal staleness; row=%q", row)
 }
 
 func TestTreeRowDropsID(t *testing.T) {

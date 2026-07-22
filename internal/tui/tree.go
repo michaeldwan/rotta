@@ -618,12 +618,12 @@ func (p TreePanel) renderRow(r treeRow) string {
 	areaCol := padCol(p.facet(sanitizeInline(propString(r.thing, "area")), nil), areaColWidth)
 
 	// TITLE column flexes to the remaining width. Plans carry an N/M-done rollup.
-	// A claimed thing carries a marker riding alongside the frontier word (the
-	// db.Thing.Claimed signal, separate from the frontier value since migration
-	// 032), so a claimed row reads distinctly from an unclaimed one.
 	title := indent + sanitizeInline(r.thing.Title)
 	if r.thing.Claimed {
 		title += " " + p.styles.Claimed.Render("[claimed]")
+	}
+	if r.thing.Stale {
+		title += " " + p.styles.Stale.Render("[stale]")
 	}
 	if r.hasChildren {
 		title += " " + p.styles.Dim.Render(progressRollup(r.doneDesc, r.totalDesc))

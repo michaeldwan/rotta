@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/michaeldwan/things/internal/backup"
 	"github.com/rogpeppe/go-internal/testscript"
@@ -108,6 +109,7 @@ func TestScript(t *testing.T) {
 			"things-id":           cmdThingsID,
 			"things-goal-id":      cmdThingsGoalID,
 			"assert-backup-count": cmdAssertBackupCount,
+			"set-updated-at":      cmdSetUpdatedAt,
 			"stamp-user-version":  cmdStampUserVersion,
 		},
 	})
@@ -231,6 +233,48 @@ func cmdAssertBackupCount(ts *testscript.TestScript, neg bool, args []string) {
 	}
 	if got != want {
 		ts.Fatalf("assert-backup-count %s: got %d, want %d", args[1], got, want)
+	}
+}
+
+// cmdSetUpdatedAt moves a test row's timestamp relative to now. It keeps
+// time-dependent scripts deterministic without depending on a system sqlite3 binary.
+func cmdSetUpdatedAt(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("set-updated-at does not support negation")
+	}
+	if len(args) != 2 {
+		ts.Fatalf("usage: set-updated-at <thing-id> <offset>")
+	}
+	offset, err := time.ParseDuration(args[1])
+	if err != nil {
+		ts.Fatalf("set-updated-at: parse offset: %v", err)
+	}
+
+	pool, err := sqlitex.NewPool(
+		filepath.Join(ts.Getenv("THINGS_ISOLATED_DIR"), "things.db"),
+		sqlitex.PoolOptions{PoolSize: 1},
+	)
+	if err != nil {
+		ts.Fatalf("set-updated-at: open db: %v", err)
+	}
+	conn, err := pool.Take(context.Background())
+	if err != nil {
+		_ = pool.Close()
+		ts.Fatalf("set-updated-at: take conn: %v", err)
+	}
+	err = sqlitex.ExecuteTransient(conn, "UPDATE things SET updated_at = ? WHERE id = ?", &sqlitex.ExecOptions{
+		Args: []any{time.Now().Add(offset).UnixMilli(), args[0]},
+	})
+	updated := conn.Changes()
+	pool.Put(conn)
+	if closeErr := pool.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		ts.Fatalf("set-updated-at: update: %v", err)
+	}
+	if updated != 1 {
+		ts.Fatalf("set-updated-at: updated %d rows, want 1", updated)
 	}
 }
 

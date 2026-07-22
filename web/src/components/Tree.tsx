@@ -62,6 +62,7 @@ export function Tree(props: TreeProps) {
           const area = () => prop(row.thing, "area");
           const fresh = () => freshnessLevel(row.lastTouchedMS, props.freshSorted);
           const claimed = () => row.thing.claimed === true;
+          const stale = () => row.thing.stale === true;
           // hasReasons drives the "why is this blocked" hint — the detail pane names
           // the reasons; the row just flags that an explanation exists.
           const hasReasons = () => (row.thing.frontier_reasons?.length ?? 0) > 0;
@@ -82,12 +83,13 @@ export function Tree(props: TreeProps) {
                   row.lastTouchedMS ? `updated ${new Date(row.lastTouchedMS).toLocaleString()}` : "updated unknown"
                 }
               />
-              <span
-                class={styles.status}
-                style={{ "--status-color": `var(--status-${status()})` }}
-                title={status()}
-              >
-                {status()}
+              <span class={styles.status} style={{ "--status-color": `var(--status-${status()})` }}>
+                <span title={status()}>{status()}</span>
+                {stale() && (
+                  <span class={styles.stale} title="not updated in over 14 days">
+                    stale
+                  </span>
+                )}
               </span>
               <span class={styles.title} style={{ "padding-left": `${row.depth * INDENT_PX}px` }}>
                 <span

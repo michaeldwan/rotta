@@ -109,6 +109,59 @@ func TestFrontier_MirrorsTerminalStatus(t *testing.T) {
 	assert.Equal(t, Frontier("done"), got.Frontier)
 }
 
+func TestFrontier_StaleSignal(t *testing.T) {
+	_, conn := connForTest(t)
+
+	stale := mkReady(t, conn, "stale")
+	fresh, err := CreateThing(conn, CreateParams{Title: "fresh"})
+	require.NoError(t, err)
+	terminal, err := CreateThing(conn, CreateParams{Title: "terminal", Status: StatusDone, Message: "shipped"})
+	require.NoError(t, err)
+
+	now := time.Now()
+	require.NoError(t, Exec(conn, "UPDATE things SET updated_at = ? WHERE id = ?", now.Add(-staleAfter-time.Second).UnixMilli(), stale.ID))
+	require.NoError(t, Exec(conn, "UPDATE things SET updated_at = ? WHERE id = ?", now.Add(-staleAfter+time.Second).UnixMilli(), fresh.ID))
+	require.NoError(t, Exec(conn, "UPDATE things SET updated_at = ? WHERE id = ?", now.Add(-staleAfter-time.Second).UnixMilli(), terminal.ID))
+
+	gotStale, err := GetThing(conn, stale.ID)
+	require.NoError(t, err)
+	assert.True(t, gotStale.Stale)
+	assert.Equal(t, FrontierReady, gotStale.Frontier, "stale does not change the frontier")
+
+	gotFresh, err := GetThing(conn, fresh.ID)
+	require.NoError(t, err)
+	assert.False(t, gotFresh.Stale)
+
+	gotTerminal, err := GetThing(conn, terminal.ID)
+	require.NoError(t, err)
+	assert.False(t, gotTerminal.Stale)
+
+	things, err := ListThings(conn, ListParams{Status: []Status{StatusOpen, StatusDone}})
+	require.NoError(t, err)
+	staleIDs := []string{}
+	for _, thing := range things {
+		if thing.Stale {
+			staleIDs = append(staleIDs, thing.ID)
+		}
+	}
+	assert.Equal(t, []string{stale.ID}, staleIDs, "list surfaces only live stale things")
+
+	onlyStale, err := ListThings(conn, ListParams{Stale: true})
+	require.NoError(t, err)
+	require.Len(t, onlyStale, 1)
+	assert.Equal(t, stale.ID, onlyStale[0].ID, "the stale filter keeps only neglected work")
+	assert.Contains(t, readyIDs(t, conn), stale.ID, "stale does not suppress readiness")
+
+	unconstrained, err := ListThings(conn, ListParams{Status: []Status{StatusOpen, StatusDone}, Stale: false})
+	require.NoError(t, err)
+	unconstrainedIDs := make([]string, len(unconstrained))
+	for i, thing := range unconstrained {
+		unconstrainedIDs[i] = thing.ID
+	}
+	assert.ElementsMatch(t, []string{stale.ID, fresh.ID, terminal.ID}, unconstrainedIDs,
+		"explicit stale:false constrains nothing, unlike stale:true")
+}
+
 func TestFrontier_ListPopulates(t *testing.T) {
 	_, conn := connForTest(t)
 

@@ -26,8 +26,8 @@ aggressively, but never silently, never by age alone.
     "not silently."
   - Duplicates: cancel the loser, link it to the survivor: `things link <loser> <survivor>
     --body '{"type":"duplicate_of"}'`.
-  - Long-untouched is a prompt, not a verdict: re-ask the lens; kill only if it still can't
-    answer. No staleness affordance yet — judge age off `updated_at`; old-but-alive stays.
+  - Sweep neglected work with `things list --filter '{"stale":true}'`. Stale is a prompt,
+    not a verdict: re-ask the lens; kill only if it still can't answer. Old-but-alive stays.
   - DRAIN COMMENTS off shipped work: promote any project-wide one — a convention,
     lesson, or binding decision — to its durable home (AGENTS.md, prime, a skill) via a
     ticket BEFORE pruning. The one move you can't re-derive.

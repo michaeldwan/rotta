@@ -129,6 +129,9 @@ claimed (signal, not a frontier value): a live claim (`things claim`) rides
   row. One holder at a time (another session's hold errors `claim_held`;
   re-claiming your own is idempotent; a terminal thing errors); closing
   clears it. `things ready` excludes a live claim.
+stale (signal, not a frontier value): a live thing untouched for more than 14
+  days reads "stale":true, omitted when false. It is a derived triage hint;
+  it never gates pickability.
 
 things ready — everything 'ready' and not claimed. No arguments → all work.
   Positional <target> ids → those targets' combined completion closure

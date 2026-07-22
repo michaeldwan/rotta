@@ -148,13 +148,8 @@ function DetailBody(props: {
               row. Reading raw status here painted it grey on every live thing. */}
           <span class={styles.statusDot} style={{ color: `var(--status-${effective(t())})` }} />
           <h1 class={styles.title}>{t().title}</h1>
-          <Show when={t().claimed}>
-            <span class={styles.claimedBadge} title="a session holds a live claim on this thing">
-              claimed
-            </span>
-          </Show>
         </div>
-        <CopyId id={t().id} />
+        <HeaderMeta id={t().id} signals={detailSignals(t())} />
         <div class={styles.metaLine}>
           <For each={stateParts()}>
             {(p, i) => (
@@ -205,11 +200,12 @@ function DetailBody(props: {
   );
 }
 
-// CopyId renders the thing's id next to a copy button. A primary click copies the
-// raw id; an ⌥- or ⌘-click copies the /thing/<id> link instead (ctrl is left out:
-// on macOS a ctrl-click is a secondary click and never fires this handler). The
-// button label flips to a confirmation for ~1.2s, announced via an aria-live region.
-function CopyId(props: { id: string }) {
+// HeaderMeta renders the thing's id, copy controls, and optional signals below the
+// title. A primary copy click copies the raw id; an ⌥- or ⌘-click copies the
+// /thing/<id> link instead (ctrl is left out: on macOS a ctrl-click is a secondary
+// click and never fires this handler). The button label flips to a confirmation for
+// ~1.2s, announced via an aria-live region.
+function HeaderMeta(props: { id: string; signals: DetailSignal[] }) {
   const [copied, setCopied] = createSignal<"id" | "link" | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(timer));
@@ -246,8 +242,31 @@ function CopyId(props: { id: string }) {
       <span class={styles.copyFeedback} role="status" aria-live="polite">
         {feedback()}
       </span>
+      <For each={props.signals}>
+        {(signal) => (
+          <span
+            class={`${styles.signalBadge} ${signal === "claimed" ? styles.claimedBadge : styles.staleBadge}`}
+            title={
+              signal === "claimed" ? "a session holds a live claim on this thing" : "not updated in over 14 days"
+            }
+          >
+            {signal}
+          </span>
+        )}
+      </For>
     </div>
   );
+}
+
+export type DetailSignal = "claimed" | "stale";
+
+// detailSignals orders the optional thing signals in the compact metadata row
+// beside the id and copy controls, rather than mixing them into workflow status.
+export function detailSignals(thing: Pick<Thing, "claimed" | "stale">): DetailSignal[] {
+  const signals: DetailSignal[] = [];
+  if (thing.claimed) signals.push("claimed");
+  if (thing.stale) signals.push("stale");
+  return signals;
 }
 
 // goalStateMarker is the leading glyph for a goal's derived review state,
