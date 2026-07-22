@@ -233,6 +233,80 @@ func TestExecutingClosesMembersAndResumes(t *testing.T) {
 	assert.Contains(t, out, "resumes with the original target")
 }
 
+// TestExecutingRoutesMixedApprovedAndSubtreeStaleGoalsToFinish couples the
+// empty-frontier procedure to the mixed state it must recognize. A fresh
+// approved goal needs the same Finish walk as its subtree-stale achieved
+// sibling; it doesn't make an otherwise settled target stuck.
+func TestExecutingRoutesMixedApprovedAndSubtreeStaleGoalsToFinish(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "things.db"))
+	require.NoError(t, err)
+	defer database.Close()
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	defer database.Put(conn)
+
+	plan, err := db.CreateThing(conn, db.CreateParams{
+		Title: "mixed goal target",
+		Goals: []db.GoalDeclaration{
+			{Outcome: "first outcome", Verification: "first check"},
+			{Outcome: "second outcome", Verification: "second check"},
+		},
+	})
+	require.NoError(t, err)
+	for _, goal := range plan.Goals {
+		_, err = db.CreateStamp(conn, goal.ID, db.CreateStampParams{Verdict: db.VerdictApproved})
+		require.NoError(t, err)
+	}
+	_, err = db.CreateStamp(conn, plan.Goals[0].ID, db.CreateStampParams{Verdict: db.VerdictAchieved})
+	require.NoError(t, err)
+
+	var task db.Thing
+	require.NoError(t, db.WithTx(conn, func() error {
+		task, err = db.CreateThing(conn, db.CreateParams{Title: "completed work", Type: db.TypeTask})
+		if err != nil {
+			return err
+		}
+		_, err = db.CreateEdge(conn, task.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
+		return err
+	}))
+	done := db.StatusDone
+	_, _, err = db.UpdateThing(conn, task.ID, db.UpdateParams{Status: &done, Message: "completed"})
+	require.NoError(t, err)
+
+	plan, err = db.GetThing(conn, plan.ID)
+	require.NoError(t, err)
+	require.Len(t, plan.Goals, 2)
+	assert.Equal(t, db.FrontierBlocked, plan.Frontier)
+	assert.Equal(t, "achieved", plan.Goals[0].State)
+	assert.True(t, plan.Goals[0].IsStale)
+	assert.False(t, plan.Goals[0].IsContentStale)
+	assert.Equal(t, "approved", plan.Goals[1].State)
+	assert.False(t, plan.Goals[1].IsStale)
+	assert.Equal(t, []db.FrontierReason{{
+		Type:    db.FrontierReasonGoalUnapproved,
+		ThingID: plan.Goals[0].ID,
+	}}, plan.FrontierReasons)
+	ready, err := db.ListReady(conn, db.ListReadyParams{Targets: []string{plan.ID}})
+	require.NoError(t, err)
+	assert.Empty(t, ready, "the stale achievement keeps the target out of ready")
+
+	out, err := renderTopic("executing", "")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Other goals may still be fresh at `approved`")
+	assert.Contains(t, out, "every own goal has `state:\"approved\"` or `state:\"achieved\"`")
+	assert.Contains(t, out, "at least one achieved goal has `is_stale:true`")
+	assert.Contains(t, out, "consists exactly of `goal_unapproved` entries")
+
+	for _, goal := range plan.Goals {
+		_, err = db.CreateStamp(conn, goal.ID, db.CreateStampParams{Verdict: db.VerdictAchieved})
+		require.NoError(t, err)
+	}
+	plan, err = db.GetThing(conn, plan.ID)
+	require.NoError(t, err)
+	assert.Equal(t, db.FrontierReviewable, plan.Frontier,
+		"Finish can re-verify the stale achievement and verify the fresh approval together")
+}
+
 // TestPrimeNoTemplateDirectives guards that no {{...}} template conditional
 // survives in any embedded prime file — harness branching is now base+fragment
 // assembly, not inline templating.

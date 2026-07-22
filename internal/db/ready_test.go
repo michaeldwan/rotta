@@ -764,18 +764,18 @@ func TestReviewableRequiresEveryGoalAchieved(t *testing.T) {
 	assert.NotContains(t, readyIDs(t, conn), thing.ID, "reviewable work is not pickable")
 }
 
-// TestReadyGoallessChildBlocks covers the open-child rule in the things_frontier
-// view: every open direct child_of child holds its parent open, goalless ones
-// included (migration 035). Mirrors TestFrontier_GoallessChildBlocksParent at the
-// frontier-field level; this asserts the same rule through `ListReady`.
-func TestReadyGoallessChildBlocks(t *testing.T) {
+// TestReadyOpenObservationDoesNotBlock covers the observation exception through
+// ListReady. The observation itself stays out of ready, while its approved plan
+// remains pickable.
+func TestReadyOpenObservationDoesNotBlock(t *testing.T) {
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "parent")
-	evidence, err := CreateThing(conn, CreateParams{Title: "raw evidence", Body: NewProseLiteral("x")})
+	observation, err := CreateThing(conn, CreateParams{Title: "raw evidence", Body: NewProseLiteral("x")})
 	require.NoError(t, err)
-	link(t, conn, evidence.ID, parent.ID, "child_of")
+	link(t, conn, observation.ID, parent.ID, "child_of")
 
-	assert.NotContains(t, readyIDs(t, conn), parent.ID, "a parent with an unplanned child is not pickable")
+	assert.Contains(t, readyIDs(t, conn), parent.ID, "an open observation doesn't block its parent")
+	assert.NotContains(t, readyIDs(t, conn), observation.ID, "an observation is never actionable")
 }
 
 // adjacent reports whether x and y sit next to each other in xs, in either

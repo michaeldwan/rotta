@@ -27,9 +27,12 @@ const MigratedGoalNote = "[MIGRATED — replace with value-framed goals before a
 // The fields from Verdict down are derived, not stored on the goal row: GetGoals
 // reads them from the goals_current view, which joins each live goal to its
 // latest live stamp. State is the review gate the latest verdict lands the goal
-// at (declared/approved/achieved); IsStale is true when the goal text moved past
-// the version that stamp bound. A goal with no stamp reads State "declared",
-// IsStale false, and empty stamp provenance.
+// at (declared/approved/achieved). IsStale is true when the goal text differs
+// from the digest that stamp bound, or when an achieved stamp predates a change
+// to the plan's committed subtree; IsContentStale distinguishes the first case
+// so callers don't mistake a changed target for completed work that needs fresh
+// verification. A goal with no stamp reads State "declared", both stale flags
+// false, and empty stamp provenance.
 type Goal struct {
 	ID           string `json:"id"`
 	ThingID      string `json:"thing_id"`
@@ -45,13 +48,14 @@ type Goal struct {
 	UpdatedBy      string `json:"updated_by,omitempty"`
 
 	// Derived from the latest live stamp via goals_current.
-	Verdict      string `json:"verdict,omitempty"`
-	State        string `json:"state"`
-	IsStale      bool   `json:"is_stale"`
-	Note         string `json:"note,omitempty"`
-	StampedAt    string `json:"stamped_at,omitempty"`
-	StampActor   string `json:"stamp_actor,omitempty"`
-	StampSession string `json:"stamp_session,omitempty"`
+	Verdict        string `json:"verdict,omitempty"`
+	State          string `json:"state"`
+	IsStale        bool   `json:"is_stale"`
+	IsContentStale bool   `json:"is_content_stale"`
+	Note           string `json:"note,omitempty"`
+	StampedAt      string `json:"stamped_at,omitempty"`
+	StampActor     string `json:"stamp_actor,omitempty"`
+	StampSession   string `json:"stamp_session,omitempty"`
 }
 
 // goalColumns is the base goal projection, positions 0..9, used by scanGoal
@@ -65,14 +69,16 @@ const goalColumns = "id, thing_id, outcome, verification, position, created_at, 
 
 // goalsCurrentColumns is the read projection over the goals_current view for
 // the bulk (multi-thing) path: the stored base goal columns plus the derived
-// review state, with position renumbered contiguous 1..N per thing. Position
-// plus id gives existing duplicate or gapped positions a stable order, and
-// ROW_NUMBER PARTITION BY thing_id keeps each thing's sequence separate. Keep
-// in lockstep with scanGoalCurrent and the goals_current view (migration 028).
+// review state, with position renumbered contiguous 1..N per thing. The view
+// joins a materialized committed-subtree version, so this path doesn't walk each
+// plan's descendants per goal read. Position plus id gives existing duplicate or
+// gapped positions a stable order, and ROW_NUMBER PARTITION BY thing_id keeps
+// each thing's sequence separate. Keep in lockstep with scanGoalCurrent and the
+// goals_current view (migration 041).
 const goalsCurrentColumns = "id, thing_id, outcome, verification, " +
 	"ROW_NUMBER() OVER (PARTITION BY thing_id ORDER BY position, id) AS position, " +
 	"created_at, created_by, created_session, updated_at, updated_by, " +
-	"verdict, state, is_stale, note, stamped_at, stamp_actor, stamp_session"
+	"verdict, state, is_stale, is_content_stale, note, stamped_at, stamp_actor, stamp_session"
 
 // goalsCurrentReadColumns is the same projection for the single-thing path,
 // where every row already shares one thing_id, so no PARTITION BY is needed:
@@ -81,7 +87,7 @@ const goalsCurrentColumns = "id, thing_id, outcome, verification, " +
 const goalsCurrentReadColumns = "id, thing_id, outcome, verification, " +
 	"ROW_NUMBER() OVER (ORDER BY position, id) AS position, " +
 	"created_at, created_by, created_session, updated_at, updated_by, " +
-	"verdict, state, is_stale, note, stamped_at, stamp_actor, stamp_session"
+	"verdict, state, is_stale, is_content_stale, note, stamped_at, stamp_actor, stamp_session"
 
 func scanGoal(stmt *sqlite.Stmt) Goal {
 	return Goal{
@@ -106,10 +112,11 @@ func scanGoalCurrent(stmt *sqlite.Stmt) Goal {
 	g.Verdict = stmt.ColumnText(10)
 	g.State = stmt.ColumnText(11)
 	g.IsStale = stmt.ColumnInt64(12) != 0
-	g.Note = stmt.ColumnText(13)
-	g.StampedAt = FormatMS(stmt.ColumnInt64(14))
-	g.StampActor = stmt.ColumnText(15)
-	g.StampSession = stmt.ColumnText(16)
+	g.IsContentStale = stmt.ColumnInt64(13) != 0
+	g.Note = stmt.ColumnText(14)
+	g.StampedAt = FormatMS(stmt.ColumnInt64(15))
+	g.StampActor = stmt.ColumnText(16)
+	g.StampSession = stmt.ColumnText(17)
 	return g
 }
 
@@ -162,8 +169,8 @@ func createGoalAtPosition(conn *sqlite.Conn, thingID string, p CreateGoalParams,
 	}
 
 	// content_digest is authored here, the one path that writes a goal's text, so
-	// no trigger recomputes it. A stamp binds this same value at approval time;
-	// staleness is content_digest != bound_digest.
+	// no trigger recomputes it. A stamp binds this same value; a mismatch is the
+	// text-staleness half of goals_current's derived is_stale value.
 	if err := Exec(conn,
 		"INSERT INTO goals (id, thing_id, outcome, verification, position, content_digest, created_at, created_by, created_session, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		g.ID, g.ThingID, g.Outcome, g.Verification, g.Position, ContentDigest(g.Outcome, g.Verification), nowMs, g.CreatedBy, g.CreatedSession, nowMs, g.UpdatedBy,
@@ -224,8 +231,8 @@ type GoalDeclaration struct {
 
 // StampInput is a per-goal stamp nested in a GoalDeclaration merge entry: the
 // same verdict + optional note the standalone stamp verb takes, folded into the
-// goals payload. Provenance and bound_digest are filled by CreateStamp, never by
-// the caller.
+// goals payload. Provenance and both staleness bindings are filled by
+// CreateStamp, never by the caller.
 type StampInput struct {
 	Verdict string `json:"verdict"`
 	Note    string `json:"note,omitempty"`
@@ -692,7 +699,7 @@ func orderGoalDeclarations(decls []GoalDeclaration) []GoalDeclaration {
 // GetGoals returns the live goals homed on thingID with their derived review
 // state, ordered by position. It reads goals_current (the goal joined to its
 // latest live stamp), the shared read path for CLI/TUI/web — so every reader
-// sees the same derived State/IsStale, not a bare goal row.
+// sees the same derived State/staleness fields, not a bare goal row.
 func GetGoals(conn *sqlite.Conn, thingID string) ([]Goal, error) {
 	var goals []Goal
 	err := Query(conn,

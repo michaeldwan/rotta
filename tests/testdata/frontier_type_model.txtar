@@ -84,25 +84,27 @@ things ready
 stdout '"title":"t1","'
 ! stdout '"title":"t1a","'
 
-# With the tasks landed, the plan is still held open by its captured
-# observation: work filed under a plan has to be dispositioned before the plan
-# can be finished, and `ready` says so rather than handing the plan out.
+# With the tasks landed, the plan is pickable even though its captured
+# observation remains open. Observations are notes for Review, not committed
+# work, so they contribute no blocking reason.
 things update $T1 --body '{"status":"done"}' --message 'done'
 things show $PLAN --fields frontier,frontier_reasons
-stdout '"frontier":"blocked"'
-stdout '\{"thing_id":"'$CAPTURE'","type":"unplanned_child"\}'
-things ready
-! stdout '"title":"plan"'
-
-# Dispositioning the capture makes the plan itself pickable — its own goal is
-# approved but not yet achieved. Achieving it moves the plan to reviewable, the
-# state that says "walk the goal and decide whether to land it".
-things update $CAPTURE --body '{"status":"canceled"}' --message 'not worth doing'
+stdout '"frontier":"ready"'
+! stdout 'frontier_reasons'
 things ready
 stdout '"title":"plan"'
+
+# Achieving the plan's goal moves it to reviewable with the observation still
+# open. The completion gate remains stricter: done refuses every open child_of
+# descendant, including observations.
 things update $PLAN --body '{"goals":[{"id":"'$GPLAN'","stamp":{"verdict":"achieved"}}]}'
 things show $PLAN --fields frontier,frontier_reasons
 stdout '"frontier":"reviewable"'
 ! stdout 'frontier_reasons'
+! things update $PLAN --body '{"status":"done"}' --message 'trying to skip Review'
+stdout '"code":"open_descendants"'
+things show $PLAN --fields status,frontier
+stdout '"status":"open"'
+stdout '"frontier":"reviewable"'
 things ready
 ! stdout '"title":"plan"'

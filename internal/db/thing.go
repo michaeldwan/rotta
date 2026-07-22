@@ -854,9 +854,13 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		if resultStatus == StatusCanceled {
 			cascadeTargets = closure.OpenDescendants
 			outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
-		} else if len(closure.OpenDescendants) > 0 {
-			// done — strict completion gate, no cascade.
-			return Thing{}, outcome, &OpenDescendantsError{Op: "mark done", Open: openDescendantRefs(closure.OpenDescendants)}
+		} else if len(closure.AllOpenDescendants) > 0 {
+			// done — strict completion gate, no cascade. Gates on every open
+			// descendant reachable by child_of, not just the ones the closing
+			// subtree would own: a descendant shared with a live parent outside
+			// the subtree is still open work under this root, so it blocks done
+			// the same as one with no outside parent at all.
+			return Thing{}, outcome, &OpenDescendantsError{Op: "mark done", Open: openDescendantRefs(closure.AllOpenDescendants)}
 		}
 	}
 

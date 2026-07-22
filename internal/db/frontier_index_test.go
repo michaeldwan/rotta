@@ -21,16 +21,12 @@ func explainQueryPlan(t *testing.T, conn *sqlite.Conn, query string) []string {
 	return lines
 }
 
-// BenchmarkAttachFrontierBulk_Scale (frontier_bench_test.go) measures that
-// things_frontier's per-thing EXISTS subqueries stay flat as edges scale, but
-// it is a Benchmark — mise run test never runs it — so nothing gates a future
-// drop or reshape of idx_edges_target (migration 026, "a target_id-leading
-// edges index for frontier reads"). This is a cheap, always-run Test standing
-// in for that: it asserts the plan actually reaches idx_edges_target rather
-// than falling back to a full scan of edges, so a regression here fails the
-// normal test run instead of only showing up as a benchmark slowdown someone
-// has to notice.
-func TestFrontierQueriesUseTargetIndex(t *testing.T) {
+// Frontier reads probe child/blocker edges by target_id. The observation walk
+// is correlated to each requested parent and follows child edges in the same
+// direction. These lookups must keep using the target index rather than
+// degrading to a full edge scan. This cheap, always-run test holds
+// attachFrontierBulk and the observation walk to those plans.
+func TestFrontierQueriesUseEdgeIndexes(t *testing.T) {
 	_, conn := connForTest(t)
 
 	// The two queries attachFrontierBulk actually issues (frontier.go): the
@@ -45,5 +41,16 @@ func TestFrontierQueriesUseTargetIndex(t *testing.T) {
 			"expected %q to hit idx_edges_target, not scan edges", q)
 		assert.NotContains(t, plan, "SCAN edges",
 			"a bare SCAN of edges for %q means idx_edges_target stopped being used", q)
+		assert.NotContains(t, plan, "SEARCH edges USING AUTOMATIC PARTIAL COVERING INDEX",
+			"the correlated observation walk for %q must probe idx_edges_target", q)
+	}
+
+	for _, q := range queries {
+		plan := strings.Join(explainQueryPlan(t, conn, q), "\n")
+		correlated := strings.Index(plan, "CORRELATED")
+		walk := strings.Index(plan, "MATERIALIZE candidates")
+		assert.GreaterOrEqual(t, correlated, 0, "expected a correlated subquery in %q", q)
+		assert.Greater(t, walk, correlated,
+			"the observation walk for %q must be materialized inside a correlated subquery", q)
 	}
 }

@@ -51,9 +51,7 @@ func TestMigration023BackfillsStampWriteOrderDeterministically(t *testing.T) {
 	assert.Equal(t, int64(2000), scanInt(t, conn, "SELECT created_at FROM stamps WHERE id = 's023a'"))
 	assert.Equal(t, int64(2000), scanInt(t, conn, "SELECT created_at FROM stamps WHERE id = 's023b'"))
 
-	goals, err := GetGoals(conn, "t023")
-	require.NoError(t, err)
-	require.Len(t, goals, 1)
-	assert.Equal(t, "approved", goals[0].Verdict)
+	assert.Equal(t, "approved", scanText(t, conn,
+		"SELECT verdict FROM goals_current WHERE id = 'g023'"))
 	assert.Equal(t, 23, int(scanInt(t, conn, "PRAGMA user_version")))
 }

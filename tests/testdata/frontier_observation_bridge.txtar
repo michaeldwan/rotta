@@ -1,0 +1,52 @@
+# An observation is transparent to the committed-child frontier gate. The first
+# task or plan below an observation-only child_of path blocks the target and is
+# the row frontier_reasons names. This holds after the target goal is approved
+# and after it is achieved, so targeted ready can't return the target early.
+
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+things-id TARGET new --body '{"title":"target","type":"plan","goals":[{"outcome":"target shipped","verification":"run target check"}]}'
+things-goal-id GTARGET show $TARGET --fields goals
+things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"approved"}}]}'
+
+things-id OUTER new --body '{"title":"outer review note"}'
+things-id INNER new --body '{"title":"nested review note"}'
+things-id NESTED new --body '{"title":"committed nested plan","type":"plan","goals":[{"outcome":"nested work shipped","verification":"run nested check"}]}'
+things-goal-id GNESTED show $NESTED --fields goals
+things update $NESTED --body '{"goals":[{"id":"'$GNESTED'","stamp":{"verdict":"approved"}}]}'
+things link $NESTED $INNER --body '{"type":"child_of"}'
+things link $INNER $OUTER --body '{"type":"child_of"}'
+things link $OUTER $TARGET --body '{"type":"child_of"}'
+
+# The approved target is blocked by the nested plan, not either observation.
+things show $TARGET --fields frontier,frontier_reasons,goals
+stdout '"frontier":"blocked"'
+stdout '\{"thing_id":"'$NESTED'","type":"open_child"\}'
+! stdout '"thing_id":"'$OUTER'"'
+! stdout '"thing_id":"'$INNER'"'
+things ready $TARGET --fields id,title,frontier
+stdout '"id":"'$NESTED'","title":"committed nested plan","frontier":"ready"'
+! stdout '"id":"'$TARGET'"'
+! stdout '"id":"'$OUTER'"'
+! stdout '"id":"'$INNER'"'
+
+# Achieving the target after the branch exists binds the current subtree. The
+# fresh achievement still can't make the target reviewable while committed work
+# remains open below the observations.
+things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"achieved"}}]}'
+things show $TARGET --fields frontier,frontier_reasons,goals
+stdout '"frontier":"blocked"'
+stdout '\{"thing_id":"'$NESTED'","type":"open_child"\}'
+stdout '"state":"achieved"'
+stdout '"is_stale":false'
+things ready $TARGET --fields id,title,frontier
+stdout '"id":"'$NESTED'","title":"committed nested plan","frontier":"ready"'
+! stdout '"id":"'$TARGET'"'
+
+# Frontier changes don't weaken completion: done still walks the full child_of
+# closure and refuses every open descendant.
+! things update $TARGET --body '{"status":"done","message":"too soon"}'
+stdout '"code":"open_descendants"'
+stdout '"id":"'$NESTED'"'

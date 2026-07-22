@@ -12,15 +12,33 @@ import (
 
 // insertStamp appends a stamp on goalID via a raw INSERT — the stamp verb is a
 // later leaf, so tests exercise the table directly, the same way goal_test
-// tombstones via raw Exec. bound_digest is bound to the goal's current
-// content_digest, exactly as CreateStamp does, so a stamp inserted here blesses
-// the goal's text-as-of-now and reads fresh until the text moves.
+// tombstones via raw Exec. Both staleness keys are bound to their current values,
+// exactly as CreateStamp does, so a stamp inserted here blesses the goal text and
+// committed subtree as they stand now.
 func insertStamp(t *testing.T, conn *sqlite.Conn, goalID, verdict, note, actor string, createdAt int64) string {
 	t.Helper()
 	stampID := id.New()
 	require.NoError(t, Exec(conn,
-		"INSERT INTO stamps (id, goal_id, verdict, note, actor, session, bound_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, (SELECT content_digest FROM goals WHERE id = ?), ?)",
-		stampID, goalID, verdict, note, actor, "sess", goalID, createdAt))
+		`INSERT INTO stamps
+		 (id, goal_id, verdict, note, actor, session, bound_digest, bound_subtree_version, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?,
+		   (SELECT content_digest FROM goals WHERE id = ?),
+		   COALESCE((
+		     SELECT v.version
+		     FROM goals g
+		     JOIN committed_subtree_versions v ON v.thing_id = g.thing_id
+		     WHERE g.id = ?
+		   ), 0), ?)`,
+		stampID,
+		goalID,
+		verdict,
+		note,
+		actor,
+		"sess",
+		goalID,
+		goalID,
+		createdAt,
+	))
 	return stampID
 }
 
@@ -40,6 +58,7 @@ func TestStampBindsVersionAndStalenessDerives(t *testing.T) {
 	require.Len(t, before, 1)
 	assert.Equal(t, "declared", before[0].State, "no stamp -> declared")
 	assert.False(t, before[0].IsStale, "no stamp -> nothing to go stale")
+	assert.False(t, before[0].IsContentStale)
 	assert.Empty(t, before[0].Verdict)
 	assert.Empty(t, before[0].StampActor)
 
@@ -52,6 +71,7 @@ func TestStampBindsVersionAndStalenessDerives(t *testing.T) {
 	assert.Equal(t, "approved", approved[0].State, "approved stamp -> approved state")
 	assert.Equal(t, "approved", approved[0].Verdict)
 	assert.False(t, approved[0].IsStale, "fresh approval is not stale")
+	assert.False(t, approved[0].IsContentStale)
 	assert.Equal(t, "reviewer", approved[0].StampActor, "goals_current surfaces the stamping actor")
 
 	// Edit the goal's outcome through the author path so content_digest recomputes;
@@ -64,6 +84,7 @@ func TestStampBindsVersionAndStalenessDerives(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, stale, 1)
 	assert.True(t, stale[0].IsStale, "editing the outcome makes the prior approval stale")
+	assert.True(t, stale[0].IsContentStale, "callers can distinguish changed goal text from changed work")
 	assert.Equal(t, "approved", stale[0].State, "state is still approved — staleness is orthogonal to the gate")
 
 	// No new stamp was written by the edit — exactly one stamp on the goal.

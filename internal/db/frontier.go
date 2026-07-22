@@ -10,7 +10,8 @@ import (
 
 // FrontierReasonType enumerates the FrontierReason.Type values, populated for a
 // blocked frontier only. The strings match the `type` column the frontier_reasons
-// view emits (introduced in migration 024, current shape in 040).
+// view emits (introduced in migration 024; frontier views' current shape is in
+// migration 041).
 type FrontierReasonType string
 
 const (
@@ -33,22 +34,22 @@ const (
 	// reads true of zero approved goals. Settled when the goal was approved,
 	// not fallen out of the implementation.
 	FrontierReasonAncestorUnapproved FrontierReasonType = "ancestor_unapproved"
-	// FrontierReasonOpenChild names a `child_of` child that is not terminal and
-	// carries a goal in any state, declared included — somebody has decided what
-	// the child is and it is still in flight. A goalless open child yields
-	// FrontierReasonUnplannedChild instead.
+	// FrontierReasonOpenChild names a non-terminal task or plan carrying a goal
+	// in any state, declared included. It is either a direct child_of child or the
+	// first committed row reached through an observation-only path. A goalless
+	// task or plan yields FrontierReasonUnplannedChild instead. Observations never
+	// contribute a blocking reason (migration 041).
 	FrontierReasonOpenChild FrontierReasonType = "open_child"
-	// FrontierReasonUnplannedChild names a `child_of` child that is not terminal
-	// and has no goal. It was coined when goallessness meant "nobody has decided
-	// what this is" — true of an open observation, whose only surfacing is this
-	// reason on its parent. Since the type model landed it also catches every
-	// open TASK, which carries no goals by invariant and is very much planned;
-	// the name is wrong for that case, and a rename is filed separately
-	// (gyfynjprxw59ejvq).
+	// FrontierReasonUnplannedChild names the same direct or observation-bridged
+	// task/plan row when it is non-terminal and has no goal. It was coined when
+	// goallessness meant nobody had decided what the row was. Since the type
+	// model landed it catches every open task, which carries no goals by invariant
+	// and is very much planned; the name
+	// is wrong for that case, and a rename is filed separately (gyfynjprxw59ejvq).
 	FrontierReasonUnplannedChild FrontierReasonType = "unplanned_child"
 	// FrontierReasonGoalUnapproved names a goal that is not yet approved (its
-	// latest stamp is missing, declared, or rejected) or whose approval has
-	// gone stale (the goal text moved past the version the stamp blessed).
+	// latest stamp is missing, declared, or rejected) or whose stamp is stale
+	// because the goal text or achieved plan's committed subtree changed.
 	FrontierReasonGoalUnapproved FrontierReasonType = "goal_unapproved"
 	// FrontierReasonNoGoals marks a plan with no live goals — the legal
 	// mid-shaping state, decomposed but not yet given a target (migration 040).
@@ -101,18 +102,23 @@ const (
 )
 
 // The frontier predicate lives in one place: the things_frontier /
-// frontier_reasons SQL views (introduced in migration 024, current shape in
-// 040). Go reads the derived value rather
-// than re-deriving it — the same shape goals_current uses for goal state. The
-// views own the PER-THING frontier only, a derivation over the thing's own
-// type, status and goals plus its direct incoming edges — plus two deliberate
-// ancestor walks: ancestor_blockers (migration 037), which hands a live
+// frontier_reasons SQL views (introduced in migration 024; current shape in
+// migration 041). Go reads the derived value rather than re-deriving it — the
+// same shape goals_current uses for goal state. The views own the PER-THING
+// frontier only, a derivation over the thing's own type, status and goals plus
+// its incoming edges. The committed-child check uses a recursive subquery
+// correlated to each requested thing. It looks through observation-only
+// child_of prefixes and stops at the first task or plan, so an unrelated
+// observation chain stays out of a targeted lookup. Two other deliberate
+// ancestor walks remain: ancestor_blockers (migration 037), which hands a live
 // ancestor's unfinished blocks predecessor down its child_of subtree, and
-// unapproved_ancestors (migration 040), which does the same for an ancestor
-// plan whose goals nobody has approved. ready.go layers its own
-// membership logic on top (the transitive blocks walk in global mode, the
-// completion closure in targeted mode, and excluding a live claim); that is a
-// different set and is NOT folded in here (see ready.go and migration 032).
+// unapproved_ancestors (migration 040, refined in migration 041), which does the
+// same for an ancestor plan whose goals aren't approved at their current
+// content. Subtree-only achievement staleness doesn't revoke that approval.
+// ready.go layers its own membership logic on top: the transitive blocks walk in
+// global mode, the completion closure in targeted mode, and excluding a live
+// claim. That's a different set and is NOT folded in here (see ready.go and
+// migration 032).
 //
 // frontierReasonRank orders a blocked thing's reasons the way the view can't:
 // things above it first (direct blockers, then inherited blockers, then the

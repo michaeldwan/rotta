@@ -34,6 +34,7 @@ The two stores split by job when you work this repo's own backlog. A worker read
 - `go vet` for linting.
 - Tests alongside code in `_test.go` files.
 - **Tests use `stretchr/testify`** — `require` for preconditions that must hold before the rest of the test makes sense (errors, nil checks, setup), `assert` for the actual claims being verified. Do not use bare `t.Fatal`/`t.Error` + `if err != nil` boilerplate; it's verbose and obscures intent. Existing tests that still use `t.Fatal` predate this rule — convert them opportunistically when you touch the file.
+- **Core behavior belongs in Go tests, not txtar.** A `_test.go` file in `internal/db` (or wherever the logic lives) is where a DB trigger, a staleness rule, a gate — any core behavior — gets proven, directly against the function or query that implements it. A `tests/testdata/*.txtar` script is for CLI-surface integration: does the binary wire the behavior through end to end. Reaching for a txtar script to cover a core-logic edge case (a trigger predicate, a migration backfill path, a staleness transition) means it's only provable by threading a verbose CLI script down through several layers to something a two-line Go test would pin directly — and a script built to assert CLI plumbing usually doesn't even assert the specific mechanism, so a regression in the core logic can still slip through if the surface-level output happens to look right for the wrong reason. Add the txtar case too if the CLI wiring itself is new, but the core assertion goes in the Go test.
 
 ## Project structure
 
@@ -54,7 +55,7 @@ The two stores split by job when you work this repo's own backlog. A worker read
 
 - **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references (AGENTS.md, docs/ARCHITECTURE.md, tests).
 - **`prime` is hand-written but coupled to the code** so it can't silently drift — `TestPrimeTopicsConsistent` pins the topic set and `TestPrimeHeaderCoversCLICommands` asserts every Kong command is documented (or deliberately excluded). It ships into other projects' harnesses, so it stays self-contained: never point `prime` at this repo's docs, only at the tool's own output. If usage guidance is missing or wrong, fix `prime`, and the coupling tests will tell you what else to update.
-- **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary. New behavior gets a script; edge cases a ticket calls out get explicit coverage.
+- **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary — CLI wiring, not core logic (see Code style). New CLI-surface behavior gets a script; a core-logic edge case a ticket calls out gets a Go test.
 
 ## Dogfooding
 

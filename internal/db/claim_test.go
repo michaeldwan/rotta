@@ -136,6 +136,7 @@ func TestFrontier_ClaimedContainerStaysReviewable(t *testing.T) {
 	done := Status("done")
 	_, _, err = UpdateThing(conn, child.ID, UpdateParams{Status: &done, Message: "shipped"})
 	require.NoError(t, err)
+	milestone = stampFirstGoalAchieved(t, conn, milestone)
 
 	// With every own goal achieved and the child terminal, milestone reads
 	// reviewable; a live claim leaves that frontier value untouched and only

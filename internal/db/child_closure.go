@@ -39,6 +39,13 @@ type ChildClosure struct {
 	// PreservedBoundaryDescendants are the boundary descendants: attached
 	// directly to the closing subtree but held out of it by a parent outside.
 	PreservedBoundaryDescendants []ClosureDescendant
+	// AllOpenDescendants are every non-terminal descendant reachable from the
+	// root by child_of, full stop — eligible or not, boundary or past one. A
+	// shared-parent descendant (attached to the closing subtree and to a live
+	// parent outside it) is open work either way, so a gate that means "nothing
+	// left open under here" reads this, not OpenDescendants, which drops
+	// anything the closure holds out at a boundary.
+	AllOpenDescendants []ClosureDescendant
 }
 
 // ClosureOutcome is the operation metadata an update's cascades produce: the
@@ -63,9 +70,11 @@ func openDescendantRefs(ds []ClosureDescendant) []ClosureRef {
 // AnalyzeChildClosure walks the live child_of descendants of rootID and
 // classifies them into the closing subtree (eligible descendants, and the
 // non-terminal subset that is open) versus preserved boundary descendants. It
-// is the single db-layer analysis the parent-closure operations
-// (update/delete/apply) share to decide whether a closure would strand live
-// descendants. It reads only; it mutates nothing.
+// also reports AllOpenDescendants, the full reachable set open or not,
+// unfiltered by subtree membership. It is the single db-layer analysis the
+// parent-closure operations (update/delete/apply) share to decide whether a
+// closure would strand live descendants, or, for AllOpenDescendants, whether
+// any open descendant survives it at all. It reads only; it mutates nothing.
 //
 // The walk ignores tombstones on both sides: things_live and edges_live exclude
 // deleted things and deleted child_of edges, so a tombstoned descendant or a
@@ -165,6 +174,9 @@ func AnalyzeChildClosure(conn *sqlite.Conn, rootID string) (ChildClosure, error)
 	out := ChildClosure{Root: rootID}
 	for _, id := range order {
 		cd := rows[id]
+		if !isTerminalStatus(cd.Status) {
+			out.AllOpenDescendants = append(out.AllOpenDescendants, cd)
+		}
 		if inSubtree[id] {
 			out.EligibleDescendants = append(out.EligibleDescendants, cd)
 			if !isTerminalStatus(cd.Status) {

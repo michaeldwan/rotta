@@ -1,0 +1,69 @@
+# An achieved plan binds the committed task/plan subtree it verified. Adding
+# and closing committed work makes that achievement stale; reopening and
+# reclosing existing work advances the same monotonic signal. Observations stay
+# outside the binding.
+
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+things-id PLAN new --body '{"title":"reviewed plan","type":"plan","goals":[{"outcome":"artifact shipped","verification":"run the check"}]}'
+things-goal-id GPLAN show $PLAN --fields goals
+things update $PLAN --body '{"goals":[{"id":"'$GPLAN'","stamp":{"verdict":"approved"}}]}'
+things update $PLAN --body '{"goals":[{"id":"'$GPLAN'","stamp":{"verdict":"achieved"}}]}'
+things show $PLAN --fields frontier,goals
+stdout '"frontier":"reviewable"'
+stdout '"is_stale":false'
+
+# Add and close a committed child. Once the open-child gate clears, the old
+# achievement still holds the plan blocked until its goal is re-achieved.
+things-id CHILD new --body '{"title":"added committed work","type":"plan","goals":[{"outcome":"child shipped","verification":"run child check"}]}'
+things-goal-id GCHILD show $CHILD --fields goals
+things update $CHILD --body '{"goals":[{"id":"'$GCHILD'","stamp":{"verdict":"approved"}}]}'
+things link $CHILD $PLAN --body '{"type":"child_of"}'
+things update $CHILD --body '{"goals":[{"id":"'$GCHILD'","stamp":{"verdict":"achieved"}}]}'
+stdout '"frontier":"reviewable"'
+things update $CHILD --body '{"status":"done","message":"child accepted"}'
+
+# No closure member is ready: the completed child made the target's achievement
+# stale, but the target intentionally remains blocked until Finish re-verifies it.
+things ready $PLAN
+! stdout .
+things show $PLAN --fields frontier,frontier_reasons,goals
+stdout '"frontier":"blocked"'
+stdout '"thing_id":"'$GPLAN'","type":"goal_unapproved"'
+stdout '"state":"achieved"'
+stdout '"is_stale":true'
+stdout '"is_content_stale":false'
+
+# The autonomous procedure recognizes this exact empty-frontier state and routes
+# a given target to Finish instead of declaring the run stuck.
+things prime executing --harness pi
+stdout 'For a given plan target, route it to Finish\.'
+
+things update $PLAN --body '{"goals":[{"id":"'$GPLAN'","stamp":{"verdict":"achieved"}}]}'
+things show $PLAN --fields frontier,goals
+stdout '"frontier":"reviewable"'
+stdout '"is_stale":false'
+
+# Reopen and reclose the same child. Its final membership and status match the
+# earlier reviewable shape, but the intervening change keeps that stamp stale.
+things update $CHILD --body '{"status":"open"}'
+things update $CHILD --body '{"status":"done","message":"child reclosed"}'
+things show $PLAN --fields frontier,goals
+stdout '"frontier":"blocked"'
+stdout '"is_stale":true'
+
+things update $PLAN --body '{"goals":[{"id":"'$GPLAN'","stamp":{"verdict":"achieved"}}]}'
+things show $PLAN --fields frontier,goals
+stdout '"frontier":"reviewable"'
+stdout '"is_stale":false'
+
+# An observation is a review note, not committed work. Linking it leaves the
+# achievement fresh and the plan reviewable.
+things-id NOTE new --body '{"title":"review note"}'
+things link $NOTE $PLAN --body '{"type":"child_of"}'
+things show $PLAN --fields frontier,frontier_reasons,goals
+stdout '"frontier":"reviewable"'
+! stdout 'frontier_reasons'
+stdout '"is_stale":false'

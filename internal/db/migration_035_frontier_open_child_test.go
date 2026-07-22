@@ -13,13 +13,11 @@ import (
 const migration035 = "035_frontier_open_child_no_goal_filter.sql"
 
 // TestMigration035GoallessChildBlocksParent seeds a pre-035 store with the exact
-// shape the frontier used to get wrong — a parent whose own goal is approved,
-// holding one goalless child and one declared-goal child — applies 035, and
-// asserts the parent flips from 'ready' to 'blocked' with one reason of each
-// kind. Pre-035 that parent read 'ready' while `update status=done` would reject
-// it with open_descendants; the store no longer contains an instance (the live
-// case's child goal was approved before this landed), so this seeded upgrade is
-// the only place the transition itself is pinned.
+// shape that migration changed: a parent whose own goal is approved, holding one
+// goalless child and one declared-goal child. Opening it applies every later
+// migration too. Migration 039 types the goalless child as an observation and
+// 041 excludes it again, while the declared-goal child remains a plan and still
+// blocks under the current rules.
 func TestMigration035GoallessChildBlocksParent(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "test.db")
@@ -62,11 +60,10 @@ func TestMigration035GoallessChildBlocksParent(t *testing.T) {
 
 	got, err := GetThing(conn, "t035parent")
 	require.NoError(t, err)
-	assert.Equal(t, FrontierBlocked, got.Frontier, "every open child holds the parent open after 035")
+	assert.Equal(t, FrontierBlocked, got.Frontier, "the open plan child still blocks")
 	assert.Equal(t, []FrontierReason{
 		{Type: FrontierReasonOpenChild, ThingID: "t035declared"},
-		{Type: FrontierReasonUnplannedChild, ThingID: "t035unplanned"},
-	}, got.FrontierReasons, "the declared-goal child folds into open_child; only the goalless one is unplanned")
+	}, got.FrontierReasons, "the observation child contributes no reason after 041")
 
 	assert.Equal(t, TargetSchemaVersion(), int(scanInt(t, conn, "PRAGMA user_version")))
 }

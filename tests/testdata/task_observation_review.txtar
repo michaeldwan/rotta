@@ -1,0 +1,48 @@
+# A task stays ready with an open child observation, but the unchanged done gate
+# refuses to close it. The executing procedure must move that observation to the
+# given plan target before closing the task.
+
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+things-id TARGET new --body '{"title":"given target","type":"plan","goals":[{"outcome":"target shipped","verification":"run target check"}]}'
+things-goal-id GTARGET show $TARGET --fields goals
+things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"approved"}}]}'
+
+things-id TASK new --body '{"title":"task with a discovery"}'
+things link $TASK $TARGET --body '{"type":"child_of"}'
+things update $TASK --body '{"type":"task"}'
+things-id OBSERVATION new --body '{"title":"review this task discovery"}'
+things link $OBSERVATION $TASK --body '{"type":"child_of"}'
+
+# Observations are transparent to frontier, so the task remains the actionable
+# closure member. Its done transition still sees the observation.
+things show $TASK --fields status,frontier
+stdout '"status":"open","frontier":"ready"'
+things ready $TARGET --fields id,title,type,frontier
+stdout '"id":"'$TASK'"'
+stdout '"title":"task with a discovery"'
+! things update $TASK --body '{"status":"done","message":"implementation complete"}'
+stdout '"code":"open_descendants"'
+stdout '"id":"'$OBSERVATION'"'
+
+# Step 4 applies to tasks as well as plans. Move the observation to the single
+# given plan target, then close the task without weakening the done gate.
+things prime executing --harness pi
+stdout 'Before closing any NON-target task or plan'
+stdout 'topmost open observation branch'
+things apply --body '{"op":"link","source":"'$OBSERVATION'","target":"'$TARGET'","type":"child_of"}{"op":"unlink","source":"'$OBSERVATION'","target":"'$TASK'","type":"child_of"}'
+things update $TASK --body '{"status":"done","message":"implementation complete"}'
+stdout '"status":"done"'
+
+# Finish can now bring the target to Review while preserving the observation for
+# human disposition. The target itself still can't close over it.
+things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"achieved"}}]}'
+things show $TARGET --fields status,frontier
+stdout '"status":"open","frontier":"reviewable"'
+things tree $TARGET --fields id,title,status,type,frontier
+stdout '"title":"task with a discovery","status":"done"'
+stdout '"title":"review this task discovery","status":"open","frontier":"open","type":"observation"'
+! things update $TARGET --body '{"status":"done","message":"trying to skip Review"}'
+stdout '"code":"open_descendants"'

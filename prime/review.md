@@ -27,11 +27,18 @@ locally, cut a beta build, deploy to staging, publish a draft, open a pull reque
 
 Two things are on the table: the human's feedback, and the observations execution piled up
 under the plan. Every discovery that wasn't a goal-blocking task got captured as an
-observation `child_of` the plan (see `things prime executing`), and review is where they get
-resolved. An open observation does NOT delay review — it is part of what review looks at.
-Pull up the plan's subtree to see them, each an observation `child_of` the plan:
+observation in the plan's `child_of` subtree (see `things prime executing`), and review is
+where they get resolved. An open observation does NOT delay review — it is part of what
+review looks at. Pull up the full subtree:
 
     things tree <plan-id> --fields all
+
+Observation branches can be nested. Before dispositioning one, run `things show
+<observation-id> --fields all` and inspect its actual outgoing `child_of` parents — never
+assume the review target is its direct parent. Usually process the deepest observations
+first, then re-read the tree. Otherwise detaching or canceling an outer observation can
+carry an undispositioned inner observation out of this review. Deviate from deepest-first
+only when the human explicitly dispositions the whole branch together.
 
 ## The four dispositions
 
@@ -39,32 +46,52 @@ Every item — a piece of feedback or an accumulated observation — lands exact
 ways:
 
 - **Fixed on the spot** — real, small, mechanical, and it touches no goal: an unset env
-  var, a typo'd flag, a wrong path. Fix it right there in the conversation, note it, spin up
-  nothing. If it would move a goal, it is not this — it is refine.
+  var, a typo'd flag, a wrong path. Fix it right there in the conversation, then close the
+  observation `done` with a message naming the fix. Spin up nothing. If it would move a
+  goal, it is not this — it is refine.
 
 - **Refine** — the plan's value isn't delivered without it. This goes back through
   planning: sometimes one sentence of clarification, sometimes real work extracting what the
   human actually meant. It lands as tasks or nested plans under the same plan, and the next
   iteration executes it. An observation folded in this way is converted into that work,
   context and all — you don't leave the observation behind and file a fresh row beside it.
+  If a nested observation's actual parent is another observation, reparent it to the plan or
+  another committed row chosen during planning. Put the type update and every `child_of`
+  link/unlink in one `things apply` transaction so the final state, not an invalid
+  task-under-observation intermediate, is checked.
 
 - **Defer** — real, but SEPARATE value; it doesn't block calling this plan good. State the
-  mechanics, because an agent can't infer them:
-  - Unlink the observation from its `child_of` parent so it stops counting as an open child
-    — a plan can't close while an open `child_of` child hangs off it:
-    `things unlink <observation> <plan> --body '{"type":"child_of"}'`
-  - Wire a `relates_to` edge back to the plan so the connection survives:
-    `things link <observation> <plan> --body '{"type":"relates_to"}'`
-  `relates_to` is the right edge: a plain associative link that keeps the connection without
-  claiming the plan resolved, duplicated, or replaced the observation. Not `blocks`, which
-  would make the observation gate the plan instead of freeing it. Not leaving it `child_of`,
-  which is the exact jam that holds a finished plan open. Not `duplicate_of` or `supersedes`,
-  which would falsely say the plan stands in for the observation. The observation stays open
-  in the inbox as its own work; the plan is free to land.
+  mechanics, because an agent can't infer them. Find every actual `child_of` parent that
+  keeps the observation in this plan's subtree. Then use one `things apply` transaction to:
+  - unlink the observation from each of those parents, so it stops counting as an open
+    descendant — a plan can't close while an open `child_of` descendant hangs off it; and
+  - link a `relates_to` edge from the observation back to the review target, unless that live
+    edge already exists, so the connection survives.
+
+  For one nested observation, the transaction has this shape:
+
+  ```jsonl
+  {"op":"link","source":"<observation>","target":"<review-target>","type":"relates_to"}
+  {"op":"unlink","source":"<observation>","target":"<actual-parent>","type":"child_of"}
+  ```
+
+  Add an unlink op for every other in-subtree `child_of` parent. Don't run these as separate
+  commands — a failed unlink must roll back the new association too. `relates_to` is the
+  right edge: a plain associative link that keeps the connection without claiming the plan
+  resolved, duplicated, or replaced the observation. Not `blocks`, which would make the
+  observation gate the plan instead of freeing it. Not leaving an in-subtree `child_of`
+  edge, which makes the unchanged done gate refuse the close. Not `duplicate_of` or
+  `supersedes`, which would falsely say the plan stands in for the observation. The
+  observation stays open in the inbox as its own work; the plan is free to land.
 
 - **Dismissed** — nothing was actually wrong: a misunderstanding, user error, or not worth
   acting on. Close it with a line saying why, or file nothing at all.
   `things update <observation> --body '{"status":"canceled","message":"<why nothing was wrong>"}'`
+
+**After ANY post-review artifact change, re-verify every goal and re-run the quality bar
+against the current diff before landing.** This includes "Fixed on the spot": the store
+can stale achievements after graph-visible committed-work changes, but it can't see a pure
+artifact edit.
 
 ## Review is planning with the human present
 

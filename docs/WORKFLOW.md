@@ -32,7 +32,7 @@ Every record is one of three **types**, written on the row:
 |---|---|---|---|
 | observation | never | never | `done` (addressed) or `canceled` (dismissed), with a message |
 | task | never | when unblocked, under an open plan (or another task) | `done` with the executor's message |
-| plan | required to close | when goals approved, unblocked, and no open child | `done` when every goal is achieved and no child is open |
+| plan | required to close | when goals approved, unblocked, and no direct task/plan child or first task/plan behind observations is open | `done` when every goal is achieved and no child of any type is open |
 
 **Tasks are work to do; plans are outcomes to check.** Completing a plan's tasks is what makes its outcomes possible — verification is what confirms they're real.
 
@@ -133,7 +133,7 @@ Now you're looking at the finished thing: runnable, demoable, inspectable, with 
 
 How much ceremony review gets is up to you, and it varies by project: run it locally, cut a beta build, deploy to staging, publish a draft and circulate it, open a pull request and let reviewers in.
 
-Review's agenda is your feedback plus the observations that accumulated under the plan during execution. Open observations don't delay review — they're part of what it looks at. Every item lands one of four ways:
+Review's agenda is your feedback plus the observations that accumulated under the plan during execution. Open observation-only branches don't delay review -- they're part of what it looks at. An observation can't hide unfinished task/plan descendants. Every item lands one of four ways:
 
 - **Fixed on the spot** — something real, small, and mechanical, touching no goal: an unset env var, a typo'd flag. Fixed in the conversation, noted, nothing more spun up.
 - **Refine** — the plan's value isn't delivered without it. It goes back through planning — sometimes one sentence of clarification, sometimes real work of extracting what you actually meant — lands as tasks or nested plans, and the next iteration executes it. An observation folded in is converted into that work, context and all.

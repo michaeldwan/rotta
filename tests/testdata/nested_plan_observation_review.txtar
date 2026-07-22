@@ -1,0 +1,80 @@
+# A resumed autonomous run can find a non-target nested plan reviewable while an
+# open observation still makes its done transition illegal. Move that observation
+# to the given plan target, close the nested plan, and preserve the observation
+# through the target's Review.
+
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+things-id TARGET new --body '{"title":"given target","type":"plan","goals":[{"outcome":"target shipped","verification":"run target check"}]}'
+things-goal-id GTARGET show $TARGET --fields goals
+things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"approved"}}]}'
+
+things-id NESTED new --body '{"title":"nested checkpoint","type":"plan","goals":[{"outcome":"checkpoint shipped","verification":"run checkpoint check"}]}'
+things-goal-id GNESTED show $NESTED --fields goals
+things update $NESTED --body '{"goals":[{"id":"'$GNESTED'","stamp":{"verdict":"approved"}}]}'
+things link $NESTED $TARGET --body '{"type":"child_of"}'
+
+things-id OUTER new --body '{"title":"review this outer discovery"}'
+things-id INNER new --body '{"title":"review this inner discovery"}'
+things link $INNER $OUTER --body '{"type":"child_of"}'
+things link $OUTER $NESTED --body '{"type":"child_of"}'
+things update $NESTED --body '{"goals":[{"id":"'$GNESTED'","stamp":{"verdict":"achieved"}}]}'
+
+# Migration 041 makes the nested plan reviewable despite the open observation,
+# so targeted ready is empty. A bare resumed close still fails.
+things show $NESTED --fields status,frontier
+stdout '"status":"open","frontier":"reviewable"'
+things ready $TARGET
+! stdout .
+! things update $NESTED --body '{"status":"done","message":"checkpoint accepted"}'
+stdout '"code":"open_descendants"'
+stdout '"id":"'$OUTER'"'
+
+# The executing procedure moves only the topmost observation branch. Its nested
+# observation keeps its actual parent and moves with the branch.
+things prime executing --harness pi
+stdout 'topmost open observation branch'
+stdout 'given target.s Review'
+things apply --body '{"op":"link","source":"'$OUTER'","target":"'$TARGET'","type":"child_of"}{"op":"unlink","source":"'$OUTER'","target":"'$NESTED'","type":"child_of"}'
+things update $NESTED --body '{"status":"done","message":"checkpoint accepted"}'
+stdout '"status":"done"'
+things tree $NESTED --fields id,title,status,type
+! stdout '"title":"review this outer discovery"'
+! stdout '"title":"review this inner discovery"'
+
+# Finish verifies the given target after the nested plan lands. The target reaches
+# Review with both observations still open in one nested branch.
+things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"achieved"}}]}'
+things show $TARGET --fields status,frontier
+stdout '"status":"open","frontier":"reviewable"'
+things tree $TARGET --fields id,title,status,type,frontier
+stdout '"title":"nested checkpoint","status":"done"'
+stdout '"title":"review this outer discovery","status":"open","frontier":"open","type":"observation"'
+stdout '"title":"review this inner discovery","status":"open","frontier":"open","type":"observation"'
+! things update $TARGET --body '{"status":"done","message":"trying to skip Review"}'
+stdout '"code":"open_descendants"'
+
+# Review inspects actual parents and works deepest-first. The old direct-parent
+# assumption fails, and apply rolls its relates_to link back with the bad unlink.
+things prime review
+stdout 'actual outgoing .*child_of.* parents'
+stdout 'deepest observations'
+stdout 'one .*things apply.* transaction'
+! things apply --body '{"op":"link","source":"'$INNER'","target":"'$TARGET'","type":"relates_to"}{"op":"unlink","source":"'$INNER'","target":"'$TARGET'","type":"child_of"}'
+things show $INNER --fields status,edges
+stdout '"outgoing":{"child_of":\[{"id":"'$OUTER'"'
+! stdout 'relates_to'
+
+# Defer the inner observation from its actual outer-observation parent, then
+# defer the outer branch from the target. Both stay open and retain their
+# association to the target without holding its completion gate open.
+things apply --body '{"op":"link","source":"'$INNER'","target":"'$TARGET'","type":"relates_to"}{"op":"unlink","source":"'$INNER'","target":"'$OUTER'","type":"child_of"}'
+things apply --body '{"op":"link","source":"'$OUTER'","target":"'$TARGET'","type":"relates_to"}{"op":"unlink","source":"'$OUTER'","target":"'$TARGET'","type":"child_of"}'
+things update $TARGET --body '{"status":"done","message":"accepted in Review"}'
+stdout '"status":"done"'
+things show $INNER $OUTER --fields status,edges
+stdout '"status":"open"'
+stdout '"outgoing":{"relates_to":\[{"id":"'$TARGET'"'
+! stdout 'child_of'

@@ -65,26 +65,27 @@ type ListReadyParams struct {
 //   - no not-done `blocks` predecessor (transitive), and no not-done `blocks`
 //     predecessor on a live `child_of` ancestor — a blocked plan gates its
 //     whole subtree (ancestor_blockers, migration 037), AND
-//   - no live `child_of` ancestor plan whose goals are unapproved, stale, or
-//     absent — an unsettled plan gates its whole subtree, so approving a plan's
-//     goals is what releases its tasks (unapproved_ancestors, migration 040),
-//     AND
-//   - no open direct `child_of` child, of any kind — a parent with unfinished
-//     decomposition under it is not pickable, and it can't be landed either:
-//     the done gate (AnalyzeChildClosure) rejects it. Goalless children count
-//     too (migration 035), which is what keeps the two rules from disagreeing,
-//     AND
+//   - no live `child_of` ancestor plan whose goals are unapproved,
+//     content-stale, or absent — a moved target gates its whole subtree, while a
+//     subtree-stale achievement leaves the approved path executable
+//     (unapproved_ancestors, migration 041), AND
+//   - no open task or plan at the first committed row on a `child_of` path --
+//     direct children behave as before, while an observation-only prefix is
+//     transparent so it can't hide committed work (the correlated child walk in
+//     migration 041). An observation-only branch doesn't block ready or
+//     reviewable, though the done gate still rejects a close over any open
+//     descendant, AND
 //   - it is not reviewable (a plan whose own goals are all achieved & fresh is
 //     awaiting a landing decision, not work to pick up), AND
 //   - no live claim (`things claim`) — someone is already working it. claimed
 //     is a signal (Thing.Claimed), not a frontier value, so ready.go excludes
 //     it directly rather than reading it off `frontier`.
 //
-// There is no ancestor roll-up. A plan with three ready children surfaces the
-// three children, not the plan: the plan has open children, so it is not
-// pickable. The plan joins the frontier only once its children land, at which
-// point it has no open child. This is the inverse of the old roots-collapsing
-// model, which surfaced the plan and hid the children.
+// There is no ancestor roll-up. A plan with three ready task children surfaces
+// the three children, not the plan: the plan has open committed work, so it is
+// not pickable. The plan joins the frontier once those children land. This is
+// the inverse of the old roots-collapsing model, which surfaced the plan and hid
+// the children.
 //
 // Comments never appear (they aren't things rows). Done work never appears
 // because done is not actionable — this holds uniformly across every subtype,
@@ -221,13 +222,14 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	q := `
 		WITH RECURSIVE` + blockersCTE + scopeCTE + blockedCTE + `,
 		  -- Individually pickable things: the per-thing frontier value (the
-		  -- things_frontier view, migration 040) reads 'ready', held open by no
+		  -- things_frontier view, migration 041) reads 'ready', held open by no
 		  -- blocker, and held by no live claim. The view already encodes
 		  -- actionable-by-type + goals reviewed + not blocked-by-a-direct-edge +
 		  -- not gated by an ancestor's blocker (ancestor_blockers) or by an
 		  -- unapproved ancestor plan (unapproved_ancestors) — so a blocked or
 		  -- unsettled plan's subtree is out in both global and targeted mode —
-		  -- + no open direct child + not reviewable, so this only
+		  -- + no open committed child, direct or behind only observations,
+		  -- + not reviewable, so this only
 		  -- adds ready.go's own membership layer: exclude anything blocked_things
 		  -- holds, and exclude anything with a live claim. blocked_things is the
 		  -- transitive blocks walk in global mode and the closure-local check in
@@ -247,11 +249,12 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		  ),
 		  -- ready_things IS the candidate set: every member is individually
 		  -- pickable (a live task or plan, goals approved, no open blocker, no open
-		  -- child, not a done container). No ancestor roll-up — a parent with an open
-		  -- child reads frontier 'blocked' in things_frontier, so it fails the
-		  -- frontier='ready' test above and the actionable frontier (the leaves)
-		  -- surfaces directly. A parent becomes pickable only once its children
-		  -- land, at which point it has no open child and joins ready_things.
+		  -- committed child, not a done container). This isn't a general descendant
+		  -- roll-up: each child_of path stops at its first task or plan, looking
+		  -- through observations only. A parent with open committed work reads
+		  -- frontier 'blocked' in things_frontier, so it fails the frontier='ready'
+		  -- test above and the actionable frontier (the leaves) surfaces directly. A
+		  -- parent becomes pickable once those children land.
 		  scoped_candidates(id) AS (
 		    SELECT id FROM ready_things ` + scopeFilter + `
 		  ),

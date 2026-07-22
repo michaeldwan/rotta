@@ -1,0 +1,195 @@
+package db
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestCommittedSubtreeIgnoresNarrationButTracksAuthoredChanges proves the thing
+// trigger separates a same-status message from a change to committed work. Both
+// writes update things.updated_at; only the authored title change advances the
+// ancestor's subtree version.
+func TestCommittedSubtreeIgnoresNarrationButTracksAuthoredChanges(t *testing.T) {
+	_, conn := connForTest(t)
+
+	plan := mkReady(t, conn, "achieved plan")
+	task := mkTask(t, conn, "finished task", plan.ID)
+	setStatus(t, conn, task.ID, StatusDone)
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	require.Equal(t, FrontierReviewable, plan.Frontier)
+	version := scanInt(t, conn, `SELECT COALESCE(
+		(SELECT version FROM committed_subtree_versions WHERE thing_id = ?), 0)`, plan.ID)
+
+	_, _, err := UpdateThing(conn, task.ID, UpdateParams{Status: new(StatusDone), Message: "more close narration"})
+	require.NoError(t, err)
+	assert.Equal(t, version, scanInt(t, conn,
+		"SELECT version FROM committed_subtree_versions WHERE thing_id = ?", plan.ID),
+		"same-status narration doesn't change the committed subtree")
+	afterNarration, err := GetThing(conn, plan.ID)
+	require.NoError(t, err)
+	require.Len(t, afterNarration.Goals, 1)
+	assert.Equal(t, FrontierReviewable, afterNarration.Frontier)
+	assert.False(t, afterNarration.Goals[0].IsStale)
+
+	newTitle := "corrected finished task"
+	_, _, err = UpdateThing(conn, task.ID, UpdateParams{Title: &newTitle})
+	require.NoError(t, err)
+	assert.Equal(t, version+1, scanInt(t, conn,
+		"SELECT version FROM committed_subtree_versions WHERE thing_id = ?", plan.ID))
+	afterTitle, err := GetThing(conn, plan.ID)
+	require.NoError(t, err)
+	require.Len(t, afterTitle.Goals, 1)
+	assert.Equal(t, FrontierBlocked, afterTitle.Frontier)
+	assert.True(t, afterTitle.Goals[0].IsStale)
+	assert.Equal(t, TargetSchemaVersion(), int(scanInt(t, conn, "PRAGMA user_version")))
+}
+
+// TestCommittedSubtreeTracksNestedPlanGoalAuthorship proves that goal authorship
+// in a nested plan advances the ancestor's committed-subtree version, while
+// review stamps don't.
+func TestCommittedSubtreeTracksNestedPlanGoalAuthorship(t *testing.T) {
+	_, conn := connForTest(t)
+
+	outer := mkReady(t, conn, "outer plan")
+	nested := mkPlan(t, conn, "nested plan", "nested body")
+	link(t, conn, nested.ID, outer.ID, EdgeTypeChildOf)
+	nested = stampFirstGoalApproved(t, conn, nested)
+	nested = stampFirstGoalAchieved(t, conn, nested)
+	setStatus(t, conn, nested.ID, StatusDone)
+	outer = stampFirstGoalAchieved(t, conn, outer)
+	require.Equal(t, FrontierReviewable, outer.Frontier)
+
+	version := func() int64 {
+		return scanInt(t, conn, `SELECT COALESCE(
+			(SELECT version FROM committed_subtree_versions WHERE thing_id = ?), 0)`, outer.ID)
+	}
+	assertOuterStale := func(wantVersion int64) {
+		t.Helper()
+		assert.Equal(t, wantVersion, version())
+		got, err := GetThing(conn, outer.ID)
+		require.NoError(t, err)
+		require.Len(t, got.Goals, 1)
+		assert.Equal(t, FrontierBlocked, got.Frontier)
+		assert.True(t, got.Goals[0].IsStale)
+		outer = stampFirstGoalAchieved(t, conn, got)
+		require.Equal(t, FrontierReviewable, outer.Frontier)
+	}
+
+	wantVersion := version() + 1
+	_, _, err := UpdateThing(conn, nested.ID, UpdateParams{Goals: &[]GoalDeclaration{{
+		Outcome: "additional nested outcome", Verification: "additional nested check",
+	}}})
+	require.NoError(t, err)
+	assertOuterStale(wantVersion)
+
+	nested, err = GetThing(conn, nested.ID)
+	require.NoError(t, err)
+	require.Len(t, nested.Goals, 2)
+	addedGoalID := nested.Goals[1].ID
+	wantVersion++
+	_, _, err = UpdateThing(conn, nested.ID, UpdateParams{Goals: &[]GoalDeclaration{{
+		ID: new(addedGoalID), Outcome: "rewritten nested outcome",
+	}}})
+	require.NoError(t, err)
+	assertOuterStale(wantVersion)
+
+	beforeStamp := version()
+	_, err = CreateStamp(conn, addedGoalID, CreateStampParams{Verdict: VerdictApproved})
+	require.NoError(t, err)
+	assert.Equal(t, beforeStamp, version(), "review stamps don't change committed work")
+
+	wantVersion++
+	_, _, err = UpdateThing(conn, nested.ID, UpdateParams{Goals: &[]GoalDeclaration{{
+		ID: new(addedGoalID), Remove: true,
+	}}})
+	require.NoError(t, err)
+	assertOuterStale(wantVersion)
+}
+
+// TestCommittedSubtreeTracksTypeConversion proves a type flip across the
+// observation/task boundary is itself a committed-subtree change, in both
+// directions: the thing trigger's predicate matches on either the old or the
+// new type being task/plan, so promoting an observation to a task and later
+// demoting it back both advance the ancestor's version and stale its
+// achievement — a note becoming committed work, or committed work becoming a
+// note, both change what the achievement covers.
+func TestCommittedSubtreeTracksTypeConversion(t *testing.T) {
+	_, conn := connForTest(t)
+
+	plan := mkReady(t, conn, "achieved plan")
+	obs := mkObservation(t, conn, "a note")
+	link(t, conn, obs.ID, plan.ID, EdgeTypeChildOf)
+	setStatus(t, conn, obs.ID, StatusDone)
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	require.Equal(t, FrontierReviewable, plan.Frontier)
+
+	version := func() int64 {
+		return scanInt(t, conn, `SELECT COALESCE(
+			(SELECT version FROM committed_subtree_versions WHERE thing_id = ?), 0)`, plan.ID)
+	}
+	assertPlanStale := func(wantVersion int64) {
+		t.Helper()
+		assert.Equal(t, wantVersion, version())
+		got, err := GetThing(conn, plan.ID)
+		require.NoError(t, err)
+		require.Len(t, got.Goals, 1)
+		assert.Equal(t, FrontierBlocked, got.Frontier)
+		assert.True(t, got.Goals[0].IsStale)
+		plan = stampFirstGoalAchieved(t, conn, got)
+		require.Equal(t, FrontierReviewable, plan.Frontier)
+	}
+
+	wantVersion := version() + 1
+	_, _, err := UpdateThing(conn, obs.ID, UpdateParams{Type: new(TypeTask)})
+	require.NoError(t, err)
+	assertPlanStale(wantVersion)
+
+	wantVersion++
+	_, _, err = UpdateThing(conn, obs.ID, UpdateParams{Type: new(TypeObservation)})
+	require.NoError(t, err)
+	assertPlanStale(wantVersion)
+}
+
+// TestFrontierScopesLongObservationWalkToRequestedParent proves the observation
+// bridge is derived from the requested parent. The query-plan assertion prevents
+// the committed-child walk from returning as a graph-wide recursive view.
+func TestFrontierScopesLongObservationWalkToRequestedParent(t *testing.T) {
+	_, conn := connForTest(t)
+
+	target := mkReady(t, conn, "target")
+	parentID := target.ID
+	const depth = 128
+	for i := range depth {
+		observation := mkObservation(t, conn, fmt.Sprintf("observation %03d", i))
+		link(t, conn, observation.ID, parentID, EdgeTypeChildOf)
+		parentID = observation.ID
+	}
+	endpoint := mkPlan(t, conn, "committed endpoint", "endpoint body")
+	link(t, conn, endpoint.ID, parentID, EdgeTypeChildOf)
+
+	got, err := GetThing(conn, target.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FrontierBlocked, got.Frontier)
+	assert.Contains(t, got.FrontierReasons,
+		FrontierReason{Type: FrontierReasonOpenChild, ThingID: endpoint.ID})
+
+	unrelated := mkReady(t, conn, "unrelated lookup")
+	unrelated, err = GetThing(conn, unrelated.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FrontierReady, unrelated.Frontier)
+
+	plan := strings.Join(explainQueryPlan(t, conn,
+		"SELECT thing_id, type, source_id FROM frontier_reasons WHERE thing_id = '"+unrelated.ID+"'"), "\n")
+	correlated := strings.Index(plan, "CORRELATED")
+	walk := strings.Index(plan, "MATERIALIZE candidates")
+	assert.GreaterOrEqual(t, correlated, 0, "the observation walk must be correlated")
+	assert.Greater(t, walk, correlated,
+		"the recursive candidates must be materialized inside the requested thing's subquery")
+	assert.NotContains(t, plan, "SEARCH edges USING AUTOMATIC PARTIAL COVERING INDEX",
+		"the recursive reason walk must probe child edges by target_id")
+	assert.Equal(t, TargetSchemaVersion(), int(scanInt(t, conn, "PRAGMA user_version")))
+}

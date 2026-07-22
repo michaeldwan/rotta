@@ -164,31 +164,28 @@ func TestFrontier_OpenChildBlocksParent(t *testing.T) {
 	assert.Equal(t, FrontierBlocked, got.Frontier, "parent with an open child is not pickable")
 }
 
-// A goalless child — the resting state of anything filed and not yet planned —
-// holds its parent open exactly like a child with a goal does. The done gate
-// (AnalyzeChildClosure) has always counted it; before migration 035 the view did
-// not, so the parent read `ready` while `update status=done` would reject it.
-func TestFrontier_GoallessChildBlocksParent(t *testing.T) {
+// A task carries no goals by invariant, but it is committed work. Adding its
+// open child_of edge after achievement both blocks the parent on
+// unplanned_child and stales the goal the earlier stamp verified.
+func TestFrontier_OpenTaskBlocksParent(t *testing.T) {
 	_, conn := connForTest(t)
 
-	parent := mkReady(t, conn, "parent")
-	child := mkEvidence(t, conn, "somebody filed this")
-	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
-	require.NoError(t, err)
+	parent := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "parent"))
+	child := mkTask(t, conn, "committed step", parent.ID)
 
 	got, err := GetThing(conn, parent.ID)
 	require.NoError(t, err)
-	assert.Equal(t, FrontierBlocked, got.Frontier, "a parent can't be pickable while an unplanned child hangs off it")
-	assert.Equal(t, []FrontierReason{{Type: FrontierReasonUnplannedChild, ThingID: child.ID}}, got.FrontierReasons)
+	assert.Equal(t, FrontierBlocked, got.Frontier, "an open task blocks reviewable")
+	assert.Equal(t, []FrontierReason{
+		{Type: FrontierReasonUnplannedChild, ThingID: child.ID},
+		{Type: FrontierReasonGoalUnapproved, ThingID: parent.Goals[0].ID},
+	}, got.FrontierReasons)
 }
 
-// The goalless arm is gated on the child being open, like every other arm. A
-// goalless child that is already closed stops holding its parent open —
-// otherwise a parent would be blocked forever by a filing somebody closed long
-// ago. `canceled` is the exit a goalless thing actually has (done requires an
-// achieved goal); a goalless child at `done` is a legacy row that closed before
-// that gate existed, so both are created terminal rather than transitioned.
-func TestFrontier_TerminalGoallessChildDoesNotBlock(t *testing.T) {
+// A terminal observation contributes no blocking reason either. Cover both
+// terminal dispositions so the child filter can't accidentally become a
+// status-specific exception.
+func TestFrontier_TerminalObservationDoesNotBlock(t *testing.T) {
 	for _, status := range []Status{"done", "canceled"} {
 		t.Run(string(status), func(t *testing.T) {
 			_, conn := connForTest(t)
@@ -258,17 +255,15 @@ func TestFrontier_DeclaredGoalChildIsOpenChildNotUnplanned(t *testing.T) {
 	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenChild, ThingID: child.ID}}, got.FrontierReasons)
 }
 
-// The two child reasons are a partition of the open children, so a parent with
-// one of each reports both.
+// The two child reasons partition open task/plan rows by goal presence, so a
+// parent with one of each reports both.
 func TestFrontier_ReportsBothChildReasons(t *testing.T) {
 	_, conn := connForTest(t)
 
 	parent := mkReady(t, conn, "parent")
 	planned := mkReady(t, conn, "real work in flight")
-	unplanned := mkEvidence(t, conn, "nobody decided what this is")
+	unplanned := mkTask(t, conn, "task with no goals", parent.ID)
 	_, err := CreateEdge(conn, planned.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
-	require.NoError(t, err)
-	_, err = CreateEdge(conn, unplanned.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 
 	got, err := GetThing(conn, parent.ID)
@@ -303,14 +298,11 @@ func TestFrontier_GoallessParentWithOpenChildrenStaysOpen(t *testing.T) {
 	assert.Empty(t, got.FrontierReasons, "reasons explain a blocked value only")
 }
 
-// things_frontier counts DIRECT children only (migration 024's design
-// commitment: a per-thing derivation over direct incoming edges). It matches the
-// done gate's absence of a goal filter, not the gate's traversal —
-// AnalyzeChildClosure walks the recursive descendant closure, and descends
-// through terminal nodes, so it would still see the grandchild here. That
-// asymmetry is deliberate and is the same one `blocks` already has, where
-// ready.go does the transitive walk instead.
-func TestFrontier_GrandchildDoesNotBlockDirectly(t *testing.T) {
+// The committed-child walk stops at the first task or plan on each path. A
+// terminal direct plan therefore releases its parent even when that plan later
+// gains open committed decomposition. AnalyzeChildClosure still walks through
+// the terminal row and sees the grandchild, preserving the stricter done gate.
+func TestFrontier_GrandchildDoesNotBlockThroughCommittedChild(t *testing.T) {
 	_, conn := connForTest(t)
 
 	grandparent := mkReady(t, conn, "grandparent")
@@ -326,13 +318,13 @@ func TestFrontier_GrandchildDoesNotBlockDirectly(t *testing.T) {
 	_, _, err = UpdateThing(conn, child.ID, UpdateParams{Status: &done, Message: "shipped"})
 	require.NoError(t, err)
 
-	grandchild := mkEvidence(t, conn, "grandchild")
+	grandchild := mkReady(t, conn, "grandchild")
 	_, err = CreateEdge(conn, grandchild.ID, child.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 
 	got, err := GetThing(conn, grandparent.ID)
 	require.NoError(t, err)
-	assert.Equal(t, FrontierReady, got.Frontier, "the view sees direct children only")
+	assert.Equal(t, FrontierReady, got.Frontier, "the terminal committed child stops the walk")
 	assert.Empty(t, got.FrontierReasons)
 }
 
@@ -356,8 +348,8 @@ func TestFrontier_ClosedChildUnblocksParent(t *testing.T) {
 }
 
 // TestFrontier_ReviewableRollsUpChildOf covers the reviewable rollup: own
-// goals achieved & fresh AND every child_of child terminal. A committed child
-// (an approved goal) still open blocks the parent outright.
+// goals achieved and fresh, with every direct task/plan child terminal. A
+// committed child with an approved goal still open blocks the parent outright.
 func TestFrontier_ReviewableRollsUpChildOf(t *testing.T) {
 	_, conn := connForTest(t)
 
@@ -394,22 +386,42 @@ func TestFrontier_ReviewableRollsUpChildOf(t *testing.T) {
 	assert.Equal(t, FrontierReviewable, got.Frontier, "own goal achieved & fresh, children terminal -> reviewable")
 }
 
-// A parent whose own goals are all achieved is still held open by a goalless
-// child: blocked beats reviewable. Nothing may claim to be finishable while work
-// filed under it is still open — the done gate would reject it either way.
-func TestFrontier_GoallessChildSuppressesReviewable(t *testing.T) {
+// An observation is a note, not committed work. It doesn't hold a plan out of
+// reviewable or contribute a blocking reason, but the unchanged completion gate
+// still refuses to close the plan while any child_of descendant is open.
+func TestFrontier_OpenObservationDoesNotSuppressReviewable(t *testing.T) {
 	_, conn := connForTest(t)
 
-	parent := mkReady(t, conn, "parent")
-	parent = stampFirstGoalAchieved(t, conn, parent)
-	evidence := mkEvidence(t, conn, "raw evidence")
-	_, err := CreateEdge(conn, evidence.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	parent := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "parent"))
+	observation := mkEvidence(t, conn, "raw evidence")
+	_, err := CreateEdge(conn, observation.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 
 	got, err := GetThing(conn, parent.ID)
 	require.NoError(t, err)
-	assert.Equal(t, FrontierBlocked, got.Frontier, "achieved own goals don't make a parent reviewable while a child is open")
-	assert.Equal(t, []FrontierReason{{Type: FrontierReasonUnplannedChild, ThingID: evidence.ID}}, got.FrontierReasons)
+	assert.Equal(t, FrontierReviewable, got.Frontier, "an open observation doesn't block reviewable")
+	assert.Empty(t, got.FrontierReasons, "an observation contributes no blocking reason")
+
+	_, _, err = UpdateThing(conn, parent.ID, UpdateParams{Status: doneP(), Message: "shipped"})
+	var openDescendants *OpenDescendantsError
+	require.ErrorAs(t, err, &openDescendants, "done still accounts for observations")
+	require.Len(t, openDescendants.Open, 1)
+	assert.Equal(t, observation.ID, openDescendants.Open[0].ID)
+	assert.Equal(t, StatusOpen, statusOf(t, conn, parent.ID), "the refused close mutates nothing")
+
+	// If committed work later blocks the plan, the observation must not leak
+	// back into the reason set as an unplanned_child. The task also stales the
+	// achievement that predates it.
+	task := mkTask(t, conn, "committed step", parent.ID)
+	got, err = GetThing(conn, parent.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FrontierBlocked, got.Frontier)
+	assert.Equal(t, []FrontierReason{
+		{Type: FrontierReasonUnplannedChild, ThingID: task.ID},
+		{Type: FrontierReasonGoalUnapproved, ThingID: parent.Goals[0].ID},
+	}, got.FrontierReasons)
+	assert.NotContains(t, got.FrontierReasons,
+		FrontierReason{Type: FrontierReasonUnplannedChild, ThingID: observation.ID})
 }
 
 func TestFrontier_ReviewableAndBulkAgree(t *testing.T) {
@@ -569,7 +581,7 @@ func TestFrontier_BlockedReasonsCollectAll(t *testing.T) {
 	blockerA := mkReady(t, conn, "blockerA")
 	blockerB := mkReady(t, conn, "blockerB")
 	child := mkReady(t, conn, "child")
-	unplanned := mkEvidence(t, conn, "unplanned child")
+	unplanned := mkTask(t, conn, "task with no goals", target.ID)
 	// A blocked parent above the target so ancestor_blocker fires too
 	// (migration 037): ancBlocker blocks parent, target is parent's child.
 	parent := mkReady(t, conn, "parent")
@@ -580,8 +592,6 @@ func TestFrontier_BlockedReasonsCollectAll(t *testing.T) {
 	_, err = CreateEdge(conn, blockerB.ID, target.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, child.ID, target.ID, CreateEdgeParams{Type: "child_of"})
-	require.NoError(t, err)
-	_, err = CreateEdge(conn, unplanned.ID, target.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, target.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
@@ -709,6 +719,7 @@ func TestFrontier_ReviewableHasNoReasons(t *testing.T) {
 	done := Status("done")
 	_, _, err = UpdateThing(conn, c1.ID, UpdateParams{Status: &done, Message: "shipped"})
 	require.NoError(t, err)
+	milestone = stampFirstGoalAchieved(t, conn, milestone)
 
 	got, err := GetThing(conn, milestone.ID)
 	require.NoError(t, err)
@@ -805,43 +816,4 @@ func TestFrontier_ListBulkManyRows(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 100, blockedCount)
-}
-
-// TestFrontierAndDoneGateAgree pins the tier's central invariant from both
-// sides on one fixture: what things_frontier reports and what UpdateThing's
-// done gate (AnalyzeChildClosure) actually enforces must agree, or a thing
-// could read "reviewable" while done still rejects it, or vice versa. A
-// parent with an approved goal and an open goalless child starts blocked and
-// unfinishable; closing the child and achieving the parent's goal must move
-// both the reported frontier and the real gate together.
-func TestFrontierAndDoneGateAgree(t *testing.T) {
-	_, conn := connForTest(t)
-
-	parent := mkReady(t, conn, "parent")
-	child := mkEvidence(t, conn, "unplanned filing")
-	_, err := CreateEdge(conn, child.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
-	require.NoError(t, err)
-
-	got, err := GetThing(conn, parent.ID)
-	require.NoError(t, err)
-	assert.Equal(t, FrontierBlocked, got.Frontier, "an open goalless child blocks the parent")
-
-	_, _, err = UpdateThing(conn, parent.ID, UpdateParams{Status: doneP(), Message: "shipped"})
-	var ode *OpenDescendantsError
-	require.ErrorAs(t, err, &ode, "the done gate must refuse what the frontier already reports as blocked")
-	require.Len(t, ode.Open, 1)
-	assert.Equal(t, child.ID, ode.Open[0].ID, "the gate names the open child by id")
-	assert.Equal(t, StatusOpen, statusOf(t, conn, parent.ID), "the refused done attempt mutated nothing")
-
-	_, _, err = UpdateThing(conn, child.ID, UpdateParams{Status: canceledP(), Message: "not worth doing"})
-	require.NoError(t, err)
-	parent = stampFirstGoalAchieved(t, conn, parent)
-
-	got, err = GetThing(conn, parent.ID)
-	require.NoError(t, err)
-	assert.Equal(t, FrontierReviewable, got.Frontier, "goal achieved, child terminal -> reviewable")
-
-	thing, _, err := UpdateThing(conn, parent.ID, UpdateParams{Status: doneP(), Message: "shipped"})
-	require.NoError(t, err, "the done gate must now agree with the frontier reading reviewable")
-	assert.Equal(t, StatusDone, thing.Status)
 }

@@ -64,15 +64,12 @@ func TestMigration025PortsStalenessToDigests(t *testing.T) {
 	assert.Contains(t, stampCols, "bound_digest")
 	assert.NotContains(t, stampCols, "bound_version")
 
-	goals, err := GetGoals(conn, "t025")
-	require.NoError(t, err)
-	require.Len(t, goals, 2)
-	byID := map[string]Goal{}
-	for _, g := range goals {
-		byID[g.ID] = g
-	}
-	assert.False(t, byID["g025fresh"].IsStale, "a stamp that blessed the current text ports as fresh")
-	assert.True(t, byID["g025stale"].IsStale, "a stamp the goal was edited past ports as stale")
+	assert.Zero(t, scanInt(t, conn,
+		"SELECT is_stale FROM goals_current WHERE id = 'g025fresh'"),
+		"a stamp that blessed the current text ports as fresh")
+	assert.Equal(t, int64(1), scanInt(t, conn,
+		"SELECT is_stale FROM goals_current WHERE id = 'g025stale'"),
+		"a stamp the goal was edited past ports as stale")
 
 	// The fresh goal's stored content_digest is the digest of its current text —
 	// so a revert to exactly that text would read fresh, and it equals the port's

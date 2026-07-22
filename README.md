@@ -59,15 +59,16 @@ $ things tree 7zs8pts6hy2wfkc7
 ```
 
 `frontier` is the derived read on each row — `ready`, `blocked`, or `reviewable`,
-computed from goals, blockers, and open sub-work. Here the first task is `ready`
-and the rest wait on it.
+computed from goals, blockers, and open committed sub-work (`task` or `plan`).
+Here the first task is `ready` and the rest wait on it.
 
 **Execute** is autonomous. The agent picks the next pickable task, reads its full
 context, does the work, and closes it on its own judgment. When a task's result
 needs to be *trusted*, it isn't a task — it's a nested plan with its own goal, and
 fresh eyes walk that goal before it closes. `things ready` only ever shows work
-that's genuinely pickable: nothing with an unfinished blocker or an open child.
-The queue tells the truth. The loop only comes back to you when it has to — a
+that's genuinely pickable: nothing with an unfinished blocker or an open
+committed-work child. Observations wait for Review instead. The queue tells the
+truth. The loop only comes back to you when it has to — a
 blocker outside the plan, a spec too ambiguous to execute, or a goal only a human
 can sign off — and each of those is a planning gap surfaced, not the loop failing.
 
@@ -144,7 +145,7 @@ step.
 ## What it kills
 
 - **Untrustworthy "ready" queues.** `things ready` derives pickability from
-  blockers and open sub-work. If it shows up, you can start it.
+  blockers and open committed sub-work. If it shows up, you can start it.
 - **Plans only their author can run.** A plan passes review only if a cold agent
   could execute every task from the repo and the graph alone. That's the proof the
   front-loaded thinking landed in the store, not in the conversation you're about
@@ -155,9 +156,10 @@ step.
   outcome is actually there, grading the outcome, not the steps. The agent that did
   the work can't rubber-stamp its own result.
 - **Verification that outlives its target.** An achieved stamp is bound to the
-  exact goal it blessed. Re-declare that goal — change what "done" means — and the
-  stamp goes stale, so the plan can't close on a verification of the old target.
-  Checkboxes stay ticked when you rewrite the requirement; these don't.
+  goal text and committed task/plan subtree it blessed. Re-declare that goal or
+  change the subtree — even reopen and reclose a child — and the stamp goes stale,
+  so the plan can't close on a verification of the old artifact. Checkboxes stay
+  ticked when the target moves; these don't.
 - **Context lost between sessions.** A new session rebinds from a branch and an
   id: `things show <id>` hands it the task plus everything that inherits down to
   it. No handoff essay, no re-reading the last session's chat.
@@ -172,7 +174,8 @@ noticing, no goals), a **task** (a committed step a plan verifies), or a **plan*
 (work with its own goals). **Comments** are notes — context or a stated decision —
 that inherit down to descendants. Status (`open → done | canceled`) and edges
 apply to any type; where the work actually stands is *derived* — a `frontier` of
-`ready`/`blocked`/`reviewable` computed from goals, blockers, and open sub-work.
+`ready`/`blocked`/`reviewable` computed from goals, blockers, and open committed
+sub-work.
 
 That's the surface. The full model — goals as outcome+verification, how plans
 nest and who approves them, the cycle stage by stage — lives in `docs/WORKFLOW.md`,

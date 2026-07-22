@@ -102,7 +102,7 @@ stdout '"status":"open"'
 stdout '"frontier":"open"'
 
 # A container rolls up to reviewable only once its own goal is achieved (not
-# just approved) & fresh AND every child_of child is terminal.
+# just approved) and fresh, with every task/plan child terminal.
 things-id MILESTONE new --body '{"title":"milestone","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GMILESTONE show $MILESTONE --fields goals
 things update $MILESTONE --body '{"goals":[{"id":"'$GMILESTONE'","stamp":{"verdict":"approved"}}]}'
@@ -136,14 +136,19 @@ stdout '"frontier":"reviewable"'
 things show $MCHILD1 --fields frontier
 stdout '"frontier":"done"'
 
-# Every open child_of child holds its parent open, goalless ones included — a
-# parent whose own goals are all achieved still reads blocked, not reviewable,
-# and the reason names the child as unplanned_child.
+# An open observation does not block reviewable or contribute a reason. The
+# unchanged done gate still refuses to close the plan until Review dispositions
+# that observation.
 things-id MILESTONE2 new --body '{"title":"milestone2","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GMILESTONE2 show $MILESTONE2 --fields goals
 things update $MILESTONE2 --body '{"goals":[{"id":"'$GMILESTONE2'","stamp":{"verdict":"achieved"}}]}'
 things-id EVIDENCE_CHILD new --body '{"title":"raw evidence child","body":"x"}'
 things link $EVIDENCE_CHILD $MILESTONE2 --body '{"type":"child_of"}'
 things show $MILESTONE2 --fields frontier,frontier_reasons
-stdout '"frontier":"blocked"'
-stdout '"frontier_reasons":\[\{"thing_id":"'$EVIDENCE_CHILD'","type":"unplanned_child"\}\]'
+stdout '"frontier":"reviewable"'
+! stdout 'frontier_reasons'
+! things update $MILESTONE2 --body '{"status":"done"}' --message 'trying to skip Review'
+stdout '"code":"open_descendants"'
+things show $MILESTONE2 --fields status,frontier
+stdout '"status":"open"'
+stdout '"frontier":"reviewable"'

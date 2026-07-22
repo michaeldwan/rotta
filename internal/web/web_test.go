@@ -967,6 +967,7 @@ func TestThingByIDIncludesGoalsWithDerivedState(t *testing.T) {
 	g := fetch()
 	assert.Equal(t, "declared", g.State, "an unstamped goal reads declared")
 	assert.False(t, g.IsStale, "an unstamped goal is never stale")
+	assert.False(t, g.IsContentStale)
 
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
@@ -977,6 +978,7 @@ func TestThingByIDIncludesGoalsWithDerivedState(t *testing.T) {
 	g = fetch()
 	assert.Equal(t, "approved", g.State, "an approved stamp advances the derived state")
 	assert.False(t, g.IsStale, "a stamp bound to the goal's content_digest is fresh")
+	assert.False(t, g.IsContentStale)
 
 	conn, err = database.Conn(context.Background())
 	require.NoError(t, err)
@@ -988,6 +990,7 @@ func TestThingByIDIncludesGoalsWithDerivedState(t *testing.T) {
 	g = fetch()
 	assert.Equal(t, "approved", g.State, "state doesn't move on its own; staleness flags it instead")
 	assert.True(t, g.IsStale, "editing the goal's text past its stamped digest flips is_stale")
+	assert.True(t, g.IsContentStale, "the API distinguishes changed goal text from changed committed work")
 }
 
 func TestThingByIDMissingIs404(t *testing.T) {

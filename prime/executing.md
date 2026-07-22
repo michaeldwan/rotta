@@ -67,9 +67,9 @@ its own rule: a plan target is Finished — its own goals verified, then left at
 `reviewable` — once its interior lands; an independent leaf target reaches `reviewable`
 as its own lone-leaf closure. Never synthesize a parent spanning the targets — there is
 no single halt across unrelated targets. The drive loop below repeats over the combined
-frontier until `things ready <id>...` returns no leaves across ALL targets — at which
-point every target reads `reviewable` (the run is complete) or the run is stuck (surface
-it). Finish runs once per plan-target, not once globally.
+frontier until `things ready <id>...` returns no leaves across ALL targets. Empty
+frontier then separates completed targets, plan targets whose changed work needs Finish,
+and genuinely stuck work. Finish runs once per plan-target, not once globally.
 
 ## Drive loop
 
@@ -105,11 +105,13 @@ Repeat until `things ready <id>...` returns no leaves:
    claims still landed.
 
 2. **IMPLEMENT** — first, is the thing you picked a container: `type=plan` WITH child_of
-   children? A plan surfaces in `ready` only once all its children are terminal, so
-   its work already shipped as those children — there's nothing to build. Skip straight
-   to step 3 ACCEPT to walk its OWN goals, then close it in step 4 like any other
-   interior member; a given target-plan is the one exception — it halts at Finish
-   instead of closing. Otherwise it's a leaf: spawn a worker subagent, given the leaf
+   children? A plan surfaces in `ready` only once each direct task/plan child -- and the
+   first task/plan reached through any observation-only path -- is terminal. Open
+   observations may remain, but they can't hide open committed work; step 4 preserves
+   them for the given target's Review. The committed rows at this boundary already
+   shipped, so skip straight to step 3 ACCEPT to walk the plan's OWN goals, then close
+   it like any other interior member; a given target-plan is the one exception — it
+   halts at Finish instead of closing. Otherwise it's a leaf: spawn a worker subagent, given the leaf
    id only, on the **standard**
    tier by default. Read the leaf spec before spawning; elevate that one leaf to **deep**
    by your own judgment when it's genuinely hard — a per-run call, not a schema tag,
@@ -145,9 +147,53 @@ Repeat until `things ready <id>...` returns no leaves:
    On any unmet goal, hand the evidence back to step 2. Cap at 2 accept↔implement
    cycles, then surface the leaf to the user.
 
-4. **CLOSE and COMMIT.** Close the member — a task once its worker hands back, a plan
-   (a leaf plan, or an interior sub-plan routed here by step 2) once every one of its
-   goals is stamped `achieved`:
+4. **CLOSE and COMMIT.** Before closing any NON-target task or plan, inspect its
+   `child_of` subtree and preserve every open observation its `done` gate would count.
+   This sweep applies even when a task still reads `ready` after its worker returns.
+   They belong in the given target's Review, not in an autonomous disposition and not
+   under a member that must close. Move the topmost open observation branch on each
+   affected `child_of` path to the single given PLAN target whose completion closure
+   brought this member into the run. A moved observation carries its descendants, so
+   do not flatten the branch.
+
+   Read the observation's actual live `child_of` parents first
+   (`things show <observation> --fields all`) — do not assume it has exactly one. Sort
+   them into three groups:
+   - parents inside the non-target member's own closing subtree (the member itself, or
+     one of its committed descendants) — these are what you're moving the observation
+     off of;
+   - the given target itself, if the observation is already attached to it;
+   - anything else — a parent that is neither inside the closing subtree nor the given
+     target.
+
+   If there's a parent in that third group, stop and surface the observation with it:
+   moving the observation would leave it attached to both the given target and that
+   unrelated parent, a shared boundary the target's `done` gate rejects regardless of
+   ownership — the target would sit blocked on an observation nobody can see is holding
+   it, and there is no unrelated-target Review to disposition it. Otherwise, build one
+   `things apply` transaction: unlink every parent from the first group, and link the
+   given target only if it isn't already there (an observation already attached to the
+   target needs no `link` op — the transaction is unlink-only for it):
+
+   ```jsonl
+   {"op":"link","source":"<observation>","target":"<given-plan-target>","type":"child_of"}
+   {"op":"unlink","source":"<observation>","target":"<old-parent>","type":"child_of"}
+   ```
+
+   (one `unlink` line per parent in the first group.)
+
+   A task-target run has no Review stage to receive a moved observation, and a member
+   shared by several given targets has no single correct Review owner — in either case
+   there is no valid target to move to, so stop and surface the observations with the
+   candidate target ids instead of moving them. Never close, cancel, defer, or refine an
+   observation here; those are Review decisions. Re-read the non-target member after the
+   move. An observation-only branch leaves a plan's achievement fresh. If the branch
+   contains committed descendants, moving it changes the committed subtree, and the
+   resulting stale achievement goes back through step 3 ACCEPT before close.
+
+   Then close the member — a task once its worker hands back, a plan (a leaf plan, or an
+   interior sub-plan routed here by step 2) once every one of its goals is stamped
+   `achieved`:
    `things update <id> --body '{"status":"done","message":"<what the fresh-eyes walk accepted>"}'`.
    For a plan the achieved stamps are what make the close legal — `done` is rejected
    unless every goal is achieved and fresh — and the fresh-eyes walk from step 3 is the
@@ -159,13 +205,13 @@ Repeat until `things ready <id>...` returns no leaves:
    per-leaf checkpoint commit.
 
    The one thing you do NOT close this way is a given TARGET, and this step-4 close is
-   the only place that distinction bites. A target is picked by the loop like anything
-   else — a leaf target once you've implemented it, a target plan once its last child
-   lands and it flips from `blocked` to `ready` (step 2 sent that picked plan straight to
-   ACCEPT). But here you do not close it: with its own goals stamped `achieved` it reads
-   `reviewable`, and landing it `done` is the human's call — the run's one halt per
-   target. Verifying a target plan's own goals is Finish, below. A closed non-target
-   member falls off `things ready`, so the drive loop moves on.
+   the only place that distinction bites. A leaf target is picked by the loop like
+   anything else. A plan target normally surfaces once its last child lands; if that
+   completed work made an earlier achievement stale, it deliberately stays `blocked`
+   instead, and Empty frontier routes it to Finish. Either way, you do not close the
+   target: with its own goals freshly stamped `achieved` it reads `reviewable`, and
+   landing it `done` is the human's call — the run's one halt per target. A closed
+   non-target member falls off `things ready`, so the drive loop moves on.
 
 Re-query `ready` and continue.
 
@@ -191,15 +237,42 @@ whatever supersedes it, or simply closed if nothing does.
 
 The loop halts on its own the moment it reaches a given target: step 4 leaves the
 target at `reviewable` instead of closing it, and that halt is the end of the run for
-that target. So when `ready <id>...` returns no leaves, the run has either finished or
-jammed — check each target's frontier (`things show <id> --fields all`) to tell which.
-First, one resume check: if any NON-target member reads `reviewable` — an interrupted
-earlier run verified it but never closed it — close it now (its goals are already
-stamped) and re-query `ready`. A clean run never leaves one there; a resumed one can.
+that target. So when `ready <id>...` returns no leaves, the run has finished, reached
+verification after completed work changed, or jammed. Inspect each target and its
+committed descendants with `things show <id> --fields all` and
+`things tree <id> --fields all`.
 
-- **Every target reads `reviewable`** (and every other closure member is terminal): the
-  run is complete. The loop verified each target's own goals and left it at `reviewable`
-  for the human; nothing is left to auto-land. Report the run and hand the targets over
+First, one resume check: if any NON-target member reads `reviewable` — an interrupted
+earlier run verified it but never closed it — run step 4's observation move, close the
+member, and re-query `ready`. Its goals are already stamped, but moving a branch with
+committed descendants can stale that achievement and route it back through ACCEPT. A
+clean run never leaves one there; a resumed one can.
+
+Next, route any plan blocked ONLY because completed committed work made at least one
+achieved goal stale. Other goals may still be fresh at `approved`; Finish walks all of
+them. This state deliberately does not read `ready`: migration 041 keeps the plan
+`blocked` with `goal_unapproved` until fresh verification. It is safe to recognize only
+when all of these are true:
+
+- every task/plan in its `child_of` subtree is terminal;
+- every own goal has `state:"approved"` or `state:"achieved"`, and every goal has
+  `is_content_stale:false`;
+- at least one achieved goal has `is_stale:true`; and
+- the `frontier_reasons` set consists exactly of `goal_unapproved` entries naming those
+  subtree-stale achieved goals.
+
+The content-staleness condition is why `is_stale` alone is insufficient — edited goal
+text is re-planning, not a Finish shortcut. Exact reason matching prevents an open child,
+blocker, or other unsettled goal from being hidden by the stale achievement. Claim the plan
+before routing it; same-session reclaim is idempotent, and a refusal remains the step-1 gate.
+For a NON-target plan that meets these conditions, route it to step 3 ACCEPT and then
+step 4 CLOSE. For a given plan target, route it to Finish. Re-query `ready` after the
+routed plan lands or becomes `reviewable`.
+
+- **Every target reads `reviewable`** (and every committed closure member is terminal):
+  the run is complete. Open observations may remain for Review. The loop verified each
+  target's own goals and left it at `reviewable` for the human; nothing is left to
+  auto-land. Report the run and hand the targets over
   (Merge, below).
 - **A target is still nonterminal with nothing pickable:** the run is stuck — a closure
   member could not auto-land and the target is blocked behind it. Find it: for a plan
@@ -215,12 +288,12 @@ stamped) and re-query `ready`. A clean run never leaves one there; a resumed one
 
 ## Finish
 
-Finish is what the loop does when the thing it picked is a given plan-target: step 2
-sent it here the moment its last child landed and it flipped to `ready`. Verify the
-plan's own goals (`things show <plan-id> --fields all`) — this runs once per plan-target,
-not once globally. It's a real walk, not a formality: the route morphed leaf by leaf, so
+Finish runs when the loop picks a ready plan target, or when Empty frontier recognizes
+that completed committed work made at least one of the target's achieved goals stale. Verify the
+plan's own goals (`things show <plan-id> --fields all`) — this runs once per plan-target, not
+once globally. It's a real walk, not a formality: the route morphed leaf by leaf, so
 all-green children don't prove the plan met its outcome — the decomposition can drift
-until every child is done and the plan still misses what it was for. Walk the plan's
+until every committed child is done and the plan still misses what it was for. Walk the plan's
 goals against what actually shipped. Use fresh eyes if available (**standard** tier, same
 as step 3), self-review fallback if not. Report per-goal, and stamp each `achieved` or
 `unmet` exactly as step 3 does. An independent leaf target has no separate Finish — step
@@ -236,23 +309,32 @@ what's missing or stale, where stale means the diff moved since the recorded run
 each run as a comment on the plan: what ran, the diff it ran against, the result — a
 record a reviewer can read back, not just a claim it passed.
 
-**Sweep the observations the run piled up.** Execution captures discoveries as
-observations under the plan (see Rerouting and `things prime working`), and an open
-`child_of` observation holds the plan out of `reviewable` exactly as an open task does.
-Each one must be resolved before the plan can finish — see `things prime review` for how
-(addressed, dismissed, or unlinked to defer). A plan that verifies clean but still
-carries an open observation is not reviewable; the sweep is what clears it.
+**After ANY post-review artifact change, re-verify every goal and re-run the quality bar
+against the current diff.** This includes a pure artifact edit with no `things` graph write.
 
-Once every goal on the plan is stamped achieved and no open `child_of` child remains —
-the sweep clears the last observations — the plan derives `reviewable`. The quality-bar
+**Leave observations for Review.** Execution captures discoveries as observations under
+the plan (see Rerouting and `things prime working`). Step 4 moves observations out of
+non-target tasks and plans before those members close; observations already under a
+given target stay there. They aren't committed work, so an open observation doesn't hold
+the target out of `reviewable` and Finish doesn't disposition it. The human reviews those
+observations with the artifact; `things prime review` sorts each one as fixed, refined,
+deferred, or dismissed before the target closes. The unchanged `done` gate refuses the
+close while any `child_of` observation reachable from the target remains open — shared
+with another live parent or not — so none can slip past Review.
+
+Once every goal on the plan is stamped achieved and each direct task/nested plan -- plus
+the first one reached through any observation-only path -- is terminal, the plan derives
+`reviewable` even with open observation-only branches. The quality-bar
 runs live as comments on the plan: evidence a human reviewer reads, not a gate the tool
-enforces. That `reviewable` is the plan's human review point; the human can land the plan
-or send it back. The autonomous run stops before that human decision.
+enforces. That `reviewable` is the plan's human review point; the human can review the
+observations, land the plan, or send it back. The autonomous run stops before that human
+decision.
 
 You do not spin up a fresh agent for that review. The run halts, but you are still the
-session holding the diff and the observations you swept — when the human comes back with
-feedback, you continue into `things prime review` from right here and keep all of it. A
-fresh load of that topic is only for a human returning cold to a `reviewable` plan later.
+session holding the diff and the observations it captured -- when the human comes back
+with feedback, you continue into `things prime review` from right here and keep all of
+it. A fresh load of that topic is only for a human returning cold to a `reviewable` plan
+later.
 
 **Merge:** do NOT merge automatically. Summarize the run and surface the commands
 for the user to integrate + clean up. Switch back to the default-branch checkout

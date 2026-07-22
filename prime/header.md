@@ -75,7 +75,10 @@ determines it.
   fresh-eyes gate, not a human one — achieved only once verification is
   walked against the artifact by someone other than whoever built it, and
   that walk IS the stamp's note; grade against the verification, not the
-  route.
+  route. An achieved stamp goes stale when the goal text or its plan's
+  committed task/plan subtree changes, so changed work must be verified again.
+  Goal reads set `is_content_stale` only for the first case, distinguishing a
+  changed target from completed work that needs fresh verification.
 
   APPROVAL AUTHORITY FOLLOWS POSITION: the plan you kick off directly
   is yours to approve; a nested plan's goals are approved and verified by
@@ -106,13 +109,17 @@ frontier (derived, on show/list/ready/tree) — where a thing actually stands:
   blocked — live task-or-plan held open. frontier_reasons names why (thing_id
     is the row to go act on): open_blocker (unfinished `blocks` predecessor),
     ancestor_blocker (one on a child_of ancestor, gates the subtree),
-    ancestor_unapproved (ancestor plan's own goals unapproved/stale/absent),
-    open_child (open child_of child carrying a goal), unplanned_child (open
-    child_of child with none — observation, or task, no goals by invariant),
+    ancestor_unapproved (ancestor plan's own goals unapproved/content-stale/absent),
+    open_child (open task/plan direct child, or first one behind an
+    observation-only child_of path, carrying a goal),
+    unplanned_child (the same shape with none — tasks have no goals by
+    invariant; the reason never names an observation),
     goal_unapproved (its own goal unapproved/stale, thing_id: the goal),
     no_goals (a plan with none at all, thing_id: itself).
-  reviewable — a live plan, unblocked, every goal achieved+fresh, every
-    child_of child terminal. Its confirmer closes it done: a human, or — for
+  reviewable — a live plan, unblocked, every goal achieved+fresh, each direct
+    task/plan child and first task/plan behind observations terminal. Open
+    observation-only branches remain for Review. Its confirmer
+    closes it done: a human, or — for
     a member inside a `things prime executing` target's closure — the
     orchestrator, which never closes the target plan itself.
   else — mirrors raw status (open/done/canceled).

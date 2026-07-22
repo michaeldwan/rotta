@@ -111,6 +111,37 @@ func TestAnalyzeChildClosurePreservedBoundary(t *testing.T) {
 	assert.NotContains(t, ids(got.PreservedBoundaryDescendants), "under-shared")
 }
 
+// AllOpenDescendants reports every open descendant reachable from the root,
+// unfiltered by subtree membership: a boundary descendant held out by an
+// outside parent is still counted, and so is one reachable only past that
+// boundary — unlike OpenDescendants and PreservedBoundaryDescendants, which
+// both stop at the boundary.
+func TestAnalyzeChildClosureAllOpenDescendantsCrossesBoundary(t *testing.T) {
+	_, conn := connForTest(t)
+
+	insertClosureThing(t, conn, "root", StatusOpen, 100)
+	insertClosureThing(t, conn, "outside", StatusOpen, 110)
+	insertClosureThing(t, conn, "shared", StatusOpen, 200)
+	insertClosureThing(t, conn, "under-shared", StatusOpen, 300)
+	insertClosureThing(t, conn, "plain", StatusOpen, 400)
+	insertClosureThing(t, conn, "done-plain", StatusDone, 500)
+	link(t, conn, "shared", "root", EdgeTypeChildOf)
+	link(t, conn, "shared", "outside", EdgeTypeChildOf)
+	link(t, conn, "under-shared", "shared", EdgeTypeChildOf)
+	link(t, conn, "plain", "root", EdgeTypeChildOf)
+	link(t, conn, "done-plain", "root", EdgeTypeChildOf)
+
+	got, err := AnalyzeChildClosure(conn, "root")
+	require.NoError(t, err)
+
+	assert.ElementsMatch(t, []string{"plain", "shared", "under-shared"}, ids(got.AllOpenDescendants),
+		"every open descendant reachable from root, boundary or past it, terminal ones excluded")
+	// The narrower fields keep their existing, boundary-stopping behavior:
+	// shared is held out at the boundary and done-plain is terminal, so only
+	// plain is both eligible and open.
+	assert.Equal(t, []string{"plain"}, ids(got.OpenDescendants))
+}
+
 // Tombstoned things and tombstoned child_of edges are invisible to the walk.
 func TestAnalyzeChildClosureIgnoresTombstones(t *testing.T) {
 	_, conn := connForTest(t)

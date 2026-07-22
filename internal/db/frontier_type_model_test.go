@@ -139,7 +139,8 @@ func TestFrontierTypeModel_GoallessPlanIsBlockedOnNoGoals(t *testing.T) {
 
 // TestFrontierTypeModel_ObservationIsNeverActionable: type, not goallessness, is
 // what keeps an observation off the frontier. It mirrors its status wherever it
-// sits — under a plan, under nothing — and holds its parent open all the same.
+// sits -- under a plan or under nothing -- and contributes no blocking reason
+// to its parent.
 func TestFrontierTypeModel_ObservationIsNeverActionable(t *testing.T) {
 	_, conn := connForTest(t)
 	f := newTypeModelFixture(t, conn)
@@ -150,17 +151,101 @@ func TestFrontierTypeModel_ObservationIsNeverActionable(t *testing.T) {
 	assert.NotContains(t, readyIDs(t, conn), f.capture.ID)
 	assert.NotContains(t, readyIDs(t, conn, f.plan.ID), f.capture.ID)
 
-	// It still holds the plan open — the done gate would refuse the plan too.
 	_, reasons := frontierOf(t, conn, f.plan.ID)
-	assert.Contains(t, reasons, FrontierReason{Type: FrontierReasonUnplannedChild, ThingID: f.capture.ID})
+	assert.NotContains(t, reasons, FrontierReason{Type: FrontierReasonUnplannedChild, ThingID: f.capture.ID},
+		"an observation never surfaces as a blocking reason")
 }
 
-// TestFrontierTypeModel_PlanReachesReviewableOnlyAfterEverythingLands walks the
-// fixture's outer plan all the way home: its tasks land, its open capture is
-// dispositioned, and only then — once its own goal is achieved as well — does it
-// read reviewable. The open capture is the interesting step: a plan whose work
-// is done but whose captures are still open is not finishable.
-func TestFrontierTypeModel_PlanReachesReviewableOnlyAfterEverythingLands(t *testing.T) {
+// TestFrontierTypeModel_ObservationBridgeCannotHideCommittedWork covers the
+// transparent part of the observation exception. Observations never become
+// reasons themselves, but the first task or plan below an observation-only path
+// still blocks its parent. Two paths to the same nested plan prove the reason is
+// emitted once. The target must not surface beside the nested plan in targeted
+// ready, whether its own goal is approved or achieved.
+func TestFrontierTypeModel_ObservationBridgeCannotHideCommittedWork(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		achieve bool
+	}{
+		{name: "approved target"},
+		{name: "achieved target", achieve: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, conn := connForTest(t)
+			target := mkReady(t, conn, "target")
+			top := mkObservation(t, conn, "top note")
+			deep := mkObservation(t, conn, "nested note")
+			alternate := mkObservation(t, conn, "alternate note")
+			nested := mkPlan(t, conn, "committed nested plan", "nested body")
+
+			link(t, conn, nested.ID, deep.ID, EdgeTypeChildOf)
+			link(t, conn, deep.ID, top.ID, EdgeTypeChildOf)
+			link(t, conn, top.ID, target.ID, EdgeTypeChildOf)
+			link(t, conn, nested.ID, alternate.ID, EdgeTypeChildOf)
+			link(t, conn, alternate.ID, target.ID, EdgeTypeChildOf)
+			if tc.achieve {
+				target = stampFirstGoalAchieved(t, conn, target)
+			}
+
+			frontier, reasons := frontierOf(t, conn, target.ID)
+			assert.Equal(t, FrontierBlocked, frontier)
+			assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenChild, ThingID: nested.ID}}, reasons,
+				"the committed row appears once and the observation bridges never appear")
+			assert.False(t, goalByID(t, conn, target.ID, target.Goals[0].ID).IsStale,
+				"the target was stamped after the branch reached its verified shape")
+
+			ready := readyIDs(t, conn, target.ID)
+			assert.Contains(t, ready, nested.ID, "targeted ready returns the committed work")
+			assert.NotContains(t, ready, target.ID, "targeted ready cannot return the target prematurely")
+			for _, observation := range []Thing{top, deep, alternate} {
+				assert.NotContains(t, ready, observation.ID, "observations are never actionable")
+			}
+
+			if tc.achieve {
+				_, _, err := UpdateThing(conn, target.ID, UpdateParams{Status: doneP(), Message: "too soon"})
+				var openDescendants *OpenDescendantsError
+				require.ErrorAs(t, err, &openDescendants, "the unchanged done gate still sees the full subtree")
+			}
+		})
+	}
+}
+
+// TestFrontierTypeModel_ObservationBridgeLegacyCycleTerminates bypasses the
+// write gate to model malformed historical data. The recursive view must bound
+// an observation cycle, deduplicate the nested plan reached through it, and
+// discard the path that loops back to the target itself.
+func TestFrontierTypeModel_ObservationBridgeLegacyCycleTerminates(t *testing.T) {
+	_, conn := connForTest(t)
+	target := mkReady(t, conn, "target")
+	first := mkObservation(t, conn, "first note")
+	second := mkObservation(t, conn, "second note")
+	nested := mkPlan(t, conn, "committed nested plan", "nested body")
+	link(t, conn, first.ID, target.ID, EdgeTypeChildOf)
+	link(t, conn, second.ID, first.ID, EdgeTypeChildOf)
+	link(t, conn, nested.ID, second.ID, EdgeTypeChildOf)
+
+	// These two edges would be rejected by CreateEdge. Insert them directly to
+	// prove the read path remains finite and doesn't emit a self-blocking reason.
+	require.NoError(t, Exec(conn, `INSERT INTO edges
+		(source_id, target_id, type, created_at, updated_at, updated_by)
+		VALUES
+		(?, ?, 'child_of', 1, 1, 'legacy'),
+		(?, ?, 'child_of', 1, 1, 'legacy')`,
+		first.ID, second.ID,
+		target.ID, second.ID,
+	))
+
+	frontier, reasons := frontierOf(t, conn, target.ID)
+	assert.Equal(t, FrontierBlocked, frontier)
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenChild, ThingID: nested.ID}}, reasons)
+	assert.Equal(t, []string{nested.ID}, readyIDs(t, conn, target.ID))
+}
+
+// TestFrontierTypeModel_PlanReachesReviewableWithOpenObservation walks the
+// fixture's outer plan all the way home. Once its committed work lands and its
+// own goal is achieved, the plan reads reviewable even though its captured note
+// is still open.
+func TestFrontierTypeModel_PlanReachesReviewableWithOpenObservation(t *testing.T) {
 	_, conn := connForTest(t)
 	f := newTypeModelFixture(t, conn)
 	f.plan = stampFirstGoalApproved(t, conn, f.plan)
@@ -177,23 +262,135 @@ func TestFrontierTypeModel_PlanReachesReviewableOnlyAfterEverythingLands(t *test
 
 	setStatus(t, conn, f.sub.ID, StatusDone)
 
-	// Everything under the outer plan is terminal except the capture — so the
-	// capture is the plan's ONLY reason, which is also what says the done task
-	// t2 stopped contributing one.
+	// All committed work under the outer plan is terminal. The observation is
+	// still open, but it contributes no reason and doesn't keep the approved plan
+	// out of ready.
 	frontier, reasons := frontierOf(t, conn, f.plan.ID)
-	assert.Equal(t, FrontierBlocked, frontier, "an open capture holds the plan open")
-	assert.Equal(t, []FrontierReason{{Type: FrontierReasonUnplannedChild, ThingID: f.capture.ID}}, reasons,
-		"a terminal task child contributes no reason")
-	assert.NotContains(t, readyIDs(t, conn), f.plan.ID)
-
-	setStatus(t, conn, f.capture.ID, StatusCanceled)
-	frontier, _ = frontierOf(t, conn, f.plan.ID)
-	assert.Equal(t, FrontierReady, frontier, "goal approved, everything under it terminal: pickable")
+	assert.Equal(t, FrontierReady, frontier, "an open observation doesn't block ready")
+	assert.Empty(t, reasons, "the terminal tasks and open observation contribute no reasons")
+	assert.Contains(t, readyIDs(t, conn), f.plan.ID)
 
 	f.plan = stampFirstGoalAchieved(t, conn, f.plan)
 	frontier, reasons = frontierOf(t, conn, f.plan.ID)
-	assert.Equal(t, FrontierReviewable, frontier, "own goal achieved and fresh: reviewable")
-	assert.Empty(t, reasons, "every frontier_reasons arm is gated on frontier='blocked'")
+	assert.Equal(t, FrontierReviewable, frontier, "own goal achieved and committed work terminal: reviewable")
+	assert.Empty(t, reasons, "an open observation contributes no reason at reviewable")
+}
+
+// TestFrontierTypeModel_CommittedSubtreeChangesReopenAchievement proves an
+// achieved plan can't return to reviewable on a verification of the artifact as
+// it stood before committed work changed. Adding and closing a nested task
+// branch stales the achievement. After re-achievement, reopening and reclosing
+// the existing nested plan advances the root plan's version again, so restoring the
+// same current shape doesn't make the old stamp fresh. An observation remains
+// outside that signature.
+func TestFrontierTypeModel_CommittedSubtreeChangesReopenAchievement(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "reviewed plan"))
+	goalID := plan.Goals[0].ID
+
+	frontier, _ := frontierOf(t, conn, plan.ID)
+	require.Equal(t, FrontierReviewable, frontier, "precondition: the plan starts reviewable")
+	require.False(t, goalByID(t, conn, plan.ID, goalID).IsStale)
+
+	child := mkTask(t, conn, "committed child", plan.ID)
+	frontier, reasons := frontierOf(t, conn, child.ID)
+	assert.Equal(t, FrontierReady, frontier, "subtree staleness reopens verification without revoking approval")
+	assert.Empty(t, reasons, "the changed path remains executable")
+
+	nested := mkPlan(t, conn, "committed nested plan", "nested body")
+	link(t, conn, nested.ID, child.ID, EdgeTypeChildOf)
+	setStatus(t, conn, nested.ID, StatusDone)
+	setStatus(t, conn, child.ID, StatusDone)
+
+	frontier, reasons = frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierBlocked, frontier, "closed new work still needs fresh verification")
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonGoalUnapproved, ThingID: goalID}}, reasons)
+	staleGoal := goalByID(t, conn, plan.ID, goalID)
+	assert.True(t, staleGoal.IsStale)
+	assert.False(t, staleGoal.IsContentStale, "committed-work staleness doesn't mean the target text moved")
+
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	frontier, _ = frontierOf(t, conn, plan.ID)
+	require.Equal(t, FrontierReviewable, frontier, "re-achievement binds the changed subtree")
+	require.False(t, goalByID(t, conn, plan.ID, goalID).IsStale)
+
+	setStatus(t, conn, nested.ID, StatusOpen)
+	setStatus(t, conn, nested.ID, StatusDone)
+
+	frontier, reasons = frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierBlocked, frontier, "reclose doesn't revive the pre-reopen achievement")
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonGoalUnapproved, ThingID: goalID}}, reasons)
+	staleGoal = goalByID(t, conn, plan.ID, goalID)
+	assert.True(t, staleGoal.IsStale)
+	assert.False(t, staleGoal.IsContentStale)
+
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	frontier, _ = frontierOf(t, conn, plan.ID)
+	require.Equal(t, FrontierReviewable, frontier, "a second re-achievement restores reviewable")
+
+	observation := mkObservation(t, conn, "review note")
+	link(t, conn, observation.ID, plan.ID, EdgeTypeChildOf)
+
+	frontier, reasons = frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierReviewable, frontier, "an observation changes neither reviewability nor achievement freshness")
+	assert.Empty(t, reasons)
+	assert.False(t, goalByID(t, conn, plan.ID, goalID).IsStale)
+}
+
+// TestFrontierTypeModel_UnlinkAndResurrectionReopenAchievement exercises both
+// liveness transitions through the edge mutation API. Removing a committed plan
+// changes what the achievement covers, and restoring the same edge is another
+// change -- neither transition can reuse the stamp from before it happened.
+func TestFrontierTypeModel_UnlinkAndResurrectionReopenAchievement(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := mkReady(t, conn, "reviewed plan")
+	child := mkPlan(t, conn, "committed child", "child body")
+	link(t, conn, child.ID, plan.ID, EdgeTypeChildOf)
+	setStatus(t, conn, child.ID, StatusDone)
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	goalID := plan.Goals[0].ID
+	require.Equal(t, FrontierReviewable, plan.Frontier, "precondition: the linked subtree is achieved")
+
+	_, err := DeleteEdge(conn, child.ID, plan.ID, DeleteEdgeParams{Type: EdgeTypeChildOf})
+	require.NoError(t, err)
+	plan, err = GetThing(conn, plan.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FrontierBlocked, plan.Frontier, "unlink reopens verification")
+	require.Len(t, plan.Goals, 1)
+	assert.True(t, plan.Goals[0].IsStale)
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonGoalUnapproved, ThingID: goalID}}, plan.FrontierReasons)
+
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	require.Equal(t, FrontierReviewable, plan.Frontier, "re-achievement binds the detached subtree")
+
+	_, err = CreateEdge(conn, child.ID, plan.ID, CreateEdgeParams{Type: EdgeTypeChildOf})
+	require.NoError(t, err)
+	plan, err = GetThing(conn, plan.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FrontierBlocked, plan.Frontier, "edge resurrection reopens verification")
+	require.Len(t, plan.Goals, 1)
+	assert.True(t, plan.Goals[0].IsStale)
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonGoalUnapproved, ThingID: goalID}}, plan.FrontierReasons)
+}
+
+// TestFrontierTypeModel_CommittedSubtreeChangesKeepApprovalFresh pins the
+// achieve-only boundary. Approved goals authorize execution, so adding or
+// completing their committed work must not stale them and gate the remaining
+// subtree.
+func TestFrontierTypeModel_CommittedSubtreeChangesKeepApprovalFresh(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := mkReady(t, conn, "approved plan")
+	goalID := plan.Goals[0].ID
+
+	child := mkTask(t, conn, "approved work", plan.ID)
+	assert.False(t, goalByID(t, conn, plan.ID, goalID).IsStale, "adding approved work doesn't stale approval")
+	assert.Contains(t, readyIDs(t, conn, plan.ID), child.ID, "the approved plan still hands out its task")
+
+	setStatus(t, conn, child.ID, StatusDone)
+	frontier, reasons := frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierReady, frontier, "completed work leaves the approved plan ready for verification")
+	assert.Empty(t, reasons)
+	assert.False(t, goalByID(t, conn, plan.ID, goalID).IsStale, "completing approved work doesn't stale approval")
 }
 
 // TestFrontierTypeModel_TaskIsNeverReviewable: reviewable is the plan rollup.
