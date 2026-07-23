@@ -8,7 +8,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
+	"zombiezen.com/go/sqlite/sqlitex"
 )
+
+// scanInt reads a single integer column.
+func scanInt(t *testing.T, conn *sqlite.Conn, query string, args ...any) int64 {
+	t.Helper()
+	var out int64
+	require.NoError(t, sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
+		Args:       args,
+		ResultFunc: func(stmt *sqlite.Stmt) error { out = stmt.ColumnInt64(0); return nil },
+	}))
+	return out
+}
 
 func connForTest(t *testing.T) (*DB, *sqlite.Conn) {
 	t.Helper()

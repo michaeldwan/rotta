@@ -1,23 +1,18 @@
-# Frontier and `ready` derive pickability from the type model (migration 040).
-# An observation is never work; a task is pickable from its position; a plan
-# gates its whole subtree until its goals are approved, and reads blocked on
-# no_goals until it has any. The derivation shapes are covered in Go tests
-# (internal/db/frontier_type_model_test.go); this walks a whole tree through the
-# CLI, which is where the no-double-listing rule is actually visible.
-#
-# - PLAN (goals declared, NOT approved)
-#   ├── T1 (task)
-#   │   └── T1A (task under a task)
-#   └── CAPTURE (observation, open)
-# - PROTO (plan, no goals)
-#   └── T4 (task)
-
 env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
+# Confirms `things show` actually serializes an ancestor_unapproved
+# frontier_reasons entry (thing_id + type) naming an ancestor two child_of hops
+# away, not the immediate parent. The derivation itself is proven directly in
+# internal/db/frontier_type_model_test.go
+# (TestFrontierTypeModel_UnapprovedPlanGatesSubtree). No other txtar script
+# exercises this reason type's wire shape: no_goals is pinned in
+# status_disposition.txtar, a parent not listing beside its own open child in
+# `things ready` is pinned in ready.txtar, and the observation/reviewable/
+# open_descendants shapes are pinned in frontier.txtar.
+
 things-id PLAN new --body '{"title":"plan","type":"plan","goals":[{"outcome":"o","verification":"verified"}]}'
-things-goal-id GPLAN show $PLAN --fields goals
 
 things-id T1 new --body '{"title":"t1"}'
 things link $T1 $PLAN --body '{"type":"child_of"}'
@@ -27,84 +22,6 @@ things-id T1A new --body '{"title":"t1a"}'
 things link $T1A $T1 --body '{"type":"child_of"}'
 things update $T1A --body '{"type":"task"}'
 
-things-id CAPTURE new --body '{"title":"capture"}'
-things link $CAPTURE $PLAN --body '{"type":"child_of"}'
-
-things-id PROTO new --body '{"title":"proto","type":"plan"}'
-things-id T4 new --body '{"title":"t4"}'
-things link $T4 $PROTO --body '{"type":"child_of"}'
-things update $T4 --body '{"type":"task"}'
-
-# An observation is never actionable — it mirrors its status, whatever sits
-# above or below it, and never reaches the frontier.
-things show $CAPTURE --fields frontier,frontier_reasons
-stdout '"frontier":"open"'
-! stdout 'ancestor_unapproved'
-! stdout 'frontier_reasons'
-
-# The unapproved plan gates its whole subtree, naming itself as the row to go
-# get approved. The nesting is two child_of hops deep.
 things show $T1A --fields frontier,frontier_reasons
 stdout '"frontier":"blocked"'
 stdout '\{"thing_id":"'$PLAN'","type":"ancestor_unapproved"\}'
-
-# A plan with no goals at all is the same gate from the other side: blocked on
-# no_goals, naming itself, and its tasks gated behind it.
-things show $PROTO --fields frontier,frontier_reasons
-stdout '"frontier":"blocked"'
-stdout '\{"thing_id":"'$PROTO'","type":"no_goals"\}'
-things show $T4 --fields frontier,frontier_reasons
-stdout '"frontier":"blocked"'
-stdout '\{"thing_id":"'$PROTO'","type":"ancestor_unapproved"\}'
-
-# Nothing in the store is pickable yet.
-things ready
-! stdout '"title":'
-
-# Approving the plan's one goal flips exactly its tasks — and only the ones with
-# no open child of their own. T1 has T1A under it, so T1A surfaces and T1 does
-# not: no plan or parent is ever listed beside its own open children.
-things update $PLAN --body '{"goals":[{"id":"'$GPLAN'","stamp":{"verdict":"approved"}}]}'
-things ready
-stdout '"title":"t1a","'
-! stdout '"title":"t1","'
-! stdout '"title":"plan"'
-! stdout '"title":"capture"'
-! stdout '"title":"t4"'
-
-# The plan is blocked by its open children, not by anything above it.
-things show $PLAN --fields frontier,frontier_reasons
-stdout '"frontier":"blocked"'
-! stdout 'ancestor_unapproved'
-
-# Landing the nested task hands out its parent — a task is pickable from its
-# position, with no goals of its own to approve.
-things update $T1A --body '{"status":"done"}' --message 'done'
-things ready
-stdout '"title":"t1","'
-! stdout '"title":"t1a","'
-
-# With the tasks landed, the plan is pickable even though its captured
-# observation remains open. Observations are notes for Review, not committed
-# work, so they contribute no blocking reason.
-things update $T1 --body '{"status":"done"}' --message 'done'
-things show $PLAN --fields frontier,frontier_reasons
-stdout '"frontier":"ready"'
-! stdout 'frontier_reasons'
-things ready
-stdout '"title":"plan"'
-
-# Achieving the plan's goal moves it to reviewable with the observation still
-# open. The completion gate remains stricter: done refuses every open child_of
-# descendant, including observations.
-things update $PLAN --body '{"goals":[{"id":"'$GPLAN'","stamp":{"verdict":"achieved"}}]}'
-things show $PLAN --fields frontier,frontier_reasons
-stdout '"frontier":"reviewable"'
-! stdout 'frontier_reasons'
-! things update $PLAN --body '{"status":"done"}' --message 'trying to skip Review'
-stdout '"code":"open_descendants"'
-things show $PLAN --fields status,frontier
-stdout '"status":"open"'
-stdout '"frontier":"reviewable"'
-things ready
-! stdout '"title":"plan"'

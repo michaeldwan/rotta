@@ -424,19 +424,6 @@ func OpenStorage(store storage.Resolved, options ...OpenOption) (*DB, error) {
 	return openWithMigrationSet(store.DBPath(), store.BackupsDir(), set, options...)
 }
 
-func openWithSchema(path string, s sqlitemigration.Schema) (*DB, error) {
-	files := make([]migrationFileMeta, len(s.Migrations))
-	for i, sql := range s.Migrations {
-		var opts *sqlitemigration.MigrationOptions
-		if i < len(s.MigrationOptions) {
-			opts = s.MigrationOptions[i]
-		}
-		files[i] = migrationFileMeta{version: i + 1, sql: sql, opts: opts}
-	}
-	store := storage.FromDBPath(path)
-	return openWithMigrationSet(store.DBPath(), store.BackupsDir(), migrationSet{files: files})
-}
-
 func openWithMigrationSet(path string, backupsDir string, set migrationSet, options ...OpenOption) (*DB, error) {
 	opts := collectOpenOptions(options)
 	dir := filepath.Dir(path)

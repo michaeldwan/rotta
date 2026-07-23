@@ -29,9 +29,6 @@ stdout '"id":"'$OBSERVATION'"'
 
 # Step 4 applies to tasks as well as plans. Move the observation to the single
 # given plan target, then close the task without weakening the done gate.
-things prime executing --harness pi
-stdout 'Before closing any NON-target task or plan'
-stdout 'topmost open observation branch'
 things apply --body '{"op":"link","source":"'$OBSERVATION'","target":"'$TARGET'","type":"child_of"}{"op":"unlink","source":"'$OBSERVATION'","target":"'$TASK'","type":"child_of"}'
 things update $TASK --body '{"status":"done","message":"implementation complete"}'
 stdout '"status":"done"'

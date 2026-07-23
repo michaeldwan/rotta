@@ -1,6 +1,8 @@
 package db
 
 import (
+	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -113,4 +115,15 @@ func pragmaForeignKeys(t *testing.T, conn *sqlite.Conn) bool {
 		},
 	}))
 	return enabled
+}
+
+func stampUserVersion(t *testing.T, path string, version int) {
+	t.Helper()
+	pool, err := sqlitex.NewPool(path, sqlitex.PoolOptions{PoolSize: 1, PrepareConn: prepareConn})
+	require.NoError(t, err)
+	conn, err := pool.Take(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, sqlitex.ExecuteTransient(conn, fmt.Sprintf("PRAGMA user_version = %d", version), nil))
+	pool.Put(conn)
+	require.NoError(t, pool.Close())
 }

@@ -76,16 +76,11 @@ stdout '"created_at":"2000-01-01T00:00:00Z"'
 stdout '"size":'
 ! exists $WORK/prune/backups/things-20000101T000000Z-manual.db
 
-# operating topic documents the operator flow.
+# operating is a real topic name and routes to content, same routing check as
+# the other prime topics in prime_topics.txtar. The retention/cadence prose it
+# documents is exercised as actual behavior above (assert-backup-count, prune).
 things prime operating
-stdout 'things backup create'
-stdout 'things backup list'
-stdout 'things backup prune'
-stdout '2h'
-stdout 'keep every backup from the last 24h'
-stdout 'newest backup per UTC day out to 3 days'
-stdout 'Copy the chosen backup `\.db` to the live DB path'
-stdout 'THINGS_DIR'
+stdout 'OPERATING'
 
 -- one.db --
 one

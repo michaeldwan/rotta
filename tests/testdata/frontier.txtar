@@ -2,6 +2,12 @@ env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
+# Confirms that `things show` and `things list` actually serialize the derived
+# `frontier` field (and `frontier_reasons`) into JSON output. The derivation
+# logic itself -- ready/blocked/done state, blockers, children, container
+# rollup -- is proven directly against the DB layer in
+# internal/db/frontier_test.go; this file only pins the CLI wire format.
+
 # A task with an approved goal and no blockers is "ready".
 things-id READY new --body '{"title":"ready task","body":"do the thing","status":"open","goals":[{"outcome":"do the thing","verification":"verified"}]}'
 things-goal-id GREADY show $READY --fields goals
@@ -9,136 +15,20 @@ things update $READY --body '{"goals":[{"id":"'$GREADY'","stamp":{"verdict":"app
 things show $READY
 stdout '"frontier":"ready"'
 
-# A captured task with no outcome is "open" (the old unscoped state, now
-# stored as a status that mirrors through).
+# A captured task with no outcome is "open".
 things-id OBSERVED new --body '{"title":"open task"}'
-things show $OBSERVED
-stdout '"frontier":"open"'
-
-# Body content no longer drives a derived state: a captured thing is open
-# regardless of whether it has a body.
-things-id OBSERVED2 new --body '{"title":"with body","body":"some detail"}'
-things show $OBSERVED2
-stdout '"frontier":"open"'
-
-# A task with an approved goal and an open `blocks` predecessor is "blocked".
-things-id BLOCKER new --body '{"title":"blocker","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
-things-goal-id GBLOCKER show $BLOCKER --fields goals
-things update $BLOCKER --body '{"goals":[{"id":"'$GBLOCKER'","stamp":{"verdict":"approved"}}]}'
-things-id BLOCKED new --body '{"title":"blocked","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
-things-goal-id GBLOCKED show $BLOCKED --fields goals
-things update $BLOCKED --body '{"goals":[{"id":"'$GBLOCKED'","stamp":{"verdict":"approved"}}]}'
-things link $BLOCKER $BLOCKED --body '{"type":"blocks"}'
-things show $BLOCKED
-stdout '"frontier":"blocked"'
-
-# `relates_to` is tangential and does NOT block.
-things-id REL new --body '{"title":"rel","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
-things-goal-id GREL show $REL --fields goals
-things update $REL --body '{"goals":[{"id":"'$GREL'","stamp":{"verdict":"approved"}}]}'
-things-id RELATED new --body '{"title":"related","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
-things-goal-id GRELATED show $RELATED --fields goals
-things update $RELATED --body '{"goals":[{"id":"'$GRELATED'","stamp":{"verdict":"approved"}}]}'
-things link $RELATED $REL --body '{"type":"relates_to"}'
-things show $REL
-stdout '"frontier":"ready"'
-
-# Terminal statuses mirror status.
-things update $READY --body '{"goals":[{"id":"'$GREADY'","stamp":{"verdict":"achieved"}}]}'
-things update $READY --body '{"status":"done"}' --message 'shipped'
-things show $READY
-stdout '"frontier":"done"'
-
-# A declared (unreviewed) goal holds the thing at blocked, naming the goal.
-things-id V new --body '{"title":"v","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
-things show $V
-stdout '"frontier":"blocked"'
-stdout '"type":"goal_unapproved"'
-
-# Resolving the blocker (done) flips blocked → ready. done requires the
-# blocker's own goal achieved and fresh.
-things update $BLOCKER --body '{"goals":[{"id":"'$GBLOCKER'","stamp":{"verdict":"achieved"}}]}'
-things update $BLOCKER --body '{"status":"done"}' --message 'shipped'
-things show $BLOCKED
-stdout '"frontier":"ready"'
 
 # list also surfaces frontier on each row.
 things list
 stdout '"frontier":"open"'
 stdout '"frontier":"ready"'
 
-# --- Edge-derived states: open children, evidence closure, container rollup ---
+# --- Reviewable state, frontier_reasons omission, and the done gate ---
 
-# A parent with an open child is blocked (decomposition unfinished); it flips to
-# ready once the child lands.
-things-id PARENT new --body '{"title":"parent","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
-things-goal-id GPARENT show $PARENT --fields goals
-things update $PARENT --body '{"goals":[{"id":"'$GPARENT'","stamp":{"verdict":"approved"}}]}'
-things-id CHILD new --body '{"title":"child","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
-things-goal-id GCHILD show $CHILD --fields goals
-things update $CHILD --body '{"goals":[{"id":"'$GCHILD'","stamp":{"verdict":"approved"}}]}'
-things link $CHILD $PARENT --body '{"type":"child_of"}'
-things show $PARENT --fields frontier
-stdout '"frontier":"blocked"'
-things update $CHILD --body '{"goals":[{"id":"'$GCHILD'","stamp":{"verdict":"achieved"}}]}'
-things update $CHILD --body '{"status":"done"}' --message 'child done'
-things show $PARENT --fields frontier
-stdout '"frontier":"ready"'
-
-# Evidence (goalless work) mirrors its status and stays there. Landing other
-# work never writes its status: nothing closes a thing but a person or agent
-# deciding to.
-things-id EVIDENCE new --body '{"title":"a complaint","body":"this hurts"}'
-things-id FIX new --body '{"title":"the fix","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
-things-goal-id GFIX show $FIX --fields goals
-things update $FIX --body '{"goals":[{"id":"'$GFIX'","stamp":{"verdict":"approved"}}]}'
-things link $FIX $EVIDENCE --body '{"type":"relates_to"}'
-things show $EVIDENCE --fields frontier
-stdout '"frontier":"open"'
-things update $FIX --body '{"goals":[{"id":"'$GFIX'","stamp":{"verdict":"achieved"}}]}'
-things update $FIX --body '{"status":"done"}' --message 'fix shipped'
-things show $EVIDENCE --fields status,frontier
-stdout '"status":"open"'
-stdout '"frontier":"open"'
-
-# A container rolls up to reviewable only once its own goal is achieved (not
-# just approved) and fresh, with every task/plan child terminal.
-things-id MILESTONE new --body '{"title":"milestone","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
-things-goal-id GMILESTONE show $MILESTONE --fields goals
-things update $MILESTONE --body '{"goals":[{"id":"'$GMILESTONE'","stamp":{"verdict":"approved"}}]}'
-things-id MCHILD1 new --body '{"title":"mchild1","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
-things-goal-id GMCHILD1 show $MCHILD1 --fields goals
-things update $MCHILD1 --body '{"goals":[{"id":"'$GMCHILD1'","stamp":{"verdict":"approved"}}]}'
-things-id MCHILD2 new --body '{"title":"mchild2","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
-things-goal-id GMCHILD2 show $MCHILD2 --fields goals
-things update $MCHILD2 --body '{"goals":[{"id":"'$GMCHILD2'","stamp":{"verdict":"approved"}}]}'
-things link $MCHILD1 $MILESTONE --body '{"type":"child_of"}'
-things link $MCHILD2 $MILESTONE --body '{"type":"child_of"}'
-# Both committed children open → the container is blocked outright.
-things show $MILESTONE --fields frontier
-stdout '"frontier":"blocked"'
-# One done, one still open (and committed) → still blocked (not all terminal).
-things update $MCHILD1 --body '{"goals":[{"id":"'$GMCHILD1'","stamp":{"verdict":"achieved"}}]}'
-things update $MCHILD1 --body '{"status":"done"}' --message 'mchild1 done'
-things show $MILESTONE --fields frontier
-stdout '"frontier":"blocked"'
-# All children terminal, but the container's own goal is only approved, not
-# achieved → ready, not reviewable.
-things update $MCHILD2 --body '{"goals":[{"id":"'$GMCHILD2'","stamp":{"verdict":"achieved"}}]}'
-things update $MCHILD2 --body '{"status":"done"}' --message 'mchild2 done'
-things show $MILESTONE --fields frontier
-stdout '"frontier":"ready"'
-# Own goal stamped achieved & fresh, children terminal → reviewable.
-things update $MILESTONE --body '{"goals":[{"id":"'$GMILESTONE'","stamp":{"verdict":"achieved"}}]}'
-things show $MILESTONE --fields frontier
-stdout '"frontier":"reviewable"'
-# Landing the container leaves the children done (it never reopened them).
-things show $MCHILD1 --fields frontier
-stdout '"frontier":"done"'
-
-# An open observation does not block reviewable or contribute a reason. The
-# unchanged done gate still refuses to close the plan until Review dispositions
-# that observation.
+# A container rolls up to reviewable once its own goal is achieved and every
+# task/plan child is terminal; an open observation child doesn't block
+# reviewable or contribute a reason, but the done gate still refuses to close
+# past it.
 things-id MILESTONE2 new --body '{"title":"milestone2","body":"x","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GMILESTONE2 show $MILESTONE2 --fields goals
 things update $MILESTONE2 --body '{"goals":[{"id":"'$GMILESTONE2'","stamp":{"verdict":"achieved"}}]}'

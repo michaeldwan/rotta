@@ -193,3 +193,51 @@ func TestFrontierScopesLongObservationWalkToRequestedParent(t *testing.T) {
 		"the recursive reason walk must probe child edges by target_id")
 	assert.Equal(t, TargetSchemaVersion(), int(scanInt(t, conn, "PRAGMA user_version")))
 }
+
+// TestCommittedSubtreeMovingObservationBranchAdvancesBothPlans exercises the two
+// write triggers used by the executing procedure's observation move. A branch
+// with committed descendants leaves one plan and enters another in one
+// transaction, so both plans' standing achievements must become stale.
+func TestCommittedSubtreeMovingObservationBranchAdvancesBothPlans(t *testing.T) {
+	_, conn := connForTest(t)
+	oldPlan := mkReady(t, conn, "old plan")
+	newPlan := mkReady(t, conn, "new plan")
+	observation := mkObservation(t, conn, "review branch")
+	committed := mkPlan(t, conn, "finished committed descendant", "child body")
+	link(t, conn, committed.ID, observation.ID, EdgeTypeChildOf)
+	setStatus(t, conn, committed.ID, StatusDone)
+	link(t, conn, observation.ID, oldPlan.ID, EdgeTypeChildOf)
+
+	oldPlan = stampFirstGoalAchieved(t, conn, oldPlan)
+	newPlan = stampFirstGoalAchieved(t, conn, newPlan)
+	require.Equal(t, FrontierReviewable, oldPlan.Frontier)
+	require.Equal(t, FrontierReviewable, newPlan.Frontier)
+
+	version := func(planID string) int64 {
+		return scanInt(t, conn, `SELECT COALESCE(
+			(SELECT version FROM committed_subtree_versions WHERE thing_id = ?), 0)`, planID)
+	}
+	oldVersion := version(oldPlan.ID)
+	newVersion := version(newPlan.ID)
+
+	require.NoError(t, WithTx(conn, func() error {
+		if _, err := CreateEdge(conn, observation.ID, newPlan.ID, CreateEdgeParams{Type: EdgeTypeChildOf}); err != nil {
+			return err
+		}
+		_, err := DeleteEdge(conn, observation.ID, oldPlan.ID, DeleteEdgeParams{Type: EdgeTypeChildOf})
+		return err
+	}))
+
+	assert.Equal(t, oldVersion+1, version(oldPlan.ID), "removing the committed branch advances the old plan")
+	assert.Equal(t, newVersion+1, version(newPlan.ID), "adding the committed branch advances the new plan")
+	for _, plan := range []Thing{oldPlan, newPlan} {
+		got, err := GetThing(conn, plan.ID)
+		require.NoError(t, err)
+		require.Len(t, got.Goals, 1)
+		assert.Equal(t, FrontierBlocked, got.Frontier)
+		assert.True(t, got.Goals[0].IsStale)
+		assert.False(t, got.Goals[0].IsContentStale)
+		assert.Equal(t, []FrontierReason{{Type: FrontierReasonGoalUnapproved, ThingID: got.Goals[0].ID}},
+			got.FrontierReasons, "the terminal committed descendant adds no open-child reason")
+	}
+}

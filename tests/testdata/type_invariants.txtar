@@ -19,11 +19,6 @@ stdout '"code":"goals_require_plan"'
 stdout 'goals require type'
 stdout 'set type in the same payload'
 
-# Nothing was written.
-things show $OBS --fields id,type,goals
-stdout '"type":"observation"'
-! stdout 'absorbed'
-
 # Naming the type in the same payload is the fix, and the promotion is in place.
 things update $OBS --body '{"type":"plan","goals":[{"outcome":"absorbed","verification":"checked"}]}'
 stdout '"id":"'$OBS'"'

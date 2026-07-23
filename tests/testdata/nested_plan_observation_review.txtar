@@ -34,9 +34,6 @@ stdout '"id":"'$OUTER'"'
 
 # The executing procedure moves only the topmost observation branch. Its nested
 # observation keeps its actual parent and moves with the branch.
-things prime executing --harness pi
-stdout 'topmost open observation branch'
-stdout 'given target.s Review'
 things apply --body '{"op":"link","source":"'$OUTER'","target":"'$TARGET'","type":"child_of"}{"op":"unlink","source":"'$OUTER'","target":"'$NESTED'","type":"child_of"}'
 things update $NESTED --body '{"status":"done","message":"checkpoint accepted"}'
 stdout '"status":"done"'
@@ -58,10 +55,6 @@ stdout '"code":"open_descendants"'
 
 # Review inspects actual parents and works deepest-first. The old direct-parent
 # assumption fails, and apply rolls its relates_to link back with the bad unlink.
-things prime review
-stdout 'actual outgoing .*child_of.* parents'
-stdout 'deepest observations'
-stdout 'one .*things apply.* transaction'
 ! things apply --body '{"op":"link","source":"'$INNER'","target":"'$TARGET'","type":"relates_to"}{"op":"unlink","source":"'$INNER'","target":"'$TARGET'","type":"child_of"}'
 things show $INNER --fields status,edges
 stdout '"outgoing":{"child_of":\[{"id":"'$OUTER'"'

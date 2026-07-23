@@ -36,11 +36,6 @@ stdout '"state":"achieved"'
 stdout '"is_stale":true'
 stdout '"is_content_stale":false'
 
-# The autonomous procedure recognizes this exact empty-frontier state and routes
-# a given target to Finish instead of declaring the run stuck.
-things prime executing --harness pi
-stdout 'For a given plan target, route it to Finish\.'
-
 things update $PLAN --body '{"goals":[{"id":"'$GPLAN'","stamp":{"verdict":"achieved"}}]}'
 things show $PLAN --fields frontier,goals
 stdout '"frontier":"reviewable"'

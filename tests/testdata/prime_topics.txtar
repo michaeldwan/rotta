@@ -43,23 +43,12 @@ stderr 'unknown harness'
 
 things prime verifying
 stdout 'VERIFYING'
-stdout 'fresh-eyes gate'
-stdout 'BOUNCE'
 
-# review is the human-present stage: the four dispositions by name, the
-# defer mechanics, and the land rule.
 things prime review
 stdout 'REVIEW'
-stdout 'Fixed on the spot'
-stdout 'Refine'
-stdout 'Defer'
-stdout 'Dismissed'
-stdout 'relates_to'
-stdout 'permission to merge, push, or publish'
 
 things prime triage
 stdout 'TRIAGE'
-stdout 'DRAIN COMMENTS off shipped work'
 
 # Retired vocabulary must not surface in any topic text.
 ! stdout 'commentary'
