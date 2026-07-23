@@ -270,16 +270,16 @@ func inClause[T any](col string, vals []T) (string, []any) {
 	return col + " IN (" + ph[:len(ph)-2] + ")", args
 }
 
-const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, priority, created_by, created_session, updated_session, scopes"
+const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, priority, created_by, created_session, updated_session, scopes, tags"
 
 // thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
 // things as `t`. Keep in lockstep with thingColumns and scanThing.
-const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.priority, t.created_by, t.created_session, t.updated_session, t.scopes"
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.priority, t.created_by, t.created_session, t.updated_session, t.scopes, t.tags"
 
 // ColumnKeys returns the names of the things columns, derived from thingColumns
 // so it can't drift. A properties-bag key matching one of these would silently
 // shadow the real column, so the input schema (constrainPropertiesBag in
-// internal/db/schema_extend.go, sourced from ReservedPropertyKeys) rejects them.
+// internal/db/schema_extend.go) rejects them.
 func ColumnKeys() []string { return strings.Split(thingColumns, ", ") }
 
 func scanThing(stmt *sqlite.Stmt) Thing {
@@ -315,6 +315,11 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 	if raw := stmt.ColumnText(13); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &t.Scopes); err != nil {
 			panic(fmt.Sprintf("scanThing: malformed things.scopes for %s: %v", t.ID, err))
+		}
+	}
+	if raw := stmt.ColumnText(14); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &t.Tags); err != nil {
+			panic(fmt.Sprintf("scanThing: malformed things.tags for %s: %v", t.ID, err))
 		}
 	}
 	return t
@@ -404,6 +409,14 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if err != nil {
 		return Thing{}, err
 	}
+	tags, err := NormalizeTags(p.Tags)
+	if err != nil {
+		return Thing{}, err
+	}
+	tagsJSON, err := json.Marshal(tags)
+	if err != nil {
+		return Thing{}, err
+	}
 
 	nowMs := time.Now().UnixMilli()
 	actor := provenance.CurrentActor()
@@ -433,21 +446,19 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 	thing.Priority = priority
 	thing.Scopes = scopes
+	thing.Tags = tags
 	var subtypeArg any
 	if p.Subtype != "" {
 		subtypeArg = p.Subtype
 	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, priority, created_by, created_session, updated_session, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, priority, actor, session, session, string(scopesJSON),
+			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, priority, created_by, created_session, updated_session, scopes, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, priority, actor, session, session, string(scopesJSON), string(tagsJSON),
 		); err != nil {
 			return err
 		}
 		if err := SetProperties(conn, thing.ID, p.Properties); err != nil {
-			return err
-		}
-		if err := SetTags(conn, thing.ID, p.Tags); err != nil {
 			return err
 		}
 		if err := AuthorGoals(conn, thing.ID, p.Goals); err != nil {
@@ -479,10 +490,6 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		return Thing{}, fmt.Errorf("create thing: %w", err)
 	}
 
-	thing.Tags, err = GetTags(conn, thing.ID)
-	if err != nil {
-		return Thing{}, err
-	}
 	for k, v := range p.Properties {
 		if jsonutil.IsNull(v) {
 			continue
@@ -676,7 +683,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		}
 	}
 	for _, tag := range p.Tags {
-		q.WriteString(" AND EXISTS (SELECT 1 FROM tags WHERE tags.thing_id = things_live.id AND tags.deleted_at IS NULL AND tag = ?)")
+		q.WriteString(" AND EXISTS (SELECT 1 FROM json_each(things_live.tags) WHERE value = ?)")
 		args = append(args, tag)
 	}
 	for k, vals := range p.Properties {
@@ -735,9 +742,6 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		return nil, fmt.Errorf("list things: %w", err)
 	}
 	if err := attachPropertiesBulk(conn, things); err != nil {
-		return nil, err
-	}
-	if err := attachTagsBulk(conn, things); err != nil {
 		return nil, err
 	}
 	if err := attachGoalsBulk(conn, things); err != nil {
@@ -979,6 +983,18 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		sets = append(sets, "priority = ?")
 		args = append(args, *p.Priority)
 	}
+	if p.Tags != nil {
+		tags, err := NormalizeTags(*p.Tags)
+		if err != nil {
+			return Thing{}, outcome, err
+		}
+		tagsJSON, err := json.Marshal(tags)
+		if err != nil {
+			return Thing{}, outcome, err
+		}
+		sets = append(sets, "tags = ?")
+		args = append(args, string(tagsJSON))
+	}
 	sets = append(sets, "updated_at = ?", "updated_by = ?", "updated_session = ?")
 	args = append(args, nowMs, actor, session, thingID)
 	if err := Exec(conn,
@@ -989,11 +1005,6 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	}
 	if err := SetProperties(conn, thingID, p.Properties); err != nil {
 		return Thing{}, outcome, err
-	}
-	if p.Tags != nil {
-		if err := SetTags(conn, thingID, *p.Tags); err != nil {
-			return Thing{}, outcome, err
-		}
 	}
 
 	// Register the type invariants this patch put in play, checked against final
@@ -1208,9 +1219,6 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, erro
 		if err := loadProperties(conn, &thing); err != nil {
 			return err
 		}
-		if err := loadTags(conn, &thing); err != nil {
-			return err
-		}
 		// Load goals onto the pre-deletion snapshot so it echoes them the way
 		// hydrateThing does on read (the frontier itself was already read from the
 		// view above, before any tombstone).
@@ -1257,9 +1265,6 @@ func tombstoneOwnedRows(conn *sqlite.Conn, thingID string, nowMs int64, actor st
 		 WHERE thing_id = ? AND deleted_at IS NULL`,
 		nowMs, actor, nowMs, actor, thingID); err != nil {
 		return fmt.Errorf("tombstone properties: %w", err)
-	}
-	if err := tombstoneTags(conn, thingID, nowMs, actor); err != nil {
-		return err
 	}
 	// The comments table carries deleted_at but no deleted_by column, so the actor
 	// rides only on updated_by.
@@ -1312,9 +1317,6 @@ func hydrateThing(conn *sqlite.Conn, thing Thing) (Thing, error) {
 	if err := loadProperties(conn, &thing); err != nil {
 		return Thing{}, err
 	}
-	if err := loadTags(conn, &thing); err != nil {
-		return Thing{}, err
-	}
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
@@ -1346,15 +1348,6 @@ func loadProperties(conn *sqlite.Conn, t *Thing) error {
 	if len(props) > 0 {
 		t.Properties = props
 	}
-	return nil
-}
-
-func loadTags(conn *sqlite.Conn, t *Thing) error {
-	tags, err := GetTags(conn, t.ID)
-	if err != nil {
-		return err
-	}
-	t.Tags = tags
 	return nil
 }
 
@@ -1407,21 +1400,6 @@ func attachPropertiesBulk(conn *sqlite.Conn, things []Thing) error {
 			t.Properties = map[string]json.RawMessage{}
 		}
 		t.Properties[stmt.ColumnText(1)] = json.RawMessage(stmt.ColumnText(2))
-		return nil
-	}, args...)
-}
-
-// attachTagsBulk loads tags for many things in a single query.
-func attachTagsBulk(conn *sqlite.Conn, things []Thing) error {
-	if len(things) == 0 {
-		return nil
-	}
-	byID, placeholders, args := bulkKeys(things, 1)
-	q := "SELECT thing_id, tag FROM tags WHERE thing_id IN (" + strings.Join(placeholders, ", ") + ") AND deleted_at IS NULL ORDER BY thing_id, tag"
-	return Query(conn, q, func(stmt *sqlite.Stmt) error {
-		if t := byID[stmt.ColumnText(0)]; t != nil {
-			t.Tags = append(t.Tags, stmt.ColumnText(1))
-		}
 		return nil
 	}, args...)
 }

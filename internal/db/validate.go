@@ -112,15 +112,6 @@ func normalizeScopes(scopes []string) ([]string, error) {
 	return out, nil
 }
 
-// ReservedPropertyKeys returns every key forbidden inside the properties bag:
-// the column names. A bag key matching one would silently shadow the column.
-// Reserved-property-key rejection and the priority-range check that once lived
-// alongside this (rejectColumnProperties, validatePriority) are schema-first
-// for the write path now (internal/schema.Validate, run by the applier before a
-// create/update reaches this package) — this function stays as the schema's key
-// source (constrainPropertiesBag in internal/db/schema_extend.go).
-func ReservedPropertyKeys() []string { return append(ColumnKeys(), "tags") }
-
 // OxfordOr joins items with commas and a trailing "or", e.g. "a, b, or c".
 func OxfordOr(items []string) string {
 	switch len(items) {

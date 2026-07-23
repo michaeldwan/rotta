@@ -32,6 +32,64 @@ func TestExplicitMigrationsMoveOlderSupportedDBToTarget(t *testing.T) {
 	assert.Equal(t, TargetSchemaVersion(), v)
 }
 
+func TestMigration044MovesOnlyLiveTagsToThingsJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+
+	set, err := loadMigrationSet()
+	require.NoError(t, err)
+	var schema43, schema44 []migrationFileMeta
+	for _, migration := range set.files {
+		if migration.version <= 43 {
+			schema43 = append(schema43, migration)
+		}
+		if migration.version <= 44 {
+			schema44 = append(schema44, migration)
+		}
+	}
+	require.Equal(t, 43, migrationSet{files: schema43}.targetVersion())
+	require.Equal(t, 44, migrationSet{files: schema44}.targetVersion())
+
+	db, err := openWithMigrationSet(path, backupsDir(path), migrationSet{files: schema43})
+	require.NoError(t, err, "create schema version 43 database")
+	conn, err := db.Conn(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, Exec(conn, `INSERT INTO things (id, title, type, created_at, updated_at)
+		VALUES ('tagged', 'tagged', 'observation', 1000, 1000),
+		       ('untagged', 'untagged', 'observation', 1000, 1000)`))
+	require.NoError(t, Exec(conn, `INSERT INTO tags (thing_id, tag, deleted_at) VALUES
+		('tagged', 'zebra', NULL),
+		('tagged', 'alpha', NULL),
+		('tagged', 'removed', 1001)`))
+	db.Put(conn)
+	require.NoError(t, db.Close())
+
+	db, err = openWithMigrationSet(path, backupsDir(path), migrationSet{files: schema44})
+	require.NoError(t, err, "migrate schema version 43 database through 044")
+	defer db.Close()
+	conn, err = db.Conn(t.Context())
+	require.NoError(t, err)
+	defer db.Put(conn)
+
+	version, err := DatabaseSchemaVersion(conn)
+	require.NoError(t, err)
+	assert.Equal(t, 44, version)
+	assert.Equal(t, int64(0), scanInt(t, conn, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'tags'`))
+
+	var tagsJSON string
+	require.NoError(t, QueryRow(conn, "SELECT tags FROM things WHERE id = 'tagged'", func(stmt *sqlite.Stmt) error {
+		tagsJSON = stmt.ColumnText(0)
+		return nil
+	}))
+	assert.JSONEq(t, `["alpha", "zebra"]`, tagsJSON)
+
+	tagged, err := GetThing(conn, "tagged")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"alpha", "zebra"}, tagged.Tags)
+	untagged, err := GetThing(conn, "untagged")
+	require.NoError(t, err)
+	assert.Empty(t, untagged.Tags, "things with no live tag rows retain the empty-array default")
+}
+
 func TestExplicitMigrationsRejectNewerDB(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 

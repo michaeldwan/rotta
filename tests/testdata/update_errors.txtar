@@ -15,7 +15,7 @@ stdout '"tags":\["foo"\]'
 # tags is reserved as a property key on update too, pointing at the top-level field.
 ! things update $A --body '{"properties":{"tags":["a"]}}'
 stdout 'properties.tags'
-stdout 'tags is reserved; supply it as a top-level field'
+stdout 'tags is a column, not a property; supply it as a top-level field'
 
 # --- Positional id vs payload id reconciliation ---
 

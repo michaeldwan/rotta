@@ -263,9 +263,6 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	if err := attachPropertiesBulk(conn, things); err != nil {
 		return nil, err
 	}
-	if err := attachTagsBulk(conn, things); err != nil {
-		return nil, err
-	}
 	if err := attachEdgesBulk(conn, things); err != nil {
 		return nil, err
 	}

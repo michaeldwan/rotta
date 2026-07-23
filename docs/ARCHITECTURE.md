@@ -53,11 +53,12 @@ passed down — functions never touch the pool directly.
 
 ## Schema
 
-Tables are `STRICT`; lookup tables are `WITHOUT ROWID`. Mutable tables carry
-`updated_at` / `updated_by` provenance and soft-delete columns (`deleted_at` /
-`deleted_by`); live-row reads filter on `deleted_at IS NULL` via partial indexes.
-Soft deletion keeps removed rows available for diagnostics and preserves the
-option to add recovery tooling later.
+Tables are `STRICT`; lookup tables are `WITHOUT ROWID`. Independently mutable
+records carry `updated_at` / `updated_by` provenance and soft-delete columns
+(`deleted_at` / `deleted_by`); live-row reads filter on `deleted_at IS NULL` via
+partial indexes. Soft deletion keeps removed rows available for diagnostics and
+preserves the option to add recovery tooling later. Claims are runtime state, and
+scopes and tags are JSON arrays on `things`, so none are separate mutable rows.
 
 ### `things`
 
@@ -411,20 +412,14 @@ for a freestanding `things comment`. This is the only narration surface — ther
 no separate audit table — so the transition history reads inline from `things
 show` alongside ordinary comments.
 
-### `tags`
+### `things.tags`
 
-```
-thing_id, tag, updated_at, updated_by, deleted_at, deleted_by
-PRIMARY KEY (thing_id, tag)
-```
-
-Classification: freeform labels for grouping and filtering, one row per
-`(thing_id, tag)` pair (mirroring `properties`'s row-per-fact shape, not a JSON
-array under a single key) with the standard tombstone columns and `ON DELETE
-CASCADE` on `thing_id`. Labels are normalized on write (lowercased, whitespace
-collapsed to `-`) so the same tag always reads back the same string. Set via
-the `tags` field in a `things new`/`things update` payload; `things list
---filter '{"tags": [...]}'` matches things carrying all of the listed tags.
+`tags` is a JSON array column on `things`. It holds freeform labels for grouping
+and filtering. Labels are normalized on write -- lowercased with whitespace
+collapsed to `-` -- so the same tag always reads back as the same string. Set it
+through the `tags` field in a `things new` or `things update` payload; `things
+list --filter '{"tags": [...]}'` matches things carrying all of the listed
+tags.
 
 ---
 

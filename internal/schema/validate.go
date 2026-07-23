@@ -437,9 +437,6 @@ func reservedPropertyMessage(leaf *jsonschema.ValidationError) (string, bool) {
 	if slices.Contains(db.ColumnKeys(), key) {
 		return fmt.Sprintf("%s is a column, not a property; supply it as a top-level field", key), true
 	}
-	if slices.Contains(db.ReservedPropertyKeys(), key) {
-		return fmt.Sprintf("%s is reserved; supply it as a top-level field", key), true
-	}
 	return "", false
 }
 

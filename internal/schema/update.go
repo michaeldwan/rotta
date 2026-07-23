@@ -124,7 +124,7 @@ func mergePropertiesForValidation(before, patch map[string]json.RawMessage) map[
 	}
 	out := make(map[string]json.RawMessage, len(before)+len(patch))
 	for k, v := range before {
-		if isReservedPropertyKey(k) {
+		if isColumnKey(k) {
 			continue
 		}
 		out[k] = append(json.RawMessage(nil), v...)
@@ -142,6 +142,6 @@ func mergePropertiesForValidation(before, patch map[string]json.RawMessage) map[
 	return out
 }
 
-func isReservedPropertyKey(key string) bool {
-	return slices.Contains(db.ReservedPropertyKeys(), key)
+func isColumnKey(key string) bool {
+	return slices.Contains(db.ColumnKeys(), key)
 }

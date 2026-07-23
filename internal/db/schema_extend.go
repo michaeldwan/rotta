@@ -33,8 +33,8 @@ const SubtypeValuePattern = `^$|\S`
 // ApplyCreateConstraints patches a reflected create-payload schema with the
 // property-level rules struct reflection and tags can't express on their own:
 // title's non-empty/control-character bound, priority's {-1,0,1} bound, the
-// properties-bag reserved-key rejection (formerly rejectColumnProperties,
-// now schema-only — see ReservedPropertyKeys), and the goals-array description
+// properties-bag column-key rejection (formerly rejectColumnProperties,
+// now schema-only — see ColumnKeys), and the goals-array description
 // (create-authoring text; ApplyUpdateConstraints overrides it with the
 // merge-by-id text).
 // Called from CreateParams.JSONSchemaExtend and, separately, from the apply
@@ -163,7 +163,7 @@ func constrainPropertiesBag(s *jsonschema.Schema, desc string) {
 	prop.Description = desc
 	prop.AdditionalProperties = jsonschema.TrueSchema
 	keys := orderedmap.New[string, *jsonschema.Schema]()
-	for _, k := range ReservedPropertyKeys() {
+	for _, k := range ColumnKeys() {
 		keys.Set(k, jsonschema.FalseSchema)
 	}
 	prop.Properties = keys
@@ -178,7 +178,7 @@ func constrainUpdatePropertiesBag(s *jsonschema.Schema) {
 	prop.Description = propertiesBagDescription + ` On update, a null value deletes that key.`
 	prop.AdditionalProperties = jsonschema.TrueSchema
 	keys := orderedmap.New[string, *jsonschema.Schema]()
-	for _, k := range ReservedPropertyKeys() {
+	for _, k := range ColumnKeys() {
 		keys.Set(k, &jsonschema.Schema{Type: "null"})
 	}
 	prop.Properties = keys

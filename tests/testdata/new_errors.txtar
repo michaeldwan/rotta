@@ -10,7 +10,7 @@ stdout '"tags":\["foo"\]'
 # pointing at the top-level field.
 ! things new --body '{"title":"x","properties":{"tags":["a"]}}'
 stdout 'properties.tags'
-stdout 'tags is reserved; supply it as a top-level field'
+stdout 'tags is a column, not a property; supply it as a top-level field'
 
 ! things new --body '{"title":"x","priorty":"high"}'
 stdout '"code":"validation"'
