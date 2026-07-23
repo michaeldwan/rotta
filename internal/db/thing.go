@@ -155,6 +155,10 @@ type UpdateParams struct {
 	// an empty array is a no-op. A pointer so absent (leave) stays distinct from
 	// `[]` (an explicit, if empty, merge) through decode and the schema re-marshal.
 	Goals *[]GoalDeclaration `json:"goals,omitempty"`
+	// Comments, when non-nil, is a remove-only merge payload reconciled against
+	// the thing's live comments (ReconcileComments). A nil slice leaves comments
+	// untouched; an empty array is a no-op.
+	Comments *[]CommentDeclaration `json:"comments,omitempty"`
 	// Priority is a pointer so callers can distinguish "leave unchanged" (nil)
 	// from "set" — a supplied value is validated to {-1,0,1} schema-first
 	// (constrainPriority in internal/db/schema_extend.go).
@@ -809,7 +813,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, ClosureOutcome, error) {
 	thingID := before.ID
 	var outcome ClosureOutcome
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Priority == nil && p.Tags == nil && p.Properties == nil && p.Goals == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Priority == nil && p.Tags == nil && p.Properties == nil && p.Goals == nil && p.Comments == nil {
 		return Thing{}, outcome, &EmptyUpdateError{}
 	}
 
@@ -835,8 +839,8 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 
 	actor := provenance.CurrentActor()
 	session := provenance.CurrentSession()
-	// One clock for the whole update: the thing row, any goal reconciliation, and
-	// the routed comments all stamp the same nowMs.
+	// The thing row and goal reconciliation share one clock. Comment removals
+	// stamp provenance in DeleteComment, their db-layer deletion entry point.
 	nowMs := time.Now().UnixMilli()
 	// IfStatus guard (see UpdateParams.IfStatus). Guarding on the status value
 	// here — not updated_at or data_version — gives disjoint-field semantics: a
@@ -879,6 +883,11 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	// transaction, so a later guard failure rolls the reconciliation back.
 	if p.Goals != nil {
 		if err := ReconcileGoals(conn, thingID, *p.Goals, nowMs, actor); err != nil {
+			return Thing{}, outcome, err
+		}
+	}
+	if p.Comments != nil {
+		if err := ReconcileComments(conn, thingID, *p.Comments); err != nil {
 			return Thing{}, outcome, err
 		}
 	}

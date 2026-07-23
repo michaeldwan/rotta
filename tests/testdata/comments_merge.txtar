@@ -1,0 +1,19 @@
+# Comments merge — CLI wiring only. ReconcileComments' ownership, duplicate,
+# provenance, and inherited-read behavior are pinned directly in internal/db.
+
+things-id T new --body '{"title":"thing"}'
+things-id ONE comment $T --body '{"body":"first stale note"}'
+things-id TWO comment $T --body '{"body":"second stale note"}'
+things-id THREE comment $T --body '{"body":"current note"}'
+
+# One update removes several comments from the same parent.
+things update $T --body '{"comments":[{"id":"'$ONE'","remove":true},{"id":"'$TWO'","remove":true}]}'
+things show $T --fields comments
+stdout 'current note'
+! stdout 'first stale note'
+! stdout 'second stale note'
+
+# An apply update op reaches the same nested mutation path.
+things apply --body '{"op":"update","id":"'$T'","comments":[{"id":"'$THREE'","remove":true}]}'
+things show $T --fields comments
+! stdout 'current note'

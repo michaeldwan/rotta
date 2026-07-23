@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/invopop/jsonschema"
 	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/id"
@@ -71,6 +72,31 @@ type CreateCommentParams struct {
 	ToStatus   Status `json:"-"`
 }
 
+// CommentDeclaration is one comment entry inside an update/apply payload. It
+// is merge-only: a matched live comment may only be removed for now. Comment
+// creation stays on things comment, and editing isn't supported yet.
+type CommentDeclaration struct {
+	// ID names the live comment homed on the thing to remove.
+	ID *string `json:"id,omitempty"`
+	// Remove must be true. Omission never deletes.
+	Remove bool `json:"remove,omitempty"`
+}
+
+// JSONSchemaExtend bounds a comment declaration to its remove-only merge
+// shape. Both fields are required; update/apply validate the named comment's
+// liveness and ownership at runtime.
+func (CommentDeclaration) JSONSchemaExtend(s *jsonschema.Schema) {
+	s.AdditionalProperties = jsonschema.FalseSchema
+	if p, ok := s.Properties.Get("id"); ok {
+		p.Description = "Merge-only (update/apply): names a live comment homed on this thing. Rejected on create — use things comment to create a comment."
+	}
+	if p, ok := s.Properties.Get("remove"); ok {
+		p.Const = true
+		p.Description = "Merge-only (update/apply): must be true to tombstone the matched comment. Creation and editing are not supported here."
+	}
+	s.Required = []string{"id", "remove"}
+}
+
 // CreateComment captures a comment — the one user-facing note primitive — as a
 // row in the standalone comments table. It homes on exactly one thing: zero
 // targets is rejected (a comment must have a home) and more than one is rejected
@@ -121,6 +147,79 @@ func CreateComment(conn *sqlite.Conn, p CreateCommentParams, targetIDs []string)
 		return Comment{}, fmt.Errorf("create comment: %w", err)
 	}
 	return c, nil
+}
+
+// DeleteComment soft-deletes one comment, retaining it for audit history while
+// removing it from all normal comment reads. It's a no-op if the comment is
+// already deleted or doesn't exist; ReconcileComments validates ownership and
+// liveness before it reaches this function.
+func DeleteComment(conn *sqlite.Conn, commentID string) error {
+	return deleteComment(conn, commentID, time.Now().UnixMilli(), provenance.CurrentActor())
+}
+
+func deleteComment(conn *sqlite.Conn, commentID string, nowMs int64, actor string) error {
+	if err := Exec(conn,
+		"UPDATE comments SET deleted_at = ?, updated_at = ?, updated_by = ? WHERE id = ? AND deleted_at IS NULL",
+		nowMs, nowMs, actor, commentID); err != nil {
+		return fmt.Errorf("delete comment %q: %w", commentID, err)
+	}
+	return nil
+}
+
+// ReconcileComments applies a remove-only comments merge payload to the live
+// comments homed on thingID. An empty payload is a no-op. Each entry must name
+// one live comment exactly once and set remove:true.
+func ReconcileComments(conn *sqlite.Conn, thingID string, decls []CommentDeclaration) error {
+	if len(decls) == 0 {
+		return nil
+	}
+
+	live, err := liveCommentIDs(conn, thingID)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for i, d := range decls {
+		if d.ID == nil {
+			return &ValidationError{Field: commentField(i, "id"), Message: "requires an id (remove a comment homed on this thing)"}
+		}
+		if !d.Remove {
+			return &ValidationError{Field: commentField(i, "remove"), Message: "must be true; comment entries only support removal"}
+		}
+
+		commentID := *d.ID
+		if seen[commentID] {
+			return &ValidationError{Field: commentField(i, "id"), Message: fmt.Sprintf("comment id %q named more than once in one payload", commentID)}
+		}
+		seen[commentID] = true
+		if !live[commentID] {
+			return &ValidationError{Field: commentField(i, "id"), Message: fmt.Sprintf("unknown comment id %q on this thing", commentID)}
+		}
+		if err := DeleteComment(conn, commentID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func commentField(i int, name string) string {
+	return fmt.Sprintf("comments.%d.%s", i, name)
+}
+
+func liveCommentIDs(conn *sqlite.Conn, thingID string) (map[string]bool, error) {
+	ids := map[string]bool{}
+	err := Query(conn,
+		"SELECT id FROM comments WHERE thing_id = ? AND deleted_at IS NULL",
+		func(stmt *sqlite.Stmt) error {
+			ids[stmt.ColumnText(0)] = true
+			return nil
+		},
+		thingID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("live comment ids: %w", err)
+	}
+	return ids, nil
 }
 
 // GetOwnComments returns the comments homed directly on thingID — the thing's

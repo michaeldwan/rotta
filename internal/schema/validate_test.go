@@ -82,6 +82,55 @@ func TestValidateRawPreservesExplicitNullIntent(t *testing.T) {
 	assert.Equal(t, "type", ve.Field)
 }
 
+func TestValidateRawCommentDeclarationIsRemoveOnly(t *testing.T) {
+	valid := []struct {
+		name string
+		cmd  string
+		raw  string
+	}{
+		{
+			name: "update",
+			cmd:  "update",
+			raw:  `{"comments":[{"id":"comment","remove":true}]}`,
+		},
+		{
+			name: "apply update",
+			cmd:  "apply",
+			raw:  `{"op":"update","id":"thing","comments":[{"id":"comment","remove":true}]}`,
+		},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name+" accepts remove true", func(t *testing.T) {
+			require.NoError(t, schema.ValidateRaw(tc.cmd, []byte(tc.raw)))
+		})
+	}
+
+	invalid := []struct {
+		name string
+		raw  string
+	}{
+		{name: "empty declaration", raw: `{}`},
+		{name: "id only", raw: `{"id":"comment"}`},
+		{name: "remove false", raw: `{"id":"comment","remove":false}`},
+	}
+	for _, tc := range valid {
+		for _, declaration := range invalid {
+			t.Run(tc.name+" rejects "+declaration.name, func(t *testing.T) {
+				raw := `{"comments":[` + declaration.raw + `]}`
+				if tc.cmd == "apply" {
+					raw = `{"op":"update","id":"thing",` + raw[1:]
+				}
+
+				err := schema.ValidateRaw(tc.cmd, []byte(raw))
+				require.Error(t, err)
+				var ve *thingserr.ValidationError
+				require.ErrorAs(t, err, &ve)
+				assert.Equal(t, "validation", ve.ErrorCode())
+			})
+		}
+	}
+}
+
 func TestValidateRawUpdatePatchNullSemantics(t *testing.T) {
 	for _, field := range []string{"body", "subtype"} {
 		t.Run(field+" top-level null clear", func(t *testing.T) {

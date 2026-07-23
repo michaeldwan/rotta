@@ -60,6 +60,7 @@ func ApplyUpdateConstraints(s *jsonschema.Schema) {
 	ApplyCreateConstraints(s)
 	constrainUpdatePropertiesBag(s)
 	constrainGoals(s, goalsUpdateDescription)
+	constrainComments(s, commentsUpdateDescription)
 	allowNullClears(s, "body", "subtype")
 }
 
@@ -78,6 +79,8 @@ const goalsCreateDescription = `Goals declared on this thing (outcome fused to v
 // deletes. A bare {id} with no other field is an error.
 const goalsUpdateDescription = `Merge payload reconciled into the thing's live goals: {id, outcome?/verification?/position?} edits that goal in place (a real prose edit reopens it for re-review); no id appends a fresh declared goal; {id, remove:true} tombstones it; {id, stamp:{verdict, note?}} records a verdict, applied after any edit in the same entry so it binds the edit. Goals the payload doesn't name are untouched — omission never deletes. A bare {id} with no other field is an error.`
 
+const commentsUpdateDescription = `Remove-only merge payload reconciled into the thing's live comments: each {id, remove:true} tombstones one comment homed on this thing. Comments the payload doesn't name are untouched — omission never deletes. Create comments with things comment; editing isn't supported here.`
+
 // constrainGoals documents the reflected "goals" array property with desc.
 // invopop reflects the []GoalDeclaration/*[]GoalDeclaration field itself with
 // no description (Go doc comments aren't reflected); create and update need
@@ -85,6 +88,14 @@ const goalsUpdateDescription = `Merge payload reconciled into the thing's live g
 // and "merge" on the other.
 func constrainGoals(s *jsonschema.Schema, desc string) {
 	prop, ok := s.Properties.Get("goals")
+	if !ok {
+		return
+	}
+	prop.Description = desc
+}
+
+func constrainComments(s *jsonschema.Schema, desc string) {
+	prop, ok := s.Properties.Get("comments")
 	if !ok {
 		return
 	}

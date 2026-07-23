@@ -94,10 +94,14 @@ determines it.
   (sequencing), supersedes (true replacement), duplicate_of, relates_to
   (tangential, no context inheritance).
 
-  A comment ('things comment <id>') is an append-only note attributed to an
+  A comment ('things comment <id>') is created append-only, attributed to an
   actor, homed on exactly one thing — an utterance ABOUT a thing, not part of
   what the thing IS ('show': comments[] on the thing itself, inherited_context
-  from an ancestor). A noticing splits two ways — say which before filing:
+  from an ancestor). Create it with `things comment`; remove it irreversibly
+  through its thing: `things update <thing> --body
+  '{"comments":[{"id":"<comment-id>","remove":true}]}'`. The array removes
+  several comments on one thing; use several `apply` update ops across things.
+  A noticing splits two ways — say which before filing:
   Artifact ("the sink is in the wrong place") → work of type observation (a
   goalless 'new' defaults to it); process ("I wasted four turns before
   realizing the sink moved") → comment.
@@ -162,7 +166,8 @@ Querying: `list --filter` defaults to {status: open}; `things schema list`
 
 Other rules:
   - update: title/body/status replace (omit to leave), properties merge (null
-    deletes a key), goals merge by id (see THE MODEL above).
+    deletes a key), goals merge by id, and comments merge as remove-only entries
+    (see THE MODEL above).
   - 'message' is required to close (done/canceled), a payload field on
     new/update only; --message is a bulk-line fallback (per-line wins, both
     errors). link/unlink carry no message; apply takes no invocation-level

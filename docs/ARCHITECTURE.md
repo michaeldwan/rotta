@@ -396,8 +396,13 @@ A comment is a note (context or a stated decision) and a standalone row — *not
 `things` row. It has exactly one home (`thing_id`, `REFERENCES things(id) ON
 DELETE CASCADE`): a dangling home is unrepresentable, and deleting a thing takes
 its comments with it. Because no edge carries a comment, the double-surface and
-edge-leak bugs of the old polymorphic model are structurally impossible. Captured
-via `things comment`; `deleted_at` is the retraction tombstone.
+edge-leak bugs of the old polymorphic model are structurally impossible. Create a
+comment with `things comment`. Remove one through its owning thing with
+`things update <thing> --body '{"comments":[{"id":"<comment-id>","remove":true}]}'`.
+`comments` is a remove-only nested merge array on `update` and `apply`'s `update`
+op: each entry names one live comment homed on that thing, omission leaves other
+comments alone, and removal is irreversible. The array removes several comments
+on one thing; several `apply` update ops cover several things.
 
 Comments also carry status-transition narration. When an `update` changes status,
 the close `message` (and any narration) lands as a comment tagged with the
@@ -570,7 +575,8 @@ either way.
 `claim` and `release` write and clear the claim lease described in the identity
 model above. `backup` is documented in the `things prime operating` topic. There is
 no standalone `stamp` command — a verdict is a nested field in the `goals` payload
-on `update`/`apply` (see `stamps` above).
+on `update`/`apply`; likewise, comment removal is a remove-only nested `comments`
+array on `update`/`apply`, not a standalone command.
 
 ---
 

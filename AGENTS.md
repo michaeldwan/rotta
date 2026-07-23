@@ -49,7 +49,7 @@ The two stores split by job when you work this repo's own backlog. A worker read
 ## Architecture notes
 
 - DB connection is acquired once at the CLI boundary (`main.go`), passed down to all functions. Functions accept `*sqlite.Conn`, not the pool.
-- The CLI interface contract — the `--body` payload sources, JSONL, the goals-merge and `list --filter` semantics, prefix resolution — lives in `docs/ARCHITECTURE.md` (CLI contract), not here.
+- The CLI interface contract — the `--body` payload sources, JSONL, the goals/comments merge semantics, `list --filter`, and prefix resolution — lives in `docs/ARCHITECTURE.md` (CLI contract), not here.
 
 ## Changing the tool
 
