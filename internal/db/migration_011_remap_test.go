@@ -108,7 +108,7 @@ func TestMigration011RemapsIDsNoOrphans(t *testing.T) {
 	assert.Equal(t, int64(1), scanInt(t, conn2,
 		`SELECT count(*) FROM edges WHERE source_id = ? AND target_id = ? AND type = 'child_of'`,
 		id.Remap(child), id.Remap(parent)), "child_of edge remapped to new ids")
-	assert.Equal(t, id.Remap(parent), scanText(t, conn2, `SELECT thing_id FROM properties WHERE key = 'area'`))
+	assert.Equal(t, id.Remap(parent), scanText(t, conn2, `SELECT thing_id FROM tags WHERE tag = 'sync'`))
 	assert.Equal(t, id.Remap(parent), scanText(t, conn2, `SELECT thing_id FROM comments WHERE body = 'a comment'`))
 }
 

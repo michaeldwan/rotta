@@ -100,14 +100,6 @@ func createScoped(t *testing.T, database *db.DB, title, scope string) db.Thing {
 	return thing
 }
 
-func declareFacet(t *testing.T, database *db.DB, key string) {
-	t.Helper()
-	conn, err := database.Conn(context.Background())
-	require.NoError(t, err)
-	defer database.Put(conn)
-	require.NoError(t, db.DeclareFacet(conn, db.Facet{Key: key}))
-}
-
 // getForest drives the forest endpoint with an optional scope and returns the
 // decoded roots.
 func getForest(t *testing.T, srv *Server, query string) []*view.ForestNode {
@@ -524,24 +516,6 @@ func TestMetaServesScopeValues(t *testing.T) {
 	// The scope selector is populated from this list — the distinct typed scope
 	// ids across live things, sorted, shown raw (kind prefix visible).
 	assert.Equal(t, []string{"project:alpha", "project:beta"}, body.Scopes)
-}
-
-func TestMetaServesDeclaredFacetKeys(t *testing.T) {
-	srv, database := newTestServer(t)
-	// Declare out of order so the assert pins db.ListFacets' ORDER BY key. The
-	// seeded "area" facet proves /api/meta reads the facets table, not just keys
-	// declared in this test.
-	declareFacet(t, database, "milestone")
-	declareFacet(t, database, "component")
-
-	rec := httptest.NewRecorder()
-	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/meta", nil))
-	require.Equal(t, http.StatusOK, rec.Code)
-	var body struct {
-		Facets []string `json:"facets"`
-	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	assert.Equal(t, []string{"area", "component", "milestone"}, body.Facets)
 }
 
 func TestForestScopeFilter(t *testing.T) {

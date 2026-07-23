@@ -59,11 +59,6 @@ func seed034(t *testing.T) *sqlite.Conn {
 		('t034keep', 'created_by', '"md"',     2000),  -- tombstoned property on a LIVE thing: only the direct sweep reaches it
 		('t034tomb', 'area',       '"gone"',   NULL)`)
 
-	// facets needs no seeding: 001_init seeds the spine facets, and by 034 both
-	// priority (008) and scope (014) are tombstoned while area is still live —
-	// real rows on both sides of the sweep. facets has no foreign key to things,
-	// so only 034's own direct DELETE reaches those tombstones.
-
 	// A stamp on the tombstoned goal g034tomb. It is unreachable once purged:
 	// goals_current filters WHERE g.deleted_at IS NULL, so the goal can never be
 	// revived or re-stamped. The migration's own DELETE FROM goals hard-deletes
@@ -87,10 +82,10 @@ func seed034(t *testing.T) *sqlite.Conn {
 // TestMigration034PurgesTombstones asserts no tombstoned row survives among the
 // seeded t034/c034/g034 rows in any of the six tables this migration sweeps,
 // and that the rows homed on a purged thing go with it via the foreign-key
-// cascade rather than being left dangling. Scoped to the seeded rows (and,
-// for facets, the two keys migration history actually tombstones) rather than
-// the whole table: a later migration inserting or tombstoning an unrelated row
-// must not make this claim about rows this fixture never touched.
+// cascade rather than being left dangling. Scoped to the seeded rows rather
+// than the whole table: a later migration inserting or tombstoning an
+// unrelated row must not make this claim about rows this fixture never
+// touched.
 func TestMigration034PurgesTombstones(t *testing.T) {
 	conn := seed034(t)
 
@@ -104,11 +99,6 @@ func TestMigration034PurgesTombstones(t *testing.T) {
 		"no seeded g034 goal carries a tombstone after the purge")
 	assert.Zero(t, scanInt(t, conn, "SELECT count(*) FROM properties WHERE thing_id LIKE 't034%' AND deleted_at IS NOT NULL"),
 		"no seeded t034 property carries a tombstone after the purge")
-	assert.Zero(t, scanInt(t, conn, "SELECT count(*) FROM facets WHERE key IN ('priority', 'scope') AND deleted_at IS NOT NULL"),
-		"the priority/scope facets migration history tombstones are purged")
-
-	assert.Equal(t, int64(1), scanInt(t, conn, "SELECT count(*) FROM facets WHERE key = 'area'"),
-		"the live facet survives")
 
 	assert.Zero(t, scanInt(t, conn, "SELECT count(*) FROM stamps WHERE id = 's034tomb'"),
 		"a stamp on a purged goal is gone with it via the goals -> stamps cascade")
@@ -149,13 +139,12 @@ func TestMigration034LeavesLiveWorkAlone(t *testing.T) {
 		"a live comment on live work survives")
 	assert.Equal(t, int64(1), scanInt(t, conn, "SELECT count(*) FROM goals WHERE id = 'g034keep'"),
 		"a live goal on live work survives")
-	// t034keep carries one live property and one tombstoned one. Only the live one
-	// may survive: the sweep is per-row, not per-thing.
-	assert.Equal(t, int64(1), scanInt(t, conn, "SELECT count(*) FROM properties WHERE thing_id = 't034keep'"),
-		"a live property on live work survives")
+	// The live area classification has moved into first-class tags. The unrelated
+	// tombstoned property was purged by 034 and must not be revived.
+	assert.Zero(t, scanInt(t, conn, "SELECT count(*) FROM properties WHERE thing_id = 't034keep'"))
 	assert.Equal(t, int64(1), scanInt(t, conn,
-		"SELECT count(*) FROM properties WHERE thing_id = 't034keep' AND key = 'area'"),
-		"the surviving property is the live one, not the tombstoned created_by")
+		"SELECT count(*) FROM tags WHERE thing_id = 't034keep' AND tag = 'status' AND deleted_at IS NULL"),
+		"the live area classification migrated to a tag")
 }
 
 // TestMigration034PreservesRelinkRevive pins the scope line the leaf drew: this

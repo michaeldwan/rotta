@@ -141,7 +141,6 @@ func initCommands() {
 			applyCmd(),
 			treeCmd(),
 			readyCmd(),
-			facetsCmd(),
 		}
 		commandsCache.byName = make(map[string]Command, len(commandsCache.list))
 		for _, c := range commandsCache.list {
@@ -652,33 +651,6 @@ func readyCmd() Command {
 		map[string]any{"unblocks": map[string]any{"type": "integer"}},
 	)
 	return Command{Name: "ready", Description: "List things eligible to be picked up right now.", Output: out}
-}
-
-func facetsCmd() Command {
-	listRow := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{
-			"key":            strSchema(),
-			"multi_value":    boolSchema(),
-			"declared_count": map[string]any{"type": "integer"},
-		},
-	}
-	bucket := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{
-			"value": map[string]any{},
-			"count": map[string]any{"type": "integer"},
-		},
-	}
-	out := map[string]any{
-		"$schema":     Dialect,
-		"$id":         "https://things.dev/schema/facets/output.json",
-		"description": "No-arg: one declared-facet row per line. With a key: one value-distribution bucket per line.",
-		"oneOf":       []any{listRow, bucket},
-	}
-	return Command{Name: "facets", Description: "Show declared facets, or the value distribution for one.", Output: out}
 }
 
 func withExtra(base, extra map[string]any) map[string]any {

@@ -8,10 +8,14 @@ stdout '"code":"empty_update"'
 ! things update nonexistent --body '{"title":"x"}'
 stdout '"code":"not_found"'
 
-# Unknown top-level key: code=validation from raw schema validation.
-! things update $A --body '{"tags":["foo"]}'
-stdout '"code":"validation"'
-stdout 'additional properties.*tags'
+# Tags replace the local tag set.
+things update $A --fields all --body '{"tags":["foo"]}'
+stdout '"tags":\["foo"\]'
+
+# tags is reserved as a property key on update too, pointing at the top-level field.
+! things update $A --body '{"properties":{"tags":["a"]}}'
+stdout 'properties.tags'
+stdout 'tags is reserved; supply it as a top-level field'
 
 # --- Positional id vs payload id reconciliation ---
 

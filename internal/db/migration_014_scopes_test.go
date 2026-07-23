@@ -16,7 +16,7 @@ import (
 // order: leading '/' -> path:, else contains '/' -> git:, else project:
 // ('unknown' falls in the project: branch). Multi-element arrays map
 // element-wise, preserving order. After migration no live scope property rows
-// survive and the scope facet is tombstoned.
+// survive.
 //
 // It stops at 014's own boundary (through 014, not to HEAD) because 014's
 // output is a tombstone and 034 hard-deletes tombstones. Migrating all the way
@@ -69,11 +69,4 @@ func TestMigration014BackfillsTypedScopes(t *testing.T) {
 
 	// No live scope property rows survive the migration.
 	assert.Equal(t, 0, int(scanInt(t, c, `SELECT COUNT(*) FROM properties WHERE key = 'scope' AND deleted_at IS NULL`)), "scope property rows dropped")
-
-	// The scope facet is tombstoned with the migration's fixed constants. Its
-	// deleted_at and updated_at of 1 are later than the 001 seed's updated_at=0.
-	assert.Equal(t, 0, int(scanInt(t, c, `SELECT COUNT(*) FROM facets WHERE key = 'scope' AND deleted_at IS NULL`)), "scope facet tombstoned")
-	assert.Equal(t, int64(1), scanInt(t, c, `SELECT deleted_at FROM facets WHERE key = 'scope'`), "fixed deleted_at=1 follows the seed's updated_at=0")
-	assert.Equal(t, int64(1), scanInt(t, c, `SELECT updated_at FROM facets WHERE key = 'scope'`))
-	assert.Equal(t, "migration", scanText(t, c, `SELECT deleted_by FROM facets WHERE key = 'scope'`))
 }

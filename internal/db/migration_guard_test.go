@@ -153,9 +153,8 @@ func TestMigration007BackfillsPriority(t *testing.T) {
 
 // TestMigration008DropsPriorityProperty proves the contract step clears the
 // property bag of priority: it builds the DB at every migration before 008,
-// seeds priority property rows and confirms the seeded priority facet is live,
-// applies 008, then asserts no priority property rows remain and the facet is
-// tombstoned (the column is now priority's only home).
+// seeds priority property rows, applies 008, then asserts no priority
+// property rows remain (the column is now priority's only home).
 func TestMigration008DropsPriorityProperty(t *testing.T) {
 	migs := loadMigrationFiles(t)
 	var idx int
@@ -192,7 +191,6 @@ func TestMigration008DropsPriorityProperty(t *testing.T) {
 		return n
 	}
 	require.Equal(t, int64(1), count(conn, "SELECT count(*) FROM properties WHERE key = 'priority'"), "priority property seeded")
-	require.Equal(t, int64(1), count(conn, "SELECT count(*) FROM facets WHERE key = 'priority' AND deleted_at IS NULL"), "priority facet live before 008")
 	pool.Put(conn)
 	require.NoError(t, pool.Close())
 
@@ -204,6 +202,5 @@ func TestMigration008DropsPriorityProperty(t *testing.T) {
 	defer d.Put(conn2)
 
 	assert.Zero(t, count(conn2, "SELECT count(*) FROM properties WHERE key = 'priority'"), "no priority property rows remain")
-	assert.Equal(t, int64(1), count(conn2, "SELECT count(*) FROM properties WHERE key = 'area'"), "unrelated property rows untouched")
-	assert.Zero(t, count(conn2, "SELECT count(*) FROM facets WHERE key = 'priority' AND deleted_at IS NULL"), "priority facet retired")
+	assert.Equal(t, int64(1), count(conn2, "SELECT count(*) FROM tags WHERE tag = 'sync' AND deleted_at IS NULL"), "area classification migrated to tags")
 }

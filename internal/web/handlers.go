@@ -325,9 +325,8 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 // is the derived-value vocabulary (db.Frontiers) the status filter matches on —
 // the same set forest.ts's statusInSet compares against, so the chips and the
 // matcher share one writer — terminal is the subset whose write requires a
-// message (db.TerminalStatuses), scopes is the set of project values the scope
-// selector offers (db.DistinctScopes), and facets is the declared property-facet
-// boundary the dashboard can render controls for (db.ListFacets).
+// message (db.TerminalStatuses), and scopes is the set of project values the
+// scope selector offers (db.DistinctScopes).
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.database.Conn(r.Context())
 	if err != nil {
@@ -341,22 +340,12 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	facets, err := db.ListFacets(conn)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	facetKeys := make([]string, 0, len(facets))
-	for _, f := range facets {
-		facetKeys = append(facetKeys, f.Key)
-	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"statuses":  db.ValidStatuses(),
 		"frontiers": db.Frontiers(),
 		"terminal":  db.TerminalStatuses(),
 		"scopes":    scopes,
-		"facets":    facetKeys,
 	})
 }
 

@@ -63,7 +63,6 @@ type EntityKind string
 const (
 	KindThing EntityKind = "thing"
 	KindEdge  EntityKind = "edge"
-	KindFacet EntityKind = "facet"
 	KindGoal  EntityKind = "goal"
 )
 

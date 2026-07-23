@@ -79,7 +79,7 @@ func validateSubtype(subtype string) error {
 		}
 	}
 	// Single-line label like title: reject control characters before they reach
-	// a rendered facet value.
+	// a rendered value.
 	return rejectControlChars("subtype", subtype)
 }
 
@@ -119,7 +119,7 @@ func normalizeScopes(scopes []string) ([]string, error) {
 // for the write path now (internal/schema.Validate, run by the applier before a
 // create/update reaches this package) — this function stays as the schema's key
 // source (constrainPropertiesBag in internal/db/schema_extend.go).
-func ReservedPropertyKeys() []string { return ColumnKeys() }
+func ReservedPropertyKeys() []string { return append(ColumnKeys(), "tags") }
 
 // OxfordOr joins items with commas and a trailing "or", e.g. "a, b, or c".
 func OxfordOr(items []string) string {

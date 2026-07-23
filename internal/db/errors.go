@@ -10,7 +10,6 @@ type EntityKind = thingserr.EntityKind
 const (
 	KindThing = thingserr.KindThing
 	KindEdge  = thingserr.KindEdge
-	KindFacet = thingserr.KindFacet
 	KindGoal  = thingserr.KindGoal
 )
 

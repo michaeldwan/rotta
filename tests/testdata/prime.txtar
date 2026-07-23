@@ -6,7 +6,6 @@ things prime
 stdout 'Commands \('
 stdout 'things new'
 stdout 'things ready'
-stdout 'things facets'
 stdout 'things apply'
 stdout 'one transaction, \$ref handles'
 stdout 'Current context:'
@@ -57,15 +56,14 @@ stdout 'Handoff is a pointer'
 stdout 'frontier'
 stdout 'blocked'
 
-# Facets distribution + unset bucket; schema command surfaced.
-stdout 'things facets'
-stdout 'unset bucket'
+# Tags and schema command are documented.
+stdout 'top-level set of normalized labels'
 stdout 'things schema'
 
 # Uniform --fields contract: named-set grammar, applies to every command
-# except the fixed-shape facets/schema.
+# except the fixed-shape claim/release/schema commands.
 stdout '`all`/`slim`'
-stdout 'not\nclaim/release/facets/schema'
+stdout 'not\nclaim/release/schema'
 
 # Procedure topic index line; prime.Topics/embedded-files invariant is
 # enforced in prime_test.go.

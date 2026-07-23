@@ -51,7 +51,7 @@ stdout '"title":"nested"'
   "title": "nested",
   "body": "some details",
   "properties": {
-    "area": "sync",
-    "tags": ["a", "b"]
-  }
+    "area": "sync"
+  },
+  "tags": ["a", "b"]
 }

@@ -57,42 +57,21 @@ export interface FlattenOptions {
   // empty set is no constraint.
   status: string[];
   subtype: string[];
-  // facets are the generic declared-facet lenses (the URL's ?f.<key>=): a row
-  // matches when one of its property values for the key is in the selected set.
-  // An empty selection is no constraint. All lenses AND together, the way the URL
-  // stacks.
-  facets: Record<string, string[]>;
+  // tags is the tag lens (the URL's repeated ?tag=): a row matches when any of
+  // its own tags (thing.tags) is in the selected set. An empty selection is no
+  // constraint. All lenses AND together, the way the URL stacks.
+  tags: string[];
 }
 
 // rowMatches reports whether a node's own fields satisfy every active lens —
-// search hit, status facet, subtype facet, declared facets. A node passing this
-// (or having a descendant that does) stays visible; see buildVisibleMap.
+// search hit, status, subtype, tags. A node passing this (or having a
+// descendant that does) stays visible; see buildVisibleMap.
 function rowMatches(thing: Thing, opts: FlattenOptions): boolean {
   if (opts.searchIds !== null && !opts.searchIds.has(thing.id)) return false;
   if (opts.status.length > 0 && !statusInSet(thing, opts.status)) return false;
   if (opts.subtype.length > 0 && !(thing.subtype != null && opts.subtype.includes(thing.subtype))) return false;
-  for (const key in opts.facets) {
-    const values = opts.facets[key];
-    if (values.length > 0 && !facetMatch(thing, key, values)) return false;
-  }
+  if (opts.tags.length > 0 && !opts.tags.some((tag) => thing.tags?.includes(tag))) return false;
   return true;
-}
-
-// facetMatch reports whether any of a thing's property values for key is in the
-// selected set. propValues reads both single-value (a string) and multi-value (a
-// string array, e.g. tags) facets from the bag, so either kind filters.
-function facetMatch(thing: Thing, key: string, values: string[]): boolean {
-  return propValues(thing, key).some((v) => values.includes(v));
-}
-
-// propValues reads a facet's value(s) from the bag as a list of strings: a
-// single string value yields one, a JSON array yields its string members, and
-// any other shape (null, number, object) yields none.
-function propValues(thing: Thing, key: string): string[] {
-  const v = rawProp(thing, key);
-  if (typeof v === "string") return [v];
-  if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string");
-  return [];
 }
 
 // statusInSet matches a row against the status facet by its frontier — the
@@ -101,21 +80,6 @@ function propValues(thing: Thing, key: string): string[] {
 // still reaches a goalless open row with no special-casing.
 function statusInSet(thing: Thing, wanted: string[]): boolean {
   return wanted.includes(effective(thing));
-}
-
-// rawProp reads a property's JSON value from the bag. Properties are JSON values
-// (Go's map[string]json.RawMessage), so a value comes through already parsed:
-// a string as a JS string, a number as a JS number.
-function rawProp(thing: Thing, key: string): unknown {
-  const props = thing.properties as Record<string, unknown> | undefined;
-  return props?.[key];
-}
-
-// prop reads a string-valued property. Mirrors tree.go's propString, which is
-// used for the string facets (priority, area). A non-string value reads as "".
-export function prop(thing: Thing, key: string): string {
-  const v = rawProp(thing, key);
-  return typeof v === "string" ? v : "";
 }
 
 // effective returns the status word the row shows: frontier, falling
@@ -195,7 +159,7 @@ export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResu
     opts.searchIds !== null ||
     opts.status.length > 0 ||
     opts.subtype.length > 0 ||
-    Object.values(opts.facets).some((v) => v.length > 0);
+    opts.tags.length > 0;
   const visibleMap = hasLens ? buildVisibleMap(forest, opts) : null;
 
   // append emits node's row (and its descendants') and returns node's subtree
@@ -313,62 +277,22 @@ function walkForest(forest: Forest, visit: (thing: Thing) => void): void {
   for (const root of forest) walk(root);
 }
 
-// FacetVocab is one declared facet's client-derived vocabulary: the key and the
-// sorted distinct values present on the loaded forest.
-export interface FacetVocab {
-  key: string;
-  values: string[];
-}
-
-// normalizeFacetKeys turns the declared facet list from /api/meta into the set
-// both vocabulary derivation and URL-lens filtering use.
-function normalizeFacetKeys(keys: Iterable<string>): Set<string> {
-  const out = new Set<string>();
-  for (const key of keys) {
-    if (key !== "") out.add(key);
-  }
-  return out;
-}
-
-// pickDeclaredFacets keeps only selections for keys the server declared as
-// facets. parseLenses still accepts any f.<key> param so old/shared URLs parse,
-// but undeclared keys don't become invisible constraints on the tree.
-export function pickDeclaredFacets(facets: Record<string, string[]>, declaredKeys: Iterable<string>): Record<string, string[]> {
-  const declared = normalizeFacetKeys(declaredKeys);
-  const out: Record<string, string[]> = {};
-  for (const key of Object.keys(facets).sort()) {
-    if (declared.has(key)) out[key] = facets[key];
-  }
-  return out;
-}
-
-// deriveFacetVocab builds the facet-chip vocabulary from the loaded forest and
-// the server-declared facet keys. It collects distinct string values for those
-// keys only (single strings and string members of array-valued props — the same
-// shapes propValues filters on). Keys follow the declared facet set, and values
-// sort so chip rows are stable across reloads.
-export function deriveFacetVocab(forest: Forest, declaredKeys: Iterable<string>): FacetVocab[] {
-  const declared = normalizeFacetKeys(declaredKeys);
-  const byKey = new Map<string, Set<string>>();
-  walkForest(forest, (thing) => {
-    const props = thing.properties as Record<string, unknown> | undefined;
-    if (!props) return;
-    for (const key of declared) {
-      const values = propValues(thing, key);
-      if (values.length === 0) continue;
-      let set = byKey.get(key);
-      if (!set) byKey.set(key, (set = new Set()));
-      for (const v of values) set.add(v);
+// deriveTags builds the sorted tag-chip vocabulary from the loaded forest only.
+export function deriveTags(forest: Forest): string[] {
+  const tags = new Set<string>();
+  const walk = (nodes: Forest) => {
+    for (const node of nodes) {
+      for (const tag of node.thing.tags ?? []) tags.add(tag);
+      walk(node.children ?? []);
     }
-  });
-  return [...byKey.entries()]
-    .map(([key, set]) => ({ key, values: [...set].sort() }))
-    .sort((a, b) => a.key.localeCompare(b.key));
+  };
+  walk(forest);
+  return [...tags].sort();
 }
 
 // deriveSubtypes collects the distinct subtype values present on the loaded
 // forest (e.g. plan, issue, idea), sorted — the client-derived vocabulary for the
-// subtype chip group, consistent with deriveFacetVocab. Empty/absent subtypes are
+// subtype chip group, consistent with deriveTags. Empty/absent subtypes are
 // skipped so a bare row contributes no chip.
 export function deriveSubtypes(forest: Forest): string[] {
   const set = new Set<string>();

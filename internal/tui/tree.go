@@ -526,12 +526,12 @@ func (p *TreePanel) collapseOrAscend() {
 }
 
 // Column widths for the aligned tree row: FRESH · STATUS · TITLE · PRIORITY ·
-// AREA. TITLE flexes to fill the remaining width; the rest are fixed so the
+// TAGS. TITLE flexes to fill the remaining width; the rest are fixed so the
 // rails line up across rows.
 const (
 	freshColWidth    = 1
 	priorityColWidth = 2
-	areaColWidth     = 10
+	tagsColWidth     = 10
 	colGap           = "  "
 )
 
@@ -611,11 +611,9 @@ func (p TreePanel) renderRow(r treeRow) string {
 	status = sanitizeInline(status)
 	statusCol := padCol(p.styles.Status(status).Render(status), statusColWidth)
 
-	// PRIORITY / AREA right-rail facets. Priority is the column (every row has a
-	// value, so there is no unset state); area is a free-form property, so
-	// sanitize it before styling.
-	priorityCol := padCol(p.priorityFacet(r.thing.Priority), priorityColWidth)
-	areaCol := padCol(p.facet(sanitizeInline(propString(r.thing, "area")), nil), areaColWidth)
+	// PRIORITY / TAGS right-rail values.
+	priorityCol := padCol(p.priorityRail(r.thing.Priority), priorityColWidth)
+	tagsCol := padCol(p.railValue(sanitizeInline(strings.Join(r.thing.Tags, ", ")), nil), tagsColWidth)
 
 	// TITLE column flexes to the remaining width. Plans carry an N/M-done rollup.
 	title := indent + sanitizeInline(r.thing.Title)
@@ -628,11 +626,11 @@ func (p TreePanel) renderRow(r treeRow) string {
 	if r.hasChildren {
 		title += " " + p.styles.Dim.Render(progressRollup(r.doneDesc, r.totalDesc))
 	}
-	fixed := freshColWidth + statusColWidth + priorityColWidth + areaColWidth + 4*len(colGap)
+	fixed := freshColWidth + statusColWidth + priorityColWidth + tagsColWidth + 4*len(colGap)
 	titleWidth := max(p.width-fixed, 1)
 	titleCol := padCol(title, titleWidth)
 
-	row := freshCol + colGap + statusCol + colGap + titleCol + colGap + priorityCol + colGap + areaCol
+	row := freshCol + colGap + statusCol + colGap + titleCol + colGap + priorityCol + colGap + tagsCol
 	// On a narrow panel the fixed columns alone exceed p.width; clip to one
 	// physical line so the row never wraps, which would break the viewport's
 	// one-line-per-row invariant.
@@ -651,9 +649,9 @@ func padCol(content string, width int) string {
 	return lipgloss.NewStyle().Width(width).Render(truncated)
 }
 
-// facet renders a right-rail facet value, styling it via style(value) when a
-// styler is given, or dim "—" when the value is unset.
-func (p TreePanel) facet(value string, style func(string) lipgloss.Style) string {
+// railValue renders a right-rail column value, styling it via style(value) when
+// a styler is given, or dim "—" when the value is unset.
+func (p TreePanel) railValue(value string, style func(string) lipgloss.Style) string {
 	if value == "" {
 		return p.styles.Dim.Render("—")
 	}
@@ -663,10 +661,10 @@ func (p TreePanel) facet(value string, style func(string) lipgloss.Style) string
 	return value
 }
 
-// priorityFacet renders the priority right-rail facet as a signed-direction
+// priorityRail renders the priority right-rail column as a signed-direction
 // arrow, colored by sign. The column is NOT NULL DEFAULT 0, so every row has a
 // value and there is no unset placeholder. This is render-only.
-func (p TreePanel) priorityFacet(value int) string {
+func (p TreePanel) priorityRail(value int) string {
 	return p.styles.Priority(value).Render(priorityGlyph(value))
 }
 
@@ -723,16 +721,4 @@ func fuzzyMatch(query, title string) bool {
 		}
 	}
 	return qi == len(q)
-}
-
-func propString(t db.Thing, k string) string {
-	raw, ok := t.Properties[k]
-	if !ok {
-		return ""
-	}
-	s := string(raw)
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		return s[1 : len(s)-1]
-	}
-	return s
 }

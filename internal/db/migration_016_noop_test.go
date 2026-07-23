@@ -117,7 +117,6 @@ func seedMigration016Probe(t *testing.T, conn *sqlite.Conn) {
 	exec(`INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by) VALUES ('t016parent', 'area', '"db"', 1000, 'md', NULL, NULL)`)
 	exec(`INSERT INTO edges (source_id, target_id, type, created_at, created_by, updated_at, updated_by) VALUES ('t016child', 't016parent', 'child_of', 1000, 'md', 1000, 'md')`)
 	exec(`INSERT INTO comments (id, thing_id, body, created_at, created_by, session, updated_at, updated_by) VALUES ('c016', 't016parent', 'comment', 1000, 'md', 'sess', 1000, 'md')`)
-	exec(`UPDATE facets SET updated_at = 1000, updated_by = 'md' WHERE key = 'area'`)
 }
 
 func sqliteSchemaSignature(t *testing.T, conn *sqlite.Conn) []string {

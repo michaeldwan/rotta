@@ -456,7 +456,7 @@ func (p DetailPanel) renderHeadline(t db.Thing, _ int) string {
 }
 
 // renderState is the colored at-a-glance line: type, status + frontier, then
-// priority/area, then the plan progress rollup and goals checklist.
+// priority/tags, then the plan progress rollup and goals checklist.
 func (p DetailPanel) renderState(t db.Thing, now time.Time, loc *time.Location) string {
 	var b strings.Builder
 
@@ -478,8 +478,8 @@ func (p DetailPanel) renderState(t db.Thing, now time.Time, loc *time.Location) 
 		parts = append(parts, p.styles.Stale.Render("stale"))
 	}
 	parts = append(parts, "priority: "+p.styles.Priority(t.Priority).Render(priorityGlyph(t.Priority)))
-	if area := sanitizeInline(propString(t, "area")); area != "" {
-		parts = append(parts, "area: "+area)
+	if len(t.Tags) > 0 {
+		parts = append(parts, "tags: "+sanitizeInline(strings.Join(t.Tags, ", ")))
 	}
 	if p.data.hasChildren {
 		parts = append(parts, "progress: "+progressRollup(p.data.doneDesc, p.data.totalDesc))

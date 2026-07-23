@@ -14,22 +14,20 @@
 
 // Lenses is the query-param state: the full-text search (q, served by
 // /api/search), the done/canceled toggle (all), the status filter, the subtype
-// filter, and the generic facet filters (one entry per declared facet key, its
-// vocabulary from /api/meta). Empty values drop out of the URL entirely so a
+// filter, and the tag filter. Empty values drop out of the URL entirely so a
 // bare list route stays clean.
 export interface Lenses {
   query: string;
   showAll: boolean;
   status: string[];
   subtype: string[];
-  // facets maps a declared facet key (e.g. "area") to its selected values. Each
-  // rides the URL as a namespaced param (FACET_PREFIX + key) so an arbitrary
-  // facet key can't collide with q/all/status/subtype or any future reserved
-  // lens param.
-  facets: Record<string, string[]>;
+  // tags is the selected tag values, read from the comma-joined `tag` param (see
+  // Param.tag, same shape as status/subtype) and matched against a thing's own
+  // tags (thing.tags).
+  tags: string[];
 }
 
-export const emptyLenses: Lenses = { query: "", showAll: false, status: [], subtype: [], facets: {} };
+export const emptyLenses: Lenses = { query: "", showAll: false, status: [], subtype: [], tags: [] };
 
 // Param is the reserved lens query-param names. encode (lensQuery), decode
 // (parseLenses), and the incremental writers (App's setSearch patches) all key
@@ -39,21 +37,12 @@ export const Param = {
   all: "all",
   status: "status",
   subtype: "subtype",
+  tag: "tag",
 } as const;
 
 // ALL_ON is the truthy value of the done/canceled toggle's `all` param — a
 // presence flag, so any non-matching value (including absence) reads as off.
 const ALL_ON = "1";
-
-// FACET_PREFIX namespaces a declared facet's URL param. `?f.area=web` is the
-// area facet; the prefix keeps facet keys out of the reserved-param space.
-const FACET_PREFIX = "f.";
-
-// facetParam is the URL param name a facet key writes/reads through — the single
-// place the prefix is applied, so the chip writer and parseLenses agree.
-export function facetParam(key: string): string {
-  return FACET_PREFIX + key;
-}
 
 // SearchParams is the shape the client router's useSearchParams exposes: each
 // param is a string, a repeated-key string[], or absent.
@@ -64,18 +53,13 @@ export type SearchParams = Record<string, string | string[] | undefined>;
 // the keys and the `all` sentinel.
 export function parseLenses(search: SearchParams): Lenses {
   const q = search[Param.query];
-  const facets: Record<string, string[]> = {};
-  for (const [param, raw] of Object.entries(search)) {
-    if (!param.startsWith(FACET_PREFIX)) continue;
-    const values = parseList(raw);
-    if (values.length > 0) facets[param.slice(FACET_PREFIX.length)] = values;
-  }
+  const tags = parseList(search[Param.tag]);
   return {
     query: typeof q === "string" ? q : "",
     showAll: search[Param.all] === ALL_ON,
     status: parseList(search[Param.status]),
     subtype: parseList(search[Param.subtype]),
-    facets,
+    tags,
   };
 }
 
@@ -123,11 +107,7 @@ export function lensQuery(lenses: Lenses): string {
   if (lenses.showAll) sp.set(Param.all, ALL_ON);
   if (lenses.status.length > 0) sp.set(Param.status, lenses.status.join(","));
   if (lenses.subtype.length > 0) sp.set(Param.subtype, lenses.subtype.join(","));
-  // Sorted so the serialization is deterministic (the round-trip tests pin it).
-  for (const key of Object.keys(lenses.facets).sort()) {
-    const values = lenses.facets[key];
-    if (values.length > 0) sp.set(facetParam(key), values.join(","));
-  }
+  if (lenses.tags.length > 0) sp.set(Param.tag, lenses.tags.join(","));
   const s = sp.toString();
   return s ? `?${s}` : "";
 }

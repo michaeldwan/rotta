@@ -148,6 +148,7 @@
             "scopes": false,
             "status": false,
             "subtype": false,
+            "tags": false,
             "title": false,
             "type": false,
             "updated_at": false,
@@ -185,6 +186,12 @@
             }
           ],
           "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "title": {
           "minLength": 1,
@@ -347,6 +354,9 @@
             "subtype": {
               "type": "null"
             },
+            "tags": {
+              "type": "null"
+            },
             "title": {
               "type": "null"
             },
@@ -390,6 +400,12 @@
               "type": "null"
             }
           ]
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "title": {
           "minLength": 1,

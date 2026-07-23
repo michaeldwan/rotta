@@ -6,14 +6,13 @@ import {
   flattenForest,
   ancestorIds,
   idPrefixMatches,
-  deriveFacetVocab,
+  deriveTags,
   deriveSubtypes,
   nextCursorIndex,
-  pickDeclaredFacets,
   type TreeRow,
 } from "./forest";
 import type { FlattenResult } from "./forest";
-import { scopePath, thingPath, canonicalThingPath, lensQuery, parseLenses, allParam, facetParam, Param, type Lenses } from "./route";
+import { scopePath, thingPath, canonicalThingPath, lensQuery, parseLenses, allParam, Param, type Lenses } from "./route";
 import { Tree } from "./components/Tree";
 import { Detail } from "./components/Detail";
 import { HelpOverlay } from "./components/HelpOverlay";
@@ -34,11 +33,11 @@ const REDRAW_MS = 30_000;
 const EMPTY_SET: ReadonlySet<string> = new Set<string>();
 
 // App wires the URL grammar to the shell. State lives in the URL: the scope and
-// the focused thing are the path; the lenses (search + facets) are query params
-// (see route.ts). Shell is the Router root layout so it stays mounted across
-// every route — selecting a thing or toggling a lens never tears down the poll
-// loop or the loaded forest. /thing/<id> is the canonical entry: it resolves the
-// thing's scope server-side and redirects into the two-pane URL.
+// the focused thing are the path; the lenses (search, status, subtype, tags)
+// are query params (see route.ts). Shell is the Router root layout so it stays
+// mounted across every route — selecting a thing or toggling a lens never tears
+// down the poll loop or the loaded forest. /thing/<id> is the canonical entry:
+// it resolves the thing's scope server-side and redirects into the two-pane URL.
 export function App() {
   // A single root ErrorBoundary is the structural backstop: reading an errored
   // Solid resource re-throws, and without a boundary the whole shell tears down
@@ -181,8 +180,6 @@ function Shell(props: RouteSectionProps) {
   // The last applied watermark, exposed reactively so the detail pane refetches
   // the selected thing when the data changes (not only when the selection moves).
   const [dataVersion, setDataVersion] = createSignal(0);
-  const declaredFacetKeys = createMemo<string[]>(() => metaData()?.facets ?? []);
-  const activeFacets = createMemo(() => pickDeclaredFacets(lenses().facets, declaredFacetKeys()));
 
   const flat = createMemo<FlattenResult>(() =>
     flattenForest(currentForest(), {
@@ -191,16 +188,16 @@ function Shell(props: RouteSectionProps) {
       searchIds: searchIds(),
       status: lenses().status,
       subtype: lenses().subtype,
-      facets: activeFacets(),
+      tags: lenses().tags,
     }),
   );
   const rows = createMemo<TreeRow[]>(() => flat().rows);
   // firstMatchId is the first lens-matched row's id (search/facet hit), threaded
   // to the tree so it scrolls that hit into view when a new search resolves.
   const firstMatchId = createMemo<string | undefined>(() => rows().find((r) => r.isMatch)?.thing.id);
-  // Client-derived chip vocabularies: declared facet keys come from /api/meta,
-  // while distinct facet values and subtypes come from the loaded forest.
-  const facetVocab = createMemo(() => deriveFacetVocab(currentForest(), declaredFacetKeys()));
+  // Client-derived chip vocabularies: the distinct tags and subtypes in play
+  // come from the loaded forest, not a server-declared vocabulary.
+  const tags = createMemo(() => deriveTags(currentForest()));
   const subtypeVocab = createMemo(() => deriveSubtypes(currentForest()));
 
   // selectedRow is the focused thing's visible tree row, looked up by the URL's
@@ -425,8 +422,8 @@ function Shell(props: RouteSectionProps) {
     setSearch({ [Param.all]: allParam(value) }, { replace: true });
   }
 
-  // toggleList flips one value in a comma-joined multi-value lens param (status
-  // or a facet's f.<key>), dropping the param entirely when it empties so a bare
+  // toggleList flips one value in a comma-joined multi-value lens param (status,
+  // subtype, or tag), dropping the param entirely when it empties so a bare
   // list route stays clean. replace so chip flipping doesn't stack history, the
   // way the find box and the done/canceled toggle don't.
   function toggleList(param: string, current: string[], value: string) {
@@ -439,8 +436,8 @@ function Shell(props: RouteSectionProps) {
   function toggleSubtype(value: string) {
     toggleList(Param.subtype, lenses().subtype, value);
   }
-  function toggleFacet(key: string, value: string) {
-    toggleList(facetParam(key), lenses().facets[key] ?? [], value);
+  function toggleTag(value: string) {
+    toggleList(Param.tag, lenses().tags, value);
   }
 
   // jumpById routes through the canonical /thing/<id> entry, which resolves the
@@ -609,19 +606,7 @@ function Shell(props: RouteSectionProps) {
         {/* subtype is a locked-vocab lens like status; its chip vocabulary is
             derived client-side from the distinct subtypes on the loaded forest. */}
         <ChipGroup label="subtype" values={subtypeVocab()} selected={lenses().subtype} onToggle={toggleSubtype} />
-        {/* One group per declared facet. /api/meta owns the keys; deriveFacetVocab
-            derives values present anywhere in the forest — every node, regardless
-            of filter/expand. */}
-        <For each={facetVocab()}>
-          {(facet) => (
-            <ChipGroup
-              label={facet.key}
-              values={facet.values}
-              selected={activeFacets()[facet.key] ?? []}
-              onToggle={(value) => toggleFacet(facet.key, value)}
-            />
-          )}
-        </For>
+        <ChipGroup label="tags" values={tags()} selected={lenses().tags} onToggle={toggleTag} />
       </div>
       <div class={styles.body}>
         <aside class={styles.treePane} aria-label="work list">

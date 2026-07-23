@@ -7,7 +7,7 @@ import (
 
 // The TUI is the one surface that writes stored strings straight to a terminal:
 // the CLI emits JSON (which escapes control chars), but the tree and detail
-// panes render raw titles, bodies, and facets. Stored rows may predate current
+// panes render raw titles, bodies, and tags. Stored rows may predate current
 // validation, and not every rendered field is guarded at write time -- so the
 // defense lives here, at the render
 // boundary, where it covers every source at once. C0 controls (except the
@@ -23,7 +23,7 @@ func sanitizeMultiline(s string) string {
 }
 
 // sanitizeInline drops control characters and folds tab/newline/CR to a space,
-// for single-line fields (titles, facets, bylines) where a stray newline would
+// for single-line fields (titles, tags, bylines) where a stray newline would
 // split a row and break the tree's one-line-per-row invariant.
 func sanitizeInline(s string) string {
 	return strings.Map(func(r rune) rune {

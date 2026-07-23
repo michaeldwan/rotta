@@ -11,7 +11,7 @@ import (
 )
 
 type ListCmd struct {
-	Filter string `help:"JSON filter: {\"status\": \"open\", \"type\": [\"plan\"], \"unparented\": true, \"stale\": true, \"frontier\": [\"ready\"], \"subtype\": [\"question\"], \"priority\": [1,-1], \"search\": \"text\", \"properties\": {\"area\": \"cli\"}}. type selects the authored kind (observation/task/plan), any-of like status. unparented keeps only things with no live child_of parent. stale:true keeps only live things untouched for more than 14 days. priority is membership ([1,-1]) or an inclusive range ({\"min\":1}). search matches case-insensitive substrings (OR across terms) over a thing's title/body, its goals' outcome/verification, and its comments. frontier selects on the derived value WITHIN whatever status already matched (it does not widen the default live-status set); status selects the authored lifecycle value." optional:""`
+	Filter string `help:"JSON filter: {\"status\": \"open\", \"type\": [\"plan\"], \"unparented\": true, \"stale\": true, \"frontier\": [\"ready\"], \"subtype\": [\"question\"], \"priority\": [1,-1], \"search\": \"text\", \"tags\": [\"api\", \"web\"], \"properties\": {\"custom_key\": \"value\"}}. type selects the authored kind (observation/task/plan), any-of like status. unparented keeps only things with no live child_of parent. stale:true keeps only live things untouched for more than 14 days. priority is membership ([1,-1]) or an inclusive range ({\"min\":1}). search matches case-insensitive substrings (OR across terms) over a thing's title/body, its goals' outcome/verification, and its comments. tags matches things carrying all of the listed tags (all-of). frontier selects on the derived value WITHIN whatever status already matched (it does not widen the default live-status set); status selects the authored lifecycle value." optional:""`
 	Fields string `help:"Comma-separated dotted paths to project, or a named set: all (full shape) or slim (id,title,status). Default is the working view."`
 	projectFlags
 }
@@ -92,6 +92,7 @@ func parseListJSON(raw string, params *db.ListParams) error {
 		Subtype    json.RawMessage            `json:"subtype"`
 		Priority   json.RawMessage            `json:"priority"`
 		Properties map[string]json.RawMessage `json:"properties"`
+		Tags       json.RawMessage            `json:"tags"`
 		Search     json.RawMessage            `json:"search"`
 	}
 	if err := strictDecode([]byte(raw), &parsed); err != nil {
@@ -151,6 +152,14 @@ func parseListJSON(raw string, params *db.ListParams) error {
 			return err
 		}
 		params.Priority = pf
+	}
+
+	if parsed.Tags != nil {
+		var tags []string
+		if err := json.Unmarshal(parsed.Tags, &tags); err != nil || len(tags) == 0 {
+			return &thingserr.ValidationError{Field: "tags", Message: "must be a non-empty array of strings"}
+		}
+		params.Tags = tags
 	}
 
 	if parsed.Search != nil {

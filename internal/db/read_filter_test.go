@@ -198,31 +198,6 @@ func TestFrontierIgnoresTombstonedBlocker(t *testing.T) {
 	assert.Contains(t, readyIDs(t, conn), target.ID, "tombstoned blocker no longer blocks")
 }
 
-func TestFacetDistributionExcludesTombstoned(t *testing.T) {
-	_, conn := connForTest(t)
-	require.NoError(t, DeclareFacet(conn, Facet{Key: "area", MultiValue: false}))
-
-	_, err := CreateThing(conn, CreateParams{
-		Title:      "keep",
-		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"db"`)},
-	})
-	require.NoError(t, err)
-	drop, err := CreateThing(conn, CreateParams{
-		Title:      "drop",
-		Properties: map[string]json.RawMessage{"area": json.RawMessage(`"db"`)},
-	})
-	require.NoError(t, err)
-	_, _, err = DeleteThing(conn, drop.ID)
-	require.NoError(t, err)
-
-	buckets, unset, err := FacetDistribution(conn, "area")
-	require.NoError(t, err)
-	require.Len(t, buckets, 1)
-	assert.Equal(t, "db", string(jsonUnquote(buckets[0].Value)))
-	assert.Equal(t, 1, buckets[0].Count, "tombstoned thing's property not counted")
-	assert.Equal(t, 0, unset, "tombstoned thing not counted toward the total")
-}
-
 // TestListThingsFrontierFilterMatchesReadySet asserts a `frontier=[ready]`
 // filter returns exactly the `things ready` set (leaf r1qqhz7c31dnyash,
 // condition 1): a planned thing with an outcome and no blocker is ready; one
@@ -342,14 +317,4 @@ func thingIDs(things []Thing) []string {
 		out[i] = th.ID
 	}
 	return out
-}
-
-// jsonUnquote strips the surrounding quotes from a canonical JSON string value
-// for terse assertions.
-func jsonUnquote(v json.RawMessage) string {
-	var s string
-	if err := json.Unmarshal(v, &s); err != nil {
-		return string(v)
-	}
-	return s
 }

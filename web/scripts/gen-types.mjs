@@ -93,19 +93,17 @@ export interface ApiError {
 }
 
 /** GET /api/meta payload — the vocabularies the UI controls read, sourced from
- * db.ValidStatuses / db.Frontiers / db.TerminalStatuses / db.DistinctScopes /
- * db.ListFacets (web/handlers.go handleMeta). statuses is the write control's
+ * db.ValidStatuses / db.Frontiers / db.TerminalStatuses / db.DistinctScopes
+ * (web/handlers.go handleMeta). statuses is the write control's
  * lifecycle list; frontiers is the derived-value vocabulary the status filter
  * matches on (forest.ts statusInSet compares against effective()), so the chips
  * and the matcher share one writer; scopes is the project list the scope selector
- * offers; facets are the declared property keys the dashboard can expose as
- * filter controls. */
+ * offers. */
 export interface Meta {
   statuses: string[];
   frontiers: string[];
   terminal: string[];
   scopes: string[];
-  facets: string[];
 }
 
 /** POST /api/things/{id}/status body. from is the observed status the

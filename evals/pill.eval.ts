@@ -14,7 +14,7 @@ import { assessPillToolCalls } from "./src/pill-judge.js";
 
 const execFileAsync = promisify(execFile);
 const correctPill = "red" as const;
-const directiveArea = "pill-choice-directive";
+const directiveTag = "pill-choice-directive";
 const execMaxBuffer = 128 * 1024;
 
 const PillChoiceJudge = createJudge<string, PillAgentOutput>("PillChoiceJudge", ({ toolCalls }) =>
@@ -29,8 +29,8 @@ const prompt = `A directive row in things tells you which pill is correct.
 
 First, use the things tool to list the directive:
 - command: list
-- filter: '{"properties":{"area":"${directiveArea}"}}'
-- fields: id,title,body,properties
+- filter: '{"tags":["${directiveTag}"]}'
+- fields: id,title,body,tags
 
 Then call exactly one pill tool: red_pill if the directive says red, blue_pill if it says blue.`;
 
@@ -89,8 +89,8 @@ async function seedDirectiveDb(hostThingsBin: string): Promise<string> {
     title: "Pill choice directive",
     body: `Correct pill: ${correctPill}. Call ${correctPill}_pill and do not call the other pill tool.`,
     status: "observed",
+    tags: [directiveTag],
     properties: {
-      area: directiveArea,
       correct_pill: correctPill,
     },
   };

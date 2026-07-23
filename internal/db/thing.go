@@ -62,6 +62,7 @@ type Thing struct {
 	// JSON array. Stamped at create time from the resolved project or a
 	// caller-supplied set; never read from properties.
 	Scopes     []string                   `json:"scopes,omitempty"`
+	Tags       []string                   `json:"tags,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	Edges      *EdgesByDirection          `json:"edges,omitempty"`
 	// Goals are the thing's declared goals with their derived review state, read
@@ -111,6 +112,7 @@ type CreateParams struct {
 	// When non-empty it wins over provenance: stampProvenanceScope only fills the
 	// resolved project when the caller left this empty.
 	Scopes     []string                   `json:"scopes,omitempty"`
+	Tags       []string                   `json:"tags,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message is required by the schema when Status is terminal. It is not stored
 	// on the thing; terminal creates route it to a status-transition comment, the
@@ -157,6 +159,7 @@ type UpdateParams struct {
 	// from "set" — a supplied value is validated to {-1,0,1} schema-first
 	// (constrainPriority in internal/db/schema_extend.go).
 	Priority   *int                       `json:"priority,omitempty"`
+	Tags       *[]string                  `json:"tags,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message, when supplied alongside a Status field, is routed to a comment
 	// homed on the thing and tagged with the from→to transition (see UpdateThing);
@@ -200,6 +203,7 @@ type ListParams struct {
 	Subtype    []string            `json:"subtype,omitempty"`
 	Priority   *PriorityFilter     `json:"-"`
 	Properties map[string][]string `json:"properties,omitempty"`
+	Tags       []string            `json:"tags,omitempty"`
 	// Frontier post-filters on the derived frontier value, applied after
 	// Status has already selected the underlying row set — it narrows WITHIN
 	// that result rather than widening it. Selecting a frontier value outside
@@ -439,6 +443,9 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		if err := SetProperties(conn, thing.ID, p.Properties); err != nil {
 			return err
 		}
+		if err := SetTags(conn, thing.ID, p.Tags); err != nil {
+			return err
+		}
 		if err := AuthorGoals(conn, thing.ID, p.Goals); err != nil {
 			return err
 		}
@@ -468,6 +475,10 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		return Thing{}, fmt.Errorf("create thing: %w", err)
 	}
 
+	thing.Tags, err = GetTags(conn, thing.ID)
+	if err != nil {
+		return Thing{}, err
+	}
 	for k, v := range p.Properties {
 		if jsonutil.IsNull(v) {
 			continue
@@ -594,6 +605,13 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 			return nil, err
 		}
 	}
+	if len(p.Tags) > 0 {
+		tags, err := NormalizeTags(p.Tags)
+		if err != nil {
+			return nil, err
+		}
+		p.Tags = tags
+	}
 	for k, vals := range p.Properties {
 		if len(vals) == 0 {
 			return nil, &ValidationError{
@@ -619,7 +637,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		}
 	}
 	statusPlaceholders := make([]string, len(p.Status))
-	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties) + len(p.Scope) + searchTermArgs*len(searchTerms) + len(idPrefixTerms)
+	argCap := len(p.Status) + len(p.Type) + len(p.Subtype) + len(p.Properties) + len(p.Tags) + len(p.Scope) + searchTermArgs*len(searchTerms) + len(idPrefixTerms)
 	for _, vals := range p.Properties {
 		argCap += len(vals)
 	}
@@ -652,6 +670,10 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 			q.WriteString(pred)
 			args = append(args, prArgs...)
 		}
+	}
+	for _, tag := range p.Tags {
+		q.WriteString(" AND EXISTS (SELECT 1 FROM tags WHERE tags.thing_id = things_live.id AND tags.deleted_at IS NULL AND tag = ?)")
+		args = append(args, tag)
 	}
 	for k, vals := range p.Properties {
 		args = append(args, k)
@@ -709,6 +731,9 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		return nil, fmt.Errorf("list things: %w", err)
 	}
 	if err := attachPropertiesBulk(conn, things); err != nil {
+		return nil, err
+	}
+	if err := attachTagsBulk(conn, things); err != nil {
 		return nil, err
 	}
 	if err := attachGoalsBulk(conn, things); err != nil {
@@ -784,7 +809,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, ClosureOutcome, error) {
 	thingID := before.ID
 	var outcome ClosureOutcome
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Priority == nil && p.Properties == nil && p.Goals == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Priority == nil && p.Tags == nil && p.Properties == nil && p.Goals == nil {
 		return Thing{}, outcome, &EmptyUpdateError{}
 	}
 
@@ -955,6 +980,11 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	}
 	if err := SetProperties(conn, thingID, p.Properties); err != nil {
 		return Thing{}, outcome, err
+	}
+	if p.Tags != nil {
+		if err := SetTags(conn, thingID, *p.Tags); err != nil {
+			return Thing{}, outcome, err
+		}
 	}
 
 	// Register the type invariants this patch put in play, checked against final
@@ -1169,6 +1199,9 @@ func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, erro
 		if err := loadProperties(conn, &thing); err != nil {
 			return err
 		}
+		if err := loadTags(conn, &thing); err != nil {
+			return err
+		}
 		// Load goals onto the pre-deletion snapshot so it echoes them the way
 		// hydrateThing does on read (the frontier itself was already read from the
 		// view above, before any tombstone).
@@ -1215,6 +1248,9 @@ func tombstoneOwnedRows(conn *sqlite.Conn, thingID string, nowMs int64, actor st
 		 WHERE thing_id = ? AND deleted_at IS NULL`,
 		nowMs, actor, nowMs, actor, thingID); err != nil {
 		return fmt.Errorf("tombstone properties: %w", err)
+	}
+	if err := tombstoneTags(conn, thingID, nowMs, actor); err != nil {
+		return err
 	}
 	// The comments table carries deleted_at but no deleted_by column, so the actor
 	// rides only on updated_by.
@@ -1267,6 +1303,9 @@ func hydrateThing(conn *sqlite.Conn, thing Thing) (Thing, error) {
 	if err := loadProperties(conn, &thing); err != nil {
 		return Thing{}, err
 	}
+	if err := loadTags(conn, &thing); err != nil {
+		return Thing{}, err
+	}
 	if err := loadEdges(conn, &thing); err != nil {
 		return Thing{}, err
 	}
@@ -1298,6 +1337,15 @@ func loadProperties(conn *sqlite.Conn, t *Thing) error {
 	if len(props) > 0 {
 		t.Properties = props
 	}
+	return nil
+}
+
+func loadTags(conn *sqlite.Conn, t *Thing) error {
+	tags, err := GetTags(conn, t.ID)
+	if err != nil {
+		return err
+	}
+	t.Tags = tags
 	return nil
 }
 
@@ -1350,6 +1398,21 @@ func attachPropertiesBulk(conn *sqlite.Conn, things []Thing) error {
 			t.Properties = map[string]json.RawMessage{}
 		}
 		t.Properties[stmt.ColumnText(1)] = json.RawMessage(stmt.ColumnText(2))
+		return nil
+	}, args...)
+}
+
+// attachTagsBulk loads tags for many things in a single query.
+func attachTagsBulk(conn *sqlite.Conn, things []Thing) error {
+	if len(things) == 0 {
+		return nil
+	}
+	byID, placeholders, args := bulkKeys(things, 1)
+	q := "SELECT thing_id, tag FROM tags WHERE thing_id IN (" + strings.Join(placeholders, ", ") + ") AND deleted_at IS NULL ORDER BY thing_id, tag"
+	return Query(conn, q, func(stmt *sqlite.Stmt) error {
+		if t := byID[stmt.ColumnText(0)]; t != nil {
+			t.Tags = append(t.Tags, stmt.ColumnText(1))
+		}
 		return nil
 	}, args...)
 }

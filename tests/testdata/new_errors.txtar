@@ -2,10 +2,15 @@
 ! things new --body 'not json'
 stderr '"code":"invalid_json"'
 
-# Unknown top-level key (typo protection): code=validation from raw schema validation.
-! things new --body '{"title":"x","tags":["foo"]}'
-stdout '"code":"validation"'
-stdout 'additional properties.*tags'
+# Tags are a first-class top-level field.
+things new --fields all --body '{"title":"x","tags":["foo"]}'
+stdout '"tags":\["foo"\]'
+
+# tags is reserved as a property key: supplying it under properties is rejected,
+# pointing at the top-level field.
+! things new --body '{"title":"x","properties":{"tags":["a"]}}'
+stdout 'properties.tags'
+stdout 'tags is reserved; supply it as a top-level field'
 
 ! things new --body '{"title":"x","priorty":"high"}'
 stdout '"code":"validation"'

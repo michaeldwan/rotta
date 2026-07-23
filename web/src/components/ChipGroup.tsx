@@ -1,10 +1,10 @@
 import { For, Show } from "solid-js";
 import styles from "./ChipGroup.module.css";
 
-// ChipGroup is one labeled row of toggle chips — a status group or a declared
-// facet. Each chip mirrors one value of a multi-value URL lens param; selected
+// ChipGroup is one labeled row of toggle chips — status, subtype, or tags.
+// Each chip mirrors one value of a multi-value URL lens param; selected
 // is the live set read from the URL, so the lit state survives a refresh.
-// Renders nothing when there are no values (an undeclared or empty facet).
+// Renders nothing when there are no values (e.g. no tags on the loaded forest).
 export function ChipGroup(props: {
   label: string;
   values: string[];

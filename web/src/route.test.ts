@@ -32,17 +32,13 @@ describe("lensQuery", () => {
   });
 
   it("serializes each active lens, dropping the empties", () => {
-    expect(lensQuery({ query: "foo", showAll: true, status: ["open", "ready"], subtype: ["plan"], facets: {} })).toBe(
+    expect(lensQuery({ query: "foo", showAll: true, status: ["open", "ready"], subtype: ["plan"], tags: [] })).toBe(
       "?q=foo&all=1&status=open%2Cready&subtype=plan",
     );
   });
 
-  it("serializes declared facets as namespaced params, sorted for determinism", () => {
-    // Keys fed out of order — the output must still sort area before milestone, so
-    // this actually exercises the sort (not just insertion order).
-    expect(lensQuery({ ...emptyLenses, facets: { milestone: ["v1"], area: ["web", "db"] } })).toBe(
-      "?f.area=web%2Cdb&f.milestone=v1",
-    );
+  it("serializes tags", () => {
+    expect(lensQuery({ ...emptyLenses, tags: ["web", "db"] })).toBe("?tag=web%2Cdb");
   });
 
   it("omits the done/canceled toggle when off", () => {
@@ -61,28 +57,12 @@ describe("parseLenses", () => {
       showAll: true,
       status: ["open", "ready"],
       subtype: ["plan"],
-      facets: {},
+      tags: [],
     });
   });
 
-  it("collects namespaced facet params into the facets map", () => {
-    expect(parseLenses({ "f.area": "web,db", "f.milestone": "v1" })).toEqual({
-      ...emptyLenses,
-      facets: { area: ["web", "db"], milestone: ["v1"] },
-    });
-  });
-
-  it("namespaces facets so a facet key can't collide with a reserved param", () => {
-    // The f. prefix is the whole point: a facet literally named "status" lands in
-    // its own bucket and never shadows the status lens.
-    const lenses = parseLenses({ status: "open", "f.status": "web" });
-    expect(lenses.status).toEqual(["open"]);
-    expect(lenses.facets).toEqual({ status: ["web"] });
-  });
-
-  it("drops a facet param whose values parse empty", () => {
-    expect(parseLenses({ "f.area": "" }).facets).toEqual({});
-    expect(parseLenses({ "f.area": " , " }).facets).toEqual({});
+  it("decodes tag selections", () => {
+    expect(parseLenses({ tag: "web,db" }).tags).toEqual(["web", "db"]);
   });
 
   it("reads the done/canceled toggle as a presence flag", () => {
@@ -93,7 +73,7 @@ describe("parseLenses", () => {
   });
 
   it("round-trips with lensQuery", () => {
-    const lenses = { query: "x", showAll: true, status: ["open"], subtype: ["issue"], facets: { area: ["web"] } };
+    const lenses = { query: "x", showAll: true, status: ["open"], subtype: ["issue"], tags: ["web"] };
     const params = Object.fromEntries(new URLSearchParams(lensQuery(lenses).slice(1)));
     expect(parseLenses(params)).toEqual(lenses);
   });

@@ -28,7 +28,7 @@
   background: var(--bg-panel);
 }
 
-/* A lens-matched row (search/facet hit) gets a bolder, brighter title, an accent
+/* A lens-matched row (search/tag hit) gets a bolder, brighter title, an accent
  * twisty, and a faint accent background wash — so it stands out from the dimmer
  * ancestor rows shown only for context. The title weight is a non-color cue, so
  * the distinction doesn't rest on color alone. */
@@ -119,7 +119,7 @@
   text-align: right;
 }
 
-.area {
+.tags {
   color: var(--fg);
   overflow: hidden;
   text-overflow: ellipsis;

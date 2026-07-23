@@ -367,11 +367,11 @@ PRIMARY KEY (thing_id, key)
 ```
 
 Uniform key/value metadata: provenance (`git_remote`, `git_dir`, `worktree`,
-`cwd`, `created_by`), classification (`area`, `tags`), and arbitrary
-annotations. `value` is JSON (default `{}`), so a multi-valued key holds a JSON
-array under a single `(thing_id, key)` row — multiplicity lives in the value, not
-in the primary key. Which keys are multi-valued / auto-populated is declared in
-`facets`.
+`cwd`, `created_by`) and arbitrary annotations. `value` is JSON (default `{}`),
+so a multi-valued key holds a JSON array under a single `(thing_id, key)` row —
+multiplicity lives in the value, not in the primary key. Classification
+(labeling a thing for grouping and filtering) is not stored here — see
+`tags`.
 
 ### `edges`
 
@@ -406,15 +406,20 @@ for a freestanding `things comment`. This is the only narration surface — ther
 no separate audit table — so the transition history reads inline from `things
 show` alongside ordinary comments.
 
-### `facets`
+### `tags`
 
 ```
-key, multi_value, auto_populate, created_at, updated_at, updated_by,
-deleted_at, deleted_by
+thing_id, tag, updated_at, updated_by, deleted_at, deleted_by
+PRIMARY KEY (thing_id, tag)
 ```
 
-Declares known property keys and their behavior (whether multi-valued, how
-auto-populated). Surfaced by `things facets`.
+Classification: freeform labels for grouping and filtering, one row per
+`(thing_id, tag)` pair (mirroring `properties`'s row-per-fact shape, not a JSON
+array under a single key) with the standard tombstone columns and `ON DELETE
+CASCADE` on `thing_id`. Labels are normalized on write (lowercased, whitespace
+collapsed to `-`) so the same tag always reads back the same string. Set via
+the `tags` field in a `things new`/`things update` payload; `things list
+--filter '{"tags": [...]}'` matches things carrying all of the listed tags.
 
 ---
 

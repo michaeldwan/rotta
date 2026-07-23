@@ -2,11 +2,11 @@
 // values down to the requested fields.
 //
 // A selector is a comma-separated list of dotted paths, e.g.
-// "id,title,properties.area,edges.outgoing". The literal "all" disables
+// "id,title,properties.custom_key,edges.outgoing". The literal "all" disables
 // projection and is reported via Selector.All.
 //
-// Projection is shape-preserving: requesting "properties.area" yields
-// {"properties":{"area":...}} in the output, with the rest of properties
+// Projection is shape-preserving: requesting "properties.custom_key" yields
+// {"properties":{"custom_key":...}} in the output, with the rest of properties
 // omitted. Missing paths are silently skipped (a property that isn't set on
 // a particular thing is not an error). Unknown top-level fields are caught
 // by Validate against a per-command AllowSet.
@@ -148,7 +148,7 @@ func (s Selector) Validate(allowed AllowSet) error {
 // unknownFieldMessage builds the error for a rejected path. When the path is a
 // single top-level name and this AllowSet accepts free-form "properties." keys,
 // it appends a hint that the name may belong under properties — catching the
-// common `area` -> `properties.area` slip. Property keys are free-form, so the
+// common `foo` -> `properties.foo` slip. Property keys are free-form, so the
 // hint fires for any single-segment miss (properties.<key> is always a valid
 // projection path); it points at a form that would validate, and never makes the
 // bare name itself valid.

@@ -2,7 +2,7 @@ import { createResource, createSignal, Show, For, createMemo, onCleanup } from "
 import type { Thing } from "../types.gen";
 import type { TreeRow } from "../forest";
 import { fetchThing } from "../api";
-import { prop, progressRollup, priorityGlyph, priorityToken, effective } from "../forest";
+import { progressRollup, priorityGlyph, priorityToken, effective } from "../forest";
 import { formatTime } from "../time";
 import { StatusControl } from "./StatusControl";
 import { Markdown } from "./Markdown";
@@ -86,7 +86,7 @@ function DetailBody(props: {
 }) {
   const t = () => props.thing;
   const priority = () => t().priority;
-  const area = () => prop(t(), "area");
+  const tags = () => t().tags ?? [];
 
   // Adaptive id prefixes over every ref id shown in this pane — edge neighbors
   // (both directions) and inherited-context sources. The main thing's own id
@@ -131,7 +131,7 @@ function DetailBody(props: {
     // Priority is NOT NULL DEFAULT 0, so it always renders (TUI shows it
     // unconditionally too) as a sign-colored direction arrow.
     parts.push({ label: "priority", value: priorityGlyph(priority()), cls: priorityToken(priority()) });
-    if (area()) parts.push({ label: "area", value: area() });
+    if (tags().length) parts.push({ label: "tags", value: tags().join(", ") });
     if (props.row?.hasChildren) {
       parts.push({ label: "progress", value: progressRollup(props.row.doneDesc, props.row.totalDesc) });
     }

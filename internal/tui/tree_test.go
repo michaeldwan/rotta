@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -165,14 +164,14 @@ func TestTreeRowDropsID(t *testing.T) {
 	assert.NotContains(t, row, "01krpyt5kr", "ID prefix must not appear in the row")
 }
 
-func TestTreeRowFacetsDimWhenUnset(t *testing.T) {
+func TestTreeRowTagsDimWhenUnset(t *testing.T) {
 	node := mkNode("a", "Title A")
 	node.Thing.Frontier = "ready"
 	p := newTree(t, []*view.ForestNode{node})
 	row := stripANSI(p.renderRow(p.rows[0]))
-	// Only area renders the unset em dash; priority is the column (default 0), so
-	// it always renders the neutral · arrow rather than a placeholder.
-	assert.Equal(t, 1, strings.Count(row, "—"), "unset area renders as —; row=%q", row)
+	// Only the tags column renders the unset em dash; priority is the column
+	// (default 0), so it always renders the neutral · arrow rather than a placeholder.
+	assert.Equal(t, 1, strings.Count(row, "—"), "unset tags renders as —; row=%q", row)
 	assert.Contains(t, row, "·", "default priority renders as ·; row=%q", row)
 }
 
@@ -198,25 +197,37 @@ func TestTreeRowsAreColumnAligned(t *testing.T) {
 	long := mkNode("b", strings.Repeat("X", 40))
 	long.Thing.Frontier = "blocked"
 	p := newTree(t, []*view.ForestNode{short, long})
-	// The PRIORITY/AREA right rail must start at the same column on every row,
-	// regardless of title width. Locate the em-dash facet column.
+	// The PRIORITY/TAGS right rail must start at the same column on every row,
+	// regardless of title width. Locate the em-dash right-rail column.
 	col := func(r treeRow) int {
 		return strings.Index(stripANSI(p.renderRow(r)), "—")
 	}
-	assert.Equal(t, col(p.rows[0]), col(p.rows[1]), "facet columns not aligned across rows")
+	assert.Equal(t, col(p.rows[0]), col(p.rows[1]), "right-rail columns not aligned across rows")
 }
 
 func TestTreeRowStaysSingleLine(t *testing.T) {
-	// A title and area both longer than their columns must truncate, never wrap:
-	// the viewport assumes exactly one physical line per node.
+	// A title and a tags value both longer than their columns must truncate,
+	// never wrap: the viewport assumes exactly one physical line per node.
 	node := mkNode("a", strings.Repeat("X", 200))
 	node.Thing.Frontier = "ready"
-	node.Thing.Properties = map[string]json.RawMessage{"area": json.RawMessage(`"infrastructure-platform"`)}
+	node.Thing.Tags = []string{"infrastructure-platform", "observability", "reliability"}
 	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
 	p.SetSize(60, 100)
 	p.SetForest([]*view.ForestNode{node})
 	row := p.renderRow(p.rows[0])
 	assert.NotContains(t, row, "\n", "row must be a single physical line; got %q", row)
+}
+
+func TestTreeRowRendersTags(t *testing.T) {
+	// The tags right-rail column joins Thing.Tags with ", "; a wide enough panel
+	// shows the joined value before truncation.
+	node := mkNode("a", "Title")
+	node.Thing.Frontier = "ready"
+	node.Thing.Tags = []string{"api", "web"}
+	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
+	p.SetSize(120, 100)
+	p.SetForest([]*view.ForestNode{node})
+	assert.Contains(t, stripANSI(p.renderRow(p.rows[0])), "api, web", "tags render comma-joined in the right rail")
 }
 
 func TestTreeRowClipsToPanelWidth(t *testing.T) {
@@ -225,7 +236,7 @@ func TestTreeRowClipsToPanelWidth(t *testing.T) {
 	node := mkNode("a", "Title")
 	node.Thing.Frontier = "blocked"
 	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
-	p.SetSize(20, 100) // 20 < statusColWidth+priorityColWidth+areaColWidth+gaps
+	p.SetSize(20, 100) // 20 < statusColWidth+priorityColWidth+tagsColWidth+gaps
 	p.SetForest([]*view.ForestNode{node})
 	row := p.renderRow(p.rows[0])
 	assert.LessOrEqual(t, lipgloss.Width(row), 20, "row display width must not exceed panel width")

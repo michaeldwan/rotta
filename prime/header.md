@@ -20,12 +20,11 @@ Projects below):
   things ready   [<target>...]
   things claim   <id>...   (see claimed, below)
   things release <id>...
-  things facets  [<key>]
   things schema  [<command>]   (JSON Schema for inputs/outputs; no arg = index; everything above except claim/release, whose reference is this file)
   things setup   <target>   (see SETUP above)
 --fields (comma-separated, or `all`/`slim`) shapes output the same way on
 new/comment/show/list/update/delete/link/unlink/apply/tree/ready — not
-claim/release/facets/schema, which are fixed-shape. Every command takes --help.
+claim/release/schema, which are fixed-shape. Every command takes --help.
 `things prime <topic>` below is the how-to for an activity; `things schema
 <command>` is the exact payload grammar for one call.
 
@@ -157,8 +156,9 @@ Querying: `list --filter` defaults to {status: open}; `things schema list`
   has the exact shape. `search` is the canonical way to find a thing by text
   — a substring scan over title/body/goals/comments, ANDed with the rest of
   the filter: `things list --filter '{"search":"extension plugin"}'`.
-  `things facets [<key>]` lists declared facets, or one key's value
-  distribution plus an unset bucket.
+  `tags` is a top-level set of normalized labels. `new` creates it, `update`
+  replaces it, and `list --filter '{"tags":["api","web"]}'` matches every
+  named tag.
 
 Other rules:
   - update: title/body/status replace (omit to leave), properties merge (null

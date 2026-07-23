@@ -37,7 +37,6 @@ type CLI struct {
 	Ready   ReadyCmd   `cmd:"" help:"List things eligible to be picked up right now."`
 	Claim   ClaimCmd   `cmd:"" help:"Claim a thing as being worked right now (sets the claimed signal, out of ready)."`
 	Release ReleaseCmd `cmd:"" help:"Release a claimed thing (clears the claimed signal)."`
-	Facets  FacetsCmd  `cmd:"" help:"Show declared facets, or the value distribution for one."`
 	Schema  SchemaCmd  `cmd:"" help:"Print JSON Schema for command inputs and outputs."`
 	Tui     TuiCmd     `cmd:"" help:"Launch the read-only terminal UI."`
 	Web     WebCmd     `cmd:"" help:"Launch the browser dashboard (read-only JSON API + embedded SPA)."`
@@ -110,7 +109,7 @@ func triggersBackup(command string) bool {
 		return false
 	}
 	switch fields[0] {
-	case "new", "comment", "show", "list", "update", "delete", "link", "unlink", "apply", "tree", "ready", "facets":
+	case "new", "comment", "show", "list", "update", "delete", "link", "unlink", "apply", "tree", "ready":
 		return true
 	default:
 		return false

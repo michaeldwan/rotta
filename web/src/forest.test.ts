@@ -4,15 +4,13 @@ import {
   flattenForest,
   progressRollup,
   priorityGlyph,
-  prop,
   effective,
   freshnessLevel,
   ancestorIds,
   idPrefixMatches,
-  deriveFacetVocab,
+  deriveTags,
   deriveSubtypes,
   nextCursorIndex,
-  pickDeclaredFacets,
   type FlattenOptions,
 } from "./forest";
 
@@ -39,7 +37,7 @@ const noFilter: FlattenOptions = {
   searchIds: null,
   status: [],
   subtype: [],
-  facets: {},
+  tags: [],
 };
 
 // ids returns the flattened row ids for the given forest/options.
@@ -339,56 +337,11 @@ describe("isMatch (hit vs context)", () => {
   });
 });
 
-describe("declared facet lenses (f.<key>)", () => {
-  const forest: Forest = [
-    node(thing({ id: "p", title: "Plan", status: "open" }), [
-      node(thing({ id: "web", title: "web leaf", properties: { area: "web" } })),
-      node(thing({ id: "db", title: "db leaf", properties: { area: "db" } })),
-      node(thing({ id: "tagged", title: "tagged leaf", properties: { tags: ["api", "ui"] } })),
-      node(thing({ id: "none", title: "no area leaf" })),
-    ]),
-  ];
-
-  it("keeps rows whose property value is in the selected set, plus ancestors", () => {
-    expect(ids(forest, { ...noFilter, facets: { area: ["web"] } })).toEqual(["p", "web"]);
-  });
-
-  it("unions multiple values within one facet", () => {
-    expect(ids(forest, { ...noFilter, facets: { area: ["web", "db"] } })).toEqual(["p", "web", "db"]);
-  });
-
-  it("matches a multi-value facet by any member", () => {
-    expect(ids(forest, { ...noFilter, facets: { tags: ["ui"] } })).toEqual(["p", "tagged"]);
-  });
-
-  it("ignores non-string members of a multi-value facet without crashing", () => {
-    const f: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "open" }), [
-        node(thing({ id: "mixed", title: "mixed tags", properties: { tags: [1, "ui"] } })),
-      ]),
-    ];
-    expect(ids(f, { ...noFilter, facets: { tags: ["ui"] } })).toEqual(["p", "mixed"]);
-  });
-
-  it("ANDs across distinct facet keys", () => {
-    // area=web AND tags=ui share no row, so nothing matches.
-    expect(ids(forest, { ...noFilter, facets: { area: ["web"], tags: ["ui"] } })).toEqual([]);
-  });
-});
-
-describe("priorityGlyph / prop / effective", () => {
+describe("priorityGlyph / effective", () => {
   it("maps the priority column to a direction arrow by sign", () => {
     expect(priorityGlyph(1)).toBe("↑");
     expect(priorityGlyph(0)).toBe("·");
     expect(priorityGlyph(-1)).toBe("↓");
-  });
-
-  it("reads string properties from the bag, empty for non-strings", () => {
-    const t = thing({ id: "x", title: "x", properties: { area: "web", rank: 5 } });
-    expect(prop(t, "area")).toBe("web");
-    expect(prop(t, "missing")).toBe("");
-    // rank is a JSON number; prop is string-only so a non-string value reads empty.
-    expect(prop(t, "rank")).toBe("");
   });
 
   it("falls back from frontier to raw status", () => {
@@ -435,73 +388,42 @@ describe("idPrefixMatches", () => {
   });
 });
 
-describe("deriveFacetVocab / deriveSubtypes", () => {
-  const forest: Forest = [
-    node(
-      thing({
-        id: "p",
-        title: "Plan",
-        status: "open",
-        subtype: "plan",
-        properties: {
-          area: "web",
-          created_by: "md",
-          session: "abc",
-          found_during: "review",
-          junk: "noise",
-          subtype: "property-plan",
-        },
-      }),
-      [
-        node(thing({ id: "a", title: "a", subtype: "issue", properties: { area: "db", tags: ["api", "ui"] } })),
-        node(thing({ id: "b", title: "b", subtype: "issue", properties: { area: "web", created_by: "agent" } })),
-        node(thing({ id: "c", title: "c", properties: { scope: "project:x" } })),
-      ],
-    ),
-  ];
+describe("deriveTags / deriveSubtypes", () => {
+  const forest: Forest = [node(thing({ id: "p", title: "Plan", subtype: "plan", tags: ["web"] }), [node(thing({ id: "a", title: "a", subtype: "issue", tags: ["api", "ui"] }))])];
 
-  it("collects distinct values only for declared facet keys", () => {
-    expect(deriveFacetVocab(forest, ["area", "tags"])).toEqual([
-      { key: "area", values: ["db", "web"] },
-      { key: "tags", values: ["api", "ui"] },
-    ]);
-  });
-
-  it("ignores incidental properties and property-level subtype when undeclared", () => {
-    expect(deriveFacetVocab(forest, ["area"])).toEqual([
-      { key: "area", values: ["db", "web"] },
-    ]);
-  });
-
-  it("renders and filters a declared multi-value facet", () => {
-    expect(deriveFacetVocab(forest, ["tags"])).toEqual([{ key: "tags", values: ["api", "ui"] }]);
-    expect(ids(forest, { ...noFilter, facets: pickDeclaredFacets({ tags: ["ui"] }, ["tags"]) })).toEqual(["p", "a"]);
+  it("collects distinct tags from the loaded forest", () => {
+    expect(deriveTags(forest)).toEqual(["api", "ui", "web"]);
+    expect(deriveTags([])).toEqual([]);
   });
 
   it("collects distinct non-empty subtypes, sorted", () => {
     expect(deriveSubtypes(forest)).toEqual(["issue", "plan"]);
   });
-
-  it("returns empty vocabularies for an empty forest", () => {
-    expect(deriveFacetVocab([], ["area"])).toEqual([]);
-    expect(deriveSubtypes([])).toEqual([]);
-  });
 });
 
-describe("pickDeclaredFacets", () => {
-  it("passes only declared facet selections into flattenForest", () => {
-    const forest: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "open" }), [
-        node(thing({ id: "web", title: "web leaf", properties: { area: "web", junk: "hide-me" } })),
-        node(thing({ id: "db", title: "db leaf", properties: { area: "db", junk: "hide-me" } })),
-      ]),
-    ];
+describe("tag filter", () => {
+  // Note: the web tag lens is ANY-OF (a row matches if it carries any selected
+  // tag), deliberately mirroring the other chip groups. This differs from the
+  // CLI's `list --filter {tags:[...]}`, which is all-of.
+  const forest: Forest = [
+    node(thing({ id: "p", title: "Plan", subtype: "plan", tags: ["web"] }), [
+      node(thing({ id: "apiweb", title: "api+web", tags: ["api", "web"] })),
+      node(thing({ id: "apionly", title: "api", tags: ["api"] })),
+      node(thing({ id: "untagged", title: "no tags" })),
+    ]),
+  ];
 
-    expect(ids(forest, { ...noFilter, facets: pickDeclaredFacets({ junk: ["hide-me"] }, ["area"]) })).toEqual(["p", "web", "db"]);
-    expect(ids(forest, { ...noFilter, facets: pickDeclaredFacets({ area: ["web"], junk: ["hide-me"] }, ["area"]) })).toEqual([
-      "p",
-      "web",
-    ]);
+  it("keeps rows carrying the selected tag, plus their ancestors", () => {
+    expect(ids(forest, { ...noFilter, tags: ["api"] })).toEqual(["p", "apiweb", "apionly"]);
+  });
+
+  it("unions multiple selected tags (any-of)", () => {
+    // "web" is carried by the plan itself and apiweb; "api" adds apionly.
+    expect(ids(forest, { ...noFilter, tags: ["web", "api"] }).sort()).toEqual(["apionly", "apiweb", "p"]);
+  });
+
+  it("a row with no tags is not matched and does not crash", () => {
+    expect(ids(forest, { ...noFilter, tags: ["api"] })).not.toContain("untagged");
   });
 });
 

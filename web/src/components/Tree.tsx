@@ -1,6 +1,6 @@
 import { For, createEffect, on } from "solid-js";
 import type { TreeRow } from "../forest";
-import { effective, prop, priorityGlyph, priorityToken, progressRollup, freshnessLevel } from "../forest";
+import { effective, priorityGlyph, priorityToken, progressRollup, freshnessLevel } from "../forest";
 import styles from "./Tree.module.css";
 
 interface TreeProps {
@@ -21,7 +21,7 @@ interface TreeProps {
 const INDENT_PX = 16; // per depth level — tree.go indentPerLevel (4 cols)
 
 // Tree is the left pane: a leading freshness rail plus aligned STATUS · TITLE ·
-// PRIORITY · AREA columns, matching internal/tui/tree.go's renderRow. The TUI
+// PRIORITY · TAGS columns, matching internal/tui/tree.go's renderRow. The TUI
 // encodes freshness with glyph width + brightness; the browser uses a fixed-width
 // color bar shaded by recency (GitHub-blame style) — see --fresh-* in tokens.css.
 export function Tree(props: TreeProps) {
@@ -59,7 +59,7 @@ export function Tree(props: TreeProps) {
         {(row) => {
           const status = () => effective(row.thing);
           const priority = () => row.thing.priority;
-          const area = () => prop(row.thing, "area");
+          const tags = () => (row.thing.tags ?? []).join(", ");
           const fresh = () => freshnessLevel(row.lastTouchedMS, props.freshSorted);
           const claimed = () => row.thing.claimed === true;
           const stale = () => row.thing.stale === true;
@@ -125,8 +125,8 @@ export function Tree(props: TreeProps) {
               <span class={styles.priority} style={{ "--priority-color": `var(--${priorityToken(priority())})` }}>
                 {priorityGlyph(priority())}
               </span>
-              <span class={styles.area} classList={{ [styles.dim]: !area() }}>
-                {area() || "—"}
+              <span class={styles.tags} classList={{ [styles.dim]: !tags() }}>
+                {tags() || "—"}
               </span>
             </div>
           );

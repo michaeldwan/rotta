@@ -92,7 +92,7 @@
   border-color: var(--accent);
 }
 
-/* Filter chips: a wrapping row of status + declared-facet toggle groups below
+/* Filter chips: a wrapping row of status/subtype/tag toggle groups below
  * the header (the chips themselves live in ChipGroup). */
 .chipBar {
   flex: 0 0 auto;

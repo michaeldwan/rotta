@@ -28,8 +28,8 @@ func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
-	// The project boundary is a query-time facet, resolved once for the whole
-	// batch; only the per-root guard check varies by id.
+	// The project boundary is resolved once at query time for the whole batch;
+	// only the per-root guard check varies by id.
 	scope, err := c.scope()
 	if err != nil {
 		return err

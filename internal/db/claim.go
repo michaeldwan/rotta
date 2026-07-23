@@ -134,8 +134,7 @@ func ClearClaim(conn *sqlite.Conn, thingID string) error {
 }
 
 // GetClaim returns the claim on thingID. ok=false means thingID is not
-// currently claimed — a normal result, not a NotFoundError, mirroring
-// GetFacet's shape for "declared or not."
+// currently claimed — a normal result, not a NotFoundError.
 func GetClaim(conn *sqlite.Conn, thingID string) (Claim, bool, error) {
 	var c Claim
 	found := false
