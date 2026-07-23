@@ -401,15 +401,38 @@
 }
 
 .provenance {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1) var(--sp-3);
   color: var(--fg-dim);
   font-size: 11px;
 }
 .provenance .sectionTitle {
-  flex-basis: 100%;
-  margin-bottom: 0;
+  margin-bottom: var(--sp-3);
+}
+
+.provenanceTable {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.provenanceRow {
+  border-top: 1px solid var(--rule);
+}
+.provenanceRow:first-child {
+  border-top: none;
+}
+.provenanceRow th,
+.provenanceRow td {
+  padding: var(--sp-1) 0;
+  vertical-align: top;
+}
+.provenanceRow th {
+  width: 12rem;
+  padding-right: var(--sp-3);
+  font-weight: 400;
+  color: var(--fg-dim);
+}
+.provenanceRow td {
+  color: var(--fg);
+  overflow-wrap: anywhere;
 }
 
 .dim {

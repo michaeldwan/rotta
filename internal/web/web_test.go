@@ -606,10 +606,6 @@ func TestSearchMatchesTextAndScope(t *testing.T) {
 	require.Len(t, comment, 1)
 	assert.Equal(t, alpha.ID, comment[0].ID)
 
-	shortIDPrefix := search("?q=" + alpha.ID[:2])
-	require.Len(t, shortIDPrefix, 1)
-	assert.Equal(t, alpha.ID, shortIDPrefix[0].ID)
-
 	donePrefix := search("?q=" + done.ID[:2] + "&scope=project:alpha")
 	assert.Contains(t, idsOf(donePrefix), done.ID, "terminal things remain jumpable by id prefix")
 
@@ -637,6 +633,23 @@ func TestSearchMatchesTextAndScope(t *testing.T) {
 	assert.Empty(t, search("?q=absent"))
 	assert.Empty(t, search(""), "blank search does not dump the live set")
 	assert.Empty(t, search("?q=%20%20"), "whitespace search does not dump the live set")
+}
+
+// TestSearchMatchesShortIDPrefix proves a two-character ID prefix reaches the
+// record by ID rather than through a coincidental prose match. The fixture's
+// one-character title has no body, goals, or comments, so no two-character
+// query can match its searchable prose.
+func TestSearchMatchesShortIDPrefix(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := createThing(t, database, "-")
+
+	rec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q="+thing.ID[:2], nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got []db.Thing
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+
+	assert.Contains(t, idsOf(got), thing.ID, "short ID prefixes are searchable even when they aren't unique")
 }
 
 func TestSearchRanksDirectThingMatchesBeforeBroadMatches(t *testing.T) {

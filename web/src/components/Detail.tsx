@@ -112,11 +112,23 @@ function DetailBody(props: {
     return parts.join("  ·  ");
   });
 
-  const provenance = createMemo(() => {
-    const parts: string[] = [];
-    if (t().created_by) parts.push(`created by  ${t().created_by}`);
-    if (t().updated_by) parts.push(`updated by  ${t().updated_by}`);
-    return parts.join("  ·  ");
+  const provenanceRows = createMemo(() => {
+    const rows: { key: string; value: unknown }[] = [];
+    const thing = t();
+    const properties = thing.properties ?? {};
+    const provenanceColumns: [string, string | undefined][] = [
+      ["created by", thing.created_by],
+      ["created session", thing.created_session],
+      ["updated by", thing.updated_by],
+      ["updated session", thing.updated_session],
+    ];
+    for (const [key, value] of provenanceColumns) {
+      if (value?.trim()) rows.push({ key, value });
+    }
+    for (const key of Object.keys(properties).sort()) {
+      rows.push({ key, value: properties[key] });
+    }
+    return rows;
   });
 
   const stateParts = createMemo(() => {
@@ -190,10 +202,21 @@ function DetailBody(props: {
 
       <Inherited thing={t()} prefixes={prefixes()} clock={props.clock} />
 
-      <Show when={provenance()}>
+      <Show when={provenanceRows().length > 0}>
         <footer class={styles.provenance}>
           <div class={styles.sectionTitle}>Provenance</div>
-          <div>{provenance()}</div>
+          <table class={styles.provenanceTable}>
+            <tbody>
+              <For each={provenanceRows()}>
+                {(row) => (
+                  <tr class={styles.provenanceRow}>
+                    <th scope="row">{row.key}</th>
+                    <td>{typeof row.value === "string" ? row.value : JSON.stringify(row.value)}</td>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
         </footer>
       </Show>
     </div>
