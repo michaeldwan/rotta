@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -183,7 +182,7 @@ func exitWithError(err error) {
 		Code:   se.ErrorCode(),
 		Detail: se.ErrorDetail(),
 	}
-	if encErr := json.NewEncoder(os.Stderr).Encode(resp); encErr != nil {
+	if encErr := emitJSON(os.Stderr, resp); encErr != nil {
 		fmt.Fprintf(os.Stderr, "error: %s\n", err)
 	}
 	os.Exit(1)

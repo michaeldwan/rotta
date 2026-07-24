@@ -796,6 +796,13 @@ func TestGuardHostRejectsForeignHost(t *testing.T) {
 	}
 }
 
+func TestWriteJSONDoesNotEscapeHTMLSensitiveCharacters(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeJSON(rec, http.StatusOK, map[string]string{"value": "r&d<review>"})
+
+	assert.Equal(t, `{"value":"r&d<review>"}`+"\n", rec.Body.String())
+}
+
 func TestForestNestsChildrenUnderRoots(t *testing.T) {
 	srv, database := newTestServer(t)
 	parent := createThing(t, database, "the parent")

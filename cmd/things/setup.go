@@ -69,7 +69,7 @@ func setupAll(asJSON bool) error {
 			if !asJSON {
 				fmt.Fprintf(os.Stderr, "  skipped: %s\n", err)
 			} else {
-				_ = json.NewEncoder(os.Stdout).Encode(map[string]string{
+				_ = emitJSON(os.Stdout, map[string]string{
 					"agent":  a.name,
 					"status": "skipped",
 					"reason": err.Error(),
@@ -193,7 +193,7 @@ func setupClaudeCode(asJSON bool) error {
 		return err
 	}
 	if asJSON {
-		return json.NewEncoder(os.Stdout).Encode(map[string]string{"agent": "claude-code", "status": "ok"})
+		return emitJSON(os.Stdout, map[string]string{"agent": "claude-code", "status": "ok"})
 	}
 	fmt.Fprintln(os.Stderr, "  done. Restart Claude Code to activate.")
 	return nil
@@ -241,7 +241,7 @@ func setupPi(asJSON bool) error {
 	}
 
 	if asJSON {
-		return json.NewEncoder(os.Stdout).Encode(map[string]string{
+		return emitJSON(os.Stdout, map[string]string{
 			"agent":     "pi",
 			"status":    "ok",
 			"extension": extDir,
@@ -281,7 +281,7 @@ func setupOpencode(asJSON bool) error {
 	pluginPath := filepath.Join(opencodeRoot, "plugins", "things.ts")
 	skillsDir := filepath.Join(opencodeRoot, "skills")
 	if asJSON {
-		return json.NewEncoder(os.Stdout).Encode(map[string]string{
+		return emitJSON(os.Stdout, map[string]string{
 			"agent":  "opencode",
 			"status": "ok",
 			"plugin": pluginPath,
@@ -341,7 +341,7 @@ func setupCodex(asJSON bool) error {
 	}
 
 	if asJSON {
-		return json.NewEncoder(os.Stdout).Encode(map[string]string{
+		return emitJSON(os.Stdout, map[string]string{
 			"agent":  "codex",
 			"status": "ok",
 			"plugin": pluginDir,

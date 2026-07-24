@@ -46,7 +46,7 @@ func (c *ListCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
-	enc := json.NewEncoder(os.Stdout)
+	enc := newJSONEncoder(os.Stdout)
 	for _, thing := range things {
 		out, err := projectRecord(thing, sel)
 		if err != nil {

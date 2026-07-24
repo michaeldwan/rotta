@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/michaeldwan/things/internal/jsonutil"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
@@ -176,7 +177,7 @@ func (a AllowSet) permits(path []string) bool {
 // ToMap round-trips v through JSON into a generic map so Project can narrow it
 // without coupling to v's concrete type. Cost: one marshal + unmarshal per row.
 func ToMap(v any) (map[string]any, error) {
-	b, err := json.Marshal(v)
+	b, err := jsonutil.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
@@ -257,13 +258,13 @@ func (om *orderedMap) MarshalJSON() ([]byte, error) {
 		if i > 0 {
 			buf.WriteByte(',')
 		}
-		kb, err := json.Marshal(k)
+		kb, err := jsonutil.Marshal(k)
 		if err != nil {
 			return err
 		}
 		buf.Write(kb)
 		buf.WriteByte(':')
-		vb, err := json.Marshal(om.m[k])
+		vb, err := jsonutil.Marshal(om.m[k])
 		if err != nil {
 			return err
 		}

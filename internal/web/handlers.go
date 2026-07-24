@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/jsonutil"
 	"github.com/michaeldwan/things/internal/schema"
 	"github.com/michaeldwan/things/internal/thingserr"
 	"github.com/michaeldwan/things/internal/view"
@@ -367,7 +368,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	// An encode error here means the client went away mid-write — the status line
 	// is already sent, so there's no HTTP error to return.
-	_ = json.NewEncoder(w).Encode(v)
+	_ = jsonutil.NewEncoder(w).Encode(v)
 }
 
 // writeError emits the same {error, code, detail} JSON shape the CLI uses (see

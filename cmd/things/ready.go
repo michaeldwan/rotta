@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 
@@ -46,7 +45,7 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
-	enc := json.NewEncoder(os.Stdout)
+	enc := newJSONEncoder(os.Stdout)
 	for i := range candidates {
 		out, err := projectRecord(candidates[i], sel)
 		if err != nil {

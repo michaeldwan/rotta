@@ -36,6 +36,10 @@ func decodeString(t *testing.T, raw json.RawMessage) string {
 	return s
 }
 
+func TestToJSONDoesNotEscapeHTMLSensitiveCharacters(t *testing.T) {
+	assert.Equal(t, json.RawMessage(`"r&d<review>"`), toJSON("r&d<review>"))
+}
+
 func TestDetectInGitRepo(t *testing.T) {
 	s := stubEnv{
 		env: map[string]string{"USER": "alice"},

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"time"
@@ -38,7 +37,7 @@ func (c *BackupCreateCmd) Run(ctx context.Context, database *db.DB, store storag
 		return err
 	}
 
-	return json.NewEncoder(os.Stdout).Encode(file)
+	return emitJSON(os.Stdout, file)
 }
 
 func (c *BackupListCmd) Run(_ context.Context, store storage.Resolved) error {
@@ -47,7 +46,7 @@ func (c *BackupListCmd) Run(_ context.Context, store storage.Resolved) error {
 		return err
 	}
 
-	enc := json.NewEncoder(os.Stdout)
+	enc := newJSONEncoder(os.Stdout)
 	for _, b := range backups {
 		if err := enc.Encode(b); err != nil {
 			return fmt.Errorf("backup list: encode: %w", err)
@@ -62,7 +61,7 @@ func (c *BackupPruneCmd) Run(_ context.Context, store storage.Resolved) error {
 		return err
 	}
 
-	enc := json.NewEncoder(os.Stdout)
+	enc := newJSONEncoder(os.Stdout)
 	for _, file := range deleted {
 		if err := enc.Encode(file); err != nil {
 			return fmt.Errorf("backup prune: encode: %w", err)

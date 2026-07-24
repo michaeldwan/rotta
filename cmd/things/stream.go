@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/michaeldwan/things/internal/jsonutil"
 	"github.com/michaeldwan/things/internal/schema"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
@@ -92,6 +93,17 @@ type lineErrorEnvelope struct {
 	Input  any            `json:"input"`
 }
 
+// newJSONEncoder is the package's sole JSON output constructor. Commands use
+// it or emitJSON so every JSON line keeps literal <, >, and &.
+func newJSONEncoder(w io.Writer) *json.Encoder {
+	return jsonutil.NewEncoder(w)
+}
+
+// emitJSON writes one JSON line through the shared encoder.
+func emitJSON(w io.Writer, v any) error {
+	return newJSONEncoder(w).Encode(v)
+}
+
 // writeLineError emits a per-line error envelope to enc and always returns
 // true so callers can `return writeLineError(...)` from the per-line closure.
 func writeLineError(enc *json.Encoder, err error, raw []byte) bool {
@@ -149,7 +161,7 @@ func jsonErrorDetail(err error, valueNum int, input []byte) string {
 // show and tree commands share it (tree's render adds a project-boundary
 // guard), so the resolve→render→encode→error-bookkeeping→exit loop lives once.
 func emitEach(w io.Writer, ids []string, render func(id string) (any, error)) error {
-	enc := json.NewEncoder(w)
+	enc := newJSONEncoder(w)
 	failed := 0
 	for _, id := range ids {
 		out, err := render(id)
@@ -182,7 +194,7 @@ func runStream(r io.ReadCloser, w io.Writer, cmd string, fn lineFunc) error {
 	}
 	defer r.Close()
 
-	enc := json.NewEncoder(w)
+	enc := newJSONEncoder(w)
 
 	// Tee input so we can show context snippets on parse errors.
 	// inputBuf grows with total input size — acceptable for CLI payloads

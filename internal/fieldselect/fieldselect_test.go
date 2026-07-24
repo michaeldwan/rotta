@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/michaeldwan/things/internal/jsonutil"
 )
 
 func TestParse(t *testing.T) {
@@ -184,6 +186,12 @@ func TestKeyOrderMarshalsRankedFirstThenAlphabetical(t *testing.T) {
 	want := `{"id":"x","title":"t","status":"ready","body":"b","children":[{"id":"child","zzz":1}],"zzz":1}`
 	assert.JSONEq(t, want, string(b))
 	assert.Equal(t, want, string(b), "key order, not just key set")
+}
+
+func TestKeyOrderDoesNotEscapeHTML(t *testing.T) {
+	got, err := jsonutil.Marshal(NewKeyOrder([]string{"value"}).Apply(map[string]any{"value": "<&>"}))
+	require.NoError(t, err)
+	assert.Equal(t, `{"value":"<&>"}`, string(got))
 }
 
 func mustJSON(s string) map[string]any {

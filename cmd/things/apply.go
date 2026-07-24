@@ -126,7 +126,7 @@ func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
-	enc := json.NewEncoder(os.Stdout)
+	enc := newJSONEncoder(os.Stdout)
 	failed := 0
 	for i, r := range results {
 		if emitOpResult(enc, r, sels, ops[i].raw) {

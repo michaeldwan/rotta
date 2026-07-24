@@ -1257,6 +1257,13 @@ func TestCreateThingScopesClassifiesBareValues(t *testing.T) {
 	assert.False(t, leaked, "scope is never written to properties")
 }
 
+func TestCreateThingScopesDoNotEscapeHTMLSensitiveCharacters(t *testing.T) {
+	_, conn := connForTest(t)
+	thing, err := CreateThing(conn, CreateParams{Title: "t", Scopes: []string{"r&d<review>"}})
+	require.NoError(t, err)
+	assert.Equal(t, `["project:r&d<review>"]`, columnScopes(t, conn, thing.ID))
+}
+
 // An already-typed kind:value id is kept verbatim, not re-classified (the colon
 // would otherwise misfile under Classify).
 func TestCreateThingScopesKeepsTypedIDs(t *testing.T) {

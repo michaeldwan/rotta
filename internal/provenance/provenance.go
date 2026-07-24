@@ -4,6 +4,7 @@ package provenance
 import (
 	"encoding/json"
 
+	"github.com/michaeldwan/things/internal/jsonutil"
 	"github.com/michaeldwan/things/internal/repoenv"
 )
 
@@ -112,6 +113,6 @@ func resolveAgent(env Env) string {
 }
 
 func toJSON(v string) json.RawMessage {
-	b, _ := json.Marshal(v) // string marshal never fails
+	b, _ := jsonutil.Marshal(v) // string marshal never fails
 	return b
 }

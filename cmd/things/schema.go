@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 
@@ -17,7 +16,7 @@ type SchemaCmd struct {
 }
 
 func (c *SchemaCmd) Run() error {
-	enc := json.NewEncoder(os.Stdout)
+	enc := newJSONEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 
 	if c.Command == "" {

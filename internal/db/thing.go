@@ -305,7 +305,7 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 	t.CreatedIdentity = FormatIdentity(t.CreatedBy, t.CreatedSession)
 	t.UpdatedIdentity = FormatIdentity(t.UpdatedBy, t.UpdatedSession)
 	// scopes is a NOT NULL JSON array (DEFAULT '[]') of typed ids, only ever
-	// written via json.Marshal of normalizeScopes' output. An empty array scans
+	// written via jsonutil.Marshal of normalizeScopes' output. An empty array scans
 	// to a nil slice, so the omitempty field drops out of the JSON render. A
 	// non-empty value that fails to parse means the column invariant is already
 	// broken (corruption, or a write that bypassed createThing); silently
@@ -405,7 +405,7 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if err != nil {
 		return Thing{}, err
 	}
-	scopesJSON, err := json.Marshal(scopes)
+	scopesJSON, err := jsonutil.Marshal(scopes)
 	if err != nil {
 		return Thing{}, err
 	}
@@ -413,7 +413,7 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	if err != nil {
 		return Thing{}, err
 	}
-	tagsJSON, err := json.Marshal(tags)
+	tagsJSON, err := jsonutil.Marshal(tags)
 	if err != nil {
 		return Thing{}, err
 	}
@@ -988,7 +988,7 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		if err != nil {
 			return Thing{}, outcome, err
 		}
-		tagsJSON, err := json.Marshal(tags)
+		tagsJSON, err := jsonutil.Marshal(tags)
 		if err != nil {
 			return Thing{}, outcome, err
 		}

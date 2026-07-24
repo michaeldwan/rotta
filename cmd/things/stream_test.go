@@ -147,6 +147,12 @@ func TestRunStream(t *testing.T) {
 	}
 }
 
+func TestRunStreamDoesNotEscapeHTML(t *testing.T) {
+	var buf bytes.Buffer
+	require.NoError(t, runStream(reader(`{"value":"<&>"}`), &buf, "test", echoLine))
+	assert.Equal(t, "{\"value\":\"<&>\"}\n", buf.String())
+}
+
 func TestRunStreamCountsValues(t *testing.T) {
 	// N input JSON values → N output lines (positional alignment).
 	t.Run("minified_jsonl", func(t *testing.T) {
