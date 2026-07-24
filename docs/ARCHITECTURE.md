@@ -43,6 +43,19 @@ under WAL, faster than FULL). Schema is a sequence of embedded SQL files in
 `internal/db/migrations/`. Each file is named `NNN_name.sql`; the migration
 runner parses that filename version, applies files in numeric order, and sets
 `PRAGMA user_version` to the filename version after each migration lands.
+Migration runs on its own connection, opened and closed before the pool exists.
+
+Not all of the schema is migrated. The five views that derive goal state and the
+frontier — `goals_current`, `ancestor_blockers`, `unapproved_ancestors`,
+`things_frontier`, `frontier_reasons` — are `TEMP` views defined as embedded
+SQL files in `internal/db/views/`, one per view, created on each pooled
+connection the first time it is used. Changing a derivation is an edit to one
+of those files rather than a new migration. The three `*_live` views stay persistent: the
+`committed_subtree_versions` triggers reference `things_live` and `edges_live`,
+and a trigger in the main schema cannot reference a connection-local temp view.
+Keeping the temp views off the migrating connection matters too — `ALTER TABLE`
+re-parses every schema object, temp views included, so a table-rebuild migration
+would trip over a view reading the table mid-rename.
 
 Query helpers (`Exec`, `Query`, `QueryRow`, `WithTx`) and CRUD functions
 (`CreateThing`, `GetThing`, …) are free functions that take a `*sqlite.Conn`.
@@ -234,7 +247,7 @@ earlier status doesn't return the version to its earlier value, so a
 reopen→reclose can't revive the achievement from before the reopen. An
 observation-only branch doesn't advance the version.
 
-`goals_current` is a view (migration 041 is the current definition) that is the
+`goals_current` is a view (defined in `internal/db/views/goals_current.sql`) that is the
 shared read path (CLI, TUI, web) for a goal plus its derived review state: every
 live goal LEFT JOINed to its latest live stamp (ties broken by `created_at`, then
 `write_order`, then `id`), so a goal with no stamp still appears at `state =
@@ -253,10 +266,10 @@ for completed work. Staleness remains derived at read time, never authored.
 
 ### `things_frontier` / `frontier_reasons`
 
-These are views (migration 024), not tables — there is no schema to declare,
-only the SQL that computes them. Migration 041's current definitions identify
-the first task or plan on each `child_of` path whose intermediate rows are all
-observations. Each recursive child predicate is correlated to the thing being
+These are views (introduced in migration 024), not tables — there is no schema
+to declare, only the SQL that computes them. The definitions in
+`internal/db/views/` identify the first task or plan on each `child_of` path
+whose intermediate rows are all observations. Each recursive child predicate is correlated to the thing being
 derived, so a targeted lookup starts from that thing's direct children instead
 of materializing observation paths across the whole graph. Recursive `UNION`
 deduplicates shared paths and terminates even if legacy data contains a cycle;

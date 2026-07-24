@@ -74,7 +74,7 @@ const goalColumns = "id, thing_id, outcome, verification, position, created_at, 
 // plan's descendants per goal read. Position plus id gives existing duplicate or
 // gapped positions a stable order, and ROW_NUMBER PARTITION BY thing_id keeps
 // each thing's sequence separate. Keep in lockstep with scanGoalCurrent and the
-// goals_current view (migration 041).
+// goals_current view (views/goals_current.sql).
 const goalsCurrentColumns = "id, thing_id, outcome, verification, " +
 	"ROW_NUMBER() OVER (PARTITION BY thing_id ORDER BY position, id) AS position, " +
 	"created_at, created_by, created_session, updated_at, updated_by, " +

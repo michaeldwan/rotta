@@ -68,11 +68,11 @@ type ListReadyParams struct {
 //   - no live `child_of` ancestor plan whose goals are unapproved,
 //     content-stale, or absent — a moved target gates its whole subtree, while a
 //     subtree-stale achievement leaves the approved path executable
-//     (unapproved_ancestors, migration 041), AND
+//     (unapproved_ancestors, views/unapproved_ancestors.sql), AND
 //   - no open task or plan at the first committed row on a `child_of` path --
 //     direct children behave as before, while an observation-only prefix is
 //     transparent so it can't hide committed work (the correlated child walk in
-//     migration 041). An observation-only branch doesn't block ready or
+//     views/things_frontier.sql). An observation-only branch doesn't block ready or
 //     reviewable, though the done gate still rejects a close over any open
 //     descendant, AND
 //   - it is not reviewable (a plan whose own goals are all achieved & fresh is
@@ -222,7 +222,7 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	q := `
 		WITH RECURSIVE` + blockersCTE + scopeCTE + blockedCTE + `,
 		  -- Individually pickable things: the per-thing frontier value (the
-		  -- things_frontier view, migration 041) reads 'ready', held open by no
+		  -- things_frontier view, views/things_frontier.sql) reads 'ready', held open by no
 		  -- blocker, and held by no live claim. The view already encodes
 		  -- actionable-by-type + goals reviewed + not blocked-by-a-direct-edge +
 		  -- not gated by an ancestor's blocker (ancestor_blockers) or by an

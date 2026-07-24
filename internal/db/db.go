@@ -219,9 +219,19 @@ var connPragmas = []pragma{
 	{"PRAGMA synchronous = NORMAL;", "PRAGMA synchronous;", "1"}, // safe with WAL, faster than FULL
 }
 
-// prepareConn sets pragmas on each connection as it enters the pool and
-// registers the id-remap functions migration 011 calls.
+// prepareConn prepares each pooled connection the first time it is taken (the
+// pool opens its connections eagerly but prepares them lazily): the base setup
+// every connection needs, plus the derived views.
 func prepareConn(conn *sqlite.Conn) error {
+	if err := prepareBaseConn(conn); err != nil {
+		return err
+	}
+	return createDerivedViews(conn)
+}
+
+// prepareBaseConn is the setup both the pool and the migration connection need:
+// the connection pragmas and the scalar functions migrations 011 and 025 call.
+func prepareBaseConn(conn *sqlite.Conn) error {
 	for _, p := range connPragmas {
 		if err := sqlitex.ExecuteTransient(conn, p.set, nil); err != nil {
 			return fmt.Errorf("db: %s: %w", p.set, err)
@@ -441,6 +451,14 @@ func openWithMigrationSet(path string, backupsDir string, set migrationSet, opti
 		}
 	}
 
+	// Migrate on a dedicated connection, opened and closed before the pool
+	// exists. Pool connections carry the derived temp views, and a migration
+	// that renames or rebuilds a table re-parses every schema object, temp views
+	// included — so the migrating connection must not have them.
+	if err := migrateStore(path, backupsDir, set, opts, fileExisted); err != nil {
+		return nil, err
+	}
+
 	pool, err := sqlitex.NewPool(path, sqlitex.PoolOptions{
 		PoolSize:    10,
 		PrepareConn: prepareConn,
@@ -449,24 +467,29 @@ func openWithMigrationSet(path string, backupsDir string, set migrationSet, opti
 		return nil, fmt.Errorf("db: open pool %s: %w", path, err)
 	}
 
-	ctx := context.Background()
-	conn, err := pool.Take(ctx)
+	return &DB{pool: pool, path: path}, nil
+}
+
+// migrateStore brings the database at path to the migration set's target
+// version, taking the pre-migration backup and the periodic backup around it.
+func migrateStore(path string, backupsDir string, set migrationSet, opts openOptions, fileExisted bool) error {
+	conn, err := sqlite.OpenConn(path)
 	if err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("db: open %s: %w", path, err)
+		return fmt.Errorf("db: open %s: %w", path, err)
+	}
+	defer conn.Close()
+
+	if err := prepareBaseConn(conn); err != nil {
+		return err
 	}
 
 	v, err := DatabaseSchemaVersion(conn)
 	if err != nil {
-		pool.Put(conn)
-		pool.Close()
-		return nil, fmt.Errorf("db: read schema version %s: %w", path, err)
+		return fmt.Errorf("db: read schema version %s: %w", path, err)
 	}
 
 	if err := set.validateCurrentVersion(v); err != nil {
-		pool.Put(conn)
-		pool.Close()
-		return nil, fmt.Errorf("db: migrate %s: %w", path, err)
+		return fmt.Errorf("db: migrate %s: %w", path, err)
 	}
 
 	// Back up an existing, out-of-date DB before any migration transaction
@@ -475,28 +498,20 @@ func openWithMigrationSet(path string, backupsDir string, set migrationSet, opti
 	// exercise migration boundaries with a reduced set.
 	if fileExisted && v < set.targetVersion() {
 		if _, err := backup.Create(conn, backupsDir, backup.Premigrate, opts.now()); err != nil {
-			pool.Put(conn)
-			pool.Close()
-			return nil, fmt.Errorf("db: backup %s: %w", path, err)
+			return fmt.Errorf("db: backup %s: %w", path, err)
 		}
 	}
 
-	if err := migrateExplicit(ctx, conn, set); err != nil {
-		pool.Put(conn)
-		pool.Close()
-		return nil, fmt.Errorf("db: migrate %s: %w", path, err)
+	if err := migrateExplicit(context.Background(), conn, set); err != nil {
+		return fmt.Errorf("db: migrate %s: %w", path, err)
 	}
 
 	if opts.periodicBackup {
 		if _, _, err := backup.RunPeriodic(conn, backupsDir, opts.now(), !fileExisted); err != nil {
-			pool.Put(conn)
-			pool.Close()
-			return nil, fmt.Errorf("db: periodic backup %s: %w", path, err)
+			return fmt.Errorf("db: periodic backup %s: %w", path, err)
 		}
 	}
-
-	pool.Put(conn)
-	return &DB{pool: pool, path: path}, nil
+	return nil
 }
 
 // migrateExplicit applies pending migrations by explicit filename version and

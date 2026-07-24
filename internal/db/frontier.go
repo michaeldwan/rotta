@@ -11,8 +11,8 @@ import (
 
 // FrontierReasonType enumerates the FrontierReason.Type values, populated for a
 // blocked frontier only. The strings match the `type` column the frontier_reasons
-// view emits (introduced in migration 024; frontier views' current shape is in
-// migration 041).
+// view emits (introduced in migration 024; the views' current definitions are
+// in internal/db/views/).
 type FrontierReasonType string
 
 const (
@@ -39,7 +39,8 @@ const (
 	// in any state, declared included. It is either a direct child_of child or the
 	// first committed row reached through an observation-only path. A goalless
 	// task or plan yields FrontierReasonUnplannedChild instead. Observations never
-	// contribute a blocking reason (migration 041).
+	// contribute a blocking reason (landed in migration 041; now in
+	// views/things_frontier.sql).
 	FrontierReasonOpenChild FrontierReasonType = "open_child"
 	// FrontierReasonUnplannedChild names the same direct or observation-bridged
 	// task/plan row when it is non-terminal and has no goal. It was coined when
@@ -103,8 +104,8 @@ const (
 )
 
 // The frontier predicate lives in one place: the things_frontier /
-// frontier_reasons SQL views (introduced in migration 024; current shape in
-// migration 041). Go reads the derived value rather than re-deriving it — the
+// frontier_reasons SQL views (introduced in migration 024; defined in
+// views/). Go reads the derived value rather than re-deriving it — the
 // same shape goals_current uses for goal state. The views own the PER-THING
 // frontier only, a derivation over the thing's own type, status and goals plus
 // its incoming edges. The committed-child check uses a recursive subquery
@@ -113,7 +114,8 @@ const (
 // observation chain stays out of a targeted lookup. Two other deliberate
 // ancestor walks remain: ancestor_blockers (migration 037), which hands a live
 // ancestor's unfinished blocks predecessor down its child_of subtree, and
-// unapproved_ancestors (migration 040, refined in migration 041), which does the
+// unapproved_ancestors (migration 040, refined in 041, now in
+// views/unapproved_ancestors.sql), which does the
 // same for an ancestor plan whose goals aren't approved at their current
 // content. Subtree-only achievement staleness doesn't revoke that approval.
 // ready.go layers its own membership logic on top: the transitive blocks walk in

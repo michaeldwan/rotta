@@ -250,7 +250,7 @@ clean run never leaves one there; a resumed one can.
 
 Next, route any plan blocked ONLY because completed committed work made at least one
 achieved goal stale. Other goals may still be fresh at `approved`; Finish walks all of
-them. This state deliberately does not read `ready`: migration 041 keeps the plan
+them. This state deliberately does not read `ready`: the frontier keeps the plan
 `blocked` with `goal_unapproved` until fresh verification. It is safe to recognize only
 when all of these are true:
 
