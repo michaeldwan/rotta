@@ -71,6 +71,15 @@ frontier until `things ready <id>...` returns no leaves across ALL targets. Empt
 frontier then separates completed targets, plan targets whose changed work needs Finish,
 and genuinely stuck work. Finish runs once per plan-target, not once globally.
 
+One caveat the per-target rule doesn't cover: targets can share artifacts, and a goal's
+achievement goes stale only when its OWN subtree changes — a sibling target editing the same
+code won't stale it. So a target left at `reviewable` isn't final while another is still
+landing. Before reporting all targets reviewable, let the combined diff across every target
+stop moving, then re-walk the goals of any earlier-verified target whose artifacts a later
+target touched — when you can't cheaply tell which those are, re-walk them all. It's the
+multi-target form of verifying goals once the diff has stopped moving: here the diff that must
+settle is the combined one across all targets.
+
 ## Drive loop
 
 Repeat until `things ready <id>...` returns no leaves:
@@ -227,11 +236,21 @@ found. Never quietly rewrite a goal to match what got built; that turns a missed
 into a faked one.
 
 Every discovery sorts one of two ways. What stands in the way of the plan's goals becomes
-a task now — file it, parent it under the plan, and wire its `blocks` order into the run
-this iteration. Everything else is captured as an observation under the plan (`child_of`),
+a task now — parent it under the plan and wire its `blocks` order into the run this
+iteration. If a captured observation already describes that blocker, grow THAT row into the
+task — retype it in place, the way refining adopts an observation as work
+(`things prime planning`) — rather than filing a fresh task beside it and orphaning the
+observation. Everything else is captured as an observation under the plan (`child_of`),
 in context, where it waits out of `ready` for review — not saved up for a handoff, not
 spun into fresh work mid-run. A task that turns out unnecessary is canceled and linked to
 whatever supersedes it, or simply closed if nothing does.
+
+Reshaping the graph — refining an observation into work, retyping a row, rewriting a
+title or body — is a decision, made where a run steps out to decide: planning, picking up
+the next work, review, or a human directive like "fix this." An execution run in flight
+carries out decided work and leaves captured observations untouched for Review. The one
+exception is a blocker it must adopt as a task this iteration — grown in place as above.
+That's not a fresh reshaping decision; it's the form that reroute takes.
 
 ## Empty frontier — complete or stuck
 
@@ -289,28 +308,77 @@ routed plan lands or becomes `reviewable`.
 ## Finish
 
 Finish runs when the loop picks a ready plan target, or when Empty frontier recognizes
-that completed committed work made at least one of the target's achieved goals stale. Verify the
-plan's own goals (`things show <plan-id> --fields all`) — this runs once per plan-target, not
-once globally. It's a real walk, not a formality: the route morphed leaf by leaf, so
-all-green children don't prove the plan met its outcome — the decomposition can drift
-until every committed child is done and the plan still misses what it was for. Walk the plan's
-goals against what actually shipped. Use fresh eyes if available (**standard** tier, same
-as step 3), self-review fallback if not. Report per-goal, and stamp each `achieved` or
-`unmet` exactly as step 3 does. An independent leaf target has no separate Finish — step
-3 already walked its own goals in the loop; step 4 just left it at `reviewable`.
+that completed committed work made at least one of the target's achieved goals stale. It
+runs once per plan-target, not once globally. An independent leaf target has no separate
+Finish — step 3 already walked its own goals in the loop; step 4 just left it at
+`reviewable`.
 
-**Run the project's standing quality bar over the whole diff.** Goal verification is
-per-outcome; the bar is the project's own checks — tests, a code review over the whole of
-what changed — run against everything this run produced together, not one leaf at a time.
-Read the project's instructions for what it declares. `things` defines the slot, never
-the content: a project that declares no bar gets no invented ceremony, and you run
-nothing. Ensure each declared check has a green record for the CURRENT diff — run only
-what's missing or stale, where stale means the diff moved since the recorded run. Record
-each run as a comment on the plan: what ran, the diff it ran against, the result — a
-record a reviewer can read back, not just a claim it passed.
+Two artifact-dependent gates run here, and their order is the point: the whole-diff
+quality bar FIRST — run it, fix what it finds, challenge the fixes — then the plan's own
+goal verification LAST. A review after the stamps invalidates them, so run the gate most
+likely to send work back before the one it would erase.
 
-**After ANY post-review artifact change, re-verify every goal and re-run the quality bar
-against the current diff.** This includes a pure artifact edit with no `things` graph write.
+**First, the project's standing quality bar over the whole diff.** The bar is the
+project's own checks — tests, a code review over the whole of what changed — run against
+everything this run produced together, not one leaf at a time. Read the project's
+instructions for what it declares. `things` defines the slot, never the content: a project
+that declares no bar gets no invented ceremony, and you run nothing. Run the code review as
+ONE broad, genuinely multi-agent pass that collects EVERY finding before any fix resumes —
+not a fresh review cycle per finding. The review skill expects focused parallel reviewers;
+if your harness can't spawn recursive review children, spawn them yourself; if it can't
+spawn at all, run each lens as its own sequential pass in your own context — the review
+skill's documented no-subagent fallback. Either way, don't let one child run its lenses in
+sequence and hand back a single issue at a time.
+
+**Keep one green record per diff and reuse it.** Each declared check has a green record for
+the CURRENT diff — run only what's missing or stale, where stale means the diff moved since
+the recorded run. Record each run as a comment on the plan: what ran, the diff it ran
+against, the result — a record a reviewer can read back, not just a claim it passed. While
+the diff holds, anyone who would otherwise re-run the suite reads that record instead. The moment the diff moves — a checkpoint commit, a fix, even a pure
+artifact edit with no `things` graph write — every record for the old diff is void. "The
+diff" is the whole working state, committed plus uncommitted — a dirty worktree at the same
+HEAD is already a different diff, so a record keyed to the HEAD sha alone would be reused
+against edits it never saw.
+
+**Batch every finding into one reroute.** All surviving findings go back together as a
+single implement pass, not a new task, verify, and review per finding. Rerouting governs
+how each fix lands; what Finish adds is that the review's findings reroute at once.
+
+**Then challenge the fixes over just the changed areas.** After the batch lands, run an
+adversarial pass over what the fix touched — challenge the serious findings the way the
+review skill does — scoped to the changed areas, not an unrestricted restart. Don't rerun a
+full migration audit for a prose-only correction. The broad pass plus these delta challenges
+compose the current review record: the broad review still covers everything the fix didn't
+touch, so you don't re-run it — only the changed areas earn a fresh look.
+
+**Last, verify the plan's own goals** (`things show <plan-id> --fields all`) — the final
+artifact-dependent gate, run once the diff has stopped moving. It's a real walk, not a
+formality: the route morphed leaf by leaf, so all-green children don't prove the plan met
+its outcome — the decomposition can drift until every committed child is done and the plan
+still misses what it was for. Walk the plan's goals against what actually shipped. Use
+fresh eyes if available (**standard** tier, same as step 3), self-review fallback if not.
+Report per-goal, and stamp each `achieved` or `unmet` exactly as step 3 does.
+
+**Bound the loop the way step 3 bounds accept↔implement.** A fix from the challenge pass or
+an unmet goal moves the diff and sends it back through these gates. Cap that at 2 review↔fix
+cycles — the same cap step 3 puts on accept↔implement — then stop instead of looping again.
+With every goal stamped achieved and only non-blocking findings left, the plan reads
+`reviewable` and those findings surface as comments, the uncertainty named. A blocking
+finding is different — but a comment can't gate the frontier, which derives `reviewable` from
+achieved goals and terminal children alone, so merely noting the blocker wouldn't hold the
+plan back. Make the block real: file the surviving blocker as a task under the target — growing a
+captured observation in place if one already describes it, per Rerouting. That open task is a
+non-terminal child, so the target reads `blocked`, not `reviewable`; filing it also marks the
+achieved goals stale again, which is right — they get re-walked once the blocker lands. The
+honest state either way. Then surface it the way Empty frontier surfaces a goal still unmet past step 3's cap —
+the ids and what blocks each, with a recommendation, the run raising a decision it can't make. Don't re-query `ready` and re-enter the loop. A run
+whose batch clears in one pass never reaches the cap. Whichever way it ends, the plan reads
+`reviewable` only on current-diff evidence, and the two kinds of check compose it
+differently: the executable ones — tests, vet, whatever the project runs — re-run green
+wholesale on the final diff, while the review record is the broad pass plus the delta
+challenges above. A fix in the last cycle moves the diff, so its executable checks re-run and
+its changed area gets a challenge before you declare `reviewable` — never on evidence from a
+superseded diff.
 
 **Leave observations for Review.** Execution captures discoveries as observations under
 the plan (see Rerouting and `things prime working`). Step 4 moves observations out of
@@ -360,7 +428,9 @@ user-facing judgment. Those can't be driven headlessly.
   step-3 acceptance walk is the independent gate.
 - **Validation and code review** are the project's own, discovered from its instructions,
   never hardcoded — the same suite and configured review skill a worker runs per leaf
-  (`things prime working`), here run over the whole diff at Finish.
+  (`things prime working`), here run over the whole diff at Finish. One green record per
+  diff carries across roles: reuse it while the diff holds, void it the moment the diff
+  moves.
 - **No invented ordinals.** Reference leaves by id/title; the `blocks` edges carry
   order.
 - **Model — you pick it, before each spawn, from where the demand sits.** The spawns

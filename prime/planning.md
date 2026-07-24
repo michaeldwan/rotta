@@ -18,31 +18,63 @@ THE SHAPING LOOP. Work it with the human, out loud, before filing:
 2. SIMULATE EXECUTION TO FIND THE FORKS. Walk through building it in your head. Every
    point where a decision would change the finished result — a name a user sees, a
    boundary of what ships, an order, a behavior — is a fork that shapes the target. List
-   them. These are what the human weighs in on; the invisible choices (internal
-   structure, private naming) are yours and don't belong in this conversation. When you
-   can't tell which side a decision falls on, surface it — the two errors aren't equal:
-   an unnecessary question costs the human a moment, but a real decision you file away as
-   "doesn't matter" ships a guess as though it were agreed. That is the one to avoid.
+   them for yourself — you strawman them to the human one at a time in the next step, never
+   as a batch. These are what the human weighs in on; the invisible choices (internal
+   structure, private naming) are yours and don't belong in this conversation. But the
+   target is not yours to settle alone — state it as what you can now expect, a real
+   sentence even for pure infra where nothing on the surface changes yet the target still
+   does. So this step never comes up empty, and infra never concludes "no forks" and files
+   its goals unseen. When you can't tell which side a decision falls on,
+   surface it — the two errors aren't equal: an unnecessary question costs the human a
+   moment, but a real decision you file away as "doesn't matter" ships a guess as though it
+   were agreed. That is the one to avoid.
 
-3. STRAWMAN EACH FORK TO THE HUMAN. Don't ask open questions — propose. For each fork,
-   put a concrete recommendation on the table with your reasoning, and let the human
-   accept, reject, or redirect. A menu of options with no pick offloads the thinking; a
-   strawman with a rationale does it and invites correction.
+3. STRAWMAN EACH FORK TO THE HUMAN. Don't ask open questions — propose. Work one item at a
+   time, never a batch: a fork, then the next; a goal, then the next. Lay out the situation
+   and put the fork to the human first; only then offer a concrete recommendation with your
+   reasoning — opening with the proposal inverts that order, even when the proposal is right.
+   Propose one, then stop: proposing and advancing in the same turn leaves the human no
+   clean place to push back. Let them accept, reject, or redirect. A menu of options with no
+   pick offloads the thinking, and open prose with no options makes the human type against a
+   blank — give real options to pick from with your recommendation named, so the human picks
+   rather than types.
 
-4. CONVERGE ON THE TARGET. Resolve the forks into a settled outcome and the goals that
-   test it. File only once the target is agreed. If the shape is still moving, keep
-   shaping — filing an under-baked design produces leaves the implementer rejects as
-   ambiguous.
+4. CONVERGE ON THE TARGET. Resolve the forks into a settled outcome and the plan's own
+   goals that test it, each stated as what you can now expect. Their agreement in this
+   conversation is what locks them — you file only once the target is agreed, with no
+   separate sign-off staged after. If the shape is still moving, keep shaping — filing an
+   under-baked design produces leaves the implementer rejects as ambiguous.
+
+A REDIRECT IS THE HUMAN MOVING THE TARGET. The mechanics above make room for a correction;
+this is what to do with one. Rebuild from it — throw out the framing it corrected; don't
+defend the proposal or half-adjust to keep its shape. You still challenge the goal as hard as
+step 1 asks, but that's surfacing a consideration, not digging in; once the human redirects,
+extract what they meant and rebuild faithfully. The proposal was never the thing to protect —
+protecting your own framing is the inversion this loop exists to prevent: the model steering
+the human instead of the human shaping the target.
 
 REFINE AN OBSERVATION IN PLACE — the default. Read the inbox first — the observations
 nobody has colocated with active work — and fold in what bears on what you're shaping:
 `things list --filter '{"type":["observation"],"unparented":true}'`. When the intent
 you're shaping already exists as an open thing (a captured issue or idea), grow that
-same row into the plan: add goals to it (with `"type":"plan"` in the same payload, since
-live goals require it) and add children under it via `child_of`. Do not spawn a sibling
-plan for the fix and leave the observation behind — that split is one concern modeled as
-two rows threaded by an edge that buys nothing. The body carries the motivation, the
-goals carry the target, and the plan and the observation are the same row.
+same row into the task or plan that addresses it: retype it, and if it becomes a plan,
+add goals to it (with `"type":"plan"` in the same payload, since live goals require it)
+and children under it via `child_of`. Do not spawn a sibling row for the fix and leave the
+observation behind — that split is one concern modeled as two rows threaded by an edge
+that buys nothing. The body carries the motivation, the goals carry the target when
+there are any, and the task or plan and the observation are the same row.
+
+Retyping the row isn't the whole job — rewrite its title and body to the shaped decision,
+so the row reads correctly standalone, title/body/goals in agreement. The observation
+flagged a problem; bolting goals onto that stale framing files a plan whose title and body
+still describe the complaint, not the fix. Nothing load-bearing lives only in a comment:
+`things tree` and `things ready` don't return comments, so a decision or a scope correction
+parked there is invisible on the paths an agent surveys the plan through. Comments add
+context after filing; they never carry the decision.
+
+This holds wherever an observation is adopted as work, not just here at planning — file
+a separate row only when the work covers scope the observation didn't, and say what that
+difference is.
 
 ONCE THE SHAPE HOLDS — file the plan. A plan is work with `type=plan` whose body inherits
 to every child via `child_of`; the children are the executable leaves.
@@ -62,6 +94,29 @@ to every child via `child_of`; the children are the executable leaves.
   file name in a reading list is a fine "start here" pointer; a line range as an edit
   target is not. This is not license to be vague — every decision and user-visible choice
   is still settled in the plan. Settle the decision; don't enumerate the location.
+
+  A goal's verification rots the same way. Name the value the goal delivers, confirmed present in the finished work — the
+  intent realized, stated so any means that shows it counts. Naming a specific artifact ("a Go test named T confirms X," a file, a function)
+  pins the path: when the implementation is better done differently, the named artifact
+  gets deleted or reshaped and the goal goes false though the work is sound. Naming only a
+  failure to avoid ("nothing breaks") proves the work wasn't gotten wrong, not that it was
+  gotten right — a check can pass by catching every regression while the value was never
+  there. This isn't hypothetical: a verification here once named a Go test, and a mutation
+  check later showed the test caught nothing unique, since every frontier read already
+  exercised the code it covered. Deleting the redundant test was correct; it still
+  falsified the goal, because the goal demanded the test exist. A good check is also
+  framed so its absence couldn't slip through, but that's a trait of the check, not its
+  purpose. Name the value: the target holds still, the path is free to reroute.
+
+- SETTLE UNVERIFIED FACTS IN THE TURN, NOT AS A SPIKE. A plan sometimes hinges on
+  something nobody has verified — does this API behave that way, does this trigger fire.
+  Settle it now if the check fits inside the turn: a doc read, a look at the source, a
+  throwaway python/bash check all count — do it and bake the finding into the body and
+  goals. File a spike leaf only when answering would take work on the scale of the
+  execution itself — building and running the real thing to find out. The bar is scope of
+  the turn, not research vs experiment, and not cost. A deferred spike is a real execution
+  step, not a fallback: it escalates to the human only on a negative result, so the leaf
+  says what a negative finding means for the plan. That escalation is the point.
 
 - DECOMPOSE INTO LEAVES. Each child is a vertical slice carrying a one- or two-sentence
   motivation (why this leaf, how it fits), a reading list (paths to read first) unless
@@ -135,15 +190,21 @@ to every child via `child_of`; the children are the executable leaves.
     planner notices.
   - EDGE WIRING vs BODY CLAIMS: every dependency the prose implies exists as a `blocks`
     edge; every "child" is `child_of`; no ID copied into prose where an edge belongs; no
-    separate fix-row shadowing an observation that should have been refined in place.
+    separate fix-row shadowing an observation that should have been refined in place, and
+    any separate row that does stand apart states the scope the observation didn't cover.
   - WALKABLE GOALS: every goal's verification is mechanically checkable or explicitly
-    human-checkable. A verification no one can walk is a blocker.
+    human-checkable. A verification no one can walk is a blocker. So is one that names an
+    artifact — "a Go test named T confirms X," a file, a function — instead of the value
+    the goal delivers, or names only a failure to avoid ("nothing breaks") instead of the
+    value present. Flag either and restate the verification as the value confirmed present.
   - FACTUAL CLAIMS AGAINST THE SOURCE: the plan's cited paths, ids, and assertions about
     shipped behavior are checked against the real thing. A plan built on a claim that has
     since changed is a defect; verify the specifics rather than stripping them out.
   - SIBLING-FIELD CHECK: do each leaf's type and goals still agree with its title, body,
     and deliverables? Partial updates rot one field while leaving the others stale — re-read
-    them together and reconcile.
+    them together and reconcile. Rewriting a refined observation's title and body to the
+    decision is the author's job (REFINE AN OBSERVATION IN PLACE, above); this check
+    confirms it held — it isn't where the rewrite first happens.
   - SETTLED-SURFACE CHECK: no user-visible choice (names, files, commands, vocabulary) left
     to the implementer.
   A structural finding is a blocker: fix it in the payload (this may mean editing a goal's
@@ -164,14 +225,18 @@ to every child via `child_of`; the children are the executable leaves.
 
   The fresh-eyes subagent never stamps the goals of the top-level plan being shaped — the one
   plan the human owns, as distinct from the nested plan-leaves it just stamped above. Those
-  goals are the acceptance bar for what the human asked for, and only the human sets that bar — back in the planning
-  conversation, not inside the subagent. Give the human a plain-english, value-oriented
-  rundown of what the plan's goals deliver and why it matters, not the raw JSON. Their yes
-  in that conversation IS the approval; record it yourself, right after they give it —
+  goals are the acceptance bar for what the human asked for, and that bar is the human's to set.
+  You reach it with them in the shaping loop, not from a rundown after filing: the goals were
+  shaped there as what you can now expect, and their agreement there is what locks them. Once
+  the plan is filed, record that agreement yourself —
   `things update <plan-id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"approved","note":"approved in conversation: <what was said>"}}]}'`
-  — never wait for the human to run a stamp command themselves. Until the plan's own goals
-  are approved and fresh, every descendant reads `blocked` — so a review you never finish
-  leaves the whole plan unpickable, not just one leaf.
+  — never wait for the human to run a stamp command themselves, and never re-present the filed
+  goals for a fresh signature they already gave. After filing, bring the human back only when a
+  goal's INTENT moves, not its wording: a goal reworded without changing what it delivers is
+  revised and re-stamped in one call, not a reopened review round. The content digest catches only
+  wording changes, not whether the intent moved — that call is yours. Until the plan's own goals are approved and
+  fresh, every descendant reads `blocked` — so goals you never lock leave the whole plan
+  unpickable, not just one leaf.
 
 CAPTURE AS YOU GO. Anything worth addressing separately — a defect you spot, an idea the
 conversation throws off, a want the tool can't meet — is filed as an observation the moment

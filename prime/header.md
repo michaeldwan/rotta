@@ -7,7 +7,7 @@ configure; see Projects below for how a project boundary resolves.
 
 Commands (list/tree/ready also take --project <id> | --all-projects, see
 Projects below):
-  things new     --body '{"title":"...","body":"...","status":"open"}'  (creates work)
+  things new     --body '{"title":"...","type":"observation","body":"...","status":"open"}'  (the default if type is omitted; not adopted as work)
   things comment <id> --body '{"body":"..."}'   (a note homed on the id)
   things show    <id>...   (one JSONL line per id, in order)
   things list    [--filter '{"frontier":["ready"]}']
