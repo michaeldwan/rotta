@@ -280,12 +280,12 @@ value the `Derivation` section below describes. `frontier_reasons` explains a
 `(thing_id, type, source_id)` —
 `open_blocker`, `ancestor_blocker`, `ancestor_unapproved`, `open_child`,
 `unplanned_child`, `goal_unapproved`, or `no_goals`. The two child reasons split
-open task/plan rows by whether they have a goal: `open_child` when they do
-(decided, real work in flight — declared goals included), `unplanned_child` when
-they do not. The row may be a direct child or the first committed descendant
-behind an observation-only path. Every task carries no goals by invariant,
-which is why the latter name is already tracked for rename. Observations never
-contribute a blocking reason -- the reason names the committed row to act on.
+open task/plan rows by type and goals: `open_child` for a task or a plan carrying
+a goal (decided, real work in flight — declared goals included),
+`unplanned_child` for a goalless plan nobody has scoped yet. The row may be a
+direct child or the first committed descendant behind an observation-only path.
+Observations never contribute a blocking reason -- the reason names the
+committed row to act on.
 `no_goals` is the one reason whose `source_id` is the blocked thing
 itself, because the goalless plan is the row to go edit.
 

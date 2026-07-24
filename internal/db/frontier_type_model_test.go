@@ -94,8 +94,8 @@ func TestFrontierTypeModel_UnapprovedPlanGatesSubtree(t *testing.T) {
 		reason FrontierReason
 	}{
 		{"the plan, held by its open children", f.plan.ID, FrontierReason{Type: FrontierReasonOpenChild, ThingID: f.sub.ID}},
-		{"the task with an open child", f.t1.ID, FrontierReason{Type: FrontierReasonUnplannedChild, ThingID: f.t1a.ID}},
-		{"the nested plan, held by its open task", f.sub.ID, FrontierReason{Type: FrontierReasonUnplannedChild, ThingID: f.t3.ID}},
+		{"the task with an open child", f.t1.ID, FrontierReason{Type: FrontierReasonOpenChild, ThingID: f.t1a.ID}},
+		{"the nested plan, held by its open task", f.sub.ID, FrontierReason{Type: FrontierReasonOpenChild, ThingID: f.t3.ID}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			frontier, reasons := frontierOf(t, conn, tc.id)
@@ -117,7 +117,7 @@ func TestFrontierTypeModel_GoallessPlanIsBlockedOnNoGoals(t *testing.T) {
 	frontier, reasons := frontierOf(t, conn, f.proto.ID)
 	assert.Equal(t, FrontierBlocked, frontier, "a goalless plan is never ready")
 	assert.Equal(t, []FrontierReason{
-		{Type: FrontierReasonUnplannedChild, ThingID: f.t4.ID},
+		{Type: FrontierReasonOpenChild, ThingID: f.t4.ID},
 		{Type: FrontierReasonNoGoals, ThingID: f.proto.ID},
 	}, reasons, "no_goals names the plan itself — it is the row to go edit")
 

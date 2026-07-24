@@ -16,7 +16,8 @@ UNION ALL
   WHERE tf.frontier = 'blocked'
 UNION ALL
   SELECT tf.id,
-    CASE WHEN EXISTS (SELECT 1 FROM goals_current g WHERE g.thing_id = child.id)
+    CASE WHEN child.type = 'task'
+      OR EXISTS (SELECT 1 FROM goals_current g WHERE g.thing_id = child.id)
       THEN 'open_child' ELSE 'unplanned_child' END,
     child.id
   FROM things_frontier tf

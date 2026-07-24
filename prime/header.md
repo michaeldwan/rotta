@@ -113,10 +113,10 @@ frontier (derived, on show/list/ready/tree) — where a thing actually stands:
     is the row to go act on): open_blocker (unfinished `blocks` predecessor),
     ancestor_blocker (one on a child_of ancestor, gates the subtree),
     ancestor_unapproved (ancestor plan's own goals unapproved/content-stale/absent),
-    open_child (open task/plan direct child, or first one behind an
-    observation-only child_of path, carrying a goal),
-    unplanned_child (the same shape with none — tasks have no goals by
-    invariant; the reason never names an observation),
+    open_child (an open task, or plan carrying a goal, direct child or first
+    one behind an observation-only child_of path),
+    unplanned_child (an open goalless plan child nobody has scoped yet; the
+    reason never names an observation),
     goal_unapproved (its own goal unapproved/stale, thing_id: the goal),
     no_goals (a plan with none at all, thing_id: itself).
   reviewable — a live plan, unblocked, every goal achieved+fresh, each direct

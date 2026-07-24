@@ -217,22 +217,33 @@ func TestFrontier_OpenChildBlocksParent(t *testing.T) {
 	assert.Equal(t, FrontierBlocked, got.Frontier, "parent with an open child is not pickable")
 }
 
-// A task carries no goals by invariant, but it is committed work. Adding its
-// open child_of edge after achievement both blocks the parent on
-// unplanned_child and stales the goal the earlier stamp verified.
-func TestFrontier_OpenTaskBlocksParent(t *testing.T) {
+// A task carries no goals by invariant, but it is committed work. A plan whose
+// only open child is a task is blocked on open_child.
+func TestFrontier_OpenTaskIsOpenChild(t *testing.T) {
 	_, conn := connForTest(t)
 
-	parent := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "parent"))
+	parent := mkReady(t, conn, "parent")
 	child := mkTask(t, conn, "committed step", parent.ID)
 
 	got, err := GetThing(conn, parent.ID)
 	require.NoError(t, err)
-	assert.Equal(t, FrontierBlocked, got.Frontier, "an open task blocks reviewable")
-	assert.Equal(t, []FrontierReason{
-		{Type: FrontierReasonUnplannedChild, ThingID: child.ID},
-		{Type: FrontierReasonGoalUnapproved, ThingID: parent.Goals[0].ID},
-	}, got.FrontierReasons)
+	assert.Equal(t, FrontierBlocked, got.Frontier)
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenChild, ThingID: child.ID}}, got.FrontierReasons)
+}
+
+// A plan whose only open child is a goalless plan is blocked on
+// unplanned_child: the nested plan has not been scoped yet.
+func TestFrontier_GoallessPlanIsUnplannedChild(t *testing.T) {
+	_, conn := connForTest(t)
+
+	parent := mkReady(t, conn, "parent")
+	child := mkGoalless(t, conn, "unscoped child")
+	link(t, conn, child.ID, parent.ID, EdgeTypeChildOf)
+
+	got, err := GetThing(conn, parent.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FrontierBlocked, got.Frontier)
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonUnplannedChild, ThingID: child.ID}}, got.FrontierReasons)
 }
 
 // A terminal observation contributes no blocking reason either. Cover both
@@ -308,15 +319,17 @@ func TestFrontier_DeclaredGoalChildIsOpenChildNotUnplanned(t *testing.T) {
 	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenChild, ThingID: child.ID}}, got.FrontierReasons)
 }
 
-// The two child reasons partition open task/plan rows by goal presence, so a
-// parent with one of each reports both.
+// The two child reasons partition open children by type and goals, so a parent
+// with one of each reports both.
 func TestFrontier_ReportsBothChildReasons(t *testing.T) {
 	_, conn := connForTest(t)
 
 	parent := mkReady(t, conn, "parent")
 	planned := mkReady(t, conn, "real work in flight")
-	unplanned := mkTask(t, conn, "task with no goals", parent.ID)
+	unplanned := mkGoalless(t, conn, "unscoped plan")
 	_, err := CreateEdge(conn, planned.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+	_, err = CreateEdge(conn, unplanned.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 
 	got, err := GetThing(conn, parent.ID)
@@ -463,14 +476,14 @@ func TestFrontier_OpenObservationDoesNotSuppressReviewable(t *testing.T) {
 	assert.Equal(t, StatusOpen, statusOf(t, conn, parent.ID), "the refused close mutates nothing")
 
 	// If committed work later blocks the plan, the observation must not leak
-	// back into the reason set as an unplanned_child. The task also stales the
-	// achievement that predates it.
+	// back into the reason set. The task also stales the achievement that predates
+	// it.
 	task := mkTask(t, conn, "committed step", parent.ID)
 	got, err = GetThing(conn, parent.ID)
 	require.NoError(t, err)
 	assert.Equal(t, FrontierBlocked, got.Frontier)
 	assert.Equal(t, []FrontierReason{
-		{Type: FrontierReasonUnplannedChild, ThingID: task.ID},
+		{Type: FrontierReasonOpenChild, ThingID: task.ID},
 		{Type: FrontierReasonGoalUnapproved, ThingID: parent.Goals[0].ID},
 	}, got.FrontierReasons)
 	assert.NotContains(t, got.FrontierReasons,
@@ -634,7 +647,7 @@ func TestFrontier_BlockedReasonsCollectAll(t *testing.T) {
 	blockerA := mkReady(t, conn, "blockerA")
 	blockerB := mkReady(t, conn, "blockerB")
 	child := mkReady(t, conn, "child")
-	unplanned := mkTask(t, conn, "task with no goals", target.ID)
+	unplanned := mkGoalless(t, conn, "unscoped child")
 	// A blocked parent above the target so ancestor_blocker fires too
 	// (migration 037): ancBlocker blocks parent, target is parent's child.
 	parent := mkReady(t, conn, "parent")
@@ -645,6 +658,8 @@ func TestFrontier_BlockedReasonsCollectAll(t *testing.T) {
 	_, err = CreateEdge(conn, blockerB.ID, target.ID, CreateEdgeParams{Type: "blocks"})
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, child.ID, target.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+	_, err = CreateEdge(conn, unplanned.ID, target.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 	_, err = CreateEdge(conn, target.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)

@@ -35,19 +35,15 @@ const (
 	// reads true of zero approved goals. Settled when the goal was approved,
 	// not fallen out of the implementation.
 	FrontierReasonAncestorUnapproved FrontierReasonType = "ancestor_unapproved"
-	// FrontierReasonOpenChild names a non-terminal task or plan carrying a goal
+	// FrontierReasonOpenChild names a non-terminal task or a plan carrying a goal
 	// in any state, declared included. It is either a direct child_of child or the
-	// first committed row reached through an observation-only path. A goalless
-	// task or plan yields FrontierReasonUnplannedChild instead. Observations never
-	// contribute a blocking reason (landed in migration 041; now in
+	// first committed row reached through an observation-only path. Observations
+	// never contribute a blocking reason (landed in migration 041; now in
 	// views/things_frontier.sql).
 	FrontierReasonOpenChild FrontierReasonType = "open_child"
-	// FrontierReasonUnplannedChild names the same direct or observation-bridged
-	// task/plan row when it is non-terminal and has no goal. It was coined when
-	// goallessness meant nobody had decided what the row was. Since the type
-	// model landed it catches every open task, which carries no goals by invariant
-	// and is very much planned; the name
-	// is wrong for that case, and a rename is filed separately (gyfynjprxw59ejvq).
+	// FrontierReasonUnplannedChild names a non-terminal goalless plan child — a
+	// direct child or the first committed row reached through an observation-only
+	// path that nobody has scoped yet.
 	FrontierReasonUnplannedChild FrontierReasonType = "unplanned_child"
 	// FrontierReasonGoalUnapproved names a goal that is not yet approved (its
 	// latest stamp is missing, declared, or rejected) or whose stamp is stale
