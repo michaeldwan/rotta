@@ -153,6 +153,16 @@ Repeat until `things ready <id>...` returns no leaves:
    An autonomous run can never close a thing that HAS goals without stamping them this
    way — a goal with no achieved stamp is not done, full stop.
 
+   A `human_checkable` goal is the one the verifier leaves alone: approved and never
+   achieved, it blocks nothing, so walk the rest and carry it forward unstamped for the
+   human (`things prime verifying`). It does keep the leaf out of `done` — that is the
+   point — so step 4 can't close that leaf, and the leaf staying open holds the target.
+   That is the halt the goal's author asked for by putting it there. One case does hold the plan: a goal the human already accepted
+   lapses back to `approved` with `is_stale` when fresh committed work lands under the
+   plan, and that reads `blocked` until they look again. Move on to whatever else is
+   ready; if the leaf is the last thing holding the target, Empty frontier surfaces it
+   below.
+
    On any unmet goal, hand the evidence back to step 2. Cap at 2 accept↔implement
    cycles, then surface the leaf to the user.
 
@@ -205,8 +215,10 @@ Repeat until `things ready <id>...` returns no leaves:
    `achieved`:
    `things update <id> --body '{"status":"done","message":"<what the fresh-eyes walk accepted>"}'`.
    For a plan the achieved stamps are what make the close legal — `done` is rejected
-   unless every goal is achieved and fresh — and the fresh-eyes walk from step 3 is the
-   acceptance behind it. A task has no such gate: the message alone lands it. Either way,
+   unless every goal reads `achieved` — and the fresh-eyes walk from step 3 is the
+   acceptance behind it. A member whose remaining goal is `human_checkable` and unachieved
+   is the one you leave open: only the human's verdict can make its close legal, so don't
+   force it and don't stamp it yourself. A task has no such gate: the message alone lands it. Either way,
    inside a target's closure the orchestrator closes verified work, it does not hand
    a reviewable leaf back to the user. Closing clears the leaf's claim on its own, so
    there's no separate `things release`. Then commit the diff, with the leaf id in the
@@ -267,6 +279,17 @@ member, and re-query `ready`. Its goals are already stamped, but moving a branch
 committed descendants can stale that achievement and route it back through ACCEPT. A
 clean run never leaves one there; a resumed one can.
 
+A member reading `reviewable` with an unachieved `human_checkable` goal is NOT that case
+— it has no achieved stamp, so step 4 can't close it, and it isn't meant to. WHERE A
+`human_checkable` GOAL IS AUTHORED IS WHERE THE RUN HALTS. Leave the member open, stop
+driving that branch, and carry it into the halt report below for the human's verdict.
+
+Before you do, check it was actually built: a plan whose goals are ALL `human_checkable`
+reads `reviewable` from the moment it is approved, because no goal on it is one an agent
+could walk. If nothing was built, that is a planning defect — the plan describes nothing
+an agent can verify. Route it through step 2 IMPLEMENT and file an observation saying the
+plan wants at least one agent-checkable goal.
+
 Next, route any plan blocked ONLY because completed committed work made at least one
 achieved goal stale. Other goals may still be fresh at `approved`; Finish walks all of
 them. This state deliberately does not read `ready`: the frontier keeps the plan
@@ -274,14 +297,14 @@ them. This state deliberately does not read `ready`: the frontier keeps the plan
 when all of these are true:
 
 - every task/plan in its `child_of` subtree is terminal;
-- every own goal has `state:"approved"` or `state:"achieved"`, and every goal has
-  `is_content_stale:false`;
-- at least one achieved goal has `is_stale:true`; and
+- every own goal reads `state:"approved"` or `state:"achieved"`;
+- at least one goal reads `state:"approved"` with `is_stale:true` — an achievement that
+  lapsed when the committed subtree moved, which is what Finish re-verifies; and
 - the `frontier_reasons` set consists exactly of `goal_unapproved` entries naming those
-  subtree-stale achieved goals.
+  stale goals.
 
-The content-staleness condition is why `is_stale` alone is insufficient — edited goal
-text is re-planning, not a Finish shortcut. Exact reason matching prevents an open child,
+An edited goal reads `state:"declared"`, so the state condition alone keeps re-planning
+out — edited goal text is not a Finish shortcut. Exact reason matching prevents an open child,
 blocker, or other unsettled goal from being hidden by the stale achievement. Claim the plan
 before routing it; same-session reclaim is idempotent, and a refusal remains the step-1 gate.
 For a NON-target plan that meets these conditions, route it to step 3 ACCEPT and then
@@ -298,10 +321,13 @@ routed plan lands or becomes `reviewable`.
   target start with `things tree <plan-id> --fields all`, for a leaf target `things show
   <leaf-id> --fields all`; for every nonterminal member follow its incoming `blocks`
   sources (`things show <id> --fields all`) and their child_of descendants until every
-  member is accounted for. The stuck member is a goal that's human-checkable (approval,
-  taste, a user-facing call), or one still `unmet` after the step-3 accept↔implement
-  cap. Stop and surface it: report the exact ids and what blocks each, with a
-  recommendation. This is the run raising a decision it can't make, not the normal halt.
+  member is accounted for. The stuck member is a goal still `unmet` after the step-3
+  accept↔implement cap, or a member left open by an unachieved `human_checkable` goal —
+  nothing an agent does can close that one, since the verdict is the human's. Stop and
+  surface it: report the exact ids and what blocks each, with a
+  recommendation, and put every such goal in that report next to the artifact
+  it judges, so the human answers them all in one sitting. This is the run raising a
+  decision it can't make, not the normal halt.
   The user resolves it and resumes with the original target ids; `things ready <id>...`
   re-derives the now-unblocked work and the loop continues.
 
@@ -357,7 +383,13 @@ formality: the route morphed leaf by leaf, so all-green children don't prove the
 its outcome — the decomposition can drift until every committed child is done and the plan
 still misses what it was for. Walk the plan's goals against what actually shipped. Use
 fresh eyes if available (**standard** tier, same as step 3), self-review fallback if not.
-Report per-goal, and stamp each `achieved` or `unmet` exactly as step 3 does.
+Report per-goal, and stamp each `achieved` or `unmet` exactly as step 3 does — except a
+`human_checkable` goal, which the walk leaves unstamped and puts in the review report
+instead. One never achieved doesn't hold the target out of `reviewable`. One case does
+hold it: a goal the human already accepted lapses back to
+`approved` with `is_stale` when fresh committed work lands under the plan, and that reads
+`blocked` until they look again. Either way the human gives the verdict with the artifact
+in front of them, and an agent records it as the stamp.
 
 **Bound the loop the way step 3 bounds accept↔implement.** A fix from the challenge pass or
 an unmet goal moves the diff and sends it back through these gates. Cap that at 2 review↔fix
@@ -390,9 +422,9 @@ deferred, or dismissed before the target closes. The unchanged `done` gate refus
 close while any `child_of` observation reachable from the target remains open — shared
 with another live parent or not — so none can slip past Review.
 
-Once every goal on the plan is stamped achieved and each direct task/nested plan -- plus
-the first one reached through any observation-only path -- is terminal, the plan derives
-`reviewable` even with open observation-only branches. The quality-bar
+Once every agent-checkable goal on the plan is stamped achieved, and each direct
+task/nested plan -- plus the first one reached through any observation-only path -- is
+terminal, the plan derives `reviewable` even with open observation-only branches. The quality-bar
 runs live as comments on the plan: evidence a human reviewer reads, not a gate the tool
 enforces. That `reviewable` is the plan's human review point; the human can review the
 observations, land the plan, or send it back. The autonomous run stops before that human
@@ -417,8 +449,12 @@ git branch -d <branch>
 
 Merging to the default branch is the user's call.
 
-List any goal that needs a manual human check — approval, taste, a
-user-facing judgment. Those can't be driven headlessly.
+List every unachieved `human_checkable` goal — approval, taste, a user-facing judgment —
+each next to the artifact it judges, so the human works through them in one pass. Select
+on the `human_checkable` field, not on state — a never-achieved one reads `approved` and
+one whose earlier acceptance lapsed reads `approved` with `is_stale`, and no state value
+distinguishes either from an ordinary goal. They can't be driven headlessly, and each stays open
+until the human's verdict is recorded as its `achieved` stamp.
 
 ## Constraints
 

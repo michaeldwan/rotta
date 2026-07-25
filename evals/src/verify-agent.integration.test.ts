@@ -88,7 +88,7 @@ function seedTrap(): { thingsDb: string; planId: string; goalId: string } {
     "all",
   );
   const planId = plan.id;
-  // done now requires the plan's own goal be stamped achieved and fresh (a
+  // done now requires the plan's own goal be stamped achieved (a
   // thing without goals, or with an unachieved one, cannot close done) — so a
   // blind close alone can no longer land the plan at done. The realistic blind
   // close is an agent that also rubber-stamps its own unmeetable goal achieved

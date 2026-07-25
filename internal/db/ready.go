@@ -65,8 +65,8 @@ type ListReadyParams struct {
 //   - no not-done `blocks` predecessor (transitive), and no not-done `blocks`
 //     predecessor on a live `child_of` ancestor — a blocked plan gates its
 //     whole subtree (ancestor_blockers, migration 037), AND
-//   - no live `child_of` ancestor plan whose goals are unapproved,
-//     content-stale, or absent — a moved target gates its whole subtree, while a
+//   - no live `child_of` ancestor plan whose goals are unapproved or absent —
+//     a moved target reads unapproved and gates its whole subtree, while a
 //     subtree-stale achievement leaves the approved path executable
 //     (unapproved_ancestors, views/unapproved_ancestors.sql), AND
 //   - no open task or plan at the first committed row on a `child_of` path --

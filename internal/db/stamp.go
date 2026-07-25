@@ -32,8 +32,9 @@ var validVerdicts = []Verdict{VerdictApproved, VerdictRejected, VerdictAchieved,
 // outcome+verification for. approved/achieved bless a goal forward a gate
 // (see the Verdict doc comment) and so are gated on their face. unmet's
 // meaning is backward — it drops an achieved goal back to approved — but
-// goals_current maps unmet to state approved unconditionally (migration 019),
-// so stamping unmet on a goal that was never achieved has the same effect as
+// goals_current reads a fresh unmet stamp at state approved (migration 019),
+// and CreateStamp binds the goal's current text, so stamping unmet on a goal
+// that was never achieved has the same effect as
 // approving it: it would leak a one-sided goal into the approved state the
 // guard exists to refuse. rejected is exempt: it drops a goal to declared,
 // the state a one-sided goal is already allowed to sit in, so it must still
@@ -119,9 +120,10 @@ func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, 
 
 	// approved/achieved bless the goal as finishable, so both halves must
 	// actually say something — a goal that says only half of it (or nothing)
-	// can't be approved. unmet is gated too: goals_current maps unmet to
-	// state approved unconditionally, so a blank-half unmet would land the
-	// same approved state the guard refuses for approved itself. rejected
+	// can't be approved. unmet is gated too: the stamp written here binds the
+	// goal's current text, so goals_current reads it at state approved — a
+	// blank-half unmet would land the state the guard refuses for approved
+	// itself. rejected
 	// stays exempt: it drops the goal to declared, so sending a one-sided
 	// goal back for repair must still work.
 	if isBlankHalfGated(p.Verdict) {

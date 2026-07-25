@@ -10,7 +10,9 @@
 -- cycle from making a thing its own child.
 --
 -- A plan's own subtree-stale achievement still blocks that plan and contributes
--- goal_unapproved; only ancestor propagation treats it as approved.
+-- goal_unapproved; only ancestor propagation treats it as approved. Such a goal
+-- reads state 'approved' (goals_current folds staleness into state), so the
+-- is_stale term in blocked_flag is what holds the plan's own row blocked.
 CREATE TEMP VIEW things_frontier AS
 SELECT
   id,
@@ -53,12 +55,23 @@ FROM (
         WHERE child.id != t.id
       )
       OR EXISTS (SELECT 1 FROM goals_current g WHERE g.thing_id = t.id
-                AND (g.state NOT IN ('approved', 'achieved') OR g.is_stale = 1))
+                AND (g.state NOT IN ('approved', 'achieved')
+                     OR g.is_stale = 1))
       OR (t.type = 'plan' AND NOT EXISTS (SELECT 1 FROM goals_current g WHERE g.thing_id = t.id))
     THEN 1 ELSE 0 END AS blocked_flag,
+    -- No is_stale term here: state 'achieved' already means the stamp covers
+    -- both the goal's current text and its committed subtree.
+    --
+    -- Only agent-checkable goals count. A human_checkable goal is the human's to
+    -- stamp at review, so an agent can do nothing more about it and it must not
+    -- hold the plan out of reviewable — reviewable is how the human finds it. It
+    -- is still not achieved, so the done gate in thing.go keeps refusing to close
+    -- the plan until the human's verdict is recorded, and the plan stays open, so
+    -- the open-child term above keeps its parent blocked. That is the whole
+    -- mechanism: where a human_checkable goal is authored is where a run halts.
     CASE WHEN
       EXISTS (SELECT 1 FROM goals_current g WHERE g.thing_id = t.id
-                AND (g.state != 'achieved' OR g.is_stale = 1))
+                AND g.state != 'achieved' AND g.human_checkable = 0)
     THEN 1 ELSE 0 END AS unachieved_flag
   FROM things_live t
 );

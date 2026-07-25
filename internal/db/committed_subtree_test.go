@@ -9,11 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCommittedSubtreeIgnoresNarrationButTracksAuthoredChanges proves the thing
-// trigger separates a same-status message from a change to committed work. Both
-// writes update things.updated_at; only the authored title change advances the
-// ancestor's subtree version.
-func TestCommittedSubtreeIgnoresNarrationButTracksAuthoredChanges(t *testing.T) {
+// TestCommittedSubtreeIgnoresCosmeticEditsButTracksStructuralChanges proves the
+// thing trigger fires on structural change to a committed child — status,
+// type, deleted_at — and ignores everything else, including same-status
+// narration and a title or body rewrite. A committed child's title/body is
+// neither the plan's goals nor its delivered code, so editing it can't move
+// the outcome an achievement covers; reopening and reclosing it can.
+func TestCommittedSubtreeIgnoresCosmeticEditsButTracksStructuralChanges(t *testing.T) {
 	_, conn := connForTest(t)
 
 	plan := mkReady(t, conn, "achieved plan")
@@ -21,30 +23,78 @@ func TestCommittedSubtreeIgnoresNarrationButTracksAuthoredChanges(t *testing.T) 
 	setStatus(t, conn, task.ID, StatusDone)
 	plan = stampFirstGoalAchieved(t, conn, plan)
 	require.Equal(t, FrontierReviewable, plan.Frontier)
-	version := scanInt(t, conn, `SELECT COALESCE(
-		(SELECT version FROM committed_subtree_versions WHERE thing_id = ?), 0)`, plan.ID)
+
+	version := func() int64 {
+		return scanInt(t, conn, `SELECT COALESCE(
+			(SELECT version FROM committed_subtree_versions WHERE thing_id = ?), 0)`, plan.ID)
+	}
+	assertPlanFresh := func() {
+		t.Helper()
+		got, err := GetThing(conn, plan.ID)
+		require.NoError(t, err)
+		require.Len(t, got.Goals, 1)
+		assert.Equal(t, FrontierReviewable, got.Frontier)
+		assert.False(t, got.Goals[0].IsStale)
+	}
+
+	baseline := version()
 
 	_, _, err := UpdateThing(conn, task.ID, UpdateParams{Status: new(StatusDone), Message: "more close narration"})
 	require.NoError(t, err)
-	assert.Equal(t, version, scanInt(t, conn,
-		"SELECT version FROM committed_subtree_versions WHERE thing_id = ?", plan.ID),
-		"same-status narration doesn't change the committed subtree")
-	afterNarration, err := GetThing(conn, plan.ID)
-	require.NoError(t, err)
-	require.Len(t, afterNarration.Goals, 1)
-	assert.Equal(t, FrontierReviewable, afterNarration.Frontier)
-	assert.False(t, afterNarration.Goals[0].IsStale)
+	assert.Equal(t, baseline, version(), "same-status narration doesn't change the committed subtree")
+	assertPlanFresh()
 
 	newTitle := "corrected finished task"
 	_, _, err = UpdateThing(conn, task.ID, UpdateParams{Title: &newTitle})
 	require.NoError(t, err)
-	assert.Equal(t, version+1, scanInt(t, conn,
-		"SELECT version FROM committed_subtree_versions WHERE thing_id = ?", plan.ID))
-	afterTitle, err := GetThing(conn, plan.ID)
+	assert.Equal(t, baseline, version(), "a title edit doesn't change the committed subtree")
+	assertPlanFresh()
+
+	_, _, err = UpdateThing(conn, task.ID, UpdateParams{Body: new(NewProseLiteral("corrected notes"))})
 	require.NoError(t, err)
-	require.Len(t, afterTitle.Goals, 1)
-	assert.Equal(t, FrontierBlocked, afterTitle.Frontier)
-	assert.True(t, afterTitle.Goals[0].IsStale)
+	assert.Equal(t, baseline, version(), "a body edit doesn't change the committed subtree")
+	assertPlanFresh()
+
+	_, _, err = UpdateThing(conn, task.ID, UpdateParams{Status: new(StatusOpen)})
+	require.NoError(t, err)
+	_, _, err = UpdateThing(conn, task.ID, UpdateParams{Status: new(StatusDone)})
+	require.NoError(t, err)
+	assert.Equal(t, baseline+2, version(), "reopening and reclosing a committed child changes the committed subtree")
+	afterReclose, err := GetThing(conn, plan.ID)
+	require.NoError(t, err)
+	require.Len(t, afterReclose.Goals, 1)
+	assert.Equal(t, FrontierBlocked, afterReclose.Frontier)
+	assert.True(t, afterReclose.Goals[0].IsStale)
+	assert.Equal(t, TargetSchemaVersion(), int(scanInt(t, conn, "PRAGMA user_version")))
+}
+
+// TestCommittedSubtreeTracksChildDeletion proves the thing trigger's deleted_at
+// branch fires: soft-deleting a committed child is itself a structural change —
+// the row the achievement covered no longer exists — so it advances the
+// ancestor's committed-subtree version and stales the achievement.
+func TestCommittedSubtreeTracksChildDeletion(t *testing.T) {
+	_, conn := connForTest(t)
+
+	plan := mkReady(t, conn, "achieved plan")
+	task := mkTask(t, conn, "finished task", plan.ID)
+	setStatus(t, conn, task.ID, StatusDone)
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	require.Equal(t, FrontierReviewable, plan.Frontier)
+
+	baseline := scanInt(t, conn, `SELECT COALESCE(
+		(SELECT version FROM committed_subtree_versions WHERE thing_id = ?), 0)`, plan.ID)
+
+	_, _, err := DeleteThing(conn, task.ID)
+	require.NoError(t, err)
+
+	assert.Equal(t, baseline+1, scanInt(t, conn,
+		"SELECT version FROM committed_subtree_versions WHERE thing_id = ?", plan.ID),
+		"deleting a committed child changes the committed subtree")
+	got, err := GetThing(conn, plan.ID)
+	require.NoError(t, err)
+	require.Len(t, got.Goals, 1)
+	assert.Equal(t, FrontierBlocked, got.Frontier)
+	assert.True(t, got.Goals[0].IsStale)
 	assert.Equal(t, TargetSchemaVersion(), int(scanInt(t, conn, "PRAGMA user_version")))
 }
 

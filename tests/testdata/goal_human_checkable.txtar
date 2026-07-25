@@ -1,0 +1,55 @@
+# human_checkable is authored on a goal through the same payloads every other
+# goal field uses, and rides back out on reads as its own column — it is not a
+# state, so `state` reads declared/approved/achieved as it would without it. The
+# derivation itself is pinned in Go (internal/db/human_checkable_test.go); this
+# covers the CLI wiring: the flag round-trips on new/update, and a plan whose
+# only unachieved goal is human_checkable reads reviewable while `done` still
+# refuses to close it.
+
+env THINGS_ACTOR=tester
+env AI_AGENT=
+env CLAUDECODE=
+
+# Authored on create, surfaced on read.
+things-id P new --body '{"title":"ship the dashboard","type":"plan","status":"open","goals":[{"outcome":"the dashboard reads right","verification":"a human looks at it","human_checkable":true}]}'
+things-goal-id G show $P --fields goals
+things show $P --fields goals
+stdout '"human_checkable":true'
+stdout '"state":"declared"'
+
+# It still needs approval like any goal: unstamped, the plan is blocked.
+things show $P --fields frontier
+stdout '"frontier":"blocked"'
+
+# Approved and fresh, it reads approved like any goal — and the plan, with no
+# open children and nothing else unachieved, reaches its human review point
+# because the flag keeps this goal out of the reviewable test.
+things update $P --body '{"goals":[{"id":"'$G'","stamp":{"verdict":"approved"}}]}'
+things show $P --fields goals,frontier,frontier_reasons
+stdout '"state":"approved"'
+stdout '"frontier":"reviewable"'
+! stdout '"frontier_reasons":\['
+
+# Unstamped is not achieved, so the close is refused until the human's verdict
+# is recorded — and the error says whose call it is rather than sending an agent
+# off to achieve a goal it must not touch.
+! things update $P --body '{"status":"done","message":"shipped"}'
+stdout '"code":"unachieved_goals"'
+stdout '"human_checkable":true'
+stdout 'only the human may stamp these'
+
+# Recording that verdict as the achieved stamp is what makes the close legal.
+things update $P --body '{"goals":[{"id":"'$G'","stamp":{"verdict":"achieved","note":"human approved at review"}}]}'
+things update $P --body '{"status":"done","message":"human approved it at review"}'
+stdout '"status":"done"'
+
+# The flag is editable like any other goal field, and sits outside the content
+# digest: marking an approved goal human_checkable leaves the stamp fresh.
+things-id Q new --body '{"title":"second plan","type":"plan","status":"open","goals":[{"outcome":"o","verification":"v"}]}'
+things-goal-id GQ show $Q --fields goals
+things update $Q --body '{"goals":[{"id":"'$GQ'","stamp":{"verdict":"approved"}}]}'
+things update $Q --body '{"goals":[{"id":"'$GQ'","human_checkable":true}]}'
+things show $Q --fields goals
+stdout '"human_checkable":true'
+stdout '"is_stale":false'
+stdout '"state":"approved"'

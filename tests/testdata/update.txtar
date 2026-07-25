@@ -5,7 +5,7 @@ things update $A --fields all --body '{"title":"Updated title"}'
 stdout '"title":"Updated title"'
 stdout '"body":"Original"'
 
-# Update status. done requires the goal achieved and fresh.
+# Update status. done requires the goal achieved.
 things-goal-id GA show $A --fields goals
 things update $A --body '{"goals":[{"id":"'$GA'","stamp":{"verdict":"achieved"}}]}'
 things update $A --body '{"status":"done"}' --message 'shipped'

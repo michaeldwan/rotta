@@ -183,7 +183,7 @@ function DetailBody(props: {
         </Show>
       </header>
 
-      <BlockedBy thing={t()} prefixes={prefixes()} onNavigate={props.onNavigate} />
+      <FrontierReasons thing={t()} prefixes={prefixes()} onNavigate={props.onNavigate} />
 
       <Show when={(t().goals?.length ?? 0) > 0}>
         <Goals thing={t()} />
@@ -426,6 +426,11 @@ type FrontierReason = NonNullable<Thing["frontier_reasons"]>[number];
 //   - a child_of ancestor (ancestor_unapproved) — from inherited_context,
 //     which carries every ancestor, not just the direct parent, so an ancestor
 //     several hops up still resolves to a title instead of a bare id.
+//
+// An open_descendant reason usually names a direct child_of child, so it
+// resolves as an edge neighbor — except when the observation hangs further
+// down, under any row at any depth, which no source here carries. That row
+// falls back to a bare id, the same as any unresolvable ref.
 export function nameForReasons(thing: Thing): Map<string, string> {
   const byId = new Map<string, string>();
   if (thing.id && thing.title) byId.set(thing.id, thing.title);
@@ -442,16 +447,21 @@ export function nameForReasons(thing: Thing): Map<string, string> {
   return byId;
 }
 
-// BlockedBy renders a thing's frontier_reasons — why the derived value reads
-// blocked — so a reviewer never has to open a blocker to learn what's holding
-// this open. It is built like Edges: iterate the reasons, use the raw `type`
+// FrontierReasons renders a thing's frontier_reasons — what the derived value
+// is standing on — so a reviewer never has to open a blocker to learn what's
+// holding this open. Usually that is what blocks it; on a reviewable plan it is
+// the open observations waiting for review, which block nothing. The heading
+// stays neutral for that reason — "Blocked by" would have been a lie on the
+// reviewable case, and the type labels take the thing's own frontier color so a
+// reviewable plan's agenda doesn't read blocked-red.
+// It is built like Edges: iterate the reasons, use the raw `type`
 // string as the label, no hardcoded enum, so a vocabulary change (a reason type
 // added or removed) flows through as data with no edit here. Each reason names
 // the responsible row by title with a click-through (onNavigate resolves its
 // scope); a reason pointing at one of this thing's goals or at this thing
 // itself renders as plain text instead. The reasons are pre-sorted server-side
 // (sortFrontierReasons).
-function BlockedBy(props: {
+function FrontierReasons(props: {
   thing: Thing;
   prefixes: Map<string, string>;
   onNavigate: (id: string) => void;
@@ -475,11 +485,16 @@ function BlockedBy(props: {
   return (
     <Show when={reasons().length > 0}>
       <section class={styles.section}>
-        <div class={styles.sectionTitle}>Blocked by</div>
+        <div class={styles.sectionTitle}>Frontier reasons</div>
         <For each={reasons()}>
           {(r) => (
             <div class={styles.reasonRow}>
-              <span class={styles.reasonType}>{r.type}</span>
+              <span
+                class={styles.reasonType}
+                style={{ color: `var(--status-${effective(props.thing)})` }}
+              >
+                {r.type}
+              </span>
               <Show
                 when={!notAnotherRow().has(r.thing_id)}
                 fallback={

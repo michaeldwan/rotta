@@ -736,7 +736,7 @@ func TestReadyExcludesReviewable(t *testing.T) {
 	assert.NotContains(t, readyIDs(t, conn), thing.ID, "achieved goal: reviewable, not ready")
 }
 
-// Reviewable requires every own goal to be achieved and fresh. One achieved
+// Reviewable requires every own goal to be achieved. One achieved
 // goal alongside an approved-only goal leaves work to pick up, so both GetThing
 // and ListReady must report it as ready. This pins ALL rather than ANY in the
 // view's reviewable (unachieved-goal) check.
@@ -760,7 +760,7 @@ func TestReviewableRequiresEveryGoalAchieved(t *testing.T) {
 
 	thing, err = GetThing(conn, thing.ID)
 	require.NoError(t, err)
-	assert.Equal(t, FrontierReviewable, thing.Frontier, "all goals achieved and fresh makes the thing reviewable")
+	assert.Equal(t, FrontierReviewable, thing.Frontier, "all goals achieved makes the thing reviewable")
 	assert.NotContains(t, readyIDs(t, conn), thing.ID, "reviewable work is not pickable")
 }
 

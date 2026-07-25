@@ -352,7 +352,7 @@ func TestUpdateToTerminalClearsClaim(t *testing.T) {
 
 // Reopening a closed thing does not resurrect the lease the close dropped: it
 // reads unclaimed and actionable again. Closing it requires its goal be
-// achieved and fresh (done requires an achieved goal), so the reopened thing
+// achieved (done requires an achieved goal), so the reopened thing
 // carries that same achieved goal untouched — it reads reviewable, not ready,
 // which is the correct frontier for a goal that was already verified done.
 func TestReopenAfterCloseLeavesNoClaim(t *testing.T) {

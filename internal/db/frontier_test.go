@@ -414,7 +414,7 @@ func TestFrontier_ClosedChildUnblocksParent(t *testing.T) {
 }
 
 // TestFrontier_ReviewableRollsUpChildOf covers the reviewable rollup: own
-// goals achieved and fresh, with every direct task/plan child terminal. A
+// goals achieved, with every direct task/plan child terminal. A
 // committed child with an approved goal still open blocks the parent outright.
 func TestFrontier_ReviewableRollsUpChildOf(t *testing.T) {
 	_, conn := connForTest(t)
@@ -453,9 +453,10 @@ func TestFrontier_ReviewableRollsUpChildOf(t *testing.T) {
 }
 
 // An observation is a note, not committed work. It doesn't hold a plan out of
-// reviewable or contribute a blocking reason, but the unchanged completion gate
-// still refuses to close the plan while any child_of descendant is open.
-func TestFrontier_OpenObservationDoesNotSuppressReviewable(t *testing.T) {
+// reviewable, but the unchanged completion gate still refuses to close the plan
+// while any child_of descendant is open. It names the observation as review
+// agenda (open_descendant), never as a blocking reason.
+func TestFrontier_OpenDescendantDoesNotSuppressReviewable(t *testing.T) {
 	_, conn := connForTest(t)
 
 	parent := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "parent"))
@@ -466,7 +467,8 @@ func TestFrontier_OpenObservationDoesNotSuppressReviewable(t *testing.T) {
 	got, err := GetThing(conn, parent.ID)
 	require.NoError(t, err)
 	assert.Equal(t, FrontierReviewable, got.Frontier, "an open observation doesn't block reviewable")
-	assert.Empty(t, got.FrontierReasons, "an observation contributes no blocking reason")
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: observation.ID}},
+		got.FrontierReasons, "the observation is named as agenda, and the plan stays reviewable")
 
 	_, _, err = UpdateThing(conn, parent.ID, UpdateParams{Status: doneP(), Message: "shipped"})
 	var openDescendants *OpenDescendantsError
@@ -488,6 +490,267 @@ func TestFrontier_OpenObservationDoesNotSuppressReviewable(t *testing.T) {
 	}, got.FrontierReasons)
 	assert.NotContains(t, got.FrontierReasons,
 		FrontierReason{Type: FrontierReasonUnplannedChild, ThingID: observation.ID})
+	assert.NotContains(t, got.FrontierReasons,
+		FrontierReason{Type: FrontierReasonOpenDescendant, ThingID: observation.ID},
+		"open_descendant is the reviewable agenda; a blocked plan names its blockers instead")
+}
+
+// The open_descendant reason tracks what review still has to look at. It names
+// nested observations on their own rows, it clears as each one is dispositioned,
+// and it walks THROUGH a terminal observation — an observation filed under an
+// already-closed one is still waiting, and reading only the branch roots would
+// miss it.
+func TestFrontier_OpenDescendantReasonTracksTheAgenda(t *testing.T) {
+	_, conn := connForTest(t)
+
+	plan := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "plan"))
+	outer := mkEvidence(t, conn, "outer observation")
+	_, err := CreateEdge(conn, outer.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+	inner := mkEvidence(t, conn, "nested observation")
+	_, err = CreateEdge(conn, inner.ID, outer.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+
+	frontier, reasons := frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierReviewable, frontier, "observations at any depth leave the plan reviewable")
+	// Two reasons of one type: sortFrontierReasons ties-break on id, so sort the
+	// expected ids rather than matching as a set — that pins the tie-break the
+	// way TestFrontier_BlockedReasonsCollectAll pins it for two open blockers.
+	wantIDs := []string{outer.ID, inner.ID}
+	sort.Strings(wantIDs)
+	assert.Equal(t, []FrontierReason{
+		{Type: FrontierReasonOpenDescendant, ThingID: wantIDs[0]},
+		{Type: FrontierReasonOpenDescendant, ThingID: wantIDs[1]},
+	}, reasons, "a nested observation is its own agenda item, not folded into its parent's")
+
+	// Disposition the nested one (canceled — "nothing was actually wrong"), then
+	// the outer one (done). Each drops off the agenda as it closes.
+	canceled := Status("canceled")
+	_, _, err = UpdateThing(conn, inner.ID, UpdateParams{Status: &canceled, Message: "nothing was wrong"})
+	require.NoError(t, err)
+	frontier, reasons = frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierReviewable, frontier)
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: outer.ID}}, reasons)
+
+	_, _, err = UpdateThing(conn, outer.ID, UpdateParams{Status: doneP(), Message: "fixed on the spot"})
+	require.NoError(t, err)
+	frontier, reasons = frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierReviewable, frontier)
+	assert.Empty(t, reasons, "every observation dispositioned: nothing waiting")
+
+	// A new observation filed under the closed one is still under this plan and
+	// still waiting. The walk bridges the terminal observation to reach it.
+	late := mkEvidence(t, conn, "filed after the outer one closed")
+	_, err = CreateEdge(conn, late.ID, outer.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+	frontier, reasons = frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierReviewable, frontier)
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: late.ID}}, reasons,
+		"a closed observation must not hide an open one under it")
+}
+
+// An observation under a reviewable plan belongs on the review agenda no matter
+// what it hangs from. The `done` gate walks every live child_of descendant with
+// no type test (AnalyzeChildClosure), so it counts one filed under a task that
+// has already closed, and one further down under work still open beneath that
+// closed task. The agenda walks the same descent, so for OPEN OBSERVATIONS the
+// two sets are equal: what the reviewer is shown is what the close is refused
+// over.
+//
+// Open COMMITTED work has no such parity, and the last block records what the
+// reviewer actually gets: `things_frontier`'s open_child walk stops at the first
+// committed row on a path, so the plan can disposition its entire agenda, still
+// read reviewable with no reasons, and still be refused the close — over the
+// open sub-plan and open task below the closed child. That is a separate,
+// pre-existing gap, tracked on its own; asserting it here keeps this test from
+// claiming a parity that does not exist.
+func TestFrontier_ReviewAgendaMatchesTheDoneGate(t *testing.T) {
+	_, conn := connForTest(t)
+
+	plan := mkReady(t, conn, "plan")
+	task := mkTask(t, conn, "committed step", plan.ID)
+	_, _, err := UpdateThing(conn, task.ID, UpdateParams{Status: doneP(), Message: "shipped"})
+	require.NoError(t, err)
+	// Achieved after the task closed, so the achievement covers the subtree as
+	// it now stands and the plan reads reviewable rather than subtree-stale.
+	plan = stampFirstGoalAchieved(t, conn, plan)
+
+	nested := mkEvidence(t, conn, "noticed while closing the task")
+	_, err = CreateEdge(conn, nested.ID, task.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+
+	// The agenda, in the order sortFrontierReasons puts it: one type, so ties
+	// break on id.
+	agenda := func(ids ...string) []FrontierReason {
+		sort.Strings(ids)
+		want := make([]FrontierReason, len(ids))
+		for i, id := range ids {
+			want[i] = FrontierReason{Type: FrontierReasonOpenDescendant, ThingID: id}
+		}
+		return want
+	}
+
+	frontier, reasons := frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierReviewable, frontier, "an observation under a closed task doesn't block the plan")
+	assert.Equal(t, agenda(nested.ID), reasons,
+		"a terminal committed child must not hide the observation under it from the agenda")
+
+	// The same row the agenda names is the row the close is refused over.
+	_, _, err = UpdateThing(conn, plan.ID, UpdateParams{Status: doneP(), Message: "land it"})
+	var openDescendants *OpenDescendantsError
+	require.ErrorAs(t, err, &openDescendants, "the done gate counts the observation")
+	require.Len(t, openDescendants.Open, 1)
+	assert.Equal(t, nested.ID, openDescendants.Open[0].ID)
+
+	// Mixed: one observation directly under the plan, one under the closed task.
+	// Naming only the direct one is the worse failure — the reviewer dispositions
+	// what the agenda listed and is still refused.
+	direct := mkEvidence(t, conn, "noticed at review")
+	_, err = CreateEdge(conn, direct.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+	frontier, reasons = frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierReviewable, frontier)
+	assert.Equal(t, agenda(nested.ID, direct.ID), reasons,
+		"both observations are on the agenda, not just the direct one")
+
+	// One chain crossing both kinds of terminal row: an observation under the
+	// still-open `nested`, which is itself under the closed task.
+	deep := mkEvidence(t, conn, "noticed while reading the first note")
+	_, err = CreateEdge(conn, deep.ID, nested.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+	frontier, reasons = frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierReviewable, frontier)
+	assert.Equal(t, agenda(nested.ID, direct.ID, deep.ID), reasons,
+		"an observation under an observation under a closed task is on the agenda too")
+
+	// Terminal, not done-only: a canceled child hides an observation the same way
+	// a done one does.
+	dropped := mkTask(t, conn, "abandoned step", plan.ID)
+	canceled := Status("canceled")
+	_, _, err = UpdateThing(conn, dropped.ID, UpdateParams{Status: &canceled, Message: "not pursuing"})
+	require.NoError(t, err)
+	underCanceled := mkEvidence(t, conn, "noticed while dropping the step")
+	_, err = CreateEdge(conn, underCanceled.ID, dropped.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+	// The new task moved the committed subtree, so re-achieve to get the plan
+	// back to reviewable — the only value this branch fires on.
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	frontier, reasons = frontierOf(t, conn, plan.ID)
+	require.Equal(t, FrontierReviewable, frontier)
+	assert.Equal(t, agenda(nested.ID, direct.ID, deep.ID, underCanceled.ID), reasons,
+		"a canceled child hides nothing from the agenda either")
+
+	// Two hops past the closed task, through work that is still open. The
+	// intermediate row is neither an observation nor terminal, so any walk that
+	// tests the rows it crosses stops here and never reaches the observation —
+	// while the done gate, which tests nothing, counts it.
+	sub, err := CreateThing(conn, CreateParams{Title: "sub-plan under the closed task",
+		Body: NewProseLiteral("x"), Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
+	require.NoError(t, err)
+	_, err = CreateEdge(conn, sub.ID, task.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+	underSub := mkEvidence(t, conn, "noticed while scoping the sub-plan")
+	_, err = CreateEdge(conn, underSub.ID, sub.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+
+	// The same shape with an open task in the middle. A task needs one live
+	// plan-or-task parent (internal/db/type_invariants.go's unparentedTask) and
+	// only one, so a task owned by a plan elsewhere may also hang under the
+	// closed task here.
+	elsewhere := mkReady(t, conn, "a plan somewhere else")
+	live := mkTask(t, conn, "open task under the closed task", elsewhere.ID)
+	_, err = CreateEdge(conn, live.ID, task.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+	underLive := mkEvidence(t, conn, "noticed while working the open task")
+	_, err = CreateEdge(conn, underLive.ID, live.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	frontier, reasons = frontierOf(t, conn, plan.ID)
+	require.Equal(t, FrontierReviewable, frontier)
+	assert.Equal(t, agenda(nested.ID, direct.ID, deep.ID, underCanceled.ID, sub.ID, underSub.ID, live.ID, underLive.ID), reasons,
+		"every open descendant is on the agenda at any depth, committed work included")
+
+	// The claim the branch exists to make, stated as the equality it is: what the
+	// reviewer is shown and what the close is refused over are the same set. Any
+	// narrowing of the walk — a bridge predicate, a type filter — breaks this.
+	_, _, err = UpdateThing(conn, plan.ID, UpdateParams{Status: doneP(), Message: "land it"})
+	require.ErrorAs(t, err, &openDescendants)
+	assert.ElementsMatch(t, idsOf(openDescendants.Open), agendaIDs(reasons),
+		"the agenda names exactly what the done gate refuses over")
+
+	// And so working the agenda is sufficient: disposition everything it lists
+	// and the close goes through. Before this branch the reviewer could clear
+	// every named row and still be refused by one nothing had shown them.
+	for _, id := range []string{deep.ID, nested.ID, direct.ID, underCanceled.ID, underSub.ID, underLive.ID, live.ID} {
+		_, _, err = UpdateThing(conn, id, UpdateParams{Status: doneP(), Message: "handled at review"})
+		require.NoError(t, err)
+	}
+	// The sub-plan's own goal was never achieved, so done is refused on it and
+	// canceled is the disposition available — which is the point: the reviewer
+	// can act on every row the agenda names.
+	_, _, err = UpdateThing(conn, sub.ID, UpdateParams{Status: canceledP(), Message: "not pursuing it"})
+	require.NoError(t, err)
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	frontier, reasons = frontierOf(t, conn, plan.ID)
+	require.Equal(t, FrontierReviewable, frontier)
+	assert.Empty(t, reasons, "the agenda clears as each item is dispositioned")
+
+	_, _, err = UpdateThing(conn, plan.ID, UpdateParams{Status: doneP(), Message: "land it"})
+	assert.NoError(t, err, "an empty agenda means the close goes through")
+}
+
+// agendaIDs pulls the named rows out of a reason set, for asserting the agenda
+// and the done gate act on the same rows.
+func agendaIDs(reasons []FrontierReason) []string {
+	ids := make([]string, len(reasons))
+	for i, r := range reasons {
+		ids[i] = r.ThingID
+	}
+	return ids
+}
+
+// idsOf pulls the ids out of a closure's descendant refs, for asserting which
+// rows a gate acted on without matching titles and statuses too.
+func idsOf(refs []ClosureRef) []string {
+	ids := make([]string, len(refs))
+	for i, r := range refs {
+		ids[i] = r.ID
+	}
+	return ids
+}
+
+// Two reviewable plans, each with its own observation. The branch's walk is
+// correlated to the row being derived, and only a bulk read with more than one
+// reviewable plan in the IN-list can show that holding: a decorrelated walk
+// would hand both plans both observations, which a single-thing read can't
+// distinguish.
+func TestFrontier_ReviewAgendaStaysPerPlanInBulk(t *testing.T) {
+	_, conn := connForTest(t)
+
+	planA := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "plan a"))
+	planB := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "plan b"))
+	obsA := mkEvidence(t, conn, "note under a")
+	obsB := mkEvidence(t, conn, "note under b")
+	_, err := CreateEdge(conn, obsA.ID, planA.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+	_, err = CreateEdge(conn, obsB.ID, planB.ID, CreateEdgeParams{Type: "child_of"})
+	require.NoError(t, err)
+
+	things, err := ListThings(conn, ListParams{})
+	require.NoError(t, err)
+	byID := map[string]Thing{}
+	for _, th := range things {
+		byID[th.ID] = th
+	}
+	for _, tc := range []struct{ plan, observation Thing }{{planA, obsA}, {planB, obsB}} {
+		want := []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: tc.observation.ID}}
+		assert.Equal(t, FrontierReviewable, byID[tc.plan.ID].Frontier)
+		assert.Equal(t, want, byID[tc.plan.ID].FrontierReasons,
+			"the bulk read names this plan's own observation and not the other plan's")
+		_, single := frontierOf(t, conn, tc.plan.ID)
+		assert.Equal(t, want, single, "single-thing path agrees with bulk")
+	}
 }
 
 func TestFrontier_ReviewableAndBulkAgree(t *testing.T) {
@@ -773,8 +1036,9 @@ func TestFrontier_ReadyHasNoReasons(t *testing.T) {
 	assert.Empty(t, things[0].FrontierReasons)
 }
 
-// reviewable carries no reasons: the frontier_reasons view populates rows for
-// blocked things only.
+// A reviewable plan with nothing waiting carries no reasons. The only reason a
+// reviewable thing can carry is open_descendant, and there is no observation
+// here — so an empty list still means "nothing left to look at".
 func TestFrontier_ReviewableHasNoReasons(t *testing.T) {
 	_, conn := connForTest(t)
 

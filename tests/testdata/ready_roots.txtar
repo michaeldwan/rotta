@@ -103,7 +103,7 @@ things ready $PLAN --fields id,title,frontier
 stdout '"title":"open-q","frontier":"ready"'
 
 # Answering the question (status=done) drops it from ready. done requires the
-# goal achieved and fresh, not just approved — answering it IS achieving it.
+# goal achieved, not just approved — answering it IS achieving it.
 things update $QUESTION --body '{"goals":[{"id":"'$GQUESTION'","stamp":{"verdict":"achieved"}}]}'
 things update $QUESTION --body '{"status":"done"}' --message 'answered'
 things ready $PLAN

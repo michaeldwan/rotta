@@ -9,10 +9,12 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-// FrontierReasonType enumerates the FrontierReason.Type values, populated for a
-// blocked frontier only. The strings match the `type` column the frontier_reasons
-// view emits (introduced in migration 024; the views' current definitions are
-// in internal/db/views/).
+// FrontierReasonType enumerates the FrontierReason.Type values. Every type but
+// one explains a blocked frontier; FrontierReasonOpenDescendant explains a
+// reviewable one. So reasons being present does NOT mean the thing is blocked —
+// read Frontier for that. The strings match the `type` column the
+// frontier_reasons view emits (introduced in migration 024; the views' current
+// definitions are in internal/db/views/).
 type FrontierReasonType string
 
 const (
@@ -54,6 +56,16 @@ const (
 	// Nothing can verify it, so it is never ready. ThingID is the plan itself:
 	// unlike every other reason, the row to go act on is the blocked row.
 	FrontierReasonNoGoals FrontierReasonType = "no_goals"
+	// FrontierReasonOpenDescendant names an open thing under a reviewable plan —
+	// an item on the review agenda, not something holding the plan open. It is
+	// the only reason that appears on a frontier other than blocked, and it
+	// implies nothing about blocking: nothing it names gates review.
+	// It exists because a reviewable plan explained nothing, so an agent reading
+	// reviewable plus achieved goals called a branch clean and missed an open
+	// observation under it. ThingID is the open descendant. Every open descendant
+	// gets its own row, whatever type it is and whatever it hangs from, so the
+	// agenda holds exactly what the done gate would refuse the plan's close over.
+	FrontierReasonOpenDescendant FrontierReasonType = "open_descendant"
 )
 
 // frontierReasonTypes is the declaration list consumers of the reason vocabulary
@@ -71,11 +83,13 @@ var frontierReasonTypes = []FrontierReasonType{
 	FrontierReasonUnplannedChild,
 	FrontierReasonGoalUnapproved,
 	FrontierReasonNoGoals,
+	FrontierReasonOpenDescendant,
 }
 
 // FrontierReason explains one contributor to a derived Frontier value by
 // naming the row responsible. ThingID is usually another thing — the open
-// blocker, the child, the gating ancestor. Two reasons name something else:
+// blocker, the child, the gating ancestor, the waiting observation. Two reasons
+// name something else:
 // FrontierReasonGoalUnapproved holds the goal's own id (a goal is not a thing,
 // but it's still the row responsible), and FrontierReasonNoGoals holds the
 // blocked thing itself, because a missing goal has no row of its own to name.
@@ -119,12 +133,15 @@ const (
 // claim. That's a different set and is NOT folded in here (see ready.go and
 // migration 032).
 //
-// frontierReasonRank orders a blocked thing's reasons the way the view can't:
-// things above it first (direct blockers, then inherited blockers, then the
-// unapproved ancestor), then children (open before unplanned), then its own
-// goals (unapproved, then none at all), and by id within each type. The bulk
-// join has no natural row order, so this makes the FrontierReasons list
-// deterministic regardless of path.
+// frontierReasonRank orders a thing's reasons the way the view can't: things
+// above it first (direct blockers, then inherited blockers, then the unapproved
+// ancestor), then children (open before unplanned), then its own goals
+// (unapproved, then none at all), and by id within each type. open_descendant
+// sorts last because it explains a reviewable thing rather than a blocked one —
+// nothing else can appear beside it today, and if that ever changes the agenda
+// item belongs below whatever is actually holding the thing open. The bulk join
+// has no natural row order, so this makes the FrontierReasons list deterministic
+// regardless of path.
 var frontierReasonRank = map[FrontierReasonType]int{
 	FrontierReasonOpenBlocker:        0,
 	FrontierReasonAncestorBlocker:    1,
@@ -133,6 +150,7 @@ var frontierReasonRank = map[FrontierReasonType]int{
 	FrontierReasonUnplannedChild:     4,
 	FrontierReasonGoalUnapproved:     5,
 	FrontierReasonNoGoals:            6,
+	FrontierReasonOpenDescendant:     7,
 }
 
 func sortFrontierReasons(reasons []FrontierReason) {
@@ -197,8 +215,10 @@ func attachFrontierBulk(conn *sqlite.Conn, things []Thing) error {
 		return err
 	}
 
-	// Blocked reasons, one row per (thing, type, source). Collected then sorted so
-	// the list is deterministic regardless of the join's row order.
+	// Frontier reasons, one row per (thing, type, source) — why a thing reads
+	// blocked, or which observations a reviewable plan still has waiting.
+	// Collected then sorted so the list is deterministic regardless of the join's
+	// row order.
 	reasons := make(map[string][]FrontierReason, len(things))
 	if err := Query(conn,
 		`SELECT thing_id, type, source_id FROM frontier_reasons WHERE thing_id IN (`+in+`)`,

@@ -158,7 +158,7 @@ func committed(t *testing.T, database *db.DB, title string) db.Thing {
 }
 
 // achieveFirstGoal stamps thing's one goal achieved — done requires at least
-// one goal achieved and fresh, so any fixture that lands a thing done needs
+// one goal achieved, so any fixture that lands a thing done needs
 // this first.
 func achieveFirstGoal(t *testing.T, database *db.DB, thing db.Thing) db.Thing {
 	t.Helper()
@@ -928,7 +928,7 @@ func TestThingByIDComposedDetail(t *testing.T) {
 // cesn1w5c0asjytg4. A freshly declared goal reads state "declared", is_stale
 // false; stamping it approved advances state and leaves it fresh; editing the
 // goal's text afterward moves its content_digest off the stamp's bound_digest, so
-// goals_current flips is_stale true without moving state off "approved" — the
+// goals_current flips is_stale true and drops state back to "declared" — the
 // flagged, edited-since-approved case the SPA has to surface.
 func TestThingByIDIncludesGoalsWithDerivedState(t *testing.T) {
 	srv, database := newTestServer(t)
@@ -982,7 +982,7 @@ func TestThingByIDIncludesGoalsWithDerivedState(t *testing.T) {
 	database.Put(conn)
 
 	g = fetch()
-	assert.Equal(t, "approved", g.State, "state doesn't move on its own; staleness flags it instead")
+	assert.Equal(t, "declared", g.State, "the edit voided the approval, so state drops back to declared")
 	assert.True(t, g.IsStale, "editing the goal's text past its stamped digest flips is_stale")
 	assert.True(t, g.IsContentStale, "the API distinguishes changed goal text from changed committed work")
 }

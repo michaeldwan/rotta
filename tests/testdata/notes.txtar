@@ -43,7 +43,7 @@ things update $Q --body '{"goals":[{"id":"'$GQ'","stamp":{"verdict":"approved"}}
 stdout '"status":"open","frontier":"ready"'
 
 # Answering the question is achieving its goal: done requires it stamped
-# achieved and fresh, not just approved.
+# achieved, not just approved.
 things update $Q --body '{"goals":[{"id":"'$GQ'","stamp":{"verdict":"achieved"}}]}'
 things update $Q --body '{"status":"done"}' --message 'answered: yes'
 stdout '"status":"done"'

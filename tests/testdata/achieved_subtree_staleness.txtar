@@ -32,7 +32,9 @@ things ready $PLAN
 things show $PLAN --fields frontier,frontier_reasons,goals
 stdout '"frontier":"blocked"'
 stdout '"thing_id":"'$GPLAN'","type":"goal_unapproved"'
-stdout '"state":"achieved"'
+# The lapsed achievement reads back at approved — the achievement is gone, the
+# approval it was built on stands — with is_stale saying why it fell back.
+stdout '"state":"approved"'
 stdout '"is_stale":true'
 stdout '"is_content_stale":false'
 
@@ -55,10 +57,11 @@ stdout '"frontier":"reviewable"'
 stdout '"is_stale":false'
 
 # An observation is a review note, not committed work. Linking it leaves the
-# achievement fresh and the plan reviewable.
+# achievement fresh and the plan reviewable. It is named as review agenda
+# (open_descendant) — that reason gates nothing and doesn't stale anything.
 things-id NOTE new --body '{"title":"review note"}'
 things link $NOTE $PLAN --body '{"type":"child_of"}'
 things show $PLAN --fields frontier,frontier_reasons,goals
 stdout '"frontier":"reviewable"'
-! stdout 'frontier_reasons'
+stdout '"type":"open_descendant"'
 stdout '"is_stale":false'

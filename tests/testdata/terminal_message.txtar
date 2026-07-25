@@ -10,7 +10,7 @@ things-id A new --body '{"title":"Land me","goals":[{"outcome":"o","verification
 ! things update $A --body '{"status":"done"}'
 stdout 'required for terminal status'
 
-# done requires the goal achieved and fresh, not just declared.
+# done requires the goal achieved, not just declared.
 things-goal-id GA show $A --fields goals
 things update $A --body '{"goals":[{"id":"'$GA'","stamp":{"verdict":"achieved"}}]}'
 

@@ -235,8 +235,9 @@ func TestExecutingClosesMembersAndResumes(t *testing.T) {
 
 // TestExecutingRoutesMixedApprovedAndSubtreeStaleGoalsToFinish couples the
 // empty-frontier procedure to the mixed state it must recognize. A fresh
-// approved goal needs the same Finish walk as its subtree-stale achieved
-// sibling; it doesn't make an otherwise settled target stuck.
+// approved goal needs the same Finish walk as a sibling whose achievement lapsed
+// when the committed subtree moved (also reading approved, but stale); it
+// doesn't make an otherwise settled target stuck.
 func TestExecutingRoutesMixedApprovedAndSubtreeStaleGoalsToFinish(t *testing.T) {
 	database, err := db.Open(filepath.Join(t.TempDir(), "things.db"))
 	require.NoError(t, err)
@@ -277,7 +278,7 @@ func TestExecutingRoutesMixedApprovedAndSubtreeStaleGoalsToFinish(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, plan.Goals, 2)
 	assert.Equal(t, db.FrontierBlocked, plan.Frontier)
-	assert.Equal(t, "achieved", plan.Goals[0].State)
+	assert.Equal(t, "approved", plan.Goals[0].State, "the achievement lapsed; the approval it was built on stands")
 	assert.True(t, plan.Goals[0].IsStale)
 	assert.False(t, plan.Goals[0].IsContentStale)
 	assert.Equal(t, "approved", plan.Goals[1].State)
@@ -293,8 +294,8 @@ func TestExecutingRoutesMixedApprovedAndSubtreeStaleGoalsToFinish(t *testing.T) 
 	out, err := renderTopic("executing", "")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Other goals may still be fresh at `approved`")
-	assert.Contains(t, out, "every own goal has `state:\"approved\"` or `state:\"achieved\"`")
-	assert.Contains(t, out, "at least one achieved goal has `is_stale:true`")
+	assert.Contains(t, out, "every own goal reads `state:\"approved\"` or `state:\"achieved\"`")
+	assert.Contains(t, out, "at least one goal reads `state:\"approved\"` with `is_stale:true`")
 	assert.Contains(t, out, "consists exactly of `goal_unapproved` entries")
 
 	for _, goal := range plan.Goals {

@@ -26,13 +26,19 @@ const MigratedGoalNote = "[MIGRATED — replace with value-framed goals before a
 //
 // The fields from Verdict down are derived, not stored on the goal row: GetGoals
 // reads them from the goals_current view, which joins each live goal to its
-// latest live stamp. State is the review gate the latest verdict lands the goal
-// at (declared/approved/achieved). IsStale is true when the goal text differs
-// from the digest that stamp bound, or when an achieved stamp predates a change
-// to the plan's committed subtree; IsContentStale distinguishes the first case
-// so callers don't mistake a changed target for completed work that needs fresh
-// verification. A goal with no stamp reads State "declared", both stale flags
-// false, and empty stamp provenance.
+// latest live stamp. State is the gate the goal sits at right now
+// (declared/approved/achieved) — the latest verdict with staleness folded in,
+// so it can be read on its own: an edited goal reads declared (the approval is
+// void), and an achievement whose committed subtree has moved reads approved
+// (the achievement lapsed, the approval stands). HumanCheckable is a separate
+// axis and does not appear here: it says who may stamp the goal, not how far
+// along it is.
+//
+// IsStale says why a stamped goal fell back: the goal text differs from the
+// digest that stamp bound, or an achieved stamp predates a change to the plan's
+// committed subtree. IsContentStale is true only in the first case. A goal with
+// no stamp reads State "declared", both stale flags false, and empty stamp
+// provenance.
 type Goal struct {
 	ID           string `json:"id"`
 	ThingID      string `json:"thing_id"`
@@ -40,7 +46,16 @@ type Goal struct {
 	Verification string `json:"verification"`
 	// Position is the stored order. Local writes keep every thing's live goals
 	// contiguous from 1 through N; reads sort by this column and id.
-	Position       int    `json:"position"`
+	Position int `json:"position"`
+	// HumanCheckable marks a goal only a human can accept (visual, taste, a
+	// user-facing call). It is authored, not derived. Its one derived effect is
+	// in things_frontier: such a goal does not hold its plan out of reviewable,
+	// because an agent can do nothing more about it and reviewable is how the
+	// human finds it. The plan still cannot close until the goal is achieved, so
+	// where a human_checkable goal is authored is where a run halts. Nothing
+	// enforces who stamps it — the rule that the human's verdict comes first is
+	// cooperative guidance in prime, not a gate.
+	HumanCheckable bool   `json:"human_checkable"`
 	CreatedAt      string `json:"created_at"`
 	CreatedBy      string `json:"created_by,omitempty"`
 	CreatedSession string `json:"created_session,omitempty"`
@@ -58,14 +73,14 @@ type Goal struct {
 	StampSession   string `json:"stamp_session,omitempty"`
 }
 
-// goalColumns is the base goal projection, positions 0..9, used by scanGoal
+// goalColumns is the base goal projection, positions 0..10, used by scanGoal
 // for reads straight off the goals table (raw stored position, no ROW_NUMBER
 // renumbering — the goals_current reads below inline their own column list so
 // they can renumber position). content_digest is not read into Go — it is an
 // internal staleness key the goals_current view compares, never surfaced.
 // created_at/updated_at are INTEGER epoch-ms (like every other table), read with
 // ColumnInt64 + FormatMS.
-const goalColumns = "id, thing_id, outcome, verification, position, created_at, created_by, created_session, updated_at, updated_by"
+const goalColumns = "id, thing_id, outcome, verification, position, created_at, created_by, created_session, updated_at, updated_by, human_checkable"
 
 // goalsCurrentColumns is the read projection over the goals_current view for
 // the bulk (multi-thing) path: the stored base goal columns plus the derived
@@ -77,7 +92,7 @@ const goalColumns = "id, thing_id, outcome, verification, position, created_at, 
 // goals_current view (views/goals_current.sql).
 const goalsCurrentColumns = "id, thing_id, outcome, verification, " +
 	"ROW_NUMBER() OVER (PARTITION BY thing_id ORDER BY position, id) AS position, " +
-	"created_at, created_by, created_session, updated_at, updated_by, " +
+	"created_at, created_by, created_session, updated_at, updated_by, human_checkable, " +
 	"verdict, state, is_stale, is_content_stale, note, stamped_at, stamp_actor, stamp_session"
 
 // goalsCurrentReadColumns is the same projection for the single-thing path,
@@ -86,7 +101,7 @@ const goalsCurrentColumns = "id, thing_id, outcome, verification, " +
 // contiguous 1..N.
 const goalsCurrentReadColumns = "id, thing_id, outcome, verification, " +
 	"ROW_NUMBER() OVER (ORDER BY position, id) AS position, " +
-	"created_at, created_by, created_session, updated_at, updated_by, " +
+	"created_at, created_by, created_session, updated_at, updated_by, human_checkable, " +
 	"verdict, state, is_stale, is_content_stale, note, stamped_at, stamp_actor, stamp_session"
 
 func scanGoal(stmt *sqlite.Stmt) Goal {
@@ -101,22 +116,23 @@ func scanGoal(stmt *sqlite.Stmt) Goal {
 		CreatedSession: stmt.ColumnText(7),
 		UpdatedAt:      FormatMS(stmt.ColumnInt64(8)),
 		UpdatedBy:      stmt.ColumnText(9),
+		HumanCheckable: stmt.ColumnInt64(10) != 0,
 	}
 }
 
 // scanGoalCurrent scans a goals_current row: the base goal columns (positions
-// 0..9, shared with scanGoal) plus the derived stamp state. stamped_at is NULL
+// 0..10, shared with scanGoal) plus the derived stamp state. stamped_at is NULL
 // for a goal with no stamp, and FormatMS(0) renders that as an empty string.
 func scanGoalCurrent(stmt *sqlite.Stmt) Goal {
 	g := scanGoal(stmt)
-	g.Verdict = stmt.ColumnText(10)
-	g.State = stmt.ColumnText(11)
-	g.IsStale = stmt.ColumnInt64(12) != 0
-	g.IsContentStale = stmt.ColumnInt64(13) != 0
-	g.Note = stmt.ColumnText(14)
-	g.StampedAt = FormatMS(stmt.ColumnInt64(15))
-	g.StampActor = stmt.ColumnText(16)
-	g.StampSession = stmt.ColumnText(17)
+	g.Verdict = stmt.ColumnText(11)
+	g.State = stmt.ColumnText(12)
+	g.IsStale = stmt.ColumnInt64(13) != 0
+	g.IsContentStale = stmt.ColumnInt64(14) != 0
+	g.Note = stmt.ColumnText(15)
+	g.StampedAt = FormatMS(stmt.ColumnInt64(16))
+	g.StampActor = stmt.ColumnText(17)
+	g.StampSession = stmt.ColumnText(18)
 	return g
 }
 
@@ -124,8 +140,9 @@ func scanGoalCurrent(stmt *sqlite.Stmt) Goal {
 // session) is read directly from the process, not passed in — the same source
 // the things identity columns and comments use.
 type CreateGoalParams struct {
-	Outcome      string `json:"outcome"`
-	Verification string `json:"verification"`
+	Outcome        string `json:"outcome"`
+	Verification   string `json:"verification"`
+	HumanCheckable bool   `json:"human_checkable"`
 }
 
 // CreateGoal appends a goal to a thing. Position is assigned max+1 over the
@@ -161,6 +178,7 @@ func createGoalAtPosition(conn *sqlite.Conn, thingID string, p CreateGoalParams,
 		Outcome:        p.Outcome,
 		Verification:   p.Verification,
 		Position:       position,
+		HumanCheckable: p.HumanCheckable,
 		CreatedAt:      FormatMS(nowMs),
 		CreatedBy:      actor,
 		CreatedSession: provenance.CurrentSession(),
@@ -171,9 +189,11 @@ func createGoalAtPosition(conn *sqlite.Conn, thingID string, p CreateGoalParams,
 	// content_digest is authored here, the one path that writes a goal's text, so
 	// no trigger recomputes it. A stamp binds this same value; a mismatch is the
 	// text-staleness half of goals_current's derived is_stale value.
+	// human_checkable is deliberately outside the digest: it names who judges the
+	// goal, not what the goal demands, so toggling it leaves a standing stamp fresh.
 	if err := Exec(conn,
-		"INSERT INTO goals (id, thing_id, outcome, verification, position, content_digest, created_at, created_by, created_session, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		g.ID, g.ThingID, g.Outcome, g.Verification, g.Position, ContentDigest(g.Outcome, g.Verification), nowMs, g.CreatedBy, g.CreatedSession, nowMs, g.UpdatedBy,
+		"INSERT INTO goals (id, thing_id, outcome, verification, position, human_checkable, content_digest, created_at, created_by, created_session, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		g.ID, g.ThingID, g.Outcome, g.Verification, g.Position, g.HumanCheckable, ContentDigest(g.Outcome, g.Verification), nowMs, g.CreatedBy, g.CreatedSession, nowMs, g.UpdatedBy,
 	); err != nil {
 		return Goal{}, fmt.Errorf("create goal: %w", err)
 	}
@@ -221,6 +241,11 @@ type GoalDeclaration struct {
 	Outcome      string  `json:"outcome"`
 	Verification string  `json:"verification"`
 	Position     *int    `json:"position,omitempty"`
+	// HumanCheckable marks the goal as one only a human can accept. A pointer so
+	// omission leaves the stored flag alone on a merge; setting it is a legal
+	// edit on its own. It is outside content_digest, so toggling it never stales
+	// a standing stamp.
+	HumanCheckable *bool `json:"human_checkable,omitempty"`
 	// Stamp, when set, records a verdict on the matched goal, inserted after any
 	// field edit so it binds the post-edit content_digest. Merge-only.
 	Stamp *StampInput `json:"stamp,omitempty"`
@@ -268,6 +293,9 @@ func (GoalDeclaration) JSONSchemaExtend(s *jsonschema.Schema) {
 	}
 	if p, ok := s.Properties.Get("position"); ok {
 		p.Minimum = "1"
+	}
+	if p, ok := s.Properties.Get("human_checkable"); ok {
+		p.Description = "Marks a goal only a human can accept — visual, taste, approval, a user-facing call. Such a goal never holds its plan out of reviewable (an agent can do nothing more about it), but the plan cannot be marked done until a human stamps it achieved. So where you put one is where the run halts for review. Never use it to defer work an agent could verify."
 	}
 	// id/stamp/remove are the merge fields: they only mean something against a
 	// live goal on update/apply. `new` (and apply's `new` op) author fresh goals
@@ -325,7 +353,11 @@ func AuthorGoals(conn *sqlite.Conn, thingID string, decls []GoalDeclaration) err
 		}
 	}
 	for _, d := range orderGoalDeclarations(decls) {
-		if _, err := CreateGoal(conn, thingID, CreateGoalParams{Outcome: d.Outcome, Verification: d.Verification}); err != nil {
+		if _, err := CreateGoal(conn, thingID, CreateGoalParams{
+			Outcome:        d.Outcome,
+			Verification:   d.Verification,
+			HumanCheckable: d.HumanCheckable != nil && *d.HumanCheckable,
+		}); err != nil {
 			return err
 		}
 	}
@@ -337,9 +369,9 @@ func AuthorGoals(conn *sqlite.Conn, thingID string, decls []GoalDeclaration) err
 //   - id set, no other field → error (a bare id is a no-op typo, not a mutation).
 //   - id set + Remove → tombstone that goal only; omission never deletes.
 //   - id set + outcome/verification → in-place UPDATE of the named prose columns
-//     and content_digest, so the goal re-opens as stale; a position-only edit
-//     reorders without touching outcome/verification, so it leaves the digest
-//     (and any standing approval) intact.
+//     and content_digest, so the goal re-opens as stale; a position-only or
+//     human_checkable-only edit leaves outcome/verification untouched, so it
+//     leaves the digest (and any standing approval) intact.
 //   - id unset → append a fresh declared goal (outcome + verification required).
 //   - Stamp (with or without an edit) → insert the verdict AFTER the field edit,
 //     so it binds the post-edit content_digest ("revise and approve the
@@ -425,15 +457,19 @@ func reconcileAppend(conn *sqlite.Conn, thingID string, d GoalDeclaration, i int
 		}
 		position = *d.Position
 	}
-	_, err = createGoalAtPosition(conn, thingID, CreateGoalParams{Outcome: d.Outcome, Verification: d.Verification}, position)
+	_, err = createGoalAtPosition(conn, thingID, CreateGoalParams{
+		Outcome:        d.Outcome,
+		Verification:   d.Verification,
+		HumanCheckable: d.HumanCheckable != nil && *d.HumanCheckable,
+	}, position)
 	return err
 }
 
 // reconcileMatched applies an id-matched entry to goalID: remove, or an in-place
-// edit (prose and/or position) followed by an optional stamp. A bare id (no edit
-// field, no stamp, no remove) is an error.
+// edit (prose, human_checkable, and/or position) followed by an optional stamp.
+// A bare id (no edit field, no stamp, no remove) is an error.
 func reconcileMatched(conn *sqlite.Conn, thingID, goalID string, d GoalDeclaration, i int, nowMs int64, actor string) error {
-	hasEdit := d.Outcome != "" || d.Verification != ""
+	hasEdit := d.Outcome != "" || d.Verification != "" || d.HumanCheckable != nil
 	hasPos := d.Position != nil
 	if d.Remove {
 		if hasEdit || hasPos || d.Stamp != nil {
@@ -442,7 +478,7 @@ func reconcileMatched(conn *sqlite.Conn, thingID, goalID string, d GoalDeclarati
 		return removeGoal(conn, thingID, goalID, nowMs, actor)
 	}
 	if !hasEdit && !hasPos && d.Stamp == nil {
-		return &ValidationError{Field: goalField(i, "id"), Message: "an id-only entry mutates nothing; add outcome/verification, position, stamp, or remove"}
+		return &ValidationError{Field: goalField(i, "id"), Message: "an id-only entry mutates nothing; add outcome/verification, human_checkable, position, stamp, or remove"}
 	}
 	if hasEdit || hasPos {
 		if err := editGoalFields(conn, thingID, goalID, d, i, nowMs, actor); err != nil {
@@ -457,11 +493,11 @@ func reconcileMatched(conn *sqlite.Conn, thingID, goalID string, d GoalDeclarati
 	return nil
 }
 
-// editGoalFields applies a reorder first, then updates any prose fields. A
-// position-only edit touches neither outcome/verification nor content_digest, so
-// a standing approval survives it; a prose edit recomputes content_digest from
-// the post-edit text, which re-opens the goal (is_stale flips against the latest
-// stamp's bound_digest).
+// editGoalFields applies a reorder first, then human_checkable, then any prose
+// fields. A position-only or human_checkable-only edit touches neither
+// outcome/verification nor content_digest, so a standing approval survives it; a
+// prose edit recomputes content_digest from the post-edit text, which re-opens
+// the goal (is_stale flips against the latest stamp's bound_digest).
 func editGoalFields(conn *sqlite.Conn, thingID, goalID string, d GoalDeclaration, i int, nowMs int64, actor string) error {
 	// Mirrors reconcileAppend's and AuthorGoals' non-blank guard: a field that is
 	// present but whitespace-only is a real (blank) value and must be rejected. A
@@ -475,6 +511,17 @@ func editGoalFields(conn *sqlite.Conn, thingID, goalID string, d GoalDeclaration
 	}
 	if d.Position != nil {
 		if err := reorderGoal(conn, thingID, goalID, *d.Position, goalField(i, "position"), nowMs, actor); err != nil {
+			return err
+		}
+	}
+	// Its own statement because the prose update below runs only when outcome or
+	// verification is present — a flag-only edit returns before it. The flag is
+	// also outside ContentDigest by design (see CreateGoal), so nothing here
+	// touches the digest a standing stamp bound.
+	if d.HumanCheckable != nil {
+		if err := Exec(conn,
+			"UPDATE goals SET human_checkable = ?, updated_at = ?, updated_by = ? WHERE id = ?",
+			*d.HumanCheckable, nowMs, actor, goalID); err != nil {
 			return err
 		}
 	}

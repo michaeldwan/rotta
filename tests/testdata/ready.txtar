@@ -45,7 +45,7 @@ stdout '"title":"second"'
 stdout '"title":"third".*"unblocks":1'
 
 # Mark c done → a unblocks; c drops out (done). done requires its own goal
-# achieved and fresh, not just approved.
+# achieved, not just approved.
 things update $C --body '{"goals":[{"id":"'$GC'","stamp":{"verdict":"achieved"}}]}'
 things update $C --body '{"status":"done"}' --message 'c done'
 things ready $PLAN

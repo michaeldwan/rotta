@@ -266,8 +266,10 @@
   color: var(--fg-dim);
 }
 
-/* Frontier reasons ("Blocked by"): a raw-type label then the responsible row as a
- * click-through, built like Edges so the vocabulary stays data-driven. */
+/* Frontier reasons: a raw-type label then the responsible row as a
+ * click-through, built like Edges so the vocabulary stays data-driven. The
+ * label's color comes from the thing's own frontier value, set inline — a
+ * reviewable plan's open-observation agenda must not read blocked-red. */
 .reasonRow {
   display: flex;
   align-items: baseline;
@@ -279,7 +281,7 @@
   font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: 0.04em;
-  color: var(--status-blocked);
+  color: var(--fg-dim);
 }
 
 /* A goal reason has no thing to navigate to (the goal is in the Goals section

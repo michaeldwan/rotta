@@ -65,10 +65,8 @@ func TestMigration044MovesOnlyLiveTagsToThingsJSON(t *testing.T) {
 
 	db, err = openWithMigrationSet(path, backupsDir(path), migrationSet{files: schema44})
 	require.NoError(t, err, "migrate schema version 43 database through 044")
-	defer db.Close()
 	conn, err = db.Conn(t.Context())
 	require.NoError(t, err)
-	defer db.Put(conn)
 
 	version, err := DatabaseSchemaVersion(conn)
 	require.NoError(t, err)
@@ -81,6 +79,19 @@ func TestMigration044MovesOnlyLiveTagsToThingsJSON(t *testing.T) {
 		return nil
 	}))
 	assert.JSONEq(t, `["alpha", "zebra"]`, tagsJSON)
+	db.Put(conn)
+	require.NoError(t, db.Close())
+
+	// The Go read path only runs against the current schema — the derived views
+	// each connection builds at init are written against today's columns, so a
+	// DB parked at an old version can't be read through GetThing. Finish the
+	// migration, then confirm the backfilled JSON decodes the way a reader sees it.
+	db, err = Open(path)
+	require.NoError(t, err, "migrate the backfilled database to the current schema")
+	defer db.Close()
+	conn, err = db.Conn(t.Context())
+	require.NoError(t, err)
+	defer db.Put(conn)
 
 	tagged, err := GetThing(conn, "tagged")
 	require.NoError(t, err)

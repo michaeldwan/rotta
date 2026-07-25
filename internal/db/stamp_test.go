@@ -85,12 +85,95 @@ func TestStampBindsVersionAndStalenessDerives(t *testing.T) {
 	require.Len(t, stale, 1)
 	assert.True(t, stale[0].IsStale, "editing the outcome makes the prior approval stale")
 	assert.True(t, stale[0].IsContentStale, "callers can distinguish changed goal text from changed work")
-	assert.Equal(t, "approved", stale[0].State, "state is still approved — staleness is orthogonal to the gate")
+	assert.Equal(t, "declared", stale[0].State, "the edit voided the approval, and state says so on its own")
 
 	// No new stamp was written by the edit — exactly one stamp on the goal.
 	assert.Equal(t, int64(1), scanInt(t, conn,
 		"SELECT COUNT(*) FROM stamps WHERE goal_id = ? AND deleted_at IS NULL", goal.ID),
 		"the edit wrote no stamp")
+}
+
+// goals_current.state folds both staleness axes in, so a reader gets the live
+// answer from state alone instead of consulting is_stale beside it: an edited
+// approved goal reads declared (the approval is genuinely void), and an achieved
+// goal whose committed subtree moved reads approved (the achievement lapsed, the
+// approval stands).
+func TestGoalStateFoldsStaleness(t *testing.T) {
+	t.Run("edited approval reads declared", func(t *testing.T) {
+		_, conn := connForTest(t)
+		th := mkApprovedGoals(t, conn, "value delivered")
+		goalID := th.Goals[0].ID
+		require.Equal(t, "approved", goalByID(t, conn, th.ID, goalID).State, "precondition: approved and fresh")
+
+		_, _, err := UpdateThing(conn, th.ID, UpdateParams{
+			Goals: &[]GoalDeclaration{{ID: new(goalID), Outcome: "a materially different value"}}})
+		require.NoError(t, err)
+
+		g := goalByID(t, conn, th.ID, goalID)
+		assert.Equal(t, "declared", g.State, "the edit voided the approval")
+		assert.True(t, g.IsStale)
+		assert.True(t, g.IsContentStale)
+	})
+
+	t.Run("achievement whose committed subtree moved reads approved", func(t *testing.T) {
+		_, conn := connForTest(t)
+		plan := mkReady(t, conn, "achieved plan")
+		first := mkTask(t, conn, "finished task", plan.ID)
+		setStatus(t, conn, first.ID, StatusDone)
+		plan = stampFirstGoalAchieved(t, conn, plan)
+		goalID := plan.Goals[0].ID
+		require.Equal(t, "achieved", goalByID(t, conn, plan.ID, goalID).State, "precondition: achieved")
+
+		second := mkTask(t, conn, "more finished work", plan.ID)
+		setStatus(t, conn, second.ID, StatusDone)
+
+		g := goalByID(t, conn, plan.ID, goalID)
+		assert.Equal(t, "approved", g.State, "the achievement lapsed; the approval it was built on stands")
+		assert.True(t, g.IsStale)
+		assert.False(t, g.IsContentStale, "the goal's own text never moved")
+	})
+
+	// The content check sits above the whole verdict map, not just above
+	// achieved: an unmet stamp reads approved while it still covers the goal,
+	// and the same edit voids it.
+	t.Run("edited text voids an unmet stamp too", func(t *testing.T) {
+		_, conn := connForTest(t)
+		th := mkApprovedGoals(t, conn, "value delivered")
+		goalID := th.Goals[0].ID
+		_, err := CreateStamp(conn, goalID, CreateStampParams{Verdict: VerdictUnmet, Note: "not there yet"})
+		require.NoError(t, err)
+		require.Equal(t, "approved", goalByID(t, conn, th.ID, goalID).State, "precondition: unmet reads approved")
+
+		_, _, err = UpdateThing(conn, th.ID, UpdateParams{
+			Goals: &[]GoalDeclaration{{ID: new(goalID), Outcome: "a materially different value"}}})
+		require.NoError(t, err)
+
+		assert.Equal(t, "declared", goalByID(t, conn, th.ID, goalID).State)
+	})
+
+	// Both axes at once. The content check has to win: the goal text moved, so
+	// there is no approval left to fall back to. Reading approved here would
+	// hand a void approval back to the frontier as if it still stood.
+	t.Run("edited text wins over a moved subtree", func(t *testing.T) {
+		_, conn := connForTest(t)
+		plan := mkReady(t, conn, "achieved plan")
+		first := mkTask(t, conn, "finished task", plan.ID)
+		setStatus(t, conn, first.ID, StatusDone)
+		plan = stampFirstGoalAchieved(t, conn, plan)
+		goalID := plan.Goals[0].ID
+		require.Equal(t, "achieved", goalByID(t, conn, plan.ID, goalID).State, "precondition: achieved")
+
+		second := mkTask(t, conn, "more finished work", plan.ID)
+		setStatus(t, conn, second.ID, StatusDone)
+		_, _, err := UpdateThing(conn, plan.ID, UpdateParams{
+			Goals: &[]GoalDeclaration{{ID: new(goalID), Outcome: "a materially different value"}}})
+		require.NoError(t, err)
+
+		g := goalByID(t, conn, plan.ID, goalID)
+		assert.Equal(t, "declared", g.State)
+		assert.True(t, g.IsStale)
+		assert.True(t, g.IsContentStale)
+	})
 }
 
 // Staleness tracks the reviewed text: a real outcome/verification edit re-opens

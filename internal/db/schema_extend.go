@@ -77,7 +77,7 @@ const goalsCreateDescription = `Goals declared on this thing (outcome fused to v
 // edit/remove/stamp in place, omit id to append. Goals the payload doesn't
 // name keep their identity, rank, stamps, and approval — omission never
 // deletes. A bare {id} with no other field is an error.
-const goalsUpdateDescription = `Merge payload reconciled into the thing's live goals: {id, outcome?/verification?/position?} edits that goal in place (a real prose edit reopens it for re-review); no id appends a fresh declared goal; {id, remove:true} tombstones it; {id, stamp:{verdict, note?}} records a verdict, applied after any edit in the same entry so it binds the edit. Goals the payload doesn't name are untouched — omission never deletes. A bare {id} with no other field is an error.`
+const goalsUpdateDescription = `Merge payload reconciled into the thing's live goals: {id, outcome?/verification?/position?/human_checkable?} edits that goal in place (a real prose edit reopens it for re-review; human_checkable changes who judges the goal, not what it demands, so it leaves a standing stamp fresh); no id appends a fresh declared goal; {id, remove:true} tombstones it; {id, stamp:{verdict, note?}} records a verdict, applied after any edit in the same entry so it binds the edit. Goals the payload doesn't name are untouched — omission never deletes. A bare {id} with no other field is an error.`
 
 const commentsUpdateDescription = `Remove-only merge payload reconciled into the thing's live comments: each {id, remove:true} tombstones one comment homed on this thing. Comments the payload doesn't name are untouched — omission never deletes. Create comments with things comment; editing isn't supported here.`
 

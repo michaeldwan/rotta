@@ -63,8 +63,11 @@ export function Tree(props: TreeProps) {
           const fresh = () => freshnessLevel(row.lastTouchedMS, props.freshSorted);
           const claimed = () => row.thing.claimed === true;
           const stale = () => row.thing.stale === true;
-          // hasReasons drives the "why is this blocked" hint — the detail pane names
-          // the reasons; the row just flags that an explanation exists.
+          // hasReasons drives the "there's more to see" hint — the detail pane names
+          // the reasons; the row just flags that an explanation exists. Reasons are
+          // not a blocked flag: a reviewable plan carries one per open observation
+          // still waiting for review, so neither the hint nor its tooltip says
+          // "blocked".
           const hasReasons = () => (row.thing.frontier_reasons?.length ?? 0) > 0;
           return (
             <div
@@ -110,9 +113,14 @@ export function Tree(props: TreeProps) {
                     claimed
                   </span>
                 )}
-                {/* hint that the detail pane can explain why this is blocked. */}
+                {/* hint that the detail pane can explain how this row got its state. */}
                 {hasReasons() && (
-                  <span class={styles.reasonHint} title="blocked — open to see why" aria-hidden="true">
+                  <span
+                    class={styles.reasonHint}
+                    style={{ color: `var(--status-${status()})` }}
+                    title="open to see the frontier reasons"
+                    aria-hidden="true"
+                  >
                     ⓘ
                   </span>
                 )}

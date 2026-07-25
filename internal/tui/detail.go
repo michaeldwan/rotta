@@ -811,6 +811,11 @@ func (p DetailPanel) visibleRefIDs() []string {
 //     carries every ancestor, not just the direct parent, so an ancestor
 //     several hops up still resolves to a title instead of a bare id.
 //
+// An open_descendant reason usually names a direct child_of child, so it
+// resolves as an edge neighbor — except when the observation hangs further
+// down, under any row at any depth, which no source here carries. That row
+// falls back to a bare id, the same as any unresolvable ref.
+//
 // Mirrors web/src/components/Detail.tsx's nameForReasons.
 func reasonNames(t db.Thing, inherited []inheritedItem) map[string]string {
 	names := map[string]string{t.ID: t.Title}
@@ -834,8 +839,12 @@ func reasonNames(t db.Thing, inherited []inheritedItem) map[string]string {
 	return names
 }
 
-// renderReasons emits the "Blocked by" section: why the thing's derived
-// Frontier reads blocked, one row per db.FrontierReason. Like renderEdges, it
+// renderReasons emits the "Frontier reasons" section: what the thing's derived
+// Frontier is standing on, one row per db.FrontierReason. Usually that is what
+// holds it blocked; on a reviewable plan it is the open observations waiting for
+// review, which do not block anything. The header stays neutral for that reason
+// — "Blocked by" would have been a lie on the reviewable case.
+// Like renderEdges, it
 // iterates the raw `Type` string rather than switching on a hardcoded enum —
 // a reason vocabulary change flows through as data with no edit here (see
 // docs/ARCHITECTURE.md on single-writer vocabularies). A reason that doesn't
@@ -857,7 +866,7 @@ func (p DetailPanel) renderReasons(t db.Thing, prefixes map[string]string) strin
 	}
 	names := reasonNames(t, p.data.inherited)
 	var b strings.Builder
-	b.WriteString(p.styles.Title.Render("Blocked by"))
+	b.WriteString(p.styles.Title.Render("Frontier reasons"))
 	for _, r := range t.FrontierReasons {
 		b.WriteByte('\n')
 		name := sanitizeInline(names[r.ThingID])

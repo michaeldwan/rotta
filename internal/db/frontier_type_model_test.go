@@ -1,6 +1,7 @@
 package db
 
 import (
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -241,6 +242,41 @@ func TestFrontierTypeModel_ObservationBridgeLegacyCycleTerminates(t *testing.T) 
 	assert.Equal(t, []string{nested.ID}, readyIDs(t, conn, target.ID))
 }
 
+// The open_descendant counterpart of the cycle test above. That branch drops
+// the self filter its sibling carries, on the reasoning that an
+// observation-typed row never derives reviewable — so the cycle must still
+// terminate, and the plan must not turn up on its own agenda.
+func TestFrontierTypeModel_ObservationCycleUnderReviewablePlanTerminates(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := mkReady(t, conn, "reviewed plan")
+	first := mkObservation(t, conn, "first note")
+	second := mkObservation(t, conn, "second note")
+	link(t, conn, first.ID, plan.ID, EdgeTypeChildOf)
+	link(t, conn, second.ID, first.ID, EdgeTypeChildOf)
+
+	// Both edges would be rejected by CreateEdge — one closes a cycle, the other
+	// files the plan under an observation. Insert them directly to model
+	// malformed historical data, then stamp, so the plan starts out reviewable.
+	require.NoError(t, Exec(conn, `INSERT INTO edges
+		(source_id, target_id, type, created_at, updated_at, updated_by)
+		VALUES
+		(?, ?, 'child_of', 1, 1, 'legacy'),
+		(?, ?, 'child_of', 1, 1, 'legacy')`,
+		first.ID, second.ID,
+		plan.ID, second.ID,
+	))
+	plan = stampFirstGoalAchieved(t, conn, plan)
+
+	frontier, reasons := frontierOf(t, conn, plan.ID)
+	require.Equal(t, FrontierReviewable, frontier, "precondition: the cycle leaves the plan reviewable")
+	wantIDs := []string{first.ID, second.ID}
+	sort.Strings(wantIDs)
+	assert.Equal(t, []FrontierReason{
+		{Type: FrontierReasonOpenDescendant, ThingID: wantIDs[0]},
+		{Type: FrontierReasonOpenDescendant, ThingID: wantIDs[1]},
+	}, reasons, "the walk terminates and names the two observations, never the plan reached through the cycle")
+}
+
 // TestFrontierTypeModel_PlanReachesReviewableWithOpenObservation walks the
 // fixture's outer plan all the way home. Once its committed work lands and its
 // own goal is achieved, the plan reads reviewable even though its captured note
@@ -273,7 +309,8 @@ func TestFrontierTypeModel_PlanReachesReviewableWithOpenObservation(t *testing.T
 	f.plan = stampFirstGoalAchieved(t, conn, f.plan)
 	frontier, reasons = frontierOf(t, conn, f.plan.ID)
 	assert.Equal(t, FrontierReviewable, frontier, "own goal achieved and committed work terminal: reviewable")
-	assert.Empty(t, reasons, "an open observation contributes no reason at reviewable")
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: f.capture.ID}}, reasons,
+		"at reviewable the observation is named as review agenda, which is not a block")
 }
 
 // TestFrontierTypeModel_CommittedSubtreeChangesReopenAchievement proves an
@@ -333,7 +370,8 @@ func TestFrontierTypeModel_CommittedSubtreeChangesReopenAchievement(t *testing.T
 
 	frontier, reasons = frontierOf(t, conn, plan.ID)
 	assert.Equal(t, FrontierReviewable, frontier, "an observation changes neither reviewability nor achievement freshness")
-	assert.Empty(t, reasons)
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: observation.ID}}, reasons,
+		"it joins the review agenda, which is not a staleness or blocking signal")
 	assert.False(t, goalByID(t, conn, plan.ID, goalID).IsStale)
 }
 

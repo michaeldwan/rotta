@@ -53,6 +53,9 @@ HALT AND ESCALATE when:
     deliverables. Rerouting the path is your job; changing the target is re-planning.
     Never quietly edit a goal to match what you built — that turns a missed goal into a
     faked one. Halt instead.
-  - a goal is human-checkable (approval, taste, a user-facing copy call) — the human's
-    alone.
 Escalation engages the user with a recommendation, not an open question.
+
+A `human_checkable` goal is NOT one of these. Build and verify everything around it and
+hand back as usual: once approved it blocks nothing, and the plan carrying it reaches
+`reviewable` so the human finds it and gives the verdict. Say in your report which
+artifact it judges. Don't stop the leaf over it, and don't stamp it yourself.

@@ -1,9 +1,10 @@
 REVIEW — "did it achieve your objective, and is it what you wanted?"
 
-Execution halts at `reviewable`: every goal is stamped achieved and the standing
-quality bar is green. That is where review begins. The human is back at the table, looking
-at the finished thing — runnable, demoable, inspectable, with a summary of what changed —
-and judging it. Two questions, and neither is "did the agents follow the plan":
+Execution halts at `reviewable`: every goal is stamped achieved or is waiting on the
+human's own judgment, and the standing quality bar is green. That is
+where review begins. The human is back at the table, looking at the finished thing —
+runnable, demoable, inspectable, with a summary of what changed — and judging it. Two
+questions, and neither is "did the agents follow the plan":
 
   1. Even if the declared goals were achieved exactly as written, did they achieve the
      human's objective?
@@ -25,11 +26,36 @@ locally, cut a beta build, deploy to staging, publish a draft, open a pull reque
 
 ## The agenda
 
-Two things are on the table: the human's feedback, and the observations execution piled up
-under the plan. Every discovery that wasn't a goal-blocking task got captured as an
-observation in the plan's `child_of` subtree (see `things prime executing`), and review is
-where they get resolved. An open observation does NOT delay review — it is part of what
-review looks at. Pull up the full subtree:
+Three things are on the table: the goals waiting on the human's judgment, the human's
+feedback, and the observations execution piled up under the plan.
+
+**The `human_checkable` goals** are the ones execution deliberately left for this
+moment — a look, a taste call, a user-facing decision no agent can make. Take each one next
+to the artifact it judges: show the human that artifact, ask the question the goal's
+verification asks, and write their answer as a stamp — `achieved` with a note saying they
+approved it at review, or `unmet` with what they said was wrong. An `unmet` here is the
+written record of the human's "no", not a routing mechanism: the goal drops back to
+`approved`, so nothing moves until you file the fix as refine work below, and that
+open work is what holds the plan until the fix lands and the human looks again. The goals
+are pending, not skipped: `done` refuses to close the plan until every one carries an
+achieved stamp. Never stamp one on your own read of the artifact — the verdict is the
+human's, and writing it down is all you do.
+
+**The observations** are every discovery that wasn't a goal-blocking task, captured in the
+plan's `child_of` subtree (see `things prime executing`), and review is where they get
+resolved. An open observation does NOT delay review — it is part of what review looks at.
+
+The plan names them itself: a `reviewable` plan's `frontier_reasons` carries one
+`open_descendant` entry per open thing anywhere under it — nested, or filed under a child
+that has already closed — with that thing's id as `thing_id`. That set is exactly what
+`done` is refused over, so it is the agenda, in the data you already read: `reviewable`
+plus achieved goals never reads as "nothing left", you don't re-derive the list from the
+tree, and working it to empty is what clears the close. They gate nothing: the plan is
+reviewable with them open, which is why they carry an agenda type of their own rather than
+one of the blocking reasons.
+
+Read them off `things show <plan-id>`, then pull up the full subtree for the shape and the
+titles:
 
     things tree <plan-id> --fields all
 

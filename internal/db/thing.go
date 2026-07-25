@@ -19,8 +19,10 @@ import (
 //
 // Frontier is a derived field exposing runtime reality without
 // polluting canonical Status. Populated by show/list code paths via
-// attachFrontierBulk. FrontierReasons names the edge sources responsible
-// for a blocked Frontier; only the blocked case populates it.
+// attachFrontierBulk. FrontierReasons names the rows responsible for the
+// derived value — what holds a blocked Frontier open, or which observations a
+// reviewable plan still has waiting for review. It is not a blocked flag: read
+// Frontier for that.
 type Thing struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -926,7 +928,13 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 
 	// Goal gate: plan only. A plan's done means finished, and there is nothing
 	// to consider finished without a goal that says what finishing meant, so
-	// done requires at least one goal, all achieved and fresh. An observation
+	// done requires at least one goal, every one achieved. There is no second
+	// freshness test: goals_current reads a goal achieved only while the stamp
+	// still covers both its text and its committed subtree. A
+	// human_checkable goal is not special here: unstamped it is not achieved, so
+	// it blocks done like any other. things_frontier lets such a plan reach
+	// reviewable so the human can find it, and this gate is what keeps it open
+	// until their verdict is stamped. An observation
 	// or a task closes done on the executor's judgment — that is what
 	// delegated/uncommitted means — so neither carries a goal requirement;
 	// the terminal-message gate (schema layer) still applies to both, and is
@@ -944,8 +952,8 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		}
 		var unachieved []UnachievedGoalRef
 		for _, g := range goals {
-			if g.State != string(VerdictAchieved) || g.IsStale {
-				unachieved = append(unachieved, UnachievedGoalRef{ID: g.ID, Outcome: g.Outcome, State: g.State, Stale: g.IsStale})
+			if g.State != string(VerdictAchieved) {
+				unachieved = append(unachieved, UnachievedGoalRef{ID: g.ID, Outcome: g.Outcome, State: g.State, Stale: g.IsStale, HumanCheckable: g.HumanCheckable})
 			}
 		}
 		if len(goals) == 0 || len(unachieved) > 0 {

@@ -108,6 +108,21 @@ to every child via `child_of`; the children are the executable leaves.
   framed so its absence couldn't slip through, but that's a trait of the check, not its
   purpose. Name the value: the target holds still, the path is free to reroute.
 
+- MARK A GOAL `human_checkable` WHEN ONLY THE HUMAN CAN ACCEPT IT. Some goals turn on
+  judgment nothing can stand in for: does it look right, does the copy land, is this the
+  call we want users to see. Author those as
+  `{"outcome":"...","verification":"...","human_checkable":true}`, with the verification
+  written as what the human is being asked to judge rather than a command. Once approved,
+  such a goal never gates the children below it and never holds its plan out of
+  `reviewable` — execution builds and verifies everything around it and leaves that one
+  for the human. PUT IT ON THE PLAN YOU WANT THE HUMAN ASKED ABOUT: that plan cannot close
+  until they stamp it, and staying open holds its parent, so the run halts exactly there.
+  On the target, the run finishes first; on a nested plan, it stops at that plan. That is
+  also exactly why it must not become cover for
+  deferring machine-checkable work — a goal an agent could verify, marked human_checkable,
+  reaches the human as a question they should never have been asked. Everything the agent
+  can verify, it verifies.
+
 - SETTLE UNVERIFIED FACTS IN THE TURN, NOT AS A SPIKE. A plan sometimes hinges on
   something nobody has verified — does this API behave that way, does this trigger fire.
   Settle it now if the check fits inside the turn: a doc read, a look at the source, a
@@ -192,8 +207,11 @@ to every child via `child_of`; the children are the executable leaves.
     edge; every "child" is `child_of`; no ID copied into prose where an edge belongs; no
     separate fix-row shadowing an observation that should have been refined in place, and
     any separate row that does stand apart states the scope the observation didn't cover.
-  - WALKABLE GOALS: every goal's verification is mechanically checkable or explicitly
-    human-checkable. A verification no one can walk is a blocker. So is one that names an
+  - WALKABLE GOALS: every goal's verification is mechanically checkable, or is the
+    human's judgment and carries `"human_checkable":true`. A verification no one can walk
+    is a blocker, and so is the mismatch either way: a goal asking for a human's eye
+    without the flag stalls the run, and a goal an agent could check carrying the flag
+    ships unverified work as a review question. So is one that names an
     artifact — "a Go test named T confirms X," a file, a function — instead of the value
     the goal delivers, or names only a failure to avoid ("nothing breaks") instead of the
     value present. Flag either and restate the verification as the value confirmed present.

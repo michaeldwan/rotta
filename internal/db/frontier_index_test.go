@@ -45,12 +45,24 @@ func TestFrontierQueriesUseEdgeIndexes(t *testing.T) {
 			"the correlated observation walk for %q must probe idx_edges_target", q)
 	}
 
+	// Every observation walk must sit inside a correlated subquery, so it starts
+	// from the requested thing's own children instead of materializing
+	// observation paths across the whole graph. frontier_reasons runs one walk
+	// per branch that uses one, so this checks each occurrence rather than the
+	// first: open_descendant is the last branch in the file, and a
+	// first-occurrence check is already satisfied by an earlier branch.
 	for _, q := range queries {
-		plan := strings.Join(explainQueryPlan(t, conn, q), "\n")
-		correlated := strings.Index(plan, "CORRELATED")
-		walk := strings.Index(plan, "MATERIALIZE candidates")
-		assert.GreaterOrEqual(t, correlated, 0, "expected a correlated subquery in %q", q)
-		assert.Greater(t, walk, correlated,
-			"the observation walk for %q must be materialized inside a correlated subquery", q)
+		lines := explainQueryPlan(t, conn, q)
+		walks := 0
+		for i, line := range lines {
+			if !strings.Contains(line, "MATERIALIZE candidates") {
+				continue
+			}
+			walks++
+			require.Positive(t, i, "plan for %q opens with the walk, so nothing correlates it", q)
+			assert.Containsf(t, lines[i-1], "CORRELATED",
+				"observation walk %d in %q is materialized outside a correlated subquery", walks, q)
+		}
+		assert.Positive(t, walks, "expected at least one observation walk in %q", q)
 	}
 }

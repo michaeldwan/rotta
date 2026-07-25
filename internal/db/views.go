@@ -27,6 +27,16 @@ import (
 // they don't fit, which is why keeping them off the migrating connection is a
 // deliberate choice — see openWithMigrationSet for what goes wrong otherwise.
 //
+// A view body may name any column up to the target schema version: Open always
+// migrates to target before the pool exists, so every pooled connection is at
+// today's schema. The deferral is what makes a DB parked below target fail at
+// query time rather than at connect. Only tests park one there, by handing
+// openWithMigrationSet — the same function OpenStorage calls with the full
+// set — a reduced one. Such a connection has to finish migrating before it
+// touches goals at all, not just before it reads them: CreateGoal's INSERT
+// names human_checkable directly, so the write path breaks on a pre-046 schema
+// exactly as a goals_current read does.
+//
 // The definitions are ported verbatim from migrations 039 (ancestor_blockers)
 // and 041 (the rest); migration 045 drops the persistent copies.
 //

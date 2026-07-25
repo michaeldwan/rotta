@@ -69,8 +69,10 @@ fresh eyes walk that goal before it closes. `things ready` only ever shows work
 that's genuinely pickable: nothing with an unfinished blocker or an open
 committed-work child. Observations wait for Review instead. The queue tells the
 truth. The loop only comes back to you when it has to — a
-blocker outside the plan, a spec too ambiguous to execute, or a goal only a human
-can sign off — and each of those is a planning gap surfaced, not the loop failing.
+blocker outside the plan, or a spec too ambiguous to execute — and each of those
+is a planning gap surfaced, not the loop failing. A goal only you can sign off is
+not one of them: everything around it gets built and verified while it waits, and
+it reaches you at Review with the artifact it judges.
 
 ```console
 $ things ready 7zs8pts6hy2wfkc7

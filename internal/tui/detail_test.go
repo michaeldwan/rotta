@@ -391,7 +391,7 @@ func TestDetailRendersFrontierReasons(t *testing.T) {
 		{ID: "grandparent-id-1", Title: "Unshaped Plan"},
 	}})
 	out := p.View()
-	assert.Contains(t, out, "Blocked by", "reasons header missing: %q", out)
+	assert.Contains(t, out, "Frontier reasons", "reasons header missing: %q", out)
 	assert.Contains(t, out, "open_child", "raw reason type missing: %q", out)
 	assert.Contains(t, out, "Open Child", "edge-neighbor reason must name the responsible row: %q", out)
 	assert.Contains(t, out, "goal_unapproved", "raw reason type missing: %q", out)
@@ -403,13 +403,13 @@ func TestDetailRendersFrontierReasons(t *testing.T) {
 		"a gating ancestor is not an edge neighbor, so only inherited context can name it: %q", out)
 }
 
-// A thing with no frontier reasons renders no "Blocked by" section at all —
+// A thing with no frontier reasons renders no "Frontier reasons" section at all —
 // the section is conditional on having something to explain.
 func TestDetailOmitsReasonsSectionWhenUnblocked(t *testing.T) {
 	p := newDetailPanel(80, 80)
 	p.SetData(detailData{thing: db.Thing{ID: "t", Title: "T", Status: "open"}})
 	out := p.View()
-	assert.NotContains(t, out, "Blocked by", "no reasons: %q", out)
+	assert.NotContains(t, out, "Frontier reasons", "no reasons: %q", out)
 }
 
 // Condition 5: the pane scrolls past one screenful — content taller than the

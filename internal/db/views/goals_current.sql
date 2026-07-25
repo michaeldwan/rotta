@@ -1,5 +1,15 @@
 -- Every live goal joined to its latest live stamp, with the review state and
 -- staleness that stamp implies. The shared read path for a goal (CLI, TUI, web).
+--
+-- state is the gate the goal sits at right now, staleness included, so a reader
+-- gets the live answer from that one column. is_stale/is_content_stale stay
+-- alongside it: they say WHY a stamped goal fell back, and the frontier still
+-- reads is_stale to keep a plan's own subtree-stale achievement blocking.
+--
+-- human_checkable is carried through unchanged. It says who may stamp the goal,
+-- not how far along it is, so it is not a state: a human_checkable goal moves
+-- declared -> approved -> achieved like any other. things_frontier reads the
+-- column directly to decide whether the goal holds its plan out of reviewable.
 CREATE TEMP VIEW goals_current AS
 SELECT
   g.id,
@@ -7,6 +17,7 @@ SELECT
   g.outcome,
   g.verification,
   g.position,
+  g.human_checkable,
   g.created_at,
   g.created_by,
   g.created_session,
@@ -14,6 +25,13 @@ SELECT
   g.updated_by,
   s.verdict AS verdict,
   CASE
+    -- Edited goal text voids the stamp outright: the approved target moved, so
+    -- the goal is back to declared whatever the verdict was.
+    WHEN g.content_digest != s.bound_digest THEN 'declared'
+    -- A committed-subtree change since the achieved stamp lapses only the
+    -- achievement; the approval it was built on still stands.
+    WHEN s.verdict = 'achieved'
+         AND COALESCE(v.version, 0) != s.bound_subtree_version THEN 'approved'
     WHEN s.verdict = 'achieved' THEN 'achieved'
     WHEN s.verdict = 'approved' THEN 'approved'
     WHEN s.verdict = 'unmet'    THEN 'approved'
