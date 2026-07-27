@@ -304,10 +304,6 @@ type UnachievedGoalRef struct {
 	ID      string `json:"id"`
 	Outcome string `json:"outcome"`
 	State   string `json:"state"`
-	Stale   bool   `json:"stale"`
-	// HumanCheckable marks a goal only a human may stamp. Carried here so the
-	// message does not tell an agent to go achieve a goal it must not touch.
-	HumanCheckable bool `json:"human_checkable"`
 }
 
 // UnachievedGoalsError is returned when a transition to done finds no goal, or
@@ -327,26 +323,11 @@ func (e *UnachievedGoalsError) Error() string {
 		return fmt.Sprintf("cannot mark %s done: it has no goals, so there is nothing to consider done — plan it (give it a goal and achieve it) or cancel it", e.ThingID)
 	}
 	refs := make([]string, len(e.Unachieved))
-	human := 0
 	for i, g := range e.Unachieved {
-		state := g.State
-		if g.Stale {
-			state += ", stale"
-		}
-		if g.HumanCheckable {
-			state += ", human_checkable"
-			human++
-		}
-		refs[i] = fmt.Sprintf("%s (%s)", g.ID, state)
+		refs[i] = fmt.Sprintf("%s (%s)", g.ID, g.State)
 	}
-	remedy := "plan it (finish and stamp them achieved) or cancel it"
-	if human == len(e.Unachieved) {
-		remedy = "only the human may stamp these — surface the plan for review, do not stamp them yourself"
-	} else if human > 0 {
-		remedy = "finish and stamp the rest achieved, then surface the plan for review — the human_checkable ones are the human's to stamp, not yours"
-	}
-	return fmt.Sprintf("cannot mark %s done: %d goal(s) not achieved: %s — %s",
-		e.ThingID, len(e.Unachieved), strings.Join(refs, ", "), remedy)
+	return fmt.Sprintf("cannot mark %s done: %d goal(s) not achieved: %s — plan it (finish and stamp them achieved) or cancel it",
+		e.ThingID, len(e.Unachieved), strings.Join(refs, ", "))
 }
 
 func (e *UnachievedGoalsError) ErrorCode() string { return "unachieved_goals" }
@@ -354,7 +335,7 @@ func (e *UnachievedGoalsError) ErrorCode() string { return "unachieved_goals" }
 func (e *UnachievedGoalsError) ErrorDetail() map[string]any {
 	unachieved := make([]map[string]any, len(e.Unachieved))
 	for i, g := range e.Unachieved {
-		unachieved[i] = map[string]any{"id": g.ID, "outcome": g.Outcome, "state": g.State, "stale": g.Stale, "human_checkable": g.HumanCheckable}
+		unachieved[i] = map[string]any{"id": g.ID, "outcome": g.Outcome, "state": g.State}
 	}
 	return map[string]any{"thing_id": e.ThingID, "unachieved_goals": unachieved}
 }

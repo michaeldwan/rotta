@@ -2,8 +2,8 @@ WORKING — take a claimed leaf to a review-clean implementation
 
 You are handed a single leaf id that the driver (`things prime executing`) has already
 claimed (`things claim`, so it carries the `claimed` signal). Take it from claimed to a
-review-clean implementation — then stop. The fresh-eyes goal walk and the close are the
-driver's, not yours: you hand back a clean diff, not a closed leaf.
+review-clean implementation — then stop. The goal walk and the close are the driver's, not
+yours: you hand back a clean diff, not a closed leaf.
 
 This is the per-leaf playbook the driver composes; there is no `working` skill. If you got
 here by being told "do <plan-id>", that whole-plan drive is the driver's job — see
@@ -32,8 +32,8 @@ THE WORK. Given a claimed leaf id:
      if it's still failing, stop and surface the leaf.
 
   The deliverable is a review-clean diff. REPORT — never silently skip — if you can't run
-  the simplify pass, the code review, or validation. Then hand back: the driver forks
-  fresh eyes to walk the goals, stamp them, and close the leaf.
+  the simplify pass, the code review, or validation. Then hand back: the driver walks the
+  goals, stamps them, and closes the leaf.
 
 REPORT IN PLAIN TERMS. What you hand back is for a human to skim — state what happened,
 name what's load-bearing, skip the scorekeeping. A reader landing cold should grasp it in
@@ -51,11 +51,6 @@ HALT AND ESCALATE when:
   - the spec is under-specified or contradictory (don't guess, don't re-design in flight),
   - the target is wrong or unreachable — a plan-leaf's goals or a task-leaf's stated
     deliverables. Rerouting the path is your job; changing the target is re-planning.
-    Never quietly edit a goal to match what you built — that turns a missed goal into a
-    faked one. Halt instead.
+    Editing a goal to match what you built hides the miss instead of reporting it. Halt
+    instead.
 Escalation engages the user with a recommendation, not an open question.
-
-A `human_checkable` goal is NOT one of these. Build and verify everything around it and
-hand back as usual: once approved it blocks nothing, and the plan carrying it reaches
-`reviewable` so the human finds it and gives the verdict. Say in your report which
-artifact it judges. Don't stop the leaf over it, and don't stamp it yourself.

@@ -21,7 +21,6 @@ stdout '"goals":\['
 stdout '"outcome":"goal one"'
 stdout '"verification":"check one"'
 stdout '"state":"declared"'
-stdout '"is_stale":false'
 
 # The child's explicit positions renumbered 1..N in position order: "first" leads.
 things show $C

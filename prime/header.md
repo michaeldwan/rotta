@@ -63,45 +63,24 @@ determines it.
   reading label, zero behavior. Filter: --filter '{"type":["plan"]}'.
 
   A GOAL fuses an "outcome" (the end state, true once it lands) to its
-  "verification" (a command, a file, a test, or a human's judgment — marked
-  `"human_checkable":true`) — together the TARGET, fixed at planning. The
-  target holds still; the path to it (tasks, nested plans, order) is free to
-  reroute — redeclaring a goal is re-planning, not routing.
+  "verification" (the check that shows it landed — a command, a test, a look at
+  the artifact) — together the TARGET, fixed at planning. The target holds
+  still; the path to it (tasks, nested plans, order) is free to reroute —
+  redeclaring a goal is re-planning, not routing.
 
   A goal moves declared → approved → achieved via append-only STAMPS
   (`{"goals":[{"id":"...","stamp":{"verdict":"..."}}]}` on update/apply, no
   standalone command; grammar: `things schema update`). Those three states are
-  the whole progression — `human_checkable` (below) is a separate axis, saying
-  who may stamp a goal, not how far along it is. Achievement is a fresh-eyes
-  gate, not a human one — achieved only
-  once verification is walked against the artifact by someone other than
-  whoever built it, and that walk IS the stamp's note; grade against the
+  the whole progression. `achieved` means someone ran the verification against
+  the artifact and wrote what they saw as the stamp's note; grade against the
   verification, not the route.
 
-  A goal's `state` is the live answer, staleness folded in: editing the
-  goal text voids the stamp and reads `declared` again, and a change to the
-  plan's committed task/plan subtree drops an achievement back to `approved` —
-  the changed work must be verified again. The `is_stale`/`is_content_stale`
-  flags say which of the two moved.
-
-  A goal marked `"human_checkable":true` — visual, taste, approval, a
-  user-facing call — is one an agent can do nothing more about once it is
-  approved, so it never holds its plan out of `reviewable`: reviewable is how
-  the human finds the plan. It is stamped `achieved` only after the human has
-  looked at the artifact and given the verdict — the agent writes that stamp,
-  it never makes the call. `done` still requires every goal achieved, so an
-  unreviewed one keeps the plan open, and an open plan keeps its parent
-  blocked. WHERE YOU PUT ONE IS WHERE THE RUN HALTS: on the target, and the
-  run reaches the target before stopping; on a nested plan, and it stops
-  there. Mark a goal this way only when the judgment is genuinely the
-  human's — never to defer something you could verify.
-
-  APPROVAL AUTHORITY FOLLOWS POSITION: the plan you kick off directly
-  is yours to approve; a nested plan's goals are approved and verified by
-  whoever drives that execution (a review agent in an autonomous run), never
-  re-surfaced to you. A `human_checkable` goal is the exception, and it
-  reaches you at the plan carrying it — so put it on the plan you want to be
-  asked about.
+  A goal's `state` is the whole answer — there is no staleness flag beside it.
+  Editing the goal text voids the stamp and reads `declared` again: the target
+  moved, so it needs approving again. Otherwise only a later stamp moves a
+  goal, so an `achieved` one stays achieved while work lands around it.
+  Re-checking is the runner's call, not the store's — see `things prime
+  executing`.
 
   Handoff is a pointer — a
   branch and an id: the done message tells the story, the thing carries the
@@ -126,7 +105,7 @@ determines it.
 
 frontier (derived, on show/list/ready/tree) — where a thing actually stands:
   ready — live task-or-plan, unblocked, not reviewable. A task is ready from
-    position (no goals to approve); a plan once every goal is approved+fresh.
+    position (no goals to approve); a plan once every goal is approved.
   blocked — live task-or-plan held open. frontier_reasons names why (thing_id
     is the row to go act on): open_blocker (unfinished `blocks` predecessor),
     ancestor_blocker (one on a child_of ancestor, gates the subtree),
@@ -135,13 +114,13 @@ frontier (derived, on show/list/ready/tree) — where a thing actually stands:
     one behind an observation-only child_of path),
     unplanned_child (an open goalless plan child nobody has scoped yet; the
     reason never names an observation),
-    goal_unapproved (its own goal unapproved/stale, thing_id: the goal),
+    goal_unapproved (its own goal still `declared`, thing_id: the goal),
     no_goals (a plan with none at all, thing_id: itself),
     open_descendant (agenda, not blocker — see reviewable). That last one
     rides a reviewable thing, so reasons present never means blocked; read
     frontier itself.
-  reviewable — a live plan, unblocked, every agent-checkable goal `achieved`,
-    each direct task/plan child and first task/plan behind observations
+  reviewable — a live plan, unblocked, every goal `achieved`, each direct
+    task/plan child and first task/plan behind observations
     terminal. Whatever is still open underneath remains for Review:
     frontier_reasons names every open descendant open_descendant (thing_id: the
     descendant) — any type, at any depth, under a child that has already closed

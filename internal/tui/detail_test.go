@@ -123,20 +123,6 @@ func TestRenderGoalsWrappedVerificationIndentsEveryLine(t *testing.T) {
 	require.Greater(t, verificationLines, 1, "verification should wrap to multiple lines: %q", out)
 }
 
-func TestRenderGoalsStaleFlagged(t *testing.T) {
-	styles := DefaultStyles()
-	goals := []db.Goal{
-		{Outcome: "Fresh goal", Verification: "check", State: "approved", IsStale: false},
-		{Outcome: "Stale goal", Verification: "check", State: "approved", IsStale: true},
-	}
-	out := renderGoals(goals, 100, styles)
-
-	freshLine := lineContaining(out, "Fresh goal")
-	staleLine := lineContaining(out, "Stale goal")
-	assert.NotContains(t, freshLine, "STALE", "fresh goal should not be flagged: %q", freshLine)
-	assert.Contains(t, staleLine, "STALE", "edited-since-approved goal should show flagged: %q", staleLine)
-}
-
 func lineContaining(s, substr string) string {
 	for l := range strings.SplitSeq(s, "\n") {
 		if strings.Contains(l, substr) {

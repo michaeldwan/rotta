@@ -50,7 +50,7 @@ flowchart LR
     class cap,dec entry
 ```
 
-**Plans nest, and approval authority comes from position.** A plan can contain tasks and nested plans, to any depth. The goals of the plan *you kick off* are yours to approve; every nested plan's goals — written during planning or added mid-execution when the path demands a verified checkpoint — are approved and verified by review agents. The autonomous loop never blocks on your input.
+**Plans nest, and approval authority comes from position.** A plan can contain tasks and nested plans, to any depth. The goals of the plan *you kick off* are yours to approve; every nested plan's goals — written during planning or added mid-execution when the path demands a verified checkpoint — are approved in plan review and verified by the run as it goes. The autonomous loop never blocks on your input.
 
 ```mermaid
 flowchart TD
@@ -71,7 +71,7 @@ flowchart TD
 
 **Context lives on the work and inherits down.** A piece of work's body, and any note, decision, or constraint attached to it, flows to every descendant — write it once where it belongs and every task under it reads it. This is what makes work self-sufficient: everything an implementor needs is in the work itself plus the repo. A handoff that has to say "also, here's something the work doesn't mention" is a failed plan. So is a plan that points at an uncommitted file for the specifics.
 
-**The tool enforces one role boundary; the rest is discipline and judgment.** Execution requires approved goals — the tool enforces that. The builder of work must not be its verifier, but nothing in the tool checks it: a stamp records who wrote it, yet no write rejects a same-session stamp, so that one holds as a discipline the agents keep, not a gate. Everything else — who decomposes how, which model runs what, when to run inline — is left to the agents and the project's conventions.
+**One rule about roles lives in the tool; the rest is judgment.** Execution requires approved goals — a plan whose goals aren't approved never reaches `ready`. The tool checks nothing else about who does what, and the reasons differ by stage. A plan goes to a fresh session because it has to read correctly without the conversation that produced it, and you can't run that test from inside the conversation. Implementation runs in a subagent to keep its bulk out of the driving agent's context. Goal verification needs neither — running a check returns the same answer whatever is in the context around it, so the walk happens wherever it's cheapest.
 
 ## The cycle
 
@@ -106,7 +106,7 @@ Planning turns your intent into a plan, and it moves through stages — each one
 5. **The plan hardens.** The coordinating agent folds reviewer findings back in — multiple iterations are fine. You're still present, so anything that needs clarification or changes what you approved gets re-confirmed now, while the plan is cheap to change.
 6. **Ready.** Goals approved — the plan is recorded and execution-ready, waiting for you to kick it off when you want. What's fixed from here is the goals: they're what you approved and what you expect, and they don't change while you're away. The plan's contents — tasks, ordering, context — can and will keep moving.
 
-The bar for the finished plan: *could a cold agent — no visibility into this conversation or the sessions that filed the original observations — ship it from the plan and the repo alone, and achieve every goal, proven by review agents' verification?*
+The bar for the finished plan: *could a cold agent — no visibility into this conversation or the sessions that filed the original observations — ship it from the plan and the repo alone, and achieve every goal, each verification walked against what shipped?*
 
 **The plan makes the decisions.** Everything that steers the outcome is decided during planning: approach, design, sequencing, algorithms, style, which way to go at every fork you'd care about. What's left to implementors is what doesn't steer the outcome — function names, file layout, the mechanical details. Two failure modes: a plan so vague it leaves outcome-steering decisions to implementors, and a plan so detailed it encodes things the work itself will change — task two citing line numbers that task one's work will move — so it invalidates itself as it runs.
 
@@ -120,7 +120,7 @@ The scope rule sorts every discovery: what stands in the way of the plan's goals
 
 An executor that comes to believe a goal is wrong doesn't edit the goal — and doesn't silently obey it into wasted work, either. Execution returns to you early and explains why the goal can't be reached as written, rather than presenting finished work.
 
-The stage ends when the plan's verification passes: every goal's verification walked against the artifact by review agents who didn't build it, plus the project's standing quality bar — tests green, a real code review over the whole of what changed, whatever the project's convention demands. That combination is what earns your attention: the minimum a human should have to see before spending effort looking, like a pull request with a passing check run. A walk that fails never reaches you — the findings go back into execution and the stage continues.
+The stage ends when the plan's verification passes: every goal's verification walked against the artifact — what's actually there, not anyone's memory of building it — plus the project's standing quality bar — tests green, a real code review over the whole of what changed, whatever the project's convention demands. That combination is what earns your attention: the minimum a human should have to see before spending effort looking, like a pull request with a passing check run. A walk that fails never reaches you — the findings go back into execution and the stage continues.
 
 Completing every task doesn't prove the outcomes arrived — the decomposition may have drifted while rerouting. The plan's own goals are always verified against what actually shipped.
 
@@ -142,7 +142,7 @@ Review's agenda is your feedback plus the observations that accumulated under th
 
 Review and planning are the same posture — you're present, and goals may move. What differs is what's in front of you: planning starts from intent, review starts from a built thing. That's why refinement "goes back through planning": feedback that needs scope or intent clarified *is* planning, whatever stage the cycle says you're in. One rule holds the whole cycle together:
 
-> **The goals you approved change only when you're present.** Planning and review are where they get written and corrected — with you. Everywhere between, they hold still and only the path reroutes. Nested plans' goals are part of the path: review agents manage those, and your plan's goals never move because of them.
+> **The goals you approved change only when you're present.** Planning and review are where they get written and corrected — with you. Everywhere between, they hold still and only the path reroutes. Nested plans' goals are part of the path: they get approved and walked without you, and your plan's goals never move because of them.
 
 Each trip through execute and review is one iteration of the loop. Iterations repeat until it's right, and the plan is the unit that persists across all of them — one plan for the work, not a new one per round of feedback.
 
@@ -157,7 +157,7 @@ Landing is short because the work already did it: discoveries were captured the 
 1. Something occurs to you — or to an agent mid-task. It's **captured** as an **observation**, under the plan it emerged from or in the inbox, and everyone keeps working.
 2. You decide something's worth doing. **Planning** starts: intent extracted, related observations folded in, **goals** dialed in until you **approve** them.
 3. **Cold review** hardens the plan — context-free agents hunt defects until it's **ready**: goals approved, execution-ready, waiting on you.
-4. You kick it off. **Execution** runs the tasks autonomously — in-path discoveries become tasks, everything else lands as observations under the plan — and ends when **verification** passes: review agents confirming every goal's outcome is really there.
+4. You kick it off. **Execution** runs the tasks autonomously — in-path discoveries become tasks, everything else lands as observations under the plan — and ends when **verification** passes: every goal's outcome confirmed against what actually shipped.
 5. **Review**: now the built thing is in front of you, and you judge it against what you meant, with the plan's accumulated observations on the table. Every item is fixed on the spot, **refined** into the next **iteration**, **deferred** to the inbox, or **dismissed**.
 6. Iterations repeat until you call it **good**.
 7. **Land**: you put the work across the project's completion point; the plan closes — the tool won't close it over an unprocessed observation.

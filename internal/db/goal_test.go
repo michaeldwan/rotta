@@ -74,8 +74,8 @@ func goalByID(t *testing.T, conn *sqlite.Conn, thingID, goalID string) Goal {
 }
 
 // An id-matched prose edit re-opens ONLY that goal: its content_digest moves past
-// the approval's bound_digest so it reads stale, while the siblings it doesn't
-// name keep their identity, approval, and freshness. (Condition 1.)
+// the approval's bound_digest so it reads declared again, while the siblings it
+// doesn't name keep their identity and approval. (Condition 1.)
 func TestReconcileEditByIDReopensOnlyThatGoal(t *testing.T) {
 	_, conn := connForTest(t)
 	th := mkApprovedGoals(t, conn, "g1", "g2", "g3")
@@ -87,12 +87,11 @@ func TestReconcileEditByIDReopensOnlyThatGoal(t *testing.T) {
 
 	edited := goalByID(t, conn, th.ID, g1)
 	assert.Equal(t, "g1 rewritten", edited.Outcome)
-	assert.True(t, edited.IsStale, "the edited goal re-opens for re-review")
+	assert.Equal(t, "declared", edited.State, "the edited goal re-opens for re-review")
 
 	for _, id := range []string{g2, g3} {
 		sib := goalByID(t, conn, th.ID, id)
 		assert.Equal(t, "approved", sib.State, "an unnamed sibling keeps its approval")
-		assert.False(t, sib.IsStale, "an unnamed sibling stays fresh")
 	}
 }
 
@@ -193,8 +192,7 @@ func TestReconcileEditThenStampBindsBumpedVersion(t *testing.T) {
 
 	g := goalByID(t, conn, th.ID, th.Goals[0].ID)
 	assert.Equal(t, "g1 revised", g.Outcome)
-	assert.False(t, g.IsStale, "approving the revision leaves it fresh, not stale")
-	assert.Equal(t, "approved", g.State)
+	assert.Equal(t, "approved", g.State, "approving the revision leaves it approved, not re-opened")
 }
 
 // A position-only edit inserts the moved goal into an occupied position,
@@ -232,8 +230,8 @@ func TestReconcilePositionOnlyEditInsertsAndShifts(t *testing.T) {
 			assert.Equal(t, tt.want, []string{goals[0].Outcome, goals[1].Outcome, goals[2].Outcome})
 			assert.Equal(t, []int{1, 2, 3}, []int{goals[0].Position, goals[1].Position, goals[2].Position})
 			g := goalByID(t, conn, th.ID, th.Goals[tt.goalIndex].ID)
-			assert.False(t, g.IsStale, "a position-only edit leaves content_digest intact, so the approval survives")
-			assert.Equal(t, "approved", g.State)
+			assert.Equal(t, "approved", g.State,
+				"a position-only edit leaves content_digest intact, so the approval survives")
 		})
 	}
 }

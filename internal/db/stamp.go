@@ -49,14 +49,12 @@ func isValidVerdict(v Verdict) bool { return slices.Contains(validVerdicts, v) }
 func isBlankHalfGated(v Verdict) bool { return slices.Contains(blankHalfGatedVerdicts, v) }
 
 // Stamp is one append-only verdict on a goal — the review-trail row
-// goals_current derives a goal's state and staleness from. Actor and session
-// are stamped from the process, the same provenance source things and comments
-// use, never passed in by the caller. CreateStamp binds the goal's current
-// content digest and its plan's committed-subtree version. Later goal-text edits
-// stale any verdict; committed-subtree changes stale achieved verdicts only, so
-// approval survives execution of the work it approved. WriteOrder is a local
-// sequence that makes the latest-stamp projection follow write order when
-// timestamps tie.
+// goals_current derives a goal's state from. Actor and session are stamped from
+// the process, the same provenance source things and comments use, never passed
+// in by the caller. CreateStamp binds the goal's current content digest, so a
+// later edit to the goal's text voids the verdict and the goal reads declared
+// again. WriteOrder is a local sequence that makes the latest-stamp projection
+// follow write order when timestamps tie.
 type Stamp struct {
 	ID         string `json:"id"`
 	GoalID     string `json:"goal_id"`
@@ -70,7 +68,7 @@ type Stamp struct {
 
 // CreateStampParams holds the content of a new stamp: the reviewer's verdict
 // and an optional free-text note (the reject/unmet rationale). Provenance and
-// both staleness bindings are never params — see Stamp.
+// the content-digest binding are never params — see Stamp.
 type CreateStampParams struct {
 	Verdict Verdict `json:"verdict"`
 	Note    string  `json:"note,omitempty"`
@@ -80,10 +78,10 @@ type CreateStampParams struct {
 // provenance read directly from the process. goalID must name a live goal —
 // resolving a prefix to that id (GetGoalByPrefix) is the CLI's job; CreateStamp
 // re-checks liveness itself so any caller (a $ref, a direct db consumer) gets
-// the same nonexistent-or-tombstoned guard. The staleness bindings are not
-// caller-supplied either: CreateStamp captures the goal's current content digest
-// and its owning plan's current committed-subtree version. goals_current compares
-// those frozen values to the current ones on every read.
+// the same nonexistent-or-tombstoned guard. The digest binding is not
+// caller-supplied either: CreateStamp captures the goal's current content
+// digest, and goals_current compares that frozen value to the current one on
+// every read.
 func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, error) {
 	if !isValidVerdict(p.Verdict) {
 		return Stamp{}, &ValidationError{
@@ -93,13 +91,11 @@ func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, 
 	}
 
 	var boundDigest []byte
-	var boundSubtreeVersion int64
 	var outcome, verification string
 	found := false
 	if err := QueryRow(conn,
-		`SELECT g.content_digest, g.outcome, g.verification, COALESCE(v.version, 0)
+		`SELECT g.content_digest, g.outcome, g.verification
 		 FROM goals g
-		 LEFT JOIN committed_subtree_versions v ON v.thing_id = g.thing_id
 		 WHERE g.id = ? AND g.deleted_at IS NULL`,
 		func(stmt *sqlite.Stmt) error {
 			found = true
@@ -107,7 +103,6 @@ func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, 
 			stmt.ColumnBytes(0, boundDigest)
 			outcome = stmt.ColumnText(1)
 			verification = stmt.ColumnText(2)
-			boundSubtreeVersion = stmt.ColumnInt64(3)
 			return nil
 		},
 		goalID,
@@ -159,8 +154,8 @@ func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, 
 
 	if err := Exec(conn,
 		`INSERT INTO stamps
-		 (id, goal_id, verdict, note, actor, session, bound_digest, bound_subtree_version, write_order, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 (id, goal_id, verdict, note, actor, session, bound_digest, write_order, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		stampID,
 		goalID,
 		string(p.Verdict),
@@ -168,7 +163,6 @@ func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, 
 		actor,
 		session,
 		boundDigest,
-		boundSubtreeVersion,
 		writeOrder,
 		nowMs,
 	); err != nil {

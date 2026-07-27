@@ -68,7 +68,7 @@ describe("nameForReasons", () => {
   it("names a goal (a goal_unapproved reason's id) by its outcome", () => {
     const thing: Thing = {
       ...base,
-      goals: [{ id: "g1", outcome: "The thing works", verification: "", state: "declared", is_stale: false, is_content_stale: false, human_checkable: false, position: 1, thing_id: "self", created_at: "" }],
+      goals: [{ id: "g1", outcome: "The thing works", verification: "", state: "declared", position: 1, thing_id: "self", created_at: "" }],
     };
     expect(nameForReasons(thing).get("g1")).toBe("The thing works");
   });

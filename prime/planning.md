@@ -95,33 +95,27 @@ to every child via `child_of`; the children are the executable leaves.
   target is not. This is not license to be vague — every decision and user-visible choice
   is still settled in the plan. Settle the decision; don't enumerate the location.
 
-  A goal's verification rots the same way. Name the value the goal delivers, confirmed present in the finished work — the
-  intent realized, stated so any means that shows it counts. Naming a specific artifact ("a Go test named T confirms X," a file, a function)
-  pins the path: when the implementation is better done differently, the named artifact
-  gets deleted or reshaped and the goal goes false though the work is sound. Naming only a
-  failure to avoid ("nothing breaks") proves the work wasn't gotten wrong, not that it was
-  gotten right — a check can pass by catching every regression while the value was never
-  there. This isn't hypothetical: a verification here once named a Go test, and a mutation
-  check later showed the test caught nothing unique, since every frontier read already
-  exercised the code it covered. Deleting the redundant test was correct; it still
-  falsified the goal, because the goal demanded the test exist. A good check is also
-  framed so its absence couldn't slip through, but that's a trait of the check, not its
-  purpose. Name the value: the target holds still, the path is free to reroute.
+  An OUTCOME rots the same way. Name the value the goal delivers, confirmed present in the
+  finished work — the intent realized, stated so any means that shows it counts. Don't name
+  an artifact ("a Go test named T exists," a file, a function): when the implementation is
+  better done differently the named artifact gets deleted and the goal goes false though
+  the work is sound. It has happened: a goal demanded a Go test that a later mutation check
+  showed caught nothing unique, so deleting it was right and falsified the goal anyway.
+  Don't name only a failure to avoid ("nothing breaks") either: a check can pass by
+  catching every regression while the value was never there. Name the value: the target
+  holds still, the path is free to reroute.
 
-- MARK A GOAL `human_checkable` WHEN ONLY THE HUMAN CAN ACCEPT IT. Some goals turn on
-  judgment nothing can stand in for: does it look right, does the copy land, is this the
-  call we want users to see. Author those as
-  `{"outcome":"...","verification":"...","human_checkable":true}`, with the verification
-  written as what the human is being asked to judge rather than a command. Once approved,
-  such a goal never gates the children below it and never holds its plan out of
-  `reviewable` — execution builds and verifies everything around it and leaves that one
-  for the human. PUT IT ON THE PLAN YOU WANT THE HUMAN ASKED ABOUT: that plan cannot close
-  until they stamp it, and staying open holds its parent, so the run halts exactly there.
-  On the target, the run finishes first; on a nested plan, it stops at that plan. That is
-  also exactly why it must not become cover for
-  deferring machine-checkable work — a goal an agent could verify, marked human_checkable,
-  reaches the human as a question they should never have been asked. Everything the agent
-  can verify, it verifies.
+- PREFER A VERIFICATION THAT RUNS. The verification is held to a looser bar than the
+  outcome: naming a check here is fine, and "the suite passes" is a fine VERIFICATION where
+  the suite covers the outcome even though it is a terrible OUTCOME. Prefer a check that
+  runs, because it re-runs for free every time the diff moves, where one needing an agent
+  to read the artifact costs a walk each time. Prefer, don't require: an eyes-on check is
+  right where nothing runnable shows the value.
+
+  A judgment only the human can make — does it look right, does the copy land — is not a
+  goal at all. They look at the finished thing at `reviewable`, which is how every run
+  already ends. Writing the question down as a goal keeps the plan out of `reviewable`
+  until they answer it — out of the one state that would put it in front of them.
 
 - SETTLE UNVERIFIED FACTS IN THE TURN, NOT AS A SPIKE. A plan sometimes hinges on
   something nobody has verified — does this API behave that way, does this trigger fire.
@@ -189,11 +183,14 @@ to every child via `child_of`; the children are the executable leaves.
   One apply is not just convenience — a live task must have a live plan-or-task `child_of`
   parent, and only a single transaction can create it and parent it at once.
 
-- HAND TO FRESH EYES. Spawn a subagent to review the filed plan — never review your own
-  plan in the context that wrote it. This review is where the demand sits: catching what
-  the planner missed is comprehension work, so give it your most capable model. You pick it
-  before spawning, from what your harness is configured for; if you can't name a configured
-  deep model, run the review on your own session's model and say so. The review checklist:
+- HAND TO FRESH EYES. Spawn a subagent to review the filed plan. This is the one place a
+  separate context is genuinely load-bearing: the plan has to read correctly to an agent
+  who was not in this conversation, and you can't run that test — you were here, so every
+  gap is filled in by what you remember agreeing. The review is also where the demand sits:
+  catching what the planner missed is comprehension work, so give it your most capable
+  model. You pick it before spawning, from what your harness is configured for; if you
+  can't name a configured deep model, run the review on your own session's model and say
+  so. The review checklist:
   - EXECUTABILITY PER LEAF: could an agent who never saw this conversation pick up this leaf
     and ship it without a question? Motivation, reading list and deliverables all present —
     plus, on a leaf typed `plan`, walkable goals and a verification path. Durable, reachable
@@ -207,14 +204,12 @@ to every child via `child_of`; the children are the executable leaves.
     edge; every "child" is `child_of`; no ID copied into prose where an edge belongs; no
     separate fix-row shadowing an observation that should have been refined in place, and
     any separate row that does stand apart states the scope the observation didn't cover.
-  - WALKABLE GOALS: every goal's verification is mechanically checkable, or is the
-    human's judgment and carries `"human_checkable":true`. A verification no one can walk
-    is a blocker, and so is the mismatch either way: a goal asking for a human's eye
-    without the flag stalls the run, and a goal an agent could check carrying the flag
-    ships unverified work as a review question. So is one that names an
-    artifact — "a Go test named T confirms X," a file, a function — instead of the value
-    the goal delivers, or names only a failure to avoid ("nothing breaks") instead of the
-    value present. Flag either and restate the verification as the value confirmed present.
+  - WALKABLE GOALS: every goal's verification is something an agent can actually walk. One
+    nobody can walk is a blocker, and so is one that asks for the human's own judgment —
+    that belongs at `reviewable`, not in a goal. So is an outcome that names an artifact —
+    "a Go test named T exists," a file, a function — instead of the value the goal
+    delivers, or names only a failure to avoid ("nothing breaks"). Flag it and restate the
+    outcome as the value confirmed present.
   - FACTUAL CLAIMS AGAINST THE SOURCE: the plan's cited paths, ids, and assertions about
     shipped behavior are checked against the real thing. A plan built on a claim that has
     since changed is a defect; verify the specifics rather than stripping them out.
@@ -252,9 +247,9 @@ to every child via `child_of`; the children are the executable leaves.
   goals for a fresh signature they already gave. After filing, bring the human back only when a
   goal's INTENT moves, not its wording: a goal reworded without changing what it delivers is
   revised and re-stamped in one call, not a reopened review round. The content digest catches only
-  wording changes, not whether the intent moved — that call is yours. Until the plan's own goals are approved and
-  fresh, every descendant reads `blocked` — so goals you never lock leave the whole plan
-  unpickable, not just one leaf.
+  wording changes, not whether the intent moved — that call is yours. Until the plan's own
+  goals are approved, every descendant reads `blocked` — so goals you never lock leave the
+  whole plan unpickable, not just one leaf.
 
 CAPTURE AS YOU GO. Anything worth addressing separately — a defect you spot, an idea the
 conversation throws off, a want the tool can't meet — is filed as an observation the moment

@@ -63,10 +63,10 @@ func TestPrimeTopicsConsistent(t *testing.T) {
 // Covers header.md, every base topic, and the per-harness fragments, which
 // ship too.
 // planned/submitted match is whole-word: `unplanned_child` (a frontier reason)
-// contains "planned" without naming the status. observed can't use a bare
-// word match — prime/verifying.md legitimately says "Record what you
-// observed" (the verb, not the status) — so it matches only status-value
-// context (a preceding "status" key/word).
+// contains "planned" without naming the status. observed can't use a bare word
+// match — the verb is ordinary prose an agent would legitimately write about
+// what it saw — so it matches only status-value context (a preceding "status"
+// key/word).
 func TestPrimeNamesNoRetiredStatus(t *testing.T) {
 	retired := []*regexp.Regexp{
 		regexp.MustCompile(`\bplanned\b`),
@@ -218,7 +218,7 @@ func TestExecutingClosesMembersAndResumes(t *testing.T) {
 	assert.Equal(t, db.FrontierBlocked, blocked.Frontier)
 
 	status := db.StatusDone
-	_, _, err = db.UpdateThing(conn, leaf.ID, db.UpdateParams{Status: &status, Message: "closed L on the fresh-eyes stamp"})
+	_, _, err = db.UpdateThing(conn, leaf.ID, db.UpdateParams{Status: &status, Message: "closed L on its achieved stamp"})
 	require.NoError(t, err)
 	ready, err = db.ListReady(conn, db.ListReadyParams{Targets: []string{plan.ID}})
 	require.NoError(t, err)
@@ -233,12 +233,22 @@ func TestExecutingClosesMembersAndResumes(t *testing.T) {
 	assert.Contains(t, out, "resumes with the original target")
 }
 
-// TestExecutingRoutesMixedApprovedAndSubtreeStaleGoalsToFinish couples the
-// empty-frontier procedure to the mixed state it must recognize. A fresh
-// approved goal needs the same Finish walk as a sibling whose achievement lapsed
-// when the committed subtree moved (also reading approved, but stale); it
-// doesn't make an otherwise settled target stuck.
-func TestExecutingRoutesMixedApprovedAndSubtreeStaleGoalsToFinish(t *testing.T) {
+// TestExecutingRoutesFinishedPlanTargetThroughReady couples executing.md's Finish
+// entry condition to the frontier. executing.md now names exactly one way into
+// Finish — the drive loop picking the plan target off `things ready` — where it
+// used to name a second, Empty frontier recognizing a target the store had held
+// at `blocked`. That second route is gone with the machinery behind it, so the
+// remaining one carries the whole run: if a plan whose last child just landed
+// stopped surfacing on `ready`, the loop would see an empty frontier with the
+// target still open, Finish would never run, and executing.md would be describing
+// a route the frontier doesn't offer.
+//
+// This does not reconstruct the state migration 048 retired — subtree staleness
+// only ever moved `achieved` stamps (migration 041 gates it on
+// `s.verdict = 'achieved'`, so an approved goal survived work landing beneath
+// it), and the columns it read are dropped. What's pinned here is the surviving
+// route, not the removed one.
+func TestExecutingRoutesFinishedPlanTargetThroughReady(t *testing.T) {
 	database, err := db.Open(filepath.Join(t.TempDir(), "things.db"))
 	require.NoError(t, err)
 	defer database.Close()
@@ -246,66 +256,54 @@ func TestExecutingRoutesMixedApprovedAndSubtreeStaleGoalsToFinish(t *testing.T) 
 	require.NoError(t, err)
 	defer database.Put(conn)
 
-	plan, err := db.CreateThing(conn, db.CreateParams{
-		Title: "mixed goal target",
-		Goals: []db.GoalDeclaration{
-			{Outcome: "first outcome", Verification: "first check"},
-			{Outcome: "second outcome", Verification: "second check"},
-		},
-	})
-	require.NoError(t, err)
-	for _, goal := range plan.Goals {
-		_, err = db.CreateStamp(conn, goal.ID, db.CreateStampParams{Verdict: db.VerdictApproved})
+	newPlan := func(title string) db.Thing {
+		t.Helper()
+		thing, err := db.CreateThing(conn, db.CreateParams{
+			Title:  title,
+			Type:   db.TypePlan,
+			Status: db.StatusOpen,
+			Goals:  []db.GoalDeclaration{{Outcome: title + " outcome", Verification: title + " check"}},
+		})
 		require.NoError(t, err)
+		_, err = db.CreateStamp(conn, thing.Goals[0].ID, db.CreateStampParams{Verdict: db.VerdictApproved})
+		require.NoError(t, err)
+		return thing
 	}
-	_, err = db.CreateStamp(conn, plan.Goals[0].ID, db.CreateStampParams{Verdict: db.VerdictAchieved})
+	target := newPlan("target")
+	child := newPlan("child")
+	_, err = db.CreateEdge(conn, child.ID, target.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
 	require.NoError(t, err)
 
-	var task db.Thing
-	require.NoError(t, db.WithTx(conn, func() error {
-		task, err = db.CreateThing(conn, db.CreateParams{Title: "completed work", Type: db.TypeTask})
-		if err != nil {
-			return err
-		}
-		_, err = db.CreateEdge(conn, task.ID, plan.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
-		return err
-	}))
-	done := db.StatusDone
-	_, _, err = db.UpdateThing(conn, task.ID, db.UpdateParams{Status: &done, Message: "completed"})
+	// The child holds the target out of `ready` until it lands.
+	ready, err := db.ListReady(conn, db.ListReadyParams{Targets: []string{target.ID}})
+	require.NoError(t, err)
+	require.Len(t, ready, 1)
+	assert.Equal(t, child.ID, ready[0].ID, "only the child is pickable while it is open")
+
+	_, err = db.CreateStamp(conn, child.Goals[0].ID, db.CreateStampParams{Verdict: db.VerdictAchieved})
+	require.NoError(t, err)
+	status := db.StatusDone
+	_, _, err = db.UpdateThing(conn, child.ID, db.UpdateParams{Status: &status, Message: "child landed"})
 	require.NoError(t, err)
 
-	plan, err = db.GetThing(conn, plan.ID)
+	// The target's own goals are still only approved, and nothing knocked them
+	// back — the plan surfaces as ready, which is what runs Finish.
+	got, err := db.GetThing(conn, target.ID)
 	require.NoError(t, err)
-	require.Len(t, plan.Goals, 2)
-	assert.Equal(t, db.FrontierBlocked, plan.Frontier)
-	assert.Equal(t, "approved", plan.Goals[0].State, "the achievement lapsed; the approval it was built on stands")
-	assert.True(t, plan.Goals[0].IsStale)
-	assert.False(t, plan.Goals[0].IsContentStale)
-	assert.Equal(t, "approved", plan.Goals[1].State)
-	assert.False(t, plan.Goals[1].IsStale)
-	assert.Equal(t, []db.FrontierReason{{
-		Type:    db.FrontierReasonGoalUnapproved,
-		ThingID: plan.Goals[0].ID,
-	}}, plan.FrontierReasons)
-	ready, err := db.ListReady(conn, db.ListReadyParams{Targets: []string{plan.ID}})
+	assert.Equal(t, db.FrontierReady, got.Frontier,
+		"children terminal and own goal approved-but-unachieved is the state Finish enters from")
+	assert.Equal(t, "approved", got.Goals[0].State,
+		"the child landing must not move the target's own goal — only a later stamp does that")
+
+	ready, err = db.ListReady(conn, db.ListReadyParams{Targets: []string{target.ID}})
 	require.NoError(t, err)
-	assert.Empty(t, ready, "the stale achievement keeps the target out of ready")
+	require.Len(t, ready, 1)
+	assert.Equal(t, target.ID, ready[0].ID, "the finished plan target is what the loop picks next")
 
 	out, err := renderTopic("executing", "")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Other goals may still be fresh at `approved`")
-	assert.Contains(t, out, "every own goal reads `state:\"approved\"` or `state:\"achieved\"`")
-	assert.Contains(t, out, "at least one goal reads `state:\"approved\"` with `is_stale:true`")
-	assert.Contains(t, out, "consists exactly of `goal_unapproved` entries")
-
-	for _, goal := range plan.Goals {
-		_, err = db.CreateStamp(conn, goal.ID, db.CreateStampParams{Verdict: db.VerdictAchieved})
-		require.NoError(t, err)
-	}
-	plan, err = db.GetThing(conn, plan.ID)
-	require.NoError(t, err)
-	assert.Equal(t, db.FrontierReviewable, plan.Frontier,
-		"Finish can re-verify the stale achievement and verify the fresh approval together")
+	assert.Contains(t, out, "Finish runs when the loop picks a ready plan target")
+	assert.Contains(t, out, "re-walk every goal in the target's closure")
 }
 
 // TestPrimeNoTemplateDirectives guards that no {{...}} template conditional

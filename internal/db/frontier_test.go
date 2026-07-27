@@ -478,15 +478,13 @@ func TestFrontier_OpenDescendantDoesNotSuppressReviewable(t *testing.T) {
 	assert.Equal(t, StatusOpen, statusOf(t, conn, parent.ID), "the refused close mutates nothing")
 
 	// If committed work later blocks the plan, the observation must not leak
-	// back into the reason set. The task also stales the achievement that predates
-	// it.
+	// back into the reason set.
 	task := mkTask(t, conn, "committed step", parent.ID)
 	got, err = GetThing(conn, parent.ID)
 	require.NoError(t, err)
 	assert.Equal(t, FrontierBlocked, got.Frontier)
 	assert.Equal(t, []FrontierReason{
 		{Type: FrontierReasonOpenChild, ThingID: task.ID},
-		{Type: FrontierReasonGoalUnapproved, ThingID: parent.Goals[0].ID},
 	}, got.FrontierReasons)
 	assert.NotContains(t, got.FrontierReasons,
 		FrontierReason{Type: FrontierReasonUnplannedChild, ThingID: observation.ID})
@@ -571,8 +569,6 @@ func TestFrontier_ReviewAgendaMatchesTheDoneGate(t *testing.T) {
 	task := mkTask(t, conn, "committed step", plan.ID)
 	_, _, err := UpdateThing(conn, task.ID, UpdateParams{Status: doneP(), Message: "shipped"})
 	require.NoError(t, err)
-	// Achieved after the task closed, so the achievement covers the subtree as
-	// it now stands and the plan reads reviewable rather than subtree-stale.
 	plan = stampFirstGoalAchieved(t, conn, plan)
 
 	nested := mkEvidence(t, conn, "noticed while closing the task")
@@ -632,9 +628,6 @@ func TestFrontier_ReviewAgendaMatchesTheDoneGate(t *testing.T) {
 	underCanceled := mkEvidence(t, conn, "noticed while dropping the step")
 	_, err = CreateEdge(conn, underCanceled.ID, dropped.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
-	// The new task moved the committed subtree, so re-achieve to get the plan
-	// back to reviewable — the only value this branch fires on.
-	plan = stampFirstGoalAchieved(t, conn, plan)
 	frontier, reasons = frontierOf(t, conn, plan.ID)
 	require.Equal(t, FrontierReviewable, frontier)
 	assert.Equal(t, agenda(nested.ID, direct.ID, deep.ID, underCanceled.ID), reasons,
@@ -1063,8 +1056,8 @@ func TestFrontier_ReviewableHasNoReasons(t *testing.T) {
 // same staleness rule TestReadyGoalApprovalGates proves through ready.go's
 // transitive CTE walk, but here through attachFrontierBulk/GetThing/ListThings —
 // the things_frontier/frontier_reasons views' blocked branch (migration 024),
-// which frontier_test.go otherwise never drives with a stale goal. Swapping
-// is_stale=1 to 0 in that branch would go unnoticed without this.
+// which frontier_test.go otherwise never drives with an edited goal. Dropping
+// 'declared' from that branch's state test would go unnoticed without this.
 func TestFrontier_StaleApprovalReadsBlockedThroughGetThingAndListThings(t *testing.T) {
 	_, conn := connForTest(t)
 

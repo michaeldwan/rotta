@@ -58,16 +58,17 @@ type ListReadyParams struct {
 //
 // A thing is returned iff its own `frontier` field is `ready` — i.e. it is
 // actionable (live, and typed task or plan — an observation is not work and
-// never appears), has every declared goal of its own reviewed (none unapproved
-// or stale — a reviewer must stamp a plan's goals approved before it reaches
-// the frontier; a plan with no goals at all is blocked, not ready), and is held
-// open by nothing:
+// never appears), has every declared goal of its own reviewed (none reading
+// declared — a reviewer must stamp a plan's goals approved before it reaches
+// the frontier, and editing a stamped goal drops it back to declared; a plan
+// with no goals at all is blocked, not ready), and is held open by nothing:
 //   - no not-done `blocks` predecessor (transitive), and no not-done `blocks`
 //     predecessor on a live `child_of` ancestor — a blocked plan gates its
 //     whole subtree (ancestor_blockers, migration 037), AND
 //   - no live `child_of` ancestor plan whose goals are unapproved or absent —
-//     a moved target reads unapproved and gates its whole subtree, while a
-//     subtree-stale achievement leaves the approved path executable
+//     a moved target reads unapproved and gates its whole subtree. The test
+//     there is approved-or-achieved, so an approved plan's descendants stay
+//     executable: building them is what earns the goal
 //     (unapproved_ancestors, views/unapproved_ancestors.sql), AND
 //   - no open task or plan at the first committed row on a `child_of` path --
 //     direct children behave as before, while an observation-only prefix is
@@ -75,7 +76,7 @@ type ListReadyParams struct {
 //     views/things_frontier.sql). An observation-only branch doesn't block ready or
 //     reviewable, though the done gate still rejects a close over any open
 //     descendant, AND
-//   - it is not reviewable (a plan whose own goals are all achieved & fresh is
+//   - it is not reviewable (a plan whose own goals all read achieved is
 //     awaiting a landing decision, not work to pick up), AND
 //   - no live claim (`things claim`) — someone is already working it. claimed
 //     is a signal (Thing.Claimed), not a frontier value, so ready.go excludes

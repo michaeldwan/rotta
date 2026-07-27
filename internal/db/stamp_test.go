@@ -12,30 +12,23 @@ import (
 
 // insertStamp appends a stamp on goalID via a raw INSERT — the stamp verb is a
 // later leaf, so tests exercise the table directly, the same way goal_test
-// tombstones via raw Exec. Both staleness keys are bound to their current values,
-// exactly as CreateStamp does, so a stamp inserted here blesses the goal text and
-// committed subtree as they stand now.
+// tombstones via raw Exec. bound_digest is bound to the goal's current
+// content_digest, exactly as CreateStamp does, so a stamp inserted here blesses
+// the goal text as it stands now.
 func insertStamp(t *testing.T, conn *sqlite.Conn, goalID, verdict, note, actor string, createdAt int64) string {
 	t.Helper()
 	stampID := id.New()
 	require.NoError(t, Exec(conn,
 		`INSERT INTO stamps
-		 (id, goal_id, verdict, note, actor, session, bound_digest, bound_subtree_version, created_at)
+		 (id, goal_id, verdict, note, actor, session, bound_digest, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?,
-		   (SELECT content_digest FROM goals WHERE id = ?),
-		   COALESCE((
-		     SELECT v.version
-		     FROM goals g
-		     JOIN committed_subtree_versions v ON v.thing_id = g.thing_id
-		     WHERE g.id = ?
-		   ), 0), ?)`,
+		   (SELECT content_digest FROM goals WHERE id = ?), ?)`,
 		stampID,
 		goalID,
 		verdict,
 		note,
 		actor,
 		"sess",
-		goalID,
 		goalID,
 		createdAt,
 	))
@@ -57,8 +50,6 @@ func TestStampBindsVersionAndStalenessDerives(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, before, 1)
 	assert.Equal(t, "declared", before[0].State, "no stamp -> declared")
-	assert.False(t, before[0].IsStale, "no stamp -> nothing to go stale")
-	assert.False(t, before[0].IsContentStale)
 	assert.Empty(t, before[0].Verdict)
 	assert.Empty(t, before[0].StampActor)
 
@@ -70,8 +61,6 @@ func TestStampBindsVersionAndStalenessDerives(t *testing.T) {
 	require.Len(t, approved, 1)
 	assert.Equal(t, "approved", approved[0].State, "approved stamp -> approved state")
 	assert.Equal(t, "approved", approved[0].Verdict)
-	assert.False(t, approved[0].IsStale, "fresh approval is not stale")
-	assert.False(t, approved[0].IsContentStale)
 	assert.Equal(t, "reviewer", approved[0].StampActor, "goals_current surfaces the stamping actor")
 
 	// Edit the goal's outcome through the author path so content_digest recomputes;
@@ -83,9 +72,7 @@ func TestStampBindsVersionAndStalenessDerives(t *testing.T) {
 	stale, err := GetGoals(conn, thing.ID)
 	require.NoError(t, err)
 	require.Len(t, stale, 1)
-	assert.True(t, stale[0].IsStale, "editing the outcome makes the prior approval stale")
-	assert.True(t, stale[0].IsContentStale, "callers can distinguish changed goal text from changed work")
-	assert.Equal(t, "declared", stale[0].State, "the edit voided the approval, and state says so on its own")
+	assert.Equal(t, "declared", stale[0].State, "editing the outcome voids the prior approval")
 
 	// No new stamp was written by the edit — exactly one stamp on the goal.
 	assert.Equal(t, int64(1), scanInt(t, conn,
@@ -93,12 +80,9 @@ func TestStampBindsVersionAndStalenessDerives(t *testing.T) {
 		"the edit wrote no stamp")
 }
 
-// goals_current.state folds both staleness axes in, so a reader gets the live
-// answer from state alone instead of consulting is_stale beside it: an edited
-// approved goal reads declared (the approval is genuinely void), and an achieved
-// goal whose committed subtree moved reads approved (the achievement lapsed, the
-// approval stands).
-func TestGoalStateFoldsStaleness(t *testing.T) {
+// goals_current.state is the whole answer: an edited approved goal reads
+// declared (the approval is genuinely void), whatever verdict it carried.
+func TestGoalStateFoldsContentStaleness(t *testing.T) {
 	t.Run("edited approval reads declared", func(t *testing.T) {
 		_, conn := connForTest(t)
 		th := mkApprovedGoals(t, conn, "value delivered")
@@ -109,28 +93,22 @@ func TestGoalStateFoldsStaleness(t *testing.T) {
 			Goals: &[]GoalDeclaration{{ID: new(goalID), Outcome: "a materially different value"}}})
 		require.NoError(t, err)
 
-		g := goalByID(t, conn, th.ID, goalID)
-		assert.Equal(t, "declared", g.State, "the edit voided the approval")
-		assert.True(t, g.IsStale)
-		assert.True(t, g.IsContentStale)
+		assert.Equal(t, "declared", goalByID(t, conn, th.ID, goalID).State, "the edit voided the approval")
 	})
 
-	t.Run("achievement whose committed subtree moved reads approved", func(t *testing.T) {
+	t.Run("edited achievement reads declared", func(t *testing.T) {
 		_, conn := connForTest(t)
 		plan := mkReady(t, conn, "achieved plan")
-		first := mkTask(t, conn, "finished task", plan.ID)
-		setStatus(t, conn, first.ID, StatusDone)
 		plan = stampFirstGoalAchieved(t, conn, plan)
 		goalID := plan.Goals[0].ID
 		require.Equal(t, "achieved", goalByID(t, conn, plan.ID, goalID).State, "precondition: achieved")
 
-		second := mkTask(t, conn, "more finished work", plan.ID)
-		setStatus(t, conn, second.ID, StatusDone)
+		_, _, err := UpdateThing(conn, plan.ID, UpdateParams{
+			Goals: &[]GoalDeclaration{{ID: new(goalID), Outcome: "a materially different value"}}})
+		require.NoError(t, err)
 
-		g := goalByID(t, conn, plan.ID, goalID)
-		assert.Equal(t, "approved", g.State, "the achievement lapsed; the approval it was built on stands")
-		assert.True(t, g.IsStale)
-		assert.False(t, g.IsContentStale, "the goal's own text never moved")
+		assert.Equal(t, "declared", goalByID(t, conn, plan.ID, goalID).State,
+			"the goal text moved, so there is no approval left to fall back to")
 	})
 
 	// The content check sits above the whole verdict map, not just above
@@ -150,60 +128,36 @@ func TestGoalStateFoldsStaleness(t *testing.T) {
 
 		assert.Equal(t, "declared", goalByID(t, conn, th.ID, goalID).State)
 	})
-
-	// Both axes at once. The content check has to win: the goal text moved, so
-	// there is no approval left to fall back to. Reading approved here would
-	// hand a void approval back to the frontier as if it still stood.
-	t.Run("edited text wins over a moved subtree", func(t *testing.T) {
-		_, conn := connForTest(t)
-		plan := mkReady(t, conn, "achieved plan")
-		first := mkTask(t, conn, "finished task", plan.ID)
-		setStatus(t, conn, first.ID, StatusDone)
-		plan = stampFirstGoalAchieved(t, conn, plan)
-		goalID := plan.Goals[0].ID
-		require.Equal(t, "achieved", goalByID(t, conn, plan.ID, goalID).State, "precondition: achieved")
-
-		second := mkTask(t, conn, "more finished work", plan.ID)
-		setStatus(t, conn, second.ID, StatusDone)
-		_, _, err := UpdateThing(conn, plan.ID, UpdateParams{
-			Goals: &[]GoalDeclaration{{ID: new(goalID), Outcome: "a materially different value"}}})
-		require.NoError(t, err)
-
-		g := goalByID(t, conn, plan.ID, goalID)
-		assert.Equal(t, "declared", g.State)
-		assert.True(t, g.IsStale)
-		assert.True(t, g.IsContentStale)
-	})
 }
 
-// Staleness tracks the reviewed text: a real outcome/verification edit re-opens
-// an approval, a position-only edit does not, and reverting to exactly the
-// approved text reads fresh again (the one revert case that does — the current
-// approval still stands).
+// Content staleness tracks the reviewed text: a real outcome/verification edit
+// re-opens an approval, a position-only edit does not, and reverting to exactly
+// the approved text reads approved again (the one revert case that does — the
+// current approval still stands).
 func TestGoalContentDigestStalenessSemantics(t *testing.T) {
 	_, conn := connForTest(t)
 	th := mkApprovedGoals(t, conn, "o")
 	goalID := th.Goals[0].ID
-	require.False(t, goalByID(t, conn, th.ID, goalID).IsStale, "fresh approval")
+	require.Equal(t, "approved", goalByID(t, conn, th.ID, goalID).State, "fresh approval")
 
 	// Position-only edit: digest untouched, approval survives.
 	pos := 1
 	_, _, err := UpdateThing(conn, th.ID, UpdateParams{
 		Goals: &[]GoalDeclaration{{ID: new(goalID), Position: &pos}}})
 	require.NoError(t, err)
-	assert.False(t, goalByID(t, conn, th.ID, goalID).IsStale, "position-only edit does not re-open")
+	assert.Equal(t, "approved", goalByID(t, conn, th.ID, goalID).State, "position-only edit does not re-open")
 
-	// Verification edit: digest moves, approval goes stale.
+	// Verification edit: digest moves, the approval is voided.
 	_, _, err = UpdateThing(conn, th.ID, UpdateParams{
 		Goals: &[]GoalDeclaration{{ID: new(goalID), Verification: "v2"}}})
 	require.NoError(t, err)
-	assert.True(t, goalByID(t, conn, th.ID, goalID).IsStale, "editing verification re-opens the approval")
+	assert.Equal(t, "declared", goalByID(t, conn, th.ID, goalID).State, "editing verification re-opens the approval")
 
-	// Revert to exactly the approved text: digest returns to the bound value, fresh.
+	// Revert to exactly the approved text: digest returns to the bound value.
 	_, _, err = UpdateThing(conn, th.ID, UpdateParams{
 		Goals: &[]GoalDeclaration{{ID: new(goalID), Verification: "o check"}}})
 	require.NoError(t, err)
-	assert.False(t, goalByID(t, conn, th.ID, goalID).IsStale, "reverting to the approved text reads fresh")
+	assert.Equal(t, "approved", goalByID(t, conn, th.ID, goalID).State, "reverting to the approved text reads approved")
 }
 
 // A reject/unmet stamp carries a free-text note and drops the derived state back

@@ -9,8 +9,8 @@ import "crypto/sha256"
 //
 // Text staleness compares a goal's current digest to the digest a stamp bound
 // when it blessed the goal (stamps.bound_digest). The authoring path writes the
-// digest directly; no trigger fills it. Achieved stamps have a separate
-// committed-subtree binding -- see Stamp.
+// digest directly; no trigger fills it. This is the only staleness a stamp
+// carries -- see Stamp.
 //
 // The NUL separator keeps the (outcome, verification) split unambiguous: without
 // it, moving a character across the boundary ("ab","c" vs "a","bc") would hash

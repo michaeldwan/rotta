@@ -221,18 +221,6 @@
   text-transform: uppercase;
 }
 
-.goalStale {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--warn);
-  border: 1px solid var(--warn);
-  border-radius: 3px;
-  padding: 0 4px;
-}
-
 .goalVerification {
   margin-top: var(--sp-1);
   margin-left: calc(var(--sp-2) + 1ch);
@@ -312,8 +300,8 @@
   border: 1px solid var(--claimed);
 }
 
-/* Stale is a quiet thing-level scan aid, distinct from .goalStale's
- * emphasized review warning. */
+/* Stale is a quiet thing-level scan aid: untouched for a while, not a review
+ * warning. */
 .staleBadge {
   color: var(--fg-dim);
   border: 1px solid var(--rule);

@@ -516,9 +516,10 @@ func goalStateMarker(state string) string {
 }
 
 // renderGoals renders a thing's goals as a stacked, read-only checklist: one
-// block per goal with a leading state marker, the outcome as the headline, the
-// verification indented below it, and a stale flag when the goal text or
-// committed work moved past what its latest stamp bound (db.Goal.IsStale).
+// block per goal with a leading state marker, the outcome as the headline, and
+// the verification indented below it. State is the whole answer — a goal edited
+// past what its latest stamp bound already reads declared, so there is no
+// separate stale marker.
 // Goals are the single source for a thing's value and verification. Pure function (no
 // viewport/focus state) so it's directly unit-testable; goals are pre-ordered
 // by position (GetGoals ORDER BY position, id), rendered in that order.
@@ -529,9 +530,6 @@ func renderGoals(goals []db.Goal, w int, styles Styles) string {
 		b.WriteByte('\n')
 		marker := goalStateMarker(g.State)
 		headline := marker + " " + sanitizeInline(g.Outcome) + " (" + sanitizeInline(g.State) + ")"
-		if g.IsStale {
-			headline += "  " + styles.Ornament.Render("[STALE]")
-		}
 		b.WriteString(wrap(headline, w))
 		if v := strings.TrimSpace(g.Verification); v != "" {
 			b.WriteByte('\n')

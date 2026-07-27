@@ -32,15 +32,13 @@ stdout '"id":"'$NESTED'","title":"committed nested plan","frontier":"ready"'
 ! stdout '"id":"'$OUTER'"'
 ! stdout '"id":"'$INNER'"'
 
-# Achieving the target after the branch exists binds the current subtree. The
-# fresh achievement still can't make the target reviewable while committed work
-# remains open below the observations.
+# A fresh achievement still can't make the target reviewable while committed
+# work remains open below the observations.
 things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"achieved"}}]}'
 things show $TARGET --fields frontier,frontier_reasons,goals
 stdout '"frontier":"blocked"'
 stdout '\{"thing_id":"'$NESTED'","type":"open_child"\}'
 stdout '"state":"achieved"'
-stdout '"is_stale":false'
 things ready $TARGET --fields id,title,frontier
 stdout '"id":"'$NESTED'","title":"committed nested plan","frontier":"ready"'
 ! stdout '"id":"'$TARGET'"'

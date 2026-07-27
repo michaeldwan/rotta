@@ -64,15 +64,15 @@ Here the first task is `ready` and the rest wait on it.
 
 **Execute** is autonomous. The agent picks the next pickable task, reads its full
 context, does the work, and closes it on its own judgment. When a task's result
-needs to be *trusted*, it isn't a task — it's a nested plan with its own goal, and
-fresh eyes walk that goal before it closes. `things ready` only ever shows work
-that's genuinely pickable: nothing with an unfinished blocker or an open
-committed-work child. Observations wait for Review instead. The queue tells the
-truth. The loop only comes back to you when it has to — a
-blocker outside the plan, or a spec too ambiguous to execute — and each of those
-is a planning gap surfaced, not the loop failing. A goal only you can sign off is
-not one of them: everything around it gets built and verified while it waits, and
-it reaches you at Review with the artifact it judges.
+needs a verification of *its own*, it isn't a task — it's a nested plan with its
+own goal, and that goal gets walked against the artifact before it closes.
+`things ready` only ever shows work that's genuinely pickable: nothing with an
+unfinished blocker or an open committed-work child. Observations wait for Review
+instead. The queue tells the truth. The loop only comes back to you when it has
+to — a blocker outside the plan, or a spec too ambiguous to execute — and each of
+those is a planning gap surfaced, not the loop failing. A judgment only you can
+make isn't a third reason, because it isn't a goal at all — goals are what an
+agent can walk. Yours happens at Review, with the finished thing in front of you.
 
 ```console
 $ things ready 7zs8pts6hy2wfkc7
@@ -93,10 +93,10 @@ the tool won't close a plan over an unprocessed observation.
 
 To run an entire plan end-to-end without babysitting it, the local
 `/things:execute` skill drives the loop autonomously inside an isolated
-`git worktree` — implementing each ready task, reviewing it, verifying goals with
-fresh eyes, closing and committing — then stopping at `reviewable` for your
-sign-off and merge. Create the worktree from your default-branch checkout (where
-`<branch>` is a short name for this run):
+`git worktree` — implementing each ready task, reviewing it, walking the plan's
+goals against what shipped, closing and committing — then stopping at
+`reviewable` for your sign-off and merge. Create the worktree from your
+default-branch checkout (where `<branch>` is a short name for this run):
 
 ```console
 $ git worktree add -b <branch> ../<branch>
@@ -139,10 +139,9 @@ That's why planning is where you spend your attention, so execution needs almost
 none. You nail the goal — what "done" and "correct" mean — up front, with fresh
 agents attacking the plan until a cold reader could ship it from the repo and the
 graph alone. Once the goal is fixed, the agent runs the loop unattended: it picks
-the next pickable task, does it, and hands the result to a separate agent — not
-you — that checks the outcome against the goal. Your attention is front-loaded
-onto the one decision that steers everything, not spread thin babysitting each
-step.
+the next pickable task, does it, and checks the outcome against the goal — no
+round trip through you. Your attention is front-loaded onto the one decision that
+steers everything, not spread thin babysitting each step.
 
 ## What it kills
 
@@ -154,13 +153,11 @@ step.
   to throw away.
 - **Checkbox "done."** A goal isn't a checkbox — it's an outcome fused to a
   verification, and closing a plan requires that verification walked against the
-  real artifact. `reviewable` is a plan-level gate: fresh eyes confirm every goal's
-  outcome is actually there, grading the outcome, not the steps. The agent that did
-  the work can't rubber-stamp its own result.
+  real artifact. `reviewable` is a plan-level gate: every goal confirmed, grading
+  the outcome, not the steps.
 - **Verification that outlives its target.** An achieved stamp is bound to the
-  goal text and committed task/plan subtree it blessed. Re-declare that goal or
-  change the subtree — even reopen and reclose a child — and the stamp goes stale,
-  so the plan can't close on a verification of the old artifact. Checkboxes stay
+  goal text it blessed. Re-declare that goal and the stamp is void, so the plan
+  can't close on a verification of an outcome nobody re-approved. Checkboxes stay
   ticked when the target moves; these don't.
 - **Context lost between sessions.** A new session rebinds from a branch and an
   id: `things show <id>` hands it the task plus everything that inherits down to

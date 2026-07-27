@@ -333,9 +333,9 @@ export function goalStateToken(state: string): string {
 type GoalEntry = NonNullable<Thing["goals"]>[number];
 
 // Goals renders a thing's goals as a read-only checklist: one row per goal
-// with a state badge, the outcome as the headline, the verification below it,
-// and a stale marker when the goal text or committed work moved past what its
-// latest stamp bound (goal.is_stale).
+// with a state badge, the outcome as the headline, and the verification below
+// it. State is the whole answer — a goal edited past what its latest stamp
+// bound already reads declared, so there is no separate stale marker.
 // Goals arrive pre-ordered by position (GetGoals ORDER BY position, id).
 function Goals(props: { thing: Thing }) {
   const goals = () => props.thing.goals ?? [];
@@ -366,11 +366,6 @@ function GoalRow(props: { goal: GoalEntry }) {
         >
           {g().state}
         </span>
-        <Show when={g().is_stale}>
-          <span class={styles.goalStale} title="goal or committed work changed since its latest stamp">
-            stale
-          </span>
-        </Show>
       </div>
       <Show when={g().verification?.trim()}>
         <Markdown text={g().verification} class={styles.goalVerification} />

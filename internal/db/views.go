@@ -17,9 +17,24 @@ import (
 // to one .sql file instead of a new migration.
 //
 // The three `*_live` views (things_live, edges_live, claims_live) stay in the
-// persistent schema. The committed_subtree_versions triggers reference
-// things_live and edges_live, and a persistent trigger cannot reference a
-// connection-local temp view.
+// persistent schema, and since migration 048 nothing forces that. The pin was
+// the committed_subtree_* triggers, which named things_live and edges_live: a
+// main-schema trigger can't name a connection-local temp view. 048 dropped all
+// five, so all three views are now persistent by inertia. Whether they can move
+// is open, and has its own row.
+//
+// Two rationales that keep resurfacing are both wrong. Migrations do not read
+// these views: across migrations/, every statement naming one is a CREATE VIEW,
+// a CREATE TRIGGER, or a DROP VIEW — not one bare SELECT or DML statement. Nor
+// is 039's bare DROP VIEW things_live a pin:
+// migrations are append-only, 004 and 017 both create a persistent copy, so 039
+// always finds one whatever internal/db/views/ holds. Moving a view means ADDING
+// a migration that drops the persistent copy — the shape 045 used — not editing
+// 004, 017, or 039.
+//
+// Moving them would buy what 045 bought — no drop-and-recreate step around a
+// table rebuild — and cost the ability for a future persistent trigger or view
+// to name them, plus visibility from a raw sqlite3 session.
 //
 // File order doesn't matter: SQLite resolves a view body's table names when the
 // view is queried, not when it is created, so a view may be created before the
@@ -34,11 +49,12 @@ import (
 // openWithMigrationSet — the same function OpenStorage calls with the full
 // set — a reduced one. Such a connection has to finish migrating before it
 // touches goals at all, not just before it reads them: CreateGoal's INSERT
-// names human_checkable directly, so the write path breaks on a pre-046 schema
-// exactly as a goals_current read does.
+// names every goal column directly, so the write path breaks on a schema below
+// target exactly as a goals_current read does.
 //
-// The definitions are ported verbatim from migrations 039 (ancestor_blockers)
-// and 041 (the rest); migration 045 drops the persistent copies.
+// The definitions started as verbatim ports from migrations 039
+// (ancestor_blockers) and 041 (the rest); migration 045 drops the persistent
+// copies, and they have been edited in place since.
 //
 //go:embed views/*.sql
 var viewFiles embed.FS

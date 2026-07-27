@@ -924,12 +924,11 @@ func TestThingByIDComposedDetail(t *testing.T) {
 }
 
 // TestThingByIDIncludesGoalsWithDerivedState asserts the detail endpoint carries
-// each goal with its derived review state and staleness — condition for
-// cesn1w5c0asjytg4. A freshly declared goal reads state "declared", is_stale
-// false; stamping it approved advances state and leaves it fresh; editing the
-// goal's text afterward moves its content_digest off the stamp's bound_digest, so
-// goals_current flips is_stale true and drops state back to "declared" — the
-// flagged, edited-since-approved case the SPA has to surface.
+// each goal with its derived review state — condition for cesn1w5c0asjytg4. A
+// freshly declared goal reads state "declared"; stamping it approved advances
+// state; editing the goal's text afterward moves its content_digest off the
+// stamp's bound_digest, so goals_current drops state back to "declared" — the
+// edited-since-approved case the SPA has to surface.
 func TestThingByIDIncludesGoalsWithDerivedState(t *testing.T) {
 	srv, database := newTestServer(t)
 
@@ -960,8 +959,6 @@ func TestThingByIDIncludesGoalsWithDerivedState(t *testing.T) {
 
 	g := fetch()
 	assert.Equal(t, "declared", g.State, "an unstamped goal reads declared")
-	assert.False(t, g.IsStale, "an unstamped goal is never stale")
-	assert.False(t, g.IsContentStale)
 
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
@@ -971,8 +968,6 @@ func TestThingByIDIncludesGoalsWithDerivedState(t *testing.T) {
 
 	g = fetch()
 	assert.Equal(t, "approved", g.State, "an approved stamp advances the derived state")
-	assert.False(t, g.IsStale, "a stamp bound to the goal's content_digest is fresh")
-	assert.False(t, g.IsContentStale)
 
 	conn, err = database.Conn(context.Background())
 	require.NoError(t, err)
@@ -983,8 +978,6 @@ func TestThingByIDIncludesGoalsWithDerivedState(t *testing.T) {
 
 	g = fetch()
 	assert.Equal(t, "declared", g.State, "the edit voided the approval, so state drops back to declared")
-	assert.True(t, g.IsStale, "editing the goal's text past its stamped digest flips is_stale")
-	assert.True(t, g.IsContentStale, "the API distinguishes changed goal text from changed committed work")
 }
 
 func TestThingByIDMissingIs404(t *testing.T) {

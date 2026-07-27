@@ -411,7 +411,6 @@ func TestUpdateDoneRequiresAchievedGoal(t *testing.T) {
 			require.Len(t, gErr.Unachieved, 1)
 			assert.Equal(t, thing.Goals[0].ID, gErr.Unachieved[0].ID)
 			assert.Equal(t, tc.state, gErr.Unachieved[0].State)
-			assert.False(t, gErr.Unachieved[0].Stale)
 			assert.Contains(t, gErr.Error(), "not achieved")
 			assert.Contains(t, gErr.Error(), "plan it")
 			assert.Contains(t, gErr.Error(), "cancel it")
@@ -440,30 +439,6 @@ func TestUpdateDoneRequiresAchievedGoal(t *testing.T) {
 		require.ErrorAs(t, err, &gErr)
 		require.Len(t, gErr.Unachieved, 1)
 		assert.Equal(t, "declared", gErr.Unachieved[0].State, "the edit voided the stamp, so the goal is back to declared")
-		assert.True(t, gErr.Unachieved[0].Stale, "the stamp no longer covers the goal's current text")
-	})
-
-	// The other way an achievement stops covering the plan: the goal text still
-	// matches, but committed work landed after the stamp. state falls back to
-	// approved, and the gate refuses the close until a fresh walk re-achieves it.
-	t.Run("achieved but subtree-lapsed is refused", func(t *testing.T) {
-		_, conn := connForTest(t)
-		plan := mkReady(t, conn, "lapsed achievement")
-		first := mkTask(t, conn, "finished task", plan.ID)
-		setStatus(t, conn, first.ID, StatusDone)
-		plan = stampFirstGoalAchieved(t, conn, plan)
-		goalID := plan.Goals[0].ID
-
-		second := mkTask(t, conn, "more finished work", plan.ID)
-		setStatus(t, conn, second.ID, StatusDone)
-
-		_, _, err := UpdateThing(conn, plan.ID, UpdateParams{Status: &done, Message: "shipped"})
-		var gErr *UnachievedGoalsError
-		require.ErrorAs(t, err, &gErr)
-		require.Len(t, gErr.Unachieved, 1)
-		assert.Equal(t, goalID, gErr.Unachieved[0].ID)
-		assert.Equal(t, "approved", gErr.Unachieved[0].State)
-		assert.True(t, gErr.Unachieved[0].Stale, "committed work landed after the stamp bound the subtree")
 	})
 
 	// Every goal must be achieved, not just one: a second goal short of achieved

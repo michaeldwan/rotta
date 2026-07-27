@@ -71,10 +71,6 @@
      ]
     },
     "properties": {
-     "human_checkable": {
-      "description": "Marks a goal only a human can accept — visual, taste, approval, a user-facing call. Such a goal never holds its plan out of reviewable (an agent can do nothing more about it), but the plan cannot be marked done until a human stamps it achieved. So where you put one is where the run halts for review. Never use it to defer work an agent could verify.",
-      "type": "boolean"
-     },
      "id": {
       "description": "Merge-only (update/apply): names a live goal to edit, remove, or stamp. Rejected on create — new authors fresh goals.",
       "type": "string"
@@ -265,7 +261,7 @@
    "type": "array"
   },
   "goals": {
-   "description": "Merge payload reconciled into the thing's live goals: {id, outcome?/verification?/position?/human_checkable?} edits that goal in place (a real prose edit reopens it for re-review; human_checkable changes who judges the goal, not what it demands, so it leaves a standing stamp fresh); no id appends a fresh declared goal; {id, remove:true} tombstones it; {id, stamp:{verdict, note?}} records a verdict, applied after any edit in the same entry so it binds the edit. Goals the payload doesn't name are untouched — omission never deletes. A bare {id} with no other field is an error.",
+   "description": "Merge payload reconciled into the thing's live goals: {id, outcome?/verification?/position?} edits that goal in place (a real prose edit reopens it for re-review); no id appends a fresh declared goal; {id, remove:true} tombstones it; {id, stamp:{verdict, note?}} records a verdict, applied after any edit in the same entry so it binds the edit. Goals the payload doesn't name are untouched — omission never deletes. A bare {id} with no other field is an error.",
    "items": {
     "additionalProperties": false,
     "else": {
@@ -280,10 +276,6 @@
      ]
     },
     "properties": {
-     "human_checkable": {
-      "description": "Marks a goal only a human can accept — visual, taste, approval, a user-facing call. Such a goal never holds its plan out of reviewable (an agent can do nothing more about it), but the plan cannot be marked done until a human stamps it achieved. So where you put one is where the run halts for review. Never use it to defer work an agent could verify.",
-      "type": "boolean"
-     },
      "id": {
       "description": "Merge-only (update/apply): names a live goal to edit, remove, or stamp. Rejected on create — new authors fresh goals.",
       "type": "string"
@@ -601,10 +593,6 @@
        ]
       },
       "properties": {
-       "human_checkable": {
-        "description": "Marks a goal only a human can accept — visual, taste, approval, a user-facing call. Such a goal never holds its plan out of reviewable (an agent can do nothing more about it), but the plan cannot be marked done until a human stamps it achieved. So where you put one is where the run halts for review. Never use it to defer work an agent could verify.",
-        "type": "boolean"
-       },
        "id": {
         "description": "Merge-only (update/apply): names a live goal to edit, remove, or stamp. Rejected on create — new authors fresh goals.",
         "type": "string"
@@ -798,7 +786,7 @@
      "type": "array"
     },
     "goals": {
-     "description": "Merge payload reconciled into the thing's live goals: {id, outcome?/verification?/position?/human_checkable?} edits that goal in place (a real prose edit reopens it for re-review; human_checkable changes who judges the goal, not what it demands, so it leaves a standing stamp fresh); no id appends a fresh declared goal; {id, remove:true} tombstones it; {id, stamp:{verdict, note?}} records a verdict, applied after any edit in the same entry so it binds the edit. Goals the payload doesn't name are untouched — omission never deletes. A bare {id} with no other field is an error.",
+     "description": "Merge payload reconciled into the thing's live goals: {id, outcome?/verification?/position?} edits that goal in place (a real prose edit reopens it for re-review); no id appends a fresh declared goal; {id, remove:true} tombstones it; {id, stamp:{verdict, note?}} records a verdict, applied after any edit in the same entry so it binds the edit. Goals the payload doesn't name are untouched — omission never deletes. A bare {id} with no other field is an error.",
      "items": {
       "additionalProperties": false,
       "else": {
@@ -813,10 +801,6 @@
        ]
       },
       "properties": {
-       "human_checkable": {
-        "description": "Marks a goal only a human can accept — visual, taste, approval, a user-facing call. Such a goal never holds its plan out of reviewable (an agent can do nothing more about it), but the plan cannot be marked done until a human stamps it achieved. So where you put one is where the run halts for review. Never use it to defer work an agent could verify.",
-        "type": "boolean"
-       },
        "id": {
         "description": "Merge-only (update/apply): names a live goal to edit, remove, or stamp. Rejected on create — new authors fresh goals.",
         "type": "string"
@@ -1237,17 +1221,8 @@
      "created_session": {
       "type": "string"
      },
-     "human_checkable": {
-      "type": "boolean"
-     },
      "id": {
       "type": "string"
-     },
-     "is_content_stale": {
-      "type": "boolean"
-     },
-     "is_stale": {
-      "type": "boolean"
      },
      "note": {
       "type": "string"
@@ -1292,11 +1267,8 @@
      "outcome",
      "verification",
      "position",
-     "human_checkable",
      "created_at",
-     "state",
-     "is_stale",
-     "is_content_stale"
+     "state"
     ],
     "type": "object"
    },
@@ -1538,17 +1510,8 @@
      "created_session": {
       "type": "string"
      },
-     "human_checkable": {
-      "type": "boolean"
-     },
      "id": {
       "type": "string"
-     },
-     "is_content_stale": {
-      "type": "boolean"
-     },
-     "is_stale": {
-      "type": "boolean"
      },
      "note": {
       "type": "string"
@@ -1593,11 +1556,8 @@
      "outcome",
      "verification",
      "position",
-     "human_checkable",
      "created_at",
-     "state",
-     "is_stale",
-     "is_content_stale"
+     "state"
     ],
     "type": "object"
    },
@@ -1839,17 +1799,8 @@
      "created_session": {
       "type": "string"
      },
-     "human_checkable": {
-      "type": "boolean"
-     },
      "id": {
       "type": "string"
-     },
-     "is_content_stale": {
-      "type": "boolean"
-     },
-     "is_stale": {
-      "type": "boolean"
      },
      "note": {
       "type": "string"
@@ -1894,11 +1845,8 @@
      "outcome",
      "verification",
      "position",
-     "human_checkable",
      "created_at",
-     "state",
-     "is_stale",
-     "is_content_stale"
+     "state"
     ],
     "type": "object"
    },
@@ -2225,17 +2173,8 @@
        "created_session": {
         "type": "string"
        },
-       "human_checkable": {
-        "type": "boolean"
-       },
        "id": {
         "type": "string"
-       },
-       "is_content_stale": {
-        "type": "boolean"
-       },
-       "is_stale": {
-        "type": "boolean"
        },
        "note": {
         "type": "string"
@@ -2280,11 +2219,8 @@
        "outcome",
        "verification",
        "position",
-       "human_checkable",
        "created_at",
-       "state",
-       "is_stale",
-       "is_content_stale"
+       "state"
       ],
       "type": "object"
      },

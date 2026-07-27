@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -65,4 +66,44 @@ func TestFrontierQueriesUseEdgeIndexes(t *testing.T) {
 		}
 		assert.Positive(t, walks, "expected at least one observation walk in %q", q)
 	}
+}
+
+// TestFrontierScopesLongObservationWalkToRequestedParent proves the observation
+// bridge is derived from the requested parent. The query-plan assertion prevents
+// the committed-child walk from returning as a graph-wide recursive view.
+func TestFrontierScopesLongObservationWalkToRequestedParent(t *testing.T) {
+	_, conn := connForTest(t)
+
+	target := mkReady(t, conn, "target")
+	parentID := target.ID
+	const depth = 128
+	for i := range depth {
+		observation := mkObservation(t, conn, fmt.Sprintf("observation %03d", i))
+		link(t, conn, observation.ID, parentID, EdgeTypeChildOf)
+		parentID = observation.ID
+	}
+	endpoint := mkPlan(t, conn, "committed endpoint", "endpoint body")
+	link(t, conn, endpoint.ID, parentID, EdgeTypeChildOf)
+
+	got, err := GetThing(conn, target.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FrontierBlocked, got.Frontier)
+	assert.Contains(t, got.FrontierReasons,
+		FrontierReason{Type: FrontierReasonOpenChild, ThingID: endpoint.ID})
+
+	unrelated := mkReady(t, conn, "unrelated lookup")
+	unrelated, err = GetThing(conn, unrelated.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FrontierReady, unrelated.Frontier)
+
+	plan := strings.Join(explainQueryPlan(t, conn,
+		"SELECT thing_id, type, source_id FROM frontier_reasons WHERE thing_id = '"+unrelated.ID+"'"), "\n")
+	correlated := strings.Index(plan, "CORRELATED")
+	walk := strings.Index(plan, "MATERIALIZE candidates")
+	assert.GreaterOrEqual(t, correlated, 0, "the observation walk must be correlated")
+	assert.Greater(t, walk, correlated,
+		"the recursive candidates must be materialized inside the requested thing's subquery")
+	assert.NotContains(t, plan, "SEARCH edges USING AUTOMATIC PARTIAL COVERING INDEX",
+		"the recursive reason walk must probe child edges by target_id")
+	assert.Equal(t, TargetSchemaVersion(), int(scanInt(t, conn, "PRAGMA user_version")))
 }

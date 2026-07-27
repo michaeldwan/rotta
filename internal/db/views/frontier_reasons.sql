@@ -42,7 +42,7 @@ UNION ALL
   SELECT tf.id, 'goal_unapproved', g.id
   FROM things_frontier tf
   JOIN goals_current g ON g.thing_id = tf.id
-    AND (g.state NOT IN ('approved', 'achieved') OR g.is_stale = 1)
+    AND g.state NOT IN ('approved', 'achieved')
   WHERE tf.frontier = 'blocked'
 UNION ALL
   SELECT tf.id, 'no_goals', tf.id

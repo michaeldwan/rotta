@@ -53,3 +53,44 @@ func TestMigration030CreatesClaimsSchema(t *testing.T) {
 		"claims carries thing_id/session/claimed_at and no host column")
 	assert.Equal(t, TargetSchemaVersion(), int(scanInt(t, conn, "PRAGMA user_version")))
 }
+
+// TestMigration047SchemaHasNoHumanCheckableReferences pins a standing schema
+// invariant: human_checkable (added in migration 046, dropped in 047) must
+// never reappear anywhere in the schema.
+func TestMigration047SchemaHasNoHumanCheckableReferences(t *testing.T) {
+	_, conn := connForTest(t)
+	var definitions []string
+	require.NoError(t, Query(conn,
+		`SELECT sql FROM sqlite_master WHERE sql LIKE '%human_checkable%' ORDER BY name`,
+		func(stmt *sqlite.Stmt) error {
+			definitions = append(definitions, stmt.ColumnText(0))
+			return nil
+		},
+	))
+	assert.Empty(t, definitions)
+
+	columns := ColumnNames(mustTableColumns(t, conn, "goals"))
+	assert.NotContains(t, columns, "human_checkable")
+}
+
+// TestMigration048SchemaHasNoCommittedSubtreeReferences pins a standing schema
+// invariant: the subtree-staleness machinery (migration 041's table and five
+// write-side triggers, and the stamps binding that read it) must never reappear.
+func TestMigration048SchemaHasNoCommittedSubtreeReferences(t *testing.T) {
+	_, conn := connForTest(t)
+	var definitions []string
+	require.NoError(t, Query(conn,
+		`SELECT sql FROM sqlite_master
+		 WHERE sql LIKE '%committed_subtree%' OR sql LIKE '%bound_subtree_version%'
+		 ORDER BY name`,
+		func(stmt *sqlite.Stmt) error {
+			definitions = append(definitions, stmt.ColumnText(0))
+			return nil
+		},
+	))
+	assert.Empty(t, definitions)
+
+	columns := ColumnNames(mustTableColumns(t, conn, "stamps"))
+	assert.NotContains(t, columns, "bound_subtree_version")
+	assert.Contains(t, columns, "bound_digest", "content staleness stays")
+}

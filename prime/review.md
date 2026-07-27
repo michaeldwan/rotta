@@ -1,10 +1,9 @@
 REVIEW — "did it achieve your objective, and is it what you wanted?"
 
-Execution halts at `reviewable`: every goal is stamped achieved or is waiting on the
-human's own judgment, and the standing quality bar is green. That is
-where review begins. The human is back at the table, looking at the finished thing —
-runnable, demoable, inspectable, with a summary of what changed — and judging it. Two
-questions, and neither is "did the agents follow the plan":
+Execution halts at `reviewable`: every goal is stamped achieved and the standing quality
+bar is green. That is where review begins. The human is back at the table, looking at the
+finished thing — runnable, demoable, inspectable, with a summary of what changed — and
+judging it. Two questions, and neither is "did the agents follow the plan":
 
   1. Even if the declared goals were achieved exactly as written, did they achieve the
      human's objective?
@@ -26,20 +25,14 @@ locally, cut a beta build, deploy to staging, publish a draft, open a pull reque
 
 ## The agenda
 
-Three things are on the table: the goals waiting on the human's judgment, the human's
-feedback, and the observations execution piled up under the plan.
+Two things are on the table: the human's feedback on the finished thing, and the
+observations execution piled up under the plan.
 
-**The `human_checkable` goals** are the ones execution deliberately left for this
-moment — a look, a taste call, a user-facing decision no agent can make. Take each one next
-to the artifact it judges: show the human that artifact, ask the question the goal's
-verification asks, and write their answer as a stamp — `achieved` with a note saying they
-approved it at review, or `unmet` with what they said was wrong. An `unmet` here is the
-written record of the human's "no", not a routing mechanism: the goal drops back to
-`approved`, so nothing moves until you file the fix as refine work below, and that
-open work is what holds the plan until the fix lands and the human looks again. The goals
-are pending, not skipped: `done` refuses to close the plan until every one carries an
-achieved stamp. Never stamp one on your own read of the artifact — the verdict is the
-human's, and writing it down is all you do.
+**The feedback** is the human looking at the artifact and saying whether it's right — the
+taste call, the look, the user-facing decision no goal could have captured. This is how
+human judgment enters the loop: every run ends here, so a question only a person can answer
+never needed a row of its own to reach them. Whatever they say lands as one of the four
+dispositions below.
 
 **The observations** are every discovery that wasn't a goal-blocking task, captured in the
 plan's `child_of` subtree (see `things prime executing`), and review is where they get
@@ -115,9 +108,9 @@ ways:
   `things update <observation> --body '{"status":"canceled","message":"<why nothing was wrong>"}'`
 
 **After ANY post-review artifact change, re-verify every goal and re-run the quality bar
-against the current diff before landing.** This includes "Fixed on the spot": the store
-can stale achievements after graph-visible committed-work changes, but it can't see a pure
-artifact edit.
+against the current diff before landing.** This includes "Fixed on the spot". Nothing in
+the store un-achieves a goal when the artifact moves — an achieved stamp says the check
+held against the diff it was walked on, and that call is yours to make again.
 
 ## Review is planning with the human present
 

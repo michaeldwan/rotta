@@ -1,61 +1,51 @@
 VERIFYING — "is it actually achieved?"
 
-Achievement is a fresh-eyes gate — not a human gate, and not self-certification. The
-context that did the work cannot verify it: spawn a subagent or use a separate
-session. The walk you produce becomes each stamp's note.
+Walking a plan's goals against what shipped. Verification proves the work is done so the
+loop can stop, and that it still holds as more work stacks on the branch. It is not an
+exam and it is not a second opinion — running a check returns the same answer whatever is
+in your context. So the walk happens wherever it is cheapest, and this topic is written to
+stand on its own: if it is all you were handed, everything you need is here.
 
 Only a PLAN reaches this topic — a TASK carries no goals to walk. Handed a task to
 "verify," say so and stop.
 
-THE WALK. For the plan under review (`things show <id>` gives its goals — each one
-an `outcome` fused to its `verification`):
-  1. Take each goal in turn. Check its `verification` against the ARTIFACT — run the
-     command, inspect the file, run the test. Not against your memory of doing the
-     work; against what is actually there.
-  2. Record what you observed: achieved (with the evidence) or unmet (with what's
-     missing). Stamp that verdict nested in the goal's entry on the thing's `update`
-     payload: `things update <id> --body
-     '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"achieved","note":"<what you checked and saw>"}}]}'`, or
-     `{"goals":[{"id":"<goal-id>","stamp":{"verdict":"unmet","note":"<what's missing>"}}]}`.
-     Every goal gets its own stamp — none skipped, none rubber-stamped, none stamped
-     on the strength of a sibling goal passing. The one exception is a
-     `human_checkable` goal, whose verdict is the human's (see OUTCOMES below).
+THE WALK. `things show <id> --fields all` gives the plan's goals — each an `outcome` fused
+to its `verification`.
+
+  1. Read all of them first, then group the ones that share a setup. A browser session
+     confirming both the theme toggle and the system-mode default is one session, not two;
+     one suite run is read against every goal it covers. Grouping is why the walk is cheap
+     enough to re-run.
+  2. Check each `verification` against the ARTIFACT — run the command, run the test, look
+     at the file. Against what is actually there, not your memory of doing the work. When
+     the verification is a walk over data you seed, build the fixture from where the
+     feature would fail, not the smallest shape that makes the goal's words come out true:
+     terminal rows if it filters by status, children under non-matching parents if it
+     renders a tree, more than one scope if it is scoped. A fixture too thin to show the
+     bug lets a broken feature pass.
+
+RECORD WHAT YOU SAW, per goal. Stamp the verdict nested in that goal's entry on the
+thing's `update` payload:
+
+    things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"achieved","note":"<what you checked and saw>"}}]}'
+    things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"unmet","note":"<what is missing>"}}]}'
+
+Every goal gets its own stamp — a sibling passing says nothing about this one. Write the
+note in plain terms a human can skim: what you checked and what you saw. It gets read cold
+by the next person, so make it land in one pass.
 
 You grade the outcome, not the route. The plan was free to reroute on the way here; an
-implementation that meets a goal's verification by an unexpected path still passes.
-Stamp a goal unmet because its verification does not hold — never because the
-implementer made a choice you would not have. The goal is the contract; the steps
-that reached it are not under review.
+implementation that meets a goal's verification by an unexpected path passes. Stamp a goal
+unmet because its verification does not hold — never because the implementer made a choice
+you would not have.
 
-Write each stamp's note in plain terms a human can skim — what you checked and what
-you saw, not jargon-dense self-congratulation. It's read cold by the next person;
-make it land in one pass.
+WHEN A GOAL WON'T CHECK. If the tooling to walk it does not exist, file the missing
+capability as work and stamp `unmet` — an unverifiable goal is a gap in the system,
+surfaced rather than smoothed over. If the verification reads "X is robust" with nothing to
+run against it, that is a planning defect: stamp it `unmet` and send it back as a spec bug.
+Either way, say in your report what you could not check.
 
-OUTCOMES, per goal:
-  - The verification holds → stamp `achieved`.
-  - The verification fails → stamp `unmet` and BOUNCE: the thing goes back with
-    exactly what failed. No partial credit, no "close enough."
-  - The goal is `human_checkable` (approval, taste, a user-facing judgment) → stamp
-    nothing and carry on with the rest. Approved and never achieved, it holds nothing
-    up: name it in your report, with the artifact the human should look at, and the plan
-    carrying it reaches `reviewable` so they find it. Don't halt the run
-    over it, and don't stamp it achieved on your own read — you cannot stand in for them.
-    Once they've given the verdict, record it: `achieved` with a note saying the human
-    approved it at review, or `unmet` with what they said was wrong. One case does hold
-    the plan: a goal they already accepted lapses back to `approved` with `is_stale` when
-    fresh committed work lands under the plan, and that reads `blocked` until they look
-    again.
-
-A GOAL YOU CANNOT CHECK is itself a finding. If the tooling to walk a goal's
-verification does not exist, do not approximate and do not wave it through — file the
-missing capability as work and bounce (unmet). An unverifiable goal is a gap in the
-system, surfaced, not smoothed over.
-
-The walk is mechanical because verifications were written walkable at planning time.
-If one reads "X is robust" with nothing to run against it, that's a planning defect —
-stamp it unmet and bounce it back as a spec bug, not a pass.
-
-WHEN EVERY GOAL IS ACHIEVED: stamping the last goal achieved is the end of verifying's
-job. Whether the plan then reads `reviewable`, and whether to move its status to `done`,
-are the orchestrator's calls — see `things prime executing`'s ACCEPT and CLOSE steps.
-Verifying never transitions status itself, on a leaf or a plan.
+WHAT HAPPENS AFTER IS NOT YOURS. Stamping the last goal is the end of this job. Verifying
+never transitions a thing's status — not on a leaf, not on a plan. Hand back the stamps and
+your report; whoever drove you here decides whether the plan closes (`things prime
+executing`, if that is the run you are in).

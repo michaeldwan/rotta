@@ -1,13 +1,12 @@
--- A subtree-version mismatch reopens achievement, not approval. Let descendants
--- keep executing while the plan waits to re-verify after they finish. A content
--- mismatch still gates the subtree because it means the approved target moved —
--- goals_current already reads such a goal as 'declared', so the state test below
--- catches it without a separate is_content_stale term. A human_checkable goal
--- needs no special case: once approved it reads 'approved' like any other, so
--- the target is settled and the descendants building toward it are free to run.
--- That gating is the incident this whole area exists to fix — an execution
--- halted before building a UI child because the child's eventual visual check
--- read as a pre-build gate.
+-- Every thing under a live plan whose own target isn't settled — a goal nobody
+-- has approved, or no goals at all. Such a plan gates its whole child_of
+-- subtree, so nothing below it is handed out until the target is settled.
+--
+-- The test is approved-OR-achieved, not achieved, and that matters: building the
+-- descendant is exactly what earns the plan's goal, so gating on achievement
+-- would block the build that satisfies it. An edited goal needs nothing extra
+-- here — goals_current reads it 'declared' because the approved target itself
+-- moved, and the same test catches it.
 CREATE TEMP VIEW unapproved_ancestors AS
 WITH RECURSIVE inherited(thing_id, ancestor_id) AS (
   SELECT ce.source_id, p.id

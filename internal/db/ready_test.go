@@ -19,7 +19,7 @@ func setStatus(t *testing.T, conn *sqlite.Conn, id string, status Status) {
 		thing, err := GetThing(conn, id)
 		require.NoError(t, err, "GetThing(%s) before marking done", id)
 		for _, g := range thing.Goals {
-			if g.State == string(VerdictAchieved) && !g.IsStale {
+			if g.State == string(VerdictAchieved) {
 				continue
 			}
 			_, err := CreateStamp(conn, g.ID, CreateStampParams{Verdict: VerdictAchieved})

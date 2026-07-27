@@ -50,9 +50,13 @@ frontier — `goals_current`, `ancestor_blockers`, `unapproved_ancestors`,
 `things_frontier`, `frontier_reasons` — are `TEMP` views defined as embedded
 SQL files in `internal/db/views/`, one per view, created on each pooled
 connection the first time it is used. Changing a derivation is an edit to one
-of those files rather than a new migration. The three `*_live` views stay persistent: the
-`committed_subtree_versions` triggers reference `things_live` and `edges_live`,
-and a trigger in the main schema cannot reference a connection-local temp view.
+of those files rather than a new migration. The three `*_live` views stay
+persistent, and since migration 048 nothing requires it. The pin was the
+`committed_subtree_*` triggers, which named `things_live` and `edges_live` — a
+main-schema trigger can't name a connection-local temp view. 048 dropped all
+five, so all three stay persistent by inertia; whether they can move is open.
+No migration reads them: across `migrations/`, every statement naming one is a
+`CREATE VIEW`, a `CREATE TRIGGER`, or a `DROP VIEW`.
 Keeping the temp views off the migrating connection matters too — `ALTER TABLE`
 re-parses every schema object, temp views included, so a table-rebuild migration
 would trip over a view reading the table mid-rename.
@@ -130,7 +134,7 @@ the size difference between the all-projects and bounded closure frontiers
 ### `goals`
 
 ```
-id, thing_id, outcome, verification, position, human_checkable,
+id, thing_id, outcome, verification, position,
 content_digest, created_at, created_by, created_session, updated_at,
 updated_by, deleted_at
 ```
@@ -149,12 +153,8 @@ identically) — authored in Go on the one path that writes goal text — no
 trigger. It is the text-staleness key: a stamp records the digest it blessed,
 and the goal is stale when its current digest no longer matches (migration 025
 replaced the earlier `content_version` counter and its `goal_content_bump`
-trigger with this -- see `stamps` below). `human_checkable` (migration 046)
-marks a goal only a human can accept — visual, taste, approval, a user-facing
-call. It is deliberately outside `content_digest`, which covers `outcome` and
-`verification` only: the flag says who judges the goal, not what it demands, so
-toggling it must not stale a stamp that still covers the goal's text. Migration
-018 ported each thing's former prose into a single goal, verbatim (no parsing —
+trigger with this -- see `stamps` below). Migration 018 ported each thing's
+former prose into a single goal, verbatim (no parsing —
 the two lists didn't correspond), each wrapped in a `[MIGRATED — replace with
 value-framed goals before approving]` note. Migration 021 then removed the old
 columns.
@@ -170,9 +170,6 @@ in `internal/db/goal.go`):
     `content_digest`, so that goal alone reopens for re-review; its siblings'
     identity and stamps are untouched. A position edit shifts siblings to keep
     their stored order contiguous.
-  - `{"id":"<goal-id>","human_checkable":true}` — flips who judges that goal
-    without touching its text, so a standing stamp stays fresh. It is a real
-    mutation on its own, so an entry carrying only this is not a bare id.
   - no `id` — appends a fresh declared goal.
   - `{"id":"<goal-id>","remove":true}` — tombstones that goal only.
   - A goal the payload doesn't name is left alone: omission never deletes.
@@ -188,7 +185,7 @@ reset every stamp's staleness binding on an unrelated edit.
 
 ```
 id, goal_id, verdict, note, actor, session, bound_digest,
-bound_subtree_version, write_order, created_at, deleted_at
+write_order, created_at, deleted_at
 ```
 
 A stamp is a reviewer's immutable, append-only verdict on one goal, recorded by
@@ -204,12 +201,11 @@ achieved goal to `approved`). `declared` is not a stamp verdict — it is the
 derived state of a goal that has never been stamped (`goals_current.state` with no
 live stamp); the verdict enum (`CreateStamp` in `internal/db/stamp.go`) rejects
 it. `bound_digest` is the goal's `content_digest` at insert, set by `CreateStamp`
-(never by the caller). `bound_subtree_version` captures the owning plan's current
-committed-subtree version in the same insert. Both are plain authored columns,
-not trigger-filled: because nothing recomputes either binding after the row
-lands, later changes can't silently re-bind a stamp to the current artifact. The
-corruption the earlier `stamp_bind_version` trigger caused -- un-staling an
-approval after the goal changed -- is now unrepresentable.
+(never by the caller). It is a plain authored column, not trigger-filled:
+because nothing recomputes it after the row lands, a later edit can't silently
+re-bind a stamp to the current goal text. The corruption the earlier
+`stamp_bind_version` trigger caused -- un-staling an approval after the goal
+changed -- is now unrepresentable.
 Stamps are kept for the review trail, not concurrency control (this is a local
 single-user tool).
 
@@ -224,74 +220,29 @@ itself. `rejected` stays
 exempt — it drops the goal to `declared`, so it must still work on a
 one-sided goal: that is how a reviewer sends it back for repair.
 
-### `committed_subtree_versions`
-
-```
-thing_id, version
-PRIMARY KEY (thing_id)
-```
-
-This sparse table materializes a monotonically increasing change signal for a
-plan's committed (`task`/`plan`) `child_of` subtree. No row means version 0.
-Migration 041 backfills a stale sentinel where existing row/edge timestamps
-suggest committed work changed at or after an achieved stamp. The old schema
-can't order cross-table writes within one millisecond, so ties are treated as
-stale. The recursive backfill intersects the liveness intervals of every edge
-on a path, treating equal interval boundaries as ambiguous overlap because the
-persisted rows can't reveal which edge changed first. Edge changes count only
-for a current task or plan. A current observation's row update also counts
-when it falls no earlier than the path's live interval because the old schema
-didn't retain whether that row was committed work when the stamp was written.
-That conservative fallback catches historical type demotions without counting
-an observation last updated before it was attached. An observation can still
-bridge a committed path, but edges with definitively separate intervals can't
-form one. Its write-side triggers then walk plan ancestors when a committed row changes
-structurally — `status`, `type`, or liveness (`deleted_at`) — or a nested
-plan's goal authorship, or `child_of` membership change, and increment each
-affected plan. A committed child's `title`/`body` isn't part of the delivered
-artifact its plan's goals cover, so editing it doesn't advance the signal;
-neither do goal stamps or a same-status update that only attaches narration.
-That keeps the recursive work off `goals_current`, which joins this table by
-primary key once per goal instead of walking the subtree on every read.
-Returning a child to an earlier status doesn't return the version to its
-earlier value, so a reopen→reclose can't revive the achievement from before
-the reopen. An observation-only branch doesn't advance the version.
-
 `goals_current` is a view (defined in `internal/db/views/goals_current.sql`) that is the
 shared read path (CLI, TUI, web) for a goal plus its derived review state: every
 live goal LEFT JOINed to its latest live stamp (ties broken by `created_at`, then
 `write_order`, then `id`), so a goal with no stamp still appears at `state =
 'declared'`. `state` maps the latest verdict to the gate it lands the goal at
 (`achieved`→achieved, `approved`/`unmet`→approved,
-`declared`/`rejected`/no stamp→declared) and folds staleness into that answer, so
-`state` alone is what the goal reads right now: a goal whose `content_digest` no
-longer equals its stamp's `bound_digest` drops to `declared` (the approved target
-moved, so the approval is void), and an achieved stamp that predates a
-committed-subtree change drops to `approved` (the achievement lapsed, the
-approval it was built on stands).
+`declared`/`rejected`/no stamp→declared) and folds an edit's voiding effect into
+that answer, so `state` alone is what the goal reads right now: a goal whose
+`content_digest` no longer equals its stamp's `bound_digest` drops to `declared`,
+because the approved target moved and the approval is void. No staleness flag
+sits beside `state`. The known cost: an edited goal and a never-stamped goal both
+read `declared`, so the two aren't distinguishable from `state`. Content
+staleness stays derived at read time, never authored.
 
-`human_checkable` does not appear in `state` at all. It says who may stamp a
-goal, not how far along it is, so a human_checkable goal moves
-declared → approved → achieved like any other and every consumer that switches
-on `state` needs no case for it. Its one derived effect is in `things_frontier`
-(below), which reads the column directly. Keeping it off the state axis is
-deliberate: the axis is consumed by every reader, and a value there that is
-recoverable from `state`, `is_stale`, and the column together buys nothing and
-costs every switch a branch. Nothing enforces who writes the
-`achieved` stamp: the rule that the human's verdict comes first is cooperative
-guidance in `prime`, not a gate — nothing in the environment separates a human
-working inside an agent harness from the agent, and the problem isn't
-adversarial.
-
-`is_stale` is `1` in either of those cases; `is_content_stale`, read alongside
-it, says which — `1` only for the first. Subtree changes reopen achievement
-without revoking approval: the changed path must remain executable before the
-plan can verify it, so `unapproved_ancestors` gates descendants only when the
-approved target moved, and autonomous execution can route a plan whose
-achievement lapsed back through verification without mistaking edited goal text
-for completed work. The frontier still reads `is_stale` to keep a plan's own
-lapsed achievement blocking that plan's row. Staleness remains derived at read
-time, never authored.
+Migration 048 dropped the other half. Until then an achieved stamp also bound the
+plan's committed `child_of` subtree through a materialized version counter
+(`committed_subtree_versions`) and five write-side triggers, so closing a child
+lapsed the plan's achievement back to `approved`. That machinery existed to
+decide when re-verification could be SKIPPED, which means it had to model exactly
+which changes mattered — and getting that wrong cost a migration each time (046
+narrowed it after a title edit three levels down was sending finished plans back
+through verification). The drive re-walks every goal in the target's closure once
+the diff stops moving, which is stronger and needs no prediction.
 
 ### `things_frontier` / `frontier_reasons`
 
@@ -351,10 +302,10 @@ a prerequisite. The inherited check is a recursive descent, but it stays
 direct-per-ancestor — each ancestor contributes only its own direct live
 blockers, and the descent passes through terminal intermediates the same way
 the targeted-ready closure does. A thing is also `blocked` if it has a
-non-terminal task or plan at the first committed row of a `child_of` path, or an
-unapproved-or-stale goal (an approved `human_checkable` goal is past approval
-like any other, so it blocks nothing — neither its own plan's row nor, through
-`unapproved_ancestors`, the descendants building toward it). Migration 041 excludes observations from this
+non-terminal task or plan at the first committed row of a `child_of` path, or a
+goal reading `declared` — never approved, rejected, or edited past what its
+stamp bound. An approved goal blocks nothing, neither its own plan's row nor,
+through `unapproved_ancestors`, the descendants building toward it. Migration 041 excludes observations from this
 reviewability gate while leaving the done gate unchanged, and makes observations
 transparent when committed work sits below them. Direct task/plan
 children behave unchanged, and a task/plan row stops the walk even when deeper
@@ -376,9 +327,10 @@ Two blocking arms came with it. A live `child_of` ancestor plan whose own goals
 are unapproved or absent gates its whole subtree
 (`ancestor_unapproved`), propagated by the `unapproved_ancestors` view — the
 second deliberate ancestor walk beside `ancestor_blockers`, same seed-then-
-descend shape, a different gating condition. A subtree-stale achieved goal keeps
-its approval: descendants remain executable while the plan waits to re-verify
-the changed work. And a plan with no live goals is
+descend shape, a different gating condition. The test there is
+approved-or-achieved, not achieved: building the descendant is what earns the
+plan's goal, so gating on achievement would block the build that satisfies it.
+And a plan with no live goals is
 `blocked` on `no_goals`: the legal mid-shaping state, not an error, but nothing
 can verify it, so nobody can pick it up. `reviewable` is a PLAN rollup only —
 "every own goal achieved" is vacuously true of a goalless row, so
@@ -424,9 +376,8 @@ re-derive the same thing. It also collapses what were three call sites (single
 read, bulk read, `ready`'s CTE) onto one definition, and keeps the predicate
 readable as one `CASE` expression instead of scattered across Go conditionals.
 `things_frontier` only reads `goals_current`; it doesn't duplicate the staleness
-rules. Goal-text bindings live on `goals` and `stamps`, while subtree bindings
-live on `stamps` and `committed_subtree_versions` with write-side triggers to
-advance the materialized version.
+rule. That rule is one digest comparison between `goals.content_digest` and
+`stamps.bound_digest`, with no triggers behind it.
 
 ### `properties`
 
@@ -530,13 +481,13 @@ The schema is deliberately small; the interesting behavior is computed at read
 time, not stored.
 
 **`frontier`** is derived on `show` / `list` / `ready` from a thing's raw status,
-its edges, its children, and its goals' derived state (`goals_current.state` /
-`is_stale`) — `ready`, `blocked`, `reviewable`, or a pass-through of
+its edges, its children, and its goals' derived state (`goals_current.state`) —
+`ready`, `blocked`, `reviewable`, or a pass-through of
 the raw status. It is the single source of "what state is this really in";
 nothing re-derives pickability from `status` directly. `reviewable` is `ready`'s
-counterpart at the other end of the cycle — a non-terminal PLAN whose
-agent-checkable goals all read `achieved` (one test, since `state` reads
-`achieved` only while the stamp still covers the goal) and whose direct task/plan children and first
+counterpart at the other end of the cycle — a non-terminal PLAN whose goals all
+read `achieved` (one test, since `state` reads `achieved` only while the stamp
+still covers the goal's current text) and whose direct task/plan children and first
 task or plan behind each observation-only path are all terminal. It is a plan
 rollup, keyed on `type` since migration 040 (see the frontier views above):
 "every own goal achieved" is vacuously true of a goalless row, so
@@ -590,15 +541,10 @@ and migration 040 kept when it moved the derivation onto `type`.
 The `done` goal gate is type-conditional (`internal/db/thing.go`). A PLAN's
 transition to `done` requires at least one goal and rejects the write unless
 every goal reads `achieved` (`unachieved_goals`) — a plan is the type that
-declares what finishing meant. A `human_checkable` goal needs no case here:
-unstamped it is not achieved, so it keeps its plan open even though the frontier
-lets that plan reach `reviewable`. The gate is what makes the human's verdict a
-precondition of the close, and the plan staying open is what holds its parent
-blocked — together, that is why authoring a `human_checkable` goal decides where
-a run halts. An OBSERVATION or a TASK carries no goals at all,
+declares what finishing meant. An OBSERVATION or a TASK carries no goals at all,
 so neither has goal state to check: both close `done` on the message alone, on
 the closer's judgment. `canceled` is the universal exit for every type. A goal
-reaching `achieved` is itself gated by fresh-eyes review (a stamp, not a self-report) —
+reaching `achieved` means someone walked its verification and stamped the result —
 see `stamps` above and WORKFLOW.md. Closing a parent also accounts for open
 `child_of` descendants before mutating: an update to `done` fails while any descendant
 is open (done is a strict completion gate — open decomposition contradicts

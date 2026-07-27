@@ -192,8 +192,6 @@ func TestFrontierTypeModel_ObservationBridgeCannotHideCommittedWork(t *testing.T
 			assert.Equal(t, FrontierBlocked, frontier)
 			assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenChild, ThingID: nested.ID}}, reasons,
 				"the committed row appears once and the observation bridges never appear")
-			assert.False(t, goalByID(t, conn, target.ID, target.Goals[0].ID).IsStale,
-				"the target was stamped after the branch reached its verified shape")
 
 			ready := readyIDs(t, conn, target.ID)
 			assert.Contains(t, ready, nested.ID, "targeted ready returns the committed work")
@@ -313,122 +311,58 @@ func TestFrontierTypeModel_PlanReachesReviewableWithOpenObservation(t *testing.T
 		"at reviewable the observation is named as review agenda, which is not a block")
 }
 
-// TestFrontierTypeModel_CommittedSubtreeChangesReopenAchievement proves an
-// achieved plan can't return to reviewable on a verification of the artifact as
-// it stood before committed work changed. Adding and closing a nested task
-// branch stales the achievement. After re-achievement, reopening and reclosing
-// the existing nested plan advances the root plan's version again, so restoring the
-// same current shape doesn't make the old stamp fresh. An observation remains
-// outside that signature.
-func TestFrontierTypeModel_CommittedSubtreeChangesReopenAchievement(t *testing.T) {
+// TestFrontierTypeModel_CommittedSubtreeChangesLeaveAchievementAlone pins what
+// replaced subtree staleness: nothing. A plan's achievement survives every
+// change to its committed child_of subtree — new work attached and closed, a
+// nested plan's goals rewritten, a committed child unlinked and relinked. The
+// drive re-walks every goal in the target's closure before it closes, so the
+// store does not try to predict which of those changes mattered. Only the
+// plan's own goal text still voids the stamp.
+func TestFrontierTypeModel_CommittedSubtreeChangesLeaveAchievementAlone(t *testing.T) {
 	_, conn := connForTest(t)
 	plan := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "reviewed plan"))
 	goalID := plan.Goals[0].ID
 
 	frontier, _ := frontierOf(t, conn, plan.ID)
 	require.Equal(t, FrontierReviewable, frontier, "precondition: the plan starts reviewable")
-	require.False(t, goalByID(t, conn, plan.ID, goalID).IsStale)
 
 	child := mkTask(t, conn, "committed child", plan.ID)
-	frontier, reasons := frontierOf(t, conn, child.ID)
-	assert.Equal(t, FrontierReady, frontier, "subtree staleness reopens verification without revoking approval")
-	assert.Empty(t, reasons, "the changed path remains executable")
-
 	nested := mkPlan(t, conn, "committed nested plan", "nested body")
 	link(t, conn, nested.ID, child.ID, EdgeTypeChildOf)
 	setStatus(t, conn, nested.ID, StatusDone)
 	setStatus(t, conn, child.ID, StatusDone)
 
-	frontier, reasons = frontierOf(t, conn, plan.ID)
-	assert.Equal(t, FrontierBlocked, frontier, "closed new work still needs fresh verification")
-	assert.Equal(t, []FrontierReason{{Type: FrontierReasonGoalUnapproved, ThingID: goalID}}, reasons)
-	staleGoal := goalByID(t, conn, plan.ID, goalID)
-	assert.True(t, staleGoal.IsStale)
-	assert.False(t, staleGoal.IsContentStale, "committed-work staleness doesn't mean the target text moved")
+	frontier, reasons := frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierReviewable, frontier, "attaching and closing committed work leaves the achievement standing")
+	assert.Empty(t, reasons)
+	assert.Equal(t, "achieved", goalByID(t, conn, plan.ID, goalID).State)
 
-	plan = stampFirstGoalAchieved(t, conn, plan)
-	frontier, _ = frontierOf(t, conn, plan.ID)
-	require.Equal(t, FrontierReviewable, frontier, "re-achievement binds the changed subtree")
-	require.False(t, goalByID(t, conn, plan.ID, goalID).IsStale)
-
-	setStatus(t, conn, nested.ID, StatusOpen)
-	setStatus(t, conn, nested.ID, StatusDone)
-
-	frontier, reasons = frontierOf(t, conn, plan.ID)
-	assert.Equal(t, FrontierBlocked, frontier, "reclose doesn't revive the pre-reopen achievement")
-	assert.Equal(t, []FrontierReason{{Type: FrontierReasonGoalUnapproved, ThingID: goalID}}, reasons)
-	staleGoal = goalByID(t, conn, plan.ID, goalID)
-	assert.True(t, staleGoal.IsStale)
-	assert.False(t, staleGoal.IsContentStale)
-
-	plan = stampFirstGoalAchieved(t, conn, plan)
-	frontier, _ = frontierOf(t, conn, plan.ID)
-	require.Equal(t, FrontierReviewable, frontier, "a second re-achievement restores reviewable")
-
-	observation := mkObservation(t, conn, "review note")
-	link(t, conn, observation.ID, plan.ID, EdgeTypeChildOf)
-
-	frontier, reasons = frontierOf(t, conn, plan.ID)
-	assert.Equal(t, FrontierReviewable, frontier, "an observation changes neither reviewability nor achievement freshness")
-	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: observation.ID}}, reasons,
-		"it joins the review agenda, which is not a staleness or blocking signal")
-	assert.False(t, goalByID(t, conn, plan.ID, goalID).IsStale)
-}
-
-// TestFrontierTypeModel_UnlinkAndResurrectionReopenAchievement exercises both
-// liveness transitions through the edge mutation API. Removing a committed plan
-// changes what the achievement covers, and restoring the same edge is another
-// change -- neither transition can reuse the stamp from before it happened.
-func TestFrontierTypeModel_UnlinkAndResurrectionReopenAchievement(t *testing.T) {
-	_, conn := connForTest(t)
-	plan := mkReady(t, conn, "reviewed plan")
-	child := mkPlan(t, conn, "committed child", "child body")
-	link(t, conn, child.ID, plan.ID, EdgeTypeChildOf)
-	setStatus(t, conn, child.ID, StatusDone)
-	plan = stampFirstGoalAchieved(t, conn, plan)
-	goalID := plan.Goals[0].ID
-	require.Equal(t, FrontierReviewable, plan.Frontier, "precondition: the linked subtree is achieved")
-
-	_, err := DeleteEdge(conn, child.ID, plan.ID, DeleteEdgeParams{Type: EdgeTypeChildOf})
+	_, _, err := UpdateThing(conn, nested.ID, UpdateParams{Goals: &[]GoalDeclaration{{
+		Outcome: "additional nested outcome", Verification: "additional nested check",
+	}}})
 	require.NoError(t, err)
-	plan, err = GetThing(conn, plan.ID)
-	require.NoError(t, err)
-	assert.Equal(t, FrontierBlocked, plan.Frontier, "unlink reopens verification")
-	require.Len(t, plan.Goals, 1)
-	assert.True(t, plan.Goals[0].IsStale)
-	assert.Equal(t, []FrontierReason{{Type: FrontierReasonGoalUnapproved, ThingID: goalID}}, plan.FrontierReasons)
+	assert.Equal(t, "achieved", goalByID(t, conn, plan.ID, goalID).State,
+		"a nested plan's goal authorship is not the ancestor's business")
 
-	plan = stampFirstGoalAchieved(t, conn, plan)
-	require.Equal(t, FrontierReviewable, plan.Frontier, "re-achievement binds the detached subtree")
+	_, err = DeleteEdge(conn, child.ID, plan.ID, DeleteEdgeParams{Type: EdgeTypeChildOf})
+	require.NoError(t, err)
+	assert.Equal(t, "achieved", goalByID(t, conn, plan.ID, goalID).State, "unlink leaves the achievement standing")
 
 	_, err = CreateEdge(conn, child.ID, plan.ID, CreateEdgeParams{Type: EdgeTypeChildOf})
 	require.NoError(t, err)
-	plan, err = GetThing(conn, plan.ID)
+	assert.Equal(t, "achieved", goalByID(t, conn, plan.ID, goalID).State, "relink leaves the achievement standing")
+
+	// Content staleness is the half that stays: editing the goal's own text
+	// voids the stamp and drops the plan back out of reviewable.
+	_, _, err = UpdateThing(conn, plan.ID, UpdateParams{Goals: &[]GoalDeclaration{{
+		ID: new(goalID), Outcome: "a different outcome",
+	}}})
 	require.NoError(t, err)
-	assert.Equal(t, FrontierBlocked, plan.Frontier, "edge resurrection reopens verification")
-	require.Len(t, plan.Goals, 1)
-	assert.True(t, plan.Goals[0].IsStale)
-	assert.Equal(t, []FrontierReason{{Type: FrontierReasonGoalUnapproved, ThingID: goalID}}, plan.FrontierReasons)
-}
-
-// TestFrontierTypeModel_CommittedSubtreeChangesKeepApprovalFresh pins the
-// achieve-only boundary. Approved goals authorize execution, so adding or
-// completing their committed work must not stale them and gate the remaining
-// subtree.
-func TestFrontierTypeModel_CommittedSubtreeChangesKeepApprovalFresh(t *testing.T) {
-	_, conn := connForTest(t)
-	plan := mkReady(t, conn, "approved plan")
-	goalID := plan.Goals[0].ID
-
-	child := mkTask(t, conn, "approved work", plan.ID)
-	assert.False(t, goalByID(t, conn, plan.ID, goalID).IsStale, "adding approved work doesn't stale approval")
-	assert.Contains(t, readyIDs(t, conn, plan.ID), child.ID, "the approved plan still hands out its task")
-
-	setStatus(t, conn, child.ID, StatusDone)
-	frontier, reasons := frontierOf(t, conn, plan.ID)
-	assert.Equal(t, FrontierReady, frontier, "completed work leaves the approved plan ready for verification")
-	assert.Empty(t, reasons)
-	assert.False(t, goalByID(t, conn, plan.ID, goalID).IsStale, "completing approved work doesn't stale approval")
+	assert.Equal(t, "declared", goalByID(t, conn, plan.ID, goalID).State,
+		"an edited goal voids what was verified")
+	frontier, reasons = frontierOf(t, conn, plan.ID)
+	assert.Equal(t, FrontierBlocked, frontier)
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonGoalUnapproved, ThingID: goalID}}, reasons)
 }
 
 // TestFrontierTypeModel_TaskIsNeverReviewable: reviewable is the plan rollup.
