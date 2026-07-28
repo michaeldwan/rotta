@@ -675,7 +675,8 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		args = append(args, cArgs...)
 	}
 	if p.Unparented {
-		q.WriteString(" AND " + noLiveParentSQL("things_live"))
+		q.WriteString(" AND ")
+		q.WriteString(noLiveParentSQL("things_live"))
 	}
 	if p.Priority != nil {
 		if pred, prArgs := p.Priority.predicate("things_live.priority"); pred != "" {

@@ -2,13 +2,10 @@
 go = "1.26"
 node = "24"
 pnpm = "11.17.0"
-# Analyzers the lint gate runs. Exact versions (never latest) so the gate is
-# deterministic across machines and CI. modernize is an x-tools *internal*
-# command living in the gopls submodule, which is versioned independently from
-# the golang.org/x/tools v0.37.0 in go.mod — 0.22.0 is the gopls version, not
-# the x-tools one. Pinning it insulates the gate against the internal path
-# moving between gopls releases.
-"go:golang.org/x/tools/gopls/internal/analysis/modernize/cmd/modernize" = "0.22.0"
+# Analyzers the lint gate runs beyond the toolchain's own, at exact versions
+# (never latest) so the gate is reproducible in CI. gopls is here for its
+# `check` subcommand, not the language server.
+"go:golang.org/x/tools/gopls" = "0.23.0"
 "go:honnef.co/go/tools/cmd/staticcheck" = "0.7.0"
 
 [settings]
@@ -158,17 +155,27 @@ run = "go test ./..."
 [tasks.lint]
 description = "Run linters (stage embeds first, so the embedding pkgs compile)"
 depends = ["web-build", "embed-assets"]
-# modernize and staticcheck (pinned as [tools] go: deps) gate the tree on top of
-# go vet; both exit non-zero on any finding, which fails the task.
-#
-# The writestring analyzer is NOT gated here: `gopls check` accepts file paths
-# only (it errors on ./...), so that class can't be run over the whole tree. Its
-# sites were fixed once and are left to the editor going forward.
+# gopls check wants file paths (`./...` is an error), exits 0 even when it finds
+# something, and hides the modernizers below its default severity. Hence: the
+# gate is its output, not its status; -severity=hint; and one pipeline, so
+# pipefail still catches a git ls-files failure that would otherwise pass silent.
+# The file list is every Go file the editor would see: tracked plus new, minus
+# gitignored, minus what --cached still lists after an unstaged `rm`.
 run = """
 set -euo pipefail
 go vet ./...
-modernize ./...
+go fix -diff ./...
 staticcheck ./...
+findings="$(
+  git ls-files -z --cached --others --exclude-standard '*.go' | while IFS= read -r -d '' file; do
+    [ -e "$file" ] || continue
+    printf '%s\\0' "$file"
+  done | xargs -0 gopls check -severity=hint
+)"
+if [ -n "$findings" ]; then
+  printf 'gopls check found issues:\n%s\n' "$findings" >&2
+  exit 1
+fi
 # Keep the release-tag build compiling so it can't rot unnoticed — it's
 # never exercised by the untagged `go build`/`go test` the rest of lint runs.
 go build -tags release -o /dev/null ./cmd/things
@@ -179,11 +186,14 @@ description = "Format code"
 run = "gofmt -w ."
 
 [tasks.fmt-check]
-description = "Check tracked Go files with gofmt without writing changes"
+description = "Check Go files with gofmt without writing changes"
+# The file list is every Go file the editor would see: tracked plus new, minus
+# gitignored, minus what --cached still lists after an unstaged `rm`.
 run = """
 set -euo pipefail
 unformatted="$(
-  git ls-files '*.go' | while IFS= read -r file; do
+  git ls-files --cached --others --exclude-standard '*.go' | while IFS= read -r file; do
+    [ -e "$file" ] || continue
     gofmt -l "$file"
   done
 )"
