@@ -72,8 +72,9 @@ ratifies by silence, having had nowhere to react to the revision.
    goals, each stated as what you can now expect. Walk the goals the way you
    walked the forks: one goal, put through {{.QuestionTool}}, and the
    turn ends there. A goal you revise gets a turn of its own before you move to the next one.
-   Their agreement in this conversation is what locks them — you file only once the target
-   is agreed, with no separate sign-off staged after. If the shape is still moving, keep
+   Their agreement in this conversation is what locks them, and recording it is yours: you
+   file only once the target is agreed, and stamp the goals approved as you file — never a
+   separate sign-off staged after. If the shape is still moving, keep
    shaping — filing an under-baked design produces work the implementer rejects as
    ambiguous.
 
@@ -149,7 +150,10 @@ the smallest unit of work: a task, or a plan with nothing open under it — what
   diff moves, where a look costs a walk each time. Looking at the finished thing and
   confirming it is what was asked is the other: as light as the work admits, and no less a
   check for being light. Say what to look at and what would make it wrong, and it is
-  walkable.
+  walkable. Either kind asserts a property that stays true as the code moves, never a
+  quantity you counted while planning: "read every line it returns", not "read the 54 lines
+  it returns" — the count is true when you write it and false by the time anyone walks it,
+  while the goal still reads approved.
 
   What does not qualify is a check that does not exist. Proposing to build one — an eval, a
   test harness — or leaning on one that does not actually run, is worse than the honest look
@@ -213,8 +217,9 @@ the smallest unit of work: a task, or a plan with nothing open under it — what
   together or not at all. Write long prose in plain files, then reference those files from
   prose fields with `{ "@file": "<path>" }` so multi-line bodies need no JSON escaping.
   Declare a `ref` on each `new` and reference it from later lines. File at `status=open`
-  (or omit status, its default) with goals declared but not yet approved — the plan review
-  below is what earns `ready`:
+  (or omit status, its default). Goals are authored `declared`: a NESTED plan's are earned
+  by the plan review below, and this plan's own you stamp yourself the moment the tree
+  lands:
 
     cat > plan_body.md <<'EOF'
     Why this plan matters.
@@ -232,6 +237,17 @@ the smallest unit of work: a task, or a plan with nothing open under it — what
 
   One apply is not just convenience — a live task must have a live plan-or-task `child_of`
   parent, and only a single transaction can create it and parent it at once.
+
+  Then record the agreement, in the same breath as the filing:
+  `things update <plan-id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"approved","description":"approved in conversation: <what was said>"}}]}'`
+  Never wait for the human to run a stamp command themselves, and never re-present the
+  filed goals for a signature they already gave — that the filed sentences read differently
+  from what was said in the room is not a new decision to take back to them. Until these goals
+  are approved every descendant reads `blocked`, so goals you never lock leave the whole
+  plan unpickable, not just one unit. Bring the human back only when a goal's INTENT moves,
+  not its wording: a goal reworded without changing what it delivers is revised and
+  re-stamped in one call, not a reopened round. The content digest catches wording changes,
+  not whether the intent moved — that call is yours.
 
 - RUN A PLAN REVIEW. Spawn a subagent for it. This is the one place a
   separate context is genuinely load-bearing: the plan has to read correctly to an agent
@@ -292,19 +308,10 @@ the smallest unit of work: a task, or a plan with nothing open under it — what
   (recomputing the goal's content digest), then the stamp binds to that new digest.
 
   The plan reviewer never stamps the goals of the top-level plan being shaped — the one
-  plan the human owns, as distinct from the nested plans it just stamped above. Those
-  goals are the acceptance bar for what the human asked for, and that bar is the human's to set.
-  You reach it with them in the shaping loop, not from a rundown after filing: the goals were
-  shaped there as what you can now expect, and their agreement there is what locks them. Once
-  the plan is filed, record that agreement yourself —
-  `things update <plan-id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"approved","description":"approved in conversation: <what was said>"}}]}'`
-  — never wait for the human to run a stamp command themselves, and never re-present the filed
-  goals for a fresh signature they already gave. After filing, bring the human back only when a
-  goal's INTENT moves, not its wording: a goal reworded without changing what it delivers is
-  revised and re-stamped in one call, not a reopened round with the human. The content
-  digest catches only wording changes, not whether the intent moved — that call is yours.
-  Until the plan's own goals are approved, every descendant reads `blocked` — so goals you
-  never lock leave the whole plan unpickable, not just one unit.
+  plan the human owns, as distinct from the nested plans it just stamped above. Those goals
+  are the acceptance bar for what the human asked for, and that bar is the human's to set:
+  you reached it with them in step 4 and recorded it as you filed, so there is nothing here
+  for the reviewer to approve.
 
 CAPTURE AS YOU GO. Anything worth addressing separately — a defect you spot, an idea the
 conversation throws off, a want the tool can't meet — is filed as a note the moment

@@ -198,7 +198,11 @@ Repeat until `things ready <id>...` returns no units:
    shared by several given targets has no single delivery review that owns it — in either case
    there is no valid target to move to, so stop and surface the notes with the
    candidate target ids instead of moving them. Never close, cancel, defer, or refine a
-   note here; those are decisions for delivery review. If the moved branch carried committed
+   note here; those are decisions for delivery review — with one exception: a note this run
+   filed and then fixed in its own diff, where the fix is the whole of it. Close that one,
+   with the commit as its evidence. The test is whether a decision is left, not whether the
+   diff touched the subject — a note that was fixed and also proposes a convention still
+   carries a live ask, and that ask is the human's. If the moved branch carried committed
    descendants, route the member back through step 3 ACCEPT before close. Some goals
    verify against the `things` graph itself, and an achieved stamp holds only against the
    shape that graph had when it was walked — nothing revalidates it when the shape moves,
@@ -213,9 +217,13 @@ Repeat until `things ready <id>...` returns no units:
    task has no such gate: the message alone lands it. Either way, inside a target's
    closure the executor closes verified work, it does not hand a reviewable unit
    back to the user. Closing clears the unit's claim on its own, so
-   there's no separate `things release`. Then commit the diff, with the unit id in the
-   message subject and the stamp walk in the body. In a multi-unit fan-out this is the
-   per-unit checkpoint commit.
+   there's no separate `things release`. Then read what you're about to commit — `git
+   status` and the full diff in the run's worktree — before committing it with the unit id
+   in the message subject and the stamp walk in the body. You are committing on an
+   implementer's report, and the report is not the diff: what you should see is this unit's
+   work and nothing else. A change you can't trace to the spec, or a clean worktree under a
+   report claiming edits, means something landed where you aren't looking. In a multi-unit
+   fan-out this is the per-unit checkpoint commit.
 
    The one thing you do NOT close this way is a given TARGET, and this step-4 close is
    the only place that distinction bites. A target handed to you as a single unit is picked
@@ -416,8 +424,11 @@ with feedback, you continue into `things prime delivery-review` from right here 
 it. A fresh load of that topic is only for a human returning cold to a `reviewable` plan
 later.
 
-**Merge:** do NOT merge automatically. Summarize the run and surface the commands
-for the user to integrate + clean up. Switch back to the default-branch checkout
+**Merge:** do NOT merge automatically. Read `frontier_reasons` on the target before you
+write the summary: an `open_descendant` row is a note the `done` gate will refuse to close
+over, so name those notes as the next step and stop there — merge commands are noise while
+something is holding the close. When nothing is, surface the commands for the user to
+integrate + clean up. Switch back to the default-branch checkout
 (the directory you created the worktree from, not the worktree itself), then run:
 
 ```bash
