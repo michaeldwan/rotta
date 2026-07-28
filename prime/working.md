@@ -40,8 +40,8 @@ name what's load-bearing, skip the scorekeeping. A reader landing cold should gr
 one pass.
 
 CAPTURE AS YOU GO. When you hit friction, a win, or a missing capability, capture it the
-same turn — don't batch, don't defer. An artifact-noticing ("this output is wrong") is an
-observation: file it and link it under the plan (`child_of`), where it waits out of
+same turn — don't batch, don't defer. An artifact-noticing ("this output is wrong") is a
+note: file it and link it under the plan (`child_of`), where it waits out of
 `ready` for review — not in the global inbox. A process-noticing ("I burned four turns
 before realizing X") is a `things comment` on the relevant thing. Zero-cost capture is the
 point; under-capture is the failure mode.

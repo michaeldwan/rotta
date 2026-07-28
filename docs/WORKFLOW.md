@@ -22,7 +22,7 @@ You work through agents now. The work you want done — "fix the opencode plugin
 
 Every record is one of three **types**, written on the row:
 
-- **An observation** — a noticing, captured by you or an agent: a bug, an idea, a friction, a hot take. Observations wait to be read, folded into plans, or closed.
+- **A note** — a noticing, captured by you or an agent: a bug, an idea, a friction, a hot take. Notes wait to be read, folded into plans, or closed.
 - **A task** — work to do inside a plan. A task's spec is its title, body, and inherited context, and it closes on the executor's own judgment that the work is complete. A task is a step, and a step is not graded on its own; what is graded is whether the plan holding it achieved its ask. The shape test for the line: *could this have been asked for on its own — can you say what someone would have asked for, and how you'd know they got it?* "Update the imports" — no: a task. "Add the CSV export" — yes, someone could have asked for that alone: a nested plan, carrying that ask as its goals. Nothing requires a task to be covered by a goal. Tasks may nest under tasks; either way the chain roots in a plan, and the plan's goals are what get verified.
 - **A plan** — work with goals. Declaring goals is planning starting, and a plan is ready to execute once you've approved its goals, by which point planning has made it whole: context complete, the decomposition into tasks written, the whole thing validated by review agents. Everything but kicking it off.
 
@@ -30,20 +30,20 @@ Every record is one of three **types**, written on the row:
 
 | type | goals | in `ready` | closes |
 |---|---|---|---|
-| observation | never | never | `done` (addressed) or `canceled` (dismissed), with a message |
+| note | never | never | `done` (addressed) or `canceled` (dismissed), with a message |
 | task | never | when unblocked, under an open plan (or another task) | `done` with the executor's message |
-| plan | required to close | when goals approved, unblocked, and no direct task/plan child or first task/plan behind observations is open | `done` when every goal is achieved and no child of any type is open |
+| plan | required to close | when goals approved, unblocked, and no direct task/plan child or first task/plan behind notes is open | `done` when every goal is achieved and no child of any type is open |
 
 **Tasks are work to do; plans are outcomes to check.** Completing a plan's tasks is what makes its outcomes possible — verification is what confirms they're real.
 
-**Type is authored, and changes only when you change it.** Capture creates observations; decomposition creates tasks. Promoting an observation to a plan means declaring its goals and writing the type in the same edit — the tool never retypes a row on its own. It enforces two invariants and nothing else: goals live only on plans, and a task's parent is a plan or a task. A plan with no goals yet is legal — that's the mid-shaping state — and it stays out of `ready`, blocked on `no_goals`, until its goals land. And planning, when it absorbs an observation, converts it into the work it calls for — a plan of its own, or a task inside the plan being shaped — so the observation's context travels with the work. When several observations converge on one plan, the richest grows into the plan and the rest are absorbed: converted to its tasks where they map to steps, closed with a pointer where they don't.
+**Type is authored, and changes only when you change it.** Capture creates notes; decomposition creates tasks. Promoting a note to a plan means declaring its goals and writing the type in the same edit — the tool never retypes a row on its own. It enforces two invariants and nothing else: goals live only on plans, and a task's parent is a plan or a task. A plan with no goals yet is legal — that's the mid-shaping state — and it stays out of `ready`, blocked on `no_goals`, until its goals land. And planning, when it absorbs a note, converts it into the work it calls for — a plan of its own, or a task inside the plan being shaped — so the note's context travels with the work. When several notes converge on one plan, the richest grows into the plan and the rest are absorbed: converted to its tasks where they map to steps, closed with a pointer where they don't.
 
 ```mermaid
 flowchart LR
-    cap(["capture"]) --> obs["observation"]
+    cap(["capture"]) --> note["note"]
     dec(["decomposition"]) --> task["task"]
-    obs -->|"promoted by planning"| plan["plan"]
-    obs -->|"folded in by planning"| task
+    note -->|"promoted by planning"| plan["plan"]
+    note -->|"folded in by planning"| task
     task -->|"promoted by planning"| plan
 
     classDef entry fill:#00000008,stroke:#999,stroke-dasharray:3
@@ -95,22 +95,22 @@ flowchart LR
 
 ### Capture
 
-Anything on anyone's mind — yours or an agent's — enters as an observation. An observation lands under the plan it emerged from; the inbox is where the rest wait — the observations not colocated with active work. An observation under a plan came out of that plan's work, so you can always tell what this plan surfaced from what was already lying around.
+Anything on anyone's mind — yours or an agent's — enters as a note. A note lands under the plan it emerged from; the inbox is where the rest wait — the notes not colocated with active work. A note under a plan came out of that plan's work, so you can always tell what this plan surfaced from what was already lying around.
 
-There's no scheduled triage. Observations get read when planning touches related work: agents search for observations about the same underlying problem and fold what they find into the understanding. The point is depth, not scope. This is not "you asked for style changes on the pricing page, and there's a captured idea about a free plan, so I'll build that too." It's that the backlog holds observations about the problem you're describing that you didn't know existed — the same failure filed twice under different words, a pattern across sessions, the underlying need behind three surface complaints. You should be able to describe something and have the agents reach a *deeper* understanding than you started with, because they read the observations you hadn't. Work isn't "fixing tickets" — it's finding the patterns and the underlying need among the observations, and purging them once a completed plan resolves them.
+There's no scheduled triage. Notes get read when planning touches related work: agents search for notes about the same underlying problem and fold what they find into the understanding. The point is depth, not scope. This is not "you asked for style changes on the pricing page, and there's a captured idea about a free plan, so I'll build that too." It's that the backlog holds notes about the problem you're describing that you didn't know existed — the same failure filed twice under different words, a pattern across sessions, the underlying need behind three surface complaints. You should be able to describe something and have the agents reach a *deeper* understanding than you started with, because they read the notes you hadn't. Work isn't "fixing tickets" — it's finding the patterns and the underlying need among the notes, and purging them once a completed plan resolves them.
 
 ### Plan
 
 Planning turns your intent into a plan, and it moves through stages — each one taking the work from fuzzier to clearer. The stages scale with the stakes: for a small fix the goal may be two lines, your approval a single word, and the review quick — but every stage still happens.
 
-1. **You start it** — a prompt describing what you want, or pointing at an observation to flesh out.
+1. **You start it** — a prompt describing what you want, or pointing at a note to flesh out.
 2. **Intent gets extracted.** However many turns it takes, the conversation moves from exploration and vibes to concrete: expectations, design, approach, implementation.
 3. **Goals get dialed in.** You and the agent go back and forth until the goals state the ask you actually mean, and you approve them. This stage exists because you can't build the right thing without saying what it is, and can't be done without saying what done means — once the expected outcome is declared and its verification accepted, the review at the end can't surprise you. That's not the approval doing the work; it's the result of taking the time to define the work before approving it.
 4. **Cold review.** Agents *without the conversation context* attack the plan: hunting defects and ambiguities, proposing how *they* would achieve the goals step by step. What they're looking for: could a stranger ship this from the plan and the repo alone; are the outcome-steering decisions actually made; does each verification, taken literally, establish its outcome; what's ambiguous, likely to shift as the work runs, or silently assumed. This review is core, not optional — it's what proves the thinking landed in the plan rather than staying in the chat. The detailed checklist lives in the agents' instructions, not in this doc.
 5. **The plan hardens.** The coordinating agent folds reviewer findings back in — multiple iterations are fine. You're still present, so anything that needs clarification or changes what you approved gets re-confirmed now, while the plan is cheap to change.
 6. **Ready.** Goals approved — the plan is recorded and execution-ready, waiting for you to kick it off when you want. What's fixed from here is the goals: they're what you approved and what you expect, and they don't change while you're away. The plan's contents — tasks, ordering, context — can and will keep moving.
 
-The bar for the finished plan: *could a cold agent — no visibility into this conversation or the sessions that filed the original observations — ship it from the plan and the repo alone, and achieve every goal, each verification walked against what shipped?*
+The bar for the finished plan: *could a cold agent — no visibility into this conversation or the sessions that filed the original notes — ship it from the plan and the repo alone, and achieve every goal, each verification walked against what shipped?*
 
 **The plan makes the decisions.** Everything that steers the outcome is decided during planning: approach, design, sequencing, algorithms, style, which way to go at every fork you'd care about. What's left to implementors is what doesn't steer the outcome — function names, file layout, the mechanical details. Two failure modes: a plan so vague it leaves outcome-steering decisions to implementors, and a plan so detailed it encodes things the work itself will change — task two citing line numbers that task one's work will move — so it invalidates itself as it runs.
 
@@ -120,7 +120,7 @@ The bar for the finished plan: *could a cold agent — no visibility into this c
 
 Autonomous, inside the approved plan. The tasks were written during planning; the system claims and runs them. Rerouting is a response to new information: when execution genuinely learns something — a task turns out unnecessary, a new step becomes needed, two streams can run in parallel, a spike resolves which path is right — the system adapts the tasks and keeps going. A well-planned piece of work may execute exactly as written; that's success, not rigidity.
 
-The scope rule sorts every discovery: what stands in the way of the plan's goals becomes a task — it gets done this iteration. Everything else is captured as an observation under the plan — in the moment, in context, not saved up for a handoff — where it waits, out of `ready`, for review. Nothing in this stage requests your attention: if execution blocks on a question only you can answer, that's a planning defect, and it comes back to you as one. Coming back is the correct move, not a failure to hide — the defect is in the plan, never in the asking.
+The scope rule sorts every discovery: what stands in the way of the plan's goals becomes a task — it gets done this iteration. Everything else is captured as a note under the plan — in the moment, in context, not saved up for a handoff — where it waits, out of `ready`, for review. Nothing in this stage requests your attention: if execution blocks on a question only you can answer, that's a planning defect, and it comes back to you as one. Coming back is the correct move, not a failure to hide — the defect is in the plan, never in the asking.
 
 An executor that comes to believe a goal is wrong doesn't edit the goal — and doesn't silently obey it into wasted work, either. Execution returns to you early and explains why the goal can't be reached as written, rather than presenting finished work.
 
@@ -137,10 +137,10 @@ Now you're looking at the finished thing: runnable, demoable, inspectable, with 
 
 How much ceremony review gets is up to you, and it varies by project: run it locally, cut a beta build, deploy to staging, publish a draft and circulate it, open a pull request and let reviewers in.
 
-Review's agenda is your feedback plus the observations that accumulated under the plan during execution. Open observation-only branches don't delay review -- they're part of what it looks at. An observation can't hide unfinished task/plan descendants. Every item lands one of four ways:
+Review's agenda is your feedback plus the notes that accumulated under the plan during execution. Open note-only branches don't delay review -- they're part of what it looks at. A note can't hide unfinished task/plan descendants. Every item lands one of four ways:
 
 - **Fixed on the spot** — something real, small, and mechanical, touching no goal: an unset env var, a typo'd flag. Fixed in the conversation, noted, nothing more spun up.
-- **Refine** — the plan's value isn't delivered without it. It goes back through planning — sometimes one sentence of clarification, sometimes real work of extracting what you actually meant — lands as tasks or nested plans, and the next iteration executes it. An observation folded in is converted into that work, context and all.
+- **Refine** — the plan's value isn't delivered without it. It goes back through planning — sometimes one sentence of clarification, sometimes real work of extracting what you actually meant — lands as tasks or nested plans, and the next iteration executes it. A note folded in is converted into that work, context and all.
 - **Defer** — real, but separate value. Moved to the inbox, linked back to this plan; doesn't block calling the plan good.
 - **Dismissed** — nothing was actually wrong: a misunderstanding, user error, or not worth acting on. Closed with a line, or nothing filed at all.
 
@@ -158,16 +158,16 @@ Landing is short because the work already did it: discoveries were captured the 
 
 ## The workflow, start to finish
 
-1. Something occurs to you — or to an agent mid-task. It's **captured** as an **observation**, under the plan it emerged from or in the inbox, and everyone keeps working.
-2. You decide something's worth doing. **Planning** starts: intent extracted, related observations folded in, **goals** dialed in until you **approve** them.
+1. Something occurs to you — or to an agent mid-task. It's **captured** as a **note**, under the plan it emerged from or in the inbox, and everyone keeps working.
+2. You decide something's worth doing. **Planning** starts: intent extracted, related notes folded in, **goals** dialed in until you **approve** them.
 3. **Cold review** hardens the plan — context-free agents hunt defects until it's **ready**: goals approved, execution-ready, waiting on you.
-4. You kick it off. **Execution** runs the tasks autonomously — in-path discoveries become tasks, everything else lands as observations under the plan — and ends when **verification** passes: every goal's outcome confirmed against what actually shipped.
-5. **Review**: now the built thing is in front of you, and you judge it against what you meant, with the plan's accumulated observations on the table. Every item is fixed on the spot, **refined** into the next **iteration**, **deferred** to the inbox, or **dismissed**.
+4. You kick it off. **Execution** runs the tasks autonomously — in-path discoveries become tasks, everything else lands as notes under the plan — and ends when **verification** passes: every goal's outcome confirmed against what actually shipped.
+5. **Review**: now the built thing is in front of you, and you judge it against what you meant, with the plan's accumulated notes on the table. Every item is fixed on the spot, **refined** into the next **iteration**, **deferred** to the inbox, or **dismissed**.
 6. Iterations repeat until you call it **good**.
-7. **Land**: you put the work across the project's completion point; the plan closes — the tool won't close it over an unprocessed observation.
+7. **Land**: you put the work across the project's completion point; the plan closes — the tool won't close it over an unprocessed note.
 
 ## A notebook, not a roadmap
 
-The database is a working notebook, not an archive: losing it should be an annoyance, not a catastrophe. Durable truth lives in the repo — code, docs, git history. Observations exist to be found when related work is read, folded into plans, and purged once a completed plan resolves them. Nothing should linger that you or the agents feel obligated to keep tending; the notebook is only as good as it is current.
+The database is a working notebook, not an archive: losing it should be an annoyance, not a catastrophe. Durable truth lives in the repo — code, docs, git history. Notes exist to be found when related work is read, folded into plans, and purged once a completed plan resolves them. Nothing should linger that you or the agents feel obligated to keep tending; the notebook is only as good as it is current.
 
 The line that keeps it honest: **nothing in `things` is the only home of anything the project would die without.** Value drains out into the durable record continuously — a decision is enforced while its work is in flight, then embodied in the artifact or promoted to a doc. If something precious has sat in `things` for months, that's a promotion that didn't happen — fix the promotion, don't turn the task store into a vault.

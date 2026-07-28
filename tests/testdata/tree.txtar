@@ -28,7 +28,7 @@ stdout '"title":"a".*"title":"b".*"title":"c".*"title":"c1"'
 
 # Default working view carries frontier on every node, descendants
 # included: the nested grandchild c1 shows its own frontier.
-stdout '"title":"c1","status":"open","frontier":"open","type":"observation"'
+stdout '"title":"c1","status":"open","frontier":"open","type":"note"'
 
 # Regression: --fields narrows per-node fields but must NOT flatten the tree.
 # A field list that omits the (former) "children" field still recurses.

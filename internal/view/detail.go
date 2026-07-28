@@ -46,13 +46,13 @@ type InheritedEntry struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	Body  string `json:"body"`
-	// Kind marks an entry's origin: unset for an inherited ancestor body,
-	// "comment" for a note attached via `things comment` to an ancestor. Lets a
-	// consumer tell guidance from decomposition context.
+	// Kind marks an entry's origin: unset for an inherited ancestor body and
+	// "comment" for a comment attached to an ancestor via `things comment`. It
+	// lets a consumer tell guidance from decomposition context.
 	Kind string `json:"kind,omitempty"`
-	// Provenance — populated only for comment entries (an ancestor's note),
-	// left empty for ancestor plan-body entries. CreatedAt is the comment row's
-	// timestamp; CreatedBy/Session come from its provenance columns.
+	// Provenance — populated only for comments and empty for inherited bodies.
+	// CreatedAt is the comment row's timestamp; CreatedBy/Session come from its
+	// provenance columns.
 	CreatedAt string `json:"created_at,omitempty"`
 	CreatedBy string `json:"created_by,omitempty"`
 	Session   string `json:"session,omitempty"`

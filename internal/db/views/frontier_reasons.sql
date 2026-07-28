@@ -29,7 +29,7 @@ UNION ALL
       UNION
       SELECT e.source_id
       FROM candidates c
-      CROSS JOIN things_live bridge ON bridge.id = c.id AND bridge.type = 'observation'
+      CROSS JOIN things_live bridge ON bridge.id = c.id AND bridge.type = 'note'
       CROSS JOIN edges_live e ON e.target_id = bridge.id AND e.type = 'child_of'
     )
     SELECT id FROM candidates
@@ -61,7 +61,7 @@ UNION ALL
 -- walk that gate makes: AnalyzeChildClosure (read as AllOpenDescendants in
 -- thing.go) crosses every live child_of edge with no type test, and so does the
 -- recursive step here. Every open descendant is named, whatever it hangs from —
--- an observation under a task that already closed, an open sub-plan several hops
+-- a note under a task that already closed, an open sub-plan several hops
 -- down. Any narrower walk loses rows the gate still refuses over, which is the
 -- exact failure this branch exists to prevent.
 --

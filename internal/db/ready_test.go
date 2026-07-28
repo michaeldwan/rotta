@@ -764,18 +764,18 @@ func TestReviewableRequiresEveryGoalAchieved(t *testing.T) {
 	assert.NotContains(t, readyIDs(t, conn), thing.ID, "reviewable work is not pickable")
 }
 
-// TestReadyOpenObservationDoesNotBlock covers the observation exception through
-// ListReady. The observation itself stays out of ready, while its approved plan
+// TestReadyOpenNoteDoesNotBlock covers the note exception through
+// ListReady. The note itself stays out of ready, while its approved plan
 // remains pickable.
-func TestReadyOpenObservationDoesNotBlock(t *testing.T) {
+func TestReadyOpenNoteDoesNotBlock(t *testing.T) {
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "parent")
-	observation, err := CreateThing(conn, CreateParams{Title: "raw evidence", Body: NewProseLiteral("x")})
+	note, err := CreateThing(conn, CreateParams{Title: "raw evidence", Body: NewProseLiteral("x")})
 	require.NoError(t, err)
-	link(t, conn, observation.ID, parent.ID, "child_of")
+	link(t, conn, note.ID, parent.ID, "child_of")
 
-	assert.Contains(t, readyIDs(t, conn), parent.ID, "an open observation doesn't block its parent")
-	assert.NotContains(t, readyIDs(t, conn), observation.ID, "an observation is never actionable")
+	assert.Contains(t, readyIDs(t, conn), parent.ID, "an open note doesn't block its parent")
+	assert.NotContains(t, readyIDs(t, conn), note.ID, "a note is never actionable")
 }
 
 // adjacent reports whether x and y sit next to each other in xs, in either

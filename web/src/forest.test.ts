@@ -19,7 +19,7 @@ function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
   return {
     body: "",
     status: "open",
-    type: "observation",
+    type: "note",
     priority: 0,
     created_at: "2026-06-19T00:00:00.000Z",
     updated_at: "2026-06-19T00:00:00.000Z",

@@ -166,6 +166,65 @@ func TestMigration048DropsSubtreeStalenessFromAPopulatedStore(t *testing.T) {
 		"the goal still reads achieved once the column and its rows are gone")
 }
 
+func TestMigration049RetypesStoredRowsAndPreservesNoteBridge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+
+	set, err := loadMigrationSet()
+	require.NoError(t, err)
+	var schema48 []migrationFileMeta
+	for _, migration := range set.files {
+		if migration.version <= 48 {
+			schema48 = append(schema48, migration)
+		}
+	}
+	require.Equal(t, 48, migrationSet{files: schema48}.targetVersion())
+
+	database, err := openWithMigrationSet(path, backupsDir(path), migrationSet{files: schema48})
+	require.NoError(t, err, "create schema version 48 database")
+	conn, err := database.Conn(t.Context())
+	require.NoError(t, err)
+
+	plan := mkReady(t, conn, "parent plan")
+	bridge := mkNote(t, conn, "bridge")
+	link(t, conn, bridge.ID, plan.ID, EdgeTypeChildOf)
+	task := mkTask(t, conn, "nested task", plan.ID)
+	require.NoError(t, Exec(conn, "UPDATE edges SET target_id = ? WHERE source_id = ?", bridge.ID, task.ID))
+	require.NoError(t, Exec(conn, "UPDATE things SET type = 'observation' WHERE id = ?", bridge.ID))
+
+	deleted := mkNote(t, conn, "deleted before rename")
+	require.NoError(t, Exec(conn,
+		"UPDATE things SET type = 'observation', deleted_at = 1001, deleted_by = 'tester' WHERE id = ?",
+		deleted.ID))
+
+	beforeCount := scanInt(t, conn, "SELECT count(*) FROM things")
+	beforeRetypedCount := scanInt(t, conn, "SELECT count(*) FROM things WHERE type = 'observation'")
+	require.Equal(t, int64(2), beforeRetypedCount, "fixture has live and deleted observations")
+	database.Put(conn)
+	require.NoError(t, database.Close())
+
+	database, err = Open(path)
+	require.NoError(t, err, "migrate populated schema 48 database to the current schema")
+	defer database.Close()
+	conn, err = database.Conn(t.Context())
+	require.NoError(t, err)
+	defer database.Put(conn)
+
+	assert.Equal(t, beforeCount, scanInt(t, conn, "SELECT count(*) FROM things"))
+	assert.Equal(t, int64(0), scanInt(t, conn, "SELECT count(*) FROM things WHERE type = 'observation'"))
+	assert.Equal(t, beforeRetypedCount, scanInt(t, conn, "SELECT count(*) FROM things WHERE type = 'note'"),
+		"migration retypes every observation, including deleted rows")
+	assert.Equal(t, int64(1), scanInt(t, conn,
+		"SELECT count(*) FROM things WHERE id = ? AND type = 'note' AND deleted_at = 1001", deleted.ID),
+		"deleted observation retypes without restoring it")
+
+	parent, err := GetThing(conn, plan.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FrontierBlocked, parent.Frontier)
+	assert.Contains(t, parent.FrontierReasons,
+		FrontierReason{Type: FrontierReasonOpenChild, ThingID: task.ID})
+	assert.Contains(t, readyIDs(t, conn), task.ID, "nested task is ready")
+}
+
 func TestExplicitMigrationsRejectNewerDB(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 

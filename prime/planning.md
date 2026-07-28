@@ -27,9 +27,9 @@ turn of its own: put it back to them, and the turn ends there. Settling a revisi
 bookkeeping to fold into the turn that advances to the next item — fold it in and the human
 ratifies by silence, having had nowhere to react to the revision.
 
-1. EXCAVATE AND CHALLENGE THE GOAL. Read the inbox before anything else — the observations
+1. EXCAVATE AND CHALLENGE THE GOAL. Read the inbox before anything else — the notes
    nobody has colocated with active work — and carry in what bears on what you're shaping:
-   `things list --filter '{"type":["observation"],"unparented":true}'`. Then take the stated
+   `things list --filter '{"type":["note"],"unparented":true}'`. Then take the stated
    ask and dig under it: what end state does it actually want to be true, and is the ask a
    solution the human reached for? Challenge the goal as hard as you need to, but you are
    proposing, not deciding — a reframed objective is one the human ratifies, never a swap
@@ -86,26 +86,26 @@ of its own. The proposal was never the thing to protect — protecting your own 
 inversion this loop exists to prevent: the model steering the human instead of the human
 shaping the target.
 
-REFINE AN OBSERVATION IN PLACE — the default. When the intent you're shaping already
+REFINE A NOTE IN PLACE — the default. When the intent you're shaping already
 exists as an open thing (a captured issue or idea) — one of the inbox rows step 1 had you
 read, or anything else already filed — grow that same row into the task or plan that
 addresses it: retype it, and if it becomes a plan, add goals to it (with `"type":"plan"` in
 the same payload, since live goals require it) and children under it via `child_of`. Do not
-spawn a sibling row for the fix and leave the observation behind — that split is one concern
+spawn a sibling row for the fix and leave the note behind — that split is one concern
 modeled as two rows threaded by an edge that buys nothing. The body carries the motivation,
-the goals carry the target when there are any, and the task or plan and the observation are
+the goals carry the target when there are any, and the task or plan and the note are
 the same row.
 
 Retyping the row isn't the whole job — rewrite its title and body to the shaped decision,
-so the row reads correctly standalone, title/body/goals in agreement. The observation
+so the row reads correctly standalone, title/body/goals in agreement. The note
 flagged a problem; bolting goals onto that stale framing files a plan whose title and body
 still describe the complaint, not the fix. Nothing load-bearing lives only in a comment:
 `things tree` and `things ready` don't return comments, so a decision or a scope correction
 parked there is invisible on the paths an agent surveys the plan through. Comments add
 context after filing; they never carry the decision.
 
-This holds wherever an observation is adopted as work, not just here at planning — file
-a separate row only when the work covers scope the observation didn't, and say what that
+This holds wherever a note is adopted as work, not just here at planning — file
+a separate row only when the work covers scope the note didn't, and say what that
 difference is.
 
 ONCE THE SHAPE HOLDS — file the plan. A plan is work with `type=plan` whose body inherits
@@ -251,8 +251,8 @@ to every child via `child_of`; the children are the executable leaves.
     planner notices.
   - EDGE WIRING vs BODY CLAIMS: every dependency the prose implies exists as a `blocks`
     edge; every "child" is `child_of`; no ID copied into prose where an edge belongs; no
-    separate fix-row shadowing an observation that should have been refined in place, and
-    any separate row that does stand apart states the scope the observation didn't cover.
+    separate fix-row shadowing a note that should have been refined in place, and
+    any separate row that does stand apart states the scope the note didn't cover.
   - WALKABLE GOALS: every goal's verification is something an agent can actually walk. Light
     is not the same as vague: looking at the finished thing and confirming it is what was
     asked is a check — say what to look at and what would make it wrong, and it is walkable.
@@ -268,8 +268,8 @@ to every child via `child_of`; the children are the executable leaves.
     since changed is a defect; verify the specifics rather than stripping them out.
   - SIBLING-FIELD CHECK: do each leaf's type and goals still agree with its title, body,
     and deliverables? Partial updates rot one field while leaving the others stale — re-read
-    them together and reconcile. Rewriting a refined observation's title and body to the
-    decision is the author's job (REFINE AN OBSERVATION IN PLACE, above); this check
+    them together and reconcile. Rewriting a refined note's title and body to the
+    decision is the author's job (REFINE A NOTE IN PLACE, above); this check
     confirms it held — it isn't where the rewrite first happens.
   - SETTLED-SURFACE CHECK: no user-visible choice (names, files, commands, vocabulary) left
     to the implementer.
@@ -305,10 +305,10 @@ to every child via `child_of`; the children are the executable leaves.
   whole plan unpickable, not just one leaf.
 
 CAPTURE AS YOU GO. Anything worth addressing separately — a defect you spot, an idea the
-conversation throws off, a want the tool can't meet — is filed as an observation the moment
+conversation throws off, a want the tool can't meet — is filed as a note the moment
 it surfaces, under the plan it emerged from when there is one, without derailing the work in
-flight. A goalless `things new` defaults to an observation; that one call is the whole cost,
-and the inbox is where an observation with no home waits for triage or the next planning
+flight. A goalless `things new` defaults to a note; that one call is the whole cost,
+and the inbox is where a note with no home waits for triage or the next planning
 session to fold it in.
 
 Confirm the tree reads the way you expect — `things ready <plan-id>` should hand back the

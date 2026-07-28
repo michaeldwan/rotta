@@ -1,4 +1,4 @@
-# `things comment` — one-call note capture, and comment inheritance down
+# `things comment` — one-call comment capture, and comment inheritance down
 # child_of into a descendant's inherited_context.
 
 env THINGS_ACTOR=tester
@@ -42,7 +42,7 @@ stdout '"thing_id":"'$A'"'
 
 # A comment must have a home: no id is rejected (a comment's scope is its
 # owning thing's, derived on read).
-! things comment --body '{"body":"a homeless note"}'
+! things comment --body '{"body":"a homeless comment"}'
 stderr 'expected "<id>'
 
 # A comment is complete on write: status/outcome/subtype/message are rejected

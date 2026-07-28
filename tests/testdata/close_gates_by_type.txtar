@@ -1,4 +1,4 @@
-# Close gates branch on type (things leaf 41barfcskyhdz81s): observation and
+# Close gates branch on type (things leaf 41barfcskyhdz81s): note and
 # task close done or canceled on a message alone; plan keeps the goal-and-
 # descendants gate. This walks the close column of that table row by row at the
 # CLI surface. Validation shapes (empty payloads, message casing) are Go tests
@@ -9,7 +9,7 @@ env THINGS_ACTOR=test-actor
 env AI_AGENT=
 env CLAUDECODE=
 
-# --- observation: done or canceled, message only, no goal requirement ---
+# --- note: done or canceled, message only, no goal requirement ---
 things-id OBSDONE new --body '{"title":"noticed and handled directly"}'
 things update $OBSDONE --body '{"status":"done"}' --message 'addressed directly, no plan needed'
 stdout '"status":"done"'
@@ -49,7 +49,7 @@ things-id GOALLESS new --body '{"title":"proto-plan, goals not dialed in yet","t
 stdout '"code":"unachieved_goals"'
 
 # --- plan: unchanged — achieved goals do not waive the all-descendants gate;
-# an open captured observation under the plan still blocks it ---
+# an open captured note under the plan still blocks it ---
 things-goal-id PLANG show $PLAN --fields goals
 things update $PLAN --body '{"goals":[{"id":"'$PLANG'","stamp":{"verdict":"achieved"}}]}'
 things-id CAPTURE new --body '{"title":"a noticing filed against this plan"}'
@@ -57,7 +57,7 @@ things link $CAPTURE $PLAN --body '{"type":"child_of"}'
 ! things update $PLAN --body '{"status":"done"}' --message 'landing it'
 stdout '"code":"open_descendants"'
 
-# Closing the captured observation frees the plan to close done.
+# Closing the captured note frees the plan to close done.
 things update $CAPTURE --body '{"status":"done"}' --message 'folded into the plan'
 things update $PLAN --body '{"status":"done"}' --message 'landed'
 stdout '"status":"done"'

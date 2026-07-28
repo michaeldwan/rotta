@@ -12,7 +12,7 @@ env CLAUDECODE=
 things-id OBS new --body '{"title":"the tree view drops grandchildren"}'
 
 # --- invariant 1: live goals require type "plan" ---
-# Landing goals on an observation is refused, naming the authored fix. The tool
+# Landing goals on a note is refused, naming the authored fix. The tool
 # never promotes the row on its own.
 ! things update $OBS --body '{"goals":[{"outcome":"absorbed","verification":"checked"}]}'
 stdout '"code":"goals_require_plan"'
@@ -26,14 +26,14 @@ stdout '"type":"plan"'
 
 # Demoting a plan whose goals are still live is the same final state reached
 # from the other side, so it is refused too.
-! things update $OBS --body '{"type":"observation"}'
+! things update $OBS --body '{"type":"note"}'
 stdout '"code":"goals_require_plan"'
 
 # Retype plus goal removal in ONE payload: neither half is legal alone, the
 # final state is, and it lands.
 things-goal-id OBSG show $OBS --fields goals
-things update $OBS --body '{"type":"observation","goals":[{"id":"'$OBSG'","remove":true}]}'
-stdout '"type":"observation"'
+things update $OBS --body '{"type":"note","goals":[{"id":"'$OBSG'","remove":true}]}'
+stdout '"type":"note"'
 
 # --- invariant 2: a live task needs a live plan-or-task parent ---
 # A root task is refused: nothing would verify it.
@@ -43,7 +43,7 @@ stdout 'give each one a live plan or task parent'
 
 # An apply `new` op carrying goals at a non-plan type is refused the same way a
 # singular `new` is — the gates are the same code, not a per-command check.
-! things apply --body '{"op":"new","title":"absorbed","type":"observation","goals":[{"outcome":"absorbed","verification":"checked"}]}'
+! things apply --body '{"op":"new","title":"absorbed","type":"note","goals":[{"outcome":"absorbed","verification":"checked"}]}'
 stderr '"code":"goals_require_plan"'
 
 # `new` plus `link` in one apply is the flow that works — the link needs the id
@@ -64,13 +64,13 @@ things link $NEST $STEP --body '{"type":"child_of"}'
 things update $NEST --body '{"type":"task"}'
 stdout '"type":"task"'
 
-# Retyping the middle task back to an observation would strand the nested task,
+# Retyping the middle task back to a note would strand the nested task,
 # and the error names it.
-! things update $STEP --body '{"type":"observation"}'
+! things update $STEP --body '{"type":"note"}'
 stdout '"code":"task_parent_required"'
 stdout '"id":"'$NEST'"'
 
-things update $NEST --body '{"type":"observation"}'
+things update $NEST --body '{"type":"note"}'
 
 # Unlinking the task's last qualifying parent would strand it.
 ! things unlink $STEP $PLAN --body '{"type":"child_of"}'
@@ -114,7 +114,7 @@ things list --filter '{"search":"unlinked"}'
 {"op":"new","ref":"$p","title":"a throwaway plan","type":"plan"}
 {"op":"new","ref":"$s","title":"a movable step","type":"task"}
 {"op":"link","source":"$s","target":"$p","type":"child_of"}
-{"op":"update","id":"$s","type":"observation"}
+{"op":"update","id":"$s","type":"note"}
 {"op":"unlink","source":"$s","target":"$p","type":"child_of"}
 -- unparented_batch.json --
 {"op":"new","ref":"$p","title":"a plan that never lands","type":"plan"}

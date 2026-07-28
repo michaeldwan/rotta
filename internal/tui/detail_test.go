@@ -282,7 +282,7 @@ func TestDetailCommentThread(t *testing.T) {
 	assert.Contains(t, out, "secondnarration", "second comment body missing: %q", out)
 }
 
-// A lifecycle comment (ToStatus non-empty) renders as the full byline+body note
+// A lifecycle comment (ToStatus non-empty) renders as the full byline+body comment
 // PLUS a prominent {from} → {to} ornament above the byline, while a plain comment
 // renders with no ornament. Both live in one stream, so this drives View() with
 // one of each and asserts the distinct shapes.
@@ -293,7 +293,7 @@ func TestDetailLifecycleOrnament(t *testing.T) {
 		comments: []commentItem{
 			// Lifecycle: {from} → {to} ornament plus the unchanged byline + body block.
 			{ID: "c1", Body: "shippednote", CreatedBy: "agent-1", Session: "s1", CreatedAt: "2026-06-16T09:00:00.000Z", FromStatus: db.StatusOpen, ToStatus: db.StatusDone},
-			// Plain deliberate note: full byline + rendered body, no ornament.
+			// Plain deliberate comment: full byline + rendered body, no ornament.
 			{ID: "c2", Body: "deliberatenote", CreatedBy: "agent-2", Session: "s2", CreatedAt: "2026-06-16T09:05:00.000Z"},
 		},
 	})
@@ -304,14 +304,14 @@ func TestDetailLifecycleOrnament(t *testing.T) {
 	// The lifecycle comment keeps its full byline and body block.
 	assert.Contains(t, out, "session s1", "lifecycle comment byline missing: %q", out)
 	assert.Contains(t, out, "shippednote", "lifecycle comment body missing: %q", out)
-	// Plain note renders its byline and body with no ornament.
+	// Plain comment renders its byline and body with no ornament.
 	assert.Contains(t, out, "session s2", "plain comment session missing: %q", out)
 	assert.Contains(t, out, "deliberatenote", "plain comment body missing: %q", out)
 }
 
 // A terminal-on-create transition has an empty FromStatus, so the "{from} →"
 // prefix is omitted and the ornament opens on the destination status, while the
-// byline + body note still renders in full.
+// byline + body comment still renders in full.
 func TestDetailOrnamentOmitsEmptyFrom(t *testing.T) {
 	p := newDetailPanel(100, 400)
 	p.SetData(detailData{
@@ -323,7 +323,7 @@ func TestDetailOrnamentOmitsEmptyFrom(t *testing.T) {
 	out := p.View()
 	assert.Contains(t, out, "canceled", "destination status missing: %q", out)
 	assert.NotContains(t, out, "→", "no arrow when from_status is empty: %q", out)
-	// The note itself still renders in full.
+	// The comment itself still renders in full.
 	assert.Contains(t, out, "session s1", "byline missing: %q", out)
 	assert.Contains(t, out, "abandonednote", "body missing: %q", out)
 }

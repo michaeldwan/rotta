@@ -65,7 +65,7 @@ export function Tree(props: TreeProps) {
           const stale = () => row.thing.stale === true;
           // hasReasons drives the "there's more to see" hint — the detail pane names
           // the reasons; the row just flags that an explanation exists. Reasons are
-          // not a blocked flag: a reviewable plan carries one per open observation
+          // not a blocked flag: a reviewable plan carries one per open note
           // still waiting for review, so neither the hint nor its tooltip says
           // "blocked".
           const hasReasons = () => (row.thing.frontier_reasons?.length ?? 0) > 0;

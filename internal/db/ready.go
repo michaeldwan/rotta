@@ -57,7 +57,7 @@ type ListReadyParams struct {
 // pickable right now.
 //
 // A thing is returned iff its own `frontier` field is `ready` — i.e. it is
-// actionable (live, and typed task or plan — an observation is not work and
+// actionable (live, and typed task or plan — a note is not work and
 // never appears), has every declared goal of its own reviewed (none reading
 // declared — a reviewer must stamp a plan's goals approved before it reaches
 // the frontier, and editing a stamped goal drops it back to declared; a plan
@@ -71,9 +71,9 @@ type ListReadyParams struct {
 //     executable: building them is what earns the goal
 //     (unapproved_ancestors, views/unapproved_ancestors.sql), AND
 //   - no open task or plan at the first committed row on a `child_of` path --
-//     direct children behave as before, while an observation-only prefix is
+//     direct children behave as before, while a note-only prefix is
 //     transparent so it can't hide committed work (the correlated child walk in
-//     views/things_frontier.sql). An observation-only branch doesn't block ready or
+//     views/things_frontier.sql). A note-only branch doesn't block ready or
 //     reviewable, though the done gate still rejects a close over any open
 //     descendant, AND
 //   - it is not reviewable (a plan whose own goals all read achieved is
@@ -229,7 +229,7 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		  -- not gated by an ancestor's blocker (ancestor_blockers) or by an
 		  -- unapproved ancestor plan (unapproved_ancestors) — so a blocked or
 		  -- unsettled plan's subtree is out in both global and targeted mode —
-		  -- + no open committed child, direct or behind only observations,
+		  -- + no open committed child, direct or behind only notes,
 		  -- + not reviewable, so this only
 		  -- adds ready.go's own membership layer: exclude anything blocked_things
 		  -- holds, and exclude anything with a live claim. blocked_things is the
@@ -252,7 +252,7 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		  -- pickable (a live task or plan, goals approved, no open blocker, no open
 		  -- committed child, not a done container). This isn't a general descendant
 		  -- roll-up: each child_of path stops at its first task or plan, looking
-		  -- through observations only. A parent with open committed work reads
+		  -- through notes only. A parent with open committed work reads
 		  -- frontier 'blocked' in things_frontier, so it fails the frontier='ready'
 		  -- test above and the actionable frontier (the leaves) surfaces directly. A
 		  -- parent becomes pickable once those children land.

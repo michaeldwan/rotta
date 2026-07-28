@@ -18,7 +18,7 @@ import (
 //	plan (goals declared, NOT approved)
 //	├── t1 (task) ── t1a (task under a task)
 //	├── t2 (task, done)
-//	├── capture (observation, open)
+//	├── capture (note, open)
 //	└── sub (nested plan, goals approved) ── t3 (task)
 //	proto (plan, no goals) ── t4 (task)
 type typeModelFixture struct {
@@ -37,7 +37,7 @@ func newTypeModelFixture(t *testing.T, conn *sqlite.Conn) typeModelFixture {
 	f.t2 = mkTask(t, conn, "t2", f.plan.ID)
 	setStatus(t, conn, f.t2.ID, StatusDone)
 
-	f.capture = mkObservation(t, conn, "capture")
+	f.capture = mkNote(t, conn, "capture")
 	link(t, conn, f.capture.ID, f.plan.ID, EdgeTypeChildOf)
 
 	f.sub = mkPlan(t, conn, "sub", "nested plan")
@@ -138,32 +138,32 @@ func TestFrontierTypeModel_GoallessPlanIsBlockedOnNoGoals(t *testing.T) {
 	assert.Equal(t, []FrontierReason{{Type: FrontierReasonAncestorUnapproved, ThingID: f.proto.ID}}, reasons)
 }
 
-// TestFrontierTypeModel_ObservationIsNeverActionable: type, not goallessness, is
-// what keeps an observation off the frontier. It mirrors its status wherever it
+// TestFrontierTypeModel_NoteIsNeverActionable: type, not goallessness, is
+// what keeps a note off the frontier. It mirrors its status wherever it
 // sits -- under a plan or under nothing -- and contributes no blocking reason
 // to its parent.
-func TestFrontierTypeModel_ObservationIsNeverActionable(t *testing.T) {
+func TestFrontierTypeModel_NoteIsNeverActionable(t *testing.T) {
 	_, conn := connForTest(t)
 	f := newTypeModelFixture(t, conn)
 	f.plan = stampFirstGoalApproved(t, conn, f.plan)
 
 	frontier, _ := frontierOf(t, conn, f.capture.ID)
-	assert.Equal(t, Frontier(StatusOpen), frontier, "an observation mirrors its status")
+	assert.Equal(t, Frontier(StatusOpen), frontier, "a note mirrors its status")
 	assert.NotContains(t, readyIDs(t, conn), f.capture.ID)
 	assert.NotContains(t, readyIDs(t, conn, f.plan.ID), f.capture.ID)
 
 	_, reasons := frontierOf(t, conn, f.plan.ID)
 	assert.NotContains(t, reasons, FrontierReason{Type: FrontierReasonUnplannedChild, ThingID: f.capture.ID},
-		"an observation never surfaces as a blocking reason")
+		"a note never surfaces as a blocking reason")
 }
 
-// TestFrontierTypeModel_ObservationBridgeCannotHideCommittedWork covers the
-// transparent part of the observation exception. Observations never become
-// reasons themselves, but the first task or plan below an observation-only path
+// TestFrontierTypeModel_NoteBridgeCannotHideCommittedWork covers the
+// transparent part of the note exception. Notes never become
+// reasons themselves, but the first task or plan below a note-only path
 // still blocks its parent. Two paths to the same nested plan prove the reason is
 // emitted once. The target must not surface beside the nested plan in targeted
 // ready, whether its own goal is approved or achieved.
-func TestFrontierTypeModel_ObservationBridgeCannotHideCommittedWork(t *testing.T) {
+func TestFrontierTypeModel_NoteBridgeCannotHideCommittedWork(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		achieve bool
@@ -174,9 +174,9 @@ func TestFrontierTypeModel_ObservationBridgeCannotHideCommittedWork(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			_, conn := connForTest(t)
 			target := mkReady(t, conn, "target")
-			top := mkObservation(t, conn, "top note")
-			deep := mkObservation(t, conn, "nested note")
-			alternate := mkObservation(t, conn, "alternate note")
+			top := mkNote(t, conn, "top note")
+			deep := mkNote(t, conn, "nested note")
+			alternate := mkNote(t, conn, "alternate note")
 			nested := mkPlan(t, conn, "committed nested plan", "nested body")
 
 			link(t, conn, nested.ID, deep.ID, EdgeTypeChildOf)
@@ -191,13 +191,13 @@ func TestFrontierTypeModel_ObservationBridgeCannotHideCommittedWork(t *testing.T
 			frontier, reasons := frontierOf(t, conn, target.ID)
 			assert.Equal(t, FrontierBlocked, frontier)
 			assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenChild, ThingID: nested.ID}}, reasons,
-				"the committed row appears once and the observation bridges never appear")
+				"the committed row appears once and the note bridges never appear")
 
 			ready := readyIDs(t, conn, target.ID)
 			assert.Contains(t, ready, nested.ID, "targeted ready returns the committed work")
 			assert.NotContains(t, ready, target.ID, "targeted ready cannot return the target prematurely")
-			for _, observation := range []Thing{top, deep, alternate} {
-				assert.NotContains(t, ready, observation.ID, "observations are never actionable")
+			for _, note := range []Thing{top, deep, alternate} {
+				assert.NotContains(t, ready, note.ID, "notes are never actionable")
 			}
 
 			if tc.achieve {
@@ -209,15 +209,15 @@ func TestFrontierTypeModel_ObservationBridgeCannotHideCommittedWork(t *testing.T
 	}
 }
 
-// TestFrontierTypeModel_ObservationBridgeLegacyCycleTerminates bypasses the
+// TestFrontierTypeModel_NoteBridgeLegacyCycleTerminates bypasses the
 // write gate to model malformed historical data. The recursive view must bound
-// an observation cycle, deduplicate the nested plan reached through it, and
+// a note cycle, deduplicate the nested plan reached through it, and
 // discard the path that loops back to the target itself.
-func TestFrontierTypeModel_ObservationBridgeLegacyCycleTerminates(t *testing.T) {
+func TestFrontierTypeModel_NoteBridgeLegacyCycleTerminates(t *testing.T) {
 	_, conn := connForTest(t)
 	target := mkReady(t, conn, "target")
-	first := mkObservation(t, conn, "first note")
-	second := mkObservation(t, conn, "second note")
+	first := mkNote(t, conn, "first note")
+	second := mkNote(t, conn, "second note")
 	nested := mkPlan(t, conn, "committed nested plan", "nested body")
 	link(t, conn, first.ID, target.ID, EdgeTypeChildOf)
 	link(t, conn, second.ID, first.ID, EdgeTypeChildOf)
@@ -241,19 +241,19 @@ func TestFrontierTypeModel_ObservationBridgeLegacyCycleTerminates(t *testing.T) 
 }
 
 // The open_descendant counterpart of the cycle test above. That branch drops
-// the self filter its sibling carries, on the reasoning that an
-// observation-typed row never derives reviewable — so the cycle must still
-// terminate, and the plan must not turn up on its own agenda.
-func TestFrontierTypeModel_ObservationCycleUnderReviewablePlanTerminates(t *testing.T) {
+// the note-only bridge filter its sibling carries, so the walk crosses every
+// live child_of edge. UNION in the recursive step bounds the cycle; the self
+// filter keeps the plan off its own agenda.
+func TestFrontierTypeModel_NoteCycleUnderReviewablePlanTerminates(t *testing.T) {
 	_, conn := connForTest(t)
 	plan := mkReady(t, conn, "reviewed plan")
-	first := mkObservation(t, conn, "first note")
-	second := mkObservation(t, conn, "second note")
+	first := mkNote(t, conn, "first note")
+	second := mkNote(t, conn, "second note")
 	link(t, conn, first.ID, plan.ID, EdgeTypeChildOf)
 	link(t, conn, second.ID, first.ID, EdgeTypeChildOf)
 
 	// Both edges would be rejected by CreateEdge — one closes a cycle, the other
-	// files the plan under an observation. Insert them directly to model
+	// files the plan under a note. Insert them directly to model
 	// malformed historical data, then stamp, so the plan starts out reviewable.
 	require.NoError(t, Exec(conn, `INSERT INTO edges
 		(source_id, target_id, type, created_at, updated_at, updated_by)
@@ -272,14 +272,14 @@ func TestFrontierTypeModel_ObservationCycleUnderReviewablePlanTerminates(t *test
 	assert.Equal(t, []FrontierReason{
 		{Type: FrontierReasonOpenDescendant, ThingID: wantIDs[0]},
 		{Type: FrontierReasonOpenDescendant, ThingID: wantIDs[1]},
-	}, reasons, "the walk terminates and names the two observations, never the plan reached through the cycle")
+	}, reasons, "the walk terminates and names the two notes, never the plan reached through the cycle")
 }
 
-// TestFrontierTypeModel_PlanReachesReviewableWithOpenObservation walks the
+// TestFrontierTypeModel_PlanReachesReviewableWithOpenNote walks the
 // fixture's outer plan all the way home. Once its committed work lands and its
 // own goal is achieved, the plan reads reviewable even though its captured note
 // is still open.
-func TestFrontierTypeModel_PlanReachesReviewableWithOpenObservation(t *testing.T) {
+func TestFrontierTypeModel_PlanReachesReviewableWithOpenNote(t *testing.T) {
 	_, conn := connForTest(t)
 	f := newTypeModelFixture(t, conn)
 	f.plan = stampFirstGoalApproved(t, conn, f.plan)
@@ -296,19 +296,19 @@ func TestFrontierTypeModel_PlanReachesReviewableWithOpenObservation(t *testing.T
 
 	setStatus(t, conn, f.sub.ID, StatusDone)
 
-	// All committed work under the outer plan is terminal. The observation is
+	// All committed work under the outer plan is terminal. The note is
 	// still open, but it contributes no reason and doesn't keep the approved plan
 	// out of ready.
 	frontier, reasons := frontierOf(t, conn, f.plan.ID)
-	assert.Equal(t, FrontierReady, frontier, "an open observation doesn't block ready")
-	assert.Empty(t, reasons, "the terminal tasks and open observation contribute no reasons")
+	assert.Equal(t, FrontierReady, frontier, "an open note doesn't block ready")
+	assert.Empty(t, reasons, "the terminal tasks and open note contribute no reasons")
 	assert.Contains(t, readyIDs(t, conn), f.plan.ID)
 
 	f.plan = stampFirstGoalAchieved(t, conn, f.plan)
 	frontier, reasons = frontierOf(t, conn, f.plan.ID)
 	assert.Equal(t, FrontierReviewable, frontier, "own goal achieved and committed work terminal: reviewable")
 	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: f.capture.ID}}, reasons,
-		"at reviewable the observation is named as review agenda, which is not a block")
+		"at reviewable the note is named as review agenda, which is not a block")
 }
 
 // TestFrontierTypeModel_CommittedSubtreeChangesLeaveAchievementAlone pins what

@@ -60,7 +60,7 @@ things-id N new --body '{"title":"nonterm","status":"open","goals":[{"outcome":"
 things show $N
 ! stdout '"comments"'
 
-# A comment is captured with NO message — the body IS the note. It is not a
+# A comment is captured with NO message — its body carries the content. It is not a
 # work thing, so it has no terminal-status message gate to satisfy.
 things comment $N --body '{"title":"decision","body":"chose X over Y"}'
 stdout '"body":"chose X over Y"'

@@ -9,12 +9,11 @@ import (
 	"github.com/michaeldwan/things/internal/thingserr"
 )
 
-// CommentCmd captures a comment — the one note primitive. The body carries the
-// content (via the standard --body sources); a single positional id homes the
-// comment on that thing (stored as comments.thing_id). A comment must have a
-// home — its scope is the owning thing's, derived on read. A comment is complete
-// the moment it's written, so the payload accepts no status, outcome, message,
-// or subtype — those keys are rejected by the strict decode of commentLine below.
+// CommentCmd captures a comment. Its body comes through the standard --body
+// sources; one positional id homes it on that thing (comments.thing_id). A comment
+// must have a home — its scope is the owning thing's, derived on read. It is
+// complete when written, so the payload accepts no status, outcome, message, or
+// subtype; commentLine's strict decode rejects those keys.
 type CommentCmd struct {
 	IDs    []string `arg:"" name:"id" help:"Thing ID or prefix to home the comment on (a comment has exactly one home)."`
 	Fields string   `help:"Comma-separated dotted paths to project the comment, or a named set: all or slim. Default (omitted) is the trimmed comment default."`

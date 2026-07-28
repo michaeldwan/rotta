@@ -87,7 +87,7 @@ func TestExecAndQueryRow(t *testing.T) {
 
 	// Insert a thing.
 	err := Exec(conn,
-		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, ?, ?, 'observation', ?, ?)",
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, ?, ?, 'note', ?, ?)",
 		"thing-1", "Test Thing", "A body", "open", int64(1735689600000), int64(1735689600000),
 	)
 	require.NoError(t, err, "Exec INSERT")
@@ -134,7 +134,7 @@ func TestQueryMultipleRows(t *testing.T) {
 	// Insert two things.
 	for _, id := range []string{"thing-1", "thing-2"} {
 		err := Exec(conn,
-			"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'observation', ?, ?)",
+			"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'note', ?, ?)",
 			id, "Title "+id, int64(1735689600000), int64(1735689600000),
 		)
 		require.NoError(t, err, "Exec INSERT %s", id)
@@ -158,7 +158,7 @@ func TestExecUpdate(t *testing.T) {
 
 	// Insert then update.
 	err := Exec(conn,
-		"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'observation', ?, ?)",
+		"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'note', ?, ?)",
 		"thing-1", "Original", int64(1735689600000), int64(1735689600000),
 	)
 	require.NoError(t, err, "Exec INSERT")
@@ -182,7 +182,7 @@ func TestExecDelete(t *testing.T) {
 	_, conn := connForTest(t)
 
 	err := Exec(conn,
-		"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'observation', ?, ?)",
+		"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'note', ?, ?)",
 		"thing-1", "To Delete", int64(1735689600000), int64(1735689600000),
 	)
 	require.NoError(t, err, "Exec INSERT")
@@ -207,7 +207,7 @@ func TestForeignKeyCascade(t *testing.T) {
 
 	// Insert a thing with a property.
 	err := Exec(conn,
-		"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'observation', ?, ?)",
+		"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'note', ?, ?)",
 		"thing-1", "Parent", int64(1735689600000), int64(1735689600000),
 	)
 	require.NoError(t, err, "INSERT thing")
@@ -239,7 +239,7 @@ func TestWithTxCommit(t *testing.T) {
 
 	err := WithTx(conn, func() error {
 		return Exec(conn,
-			"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'observation', ?, ?)",
+			"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'note', ?, ?)",
 			"thing-tx", "Transactional", int64(1735689600000), int64(1735689600000),
 		)
 	})
@@ -264,7 +264,7 @@ func TestWithTxRollback(t *testing.T) {
 	testErr := errors.New("rollback me")
 	err := WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'observation', ?, ?)",
+			"INSERT INTO things (id, title, type, created_at, updated_at) VALUES (?, ?, 'note', ?, ?)",
 			"thing-rb", "Should Not Exist", int64(1735689600000), int64(1735689600000),
 		); err != nil {
 			return err

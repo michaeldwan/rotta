@@ -60,7 +60,7 @@ var (
 	// every node). claimed and stale ride alongside it — a live claim doesn't
 	// change frontier, and neither does neglect. Omitempty drops both when false,
 	// so they cost nothing on the common row. type is in base because a mixed
-	// list is unreadable without it: an observation, a task, and a plan are
+	// list is unreadable without it: a note, a task, and a plan are
 	// scanned differently, and telling them apart otherwise costs a second
 	// lookup per row. subtype stays
 	// alongside it as the freeform reading aid it has always been.

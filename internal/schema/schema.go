@@ -395,15 +395,15 @@ func newCmd() Command {
 	}
 }
 
-// commentCmd schema describes the `things comment` payload: a note whose body
-// carries the content. status/outcome/subtype/message are absent by design — a
+// commentCmd schema describes the `things comment` payload. Its body carries
+// the content. status/outcome/subtype/message are absent by design — a
 // comment is complete when written — and additionalProperties:false rejects
 // them. A single positional id (argv, not payload) homes the comment on that
 // thing; a comment must have a home.
 func commentCmd() Command {
 	input := rootObject(
 		"https://things.dev/schema/comment/input.json",
-		"Payload for `things comment`. The body is the note's content; an optional title labels it. A single positional id (argv) homes the comment on that thing — a comment must have a home. No status/outcome/subtype/message — a comment is complete when written.",
+		"Payload for `things comment`. The body carries its content; an optional title labels it. A single positional id (argv) homes the comment on that thing — a comment must have a home. No status/outcome/subtype/message — a comment is complete when written.",
 		map[string]any{
 			"title": map[string]any{"type": "string", "pattern": db.TitlePattern},
 			"body":  proseFieldSchema(),
@@ -594,7 +594,7 @@ func listCmd() Command {
 	filter := map[string]any{
 		"$schema":              Dialect,
 		"$id":                  "https://things.dev/schema/list/filter.json",
-		"description":          "Value of --filter. status/type/subtype accept a string or array of strings (any-of). unparented keeps only things with no live child_of parent; combined with type it is the inbox query, {\"type\":\"observation\",\"unparented\":true}. stale:true keeps only live things untouched for more than 14 days. search is a case-insensitive substring query (OR across whitespace-separated terms) over a thing's title/body, its goals' outcome/verification, and its comments. properties maps each key to a value or array of values (any-of).",
+		"description":          "Value of --filter. status/type/subtype accept a string or array of strings (any-of). unparented keeps only things with no live child_of parent; combined with type it is the inbox query, {\"type\":\"note\",\"unparented\":true}. stale:true keeps only live things untouched for more than 14 days. search is a case-insensitive substring query (OR across whitespace-separated terms) over a thing's title/body, its goals' outcome/verification, and its comments. properties maps each key to a value or array of values (any-of).",
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{

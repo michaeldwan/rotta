@@ -9,7 +9,7 @@ env CLAUDECODE=
 # (TestFrontierTypeModel_UnapprovedPlanGatesSubtree). No other txtar script
 # exercises this reason type's wire shape: no_goals is pinned in
 # status_disposition.txtar, a parent not listing beside its own open child in
-# `things ready` is pinned in ready.txtar, and the observation/reviewable/
+# `things ready` is pinned in ready.txtar, and the note/reviewable/
 # open_descendants shapes are pinned in frontier.txtar.
 
 things-id PLAN new --body '{"title":"plan","type":"plan","goals":[{"outcome":"o","verification":"verified"}]}'

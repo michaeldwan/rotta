@@ -39,12 +39,12 @@ const (
 	FrontierReasonAncestorUnapproved FrontierReasonType = "ancestor_unapproved"
 	// FrontierReasonOpenChild names a non-terminal task or a plan carrying a goal
 	// in any state, declared included. It is either a direct child_of child or the
-	// first committed row reached through an observation-only path. Observations
+	// first committed row reached through a note-only path. Notes
 	// never contribute a blocking reason (landed in migration 041; now in
 	// views/things_frontier.sql).
 	FrontierReasonOpenChild FrontierReasonType = "open_child"
 	// FrontierReasonUnplannedChild names a non-terminal goalless plan child — a
-	// direct child or the first committed row reached through an observation-only
+	// direct child or the first committed row reached through a note-only
 	// path that nobody has scoped yet.
 	FrontierReasonUnplannedChild FrontierReasonType = "unplanned_child"
 	// FrontierReasonGoalUnapproved names a goal that is not yet approved — its
@@ -62,7 +62,7 @@ const (
 	// implies nothing about blocking: nothing it names gates review.
 	// It exists because a reviewable plan explained nothing, so an agent reading
 	// reviewable plus achieved goals called a branch clean and missed an open
-	// observation under it. ThingID is the open descendant. Every open descendant
+	// note under it. ThingID is the open descendant. Every open descendant
 	// gets its own row, whatever type it is and whatever it hangs from, so the
 	// agenda holds exactly what the done gate would refuse the plan's close over.
 	FrontierReasonOpenDescendant FrontierReasonType = "open_descendant"
@@ -88,7 +88,7 @@ var frontierReasonTypes = []FrontierReasonType{
 
 // FrontierReason explains one contributor to a derived Frontier value by
 // naming the row responsible. ThingID is usually another thing — the open
-// blocker, the child, the gating ancestor, the waiting observation. Two reasons
+// blocker, the child, the gating ancestor, the waiting note. Two reasons
 // name something else:
 // FrontierReasonGoalUnapproved holds the goal's own id (a goal is not a thing,
 // but it's still the row responsible), and FrontierReasonNoGoals holds the
@@ -119,9 +119,9 @@ const (
 // same shape goals_current uses for goal state. The views own the PER-THING
 // frontier only, a derivation over the thing's own type, status and goals plus
 // its incoming edges. The committed-child check uses a recursive subquery
-// correlated to each requested thing. It looks through observation-only
+// correlated to each requested thing. It looks through note-only
 // child_of prefixes and stops at the first task or plan, so an unrelated
-// observation chain stays out of a targeted lookup. Two other deliberate
+// note chain stays out of a targeted lookup. Two other deliberate
 // ancestor walks remain: ancestor_blockers (migration 037), which hands a live
 // ancestor's unfinished blocks predecessor down its child_of subtree, and
 // unapproved_ancestors (migration 040, refined in 041, now in
@@ -216,7 +216,7 @@ func attachFrontierBulk(conn *sqlite.Conn, things []Thing) error {
 	}
 
 	// Frontier reasons, one row per (thing, type, source) — why a thing reads
-	// blocked, or which observations a reviewable plan still has waiting.
+	// blocked, or which notes a reviewable plan still has waiting.
 	// Collected then sorted so the list is deterministic regardless of the join's
 	// row order.
 	reasons := make(map[string][]FrontierReason, len(things))

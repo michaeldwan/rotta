@@ -72,7 +72,7 @@ things list --filter '{"search":"rollback file ref"}'
 stdin rollback.json
 ! exec $THINGS_BIN apply --body=@-
 stderr 'op 2: type'
-stderr 'value must be one of .observation., .task., .plan.'
+stderr 'value must be one of .note., .task., .plan.'
 stderr '"code":"validation"'
 
 # alpha never landed — the batch was atomic.
@@ -167,8 +167,8 @@ things list --filter '{"search":"ephemeral"}'
 # mutations, not a full-row dump. ---
 stdin fields_mixed.json
 exec $THINGS_BIN apply --body=@-
-stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan","status":"open","frontier":"open","type":"observation","priority":0\}$'
-stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected child","status":"open","frontier":"open","type":"observation","priority":0\}$'
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan","status":"open","frontier":"open","type":"note","priority":0\}$'
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected child","status":"open","frontier":"open","type":"note","priority":0\}$'
 stdout '(?m)^\{"source_id":"[0-9a-z]+","target_id":"[0-9a-z]+","type":"child_of","updated_at":"[^"]+","updated_by":"test-actor"\}$'
 
 # --- --fields all restores the FULL row for thing ops (body, created_at) and the

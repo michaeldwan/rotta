@@ -18,7 +18,7 @@ func TestCreateThingTypeDefault(t *testing.T) {
 
 	bare, err := CreateThing(conn, CreateParams{Title: "noticed something"})
 	require.NoError(t, err)
-	assert.Equal(t, TypeObservation, bare.Type, "a goalless create defaults to observation")
+	assert.Equal(t, TypeNote, bare.Type, "a goalless create defaults to note")
 
 	withGoals, err := CreateThing(conn, CreateParams{
 		Title: "shaped work",
@@ -35,12 +35,12 @@ func TestCreateThingTypeDefault(t *testing.T) {
 	explicitTask := mkTask(t, conn, "a step", explicitPlan.ID)
 	assert.Equal(t, TypeTask, explicitTask.Type, "an explicit type beats the goalless default")
 
-	// The goals-present default can't be overridden downward: naming observation
+	// The goals-present default can't be overridden downward: naming note
 	// while carrying goals is invariant 1's central violation, refused with the
 	// authored fix rather than silently retyped.
 	_, err = CreateThing(conn, CreateParams{
 		Title: "explicitly uncommitted",
-		Type:  TypeObservation,
+		Type:  TypeNote,
 		Goals: []GoalDeclaration{{Outcome: "ship it", Verification: "run the check"}},
 	})
 	var goalsErr *GoalsRequirePlanError
@@ -80,7 +80,7 @@ func TestUpdateThingRetypesOnlyWhenNamed(t *testing.T) {
 
 	thing, err := CreateThing(conn, CreateParams{Title: "noticed something"})
 	require.NoError(t, err)
-	require.Equal(t, TypeObservation, thing.Type)
+	require.Equal(t, TypeNote, thing.Type)
 
 	// An update that adds goals but doesn't name type is refused rather than
 	// silently promoted — the tool never writes type on the author's behalf.
@@ -91,7 +91,7 @@ func TestUpdateThingRetypesOnlyWhenNamed(t *testing.T) {
 
 	after, err := GetThing(conn, thing.ID)
 	require.NoError(t, err)
-	assert.Equal(t, TypeObservation, after.Type, "a refused update writes nothing")
+	assert.Equal(t, TypeNote, after.Type, "a refused update writes nothing")
 	assert.Empty(t, after.Goals)
 
 	// Naming the type in the same payload promotes in place.
@@ -124,7 +124,7 @@ func TestUpdateThingRejectsUnknownType(t *testing.T) {
 
 	after, err := GetThing(conn, thing.ID)
 	require.NoError(t, err)
-	assert.Equal(t, TypeObservation, after.Type, "a rejected retype writes nothing")
+	assert.Equal(t, TypeNote, after.Type, "a rejected retype writes nothing")
 }
 
 // --- list filters ----------------------------------------------------------
@@ -148,17 +148,17 @@ func typeFixture(t *testing.T, conn *sqlite.Conn) {
 		if err != nil {
 			return err
 		}
-		childObs, err := mk("child observation", TypeObservation)
+		childNote, err := mk("child note", TypeNote)
 		if err != nil {
 			return err
 		}
-		if _, err := mk("loose observation", TypeObservation); err != nil {
+		if _, err := mk("loose note", TypeNote); err != nil {
 			return err
 		}
 		if _, err := mk("loose plan", TypePlan); err != nil {
 			return err
 		}
-		for _, child := range []Thing{childTask, childObs} {
+		for _, child := range []Thing{childTask, childNote} {
 			if _, err := CreateEdge(conn, child.ID, rootPlan.ID, CreateEdgeParams{Type: EdgeTypeChildOf}); err != nil {
 				return err
 			}
@@ -232,13 +232,13 @@ func TestListThingsFilterUnparented(t *testing.T) {
 
 	roots, err := ListThings(conn, ListParams{Unparented: true})
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"root plan", "loose observation", "loose plan"}, thingTitles(roots),
+	assert.ElementsMatch(t, []string{"root plan", "loose note", "loose plan"}, thingTitles(roots),
 		"unparented keeps only things with no live child_of parent")
 
 	// Composed with type, this is the inbox query.
-	inbox, err := ListThings(conn, ListParams{Type: []Type{TypeObservation}, Unparented: true})
+	inbox, err := ListThings(conn, ListParams{Type: []Type{TypeNote}, Unparented: true})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"loose observation"}, thingTitles(inbox))
+	assert.Equal(t, []string{"loose note"}, thingTitles(inbox))
 }
 
 // TestListThingsFilterUnparentedIgnoresTombstonedEdges pins the "live parent"

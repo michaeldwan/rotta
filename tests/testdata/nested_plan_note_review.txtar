@@ -1,6 +1,6 @@
 # A resumed autonomous run can find a non-target nested plan reviewable while an
-# open observation still makes its done transition illegal. Move that observation
-# to the given plan target, close the nested plan, and preserve the observation
+# open note still makes its done transition illegal. Move that note
+# to the given plan target, close the nested plan, and preserve the note
 # through the target's Review.
 
 env THINGS_ACTOR=test-actor
@@ -22,7 +22,7 @@ things link $INNER $OUTER --body '{"type":"child_of"}'
 things link $OUTER $NESTED --body '{"type":"child_of"}'
 things update $NESTED --body '{"goals":[{"id":"'$GNESTED'","stamp":{"verdict":"achieved"}}]}'
 
-# Migration 041 makes the nested plan reviewable despite the open observation,
+# Migration 041 makes the nested plan reviewable despite the open note,
 # so targeted ready is empty. A bare resumed close still fails.
 things show $NESTED --fields status,frontier
 stdout '"status":"open","frontier":"reviewable"'
@@ -32,8 +32,8 @@ things ready $TARGET
 stdout '"code":"open_descendants"'
 stdout '"id":"'$OUTER'"'
 
-# The executing procedure moves only the topmost observation branch. Its nested
-# observation keeps its actual parent and moves with the branch.
+# The executing procedure moves only the topmost note branch. Its nested
+# note keeps its actual parent and moves with the branch.
 things apply --body '{"op":"link","source":"'$OUTER'","target":"'$TARGET'","type":"child_of"}{"op":"unlink","source":"'$OUTER'","target":"'$NESTED'","type":"child_of"}'
 things update $NESTED --body '{"status":"done","message":"checkpoint accepted"}'
 stdout '"status":"done"'
@@ -42,14 +42,14 @@ things tree $NESTED --fields id,title,status,type
 ! stdout '"title":"review this inner discovery"'
 
 # Finish verifies the given target after the nested plan lands. The target reaches
-# Review with both observations still open in one nested branch.
+# Review with both notes still open in one nested branch.
 things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"achieved"}}]}'
 things show $TARGET --fields status,frontier
 stdout '"status":"open","frontier":"reviewable"'
 things tree $TARGET --fields id,title,status,type,frontier
 stdout '"title":"nested checkpoint","status":"done"'
-stdout '"title":"review this outer discovery","status":"open","frontier":"open","type":"observation"'
-stdout '"title":"review this inner discovery","status":"open","frontier":"open","type":"observation"'
+stdout '"title":"review this outer discovery","status":"open","frontier":"open","type":"note"'
+stdout '"title":"review this inner discovery","status":"open","frontier":"open","type":"note"'
 ! things update $TARGET --body '{"status":"done","message":"trying to skip Review"}'
 stdout '"code":"open_descendants"'
 
@@ -60,7 +60,7 @@ things show $INNER --fields status,edges
 stdout '"outgoing":{"child_of":\[{"id":"'$OUTER'"'
 ! stdout 'relates_to'
 
-# Defer the inner observation from its actual outer-observation parent, then
+# Defer the inner note from its actual outer-note parent, then
 # defer the outer branch from the target. Both stay open and retain their
 # association to the target without holding its completion gate open.
 things apply --body '{"op":"link","source":"'$INNER'","target":"'$TARGET'","type":"relates_to"}{"op":"unlink","source":"'$INNER'","target":"'$OUTER'","type":"child_of"}'

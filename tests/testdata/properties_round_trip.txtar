@@ -6,7 +6,7 @@ env CLAUDECODE=
 # Create with explicit properties (--fields all to inspect the property bag and
 # provenance columns the working-view default projects away).
 things new --fields all --body '{"title":"a","tags":["x","y"],"properties":{"label":"x"}}'
-stdout '"type":"observation"'
+stdout '"type":"note"'
 stdout '"label":"x"'
 stdout '"tags":\["x","y"\]'
 stdout '"created_by":"test-actor"'

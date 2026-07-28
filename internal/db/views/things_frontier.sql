@@ -1,11 +1,11 @@
 -- Actionable (live task/plan): blocked first, then reviewable, then ready.
 --
--- A direct task/plan child blocks. An observation is transparent only for this
--- walk: continue through observation-only child_of paths and stop at the first
+-- A direct task/plan child blocks. A note is transparent only for this
+-- walk: continue through note-only child_of paths and stop at the first
 -- task or plan on each path. That keeps notes out of the reason set without
 -- letting committed work hide below one. Put the recursive walk inside each
 -- child predicate and correlate its seed to the thing being derived, so an
--- unrelated observation chain stays out of a targeted lookup. UNION
+-- unrelated note chain stays out of a targeted lookup. UNION
 -- deduplicates shared paths and bounds legacy cycles; the self filter keeps a
 -- cycle from making a thing its own child.
 CREATE TEMP VIEW things_frontier AS
@@ -39,7 +39,7 @@ FROM (
           UNION
           SELECT e.source_id
           FROM candidates c
-          CROSS JOIN things_live bridge ON bridge.id = c.id AND bridge.type = 'observation'
+          CROSS JOIN things_live bridge ON bridge.id = c.id AND bridge.type = 'note'
           CROSS JOIN edges_live e ON e.target_id = bridge.id AND e.type = 'child_of'
         )
         SELECT 1

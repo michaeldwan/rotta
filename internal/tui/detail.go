@@ -29,7 +29,7 @@ type inheritedItem struct {
 	ID        string
 	Title     string
 	Body      string
-	Kind      string // "" for an ancestor body, "comment" for an ancestor note
+	Kind      string // "" for an inherited body, "comment" for an inherited comment
 	CreatedAt string
 	CreatedBy string
 	Session   string
@@ -44,9 +44,9 @@ type commentItem struct {
 	CreatedBy string
 	Session   string
 	// FromStatus/ToStatus tag a comment routed from a status transition. A
-	// non-empty ToStatus marks the comment as a lifecycle entry: it renders as
-	// the normal byline+body note plus a prominent {from} → {to} ornament above
-	// the byline. FromStatus is empty for a terminal-on-create transition.
+	// non-empty ToStatus marks it as a lifecycle entry, which renders the normal
+	// byline + body comment with a prominent {from} → {to} ornament above the byline.
+	// FromStatus is empty for a terminal-on-create transition.
 	FromStatus db.Status
 	ToStatus   db.Status
 }
@@ -699,7 +699,7 @@ func (p DetailPanel) renderComments(md *glamour.TermRenderer, now time.Time, loc
 	for _, c := range p.data.comments {
 		b.WriteString("\n\n")
 		// A lifecycle comment (ToStatus non-empty) wears a prominent {from} → {to}
-		// ornament above its byline; otherwise it renders exactly like a plain note.
+		// ornament above its byline; otherwise it renders exactly like a plain comment.
 		if c.ToStatus != "" {
 			b.WriteString(p.styles.Ornament.Render(transitionOrnament(c)))
 			b.WriteByte('\n')
@@ -726,8 +726,8 @@ func transitionOrnament(c commentItem) string {
 
 // bylineParts collects the non-empty author / session / time fields in feed
 // order, sanitizing them for the single-line byline. Both the comment-thread
-// byline and the ancestor-comment provenance suffix build on this, and the time
-// renders through the shared formatTime so it matches the rest of the pane.
+// byline and ancestor-comment provenance suffix use this. Time renders through
+// the shared formatTime so it matches the rest of the pane.
 func bylineParts(author, session, createdAt string, now time.Time, loc *time.Location) []string {
 	author, session = sanitizeInline(author), sanitizeInline(session)
 	createdAt = sanitizeInline(formatTime(strings.TrimSpace(createdAt), now, loc))
@@ -810,7 +810,7 @@ func (p DetailPanel) visibleRefIDs() []string {
 //     several hops up still resolves to a title instead of a bare id.
 //
 // An open_descendant reason usually names a direct child_of child, so it
-// resolves as an edge neighbor — except when the observation hangs further
+// resolves as an edge neighbor — except when the note hangs further
 // down, under any row at any depth, which no source here carries. That row
 // falls back to a bare id, the same as any unresolvable ref.
 //
@@ -839,7 +839,7 @@ func reasonNames(t db.Thing, inherited []inheritedItem) map[string]string {
 
 // renderReasons emits the "Frontier reasons" section: what the thing's derived
 // Frontier is standing on, one row per db.FrontierReason. Usually that is what
-// holds it blocked; on a reviewable plan it is the open observations waiting for
+// holds it blocked; on a reviewable plan it is the open notes waiting for
 // review, which do not block anything. The header stays neutral for that reason
 // — "Blocked by" would have been a lie on the reviewable case.
 // Like renderEdges, it

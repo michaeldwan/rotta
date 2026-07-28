@@ -1,5 +1,5 @@
-# A task stays ready with an open child observation, but the unchanged done gate
-# refuses to close it. The executing procedure must move that observation to the
+# A task stays ready with an open child note, but the unchanged done gate
+# refuses to close it. The executing procedure must move that note to the
 # given plan target before closing the task.
 
 env THINGS_ACTOR=test-actor
@@ -13,11 +13,11 @@ things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"a
 things-id TASK new --body '{"title":"task with a discovery"}'
 things link $TASK $TARGET --body '{"type":"child_of"}'
 things update $TASK --body '{"type":"task"}'
-things-id OBSERVATION new --body '{"title":"review this task discovery"}'
-things link $OBSERVATION $TASK --body '{"type":"child_of"}'
+things-id NOTE new --body '{"title":"review this task discovery"}'
+things link $NOTE $TASK --body '{"type":"child_of"}'
 
-# Observations are transparent to frontier, so the task remains the actionable
-# closure member. Its done transition still sees the observation.
+# Notes are transparent to frontier, so the task remains the actionable
+# closure member. Its done transition still sees the note.
 things show $TASK --fields status,frontier
 stdout '"status":"open","frontier":"ready"'
 things ready $TARGET --fields id,title,type,frontier
@@ -25,21 +25,21 @@ stdout '"id":"'$TASK'"'
 stdout '"title":"task with a discovery"'
 ! things update $TASK --body '{"status":"done","message":"implementation complete"}'
 stdout '"code":"open_descendants"'
-stdout '"id":"'$OBSERVATION'"'
+stdout '"id":"'$NOTE'"'
 
-# Step 4 applies to tasks as well as plans. Move the observation to the single
+# Step 4 applies to tasks as well as plans. Move the note to the single
 # given plan target, then close the task without weakening the done gate.
-things apply --body '{"op":"link","source":"'$OBSERVATION'","target":"'$TARGET'","type":"child_of"}{"op":"unlink","source":"'$OBSERVATION'","target":"'$TASK'","type":"child_of"}'
+things apply --body '{"op":"link","source":"'$NOTE'","target":"'$TARGET'","type":"child_of"}{"op":"unlink","source":"'$NOTE'","target":"'$TASK'","type":"child_of"}'
 things update $TASK --body '{"status":"done","message":"implementation complete"}'
 stdout '"status":"done"'
 
-# Finish can now bring the target to Review while preserving the observation for
+# Finish can now bring the target to Review while preserving the note for
 # human disposition. The target itself still can't close over it.
 things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"achieved"}}]}'
 things show $TARGET --fields status,frontier
 stdout '"status":"open","frontier":"reviewable"'
 things tree $TARGET --fields id,title,status,type,frontier
 stdout '"title":"task with a discovery","status":"done"'
-stdout '"title":"review this task discovery","status":"open","frontier":"open","type":"observation"'
+stdout '"title":"review this task discovery","status":"open","frontier":"open","type":"note"'
 ! things update $TARGET --body '{"status":"done","message":"trying to skip Review"}'
 stdout '"code":"open_descendants"'

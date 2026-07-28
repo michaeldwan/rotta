@@ -86,11 +86,11 @@ subtype, priority, deleted_at, deleted_by
 ```
 
 The one work table. `type` is the authored kind — exactly
-`{observation, task, plan}` (migration 039, validated in
+`{note, task, plan}` (migrations 039 and 049, validated in
 `internal/db/validate.go`); WORKFLOW.md defines what each type means. The tool
 never writes `type` on its own — the one exception is a creation-time default,
 where `new` with goals in the payload lands `plan` and a goalless `new` lands
-`observation`. Two invariants hold on every write, checked against the
+`note`. Two invariants hold on every write, checked against the
 transaction's final state (`internal/db/type_invariants.go`): live goals require
 type `plan`, and a live task needs a live plan-or-task `child_of` parent.
 
@@ -139,7 +139,7 @@ content_digest, created_at, created_by, created_session, updated_at,
 updated_by, deleted_at
 ```
 
-A plan has one or more goals; observations and tasks carry none, and invariant 1
+A plan has one or more goals; notes and tasks carry none, and invariant 1
 refuses a write that would leave a goal on either. Each goal is one row fusing an `outcome` (the
 end state, true once it lands) to its `verification` (how you confirm it) — 1:1, so
 sufficiency is structural: no outcome without a check, no orphan check. `position`
@@ -249,9 +249,9 @@ the diff stops moving, which is stronger and needs no prediction.
 These are views (introduced in migration 024), not tables — there is no schema
 to declare, only the SQL that computes them. The definitions in
 `internal/db/views/` identify the first task or plan on each `child_of` path
-whose intermediate rows are all observations. Each recursive child predicate is correlated to the thing being
+whose intermediate rows are all notes. Each recursive child predicate is correlated to the thing being
 derived, so a targeted lookup starts from that thing's direct children instead
-of materializing observation paths across the whole graph. Recursive `UNION`
+of materializing note paths across the whole graph. Recursive `UNION`
 deduplicates shared paths and terminates even if legacy data contains a cycle;
 a self filter keeps the cycle from making a thing its own child.
 `things_frontier` computes one row per live thing: `frontier`, the same derived
@@ -263,8 +263,8 @@ value the `Derivation` section below describes. `frontier_reasons` explains a
 open task/plan rows by type and goals: `open_child` for a task or a plan carrying
 a goal (decided, real work in flight — declared goals included),
 `unplanned_child` for a goalless plan nobody has scoped yet. The row may be a
-direct child or the first committed descendant behind an observation-only path.
-Observations never contribute a blocking reason -- the reason names the
+direct child or the first committed descendant behind a note-only path.
+Notes never contribute a blocking reason -- the reason names the
 committed row to act on.
 `no_goals` is the one reason whose `source_id` is the blocked thing
 itself, because the goalless plan is the row to go edit.
@@ -280,10 +280,10 @@ Here they want everything in the way of closing, so the walk crosses every
 performs. The agenda therefore holds exactly what the `done` gate refuses over,
 at any depth and whatever it hangs from, which makes working the agenda to empty
 sufficient to clear the close. It still needs the self filter the blocked branches spell out
-— filtering to observations already excludes the plan a legacy cycle walks back
+— filtering to notes already excludes the plan a legacy cycle walks back
 up to.
 
-That parity covers open observations only. Open committed work below a terminal
+That parity covers open notes only. Open committed work below a terminal
 child is still never named: the `open_child` walk stops at the first committed
 row on a path (see below), so a plan whose done task has an open sub-plan under
 it reads `reviewable` with nothing named and is then refused the close over that
@@ -305,8 +305,8 @@ the targeted-ready closure does. A thing is also `blocked` if it has a
 non-terminal task or plan at the first committed row of a `child_of` path, or a
 goal reading `declared` — never approved, rejected, or edited past what its
 stamp bound. An approved goal blocks nothing, neither its own plan's row nor,
-through `unapproved_ancestors`, the descendants building toward it. Migration 041 excludes observations from this
-reviewability gate while leaving the done gate unchanged, and makes observations
+through `unapproved_ancestors`, the descendants building toward it. Migration 041 excludes notes from this
+reviewability gate while leaving the done gate unchanged, and makes notes
 transparent when committed work sits below them. Direct task/plan
 children behave unchanged, and a task/plan row stops the walk even when deeper
 committed descendants remain. `AnalyzeChildClosure` (the done gate) still walks
@@ -336,7 +336,7 @@ can verify it, so nobody can pick it up. `reviewable` is a PLAN rollup only —
 "every own goal achieved" is vacuously true of a goalless row, so
 without the type test every unblocked task would read `reviewable` instead of
 `ready`; a task closes on the executor's judgment and has no review state to sit
-in. Off the actionable branch — every observation, and every terminal row —
+in. Off the actionable branch — every note, and every terminal row —
 `status` passes through unchanged (`open`, `done`, `canceled`); the derivation
 never overwrites an authored status with a name of its own. Migration 036
 removed the one branch that did: it sat above the pass-through, so it renamed
@@ -412,7 +412,7 @@ id, thing_id, title, body, created_at, created_by,
 session, updated_at, updated_by, deleted_at, from_status, to_status
 ```
 
-A comment is a note (context or a stated decision) and a standalone row — *not* a
+A comment carries context or a stated decision and is a standalone row — *not* a
 `things` row. It has exactly one home (`thing_id`, `REFERENCES things(id) ON
 DELETE CASCADE`): a dangling home is unrepresentable, and deleting a thing takes
 its comments with it. Because no edge carries a comment, the double-surface and
@@ -488,7 +488,7 @@ nothing re-derives pickability from `status` directly. `reviewable` is `ready`'s
 counterpart at the other end of the cycle — a non-terminal PLAN whose goals all
 read `achieved` (one test, since `state` reads `achieved` only while the stamp
 still covers the goal's current text) and whose direct task/plan children and first
-task or plan behind each observation-only path are all terminal. It is a plan
+task or plan behind each note-only path are all terminal. It is a plan
 rollup, keyed on `type` since migration 040 (see the frontier views above):
 "every own goal achieved" is vacuously true of a goalless row, so
 without the type test every unblocked task would read `reviewable` instead of
@@ -541,7 +541,7 @@ and migration 040 kept when it moved the derivation onto `type`.
 The `done` goal gate is type-conditional (`internal/db/thing.go`). A PLAN's
 transition to `done` requires at least one goal and rejects the write unless
 every goal reads `achieved` (`unachieved_goals`) — a plan is the type that
-declares what finishing meant. An OBSERVATION or a TASK carries no goals at all,
+declares what finishing meant. A NOTE or a TASK carries no goals at all,
 so neither has goal state to check: both close `done` on the message alone, on
 the closer's judgment. `canceled` is the universal exit for every type. A goal
 reaching `achieved` means someone walked its verification and stamped the result —

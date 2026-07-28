@@ -115,17 +115,17 @@ func TestUpdateCancelCascadePreservesBoundary(t *testing.T) {
 	assert.Equal(t, StatusOpen, statusOf(t, conn, under.ID), "cascade does not reach through the boundary")
 }
 
-// An open observation that is a boundary descendant — child_of the closing
+// An open note that is a boundary descendant — child_of the closing
 // plan and also child_of a live plan outside it — still blocks done. It is
 // held out of the closing subtree (a live parent survives it), so a cascade
 // would preserve rather than close it, but done is a completion gate, not a
-// cascade: the observation is open work reachable from the closing plan
+// cascade: the note is open work reachable from the closing plan
 // either way, and sharing a parent does not excuse it.
 func TestUpdateDoneGuardsSharedBoundaryDescendant(t *testing.T) {
 	_, conn := connForTest(t)
 	closing := mkThing(t, conn, "closing-plan")
 	outside := mkThing(t, conn, "outside-plan")
-	shared := mkThing(t, conn, "shared-observation")
+	shared := mkThing(t, conn, "shared-note")
 	link(t, conn, shared.ID, closing.ID, EdgeTypeChildOf)
 	link(t, conn, shared.ID, outside.ID, EdgeTypeChildOf)
 
@@ -138,7 +138,7 @@ func TestUpdateDoneGuardsSharedBoundaryDescendant(t *testing.T) {
 	assert.Equal(t, shared.ID, ode.Open[0].ID)
 	assert.Empty(t, outcome.CascadedDescendants)
 
-	// Nothing mutated: the closing plan stays open and the shared observation
+	// Nothing mutated: the closing plan stays open and the shared note
 	// is untouched.
 	assert.Equal(t, StatusOpen, statusOf(t, conn, closing.ID))
 	assert.Equal(t, StatusOpen, statusOf(t, conn, shared.ID))

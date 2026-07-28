@@ -23,7 +23,7 @@ things list
 stdout '"frontier":"open"'
 stdout '"frontier":"ready"'
 
-# --- Reviewable state, the open-observation agenda, and the done gate ---
+# --- Reviewable state, the open-note agenda, and the done gate ---
 
 # A container rolls up to reviewable once its own goal is achieved and every
 # task/plan child is terminal. It carries no reasons while nothing is waiting.
@@ -34,7 +34,7 @@ things show $MILESTONE2 --fields frontier,frontier_reasons
 stdout '"frontier":"reviewable"'
 ! stdout 'frontier_reasons'
 
-# An open observation child doesn't block reviewable, but it is named as the
+# An open note child doesn't block reviewable, but it is named as the
 # review agenda so a reader can't take reviewable for "nothing left". The done
 # gate still refuses to close past it.
 things-id EVIDENCE_CHILD new --body '{"title":"raw evidence child","body":"x"}'

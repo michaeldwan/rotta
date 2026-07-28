@@ -13,10 +13,10 @@ env CLAUDECODE=
 things-id T new --body '{"title":"t"}'
 things-id OTHER new --body '{"title":"other"}'
 things link $T $OTHER --body '{"type":"blocks"}'
-things-id CID comment $T --body '{"body":"a first-class note"}'
+things-id CID comment $T --body '{"body":"a first-class comment"}'
 
 things show $T --fields comments
-stdout 'a first-class note'
+stdout 'a first-class comment'
 stdout '"created_by":"tester"'
 stdout '"session":"sess1234"'
 stdout '"created_at":"'

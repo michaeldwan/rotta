@@ -1,5 +1,5 @@
-# An observation is transparent to the committed-child frontier gate. The first
-# task or plan below an observation-only child_of path blocks the target and is
+# A note is transparent to the committed-child frontier gate. The first
+# task or plan below a note-only child_of path blocks the target and is
 # the row frontier_reasons names. This holds after the target goal is approved
 # and after it is achieved, so targeted ready can't return the target early.
 
@@ -20,7 +20,7 @@ things link $NESTED $INNER --body '{"type":"child_of"}'
 things link $INNER $OUTER --body '{"type":"child_of"}'
 things link $OUTER $TARGET --body '{"type":"child_of"}'
 
-# The approved target is blocked by the nested plan, not either observation.
+# The approved target is blocked by the nested plan, not either note.
 things show $TARGET --fields frontier,frontier_reasons,goals
 stdout '"frontier":"blocked"'
 stdout '\{"thing_id":"'$NESTED'","type":"open_child"\}'
@@ -33,7 +33,7 @@ stdout '"id":"'$NESTED'","title":"committed nested plan","frontier":"ready"'
 ! stdout '"id":"'$INNER'"'
 
 # A fresh achievement still can't make the target reviewable while committed
-# work remains open below the observations.
+# work remains open below the notes.
 things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"achieved"}}]}'
 things show $TARGET --fields frontier,frontier_reasons,goals
 stdout '"frontier":"blocked"'

@@ -12,11 +12,12 @@ import (
 	"github.com/michaeldwan/things/internal/provenance"
 )
 
-// Comment is a note homed on exactly one thing. Post the standalone-table move,
-// a comment is no longer a polymorphic `things` row reached by a relates_to
-// edge: it is a row in `comments` homed on a single subject via thing_id
-// (mandatory). A comment's scope is its owning thing's, derived on read, never
-// stored. Provenance lives in typed columns, not a properties bag.
+// Comment carries context or a stated decision, homed on exactly one thing.
+// Post the standalone-table move, a comment is no longer a polymorphic `things`
+// row reached by a relates_to edge: it is a row in `comments` homed on a single
+// subject via thing_id (mandatory). A comment's scope is its owning thing's,
+// derived on read, never stored. Provenance lives in typed columns, not a
+// properties bag.
 type Comment struct {
 	ID        string `json:"id"`
 	ThingID   string `json:"thing_id"`
@@ -97,12 +98,11 @@ func (CommentDeclaration) JSONSchemaExtend(s *jsonschema.Schema) {
 	s.Required = []string{"id", "remove"}
 }
 
-// CreateComment captures a comment — the one user-facing note primitive — as a
-// row in the standalone comments table. It homes on exactly one thing: zero
-// targets is rejected (a comment must have a home) and more than one is rejected
-// (a comment has a single home, not a fan-out). A comment's scope is its owning
-// thing's, derived on read, never stored. The comment's own columns are the
-// provenance source of truth.
+// CreateComment captures a comment as a row in the standalone comments table.
+// It homes on exactly one thing: zero targets is rejected (a comment must have a
+// home) and more than one is rejected (a comment has a single home, not a
+// fan-out). A comment's scope is its owning thing's, derived on read, never
+// stored. The comment's own columns are the provenance source of truth.
 func CreateComment(conn *sqlite.Conn, p CreateCommentParams, targetIDs []string) (Comment, error) {
 	if strings.TrimSpace(p.Body) == "" && strings.TrimSpace(p.Title) == "" {
 		return Comment{}, &ValidationError{Field: "body", Message: "a comment requires a body (or title)"}
@@ -241,12 +241,11 @@ func GetOwnComments(conn *sqlite.Conn, thingID string) ([]Comment, error) {
 	return comments, nil
 }
 
-// GetAncestorComments returns the comments homed on a strict child_of ancestor
-// of thingID (depth >= 1) — the comment-inheritance path: a note pinned to a
-// plan travels down to every descendant, so an agent picking up a leaf sees the
-// guidance pinned to the whole workstream in the same show call as the ancestor
-// bodies. Nearest-first by ancestor depth, then creation time; diamonds dedup
-// via GROUP BY.
+// GetAncestorComments returns comments homed on strict child_of ancestors of
+// thingID (depth >= 1). A comment pinned to an ancestor travels to every
+// descendant, so a leaf's show call includes that guidance with the inherited
+// bodies. Results are nearest-first by ancestor depth, then creation time;
+// diamonds deduplicate through GROUP BY.
 func GetAncestorComments(conn *sqlite.Conn, thingID string) ([]Comment, error) {
 	var comments []Comment
 	err := Query(conn,

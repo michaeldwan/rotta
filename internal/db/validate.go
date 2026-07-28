@@ -56,7 +56,7 @@ func validateStatus(s Status) error { return validateEnum("status", s, ValidStat
 // Type enum. Declaration order is canonical: it's the order rendered in
 // validation error messages, and it runs uncommitted → committed. See the Type
 // doc comment for what each value means.
-var validTypes = []Type{TypeObservation, TypeTask, TypePlan}
+var validTypes = []Type{TypeNote, TypeTask, TypePlan}
 
 func validateType(t Type) error { return validateEnum("type", t, ValidTypes()) }
 

@@ -192,7 +192,7 @@
   },
   "type": {
    "enum": [
-    "observation",
+    "note",
     "task",
     "plan"
    ],
@@ -431,7 +431,7 @@
   },
   "type": {
    "enum": [
-    "observation",
+    "note",
     "task",
     "plan"
    ],
@@ -722,7 +722,7 @@
     },
     "type": {
      "enum": [
-      "observation",
+      "note",
       "task",
       "plan"
      ],
@@ -959,7 +959,7 @@
     },
     "type": {
      "enum": [
-      "observation",
+      "note",
       "task",
       "plan"
      ],
@@ -1320,7 +1320,7 @@
   },
   "type": {
    "enum": [
-    "observation",
+    "note",
     "task",
     "plan"
    ],
@@ -1609,7 +1609,7 @@
   },
   "type": {
    "enum": [
-    "observation",
+    "note",
     "task",
     "plan"
    ],
@@ -1898,7 +1898,7 @@
   },
   "type": {
    "enum": [
-    "observation",
+    "note",
     "task",
     "plan"
    ],
@@ -2272,7 +2272,7 @@
     },
     "type": {
      "enum": [
-      "observation",
+      "note",
       "task",
       "plan"
      ],

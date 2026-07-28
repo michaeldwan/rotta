@@ -18,7 +18,7 @@ SCAN. Run the queries that already exist — no new tooling, just filters:
   - `things ready` — the small, high-value set.
   - `things list` — the whole open pile.
   - `things list --filter '{"stale":true}'` — neglected work.
-  - `things list --filter '{"type":["observation"],"unparented":true}'` — the observation inbox.
+  - `things list --filter '{"type":["note"],"unparented":true}'` — the note inbox.
   - `things list --filter '{"search":"..."}'` — scans title/body, goals' outcome/verification,
     and comments; use it to find duplicates before merging. Not `list | grep`.
   Read the actual `things show <id>` before you propose a verdict — never act on a title alone.
@@ -26,7 +26,7 @@ SCAN. Run the queries that already exist — no new tooling, just filters:
 
 BUILD THE QUEUE. Cluster the raw list into decision-units, each carrying a recommended verdict
 and a one-line why. Group by shared cause or same terminal action so N related items become ONE
-decision — "six observations all fixed by commit X — close all six?" Grouping is what lets
+decision — "six notes all fixed by commit X — close all six?" Grouping is what lets
 triage subtract without firing dozens of prompts. Order the queue so the pile clears fastest:
 mechanical removals first (done, obvious duplicates), then the judgment-call removals, then the
 themes. Shrink the noise before the calls that need thought; surface themes last, once the pile
@@ -47,7 +47,7 @@ REMOVE — subtraction; the pile shrinks.
     `things link <loser> <survivor> --body '{"type":"duplicate_of"}'`.
   - Sweep stale. Stale is a prompt, not a verdict: re-ask the lens, and kill only if it still
     can't answer. Old-but-alive stays.
-  - Sweep unparented observations. Nothing closes an observation for you, so one whose problem
+  - Sweep unparented notes. Nothing closes a note for you, so one whose problem
     is already fixed reads `open` forever. Fixed already? Close it `done` with a message naming
     what fixed it. Not worth doing? Cancel it with a reason.
   - DRAIN COMMENTS off shipped work: before pruning, promote any project-wide convention,
@@ -59,10 +59,10 @@ REMOVE — subtraction; the pile shrinks.
 GROUP / MERGE on the human's say-so. Merge duplicates as above; link items the human groups
 together with `relates_to`. Never on your own initiative.
 
-CAPTURE. "That reminds me, we need X" → a quick observation or task, minimal fields.
+CAPTURE. "That reminds me, we need X" → a quick note or task, minimal fields.
 Human-initiated, zero ceremony.
 
-PROMOTE IN PLACE. Retype an observation to task or plan without full planning ceremony. Type it
+PROMOTE IN PLACE. Retype a note to task or plan without full planning ceremony. Type it
 by the shape of the work — the shape test planning runs: a step is a task, and something that could
 have been asked for on its own is a plan — a rough one-line goal is fine here. It's a light
 upgrade, sized to what the human needs. Retyping is what makes the item reachable from

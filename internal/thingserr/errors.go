@@ -344,7 +344,7 @@ func (e *UnachievedGoalsError) ErrorDetail() map[string]any {
 // live goals at a type other than "plan" — the first type invariant. Declaring
 // a goal is planning starting, so the row that carries goals is the row that
 // carries the plan type. It covers both directions of the same final state:
-// landing goals on an observation or a task, and demoting a plan whose goals
+// landing goals on a note or a task, and demoting a plan whose goals
 // are still live.
 type GoalsRequirePlanError struct {
 	ThingID string
@@ -375,8 +375,8 @@ type TaskRef struct {
 
 // TaskParentError is returned when a write would leave a live task without a
 // live plan-or-task child_of parent — the second type invariant. A task is a
-// step inside a plan and carries no goals, so a root task or a task under an
-// observation has no plan whose ask it serves. Tasks may nest under
+// step inside a plan and carries no goals, so a root task or a task under a
+// note has no plan whose ask it serves. Tasks may nest under
 // tasks; acyclicity makes the chain root in a plan.
 type TaskParentError struct {
 	// Tasks are every task the write would strand, named together so one error
@@ -389,7 +389,7 @@ func (e *TaskParentError) Error() string {
 	for i, t := range e.Tasks {
 		refs[i] = fmt.Sprintf("%s (%s)", t.ID, t.Title)
 	}
-	return fmt.Sprintf("%d task(s) left with no live plan or task parent: %s — in the same call, give each one a live plan or task parent (link one, or keep the one this write takes away), or take it out of the rule: retype it \"observation\", or close it too. A new task's link needs the id the create returns, so use apply.",
+	return fmt.Sprintf("%d task(s) left with no live plan or task parent: %s — in the same call, give each one a live plan or task parent (link one, or keep the one this write takes away), or take it out of the rule: retype it \"note\", or close it too. A new task's link needs the id the create returns, so use apply.",
 		len(e.Tasks), strings.Join(refs, ", "))
 }
 

@@ -57,7 +57,7 @@ func TestRefreshSkipsLoadWhenWatermarkUnchanged(t *testing.T) {
 // loadDetail composes the pane's data via view.Compose; this drives that command
 // against a real DB and asserts the mapping into detailData — own comment surfaced
 // as a comment, ancestor body and ancestor comment surfaced as inherited context
-// with the body carrying no Kind and the note marked "comment". This is the one
+// with the body carrying no Kind and the comment marked "comment". This is the one
 // behavioral seam the view-layer migration changed (Kind now threads from the
 // composed entry instead of being hard-coded per db query).
 func TestLoadDetailMapsComposedView(t *testing.T) {
@@ -93,7 +93,7 @@ func TestLoadDetailMapsComposedView(t *testing.T) {
 	assert.Equal(t, "the plan body", detail.data.inherited[0].Body)
 	assert.Empty(t, detail.data.inherited[0].Kind, "an ancestor body carries no kind")
 	assert.Equal(t, "plan decision", detail.data.inherited[1].Body)
-	assert.Equal(t, "comment", detail.data.inherited[1].Kind, "an ancestor note is marked comment")
+	assert.Equal(t, "comment", detail.data.inherited[1].Kind, "an ancestor comment is marked comment")
 }
 
 func TestViewRendersHeaderWithScopeAndHints(t *testing.T) {

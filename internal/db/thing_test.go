@@ -112,12 +112,12 @@ func TestGetThingByPrefixAmbiguous(t *testing.T) {
 	// Insert two things with known IDs sharing a prefix.
 	// We'll use Exec directly to control IDs.
 	err := Exec(conn,
-		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, '', 'open', 'observation', 1735689600000, 1735689600000)",
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, '', 'open', 'note', 1735689600000, 1735689600000)",
 		"01abc0000000000000000000aa", "Thing A",
 	)
 	require.NoError(t, err)
 	err = Exec(conn,
-		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, '', 'open', 'observation', 1735689600000, 1735689600000)",
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, '', 'open', 'note', 1735689600000, 1735689600000)",
 		"01abc0000000000000000000bb", "Thing B",
 	)
 	require.NoError(t, err)
@@ -357,7 +357,7 @@ func TestUpdateThingStatus(t *testing.T) {
 
 // done requires at least one goal, every one achieved — but only for
 // a plan: the goal gate is type-conditional (TestUpdateDoneGateByType covers
-// observation and task, which close done on a message alone). Each case below
+// note and task, which close done on a message alone). Each case below
 // is a plan state the gate must refuse, and the refusal must name the cause
 // and both remedies (plan it or cancel it) — the error is the whole
 // user-facing surface of this rule.
@@ -496,7 +496,7 @@ func TestUpdateDoneRequiresAchievedGoal(t *testing.T) {
 	// plan row (and the direct terminal create that still writes one) stays as
 	// it is. Reopening such a row and trying to close it again goes through the
 	// gate like anything else — it cannot re-close without a goal. That is the
-	// rule holding, not a regression. A goalless observation or task in the same
+	// rule holding, not a regression. A goalless note or task in the same
 	// spot re-closes freely (TestUpdateDoneGateByType); this pins the plan case.
 	t.Run("a goalless-done plan reopened cannot close again without a goal", func(t *testing.T) {
 		_, conn := connForTest(t)
@@ -536,17 +536,17 @@ func TestUpdateDoneRequiresAchievedGoal(t *testing.T) {
 
 // The goal gate is type-conditional: it applies to a plan only.
 // TestUpdateDoneRequiresAchievedGoal above pins the plan case; this pins the
-// other two — an observation or a task closes done on a message alone, no
+// other two — a note or a task closes done on a message alone, no
 // goal requirement, but the all-descendants gate (unrelated to the goal gate)
 // still stands for a task the same way it does for a plan.
 func TestUpdateDoneGateByType(t *testing.T) {
 	done := StatusDone
 
-	t.Run("goalless observation closes done on a message alone", func(t *testing.T) {
+	t.Run("goalless note closes done on a message alone", func(t *testing.T) {
 		_, conn := connForTest(t)
 		thing, err := CreateThing(conn, CreateParams{Title: "noticed and handled"})
 		require.NoError(t, err)
-		require.Equal(t, TypeObservation, thing.Type, "precondition: default type with no goals")
+		require.Equal(t, TypeNote, thing.Type, "precondition: default type with no goals")
 
 		updated, _, err := UpdateThing(conn, thing.ID, UpdateParams{Status: &done, Message: "addressed directly"})
 		require.NoError(t, err)
@@ -586,7 +586,7 @@ func TestUpdateDoneGateByType(t *testing.T) {
 		_, conn := connForTest(t)
 		thing, err := CreateThing(conn, CreateParams{Title: "noticed, not yet planned"})
 		require.NoError(t, err)
-		require.Equal(t, TypeObservation, thing.Type, "precondition: default type with no goals")
+		require.Equal(t, TypeNote, thing.Type, "precondition: default type with no goals")
 
 		plan := TypePlan
 		_, _, err = UpdateThing(conn, thing.ID, UpdateParams{
@@ -595,7 +595,7 @@ func TestUpdateDoneGateByType(t *testing.T) {
 			Status:  &done,
 			Message: "trying to skip the gate",
 		})
-		// A goal read straight from before.Type (still "observation" at the start
+		// A goal read straight from before.Type (still "note" at the start
 		// of the call) would wrongly skip the gate here and land the row done
 		// with an unachieved goal. resultType must read "plan" — the type this
 		// same payload lands on — so the unachieved goal still refuses.
@@ -605,7 +605,7 @@ func TestUpdateDoneGateByType(t *testing.T) {
 		after, err := GetThing(conn, thing.ID)
 		require.NoError(t, err)
 		assert.Equal(t, StatusOpen, after.Status, "the refused write rolled back the whole payload")
-		assert.Equal(t, TypeObservation, after.Type, "including the type change")
+		assert.Equal(t, TypeNote, after.Type, "including the type change")
 		assert.Empty(t, after.Goals, "and the goal declaration")
 	})
 
@@ -618,16 +618,16 @@ func TestUpdateDoneGateByType(t *testing.T) {
 		require.Len(t, plan.Goals, 1)
 		goalID := plan.Goals[0].ID
 
-		observation := TypeObservation
+		note := TypeNote
 		updated, _, err := UpdateThing(conn, plan.ID, UpdateParams{
-			Type:    &observation,
+			Type:    &note,
 			Goals:   &[]GoalDeclaration{{ID: &goalID, Remove: true}},
 			Status:  &done,
 			Message: "turned out to be a one-off, not worth a plan",
 		})
-		require.NoError(t, err, "the goal is gone and the type is observation by the time the gate reads it")
+		require.NoError(t, err, "the goal is gone and the type is note by the time the gate reads it")
 		assert.Equal(t, StatusDone, updated.Status)
-		assert.Equal(t, TypeObservation, updated.Type)
+		assert.Equal(t, TypeNote, updated.Type)
 	})
 }
 
@@ -831,7 +831,7 @@ func TestUpdateThingRejectsControlCharsInTitle(t *testing.T) {
 func insertThing(t *testing.T, conn *sqlite.Conn, thingID, title, status string) {
 	t.Helper()
 	err := Exec(conn,
-		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, '', ?, 'observation', 1735689600000, 1735689600000)",
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, '', ?, 'note', 1735689600000, 1735689600000)",
 		thingID, title, status,
 	)
 	require.NoErrorf(t, err, "insertThing(%s)", thingID)

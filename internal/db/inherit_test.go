@@ -122,16 +122,16 @@ func TestGetOwnAndAncestorComments(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	t.Setenv("THINGS_ACTOR", "tester")
 	t.Setenv("THINGS_SESSION", "sess1234")
-	planNote, err := CreateComment(conn, CreateCommentParams{Body: "use the 3 test files"}, []string{plan.ID})
+	planComment, err := CreateComment(conn, CreateCommentParams{Body: "use the 3 test files"}, []string{plan.ID})
 	require.NoError(t, err)
-	taskNote, err := CreateComment(conn, CreateCommentParams{Body: "xyz blocks abc"}, []string{task.ID})
+	taskComment, err := CreateComment(conn, CreateCommentParams{Body: "xyz blocks abc"}, []string{task.ID})
 	require.NoError(t, err)
 
 	// Plan: its own comment, no ancestors.
 	planOwn, err := GetOwnComments(conn, plan.ID)
 	require.NoError(t, err)
 	require.Len(t, planOwn, 1)
-	assert.Equal(t, planNote.ID, planOwn[0].ID)
+	assert.Equal(t, planComment.ID, planOwn[0].ID)
 	assert.Equal(t, "tester", planOwn[0].CreatedBy, "provenance carried on own comments")
 	assert.Equal(t, "sess1234", planOwn[0].Session, "session carried on own comments")
 	planAncestors, err := GetAncestorComments(conn, plan.ID)
@@ -143,11 +143,11 @@ func TestGetOwnAndAncestorComments(t *testing.T) {
 	taskOwn, err := GetOwnComments(conn, task.ID)
 	require.NoError(t, err)
 	require.Len(t, taskOwn, 1)
-	assert.Equal(t, taskNote.ID, taskOwn[0].ID)
+	assert.Equal(t, taskComment.ID, taskOwn[0].ID)
 	taskAncestors, err := GetAncestorComments(conn, task.ID)
 	require.NoError(t, err)
 	require.Len(t, taskAncestors, 1)
-	assert.Equal(t, planNote.ID, taskAncestors[0].ID, "ancestor comment inherits down child_of")
+	assert.Equal(t, planComment.ID, taskAncestors[0].ID, "ancestor comment inherits down child_of")
 	assert.Equal(t, "tester", taskAncestors[0].CreatedBy, "provenance carried on inherited comments")
 }
 

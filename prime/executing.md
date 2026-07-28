@@ -115,8 +115,8 @@ Repeat until `things ready <id>...` returns no leaves:
 
 2. **IMPLEMENT** — first, is the thing you picked a container: `type=plan` WITH child_of
    children? A plan surfaces in `ready` only once each direct task/plan child -- and the
-   first task/plan reached through any observation-only path -- is terminal. Open
-   observations may remain, but they can't hide open committed work; step 4 preserves
+   first task/plan reached through any note-only path -- is terminal. Open
+   notes may remain, but they can't hide open committed work; step 4 preserves
    them for the given target's Review. The committed rows at this boundary already
    shipped, so skip straight to step 3 ACCEPT to walk the plan's OWN goals, then close
    it like any other interior member; a given target-plan is the one exception — it
@@ -158,49 +158,49 @@ Repeat until `things ready <id>...` returns no leaves:
    cycles, then surface the leaf to the user.
 
 4. **CLOSE and COMMIT.** Before closing any NON-target task or plan, inspect its
-   `child_of` subtree and preserve every open observation its `done` gate would count.
+   `child_of` subtree and preserve every open note its `done` gate would count.
    This sweep applies even when a task still reads `ready` after its worker returns.
    They belong in the given target's Review, not in an autonomous disposition and not
-   under a member that must close. Move the topmost open observation branch on each
+   under a member that must close. Move the topmost open note branch on each
    affected `child_of` path to the single given PLAN target whose completion closure
-   brought this member into the run. A moved observation carries its descendants, so
+   brought this member into the run. A moved note carries its descendants, so
    do not flatten the branch.
 
-   Read the observation's actual live `child_of` parents first
-   (`things show <observation> --fields all`) — do not assume it has exactly one. Sort
+   Read the note's actual live `child_of` parents first
+   (`things show <note> --fields all`) — do not assume it has exactly one. Sort
    them into three groups:
    - parents inside the non-target member's own closing subtree (the member itself, or
-     one of its committed descendants) — these are what you're moving the observation
+     one of its committed descendants) — these are what you're moving the note
      off of;
-   - the given target itself, if the observation is already attached to it;
+   - the given target itself, if the note is already attached to it;
    - anything else — a parent that is neither inside the closing subtree nor the given
      target.
 
-   If there's a parent in that third group, stop and surface the observation with it:
-   moving the observation would leave it attached to both the given target and that
+   If there's a parent in that third group, stop and surface the note with it:
+   moving the note would leave it attached to both the given target and that
    unrelated parent, a shared boundary the target's `done` gate rejects regardless of
-   ownership — the target would sit blocked on an observation nobody can see is holding
+   ownership — the target would sit blocked on a note nobody can see is holding
    it, and there is no unrelated-target Review to disposition it. Otherwise, build one
    `things apply` transaction: unlink every parent from the first group, and link the
-   given target only if it isn't already there (an observation already attached to the
+   given target only if it isn't already there (a note already attached to the
    target needs no `link` op — the transaction is unlink-only for it):
 
    ```jsonl
-   {"op":"link","source":"<observation>","target":"<given-plan-target>","type":"child_of"}
-   {"op":"unlink","source":"<observation>","target":"<old-parent>","type":"child_of"}
+   {"op":"link","source":"<note>","target":"<given-plan-target>","type":"child_of"}
+   {"op":"unlink","source":"<note>","target":"<old-parent>","type":"child_of"}
    ```
 
    (one `unlink` line per parent in the first group.)
 
-   A task-target run has no Review stage to receive a moved observation, and a member
+   A task-target run has no Review stage to receive a moved note, and a member
    shared by several given targets has no single correct Review owner — in either case
-   there is no valid target to move to, so stop and surface the observations with the
-   candidate target ids instead of moving them. Never close, cancel, defer, or refine an
-   observation here; those are Review decisions. If the moved branch carried committed
+   there is no valid target to move to, so stop and surface the notes with the
+   candidate target ids instead of moving them. Never close, cancel, defer, or refine a
+   note here; those are Review decisions. If the moved branch carried committed
    descendants, route the member back through step 3 ACCEPT before close. Some goals
    verify against the `things` graph itself, and an achieved stamp holds only against the
    shape that graph had when it was walked — nothing revalidates it when the shape moves,
-   and committed rows are the work a goal walks against in a way observations aren't.
+   and committed rows are the work a goal walks against in a way notes aren't.
 
    Then close the member — a task once its worker hands back, a plan (a leaf plan, or an
    interior sub-plan routed here by step 2) once every one of its goals is stamped
@@ -242,18 +242,18 @@ carries, and one needing several steps nests tasks under a task. A nested plan i
 its own, and a run does not author one: approving a goal is never a run's move, so its goals
 would arrive `declared` and the row would sit `blocked` on `goal_unapproved`, jamming the run
 on work it just filed. Nesting a plan is a planning decision, made with the human. If a
-captured observation already describes that blocker, grow THAT row into the task — retype it
-in place, the way refining adopts an observation as work
+captured note already describes that blocker, grow THAT row into the task — retype it
+in place, the way refining adopts a note as work
 (`things prime planning`) — rather than filing a fresh task beside it and orphaning the
-observation. Everything else is captured as an observation under the plan (`child_of`),
+note. Everything else is captured as a note under the plan (`child_of`),
 in context, where it waits out of `ready` for review — not saved up for a handoff, not
 spun into fresh work mid-run. A task that turns out unnecessary is canceled and linked to
 whatever supersedes it, or simply closed if nothing does.
 
-Reshaping the graph — refining an observation into work, retyping a row, rewriting a
+Reshaping the graph — refining a note into work, retyping a row, rewriting a
 title or body — is a decision, made where a run steps out to decide: planning, picking up
 the next work, review, or a human directive like "fix this." An execution run in flight
-carries out decided work and leaves captured observations untouched for Review. The one
+carries out decided work and leaves captured notes untouched for Review. The one
 exception is a blocker it must adopt as a task this iteration — grown in place as above.
 That's not a fresh reshaping decision; it's the form that reroute takes.
 
@@ -268,7 +268,7 @@ and `things tree <id> --fields all`.
 First, two resume checks — a clean run needs neither, a resumed one can need both.
 
 If any NON-target member reads `reviewable` — an interrupted earlier run verified it but
-never closed it — run step 4's observation move, close the member, and re-query `ready`.
+never closed it — run step 4's note move, close the member, and re-query `ready`.
 Its goals are already stamped, but if the move carried committed descendants, route it
 back through ACCEPT first, for the reason step 4 gives.
 
@@ -278,7 +278,7 @@ reporting, all of it: gates and goal walk both, with the green-record rule decid
 actually re-runs.
 
 - **Every target reads `reviewable`** (and every committed closure member is terminal):
-  the run is complete; nothing is left to auto-land. Open observations may remain for
+  the run is complete; nothing is left to auto-land. Open notes may remain for
   Review. With more than one target, the combined-diff rule above still applies before you
   report — let the diff stop moving, then re-walk every target's goals. Report the run and
   hand the targets over (Merge, below).
@@ -368,7 +368,7 @@ With every goal stamped achieved and only non-blocking findings left, the plan r
 finding is different — but a comment can't gate the frontier, which derives `reviewable` from
 achieved goals and terminal children alone, so merely noting the blocker wouldn't hold the
 plan back. Make the block real: file the surviving blocker as a task under the target —
-growing a captured observation in place if one already describes it, per Rerouting. That open
+growing a captured note in place if one already describes it, per Rerouting. That open
 task is a non-terminal child, so the target reads `blocked`, not `reviewable` — the honest
 state.
 
@@ -389,26 +389,26 @@ delta challenges above. A fix in the last cycle moves the diff, so its executabl
 re-run and its changed area gets a challenge before you declare `reviewable` — never on
 evidence from a superseded diff.
 
-**Leave observations for Review.** Execution captures discoveries as observations under
-the plan (see Rerouting and `things prime working`). Step 4 moves observations out of
-non-target tasks and plans before those members close; observations already under a
-given target stay there. They aren't committed work, so an open observation doesn't hold
+**Leave notes for Review.** Execution captures discoveries as notes under
+the plan (see Rerouting and `things prime working`). Step 4 moves notes out of
+non-target tasks and plans before those members close; notes already under a
+given target stay there. They aren't committed work, so an open note doesn't hold
 the target out of `reviewable` and Finish doesn't disposition it. The human reviews those
-observations with the artifact; `things prime review` sorts each one as fixed, refined,
+notes with the artifact; `things prime review` sorts each one as fixed, refined,
 deferred, or dismissed before the target closes. The unchanged `done` gate refuses the
-close while any `child_of` observation reachable from the target remains open — shared
+close while any `child_of` note reachable from the target remains open — shared
 with another live parent or not — so none can slip past Review.
 
 Once every goal on the plan is stamped achieved, and each direct task/nested plan -- plus
-the first one reached through any observation-only path -- is terminal, the plan derives
-`reviewable` even with open observation-only branches. The quality-bar runs live as
+the first one reached through any note-only path -- is terminal, the plan derives
+`reviewable` even with open note-only branches. The quality-bar runs live as
 comments on the plan: evidence a human reviewer reads, not a gate the tool enforces.
 That `reviewable` is the plan's human review point; the human can review the
-observations, land the plan, or send it back. The autonomous run stops before that human
+notes, land the plan, or send it back. The autonomous run stops before that human
 decision.
 
 You do not spin up a fresh agent for that review. The run halts, but you are still the
-session holding the diff and the observations it captured -- when the human comes back
+session holding the diff and the notes it captured -- when the human comes back
 with feedback, you continue into `things prime review` from right here and keep all of
 it. A fresh load of that topic is only for a human returning cold to a `reviewable` plan
 later.

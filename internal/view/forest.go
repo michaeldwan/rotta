@@ -112,7 +112,7 @@ func subtree(conn *sqlite.Conn, t db.Thing, depth, maxDepth int) (*ForestNode, e
 // things typed task or plan (migration 040). Blocked stays in rankReady so held-open work still
 // sorts near the top; a claimed thing keeps its own frontier value (Claimed is
 // a separate signal, not a frontier value) so it ranks the same way. rankOther
-// is a deliberate single bucket: open observations, done, and
+// is a deliberate single bucket: open notes, done, and
 // canceled order below committed work and separate only by the
 // priority/created_at/id tiebreak. The values mapped here are pinned by
 // TestActionabilityRank, so a new frontier that silently fell into rankOther

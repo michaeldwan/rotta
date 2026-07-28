@@ -18,7 +18,7 @@ stdout 'project:    project:test-project'
 ! stdout 'commentary'
 ! stdout '[Rr]ecords'
 
-# Retired observation+fix split vocabulary (migration 036) does not appear.
+# Retired addresses split vocabulary (migration 036) does not appear.
 ! stdout 'addresses'
 ! stdout 'addressed_by'
 ! stdout 'open_addresser'
@@ -29,10 +29,10 @@ stdout 'project:    project:test-project'
 ! stdout '\bplanned\b'
 ! stdout '\bsubmitted\b'
 
-# CI guard: retired vocabulary must not regress into prime. issue|note|config
-# were pre-collapse type values and stay retired; plan|task|open are live
-# again post migrations 038/039. issue is still a valid `subtype`, so match
-# the retired forms as JSON `"type":"..."` values, not bare words.
-! stdout '"type": ?"(issue|note|config)"'
+# CI guard: retired vocabulary must not regress into prime. issue|config were
+# pre-collapse type values and stay retired; note|plan|task|open are live again
+# post migrations 038/039/049. issue is still a valid `subtype`, so match the
+# retired forms as JSON `"type":"..."` values, not bare words.
+! stdout '"type": ?"(issue|config)"'
 ! stdout '"status": ?"(verified|observed)"'
 ! stdout 'unscoped'

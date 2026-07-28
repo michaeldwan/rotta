@@ -15,7 +15,7 @@ import (
 func insertClosureThing(t *testing.T, conn *sqlite.Conn, id string, status Status, createdAt int64) {
 	t.Helper()
 	require.NoError(t, Exec(conn,
-		"INSERT INTO things (id, title, status, type, created_at, updated_at) VALUES (?, ?, ?, 'observation', ?, ?)",
+		"INSERT INTO things (id, title, status, type, created_at, updated_at) VALUES (?, ?, ?, 'note', ?, ?)",
 		id, "title "+id, string(status), createdAt, createdAt,
 	))
 }

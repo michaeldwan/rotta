@@ -20,14 +20,14 @@ import (
 // Frontier is a derived field exposing runtime reality without
 // polluting canonical Status. Populated by show/list code paths via
 // attachFrontierBulk. FrontierReasons names the rows responsible for the
-// derived value — what holds a blocked Frontier open, or which observations a
+// derived value — what holds a blocked Frontier open, or which notes a
 // reviewable plan still has waiting for review. It is not a blocked flag: read
 // Frontier for that.
 type Thing struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	Body  string `json:"body"`
-	// Type is the authored kind of the thing (observation/task/plan) — what it
+	// Type is the authored kind of the thing (note/task/plan) — what it
 	// is. Status is where it is in its lifecycle. Both are authored; neither
 	// derives from the other.
 	Type            Type             `json:"type"`
@@ -91,8 +91,8 @@ type CreateParams struct {
 	Title  string     `json:"title"`
 	Body   ProseField `json:"body"`
 	Status Status     `json:"status,omitempty"`
-	// Type is the authored kind (observation/task/plan). Omitted, it defaults
-	// from the payload: goals present → plan, else observation. An explicit
+	// Type is the authored kind (note/task/plan). Omitted, it defaults
+	// from the payload: goals present → plan, else note. An explicit
 	// value always wins.
 	Type    Type   `json:"type,omitempty"`
 	Subtype string `json:"subtype,omitempty"`
@@ -200,7 +200,7 @@ type ListParams struct {
 	Type []Type `json:"type,omitempty"`
 	// Unparented restricts the result to things with no live child_of parent —
 	// the forest roots, the same predicate ListRootThings uses. Composed with
-	// Type it is the inbox query: unparented observations.
+	// Type it is the inbox query: unparented notes.
 	Unparented bool `json:"unparented,omitempty"`
 	// Stale keeps only live things untouched for more than staleAfter. False
 	// means no constraint; this is intentionally a true-only filter like
@@ -383,14 +383,14 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 		status = StatusOpen
 	}
 	// Declaring goals IS planning starting, so a create carrying goals defaults
-	// to plan and a goalless one to observation. This is the only place the tool
+	// to plan and a goalless one to note. This is the only place the tool
 	// picks a type, and only when the author didn't.
 	thingType := p.Type
 	if thingType == "" {
 		if len(p.Goals) > 0 {
 			thingType = TypePlan
 		} else {
-			thingType = TypeObservation
+			thingType = TypeNote
 		}
 	}
 	if err := validateType(thingType); err != nil {
@@ -513,7 +513,7 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	// Read frontier onto the returned row so the mutation confirmation carries it
 	// uniformly with update (which gets it via GetThing → hydrateThing). A freshly
 	// created thing has no incoming edges, so the view reduces to its own type,
-	// status and goals: an observation mirrors its status; a plan with no goals
+	// status and goals: a note mirrors its status; a plan with no goals
 	// reads blocked on no_goals; a plan created WITH goals has only
 	// just-declared ones, so it reads blocked on goal_unapproved, not ready. A
 	// task can't be created unparented, so its ancestor gate is decided by the
@@ -930,7 +930,7 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	// to consider finished without a goal that says what finishing meant, so
 	// done requires at least one goal, every one achieved. There is no second
 	// freshness test: goals_current reads a goal achieved only while the stamp
-	// still covers its current text. An observation or a task closes done on the
+	// still covers its current text. A note or a task closes done on the
 	// executor's judgment — that is what delegated/uncommitted means — so neither
 	// carries a goal requirement; the terminal-message gate (schema layer) still
 	// applies to both. canceled carries no goal requirement for any type; it is

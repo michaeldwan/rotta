@@ -423,7 +423,7 @@ type FrontierReason = NonNullable<Thing["frontier_reasons"]>[number];
 //     several hops up still resolves to a title instead of a bare id.
 //
 // An open_descendant reason usually names a direct child_of child, so it
-// resolves as an edge neighbor — except when the observation hangs further
+// resolves as an edge neighbor — except when the note hangs further
 // down, under any row at any depth, which no source here carries. That row
 // falls back to a bare id, the same as any unresolvable ref.
 export function nameForReasons(thing: Thing): Map<string, string> {
@@ -445,7 +445,7 @@ export function nameForReasons(thing: Thing): Map<string, string> {
 // FrontierReasons renders a thing's frontier_reasons — what the derived value
 // is standing on — so a reviewer never has to open a blocker to learn what's
 // holding this open. Usually that is what blocks it; on a reviewable plan it is
-// the open observations waiting for review, which block nothing. The heading
+// the open notes waiting for review, which block nothing. The heading
 // stays neutral for that reason — "Blocked by" would have been a lie on the
 // reviewable case, and the type labels take the thing's own frontier color so a
 // reviewable plan's agenda doesn't read blocked-red.
@@ -606,8 +606,8 @@ function transitionOrnament(c: NonNullable<Thing["comments"]>[number]) {
 }
 
 // Comments is the narration thread homed on the selected thing, one chronological
-// stream. A plain note (to_status empty) renders as a full byline + body block; a
-// lifecycle comment (to_status non-empty) renders the same full note plus a
+// stream. A plain comment (to_status empty) renders as a full byline + body block; a
+// lifecycle comment (to_status non-empty) renders the same full comment plus a
 // prominent {from} → {to} ornament above the byline surfacing the status change.
 function Comments(props: { thing: Thing; clock: number }) {
   const comments = () => props.thing.comments ?? [];

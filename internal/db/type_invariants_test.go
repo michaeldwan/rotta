@@ -8,10 +8,10 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-func mkObservation(t *testing.T, conn *sqlite.Conn, title string) Thing {
+func mkNote(t *testing.T, conn *sqlite.Conn, title string) Thing {
 	t.Helper()
 	th, err := CreateThing(conn, CreateParams{Title: title})
-	require.NoErrorf(t, err, "mkObservation(%s)", title)
+	require.NoErrorf(t, err, "mkNote(%s)", title)
 	return th
 }
 
@@ -22,21 +22,21 @@ func goalDecl() []GoalDeclaration {
 
 // --- invariant 1: live goals require type "plan" ---------------------------
 
-func TestGoalsOnObservationRefused(t *testing.T) {
+func TestGoalsOnNoteRefused(t *testing.T) {
 	_, conn := connForTest(t)
-	obs := mkObservation(t, conn, "noticed something")
+	note := mkNote(t, conn, "noticed something")
 
 	goals := goalDecl()
-	_, _, err := UpdateThing(conn, obs.ID, UpdateParams{Goals: &goals})
+	_, _, err := UpdateThing(conn, note.ID, UpdateParams{Goals: &goals})
 
 	var goalsErr *GoalsRequirePlanError
 	require.ErrorAs(t, err, &goalsErr)
 	assert.Equal(t, "goals_require_plan", goalsErr.ErrorCode())
-	assert.Equal(t, obs.ID, goalsErr.ThingID)
-	assert.Equal(t, string(TypeObservation), goalsErr.Type)
+	assert.Equal(t, note.ID, goalsErr.ThingID)
+	assert.Equal(t, string(TypeNote), goalsErr.Type)
 	assert.Contains(t, goalsErr.Error(), `goals require type "plan" — set type in the same payload`)
 
-	after, err := GetThing(conn, obs.ID)
+	after, err := GetThing(conn, note.ID)
 	require.NoError(t, err)
 	assert.Empty(t, after.Goals, "the refused write rolled the goal back")
 }
@@ -64,7 +64,7 @@ func TestDemotingPlanWithLiveGoalsRefused(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, plan.Goals, 1)
 
-	_, _, err = UpdateThing(conn, plan.ID, UpdateParams{Type: new(TypeObservation)})
+	_, _, err = UpdateThing(conn, plan.ID, UpdateParams{Type: new(TypeNote)})
 
 	var goalsErr *GoalsRequirePlanError
 	require.ErrorAs(t, err, &goalsErr)
@@ -79,12 +79,12 @@ func TestDemotingPlanWithLiveGoalsRefused(t *testing.T) {
 // type and goals land together, and the row keeps its id.
 func TestPromoteAndDeclareGoalsInOnePayload(t *testing.T) {
 	_, conn := connForTest(t)
-	obs := mkObservation(t, conn, "noticed something")
+	note := mkNote(t, conn, "noticed something")
 
 	goals := goalDecl()
-	updated, _, err := UpdateThing(conn, obs.ID, UpdateParams{Type: new(TypePlan), Goals: &goals})
+	updated, _, err := UpdateThing(conn, note.ID, UpdateParams{Type: new(TypePlan), Goals: &goals})
 	require.NoError(t, err)
-	assert.Equal(t, obs.ID, updated.ID, "promotion is in place")
+	assert.Equal(t, note.ID, updated.ID, "promotion is in place")
 	assert.Equal(t, TypePlan, updated.Type)
 	assert.Len(t, updated.Goals, 1)
 }
@@ -99,11 +99,11 @@ func TestDemoteAndRemoveGoalsInOnePayload(t *testing.T) {
 
 	removal := []GoalDeclaration{{ID: new(plan.Goals[0].ID), Remove: true}}
 	updated, _, err := UpdateThing(conn, plan.ID, UpdateParams{
-		Type:  new(TypeObservation),
+		Type:  new(TypeNote),
 		Goals: &removal,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, TypeObservation, updated.Type)
+	assert.Equal(t, TypeNote, updated.Type)
 	assert.Empty(t, updated.Goals)
 }
 
@@ -126,16 +126,16 @@ func TestRootTaskRefused(t *testing.T) {
 	assert.Empty(t, things, "the refused create rolled back")
 }
 
-func TestTaskUnderObservationRefused(t *testing.T) {
+func TestTaskUnderNoteRefused(t *testing.T) {
 	_, conn := connForTest(t)
-	obs := mkObservation(t, conn, "noticed something")
+	note := mkNote(t, conn, "noticed something")
 
 	err := WithTx(conn, func() error {
 		task, err := CreateThing(conn, CreateParams{Title: "a step", Type: TypeTask})
 		if err != nil {
 			return err
 		}
-		_, err = CreateEdge(conn, task.ID, obs.ID, CreateEdgeParams{Type: EdgeTypeChildOf})
+		_, err = CreateEdge(conn, task.ID, note.ID, CreateEdgeParams{Type: EdgeTypeChildOf})
 		return err
 	})
 
@@ -210,7 +210,7 @@ func TestRetypeAndUnlinkInOneTransaction(t *testing.T) {
 	task := mkTask(t, conn, "a step", plan.ID)
 
 	err := WithTx(conn, func() error {
-		if _, _, err := UpdateThing(conn, task.ID, UpdateParams{Type: new(TypeObservation)}); err != nil {
+		if _, _, err := UpdateThing(conn, task.ID, UpdateParams{Type: new(TypeNote)}); err != nil {
 			return err
 		}
 		_, err := DeleteEdge(conn, task.ID, plan.ID, DeleteEdgeParams{Type: EdgeTypeChildOf})
@@ -220,7 +220,7 @@ func TestRetypeAndUnlinkInOneTransaction(t *testing.T) {
 
 	after, err := GetThing(conn, task.ID)
 	require.NoError(t, err)
-	assert.Equal(t, TypeObservation, after.Type)
+	assert.Equal(t, TypeNote, after.Type)
 }
 
 // TestRetypingPlanWithTaskChildrenRefused: the parent stops qualifying, so
@@ -231,7 +231,7 @@ func TestRetypingPlanWithTaskChildrenRefused(t *testing.T) {
 	first := mkTask(t, conn, "first step", plan.ID)
 	second := mkTask(t, conn, "second step", plan.ID)
 
-	_, _, err := UpdateThing(conn, plan.ID, UpdateParams{Type: new(TypeObservation)})
+	_, _, err := UpdateThing(conn, plan.ID, UpdateParams{Type: new(TypeNote)})
 
 	var parentErr *TaskParentError
 	require.ErrorAs(t, err, &parentErr)
@@ -289,12 +289,12 @@ func TestCancelCascadePreservesBoundaryTaskUnderPlan(t *testing.T) {
 	assert.Equal(t, StatusOpen, after.Status, "the boundary task survives")
 }
 
-// TestCancelCascadeRefusedWhenItWouldStrandBoundaryTask: the other parent is an
-// observation, so canceling this one leaves the task with no plan whose ask it serves.
+// TestCancelCascadeRefusedWhenItWouldStrandBoundaryTask: the other parent is a
+// note, so canceling this one leaves the task with no plan whose ask it serves.
 func TestCancelCascadeRefusedWhenItWouldStrandBoundaryTask(t *testing.T) {
 	_, conn := connForTest(t)
 	closing := mkGoalless(t, conn, "closing plan")
-	outside := mkObservation(t, conn, "outside observation")
+	outside := mkNote(t, conn, "outside note")
 	task := mkTask(t, conn, "shared step", closing.ID)
 	_, err := CreateEdge(conn, task.ID, outside.ID, CreateEdgeParams{Type: EdgeTypeChildOf})
 	require.NoError(t, err)
@@ -320,7 +320,7 @@ func TestCancelCascadeRefusedWhenItWouldStrandBoundaryTask(t *testing.T) {
 func TestDeleteCascadeRefusedWhenItWouldStrandBoundaryTask(t *testing.T) {
 	_, conn := connForTest(t)
 	deleting := mkGoalless(t, conn, "deleting plan")
-	outside := mkObservation(t, conn, "outside observation")
+	outside := mkNote(t, conn, "outside note")
 	task := mkTask(t, conn, "shared step", deleting.ID)
 	_, err := CreateEdge(conn, task.ID, outside.ID, CreateEdgeParams{Type: EdgeTypeChildOf})
 	require.NoError(t, err)
@@ -398,7 +398,7 @@ func TestReopeningTaskAndParentInOneTransaction(t *testing.T) {
 func TestLinkingIntoANonQualifyingParentRefused(t *testing.T) {
 	_, conn := connForTest(t)
 	taskID, _ := seedStrandedTask(t, conn)
-	other := mkObservation(t, conn, "another observation")
+	other := mkNote(t, conn, "another note")
 
 	_, err := CreateEdge(conn, taskID, other.ID, CreateEdgeParams{Type: EdgeTypeChildOf})
 
@@ -416,9 +416,9 @@ func TestBothInvariantsViolatedReportsGoalsFirst(t *testing.T) {
 	require.NoError(t, err)
 	mkTask(t, conn, "a step", plan.ID)
 
-	// Demoting to observation breaks both at once: the goals are still live, and
+	// Demoting to note breaks both at once: the goals are still live, and
 	// the task child loses its qualifying parent.
-	_, _, err = UpdateThing(conn, plan.ID, UpdateParams{Type: new(TypeObservation)})
+	_, _, err = UpdateThing(conn, plan.ID, UpdateParams{Type: new(TypeNote)})
 
 	var goalsErr *GoalsRequirePlanError
 	require.ErrorAs(t, err, &goalsErr, "invariant 1 is checked first")
@@ -434,8 +434,8 @@ func TestBothInvariantsViolatedReportsGoalsFirst(t *testing.T) {
 // payload would see the named row move between runs.
 func TestTwoGoalViolationsReportTheLowestID(t *testing.T) {
 	_, conn := connForTest(t)
-	first := mkObservation(t, conn, "one noticing")
-	second := mkObservation(t, conn, "another noticing")
+	first := mkNote(t, conn, "one noticing")
+	second := mkNote(t, conn, "another noticing")
 
 	lowest := min(first.ID, second.ID)
 
@@ -458,41 +458,41 @@ func TestTwoGoalViolationsReportTheLowestID(t *testing.T) {
 	}
 }
 
-// TestCreateGoalOnObservationRefused covers the exported CreateGoal directly.
+// TestCreateGoalOnNoteRefused covers the exported CreateGoal directly.
 // AuthorGoals and ReconcileGoals are the authoring entries callers normally
 // reach, but CreateGoal is exported too, and a goal landing on a non-plan is a
 // violation no matter which door it came through.
-func TestCreateGoalOnObservationRefused(t *testing.T) {
+func TestCreateGoalOnNoteRefused(t *testing.T) {
 	_, conn := connForTest(t)
-	obs := mkObservation(t, conn, "noticed something")
+	note := mkNote(t, conn, "noticed something")
 
 	err := WithTx(conn, func() error {
-		_, err := CreateGoal(conn, obs.ID, CreateGoalParams{Outcome: "value", Verification: "how"})
+		_, err := CreateGoal(conn, note.ID, CreateGoalParams{Outcome: "value", Verification: "how"})
 		return err
 	})
 
 	var goalsErr *GoalsRequirePlanError
 	require.ErrorAs(t, err, &goalsErr)
-	assert.Equal(t, obs.ID, goalsErr.ThingID)
+	assert.Equal(t, note.ID, goalsErr.ThingID)
 }
 
 // --- stored history is never revalidated -----------------------------------
 
-// seedStrandedTask writes a task under an observation with raw SQL, bypassing
+// seedStrandedTask writes a task under a note with raw SQL, bypassing
 // every gate — the shape of a row that predates the invariants (or that a
 // migration left behind). The gates must tolerate it on writes that do not
 // touch what it violates.
 func seedStrandedTask(t *testing.T, conn *sqlite.Conn) (taskID, parentID string) {
 	t.Helper()
-	obs := mkObservation(t, conn, "an observation")
+	note := mkNote(t, conn, "a note")
 	plan := mkGoalless(t, conn, "the plan")
 	task := mkTask(t, conn, "a step", plan.ID)
-	// Re-point the task at the observation without going through DeleteEdge or
+	// Re-point the task at the note without going through DeleteEdge or
 	// CreateEdge, so no check is ever registered for it.
 	require.NoError(t, Exec(conn,
 		"UPDATE edges SET target_id = ? WHERE source_id = ? AND target_id = ? AND type = "+sqlEnum(EdgeTypeChildOf),
-		obs.ID, task.ID, plan.ID))
-	return task.ID, obs.ID
+		note.ID, task.ID, plan.ID))
+	return task.ID, note.ID
 }
 
 // seedGoalsOnNonPlan writes the invariant-1 counterpart: a row carrying live
@@ -503,7 +503,7 @@ func seedGoalsOnNonPlan(t *testing.T, conn *sqlite.Conn) string {
 	plan, err := CreateThing(conn, CreateParams{Title: "was shaped", Goals: goalDecl()})
 	require.NoError(t, err)
 	require.NoError(t, Exec(conn,
-		"UPDATE things SET type = "+sqlEnum(TypeObservation)+" WHERE id = ?", plan.ID))
+		"UPDATE things SET type = "+sqlEnum(TypeNote)+" WHERE id = ?", plan.ID))
 	return plan.ID
 }
 
@@ -589,12 +589,12 @@ func TestStoredStrandedTaskSurvivesParentEdit(t *testing.T) {
 	assert.Equal(t, "renamed parent", updated.Title)
 }
 
-func TestStoredGoalsOnObservationAcceptsUnrelatedEdit(t *testing.T) {
+func TestStoredGoalsOnNoteAcceptsUnrelatedEdit(t *testing.T) {
 	_, conn := connForTest(t)
 	plan, err := CreateThing(conn, CreateParams{Title: "shaped work", Goals: goalDecl()})
 	require.NoError(t, err)
-	// Demote the row behind the gates' back, leaving goals on an observation.
-	require.NoError(t, Exec(conn, "UPDATE things SET type = "+sqlEnum(TypeObservation)+" WHERE id = ?", plan.ID))
+	// Demote the row behind the gates' back, leaving goals on a note.
+	require.NoError(t, Exec(conn, "UPDATE things SET type = "+sqlEnum(TypeNote)+" WHERE id = ?", plan.ID))
 
 	updated, _, err := UpdateThing(conn, plan.ID, UpdateParams{Title: new("renamed")})
 	require.NoError(t, err, "an unrelated edit must not brick on a pre-existing violation")

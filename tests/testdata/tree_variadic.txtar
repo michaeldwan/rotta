@@ -18,7 +18,7 @@ stdout -count=2 '"children":'
 # trailing newline as the old json.NewEncoder path). The default is the working
 # view: id,title,status,frontier,type,priority (subtype omitted when empty).
 things tree $A
-stdout '^\{"id":"'$A'","title":"alpha","status":"open","frontier":"open","type":"observation","priority":0,"children":\[\]\}\n\z'
+stdout '^\{"id":"'$A'","title":"alpha","status":"open","frontier":"open","type":"note","priority":0,"children":\[\]\}\n\z'
 stdout -count=1 '"children":'
 
 # Failure mode 1 — unresolved prefix: a per-line error envelope on its own line

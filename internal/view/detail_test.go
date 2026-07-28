@@ -56,7 +56,7 @@ func TestDetailComposesCommentsAndInheritedContext(t *testing.T) {
 	assert.Equal(t, "the plan body", v.InheritedContext[0].Body)
 	assert.Empty(t, v.InheritedContext[0].Kind, "an ancestor body carries no kind")
 	assert.Equal(t, "plan decision", v.InheritedContext[1].Body)
-	assert.Equal(t, "comment", v.InheritedContext[1].Kind, "an ancestor note is marked comment")
+	assert.Equal(t, "comment", v.InheritedContext[1].Kind, "an ancestor comment is marked comment")
 }
 
 // Compose surfaces the thing's siblings — other children of the same plan,

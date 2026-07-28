@@ -41,7 +41,7 @@ flowchart LR
 ```
 
 **Capture** costs one call, from you or an agent mid-task: a bug, an idea, a
-friction. It lands as an observation under the work it came from and waits — out
+friction. It lands as a note under the work it came from and waits — out
 of the way, never lost.
 
 **Plan** — you describe what you want. The agent shapes it into a plan: a parent
@@ -68,7 +68,7 @@ on its own; what is graded is whether the plan holding it achieved its ask. Work
 that could have been asked for on its own isn't a task at all — it's a nested plan
 carrying that ask as its goals, walked against the artifact before it closes.
 `things ready` only ever shows work that's genuinely pickable: nothing with an
-unfinished blocker or an open committed-work child. Observations wait for Review
+unfinished blocker or an open committed-work child. Notes wait for Review
 instead. The queue tells the truth. The loop only comes back to you when it has
 to — a blocker outside the plan, or a spec too ambiguous to execute — and each of
 those is a planning gap surfaced, not the loop failing. A judgment only you can
@@ -84,13 +84,13 @@ When every task lands and the plan's goals are verified against what actually
 shipped, the plan turns `reviewable` — that's the loop handing it back to you.
 
 **Review** — now you're looking at the finished thing, runnable and inspectable.
-You judge it against what you meant, with any observations execution surfaced on
+You judge it against what you meant, with any notes execution surfaced on
 the table. Feedback that clarifies scope or intent *is* planning, so refinement
 loops back through plan — one plan for the work, not a new one per round.
 
 **Land** — you call it good and put the work across the project's completion point:
 a commit, a PR, a published draft. Crossing that line is always yours to trigger;
-the tool won't close a plan over an unprocessed observation.
+the tool won't close a plan over an unprocessed note.
 
 To run an entire plan end-to-end without babysitting it, the local
 `/things:execute` skill drives the loop autonomously inside an isolated
@@ -116,7 +116,7 @@ hands them the work.
 flowchart TB
   PL["plan"] -->|child_of| T1["task"]
   PL -->|child_of| T2["task"]
-  C>"comment — decision pinned up front,<br/>or a note appended mid-flight"] -. attaches .-> PL
+  C>"comment — decision pinned up front,<br/>or context appended mid-flight"] -. attaches .-> PL
   C -. inherits down .-> T1
   C -. inherits down .-> T2
 ```
@@ -169,10 +169,10 @@ decision that steers everything, not spread thin babysitting each step.
 
 ## The model, in one line
 
-Two nouns. **Work** is one of three authored types — an **observation** (a
+Two nouns. **Work** is one of three authored types — a **note** (a
 noticing, no goals), a **task** (a committed step, carrying no goals), or a **plan**
-(work with its own goals). **Comments** are notes — context or a stated decision —
-that inherit down to descendants. Status (`open → done | canceled`) and edges
+(work with its own goals). **Comments** carry context or a stated decision and
+inherit down to descendants. Status (`open → done | canceled`) and edges
 apply to any type; where the work actually stands is *derived* — a `frontier` of
 `ready`/`blocked`/`reviewable` computed from goals, blockers, and open committed
 sub-work.

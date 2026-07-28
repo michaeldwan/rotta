@@ -185,7 +185,7 @@ func TestFrontier_ListPopulates(t *testing.T) {
 	assert.Equal(t, Frontier("open"), byID[openThing.ID])
 }
 
-// mkEvidence creates a goalless observation. It never derives an actionable
+// mkEvidence creates a goalless note. It never derives an actionable
 // value — since migration 040 that is its TYPE, not its goallessness — so it
 // mirrors its status until somebody plans it or closes it by hand.
 func mkEvidence(t *testing.T, conn *sqlite.Conn, title string) Thing {
@@ -246,10 +246,10 @@ func TestFrontier_GoallessPlanIsUnplannedChild(t *testing.T) {
 	assert.Equal(t, []FrontierReason{{Type: FrontierReasonUnplannedChild, ThingID: child.ID}}, got.FrontierReasons)
 }
 
-// A terminal observation contributes no blocking reason either. Cover both
+// A terminal note contributes no blocking reason either. Cover both
 // terminal dispositions so the child filter can't accidentally become a
 // status-specific exception.
-func TestFrontier_TerminalObservationDoesNotBlock(t *testing.T) {
+func TestFrontier_TerminalNoteDoesNotBlock(t *testing.T) {
 	for _, status := range []Status{"done", "canceled"} {
 		t.Run(string(status), func(t *testing.T) {
 			_, conn := connForTest(t)
@@ -341,8 +341,8 @@ func TestFrontier_ReportsBothChildReasons(t *testing.T) {
 	}, got.FrontierReasons)
 }
 
-// blocked_flag stays inside the actionable branch: an observation parent with
-// open children still mirrors its status. An observation derives nothing, and
+// blocked_flag stays inside the actionable branch: a note parent with
+// open children still mirrors its status. A note derives nothing, and
 // it can't be landed on a goal anyway, so there is nothing for a block to
 // protect.
 func TestFrontier_GoallessParentWithOpenChildrenStaysOpen(t *testing.T) {
@@ -350,7 +350,7 @@ func TestFrontier_GoallessParentWithOpenChildrenStaysOpen(t *testing.T) {
 
 	parent := mkEvidence(t, conn, "goalless parent")
 	// One child of each kind: the actionable branch keys on the PARENT's own
-	// type, so neither shape of child can drag an observation onto it.
+	// type, so neither shape of child can drag a note onto it.
 	goalless := mkEvidence(t, conn, "goalless child")
 	planned := mkReady(t, conn, "child with a goal")
 	_, err := CreateEdge(conn, goalless.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
@@ -452,32 +452,32 @@ func TestFrontier_ReviewableRollsUpChildOf(t *testing.T) {
 	assert.Equal(t, FrontierReviewable, got.Frontier, "own goal achieved & fresh, children terminal -> reviewable")
 }
 
-// An observation is a note, not committed work. It doesn't hold a plan out of
+// A note is not committed work. It doesn't hold a plan out of
 // reviewable, but the unchanged completion gate still refuses to close the plan
-// while any child_of descendant is open. It names the observation as review
+// while any child_of descendant is open. It names the note as review
 // agenda (open_descendant), never as a blocking reason.
 func TestFrontier_OpenDescendantDoesNotSuppressReviewable(t *testing.T) {
 	_, conn := connForTest(t)
 
 	parent := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "parent"))
-	observation := mkEvidence(t, conn, "raw evidence")
-	_, err := CreateEdge(conn, observation.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
+	note := mkEvidence(t, conn, "raw evidence")
+	_, err := CreateEdge(conn, note.ID, parent.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 
 	got, err := GetThing(conn, parent.ID)
 	require.NoError(t, err)
-	assert.Equal(t, FrontierReviewable, got.Frontier, "an open observation doesn't block reviewable")
-	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: observation.ID}},
-		got.FrontierReasons, "the observation is named as agenda, and the plan stays reviewable")
+	assert.Equal(t, FrontierReviewable, got.Frontier, "an open note doesn't block reviewable")
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: note.ID}},
+		got.FrontierReasons, "the note is named as agenda, and the plan stays reviewable")
 
 	_, _, err = UpdateThing(conn, parent.ID, UpdateParams{Status: doneP(), Message: "shipped"})
 	var openDescendants *OpenDescendantsError
-	require.ErrorAs(t, err, &openDescendants, "done still accounts for observations")
+	require.ErrorAs(t, err, &openDescendants, "done still accounts for notes")
 	require.Len(t, openDescendants.Open, 1)
-	assert.Equal(t, observation.ID, openDescendants.Open[0].ID)
+	assert.Equal(t, note.ID, openDescendants.Open[0].ID)
 	assert.Equal(t, StatusOpen, statusOf(t, conn, parent.ID), "the refused close mutates nothing")
 
-	// If committed work later blocks the plan, the observation must not leak
+	// If committed work later blocks the plan, the note must not leak
 	// back into the reason set.
 	task := mkTask(t, conn, "committed step", parent.ID)
 	got, err = GetThing(conn, parent.ID)
@@ -487,30 +487,30 @@ func TestFrontier_OpenDescendantDoesNotSuppressReviewable(t *testing.T) {
 		{Type: FrontierReasonOpenChild, ThingID: task.ID},
 	}, got.FrontierReasons)
 	assert.NotContains(t, got.FrontierReasons,
-		FrontierReason{Type: FrontierReasonUnplannedChild, ThingID: observation.ID})
+		FrontierReason{Type: FrontierReasonUnplannedChild, ThingID: note.ID})
 	assert.NotContains(t, got.FrontierReasons,
-		FrontierReason{Type: FrontierReasonOpenDescendant, ThingID: observation.ID},
+		FrontierReason{Type: FrontierReasonOpenDescendant, ThingID: note.ID},
 		"open_descendant is the reviewable agenda; a blocked plan names its blockers instead")
 }
 
 // The open_descendant reason tracks what review still has to look at. It names
-// nested observations on their own rows, it clears as each one is dispositioned,
-// and it walks THROUGH a terminal observation — an observation filed under an
+// nested notes on their own rows, it clears as each one is dispositioned,
+// and it walks THROUGH a terminal note — a note filed under an
 // already-closed one is still waiting, and reading only the branch roots would
 // miss it.
 func TestFrontier_OpenDescendantReasonTracksTheAgenda(t *testing.T) {
 	_, conn := connForTest(t)
 
 	plan := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "plan"))
-	outer := mkEvidence(t, conn, "outer observation")
+	outer := mkEvidence(t, conn, "outer note")
 	_, err := CreateEdge(conn, outer.ID, plan.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
-	inner := mkEvidence(t, conn, "nested observation")
+	inner := mkEvidence(t, conn, "nested note")
 	_, err = CreateEdge(conn, inner.ID, outer.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 
 	frontier, reasons := frontierOf(t, conn, plan.ID)
-	assert.Equal(t, FrontierReviewable, frontier, "observations at any depth leave the plan reviewable")
+	assert.Equal(t, FrontierReviewable, frontier, "notes at any depth leave the plan reviewable")
 	// Two reasons of one type: sortFrontierReasons ties-break on id, so sort the
 	// expected ids rather than matching as a set — that pins the tie-break the
 	// way TestFrontier_BlockedReasonsCollectAll pins it for two open blockers.
@@ -519,7 +519,7 @@ func TestFrontier_OpenDescendantReasonTracksTheAgenda(t *testing.T) {
 	assert.Equal(t, []FrontierReason{
 		{Type: FrontierReasonOpenDescendant, ThingID: wantIDs[0]},
 		{Type: FrontierReasonOpenDescendant, ThingID: wantIDs[1]},
-	}, reasons, "a nested observation is its own agenda item, not folded into its parent's")
+	}, reasons, "a nested note is its own agenda item, not folded into its parent's")
 
 	// Disposition the nested one (canceled — "nothing was actually wrong"), then
 	// the outer one (done). Each drops off the agenda as it closes.
@@ -534,24 +534,24 @@ func TestFrontier_OpenDescendantReasonTracksTheAgenda(t *testing.T) {
 	require.NoError(t, err)
 	frontier, reasons = frontierOf(t, conn, plan.ID)
 	assert.Equal(t, FrontierReviewable, frontier)
-	assert.Empty(t, reasons, "every observation dispositioned: nothing waiting")
+	assert.Empty(t, reasons, "every note dispositioned: nothing waiting")
 
-	// A new observation filed under the closed one is still under this plan and
-	// still waiting. The walk bridges the terminal observation to reach it.
+	// A new note filed under the closed one is still under this plan and
+	// still waiting. The walk bridges the terminal note to reach it.
 	late := mkEvidence(t, conn, "filed after the outer one closed")
 	_, err = CreateEdge(conn, late.ID, outer.ID, CreateEdgeParams{Type: "child_of"})
 	require.NoError(t, err)
 	frontier, reasons = frontierOf(t, conn, plan.ID)
 	assert.Equal(t, FrontierReviewable, frontier)
 	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: late.ID}}, reasons,
-		"a closed observation must not hide an open one under it")
+		"a closed note must not hide an open one under it")
 }
 
-// An observation under a reviewable plan belongs on the review agenda no matter
+// A note under a reviewable plan belongs on the review agenda no matter
 // what it hangs from. The `done` gate walks every live child_of descendant with
 // no type test (AnalyzeChildClosure), so it counts one filed under a task that
 // has already closed, and one further down under work still open beneath that
-// closed task. The agenda walks the same descent, so for OPEN OBSERVATIONS the
+// closed task. The agenda walks the same descent, so for OPEN NOTES the
 // two sets are equal: what the reviewer is shown is what the close is refused
 // over.
 //
@@ -587,18 +587,18 @@ func TestFrontier_ReviewAgendaMatchesTheDoneGate(t *testing.T) {
 	}
 
 	frontier, reasons := frontierOf(t, conn, plan.ID)
-	assert.Equal(t, FrontierReviewable, frontier, "an observation under a closed task doesn't block the plan")
+	assert.Equal(t, FrontierReviewable, frontier, "a note under a closed task doesn't block the plan")
 	assert.Equal(t, agenda(nested.ID), reasons,
-		"a terminal committed child must not hide the observation under it from the agenda")
+		"a terminal committed child must not hide the note under it from the agenda")
 
 	// The same row the agenda names is the row the close is refused over.
 	_, _, err = UpdateThing(conn, plan.ID, UpdateParams{Status: doneP(), Message: "land it"})
 	var openDescendants *OpenDescendantsError
-	require.ErrorAs(t, err, &openDescendants, "the done gate counts the observation")
+	require.ErrorAs(t, err, &openDescendants, "the done gate counts the note")
 	require.Len(t, openDescendants.Open, 1)
 	assert.Equal(t, nested.ID, openDescendants.Open[0].ID)
 
-	// Mixed: one observation directly under the plan, one under the closed task.
+	// Mixed: one note directly under the plan, one under the closed task.
 	// Naming only the direct one is the worse failure — the reviewer dispositions
 	// what the agenda listed and is still refused.
 	direct := mkEvidence(t, conn, "noticed at review")
@@ -607,9 +607,9 @@ func TestFrontier_ReviewAgendaMatchesTheDoneGate(t *testing.T) {
 	frontier, reasons = frontierOf(t, conn, plan.ID)
 	assert.Equal(t, FrontierReviewable, frontier)
 	assert.Equal(t, agenda(nested.ID, direct.ID), reasons,
-		"both observations are on the agenda, not just the direct one")
+		"both notes are on the agenda, not just the direct one")
 
-	// One chain crossing both kinds of terminal row: an observation under the
+	// One chain crossing both kinds of terminal row: a note under the
 	// still-open `nested`, which is itself under the closed task.
 	deep := mkEvidence(t, conn, "noticed while reading the first note")
 	_, err = CreateEdge(conn, deep.ID, nested.ID, CreateEdgeParams{Type: "child_of"})
@@ -617,9 +617,9 @@ func TestFrontier_ReviewAgendaMatchesTheDoneGate(t *testing.T) {
 	frontier, reasons = frontierOf(t, conn, plan.ID)
 	assert.Equal(t, FrontierReviewable, frontier)
 	assert.Equal(t, agenda(nested.ID, direct.ID, deep.ID), reasons,
-		"an observation under an observation under a closed task is on the agenda too")
+		"a note under a note under a closed task is on the agenda too")
 
-	// Terminal, not done-only: a canceled child hides an observation the same way
+	// Terminal, not done-only: a canceled child hides a note the same way
 	// a done one does.
 	dropped := mkTask(t, conn, "abandoned step", plan.ID)
 	canceled := Status("canceled")
@@ -634,8 +634,8 @@ func TestFrontier_ReviewAgendaMatchesTheDoneGate(t *testing.T) {
 		"a canceled child hides nothing from the agenda either")
 
 	// Two hops past the closed task, through work that is still open. The
-	// intermediate row is neither an observation nor terminal, so any walk that
-	// tests the rows it crosses stops here and never reaches the observation —
+	// intermediate row is neither a note nor terminal, so any walk that
+	// tests the rows it crosses stops here and never reaches the note —
 	// while the done gate, which tests nothing, counts it.
 	sub, err := CreateThing(conn, CreateParams{Title: "sub-plan under the closed task",
 		Body: NewProseLiteral("x"), Goals: []GoalDeclaration{{Outcome: "o", Verification: "c"}}})
@@ -713,10 +713,10 @@ func idsOf(refs []ClosureRef) []string {
 	return ids
 }
 
-// Two reviewable plans, each with its own observation. The branch's walk is
+// Two reviewable plans, each with its own note. The branch's walk is
 // correlated to the row being derived, and only a bulk read with more than one
 // reviewable plan in the IN-list can show that holding: a decorrelated walk
-// would hand both plans both observations, which a single-thing read can't
+// would hand both plans both notes, which a single-thing read can't
 // distinguish.
 func TestFrontier_ReviewAgendaStaysPerPlanInBulk(t *testing.T) {
 	_, conn := connForTest(t)
@@ -736,11 +736,11 @@ func TestFrontier_ReviewAgendaStaysPerPlanInBulk(t *testing.T) {
 	for _, th := range things {
 		byID[th.ID] = th
 	}
-	for _, tc := range []struct{ plan, observation Thing }{{planA, obsA}, {planB, obsB}} {
-		want := []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: tc.observation.ID}}
+	for _, tc := range []struct{ plan, note Thing }{{planA, obsA}, {planB, obsB}} {
+		want := []FrontierReason{{Type: FrontierReasonOpenDescendant, ThingID: tc.note.ID}}
 		assert.Equal(t, FrontierReviewable, byID[tc.plan.ID].Frontier)
 		assert.Equal(t, want, byID[tc.plan.ID].FrontierReasons,
-			"the bulk read names this plan's own observation and not the other plan's")
+			"the bulk read names this plan's own note and not the other plan's")
 		_, single := frontierOf(t, conn, tc.plan.ID)
 		assert.Equal(t, want, single, "single-thing path agrees with bulk")
 	}
@@ -1030,7 +1030,7 @@ func TestFrontier_ReadyHasNoReasons(t *testing.T) {
 }
 
 // A reviewable plan with nothing waiting carries no reasons. The only reason a
-// reviewable thing can carry is open_descendant, and there is no observation
+// reviewable thing can carry is open_descendant, and there is no note
 // here — so an empty list still means "nothing left to look at".
 func TestFrontier_ReviewableHasNoReasons(t *testing.T) {
 	_, conn := connForTest(t)
@@ -1086,19 +1086,19 @@ func TestFrontier_StaleApprovalReadsBlockedThroughGetThingAndListThings(t *testi
 	assert.Equal(t, []FrontierReason{{Type: FrontierReasonGoalUnapproved, ThingID: goalID}}, byID[thing.ID].FrontierReasons)
 }
 
-// TestFrontier_ObservationRowNeverActionable pins the actionable-branch key of
+// TestFrontier_NoteRowNeverActionable pins the actionable-branch key of
 // things_frontier at the row level: the branch fires on TYPE (migration 040),
-// so an observation never derives ready/blocked/reviewable — it mirrors its raw
+// so a note never derives ready/blocked/reviewable — it mirrors its raw
 // status, goals or no goals. It writes the row with raw SQL rather than
 // CreateThing so the assertion holds even for a shape the write path would
 // refuse.
-func TestFrontier_ObservationRowNeverActionable(t *testing.T) {
+func TestFrontier_NoteRowNeverActionable(t *testing.T) {
 	_, conn := connForTest(t)
 
 	nowMs := time.Now().UnixMilli()
 	const thingID = "goalless-open-row"
 	require.NoError(t, Exec(conn,
-		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, ?, ?, 'observation', ?, ?)",
+		"INSERT INTO things (id, title, body, status, type, created_at, updated_at) VALUES (?, ?, ?, ?, 'note', ?, ?)",
 		thingID, "goalless open row", "x", "open", nowMs, nowMs))
 
 	got, err := GetThing(conn, thingID)

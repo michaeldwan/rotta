@@ -14,21 +14,21 @@ const (
 // derive — whether planning has adopted the row as work, and whether the row
 // carries its own goals or closes on the executor's judgment.
 //
-//	observation — uncommitted: noticed, not adopted as work. Carries no goals.
+//	note        — uncommitted: noticed, not adopted as work. Carries no goals.
 //	task        — committed, delegated: a step inside a plan, carrying no
 //	              goals; the plan it roots in carries the ask.
 //	plan        — committed, self-verified: carries its own goals.
 //
 // Type is authored on new/update/apply. The tool picks it in exactly one
 // place — a create that named no type defaults to plan when the payload
-// carries goals and observation when it doesn't. Nothing else derives it: no
+// carries goals and note when it doesn't. Nothing else derives it: no
 // update, edge, or cascade ever retypes a row that already exists.
 type Type string
 
 const (
-	TypeObservation Type = "observation"
-	TypeTask        Type = "task"
-	TypePlan        Type = "plan"
+	TypeNote Type = "note"
+	TypeTask Type = "task"
+	TypePlan Type = "plan"
 )
 
 // EdgeType represents the semantic relationship between two Things.

@@ -318,7 +318,7 @@ func TestStatusWriteOpenDescendantsIs409(t *testing.T) {
 func TestStatusWriteTaskParentIs409(t *testing.T) {
 	srv, database := newTestServer(t)
 	closing := planFixture(t, database, "closing plan")
-	outside := createThing(t, database, "outside observation")
+	outside := createThing(t, database, "outside note")
 	task := taskFixture(t, database, "shared step", closing.ID)
 	linkChildOf(t, database, task.ID, outside.ID)
 
@@ -336,7 +336,7 @@ func TestStatusWriteTaskParentIs409(t *testing.T) {
 // TestStatusWriteUnachievedGoalsIs409 mirrors the open_descendants case above:
 // a goalless plan has nothing to consider finished, so done is refused as a
 // state conflict (unachieved_goals), not a 500. The goal gate is plan-only —
-// see TestStatusWriteObservationDoneNeedsOnlyMessage and
+// see TestStatusWriteNoteDoneNeedsOnlyMessage and
 // TestStatusWriteTaskDoneNeedsOnlyMessage below for the other two types.
 func TestStatusWriteUnachievedGoalsIs409(t *testing.T) {
 	srv, database := newTestServer(t)
@@ -354,13 +354,13 @@ func TestStatusWriteUnachievedGoalsIs409(t *testing.T) {
 	assertThingStatus(t, srv, thing.ID, db.StatusOpen)
 }
 
-// TestStatusWriteObservationDoneNeedsOnlyMessage pins the type-conditional
-// close gate at the web CAS path: an observation carries no goal requirement,
+// TestStatusWriteNoteDoneNeedsOnlyMessage pins the type-conditional
+// close gate at the web CAS path: a note carries no goal requirement,
 // so a goalless one closes done via CAS on a message alone.
-func TestStatusWriteObservationDoneNeedsOnlyMessage(t *testing.T) {
+func TestStatusWriteNoteDoneNeedsOnlyMessage(t *testing.T) {
 	srv, database := newTestServer(t)
-	thing := createThing(t, database, "goalless observation")
-	require.Equal(t, db.TypeObservation, thing.Type, "precondition: default type with no goals")
+	thing := createThing(t, database, "goalless note")
+	require.Equal(t, db.TypeNote, thing.Type, "precondition: default type with no goals")
 
 	rec := postStatus(t, srv, thing.ID, `{"status":"done","from":"open","message":"addressed directly"}`)
 
@@ -368,7 +368,7 @@ func TestStatusWriteObservationDoneNeedsOnlyMessage(t *testing.T) {
 	assertThingStatus(t, srv, thing.ID, db.StatusDone)
 }
 
-// TestStatusWriteTaskDoneNeedsOnlyMessage mirrors the observation case for a
+// TestStatusWriteTaskDoneNeedsOnlyMessage mirrors the note case for a
 // task: goalless, it still closes done via CAS on a message alone.
 func TestStatusWriteTaskDoneNeedsOnlyMessage(t *testing.T) {
 	srv, database := newTestServer(t)
@@ -857,7 +857,7 @@ func TestForestRowCarriesUpdatedIdentity(t *testing.T) {
 	assert.Equal(t, db.Status("open"), byID[worked.ID].Thing.Status)
 	require.Contains(t, byID, idle.ID)
 	assert.Equal(t, db.TypePlan, byID[worked.ID].Thing.Type, "forest rows carry the authored type")
-	assert.Equal(t, db.TypeObservation, byID[idle.ID].Thing.Type, "forest rows carry the authored type")
+	assert.Equal(t, db.TypeNote, byID[idle.ID].Thing.Type, "forest rows carry the authored type")
 	// The identity rides on the wire as the composite the client shows on the
 	// worked row; the idle row's update carried the same actor.
 	assert.Equal(t, "picker", byID[worked.ID].Thing.UpdatedIdentity)
@@ -876,7 +876,7 @@ func TestThingByIDFound(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &thing))
 	assert.Equal(t, created.ID, thing.ID)
 	// The SPA renders type on the detail pane, so it has to survive the wire.
-	assert.Equal(t, db.TypeObservation, thing.Type)
+	assert.Equal(t, db.TypeNote, thing.Type)
 }
 
 // TestThingByIDComposedDetail asserts the detail endpoint returns the composed

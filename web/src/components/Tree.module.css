@@ -110,7 +110,7 @@
 
 /* reasonHint marks that the detail pane carries frontier reasons for this row.
  * Its color comes from the row's own frontier value, set inline — a reviewable
- * plan's open-observation agenda must not read blocked-red. */
+ * plan's open-note agenda must not read blocked-red. */
 .reasonHint {
   flex: 0 0 auto;
   color: var(--fg-dim);

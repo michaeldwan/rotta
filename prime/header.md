@@ -7,8 +7,8 @@ configure; see Projects below for how a project boundary resolves.
 
 Commands (list/tree/ready also take --project <id> | --all-projects, see
 Projects below):
-  things new     --body '{"title":"...","type":"observation","body":"...","status":"open"}'  (the default if type is omitted; not adopted as work)
-  things comment <id> --body '{"body":"..."}'   (a note homed on the id)
+  things new     --body '{"title":"...","type":"note","body":"...","status":"open"}'  (the default if type is omitted; not adopted as work)
+  things comment <id> --body '{"body":"..."}'   (context or a stated decision, homed on the id)
   things show    <id>...   (one JSONL line per id, in order)
   things list    [--filter '{"frontier":["ready"]}']
   things update  <id> --body '{"title":"...","status":"done",...}'
@@ -43,11 +43,11 @@ schema apply`):
   {"op":"link","source":"$c","target":"$p","type":"child_of"}'
 
 THE MODEL — two nouns, work and comment. A thing's kind is its authored "type"
-field (observation/task/plan) — never derived, and nothing retypes a row on its
-own; an explicit update may author a new type (an observation refined into a task
+field (note/task/plan) — never derived, and nothing retypes a row on its
+own; an explicit update may author a new type (a note refined into a task
 or plan). Status (open/done/canceled) and edges apply to any type; neither
 determines it.
-  observation — noticed, not adopted as work. No goals, never actionable.
+  note — noticed, not adopted as work. No goals, never actionable.
     Closes done (addressed) or canceled (dismissed) on a message.
   task — a committed step in a plan; it carries no goals and is not graded on
     its own. Actionable from position, nothing to approve first. Closes done on
@@ -99,7 +99,7 @@ determines it.
   '{"comments":[{"id":"<comment-id>","remove":true}]}'`. The array removes
   several comments on one thing; use several `apply` update ops across things.
   A noticing splits two ways — say which before filing:
-  Artifact ("the sink is in the wrong place") → work of type observation (a
+  Artifact ("the sink is in the wrong place") → work of type note (a
   goalless 'new' defaults to it); process ("I wasted four turns before
   realizing the sink moved") → comment.
 
@@ -111,16 +111,16 @@ frontier (derived, on show/list/ready/tree) — where a thing actually stands:
     ancestor_blocker (one on a child_of ancestor, gates the subtree),
     ancestor_unapproved (ancestor plan's own goals unapproved or absent),
     open_child (an open task, or plan carrying a goal, direct child or first
-    one behind an observation-only child_of path),
+    one behind a note-only child_of path),
     unplanned_child (an open goalless plan child nobody has scoped yet; the
-    reason never names an observation),
+    reason never names a note),
     goal_unapproved (its own goal still `declared`, thing_id: the goal),
     no_goals (a plan with none at all, thing_id: itself),
     open_descendant (agenda, not blocker — see reviewable). That last one
     rides a reviewable thing, so reasons present never means blocked; read
     frontier itself.
   reviewable — a live plan, unblocked, every goal `achieved`, each direct
-    task/plan child and first task/plan behind observations
+    task/plan child and first task/plan behind notes
     terminal. Whatever is still open underneath remains for Review:
     frontier_reasons names every open descendant open_descendant (thing_id: the
     descendant) — any type, at any depth, under a child that has already closed

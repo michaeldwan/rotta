@@ -246,10 +246,10 @@ func TestThingJSONSchemaAgreesWithPriorityBound(t *testing.T) {
 	sch := compileType(t, "https://things.dev/schema/tripwire/thing.json", db.Thing{})
 
 	for _, p := range []int{-1, 0, 1} {
-		thing := db.Thing{ID: "x", Title: "t", Status: db.StatusOpen, Type: db.TypeObservation, Priority: p}
+		thing := db.Thing{ID: "x", Title: "t", Status: db.StatusOpen, Type: db.TypeNote, Priority: p}
 		assert.True(t, validates(t, sch, thing), "priority %d must validate", p)
 	}
-	thing := db.Thing{ID: "x", Title: "t", Status: db.StatusOpen, Type: db.TypeObservation, Priority: 5}
+	thing := db.Thing{ID: "x", Title: "t", Status: db.StatusOpen, Type: db.TypeNote, Priority: 5}
 	assert.False(t, validates(t, sch, thing), "an out-of-bound priority must be rejected")
 }
 

@@ -77,8 +77,8 @@ func TestParseListJSONUnparented(t *testing.T) {
 // TestParseListJSONInbox pins the composition the two new keys exist for.
 func TestParseListJSONInbox(t *testing.T) {
 	var params db.ListParams
-	require.NoError(t, parseListJSON(`{"type":["observation"],"unparented":true,"stale":true}`, &params))
-	assert.Equal(t, []db.Type{db.TypeObservation}, params.Type)
+	require.NoError(t, parseListJSON(`{"type":["note"],"unparented":true,"stale":true}`, &params))
+	assert.Equal(t, []db.Type{db.TypeNote}, params.Type)
 	assert.True(t, params.Unparented)
 	assert.True(t, params.Stale)
 }
