@@ -20,7 +20,7 @@ import (
 // same literal; the migration test cross-checks the two so they can't drift.
 const MigratedGoalNote = "[MIGRATED — replace with value-framed goals before approving]"
 
-// Goal is one row fusing an outcome (a value-bearing fact) to its verification
+// Goal is one row fusing an outcome (the end state, true once it lands) to its verification
 // (how you confirm it), homed on exactly one thing. A thing has one or more
 // goals, each addressable on its own.
 //

@@ -127,22 +127,33 @@ to every child via `child_of`; the children are the executable leaves.
   target is not. This is not license to be vague — every decision and user-visible choice
   is still settled in the plan. Settle the decision; don't enumerate the location.
 
-  An OUTCOME rots the same way. Name the value the goal delivers, confirmed present in the
-  finished work — the intent realized, stated so any means that shows it counts. Don't name
-  an artifact ("a Go test named T exists," a file, a function): when the implementation is
-  better done differently the named artifact gets deleted and the goal goes false though
-  the work is sound. It has happened: a goal demanded a Go test that a later mutation check
-  showed caught nothing unique, so deleting it was right and falsified the goal anyway.
-  Don't name only a failure to avoid ("nothing breaks") either: a check can pass by
-  catching every regression while the value was never there. Name the value: the target
-  holds still, the path is free to reroute.
+  An OUTCOME rots the same way. State the ask as achieved: the ask was to make a sandwich,
+  so the outcome is that there is a sandwich, and checking it asks whether we succeeded.
+  Restating the ask is exactly right — the only bar is that the answer can still come out
+  no. What goes wrong is reaching past the ask for something that sounds significant, and
+  the way to sound significant is to be specific about machinery. Don't name an artifact
+  ("a Go test named T exists," a file, a function): when the implementation is better done
+  differently the named artifact gets deleted and the goal goes false though the work is
+  sound. It has happened: a goal demanded a Go test that a later mutation check showed
+  caught nothing unique, so deleting it was right and falsified the goal anyway. Don't name
+  only a failure to avoid ("nothing breaks") either: every regression can be caught while
+  what was asked for never arrived. State the ask as achieved: the target holds still, the
+  path is free to reroute.
 
-- PREFER A VERIFICATION THAT RUNS. The verification is held to a looser bar than the
+- NAME A CHECK THAT WILL ACTUALLY HAPPEN. The verification is held to a looser bar than the
   outcome: naming a check here is fine, and "the suite passes" is a fine VERIFICATION where
-  the suite covers the outcome even though it is a terrible OUTCOME. Prefer a check that
-  runs, because it re-runs for free every time the diff moves, where one needing an agent
-  to read the artifact costs a walk each time. Prefer, don't require: an eyes-on check is
-  right where nothing runnable shows the value.
+  the suite covers the outcome even though it is a terrible OUTCOME. Two kinds qualify.
+  Prefer a check that runs — a command, a test — because it re-runs for free every time the
+  diff moves, where a look costs a walk each time. Looking at the finished thing and
+  confirming it is what was asked is the other: as light as the work admits, and no less a
+  check for being light. Say what to look at and what would make it wrong, and it is
+  walkable.
+
+  What does not qualify is a check that does not exist. Proposing to build one — an eval, a
+  test harness — or leaning on one that does not actually run, is worse than the honest look
+  it displaces: it reads as the more rigorous choice while nothing ever gets checked. It is
+  not wrong because building it costs effort. It is wrong because the goal claims a check it
+  does not have.
 
   A judgment only the human can make — does it look right, does the copy land — is not a
   goal at all. They look at the finished thing at `reviewable`, which is how every run
@@ -164,18 +175,23 @@ to every child via `child_of`; the children are the executable leaves.
   genuinely greenfield, and deliverables concrete enough that the implementer isn't
   guessing at shape — file paths, signatures, sketches, not a full implementation.
 
-- TYPE EACH LEAF, AND THE TEST IS VERIFICATION. If this leaf were done wrong, would the
-  plan's own goals catch it? Yes → `"type":"task"`: it carries no goals, the plan above
-  verifies it, and it's pickable from its position the moment nothing blocks it. No, its
-  result has to be checked on its own terms → `"type":"plan"`, nested where it sits,
-  carrying the goals that check it. "Update the imports" is a task — the build catches it.
-  "The migration must not lose rows" is a nested plan — the final demo won't prove it.
-  Getting this wrong fails two ways: a would-be task filed as a plan with no goals reads
-  `blocked` on `no_goals` and never surfaces, and a would-be plan filed as a task ships on
-  the executor's own say-so with nobody checking the thing you cared about. A nested
-  plan's goal set must be SUFFICIENT — every goal holding has to mean that plan's whole
-  value landed — and its goals are authored `declared`; the fresh-eyes review below is
-  what moves a goal past declared.
+- TYPE EACH LEAF BY THE SHAPE OF THE WORK. A task is a step in the plan. A nested plan is
+  a separable body of work — something that could have been asked for on its own. The
+  SHAPE TEST: could this have been asked for on its own — can you say what someone would
+  have asked for, and how you'd know they got it? Yes → `"type":"plan"`, nested where it
+  sits, carrying that ask as its goals. No → it's a step: `"type":"task"`, no goals of its
+  own, pickable from its position the moment nothing blocks it. Nothing requires a leaf to
+  be covered by a goal — a step is not graded on its own. "Update the imports" is a step;
+  "add the CSV export" is a nested plan — someone could have asked for that alone, and you
+  can say what would show it landed. And check that what you're typing is a leaf at all:
+  "The migration must not lose rows" is neither task nor plan — it is part of the ask
+  nobody wrote down, so it belongs as a goal on the plan whose ask it is, not as a leaf.
+  Getting the type wrong fails two ways: a step filed as a plan with no goals reads
+  `blocked` on `no_goals` and never surfaces, and a separable body of work filed as a task
+  ships with nobody having said what it should achieve. A nested plan's goal set must be
+  SUFFICIENT — every goal holding has to mean that plan's whole ask was achieved — and its
+  goals are authored `declared`; the fresh-eyes review below is what moves a goal past
+  declared.
 
 - WIRE ORDER WITH EDGES. Execution order lives in `blocks` edges: if leaf B cannot start
   until A lands, that is a `blocks` edge A→B. Decomposition is `child_of` leaf→plan. There
@@ -205,8 +221,8 @@ to every child via `child_of`; the children are the executable leaves.
     EOF
     things apply --body @- <<'JSON'
     {"op":"new","ref":"$p","title":"<plan>","type":"plan","body":{"@file":"plan_body.md"},"goals":[{"outcome":"<plan outcome>","verification":"<how to confirm it>"}]}
-    {"op":"new","ref":"$a","title":"<step the plan's goals already cover>","type":"task"}
-    {"op":"new","ref":"$b","title":"<step needing its own check>","type":"plan","goals":[{"outcome":"<B outcome>","verification":"<walkable check>"}]}
+    {"op":"new","ref":"$a","title":"<step in the plan>","type":"task"}
+    {"op":"new","ref":"$b","title":"<separable body of work>","type":"plan","goals":[{"outcome":"<B outcome>","verification":"<walkable check>"}]}
     {"op":"link","source":"$a","target":"$p","type":"child_of"}
     {"op":"link","source":"$b","target":"$p","type":"child_of"}
     {"op":"link","source":"$a","target":"$b","type":"blocks"}
@@ -228,20 +244,25 @@ to every child via `child_of`; the children are the executable leaves.
     plus, on a leaf typed `plan`, walkable goals and a verification path. Durable, reachable
     context — the codebase, AGENTS.md, `things prime` — is fair game; the only failure is
     something load-bearing that lives only in this conversation or the planner's head.
-  - TYPE PER LEAF: run the verification test on each one. A leaf typed `task` whose result
-    the plan's own goals would NOT catch is the expensive miss — nobody checks it. A leaf
+  - TYPE PER LEAF: run the shape test on each one. The expensive miss is a leaf typed `task`
+    someone could have asked for on its own — you can say what they would have asked for and
+    how you'd know they got it — because nobody ever wrote down what it should achieve. A leaf
     typed `plan` with no goals is the cheap one — it reads `blocked` on `no_goals` and the
     planner notices.
   - EDGE WIRING vs BODY CLAIMS: every dependency the prose implies exists as a `blocks`
     edge; every "child" is `child_of`; no ID copied into prose where an edge belongs; no
     separate fix-row shadowing an observation that should have been refined in place, and
     any separate row that does stand apart states the scope the observation didn't cover.
-  - WALKABLE GOALS: every goal's verification is something an agent can actually walk. One
-    nobody can walk is a blocker, and so is one that asks for the human's own judgment —
-    that belongs at `reviewable`, not in a goal. So is an outcome that names an artifact —
-    "a Go test named T exists," a file, a function — instead of the value the goal
-    delivers, or names only a failure to avoid ("nothing breaks"). Flag it and restate the
-    outcome as the value confirmed present.
+  - WALKABLE GOALS: every goal's verification is something an agent can actually walk. Light
+    is not the same as vague: looking at the finished thing and confirming it is what was
+    asked is a check — say what to look at and what would make it wrong, and it is walkable.
+    A verification with nothing named to run and nothing named to look at is a blocker, and
+    so is a check that does not exist: an eval or test harness the plan proposes to build, or
+    one it leans on that does not actually run. So is one that asks for the human's own
+    judgment — that belongs at `reviewable`, not in a goal. So is an outcome that names an
+    artifact — "a Go test named T exists," a file, a function — instead of what was asked
+    for, or names only a failure to avoid ("nothing breaks"). Flag it and state the ask as
+    achieved.
   - FACTUAL CLAIMS AGAINST THE SOURCE: the plan's cited paths, ids, and assertions about
     shipped behavior are checked against the real thing. A plan built on a claim that has
     since changed is a defect; verify the specifics rather than stripping them out.

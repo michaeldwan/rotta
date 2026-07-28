@@ -49,8 +49,8 @@ or plan). Status (open/done/canceled) and edges apply to any type; neither
 determines it.
   observation — noticed, not adopted as work. No goals, never actionable.
     Closes done (addressed) or canceled (dismissed) on a message.
-  task — a committed step in a plan; the plan verifies it, not goals of its
-    own. Actionable from position, nothing to approve first. Closes done on
+  task — a committed step in a plan; it carries no goals and is not graded on
+    its own. Actionable from position, nothing to approve first. Closes done on
     the executor's message.
   plan — committed work with its own goals. Actionable once every goal is
     approved. Closes done only once every goal reads `achieved` — the
@@ -65,8 +65,8 @@ determines it.
   A GOAL fuses an "outcome" (the end state, true once it lands) to its
   "verification" (the check that shows it landed — a command, a test, a look at
   the artifact) — together the TARGET, fixed at planning. The target holds
-  still; the path to it (tasks, nested plans, order) is free to reroute —
-  redeclaring a goal is re-planning, not routing.
+  still; the path to it is free to reroute — redeclaring a goal is
+  re-planning, not routing.
 
   A goal moves declared → approved → achieved via append-only STAMPS
   (`{"goals":[{"id":"...","stamp":{"verdict":"..."}}]}` on update/apply, no

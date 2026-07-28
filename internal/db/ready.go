@@ -31,7 +31,7 @@ func sqlEnum[T ~string](v T) string { return "'" + string(v) + "'" }
 var terminalStatusSQL = sqlEnumList(terminalStatuses)
 
 // qualifyingParentSQL is the set of types a live task's child_of parent may
-// hold under the second type invariant: a plan (which verifies it) or another
+// hold under the second type invariant: a plan (which carries the ask) or another
 // task (whose own chain roots in a plan).
 var qualifyingParentSQL = sqlEnumList([]Type{TypePlan, TypeTask})
 

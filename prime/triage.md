@@ -9,8 +9,8 @@ Triage subtracts by default. It grows the pile only where the human directs a cr
 on the agent's own initiative. Ending a pass with more rows than you started, none of them
 asked for, is the opposite of the job.
 
-THE LENS — read every item by it: what's the objective (the value of the work) and how would
-you verify it? Can't answer both → removal candidate.
+THE LENS — read every item by it: what's the ask, and how would you know it was met?
+Can't answer both → removal candidate.
 
 THE WALKTHROUGH — the tool proposes, the human decides, one group at a time.
 
@@ -62,9 +62,11 @@ together with `relates_to`. Never on your own initiative.
 CAPTURE. "That reminds me, we need X" → a quick observation or task, minimal fields.
 Human-initiated, zero ceremony.
 
-PROMOTE IN PLACE. Retype an observation to task or plan without full planning ceremony — a
-rough one-line goal is fine here. It's a light upgrade, sized to what the human needs. Retyping
-is what makes the item reachable from `things ready`.
+PROMOTE IN PLACE. Retype an observation to task or plan without full planning ceremony. Type it
+by the shape of the work — the shape test planning runs: a step is a task, and something that could
+have been asked for on its own is a plan — a rough one-line goal is fine here. It's a light
+upgrade, sized to what the human needs. Retyping is what makes the item reachable from
+`things ready`.
 
 ESCALATE TO PLANNING. Only when the work wants real goal-shaping, decomposition, and review.
 This is an offer the human accepts or defers — never an automatic mode-switch. Name the theme

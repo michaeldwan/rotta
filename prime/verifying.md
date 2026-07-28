@@ -39,11 +39,17 @@ implementation that meets a goal's verification by an unexpected path passes. St
 unmet because its verification does not hold — never because the implementer made a choice
 you would not have.
 
-WHEN A GOAL WON'T CHECK. If the tooling to walk it does not exist, file the missing
-capability as work and stamp `unmet` — an unverifiable goal is a gap in the system,
-surfaced rather than smoothed over. If the verification reads "X is robust" with nothing to
-run against it, that is a planning defect: stamp it `unmet` and send it back as a spec bug.
-Either way, say in your report what you could not check.
+WHEN A GOAL WON'T CHECK. Light is not the same as unverifiable. A check may be as light as
+the work admits, and is no less a check for being light: where the verification says what to
+look at and what would make it wrong, look at the artifact, form the judgment, and stamp what
+you saw. That is consistent with everything above — verification is not an exam, and it
+happens wherever it is cheapest.
+
+The defect is a verification nobody could act on: "X is robust" with nothing named to run and
+nothing named to look at. Stamp that `unmet` and send it back as a spec bug. Same verdict when
+the tooling to walk it does not exist — file the missing capability as work and stamp `unmet`;
+an unverifiable goal is a gap in the system, surfaced rather than smoothed over. Either way,
+say in your report what you could not check.
 
 WHAT HAPPENS AFTER IS NOT YOURS. Stamping the last goal is the end of this job. Verifying
 never transitions a thing's status — not on a leaf, not on a plan. Hand back the stamps and

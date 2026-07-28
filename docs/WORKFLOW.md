@@ -23,7 +23,7 @@ You work through agents now. The work you want done — "fix the opencode plugin
 Every record is one of three **types**, written on the row:
 
 - **An observation** — a noticing, captured by you or an agent: a bug, an idea, a friction, a hot take. Observations wait to be read, folded into plans, or closed.
-- **A task** — work to do inside a plan. A task's spec is its title, body, and inherited context, and it closes on the executor's own judgment that the work is complete. If its result needs verification to be trusted, it isn't a task — it's a plan of its own, nested inside this one, with that one goal. The test for the line: *if this were done wrong, would the plan's verification catch it?* "Update the imports" — the build catches it: a task. "The migration must not lose rows" — the final demo won't prove it: a nested plan. Tasks may nest under tasks; either way the chain roots in a plan, which is what verifies the whole of it.
+- **A task** — work to do inside a plan. A task's spec is its title, body, and inherited context, and it closes on the executor's own judgment that the work is complete. A task is a step, and a step is not graded on its own; what is graded is whether the plan holding it achieved its ask. The shape test for the line: *could this have been asked for on its own — can you say what someone would have asked for, and how you'd know they got it?* "Update the imports" — no: a task. "Add the CSV export" — yes, someone could have asked for that alone: a nested plan, carrying that ask as its goals. Nothing requires a task to be covered by a goal. Tasks may nest under tasks; either way the chain roots in a plan, and the plan's goals are what get verified.
 - **A plan** — work with goals. Declaring goals is planning starting, and a plan is ready to execute once you've approved its goals, by which point planning has made it whole: context complete, the decomposition into tasks written, the whole thing validated by review agents. Everything but kicking it off.
 
 `subtype` is a separate, freeform-ish classification with no behavior — bug, feature, chore, the way default labels work on a GitHub issue.
@@ -50,13 +50,13 @@ flowchart LR
     class cap,dec entry
 ```
 
-**Plans nest, and approval authority comes from position.** A plan can contain tasks and nested plans, to any depth. The goals of the plan *you kick off* are yours to approve; every nested plan's goals — written during planning or added mid-execution when the path demands a verified checkpoint — are approved in plan review and verified by the run as it goes. The autonomous loop never blocks on your input.
+**Plans nest, and approval authority comes from position.** A plan can contain tasks and nested plans, to any depth. The goals of the plan *you kick off* are yours to approve; every nested plan's goals are written during planning, approved in plan review, and verified by the run as it goes. Nesting a plan is a planning decision, made with you — execution reroutes by filing tasks, so it never needs a goal you haven't seen. The autonomous loop never blocks on your input.
 
 ```mermaid
 flowchart TD
     plan["<b>a plan — yours</b><br/>goals approved with you<br/>context complete, tasks written"]
     plan --> t1["task"]
-    plan --> sp["nested plan<br/>one goal, review-agent approved"]
+    plan --> sp["nested plan<br/>its own goals, review-agent approved"]
     plan --> t2["task"]
 
     classDef yours fill:#e8d44d22,stroke:#b89b00,stroke-width:2px
@@ -67,7 +67,11 @@ flowchart TD
 
 **The plan you kick off is yours; everything inside it is the system's.** In every diagram in this doc, a highlighted node is a moment that involves you; everything else runs without you.
 
-**A goal pairs an outcome with its verification.** The *outcome* is the end state, the value, stated as something true of the finished world. The *verification* is how you'd confirm that outcome is actually true in reality — not that the steps ran, but that the result is there. Every goal carries both; there is no way to declare an outcome without saying how you'd confirm it. The bar is value, not activity: "edited the files" is not an outcome, "tests pass" is not a verification. A goal states the specific reason this effort was worth human attention and agent tokens — and if that reason can't be articulated, the work isn't worth doing. Identify the value, define the outcome, diff the world to make it happen — and verify it did.
+**A goal pairs an outcome with its verification.** Every goal carries both; there is no way to declare an outcome without saying how you'd confirm it. A goal states the specific reason this effort was worth human attention and agent tokens — and if that reason can't be articulated, the work isn't worth doing.
+
+**The outcome states the ask as achieved.** The ask was to make a sandwich, so the outcome is that there is a sandwich. Restating the ask is exactly right — the only bar is that the answer can still come out no. "Edited the files" is activity, not the ask.
+
+**The verification may be as light as the work admits.** It's how you'd confirm that outcome is actually true in reality — not that the steps ran, but that the result is there. Looking at the finished thing and confirming it is what was asked is a real check, and no less a check for being light. What doesn't count is a check that doesn't exist — an eval or test harness the plan proposes to build, or one it leans on that never actually runs. Identify the value, define the outcome, diff the world to make it happen — and verify it did.
 
 **Context lives on the work and inherits down.** A piece of work's body, and any note, decision, or constraint attached to it, flows to every descendant — write it once where it belongs and every task under it reads it. This is what makes work self-sufficient: everything an implementor needs is in the work itself plus the repo. A handoff that has to say "also, here's something the work doesn't mention" is a failed plan. So is a plan that points at an uncommitted file for the specifics.
 
@@ -101,8 +105,8 @@ Planning turns your intent into a plan, and it moves through stages — each one
 
 1. **You start it** — a prompt describing what you want, or pointing at an observation to flesh out.
 2. **Intent gets extracted.** However many turns it takes, the conversation moves from exploration and vibes to concrete: expectations, design, approach, implementation.
-3. **Goals get dialed in.** You and the agent go back and forth until the goals describe the value you mean, and you approve them. This stage exists because you can't build the right thing without saying what it is, and can't be done without saying what done means — once the expected outcome is declared and its verification accepted, the review at the end can't surprise you. That's not the approval doing the work; it's the result of taking the time to define the work before approving it.
-4. **Cold review.** Agents *without the conversation context* attack the plan: hunting defects and ambiguities, proposing how *they* would achieve the goals step by step. What they're looking for: could a stranger ship this from the plan and the repo alone; are the outcome-steering decisions actually made; does each verification, run literally, establish its outcome; what's ambiguous, likely to shift as the work runs, or silently assumed. This review is core, not optional — it's what proves the thinking landed in the plan rather than staying in the chat. The detailed checklist lives in the agents' instructions, not in this doc.
+3. **Goals get dialed in.** You and the agent go back and forth until the goals state the ask you actually mean, and you approve them. This stage exists because you can't build the right thing without saying what it is, and can't be done without saying what done means — once the expected outcome is declared and its verification accepted, the review at the end can't surprise you. That's not the approval doing the work; it's the result of taking the time to define the work before approving it.
+4. **Cold review.** Agents *without the conversation context* attack the plan: hunting defects and ambiguities, proposing how *they* would achieve the goals step by step. What they're looking for: could a stranger ship this from the plan and the repo alone; are the outcome-steering decisions actually made; does each verification, taken literally, establish its outcome; what's ambiguous, likely to shift as the work runs, or silently assumed. This review is core, not optional — it's what proves the thinking landed in the plan rather than staying in the chat. The detailed checklist lives in the agents' instructions, not in this doc.
 5. **The plan hardens.** The coordinating agent folds reviewer findings back in — multiple iterations are fine. You're still present, so anything that needs clarification or changes what you approved gets re-confirmed now, while the plan is cheap to change.
 6. **Ready.** Goals approved — the plan is recorded and execution-ready, waiting for you to kick it off when you want. What's fixed from here is the goals: they're what you approved and what you expect, and they don't change while you're away. The plan's contents — tasks, ordering, context — can and will keep moving.
 

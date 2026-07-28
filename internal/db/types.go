@@ -15,8 +15,8 @@ const (
 // carries its own goals or closes on the executor's judgment.
 //
 //	observation — uncommitted: noticed, not adopted as work. Carries no goals.
-//	task        — committed, delegated: a step inside a plan, verified by the
-//	              plan that contains it.
+//	task        — committed, delegated: a step inside a plan, carrying no
+//	              goals; the plan it roots in carries the ask.
 //	plan        — committed, self-verified: carries its own goals.
 //
 // Type is authored on new/update/apply. The tool picks it in exactly one

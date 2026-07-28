@@ -140,8 +140,8 @@ updated_by, deleted_at
 ```
 
 A plan has one or more goals; observations and tasks carry none, and invariant 1
-refuses a write that would leave a goal on either. Each goal is one row fusing an `outcome` (a
-value-bearing fact) to its `verification` (how you confirm it) — 1:1, so
+refuses a write that would leave a goal on either. Each goal is one row fusing an `outcome` (the
+end state, true once it lands) to its `verification` (how you confirm it) — 1:1, so
 sufficiency is structural: no outcome without a check, no orphan check. `position`
 is the stored order. Local edits remove a goal from its old slot, close that gap,
 and insert it at the requested slot while shifting later goals, so live positions

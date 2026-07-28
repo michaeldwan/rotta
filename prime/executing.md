@@ -137,9 +137,10 @@ Repeat until `things ready <id>...` returns no leaves:
 
 3. **ACCEPT** — walk the leaf's goals per `things prime verifying`. This step is for a
    leaf of `type=plan`; a TASK carries no goals, so there is nothing to walk and nothing
-   to stamp — take the worker's report and go straight to step 4. What checks a task is
-   the goals of the plan holding it, walked at Finish, so a task closing on its
-   worker's word is the model working, not a gap.
+   to stamp — take the worker's report and go straight to step 4. A step is not graded on
+   its own; what is graded is whether the plan holding it achieved its ask, walked when
+   that plan's own goals are verified. So a task closing on its worker's word is the model
+   working, not a gap.
 
    Run the walk where it is cheapest. Running a check returns the same answer whatever
    is in your context, so this is a budget decision, not a correctness one: do it
@@ -236,8 +237,13 @@ found. Rewriting a goal to match what got built hides the miss instead of report
 
 Every discovery sorts one of two ways. What stands in the way of the plan's goals becomes
 a task now — parent it under the plan and wire its `blocks` order into the run this
-iteration. If a captured observation already describes that blocker, grow THAT row into the
-task — retype it in place, the way refining adopts an observation as work
+iteration. A task whatever its size: an in-path discovery serves the ask the plan already
+carries, and one needing several steps nests tasks under a task. A nested plan is an ask of
+its own, and a run does not author one: approving a goal is never a run's move, so its goals
+would arrive `declared` and the row would sit `blocked` on `goal_unapproved`, jamming the run
+on work it just filed. Nesting a plan is a planning decision, made with the human. If a
+captured observation already describes that blocker, grow THAT row into the task — retype it
+in place, the way refining adopts an observation as work
 (`things prime planning`) — rather than filing a fresh task beside it and orphaning the
 observation. Everything else is captured as an observation under the plan (`child_of`),
 in context, where it waits out of `ready` for review — not saved up for a handoff, not

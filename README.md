@@ -63,9 +63,10 @@ computed from goals, blockers, and open committed sub-work (`task` or `plan`).
 Here the first task is `ready` and the rest wait on it.
 
 **Execute** is autonomous. The agent picks the next pickable task, reads its full
-context, does the work, and closes it on its own judgment. When a task's result
-needs a verification of *its own*, it isn't a task — it's a nested plan with its
-own goal, and that goal gets walked against the artifact before it closes.
+context, does the work, and closes it on its own judgment — a step is not graded
+on its own; what is graded is whether the plan holding it achieved its ask. Work
+that could have been asked for on its own isn't a task at all — it's a nested plan
+carrying that ask as its goals, walked against the artifact before it closes.
 `things ready` only ever shows work that's genuinely pickable: nothing with an
 unfinished blocker or an open committed-work child. Observations wait for Review
 instead. The queue tells the truth. The loop only comes back to you when it has
@@ -129,19 +130,19 @@ anyone corrupting a goal it's working toward.
 
 The discipline, in one line: **identify the value, define the outcome, diff the
 world to make it happen.** Planning fixes a target — one or more GOALS, each an
-outcome (the end state, the value) fused to the verification that tests it — and a
-first path to reach it. From there **the target holds still and the path is free
-to reroute** as the work teaches you. You **verify the outcome, not the
-implementation**, so the plan is free to change everything about *how* without
-ever touching *what for*.
+outcome (the end state, true once it lands) fused to the verification that tests
+it — and a first path to reach it. From there **the target holds still, the path
+is free to reroute** as the work teaches you. You **verify the outcome, not
+the implementation**, so the plan is free to change everything about *how*
+without ever touching *what for*.
 
 That's why planning is where you spend your attention, so execution needs almost
 none. You nail the goal — what "done" and "correct" mean — up front, with fresh
 agents attacking the plan until a cold reader could ship it from the repo and the
 graph alone. Once the goal is fixed, the agent runs the loop unattended: it picks
-the next pickable task, does it, and checks the outcome against the goal — no
-round trip through you. Your attention is front-loaded onto the one decision that
-steers everything, not spread thin babysitting each step.
+the next pickable task, does it, and checks what shipped against the plan's
+goals — no round trip through you. Your attention is front-loaded onto the one
+decision that steers everything, not spread thin babysitting each step.
 
 ## What it kills
 
@@ -169,7 +170,7 @@ steers everything, not spread thin babysitting each step.
 ## The model, in one line
 
 Two nouns. **Work** is one of three authored types — an **observation** (a
-noticing, no goals), a **task** (a committed step a plan verifies), or a **plan**
+noticing, no goals), a **task** (a committed step, carrying no goals), or a **plan**
 (work with its own goals). **Comments** are notes — context or a stated decision —
 that inherit down to descendants. Status (`open → done | canceled`) and edges
 apply to any type; where the work actually stands is *derived* — a `frontier` of

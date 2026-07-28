@@ -446,7 +446,7 @@ func (p DetailPanel) renderContent() (string, []focusableEdge) {
 }
 
 // renderHeadline puts the title and full ID above the detail. Goals carry the
-// value-bearing outcome and verification in renderState.
+// outcome and verification in renderState.
 func (p DetailPanel) renderHeadline(t db.Thing, _ int) string {
 	var b strings.Builder
 	b.WriteString(p.styles.Title.Render(sanitizeInline(t.Title)))
@@ -520,7 +520,7 @@ func goalStateMarker(state string) string {
 // the verification indented below it. State is the whole answer — a goal edited
 // past what its latest stamp bound already reads declared, so there is no
 // separate stale marker.
-// Goals are the single source for a thing's value and verification. Pure function (no
+// Goals are the single source for a thing's outcome and verification. Pure function (no
 // viewport/focus state) so it's directly unit-testable; goals are pre-ordered
 // by position (GetGoals ORDER BY position, id), rendered in that order.
 func renderGoals(goals []db.Goal, w int, styles Styles) string {

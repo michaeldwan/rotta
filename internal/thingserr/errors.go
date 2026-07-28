@@ -375,8 +375,8 @@ type TaskRef struct {
 
 // TaskParentError is returned when a write would leave a live task without a
 // live plan-or-task child_of parent — the second type invariant. A task is a
-// step inside a plan, verified by the plan that contains it, so a root task or
-// a task under an observation has nothing to verify it. Tasks may nest under
+// step inside a plan and carries no goals, so a root task or a task under an
+// observation has no plan whose ask it serves. Tasks may nest under
 // tasks; acyclicity makes the chain root in a plan.
 type TaskParentError struct {
 	// Tasks are every task the write would strand, named together so one error

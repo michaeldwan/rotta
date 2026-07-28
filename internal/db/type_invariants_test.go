@@ -290,7 +290,7 @@ func TestCancelCascadePreservesBoundaryTaskUnderPlan(t *testing.T) {
 }
 
 // TestCancelCascadeRefusedWhenItWouldStrandBoundaryTask: the other parent is an
-// observation, so canceling this one leaves the task with nothing to verify it.
+// observation, so canceling this one leaves the task with no plan whose ask it serves.
 func TestCancelCascadeRefusedWhenItWouldStrandBoundaryTask(t *testing.T) {
 	_, conn := connForTest(t)
 	closing := mkGoalless(t, conn, "closing plan")

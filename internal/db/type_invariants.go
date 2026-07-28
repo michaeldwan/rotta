@@ -14,8 +14,8 @@ import (
 //  1. Live goals ⇒ type "plan". Declaring a goal is planning starting, so the
 //     row carrying goals is the row carrying the plan type.
 //  2. A live task's live child_of parent must be a plan or a task. A task is a
-//     step inside a plan, verified by the plan containing it; a root task or a
-//     task under an observation has nothing to verify it. Tasks may nest under
+//     step inside a plan and carries no goals, so a root task or a task under an
+//     observation has no plan whose ask it serves. Tasks may nest under
 //     tasks — child_of is acyclic, so the chain roots in a plan.
 //
 // Everything else stays legal and goes quiet through frontier reasons. Invalid
