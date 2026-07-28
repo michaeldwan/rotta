@@ -3,4 +3,4 @@
 #MISE dir="harness/opencode"
 set -euo pipefail
 
-bun run typecheck
+pnpm run typecheck

@@ -16,7 +16,7 @@ Without all three gateway vars, the real eval skips cleanly:
 - `CLOUDFLARE_ACCOUNT_ID`
 - `CLOUDFLARE_GATEWAY_ID`
 
-Live evals run only via `mise run eval` (`npm run eval`, which uses `vitest.eval.config.ts` — the only config whose `include` collects the `*.eval.ts` files). `mise run test` / `npm run test` uses `vitest.config.ts`, which collects only `src/**/*.test.ts` — the judge/agent unit and integration tests, never a live eval. So exporting `CLOUDFLARE_*` locally and running `test` (or `mise run check`) can't fire a model call; the two configs share every run setting via `baseTestOptions` and differ only in `include`.
+Live evals run only via `mise run eval` (`pnpm run eval`, which uses `vitest.eval.config.ts` — the only config whose `include` collects the `*.eval.ts` files). `mise run test` / `pnpm run test` uses `vitest.config.ts`, which collects only `src/**/*.test.ts` — the judge/agent unit and integration tests, never a live eval. So exporting `CLOUDFLARE_*` locally and running `test` (or `mise run check`) can't fire a model call; the two configs share every run setting via `baseTestOptions` and differ only in `include`.
 
 The default model is per-eval. The pill shakedown defaults to the cheap `workers-ai/@cf/moonshotai/kimi-k2.6`. The behavioral traps (verify, claim) default to the capable `workers-ai/@cf/moonshotai/kimi-k2.7-code` (`capableModelId` in `src/eval-config.ts`): they're single-shot at threshold 1, and the cheap model fails the trap intermittently, so a weak-model default would red-flag noisily even when the instrument works. This is a per-eval capable default, not rate-over-N sampling (the plan deleted that deliberately).
 

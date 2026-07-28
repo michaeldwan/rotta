@@ -3,7 +3,7 @@ import { defineConfig } from "vitest/config";
 // baseTestOptions holds the run settings shared by the unit-test config (this
 // file) and the eval config (vitest.eval.config.ts). The two configs differ
 // only in `include`: unit tests collect src/**/*.test.ts, evals collect the
-// live *.eval.ts files. Keeping them apart means `npm run test` (and the mise
+// live *.eval.ts files. Keeping them apart means `pnpm run test` (and the mise
 // test/check tasks that depend on it) can never collect a live eval, so
 // exporting CLOUDFLARE_* locally and running test can't fire a model call.
 export const baseTestOptions = {

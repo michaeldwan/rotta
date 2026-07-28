@@ -1,7 +1,7 @@
 [tools]
 go = "1.26"
 node = "24"
-bun = "latest"
+pnpm = "11.17.0"
 # Analyzers the lint gate runs. Exact versions (never latest) so the gate is
 # deterministic across machines and CI. modernize is an x-tools *internal*
 # command living in the gopls submodule, which is versioned independently from
@@ -14,42 +14,23 @@ bun = "latest"
 [settings]
 unix_default_inline_shell_args = "bash -o pipefail -c"
 
-# mise deps auto-installs package dependencies before tasks run. We declare
-# per-directory providers because the project has package.json files in
-# subdirectories instead of at the repo root.
+# mise deps auto-installs package dependencies before tasks run. One provider
+# covers every package.json under the pnpm workspace: adding a package
+# directory means listing it in pnpm-workspace.yaml and adding its
+# package.json/node_modules/ to the sources/outputs below, instead of adding
+# a whole new [deps.*] block.
 #
-# npm ci, not npm install: install may rewrite package-lock.json, and does — a
-# fresh install normalizes @earendil-works/pi-ai's bin path to drop its leading
-# "./". Providers only run when node_modules is missing, so that lands on the
-# first task run in a new worktree and gets staged with whatever it was
-# validating. ci installs from the lockfile and never writes it, and fails
-# rather than reconciling when package.json and the lockfile disagree.
-[deps.web]
-dir = "web"
-sources = ["package.json", "package-lock.json"]
-outputs = ["node_modules/"]
-run = "npm ci"
-auto = true
-
-[deps.pi-plugin]
-dir = "harness/pi"
-sources = ["package.json", "package-lock.json"]
-outputs = ["node_modules/"]
-run = "npm ci"
-auto = true
-
-[deps.evals]
-dir = "evals"
-sources = ["package.json", "package-lock.json"]
-outputs = ["node_modules/"]
-run = "npm ci"
-auto = true
-
-[deps.opencode-plugin]
-dir = "harness/opencode"
-sources = ["package.json", "bun.lock"]
-outputs = ["node_modules/"]
-run = "bun install"
+# --frozen-lockfile, not a bare install: install may rewrite pnpm-lock.yaml,
+# and a fresh install normalized @earendil-works/pi-ai's bin path in the old
+# npm lockfiles the first time any task ran in a new worktree. The provider
+# only runs when an output is missing, so that landed staged with whatever it
+# was validating. --frozen-lockfile installs from the lockfile and never
+# writes it, and fails rather than reconciling when a package.json and the
+# lockfile disagree.
+[deps.js]
+sources = ["pnpm-workspace.yaml", "pnpm-lock.yaml", "web/package.json", "evals/package.json", "harness/pi/package.json", "harness/opencode/package.json"]
+outputs = ["node_modules/", "web/node_modules/", "evals/node_modules/", "harness/pi/node_modules/", "harness/opencode/node_modules/"]
+run = "pnpm install --frozen-lockfile"
 auto = true
 
 [tasks.web-build]
@@ -62,7 +43,7 @@ run = """
 # gitignored except the committed web/dist/.gitkeep anchor, so a fresh worktree
 # compiles before any build. A prerequisite of lint/build/binstall/test.
 set -euo pipefail
-( cd web && npm run build )
+( cd web && pnpm run build )
 # Vite's emptyOutDir wipes web/dist on each build; restore the committed anchor
 # so the embed still resolves if the tree is ever inspected before a commit.
 touch web/dist/.gitkeep
@@ -130,13 +111,13 @@ touch "$dest/.gitkeep"
 [tasks.web-dev]
 description = "Run the vite dev server (proxies /api to a running `things web`)"
 dir = "web"
-run = "npm run dev"
+run = "pnpm run dev"
 
 [tasks.setup]
 description = "Bootstrap a fresh worktree: install deps and build every generated/copied embed asset so bin/things-dev works"
 # A fresh checkout has empty embed dirs (only the committed .gitkeep anchors), so
 # `bin/things-dev` (go run) compiles but serves no SPA and bakes no setup assets. The
-# depends tasks populate them: mise auto-installs the [deps.*] node/bun packages,
+# depends tasks populate them: mise auto-installs the [deps.js] packages,
 # web-build builds the SPA into web/dist (embedded in place), and embed-assets stages the
 # harness payload into cmd/things/embedded. They write disjoint trees, so the
 # default parallel run is safe. After this, bin/things-dev and a plain `go build`
@@ -153,7 +134,7 @@ run = "go build -o dist/things ./cmd/things"
 description = "Run the web frontend unit tests (vitest) — forest filtering, routing, time"
 run = """
 set -euo pipefail
-( cd web && npm run test )
+( cd web && pnpm run test )
 """
 
 [tasks.eval-test]
@@ -167,7 +148,7 @@ description = "Run the behavior eval unit tests (vitest)"
 depends = ["web-build", "embed-assets"]
 run = """
 set -euo pipefail
-( cd evals && npm run typecheck && npm run test )
+( cd evals && pnpm run typecheck && pnpm run test )
 """
 
 [tasks.test]
@@ -244,12 +225,12 @@ go build -tags release -o ~/bin/things ./cmd/things
 description = "Run the pi-driven `things` eval suite on vitest-evals (creds-gated; skips real runs without CLOUDFLARE_* auth). NEVER part of test/CI. Writes a report to evals/eval-results/latest.json. Pass a name to run one eval: `mise run eval planning`."
 dir = "evals"
 usage = 'arg "<filter>" default="" help="Name to run one eval, e.g. `planning`"'
-run = 'npm run eval -- "$usage_filter"'
+run = 'pnpm run eval -- "$usage_filter"'
 
 [tasks.eval-report]
 description = "Serve the report UI for the last `mise run eval` (transcripts, judge scores, tool calls). Prints a localhost URL."
 dir = "evals"
-run = "npm run eval:report"
+run = "pnpm run eval:report"
 
 [tasks."data:seed"]
 description = "Seed the dev store from the live store (idempotent — a no-op once already seeded)"
