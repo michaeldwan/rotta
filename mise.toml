@@ -17,25 +17,32 @@ unix_default_inline_shell_args = "bash -o pipefail -c"
 # mise deps auto-installs package dependencies before tasks run. We declare
 # per-directory providers because the project has package.json files in
 # subdirectories instead of at the repo root.
+#
+# npm ci, not npm install: install may rewrite package-lock.json, and does — a
+# fresh install normalizes @earendil-works/pi-ai's bin path to drop its leading
+# "./". Providers only run when node_modules is missing, so that lands on the
+# first task run in a new worktree and gets staged with whatever it was
+# validating. ci installs from the lockfile and never writes it, and fails
+# rather than reconciling when package.json and the lockfile disagree.
 [deps.web]
 dir = "web"
 sources = ["package.json", "package-lock.json"]
 outputs = ["node_modules/"]
-run = "npm install"
+run = "npm ci"
 auto = true
 
 [deps.pi-plugin]
 dir = "harness/pi"
 sources = ["package.json", "package-lock.json"]
 outputs = ["node_modules/"]
-run = "npm install"
+run = "npm ci"
 auto = true
 
 [deps.evals]
 dir = "evals"
 sources = ["package.json", "package-lock.json"]
 outputs = ["node_modules/"]
-run = "npm install"
+run = "npm ci"
 auto = true
 
 [deps.opencode-plugin]
