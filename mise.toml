@@ -12,7 +12,6 @@ pnpm = "11.17.0"
 "go:honnef.co/go/tools/cmd/staticcheck" = "0.7.0"
 
 [settings]
-unix_default_inline_shell_args = "bash -o pipefail -c"
 
 # mise deps auto-installs package dependencies before tasks run. One provider
 # covers every package.json under the pnpm workspace: adding a package
