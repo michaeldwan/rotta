@@ -24,13 +24,13 @@ SCAN. Run the queries that already exist — no new tooling, just filters:
   Read the actual `things show <id>` before you propose a verdict — never act on a title alone.
   Open-but-shipped and duplicates need the body, and often the code, to call.
 
-BUILD THE QUEUE. Cluster the raw list into decision-units, each carrying a recommended verdict
-and a one-line why. Group by shared cause or same terminal action so N related items become ONE
-decision — "six notes all fixed by commit X — close all six?" Grouping is what lets
-triage subtract without firing dozens of prompts. Order the queue so the pile clears fastest:
-mechanical removals first (done, obvious duplicates), then the judgment-call removals, then the
-themes. Shrink the noise before the calls that need thought; surface themes last, once the pile
-is clear enough to see them.
+BUILD THE QUEUE. Cluster the raw list into groups the human can settle in one call, each
+carrying a recommended verdict and a one-line why. Group by shared cause or same terminal
+action so N related items become ONE decision — "six notes all fixed by commit X — close
+all six?" Grouping is what lets triage subtract without firing dozens of prompts. Order the
+queue so the pile clears fastest: mechanical removals first (done, obvious duplicates), then
+the judgment-call removals, then the themes. Shrink the noise before the calls that need
+thought; surface themes last, once the pile is clear enough to see them.
 
 WALK IT WITH THE HUMAN. Present one group at a time — the group, the recommendation, the why —
 and let the human accept, adjust, or skip. Apply only accepted mutations, and apply them
@@ -68,7 +68,7 @@ have been asked for on its own is a plan — a rough one-line goal is fine here.
 upgrade, sized to what the human needs. Retyping is what makes the item reachable from
 `things ready`.
 
-ESCALATE TO PLANNING. Only when the work wants real goal-shaping, decomposition, and review.
+ESCALATE TO PLANNING. Only when the work wants real goal-shaping, decomposition, and plan review.
 This is an offer the human accepts or defers — never an automatic mode-switch. Name the theme
 and ask: shape it now inline, or spin up a dedicated planning pass? Planning may want a stronger
 model at higher effort, and the same cheap-triage agent barreling into deep planning is the
@@ -82,9 +82,9 @@ REPAIR THE SURVIVORS — folded into the walk, not a separate pass.
     apply the lens to the plan holding it.
   - Tighten a vague or backfilled goal: `things update <id> --body
     '{"goals":[{"id":"<goal-id>","outcome":"...","verification":"..."}]}'` — the edit recomputes
-    the goal's content digest, so exactly that goal reopens for review.
-  - Plan rerouted mid-flight? Re-check its live leaves still cover its goals — all children
-    `done` can still miss the point.
+    the goal's content digest, so exactly that goal reopens for approval.
+  - Plan rerouted mid-flight? Re-check the live work under it still covers its goals — all
+    children `done` can still miss the point.
 
 DONE WHEN: no open duplicate is unlinked, every `ready` objective was re-checked with the human,
 the pile is smaller or unchanged (grown only by human-directed capture or promote), and the

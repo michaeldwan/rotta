@@ -3,7 +3,7 @@
     {
       "name": "planning",
       "topic": "planning",
-      "description": "Turn an intent into a filed, reviewed plan in `things` through an interactive shaping session. It puts one thing to you at a time to approve or refine — the outcome first, then each fork, then each goal. What it converges on is a parent plan with child tasks scoped so another agent could pick up any leaf and ship it without asking questions. Use when the user says 'plan this', 'plan xyz', 'turn this into a plan', 'I need to build X — what now?', or hands off a design conversation that needs to land as executable work.",
+      "description": "Turn an intent into a filed plan in `things` through an interactive shaping session and a plan review. It puts one thing to you at a time to approve or refine — the outcome first, then each fork, then each goal. What it converges on is a parent plan with child tasks scoped so another agent could pick up any unit and ship it without asking questions. Use when the user says 'plan this', 'plan xyz', 'turn this into a plan', 'I need to build X — what now?', or hands off a design conversation that needs to land as executable work.",
       "harnesses": ["claude-code", "opencode", "pi", "codex"]
     },
     {
@@ -15,7 +15,7 @@
     {
       "name": "execute",
       "topic": "executing",
-      "description": "Drive one or more filed `things` plans or tasks to done autonomously: an orchestrator claims each ready leaf in dependency order, drives it to a verified close, and halts at the target's own reviewable for your sign-off. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or leaves) as arguments. Procedure lives in `things prime executing`.",
+      "description": "Drive one or more filed `things` plans or tasks to done autonomously: an executor claims each ready unit in dependency order, drives it to a verified close, and halts at the target's own reviewable for your sign-off. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or units) as arguments. Procedure lives in `things prime executing`.",
       "harnesses": ["claude-code", "opencode", "pi", "codex"]
     }
   ]

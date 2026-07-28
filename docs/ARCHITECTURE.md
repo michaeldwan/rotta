@@ -184,13 +184,13 @@ reset every stamp's staleness binding on an unrelated edit.
 ### `stamps`
 
 ```
-id, goal_id, verdict, note, actor, session, bound_digest,
+id, goal_id, verdict, description, actor, session, bound_digest,
 write_order, created_at, deleted_at
 ```
 
 A stamp is a reviewer's immutable, append-only verdict on one goal, recorded by
 nesting a `stamp` object inside that goal's entry in an `update`/`apply`
-payload: `{"goals":[{"id":"<goal-id>","stamp":{"verdict":"...","note":"..."}}]}`.
+payload: `{"goals":[{"id":"<goal-id>","stamp":{"verdict":"...","description":"..."}}]}`.
 There is no standalone stamp command — stamping folds into the same goals merge
 `ReconcileGoals` performs, so a stamp can land in the same call as the edit it
 blesses: any field edit on that goal entry applies first (recomputing
@@ -297,7 +297,7 @@ The predicate matches `ready`'s rules (`internal/db/ready.go`'s doc comment
 spells them out in prose): a thing is `blocked` if it has a non-terminal
 `blocks` predecessor — its own, or one inherited from a live `child_of`
 ancestor via the `ancestor_blockers` view (migration 037): a blocked plan gates
-its entire subtree, so `ready` never hands out a leaf whose plan is waiting on
+its entire subtree, so `ready` never hands out a unit whose plan is waiting on
 a prerequisite. The inherited check is a recursive descent, but it stays
 direct-per-ancestor — each ancestor contributes only its own direct live
 blockers, and the descent passes through terminal intermediates the same way
@@ -505,7 +505,7 @@ ready` while live. A claim never touches the thing's own row, so claiming is not
 an edit. (Full rules: WORKFLOW.md.)
 
 **A derived signal is not landed until a human surface renders it**, and that
-render ships in the same leaf that introduces the signal — never as a followup.
+render ships in the same unit that introduces the signal — never as a followup.
 The API serves the whole model, but the human surfaces (the TUI, the web SPA)
 have to pick each new signal up by hand; a field that rides to the browser typed
 but unread is invisible to the people the signal is for. Adding a `frontier`
@@ -521,7 +521,7 @@ tool. Tier 3's deferred disposition and stale signal inherit the rule.
 
 **Context inheritance** is the core primitive, and it is indifferent to `type`:
 every `child_of` ancestor's context reaches a descendant, whatever the ancestor
-is typed. An agent on a leaf sees every ancestor's body and
+is typed. An agent on a unit sees every ancestor's body and
 comments without restatement, resolved by a recursive `child_of` walk
 (`internal/db/inherit.go`, `ancestorsCTE`) — `show` surfaces a thing's own
 comments under `comments[]` and ancestors' under `inherited_context`. The walk
@@ -622,7 +622,7 @@ the binary. A single manifest (`prime/manifest.json`) plus a Go generator
 `dist/skills/<harness>/`; `embed-assets` runs the generator before staging. The
 generator handles the only per-harness differences that are file concerns: the
 skill directory name and the `--harness` flag baked into the pointer. Claude Code
-gets bare-named dirs (`execute/`, `working/`, …), invoked `/things:execute` under
+gets bare-named dirs (`execute/`, `planning/`, …), invoked `/things:execute` under
 the plugin's `things:` namespace; pi, opencode, and codex get `things-`-prefixed
 dirs (`things-execute/`, …). The `execute` skill maps to
 the `executing` prime topic — which appends a `--harness` fragment so each harness

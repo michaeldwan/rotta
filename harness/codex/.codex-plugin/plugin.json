@@ -12,7 +12,7 @@
   "interface": {
     "displayName": "Things",
     "shortDescription": "Use the things work graph from Codex.",
-    "longDescription": "Injects the things project context and ships Codex skills for planning, working, executing, and triage against the things CLI.",
+    "longDescription": "Injects the things project context and ships Codex skills for planning, executing, and triage against the things CLI.",
     "developerName": "Michael Dwan",
     "category": "Productivity",
     "capabilities": ["Write"],

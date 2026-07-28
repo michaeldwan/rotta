@@ -26,7 +26,7 @@ From-source builds (`bin/things-dev`, a bare `go run`, or a local `go build` out
 
 Test records that do land in the live store are not free to undo: `things delete <id>` soft-deletes the row via `deleted_at`, and there is no undelete. Cleaning up a mistaken write is destructive and irreversible. Don't create the mess: use `things-dev`.
 
-The two stores split by job when you work this repo's own backlog. A worker reads its leaf spec from the live store (`things show <id>`) — the backlog lives there, and that is the only place the spec is current. `things-dev` is for building and exercising the code you change, nothing else. Verification follows the same split: a goal's verification runs against the dev store, never live — exercise the branch's behavior with `things-dev`. Two verifiers once checked different stores and had to redo the verification to reconcile their verdicts; the rule is spec from live, behavior verified against the dev store.
+The two stores split by job when you work this repo's own backlog. An implementer reads its unit spec from the live store (`things show <id>`) — the backlog lives there, and that is the only place the spec is current. `things-dev` is for building and exercising the code you change, nothing else. Verification follows the same split: a goal's verification runs against the dev store, never live — exercise the branch's behavior with `things-dev`. Two verifiers once checked different stores and had to redo the verification to reconcile their verdicts; the rule is spec from live, behavior verified against the dev store.
 
 ## Code style
 

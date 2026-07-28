@@ -56,22 +56,22 @@ func isBlankHalfGated(v Verdict) bool { return slices.Contains(blankHalfGatedVer
 // again. WriteOrder is a local sequence that makes the latest-stamp projection
 // follow write order when timestamps tie.
 type Stamp struct {
-	ID         string `json:"id"`
-	GoalID     string `json:"goal_id"`
-	Verdict    string `json:"verdict"`
-	Note       string `json:"note,omitempty"`
-	Actor      string `json:"actor,omitempty"`
-	Session    string `json:"session,omitempty"`
-	WriteOrder int64  `json:"write_order"`
-	CreatedAt  string `json:"created_at"`
+	ID          string `json:"id"`
+	GoalID      string `json:"goal_id"`
+	Verdict     string `json:"verdict"`
+	Description string `json:"description,omitempty"`
+	Actor       string `json:"actor,omitempty"`
+	Session     string `json:"session,omitempty"`
+	WriteOrder  int64  `json:"write_order"`
+	CreatedAt   string `json:"created_at"`
 }
 
 // CreateStampParams holds the content of a new stamp: the reviewer's verdict
-// and an optional free-text note (the reject/unmet rationale). Provenance and
-// the content-digest binding are never params — see Stamp.
+// and an optional free-text description (the reject/unmet rationale).
+// Provenance and the content-digest binding are never params — see Stamp.
 type CreateStampParams struct {
-	Verdict Verdict `json:"verdict"`
-	Note    string  `json:"note,omitempty"`
+	Verdict     Verdict `json:"verdict"`
+	Description string  `json:"description,omitempty"`
 }
 
 // CreateStamp lands a stamp on goalID: one verdict, carrying actor/session
@@ -154,12 +154,12 @@ func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, 
 
 	if err := Exec(conn,
 		`INSERT INTO stamps
-		 (id, goal_id, verdict, note, actor, session, bound_digest, write_order, created_at)
+		 (id, goal_id, verdict, description, actor, session, bound_digest, write_order, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		stampID,
 		goalID,
 		string(p.Verdict),
-		p.Note,
+		p.Description,
 		actor,
 		session,
 		boundDigest,
@@ -170,14 +170,14 @@ func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, 
 	}
 
 	return Stamp{
-		ID:         stampID,
-		GoalID:     goalID,
-		Verdict:    string(p.Verdict),
-		Note:       p.Note,
-		Actor:      actor,
-		Session:    session,
-		WriteOrder: writeOrder,
-		CreatedAt:  FormatMS(nowMs),
+		ID:          stampID,
+		GoalID:      goalID,
+		Verdict:     string(p.Verdict),
+		Description: p.Description,
+		Actor:       actor,
+		Session:     session,
+		WriteOrder:  writeOrder,
+		CreatedAt:   FormatMS(nowMs),
 	}, nil
 }
 

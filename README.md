@@ -22,15 +22,15 @@ cloud.
 
 ## The loop you drive by talking
 
-The cycle is **capture → plan → execute → review → land**. You're present for two
-moments — planning and review; the rest runs on its own. `docs/WORKFLOW.md` is the
-full account; here's the shape.
+The cycle is **capture → plan → execute → delivery review → land**. You're
+present for two moments — planning and delivery review; the rest runs on its
+own. `docs/WORKFLOW.md` is the full account; here's the shape.
 
 ```mermaid
 flowchart LR
     capture["capture<br/>anything, zero friction"] --> plan["plan<br/>your intent → a plan"]
     plan --> execute["execute<br/>autonomous"]
-    execute -->|"verification passes"| review["review<br/>did it achieve your objective?"]
+    execute -->|"verification passes"| review["delivery review<br/>did it achieve your objective?"]
     review -->|"refine — normal, not failure"| plan
     review -->|"you call it good"| land["land<br/>wrap up, plan closed"]
 
@@ -47,9 +47,9 @@ of the way, never lost.
 **Plan** — you describe what you want. The agent shapes it into a plan: a parent
 carrying one or more GOALS (an outcome fused to a walkable verification) and
 child tasks that decompose the work, filed in one transaction. Then a *separate*
-agent reviews the plan before you commit — could a cold agent ship every task
+agent runs a plan review before you commit — could a cold agent ship every task
 from the repo and the graph alone, with none of this conversation? If anything
-load-bearing is still stuck in the chat, the plan fails review and gets fixed.
+load-bearing is still stuck in the chat, the plan fails and gets fixed.
 Goals live on the plan; you approve them, and that's the one bar that stays fixed
 while the work runs.
 
@@ -68,12 +68,13 @@ on its own; what is graded is whether the plan holding it achieved its ask. Work
 that could have been asked for on its own isn't a task at all — it's a nested plan
 carrying that ask as its goals, walked against the artifact before it closes.
 `things ready` only ever shows work that's genuinely pickable: nothing with an
-unfinished blocker or an open committed-work child. Notes wait for Review
-instead. The queue tells the truth. The loop only comes back to you when it has
-to — a blocker outside the plan, or a spec too ambiguous to execute — and each of
-those is a planning gap surfaced, not the loop failing. A judgment only you can
-make isn't a third reason, because it isn't a goal at all — goals are what an
-agent can walk. Yours happens at Review, with the finished thing in front of you.
+unfinished blocker or an open committed-work child. Notes wait for
+delivery review instead. The queue tells the truth. The loop only comes back to
+you when it has to — a blocker outside the plan, or a spec too ambiguous to
+execute — and each of those is a planning gap surfaced, not the loop failing.
+A judgment only you can make isn't a third reason, because it isn't a goal at
+all — goals are what an agent can walk. Yours happens at delivery review, with
+the finished thing in front of you.
 
 ```console
 $ things ready 7zs8pts6hy2wfkc7
@@ -83,10 +84,11 @@ $ things ready 7zs8pts6hy2wfkc7
 When every task lands and the plan's goals are verified against what actually
 shipped, the plan turns `reviewable` — that's the loop handing it back to you.
 
-**Review** — now you're looking at the finished thing, runnable and inspectable.
-You judge it against what you meant, with any notes execution surfaced on
-the table. Feedback that clarifies scope or intent *is* planning, so refinement
-loops back through plan — one plan for the work, not a new one per round.
+**Delivery review** — now you're looking at the finished thing, runnable and
+inspectable. You judge it against what you meant, with any notes execution
+surfaced on the table. Feedback that clarifies scope or intent *is* planning, so
+refinement loops back through plan — one plan for the work, not a new one per
+round.
 
 **Land** — you call it good and put the work across the project's completion point:
 a commit, a PR, a published draft. Crossing that line is always yours to trigger;
@@ -94,10 +96,10 @@ the tool won't close a plan over an unprocessed note.
 
 To run an entire plan end-to-end without babysitting it, the local
 `/things:execute` skill drives the loop autonomously inside an isolated
-`git worktree` — implementing each ready task, reviewing it, walking the plan's
-goals against what shipped, closing and committing — then stopping at
-`reviewable` for your sign-off and merge. Create the worktree from your
-default-branch checkout (where `<branch>` is a short name for this run):
+`git worktree` — implementing each ready task, running a code review over it,
+walking the plan's goals against what shipped, closing and committing — then
+stopping at `reviewable` for your sign-off and merge. Create the worktree from
+your default-branch checkout (where `<branch>` is a short name for this run):
 
 ```console
 $ git worktree add -b <branch> ../<branch>
@@ -148,10 +150,10 @@ decision that steers everything, not spread thin babysitting each step.
 
 - **Untrustworthy "ready" queues.** `things ready` derives pickability from
   blockers and open committed sub-work. If it shows up, you can start it.
-- **Plans only their author can run.** A plan passes review only if a cold agent
-  could execute every task from the repo and the graph alone. That's the proof the
-  front-loaded thinking landed in the store, not in the conversation you're about
-  to throw away.
+- **Plans only their author can run.** A plan clears plan review only if a cold
+  agent could execute every task from the repo and the graph alone. That's the
+  proof the front-loaded thinking landed in the store, not in the conversation
+  you're about to throw away.
 - **Checkbox "done."** A goal isn't a checkbox — it's an outcome fused to a
   verification, and closing a plan requires that verification walked against the
   real artifact. `reviewable` is a plan-level gate: every goal confirmed, grading

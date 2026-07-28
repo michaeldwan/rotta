@@ -25,13 +25,18 @@ things prime planning --harness pi
 ! stdout 'AskUserQuestion'
 ! stdout '\{\{'
 
-things prime working
-stdout 'WORKING'
+things prime implementing
+stdout 'IMPLEMENTING'
+
+# Old topic name errors — no alias survives the rename.
+! things prime working
+stderr '"code":"validation"'
+stderr '"field":"topic"'
 
 # executing is harness-aware: bare is the neutral variant, --harness tailors it.
 things prime executing
 stdout 'EXECUTING'
-stdout 'ORCHESTRATOR'
+stdout 'EXECUTOR'
 ! stdout 'Pi: extension subagents are transport only'
 ! stdout 'Workflow tool'
 
@@ -53,11 +58,21 @@ stderr '"code":"validation"'
 stderr '"field":"harness"'
 stderr 'unknown harness'
 
-things prime verifying
-stdout 'VERIFYING'
+things prime goal-verification
+stdout 'GOAL-VERIFICATION'
 
-things prime review
-stdout 'REVIEW'
+# Old topic name errors — no alias survives the rename.
+! things prime verifying
+stderr '"code":"validation"'
+stderr '"field":"topic"'
+
+things prime delivery-review
+stdout 'DELIVERY-REVIEW'
+
+# Old topic name errors — no alias survives the rename.
+! things prime review
+stderr '"code":"validation"'
+stderr '"field":"topic"'
 
 things prime triage
 stdout 'TRIAGE'
@@ -71,4 +86,4 @@ stdout 'TRIAGE'
 stderr '"code":"validation"'
 stderr '"field":"topic"'
 stderr 'no procedure topic'
-stderr 'planning, working, executing, verifying, review, triage, operating'
+stderr 'planning, implementing, executing, goal-verification, delivery-review, triage, operating'

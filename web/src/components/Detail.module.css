@@ -228,7 +228,7 @@
 }
 
 /* Stamp provenance under a goal: verdict word (colored on the --goal-* axis) +
- * who/when, then an optional note. Indented like the verification so it reads as
+ * who/when, then an optional description. Indented like the verification so it reads as
  * subordinate detail of the goal. */
 .goalStamp {
   margin-top: var(--sp-1);
@@ -249,7 +249,7 @@
   font-size: 11px;
   color: var(--fg-dim);
 }
-.goalStampNote {
+.goalStampDescription {
   flex: 1 1 100%;
   color: var(--fg-dim);
 }

@@ -1,25 +1,26 @@
-REVIEW — "did it achieve your objective, and is it what you wanted?"
+DELIVERY-REVIEW — "did it achieve your objective, and is it what you wanted?"
 
 Execution halts at `reviewable`: every goal is stamped achieved and the standing quality
-bar is green. That is where review begins. The human is back at the table, looking at the
-finished thing — runnable, demoable, inspectable, with a summary of what changed — and
-judging it. Two questions, and neither is "did the agents follow the plan":
+bar is green. The bar is the project's own checks — tests, a code review over the whole of
+what changed. That is where delivery review begins. The human is back at the table, looking
+at the finished thing — runnable, demoable, inspectable, with a summary of what changed —
+and judging it. Two questions, and neither is "did the agents follow the plan":
 
   1. Even if the declared goals were achieved exactly as written, did they achieve the
      human's objective?
   2. Now that the human can see and use what they imagined, is it actually what they
      wanted?
 
-Review is not a fresh session someone summons — it is the continuation of the run you are
-already in. The agent that drove `things prime executing` is still here, holding the diff it
-built and the notes it watched pile up; when the human comes back with feedback, that
-same agent continues into review and keeps all of it. Only a human returning cold to a
-`reviewable` plan later loads this topic by hand — `things prime review` — then pulls the
-plan back up (`things tree <plan-id>`, below) to gather the context. There is no `review`
-skill for the same reason there is no `working` one: it is a stage a driver flows into, not
-an activity the human invokes by name.
+Delivery review is not a fresh session someone summons — it is the continuation of the run
+you are already in. The agent that drove `things prime executing` is still here, holding the
+diff it built and the notes it watched pile up; when the human comes back with feedback,
+that same agent continues into delivery review and keeps all of it. Only a human returning
+cold to a `reviewable` plan later loads this topic by hand — `things prime delivery-review` —
+then pulls the plan back up (`things tree <plan-id>`, below) to gather the context. There is
+no `delivery-review` skill for the same reason there is no `implementing` one: it is a stage
+an executor flows into, not an activity the human invokes by name.
 
-Your job here is to run that review WITH the human present, not to certify the work
+Your job here is to run that delivery review WITH the human present, not to certify the work
 yourself. How much ceremony it gets is the human's call and varies by project: run it
 locally, cut a beta build, deploy to staging, publish a draft, open a pull request.
 
@@ -34,9 +35,9 @@ human judgment enters the loop: every run ends here, so a question only a person
 never needed a row of its own to reach them. Whatever they say lands as one of the four
 dispositions below.
 
-**The notes** are every discovery that wasn't a goal-blocking task, captured in the
-plan's `child_of` subtree (see `things prime executing`), and review is where they get
-resolved. An open note does NOT delay review — it is part of what review looks at.
+**The notes** are every discovery that wasn't a goal-blocking task, captured in the plan's
+`child_of` subtree (see `things prime executing`), and delivery review is where they get
+resolved. An open note does NOT delay it; the note is part of the agenda.
 
 The plan names them itself: a `reviewable` plan's `frontier_reasons` carries one
 `open_descendant` entry per open thing anywhere under it — nested, or filed under a child
@@ -54,9 +55,9 @@ titles:
 
 Note branches can be nested. Before dispositioning one, run `things show
 <note-id> --fields all` and inspect its actual outgoing `child_of` parents — never
-assume the review target is its direct parent. Usually process the deepest notes
+assume the plan you're reviewing is its direct parent. Usually process the deepest notes
 first, then re-read the tree. Otherwise detaching or canceling an outer note can
-carry an undispositioned inner note out of this review. Deviate from deepest-first
+carry an undispositioned inner note out of this delivery review. Deviate from deepest-first
 only when the human explicitly dispositions the whole branch together.
 
 ## The four dispositions
@@ -84,13 +85,13 @@ ways:
   keeps the note in this plan's subtree. Then use one `things apply` transaction to:
   - unlink the note from each of those parents, so it stops counting as an open
     descendant — a plan can't close while an open `child_of` descendant hangs off it; and
-  - link a `relates_to` edge from the note back to the review target, unless that live
+  - link a `relates_to` edge from the note back to the plan, unless that live
     edge already exists, so the connection survives.
 
   For one nested note, the transaction has this shape:
 
   ```jsonl
-  {"op":"link","source":"<note>","target":"<review-target>","type":"relates_to"}
+  {"op":"link","source":"<note>","target":"<plan-id>","type":"relates_to"}
   {"op":"unlink","source":"<note>","target":"<actual-parent>","type":"child_of"}
   ```
 
@@ -107,47 +108,48 @@ ways:
   acting on. Close it with a line saying why, or file nothing at all.
   `things update <note> --body '{"status":"canceled","message":"<why nothing was wrong>"}'`
 
-**After ANY post-review artifact change, re-verify every goal and re-run the quality bar
-against the current diff before landing.** This includes "Fixed on the spot". Nothing in
-the store un-achieves a goal when the artifact moves — an achieved stamp says the check
-held against the diff it was walked on, and that call is yours to make again.
+**After ANY artifact change made during delivery review, re-verify every goal and re-run
+the quality bar against the current diff before landing.** This includes "Fixed on the spot".
+Nothing in the store un-achieves a goal when the artifact moves — an achieved stamp says the
+check held against the diff it was walked on, and that call is yours to make again.
 
-## Review is planning with the human present
+## Delivery review is planning with the human present
 
-Review and planning are the same posture: the human is here, and goals may move. What differs
-is only what's in front of you — planning starts from intent, review starts from a built
-thing. That's why refinement "goes back through planning": feedback that needs scope or
-intent clarified IS planning, whatever stage the cycle names. When you refine, you are back
-in `things prime planning` — shape the change with the human, then file it.
+Delivery review and planning are the same posture: the human is here, and goals may move.
+What differs is only what's in front of you — planning starts from intent, delivery review
+starts from a built thing. That's why refinement "goes back through planning": feedback that
+needs scope or intent clarified IS planning, whatever stage the cycle names. When you
+refine, you are back in `things prime planning` — shape the change with the human, then
+file it.
 
 One rule holds the whole cycle together:
 
-  The goals the human approved change only when the human is present. Planning and review are
-  where they get written and corrected — with the human. Everywhere between, they hold still
-  and only the path reroutes.
+  The goals the human approved change only when the human is present. Planning and
+  delivery review are where they get written and corrected — with the human. Everywhere
+  between, they hold still and only the path reroutes.
 
-That is why an executing agent can never quietly edit a goal, and why review is the only
-place besides planning where a plan's own goals move.
+That is why an executing agent can never quietly edit a goal, and why delivery review is
+the only place besides planning where a plan's own goals move.
 
 ## Iterations
 
-Each trip through execute and review is one iteration. They repeat until the human calls it
-good — a refine sends the plan back through planning and execution, review looks again. The
-plan is the unit that persists across all of them: one plan for the work, not a new plan per
-round of feedback. The notes clear, the goals settle, and eventually the human says
-it's right.
+Each trip through execute and delivery review is one iteration. They repeat until the human
+calls it good — a refine sends the plan back through planning and execution, delivery review
+looks again. The plan persists across all of them: one plan for the work, not a new plan per
+round of feedback. The notes clear, the goals settle, and eventually the human says it's
+right.
 
 ## Land — the human's trigger, and where the tool's job ends
 
 When the human calls it good, the work lands: across whatever completion point the project's
 convention names — a commit, an opened PR, a published draft. Crossing that point is
 ALWAYS the human's trigger. No earlier approval — not the plan's approved goals, not a
-verified `reviewable`, not a clean review — is permission to merge, push, or publish. That
+verified `reviewable`, not a clean code review — is permission to merge, push, or publish. That
 endpoint is where the tool's job ends: `things` runs the loop to completion and stops there.
 What happens beyond it — team review, merge trains, releases — is outside its boundary.
 
-Landing is short because the work already did it: discoveries were captured as they surfaced,
-and review dispositioned every one. A plan cannot close while an open `child_of` child hangs
-off it, so once the sweep is clear the plan closes clean:
+Landing is short because the work already did it: discoveries were captured as they
+surfaced, and delivery review dispositioned every one. A plan cannot close while an open
+`child_of` child hangs off it, so once the sweep is clear the plan closes clean:
 
     things update <plan-id> --body '{"status":"done","message":"<what the human accepted>"}'

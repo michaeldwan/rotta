@@ -265,7 +265,7 @@ func TestRenderExecutingHarnessFragments(t *testing.T) {
 // TestExecutingClosesMembersAndResumes couples the execution guide to the frontier
 // it describes. L is reviewable but still nonterminal: it blocks M, leaves
 // ready(plan) empty, and must be landed before M becomes ready. Under the drive
-// loop the orchestrator closes each verified member itself, so landing L is what
+// loop the executor closes each verified member itself, so landing L is what
 // resumes the drive at M; the guide must say the run closes verified work and halts
 // once at the target, not that it pauses each leaf for a human.
 func TestExecutingClosesMembersAndResumes(t *testing.T) {
@@ -329,7 +329,7 @@ func TestExecutingClosesMembersAndResumes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "Empty frontier — complete or stuck")
 	assert.Contains(t, out, "The run halts exactly once per target")
-	assert.Contains(t, out, "the orchestrator closes verified work")
+	assert.Contains(t, out, "the executor closes verified work")
 	assert.Contains(t, out, "resumes with the original target")
 }
 

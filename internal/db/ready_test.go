@@ -822,9 +822,9 @@ func TestReadyGoalApprovalGates(t *testing.T) {
 
 // stampSeq lands a stamp on goalID. CreateStamp assigns its monotonic
 // write_order, so adjacent fixture stamps don't need timing guards.
-func stampSeq(t *testing.T, conn *sqlite.Conn, goalID string, verdict Verdict, note string) {
+func stampSeq(t *testing.T, conn *sqlite.Conn, goalID string, verdict Verdict, description string) {
 	t.Helper()
-	_, err := CreateStamp(conn, goalID, CreateStampParams{Verdict: verdict, Note: note})
+	_, err := CreateStamp(conn, goalID, CreateStampParams{Verdict: verdict, Description: description})
 	require.NoError(t, err)
 }
 

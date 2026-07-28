@@ -29,7 +29,10 @@ stdout '"title":"leaf"'
 
 # Mark it rejected: the goal drops back to declared, and the thing drops off the
 # frontier again.
-things update $T --body '{"goals":[{"id":"'$G'","stamp":{"verdict":"rejected","note":"not value-framed"}}]}'
+things update $T --body '{"goals":[{"id":"'$G'","stamp":{"verdict":"rejected","description":"not value-framed"}}]}'
+# The stamp's free text reads back under the same key it was written with.
+things show $T --fields goals
+stdout '"description":"not value-framed"'
 things show $T --fields frontier,frontier_reasons
 stdout '"frontier":"blocked"'
 stdout '"frontier_reasons":\[\{"thing_id":"'$G'","type":"goal_unapproved"\}\]'

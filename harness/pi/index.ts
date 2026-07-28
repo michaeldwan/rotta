@@ -7,7 +7,7 @@
  * (harness/opencode/src/plugin.ts): same AVAILABILITY_HINT fallback, same
  * "binary absent -> skip silently" behavior.
  *
- * ── API choices (pinned by the scaffold leaf, verified against the bundled
+ * ── API choices (pinned by the scaffold unit, verified against the bundled
  *    pi 0.79.6 docs and SDK type defs) ──────────────────────────────────────
  *
  * Injection: the `before_agent_start` hook, returning `{ message }`. This

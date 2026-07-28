@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
+
+	"github.com/michaeldwan/things/internal/id"
 )
 
 func TestExplicitMigrationsMoveOlderSupportedDBToTarget(t *testing.T) {
@@ -166,35 +168,78 @@ func TestMigration048DropsSubtreeStalenessFromAPopulatedStore(t *testing.T) {
 		"the goal still reads achieved once the column and its rows are gone")
 }
 
+// openAtSchema creates a database migrated to exactly version, for the tests
+// that seed a historical schema and then migrate it forward.
+func openAtSchema(t *testing.T, path string, version int) *DB {
+	t.Helper()
+	set, err := loadMigrationSet()
+	require.NoError(t, err)
+	var truncated []migrationFileMeta
+	for _, migration := range set.files {
+		if migration.version <= version {
+			truncated = append(truncated, migration)
+		}
+	}
+	require.Equal(t, version, migrationSet{files: truncated}.targetVersion())
+
+	database, err := openWithMigrationSet(path, backupsDir(path), migrationSet{files: truncated})
+	require.NoErrorf(t, err, "create schema version %d database", version)
+	return database
+}
+
+// The seed* helpers below write rows with raw INSERTs instead of CreateThing
+// and friends. The db package's CRUD hydrates every write through
+// goals_current, whose projection follows the current view file — at a
+// historical schema that read fails to prepare, so seeding a pre-migration
+// fixture has to go straight at the tables.
+func seedThing(t *testing.T, conn *sqlite.Conn, thingID, title, thingType string) {
+	t.Helper()
+	require.NoError(t, Exec(conn,
+		`INSERT INTO things (id, title, body, status, type, created_at, updated_at)
+		 VALUES (?, ?, '', 'open', ?, 1000, 1000)`,
+		thingID, title, thingType))
+}
+
+func seedChildOf(t *testing.T, conn *sqlite.Conn, sourceID, targetID string) {
+	t.Helper()
+	require.NoError(t, Exec(conn,
+		`INSERT INTO edges (source_id, target_id, type, created_at) VALUES (?, ?, 'child_of', 1000)`,
+		sourceID, targetID))
+}
+
+// seedApprovedGoal lands a goal on thingID plus an approved stamp bound to the
+// same digest, so goals_current reads the goal approved. The stamp's free text
+// goes in the `note` column: every caller seeds a schema older than migration
+// 050, which is the migration that renames it to `description`.
+func seedApprovedGoal(t *testing.T, conn *sqlite.Conn, goalID, thingID, stampText string) {
+	t.Helper()
+	require.NoError(t, Exec(conn,
+		`INSERT INTO goals (id, thing_id, outcome, verification, position, created_at, updated_at, content_digest)
+		 VALUES (?, ?, 'o', 'v', 1, 1000, 1000, ?)`,
+		goalID, thingID, ContentDigest("o", "v")))
+	require.NoError(t, Exec(conn,
+		`INSERT INTO stamps (id, goal_id, verdict, note, actor, session, bound_digest, write_order, created_at)
+		 VALUES (?, ?, 'approved', ?, 'tester', 'sess', ?, 1, 1000)`,
+		id.New(), goalID, stampText, ContentDigest("o", "v")))
+}
+
 func TestMigration049RetypesStoredRowsAndPreservesNoteBridge(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 
-	set, err := loadMigrationSet()
-	require.NoError(t, err)
-	var schema48 []migrationFileMeta
-	for _, migration := range set.files {
-		if migration.version <= 48 {
-			schema48 = append(schema48, migration)
-		}
-	}
-	require.Equal(t, 48, migrationSet{files: schema48}.targetVersion())
-
-	database, err := openWithMigrationSet(path, backupsDir(path), migrationSet{files: schema48})
-	require.NoError(t, err, "create schema version 48 database")
+	database := openAtSchema(t, path, 48)
 	conn, err := database.Conn(t.Context())
 	require.NoError(t, err)
 
-	plan := mkReady(t, conn, "parent plan")
-	bridge := mkNote(t, conn, "bridge")
-	link(t, conn, bridge.ID, plan.ID, EdgeTypeChildOf)
-	task := mkTask(t, conn, "nested task", plan.ID)
-	require.NoError(t, Exec(conn, "UPDATE edges SET target_id = ? WHERE source_id = ?", bridge.ID, task.ID))
-	require.NoError(t, Exec(conn, "UPDATE things SET type = 'observation' WHERE id = ?", bridge.ID))
+	seedThing(t, conn, "plan", "parent plan", "plan")
+	seedApprovedGoal(t, conn, "plan-goal", "plan", "")
+	seedThing(t, conn, "bridge", "bridge", "observation")
+	seedChildOf(t, conn, "bridge", "plan")
+	seedThing(t, conn, "task", "nested task", "task")
+	seedChildOf(t, conn, "task", "bridge")
 
-	deleted := mkNote(t, conn, "deleted before rename")
+	seedThing(t, conn, "deleted", "deleted before rename", "observation")
 	require.NoError(t, Exec(conn,
-		"UPDATE things SET type = 'observation', deleted_at = 1001, deleted_by = 'tester' WHERE id = ?",
-		deleted.ID))
+		"UPDATE things SET deleted_at = 1001, deleted_by = 'tester' WHERE id = 'deleted'"))
 
 	beforeCount := scanInt(t, conn, "SELECT count(*) FROM things")
 	beforeRetypedCount := scanInt(t, conn, "SELECT count(*) FROM things WHERE type = 'observation'")
@@ -214,15 +259,53 @@ func TestMigration049RetypesStoredRowsAndPreservesNoteBridge(t *testing.T) {
 	assert.Equal(t, beforeRetypedCount, scanInt(t, conn, "SELECT count(*) FROM things WHERE type = 'note'"),
 		"migration retypes every observation, including deleted rows")
 	assert.Equal(t, int64(1), scanInt(t, conn,
-		"SELECT count(*) FROM things WHERE id = ? AND type = 'note' AND deleted_at = 1001", deleted.ID),
+		"SELECT count(*) FROM things WHERE id = 'deleted' AND type = 'note' AND deleted_at = 1001"),
 		"deleted observation retypes without restoring it")
 
-	parent, err := GetThing(conn, plan.ID)
+	parent, err := GetThing(conn, "plan")
 	require.NoError(t, err)
 	assert.Equal(t, FrontierBlocked, parent.Frontier)
 	assert.Contains(t, parent.FrontierReasons,
-		FrontierReason{Type: FrontierReasonOpenChild, ThingID: task.ID})
-	assert.Contains(t, readyIDs(t, conn), task.ID, "nested task is ready")
+		FrontierReason{Type: FrontierReasonOpenChild, ThingID: "task"})
+	assert.Contains(t, readyIDs(t, conn), "task", "nested task is ready")
+}
+
+// TestMigration050RenamesStampNoteToDescription pins the column rename and the
+// text surviving it: a stamp written under the old `note` column reads back as
+// the goal's Description through goals_current, which projects the renamed
+// column.
+func TestMigration050RenamesStampNoteToDescription(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+
+	database := openAtSchema(t, path, 49)
+	conn, err := database.Conn(t.Context())
+	require.NoError(t, err)
+
+	seedThing(t, conn, "plan", "goal owner", "plan")
+	seedApprovedGoal(t, conn, "plan-goal", "plan", "approved against the text as written")
+	require.Equal(t, int64(1), scanInt(t, conn,
+		"SELECT count(*) FROM stamps WHERE note = ?", "approved against the text as written"),
+		"precondition: the stamp text is stored under the pre-rename column")
+	database.Put(conn)
+	require.NoError(t, database.Close())
+
+	database, err = Open(path)
+	require.NoError(t, err, "migrate populated schema 49 database to the current schema")
+	defer database.Close()
+	conn, err = database.Conn(t.Context())
+	require.NoError(t, err)
+	defer database.Put(conn)
+
+	columns := ColumnNames(mustTableColumns(t, conn, "stamps"))
+	assert.Contains(t, columns, "description")
+	assert.NotContains(t, columns, "note")
+
+	goals, err := GetGoals(conn, "plan")
+	require.NoError(t, err)
+	require.Len(t, goals, 1)
+	assert.Equal(t, "approved", goals[0].State, "the stamp still blesses the goal after the rename")
+	assert.Equal(t, "approved against the text as written", goals[0].Description,
+		"the stamp's free text carries across the rename")
 }
 
 func TestExplicitMigrationsRejectNewerDB(t *testing.T) {

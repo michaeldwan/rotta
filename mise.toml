@@ -151,7 +151,7 @@ set -euo pipefail
 """
 
 [tasks.test]
-description = "Run all tests: eval and web frontend (vitest) + Go (stage embeds first, so the embedded-asset tests run)"
+description = "Run all tests: web frontend (vitest) + Go (stage embeds first, so the embedded-asset tests run)"
 depends = ["web-build", "embed-assets", "web-test", "eval-test"]
 run = "go test ./..."
 

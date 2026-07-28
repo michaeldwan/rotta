@@ -309,7 +309,7 @@ var canonicalKeyOrder = []string{
 	"scopes", "tags", "properties", "edges",
 	// goal stamp-derivation fields (surfaced on a goal read via goals_current):
 	// the verdict and its optional rationale.
-	"verdict", "note",
+	"verdict", "description",
 	"created_at", "updated_at",
 	"created_by", "updated_by",
 	"created_session", "updated_session",

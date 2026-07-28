@@ -15,18 +15,18 @@ import (
 // tombstones via raw Exec. bound_digest is bound to the goal's current
 // content_digest, exactly as CreateStamp does, so a stamp inserted here blesses
 // the goal text as it stands now.
-func insertStamp(t *testing.T, conn *sqlite.Conn, goalID, verdict, note, actor string, createdAt int64) string {
+func insertStamp(t *testing.T, conn *sqlite.Conn, goalID, verdict, description, actor string, createdAt int64) string {
 	t.Helper()
 	stampID := id.New()
 	require.NoError(t, Exec(conn,
 		`INSERT INTO stamps
-		 (id, goal_id, verdict, note, actor, session, bound_digest, created_at)
+		 (id, goal_id, verdict, description, actor, session, bound_digest, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?,
 		   (SELECT content_digest FROM goals WHERE id = ?), ?)`,
 		stampID,
 		goalID,
 		verdict,
-		note,
+		description,
 		actor,
 		"sess",
 		goalID,
@@ -118,7 +118,7 @@ func TestGoalStateFoldsContentStaleness(t *testing.T) {
 		_, conn := connForTest(t)
 		th := mkApprovedGoals(t, conn, "value delivered")
 		goalID := th.Goals[0].ID
-		_, err := CreateStamp(conn, goalID, CreateStampParams{Verdict: VerdictUnmet, Note: "not there yet"})
+		_, err := CreateStamp(conn, goalID, CreateStampParams{Verdict: VerdictUnmet, Description: "not there yet"})
 		require.NoError(t, err)
 		require.Equal(t, "approved", goalByID(t, conn, th.ID, goalID).State, "precondition: unmet reads approved")
 
@@ -160,9 +160,10 @@ func TestGoalContentDigestStalenessSemantics(t *testing.T) {
 	assert.Equal(t, "approved", goalByID(t, conn, th.ID, goalID).State, "reverting to the approved text reads approved")
 }
 
-// A reject/unmet stamp carries a free-text note and drops the derived state back
-// a gate: rejected -> declared, unmet -> approved. The latest live stamp wins.
-func TestStampVerdictDerivesStateAndNote(t *testing.T) {
+// A reject/unmet stamp carries a free-text description and drops the derived
+// state back a gate: rejected -> declared, unmet -> approved. The latest live
+// stamp wins.
+func TestStampVerdictDerivesStateAndDescription(t *testing.T) {
 	_, conn := connForTest(t)
 	thing := mkGoalless(t, conn, "goal owner")
 	goal, err := CreateGoal(conn, thing.ID, CreateGoalParams{Outcome: "o", Verification: "v"})
@@ -177,7 +178,7 @@ func TestStampVerdictDerivesStateAndNote(t *testing.T) {
 	require.Len(t, unmet, 1)
 	assert.Equal(t, "unmet", unmet[0].Verdict, "latest live stamp wins")
 	assert.Equal(t, "approved", unmet[0].State, "unmet drops achieved back to approved")
-	assert.Equal(t, "the check did not actually pass", unmet[0].Note, "a reject/unmet stamp carries its note")
+	assert.Equal(t, "the check did not actually pass", unmet[0].Description, "a reject/unmet stamp carries its description")
 
 	// A later rejected stamp drops the gate to declared.
 	insertStamp(t, conn, goal.ID, "rejected", "not the right outcome framing", "reviewer", 3000)
@@ -185,7 +186,7 @@ func TestStampVerdictDerivesStateAndNote(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rejected, 1)
 	assert.Equal(t, "declared", rejected[0].State, "rejected drops the state to declared")
-	assert.Equal(t, "not the right outcome framing", rejected[0].Note)
+	assert.Equal(t, "not the right outcome framing", rejected[0].Description)
 }
 
 // Sequential update operations inside apply share one transaction. They can also

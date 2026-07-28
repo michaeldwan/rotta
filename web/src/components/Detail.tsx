@@ -375,11 +375,12 @@ function GoalRow(props: { goal: GoalEntry }) {
   );
 }
 
-// GoalStamp shows a goal's stamp provenance — who recorded the latest verdict and
-// when, plus the verdict word and any note — so "who approved this and when" is
-// answerable without opening the CLI. It renders on the goal's own --goal-* color
-// axis (goalStateToken), never a --status-* token. Nothing shows for an unstamped
-// goal (a bare `declared` goal never reviewed): stamped_at is the tell.
+// GoalStamp shows a goal's stamp provenance — who recorded the latest verdict
+// and when, plus the verdict word and any description — so "who approved this
+// and when" is answerable without opening the CLI. It renders on the goal's own
+// --goal-* color axis (goalStateToken), never a --status-* token. Nothing shows
+// for an unstamped goal (a bare `declared` goal never reviewed): stamped_at is
+// the tell.
 function GoalStamp(props: { goal: GoalEntry }) {
   const g = () => props.goal;
   const meta = createMemo(() => {
@@ -400,8 +401,8 @@ function GoalStamp(props: { goal: GoalEntry }) {
         <Show when={meta()}>
           <span class={styles.goalStampMeta}>{meta()}</span>
         </Show>
-        <Show when={g().note?.trim()}>
-          <Markdown text={g().note!} class={styles.goalStampNote} />
+        <Show when={g().description?.trim()}>
+          <Markdown text={g().description!} class={styles.goalStampDescription} />
         </Show>
       </div>
     </Show>

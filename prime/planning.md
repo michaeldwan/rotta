@@ -1,10 +1,10 @@
 PLANNING — "I need to build xyz, what now?"
 
 Planning is an interactive shaping session with the human, not autonomous filing.
-Before you write a single leaf, pressure-test the objective itself: the ask the human
+Before you file anything, pressure-test the objective itself: the ask the human
 states is often a solution in disguise, and your job is to find the real end state,
 agree on it together, and only then file. Nail the goal down here and execution runs
-unattended to hit it; leave it fuzzy and every leaf becomes a guess.
+unattended to hit it; leave it fuzzy and everything filed under it becomes a guess.
 
 THE SHAPING LOOP. Work it with the human, out loud, before filing.
 
@@ -74,7 +74,7 @@ ratifies by silence, having had nowhere to react to the revision.
    turn ends there. A goal you revise gets a turn of its own before you move to the next one.
    Their agreement in this conversation is what locks them — you file only once the target
    is agreed, with no separate sign-off staged after. If the shape is still moving, keep
-   shaping — filing an under-baked design produces leaves the implementer rejects as
+   shaping — filing an under-baked design produces work the implementer rejects as
    ambiguous.
 
 A REDIRECT IS THE HUMAN MOVING THE TARGET. The mechanics above make room for a correction;
@@ -109,16 +109,18 @@ a separate row only when the work covers scope the note didn't, and say what tha
 difference is.
 
 ONCE THE SHAPE HOLDS — file the plan. A plan is work with `type=plan` whose body inherits
-to every child via `child_of`; the children are the executable leaves.
+to every child via `child_of`; the children are the executable UNITS. A unit is
+the smallest unit of work: a task, or a plan with nothing open under it — what
+`things ready` hands you.
 
 - SETTLE EVERY USER-VISIBLE CHOICE IN THE TICKET. The forks you resolved with the human
-  get written down — names, file paths, command names, vocabulary, output shapes. A leaf
+  get written down — names, file paths, command names, vocabulary, output shapes. A unit
   that says "name it whatever seems right" is a spec bug. Implementer freedom covers only
   invisibles. Deferrals are legal only with a named trigger and owner. The plan carries
   its own context — everything an implementer needs is in the bodies, never behind a
   pointer to a doc in another repo the plan may not ship alongside.
 
-- ENCODE INTENT, NOT PRESCRIPTIVE EDITS. A leaf states what to achieve and why, and lets
+- ENCODE INTENT, NOT PRESCRIPTIVE EDITS. A unit states what to achieve and why, and lets
   the implementer and verifier locate the specifics. Name a target by its content and the
   reason it's wrong — "remove every mention of X; it reads like <the tell>" — never by a
   line number or an occurrence count: a coordinate rots the moment the file is touched,
@@ -164,37 +166,37 @@ to every child via `child_of`; the children are the executable leaves.
   something nobody has verified — does this API behave that way, does this trigger fire.
   Settle it now if the check fits inside the turn: a doc read, a look at the source, a
   throwaway python/bash check all count — do it and bake the finding into the body and
-  goals. File a spike leaf only when answering would take work on the scale of the
+  goals. File a spike unit only when answering would take work on the scale of the
   execution itself — building and running the real thing to find out. The bar is scope of
   the turn, not research vs experiment, and not cost. A deferred spike is a real execution
-  step, not a fallback: it escalates to the human only on a negative result, so the leaf
+  step, not a fallback: it escalates to the human only on a negative result, so the unit
   says what a negative finding means for the plan. That escalation is the point.
 
-- DECOMPOSE INTO LEAVES. Each child is a vertical slice carrying a one- or two-sentence
-  motivation (why this leaf, how it fits), a reading list (paths to read first) unless
+- DECOMPOSE INTO UNITS. Each child is a vertical slice carrying a one- or two-sentence
+  motivation (why this unit, how it fits), a reading list (paths to read first) unless
   genuinely greenfield, and deliverables concrete enough that the implementer isn't
   guessing at shape — file paths, signatures, sketches, not a full implementation.
 
-- TYPE EACH LEAF BY THE SHAPE OF THE WORK. A task is a step in the plan. A nested plan is
+- TYPE EACH UNIT BY THE SHAPE OF THE WORK. A task is a step in the plan. A nested plan is
   a separable body of work — something that could have been asked for on its own. The
   SHAPE TEST: could this have been asked for on its own — can you say what someone would
   have asked for, and how you'd know they got it? Yes → `"type":"plan"`, nested where it
   sits, carrying that ask as its goals. No → it's a step: `"type":"task"`, no goals of its
-  own, pickable from its position the moment nothing blocks it. Nothing requires a leaf to
+  own, pickable from its position the moment nothing blocks it. Nothing requires a unit to
   be covered by a goal — a step is not graded on its own. "Update the imports" is a step;
   "add the CSV export" is a nested plan — someone could have asked for that alone, and you
-  can say what would show it landed. And check that what you're typing is a leaf at all:
+  can say what would show it landed. And check that what you're typing is a unit at all:
   "The migration must not lose rows" is neither task nor plan — it is part of the ask
-  nobody wrote down, so it belongs as a goal on the plan whose ask it is, not as a leaf.
+  nobody wrote down, so it belongs as a goal on the plan whose ask it is, not as a unit.
   Getting the type wrong fails two ways: a step filed as a plan with no goals reads
   `blocked` on `no_goals` and never surfaces, and a separable body of work filed as a task
   ships with nobody having said what it should achieve. A nested plan's goal set must be
   SUFFICIENT — every goal holding has to mean that plan's whole ask was achieved — and its
-  goals are authored `declared`; the fresh-eyes review below is what moves a goal past
+  goals are authored `declared`; the plan review below is what moves a goal past
   declared.
 
-- WIRE ORDER WITH EDGES. Execution order lives in `blocks` edges: if leaf B cannot start
-  until A lands, that is a `blocks` edge A→B. Decomposition is `child_of` leaf→plan. There
+- WIRE ORDER WITH EDGES. Execution order lives in `blocks` edges: if unit B cannot start
+  until A lands, that is a `blocks` edge A→B. Decomposition is `child_of` child→plan. There
   is no motivation edge — the motivation lives in the body of the row you refined in place.
   Fast-follows and deferred ideas are filed as real things with `blocks`/`relates_to`
   edges, never titles copied into prose, which rot under rename.
@@ -211,13 +213,13 @@ to every child via `child_of`; the children are the executable leaves.
   together or not at all. Write long prose in plain files, then reference those files from
   prose fields with `{ "@file": "<path>" }` so multi-line bodies need no JSON escaping.
   Declare a `ref` on each `new` and reference it from later lines. File at `status=open`
-  (or omit status, its default) with goals declared but not yet approved — the fresh-eyes
-  review below is what earns `ready`:
+  (or omit status, its default) with goals declared but not yet approved — the plan review
+  below is what earns `ready`:
 
     cat > plan_body.md <<'EOF'
     Why this plan matters.
 
-    Context an implementer needs before touching the leaves.
+    Context an implementer needs before touching the units.
     EOF
     things apply --body @- <<'JSON'
     {"op":"new","ref":"$p","title":"<plan>","type":"plan","body":{"@file":"plan_body.md"},"goals":[{"outcome":"<plan outcome>","verification":"<how to confirm it>"}]}
@@ -231,22 +233,22 @@ to every child via `child_of`; the children are the executable leaves.
   One apply is not just convenience — a live task must have a live plan-or-task `child_of`
   parent, and only a single transaction can create it and parent it at once.
 
-- HAND TO FRESH EYES. Spawn a subagent to review the filed plan. This is the one place a
+- RUN A PLAN REVIEW. Spawn a subagent for it. This is the one place a
   separate context is genuinely load-bearing: the plan has to read correctly to an agent
   who was not in this conversation, and you can't run that test — you were here, so every
-  gap is filled in by what you remember agreeing. The review is also where the demand sits:
-  catching what the planner missed is comprehension work, so give it your most capable
+  gap is filled in by what you remember agreeing. The plan review is also where the demand
+  sits: catching what the planner missed is comprehension work, so give it your most capable
   model. You pick it before spawning, from what your harness is configured for; if you
-  can't name a configured deep model, run the review on your own session's model and say
-  so. The review checklist:
-  - EXECUTABILITY PER LEAF: could an agent who never saw this conversation pick up this leaf
+  can't name a configured deep model, run the plan review on your own session's model and
+  say so. The plan review checklist:
+  - EXECUTABILITY PER UNIT: could an agent who never saw this conversation pick up this unit
     and ship it without a question? Motivation, reading list and deliverables all present —
-    plus, on a leaf typed `plan`, walkable goals and a verification path. Durable, reachable
+    plus, on a unit typed `plan`, walkable goals and a verification path. Durable, reachable
     context — the codebase, AGENTS.md, `things prime` — is fair game; the only failure is
     something load-bearing that lives only in this conversation or the planner's head.
-  - TYPE PER LEAF: run the shape test on each one. The expensive miss is a leaf typed `task`
+  - TYPE PER UNIT: run the shape test on each one. The expensive miss is a unit typed `task`
     someone could have asked for on its own — you can say what they would have asked for and
-    how you'd know they got it — because nobody ever wrote down what it should achieve. A leaf
+    how you'd know they got it — because nobody ever wrote down what it should achieve. A unit
     typed `plan` with no goals is the cheap one — it reads `blocked` on `no_goals` and the
     planner notices.
   - EDGE WIRING vs BODY CLAIMS: every dependency the prose implies exists as a `blocks`
@@ -266,7 +268,7 @@ to every child via `child_of`; the children are the executable leaves.
   - FACTUAL CLAIMS AGAINST THE SOURCE: the plan's cited paths, ids, and assertions about
     shipped behavior are checked against the real thing. A plan built on a claim that has
     since changed is a defect; verify the specifics rather than stripping them out.
-  - SIBLING-FIELD CHECK: do each leaf's type and goals still agree with its title, body,
+  - SIBLING-FIELD CHECK: do each unit's type and goals still agree with its title, body,
     and deliverables? Partial updates rot one field while leaving the others stale — re-read
     them together and reconcile. Rewriting a refined note's title and body to the
     decision is the author's job (REFINE A NOTE IN PLACE, above); this check
@@ -275,34 +277,34 @@ to every child via `child_of`; the children are the executable leaves.
     to the implementer.
   A structural finding is a blocker: fix it in the payload (this may mean editing a goal's
   outcome or verification — `things update <id> --body '{"goals":[{"id":"<goal-id>","outcome":"...","verification":"..."}]}'`,
-  which reopens that goal for re-review — a real prose edit is what re-opens it, not
+  which reopens that goal for approval — a real prose edit is what re-opens it, not
   redeclaring the whole array) before continuing. A finding you reject gets a written
   rebuttal in the plan body — never silent dismissal.
 
-  Once the structure holds, the same fresh-eyes reviewer — immediately after the structural
-  pass, not a separate spawn — walks every goal on each LEAF and stamps a verdict, nested in
-  that goal's entry on the same `update`/`apply` payload:
+  Once the structure holds, the same plan reviewer — immediately after the structural
+  pass, not a separate spawn — walks every goal on each NESTED PLAN and stamps a verdict,
+  nested in that goal's entry on the same `update`/`apply` payload:
   `things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"approved"}}]}'`
   when the goal is well-formed and worth committing to, or
-  `things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"rejected","note":"..."}}]}'`
-  with a note when it isn't — a rejected goal drops back to `declared` for the planner to
-  fix and resubmit. An edit and its stamp can land in one call: the edit applies first
+  `things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"rejected","description":"..."}}]}'`
+  with a description when it isn't — a rejected goal drops back to `declared` for the
+  planner to fix and resubmit. An edit and its stamp can land in one call: the edit applies first
   (recomputing the goal's content digest), then the stamp binds to that new digest.
 
-  The fresh-eyes subagent never stamps the goals of the top-level plan being shaped — the one
-  plan the human owns, as distinct from the nested plan-leaves it just stamped above. Those
+  The plan reviewer never stamps the goals of the top-level plan being shaped — the one
+  plan the human owns, as distinct from the nested plans it just stamped above. Those
   goals are the acceptance bar for what the human asked for, and that bar is the human's to set.
   You reach it with them in the shaping loop, not from a rundown after filing: the goals were
   shaped there as what you can now expect, and their agreement there is what locks them. Once
   the plan is filed, record that agreement yourself —
-  `things update <plan-id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"approved","note":"approved in conversation: <what was said>"}}]}'`
+  `things update <plan-id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"approved","description":"approved in conversation: <what was said>"}}]}'`
   — never wait for the human to run a stamp command themselves, and never re-present the filed
   goals for a fresh signature they already gave. After filing, bring the human back only when a
   goal's INTENT moves, not its wording: a goal reworded without changing what it delivers is
-  revised and re-stamped in one call, not a reopened review round. The content digest catches only
-  wording changes, not whether the intent moved — that call is yours. Until the plan's own
-  goals are approved, every descendant reads `blocked` — so goals you never lock leave the
-  whole plan unpickable, not just one leaf.
+  revised and re-stamped in one call, not a reopened round with the human. The content
+  digest catches only wording changes, not whether the intent moved — that call is yours.
+  Until the plan's own goals are approved, every descendant reads `blocked` — so goals you
+  never lock leave the whole plan unpickable, not just one unit.
 
 CAPTURE AS YOU GO. Anything worth addressing separately — a defect you spot, an idea the
 conversation throws off, a want the tool can't meet — is filed as a note the moment
@@ -312,12 +314,13 @@ and the inbox is where a note with no home waits for triage or the next planning
 session to fold it in.
 
 Confirm the tree reads the way you expect — `things ready <plan-id>` should hand back the
-leaves you meant to be pickable — then hand off the id alone: a handoff is a pointer, a branch
+units you meant to be pickable — then hand off the id alone: a handoff is a pointer, a branch
 and an id. The done message tells the story and the thing carries the context the next agent
 needs; a handoff that re-narrates the ticket's context is evidence the thing itself is
 defective. Two paths take it from here, and
-the posture picks between them: `execute` (`things prime executing`) drives the filed plan to
-done autonomously, closing each verified leaf and halting only at the plan's own review point;
-`working` (`things prime working`) is interactive per-leaf pickup, one claimed leaf at a time.
-Hand to `execute` when the plan is meant to run unattended, to `working` when you're driving it
-leaf by leaf yourself.
+the posture picks between them: `execute` (`things prime executing`) drives the filed plan
+to done autonomously, closing each verified unit and halting only at the plan's own
+delivery review; `implementing` (`things prime implementing`) is interactive per-unit
+pickup, one claimed unit at a time.
+Hand to `execute` when the plan is meant to run unattended, to `implementing` when
+you're driving it unit by unit yourself.

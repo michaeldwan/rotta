@@ -1,0 +1,18 @@
+-- Rename the stamp's free-text column from `note` to `description`. Migration
+-- 049 retyped stored observations as notes, which gave `note` a second meaning:
+-- the authored thing type, and the reviewer's free text on a stamp. The type
+-- keeps the word — the model is built on it — so the stamp's field moves.
+--
+-- RENAME COLUMN preserves the stored text and every row's timestamps, so this
+-- doesn't make rows look freshly edited. No persistent view or trigger names
+-- the column: goals_current has been a connection-local temp view since
+-- migration 045 (internal/db/views/goals_current.sql, edited alongside this),
+-- and the migration connection creates no temp views. Older migrations retain
+-- their historical `note` literals.
+--
+-- One cosmetic leftover: RENAME COLUMN rewrites the identifier in the stored
+-- CREATE TABLE text but not the comments around it, so `.schema stamps` on a
+-- migrated store still prints migration 019's "-- note carries a reviewer's
+-- free text" above the renamed column. Correcting it would mean rebuilding the
+-- table for a comment.
+ALTER TABLE stamps RENAME COLUMN note TO description;

@@ -1,4 +1,4 @@
-VERIFYING — "is it actually achieved?"
+GOAL-VERIFICATION — "is it actually achieved?"
 
 Walking a plan's goals against what shipped. Verification proves the work is done so the
 loop can stop, and that it still holds as more work stacks on the branch. It is not an
@@ -27,12 +27,12 @@ to its `verification`.
 RECORD WHAT YOU SAW, per goal. Stamp the verdict nested in that goal's entry on the
 thing's `update` payload:
 
-    things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"achieved","note":"<what you checked and saw>"}}]}'
-    things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"unmet","note":"<what is missing>"}}]}'
+    things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"achieved","description":"<what you checked and saw>"}}]}'
+    things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"unmet","description":"<what is missing>"}}]}'
 
-Every goal gets its own stamp — a sibling passing says nothing about this one. Write the
-note in plain terms a human can skim: what you checked and what you saw. It gets read cold
-by the next person, so make it land in one pass.
+Every goal gets its own stamp — a sibling passing says nothing about this one. Write
+the description in plain terms a human can skim: what you checked and what you saw. It
+gets read cold by the next person, so make it land in one pass.
 
 You grade the outcome, not the route. The plan was free to reroute on the way here; an
 implementation that meets a goal's verification by an unexpected path passes. Stamp a goal
@@ -52,6 +52,6 @@ an unverifiable goal is a gap in the system, surfaced rather than smoothed over.
 say in your report what you could not check.
 
 WHAT HAPPENS AFTER IS NOT YOURS. Stamping the last goal is the end of this job. Verifying
-never transitions a thing's status — not on a leaf, not on a plan. Hand back the stamps and
-your report; whoever drove you here decides whether the plan closes (`things prime
-executing`, if that is the run you are in).
+never transitions a thing's status — not the plan you walked, not anything under it. Hand
+back the stamps and your report; whoever drove you here decides whether the plan closes
+(`things prime executing`, if that is the run you are in).

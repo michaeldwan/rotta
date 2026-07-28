@@ -29,7 +29,7 @@ SELECT
     WHEN s.verdict = 'rejected' THEN 'declared'
     ELSE 'declared'
   END AS state,
-  s.note AS note,
+  s.description AS description,
   s.created_at AS stamped_at,
   s.actor AS stamp_actor,
   s.session AS stamp_session

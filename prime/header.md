@@ -62,6 +62,10 @@ determines it.
   inherited_context). "subtype" (bug, idea, question, ...) is a free-form
   reading label, zero behavior. Filter: --filter '{"type":["plan"]}'.
 
+  A UNIT is the smallest unit of work: a task, or a plan with nothing open
+  under it — what `things ready` hands you. It names a position, not a type:
+  a plan becomes a unit once everything under it closes.
+
   A GOAL fuses an "outcome" (the end state, true once it lands) to its
   "verification" (the check that shows it landed — a command, a test, a look at
   the artifact) — together the TARGET, fixed at planning. The target holds
@@ -72,8 +76,8 @@ determines it.
   (`{"goals":[{"id":"...","stamp":{"verdict":"..."}}]}` on update/apply, no
   standalone command; grammar: `things schema update`). Those three states are
   the whole progression. `achieved` means someone ran the verification against
-  the artifact and wrote what they saw as the stamp's note; grade against the
-  verification, not the route.
+  the artifact and wrote what they saw as the stamp's description; grade
+  against the verification, not the route.
 
   A goal's `state` is the whole answer — there is no staleness flag beside it.
   Editing the goal text voids the stamp and reads `declared` again: the target
@@ -121,7 +125,7 @@ frontier (derived, on show/list/ready/tree) — where a thing actually stands:
     frontier itself.
   reviewable — a live plan, unblocked, every goal `achieved`, each direct
     task/plan child and first task/plan behind notes
-    terminal. Whatever is still open underneath remains for Review:
+    terminal. Whatever is still open underneath remains for delivery review:
     frontier_reasons names every open descendant open_descendant (thing_id: the
     descendant) — any type, at any depth, under a child that has already closed
     as readily as a direct one. That set is exactly what `done` is refused over,
@@ -129,7 +133,7 @@ frontier (derived, on show/list/ready/tree) — where a thing actually stands:
     the plan is reviewable with them open. Its confirmer
     closes it done: a human, or — for
     a member inside a `things prime executing` target's closure — the
-    orchestrator, which never closes the target plan itself.
+    executor, which never closes the target plan itself.
   else — mirrors raw status (open/done/canceled).
 claimed (signal, not a frontier value): a live claim (`things claim`) rides
   alongside whatever frontier value the thing reads ("claimed":true, omitted
@@ -186,4 +190,4 @@ Other rules:
     delete` cascade by default over the exclusively-owned subtree.
 
 Procedure (boots-on-ground how-to, fetched when you're doing that activity):
-  things prime <topic> — planning · working · executing · verifying · review · triage · operating
+  things prime <topic> — planning · implementing · executing · goal-verification · delivery-review · triage · operating

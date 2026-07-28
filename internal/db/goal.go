@@ -50,7 +50,7 @@ type Goal struct {
 	// Derived from the latest live stamp via goals_current.
 	Verdict      string `json:"verdict,omitempty"`
 	State        string `json:"state"`
-	Note         string `json:"note,omitempty"`
+	Description  string `json:"description,omitempty"`
 	StampedAt    string `json:"stamped_at,omitempty"`
 	StampActor   string `json:"stamp_actor,omitempty"`
 	StampSession string `json:"stamp_session,omitempty"`
@@ -75,7 +75,7 @@ const goalColumns = "id, thing_id, outcome, verification, position, created_at, 
 const goalsCurrentColumns = "id, thing_id, outcome, verification, " +
 	"ROW_NUMBER() OVER (PARTITION BY thing_id ORDER BY position, id) AS position, " +
 	"created_at, created_by, created_session, updated_at, updated_by, " +
-	"verdict, state, note, stamped_at, stamp_actor, stamp_session"
+	"verdict, state, description, stamped_at, stamp_actor, stamp_session"
 
 // goalsCurrentReadColumns is the same projection for the single-thing path,
 // where every row already shares one thing_id, so no PARTITION BY is needed:
@@ -84,7 +84,7 @@ const goalsCurrentColumns = "id, thing_id, outcome, verification, " +
 const goalsCurrentReadColumns = "id, thing_id, outcome, verification, " +
 	"ROW_NUMBER() OVER (ORDER BY position, id) AS position, " +
 	"created_at, created_by, created_session, updated_at, updated_by, " +
-	"verdict, state, note, stamped_at, stamp_actor, stamp_session"
+	"verdict, state, description, stamped_at, stamp_actor, stamp_session"
 
 func scanGoal(stmt *sqlite.Stmt) Goal {
 	return Goal{
@@ -108,7 +108,7 @@ func scanGoalCurrent(stmt *sqlite.Stmt) Goal {
 	g := scanGoal(stmt)
 	g.Verdict = stmt.ColumnText(10)
 	g.State = stmt.ColumnText(11)
-	g.Note = stmt.ColumnText(12)
+	g.Description = stmt.ColumnText(12)
 	g.StampedAt = FormatMS(stmt.ColumnInt64(13))
 	g.StampActor = stmt.ColumnText(14)
 	g.StampSession = stmt.ColumnText(15)
@@ -225,23 +225,24 @@ type GoalDeclaration struct {
 }
 
 // StampInput is a per-goal stamp nested in a GoalDeclaration merge entry: the
-// same verdict + optional note the standalone stamp verb takes, folded into the
-// goals payload. Provenance and both staleness bindings are filled by
+// same verdict + optional description the standalone stamp verb takes, folded
+// into the goals payload. Provenance and both staleness bindings are filled by
 // CreateStamp, never by the caller.
 type StampInput struct {
-	Verdict string `json:"verdict"`
-	Note    string `json:"note,omitempty"`
+	Verdict     string `json:"verdict"`
+	Description string `json:"description,omitempty"`
 }
 
-// JSONSchemaExtend bounds a stamp entry: verdict is the closed enum, note is
-// free text, both carry a description, and no other keys are accepted.
+// JSONSchemaExtend bounds a stamp entry: verdict is the closed enum,
+// description is free text, both carry a schema description, and no other keys
+// are accepted.
 func (StampInput) JSONSchemaExtend(s *jsonschema.Schema) {
 	s.AdditionalProperties = jsonschema.FalseSchema
 	if p, ok := s.Properties.Get("verdict"); ok {
 		p.Enum = stringsToEnum(ValidVerdicts())
 		p.Description = "The reviewer's call on the matched goal. Always inserted, never updated — an append-only history row, distinct from a field edit's last-write-wins."
 	}
-	if p, ok := s.Properties.Get("note"); ok {
+	if p, ok := s.Properties.Get("description"); ok {
 		p.Description = "Free text explaining the verdict — what was checked, what's missing on a rejected/unmet."
 	}
 	s.Required = []string{"verdict"}
@@ -451,7 +452,7 @@ func reconcileMatched(conn *sqlite.Conn, thingID, goalID string, d GoalDeclarati
 		}
 	}
 	if d.Stamp != nil {
-		if _, err := CreateStamp(conn, goalID, CreateStampParams{Verdict: Verdict(d.Stamp.Verdict), Note: d.Stamp.Note}); err != nil {
+		if _, err := CreateStamp(conn, goalID, CreateStampParams{Verdict: Verdict(d.Stamp.Verdict), Description: d.Stamp.Description}); err != nil {
 			return err
 		}
 	}
