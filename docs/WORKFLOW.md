@@ -124,7 +124,7 @@ The scope rule sorts every discovery: what stands in the way of the plan's goals
 
 An executor that comes to believe a goal is wrong doesn't edit the goal — and doesn't silently obey it into wasted work, either. Execution returns to you early and explains why the goal can't be reached as written, rather than presenting finished work.
 
-The stage ends when the plan's verification passes: every goal's verification walked against the artifact — what's actually there, not anyone's memory of building it — plus the project's standing quality bar — tests green, a real code review over the whole of what changed, whatever the project's convention demands. That combination is what earns your attention: the minimum a human should have to see before spending effort looking, like a pull request with a passing check run. A walk that fails never reaches you — the findings go back into execution and the stage continues.
+The stage ends when the plan's verification passes and the plan reads `reviewable`: every goal's verification walked against the artifact — what's actually there, not anyone's memory of building it — plus the project's standing quality bar — tests green, a real code review over the whole of what changed, whatever the project's convention demands. That combination is what earns your attention: the minimum a human should have to see before spending effort looking, like a pull request with a passing check run. A walk that fails never reaches you — the findings go back into execution and the stage continues.
 
 Completing every task doesn't prove the outcomes arrived — the decomposition may have drifted while rerouting. The plan's own goals are always verified against what actually shipped.
 
