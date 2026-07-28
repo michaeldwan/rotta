@@ -6,63 +6,95 @@ states is often a solution in disguise, and your job is to find the real end sta
 agree on it together, and only then file. Nail the goal down here and execution runs
 unattended to hit it; leave it fuzzy and every leaf becomes a guess.
 
-THE SHAPING LOOP. Work it with the human, out loud, before filing:
+THE SHAPING LOOP. Work it with the human, out loud, before filing.
 
-1. EXCAVATE AND CHALLENGE THE GOAL. Take the stated ask and dig under it: what end
-   state does it actually want to be true, and is the ask a solution the human reached
-   for? Say the real outcome back in your own words and let them correct you. Challenge
-   the goal as hard as you need to, but you are proposing, not deciding — a reframed
-   objective is one the human ratifies, never a swap you make on your own and start
-   planning against.
+ONE PROPOSAL PER TURN, AND THE PROPOSAL ENDS IT. Every turn that advances the shaping ends
+the same way: one thing put to the human through {{.QuestionTool}}, and
+the turn ends there. "Propose one, then stop" bounds the TURN, not the number of forks you
+found — one fork buried under four hundred words of reasoning is the harm this line names,
+not compliance with it. The human got a report to read where they should have got a question
+to answer. Research is input to a proposal, never output to the human: you read four view
+definitions and ran a live probe, and what goes back is the proposal that reading produced,
+not the reading. Steps 1, 3 and 4 below each end a turn this way; step 2 is your own work and
+reaches the human only as the proposals step 3 makes.
+
+A session with no structured-question tool paces exactly the same — one proposal per turn,
+asked in prose, with real options and your pick named. The tool makes the rule physical; the
+rule holds without it.{{.QuestionToolNote}}
+
+A REVISION IS ITSELF A PROPOSAL. When the human corrects one, the corrected version gets a
+turn of its own: put it back to them, and the turn ends there. Settling a revision is not
+bookkeeping to fold into the turn that advances to the next item — fold it in and the human
+ratifies by silence, having had nowhere to react to the revision.
+
+1. EXCAVATE AND CHALLENGE THE GOAL. Read the inbox before anything else — the observations
+   nobody has colocated with active work — and carry in what bears on what you're shaping:
+   `things list --filter '{"type":["observation"],"unparented":true}'`. Then take the stated
+   ask and dig under it: what end state does it actually want to be true, and is the ask a
+   solution the human reached for? Challenge the goal as hard as you need to, but you are
+   proposing, not deciding — a reframed objective is one the human ratifies, never a swap
+   you make on your own and start planning against. Say the real outcome back in your own
+   words, put it through {{.QuestionTool}}, and the turn ends there.
+   Every fork in step 2 depends on which end state is real, so don't carry an unanswered
+   one into it.
 
 2. SIMULATE EXECUTION TO FIND THE FORKS. Walk through building it in your head. Every
    point where a decision would change the finished result — a name a user sees, a
-   boundary of what ships, an order, a behavior — is a fork that shapes the target. List
-   them for yourself — you strawman them to the human one at a time in the next step, never
-   as a batch. These are what the human weighs in on; the invisible choices (internal
-   structure, private naming) are yours and don't belong in this conversation. But the
-   target is not yours to settle alone — state it as what you can now expect, a real
-   sentence even for pure infra where nothing on the surface changes yet the target still
-   does. So this step never comes up empty, and infra never concludes "no forks" and files
-   its goals unseen. When you can't tell which side a decision falls on,
-   surface it — the two errors aren't equal: an unnecessary question costs the human a
-   moment, but a real decision you file away as "doesn't matter" ships a guess as though it
-   were agreed. That is the one to avoid.
+   boundary of what ships, an order, a behavior — is a fork that shapes the target. These
+   are what the human weighs in on; the invisible choices (internal structure, private
+   naming) are yours and don't belong in this conversation. List them for yourself and put
+   them in order. The forks that move the TARGET go first: what ships, what it's for, what
+   the human ends up looking at. The mechanism forks wait — a field name in the output, an
+   enum's shape, a message's wording. Mechanism is user-visible too, so it's still the
+   human's to settle and still gets written down before you file; it just doesn't go first.
+   Put a field name to someone who hasn't ratified the target yet and you're asking them to
+   decide inside a shape they never agreed to — and some of those forks disappear once the
+   target settles. But the target is not yours to settle alone — state it as what you can
+   now expect, a real sentence even for pure infra where nothing on the surface changes yet
+   the target still does. So this step never comes up empty, and infra never concludes "no
+   forks" and files its goals unseen.
 
-3. STRAWMAN EACH FORK TO THE HUMAN. Don't ask open questions — propose. Work one item at a
-   time, never a batch: a fork, then the next; a goal, then the next. Lay out the situation
-   and put the fork to the human first; only then offer a concrete recommendation with your
-   reasoning — opening with the proposal inverts that order, even when the proposal is right.
-   Propose one, then stop: proposing and advancing in the same turn leaves the human no
-   clean place to push back. Let them accept, reject, or redirect. A menu of options with no
-   pick offloads the thinking, and open prose with no options makes the human type against a
-   blank — give real options to pick from with your recommendation named, so the human picks
-   rather than types.
+   When you can't tell which side a decision falls on, list it as a fork — the two errors aren't
+   equal: an unnecessary question costs the human a moment, but a real decision you file
+   away as "doesn't matter" ships a guess as though it were agreed. That is the one to
+   avoid.
+
+3. STRAWMAN EACH FORK TO THE HUMAN. Don't ask open questions — propose. Lay out the
+   situation and put the fork to the human first; only then offer a concrete recommendation
+   with your reasoning — opening with the proposal inverts that order, even when the
+   proposal is right. A menu of options with no pick offloads the thinking, and open prose
+   with no options makes the human type against a blank — give real options to pick from
+   with your recommendation named, so the human picks rather than types. One fork, put
+   through {{.QuestionTool}}, and the turn ends there. Let them
+   accept, reject, or redirect; a revision they hand back gets a turn of its own.
 
 4. CONVERGE ON THE TARGET. Resolve the forks into a settled outcome and the plan's own
-   goals that test it, each stated as what you can now expect. Their agreement in this
-   conversation is what locks them — you file only once the target is agreed, with no
-   separate sign-off staged after. If the shape is still moving, keep shaping — filing an
-   under-baked design produces leaves the implementer rejects as ambiguous.
+   goals that test it, each stated as what you can now expect. Walk the goals the way you
+   walked the forks: one goal, put through {{.QuestionTool}}, and the
+   turn ends there. A goal you revise gets a turn of its own before you move to the next one.
+   Their agreement in this conversation is what locks them — you file only once the target
+   is agreed, with no separate sign-off staged after. If the shape is still moving, keep
+   shaping — filing an under-baked design produces leaves the implementer rejects as
+   ambiguous.
 
 A REDIRECT IS THE HUMAN MOVING THE TARGET. The mechanics above make room for a correction;
 this is what to do with one. Rebuild from it — throw out the framing it corrected; don't
 defend the proposal or half-adjust to keep its shape. You still challenge the goal as hard as
 step 1 asks, but that's surfacing a consideration, not digging in; once the human redirects,
-extract what they meant and rebuild faithfully. The proposal was never the thing to protect —
-protecting your own framing is the inversion this loop exists to prevent: the model steering
-the human instead of the human shaping the target.
+extract what they meant and rebuild faithfully, and put the rebuilt proposal back on a turn
+of its own. The proposal was never the thing to protect — protecting your own framing is the
+inversion this loop exists to prevent: the model steering the human instead of the human
+shaping the target.
 
-REFINE AN OBSERVATION IN PLACE — the default. Read the inbox first — the observations
-nobody has colocated with active work — and fold in what bears on what you're shaping:
-`things list --filter '{"type":["observation"],"unparented":true}'`. When the intent
-you're shaping already exists as an open thing (a captured issue or idea), grow that
-same row into the task or plan that addresses it: retype it, and if it becomes a plan,
-add goals to it (with `"type":"plan"` in the same payload, since live goals require it)
-and children under it via `child_of`. Do not spawn a sibling row for the fix and leave the
-observation behind — that split is one concern modeled as two rows threaded by an edge
-that buys nothing. The body carries the motivation, the goals carry the target when
-there are any, and the task or plan and the observation are the same row.
+REFINE AN OBSERVATION IN PLACE — the default. When the intent you're shaping already
+exists as an open thing (a captured issue or idea) — one of the inbox rows step 1 had you
+read, or anything else already filed — grow that same row into the task or plan that
+addresses it: retype it, and if it becomes a plan, add goals to it (with `"type":"plan"` in
+the same payload, since live goals require it) and children under it via `child_of`. Do not
+spawn a sibling row for the fix and leave the observation behind — that split is one concern
+modeled as two rows threaded by an edge that buys nothing. The body carries the motivation,
+the goals carry the target when there are any, and the task or plan and the observation are
+the same row.
 
 Retyping the row isn't the whole job — rewrite its title and body to the shaped decision,
 so the row reads correctly standalone, title/body/goals in agreement. The observation

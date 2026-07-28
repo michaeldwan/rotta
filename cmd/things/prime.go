@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"text/template"
 
 	"github.com/michaeldwan/things/internal/project"
 	"github.com/michaeldwan/things/internal/provenance"
@@ -66,27 +67,85 @@ func (c *PrimeCmd) Run() error {
 	return nil
 }
 
-// renderTopic assembles a topic for the selected harness: the base
-// <topic>.md, followed by the optional <topic>.<harness>.md fragment if one
-// exists. A topic with no fragment for the harness (or the harness-neutral
-// empty harness) renders as the base file alone. The fragment files carry their
-// own leading blank line, so concatenation reproduces the section spacing.
+// planningFillValues are the per-harness values the planning topic substitutes
+// into its own sentences. Substitution puts a harness-specific detail where the
+// prose needs it — beside the instruction it qualifies — which a fragment
+// appended below the whole topic can't do. planning is the only topic that
+// varies this way; a second one would want its own value type, since these
+// field names are planning's own.
+type planningFillValues struct {
+	// QuestionTool names what a proposal is put through, at each point the prose
+	// makes a proposal. Only claude-code has a tool that can be named outright.
+	QuestionTool string
+	// QuestionToolNote adds a sentence about where a question tool comes from on
+	// this harness, continuing the paragraph that covers having none — so a
+	// non-empty value carries its own leading space and its own line wrap. Empty
+	// for harnesses with nothing to add.
+	QuestionToolNote string
+}
+
+// planningFills chooses how the planning topic names the tool a proposal is put
+// through. The neutral value is deliberately open-ended: it tells the agent to
+// use a question tool without claiming which one exists, because a session's
+// tools aren't something this text can inspect. pi keeps that neutral wording
+// and adds where the tool would come from — a pi session's tools depend on the
+// extensions it loads, so the agent can look for itself.
+func planningFills(harness string) planningFillValues {
+	fills := planningFillValues{QuestionTool: "your harness's structured-question tool"}
+	switch harness {
+	case "claude-code":
+		fills.QuestionTool = "the `AskUserQuestion` tool"
+	case "pi":
+		fills.QuestionToolNote = " On pi that tool comes from an extension, so what this session has\n" +
+			"depends on which ones it loaded — look before you assume you have none."
+	}
+	return fills
+}
+
+// renderTopic assembles a topic for the selected harness: the base <topic>.md
+// with its per-harness values substituted in, followed by the optional
+// <topic>.<harness>.md fragment if one exists. A topic with no fragment for the
+// harness (or the harness-neutral empty harness) renders as the base alone. The
+// fragment files carry their own leading blank line, so concatenation reproduces
+// the section spacing.
 func renderTopic(topic, harness string) (string, error) {
 	base, err := prime.FS.ReadFile(topic + ".md")
 	if err != nil {
 		return "", fmt.Errorf("read embedded topic %q: %w", topic, err)
 	}
+	body := string(base)
+	if topic == "planning" {
+		body, err = fillTopic(topic, body, planningFills(harness))
+		if err != nil {
+			return "", err
+		}
+	}
 	if harness == "" {
-		return string(base), nil
+		return body, nil
 	}
 	fragment, err := prime.FS.ReadFile(topic + "." + harness + ".md")
 	if errors.Is(err, fs.ErrNotExist) {
-		return string(base), nil
+		return body, nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("read embedded fragment %q: %w", topic+"."+harness+".md", err)
 	}
-	return string(base) + string(fragment), nil
+	return body + string(fragment), nil
+}
+
+// fillTopic substitutes fills into a topic's prose. text/template, not
+// html/template: the output is plain text an agent reads, and escaping would
+// mangle it.
+func fillTopic(topic, body string, fills planningFillValues) (string, error) {
+	tmpl, err := template.New(topic).Parse(body)
+	if err != nil {
+		return "", fmt.Errorf("parse embedded topic %q: %w", topic, err)
+	}
+	var out strings.Builder
+	if err := tmpl.Execute(&out, fills); err != nil {
+		return "", fmt.Errorf("render embedded topic %q: %w", topic, err)
+	}
+	return out.String(), nil
 }
 
 // resolvedProjectLine renders the active scope boundary for the prime context

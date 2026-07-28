@@ -625,8 +625,11 @@ skill directory name and the `--harness` flag baked into the pointer. Claude Cod
 gets bare-named dirs (`execute/`, `working/`, …), invoked `/things:execute` under
 the plugin's `things:` namespace; pi, opencode, and codex get `things-`-prefixed
 dirs (`things-execute/`, …). The `execute` skill maps to
-the `executing` prime topic — which branches on `--harness` so each harness gets
-its own orchestration guidance; other topics render harness-neutral.
+the `executing` prime topic — which appends a `--harness` fragment so each harness
+gets its own orchestration guidance. `planning` varies by harness too, but by
+substituting a value into its own sentences rather than appending a section below
+them: it names the tool a proposal is put through at each point it tells the agent
+to make one. Every other topic renders the same for every harness.
 
 `ensureAssets` materializes the embedded tree into `~/.local/share/things/plugins`
 (its destination is a parameter, so tests drive it into a `t.TempDir()`), which the

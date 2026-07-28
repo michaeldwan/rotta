@@ -12,6 +12,18 @@ stdout 'PLANNING'
 # prime must never name this repo's docs — it ships into other projects where
 # those files don't exist. POSITION.md/MODEL.md were the (now-removed) model doc.
 ! stdout 'POSITION.md'
+# planning names each harness's question tool by substituting a value into its own
+# sentences, so no harness may reach an agent with the placeholder still in it.
+! stdout '\{\{'
+! stdout 'AskUserQuestion'
+
+things prime planning --harness claude-code
+stdout 'AskUserQuestion'
+! stdout '\{\{'
+
+things prime planning --harness pi
+! stdout 'AskUserQuestion'
+! stdout '\{\{'
 
 things prime working
 stdout 'WORKING'

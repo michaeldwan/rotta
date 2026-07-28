@@ -21,8 +21,9 @@ var FS embed.FS
 var Topics = []string{"planning", "working", "executing", "verifying", "review", "triage", "operating"}
 
 // Harnesses is the set of named harnesses a topic can be tailored for, via
-// `things prime <topic> --harness <harness>` and the <topic>.<harness>.md
-// fragments. Like Topics, it is the single vocabulary every consumer reads: the
+// `things prime <topic> --harness <harness>`. Two mechanisms tailor a topic: an
+// appended <topic>.<harness>.md fragment, and a value substituted into the base
+// topic's own sentences. Like Topics, it is the single vocabulary every consumer reads: the
 // CLI derives the accepted --harness set from it (prepending the harness-neutral
 // empty string), and the skill generator iterates it to emit per-harness
 // SKILL.md pointers. One source means a generated pointer can never name a

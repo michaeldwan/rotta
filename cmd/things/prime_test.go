@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -112,24 +113,123 @@ func TestPrimeHeaderNamesEveryFrontierReason(t *testing.T) {
 	}
 }
 
-// TestRenderTopicNeutralIsBase guards that a topic rendered for the
-// harness-neutral (empty) harness is byte-for-byte the base <topic>.md, and
-// that a topic with no fragment for a given harness also renders as the base —
-// so the fragment mechanism can't perturb topics that don't define one.
-// executing is excluded — it ships harness fragments by design.
-func TestRenderTopicNeutralIsBase(t *testing.T) {
+// TestRenderTopicIsBasePlusFills guards that renderTopic adds nothing beyond the
+// base <topic>.md and the values that topic substitutes into its own sentences.
+// A topic with no fragment for a given harness — including the harness-neutral
+// empty one — must render as that filled base, so the fragment mechanism can't
+// perturb a topic that defines no fragment, and substitution can't leak into a
+// topic other than planning. executing is excluded for a named harness: it
+// ships fragments by design.
+//
+// This is a wiring check, not a content check: it builds the expected text with
+// the same fillTopic renderTopic calls, so it catches renderTopic dropping the
+// fills or picking the wrong harness, never a wrong value inside them.
+// TestRenderPlanningNamesQuestionTool owns what the values actually say.
+//
+// It also proves no harness is handed an unrendered placeholder, over the whole
+// matrix rather than planning alone. Two things never reach the template: any
+// topic but planning, and any appended fragment. Braces written into either ship
+// to an agent verbatim, and that is what this catches. planning itself can't
+// fail that way — a field planningFillValues doesn't have is an Execute error,
+// so renderTopic returns an error instead of emitting the text.
+func TestRenderTopicIsBasePlusFills(t *testing.T) {
 	for _, topic := range prime.Topics {
 		base, err := prime.FS.ReadFile(topic + ".md")
 		require.NoError(t, err)
 		for _, harness := range primeHarnesses {
+			got, err := renderTopic(topic, harness)
+			require.NoError(t, err)
+			assert.NotContainsf(t, got, "{{",
+				"topic %q left a placeholder unrendered for harness %q", topic, harness)
 			if topic == "executing" && harness != "" {
 				continue // executing has fragments for some harnesses
 			}
-			got, err := renderTopic(topic, harness)
-			require.NoError(t, err)
-			assert.Equalf(t, string(base), got,
+			want := string(base)
+			if topic == "planning" {
+				want, err = fillTopic(topic, want, planningFills(harness))
+				require.NoError(t, err)
+			}
+			assert.Equalf(t, want, got,
 				"topic %q must render as its base for harness %q", topic, harness)
 		}
+	}
+}
+
+// proposalClauses are the four places the shaping loop makes a proposal, written
+// as the whole clause with the tool left as a %s. Asserting the clauses — not
+// just that the tool name appears somewhere — is what pins the rule: the tool
+// has to be named AT every proposal point, and a check for the name alone passes
+// a step rewritten to name no tool at all while the other three still do.
+//
+// Matched against whitespace-collapsed output so re-wrapping a paragraph doesn't
+// break them. Rewording a proposal point is meant to fail here; update the clause
+// deliberately rather than loosening the match.
+var proposalClauses = []string{
+	"one thing put to the human through %s, and the turn ends there.",
+	"put it through %s, and the turn ends there.",
+	"One fork, put through %s, and the turn ends there.",
+	"one goal, put through %s, and the turn ends there.",
+}
+
+// collapseSpace rewrites every run of whitespace as one space, so an assertion
+// about a sentence doesn't depend on where the source file wrapped it.
+func collapseSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// TestRenderPlanningNamesQuestionTool pins what each harness's planning topic
+// tells the agent to put a proposal through. The pacing rule is only as strong
+// as the tool named where the proposal is made, so every proposal point has to
+// name the harness's tool: `AskUserQuestion` on claude-code, the open-ended
+// wording everywhere else. pi also gets told where a question tool would come
+// from, and no harness may be handed an unsubstituted placeholder.
+func TestRenderPlanningNamesQuestionTool(t *testing.T) {
+	const neutral = "your harness's structured-question tool"
+	const piNote = "On pi that tool comes from an extension"
+	const fallback = "A session with no structured-question tool paces exactly the same"
+	// pi's note continues the fallback paragraph, so it has to carry its own
+	// leading space. Assert across the seam, or a dropped space renders
+	// "without it.On pi" and every substring check still passes.
+	const piSeam = "rule holds without it. " + piNote
+
+	// render returns the collapsed output and asserts what holds on every
+	// harness: the placeholder is gone, the no-tool fallback survives, and each
+	// of the four proposal points names whatever tool this harness carries.
+	render := func(harness, tool string) string {
+		out, err := renderTopic("planning", harness)
+		require.NoError(t, err)
+		assert.NotContainsf(t, out, "{{",
+			"planning left a placeholder unrendered for harness %q", harness)
+		// The no-tool fallback is the negative case: it stays generic everywhere,
+		// including on a harness that names a tool, because a context can lack the
+		// tool its harness normally supplies.
+		assert.Containsf(t, out, fallback,
+			"harness %q must keep the no-tool fallback", harness)
+		collapsed := collapseSpace(out)
+		for _, clause := range proposalClauses {
+			assert.Containsf(t, collapsed, fmt.Sprintf(clause, tool),
+				"harness %q must name its tool at every proposal point", harness)
+		}
+		return collapsed
+	}
+
+	cc := render("claude-code", "the `AskUserQuestion` tool")
+	assert.NotContains(t, cc, neutral,
+		"every proposal point must name AskUserQuestion for claude-code")
+	assert.NotContains(t, cc, piNote)
+
+	pi := render("pi", neutral)
+	assert.NotContains(t, pi, "AskUserQuestion")
+	assert.Contains(t, pi, piSeam, "pi must be told where a question tool comes from")
+
+	// Everything else, derived so a harness added to prime.Harnesses is covered
+	// without touching this test.
+	for _, harness := range primeHarnesses {
+		if harness == "claude-code" || harness == "pi" {
+			continue // asserted above
+		}
+		out := render(harness, neutral)
+		assert.NotContainsf(t, out, "AskUserQuestion",
+			"harness %q must not be told to call a tool nothing says it has", harness)
+		assert.NotContainsf(t, out, piNote, "harness %q must not get pi's extension pointer", harness)
 	}
 }
 
@@ -306,10 +406,17 @@ func TestExecutingRoutesFinishedPlanTargetThroughReady(t *testing.T) {
 	assert.Contains(t, out, "re-walk every goal in the target's closure")
 }
 
-// TestPrimeNoTemplateDirectives guards that no {{...}} template conditional
-// survives in any embedded prime file — harness branching is now base+fragment
-// assembly, not inline templating.
-func TestPrimeNoTemplateDirectives(t *testing.T) {
+// TestPrimeNoTemplateControlFlow keeps branching and looping out of the embedded
+// prime prose. A value substituted into a sentence — `{{.QuestionTool}}` in
+// planning.md — is not the complexity worth guarding against: the sentence still
+// reads straight through and only a noun phrase varies. Control flow is. Prose
+// that forks inside the template can no longer be read as written, so knowing
+// what any harness actually receives means rendering every combination, and
+// prime is the one document that has to be reviewable as authored — it ships
+// into other projects' harnesses as their whole procedure.
+func TestPrimeNoTemplateControlFlow(t *testing.T) {
+	controlFlow := regexp.MustCompile(`{{-?\s*(if|else|end|range|with|block|define|template)\b`)
+
 	entries, err := prime.FS.ReadDir(".")
 	require.NoError(t, err)
 	for _, e := range entries {
@@ -318,6 +425,7 @@ func TestPrimeNoTemplateDirectives(t *testing.T) {
 		}
 		body, err := prime.FS.ReadFile(e.Name())
 		require.NoError(t, err)
-		assert.NotContainsf(t, string(body), "{{", "%s must not contain template directives", e.Name())
+		assert.NotRegexpf(t, controlFlow, string(body),
+			"%s branches or loops in the template — substitute a value instead", e.Name())
 	}
 }
