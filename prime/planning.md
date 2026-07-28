@@ -69,7 +69,7 @@ ratifies by silence, having had nowhere to react to the revision.
    accept, reject, or redirect; a revision they hand back gets a turn of its own.
 
 4. CONVERGE ON THE TARGET. Resolve the forks into a settled outcome and the plan's own
-   goals that test it, each stated as what you can now expect. Walk the goals the way you
+   goals, each stated as what you can now expect. Walk the goals the way you
    walked the forks: one goal, put through {{.QuestionTool}}, and the
    turn ends there. A goal you revise gets a turn of its own before you move to the next one.
    Their agreement in this conversation is what locks them — you file only once the target
