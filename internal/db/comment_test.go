@@ -129,6 +129,40 @@ func TestReconcileCommentsRejectsInvalidDeclarations(t *testing.T) {
 	}
 }
 
+func TestLatestCommentCreatedAtChunksDeduplicatedIDs(t *testing.T) {
+	_, conn := connForTest(t)
+	first := mkThing(t, conn, "first")
+	second := mkThing(t, conn, "second")
+	withoutComment := mkThing(t, conn, "without comment")
+
+	older, err := CreateComment(conn, CreateCommentParams{Body: "older"}, []string{first.ID})
+	require.NoError(t, err)
+	newer, err := CreateComment(conn, CreateCommentParams{Body: "newer"}, []string{first.ID})
+	require.NoError(t, err)
+	onSecond, err := CreateComment(conn, CreateCommentParams{Body: "second"}, []string{second.ID})
+	require.NoError(t, err)
+	require.NoError(t, Exec(conn, "UPDATE comments SET created_at = ? WHERE id = ?", 100, older.ID))
+	require.NoError(t, Exec(conn, "UPDATE comments SET created_at = ? WHERE id = ?", 300, newer.ID))
+	require.NoError(t, Exec(conn, "UPDATE comments SET created_at = ? WHERE id = ?", 200, onSecond.ID))
+
+	oldLimit := conn.Limit(sqlite.LimitVariableNumber, 2)
+	require.Greater(t, oldLimit, int32(2))
+	t.Cleanup(func() { conn.Limit(sqlite.LimitVariableNumber, oldLimit) })
+
+	latest, err := LatestCommentCreatedAt(conn, []string{
+		first.ID,
+		first.ID,
+		second.ID,
+		withoutComment.ID,
+		second.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		first.ID:  FormatMS(300),
+		second.ID: FormatMS(200),
+	}, latest)
+}
+
 func TestReconcileCommentsEmptyPayloadIsNoOp(t *testing.T) {
 	_, conn := connForTest(t)
 	thing := mkThing(t, conn, "thing")

@@ -222,6 +222,47 @@ func liveCommentIDs(conn *sqlite.Conn, thingID string) (map[string]bool, error) 
 	return ids, nil
 }
 
+// LatestCommentCreatedAt returns the latest live comment creation timestamp for
+// each named thing. Things without comments are omitted from the result.
+func LatestCommentCreatedAt(conn *sqlite.Conn, thingIDs []string) (map[string]string, error) {
+	latest := make(map[string]string, len(thingIDs))
+	uniqueIDs := make([]string, 0, len(thingIDs))
+	seen := make(map[string]bool, len(thingIDs))
+	for _, thingID := range thingIDs {
+		if seen[thingID] {
+			continue
+		}
+		seen[thingID] = true
+		uniqueIDs = append(uniqueIDs, thingID)
+	}
+	if len(uniqueIDs) == 0 {
+		return latest, nil
+	}
+
+	variableLimit := int(conn.Limit(sqlite.LimitVariableNumber, -1))
+	if variableLimit < 1 {
+		return nil, fmt.Errorf("latest comment timestamps: SQLite variable limit is %d", variableLimit)
+	}
+	for start := 0; start < len(uniqueIDs); start += variableLimit {
+		chunk := uniqueIDs[start:min(start+variableLimit, len(uniqueIDs))]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, thingID := range chunk {
+			placeholders[i] = "?"
+			args[i] = thingID
+		}
+		query := "SELECT thing_id, MAX(created_at) FROM comments WHERE deleted_at IS NULL AND thing_id IN (" +
+			strings.Join(placeholders, ", ") + ") GROUP BY thing_id"
+		if err := Query(conn, query, func(stmt *sqlite.Stmt) error {
+			latest[stmt.ColumnText(0)] = FormatMS(stmt.ColumnInt64(1))
+			return nil
+		}, args...); err != nil {
+			return nil, fmt.Errorf("latest comment timestamps: %w", err)
+		}
+	}
+	return latest, nil
+}
+
 // GetOwnComments returns the comments homed directly on thingID — the thing's
 // OWN comments, surfaced on `things show` as the top-level comments[] projection.
 // Ordered by creation time.

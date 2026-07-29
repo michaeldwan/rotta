@@ -308,22 +308,29 @@ func rowIDs(p TreePanel) []string {
 	return ids
 }
 
-func TestTreeRendersForestOrderWithSubtreeIntact(t *testing.T) {
-	// Sibling ordering is view.Forest's job (subtree-max actionability); the TUI
-	// renders the order it is given. This pins that the TUI does not reorder and
-	// flattens depth-first — a parent row leads, then its subtree, before the
-	// next sibling.
-	task := withStatus(mkNode("task", "Task"), "open")
-	mid := withStatus(mkNode("mid", "Mid"), "open")
-	mid.Children = []*view.ForestNode{task}
-	plan := withStatus(mkNode("plan", "Plan"), "open")
-	plan.Children = []*view.ForestNode{mid}
-	solo := withStatus(mkNode("solo", "Solo"), "open")
+func TestTreePassesThroughCanonicalForestOrder(t *testing.T) {
+	// Sibling ordering is view.Forest's job. Deliberately mix the fields used by
+	// its sort and pass an order those fields wouldn't produce on their own: the
+	// TUI must preserve the received order, then flatten each subtree depth-first.
+	terminalNote := withStatus(mkNode("note", "Terminal note"), db.StatusDone)
+	terminalNote.Thing.Type = db.TypeNote
+	terminalNote.Thing.Priority = -1
 
-	// Forest already in canonical order (plan ahead of solo).
-	p := newTree(t, []*view.ForestNode{plan, solo})
-	assert.Equal(t, []string{"plan", "mid", "task", "solo"}, rowIDs(p),
-		"TUI renders the given order, parent then subtree, without re-sorting")
+	highTask := withStatus(mkNode("task", "High task"), db.StatusOpen)
+	highTask.Thing.Type = db.TypeTask
+	highTask.Thing.Priority = 1
+
+	child := withStatus(mkNode("child", "Child"), db.StatusOpen)
+	lowPlan := withStatus(mkNode("plan", "Low plan", child), db.StatusOpen)
+	lowPlan.Thing.Type = db.TypePlan
+	lowPlan.Thing.Priority = -1
+
+	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
+	p.SetSize(80, 100)
+	p.showAll = true
+	p.SetForest([]*view.ForestNode{terminalNote, highTask, lowPlan})
+	assert.Equal(t, []string{"note", "task", "plan", "child"}, rowIDs(p),
+		"TUI renders the received order, parent then subtree, without re-sorting")
 }
 
 func TestTreeDefaultHidesTerminalFrontier(t *testing.T) {

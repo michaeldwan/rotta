@@ -104,11 +104,15 @@ not stored here either — it derives into `frontier` (below).
 is a signed-int column (`INTEGER NOT NULL DEFAULT 0`), validated to {-1, 0, 1}
 on write (1 = more important, 0 = normal, -1 = less); higher sorts first.
 The forest surfaces — the CLI `tree`, the TUI, and the web SPA — share one
-sibling order, computed once in `view.Forest` and consumed verbatim by all
-three: subtree-max actionability (a node ranks by its most actionable
-descendant, so ready sorts above everything else, and a plan surfaces by
-the hottest work inside it), then priority
-descending, then created_at, then id. The `ready` command keeps the
+sibling order, applied while `view.Forest` or `view.Subtree` assembles the tree
+and consumed verbatim by all three. At every level, the base order is live
+before terminal, then type
+(`plan`, `task`, `note`), priority descending, subtree recency descending, and
+id. Subtree recency is the newest `updated_at` or comment `created_at` on the
+thing or any loaded descendant. After that base sort, each unfinished `blocks`
+prerequisite chain is grouped immediately before its highest-ranked unfinished
+dependent when both are siblings; completed prerequisites and cross-subtree
+edges don't change the order. The `ready` command keeps its separate
 priority-descending order. Body is markdown. The `created_*`/`updated_*`
 identity twins are the per-write provenance — see the identity model below.
 

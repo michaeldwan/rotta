@@ -827,9 +827,8 @@ func TestForestNestsChildrenUnderRoots(t *testing.T) {
 
 // TestForestRowCarriesUpdatedIdentity pins the wire data the web "who last
 // touched this" view reads: an in-flight row carries its actor · session in
-// updated_identity. The client renders the badge from it (forest.ts). Sorting
-// is the client's job (forest.ts actionabilityRank), not the forest endpoint's,
-// so it isn't asserted here.
+// updated_identity. The client renders the badge from it (forest.ts). This test
+// doesn't assert the forest endpoint's sibling order.
 func TestForestRowCarriesUpdatedIdentity(t *testing.T) {
 	t.Setenv("THINGS_ACTOR", "picker")
 	t.Setenv("THINGS_SESSION", "")

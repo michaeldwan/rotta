@@ -9,7 +9,7 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-// orderedIDs returns the ids in canonical sibling order: created_at ascending,
+// orderedIDs returns ids in the database retrieval order: created_at ascending,
 // then id ascending. Tests create siblings within one millisecond, so the id
 // tiebreak (a random entropy-first value) decides their order — compute the
 // expected order rather than assuming insertion order.
@@ -122,9 +122,8 @@ func TestCycleAllowedRelatesTo(t *testing.T) {
 }
 
 func TestGetChildrenOrdering(t *testing.T) {
-	// Siblings order by priority desc, then created_at asc, then id asc. Within
-	// one priority band the order is creation order; the random id is the
-	// deterministic final tiebreak when created_at ties.
+	// The database loader orders by priority desc, then created_at asc, then id
+	// asc. view.Forest applies the canonical display order after loading.
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "p")
 	c1 := mkThingWithPriority(t, conn, "c1", 0)

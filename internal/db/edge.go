@@ -64,14 +64,13 @@ type EdgesByDirection struct {
 // siblingOrderBy orders things priority-column descending (higher = more
 // important), then created_at ascending, then id ascending. Requires the
 // things table aliased `t`. ListRootThings, GetChildren, and GetSiblings all
-// use it, so `tree` and the composed forest surface higher-priority things
-// first with created_at preserving authoring order within a priority band. The
-// trailing t.id makes the order total: created_at is wall-clock milliseconds
-// (time.Now().UnixMilli), so two siblings created in the same ms would
-// otherwise tie; the random id breaks that tie deterministically (its order is
-// arbitrary but stable). ListReady orders by the same priority-then-created_at intent but
-// inlines its own ORDER BY because it interposes primary_parent grouping
-// between the two — keep the two in sync.
+// use it as their database retrieval order. view.Forest applies the forest's
+// display order after loading. The trailing t.id makes this query order total:
+// created_at is wall-clock milliseconds (time.Now().UnixMilli), so two siblings
+// created in the same ms would otherwise tie; the random id breaks that tie
+// deterministically (its order is arbitrary but stable). ListReady orders by the
+// same priority-then-created_at intent but inlines its own ORDER BY because it
+// interposes primary_parent grouping between the two — keep the two in sync.
 const siblingOrderBy = `
 	ORDER BY
 	  t.priority DESC,

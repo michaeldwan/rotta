@@ -18,8 +18,9 @@ func noLiveParentSQL(tbl string) string {
 }
 
 // ListRootThings returns things with no `child_of` parent — the roots of the
-// forest. Ordered by the priority column descending (higher = more important),
-// then by created_at ascending. Properties and edges are attached.
+// forest. Its database retrieval order is priority descending, created_at
+// ascending, then id; view.Forest applies the canonical display order after
+// loading. Properties and edges are attached.
 //
 // scopes is the project filter: a non-empty list restricts roots to those whose
 // scopes column contains one of the values (scopeMatchSQL); nil/empty returns all.

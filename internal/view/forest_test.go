@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,32 +18,29 @@ func mkThing(t *testing.T, conn *sqlite.Conn, p db.CreateParams) db.Thing {
 	return thing
 }
 
-// mkCommitted creates a thing carrying an approved goal — committed work whose
-// frontier derives from the actionable branch (ready when nothing holds it
-// open), the replacement for the old hand-set status=planned.
-func mkCommitted(t *testing.T, conn *sqlite.Conn, p db.CreateParams) db.Thing {
-	t.Helper()
-	if len(p.Goals) == 0 {
-		p.Goals = []db.GoalDeclaration{{Outcome: p.Title, Verification: "verified"}}
-	}
-	thing := mkThing(t, conn, p)
-	for _, g := range thing.Goals {
-		_, err := db.CreateStamp(conn, g.ID, db.CreateStampParams{Verdict: db.VerdictApproved})
-		require.NoError(t, err)
-	}
-	return thing
-}
-
 func childOf(t *testing.T, conn *sqlite.Conn, childID, parentID string) {
 	t.Helper()
 	_, err := db.CreateEdge(conn, childID, parentID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
 	require.NoError(t, err)
 }
 
-func blocks(t *testing.T, conn *sqlite.Conn, blockerID, targetID string) {
+func blocks(t *testing.T, conn *sqlite.Conn, prerequisiteID, dependentID string) {
 	t.Helper()
-	_, err := db.CreateEdge(conn, blockerID, targetID, db.CreateEdgeParams{Type: db.EdgeTypeBlocks})
+	_, err := db.CreateEdge(conn, prerequisiteID, dependentID, db.CreateEdgeParams{Type: db.EdgeTypeBlocks})
 	require.NoError(t, err)
+}
+
+func setUpdatedAt(t *testing.T, conn *sqlite.Conn, thingID string, timestamp int64) {
+	t.Helper()
+	require.NoError(t, db.Exec(conn, "UPDATE things SET updated_at = ? WHERE id = ?", timestamp, thingID))
+}
+
+func addCommentAt(t *testing.T, conn *sqlite.Conn, thingID string, timestamp int64) db.Comment {
+	t.Helper()
+	comment, err := db.CreateComment(conn, db.CreateCommentParams{Body: "activity"}, []string{thingID})
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(conn, "UPDATE comments SET created_at = ? WHERE id = ?", timestamp, comment.ID))
+	return comment
 }
 
 func TestForestNests(t *testing.T) {
@@ -154,156 +152,595 @@ func childTitles(node *ForestNode) []string {
 	return out
 }
 
-func TestForestSortBuckets(t *testing.T) {
-	conn := testConn(t)
-
-	// Committed work (the ready bucket) sorts above everything else (here bare
-	// open). Created in scrambled order so the bucket sort — not creation
-	// order — is what orders them.
-	plan := mkThing(t, conn, db.CreateParams{Title: "plan"})
-	open := mkThing(t, conn, db.CreateParams{Title: "open", Status: db.StatusOpen})
-	committed := mkCommitted(t, conn, db.CreateParams{Title: "committed"})
-	for _, c := range []db.Thing{open, committed} {
-		childOf(t, conn, c.ID, plan.ID)
+func TestSortForestNodesKeys(t *testing.T) {
+	mk := func(id string, status db.Status, thingType db.Type, priority int, updatedAt string) *ForestNode {
+		return &ForestNode{Thing: db.Thing{
+			ID: id, Status: status, Type: thingType, Priority: priority, UpdatedAt: updatedAt,
+		}}
+	}
+	ids := func(nodes []*ForestNode) []string {
+		out := make([]string, len(nodes))
+		for i, node := range nodes {
+			out[i] = node.Thing.ID
+		}
+		return out
 	}
 
-	node, err := Subtree(conn, plan, 0)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"committed", "open"}, childTitles(node),
-		"committed (ready) > other, regardless of creation order")
+	tests := []struct {
+		name  string
+		nodes []*ForestNode
+		want  []string
+	}{
+		{
+			name: "live above terminal",
+			nodes: []*ForestNode{
+				mk("done-plan", db.StatusDone, db.TypePlan, 1, "2026-06-16T00:00:00Z"),
+				mk("live-note", db.StatusOpen, db.TypeNote, -1, "2026-06-15T00:00:00Z"),
+				mk("canceled-plan", db.StatusCanceled, db.TypePlan, 1, "2026-06-16T00:00:00Z"),
+			},
+			want: []string{"live-note", "canceled-plan", "done-plan"},
+		},
+		{
+			name: "plan above task above note",
+			nodes: []*ForestNode{
+				mk("note", db.StatusOpen, db.TypeNote, 0, "2026-06-15T00:00:00Z"),
+				mk("task", db.StatusOpen, db.TypeTask, 0, "2026-06-15T00:00:00Z"),
+				mk("plan", db.StatusOpen, db.TypePlan, 0, "2026-06-15T00:00:00Z"),
+			},
+			want: []string{"plan", "task", "note"},
+		},
+		{
+			name: "priority descending",
+			nodes: []*ForestNode{
+				mk("low", db.StatusOpen, db.TypeNote, -1, "2026-06-16T00:00:00Z"),
+				mk("high", db.StatusOpen, db.TypeNote, 1, "2026-06-15T00:00:00Z"),
+				mk("normal", db.StatusOpen, db.TypeNote, 0, "2026-06-15T00:00:00Z"),
+			},
+			want: []string{"high", "normal", "low"},
+		},
+		{
+			name: "recency descending",
+			nodes: []*ForestNode{
+				mk("older", db.StatusOpen, db.TypeNote, 0, "2026-06-15T00:00:00Z"),
+				mk("newer", db.StatusOpen, db.TypeNote, 0, "2026-06-16T00:00:00Z"),
+			},
+			want: []string{"newer", "older"},
+		},
+		{
+			name: "id ascending",
+			nodes: []*ForestNode{
+				mk("02bbb", db.StatusOpen, db.TypeNote, 0, "2026-06-15T00:00:00Z"),
+				mk("01aaa", db.StatusOpen, db.TypeNote, 0, "2026-06-15T00:00:00Z"),
+			},
+			want: []string{"01aaa", "02bbb"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sortForestNodes(tt.nodes)
+			assert.Equal(t, tt.want, ids(tt.nodes))
+		})
+	}
 }
 
-func TestForestSortPlanFloatsByReadyDescendant(t *testing.T) {
+func TestSortForestNodesPlacesPrerequisites(t *testing.T) {
+	mk := func(id string, status db.Status, priority int) *ForestNode {
+		return &ForestNode{Thing: db.Thing{
+			ID: id, Status: status, Type: db.TypeNote, Priority: priority, UpdatedAt: "2026-06-15T00:00:00Z",
+		}}
+	}
+	attachBlocks := func(source *ForestNode, targetIDs ...string) {
+		source.Thing.Edges = &db.EdgesByDirection{Outgoing: map[string][]db.EdgeRef{
+			string(db.EdgeTypeBlocks): {},
+		}}
+		for _, targetID := range targetIDs {
+			source.Thing.Edges.Outgoing[string(db.EdgeTypeBlocks)] = append(
+				source.Thing.Edges.Outgoing[string(db.EdgeTypeBlocks)],
+				db.EdgeRef{ID: targetID},
+			)
+		}
+	}
+	ids := func(nodes []*ForestNode) []string {
+		out := make([]string, len(nodes))
+		for i, node := range nodes {
+			out[i] = node.Thing.ID
+		}
+		return out
+	}
+
+	tests := []struct {
+		name  string
+		nodes func() []*ForestNode
+		want  []string
+	}{
+		{
+			name: "transitive chain reads prerequisite first",
+			nodes: func() []*ForestNode {
+				target := mk("a-target", db.StatusOpen, 0)
+				middle := mk("b-middle", db.StatusOpen, 0)
+				first := mk("c-first", db.StatusOpen, 0)
+				attachBlocks(first, middle.Thing.ID)
+				attachBlocks(middle, target.Thing.ID)
+				return []*ForestNode{target, middle, first}
+			},
+			want: []string{"c-first", "b-middle", "a-target"},
+		},
+		{
+			name: "multiple prerequisites retain base order",
+			nodes: func() []*ForestNode {
+				target := mk("a-target", db.StatusOpen, 0)
+				first := mk("b-first", db.StatusOpen, 0)
+				second := mk("c-second", db.StatusOpen, 0)
+				attachBlocks(first, target.Thing.ID)
+				attachBlocks(second, target.Thing.ID)
+				return []*ForestNode{target, first, second}
+			},
+			want: []string{"b-first", "c-second", "a-target"},
+		},
+		{
+			name: "shared prerequisite appears before highest-ranked dependent",
+			nodes: func() []*ForestNode {
+				high := mk("a-high", db.StatusOpen, 0)
+				independent := mk("b-independent", db.StatusOpen, 0)
+				low := mk("c-low", db.StatusOpen, 0)
+				shared := mk("d-shared", db.StatusOpen, 0)
+				attachBlocks(shared, high.Thing.ID, low.Thing.ID)
+				return []*ForestNode{high, independent, low, shared}
+			},
+			want: []string{"d-shared", "a-high", "b-independent", "c-low"},
+		},
+		{
+			name: "higher dependent chain stays ahead of lower shared dependent",
+			nodes: func() []*ForestNode {
+				high := mk("a-high", db.StatusOpen, 0)
+				low := mk("b-low", db.StatusOpen, 0)
+				last := mk("c-last", db.StatusOpen, 0)
+				shared := mk("d-shared", db.StatusOpen, 0)
+				attachBlocks(shared, high.Thing.ID, low.Thing.ID)
+				attachBlocks(high, last.Thing.ID)
+				return []*ForestNode{high, low, last, shared}
+			},
+			want: []string{"d-shared", "a-high", "c-last", "b-low"},
+		},
+		{
+			name: "lower shared dependent still follows its prerequisite",
+			nodes: func() []*ForestNode {
+				last := mk("a-last", db.StatusOpen, 0)
+				high := mk("b-high", db.StatusOpen, 0)
+				low := mk("c-low", db.StatusOpen, 0)
+				shared := mk("d-shared", db.StatusOpen, 0)
+				attachBlocks(shared, high.Thing.ID, low.Thing.ID)
+				attachBlocks(low, last.Thing.ID)
+				return []*ForestNode{last, high, low, shared}
+			},
+			want: []string{"d-shared", "b-high", "c-low", "a-last"},
+		},
+		{
+			name: "fan-in prerequisites retain base order across a shared chain",
+			nodes: func() []*ForestNode {
+				first := mk("a-first", db.StatusOpen, 0)
+				independent := mk("b-independent", db.StatusOpen, 0)
+				shared := mk("c-shared", db.StatusOpen, 0)
+				middle := mk("d-middle", db.StatusOpen, 0)
+				target := mk("e-target", db.StatusOpen, 0)
+				low := mk("f-low", db.StatusOpen, 0)
+				attachBlocks(first, target.Thing.ID)
+				attachBlocks(shared, middle.Thing.ID, low.Thing.ID)
+				attachBlocks(middle, target.Thing.ID)
+				return []*ForestNode{target, low, middle, shared, independent, first}
+			},
+			want: []string{"b-independent", "a-first", "c-shared", "d-middle", "e-target", "f-low"},
+		},
+		{
+			name: "completed prerequisite stays in terminal base order",
+			nodes: func() []*ForestNode {
+				target := mk("a-target", db.StatusOpen, 0)
+				completed := mk("z-completed", db.StatusDone, 0)
+				attachBlocks(completed, target.Thing.ID)
+				return []*ForestNode{completed, target}
+			},
+			want: []string{"a-target", "z-completed"},
+		},
+		{
+			name: "prerequisite crosses priority bands without pulling independent work into the thread",
+			nodes: func() []*ForestNode {
+				prerequisite := mk("prerequisite", db.StatusOpen, 1)
+				independent := mk("independent", db.StatusOpen, 0)
+				target := mk("target", db.StatusOpen, -1)
+				attachBlocks(prerequisite, target.Thing.ID)
+				return []*ForestNode{independent, prerequisite, target}
+			},
+			want: []string{"independent", "prerequisite", "target"},
+		},
+		{
+			name: "malformed cycle keeps every member in base order",
+			nodes: func() []*ForestNode {
+				first := mk("a-first", db.StatusOpen, 0)
+				second := mk("b-second", db.StatusOpen, 0)
+				independent := mk("c-independent", db.StatusOpen, 0)
+				outsidePrerequisite := mk("d-outside-prerequisite", db.StatusOpen, 0)
+				attachBlocks(first, second.Thing.ID)
+				attachBlocks(second, first.Thing.ID)
+				attachBlocks(outsidePrerequisite, first.Thing.ID)
+				return []*ForestNode{second, independent, outsidePrerequisite, first}
+			},
+			want: []string{"a-first", "b-second", "c-independent", "d-outside-prerequisite"},
+		},
+		{
+			name: "malformed self-cycle keeps base order",
+			nodes: func() []*ForestNode {
+				first := mk("a-first", db.StatusOpen, 0)
+				independent := mk("b-independent", db.StatusOpen, 0)
+				attachBlocks(first, first.Thing.ID)
+				return []*ForestNode{independent, first}
+			},
+			want: []string{"a-first", "b-independent"},
+		},
+		{
+			name: "cross-subtree edge does not reorder siblings",
+			nodes: func() []*ForestNode {
+				first := mk("a-first", db.StatusOpen, 0)
+				second := mk("b-second", db.StatusOpen, 0)
+				attachBlocks(second, "outside-this-sibling-list")
+				return []*ForestNode{second, first}
+			},
+			want: []string{"a-first", "b-second"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodes := tt.nodes()
+			sortForestNodes(nodes)
+			assert.Equal(t, tt.want, ids(nodes))
+		})
+	}
+}
+
+func TestPlacePrerequisitesPreservesEverySmallGraphConstraint(t *testing.T) {
+	const nodeCount = 4
+	type edge struct {
+		source int
+		target int
+	}
+	possibleEdges := []edge{}
+	for source := range nodeCount {
+		for target := range nodeCount {
+			if source != target {
+				possibleEdges = append(possibleEdges, edge{source: source, target: target})
+			}
+		}
+	}
+
+	isDAG := func(edges []edge) bool {
+		indegree := make([]int, nodeCount)
+		dependents := make([][]int, nodeCount)
+		for _, edge := range edges {
+			indegree[edge.target]++
+			dependents[edge.source] = append(dependents[edge.source], edge.target)
+		}
+		ready := []int{}
+		for id, count := range indegree {
+			if count == 0 {
+				ready = append(ready, id)
+			}
+		}
+		emitted := 0
+		for len(ready) > 0 {
+			id := ready[len(ready)-1]
+			ready = ready[:len(ready)-1]
+			emitted++
+			for _, dependent := range dependents[id] {
+				indegree[dependent]--
+				if indegree[dependent] == 0 {
+					ready = append(ready, dependent)
+				}
+			}
+		}
+		return emitted == nodeCount
+	}
+
+	dagCount := 0
+	for mask := 0; mask < 1<<len(possibleEdges); mask++ {
+		edges := []edge{}
+		for bit, edge := range possibleEdges {
+			if mask&(1<<bit) != 0 {
+				edges = append(edges, edge)
+			}
+		}
+		dag := isDAG(edges)
+		if dag {
+			dagCount++
+		}
+
+		nodes := make([]*ForestNode, nodeCount)
+		for id := range nodeCount {
+			nodes[id] = &ForestNode{Thing: db.Thing{
+				ID: string(rune('a' + id)), Status: db.StatusOpen, Type: db.TypeNote,
+			}}
+		}
+		for _, edge := range edges {
+			source := &nodes[edge.source].Thing
+			if source.Edges == nil {
+				source.Edges = &db.EdgesByDirection{Outgoing: map[string][]db.EdgeRef{}}
+			}
+			source.Edges.Outgoing[string(db.EdgeTypeBlocks)] = append(
+				source.Edges.Outgoing[string(db.EdgeTypeBlocks)],
+				db.EdgeRef{ID: nodes[edge.target].Thing.ID},
+			)
+		}
+
+		placePrerequisites(nodes)
+		positions := make(map[string]int, nodeCount)
+		for position, node := range nodes {
+			positions[node.Thing.ID] = position
+		}
+		if !assert.Lenf(t, positions, nodeCount, "mask %012b did not preserve every node", mask) {
+			return
+		}
+		if !dag {
+			continue
+		}
+		for _, edge := range edges {
+			sourceID := string(rune('a' + edge.source))
+			targetID := string(rune('a' + edge.target))
+			if !assert.Lessf(t, positions[sourceID], positions[targetID],
+				"mask %012b placed prerequisite %s after dependent %s", mask, sourceID, targetID) {
+				return
+			}
+		}
+
+		// When the base-order constraints between direct prerequisites are
+		// compatible with the dependency graph, they must hold in the output too.
+		orderedEdges := append([]edge{}, edges...)
+		for target := range nodeCount {
+			prerequisiteIDs := []int{}
+			for _, edge := range edges {
+				if edge.target == target {
+					prerequisiteIDs = append(prerequisiteIDs, edge.source)
+				}
+			}
+			slices.Sort(prerequisiteIDs)
+			for later := 1; later < len(prerequisiteIDs); later++ {
+				for earlier := range later {
+					orderedEdges = append(orderedEdges, edge{
+						source: prerequisiteIDs[earlier],
+						target: prerequisiteIDs[later],
+					})
+				}
+			}
+		}
+		if isDAG(orderedEdges) {
+			for _, edge := range orderedEdges[len(edges):] {
+				sourceID := string(rune('a' + edge.source))
+				targetID := string(rune('a' + edge.target))
+				if !assert.Lessf(t, positions[sourceID], positions[targetID],
+					"mask %012b reversed base-ordered prerequisites %s and %s", mask, sourceID, targetID) {
+					return
+				}
+			}
+		}
+	}
+	assert.Equal(t, 543, dagCount, "exhaustive four-node DAG count")
+}
+
+func TestSubtreePlacesHydratedSiblingPrerequisites(t *testing.T) {
 	conn := testConn(t)
 
-	// A plan whose own frontier is unremarkable (goalless open) but which
-	// contains a deeply nested ready task must float above a standalone open
-	// thing: subtree-max ranks the plan by its hottest descendant, and the
-	// subtree comes with it intact.
-	//   root
-	//   ├── plan (open) → mid (open) → task (ready: approved goal)
-	//   └── solo (open)
 	root := mkThing(t, conn, db.CreateParams{Title: "root"})
-	plan := mkThing(t, conn, db.CreateParams{Title: "plan", Status: db.StatusOpen})
-	mid := mkThing(t, conn, db.CreateParams{Title: "mid", Status: db.StatusOpen})
-	task := mkCommitted(t, conn, db.CreateParams{Title: "task"})
-	solo := mkThing(t, conn, db.CreateParams{Title: "solo", Status: db.StatusOpen})
-	childOf(t, conn, plan.ID, root.ID)
-	childOf(t, conn, mid.ID, plan.ID)
-	childOf(t, conn, task.ID, mid.ID)
-	childOf(t, conn, solo.ID, root.ID)
+	high := mkThing(t, conn, db.CreateParams{Title: "H"})
+	low := mkThing(t, conn, db.CreateParams{Title: "L"})
+	last := mkThing(t, conn, db.CreateParams{Title: "Z"})
+	shared := mkThing(t, conn, db.CreateParams{Title: "P"})
+	for _, child := range []db.Thing{high, low, last, shared} {
+		childOf(t, conn, child.ID, root.ID)
+	}
+	blocks(t, conn, shared.ID, high.ID)
+	blocks(t, conn, shared.ID, low.ID)
+	blocks(t, conn, high.ID, last.ID)
+	setUpdatedAt(t, conn, high.ID, 400)
+	setUpdatedAt(t, conn, low.ID, 300)
+	setUpdatedAt(t, conn, last.ID, 200)
+	setUpdatedAt(t, conn, shared.ID, 100)
 
 	node, err := Subtree(conn, root, 0)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"plan", "solo"}, childTitles(node),
-		"the plan floats above the standalone open thing via its ready descendant")
-	require.Len(t, node.Children[0].Children, 1, "the plan's subtree comes with it")
-	assert.Equal(t, "mid", node.Children[0].Children[0].Thing.Title)
+	assert.Equal(t, []string{"P", "H", "Z", "L"}, childTitles(node))
+
+	byTitle := make(map[string]*ForestNode, len(node.Children))
+	for _, child := range node.Children {
+		byTitle[child.Thing.Title] = child
+	}
+	require.Contains(t, byTitle, "P")
+	require.Contains(t, byTitle, "H")
+	require.NotNil(t, byTitle["P"].Thing.Edges)
+	assert.ElementsMatch(t, []db.EdgeRef{
+		{ID: high.ID, Title: high.Title, Status: high.Status},
+		{ID: low.ID, Title: low.Title, Status: low.Status},
+	}, withoutEdgeProvenance(byTitle["P"].Thing.Edges.Outgoing[string(db.EdgeTypeBlocks)]))
+	require.NotNil(t, byTitle["H"].Thing.Edges)
+	assert.Equal(t, []db.EdgeRef{
+		{ID: last.ID, Title: last.Title, Status: last.Status},
+	}, withoutEdgeProvenance(byTitle["H"].Thing.Edges.Outgoing[string(db.EdgeTypeBlocks)]))
 }
 
-func TestForestSortPriorityTiebreakWithinBucket(t *testing.T) {
+func withoutEdgeProvenance(refs []db.EdgeRef) []db.EdgeRef {
+	out := make([]db.EdgeRef, len(refs))
+	for i, ref := range refs {
+		out[i] = db.EdgeRef{ID: ref.ID, Title: ref.Title, Status: ref.Status}
+	}
+	return out
+}
+
+func TestForestSortsBaseOrderAtEveryLevel(t *testing.T) {
 	conn := testConn(t)
+	hi, lo := 1, -1
 
-	// Within one actionability bucket (both committed), priority descending
-	// breaks the tie: 1 sorts above -1.
-	hiP, loP := 1, -1
-	plan := mkThing(t, conn, db.CreateParams{Title: "plan"})
-	lo := mkCommitted(t, conn, db.CreateParams{Title: "lo", Priority: &loP})
-	hi := mkCommitted(t, conn, db.CreateParams{Title: "hi", Priority: &hiP})
-	childOf(t, conn, lo.ID, plan.ID)
-	childOf(t, conn, hi.ID, plan.ID)
-
-	node, err := Subtree(conn, plan, 0)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"hi", "lo"}, childTitles(node),
-		"higher priority sorts first within a bucket")
-}
-
-func TestActionabilityRank(t *testing.T) {
-	// Pin every frontier value to its bucket. The loop is over db.Frontiers(),
-	// so a new frontier added to db (and absent from want) fails this test
-	// rather than silently defaulting to rankOther. The actionable-branch
-	// values — ready, blocked, reviewable — are the hottest bucket (committed
-	// work, even when held open); everything else orders below. claimed is not
-	// a frontier value (Thing.Claimed is a separate signal), so it has no entry
-	// here.
-	want := map[db.Frontier]int{
-		db.FrontierReady:               rankReady,
-		db.FrontierBlocked:             rankReady,
-		db.FrontierReviewable:          rankReady,
-		db.Frontier(db.StatusOpen):     rankOther,
-		db.Frontier(db.StatusDone):     rankOther,
-		db.Frontier(db.StatusCanceled): rankOther,
-	}
-	for _, f := range db.Frontiers() {
-		frontier := db.Frontier(f)
-		bucket, ok := want[frontier]
-		require.Truef(t, ok, "frontier %q has no expected bucket — add it to want (and to "+
-			"actionabilityRank if it should rank above rankOther)", frontier)
-		assert.Equalf(t, bucket, actionabilityRank(db.Thing{Frontier: frontier}), "rank of frontier %q", frontier)
-	}
-}
-
-func TestSortForestNodesTiebreaks(t *testing.T) {
-	// With the actionability bucket tied (all subtreeRank 0), the tiebreak legs
-	// decide: priority descending, then created_at ascending, then id ascending.
-	mk := func(id string, priority int, createdAt string) *ForestNode {
-		return &ForestNode{Thing: db.Thing{ID: id, Priority: priority, CreatedAt: createdAt}}
+	root := mkThing(t, conn, db.CreateParams{Title: "root", Type: db.TypePlan})
+	terminal := mkThing(t, conn, db.CreateParams{Title: "terminal-plan", Type: db.TypePlan})
+	newer := mkThing(t, conn, db.CreateParams{Title: "newer-note", Type: db.TypeNote})
+	nested := mkThing(t, conn, db.CreateParams{Title: "nested-plan", Type: db.TypePlan, Priority: &lo})
+	older := mkThing(t, conn, db.CreateParams{Title: "older-note", Type: db.TypeNote})
+	for _, child := range []db.Thing{terminal, newer, nested, older} {
+		childOf(t, conn, child.ID, root.ID)
 	}
 
-	// Priority dominates created_at/id.
-	byPriority := []*ForestNode{
-		mk("late-lo", -1, "2026-06-16T00:00:00Z"),
-		mk("early-hi", 1, "2026-06-15T00:00:00Z"),
-		mk("mid", 0, "2026-06-15T00:00:00Z"),
+	nestedTerminal := mkThing(t, conn, db.CreateParams{Title: "nested-terminal", Type: db.TypePlan})
+	nestedOlder := mkThing(t, conn, db.CreateParams{Title: "nested-older", Type: db.TypeNote})
+	nestedHigh := mkThing(t, conn, db.CreateParams{Title: "nested-high", Type: db.TypeNote, Priority: &hi})
+	nestedNewer := mkThing(t, conn, db.CreateParams{Title: "nested-newer", Type: db.TypeNote})
+	for _, child := range []db.Thing{nestedTerminal, nestedOlder, nestedHigh, nestedNewer} {
+		childOf(t, conn, child.ID, nested.ID)
 	}
-	sortForestNodes(byPriority)
-	assert.Equal(t, []string{"early-hi", "mid", "late-lo"},
-		[]string{byPriority[0].Thing.ID, byPriority[1].Thing.ID, byPriority[2].Thing.ID},
-		"priority descending dominates the tiebreak")
 
-	// Same priority: created_at ascending, then id ascending for same created_at.
-	ts := "2026-06-15T00:00:00Z"
-	byTime := []*ForestNode{
-		mk("late", 0, "2026-06-16T00:00:00Z"),
-		mk("02bbb", 0, ts),
-		mk("01aaa", 0, ts),
+	require.NoError(t, db.Exec(conn,
+		"UPDATE things SET status = ? WHERE id IN (?, ?)",
+		db.StatusDone, terminal.ID, nestedTerminal.ID,
+	))
+	updatedAt := map[string]int64{
+		terminal.ID:       500,
+		newer.ID:          400,
+		nested.ID:         100,
+		older.ID:          300,
+		nestedTerminal.ID: 500,
+		nestedOlder.ID:    300,
+		nestedHigh.ID:     100,
+		nestedNewer.ID:    400,
 	}
-	sortForestNodes(byTime)
-	assert.Equal(t, []string{"01aaa", "02bbb", "late"},
-		[]string{byTime[0].Thing.ID, byTime[1].Thing.ID, byTime[2].Thing.ID},
-		"created_at ascending, then id ascending breaks the remaining tie")
-}
-
-func TestForestSortsChildrenRecursively(t *testing.T) {
-	conn := testConn(t)
-
-	// A nested plan whose own children have mixed frontiers; the sort applies at
-	// every level of the tree, not just the root's immediate children. The
-	// blocked-child pins the ranking actionabilityRank documents: it is
-	// committed work with an open blocker, so its frontier reads `blocked`, yet
-	// it still ranks rankReady — above the goalless open child (rankOther),
-	// not down in the cold bucket.
-	root := mkThing(t, conn, db.CreateParams{Title: "root"})
-	nested := mkCommitted(t, conn, db.CreateParams{Title: "nested"})
-	childOf(t, conn, nested.ID, root.ID)
-
-	coldChild := mkThing(t, conn, db.CreateParams{Title: "cold-child", Status: db.StatusOpen})
-	blockedChild := mkCommitted(t, conn, db.CreateParams{Title: "blocked-child"})
-	blocker := mkCommitted(t, conn, db.CreateParams{Title: "blocker"})
-
-	childOf(t, conn, coldChild.ID, nested.ID)
-	childOf(t, conn, blockedChild.ID, nested.ID)
-	blocks(t, conn, blocker.ID, blockedChild.ID)
+	for id, timestamp := range updatedAt {
+		setUpdatedAt(t, conn, id, timestamp)
+	}
 
 	node, err := Subtree(conn, root, 0)
 	require.NoError(t, err)
-	require.Len(t, node.Children, 1)
-	nestedChildren := node.Children[0].Children
-	require.Len(t, nestedChildren, 2)
-	assert.Equal(t, "blocked-child", nestedChildren[0].Thing.Title,
-		"a blocked (frontier) committed child ranks rankReady, above the open child")
-	assert.Equal(t, "cold-child", nestedChildren[1].Thing.Title)
+	assert.Equal(t,
+		[]string{"nested-plan", "newer-note", "older-note", "terminal-plan"},
+		childTitles(node),
+	)
+	require.Len(t, node.Children, 4)
+	assert.Equal(t,
+		[]string{"nested-high", "nested-newer", "nested-older", "nested-terminal"},
+		childTitles(node.Children[0]),
+	)
+}
+
+func TestSubtreeSortsByOwnCommentRecency(t *testing.T) {
+	conn := testConn(t)
+
+	root := mkThing(t, conn, db.CreateParams{Title: "root"})
+	commented := mkThing(t, conn, db.CreateParams{Title: "commented"})
+	edited := mkThing(t, conn, db.CreateParams{Title: "edited"})
+	childOf(t, conn, commented.ID, root.ID)
+	childOf(t, conn, edited.ID, root.ID)
+	setUpdatedAt(t, conn, commented.ID, 100)
+	setUpdatedAt(t, conn, edited.ID, 200)
+	addCommentAt(t, conn, commented.ID, 300)
+
+	node, err := Subtree(conn, root, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"commented", "edited"}, childTitles(node))
+}
+
+func TestSubtreeSortsByGrandchildCommentWithinLoadedDepth(t *testing.T) {
+	conn := testConn(t)
+
+	root := mkThing(t, conn, db.CreateParams{Title: "root"})
+	discussedBranch := mkThing(t, conn, db.CreateParams{Title: "discussed branch"})
+	editedBranch := mkThing(t, conn, db.CreateParams{Title: "edited branch"})
+	grandchild := mkThing(t, conn, db.CreateParams{Title: "grandchild"})
+	childOf(t, conn, discussedBranch.ID, root.ID)
+	childOf(t, conn, editedBranch.ID, root.ID)
+	childOf(t, conn, grandchild.ID, discussedBranch.ID)
+	setUpdatedAt(t, conn, discussedBranch.ID, 100)
+	setUpdatedAt(t, conn, editedBranch.ID, 200)
+	setUpdatedAt(t, conn, grandchild.ID, 100)
+	addCommentAt(t, conn, grandchild.ID, 300)
+
+	full, err := Subtree(conn, root, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"discussed branch", "edited branch"}, childTitles(full))
+
+	capped, err := Subtree(conn, root, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"edited branch", "discussed branch"}, childTitles(capped),
+		"activity below the loaded depth doesn't affect sibling order")
+}
+
+func TestSubtreeSortsByGrandchildUpdatedAt(t *testing.T) {
+	conn := testConn(t)
+
+	root := mkThing(t, conn, db.CreateParams{Title: "root"})
+	liftedBranch := mkThing(t, conn, db.CreateParams{Title: "lifted branch"})
+	recentBranch := mkThing(t, conn, db.CreateParams{Title: "recent branch"})
+	grandchild := mkThing(t, conn, db.CreateParams{Title: "grandchild"})
+	childOf(t, conn, liftedBranch.ID, root.ID)
+	childOf(t, conn, recentBranch.ID, root.ID)
+	childOf(t, conn, grandchild.ID, liftedBranch.ID)
+	setUpdatedAt(t, conn, liftedBranch.ID, 100)
+	setUpdatedAt(t, conn, recentBranch.ID, 200)
+	setUpdatedAt(t, conn, grandchild.ID, 300)
+
+	node, err := Subtree(conn, root, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"lifted branch", "recent branch"}, childTitles(node))
+}
+
+func TestSubtreeRecencyIgnoresDeletedComments(t *testing.T) {
+	conn := testConn(t)
+
+	root := mkThing(t, conn, db.CreateParams{Title: "root"})
+	deletedComment := mkThing(t, conn, db.CreateParams{Title: "deleted comment"})
+	edited := mkThing(t, conn, db.CreateParams{Title: "edited"})
+	childOf(t, conn, deletedComment.ID, root.ID)
+	childOf(t, conn, edited.ID, root.ID)
+	setUpdatedAt(t, conn, deletedComment.ID, 100)
+	setUpdatedAt(t, conn, edited.ID, 200)
+	comment := addCommentAt(t, conn, deletedComment.ID, 300)
+	require.NoError(t, db.Exec(conn, "UPDATE comments SET deleted_at = 400 WHERE id = ?", comment.ID))
+
+	node, err := Subtree(conn, root, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"edited", "deleted comment"}, childTitles(node))
+}
+
+func TestForestOrdersRootsAndPlacesHydratedPrerequisite(t *testing.T) {
+	conn := testConn(t)
+	low := -1
+
+	recent := mkThing(t, conn, db.CreateParams{Title: "recent plan", Type: db.TypePlan})
+	target := mkThing(t, conn, db.CreateParams{Title: "target plan", Type: db.TypePlan})
+	lowPriority := mkThing(t, conn, db.CreateParams{
+		Title: "low-priority plan", Type: db.TypePlan, Priority: &low,
+	})
+	prerequisite := mkThing(t, conn, db.CreateParams{Title: "prerequisite note", Type: db.TypeNote})
+	terminal := mkThing(t, conn, db.CreateParams{Title: "terminal plan", Type: db.TypePlan})
+	blocks(t, conn, prerequisite.ID, target.ID)
+	require.NoError(t, db.Exec(conn, "UPDATE things SET status = ? WHERE id = ?", db.StatusDone, terminal.ID))
+	setUpdatedAt(t, conn, recent.ID, 500)
+	setUpdatedAt(t, conn, target.ID, 400)
+	setUpdatedAt(t, conn, lowPriority.ID, 600)
+	setUpdatedAt(t, conn, prerequisite.ID, 700)
+	setUpdatedAt(t, conn, terminal.ID, 800)
+
+	forest, err := Forest(conn, nil)
+	require.NoError(t, err)
+	require.Len(t, forest, 5)
+	rootTitles := make([]string, len(forest))
+	for i, root := range forest {
+		rootTitles[i] = root.Thing.Title
+	}
+	assert.Equal(t, []string{
+		"recent plan",
+		"prerequisite note",
+		"target plan",
+		"low-priority plan",
+		"terminal plan",
+	}, rootTitles)
+	require.NotNil(t, forest[1].Thing.Edges)
+	outgoingBlocks := forest[1].Thing.Edges.Outgoing[string(db.EdgeTypeBlocks)]
+	require.Len(t, outgoingBlocks, 1)
+	assert.Equal(t, target.ID, outgoingBlocks[0].ID)
 }
 
 func TestForestScopeGatesAtRoot(t *testing.T) {

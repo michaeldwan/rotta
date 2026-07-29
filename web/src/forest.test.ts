@@ -140,7 +140,7 @@ describe("flattenForest", () => {
     expect(ids(forest, { ...noFilter, showAll: true, searchIds: new Set(["done"]) })).toEqual(["done"]); // showAll does
   });
 
-  // Sibling order is the server's job (view.Forest's subtree-max sort, tested in
+  // Sibling order is the server's job (view.Forest's canonical sort, tested in
   // internal/view); flattenForest renders the order it receives, so the ordering
   // cases live in the Go view tests, not here.
 

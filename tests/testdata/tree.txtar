@@ -8,7 +8,7 @@ env CLAUDECODE=
 #   ├── b (created second)
 #   └── c (created third)
 #         └── c1 (created under c)
-# Siblings list by priority desc, then created_at — so a, b, c in creation order.
+# Equal status, type, and priority: newer updated_at sorts first — c, b, a.
 
 things-id PLAN new --body '{"title":"plan"}'
 things-id A new --body '{"title":"a"}'
@@ -21,10 +21,10 @@ things link $B $PLAN --body '{"type":"child_of"}'
 things link $C $PLAN --body '{"type":"child_of"}'
 things link $C1 $C --body '{"type":"child_of"}'
 
-# Tree output: a comes before b comes before c, and c1 nests inside c.
+# Tree output: c comes before b comes before a, and c1 nests inside c.
 things tree $PLAN
 stdout '"title":"plan"'
-stdout '"title":"a".*"title":"b".*"title":"c".*"title":"c1"'
+stdout '"title":"c".*"title":"c1".*"title":"b".*"title":"a"'
 
 # Default working view carries frontier on every node, descendants
 # included: the nested grandchild c1 shows its own frontier.
@@ -34,7 +34,7 @@ stdout '"title":"c1","status":"open","frontier":"open","type":"note"'
 # A field list that omits the (former) "children" field still recurses.
 things tree $PLAN --fields id,title
 stdout '"title":"plan"'
-stdout '"title":"a".*"title":"b".*"title":"c".*"title":"c1"'
+stdout '"title":"c".*"title":"c1".*"title":"b".*"title":"a"'
 stdout '"children":'
 # Narrowed nodes really are narrowed: status is dropped from each node.
 ! stdout '"status":'
@@ -49,10 +49,10 @@ things tree $PLAN --fields all
 stdout '"title":"c1"'
 stdout '"children":'
 
-# Reorder: drop a's priority to -1 so it sorts after the priority-0 siblings.
+# Reorder: drop a's priority to -1 so it stays after the priority-0 siblings.
 things update $A --body '{"priority":-1}'
 things tree $PLAN
-stdout '"title":"b".*"title":"c".*"title":"c1".*"title":"a"'
+stdout '"title":"c".*"title":"c1".*"title":"b".*"title":"a"'
 
 # Depth=0 (default, unlimited) → shows everything including grandchildren.
 things tree --depth 0 $PLAN

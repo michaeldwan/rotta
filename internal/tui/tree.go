@@ -283,16 +283,15 @@ func (p TreePanel) padToHeight(content string) string {
 
 func (p *TreePanel) rebuild() {
 	p.rows = p.rows[:0]
-	// Sort siblings (at every level) by subtree-max-actionability so active
-	// work floats up with its group intact, then flatten the visible rows. The
-	// find-visibility map is built only when a query is active; with no query
-	// every node is visible and appendNode short-circuits the lookup.
+	// Flatten the canonical forest order. The find-visibility map is built only
+	// when a query is active; with no query every node is visible and appendNode
+	// short-circuits the lookup.
 	var visible map[*view.ForestNode]bool
 	if p.query != "" {
 		visible = p.computeVisibleMap(p.forest)
 	}
-	// Siblings (and roots) arrive in view.Forest's canonical subtree-max order;
-	// the TUI renders that order rather than re-sorting.
+	// Siblings and roots arrive in view.Forest's canonical order; the TUI
+	// renders that order rather than re-sorting.
 	for _, n := range p.forest {
 		// The default done/canceled filter hides any terminal node (and its whole
 		// subtree) unless showAll is on or a find query is active — applied at
@@ -379,8 +378,8 @@ func (p *TreePanel) appendNode(n *view.ForestNode, depth int, hidden bool, visib
 	}
 
 	// Children appear only when the node itself is shown and expanded. Their
-	// order is view.Forest's canonical subtree-max sort, already applied — the
-	// TUI renders n.Children as-is rather than re-sorting.
+	// canonical order is already applied by view.Forest, so the TUI renders
+	// n.Children as-is rather than re-sorting.
 	childDepth := depth + 1
 	emitChildren := visible && expanded
 	for _, c := range n.Children {

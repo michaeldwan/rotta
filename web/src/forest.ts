@@ -2,13 +2,12 @@ import type { Forest, TreeNode, Thing } from "./types.gen";
 
 // Forest flattening and filtering — the web port of internal/tui/tree.go.
 // Sibling order is the server's job: /api/forest returns nodes in view.Forest's
-// canonical subtree-max-actionability order, and this renders that order as
-// received (the TUI does the same). The TUI is the parity bar for the rest: same
-// default done/canceled filter (per-node, hiding terminal subtrees at any depth),
-// same N/M-done rollup. Search is the one
-// deliberate divergence — the q lens is a server full-text substring search (the
-// searchIds set, via /api/search over title/body, goals' outcome/verification, and comments),
-// not the TUI's client-side fuzzy title find.
+// canonical order, and this renders that order as received (the TUI does the
+// same). The TUI is the parity bar for the rest: same default done/canceled
+// filter (per-node, hiding terminal subtrees at any depth), same N/M-done rollup.
+// Search is the one deliberate divergence — the q lens combines server substring
+// matches over title/body/goals/comments with client-side id-prefix matches,
+// rather than the TUI's fuzzy title find.
 
 // Terminal statuses the default filter hides (db.TerminalStatuses()).
 const TERMINAL = new Set(["done", "canceled"]);
@@ -47,10 +46,10 @@ export interface FlattenOptions {
   collapsed: Set<string>;
   // showAll turns off the default done/canceled filter (TUI's `a` toggle).
   showAll: boolean;
-  // searchIds is the full-text search result set (the URL's ?q=, served by
-  // /api/search over title/body, goals' outcome/verification, and comments): a row matches when
-  // its id is in the set. null is no search constraint (q empty); an empty set
-  // matches nothing (a search with no hits, or one still in flight).
+  // searchIds is the combined server-text and client id-prefix result set for
+  // the URL's ?q=: a row matches when its id is in the set. null means no active
+  // search constraint (q empty, or a failed text search with no id hit); an empty
+  // set matches nothing (no hits, or a text search still in flight with no id hit).
   searchIds: ReadonlySet<string> | null;
   // status / subtype are the facet lenses (the URL's ?status= / ?subtype=): a row
   // matches when its frontier / its subtype is in the set. An
