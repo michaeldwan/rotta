@@ -196,47 +196,49 @@ A stamp is a reviewer's immutable, append-only verdict on one goal, recorded by
 nesting a `stamp` object inside that goal's entry in an `update`/`apply`
 payload: `{"goals":[{"id":"<goal-id>","stamp":{"verdict":"...","description":"..."}}]}`.
 There is no standalone stamp command — stamping folds into the same goals merge
-`ReconcileGoals` performs, so a stamp can land in the same call as the edit it
-blesses: any field edit on that goal entry applies first (recomputing
+`ReconcileGoals` performs, so a forward stamp can land in the same call as the
+edit it blesses: any field edit on that goal entry applies first (recomputing
 `content_digest`), then the stamp inserts and binds to the digest just written.
-`verdict` is one of `approved`, `achieved` (forward-moving) or `rejected`, `unmet`
-(drop-back — `rejected` returns an approved goal to `declared`, `unmet` returns an
-achieved goal to `approved`). `declared` is not a stamp verdict — it is the
-derived state of a goal that has never been stamped (`goals_current.state` with no
-live stamp); the verdict enum (`CreateStamp` in `internal/db/stamp.go`) rejects
-it. `bound_digest` is the goal's `content_digest` at insert, set by `CreateStamp`
-(never by the caller). It is a plain authored column, not trigger-filled:
-because nothing recomputes it after the row lands, a later edit can't silently
-re-bind a stamp to the current goal text. The corruption the earlier
-`stamp_bind_version` trigger caused -- un-staling an approval after the goal
-changed -- is now unrepresentable.
-Stamps are kept for the review trail, not concurrency control (this is a local
-single-user tool).
+`verdict` is one of `approved`, `achieved` (forward-moving), `rejected` (removes
+approval), or `unmet` (records a failed verification without granting approval).
+`declared` is not a stamp verdict -- it is the derived state of a goal that has
+never been stamped (`goals_current.state` with no live stamp), and the verdict
+enum (`CreateStamp` in `internal/db/stamp.go`) rejects it. `bound_digest` is the
+goal's `content_digest` at insert, set by `CreateStamp` rather than the caller.
+For forward stamps, `goals_current` compares that binding with the current goal
+text. It ignores an `unmet` stamp's binding and derives approval from the latest
+non-`unmet` stamp, so a failed check can't re-bind edited text that nobody
+approved. Because `bound_digest` is a plain authored column that nothing
+recomputes after insert, the corruption caused by the earlier
+`stamp_bind_version` trigger -- un-staling an approval after the goal changed --
+is now unrepresentable. Stamps are kept for the review trail, not concurrency
+control (this is a local single-user tool).
 
-`CreateStamp` refuses `approved`, `achieved`, or `unmet` when the goal's
-`outcome` or `verification` is blank or whitespace-only. `approved`/`achieved`
-bless the goal forward, so a one-sided goal can't be blessed. `unmet` is gated
-too even though its meaning is backward (dropping an achieved goal to
-approved): a stamp binds the goal's text as it stands, so `goals_current` reads
-a just-written `unmet` stamp at state `approved`, and stamping `unmet` on a
-one-sided goal would land it at the same state the guard refuses for `approved`
-itself. `rejected` stays
-exempt — it drops the goal to `declared`, so it must still work on a
-one-sided goal: that is how a reviewer sends it back for repair.
+`CreateStamp` refuses `approved` or `achieved` when the goal's `outcome` or
+`verification` is blank or whitespace-only. Those verdicts bless the goal
+forward, so a one-sided goal can't receive either one. `rejected` and `unmet`
+stay exempt because neither grants approval -- review and verification results
+can still land while a one-sided goal is being repaired. An `unmet` stamp also
+reopens its owning plan from `done` to `open`. The status change and stamp land
+atomically, preserve the full stamp history, and leave `canceled` plans alone --
+cancellation never claimed that the goals were achieved.
 
 `goals_current` is a view (defined in `internal/db/views/goals_current.sql`) that is the
 shared read path (CLI, TUI, web) for a goal plus its derived review state: every
 live goal LEFT JOINed to its latest live stamp (ties broken by `created_at`, then
 `write_order`, then `id`), so a goal with no stamp still appears at `state =
-'declared'`. `state` maps the latest verdict to the gate it lands the goal at
-(`achieved`→achieved, `approved`/`unmet`→approved,
-`declared`/`rejected`/no stamp→declared) and folds an edit's voiding effect into
-that answer, so `state` alone is what the goal reads right now: a goal whose
-`content_digest` no longer equals its stamp's `bound_digest` drops to `declared`,
-because the approved target moved and the approval is void. No staleness flag
-sits beside `state`. The known cost: an edited goal and a never-stamped goal both
-read `declared`, so the two aren't distinguishable from `state`. Content
-staleness stays derived at read time, never authored.
+'declared'`. `achieved` and `approved` map directly to their corresponding
+states; `rejected` and no stamp map to `declared`. When the latest verdict is
+`unmet`, the surfaced verdict and description come from that failed check, but
+approved-ness comes from the latest non-`unmet` stamp: a fresh `approved` or
+`achieved` stamp yields `approved`, while a rejection, stale forward stamp, or
+no prior stamp yields `declared`. The view folds an edit's voiding effect into
+that answer, so `state` alone is what the goal reads right now. When the goal's
+`content_digest` differs from the `bound_digest` on the stamp that granted
+approval, the approved target moved and the goal drops to `declared`. No
+staleness flag sits beside `state`. The known cost: an edited goal and a
+never-stamped goal both read `declared`, so `state` can't distinguish them.
+Content staleness stays derived at read time, never authored.
 
 Migration 048 dropped the other half. Until then an achieved stamp also bound the
 plan's committed `child_of` subtree through a materialized version counter

@@ -30,8 +30,10 @@ thing's `update` payload:
     things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"achieved","description":"<what you checked and saw>"}}]}'
     things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"unmet","description":"<what is missing>"}}]}'
 
-Every goal gets its own stamp — a sibling passing says nothing about this one. Write
-the description in plain terms a human can skim: what you checked and what you saw. It
+Every goal gets its own stamp — a sibling passing says nothing about this one. An `unmet`
+stamp on a plan already closed `done` reopens it to `open`; the prior stamps remain as
+history. Write the description in plain terms a human can skim: what you checked and what
+you saw. It
 gets read cold by the next person, so make it land in one pass.
 
 You grade the outcome, not the route. The plan was free to reroute on the way here; an
@@ -51,7 +53,7 @@ the tooling to walk it does not exist — file the missing capability as work an
 an unverifiable goal is a gap in the system, surfaced rather than smoothed over. Either way,
 say in your report what you could not check.
 
-WHAT HAPPENS AFTER IS NOT YOURS. Stamping the last goal is the end of this job. Verifying
-never transitions a thing's status — not the plan you walked, not anything under it. Hand
-back the stamps and your report; whoever drove you here decides whether the plan closes
-(`things prime executing`, if that is the run you are in).
+WHAT HAPPENS AFTER IS NOT YOURS. Stamping the last goal is the end of this job. Verification
+doesn't close work. An `unmet` stamp can reopen the plan you walked, but whoever drove you
+here decides what closes after the failed check is fixed (`things prime executing`, if that
+is the run you are in).

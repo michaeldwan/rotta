@@ -26,10 +26,11 @@ const MigratedGoalNote = "[MIGRATED — replace with value-framed goals before a
 //
 // The fields from Verdict down are derived, not stored on the goal row: GetGoals
 // reads them from the goals_current view, which joins each live goal to its
-// latest live stamp. State is the whole answer — the gate the goal sits at right
-// now (declared/approved/achieved), the latest verdict with the voiding effect
-// of a text edit folded in: a goal edited past what its stamp bound reads
-// declared. State alone can't tell that goal from one nobody ever stamped —
+// stamp history. State is the whole answer — the gate the goal sits at right now
+// (declared/approved/achieved), with text edits and unmet checks folded in: a
+// goal edited past the stamp that approved it reads declared, and unmet reports
+// a failed check without granting approval. State alone can't tell that goal
+// from one nobody ever stamped —
 // both read declared — but the rest of the derived fields can: an edited goal
 // still carries its old Verdict and stamp provenance, and a never-stamped goal
 // has neither.
@@ -47,7 +48,7 @@ type Goal struct {
 	UpdatedAt      string `json:"updated_at,omitempty"`
 	UpdatedBy      string `json:"updated_by,omitempty"`
 
-	// Derived from the latest live stamp via goals_current.
+	// Derived from stamp history via goals_current.
 	Verdict      string `json:"verdict,omitempty"`
 	State        string `json:"state"`
 	Description  string `json:"description,omitempty"`
@@ -700,8 +701,8 @@ func orderGoalDeclarations(decls []GoalDeclaration) []GoalDeclaration {
 
 // GetGoals returns the live goals homed on thingID with their derived review
 // state, ordered by position. It reads goals_current (the goal joined to its
-// latest live stamp), the shared read path for CLI/TUI/web — so every reader
-// sees the same derived State/staleness fields, not a bare goal row.
+// stamp history), the shared read path for CLI/TUI/web — so every reader sees
+// the same derived State fields, not a bare goal row.
 func GetGoals(conn *sqlite.Conn, thingID string) ([]Goal, error) {
 	var goals []Goal
 	err := Query(conn,

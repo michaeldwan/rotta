@@ -940,8 +940,26 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 	// achieved in this same update counts. No migration retrofits existing
 	// goalless-done rows — this only gates the transition, so a goalless thing
 	// that is already done can still be re-asserted done (e.g. to carry
-	// narration) without tripping the gate.
-	if p.Status != nil && resultStatus == StatusDone && before.Status != StatusDone && resultType == TypePlan {
+	// narration) without tripping the gate. Goal reconciliation can reopen a done
+	// plan when it records an unmet check, so read the in-transaction status before
+	// treating a same-payload status=done as a harmless re-assertion.
+	transitioningToDone := before.Status != StatusDone
+	if !transitioningToDone && p.Goals != nil {
+		// Goal reconciliation may have reopened the done plan after an unmet stamp.
+		var storedStatus Status
+		if err := QueryRow(conn,
+			"SELECT status FROM things_live WHERE id = ?",
+			func(stmt *sqlite.Stmt) error {
+				storedStatus = Status(stmt.ColumnText(0))
+				return nil
+			},
+			thingID,
+		); err != nil {
+			return Thing{}, outcome, fmt.Errorf("read status after goal update: %w", err)
+		}
+		transitioningToDone = storedStatus != StatusDone
+	}
+	if p.Status != nil && resultStatus == StatusDone && transitioningToDone && resultType == TypePlan {
 		goals, err := GetGoals(conn, thingID)
 		if err != nil {
 			return Thing{}, outcome, err

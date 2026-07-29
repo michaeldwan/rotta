@@ -82,7 +82,9 @@ determines it.
   A goal's `state` is the whole answer — there is no staleness flag beside it.
   Editing the goal text voids the stamp and reads `declared` again: the target
   moved, so it needs approving again. Otherwise only a later stamp moves a
-  goal, so an `achieved` one stays achieved while work lands around it.
+  goal, so an `achieved` one stays achieved while work lands around it. An
+  `unmet` stamp captures a failed check without erasing stamp history; if the
+  goal's plan was already `done`, that write reopens the plan to `open`.
   Re-checking is the runner's call, not the store's — see `things prime
   executing`.
 

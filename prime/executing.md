@@ -369,7 +369,11 @@ children don't prove the plan met its outcome — the decomposition can drift un
 committed child is done and the plan still misses what it was for. Walk them against what
 actually shipped, per `things prime goal-verification`, on the same budget call step 3 makes —
 in-context by default, spawned (**standard** tier) when the checks would flood your window.
-Report per-goal, and stamp each `achieved` or `unmet` exactly as step 3 does.
+Report per-goal, and stamp each `achieved` or `unmet` exactly as step 3 does. An
+`unmet` stamp on a plan that already closed `done` reopens that plan to `open`;
+its stamp history remains intact. A direct parent is then blocked by its
+open child. Deeper parents expose the reopened plan as an `open_descendant`, and
+their done gate refuses to close over it.
 
 **Bound the loop the way step 3 bounds accept↔implement.** A fix from the challenge pass or
 an unmet goal moves the diff and sends it back through these gates. Cap that at 2 gate↔fix

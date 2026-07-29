@@ -12,9 +12,9 @@ import (
 
 // insertStamp appends a stamp on goalID via a raw INSERT — the stamp verb is a
 // later leaf, so tests exercise the table directly, the same way goal_test
-// tombstones via raw Exec. bound_digest is bound to the goal's current
-// content_digest, exactly as CreateStamp does, so a stamp inserted here blesses
-// the goal text as it stands now.
+// tombstones via raw Exec. It always binds the goal's current content_digest.
+// That matches CreateStamp for forward stamps and lets tests prove that the view
+// doesn't treat a current-digest unmet stamp as approval.
 func insertStamp(t *testing.T, conn *sqlite.Conn, goalID, verdict, description, actor string, createdAt int64) string {
 	t.Helper()
 	stampID := id.New()
@@ -111,9 +111,8 @@ func TestGoalStateFoldsContentStaleness(t *testing.T) {
 			"the goal text moved, so there is no approval left to fall back to")
 	})
 
-	// The content check sits above the whole verdict map, not just above
-	// achieved: an unmet stamp reads approved while it still covers the goal,
-	// and the same edit voids it.
+	// An unmet stamp keeps the prior approval while it still covers the goal,
+	// and the same edit voids that approval.
 	t.Run("edited text voids an unmet stamp too", func(t *testing.T) {
 		_, conn := connForTest(t)
 		th := mkApprovedGoals(t, conn, "value delivered")
@@ -161,8 +160,9 @@ func TestGoalContentDigestStalenessSemantics(t *testing.T) {
 }
 
 // A reject/unmet stamp carries a free-text description and drops the derived
-// state back a gate: rejected -> declared, unmet -> approved. The latest live
-// stamp wins.
+// state back a gate: rejected -> declared, unmet -> the state of the latest
+// non-unmet stamp, capped at approved. The latest live stamp supplies the
+// surfaced verdict and description.
 func TestStampVerdictDerivesStateAndDescription(t *testing.T) {
 	_, conn := connForTest(t)
 	thing := mkGoalless(t, conn, "goal owner")
@@ -187,6 +187,177 @@ func TestStampVerdictDerivesStateAndDescription(t *testing.T) {
 	require.Len(t, rejected, 1)
 	assert.Equal(t, "declared", rejected[0].State, "rejected drops the state to declared")
 	assert.Equal(t, "not the right outcome framing", rejected[0].Description)
+}
+
+func TestUnmetDoesNotGrantApproval(t *testing.T) {
+	t.Run("never approved stays declared", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing := mkGoalless(t, conn, "goal owner")
+		goal, err := CreateGoal(conn, thing.ID, CreateGoalParams{Outcome: "o", Verification: "v"})
+		require.NoError(t, err)
+
+		// Insert a current-digest unmet directly so this pins the state derivation
+		// independently from CreateStamp's binding behavior.
+		insertStamp(t, conn, goal.ID, "unmet", "failed", "verifier", 1000)
+
+		got := goalByID(t, conn, thing.ID, goal.ID)
+		assert.Equal(t, "unmet", got.Verdict)
+		assert.Equal(t, "declared", got.State)
+		refreshed, err := GetThing(conn, thing.ID)
+		require.NoError(t, err)
+		assert.Equal(t, FrontierBlocked, refreshed.Frontier,
+			"an unmet stamp alone can't make a plan ready")
+	})
+
+	t.Run("edited approval stays stale", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing := mkApprovedGoals(t, conn, "o")
+		goalID := thing.Goals[0].ID
+
+		_, _, err := UpdateThing(conn, thing.ID, UpdateParams{
+			Goals: &[]GoalDeclaration{{
+				ID:      new(goalID),
+				Outcome: "edited",
+				Stamp:   &StampInput{Verdict: string(VerdictUnmet), Description: "failed"},
+			}},
+		})
+		require.NoError(t, err)
+
+		assert.Equal(t, "declared", goalByID(t, conn, thing.ID, goalID).State)
+
+		_, err = CreateStamp(conn, goalID, CreateStampParams{Verdict: VerdictUnmet, Description: "still failed"})
+		require.NoError(t, err)
+		assert.Equal(t, "declared", goalByID(t, conn, thing.ID, goalID).State)
+	})
+
+	t.Run("valid approval survives repeated unmet", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "goal owner"))
+		goalID := thing.Goals[0].ID
+
+		_, err := CreateStamp(conn, goalID, CreateStampParams{Verdict: VerdictUnmet, Description: "failed"})
+		require.NoError(t, err)
+		_, err = CreateStamp(conn, goalID, CreateStampParams{Verdict: VerdictUnmet, Description: "still failed"})
+		require.NoError(t, err)
+
+		got := goalByID(t, conn, thing.ID, goalID)
+		assert.Equal(t, string(VerdictUnmet), got.Verdict)
+		assert.Equal(t, "approved", got.State,
+			"retries skip every unmet stamp and preserve the latest valid approval")
+	})
+
+	t.Run("edited achievement stays stale", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "goal owner"))
+		goalID := thing.Goals[0].ID
+
+		_, _, err := UpdateThing(conn, thing.ID, UpdateParams{
+			Goals: &[]GoalDeclaration{{ID: new(goalID), Outcome: "edited"}},
+		})
+		require.NoError(t, err)
+		_, err = CreateStamp(conn, goalID, CreateStampParams{Verdict: VerdictUnmet, Description: "failed"})
+		require.NoError(t, err)
+
+		got := goalByID(t, conn, thing.ID, goalID)
+		assert.Equal(t, string(VerdictUnmet), got.Verdict)
+		assert.Equal(t, "declared", got.State,
+			"unmet can't restore approval after the achieved target text changes")
+	})
+
+	t.Run("rejection remains declared", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing := mkApprovedGoals(t, conn, "o")
+		goalID := thing.Goals[0].ID
+		_, err := CreateStamp(conn, goalID, CreateStampParams{Verdict: VerdictRejected})
+		require.NoError(t, err)
+		_, err = CreateStamp(conn, goalID, CreateStampParams{Verdict: VerdictUnmet})
+		require.NoError(t, err)
+		require.NoError(t, Exec(conn, "UPDATE stamps SET created_at = ? WHERE goal_id = ?", int64(1000), goalID))
+
+		got := goalByID(t, conn, thing.ID, goalID)
+		assert.Equal(t, "unmet", got.Verdict, "write order picks unmet as the latest stamp when timestamps tie")
+		assert.Equal(t, "declared", got.State,
+			"write order picks rejection as the non-unmet fallback instead of an older approval")
+	})
+}
+
+func TestUnmetReopensDonePlan(t *testing.T) {
+	_, conn := connForTest(t)
+	target := mkReady(t, conn, "target")
+	nested := mkReady(t, conn, "nested plan")
+	_, err := CreateEdge(conn, nested.ID, target.ID, CreateEdgeParams{Type: EdgeTypeChildOf})
+	require.NoError(t, err)
+
+	nested = stampFirstGoalAchieved(t, conn, nested)
+	_, _, err = UpdateThing(conn, nested.ID, UpdateParams{Status: doneP(), Message: "verified and landed"})
+	require.NoError(t, err)
+	target = stampFirstGoalAchieved(t, conn, target)
+	require.Equal(t, FrontierReviewable, target.Frontier, "precondition: the done nested plan satisfies its parent")
+
+	goalID := nested.Goals[0].ID
+	_, _, err = UpdateThing(conn, nested.ID, UpdateParams{Goals: &[]GoalDeclaration{{
+		ID:    new(goalID),
+		Stamp: &StampInput{Verdict: string(VerdictUnmet), Description: "the final check failed"},
+	}}})
+	require.NoError(t, err)
+
+	reopened, err := GetThing(conn, nested.ID)
+	require.NoError(t, err)
+	assert.Equal(t, StatusOpen, reopened.Status)
+	assert.Equal(t, FrontierReady, reopened.Frontier, "the prior approval leaves the failed goal ready to fix")
+	require.Len(t, reopened.Goals, 1)
+	assert.Equal(t, string(VerdictUnmet), reopened.Goals[0].Verdict)
+	assert.Equal(t, string(VerdictApproved), reopened.Goals[0].State)
+	assert.Equal(t, int64(3), scanInt(t, conn,
+		"SELECT COUNT(*) FROM stamps WHERE goal_id = ? AND deleted_at IS NULL", goalID),
+		"reopening preserves the approved, achieved, and unmet history")
+
+	gotTarget, err := GetThing(conn, target.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FrontierBlocked, gotTarget.Frontier)
+	assert.Equal(t, []FrontierReason{{Type: FrontierReasonOpenChild, ThingID: nested.ID}}, gotTarget.FrontierReasons,
+		"the existing child derivation names the reopened plan")
+}
+
+func TestUnmetCannotBeReclosedInSameUpdate(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := stampFirstGoalAchieved(t, conn, mkReady(t, conn, "done plan"))
+	_, _, err := UpdateThing(conn, plan.ID, UpdateParams{Status: doneP(), Message: "landed"})
+	require.NoError(t, err)
+
+	goalID := plan.Goals[0].ID
+	_, _, err = UpdateThing(conn, plan.ID, UpdateParams{
+		Status:  doneP(),
+		Message: "still done",
+		Goals: &[]GoalDeclaration{{
+			ID:    new(goalID),
+			Stamp: &StampInput{Verdict: string(VerdictUnmet)},
+		}},
+	})
+	var unachieved *UnachievedGoalsError
+	require.ErrorAs(t, err, &unachieved,
+		"status=done can't override the reopen in the same atomic update")
+
+	got, err := GetThing(conn, plan.ID)
+	require.NoError(t, err)
+	assert.Equal(t, StatusDone, got.Status, "the rejected update rolls back as a whole")
+	assert.Equal(t, string(VerdictAchieved), got.Goals[0].State)
+	assert.Equal(t, int64(2), scanInt(t, conn,
+		"SELECT COUNT(*) FROM stamps WHERE goal_id = ? AND deleted_at IS NULL", goalID))
+}
+
+func TestUnmetDoesNotReopenCanceledPlan(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := mkReady(t, conn, "canceled plan")
+	_, _, err := UpdateThing(conn, plan.ID, UpdateParams{Status: canceledP(), Message: "not pursuing it"})
+	require.NoError(t, err)
+
+	_, err = CreateStamp(conn, plan.Goals[0].ID, CreateStampParams{Verdict: VerdictUnmet})
+	require.NoError(t, err)
+
+	got, err := GetThing(conn, plan.ID)
+	require.NoError(t, err)
+	assert.Equal(t, StatusCanceled, got.Status, "cancellation doesn't claim that verification passed")
 }
 
 // Sequential update operations inside apply share one transaction. They can also
@@ -260,14 +431,9 @@ func TestCreateStampRejectsBadVerdictAndDeadGoal(t *testing.T) {
 	require.ErrorAs(t, err, &nfe, "a tombstoned goal reads the same as a nonexistent one")
 }
 
-// A blank-half-gated verdict (approved/achieved/unmet) cannot land on a goal
-// that says only half of it, or nothing: CreateStamp must refuse when outcome
-// and/or verification is blank or whitespace-only, and name which half is
-// missing. unmet is gated alongside approved/achieved even though its meaning
-// is backward, because goals_current maps unmet to state approved
-// unconditionally — a blank-half unmet would leak the approved state the
-// guard refuses. rejected is the one true exemption: it drops the goal to
-// declared, so it must still succeed on a one-sided goal.
+// A forward verdict (approved/achieved) cannot land on a goal that says only
+// half of it, or nothing: CreateStamp must refuse and name which half is
+// missing. rejected and unmet are exempt because neither grants approval.
 func TestCreateStampRejectsBlankHalfOnForwardVerdict(t *testing.T) {
 	_, conn := connForTest(t)
 	thing := mkGoalless(t, conn, "goal owner")
@@ -290,18 +456,17 @@ func TestCreateStampRejectsBlankHalfOnForwardVerdict(t *testing.T) {
 			goal, err := CreateGoal(conn, thing.ID, CreateGoalParams{Outcome: tc.outcome, Verification: tc.verification})
 			require.NoError(t, err)
 
-			for _, verdict := range []Verdict{VerdictApproved, VerdictAchieved, VerdictUnmet} {
+			for _, verdict := range []Verdict{VerdictApproved, VerdictAchieved} {
 				_, err := CreateStamp(conn, goal.ID, CreateStampParams{Verdict: verdict})
 				var ve *ValidationError
 				require.ErrorAsf(t, err, &ve, "%s stamp on a %s goal must be rejected", verdict, tc.name)
 				assert.Contains(t, ve.Message, tc.wantSubstr)
 			}
 
-			// rejected is the one backward verdict exempt from the guard — it
-			// drops the goal to declared, so it must still succeed on the same
-			// one-sided/blank goal.
-			_, err = CreateStamp(conn, goal.ID, CreateStampParams{Verdict: VerdictRejected})
-			assert.NoError(t, err, "rejected must still land on a one-sided goal")
+			for _, verdict := range []Verdict{VerdictRejected, VerdictUnmet} {
+				_, err = CreateStamp(conn, goal.ID, CreateStampParams{Verdict: verdict})
+				assert.NoErrorf(t, err, "%s must still land on a one-sided goal", verdict)
+			}
 		})
 	}
 }

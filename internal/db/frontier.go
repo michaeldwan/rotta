@@ -47,9 +47,9 @@ const (
 	// direct child or the first committed row reached through a note-only
 	// path that nobody has scoped yet.
 	FrontierReasonUnplannedChild FrontierReasonType = "unplanned_child"
-	// FrontierReasonGoalUnapproved names a goal that is not yet approved — its
-	// latest stamp is missing or rejected, or the goal's text was edited past
-	// what that stamp bound, which voids it.
+	// FrontierReasonGoalUnapproved names a goal that is not yet approved — it
+	// has no valid approval, was rejected, failed verification without a valid
+	// prior approval, or was edited past the text its approval bound.
 	FrontierReasonGoalUnapproved FrontierReasonType = "goal_unapproved"
 	// FrontierReasonNoGoals marks a plan with no live goals — the legal
 	// mid-shaping state, decomposed but not yet given a target (migration 040).
