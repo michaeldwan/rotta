@@ -98,12 +98,17 @@ export interface ApiError {
  * lifecycle list; frontiers is the derived-value vocabulary a status filter would
  * match on, served as its own key so a filter control and its matcher can share
  * one writer (the dashboard has no status facet today, so nothing reads it);
- * scopes is the project list the scope selector offers. */
+ * scopes is the project list the scope selector offers; store is the database
+ * behind this server and whether it is the live one. */
 export interface Meta {
   statuses: string[];
   frontiers: string[];
   terminal: string[];
   scopes: string[];
+  store: {
+    path: string;
+    live: boolean;
+  };
 }
 
 /** POST /api/things/{id}/status body. from is the observed status the

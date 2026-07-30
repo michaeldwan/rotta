@@ -544,6 +544,34 @@ func TestMetaServesScopeValues(t *testing.T) {
 	assert.Equal(t, []string{"project:alpha", "project:beta"}, body.Scopes)
 }
 
+// TestMetaServesTheStoreBehindTheServer pins the block a client reads to decide
+// whether the page it is drawing can make real writes.
+//
+// Only the non-release side is asserted, because a single test binary compiles
+// with one tag set and `go test` is untagged — the same bound
+// devhelpers.TestIsReleaseDefaultsFalse documents. That is the side worth pinning
+// anyway: it is the fail-safe one, and a binary that cannot reach the live store
+// must never describe itself as being on it.
+func TestMetaServesTheStoreBehindTheServer(t *testing.T) {
+	srv, database := newTestServer(t)
+
+	rec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/meta", nil))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body struct {
+		Store struct {
+			Path string `json:"path"`
+			Live bool   `json:"live"`
+		} `json:"store"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	// The path names the database actually open, so a client can tell two
+	// identical-looking pages apart by more than a colour.
+	assert.Equal(t, database.Path(), body.Store.Path)
+	assert.False(t, body.Store.Live)
+}
+
 func TestForestScopeFilter(t *testing.T) {
 	srv, database := newTestServer(t)
 	createScoped(t, database, "alpha thing", "project:alpha")

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/devhelpers"
 	"github.com/michaeldwan/things/internal/jsonutil"
 	"github.com/michaeldwan/things/internal/schema"
 	"github.com/michaeldwan/things/internal/thingserr"
@@ -329,6 +330,15 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 // subset whose write requires a
 // message (db.TerminalStatuses), and scopes is the set of project values the
 // scope selector offers (db.DistinctScopes).
+//
+// store names the database behind this server and says whether it is the live
+// one, so a client can show which store it is reading and whether the writes it
+// offers are real. `live` is the binary's release tag rather than a comparison of
+// paths: a non-release build resolves only THINGS_ISOLATED_DIR (internal/storage
+// Resolve) and so can never be on the live store. Its one inaccuracy — a release
+// binary aimed at a scratch THINGS_DIR reads as live — over-reports rather than
+// under-reports, which is the direction a signal about irreversible writes should
+// fail in.
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.database.Conn(r.Context())
 	if err != nil {
@@ -348,6 +358,10 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 		"frontiers": db.Frontiers(),
 		"terminal":  db.TerminalStatuses(),
 		"scopes":    scopes,
+		"store": map[string]any{
+			"path": s.database.Path(),
+			"live": devhelpers.IsRelease,
+		},
 	})
 }
 
