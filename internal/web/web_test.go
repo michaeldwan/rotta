@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -491,12 +493,36 @@ func TestMetaServesStatusVocabularyFromEnums(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	// The control's options, filter vocabulary, and terminal set come straight from
 	// the db enums — not a curated subset — so the UI can never drift from the
-	// validators. frontiers is the derived-value set the status filter matches on
-	// (forest.ts statusInSet compares against effective()), served as its own key
-	// so the chips and the matcher share one writer.
+	// validators. frontiers is the derived-value set a status filter would match on,
+	// served as its own key so a filter control and its matcher can share one writer.
 	assert.Equal(t, db.ValidStatuses(), body.Statuses)
 	assert.Equal(t, db.Frontiers(), body.Frontiers)
 	assert.Equal(t, db.TerminalStatuses(), body.Terminal)
+}
+
+// The dashboard cannot read the terminal set at runtime and be done with it: it needs a
+// glyph per terminal status to render one, so a new status means a client edit either
+// way. What it can do is fail loudly instead of quietly. web/src/state.ts keys its glyph
+// table by the terminal statuses, and everything downstream — whether a thing is drawn
+// as closed, whether the list drops it, whether the progress strip counts it as
+// finished — reads that table. A status added in Go and not there would leave the
+// dashboard rendering it as live work with nothing failing, so pin the two together.
+func TestClientTerminalGlyphTableMatchesEnum(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "state.ts"))
+	require.NoError(t, err, "web/src/state.ts must be readable; update this path if the file moves")
+
+	// Match the object literal, then its keys. Deliberately text rather than a TS
+	// parser: the table is one line of literal keys by design, and a regex that stops
+	// matching is a loud failure, not a silent pass.
+	literal := regexp.MustCompile(`TERMINAL_GLYPH = \{([^}]*)\}`).FindSubmatch(source)
+	require.NotNil(t, literal, "could not find the TERMINAL_GLYPH object literal in web/src/state.ts")
+	var keys []string
+	for _, m := range regexp.MustCompile(`(\w+):`).FindAllStringSubmatch(string(literal[1]), -1) {
+		keys = append(keys, m[1])
+	}
+
+	assert.ElementsMatch(t, db.TerminalStatuses(), keys,
+		"web/src/state.ts TERMINAL_GLYPH must have an entry per terminal status — add the new status and its glyph there")
 }
 
 func TestMetaServesScopeValues(t *testing.T) {

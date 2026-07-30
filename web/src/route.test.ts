@@ -32,17 +32,11 @@ describe("lensQuery", () => {
   });
 
   it("serializes each active lens, dropping the empties", () => {
-    expect(lensQuery({ query: "foo", showAll: true, status: ["open", "ready"], subtype: ["plan"], tags: [] })).toBe(
-      "?q=foo&all=1&status=open%2Cready&subtype=plan",
-    );
+    expect(lensQuery({ subtype: ["plan", "issue"], tags: [] })).toBe("?subtype=plan%2Cissue");
   });
 
   it("serializes tags", () => {
     expect(lensQuery({ ...emptyLenses, tags: ["web", "db"] })).toBe("?tag=web%2Cdb");
-  });
-
-  it("omits the done/canceled toggle when off", () => {
-    expect(lensQuery({ ...emptyLenses, query: "x" })).toBe("?q=x");
   });
 });
 
@@ -52,12 +46,9 @@ describe("parseLenses", () => {
   });
 
   it("decodes the query-param half of the grammar", () => {
-    expect(parseLenses({ q: "foo", all: "1", status: "open,ready", subtype: "plan" })).toEqual({
-      query: "foo",
-      showAll: true,
-      status: ["open", "ready"],
-      subtype: ["plan"],
-      tags: [],
+    expect(parseLenses({ subtype: "plan,issue", tag: "web" })).toEqual({
+      subtype: ["plan", "issue"],
+      tags: ["web"],
     });
   });
 
@@ -65,15 +56,15 @@ describe("parseLenses", () => {
     expect(parseLenses({ tag: "web,db" }).tags).toEqual(["web", "db"]);
   });
 
-  it("reads the done/canceled toggle as a presence flag", () => {
-    // Only the sentinel turns it on; any other value (or absence) is off.
-    expect(parseLenses({ all: "1" }).showAll).toBe(true);
-    expect(parseLenses({ all: "true" }).showAll).toBe(false);
-    expect(parseLenses({}).showAll).toBe(false);
+  it("ignores the params the grammar dropped", () => {
+    // q, all and status left the URL with the search box, the done/canceled toggle
+    // and the status facet. A stale link carrying them still opens the list — the
+    // params are simply not read.
+    expect(parseLenses({ q: "foo", all: "1", status: "open,ready" })).toEqual(emptyLenses);
   });
 
   it("round-trips with lensQuery", () => {
-    const lenses = { query: "x", showAll: true, status: ["open"], subtype: ["issue"], tags: ["web"] };
+    const lenses = { subtype: ["issue"], tags: ["web"] };
     const params = Object.fromEntries(new URLSearchParams(lensQuery(lenses).slice(1)));
     expect(parseLenses(params)).toEqual(lenses);
   });

@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# The dashboard's iteration loop, behind `mise run web-dev`. Runs the two halves
+# a dev session needs as one foreground command: a vite dev server for web/src
+# (HMR, so an edit lands in the browser with no Go rebuild) in front of a
+# `things web` API server on the isolated dev store. Ctrl-C stops both.
+#
+# Without this, looking at a change cost `mise run web-build` plus a server
+# restart, and the restart silently no-opped: two sessions each spent a debugging
+# round on a server still serving the previous build. That is recorded on things
+# bssyjqpdxe8jh3rb, the task this script comes from.
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+# bin/things-dev defaults to this same port, and web/vite.config.ts proxies /api
+# here. Exporting it keeps all three agreeing when the caller overrides it.
+port="${THINGS_WEB_PORT:-7718}"
+export THINGS_WEB_PORT="$port"
+# Vite's own default. Pinned here (and with --strictPort below) so a second
+# session fails on the busy port instead of drifting to 5174 and leaving two
+# dashboards up, one of them pointed at an API server this run is about to stop.
+ui_port=5173
+
+# Who is listening on a port. Needed because the pid you start is not the pid
+# that serves: bin/things-dev execs `go run`, which runs the binary it compiled as
+# a child. That child's command line is the compiled binary's path (a temp build
+# dir on a rebuild, the build cache on a rerun) and never contains `things-dev`,
+# so `pkill -f things-dev` matches nothing and killing the `go run` pid leaves the
+# child serving.
+listener() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -n 1 || true; }
+
+answers() { curl -sf -m 1 -o /dev/null "http://127.0.0.1:$port/api/version"; }
+
+# ppid_of prints $1's parent pid, trimmed, or "" once the process is gone.
+ppid_of() { ps -o ppid= -p "$1" 2>/dev/null | tr -d ' '; }
+
+# The pid `things web` recorded for the dev store, or "" if there is no lock.
+# This, not "something answers /api/version on the port", is what licenses a
+# kill: /api/version answers identically for any things server, including the
+# release binary on the live store, so with THINGS_WEB_PORT=7717 a probe-based
+# check would stop the server someone is using. The lock is written by writeLock
+# (internal/web/lock.go) as {"pid":N,"port":M}; a rename would make this read
+# empty, and an empty read never kills anything.
+# Hardcoded, deliberately not reading THINGS_ISOLATED_DIR: bin/things-dev exports
+# it unconditionally, so the server this script starts is always on
+# storage/things-dev. Honoring an override here would read one store's lock while
+# stopping (and starting) a server on another.
+store="$root/storage/things-dev"
+dev_server_pid() {
+	grep -o '"pid":[0-9]*' "$store/things.db.web.lock" 2>/dev/null | head -n 1 | cut -d: -f2 || true
+}
+
+# Is this pid really a things server? The lock is only removed on clean shutdown,
+# so after a crash it names a dead pid — and if the OS has since reused that
+# number, the pid alone would aim a kill at an unrelated process and the log line
+# would call it a success. `go run` names its output `things` whether it execs
+# from a temp build dir or the build cache, so the argv is a stable check.
+is_things_server() { ps -o command= -p "$1" 2>/dev/null | grep -q '/things web'; }
+
+# Checked before anything is stopped: if this exits after killing the API server,
+# it has broken the loop it is refusing to duplicate. Vite runs in the foreground
+# and dies with the Ctrl-C that stops this script, so a vite still on the port is
+# either a live loop or the orphan a `kill` of this script leaves behind — say
+# which, since the two want opposite things from the reader.
+ui_pid="$(listener "$ui_port")"
+if [[ -n "$ui_pid" ]]; then
+	if answers; then
+		echo "web-dev: already running — vite on port $ui_port, API on port $port. Use it, or stop it (kill $ui_pid) and rerun." >&2
+	else
+		echo "web-dev: vite holds port $ui_port (pid $ui_pid) with no API server behind it — a leftover from an interrupted run. Stop it: kill $ui_pid" >&2
+	fi
+	exit 1
+fi
+
+# Stop a dev-store server this worktree left running, on whatever port it holds —
+# after a fallback bind that is not even $port. Always stop and restart rather
+# than reuse: a leftover server runs that session's Go code, and quietly serving a
+# stale API is the failure this loop exists to remove.
+#
+# The `-gt 0` is what readLock's `PID <= 0` check is on the Go side: pid 0 names
+# the whole process group, and `kill -0 0` succeeds, so a corrupt lock reading
+# `"pid":0` must never reach a kill.
+stale="$(dev_server_pid)"
+if [[ -n "$stale" ]] && [[ "$stale" -gt 0 ]] && kill -0 "$stale" 2>/dev/null; then
+	if ! is_things_server "$stale"; then
+		echo "web-dev: the dev store's lockfile names pid $stale, which is not a things server — a stale lock whose pid got reused." >&2
+		echo "web-dev: delete $store/things.db.web.lock and rerun." >&2
+		exit 1
+	fi
+	echo "web-dev: stopping this worktree's dev-store server (pid $stale)" >&2
+	kill "$stale" 2>/dev/null || true
+	# 10s, twice the server's own 5s graceful-shutdown budget (internal/web/web.go),
+	# so a shutdown draining a slow request isn't called a failure one beat early.
+	for _ in $(seq 1 100); do
+		kill -0 "$stale" 2>/dev/null || break
+		sleep 0.1
+	done
+	if kill -0 "$stale" 2>/dev/null; then
+		echo "web-dev: pid $stale did not stop — kill it manually and rerun." >&2
+		exit 1
+	fi
+fi
+
+# Anything still on the port belongs to someone else. Starting anyway would make
+# the server fall back to an ephemeral port that vite's proxy doesn't know about.
+held="$(listener "$port")"
+if [[ -n "$held" ]]; then
+	echo "web-dev: port $port is held by pid $held, which is not this worktree's dev-store server." >&2
+	echo "web-dev: stop it yourself, or set THINGS_WEB_PORT to a free port." >&2
+	exit 1
+fi
+
+api_pid=""
+gorun_pid=""
+# Stop the server we started, by its real pid — the whole point of tracking the
+# listener separately from the `go run` wrapper.
+cleanup() {
+	[[ -z "$api_pid" ]] || kill "$api_pid" 2>/dev/null || true
+	[[ -z "$gorun_pid" ]] || kill "$gorun_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+# stdout to /dev/null on purpose: the server opens a browser tab only when its
+# stdout is a terminal, and the tab that should open is vite's, not the API's.
+# Its stderr (the listening line, any error) stays on the terminal.
+echo "web-dev: starting the API server on the dev store (first run compiles Go)" >&2
+"$root/bin/things-dev" web >/dev/null &
+gorun_pid=$!
+
+# 3 minutes: a cold worktree seeds the dev store and compiles the whole binary
+# first. Costs nothing when it fails for another reason — the loop breaks as soon
+# as `go run` is gone.
+#
+# The pid comes from the dev store's own lock, not from whoever holds the port:
+# `answers` is satisfied by any things server on $port, and during a cold
+# worktree's minutes-long compile another worktree's `bin/things-dev web` (same
+# 7718 default) can take the port. Trapping the listener's pid there would make
+# Ctrl-C stop that server instead, while ours — having lost the bind — served an
+# ephemeral port vite's proxy knows nothing about.
+#
+# Order matters: probe first, read the lock only once something answered. The
+# server binds, writes the lock, then serves (internal/web/web.go), so an answer
+# implies the lock on disk is ours. Read the other way round, a crash-leftover
+# lock — naming a dead pid, which the stale block above skips without deleting —
+# pairs with an answer from the server this run just started, and the loop breaks
+# holding the dead pid.
+for _ in $(seq 1 1800); do
+	if answers; then
+		candidate="$(dev_server_pid)"
+		# The lock can name another invocation's server on this same store: two
+		# concurrent cold starts on the same worktree both probe this shared
+		# port, and one's `go run` can still be compiling or handing off while
+		# the other's is already bound and answering. The pid-from-the-lock
+		# comment above explains why the lock is trusted over the port's
+		# listener at all; this is the further check that the lock is naming
+		# OUR run and not the other invocation's — `go run` runs the compiled
+		# binary as its child (bin/things-dev), so a pid this run actually
+		# started has gorun_pid as its parent. Skipping this check would let
+		# this loop adopt the other invocation's real server as its own, and
+		# this script's own cleanup would then kill a server it never started.
+		if [[ -n "$candidate" ]] && [[ "$(ppid_of "$candidate")" == "$gorun_pid" ]]; then
+			api_pid="$candidate"
+			break
+		fi
+	fi
+	api_pid=""
+	# A compile error or a failed bind ends `go run` without ever answering;
+	# don't sit out the whole timeout waiting for a process that is gone.
+	kill -0 "$gorun_pid" 2>/dev/null || break
+	sleep 0.1
+done
+if [[ -z "$api_pid" ]]; then
+	echo "web-dev: the API server never came up on port $port — see its errors above." >&2
+	exit 1
+fi
+
+# The lock says our server is up; this says it is the one vite will proxy to. They
+# disagree when something else won $port while Go was compiling and ours fell back
+# to an ephemeral port.
+port_pid="$(listener "$port")"
+if [[ "$port_pid" != "$api_pid" ]]; then
+	echo "web-dev: port $port is served by pid ${port_pid:-nobody}, not the dev-store server this run started (pid $api_pid)." >&2
+	echo "web-dev: something else took the port during the Go build, so ours fell back to a port vite can't proxy to. Free port $port, or set THINGS_WEB_PORT." >&2
+	exit 1
+fi
+
+echo "web-dev: API on http://127.0.0.1:$port (isolated dev store), pid $api_pid" >&2
+echo "web-dev: starting vite — edit web/src and the browser updates; no rebuild, no restart" >&2
+cd "$root/web"
+# --open so one command lands you in the browser, matching `things web`. Vite
+# runs in the foreground, so Ctrl-C here also fires the trap above. `pnpm exec`
+# rather than `pnpm run dev --`, which forwards the `--` to vite as an argument.
+pnpm exec vite --open --strictPort --port "$ui_port"

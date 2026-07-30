@@ -1,0 +1,232 @@
+.list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Both silhouettes are buttons: a row is the one control in the list, so click,
+ * focus and Enter come from the platform rather than from a keydown handler. */
+.row {
+  appearance: none;
+  width: 100%;
+  border: 1px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row:hover:not(.selected) {
+  background: var(--bg-panel);
+}
+
+/* Focused but not selected — arrow keys move the selection, so this only shows
+ * when focus and selection are apart (tabbing in, or a poll re-render). */
+.row:focus-visible {
+  border-color: var(--border);
+  background: var(--bg-hover);
+  outline: none;
+}
+
+/* The selected row is marked by the composed state's own colour, set inline as
+ * --marker-color, so the rail beside it says the same thing as the marker word. */
+.selected {
+  background: var(--bg-selected);
+  box-shadow: inset 2px 0 0 var(--marker-color, var(--fg-dim));
+}
+
+/* --- plan card (a plan, or anything else that isn't a note) --- */
+
+.card {
+  display: flex;
+  gap: 11px;
+  padding: var(--sp-3);
+  border-radius: 9px;
+}
+
+/* Type is carried by shape, not hue: a square for a plan, a dash for a note. */
+.square {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 2px;
+  background: var(--type-mark);
+}
+
+.cardBody {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.metaLine {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.type {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--type-mark);
+  text-transform: uppercase;
+}
+
+.chip {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-dim);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0 5px;
+}
+
+/* margin-left pushes the marker to the right edge of the meta line. */
+.marker {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--marker-color);
+}
+
+/* The claim dot: blue and pulsing wherever it appears, because one hue means one
+ * thing — an agent holds a claim right now. It shows only when the row's subtree
+ * holds a claim, so the dot's presence is the whole message. */
+.claimDot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--r-pill);
+  background: var(--state-working);
+  box-shadow: 0 0 8px rgb(122 162 255 / 85%);
+}
+
+/* Titles sit one step down from full brightness, so the rows that want something
+ * from you can stand above the rest (.cardTitleAttention). */
+.cardTitle {
+  font-family: var(--font-serif);
+  font-size: 17.5px;
+  font-weight: 500;
+  line-height: 1.26;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.cardTitleAttention {
+  color: var(--fg-bright);
+}
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+/* One segment per live child. The strip's width is set from the child count
+ * (--segments, inline) rather than left to its contents: a nested flex
+ * container's intrinsic width collapses shrinkable children to their minimum,
+ * which flattened every segment to a 3px stub. Capped at 200px, past which the
+ * segments shrink and the strip reads as a denser bar instead of a wrapped mess —
+ * and the cap is what keeps the summary and the time in the same place on every
+ * row. */
+.strip {
+  display: flex;
+  gap: 3px;
+  flex: 0 0 auto;
+  width: min(200px, calc(var(--segments) * 27px));
+}
+
+.segment {
+  flex: 0 1 24px;
+  min-width: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--segment-color);
+}
+
+/* Done fades: it's behind you, and dimmed green keeps full green meaning
+ * "no obstacle". */
+.segmentDone {
+  opacity: 0.55;
+}
+
+.summary,
+.when {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+
+.when {
+  margin-left: auto;
+}
+
+/* --- note row (a single line) --- */
+
+.note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-lg);
+}
+
+.dash {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 1.5px;
+  background: var(--fg-faint);
+}
+
+.noteKind {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--fg-dim);
+  text-transform: uppercase;
+}
+
+.noteTitle {
+  font-size: 13.5px;
+  font-style: italic;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noteMeta {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+
+.empty {
+  padding: var(--sp-3);
+  color: var(--fg-dim);
+}

@@ -1,41 +1,94 @@
 import { describe, expect, it } from "vitest";
-import { detailSignals, goalStateMarker, goalStateToken, nameForReasons } from "./Detail";
-import type { Thing } from "../types.gen";
+import {
+  goalStateSummary,
+  goalStateToken,
+  initials,
+  nameForReasons,
+  pillState,
+  relatedKind,
+  signed,
+  stampMeta,
+  transitionOrnament,
+} from "./Detail";
+import { buildRow } from "../forest";
+import { terminalMark } from "../state";
+import type { Forest, Thing } from "../types.gen";
 
-// These cover the pure state→glyph/color mapping the goals checklist renders
-// with (GoalRow in Detail.tsx). The checklist's actual DOM output (badges,
-// stale marker, prose-block removal) isn't covered here — the project has no
-// DOM/component test harness (vitest.config.ts runs environment "node", no
-// jsdom/testing-library dependency) — so that's verified by the Go API test
-// (internal/web/web_test.go TestThingByIDIncludesGoalsWithDerivedState) plus a
-// manual `bin/things-dev web` check.
-describe("detailSignals", () => {
-  it("orders claimed and stale for the detail metadata row", () => {
-    expect(detailSignals({ claimed: true, stale: true })).toEqual(["claimed", "stale"]);
+const base = {
+  id: "self",
+  title: "Self",
+  body: "",
+  status: "open",
+  type: "plan",
+  priority: 0,
+  created_at: "",
+  updated_at: "",
+} as unknown as Thing;
+
+function thing(over: Partial<Thing>): Thing {
+  return { ...base, ...over } as Thing;
+}
+
+// The state pill must say what the list's row marker says, so it reads through
+// state.ts rather than deriving a second answer.
+describe("pillState", () => {
+  it("takes the row's composed marker and its colour", () => {
+    // A plan holding a ready child composes to `ready` even though the plan's own
+    // frontier is `blocked` — the pill has to show that same composition.
+    const plan = thing({ id: "p", frontier: "blocked" });
+    const row = buildRow({
+      thing: plan,
+      children: [{ thing: thing({ id: "k", type: "task", frontier: "ready" }), children: [] }],
+    });
+    expect(pillState(plan, row)).toEqual({ word: "ready", color: "--state-ready", claimed: false });
   });
 
-  it("omits inactive signals", () => {
-    expect(detailSignals({})).toEqual([]);
-    expect(detailSignals({ claimed: true })).toEqual(["claimed"]);
-    expect(detailSignals({ stale: true })).toEqual(["stale"]);
+  it("carries the claim so the pill can pulse", () => {
+    const claimed = thing({ id: "p", frontier: "ready", claimed: true });
+    const row = buildRow({ thing: claimed, children: [] });
+    expect(pillState(claimed, row)).toEqual({ word: "claimed", color: "--state-working", claimed: true });
+  });
+
+  it("composes over a childless node when the thing has no row", () => {
+    // A thing outside the loaded forest has no row, and no subtree here either.
+    const reviewable = thing({ frontier: "reviewable" });
+    expect(pillState(reviewable, undefined).word).toBe("reviewable");
+  });
+
+  it("shows a terminal thing's own word, quietly, rather than blocked by elimination", () => {
+    expect(pillState(thing({ status: "done", frontier: "done" }), undefined)).toEqual({
+      word: "done",
+      color: "--fg-dim",
+      claimed: false,
+    });
+    expect(pillState(thing({ status: "canceled", frontier: "canceled" }), undefined).word).toBe("canceled");
+  });
+
+  it("shows a live note its own word, quietly, rather than blocked by elimination", () => {
+    // A note's frontier is `open`, which matches none of composeState's three
+    // named states, so without the note case this falls through to `blocked` —
+    // false, since a note is not work and cannot be blocked by anything.
+    const note = thing({ type: "note", status: "open", frontier: "open" });
+    expect(pillState(note, undefined)).toEqual({ word: "open", color: "--fg-dim", claimed: false });
   });
 });
 
-describe("goalStateMarker", () => {
-  it("maps declared/approved/achieved to their glyphs", () => {
-    expect(goalStateMarker("declared")).toBe("○");
-    expect(goalStateMarker("approved")).toBe("◐");
-    expect(goalStateMarker("achieved")).toBe("✓");
+describe("goalStateSummary", () => {
+  it("counts the states furthest-first, naming only the ones with members", () => {
+    const goals = [{ state: "declared" }, { state: "achieved" }, { state: "declared" }] as NonNullable<
+      Thing["goals"]
+    >;
+    expect(goalStateSummary(goals)).toBe("1 achieved · 2 declared");
   });
 
-  it("falls back to ? for an unrecognized state rather than guessing", () => {
-    expect(goalStateMarker("rejected")).toBe("?");
-    expect(goalStateMarker("")).toBe("?");
+  it("keeps an unrecognized state visible instead of dropping it", () => {
+    const goals = [{ state: "approved" }, { state: "invented" }] as NonNullable<Thing["goals"]>;
+    expect(goalStateSummary(goals)).toBe("1 approved · 1 invented");
   });
 });
 
 describe("goalStateToken", () => {
-  it("maps each state to its own goal-state badge color token", () => {
+  it("maps each state to its own goal-state colour token", () => {
     expect(goalStateToken("declared")).toBe("goal-declared");
     expect(goalStateToken("approved")).toBe("goal-approved");
     expect(goalStateToken("achieved")).toBe("goal-achieved");
@@ -46,31 +99,103 @@ describe("goalStateToken", () => {
   });
 });
 
-// nameForReasons resolves a frontier reason's thing_id to a display name from
-// the composed detail — edge neighbors' titles and goals' outcomes — without
-// branching on the reason type, so a new reason type resolves as data.
-describe("nameForReasons", () => {
-  const base = { id: "self", title: "Self", body: "", status: "open", priority: 0, created_at: "", updated_at: "" } as unknown as Thing;
+// The stamp line is where a verdict the derived state hides has to stay visible:
+// `unmet` reads approved and `rejected` reads declared (internal/db/views/goals_current.sql).
+describe("stampMeta", () => {
+  const stamped = {
+    state: "approved",
+    verdict: "approved",
+    stamp_actor: "md",
+    stamped_at: "2026-07-01T00:00:00.000Z",
+  } as NonNullable<Thing["goals"]>[number];
 
+  it("names the actor and when, and leaves out a verdict the state already says", () => {
+    expect(stampMeta(0, stamped)).toMatch(/^md · /);
+    expect(stampMeta(0, stamped)).not.toContain("approved");
+  });
+
+  it("leads with a verdict the derived state hides", () => {
+    expect(stampMeta(0, { ...stamped, verdict: "unmet" })).toMatch(/^unmet · md · /);
+  });
+
+  it("carries whichever parts the stamp has", () => {
+    expect(stampMeta(0, { ...stamped, stamp_actor: undefined })).not.toContain("md");
+    expect(stampMeta(0, { ...stamped, verdict: undefined, stamped_at: undefined })).toBe("md");
+  });
+});
+
+describe("signed", () => {
+  it("signs a raised priority and leaves the rest alone", () => {
+    expect(signed(1)).toBe("+1");
+    expect(signed(0)).toBe("0");
+    expect(signed(-1)).toBe("-1");
+  });
+});
+
+describe("initials", () => {
+  it("takes two lowercase characters from the author", () => {
+    expect(initials("md")).toBe("md");
+    expect(initials("claude-code_2-1-220_agent")).toBe("cl");
+  });
+
+  it("falls back to a neutral mark for an absent author", () => {
+    expect(initials(undefined)).toBe("··");
+    expect(initials("  ")).toBe("··");
+  });
+});
+
+describe("relatedKind", () => {
+  it("says what a neighbour is and why it is beside this one", () => {
+    expect(relatedKind("plan", null)).toBe("plan · same tag");
+  });
+
+  it("appends a closed neighbour's mark, so the rail says what the list would omit", () => {
+    expect(relatedKind("plan", terminalMark("done"))).toBe("plan · same tag · ✓ done");
+    expect(relatedKind("note", terminalMark("canceled"))).toBe("note · same tag · ✕ canceled");
+  });
+});
+
+describe("transitionOrnament", () => {
+  it("names both ends of a status change", () => {
+    expect(transitionOrnament({ from_status: "open", to_status: "done" })).toBe("open → done");
+  });
+
+  it("drops the prefix when there is no from status (terminal on create)", () => {
+    expect(transitionOrnament({ to_status: "canceled" })).toBe("canceled");
+  });
+});
+
+// nameForReasons resolves a frontier reason's thing_id to a display name from the
+// composed detail plus the loaded forest, without branching on the reason type, so
+// a new reason type resolves as data.
+describe("nameForReasons", () => {
   it("names an edge neighbor (any direction) by its title", () => {
-    const thing: Thing = {
-      ...base,
+    const t = thing({
       edges: {
         incoming: { child_of: [{ id: "kid", title: "Child work", status: "open" }] },
         outgoing: { blocks: [{ id: "blk", title: "Blocker", status: "open" }] },
       },
-    };
-    const m = nameForReasons(thing);
+    });
+    const m = nameForReasons(t);
     expect(m.get("kid")).toBe("Child work");
     expect(m.get("blk")).toBe("Blocker");
   });
 
   it("names a goal (a goal_unapproved reason's id) by its outcome", () => {
-    const thing: Thing = {
-      ...base,
-      goals: [{ id: "g1", outcome: "The thing works", verification: "", state: "declared", position: 1, thing_id: "self", created_at: "" }],
-    };
-    expect(nameForReasons(thing).get("g1")).toBe("The thing works");
+    const t = thing({
+      goals: [
+        {
+          id: "g1",
+          outcome: "The thing works",
+          verification: "",
+          state: "declared",
+          position: 1,
+          thing_id: "self",
+          created_at: "",
+        },
+      ],
+    });
+    expect(nameForReasons(t).get("g1")).toBe("The thing works");
   });
 
   it("names the thing itself (a no_goals reason's id) by its own title", () => {
@@ -80,19 +205,31 @@ describe("nameForReasons", () => {
   it("names a gating ancestor (an ancestor_unapproved reason's id) from inherited context", () => {
     // The gating ancestor can be several child_of hops up, so it is not in
     // thing.edges — inherited_context is the only source that carries it.
-    const thing: Thing = {
-      ...base,
+    const t = thing({
       inherited_context: [
         { id: "gp", title: "Unshaped Plan", body: "" },
         { id: "note", title: "A Note", body: "", kind: "comment" },
       ],
-    } as unknown as Thing;
-    const m = nameForReasons(thing);
+    });
+    const m = nameForReasons(t);
     expect(m.get("gp")).toBe("Unshaped Plan");
     expect(m.get("note")).toBeUndefined();
   });
 
-  it("has no entry for an unknown id (caller falls back to the short id)", () => {
+  it("names an ancestor's blocker from the forest, the only source that carries it", () => {
+    // 6vv7ny42r0d1wwj4: an ancestor_blocker's thing_id is a blocker OF an
+    // ancestor, so it is neither an edge neighbor of this thing nor an ancestor of
+    // it, and every payload-only source misses it.
+    const forest: Forest = [
+      {
+        thing: thing({ id: "root", title: "Root plan" }),
+        children: [{ thing: thing({ id: "blocker-of-parent", title: "Waiting on review" }), children: [] }],
+      },
+    ];
+    expect(nameForReasons(base, forest).get("blocker-of-parent")).toBe("Waiting on review");
+  });
+
+  it("has no entry for an unknown id (caller falls back to the bare id)", () => {
     expect(nameForReasons(base).get("missing")).toBeUndefined();
   });
 });

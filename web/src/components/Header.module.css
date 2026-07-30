@@ -1,0 +1,175 @@
+.header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 56px;
+  padding: 0 20px;
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--rule);
+}
+
+.wordmark {
+  flex: 0 0 auto;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+/* Shared geometry for the header's controls: the search button, the capture
+ * button, the counters pill and the project selector all sit on the same 34px
+ * baseline. Background is set per control, not here — capture takes its hatch
+ * from the global .not-wired class, and a background in this block would win
+ * over it (module CSS loads after tokens.css). */
+.search,
+.capture,
+.counters,
+.scope {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+}
+
+.search,
+.counters,
+.scope {
+  background: var(--bg-panel);
+}
+
+/* The search button takes the slack in the row, which is what pushes the
+ * counters and the project selector to the right edge. */
+.search {
+  flex: 1 1 auto;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-width: 560px;
+  padding: 0 var(--sp-3);
+  cursor: pointer;
+  text-align: left;
+}
+
+.search:hover {
+  border-color: var(--border-strong);
+}
+
+.search:focus-visible {
+  outline: none;
+  border-color: var(--state-working);
+}
+
+.searchGlyph {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.searchLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13.5px;
+  color: var(--fg-dim);
+}
+
+.keycap {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-chrome);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 1px 5px;
+}
+
+/* Capture is hatched (the global .not-wired class supplies the hatch and the
+ * dimmed text) because nothing backs it yet, so it deliberately sets no
+ * background or text colour of its own. It carries no keycap: the `n` the handoff
+ * draws is not wired to anything, so advertising it would be an invented value. */
+.capture {
+  flex: 0 0 auto;
+  padding: 0 var(--sp-3);
+  border-color: var(--border-strong);
+  cursor: default;
+}
+
+.captureLabel {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.counters {
+  flex: 0 0 auto;
+  gap: 14px;
+  padding: 0 14px;
+}
+
+.claimed,
+.reviewable {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+/* An agent is on it right now: the pulse (global .live-dot) carries as much as
+ * the hue, and the glow keeps the small dot legible against the pill. */
+.claimed {
+  color: var(--state-working-text);
+}
+
+.claimed .dot {
+  background: var(--state-working);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--state-working) 85%, transparent);
+}
+
+/* Amber is reserved for the one thing only the user can move, so this dot stays
+ * flat — no motion competing with the claimed pulse. */
+.reviewable {
+  color: var(--state-attention);
+}
+
+/* A scope id is a whole repo path, so cap the width and let the longest option
+ * clip rather than letting the selector eat the row. */
+.scope {
+  flex: 0 0 auto;
+  max-width: 15rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-soft);
+}
+
+.scope:focus-visible {
+  outline: none;
+  border-color: var(--state-working);
+}
+
+@media (max-width: 1000px) {
+  .header {
+    height: auto;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+  }
+
+  .search {
+    max-width: none;
+  }
+}

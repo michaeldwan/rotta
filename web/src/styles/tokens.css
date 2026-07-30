@@ -1,94 +1,130 @@
-/* Token layer: palette + spacing as CSS custom properties. Colors mirror the
- * TUI palette in internal/tui/styles.go — the xterm-256 codes there mapped to
- * their conventional hex on a dark background — so the web read view and the
- * terminal read view share one visual vocabulary. */
+@font-face {
+  font-family: "Newsreader";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/newsreader-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Public Sans";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/public-sans-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Public Sans";
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/public-sans-latin-italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("./fonts/jetbrains-mono-latin.woff2") format("woff2");
+}
+
 :root {
   color-scheme: dark;
 
   /* Surfaces */
-  --bg: #0d0d0f;
-  --bg-panel: #131316;
-  --bg-header: #1c1c20; /* xterm 236 */
-  --bg-selected: #2a2a30;
-  --border: #3a3a40; /* xterm 238 */
-  --rule: #2a2a2e;
+  --bg: #131210;
+  --bg-panel: #1a1815;
+  --bg-panel-2: #181613;
+  --bg-header: #161410;
+  --bg-selected: #211d16;
+  --bg-hover: #1f1c16;
+  --border: #2b2720;
+  --border-strong: #3d3729;
+  --border-hover: #5c5344;
+  --rule: #211e17;
+  --rule-faint: #1e1b15;
+  --node-border: #332d24;
+  --segment-empty: #4a443a;
 
   /* Text */
-  --fg: #e4e4e4; /* xterm 252 */
-  --fg-dim: #8a8a8a; /* faint */
-  --fg-id: #6a6a6a;
-  --accent: #5f87ff; /* xterm 12 — blue, the focused-pane accent */
-  --accent-wash: color-mix(in srgb, var(--accent) 7%, transparent); /* faint accent fill for callouts */
-  --accent-fill: color-mix(in srgb, var(--accent) 18%, var(--bg-panel)); /* selected-chip fill, stronger than the wash */
+  --fg: #f2eee5;
+  --fg-bright: #faf7ef;
+  --fg-body: #ded7c9;
+  --fg-soft: #e6e0d4;
+  --fg-muted: #c4bdaf;
+  --fg-dim: #a09a8e;
+  --fg-faint: #8a8378;
+  --fg-chrome: #7d776b;
 
-  /* Overlay scrim + panel shadow — black with alpha, kept as tokens so the two
-   * overlays (help, command palette) don't drift apart on their own percentages. */
-  --scrim: color-mix(in srgb, #000 52%, transparent);
-  --shadow: color-mix(in srgb, #000 60%, transparent);
+  /* State */
+  --state-working: #7aa2ff;
+  --state-working-text: #8fb0ff;
+  --state-ready: #4fc98a;
+  --state-attention: #f5b833;
+  --state-snag: #f4665c;
+  --state-queued: #6f6a5f;
 
-  /* Status colors — keyed to internal/tui/styles.go statusByName.
-   * Raw statuses and the four derived frontier values. */
-  --status-open: #8a8a8a; /* dim — captured */
-  --status-done: #6a8a6a; /* xterm 8 — dim green */
-  --status-canceled: #b05a5a; /* xterm 9 — red, faint */
-  --status-ready: #5fd75f; /* green — pickable */
-  --status-blocked: #ff5f5f; /* xterm 9 — red, held open */
-  --status-reviewable: #ffd75f; /* xterm 11 — yellow */
+  /* Goal review axis */
+  --goal-declared: var(--fg-muted);
+  --goal-approved: #3fc5c5;
+  --goal-achieved: #4fc98a;
 
-  /* Claim badge — a signal that rides ALONGSIDE the frontier value, not a status
-   * hue swap (migration 032 split claimed out of the frontier enum). Its own token
-   * on its own axis so it reads as "someone is on this" regardless of ready/blocked.
-   * Replaces the retired --status-claimed, which went dead when claimed left the
-   * frontier vocabulary. */
-  --claimed: #5f87ff; /* blue — a session is on it */
+  /* Type */
+  --type-mark: #c4bdaf;
 
-  /* Freshness heat ramp for the tree's leading rail — GitHub-blame style: a
-   * fixed-width bar colored by recency, warm/bright at the newest end fading to
-   * a cool, dim neutral at the oldest. Level 0 (oldest) … 7 (newest). The TUI
-   * (internal/tui/styles.go freshnessRamp) encodes this with glyph width +
-   * grayscale brightness; the browser has color, so it shades instead. */
-  --fresh-0: #231e1a;
-  --fresh-1: #392d24;
-  --fresh-2: #513c2b;
-  --fresh-3: #6c4b2f;
-  --fresh-4: #8a5930;
-  --fresh-5: #ab672f;
-  --fresh-6: #ce742b;
-  --fresh-7: #e18437;
+  /* Tints */
+  --tint-working: rgb(122 162 255 / 9%);
+  --tint-working-border: rgb(122 162 255 / 55%);
+  --tint-ready: rgb(79 201 138 / 5%);
+  --tint-ready-border: rgb(79 201 138 / 42%);
+  --tint-attn: rgb(245 184 51 / 6%);
+  --tint-attn-border: rgb(245 184 51 / 50%);
+  --tint-snag: rgb(244 102 92 / 6%);
+  --tint-snag-border: rgb(244 102 92 / 45%);
+  --tint-plan: rgb(196 189 175 / 4%);
+  --tint-plan-border: rgb(196 189 175 / 42%);
 
-  /* Goal review-state colors — a distinct axis from the workflow --status-*
-   * values above (a goal's declared/approved/achieved is not a thing's status).
-   * Aliased to status hues that read the same way — declared dim/neutral,
-   * approved cyan (in review), achieved green (met) — but named on their own axis
-   * so the goals checklist doesn't reference a --status-* token for a different
-   * meaning. The TUI (internal/tui/detail.go renderGoals) colors goal state with
-   * a plain marker glyph; the browser has color, so the web badge shades instead. */
-  --goal-declared: var(--fg-dim);
-  --goal-approved: #5fd7d7; /* cyan — in review */
-  --goal-achieved: #5fd75f; /* green — met, matches --status-ready */
-
-  /* Priority colors keyed by the sign of the priority column — internal/tui/styles.go
-   * Priority(). Positive (more important), zero (normal), negative (less). */
-  --priority-pos: #ffd75f; /* yellow — more important */
-  --priority-zero: var(--fg); /* default */
-  --priority-neg: var(--fg-dim); /* dim — less important */
-
-  /* Semantic UI feedback colors — for in-app notices (warnings, errors), distinct
-   * from the status-of-a-thing colors above so a status hue retune doesn't drag
-   * the notice colors with it. */
-  --warn: #ffd75f; /* yellow */
-  --danger: #ff5f5f; /* red */
-
-  /* Spacing scale */
+  /* Spacing */
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
   --sp-4: 16px;
   --sp-5: 24px;
 
-  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas,
-    monospace;
-  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* Radius */
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+  --r-xl: 10px;
+  --r-2xl: 12px;
+  --r-pill: 999px;
+
+  /* Type */
+  --font-serif: "Newsreader", Georgia, serif;
+  --font-ui: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Compatibility names for components that the later dashboard units restyle. */
+  --accent: var(--state-working);
+  --accent-wash: var(--tint-working);
+  --accent-fill: color-mix(in srgb, var(--state-working) 18%, var(--bg-panel));
+  --scrim: rgb(0 0 0 / 52%);
+  --shadow: rgb(0 0 0 / 60%);
+  --fg-id: var(--fg-dim);
+  --claimed: var(--state-working);
+  --status-open: var(--fg-dim);
+  --status-done: var(--state-ready);
+  --status-canceled: var(--state-snag);
+  --status-ready: var(--state-ready);
+  --status-blocked: var(--fg-dim);
+  --status-reviewable: var(--state-attention);
+  --priority-pos: var(--state-attention);
+  --priority-zero: var(--fg);
+  --priority-neg: var(--fg-dim);
+  --warn: var(--state-attention);
+  --danger: var(--state-snag);
 }
 
 * {
@@ -106,5 +142,40 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+
+/* Use this for UI that is visible before its data or write path exists. */
+.not-wired {
+  background-color: var(--bg-panel);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0,
+    transparent 5px,
+    rgb(160 154 142 / 12%) 5px,
+    rgb(160 154 142 / 12%) 6px
+  );
+  color: var(--fg-dim);
+}
+
+.live-dot {
+  animation: live-pulse 1.9s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot {
+    animation: none;
+  }
 }

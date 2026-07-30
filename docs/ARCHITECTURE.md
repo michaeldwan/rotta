@@ -518,7 +518,7 @@ but unread is invisible to the people the signal is for. Adding a `frontier`
 value, a `frontier_reasons` type, or a signal like `claimed` therefore includes:
 the CLI/TUI/web rendering, and — for a filter vocabulary — a single writer both
 the control and the matcher read (`db.Frontiers()` feeds `/api/meta`'s `frontiers`
-key, which the status chips and `forest.ts`'s `statusInSet` both consume, so a
+key, which a status filter control and its client-side matcher would both consume, so a
 vocabulary change flows through as data with no UI edit). This rule exists
 because `claimed` shipped in the Tier 1 claim work with no surface at all: the
 TUI lost its old `db.FrontierClaimed` styling and the web `--status-claimed`
@@ -616,7 +616,11 @@ place, with no copy: the
 SolidJS frontend source lives at the repo root in `web/`, which is itself a Go
 package (`webassets`) that embeds its own built output via `//go:embed all:dist`.
 `web-build` runs the Vite build into `web/dist`, and `internal/web` imports
-`webassets` to serve it. This mirrors `prime/`, which embeds its own committed
+`webassets` to serve it. That path is what ships; it is not the path to develop
+on. `mise run web-dev` (`scripts/web-dev`) is the iteration loop: a vite dev
+server for `web/src`, proxying `/api` to a `things web` API server it starts on
+the isolated dev store, so an edit reaches the browser with no Vite build and no
+Go rebuild. This mirrors `prime/`, which embeds its own committed
 files in place. `node_modules` is never staged (Go embeds only `dist`). `mise setup` bootstraps a fresh worktree
 by running `web-build` and `embed-assets` so `bin/things-dev` serves the real SPA and
 bakes the setup assets.

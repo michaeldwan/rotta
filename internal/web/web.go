@@ -63,18 +63,29 @@ func New(database *db.DB) *Server {
 	return &Server{database: database, baseCtx: context.Background()}
 }
 
+// ErrAlreadyRunning reports that Launch handed off to a server that was already
+// serving this DB instead of starting one. The handoff is the right outcome for a
+// person — they get a tab on the running server — but it is a failure for a
+// script: a `stop the old one, start a new one` sequence whose stop silently
+// missed would otherwise see exit 0 and believe it was looking at the new build.
+// So Launch reports it as an error and `things web` exits non-zero, while still
+// printing the friendly line and opening the tab. Taking over the port instead
+// was the other option and is worse: it would let a second `things web` kill the
+// server a person is using, in a tool whose whole job is not losing work.
+var ErrAlreadyRunning = errors.New("web: a server is already running for this database")
+
 // Launch is the front door for `things web`: it enforces one server per DB. If a
 // live server already serves this DB (its lockfile names a running pid whose
 // port answers), it opens a browser tab to that server at the cwd's scope and
-// returns without starting a second one. Otherwise it configures a fresh server
-// on the fixed/overridable port and runs it.
+// returns ErrAlreadyRunning without starting a second one. Otherwise it
+// configures a fresh server on the fixed/overridable port and runs it.
 func Launch(ctx context.Context, database *db.DB, dbPath string) error {
 	lp := lockPath(dbPath)
 	if info, ok := liveServer(lp); ok {
 		url := fmt.Sprintf("http://127.0.0.1:%d%s", info.Port, scopePathForCwd(cwdScopes()))
-		fmt.Fprintf(os.Stderr, "things web already running (pid %d) on http://127.0.0.1:%d — opening a tab\n", info.PID, info.Port)
+		fmt.Fprintf(os.Stderr, "things web already running (pid %d) on http://127.0.0.1:%d — opening a tab, not starting a second server\n", info.PID, info.Port)
 		openInBrowser(url)
-		return nil
+		return ErrAlreadyRunning
 	}
 	s := New(database)
 	s.desiredPort = resolveDesiredPort()

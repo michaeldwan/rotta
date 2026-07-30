@@ -1,3 +1,10 @@
+// This module has no caller since the detail pane became a document: the edge
+// list that displayed adaptive prefixes is gone, replaced by the focused graph,
+// and the pane's remaining ids are the thing's own (shown in full) and its
+// frontier reasons' (shown by title). It stays for the palette unit
+// (bqz4cxr39c08krce), which lists other things' ids in its results — the same
+// reason forest.ts keeps idPrefixMatches.
+//
 // MIN_PREFIX_LEN is the floor on adaptive display prefixes: even when one char
 // would already disambiguate, a human-facing prefix never renders shorter than
 // this, so terse handles stay recognizable. Mirrors internal/id.MinPrefixLen.

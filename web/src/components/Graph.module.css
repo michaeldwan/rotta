@@ -1,0 +1,514 @@
+/* The focused graph. Sizes that a coordinate depends on are NOT set here — the node
+ * height, the stack gap, the connector width and the stub width all come from
+ * graph/layout.ts, so the stubs and the node centres can never drift apart. What
+ * this file owns is what a coordinate does not depend on: node width (which is what
+ * the two densities differ by), colour, and type. */
+
+.graph {
+  --node-w: 124px;
+  --flank-w: 108px;
+  /* The node box's own chrome. layout.ts subtracts exactly these from the node
+   * height to derive the title height, so the two must agree. */
+  --node-pad-y: 9px;
+  --node-pad-x: 10px;
+  --node-h: 88px;
+  --stack-gap: 8px;
+  margin-top: var(--sp-4);
+}
+
+/* The expanded density (screen 7b): wider nodes, so a plan with several parallel
+ * branches is legible. Only widths change — the vertical geometry is shared. */
+.wide {
+  --node-w: 182px;
+  --flank-w: 152px;
+}
+
+.expandedPanel {
+  max-width: min(1180px, 94vw);
+  max-height: 88vh;
+  overflow: auto;
+  padding: 18px 22px 22px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-2xl);
+  box-shadow: 0 24px 60px var(--shadow);
+}
+
+/* --- the row above the graph: the parent chip, then the density control --- */
+
+.topRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: var(--sp-3);
+}
+
+.topLabel {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+
+.rule {
+  flex: 1 1 auto;
+  min-width: 12px;
+  height: 1px;
+  background: var(--rule);
+}
+
+.parentChip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 42ch;
+  padding: 3px 9px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--fg-soft);
+  text-align: left;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+
+.parentChip:hover,
+.parentChip:focus-visible {
+  border-color: var(--border-hover);
+  color: var(--fg);
+}
+
+/* A plan's silhouette is a square — the same mark the list rows and the detail
+ * header use. No hue: type is shape only, which frees amber for attention. */
+.parentMark {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  background: var(--type-mark);
+  border-radius: 2px;
+}
+
+.parentTitle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The chip's two trailing marks: a closed parent's ✓/✕ (the same glyph the graph's
+ * node chips use) and the jump arrow. One rule, because they sit side by side and are
+ * both chrome on the title rather than part of it. */
+.parentState,
+.jump {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-dim);
+}
+
+.chromeButton {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 9px;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.chromeButton:hover,
+.chromeButton:focus-visible {
+  color: var(--fg);
+  border-color: var(--border-hover);
+}
+
+/* --- the lane --- */
+
+.lane {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  /* A node must never hang half-clipped at the pane edge: the lane scrolls
+   * instead, in both axes. The vertical cap matters because the graph sits in the
+   * detail pane's header block, which does not scroll — without it a plan with a
+   * tall column pushes the goals off the pane. Roughly three stacked nodes plus the
+   * box's own chrome; past that, `⤢ expand` is the way to see the whole thing. The
+   * padding keeps a corner chip's overhang from being shaved by the scroll box.
+   *
+   * --lane-max is the knob. A container that scrolls on its own — the expanded
+   * overlay, the specimen sheet — sets it to none and lets the lane stand as tall
+   * as it needs. */
+  overflow: auto;
+  max-height: var(--lane-max, 336px);
+  padding: 7px 2px 3px;
+}
+
+/* The expanded overlay scrolls on its own, so the lane needs no cap of its own. */
+.wide {
+  --lane-max: none;
+}
+
+.flank {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--stack-gap);
+  width: var(--flank-w);
+}
+
+/* Position carries direction, so the only chrome on the box boundary is a faint
+ * chevron. */
+.chevron {
+  flex: 0 0 20px;
+  align-self: center;
+  text-align: center;
+  font-size: 12px;
+  color: var(--fg-chrome);
+}
+
+.box {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--stack-gap);
+  padding: var(--stack-gap);
+  background: var(--bg-panel-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-xl);
+}
+
+/* A thing that contains nothing and is contained by nothing: the graph is one
+ * node, and the box chrome would claim a containment that isn't there. */
+.bare {
+  padding: 0;
+  background: none;
+  border: none;
+}
+
+/* The label is an in-flow first child, never absolutely positioned with a negative
+ * offset — that gets clipped by the scroll container. */
+.boxLabel,
+.boxLabelLink {
+  padding-left: 2px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  text-align: left;
+}
+
+.boxLabelLink {
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.boxLabelLink:hover,
+.boxLabelLink:focus-visible {
+  color: var(--fg);
+}
+
+/* An empty plan still draws its box, so the state is legible: planning has not
+ * decomposed it yet. */
+.emptyLane {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--node-w);
+  height: var(--node-h);
+  font-size: 12px;
+  color: var(--fg-chrome);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-lg);
+}
+
+/* --track is the tallest column's height, from layout.ts. Fixing it here is what
+ * lets each column centre itself against the lane while the connectors position
+ * their stubs from the same origin. */
+.columns {
+  display: flex;
+  align-items: stretch;
+  height: var(--track);
+}
+
+.column {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--stack-gap);
+}
+
+/* --- connectors --- */
+
+.connector {
+  position: relative;
+  flex: 0 0 var(--connector-w);
+  align-self: stretch;
+}
+
+.stub,
+.trunk {
+  position: absolute;
+  background: var(--border-strong);
+}
+
+.stub {
+  height: 1px;
+}
+
+.trunk {
+  width: 1px;
+}
+
+/* --- nodes --- */
+
+.node {
+  position: relative;
+  flex: 0 0 auto;
+  display: block;
+  width: var(--node-w);
+  height: var(--node-h);
+  padding: var(--node-pad-y) var(--node-pad-x);
+  font: inherit;
+  text-align: left;
+  background: var(--bg-panel);
+  border: 1px solid var(--node-border);
+  border-radius: var(--r-lg);
+  cursor: pointer;
+  /* Never overflow: hidden — that slices the corner chip, which overhangs on
+   * purpose so it reads as a break in the border. The title clips instead. */
+  overflow: visible;
+}
+
+/* A flanking node is narrower than an in-box one — it is context, and the lane's
+ * width budget goes to what the plan is made of. */
+.flank .node {
+  width: var(--flank-w);
+}
+
+.dimmed {
+  opacity: 0.72;
+}
+
+/* The thing you are looking at, when it appears inside the box. */
+.focused {
+  box-shadow: 0 0 0 2px rgb(122 162 255 / 16%);
+}
+
+.nodeTitle {
+  display: block;
+  height: var(--title-h);
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--fg-soft);
+  /* So an identifier like THINGS_PROJECT wraps rather than being sliced
+   * mid-glyph. */
+  overflow-wrap: anywhere;
+}
+
+/* A canceled node stays drawn so the topology still explains itself. */
+.struck {
+  text-decoration: line-through;
+}
+
+/* Tones. Each is one state, one hue — the border is fully tinted, not just an
+ * accent, and the chip takes the solid version of the same colour. Queued is most
+ * of the graph and gets no hue at all: waiting its turn is not a problem.
+ *
+ * The table is exhaustive over NodeTone on purpose: the component looks the class up
+ * by name, so a tone added to the model without a rule here shows up as an unstyled
+ * node rather than silently taking a neighbour's look. */
+
+.tone-neutral {
+  --chip-color: var(--fg-dim);
+}
+
+.tone-plan {
+  --chip-color: var(--type-mark);
+  border-color: var(--tint-plan-border);
+  background: var(--tint-plan);
+}
+
+.tone-ready {
+  --chip-color: var(--state-ready);
+  border-color: var(--tint-ready-border);
+  background: var(--tint-ready);
+}
+
+.tone-working {
+  --chip-color: var(--state-working);
+  border-color: var(--tint-working-border);
+  background: var(--tint-working);
+}
+
+.tone-attention {
+  --chip-color: var(--state-attention);
+  border-color: var(--tint-attn-border);
+  background: var(--tint-attn);
+}
+
+.tone-snag {
+  --chip-color: var(--state-snag);
+  border-color: var(--tint-snag-border);
+  background: var(--tint-snag);
+}
+
+/* Done recedes without disappearing: dimmed green, so green always means "no
+ * obstacle". */
+.tone-done {
+  --chip-color: var(--state-ready);
+  border-color: var(--tint-ready-border);
+  background: var(--tint-ready);
+}
+
+.tone-done .nodeTitle {
+  color: var(--fg-dim);
+}
+
+.tone-canceled {
+  --chip-color: var(--fg-dim);
+  border-style: dashed;
+  border-color: var(--border-strong);
+}
+
+.tone-canceled .nodeTitle {
+  color: var(--fg-chrome);
+}
+
+.tone-note {
+  --chip-color: var(--fg-dim);
+}
+
+.tone-note .nodeTitle {
+  color: var(--fg-muted);
+}
+
+/* After the tones, so hover wins over a tone's own border colour. */
+.node:hover,
+.node:focus-visible {
+  border-color: var(--border-hover);
+}
+
+/* --- corner chip --- */
+
+.chip {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--chip-color);
+  /* The pane behind the node, which is what makes the chip read as a break in the
+   * border rather than a sticker. The box's members sit on the containment
+   * surface; a flanking node sits on the pane. */
+  background: var(--bg);
+  border: 1px solid var(--chip-color);
+  border-radius: 50%;
+}
+
+.column .chip {
+  background: var(--bg-panel-2);
+}
+
+/* Type is shape only: a plan squares off, a note's ring is dashed. */
+.chip-square {
+  border-radius: var(--r-sm);
+}
+
+.chip-dashed {
+  border-style: dashed;
+}
+
+.chipDot {
+  width: 6px;
+  height: 6px;
+  background: var(--chip-color);
+  border-radius: 50%;
+  box-shadow: 0 0 8px rgb(122 162 255 / 95%);
+}
+
+/* --- child strip --- */
+
+/* layout.ts budgets exactly 10px for this row (STRIP_HEIGHT), and the title height
+ * it derives assumes that — a taller row here would push the strip out of the node
+ * box. align-items: flex-end drops the 4px segments and the count to the bottom of
+ * the budget, which is the visual gap the design draws with a margin. */
+.strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  height: 10px;
+}
+
+.segments {
+  display: flex;
+  gap: 2px;
+}
+
+.segment {
+  width: 9px;
+  height: 4px;
+  background: var(--segment-empty);
+  border-radius: 1px;
+}
+
+.segmentFilled {
+  background: rgb(79 201 138 / 60%);
+}
+
+.stripCount {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1;
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+
+/* --- second meta line --- */
+
+.meta {
+  display: block;
+  /* layout.ts budgets 17px for this row. */
+  height: 17px;
+  padding-top: 4px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Red is reserved for a real snag, and a blocker outside the plan is the graph's
+ * one instance of it. */
+.meta-snag {
+  color: var(--state-snag);
+}
+
+.meta-claim {
+  color: var(--state-working-text);
+}
+
+.meta-note {
+  color: var(--fg-faint);
+}

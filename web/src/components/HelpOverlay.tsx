@@ -2,26 +2,14 @@ import { For } from "solid-js";
 import { Overlay } from "./Overlay";
 import styles from "./HelpOverlay.module.css";
 
-// Key groups mirror internal/tui/keys.go's FullHelp, scoped to this read UI's
-// keyboard model (the web pane has one focus, so detail-scroll bindings the TUI
-// splits across panes are folded in where they apply).
+// This overlay describes exactly the keys the shell handles — nothing aspirational
+// and nothing left over. The tree's expand/collapse keys are gone with the tree.
 const GROUPS: { title: string; keys: [string, string][] }[] = [
   {
     title: "Navigation",
     keys: [
-      ["j / ↓", "down"],
-      ["k / ↑", "up"],
-      ["l / →", "expand"],
-      ["h / ←", "collapse / ascend"],
-    ],
-  },
-  {
-    title: "Search & filter",
-    keys: [
-      ["/", "search title + body"],
-      ["enter", "commit search"],
-      ["esc", "clear search"],
-      ["a", "show done/canceled"],
+      ["↓", "down"],
+      ["↑", "up"],
     ],
   },
   {
@@ -31,8 +19,12 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
   {
     title: "Global",
     keys: [
-      ["⌘K / ⌃K", "jump to id / search"],
+      ["⌘K / ⌃K", "search or jump"],
+      ["/", "search or jump"],
       ["?", "show keys"],
+      // Listed now that a second overlay answers it: the graph's expanded view closes
+      // on esc the same way this one does.
+      ["esc", "close an overlay"],
     ],
   },
 ];

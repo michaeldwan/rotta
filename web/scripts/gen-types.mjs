@@ -95,10 +95,10 @@ export interface ApiError {
 /** GET /api/meta payload — the vocabularies the UI controls read, sourced from
  * db.ValidStatuses / db.Frontiers / db.TerminalStatuses / db.DistinctScopes
  * (web/handlers.go handleMeta). statuses is the write control's
- * lifecycle list; frontiers is the derived-value vocabulary the status filter
- * matches on (forest.ts statusInSet compares against effective()), so the chips
- * and the matcher share one writer; scopes is the project list the scope selector
- * offers. */
+ * lifecycle list; frontiers is the derived-value vocabulary a status filter would
+ * match on, served as its own key so a filter control and its matcher can share
+ * one writer (the dashboard has no status facet today, so nothing reads it);
+ * scopes is the project list the scope selector offers. */
 export interface Meta {
   statuses: string[];
   frontiers: string[];

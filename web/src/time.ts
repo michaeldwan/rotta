@@ -22,6 +22,22 @@ function sameDay(a: Date, b: Date): boolean {
   );
 }
 
+// formatEpochMS formats an epoch-ms timestamp the same way — for values already
+// folded to a number (the list's subtree-max last-touched). 0 means "no
+// timestamp" (an unparseable or absent value folded in), and renders empty rather
+// than as 1970.
+export function formatEpochMS(ms: number, now: Date = new Date()): string {
+  return ms > 0 ? formatTime(new Date(ms).toISOString(), now) : "";
+}
+
+// daysSince is whole days elapsed since a timestamp, floored, never negative —
+// the number in a stale row's "stale 21d". 0 for an unparseable value.
+export function daysSince(iso: string, now: Date = new Date()): number {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return 0;
+  return Math.max(0, Math.floor((now.getTime() - ms) / 86_400_000));
+}
+
 export function formatTime(iso: string, now: Date = new Date()): string {
   if (!iso) return iso;
   const ms = Date.parse(iso);

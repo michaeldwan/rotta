@@ -1,40 +1,41 @@
-.detail {
+/* The detail pane is a document beside a rail. Both live in App's detail grid
+ * (minmax(0, 1fr) 280px), so this module styles two siblings rather than one
+ * container: .main is the document column, .rail is the second column. */
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The header block holds still while the document scrolls under it — the title
+ * and the state pill are what you check back against as you read. */
+.head {
+  flex: 0 0 auto;
+  padding: 20px 26px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.doc {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--sp-5) clamp(var(--sp-4), 4vw, 48px) 64px;
+  padding: 18px 26px 64px;
 }
 
-.body {
-  max-width: 52rem;
-  margin-inline: auto;
-}
-
-/* One orchestrated load reveal: sections rise and fade in a short stagger as
- * the detail mounts, so a selection change reads as a deliberate redraw rather
- * than a flash. Disabled under reduced-motion. */
+/* One orchestrated load reveal: the document's two sections — goals, then body —
+ * rise and fade one after the other as the pane mounts, so a selection change
+ * reads as a deliberate redraw rather than a flash. Disabled under
+ * reduced-motion. */
 @media (prefers-reduced-motion: no-preference) {
-  .body > * {
+  .doc > * {
     animation: detailRise 0.24s cubic-bezier(0.2, 0.6, 0.2, 1) both;
   }
-  .body > *:nth-child(1) {
-    animation-delay: 0ms;
-  }
-  .body > *:nth-child(2) {
-    animation-delay: 24ms;
-  }
-  .body > *:nth-child(3) {
-    animation-delay: 48ms;
-  }
-  .body > *:nth-child(4) {
-    animation-delay: 72ms;
-  }
-  .body > *:nth-child(5) {
-    animation-delay: 96ms;
-  }
-  .body > *:nth-child(n + 6) {
-    animation-delay: 120ms;
+  .doc > *:nth-child(2) {
+    animation-delay: 40ms;
   }
 }
 
@@ -49,391 +50,670 @@
   }
 }
 
-.header {
-  padding-bottom: var(--sp-4);
+/* No selection, loading, and a failed fetch all render here — in the document
+ * column only, since there is nothing for the rail to describe. */
+.placeholder {
+  padding: var(--sp-5) 26px;
+  color: var(--fg-dim);
 }
 
-.titleRow {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-2);
+.error {
+  color: var(--state-snag);
+  font-size: 12px;
 }
 
-/* Dot in the status hue (color set inline). It gives the title an at-a-glance
- * state marker without turning the section into a card or callout. */
-.statusDot {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  margin-top: 9px;
-  border-radius: 50%;
-  background: currentColor;
-}
+/* --- header block --- */
 
-.title {
-  max-width: 44rem;
-  font-weight: 720;
-  font-size: clamp(20px, 2vw, 26px);
-  line-height: 1.18;
-  letter-spacing: -0.02em;
-  margin: 0;
-}
-
-.headerId,
-.refId,
-.metaLine,
-.freshnessLine,
-.provenance,
-.byline,
-.transitionOrnament {
-  font-family: var(--font-mono);
-}
-
-.headerId,
-.refId {
-  font-size: 11px;
-  color: var(--fg-id);
-}
-
-.idRow {
+.metaRow {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
-  margin-top: var(--sp-2);
+  gap: 9px;
+  margin-bottom: 10px;
 }
 
-/* Dim by default so it doesn't compete with the id; hover/focus brighten it. */
-.copyId {
+.spacer {
+  flex: 1 1 auto;
+}
+
+/* Type is carried by shape, matching the list's row silhouettes. */
+.typeSquare {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--type-mark);
+}
+
+.typeWord {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--type-mark);
+  white-space: nowrap;
+}
+
+.chip {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-dim);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  height: 20px;
+  display: flex;
+  align-items: center;
+  padding: 0 7px;
+  white-space: nowrap;
+}
+
+/* The state pill is tinted from one inline colour (--pill-color, the classifier's
+ * own token) so the pill can never drift from the list marker it agrees with. */
+.statePill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-sm);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--pill-color);
+  background: color-mix(in srgb, var(--pill-color) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pill-color) 40%, transparent);
+}
+
+/* The claim dot: blue and pulsing wherever it appears, because one hue means one
+ * thing — an agent holds a claim right now. */
+.pillDot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--r-pill);
+  background: var(--state-working);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--state-working) 90%, transparent);
+}
+
+.idGroup {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.headerId {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--fg-dim);
-  background: transparent;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  padding: 1px var(--sp-2);
+  white-space: nowrap;
+}
+
+/* The two head controls (Edit, ⋯) and the copy glyphs share one quiet chrome
+ * treatment; the hatch on the not-wired ones supplies their background. */
+.glyphButton,
+.textButton,
+.headButton,
+.headingButton,
+.goalMenu {
+  font-family: var(--font-mono);
+  color: var(--fg-dim);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-panel);
   cursor: pointer;
+  white-space: nowrap;
 }
-.copyId:hover {
+
+.glyphButton {
+  flex: 0 0 auto;
+  height: 19px;
+  width: 21px;
+  font-size: 10px;
+  padding: 0;
+}
+
+.textButton {
+  flex: 0 0 auto;
+  height: 19px;
+  padding: 0 5px;
+  font-size: 10.5px;
+}
+
+.headButton {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 9px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.headButtonGlyph {
+  width: 26px;
+  padding: 0;
+}
+
+.glyphButton:hover:enabled,
+.textButton:hover:enabled,
+.headButton:hover:enabled,
+.headingButton:hover:enabled,
+.goalMenu:hover:enabled {
   color: var(--fg);
-  border-color: var(--accent);
+  border-color: var(--border-hover);
 }
-.copyId:focus-visible {
-  outline: 1px solid var(--accent);
+
+.glyphButton:focus-visible,
+.textButton:focus-visible,
+.headButton:focus-visible,
+.headingButton:focus-visible,
+.goalMenu:focus-visible {
+  outline: 1px solid var(--state-working);
   outline-offset: 1px;
 }
 
 .copyFeedback {
   font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--accent);
+  font-size: 10.5px;
+  color: var(--state-ready);
+  white-space: nowrap;
 }
 
-.metaLine {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-1) var(--sp-2);
-  margin-top: var(--sp-2);
-  font-size: 11px;
-  color: var(--fg-dim);
-}
-
-.metaPart span {
+.title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1.14;
+  letter-spacing: -0.015em;
+  max-width: 26ch;
   color: var(--fg);
 }
 
-.freshnessLine {
-  margin-top: var(--sp-1);
-  color: var(--fg-dim);
-  font-size: 11px;
-}
-
-.sep {
-  color: var(--border);
-}
-
-/* Sections are plain document structure: light rules, restrained headings, and
- * one readable text column. Outcome and verification intentionally use the same
- * treatment as body text because those fields can contain long prose and lists. */
-.section,
-.provenance {
-  border-top: 1px solid var(--rule);
-  padding-top: var(--sp-4);
-  margin-top: var(--sp-4);
-}
-
-.sectionTitle {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--fg-dim);
-  margin-bottom: var(--sp-3);
-}
-
-.section p,
-.section li {
-  font-size: 13px;
-  line-height: 1.62;
-}
-
-.section ul,
-.section ol {
-  padding-left: var(--sp-5);
-}
-
-.conditionsMarkdown {
-  color: color-mix(in srgb, var(--fg) 92%, var(--fg-dim));
-}
-
-/* Goals checklist — replaces the outcome/conditions prose block once a thing
- * carries goals. One row per goal: a state-colored marker + the outcome as the
- * headline + a state badge + an optional stale flag, then the verification
- * text below as subordinate detail (echoes internal/tui/detail.go renderGoals'
- * marker-then-indent shape). */
-.goal {
-  margin-bottom: var(--sp-3);
-}
-.goal:last-child {
-  margin-bottom: 0;
-}
-
-.goalHeadline {
+/* Frontier reasons sit under the title because they are what explains the state
+ * pill above them: the raw reason type, then the responsible row by name. */
+.reasons {
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--sp-3);
 }
 
-.goalMarker {
-  font-family: var(--font-mono);
-  flex: 0 0 auto;
-}
-
-.goalOutcome {
-  font-weight: 600;
-}
-
-.goalStateBadge {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.goalVerification {
-  margin-top: var(--sp-1);
-  margin-left: calc(var(--sp-2) + 1ch);
-  color: var(--fg-dim);
-}
-
-/* Stamp provenance under a goal: verdict word (colored on the --goal-* axis) +
- * who/when, then an optional description. Indented like the verification so it reads as
- * subordinate detail of the goal. */
-.goalStamp {
-  margin-top: var(--sp-1);
-  margin-left: calc(var(--sp-2) + 1ch);
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-}
-.goalVerdict {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.goalStampMeta {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--fg-dim);
-}
-.goalStampDescription {
-  flex: 1 1 100%;
-  color: var(--fg-dim);
-}
-
-/* Frontier reasons: a raw-type label then the responsible row as a
- * click-through, built like Edges so the vocabulary stays data-driven. The
- * label's color comes from the thing's own frontier value, set inline — a
- * reviewable plan's open-note agenda must not read blocked-red. */
 .reasonRow {
   display: flex;
   align-items: baseline;
   gap: var(--sp-2);
-  margin-bottom: var(--sp-1);
+  min-width: 0;
 }
+
 .reasonType {
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.04em;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   color: var(--fg-dim);
 }
 
-/* A goal reason has no thing to navigate to (the goal is in the Goals section
-   below), so it reads as plain text aligned with the click-through rows. */
-.reasonTarget {
-  display: flex;
-  align-items: baseline;
-  gap: var(--sp-2);
-  padding: 3px var(--sp-2) 3px var(--sp-3);
-  margin-left: 3px;
-  border-left: 1px solid var(--rule);
+/* One line per reason, clipped: a reason names a row, and a goal's outcome is
+ * prose — left to wrap, a few reasons push the title and the graph off the top of
+ * the pane. */
+.reasonName,
+.reasonLink {
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  text-align: left;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* Thing signals live with the id and copy controls, below the title. Keeping
- * them out of the status field leaves that field to describe workflow state. */
-.signalBadge {
+.reasonLink {
+  font-family: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.reasonLink:hover {
+  color: var(--fg);
+  text-decoration: underline;
+}
+
+.reasonLink:focus-visible {
+  outline: 1px solid var(--state-working);
+  outline-offset: 2px;
+}
+
+/* The graph's slot: its place and its height in the flow, empty until the
+ * focused-graph unit (kt6g36ee8rc4fvwn) fills it. The height is a containment box
+ * holding one row of 88px nodes — label (14px) + 8px gap + node + 8px padding top
+ * and bottom. */
+/* --- document sections --- */
+
+.section + .section {
+  margin-top: var(--sp-5);
+}
+
+.sectionHeading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.sectionLabel {
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.04em;
+  font-size: 10px;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  border-radius: 3px;
-  padding: 0 var(--sp-1);
-}
-
-.claimedBadge {
-  color: var(--claimed);
-  border: 1px solid var(--claimed);
-}
-
-/* Stale is a quiet thing-level scan aid: untouched for a while, not a review
- * warning. */
-.staleBadge {
   color: var(--fg-dim);
-  border: 1px solid var(--rule);
+  white-space: nowrap;
 }
 
-/* Edges grouped by relation: a dim relation label over target rows. The rows are
- * buttons, but the visual treatment stays inline with the document. */
-.edgeGroup {
-  margin-bottom: var(--sp-3);
+.rule {
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--rule);
 }
-.edgeGroup:last-child {
+
+.headingButton {
+  height: 20px;
+  padding: 0 var(--sp-2);
+  font-size: 11px;
+}
+
+/* A goal is marked by a rail in its own review-state colour (--goal-color, set
+ * inline from the --goal-* axis) rather than by a badge or a glyph. */
+.goal {
+  padding-left: var(--sp-4);
+  box-shadow: inset 2px 0 0 var(--goal-color);
+  margin-bottom: 20px;
+}
+
+.goal:last-child {
   margin-bottom: 0;
 }
 
-.edgeRelation {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  color: var(--fg-dim);
-  margin-bottom: var(--sp-1);
-}
-
-.edge {
+.goalStateLine {
   display: flex;
-  align-items: baseline;
-  gap: var(--sp-2);
-  width: 100%;
-  font-size: 13px;
-  font-family: inherit;
-  text-align: left;
-  background: transparent;
-  border: none;
-  border-left: 1px solid var(--rule);
-  padding: 3px var(--sp-2) 3px var(--sp-3);
-  margin-left: 3px;
-  border-radius: 0 4px 4px 0;
-  cursor: pointer;
-  color: inherit;
-}
-.edge:hover {
-  background: var(--bg-header);
-  border-left-color: var(--accent);
-}
-.edge:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
-}
-.edge:disabled {
-  cursor: default;
-}
-.edge:disabled:hover {
-  background: transparent;
-  border-left-color: var(--rule);
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 7px;
 }
 
-.edgeTitle {
-  color: var(--fg);
-}
-
-/* Comments and inherited context stay full width in the document flow. The left
- * rail distinguishes individual entries without turning them into cards. */
-.feedItem {
-  border-left: 1px solid var(--rule);
-  padding-left: var(--sp-3);
-  margin-bottom: var(--sp-3);
-}
-.feedItem:last-child {
-  margin-bottom: 0;
-}
-
-.byline {
-  font-size: 11px;
-  color: var(--fg-dim);
-  margin-bottom: var(--sp-1);
-}
-
-/* The {from} → {to} badge above a lifecycle comment's byline. Rendered in the
- * accent hue at a bolder weight so the status change reads as prominent
- * supplemental info — deliberately NOT --fg-dim, which would bury it as
- * provenance chrome under the byline it sits above. */
-.transitionOrnament {
-  font-size: 11px;
+.goalState {
+  font-family: var(--font-mono);
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--accent);
-  margin-bottom: var(--sp-1);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--goal-color);
 }
 
-.provenance {
+.goalStamp {
+  font-family: var(--font-mono);
+  font-size: 10px;
   color: var(--fg-dim);
+  white-space: nowrap;
+}
+
+.goalMenu {
+  height: 20px;
+  width: 22px;
+  padding: 0;
+  background: transparent;
   font-size: 11px;
 }
-.provenance .sectionTitle {
-  margin-bottom: var(--sp-3);
+
+/* The outcome is the headline — serif, bright, never a label. */
+.goalOutcome {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  line-height: 1.45;
+  color: var(--fg-bright);
+  margin-bottom: 10px;
 }
 
-.provenanceTable {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: left;
+/* VERIFY / NOTE: a label column beside the prose, so the verification reads as
+ * the standard this goal is graded against rather than as more body text. */
+.goalGrid {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 7px 14px;
 }
-.provenanceRow {
-  border-top: 1px solid var(--rule);
+
+.gridLabel {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+  padding-top: 4px;
 }
-.provenanceRow:first-child {
-  border-top: none;
+
+.goalVerification {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--fg-muted);
 }
-.provenanceRow th,
-.provenanceRow td {
-  padding: var(--sp-1) 0;
-  vertical-align: top;
-}
-.provenanceRow th {
-  width: 12rem;
-  padding-right: var(--sp-3);
-  font-weight: 400;
+
+.goalNote {
+  font-size: 13.5px;
+  line-height: 1.6;
+  font-style: italic;
   color: var(--fg-dim);
 }
-.provenanceRow td {
-  color: var(--fg);
+
+.bodyProse {
+  max-width: 64ch;
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--fg-body);
+}
+
+/* --- the rail --- */
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-left: 1px solid var(--rule);
+  background: var(--bg-header);
+  padding: 18px 16px;
+}
+
+.railLabel {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+  margin-bottom: 9px;
+}
+
+.propRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 5px 0;
+  border-bottom: 1px solid var(--rule-faint);
+  min-width: 0;
+}
+
+.propRow:last-child {
+  border-bottom: none;
+}
+
+.propRowStart {
+  align-items: flex-start;
+  padding: 7px 0;
+}
+
+.propLabel {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--fg-dim);
+}
+
+.propRowStart .propLabel {
+  padding-top: 3px;
+}
+
+.propValue {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+/* created/updated wrap rather than clip: the value is a timestamp, an agent
+ * identity and sometimes a stale flag, which together outrun 280px — and a
+ * timestamp cut off mid-word is worse than a second line. */
+.propMono {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--fg-muted);
+  text-align: right;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.staleFlag {
+  color: var(--fg-dim);
+}
+
+.railId {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The stepper shows the real priority inside a hatched, inert control — the
+ * value is never invented, only the write path is missing. */
+.stepper {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.stepperButton {
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.stepperValue {
+  min-width: 22px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.tag {
+  padding: 1px var(--sp-2);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--fg-soft);
+  white-space: nowrap;
+}
+
+.tagAdd {
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  border: 1px dashed var(--border-strong);
+  font-size: 11.5px;
+  color: var(--fg-dim);
+}
+
+/* --- thread --- */
+
+.commentList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.commentHead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 3px;
+  min-width: 0;
+}
+
+/* One neutral avatar tint for every author: the payload says who wrote a comment,
+ * not whether that author is a person or an agent. */
+.avatar {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-pill);
+  background: rgb(196 189 175 / 16%);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.commentAuthor {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commentTime {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+
+/* The badge takes the hue of the status the comment moved to (--badge-color, set
+ * inline), so a cancel doesn't read the same as a completion. */
+.transitionBadge {
+  display: inline-flex;
+  margin-bottom: 3px;
+  padding: 0 var(--sp-1);
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--badge-color) 40%, transparent);
+  color: var(--badge-color);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.commentBody {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--fg-muted);
+}
+
+.composer {
+  display: flex;
+  align-items: center;
+  margin-top: 11px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.composerPlaceholder {
+  flex: 1 1 auto;
+  font-size: 12.5px;
+  color: var(--fg-dim);
+}
+
+/* --- related --- */
+
+/* Related takes the rail's remaining height and scrolls on its own: a common tag
+ * can match many things, and the block above it must not be pushed out of view. */
+.relatedBlock {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.relatedList {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Two elements share this: the same-tag entries, which are buttons, and the
+ * hatched mentioned-in placeholder, which is a plain div. Only the button gets
+ * the pointer and the hover — nothing about the placeholder is clickable. */
+.relatedItem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 7px;
+  background: var(--bg-panel);
+  text-align: left;
+  font-family: inherit;
+}
+
+button.relatedItem {
+  cursor: pointer;
+}
+
+/* A closed neighbour recedes — the same 0.72 the graph dims a terminal node to —
+ * and stays as clickable as a live one. */
+.relatedTerminal {
+  opacity: 0.72;
+}
+
+button.relatedItem:hover {
+  background: var(--bg-hover);
+}
+
+.relatedItem:focus-visible {
+  outline: 1px solid var(--state-working);
+  outline-offset: 1px;
+}
+
+.relatedKind {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+
+.relatedTitle {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--fg-muted);
 }
 
 .dim {
   color: var(--fg-dim);
-}
-
-.empty {
-  color: var(--fg-dim);
-}
-
-.error {
-  color: var(--status-blocked);
-  font-size: 12px;
+  font-size: 12.5px;
 }

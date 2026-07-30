@@ -1,273 +1,204 @@
 import type { Forest, TreeNode, Thing } from "./types.gen";
+import { composeState, isTerminal, MARKER_COLOR, type ComposedState, type StateMarker } from "./state";
 
-// Forest flattening and filtering — the web port of internal/tui/tree.go.
-// Sibling order is the server's job: /api/forest returns nodes in view.Forest's
-// canonical order, and this renders that order as received (the TUI does the
-// same). The TUI is the parity bar for the rest: same default done/canceled
-// filter (per-node, hiding terminal subtrees at any depth), same N/M-done rollup.
-// Search is the one deliberate divergence — the q lens combines server substring
-// matches over title/body/goals/comments with client-side id-prefix matches,
-// rather than the TUI's fuzzy title find.
+// The work list: the forest the server returns turned into the rows the left pane
+// scans. Order is the server's — sortForestNodes and placePrerequisites in
+// internal/view/forest.go rank by terminal status, type, priority descending,
+// recency descending and id, then walk `blocks` edges to put unfinished
+// prerequisites ahead of the work they enable. This renders that order as
+// received and never re-sorts.
+//
+// There is no tree. The root holds plans and notes only — the model guarantees it,
+// since a live task requires a live plan-or-task parent and so can never be a
+// forest root — and a plan's children are represented by its progress strip and
+// reached by focusing it.
 
-// Terminal statuses the default filter hides (db.TerminalStatuses()).
-const TERMINAL = new Set(["done", "canceled"]);
+// SegmentKind is what one child contributes to a plan's progress strip: `done`,
+// or the child's own composed marker. Done and blocked are the only quiet ones;
+// the rest carry the same hue they'd carry as a row.
+export type SegmentKind = "done" | StateMarker;
 
-// A flattened, currently-visible tree row.
-export interface TreeRow {
+// SEGMENT_COLOR names the CSS custom property each segment paints with. A segment
+// takes its marker's hue so the strip and the row markers say the same thing. Two
+// differ: done is green dimmed by .segmentDone, since dimmed green means finished,
+// and blocked drops to the empty-segment grey — a bar has no text to keep legible,
+// so it can go quieter than the marker word has to. Written out rather than spread
+// from MARKER_COLOR so one lookup answers the whole table.
+export const SEGMENT_COLOR: Record<SegmentKind, string> = {
+  done: "--state-ready",
+  reviewable: MARKER_COLOR.reviewable,
+  ready: MARKER_COLOR.ready,
+  claimed: MARKER_COLOR.claimed,
+  blocked: "--segment-empty",
+};
+
+// SUMMARY_ORDER is the order the strip's summary names its buckets, and the order
+// segments are counted in. Done first (what's behind you), then what needs you,
+// then what's moving, then what's available, then what isn't.
+const SUMMARY_ORDER: SegmentKind[] = ["done", "reviewable", "claimed", "ready", "blocked"];
+
+// ChildSegment is one segment of a plan's progress strip: one per direct
+// child_of child.
+export interface ChildSegment {
+  id: string;
+  kind: SegmentKind;
+}
+
+// WorkRow is one row of the list — a root plan or note, with everything the row
+// renders already derived.
+export interface WorkRow {
   thing: Thing;
-  depth: number;
-  hasChildren: boolean;
-  expanded: boolean;
-  // isMatch is true when an active lens (search/status/subtype/facet) matches this
-  // row's own fields — distinct from a row shown only because a descendant matched
-  // (an ancestor kept for context). false when no lens is active. The tree styles
-  // a match distinctly so a hit stands out from its contextual ancestors.
-  isMatch: boolean;
-  // Done/total child_of descendants for the plan progress rollup.
-  doneDesc: number;
-  totalDesc: number;
-  // MAX(updated_at) epoch-ms over the row and its whole child_of subtree — every
-  // descendant, regardless of filter/expand state. Drives the freshness heat rail
-  // (tree.go treeRow.lastTouchedMS).
+  // state is the composed marker and claim dot (see state.ts): folded over the
+  // row and its whole child_of subtree, not the row's own frontier.
+  state: ComposedState;
+  // segments is the progress strip: one entry per direct child, in the order the
+  // server returned them. Canceled children are left out entirely — abandoned
+  // work is not part of the plan any more, and counting it as done would lie.
+  segments: ChildSegment[];
+  // summary is the strip's caption ("2 done · 1 ready"), naming only the buckets
+  // that have members; empty when the row has no children.
+  summary: string;
+  // lastTouchedMS is MAX(updated_at) as epoch ms over the row and its whole
+  // child_of subtree — the row's last activity, whatever moved.
   lastTouchedMS: number;
 }
 
-// FlattenResult carries the rows plus the distinct lastTouchedMS values over
-// the visible rows, ascending (freshSorted). freshnessLevel ranks a row's
-// position within that set for its rail glyph — tree.go's
-// computeFreshnessRanks + freshnessLevel.
-export interface FlattenResult {
-  rows: TreeRow[];
-  freshSorted: number[];
-}
-
-export interface FlattenOptions {
-  // collapsed ids — a node here renders without its subtree.
-  collapsed: Set<string>;
-  // showAll turns off the default done/canceled filter (TUI's `a` toggle).
-  showAll: boolean;
-  // searchIds is the combined server-text and client id-prefix result set for
-  // the URL's ?q=: a row matches when its id is in the set. null means no active
-  // search constraint (q empty, or a failed text search with no id hit); an empty
-  // set matches nothing (no hits, or a text search still in flight with no id hit).
-  searchIds: ReadonlySet<string> | null;
-  // status / subtype are the facet lenses (the URL's ?status= / ?subtype=): a row
-  // matches when its frontier / its subtype is in the set. An
-  // empty set is no constraint.
-  status: string[];
+export interface ListOptions {
+  // subtype and tags are the two surviving lenses (the URL's ?subtype= / ?tag=).
+  // A row matches when its own subtype / one of its own tags is in the set; an
+  // empty set is no constraint, and the two AND together the way the URL stacks.
+  // No UI sets them yet — they arrive from a link.
   subtype: string[];
-  // tags is the tag lens (the URL's repeated ?tag=): a row matches when any of
-  // its own tags (thing.tags) is in the selected set. An empty selection is no
-  // constraint. All lenses AND together, the way the URL stacks.
   tags: string[];
 }
 
-// rowMatches reports whether a node's own fields satisfy every active lens —
-// search hit, status, subtype, tags. A node passing this (or having a
-// descendant that does) stays visible; see buildVisibleMap.
-function rowMatches(thing: Thing, opts: FlattenOptions): boolean {
-  if (opts.searchIds !== null && !opts.searchIds.has(thing.id)) return false;
-  if (opts.status.length > 0 && !statusInSet(thing, opts.status)) return false;
+// matchesLenses reports whether a thing's own fields satisfy every active lens.
+function matchesLenses(thing: Thing, opts: ListOptions): boolean {
   if (opts.subtype.length > 0 && !(thing.subtype != null && opts.subtype.includes(thing.subtype))) return false;
   if (opts.tags.length > 0 && !opts.tags.some((tag) => thing.tags?.includes(tag))) return false;
   return true;
 }
 
-// statusInSet matches a row against the status facet by its frontier — the
-// derived value, same as `things ready` and the CLI's `frontier` filter key.
-// frontier mirrors raw status when no derivation applies, so ?status=open
-// still reaches a goalless open row with no special-casing.
-function statusInSet(thing: Thing, wanted: string[]): boolean {
-  return wanted.includes(effective(thing));
+// subtreeMatches reports whether the row or anything under it satisfies the
+// lenses. A root row stands for its whole subtree, so a lens that only a child
+// carries must not hide the one row that would lead you to it.
+function subtreeMatches(node: TreeNode, opts: ListOptions): boolean {
+  if (matchesLenses(node.thing, opts)) return true;
+  return (node.children ?? []).some((c) => subtreeMatches(c, opts));
 }
 
-// effective returns the status word the row shows: frontier, falling
-// back to raw status — same as the tree's STATUS column.
-export function effective(thing: Thing): string {
-  return thing.frontier || thing.status;
-}
-
-function isTerminal(thing: Thing): boolean {
-  return TERMINAL.has(thing.status) || TERMINAL.has(thing.frontier ?? "");
-}
-
-// buildVisibleMap builds the lens-visibility map: a node is visible when its own
-// fields match every active lens (rowMatches) or any descendant does, so an
-// ancestor of a match stays on screen (tree.go computeVisibleMap).
-function buildVisibleMap(roots: Forest, opts: FlattenOptions): Map<TreeNode, boolean> {
-  const visible = new Map<TreeNode, boolean>();
-  const walk = (n: TreeNode): boolean => {
-    let matches = rowMatches(n.thing, opts);
-    for (const c of n.children ?? []) {
-      if (walk(c)) matches = true;
-    }
-    visible.set(n, matches);
-    return matches;
-  };
-  for (const n of roots) walk(n);
-  return visible;
-}
-
-// touchedMS parses a thing's updated_at into epoch ms for the freshness rollup;
-// an empty or unparseable timestamp folds in as 0 (tree.go touchedMS).
+// touchedMS parses a thing's updated_at into epoch ms; an empty or unparseable
+// timestamp folds in as 0.
 function touchedMS(thing: Thing): number {
   const ms = Date.parse(thing.updated_at);
   return Number.isNaN(ms) ? 0 : ms;
 }
 
-// Subtree fold result: descendant done/total counts and the MAX updated_at over
-// the node and its whole subtree.
-interface SubtreeFold {
-  done: number;
-  total: number;
-  lastTouchedMS: number;
-}
-
-// subtreeProgress folds a node's child_of descendants — done/total counts and the
-// MAX updated_at (incl. the node itself) — regardless of expand/filter state
-// (tree.go subtreeProgress). Used for collapsed/hidden subtrees that the flatten
-// fold doesn't descend into.
-function subtreeProgress(node: TreeNode): SubtreeFold {
-  let done = 0;
-  let total = 0;
+// lastTouchedMS is MAX(updated_at) over a node and its whole subtree.
+function lastTouchedMS(node: TreeNode): number {
   let last = touchedMS(node.thing);
+  for (const c of node.children ?? []) last = Math.max(last, lastTouchedMS(c));
+  return last;
+}
+
+// segmentsOf builds a plan's progress strip from its direct children. A live child
+// takes its own composed marker, so a child plan holding ready work reads ready; a
+// canceled one is left out; a done one reads done — unless its own subtree still
+// holds something actionable, in which case it keeps the composed marker. That last
+// case is why the check isn't a plain isTerminal: a done child with a ready
+// descendant under it (the model makes it rare but nothing forbids linking a new
+// child under a closed plan) would otherwise render `done` beside a row marker
+// reading `ready`, hiding the very work the marker promises.
+function segmentsOf(node: TreeNode): ChildSegment[] {
+  const out: ChildSegment[] = [];
   for (const c of node.children ?? []) {
-    total++;
-    if (c.thing.status === "done") done++;
-    const sub = subtreeProgress(c);
-    done += sub.done;
-    total += sub.total;
-    last = Math.max(last, sub.lastTouchedMS);
+    if (c.thing.status === "canceled" || c.thing.frontier === "canceled") continue;
+    const composed = composeState(c);
+    const actionable = composed.marker !== "blocked";
+    const kind: SegmentKind = isTerminal(c.thing) && !actionable ? "done" : composed.marker;
+    out.push({ id: c.thing.id, kind });
   }
-  return { done, total, lastTouchedMS: last };
+  return out;
 }
 
-// flattenForest turns the nested forest into the ordered, filtered, visible rows
-// the tree renders — the web equivalent of TreePanel.rebuild. The N/M-done plan
-// rollup is folded into this single traversal (tree.go appendNode): each child's
-// counts accumulate inline as the recursion descends, so the rollup costs nothing
-// beyond building the rows. Children that aren't descended into (a collapsed or
-// hidden subtree) are counted with the standalone subtreeProgress walk.
-export function flattenForest(forest: Forest, opts: FlattenOptions): FlattenResult {
-  const rows: TreeRow[] = [];
-  // Any active lens (search or a facet) restricts the tree to matches and their
-  // ancestors. A lens narrows WITHIN the showAll-gated set — it never reveals a
-  // terminal node on its own (the gate depends only on showAll), so a
-  // search/facet can't surface done/canceled work while the toggle is off.
-  const hasLens =
-    opts.searchIds !== null ||
-    opts.status.length > 0 ||
-    opts.subtype.length > 0 ||
-    opts.tags.length > 0;
-  const visibleMap = hasLens ? buildVisibleMap(forest, opts) : null;
+// summarize captions the strip by counting its segments — "2 done · 1 ready",
+// naming only the buckets with members. Empty when there are no segments.
+export function summarize(segments: ChildSegment[]): string {
+  const counts = new Map<SegmentKind, number>();
+  for (const s of segments) counts.set(s.kind, (counts.get(s.kind) ?? 0) + 1);
+  return SUMMARY_ORDER.filter((kind) => counts.has(kind))
+    .map((kind) => `${counts.get(kind)} ${kind}`)
+    .join(" · ");
+}
 
-  // append emits node's row (and its descendants') and returns node's subtree
-  // fold (done/total counts + MAX updated_at). Counts and freshness cover every
-  // child_of descendant regardless of filter/expand state, so they're unaffected
-  // by what's hidden.
-  const append = (node: TreeNode, depth: number, hidden: boolean): SubtreeFold => {
-    const children = node.children ?? [];
-    const hasChildren = children.length > 0;
-    const expanded = hasChildren && !opts.collapsed.has(node.thing.id);
-    const visible = !hidden && (visibleMap === null || !!visibleMap.get(node));
-
-    const rowIdx = visible ? rows.length : -1;
-    if (visible) {
-      // isMatch marks a row the active lens hit directly (vs an ancestor kept for
-      // context). Only meaningful while a lens is active; rowMatches with no lens
-      // is trivially true, so gate on hasLens to keep unlit rows unmarked.
-      const isMatch = hasLens && rowMatches(node.thing, opts);
-      rows.push({ thing: node.thing, depth, hasChildren, expanded, isMatch, doneDesc: 0, totalDesc: 0, lastTouchedMS: 0 });
-    }
-
-    const emitChildren = visible && expanded;
-    let done = 0;
-    let total = 0;
-    let last = touchedMS(node.thing);
-    for (const c of children) {
-      total++;
-      if (c.thing.status === "done") done++;
-      // Each child re-runs the terminal gate: a done child under a shown active
-      // parent is hidden (subtree suppressed but still counted via subtreeProgress).
-      const childHidden = !opts.showAll && isTerminal(c.thing);
-      const sub = emitChildren ? append(c, depth + 1, childHidden) : subtreeProgress(c);
-      done += sub.done;
-      total += sub.total;
-      last = Math.max(last, sub.lastTouchedMS);
-    }
-    if (rowIdx >= 0) {
-      rows[rowIdx].doneDesc = done;
-      rows[rowIdx].totalDesc = total;
-      rows[rowIdx].lastTouchedMS = last;
-    }
-    return { done, total, lastTouchedMS: last };
+// buildRow derives everything a row renders from one forest node. Exported so the
+// detail pane can render the composed state of a focused thing that isn't a root
+// (a child task has no row of its own).
+export function buildRow(node: TreeNode): WorkRow {
+  const segments = segmentsOf(node);
+  return {
+    thing: node.thing,
+    state: composeState(node),
+    segments,
+    summary: summarize(segments),
+    lastTouchedMS: lastTouchedMS(node),
   };
+}
 
+// listRows turns the forest into the list's rows: every live root, in the order
+// the server ranked them, narrowed by the active lenses. Terminal roots never
+// appear — the list shows live work only, and closed things are reached through
+// the detail pane, the graph and the palette instead.
+export function listRows(forest: Forest, opts: ListOptions): WorkRow[] {
+  const rows: WorkRow[] = [];
   for (const root of forest) {
-    // The default done/canceled filter hides any terminal node (and its whole
-    // subtree) unless showAll — applied at every level, not just roots, so a done
-    // child under an active parent is hidden too (the gate is recomputed per node
-    // as `append` descends). showAll ALONE gates terminal — a lens narrows the
-    // visible set but never reveals a terminal node.
-    const hidden = !opts.showAll && isTerminal(root.thing);
-    append(root, 0, hidden);
+    if (isTerminal(root.thing)) continue;
+    if (!subtreeMatches(root, opts)) continue;
+    rows.push(buildRow(root));
   }
-
-  // Distinct lastTouchedMS values over the visible rows, ascending;
-  // freshnessLevel ranks a row's position within this set (tree.go
-  // computeFreshnessRanks).
-  const freshSorted = [...new Set(rows.map((r) => r.lastTouchedMS))].sort((a, b) => a - b);
-  return { rows, freshSorted };
+  return rows;
 }
 
-// FRESHNESS_LEVELS is the number of steps in the freshness ramp (tree.go
-// freshnessLevels): 0 oldest … 7 newest.
-export const FRESHNESS_LEVELS = 8;
-
-// freshnessLevel maps a row's lastTouchedMS into a 0..7 level by its ORDINAL
-// rank among the distinct visible values (sorted ascending), not by where it
-// falls in the raw time span: oldest distinct value → 0, newest → 7, and the
-// values between spread evenly across the ramp regardless of how unevenly
-// they're spaced in time. This is what keeps a cluster of recently touched
-// rows from all collapsing to the same top level just because a single old
-// outlier stretches the span. A single distinct value (one row, or all rows
-// sharing a timestamp) renders at the newest level. touched need not be one of
-// the tracked values — it ranks by insertion position, so it still clamps to
-// the nearest end (tree.go freshnessLevel).
-export function freshnessLevel(touched: number, sorted: number[]): number {
-  const last = FRESHNESS_LEVELS - 1;
-  const n = sorted.length;
-  if (n <= 1) return last;
-  let rank = sorted.findIndex((v) => v >= touched);
-  if (rank < 0) rank = n - 1;
-  const level = Math.round((rank / (n - 1)) * last);
-  return Math.min(Math.max(level, 0), last);
-}
-
-// ancestorIds returns the ids of a target's ancestors, root-first, by walking
-// the child_of forest. The result is empty when the target is a root or absent;
-// found reports whether the target id exists anywhere in the forest. The caller
-// expands these ancestors so the target's row is reachable in the tree.
-export function ancestorIds(forest: Forest, id: string): { ancestors: string[]; found: boolean } {
-  const path: string[] = [];
-  const walk = (node: TreeNode): boolean => {
-    if (node.thing.id === id) return true;
-    path.push(node.thing.id);
-    for (const c of node.children ?? []) {
-      if (walk(c)) return true;
-    }
-    path.pop();
-    return false;
-  };
+// findNode returns the forest node for an id at any depth, or undefined. The
+// detail pane focuses things that have no row of their own (a plan's children are
+// not rows), so it looks its subject up here rather than in the visible rows.
+export function findNode(forest: Forest, id: string): TreeNode | undefined {
   for (const root of forest) {
-    if (walk(root)) return { ancestors: [...path], found: true };
+    if (root.thing.id === id) return root;
+    const hit = findNode(root.children ?? [], id);
+    if (hit) return hit;
   }
-  return { ancestors: [], found: false };
+  return undefined;
 }
 
-// walkForest visits every thing in the forest, depth-first, regardless of
-// filter/expand state — the shared traversal for the client-derived vocabularies
-// and the id-prefix scan below.
+// relatedByTag finds the things beside this one: everything in the loaded forest
+// that shares at least one tag with it, itself excluded, in the forest's own
+// ranked order. This is the detail rail's adjacency — a different question from
+// the graph's dependencies, and a different question from the `tag` lens, which
+// narrows the list to a tag the URL names.
+//
+// A thing with no tags has no same-tag neighbours, so it returns nothing rather
+// than everything. The forest is the current scope's, so a neighbour in another
+// project isn't found — the same bound every other client-side derivation here has.
+export function relatedByTag(forest: Forest, thing: Thing): Thing[] {
+  const tags = new Set(thing.tags ?? []);
+  if (tags.size === 0) return [];
+  const out: Thing[] = [];
+  walkForest(forest, (candidate) => {
+    if (candidate.id === thing.id) return;
+    if ((candidate.tags ?? []).some((tag) => tags.has(tag))) out.push(candidate);
+  });
+  return out;
+}
+
+// effective returns the status word a surface shows for a thing: its derived
+// frontier, falling back to raw status when no derivation applies.
+export function effective(thing: Thing): string {
+  return thing.frontier || thing.status;
+}
+
+// walkForest visits every thing in the forest, depth-first — the shared traversal
+// for the header counts and the id-prefix scan below.
 function walkForest(forest: Forest, visit: (thing: Thing) => void): void {
   const walk = (node: TreeNode) => {
     visit(node.thing);
@@ -276,35 +207,38 @@ function walkForest(forest: Forest, visit: (thing: Thing) => void): void {
   for (const root of forest) walk(root);
 }
 
-// deriveTags builds the sorted tag-chip vocabulary from the loaded forest only.
-export function deriveTags(forest: Forest): string[] {
-  const tags = new Set<string>();
-  const walk = (nodes: Forest) => {
-    for (const node of nodes) {
-      for (const tag of node.thing.tags ?? []) tags.add(tag);
-      walk(node.children ?? []);
-    }
-  };
-  walk(forest);
-  return [...tags].sort();
+// WorkCounts is what the header counters show: how much of the loaded forest an
+// agent is on right now, and how much only the user can move.
+export interface WorkCounts {
+  // claimed things — an agent holds a claim, which is why the counter's dot pulses.
+  claimed: number;
+  // things whose frontier is reviewable — the one state nobody but the user can move.
+  reviewable: number;
 }
 
-// deriveSubtypes collects the distinct subtype values present on the loaded
-// forest (e.g. plan, issue, idea), sorted — the client-derived vocabulary for the
-// subtype chip group, consistent with deriveTags. Empty/absent subtypes are
-// skipped so a bare row contributes no chip.
-export function deriveSubtypes(forest: Forest): string[] {
-  const set = new Set<string>();
+// countWork counts the two header states over every node at any depth, not just
+// roots: a claimed task three levels down still means an agent is working. Terminal
+// things never count — the live list already excludes them, but the forest the API
+// returns can still carry them.
+export function countWork(forest: Forest): WorkCounts {
+  const counts: WorkCounts = { claimed: 0, reviewable: 0 };
   walkForest(forest, (thing) => {
-    if (thing.subtype != null && thing.subtype !== "") set.add(thing.subtype);
+    if (isTerminal(thing)) return;
+    if (thing.claimed) counts.claimed++;
+    if (thing.frontier === "reviewable") counts.reviewable++;
   });
-  return [...set].sort();
+  return counts;
 }
 
+// idPrefixMatches and the two constants below have no caller in the list any more —
+// the search box they served is gone. They stay for the palette unit
+// (bqz4cxr39c08krce), which is where pasting an id or an id prefix has to land you
+// on that exact thing.
+//
 // ID_FRAGMENT_RE matches a string made entirely of id-alphabet characters
 // (Crockford base32 minus i/l/o/u, lowercase) — a plausible id or id-prefix the
-// user pasted into the search box. A query carrying any other character (a space,
-// an excluded letter) can't be an id, so it skips the id-prefix scan entirely.
+// user pasted. A query carrying any other character (a space, an excluded letter)
+// can't be an id, so it skips the id-prefix scan entirely.
 export const ID_FRAGMENT_RE = /^[0-9a-hjkmnp-tv-z]+$/;
 
 // ID_FRAGMENT_MIN is the shortest query treated as an id prefix. Two characters
@@ -314,9 +248,8 @@ const ID_FRAGMENT_MIN = 2;
 
 // idPrefixMatches returns the ids of forest things whose id begins with the
 // query (lowercased), when the query looks like an id fragment of at least
-// ID_FRAGMENT_MIN chars. This lets the search box surface an exact thing by a
-// pasted id or id-prefix, unioned with the server's text hits. A query that
-// isn't an id fragment (or is too short) yields the empty set.
+// ID_FRAGMENT_MIN chars. A query that isn't an id fragment (or is too short)
+// yields the empty set.
 export function idPrefixMatches(forest: Forest, query: string): Set<string> {
   const q = query.trim().toLowerCase();
   const out = new Set<string>();
@@ -339,24 +272,44 @@ export function nextCursorIndex(found: number, delta: number, len: number): numb
   return Math.min(Math.max(found + delta, 0), len - 1);
 }
 
-// progressRollup formats a plan's descendant progress as "N/M done" (tree.go).
-export function progressRollup(done: number, total: number): string {
-  return `${done}/${total} done`;
+// subtreeContains reports whether id is the root itself or anywhere in its
+// child_of subtree.
+function subtreeContains(node: TreeNode, id: string): boolean {
+  if (node.thing.id === id) return true;
+  return (node.children ?? []).some((c) => subtreeContains(c, id));
+}
+
+// resolveRowIndex finds the row whose subtree contains id — the row for id
+// itself when id is a root, or the row of the root above it when id is a
+// descendant with no row of its own (a graph node click, a rail link, a
+// frontier-reason link can all land a child id in the URL). Returns -1 when
+// id is in neither the rows nor anything under them, which nextCursorIndex
+// still has to cover: a selection filtered out by a lens, or deleted
+// underneath you.
+export function resolveRowIndex(rows: WorkRow[], forest: Forest, id: string): number {
+  // One pass over the forest to index roots by id, then one pass over rows —
+  // O(forest + rows) rather than the O(rows × forest) a `forest.find` per row
+  // was. The lookup can't miss: every row's thing is a forest root that
+  // listRows pushed straight through, so its id is always a key here.
+  const rootsById = new Map(forest.map((root) => [root.thing.id, root]));
+  for (let i = 0; i < rows.length; i++) {
+    if (subtreeContains(rootsById.get(rows[i].thing.id)!, id)) return i;
+  }
+  return -1;
 }
 
 // priorityGlyph maps the priority column to a direction arrow: 1 (more important)
-// → ↑, 0 (normal) → ·, -1 (less important) → ↓ (tree.go priorityGlyph). The bound
-// is {-1,0,1}; an out-of-bound value falls through to the neutral dot.
+// → ↑, 0 (normal) → ·, -1 (less important) → ↓. The bound is {-1,0,1}; an
+// out-of-bound value falls through to the neutral dot.
 export function priorityGlyph(value: number): string {
   if (value > 0) return "↑";
   if (value < 0) return "↓";
   return "·";
 }
 
-// priorityToken names the CSS color token for a priority value by sign, mirroring
-// the TUI's Priority() styler: positive (more important) yellow, negative (less)
-// dim, zero (normal) default. Callers render it as var(--<token>) — Detail's
-// stateParts cls field and Tree's --priority-color both follow that pattern.
+// priorityToken names the CSS color token for a priority value by sign: positive
+// (more important) amber, negative (less) dim, zero (normal) default. Callers
+// render it as var(--<token>).
 export function priorityToken(value: number): string {
   if (value > 0) return "priority-pos";
   if (value < 0) return "priority-neg";

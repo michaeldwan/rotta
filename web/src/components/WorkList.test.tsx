@@ -1,0 +1,168 @@
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { WorkList } from "./WorkList";
+import { buildRow, type WorkRow } from "../forest";
+import type { Thing, TreeNode } from "../types.gen";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
+  return {
+    body: "",
+    status: "open",
+    type: "plan",
+    priority: 0,
+    created_at: "2026-07-01T00:00:00.000Z",
+    updated_at: "2026-07-01T00:00:00.000Z",
+    ...over,
+  };
+}
+
+function row(t: Thing, children: TreeNode[] = []): WorkRow {
+  return buildRow({ thing: t, children });
+}
+
+function renderList(rows: WorkRow[], over: { selID?: string; onSelect?: (id: string) => void } = {}) {
+  return render(() => (
+    <WorkList rows={rows} selID={over.selID ?? ""} clock={0} onSelect={over.onSelect ?? (() => undefined)} />
+  ));
+}
+
+describe("WorkList", () => {
+  it("renders a plan as a card with its type, subtype, title and marker", () => {
+    const result = renderList([
+      row(thing({ id: "p", title: "Land the dashboard", type: "plan", subtype: "plan", frontier: "blocked" }), [
+        { thing: thing({ id: "k", title: "kid", type: "task", frontier: "ready" }), children: [] },
+      ]),
+    ]);
+    expect(result.getByText("Land the dashboard")).toBeTruthy();
+    // The type word and the subtype chip both read "plan" here.
+    expect(result.getAllByText("plan").length).toBeGreaterThanOrEqual(2);
+    // The marker is composed, not the row's own frontier: the plan reads blocked,
+    // its child is ready, so the row says there is work to pick up.
+    expect(result.getByText("ready")).toBeTruthy();
+    expect(result.getByText("1 ready")).toBeTruthy();
+  });
+
+  it("renders a note as a single line with its subtype and staleness, and no marker", () => {
+    const twentyOneDaysAgo = new Date(Date.now() - 21 * 86_400_000).toISOString();
+    const result = renderList([
+      row(thing({ id: "n", title: "An observation", type: "note", subtype: "idea", stale: true, updated_at: twentyOneDaysAgo })),
+    ]);
+    expect(result.getByText("An observation")).toBeTruthy();
+    expect(result.getByText("idea · stale 21d")).toBeTruthy();
+    // A note is not work, so none of the state words apply to it.
+    for (const word of ["ready", "blocked", "claimed", "reviewable"]) {
+      expect(result.queryByText(word)).toBeNull();
+    }
+  });
+
+  it("shows the claim dot only when the subtree holds a claim", () => {
+    const claimed = renderList([
+      row(thing({ id: "p", title: "Claimed inside", frontier: "blocked" }), [
+        { thing: thing({ id: "k", title: "kid", type: "task", frontier: "ready", claimed: true }), children: [] },
+      ]),
+    ]);
+    expect(claimed.getByTitle("an agent holds a claim in here")).toBeTruthy();
+    cleanup();
+
+    const quiet = renderList([row(thing({ id: "q", title: "Nobody on it", frontier: "blocked" }))]);
+    expect(quiet.queryByTitle("an agent holds a claim in here")).toBeNull();
+  });
+
+  it("never renders a compound marker", () => {
+    const result = renderList([
+      row(thing({ id: "p", title: "Plan", frontier: "reviewable" }), [
+        { thing: thing({ id: "k", title: "kid", type: "task", frontier: "ready", claimed: true }), children: [] },
+      ]),
+    ]);
+    // One word, whatever the subtree holds beneath it.
+    expect(result.getByText("reviewable").textContent?.trim()).toBe("reviewable");
+  });
+
+  it("advances the relative time when the redraw tick bumps", () => {
+    // The reactivity guard that bites: PlanCard reads props.clock only to re-run the
+    // time label. Destructure the prop and it stops tracking — the row keeps
+    // rendering, the timestamp just silently freezes. Nothing else would catch that.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-01T12:00:00.000Z"));
+    const [clock, setClock] = createSignal(0);
+    const r = row(thing({ id: "a", title: "Plan", updated_at: "2026-07-01T11:00:00.000Z" }));
+    const result = render(() => <WorkList rows={[r]} selID="" clock={clock()} onSelect={() => undefined} />);
+    expect(result.getByText("1h ago")).toBeTruthy();
+
+    vi.setSystemTime(new Date("2026-07-01T14:00:00.000Z"));
+    setClock(1);
+    expect(result.getByText("3h ago")).toBeTruthy();
+  });
+
+  it("scrolls the selected row into view, and not on a plain data change", () => {
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+    const [rows, setRows] = createSignal<WorkRow[]>([
+      row(thing({ id: "a", title: "First" })),
+      row(thing({ id: "b", title: "Second" })),
+    ]);
+    render(() => <WorkList rows={rows()} selID="b" clock={0} onSelect={() => undefined} />);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+
+    // A background poll reloads the forest without moving the selection; yanking the
+    // scroll there would fight whoever is reading further down the list.
+    scrollIntoView.mockClear();
+    setRows([row(thing({ id: "a", title: "First" })), row(thing({ id: "b", title: "Second, edited" }))]);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("scrolls a deep-linked selection into view once the rows arrive", () => {
+    // A pasted /scope/x/thing/b link paints before the forest fetch resolves, so
+    // there is no row to find — and props.selID never changes again, so an effect
+    // tracking only the id would never look a second time and the row would sit
+    // off-screen in the scroll pane.
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+    const [rows, setRows] = createSignal<WorkRow[]>([]);
+    render(() => <WorkList rows={rows()} selID="b" clock={0} onSelect={() => undefined} />);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    setRows([row(thing({ id: "a", title: "First" })), row(thing({ id: "b", title: "Second" }))]);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("shows whichever half of a note's meta line exists", () => {
+    const subtypeOnly = renderList([row(thing({ id: "n", title: "Just a kind", type: "note", subtype: "idea" }))]);
+    expect(subtypeOnly.getByText("idea")).toBeTruthy();
+    cleanup();
+
+    const staleOnly = renderList([
+      row(thing({ id: "m", title: "Just old", type: "note", stale: true, updated_at: new Date(Date.now() - 30 * 86_400_000).toISOString() })),
+    ]);
+    expect(staleOnly.getByText("stale 30d")).toBeTruthy();
+  });
+
+  it("keeps rendering as the rows change", () => {
+    // The reactivity guard: a list that read its rows once would keep showing the
+    // first poll's work forever, and nothing would error.
+    const [rows, setRows] = createSignal<WorkRow[]>([row(thing({ id: "a", title: "First plan" }))]);
+    const result = render(() => <WorkList rows={rows()} selID="" clock={0} onSelect={() => undefined} />);
+    expect(result.getByText("First plan")).toBeTruthy();
+    setRows([row(thing({ id: "b", title: "Second plan", frontier: "ready" }))]);
+    expect(result.getByText("Second plan")).toBeTruthy();
+    expect(result.queryByText("First plan")).toBeNull();
+  });
+
+  it("selects a row on click and marks the selected one", () => {
+    const onSelect = vi.fn();
+    const result = renderList([row(thing({ id: "a", title: "Pick me" }))], { selID: "a", onSelect });
+    const button = result.getByRole("button");
+    expect(button.getAttribute("aria-current")).toBe("true");
+    fireEvent.click(button);
+    expect(onSelect).toHaveBeenCalledWith("a");
+  });
+
+  it("says so when nothing is live", () => {
+    expect(renderList([]).getByText("nothing live here")).toBeTruthy();
+  });
+});

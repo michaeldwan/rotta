@@ -269,8 +269,10 @@ func TestRunRemovesLockOnShutdown(t *testing.T) {
 }
 
 // TestLaunchHandsOffToLiveServer covers condition 1: with a server already
-// running against a DB, a second Launch detects it and returns without starting
-// a second server — the lockfile still names the original.
+// running against a DB, a second Launch detects it and returns
+// ErrAlreadyRunning without starting a second server — the lockfile still names
+// the original. The error is what makes a scripted restart able to tell a
+// handoff from a fresh start.
 func TestLaunchHandsOffToLiveServer(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "t.db")
 	database, err := db.Open(dbPath)
@@ -287,7 +289,7 @@ func TestLaunchHandsOffToLiveServer(t *testing.T) {
 	// under `go test`, so no browser opens.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	require.NoError(t, Launch(ctx, database, dbPath))
+	require.ErrorIs(t, Launch(ctx, database, dbPath), ErrAlreadyRunning)
 
 	after, ok := readLock(lp)
 	require.True(t, ok, "the lockfile survives the handoff")

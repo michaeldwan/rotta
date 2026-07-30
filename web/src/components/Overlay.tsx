@@ -9,8 +9,8 @@ import styles from "./Overlay.module.css";
 // palette). The panel and its styling are the caller's.
 export function Overlay(props: { onClose: () => void; align?: "center" | "top"; children: JSX.Element }) {
   // Restore focus to whatever was focused before the overlay opened, so closing
-  // the palette/help returns the keyboard user to their place (the find box, a
-  // tree row) instead of dropping focus to <body>. Captured synchronously during
+  // the palette/help returns the keyboard user to their place (a list row)
+  // instead of dropping focus to <body>. Captured synchronously during
   // setup, NOT in onMount: the caller (CommandPalette) auto-focuses its input in
   // its own onMount, which Solid runs before this child's onMount — so an onMount
   // capture would record the palette input itself. At setup no child has mounted
@@ -21,7 +21,14 @@ export function Overlay(props: { onClose: () => void; align?: "center" | "top"; 
   });
 
   return (
-    <div classList={{ [styles.backdrop]: true, [styles.top]: props.align === "top" }} onClick={props.onClose}>
+    // data-overlay marks every overlay backdrop in the document. All of them share
+    // one z-index, so the last one in document order is the one on top — which is
+    // how the expanded graph decides whether an Esc is its to handle (Graph.tsx).
+    <div
+      data-overlay=""
+      classList={{ [styles.backdrop]: true, [styles.top]: props.align === "top" }}
+      onClick={props.onClose}
+    >
       <div class={styles.inner} onClick={(e) => e.stopPropagation()}>
         {props.children}
       </div>

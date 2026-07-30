@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=Public+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  html, body, #root { margin: 0; background: #0e0e11; }
+  body { font-family: "IBM Plex Sans", system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  a { color: #6a9dff; text-decoration: none; }
+  a:hover { color: #9dbcff; }
+  @keyframes pulseDot { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+</style>
+</helmet>
+
+
+<section style="padding:48px 48px 8px">
+  <div style="max-width:60rem;display:flex;flex-direction:column;gap:12px">
+    <div style="font-family:'Newsreader',serif;font-size:34px;font-weight:500;color:#f2eee5;letter-spacing:-0.015em">things — dashboard redesign</div>
+    <div style="font-family:'IBM Plex Mono',monospace;font-size:12.5px;color:#8d8d99">final set · 2026-07-29 · build to these five screens</div>
+    <div style="font-size:14.5px;line-height:1.65;color:#c4bdaf;text-wrap:pretty">Five screens, no alternates. <strong style="color:#f2eee5">A</strong> is the shell you land on; <strong style="color:#f2eee5">B</strong> and <strong style="color:#f2eee5">C</strong> are the focused graph at both densities; <strong style="color:#f2eee5">D</strong> and <strong style="color:#f2eee5">E</strong> are the two write surfaces. <strong style="color:#f2eee5">F</strong> is the specimen sheet — every node type, state, topology and edge case, with the geometry formula. Colour means one thing per hue: amber is you, pulsing blue is an agent working, green is unobstructed, neutral is queued, red is a real snag, cyan is goal review state.</div>
+    <div style="font-size:13.5px;line-height:1.6;color:#8a8378;text-wrap:pretty">Design references, not production code — recreate in <span style="font-family:'IBM Plex Mono',monospace;font-size:0.92em;color:#c4bdaf">web/</span> (SolidJS + CSS Modules + tokens.css). Full spec in the handoff README.</div>
+  </div>
+</section>
+
+<section style="display:flex;flex-direction:column;padding:44px 48px 0">
+  <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:14px">
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:600;color:#131210;background:#f5b833;border-radius:4px;padding:3px 8px">A</span>
+    <span style="font-family:'Newsreader',serif;font-size:20px;font-weight:500;color:#f2eee5">Main screen</span>
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#8d8d99">shell · sorted list · detail pane · rail</span>
+  </div>
+<div id="5a" style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;align-items:center;gap:12px">
+                <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#8d8d99">Blocked is neutral, not red. Blue = an agent is on it. Amber = you. Red reserved for real snags. Body below goals. Root holds plans and notes only.</span>
+      </div>
+
+      <div style="width:1500px;height:980px;background:#131210;border:1px solid #272319;border-radius:10px;overflow:hidden;display:flex;flex-direction:column;font-family:'Public Sans',sans-serif;color:#f2eee5">
+
+        <header style="flex:0 0 auto;display:flex;align-items:center;gap:14px;padding:0 20px;height:56px;border-bottom:1px solid #211e17;background:#161410">
+          <span style="font-family:'Newsreader',serif;font-size:20px;font-weight:500;letter-spacing:-0.01em">things</span>
+          <button style="flex:1 1 auto;max-width:560px;display:flex;align-items:center;gap:10px;height:34px;padding:0 12px;background:#1a1815;border:1px solid #2b2720;border-radius:8px;color:#a09a8e;font-family:'Public Sans',sans-serif;font-size:13.5px;text-align:left;cursor:pointer;white-space:nowrap" style-hover="border-color:#3d3729">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#a09a8e">⌕</span>
+            <span style="flex:1 1 auto">Search, filter or jump…</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#7d776b;border:1px solid #2b2720;border-radius:4px;padding:1px 5px">⌘K</span>
+          </button>
+          <button style="flex:0 0 auto;display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;background:#1a1815;border:1px solid #3d3729;border-radius:8px;color:#f2eee5;font-family:'Public Sans',sans-serif;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap" style-hover="border-color:#5c5344">
+            <span style="font-size:14px;line-height:1">+</span> Capture
+            <span style="font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:#7d776b">n</span>
+          </button>
+          <span style="flex:1 1 auto"></span>
+          <div style="display:flex;align-items:center;gap:14px;height:34px;padding:0 14px;border:1px solid #2b2720;border-radius:8px;background:#1a1815">
+            <span style="display:flex;align-items:center;gap:7px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#8fb0ff;white-space:nowrap"><span style="width:6px;height:6px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 8px rgba(122,162,255,0.85);animation:pulseDot 1.9s ease-in-out infinite"></span>3 working</span>
+            <span style="display:flex;align-items:center;gap:7px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#f5b833;white-space:nowrap"><span style="width:6px;height:6px;border-radius:50%;background:#f5b833"></span>4 for you</span>
+          </div>
+          <button style="display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border:1px solid #2b2720;border-radius:8px;background:#1a1815;color:#e6e0d4;font-family:'JetBrains Mono',monospace;font-size:11px;cursor:pointer;white-space:nowrap" style-hover="border-color:#3d3729">michaeldwan/things <span style="color:#a09a8e">▾</span></button>
+        </header>
+
+        <div style="flex:1 1 auto;min-height:0;display:grid;grid-template-columns:460px minmax(0,1fr)">
+
+          <aside style="display:flex;flex-direction:column;min-height:0;border-right:1px solid #211e17;background:#161410">
+            <div style="flex:1 1 auto;min-height:0;overflow:hidden;padding:12px 8px 8px;display:flex;flex-direction:column;gap:3px">
+
+              <div style="display:flex;gap:11px;padding:12px;border-radius:9px;background:#211d16;box-shadow:inset 2px 0 0 #f5b833;cursor:pointer">
+                <span style="flex:0 0 auto;width:9px;height:9px;margin-top:5px;border-radius:2px;background:#c4bdaf"></span>
+                <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;font-weight:600;color:#c4bdaf;white-space:nowrap">PLAN</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;border:1px solid #2b2720;border-radius:3px;padding:0 5px;white-space:nowrap">behavior</span>
+                    <span style="flex:1 1 auto"></span>
+                    <span style="display:flex;align-items:center;gap:5px;font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600;color:#f5b833;white-space:nowrap"><span style="width:5px;height:5px;border-radius:50%;background:#f5b833"></span>WAITING ON YOU</span>
+                  </div>
+                  <div style="font-family:'Newsreader',serif;font-size:17.5px;line-height:1.26;font-weight:500;color:#faf7ef">An unmet verification never reads as approved</div>
+                  <div style="display:flex;align-items:center;gap:9px">
+                    <span style="display:flex;gap:3px"><span style="width:26px;height:4px;border-radius:2px;background:#4fc98a;opacity:0.55"></span><span style="width:26px;height:4px;border-radius:2px;background:#4fc98a;opacity:0.55"></span></span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e;white-space:nowrap">all tasks done · 2 goals to walk</span>
+                    <span style="flex:1 1 auto"></span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e">3m</span>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:flex;gap:11px;padding:12px;border-radius:9px;background:#1c1a15;border:1px solid #2b2720;cursor:pointer">
+                <span style="flex:0 0 auto;width:9px;height:9px;margin-top:5px;border-radius:2px;background:#c4bdaf"></span>
+                <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;font-weight:600;color:#c4bdaf;white-space:nowrap">PLAN</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;border:1px solid #2b2720;border-radius:3px;padding:0 5px;white-space:nowrap">feature</span>
+                    <span style="flex:1 1 auto"></span>
+                    <span style="display:flex;align-items:center;gap:5px;font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600;color:#8fb0ff;white-space:nowrap"><span style="width:5px;height:5px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 7px rgba(122,162,255,0.85);animation:pulseDot 1.9s ease-in-out infinite"></span>CLAUDE WORKING</span>
+                  </div>
+                  <div style="font-family:'Newsreader',serif;font-size:17.5px;line-height:1.26;font-weight:500;color:#faf7ef">Sort the forest by the signals you actually scan for</div>
+                  <div style="display:flex;align-items:center;gap:9px">
+                    <span style="display:flex;gap:3px"><span style="width:18px;height:4px;border-radius:2px;background:#4fc98a;opacity:0.55"></span><span style="width:18px;height:4px;border-radius:2px;background:#7aa2ff;animation:pulseDot 1.9s ease-in-out infinite"></span><span style="width:18px;height:4px;border-radius:2px;background:#4a443a"></span><span style="width:18px;height:4px;border-radius:2px;background:#4a443a"></span></span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e;white-space:nowrap">1 done · 1 working · 2 queued</span>
+                    <span style="flex:1 1 auto"></span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e">18m</span>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:flex;gap:11px;padding:12px;border-radius:9px;cursor:pointer" style-hover="background:#1a1815">
+                <span style="flex:0 0 auto;width:9px;height:9px;margin-top:5px;border-radius:2px;background:#c4bdaf"></span>
+                <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;font-weight:600;color:#c4bdaf;white-space:nowrap">PLAN</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;border:1px solid #2b2720;border-radius:3px;padding:0 5px;white-space:nowrap">docs</span>
+                    <span style="flex:1 1 auto"></span>
+                    <span style="display:flex;align-items:center;gap:5px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;white-space:nowrap"><span style="width:5px;height:5px;border-radius:50%;background:#6f6a5f"></span>QUEUED</span>
+                  </div>
+                  <div style="font-family:'Newsreader',serif;font-size:17.5px;line-height:1.26;font-weight:500;color:#f2eee5">Make tool and prose match docs/WORKFLOW</div>
+                  <div style="display:flex;align-items:center;gap:9px">
+                    <span style="flex:0 0 78px;height:4px;border-radius:2px;background:#4a443a;overflow:hidden"><span style="display:block;width:51%;height:100%;background:#4fc98a;opacity:0.55"></span></span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e;white-space:nowrap">21 of 41 · 3 plans inside</span>
+                    <span style="flex:1 1 auto"></span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e">2h</span>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:flex;gap:11px;padding:12px;border-radius:9px;cursor:pointer" style-hover="background:#1a1815">
+                <span style="flex:0 0 auto;width:9px;height:9px;margin-top:5px;border-radius:2px;background:#c4bdaf"></span>
+                <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;font-weight:600;color:#c4bdaf;white-space:nowrap">PLAN</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;border:1px solid #2b2720;border-radius:3px;padding:0 5px;white-space:nowrap">cli</span>
+                    <span style="flex:1 1 auto"></span>
+                    <span style="display:flex;align-items:center;gap:5px;font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600;color:#f4665c;white-space:nowrap"><span style="width:5px;height:5px;border-radius:50%;background:#f4665c"></span>SNAGGED · OUTSIDE BLOCKER</span>
+                  </div>
+                  <div style="font-family:'Newsreader',serif;font-size:17.5px;line-height:1.26;font-weight:500;color:#f2eee5">Scope management: survey, repair, retire</div>
+                  <div style="display:flex;align-items:center;gap:9px">
+                    <span style="flex:0 0 78px;height:4px;border-radius:2px;background:#4a443a;overflow:hidden"><span style="display:block;width:0;height:100%;background:#4fc98a"></span></span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e;white-space:nowrap">waits on a thing outside the plan</span>
+                    <span style="flex:1 1 auto"></span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e">1d</span>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:flex;gap:11px;padding:12px;border-radius:9px;cursor:pointer" style-hover="background:#1a1815">
+                <span style="flex:0 0 auto;width:9px;height:9px;margin-top:5px;border-radius:2px;background:#c4bdaf"></span>
+                <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;font-weight:600;color:#c4bdaf;white-space:nowrap">PLAN</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;border:1px solid #2b2720;border-radius:3px;padding:0 5px;white-space:nowrap">web</span>
+                    <span style="flex:1 1 auto"></span>
+                    <span style="display:flex;align-items:center;gap:5px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#4fc98a;white-space:nowrap"><span style="width:5px;height:5px;border-radius:50%;background:#4fc98a"></span>READY TO PICK</span>
+                  </div>
+                  <div style="font-family:'Newsreader',serif;font-size:17.5px;line-height:1.26;font-weight:500;color:#f2eee5">Make search find things</div>
+                  <div style="display:flex;align-items:center;gap:9px">
+                    <span style="flex:0 0 78px;height:4px;border-radius:2px;background:#4a443a;overflow:hidden"><span style="display:block;width:0;height:100%;background:#4fc98a"></span></span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e;white-space:nowrap">0 of 3 · nobody on it</span>
+                    <span style="flex:1 1 auto"></span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e">5h</span>
+                  </div>
+                </div>
+              </div>
+
+              <div style="height:1px;background:#211e17;margin:7px 4px"></div>
+
+              <div style="display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;cursor:pointer" style-hover="background:#1a1815">
+                <span style="flex:0 0 auto;width:9px;height:1.5px;background:#8a8378"></span>
+                <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.1em;color:#a09a8e;white-space:nowrap">NOTE</span>
+                <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;font-style:italic;color:#c4bdaf">Search recall is too high and the tree drowns it</span>
+                <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;white-space:nowrap">idea</span>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;cursor:pointer" style-hover="background:#1a1815">
+                <span style="flex:0 0 auto;width:9px;height:1.5px;background:#8a8378"></span>
+                <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.1em;color:#a09a8e;white-space:nowrap">NOTE</span>
+                <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;font-style:italic;color:#c4bdaf">Timestamps are string, not time.Time, across the API</span>
+                <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;white-space:nowrap">stale 21d</span>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;cursor:pointer" style-hover="background:#1a1815">
+                <span style="flex:0 0 auto;width:9px;height:1.5px;background:#8a8378"></span>
+                <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.1em;color:#a09a8e;white-space:nowrap">NOTE</span>
+                <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;font-style:italic;color:#c4bdaf">No automatic sweep for accumulated junk</span>
+                <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;white-space:nowrap">stale 26d</span>
+              </div>
+
+            </div>
+          </aside>
+
+          <article style="min-height:0;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) 280px;background:#131210">
+
+            <div style="min-width:0;overflow:hidden;display:flex;flex-direction:column">
+
+              <div style="flex:0 0 auto;padding:20px 26px 18px;border-bottom:1px solid #211e17">
+                <div style="display:flex;align-items:center;gap:9px;margin-bottom:10px">
+                  <span style="width:9px;height:9px;border-radius:2px;background:#c4bdaf"></span>
+                  <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.12em;font-weight:600;color:#c4bdaf;white-space:nowrap">PLAN</span>
+                  <span style="height:20px;display:flex;align-items:center;padding:0 7px;border-radius:4px;border:1px solid #2b2720;color:#a09a8e;font-family:'JetBrains Mono',monospace;font-size:10px;white-space:nowrap">feature</span>
+                  <span style="display:flex;align-items:center;gap:6px;height:20px;padding:0 8px;border-radius:4px;background:rgba(122,162,255,0.1);border:1px solid rgba(122,162,255,0.4);color:#8fb0ff;font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600;letter-spacing:0.06em;white-space:nowrap"><span style="width:5px;height:5px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 7px rgba(122,162,255,0.9);animation:pulseDot 1.9s ease-in-out infinite"></span>1 WORKING · 2 QUEUED</span>
+                  <span style="flex:1 1 auto"></span>
+                  <span style="display:flex;align-items:center;gap:5px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#a09a8e;white-space:nowrap">yqj7k1jq18n8z9ke
+                    <button style="height:19px;width:21px;border-radius:4px;background:#1a1815;border:1px solid #2b2720;color:#a09a8e;font-family:'JetBrains Mono',monospace;font-size:10px;cursor:pointer" style-hover="color:#f2eee5;border-color:#5c5344" title="copy id">⧉</button>
+                  </span>
+                  <button style="height:24px;padding:0 9px;border-radius:5px;background:#1a1815;border:1px solid #2b2720;color:#a09a8e;font-size:12px;cursor:pointer;white-space:nowrap" style-hover="color:#f2eee5;border-color:#3d3729">Edit</button>
+                  <button style="height:24px;width:26px;border-radius:5px;background:#1a1815;border:1px solid #2b2720;color:#a09a8e;font-size:12px;cursor:pointer" style-hover="color:#f2eee5;border-color:#3d3729">⋯</button>
+                </div>
+                <h1 style="margin:0 0 16px;font-family:'Newsreader',serif;font-size:30px;line-height:1.14;font-weight:500;letter-spacing:-0.015em;max-width:26ch">Sort the forest by the signals you actually scan for</h1>
+
+                <div style="display:flex;align-items:center;gap:9px;margin-bottom:12px">
+          <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#a09a8e;white-space:nowrap">PARENT</span>
+          <span style="display:flex;align-items:center;gap:7px;padding:3px 9px;border-radius:6px;background:#1a1815;border:1px solid #2b2720;cursor:pointer;white-space:nowrap" style-hover="border-color:#5c5344">
+            <span style="width:8px;height:8px;border-radius:2px;background:#c4bdaf"></span>
+            <span style="font-size:12.5px;color:#e6e0d4">forest ordering</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e">↗</span>
+          </span>
+          <span style="flex:1 1 auto;height:1px;background:#211e17"></span>
+          <button style="height:22px;padding:0 9px;border-radius:5px;background:#1a1815;border:1px solid #2b2720;color:#a09a8e;font-size:11.5px;cursor:pointer;white-space:nowrap" style-hover="color:#f2eee5;border-color:#5c5344">⤢ expand</button>
+        </div>
+<div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:3px 0">
+
+          <div style="position:relative;flex:0 0 auto;width:104px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(79,201,138,0.42);background:rgba(79,201,138,0.05);cursor:pointer" style-hover="border-color:#5c5344">
+            <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #4fc98a;color:#4fc98a;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✓</span>
+            <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:1.3;color:#a09a8e">Squash migrations + rebuild DB</span>
+          </div>
+
+          <span style="flex:0 0 20px;align-self:center;display:flex;align-items:center;justify-content:center;color:#5c5344;font-size:12px">›</span>
+
+          <div style="flex:0 0 auto;display:flex;flex-direction:column;gap:8px;border:1px solid #3d3729;border-radius:10px;background:#181613;padding:8px">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#c4bdaf;white-space:nowrap;padding-left:2px">THIS PLAN · 4 TASKS · 1 DONE</span>
+            <div style="display:flex;align-items:center">
+
+              <div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(122,162,255,0.55);background:rgba(122,162,255,0.09);cursor:pointer">
+                <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px solid #7aa2ff;display:flex;align-items:center;justify-content:center"><span style="width:6px;height:6px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 8px rgba(122,162,255,0.95);animation:pulseDot 1.9s ease-in-out infinite"></span></span>
+                <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#faf7ef">Order branches by recent edits and comments</span>
+              </div>
+
+              <div style="flex:0 0 26px;height:184px;position:relative">
+                <span style="position:absolute;left:0;top:92px;width:13px;height:1px;background:linear-gradient(90deg,rgba(122,162,255,0.7),#3d3729)"></span>
+                <span style="position:absolute;left:13px;top:44px;width:1px;height:96px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:44px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:140px;width:13px;height:1px;background:#3d3729"></span>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:8px">
+                <div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer" style-hover="border-color:#5c5344">
+                  <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Keep prerequisite threads together in sibling order</span>
+                </div>
+                <div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer" style-hover="border-color:#5c5344">
+                  <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Confirm the three forest surfaces and update the doc</span>
+                </div>
+              </div>
+
+              <div style="flex:0 0 26px;height:184px;position:relative">
+                <span style="position:absolute;left:0;top:44px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:0;top:140px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:44px;width:1px;height:96px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:92px;width:13px;height:1px;background:#3d3729"></span>
+              </div>
+
+              <div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(245,184,51,0.5);background:rgba(245,184,51,0.06);cursor:pointer" style-hover="border-color:#5c5344">
+                <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px solid #f5b833;color:#f5b833;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">◐</span>
+                <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Re-walk the goals against what shipped</span>
+              </div>
+
+            </div>
+          </div>
+
+          <span style="flex:0 0 20px;align-self:center;display:flex;align-items:center;justify-content:center;color:#5c5344;font-size:12px">›</span>
+
+          <div style="position:relative;flex:0 0 auto;width:104px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(196,189,175,0.42);background:rgba(196,189,175,0.04);cursor:pointer" style-hover="border-color:#5c5344">
+            <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:4px;background:#131210;border:1px solid #c4bdaf;color:#c4bdaf;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">▪</span>
+            <span style="display:block;height:58px;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:1.3;color:#c4bdaf">Make search find things</span>
+            <span style="display:flex;align-items:center;gap:5px;margin-top:6px"><span style="display:flex;gap:2px"><span style="width:9px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:9px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:9px;height:4px;border-radius:1px;background:#4a443a"></span></span><span style="font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#a09a8e;white-space:nowrap">0/3</span></span>
+          </div>
+
+        </div>
+              </div>
+
+              <div style="flex:1 1 auto;min-height:0;overflow:hidden;padding:18px 26px 0">
+
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+                  <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.14em;color:#a09a8e;white-space:nowrap">GOALS · 1 OF 2 APPROVED</span>
+                  <span style="flex:1 1 auto;height:1px;background:#211e17"></span>
+                </div>
+
+                <div style="padding-left:16px;box-shadow:inset 2px 0 0 #3fc5c5;margin-bottom:20px">
+                  <div style="display:flex;align-items:center;gap:10px;margin-bottom:7px">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.12em;font-weight:600;color:#3fc5c5;white-space:nowrap">APPROVED</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;white-space:nowrap">md · 22m ago</span>
+                    <span style="flex:1 1 auto"></span>
+                    <button style="height:20px;width:22px;border-radius:4px;background:transparent;border:1px solid #2b2720;color:#a09a8e;font-size:11px;cursor:pointer" style-hover="color:#f2eee5;border-color:#3d3729">⋯</button>
+                  </div>
+                  <p style="margin:0 0 10px;font-family:'Newsreader',serif;font-size:18px;line-height:1.45;color:#faf7ef;text-wrap:pretty">At the roots and at every child level, siblings not placed by an unfinished prerequisite relationship order live above terminal, then plan above task above note, then priority descending, recency descending, and ID.</p>
+                  <div style="display:grid;grid-template-columns:64px minmax(0,1fr);gap:7px 14px">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#a09a8e;padding-top:4px">VERIFY</span>
+                    <p style="margin:0;font-size:14px;line-height:1.6;color:#c4bdaf;text-wrap:pretty">The internal/view test suite sorts one scrambled fixture exercising status, type, priority, recency, and ID across two nesting levels and asserts the exact resulting order.</p>
+                  </div>
+                </div>
+
+                <div style="padding-left:16px;box-shadow:inset 2px 0 0 #3d3729;margin-bottom:22px">
+                  <div style="display:flex;align-items:center;gap:10px;margin-bottom:7px">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.12em;font-weight:600;color:#c4bdaf;white-space:nowrap">DECLARED</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;white-space:nowrap">never reviewed</span>
+                    <span style="flex:1 1 auto"></span>
+                    <button style="height:20px;width:22px;border-radius:4px;background:transparent;border:1px solid #2b2720;color:#a09a8e;font-size:11px;cursor:pointer" style-hover="color:#f2eee5;border-color:#3d3729">⋯</button>
+                  </div>
+                  <p style="margin:0 0 10px;font-family:'Newsreader',serif;font-size:18px;line-height:1.45;color:#faf7ef;text-wrap:pretty">At every sibling level, unfinished prerequisites stay grouped immediately ahead of the highest-ranked unfinished work they enable.</p>
+                  <div style="display:grid;grid-template-columns:64px minmax(0,1fr);gap:7px 14px">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#a09a8e;padding-top:4px">VERIFY</span>
+                    <p style="margin:0;font-size:14px;line-height:1.6;color:#c4bdaf;text-wrap:pretty">Chains read in work order, multiple prerequisites follow the ordinary sort, shared prerequisites appear once, and completed prerequisites no longer affect placement.</p>
+                  </div>
+                </div>
+
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+                  <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.14em;color:#a09a8e;white-space:nowrap">BODY</span>
+                  <span style="flex:1 1 auto;height:1px;background:#211e17"></span>
+                  <button style="height:20px;padding:0 8px;border-radius:4px;background:transparent;border:1px solid #2b2720;color:#a09a8e;font-size:11px;cursor:pointer;white-space:nowrap" style-hover="color:#f2eee5;border-color:#3d3729">edit</button>
+                </div>
+
+                <div style="max-width:64ch">
+                  <p style="margin:0 0 10px;font-size:14.5px;line-height:1.65;color:#ded7c9;text-wrap:pretty">The tree currently sorts by insertion order, so the row you need is wherever the last agent happened to file it. One ranking key, shared by the CLI, the TUI and the web tree, replaces the three implementations that drifted.</p>
+                  <p style="margin:0 0 8px;font-size:14.5px;line-height:1.65;color:#ded7c9;text-wrap:pretty">Sort keys, in order:</p>
+                  <ul style="margin:0 0 10px;padding-left:20px;color:#ded7c9">
+                    <li style="margin:3px 0;font-size:14px;line-height:1.6">unfinished prerequisites, grouped ahead of what they enable</li>
+                    <li style="margin:3px 0;font-size:14px;line-height:1.6">live above terminal, then <code style="font-family:'JetBrains Mono',monospace;font-size:0.88em;background:#1f1c16;border-radius:3px;padding:1px 5px;color:#f0e6d2">plan</code> → <code style="font-family:'JetBrains Mono',monospace;font-size:0.88em;background:#1f1c16;border-radius:3px;padding:1px 5px;color:#f0e6d2">task</code> → <code style="font-family:'JetBrains Mono',monospace;font-size:0.88em;background:#1f1c16;border-radius:3px;padding:1px 5px;color:#f0e6d2">note</code></li>
+                    <li style="margin:3px 0;font-size:14px;line-height:1.6">priority descending, then recency, then id</li>
+                  </ul>
+                  <blockquote style="margin:0;padding-left:12px;border-left:2px solid #332d24;color:#a09a8e;font-size:13.5px;line-height:1.6;font-style:italic">Ordering is a read concern — nothing here changes stored rows.</blockquote>
+                </div>
+
+              </div>
+            </div>
+
+            <div style="min-width:0;border-left:1px solid #211e17;background:#161410;padding:18px 16px;display:flex;flex-direction:column;gap:20px;overflow:hidden">
+
+              <div>
+                <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.14em;color:#a09a8e;margin-bottom:9px">PROPERTIES</div>
+                <div style="display:flex;flex-direction:column;gap:0">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #1e1b15">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e">id</span>
+                    <span style="display:flex;align-items:center;gap:5px">
+                      <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#c4bdaf">yqj7k1jq…</span>
+                      <button style="height:18px;width:20px;border-radius:4px;background:#1a1815;border:1px solid #2b2720;color:#a09a8e;font-family:'JetBrains Mono',monospace;font-size:10px;cursor:pointer" style-hover="color:#f2eee5;border-color:#5c5344" title="copy id">⧉</button>
+                      <button style="height:18px;padding:0 5px;border-radius:4px;background:#1a1815;border:1px solid #2b2720;color:#a09a8e;font-family:'JetBrains Mono',monospace;font-size:10.5px;cursor:pointer;white-space:nowrap" style-hover="color:#f2eee5;border-color:#5c5344" title="copy link">link</button>
+                    </span>
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #1e1b15">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e">priority</span>
+                    <span style="display:flex;align-items:center;border:1px solid #2b2720;border-radius:5px;overflow:hidden;background:#1a1815">
+                      <button style="width:20px;height:20px;background:transparent;border:none;color:#c4bdaf;cursor:pointer;font-size:12px">−</button>
+                      <span style="min-width:22px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#f5b833">+1</span>
+                      <button style="width:20px;height:20px;background:transparent;border:none;color:#c4bdaf;cursor:pointer;font-size:12px">+</button>
+                    </span>
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #1e1b15">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e">status</span>
+                    <span style="display:flex;align-items:center;gap:6px;padding:2px 8px;border-radius:5px;border:1px solid #2b2720;background:#1a1815;font-size:12px;color:#e6e0d4;cursor:pointer;white-space:nowrap">open <span style="color:#a09a8e">▾</span></span>
+                  </div>
+                  <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid #1e1b15">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e;padding-top:3px">tags</span>
+                    <span style="display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end">
+                      <span style="padding:1px 8px;border-radius:999px;border:1px solid #2b2720;font-size:11.5px;color:#e6e0d4;white-space:nowrap">agent-ux</span>
+                      <span style="padding:1px 8px;border-radius:999px;border:1px solid #2b2720;font-size:11.5px;color:#e6e0d4;white-space:nowrap">tui</span>
+                      <button style="padding:1px 7px;border-radius:999px;background:transparent;border:1px dashed #3d3729;color:#a09a8e;font-size:11.5px;cursor:pointer;white-space:nowrap">+</button>
+                    </span>
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #1e1b15">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e">created</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#c4bdaf;white-space:nowrap">today 09:33 · md</span>
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e">updated</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#c4bdaf;white-space:nowrap">18m ago · claude</span>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.14em;color:#a09a8e;margin-bottom:9px">THREAD · 6</div>
+                <div style="display:flex;flex-direction:column;gap:12px">
+                  <div>
+                    <div style="display:flex;align-items:center;gap:7px;margin-bottom:3px">
+                      <span style="width:18px;height:18px;border-radius:50%;background:rgba(122,162,255,0.16);color:#8fb0ff;font-family:'JetBrains Mono',monospace;font-size:10px;display:flex;align-items:center;justify-content:center">cl</span>
+                      <span style="font-size:12px;font-weight:600;color:#e6e0d4">claude</span>
+                      <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e">4m</span>
+                    </div>
+                    <p style="margin:0;font-size:12.5px;line-height:1.55;color:#c4bdaf;text-wrap:pretty">Ranking key lands in internal/view. Terminal rows sink below the live set.</p>
+                  </div>
+                  <div>
+                    <div style="display:flex;align-items:center;gap:7px;margin-bottom:3px">
+                      <span style="width:18px;height:18px;border-radius:50%;background:rgba(196,189,175,0.16);color:#c4bdaf;font-family:'JetBrains Mono',monospace;font-size:10px;display:flex;align-items:center;justify-content:center">md</span>
+                      <span style="font-size:12px;font-weight:600;color:#e6e0d4">md</span>
+                      <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e">22m</span>
+                    </div>
+                    <p style="margin:0;font-size:12.5px;line-height:1.55;color:#c4bdaf;text-wrap:pretty">Use one ranking key for all three surfaces.</p>
+                  </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;margin-top:11px;padding:7px 10px;border:1px solid #2b2720;border-radius:7px;background:#1a1815;color:#a09a8e;font-size:12.5px;cursor:text">
+                  <span style="flex:1 1 auto">Comment…</span>
+                  <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#7d776b;border:1px solid #2b2720;border-radius:3px;padding:0 4px">c</span>
+                </div>
+              </div>
+
+              <div style="display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden">
+                <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.14em;color:#a09a8e;margin-bottom:9px">RELATED</div>
+                <div style="display:flex;flex-direction:column;gap:5px">
+                  <div style="display:flex;flex-direction:column;gap:2px;padding:7px 9px;border-radius:7px;background:#1a1815;cursor:pointer" style-hover="background:#1f1c16">
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.08em;color:#a09a8e">NOTE · SAME TAG</span>
+                    <span style="font-size:12.5px;line-height:1.35;color:#c4bdaf;text-wrap:pretty">Search recall is too high and the tree drowns it</span>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+          </article>
+        </div>
+      </div>
+    </div>
+</section>
+<section style="display:flex;flex-direction:column;padding:44px 48px 0">
+  <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:14px">
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:600;color:#131210;background:#f5b833;border-radius:4px;padding:3px 8px">B</span>
+    <span style="font-family:'Newsreader',serif;font-size:20px;font-weight:500;color:#f2eee5">Focused graph — in the pane</span>
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#8d8d99">~700px budget · dense nodes</span>
+  </div>
+<div id="7a" style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;align-items:center;gap:12px">
+                <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#8d8d99">State words gone — a jewel on the border carries it. No DEPENDS ON / UNBLOCKS labels: left is upstream, right is downstream.</span>
+      </div>
+
+      <div style="width:748px;background:#131210;border:1px solid #272319;border-radius:10px;padding:20px 24px 22px;font-family:'Public Sans',sans-serif;color:#f2eee5">
+
+        <div style="display:flex;align-items:center;gap:9px;margin-bottom:9px">
+          <span style="width:9px;height:9px;border-radius:2px;background:#c4bdaf"></span>
+          <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.12em;font-weight:600;color:#c4bdaf">PLAN</span>
+          <span style="height:20px;display:flex;align-items:center;padding:0 7px;border-radius:4px;border:1px solid #2b2720;color:#a09a8e;font-family:'JetBrains Mono',monospace;font-size:10px">feature</span>
+          <span style="display:flex;align-items:center;gap:6px;height:20px;padding:0 8px;border-radius:4px;background:rgba(122,162,255,0.1);border:1px solid rgba(122,162,255,0.4);color:#8fb0ff;font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600;letter-spacing:0.06em;white-space:nowrap"><span style="width:5px;height:5px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 7px rgba(122,162,255,0.9);animation:pulseDot 1.9s ease-in-out infinite"></span>1 WORKING · 3 QUEUED</span>
+        </div>
+        <h2 style="margin:0 0 14px;font-family:'Newsreader',serif;font-size:26px;line-height:1.15;font-weight:500;letter-spacing:-0.015em;max-width:26ch">Sort the forest by the signals you actually scan for</h2>
+
+        <div style="display:flex;align-items:center;gap:9px;margin-bottom:12px">
+          <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#a09a8e;white-space:nowrap">PARENT</span>
+          <span style="display:flex;align-items:center;gap:7px;padding:3px 9px;border-radius:6px;background:#1a1815;border:1px solid #2b2720;cursor:pointer;white-space:nowrap" style-hover="border-color:#5c5344">
+            <span style="width:8px;height:8px;border-radius:2px;background:#c4bdaf"></span>
+            <span style="font-size:12.5px;color:#e6e0d4">forest ordering</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e">↗</span>
+          </span>
+          <span style="flex:1 1 auto;height:1px;background:#211e17"></span>
+          <button style="height:22px;padding:0 9px;border-radius:5px;background:#1a1815;border:1px solid #2b2720;color:#a09a8e;font-size:11.5px;cursor:pointer;white-space:nowrap" style-hover="color:#f2eee5;border-color:#5c5344">⤢ expand</button>
+        </div>
+
+        <div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:3px 0">
+
+          <div style="position:relative;flex:0 0 auto;width:104px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(79,201,138,0.42);background:rgba(79,201,138,0.05);cursor:pointer" style-hover="border-color:#5c5344">
+            <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #4fc98a;color:#4fc98a;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✓</span>
+            <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:1.3;color:#a09a8e">Squash migrations + rebuild DB</span>
+          </div>
+
+          <span style="flex:0 0 20px;align-self:center;display:flex;align-items:center;justify-content:center;color:#5c5344;font-size:12px">›</span>
+
+          <div style="flex:0 0 auto;display:flex;flex-direction:column;gap:8px;border:1px solid #3d3729;border-radius:10px;background:#181613;padding:8px">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#c4bdaf;white-space:nowrap;padding-left:2px">THIS PLAN · 4 TASKS · 1 DONE</span>
+            <div style="display:flex;align-items:center">
+
+              <div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(122,162,255,0.55);background:rgba(122,162,255,0.09);cursor:pointer">
+                <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px solid #7aa2ff;display:flex;align-items:center;justify-content:center"><span style="width:6px;height:6px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 8px rgba(122,162,255,0.95);animation:pulseDot 1.9s ease-in-out infinite"></span></span>
+                <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#faf7ef">Order branches by recent edits and comments</span>
+              </div>
+
+              <div style="flex:0 0 26px;height:184px;position:relative">
+                <span style="position:absolute;left:0;top:92px;width:13px;height:1px;background:linear-gradient(90deg,rgba(122,162,255,0.7),#3d3729)"></span>
+                <span style="position:absolute;left:13px;top:44px;width:1px;height:96px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:44px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:140px;width:13px;height:1px;background:#3d3729"></span>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:8px">
+                <div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer" style-hover="border-color:#5c5344">
+                  <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Keep prerequisite threads together in sibling order</span>
+                </div>
+                <div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer" style-hover="border-color:#5c5344">
+                  <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Confirm the three forest surfaces and update the doc</span>
+                </div>
+              </div>
+
+              <div style="flex:0 0 26px;height:184px;position:relative">
+                <span style="position:absolute;left:0;top:44px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:0;top:140px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:44px;width:1px;height:96px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:92px;width:13px;height:1px;background:#3d3729"></span>
+              </div>
+
+              <div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(245,184,51,0.5);background:rgba(245,184,51,0.06);cursor:pointer" style-hover="border-color:#5c5344">
+                <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px solid #f5b833;color:#f5b833;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">◐</span>
+                <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Re-walk the goals against what shipped</span>
+              </div>
+
+            </div>
+          </div>
+
+          <span style="flex:0 0 20px;align-self:center;display:flex;align-items:center;justify-content:center;color:#5c5344;font-size:12px">›</span>
+
+          <div style="position:relative;flex:0 0 auto;width:104px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(196,189,175,0.42);background:rgba(196,189,175,0.04);cursor:pointer" style-hover="border-color:#5c5344">
+            <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:4px;background:#131210;border:1px solid #c4bdaf;color:#c4bdaf;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">▪</span>
+            <span style="display:block;height:58px;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:1.3;color:#c4bdaf">Make search find things</span>
+            <span style="display:flex;align-items:center;gap:5px;margin-top:6px"><span style="display:flex;gap:2px"><span style="width:9px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:9px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:9px;height:4px;border-radius:1px;background:#4a443a"></span></span><span style="font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#a09a8e;white-space:nowrap">0/3</span></span>
+          </div>
+
+        </div>
+
+        <div style="display:flex;align-items:center;gap:14px;margin-top:14px;padding-top:12px;border-top:1px solid #211e17">
+          <span style="display:flex;align-items:center;gap:6px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;white-space:nowrap"><span style="width:8px;height:8px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 7px rgba(122,162,255,0.85)"></span>working</span>
+          <span style="display:flex;align-items:center;gap:6px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;white-space:nowrap"><span style="width:14px;height:14px;border-radius:50%;border:1px solid #4fc98a;color:#4fc98a;font-size:8px;display:flex;align-items:center;justify-content:center">✓</span>done</span>
+          <span style="display:flex;align-items:center;gap:6px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;white-space:nowrap"><span style="width:14px;height:14px;border-radius:50%;border:1px solid #f5b833;color:#f5b833;font-size:8px;display:flex;align-items:center;justify-content:center">◐</span>yours to walk</span>
+          <span style="display:flex;align-items:center;gap:6px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;white-space:nowrap"><span style="width:8px;height:8px;border-radius:2px;background:#c4bdaf"></span>plan</span>
+          <span style="display:flex;align-items:center;gap:6px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;white-space:nowrap"><span style="width:14px;height:14px;border-radius:50%;border:1px dashed #5c5344"></span>no mark = queued</span>
+          <span style="display:flex;align-items:center;gap:6px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e;white-space:nowrap"><span style="display:flex;gap:2px"><span style="width:9px;height:4px;border-radius:1px;background:rgba(79,201,138,0.6)"></span><span style="width:9px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:9px;height:4px;border-radius:1px;background:#4a443a"></span></span>children done</span>
+        </div>
+
+      </div>
+    </div>
+</section>
+<section style="display:flex;flex-direction:column;padding:44px 48px 0">
+  <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:14px">
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:600;color:#131210;background:#f5b833;border-radius:4px;padding:3px 8px">C</span>
+    <span style="font-family:'Newsreader',serif;font-size:20px;font-weight:500;color:#f2eee5">Focused graph — expanded</span>
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#8d8d99">seven tasks, three parallel</span>
+  </div>
+<div id="7b" style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;align-items:center;gap:12px">
+                <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#8d8d99">Seven tasks, three parallel — the density pays off here. Expanded width.</span>
+      </div>
+
+      <div style="width:940px;background:#131210;border:1px solid #272319;border-radius:10px;padding:20px 24px 24px;font-family:'Public Sans',sans-serif;color:#f2eee5">
+
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+          <span style="width:9px;height:9px;border-radius:2px;background:#c4bdaf"></span>
+          <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.12em;font-weight:600;color:#c4bdaf">PLAN</span>
+          <span style="font-family:'Newsreader',serif;font-size:19px;font-weight:500;color:#faf7ef">Make tool and prose match docs/WORKFLOW</span>
+          <span style="flex:1 1 auto;height:1px;background:#211e17"></span>
+          <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e;white-space:nowrap">2 done · 1 working · 4 queued</span>
+        </div>
+
+        <div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:3px 0">
+
+          <div style="flex:0 0 auto;display:flex;flex-direction:column;gap:8px;border:1px solid #3d3729;border-radius:10px;background:#181613;padding:8px">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#c4bdaf;white-space:nowrap;padding-left:2px">THIS PLAN · 7 TASKS</span>
+            <div style="display:flex;align-items:center">
+
+              <div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(79,201,138,0.42);background:rgba(79,201,138,0.05);cursor:pointer" style-hover="border-color:#5c5344">
+                <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px solid #4fc98a;color:#4fc98a;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✓</span>
+                <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Audit the shipped skills against prime</span>
+              </div>
+
+              <div style="flex:0 0 26px;height:280px;position:relative">
+                <span style="position:absolute;left:0;top:140px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:44px;width:1px;height:192px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:44px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:140px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:236px;width:13px;height:1px;background:#3d3729"></span>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:8px">
+                <div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(122,162,255,0.55);background:rgba(122,162,255,0.09);cursor:pointer">
+                  <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px solid #7aa2ff;display:flex;align-items:center;justify-content:center"><span style="width:6px;height:6px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 8px rgba(122,162,255,0.95);animation:pulseDot 1.9s ease-in-out infinite"></span></span>
+                  <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#faf7ef">Replace the stale traps with a few clear ones</span>
+                </div>
+                <div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(196,189,175,0.42);background:rgba(196,189,175,0.04);cursor:pointer" style-hover="border-color:#5c5344">
+                  <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:4px;background:#181613;border:1px solid #c4bdaf;color:#c4bdaf;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">▪</span>
+                  <span style="display:block;height:58px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Make the instruction match the tool</span>
+                  <span style="display:flex;align-items:center;gap:5px;margin-top:6px"><span style="display:flex;gap:2px"><span style="width:6px;height:4px;border-radius:1px;background:rgba(79,201,138,0.6)"></span><span style="width:6px;height:4px;border-radius:1px;background:rgba(79,201,138,0.6)"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span></span><span style="font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#a09a8e;white-space:nowrap">12/31</span></span>
+                </div>
+                <div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(79,201,138,0.42);background:rgba(79,201,138,0.05);cursor:pointer" style-hover="border-color:#5c5344">
+                  <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px solid #4fc98a;color:#4fc98a;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✓</span>
+                  <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Move frontier reason classification into Go</span>
+                </div>
+              </div>
+
+              <div style="flex:0 0 26px;height:280px;position:relative">
+                <span style="position:absolute;left:0;top:44px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:0;top:140px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:0;top:236px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:44px;width:1px;height:192px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:92px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:188px;width:13px;height:1px;background:#3d3729"></span>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:8px;justify-content:center;height:280px">
+                <div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer" style-hover="border-color:#5c5344">
+                  <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Rewrite the workflow doc around the loop</span>
+                </div>
+                <div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer" style-hover="border-color:#5c5344">
+                  <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Regenerate the skill pointers from prime</span>
+                </div>
+              </div>
+
+              <div style="flex:0 0 26px;height:280px;position:relative">
+                <span style="position:absolute;left:0;top:92px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:0;top:188px;width:13px;height:1px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:92px;width:1px;height:96px;background:#3d3729"></span>
+                <span style="position:absolute;left:13px;top:140px;width:13px;height:1px;background:#3d3729"></span>
+              </div>
+
+              <div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(245,184,51,0.5);background:rgba(245,184,51,0.06);cursor:pointer" style-hover="border-color:#5c5344">
+                <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px solid #f5b833;color:#f5b833;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">◐</span>
+                <span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Re-walk the goals against what shipped</span>
+              </div>
+
+            </div>
+          </div>
+
+          <span style="flex:0 0 20px;align-self:center;display:flex;align-items:center;justify-content:center;color:#5c5344;font-size:12px">›</span>
+
+          <div style="position:relative;flex:0 0 auto;width:112px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(196,189,175,0.42);background:rgba(196,189,175,0.04);cursor:pointer" style-hover="border-color:#5c5344">
+            <span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:4px;background:#131210;border:1px solid #c4bdaf;color:#c4bdaf;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">▪</span>
+            <span style="display:block;height:58px;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:1.3;color:#c4bdaf">Ship the docs refresh</span>
+            <span style="display:flex;align-items:center;gap:5px;margin-top:6px"><span style="display:flex;gap:2px"><span style="width:9px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:9px;height:4px;border-radius:1px;background:#4a443a"></span></span><span style="font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#a09a8e;white-space:nowrap">0/2</span></span>
+          </div>
+
+        </div>
+      </div>
+    </div>
+</section>
+<section style="display:flex;flex-direction:column;padding:44px 48px 0">
+  <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:14px">
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:600;color:#131210;background:#f5b833;border-radius:4px;padding:3px 8px">D</span>
+    <span style="font-family:'Newsreader',serif;font-size:20px;font-weight:500;color:#f2eee5">Quick capture</span>
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#8d8d99">n · files a note by default</span>
+  </div>
+<div id="4b" style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;align-items:center;gap:12px">
+                <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#8d8d99">Capture — one keystroke, no round trip. Files as a note by default.</span>
+      </div>
+
+      <div style="width:640px;border-radius:10px;border:1px solid #272319;background:rgba(11,10,8,0.86);display:flex;align-items:center;justify-content:center;padding:34px 24px;font-family:'Public Sans',sans-serif;color:#f2eee5">
+        <div style="width:100%;background:#1a1815;border:1px solid #3d3729;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,0.6);overflow:hidden">
+          <div style="padding:14px 16px 12px">
+            <div style="font-family:'Newsreader',serif;font-size:19px;line-height:1.3;color:#faf7ef">Search recall is too high — the tree drowns the hit</div>
+            <div style="margin-top:8px;font-size:13.5px;line-height:1.6;color:#a09a8e">Body — markdown, optional…</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;padding:10px 16px;border-top:1px solid #272319;background:#181613">
+            <span style="display:flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:#211d16;border:1px solid #3d3729;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#e6e0d4;cursor:pointer;white-space:nowrap"><span style="width:9px;height:1.5px;background:#a09a8e"></span>note</span>
+            <span style="display:flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;border:1px solid #2b2720;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e;cursor:pointer;white-space:nowrap"><span style="width:7px;height:7px;border-radius:50%;border:1.5px solid #6f6a5f"></span>task</span>
+            <span style="display:flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;border:1px solid #2b2720;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e;cursor:pointer;white-space:nowrap"><span style="width:8px;height:8px;border-radius:2px;background:#6f6a5f"></span>plan</span>
+            <span style="width:1px;height:16px;background:#272319;margin:0 3px"></span>
+            <span style="padding:3px 9px;border-radius:999px;border:1px dashed #3d3729;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e;cursor:pointer;white-space:nowrap">+ tag</span>
+            <span style="padding:3px 9px;border-radius:999px;border:1px solid #2b2720;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a09a8e;cursor:pointer;white-space:nowrap">under: Make search find things ▾</span>
+            <span style="flex:1 1 auto"></span>
+            <button style="height:28px;padding:0 13px;border-radius:7px;background:#f5b833;border:1px solid #f5b833;color:#131210;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap">File it <span style="font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;opacity:0.6">⏎</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+</section>
+<section style="display:flex;flex-direction:column;padding:44px 48px 0">
+  <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:14px">
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:600;color:#131210;background:#f5b833;border-radius:4px;padding:3px 8px">E</span>
+    <span style="font-family:'Newsreader',serif;font-size:20px;font-weight:500;color:#f2eee5">Goal actions</span>
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#8d8d99">one-off verbs, not a review flow</span>
+  </div>
+<div id="3c" style="display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;align-items:center;gap:12px">
+                    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#8d8d99">One-off goal actions — a menu off the goal, not a review flow.</span>
+        </div>
+        <div style="width:820px;background:#131210;border:1px solid #272319;border-radius:10px;padding:22px;font-family:'Public Sans',sans-serif;color:#f2eee5">
+          <div style="display:flex;gap:20px;align-items:flex-start">
+            <div style="flex:1 1 auto;min-width:0;padding-left:16px;box-shadow:inset 2px 0 0 #3d3729">
+              <div style="display:flex;align-items:center;gap:10px;margin-bottom:7px">
+                <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.12em;font-weight:600;color:#a09a8e">DECLARED</span>
+                <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#6f6a5f">never reviewed</span>
+                <span style="flex:1 1 auto"></span>
+                <button style="height:20px;width:22px;border-radius:4px;background:#1a1815;border:1px solid #3d3729;color:#f2eee5;font-size:11px;cursor:pointer">⋯</button>
+              </div>
+              <p style="margin:0 0 10px;font-family:'Newsreader',serif;font-size:18px;line-height:1.45;color:#faf7ef;text-wrap:pretty">At every sibling level, unfinished prerequisites stay grouped immediately ahead of the highest-ranked unfinished work they enable.</p>
+              <div style="display:grid;grid-template-columns:64px minmax(0,1fr);gap:7px 14px">
+                <span style="font-family:'JetBrains Mono',monospace;font-size:9px;letter-spacing:0.1em;color:#6f6a5f;padding-top:4px">VERIFY</span>
+                <p style="margin:0;font-size:14px;line-height:1.6;color:#c4bdaf;text-wrap:pretty">Chains read in work order, multiple prerequisites follow the ordinary sort, shared prerequisites appear once.</p>
+              </div>
+            </div>
+            <div style="flex:0 0 auto;width:236px;border:1px solid #332d24;border-radius:9px;background:#1a1815;box-shadow:0 16px 40px rgba(0,0,0,0.55);padding:5px;display:flex;flex-direction:column;gap:1px">
+              <div style="display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:6px;background:#211d16;cursor:pointer">
+                <span style="width:6px;height:6px;border-radius:50%;background:#3fc5c5"></span>
+                <span style="font-size:13px;color:#f2eee5">Approve</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:6px;cursor:pointer" style-hover="background:#211d16">
+                <span style="width:6px;height:6px;border-radius:50%;background:#4fc98a"></span>
+                <span style="font-size:13px;color:#e6e0d4">Mark achieved</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:6px;cursor:pointer" style-hover="background:#211d16">
+                <span style="width:6px;height:6px;border-radius:50%;background:#f4665c"></span>
+                <span style="font-size:13px;color:#e6e0d4">Reject with a note…</span>
+              </div>
+              <div style="height:1px;background:#272319;margin:4px 0"></div>
+              <div style="display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:6px;cursor:pointer" style-hover="background:#211d16">
+                <span style="width:6px;height:6px;border-radius:50%;border:1px solid #6f6a5f"></span>
+                <span style="font-size:13px;color:#e6e0d4">Reset to declared</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:6px;cursor:pointer" style-hover="background:#211d16">
+                <span style="width:6px;height:6px;border-radius:50%;border:1px solid #6f6a5f"></span>
+                <span style="font-size:13px;color:#e6e0d4">Edit outcome &amp; verification</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+</section>
+<section style="display:flex;flex-direction:column;padding:44px 48px 0">
+  <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:14px">
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:600;color:#131210;background:#f5b833;border-radius:4px;padding:3px 8px">F</span>
+    <span style="font-family:'Newsreader',serif;font-size:20px;font-weight:500;color:#f2eee5">Graph specimen sheet</span>
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:#8d8d99">types · states · topologies · edge cases</span>
+  </div>
+<div id="8a" style="width:1500px;background:#131210;border:1px solid #272319;border-radius:10px;padding:26px 30px 34px;font-family:'Public Sans',sans-serif;color:#e6e0d4">
+    <div style="display:flex;align-items:baseline;gap:12px">
+            <span style="font-family:'Newsreader',serif;font-size:22px;font-weight:500;color:#faf7ef">Focused graph — full specimen</span>
+      <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#a09a8e">node 130×88 · gap 8 · pitch 96 · centre(n) = 44 + n·96</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;margin:26px 0 4px"><span style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.16em;color:#f5b833">1 · TYPES — shape of the corner chip, not colour</span><span style="flex:1 1 auto;height:1px;background:#211e17"></span></div><div style="display:flex;flex-wrap:wrap;gap:26px 30px;align-items:flex-start"><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">task</div><div style="padding:8px 0"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Order branches by recent edits and comments</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Round chip. No children, so no strip.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">plan</div><div style="padding:8px 0"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(196,189,175,0.42);background:rgba(196,189,175,0.04);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:4px;background:#131210;border:1px solid #c4bdaf;color:#c4bdaf;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">▪</span><span style="display:block;height:58px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Make search find things</span><span style="display:flex;align-items:center;gap:5px;margin-top:6px"><span style="display:flex;gap:2px"><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span></span><span style="font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#a09a8e;white-space:nowrap">0/3</span></span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Squared chip + child strip. Rolls up its own subtree.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">plan, deep</div><div style="padding:8px 0"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(196,189,175,0.42);background:rgba(196,189,175,0.04);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:4px;background:#131210;border:1px solid #c4bdaf;color:#c4bdaf;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">▪</span><span style="display:block;height:58px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Make tool and prose match docs/WORKFLOW</span><span style="display:flex;align-items:center;gap:5px;margin-top:6px"><span style="display:flex;gap:2px"><span style="width:6px;height:4px;border-radius:1px;background:rgba(79,201,138,0.6)"></span><span style="width:6px;height:4px;border-radius:1px;background:rgba(79,201,138,0.6)"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span></span><span style="font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#a09a8e;white-space:nowrap">12/31</span></span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Over 5 children the strip caps at 5 segments, filled proportionally; the count carries the truth.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">note</div><div style="padding:8px 0"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px dashed #8a8378;color:#8a8378;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">·</span><span style="display:block;height:51px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Search recall is too high and the tree drowns it</span><span style="display:block;margin-top:2px;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#8a8378;white-space:nowrap">note · idea · 21d</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Dashed chip, dimmed title. Notes never carry goals and never block a plan.</div></div></div><div style="display:flex;align-items:center;gap:12px;margin:26px 0 4px"><span style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.16em;color:#f5b833">2 · STATES — one hue each, per the turn-5 mapping</span><span style="flex:1 1 auto;height:1px;background:#211e17"></span></div><div style="display:flex;flex-wrap:wrap;gap:26px 30px;align-items:flex-start"><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">queued</div><div style="padding:8px 0"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Keep prerequisite threads together in sibling order</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">No mark, neutral border. Most of the graph. Waiting its turn is not a problem.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">working</div><div style="padding:8px 0"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(122,162,255,0.55);background:rgba(122,162,255,0.09);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #7aa2ff;display:flex;align-items:center;justify-content:center"><span style="width:6px;height:6px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 8px rgba(122,162,255,0.95);animation:pulseDot 1.9s ease-in-out infinite"></span></span><span style="display:block;height:51px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#faf7ef">Order branches by recent edits</span><span style="display:block;margin-top:2px;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#8fb0ff;white-space:nowrap">claude · 4m</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Pulsing dot, blue border. Agent + elapsed on the second line.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">done</div><div style="padding:8px 0"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(79,201,138,0.42);background:rgba(79,201,138,0.05);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #4fc98a;color:#4fc98a;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✓</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Squash migrations + rebuild DB to a clean baseline</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Check, dim green. Recedes without disappearing.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">yours to walk</div><div style="padding:8px 0"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(245,184,51,0.5);background:rgba(245,184,51,0.06);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #f5b833;color:#f5b833;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">◐</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Re-walk the goals against what shipped</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Half-circle in amber — the only colour that means "you".</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">snagged</div><div style="padding:8px 0"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(244,102,92,0.45);background:rgba(244,102,92,0.06);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #f4665c;color:#f4665c;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">!</span><span style="display:block;height:51px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">things scope rename — repair an identity</span><span style="display:block;margin-top:2px;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#f4665c;white-space:nowrap">blocker outside the plan</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Red is reserved for this: a blocker outside the plan, a rejected goal, a voided verification.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">canceled</div><div style="padding:8px 0"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px dashed #332d24;background:transparent;cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #8a8378;color:#8a8378;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✕</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#8a8378;text-decoration:line-through">Sort the review queue by recency</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Struck through, dashed, dimmest. Stays in the graph so the topology still explains itself.</div></div></div><div style="display:flex;align-items:center;gap:12px;margin:26px 0 4px"><span style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.16em;color:#f5b833">3 · TOPOLOGY — every shape the plan can take</span><span style="flex:1 1 auto;height:1px;background:#211e17"></span></div><div style="display:flex;flex-wrap:wrap;gap:26px 30px;align-items:flex-start"><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">chain</div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(79,201,138,0.42);background:rgba(79,201,138,0.05);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #4fc98a;color:#4fc98a;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✓</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Schema + migration</span></div><span style="flex:0 0 20px;align-self:center;height:1px;background:#3d3729"></span><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(122,162,255,0.55);background:rgba(122,162,255,0.09);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #7aa2ff;display:flex;align-items:center;justify-content:center"><span style="width:6px;height:6px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 8px rgba(122,162,255,0.95);animation:pulseDot 1.9s ease-in-out infinite"></span></span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#faf7ef">Signup endpoint</span></div><span style="flex:0 0 20px;align-self:center;height:1px;background:#3d3729"></span><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Confirmation email</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Strict order: each waits on the one before.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">fan-out 1 → 3</div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(79,201,138,0.42);background:rgba(79,201,138,0.05);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #4fc98a;color:#4fc98a;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✓</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Audit the shipped skills against prime</span></div><div style="flex:0 0 26px;height:280px;position:relative"><span style="position:absolute;left:0;top:140px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:13px;top:44px;width:1px;height:192px;background:#3d3729"></span><span style="position:absolute;left:13px;top:44px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:13px;top:140px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:13px;top:236px;width:13px;height:1px;background:#3d3729"></span></div><div style="display:flex;flex-direction:column;gap:8px;justify-content:center"><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(122,162,255,0.55);background:rgba(122,162,255,0.09);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #7aa2ff;display:flex;align-items:center;justify-content:center"><span style="width:6px;height:6px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 8px rgba(122,162,255,0.95);animation:pulseDot 1.9s ease-in-out infinite"></span></span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#faf7ef">Replace the stale traps</span></div><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Make the instruction match the tool</span></div><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(79,201,138,0.42);background:rgba(79,201,138,0.05);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #4fc98a;color:#4fc98a;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✓</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Move classification into Go</span></div></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">One prerequisite unblocks three; they run in parallel.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">fan-in 3 → 1</div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="display:flex;flex-direction:column;gap:8px;justify-content:center"><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(79,201,138,0.42);background:rgba(79,201,138,0.05);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #4fc98a;color:#4fc98a;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✓</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Replace the stale traps</span></div><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(122,162,255,0.55);background:rgba(122,162,255,0.09);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #7aa2ff;display:flex;align-items:center;justify-content:center"><span style="width:6px;height:6px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 8px rgba(122,162,255,0.95);animation:pulseDot 1.9s ease-in-out infinite"></span></span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#faf7ef">Make the instruction match</span></div><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Move classification into Go</span></div></div><div style="flex:0 0 26px;height:280px;position:relative"><span style="position:absolute;left:0;top:44px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:0;top:140px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:0;top:236px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:13px;top:44px;width:1px;height:192px;background:#3d3729"></span><span style="position:absolute;left:13px;top:140px;width:13px;height:1px;background:#3d3729"></span></div><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(245,184,51,0.5);background:rgba(245,184,51,0.06);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #f5b833;color:#f5b833;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">◐</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Re-walk the goals against what shipped</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">A join: the last step waits on all three.</div></div></div><div style="height:14px"></div><div style="display:flex;flex-wrap:wrap;gap:26px 30px;align-items:flex-start"><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">diamond 1 → 2 → 1</div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="position:relative;width:118px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(122,162,255,0.55);background:rgba(122,162,255,0.09);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #7aa2ff;display:flex;align-items:center;justify-content:center"><span style="width:6px;height:6px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 8px rgba(122,162,255,0.95);animation:pulseDot 1.9s ease-in-out infinite"></span></span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#faf7ef">Order branches</span></div><div style="flex:0 0 26px;height:184px;position:relative"><span style="position:absolute;left:0;top:92px;width:13px;height:1px;background:linear-gradient(90deg,rgba(122,162,255,0.7),#3d3729)"></span><span style="position:absolute;left:13px;top:44px;width:1px;height:96px;background:#3d3729"></span><span style="position:absolute;left:13px;top:44px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:13px;top:140px;width:13px;height:1px;background:#3d3729"></span></div><div style="display:flex;flex-direction:column;gap:8px;justify-content:center"><div style="position:relative;width:118px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Keep prerequisite threads</span></div><div style="position:relative;width:118px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Confirm three surfaces</span></div></div><div style="flex:0 0 26px;height:184px;position:relative"><span style="position:absolute;left:0;top:44px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:0;top:140px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:13px;top:44px;width:1px;height:96px;background:#3d3729"></span><span style="position:absolute;left:13px;top:92px;width:13px;height:1px;background:#3d3729"></span></div><div style="position:relative;width:118px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(245,184,51,0.5);background:rgba(245,184,51,0.06);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #f5b833;color:#f5b833;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">◐</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Re-walk the goals</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">The common case in this repo: branch, then join before review.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">independent</div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="display:flex;flex-direction:column;gap:8px;justify-content:center"><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">things scope list — survey</span></div><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">THINGS_PROJECT mangles a scope id</span></div></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">No edges between them: both pickable now, order is the sort’s business.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">nested plan inside a plan</div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="flex:0 0 auto;display:flex;flex-direction:column;gap:8px;border:1px solid #3d3729;border-radius:10px;background:#181613;padding:8px"><span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#c4bdaf;white-space:nowrap;padding-left:2px">OUTER PLAN · 3 CHILDREN</span><div style="display:flex;align-items:center"><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(79,201,138,0.42);background:rgba(79,201,138,0.05);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px solid #4fc98a;color:#4fc98a;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✓</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Audit the shipped skills</span></div><span style="flex:0 0 20px;align-self:center;height:1px;background:#3d3729"></span><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(196,189,175,0.42);background:rgba(196,189,175,0.04);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:4px;background:#181613;border:1px solid #c4bdaf;color:#c4bdaf;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">▪</span><span style="display:block;height:58px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Make the instruction match the tool</span><span style="display:flex;align-items:center;gap:5px;margin-top:6px"><span style="display:flex;gap:2px"><span style="width:6px;height:4px;border-radius:1px;background:rgba(79,201,138,0.6)"></span><span style="width:6px;height:4px;border-radius:1px;background:rgba(79,201,138,0.6)"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span></span><span style="font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#a09a8e;white-space:nowrap">12/31</span></span></div><span style="flex:0 0 20px;align-self:center;height:1px;background:#3d3729"></span><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(245,184,51,0.5);background:rgba(245,184,51,0.06);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px solid #f5b833;color:#f5b833;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">◐</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Ship the docs refresh</span></div></div></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">A child that could have been asked for on its own is a plan, carrying its own goals — the strip shows its subtree.</div></div></div><div style="display:flex;align-items:center;gap:12px;margin:26px 0 4px"><span style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.16em;color:#f5b833">4 · WHAT SITS OUTSIDE THE BOX — the three edges that matter</span><span style="flex:1 1 auto;height:1px;background:#211e17"></span></div><div style="display:flex;flex-wrap:wrap;gap:26px 30px;align-items:flex-start"><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">plan focused</div><div style="display:flex;flex-direction:column;gap:9px"><div style="display:flex;align-items:center;gap:9px"><span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#a09a8e">PARENT</span><span style="display:flex;align-items:center;gap:7px;padding:3px 9px;border-radius:6px;background:#1a1815;border:1px solid #2b2720;cursor:pointer;white-space:nowrap"><span style="width:8px;height:8px;border-radius:2px;background:#c4bdaf"></span><span style="font-size:12.5px;color:#e6e0d4">forest ordering</span><span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#a09a8e">↗</span></span></div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="position:relative;width:112px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(79,201,138,0.42);background:rgba(79,201,138,0.05);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #4fc98a;color:#4fc98a;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✓</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Squash migrations + rebuild DB</span></div><span style="flex:0 0 20px;align-self:center;display:flex;align-items:center;justify-content:center;color:#5c5344;font-size:12px">›</span><div style="flex:0 0 auto;display:flex;flex-direction:column;gap:8px;border:1px solid #3d3729;border-radius:10px;background:#181613;padding:8px"><span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#c4bdaf;white-space:nowrap;padding-left:2px">THIS PLAN · 3 TASKS</span><div style="display:flex;align-items:center"><div style="position:relative;width:118px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(122,162,255,0.55);background:rgba(122,162,255,0.09);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px solid #7aa2ff;display:flex;align-items:center;justify-content:center"><span style="width:6px;height:6px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 8px rgba(122,162,255,0.95);animation:pulseDot 1.9s ease-in-out infinite"></span></span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#faf7ef">Order branches by recent edits</span></div><div style="flex:0 0 26px;height:184px;position:relative"><span style="position:absolute;left:0;top:92px;width:13px;height:1px;background:linear-gradient(90deg,rgba(122,162,255,0.7),#3d3729)"></span><span style="position:absolute;left:13px;top:44px;width:1px;height:96px;background:#3d3729"></span><span style="position:absolute;left:13px;top:44px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:13px;top:140px;width:13px;height:1px;background:#3d3729"></span></div><div style="display:flex;flex-direction:column;gap:8px;justify-content:center"><div style="position:relative;width:118px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Keep prerequisite threads</span></div><div style="position:relative;width:118px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Confirm three surfaces</span></div></div></div></div><span style="flex:0 0 20px;align-self:center;display:flex;align-items:center;justify-content:center;color:#5c5344;font-size:12px">›</span><div style="position:relative;width:112px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(196,189,175,0.42);background:rgba(196,189,175,0.04);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:4px;background:#131210;border:1px solid #c4bdaf;color:#c4bdaf;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">▪</span><span style="display:block;height:58px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Make search find things</span><span style="display:flex;align-items:center;gap:5px;margin-top:6px"><span style="display:flex;gap:2px"><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span><span style="width:6px;height:4px;border-radius:1px;background:#4a443a"></span></span><span style="font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#a09a8e;white-space:nowrap">0/3</span></span></div></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Parent as a chip above; upstream left, downstream right, children contained. Same three edges whatever you focus.</div></div></div><div style="height:14px"></div><div style="display:flex;flex-wrap:wrap;gap:26px 30px;align-items:flex-start"><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">task focused</div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="position:relative;width:112px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(79,201,138,0.42);background:rgba(79,201,138,0.05);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #4fc98a;color:#4fc98a;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✓</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Squash migrations</span></div><span style="flex:0 0 20px;align-self:center;display:flex;align-items:center;justify-content:center;color:#5c5344;font-size:12px">›</span><div style="flex:0 0 auto;display:flex;flex-direction:column;gap:8px;border:1px solid #3d3729;border-radius:10px;background:#181613;padding:8px"><span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#c4bdaf;white-space:nowrap;padding-left:2px">IN PLAN · SORT THE FOREST… ↗</span><div style="display:flex;align-items:center"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(122,162,255,0.55);background:rgba(122,162,255,0.09);box-shadow:0 0 0 2px rgba(122,162,255,0.16)"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px solid #7aa2ff;display:flex;align-items:center;justify-content:center"><span style="width:6px;height:6px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 8px rgba(122,162,255,0.95);animation:pulseDot 1.9s ease-in-out infinite"></span></span><span style="display:block;height:51px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#faf7ef">Order branches by recent edits</span><span style="display:block;margin-top:2px;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#8fb0ff">this task · claude · 4m</span></div><div style="flex:0 0 26px;height:184px;position:relative"><span style="position:absolute;left:0;top:92px;width:13px;height:1px;background:linear-gradient(90deg,rgba(122,162,255,0.7),#3d3729)"></span><span style="position:absolute;left:13px;top:44px;width:1px;height:96px;background:#3d3729"></span><span style="position:absolute;left:13px;top:44px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:13px;top:140px;width:13px;height:1px;background:#3d3729"></span></div><div style="display:flex;flex-direction:column;gap:8px;justify-content:center"><div style="position:relative;width:118px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Keep prerequisite threads</span></div><div style="position:relative;width:118px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#a09a8e">Confirm three surfaces</span></div></div></div></div><span style="flex:0 0 20px;align-self:center;display:flex;align-items:center;justify-content:center;color:#5c5344;font-size:12px">›</span><div style="position:relative;width:112px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Keep prerequisite threads together</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">The containing plan becomes the box; siblings dim; the focused task carries a ring.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">note focused</div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="flex:0 0 auto;display:flex;flex-direction:column;gap:8px;border:1px solid #3d3729;border-radius:10px;background:#181613;padding:8px"><span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#c4bdaf;white-space:nowrap;padding-left:2px">ATTACHED TO · MAKE SEARCH FIND THINGS ↗</span><div style="display:flex;align-items:center"><div style="position:relative;width:190px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#181613;border:1px dashed #8a8378;color:#8a8378;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">·</span><span style="display:block;height:51px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Search recall is too high and the tree drowns it</span><span style="display:block;margin-top:2px;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#8a8378;white-space:nowrap">note · waits for delivery review</span></div></div></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">A note has no dependencies and blocks nothing — only its home. It never gets a lane.</div></div></div><div style="display:flex;align-items:center;gap:12px;margin:26px 0 4px"><span style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.16em;color:#f5b833">5 · EDGE CASES</span><span style="flex:1 1 auto;height:1px;background:#211e17"></span></div><div style="display:flex;flex-wrap:wrap;gap:26px 30px;align-items:flex-start"><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">empty plan</div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="flex:0 0 auto;display:flex;flex-direction:column;gap:8px;border:1px solid #3d3729;border-radius:10px;background:#181613;padding:8px"><span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#c4bdaf;white-space:nowrap;padding-left:2px">THIS PLAN · NO TASKS YET</span><div style="display:flex;align-items:center"><div style="display:flex;align-items:center;justify-content:center;width:190px;height:88px;border-radius:8px;border:1px dashed #332d24;color:#8a8378;font-size:12.5px">nothing filed yet</div></div></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Planning has not decomposed it. The box still draws so the state is legible.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">one child</div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="flex:0 0 auto;display:flex;flex-direction:column;gap:8px;border:1px solid #3d3729;border-radius:10px;background:#181613;padding:8px"><span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#c4bdaf;white-space:nowrap;padding-left:2px">THIS PLAN · 1 TASK</span><div style="display:flex;align-items:center"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">openTestDB clones a once-migrated schema</span></div></div></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">No connectors to draw; the box carries the containment on its own.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">orphan</div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="position:relative;width:190px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px dashed #8a8378;color:#8a8378;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">·</span><span style="display:block;height:51px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Timestamps are string, not time.Time, across the API</span><span style="display:block;margin-top:2px;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#8a8378;white-space:nowrap">no parent · no edges · 21d</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Root-level note, nothing attached. The graph is one node and says so.</div></div></div><div style="height:14px"></div><div style="display:flex;flex-wrap:wrap;gap:26px 30px;align-items:flex-start"><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">four-line title</div><div style="padding:8px 0"><div style="position:relative;width:130px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Filing finished work is held to the same bar as the plan</span></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">Node height 88px fits four lines at 12.5/1.3. A fifth clips — which reads as "there is more", the cue to open it.</div></div><div style="display:flex;flex-direction:column;gap:4px"><div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:0.06em;color:#a09a8e;margin-bottom:2px">many downstream</div><div style="display:flex;align-items:center;min-width:0;overflow-x:auto;padding:8px 0"><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid rgba(122,162,255,0.55);background:rgba(122,162,255,0.09);cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #7aa2ff;display:flex;align-items:center;justify-content:center"><span style="width:6px;height:6px;border-radius:50%;background:#7aa2ff;box-shadow:0 0 8px rgba(122,162,255,0.95);animation:pulseDot 1.9s ease-in-out infinite"></span></span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#faf7ef">Order branches by recent edits</span></div><div style="flex:0 0 26px;height:280px;position:relative"><span style="position:absolute;left:0;top:140px;width:13px;height:1px;background:linear-gradient(90deg,rgba(122,162,255,0.7),#3d3729)"></span><span style="position:absolute;left:13px;top:44px;width:1px;height:192px;background:#3d3729"></span><span style="position:absolute;left:13px;top:44px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:13px;top:140px;width:13px;height:1px;background:#3d3729"></span><span style="position:absolute;left:13px;top:236px;width:13px;height:1px;background:#3d3729"></span></div><div style="display:flex;flex-direction:column;gap:8px;justify-content:center"><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Keep prerequisite threads</span></div><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px solid #332d24;background:#1a1815;cursor:pointer"><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#e6e0d4">Confirm three surfaces</span></div><div style="position:relative;width:124px;height:88px;padding:9px 10px;border-radius:8px;border:1px dashed #332d24;background:transparent;cursor:pointer"><span style="position:absolute;top:-7px;right:-7px;width:16px;height:16px;border-radius:50%;background:#131210;border:1px solid #8a8378;color:#8a8378;font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center">✕</span><span style="display:block;height:68px;overflow:hidden;overflow-wrap:anywhere;font-size:12.5px;line-height:1.3;color:#8a8378;text-decoration:line-through">Sort the review queue</span></div></div></div><div style="font-size:12.5px;line-height:1.5;color:#8a8378;max-width:62ch;text-wrap:pretty">A canceled dependent stays drawn: it explains why the fan looked wider yesterday.</div></div></div>
+  </div>
+</section>
+
+</x-dc>
+</body>
+</html>

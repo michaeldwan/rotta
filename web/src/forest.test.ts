@@ -1,20 +1,22 @@
 import { describe, it, expect } from "vitest";
 import type { Forest, Thing, TreeNode } from "./types.gen";
 import {
-  flattenForest,
-  progressRollup,
+  listRows,
+  buildRow,
+  findNode,
+  summarize,
+  SEGMENT_COLOR,
   priorityGlyph,
   effective,
-  freshnessLevel,
-  ancestorIds,
   idPrefixMatches,
-  deriveTags,
-  deriveSubtypes,
+  relatedByTag,
+  countWork,
   nextCursorIndex,
-  type FlattenOptions,
+  resolveRowIndex,
+  type ListOptions,
 } from "./forest";
 
-// Minimal thing builder; only the fields the forest logic reads.
+// Minimal thing builder; only the fields the list logic reads.
 function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
   return {
     body: "",
@@ -31,309 +33,188 @@ function node(t: Thing, children: TreeNode[] = []): TreeNode {
   return { thing: t, children };
 }
 
-const noFilter: FlattenOptions = {
-  collapsed: new Set<string>(),
-  showAll: false,
-  searchIds: null,
-  status: [],
-  subtype: [],
-  tags: [],
-};
+const noLens: ListOptions = { subtype: [], tags: [] };
 
-// ids returns the flattened row ids for the given forest/options.
-function ids(forest: Forest, opts = noFilter): string[] {
-  return flattenForest(forest, opts).rows.map((r) => r.thing.id);
+// ids returns the list's row ids for the given forest/options.
+function ids(forest: Forest, opts = noLens): string[] {
+  return listRows(forest, opts).map((r) => r.thing.id);
 }
 
-describe("flattenForest", () => {
-  it("flattens an expanded tree depth-first in order", () => {
+describe("listRows", () => {
+  // Order is the server's (view.Forest's canonical sort, tested in internal/view);
+  // listRows renders the order it receives, so the ordering cases live there.
+
+  it("renders roots only — a plan's children never become rows", () => {
     const forest: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "open" }), [
-        node(thing({ id: "c1", title: "Child one" })),
-        node(thing({ id: "c2", title: "Child two" })),
+      node(thing({ id: "p", title: "Plan", type: "plan" }), [
+        node(thing({ id: "c1", title: "Child one", type: "task" })),
+        node(thing({ id: "c2", title: "Child two", type: "task" })),
       ]),
+      node(thing({ id: "n", title: "A note" })),
     ];
-    const { rows } = flattenForest(forest, noFilter);
-    expect(rows.map((r) => r.thing.id)).toEqual(["p", "c1", "c2"]);
-    expect(rows.map((r) => r.depth)).toEqual([0, 1, 1]);
+    expect(ids(forest)).toEqual(["p", "n"]);
   });
 
-  it("hides a collapsed node's subtree but keeps the node", () => {
+  it("drops terminal roots — the list shows live work only", () => {
     const forest: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "open" }), [node(thing({ id: "c", title: "Child" }))]),
-    ];
-    const { rows } = flattenForest(forest, { ...noFilter, collapsed: new Set(["p"]) });
-    expect(rows.map((r) => r.thing.id)).toEqual(["p"]);
-    expect(rows[0].hasChildren).toBe(true);
-    expect(rows[0].expanded).toBe(false);
-  });
-
-  it("hides terminal roots by default and reveals them with showAll", () => {
-    const forest: Forest = [
-      node(thing({ id: "open", title: "Open", status: "open" })),
+      node(thing({ id: "open", title: "Open" })),
       node(thing({ id: "done", title: "Closed", status: "done" })),
+      node(thing({ id: "eff", title: "Terminal by frontier", frontier: "canceled" })),
     ];
     expect(ids(forest)).toEqual(["open"]);
-    expect(ids(forest, { ...noFilter, showAll: true }).sort()).toEqual(["done", "open"]);
   });
 
-  it("hides a root terminal by frontier, not just raw status", () => {
-    // status is live but frontier is terminal — hiddenStatus checks both.
+  it("keeps a row whose subtype or tag matches, and drops the rest", () => {
     const forest: Forest = [
-      node(thing({ id: "open", title: "Open", status: "open" })),
-      node(thing({ id: "eff", title: "Eff terminal", status: "open", frontier: "canceled" })),
+      node(thing({ id: "idea", title: "An idea", subtype: "idea", tags: ["web"] })),
+      node(thing({ id: "bug", title: "A bug", subtype: "issue", tags: ["db"] })),
     ];
-    expect(ids(forest)).toEqual(["open"]);
-    expect(ids(forest, { ...noFilter, showAll: true }).sort()).toEqual(["eff", "open"]);
+    expect(ids(forest, { ...noLens, subtype: ["idea"] })).toEqual(["idea"]);
+    expect(ids(forest, { ...noLens, tags: ["db"] })).toEqual(["bug"]);
+    // Lenses AND together, the way the URL stacks.
+    expect(ids(forest, { subtype: ["idea"], tags: ["db"] })).toEqual([]);
   });
 
-  it("hides a done child under a live root, keeping the live sibling", () => {
-    // The done/canceled filter is per-node, not root-only: a done leaf under a
-    // shown live parent is hidden by default and revealed only by showAll.
+  it("keeps a root whose only match is a descendant's", () => {
+    // A root row stands for its whole subtree, so a lens carried by a child must
+    // not hide the one row that leads you to it.
     const forest: Forest = [
-      node(thing({ id: "plan", title: "Plan", status: "open" }), [
-        node(thing({ id: "dk", title: "DoneKid", status: "done" })),
-        node(thing({ id: "pk", title: "LiveKid", status: "open" })),
+      node(thing({ id: "p", title: "Plan", type: "plan" }), [
+        node(thing({ id: "c", title: "Tagged child", type: "task", tags: ["web"] })),
       ]),
+      node(thing({ id: "other", title: "Untagged" })),
     ];
-    expect(ids(forest).sort()).toEqual(["pk", "plan"]);
-    expect(ids(forest, { ...noFilter, showAll: true }).sort()).toEqual(["dk", "pk", "plan"]);
-  });
-
-  it("hides a terminal subtree under a live root, including live descendants", () => {
-    // A done child takes its whole subtree with it — the canceled grandchild and
-    // any descendant — so only the live root remains by default.
-    const forest: Forest = [
-      node(thing({ id: "root", title: "Root", status: "open" }), [
-        node(thing({ id: "dc", title: "DoneChild", status: "done" }), [
-          node(thing({ id: "gc", title: "GC", status: "canceled" })),
-        ]),
-      ]),
-    ];
-    expect(ids(forest)).toEqual(["root"]);
-    expect(ids(forest, { ...noFilter, showAll: true }).sort()).toEqual(["dc", "gc", "root"]);
-  });
-
-  it("narrows to the search hit set (and its ancestors) when searchIds is set", () => {
-    const forest: Forest = [
-      node(thing({ id: "p", title: "Parent", status: "open" }), [
-        node(thing({ id: "a", title: "apple" })),
-        node(thing({ id: "b", title: "banana" })),
-      ]),
-    ];
-    // The server matched "a"; its ancestor "p" stays so the hit is reachable.
-    expect(ids(forest, { ...noFilter, searchIds: new Set(["a"]) })).toEqual(["p", "a"]);
-  });
-
-  it("returns no rows when the search hit set is empty", () => {
-    const forest: Forest = [node(thing({ id: "a", title: "apple", status: "open" }))];
-    expect(ids(forest, { ...noFilter, searchIds: new Set() })).toEqual([]);
-  });
-
-  it("a search hit does NOT reveal a terminal root — only showAll gates terminal", () => {
-    // The decided rule: showAll ALONE gates terminal. The hidden gate is
-    // !showAll && isTerminal, independent of any lens — so a search matching a done
-    // root keeps it hidden while the toggle is off, revealed only once showAll is on.
-    const forest: Forest = [node(thing({ id: "done", title: "closed task", status: "done" }))];
-    expect(ids(forest)).toEqual([]); // hidden by default
-    expect(ids(forest, { ...noFilter, searchIds: new Set(["done"]) })).toEqual([]); // a lens can't surface it
-    expect(ids(forest, { ...noFilter, showAll: true, searchIds: new Set(["done"]) })).toEqual(["done"]); // showAll does
-  });
-
-  // Sibling order is the server's job (view.Forest's canonical sort, tested in
-  // internal/view); flattenForest renders the order it receives, so the ordering
-  // cases live in the Go view tests, not here.
-
-  it("rolls up N/M done over the whole subtree regardless of expand state", () => {
-    const forest: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "open" }), [
-        node(thing({ id: "c1", title: "c1", status: "done" })),
-        node(thing({ id: "c2", title: "c2", status: "open" }), [
-          node(thing({ id: "g1", title: "g1", status: "done" })),
-        ]),
-      ]),
-    ];
-    const collapsed = flattenForest(forest, { ...noFilter, collapsed: new Set(["p"]) }).rows;
-    expect(collapsed[0].doneDesc).toBe(2);
-    expect(collapsed[0].totalDesc).toBe(3);
-    expect(progressRollup(collapsed[0].doneDesc, collapsed[0].totalDesc)).toBe("2/3 done");
-    // The rollup is identical whether the subtree is expanded or collapsed.
-    const expanded = flattenForest(forest, noFilter).rows;
-    expect(expanded[0].doneDesc).toBe(2);
-    expect(expanded[0].totalDesc).toBe(3);
+    expect(ids(forest, { ...noLens, tags: ["web"] })).toEqual(["p"]);
   });
 });
 
-describe("freshness", () => {
-  it("lifts a node's freshness to its freshest descendant", () => {
-    const forest: Forest = [
-      node(thing({ id: "p", title: "Plan", status: "open", updated_at: "2026-06-19T00:00:00.000Z" }), [
-        node(thing({ id: "c", title: "c", updated_at: "2026-06-19T05:00:00.000Z" })),
+describe("progress strip", () => {
+  it("gives each live child its own composed marker and a done child `done`", () => {
+    const plan = node(thing({ id: "p", title: "Plan", type: "plan", frontier: "blocked" }), [
+      node(thing({ id: "d", title: "shipped", type: "task", status: "done" })),
+      node(thing({ id: "c", title: "in flight", type: "task", frontier: "ready", claimed: true })),
+      node(thing({ id: "r", title: "pickable", type: "task", frontier: "ready" })),
+      node(thing({ id: "b", title: "waiting", type: "task", frontier: "blocked" })),
+    ]);
+    const row = buildRow(plan);
+    expect(row.segments).toEqual([
+      { id: "d", kind: "done" },
+      { id: "c", kind: "claimed" },
+      { id: "r", kind: "ready" },
+      { id: "b", kind: "blocked" },
+    ]);
+    expect(row.summary).toBe("1 done · 1 claimed · 1 ready · 1 blocked");
+  });
+
+  it("lifts a child plan's segment to its own subtree's state", () => {
+    // The child plan is blocked on its own open child, but there's ready work in
+    // there — the segment says so, exactly as the child's own row would.
+    const plan = node(thing({ id: "p", title: "Plan", type: "plan" }), [
+      node(thing({ id: "sub", title: "Subplan", type: "plan", frontier: "blocked" }), [
+        node(thing({ id: "leaf", title: "leaf", type: "task", frontier: "ready" })),
       ]),
-    ];
-    const { rows } = flattenForest(forest, noFilter);
-    // The parent's lastTouchedMS is lifted to the freshest descendant (the child),
-    // so both visible rows report the child's timestamp.
-    expect(rows[0].lastTouchedMS).toBe(Date.parse("2026-06-19T05:00:00.000Z"));
-    expect(rows[1].lastTouchedMS).toBe(Date.parse("2026-06-19T05:00:00.000Z"));
+    ]);
+    expect(buildRow(plan).segments).toEqual([{ id: "sub", kind: "ready" }]);
   });
 
-  it("collects the sorted distinct lastTouchedMS across visible rows", () => {
-    const forest: Forest = [
-      node(thing({ id: "old", title: "old", status: "open", updated_at: "2026-06-19T00:00:00.000Z" })),
-      node(thing({ id: "new", title: "new", status: "open", updated_at: "2026-06-19T05:00:00.000Z" })),
-    ];
-    const { freshSorted } = flattenForest(forest, noFilter);
-    expect(freshSorted).toEqual([Date.parse("2026-06-19T00:00:00.000Z"), Date.parse("2026-06-19T05:00:00.000Z")]);
+  it("marks a reviewable child, and a claimed one that is also blocked", () => {
+    const plan = node(thing({ id: "p", title: "Plan", type: "plan" }), [
+      node(thing({ id: "rv", title: "needs review", type: "task", frontier: "reviewable" })),
+      node(thing({ id: "bc", title: "held but blocked", type: "task", frontier: "blocked", claimed: true })),
+    ]);
+    const row = buildRow(plan);
+    expect(row.segments).toEqual([
+      { id: "rv", kind: "reviewable" },
+      { id: "bc", kind: "claimed" },
+    ]);
+    expect(row.summary).toBe("1 reviewable · 1 claimed");
   });
 
-  it("maps newest to the top level and a single distinct value to the top level", () => {
-    expect(freshnessLevel(100, [0, 100])).toBe(7);
-    expect(freshnessLevel(0, [0, 100])).toBe(0);
-    expect(freshnessLevel(50, [50])).toBe(7); // single distinct value → newest
+  it("keeps a done child's composed marker when actionable work still sits under it", () => {
+    // Nothing forbids linking a new child under a closed plan, and when that happens
+    // the row marker reads READY. A segment reading `done` there would hide the very
+    // work the marker promises.
+    const plan = node(thing({ id: "p", title: "Plan", type: "plan" }), [
+      node(thing({ id: "closed", title: "shipped", type: "plan", status: "done" }), [
+        node(thing({ id: "live", title: "picked up later", type: "task", frontier: "ready" })),
+      ]),
+    ]);
+    expect(buildRow(plan).segments).toEqual([{ id: "closed", kind: "ready" }]);
   });
 
-  it("spreads a clustered set of recent rows across at least 4 distinct levels", () => {
-    // Real activity clusters: many rows touched within the last day, one
-    // outlier months old. A value-lerp over [min,max] would put nearly every
-    // clustered row at the top level and only the outlier at the bottom — the
-    // bug this fix addresses. Ranking by position among the distinct visible
-    // values spreads the cluster across the ramp instead.
-    const day = 24 * 60 * 60 * 1000;
-    const base = Date.parse("2026-01-01T00:00:00.000Z");
-    const forest: Forest = [
-      node(thing({ id: "outlier", title: "outlier", status: "open", updated_at: new Date(base - 180 * day).toISOString() })),
-      node(thing({ id: "r1", title: "r1", status: "open", updated_at: new Date(base).toISOString() })),
-      node(thing({ id: "r2", title: "r2", status: "open", updated_at: new Date(base + 1 * day).toISOString() })),
-      node(thing({ id: "r3", title: "r3", status: "open", updated_at: new Date(base + 2 * day).toISOString() })),
-      node(thing({ id: "r4", title: "r4", status: "open", updated_at: new Date(base + 3 * day).toISOString() })),
-      node(thing({ id: "r5", title: "r5", status: "open", updated_at: new Date(base + 4 * day).toISOString() })),
-      node(thing({ id: "r6", title: "r6", status: "open", updated_at: new Date(base + 5 * day).toISOString() })),
-    ];
-    const { rows, freshSorted } = flattenForest(forest, noFilter);
-    const levels = new Map(rows.map((r) => [r.thing.id, freshnessLevel(r.lastTouchedMS, freshSorted)]));
-    expect(levels.get("outlier")).toBe(0);
-    expect(levels.get("r6")).toBe(7);
-    const distinctLevels = new Set(levels.values());
-    expect(distinctLevels.size).toBeGreaterThanOrEqual(4);
+  it("paints a segment with its marker's token, quieting done and blocked", () => {
+    // The strip and the row markers say the same thing, so the hues match — except
+    // done (dimmed green by .segmentDone) and blocked, which drops to the
+    // empty-segment grey a bar can afford.
+    expect(SEGMENT_COLOR).toEqual({
+      done: "--state-ready",
+      reviewable: "--state-attention",
+      ready: "--state-ready",
+      claimed: "--state-working",
+      blocked: "--segment-empty",
+    });
+  });
+
+  it("leaves canceled children out entirely", () => {
+    // Abandoned work is no longer part of the plan, and counting it as done would
+    // overstate the progress.
+    const plan = node(thing({ id: "p", title: "Plan", type: "plan" }), [
+      node(thing({ id: "x", title: "abandoned", type: "task", status: "canceled" })),
+      node(thing({ id: "d", title: "shipped", type: "task", status: "done" })),
+    ]);
+    const row = buildRow(plan);
+    expect(row.segments).toEqual([{ id: "d", kind: "done" }]);
+    expect(row.summary).toBe("1 done");
+  });
+
+  it("leaves a childless row with no strip and no summary", () => {
+    const row = buildRow(node(thing({ id: "n", title: "A note" })));
+    expect(row.segments).toEqual([]);
+    expect(row.summary).toBe("");
+  });
+
+  it("names buckets in a fixed order, however the children arrive", () => {
+    expect(
+      summarize([
+        { id: "1", kind: "blocked" },
+        { id: "2", kind: "reviewable" },
+        { id: "3", kind: "done" },
+        { id: "4", kind: "blocked" },
+      ]),
+    ).toBe("1 done · 1 reviewable · 2 blocked");
   });
 });
 
-describe("ancestorIds", () => {
+describe("lastTouchedMS", () => {
+  it("lifts a row's last activity to its freshest descendant", () => {
+    const forest: Forest = [
+      node(thing({ id: "p", title: "Plan", type: "plan", updated_at: "2026-06-19T00:00:00.000Z" }), [
+        node(thing({ id: "c", title: "c", type: "task", updated_at: "2026-06-19T05:00:00.000Z" })),
+      ]),
+    ];
+    expect(listRows(forest, noLens)[0].lastTouchedMS).toBe(Date.parse("2026-06-19T05:00:00.000Z"));
+  });
+
+  it("folds an unparseable timestamp in as 0 rather than NaN", () => {
+    expect(buildRow(node(thing({ id: "x", title: "x", updated_at: "" }))).lastTouchedMS).toBe(0);
+  });
+});
+
+describe("findNode", () => {
   const forest: Forest = [
-    node(thing({ id: "p", title: "Plan" }), [
-      node(thing({ id: "c", title: "Child" }), [node(thing({ id: "g", title: "Grandchild" }))]),
-    ]),
-    node(thing({ id: "r", title: "Other root" })),
-  ];
-
-  it("returns the root-first ancestor chain for a nested target", () => {
-    expect(ancestorIds(forest, "g")).toEqual({ ancestors: ["p", "c"], found: true });
-  });
-
-  it("returns an empty chain for a root that exists", () => {
-    expect(ancestorIds(forest, "r")).toEqual({ ancestors: [], found: true });
-  });
-
-  it("reports not found for an id absent from the forest", () => {
-    expect(ancestorIds(forest, "missing")).toEqual({ ancestors: [], found: false });
-  });
-
-  it("pops the path back out after descending a non-matching sibling branch", () => {
-    // The target sits under the second root's later branch; the walker must fully
-    // unwind the first root and the earlier sibling so their ids don't leak in.
-    const f: Forest = [
-      node(thing({ id: "r1", title: "Root 1" }), [node(thing({ id: "r1a", title: "R1 child" }))]),
-      node(thing({ id: "r2", title: "Root 2" }), [
-        node(thing({ id: "dead", title: "Dead sibling" }), [node(thing({ id: "deadkid", title: "Dead kid" }))]),
-        node(thing({ id: "live", title: "Live branch" }), [node(thing({ id: "target", title: "Target" }))]),
-      ]),
-    ];
-    expect(ancestorIds(f, "target")).toEqual({ ancestors: ["r2", "live"], found: true });
-  });
-
-  it("returns not found for an empty forest", () => {
-    expect(ancestorIds([], "anything")).toEqual({ ancestors: [], found: false });
-  });
-});
-
-describe("facet lenses (status / subtype)", () => {
-  const forest: Forest = [
-    node(thing({ id: "p", title: "Plan", status: "open", frontier: "blocked", subtype: "plan" }), [
-      node(thing({ id: "ready", title: "ready leaf", status: "open", frontier: "ready" })),
-      node(thing({ id: "blocked", title: "blocked leaf", status: "open", frontier: "blocked" })),
-      node(thing({ id: "bug", title: "a bug", status: "open", subtype: "issue" })),
+    node(thing({ id: "p", title: "Plan", type: "plan" }), [
+      node(thing({ id: "c", title: "Child", type: "task" }), [node(thing({ id: "g", title: "Grandchild", type: "task" }))]),
     ]),
   ];
 
-  it("keeps only rows matching the status facet, plus their ancestors", () => {
-    // status=ready matches by frontier; the parent stays visible as an
-    // ancestor of the match, the other leaves drop.
-    expect(ids(forest, { ...noFilter, status: ["ready"] })).toEqual(["p", "ready"]);
+  it("finds a thing at any depth", () => {
+    expect(findNode(forest, "g")?.thing.title).toBe("Grandchild");
+    expect(findNode(forest, "p")?.thing.title).toBe("Plan");
   });
 
-  it("matches the status facet by frontier, which mirrors raw status when unset", () => {
-    // The bug has no frontier set, so effective() falls back to its raw status
-    // "open" — status=open still reaches it.
-    expect(ids(forest, { ...noFilter, status: ["open"] })).toEqual(["p", "bug"]);
-  });
-
-  it("matches frontier only — a raw status with a different derived frontier is not reached by its raw value", () => {
-    // The "blocked" leaf is authored status=open but derives to
-    // frontier=blocked, so status=open (the raw value) must NOT reach it —
-    // only frontier=blocked does.
-    expect(ids(forest, { ...noFilter, status: ["open"] })).not.toContain("blocked");
-    expect(ids(forest, { ...noFilter, status: ["blocked"] })).toContain("blocked");
-  });
-
-  it("unions multiple status values", () => {
-    expect(ids(forest, { ...noFilter, status: ["ready", "blocked"] })).toEqual(["p", "ready", "blocked"]);
-  });
-
-  it("filters by subtype", () => {
-    expect(ids(forest, { ...noFilter, subtype: ["issue"] })).toEqual(["p", "bug"]);
-  });
-
-  it("ANDs status and subtype with the search hit set", () => {
-    // The search matched the bug; subtype=issue keeps it, subtype=plan drops it.
-    expect(ids(forest, { ...noFilter, searchIds: new Set(["bug"]), subtype: ["issue"] })).toEqual(["p", "bug"]);
-    expect(ids(forest, { ...noFilter, searchIds: new Set(["bug"]), subtype: ["plan"] })).toEqual([]);
-  });
-
-  it("a status facet does NOT reveal a terminal root while showAll is off", () => {
-    // showAll ALONE gates terminal: selecting status=done with the toggle off
-    // shows nothing; the same lens with showAll on surfaces the closed work.
-    const closed: Forest = [node(thing({ id: "done", title: "shipped", status: "done" }))];
-    expect(ids(closed)).toEqual([]);
-    expect(ids(closed, { ...noFilter, status: ["done"] })).toEqual([]);
-    expect(ids(closed, { ...noFilter, showAll: true, status: ["done"] })).toEqual(["done"]);
-  });
-});
-
-describe("isMatch (hit vs context)", () => {
-  const forest: Forest = [
-    node(thing({ id: "p", title: "Plan", status: "open" }), [
-      node(thing({ id: "a", title: "apple" })),
-      node(thing({ id: "b", title: "banana" })),
-    ]),
-  ];
-
-  // isMatch reads the per-row flag the tree styles a hit with, distinct from an
-  // ancestor shown only for context.
-  function matchMap(opts: FlattenOptions): Record<string, boolean> {
-    const out: Record<string, boolean> = {};
-    for (const r of flattenForest(forest, opts).rows) out[r.thing.id] = r.isMatch;
-    return out;
-  }
-
-  it("marks only the directly-matched row, not the ancestor kept for context", () => {
-    // The search matched "a"; "p" rides along as its ancestor but is not itself a
-    // hit, so the parent reads as context (isMatch false) and the leaf as a match.
-    expect(matchMap({ ...noFilter, searchIds: new Set(["a"]) })).toEqual({ p: false, a: true });
-  });
-
-  it("leaves every row unmarked when no lens is active", () => {
-    expect(matchMap(noFilter)).toEqual({ p: false, a: false, b: false });
+  it("returns undefined for an id the forest doesn't carry", () => {
+    expect(findNode(forest, "missing")).toBeUndefined();
+    expect(findNode([], "anything")).toBeUndefined();
   });
 });
 
@@ -372,7 +253,7 @@ describe("idPrefixMatches", () => {
 
   it("ignores a query that isn't an id fragment (spaces, excluded letters)", () => {
     // 'l'/'o' aren't in the id alphabet, and a space can't be in an id — these are
-    // ordinary text, so the id-prefix scan stays out of the way (text search owns them).
+    // ordinary text, so the id-prefix scan stays out of the way.
     expect(idPrefixMatches(forest, "plan").size).toBe(0);
     expect(idPrefixMatches(forest, "je9v 430h").size).toBe(0);
   });
@@ -382,48 +263,7 @@ describe("idPrefixMatches", () => {
   });
 
   it("ignores a too-short fragment to avoid coincidental matches", () => {
-    // Below ID_FRAGMENT_MIN a base32-valid word would id-match by accident; the
-    // floor keeps short queries as pure text.
     expect(idPrefixMatches(forest, "j").size).toBe(0);
-  });
-});
-
-describe("deriveTags / deriveSubtypes", () => {
-  const forest: Forest = [node(thing({ id: "p", title: "Plan", subtype: "plan", tags: ["web"] }), [node(thing({ id: "a", title: "a", subtype: "issue", tags: ["api", "ui"] }))])];
-
-  it("collects distinct tags from the loaded forest", () => {
-    expect(deriveTags(forest)).toEqual(["api", "ui", "web"]);
-    expect(deriveTags([])).toEqual([]);
-  });
-
-  it("collects distinct non-empty subtypes, sorted", () => {
-    expect(deriveSubtypes(forest)).toEqual(["issue", "plan"]);
-  });
-});
-
-describe("tag filter", () => {
-  // Note: the web tag lens is ANY-OF (a row matches if it carries any selected
-  // tag), deliberately mirroring the other chip groups. This differs from the
-  // CLI's `list --filter {tags:[...]}`, which is all-of.
-  const forest: Forest = [
-    node(thing({ id: "p", title: "Plan", subtype: "plan", tags: ["web"] }), [
-      node(thing({ id: "apiweb", title: "api+web", tags: ["api", "web"] })),
-      node(thing({ id: "apionly", title: "api", tags: ["api"] })),
-      node(thing({ id: "untagged", title: "no tags" })),
-    ]),
-  ];
-
-  it("keeps rows carrying the selected tag, plus their ancestors", () => {
-    expect(ids(forest, { ...noFilter, tags: ["api"] })).toEqual(["p", "apiweb", "apionly"]);
-  });
-
-  it("unions multiple selected tags (any-of)", () => {
-    // "web" is carried by the plan itself and apiweb; "api" adds apionly.
-    expect(ids(forest, { ...noFilter, tags: ["web", "api"] }).sort()).toEqual(["apionly", "apiweb", "p"]);
-  });
-
-  it("a row with no tags is not matched and does not crash", () => {
-    expect(ids(forest, { ...noFilter, tags: ["api"] })).not.toContain("untagged");
   });
 });
 
@@ -445,5 +285,106 @@ describe("nextCursorIndex", () => {
 
   it("returns -1 for an empty list", () => {
     expect(nextCursorIndex(-1, 1, 0)).toBe(-1);
+  });
+});
+
+describe("resolveRowIndex", () => {
+  const forest: Forest = [
+    node(thing({ id: "p1", title: "Plan one", type: "plan" }), [
+      node(thing({ id: "p1-c1", title: "Child one", type: "task" })),
+      node(thing({ id: "p1-c2", title: "Child two", type: "task" }), [
+        node(thing({ id: "p1-c2-g1", title: "Grandchild", type: "task" })),
+      ]),
+    ]),
+    node(thing({ id: "p2", title: "Plan two", type: "plan" }), [
+      node(thing({ id: "p2-c1", title: "Other child", type: "task" })),
+    ]),
+  ];
+  const rows = listRows(forest, noLens);
+
+  it("resolves a root id to its own row", () => {
+    expect(resolveRowIndex(rows, forest, "p2")).toBe(1);
+  });
+
+  it("resolves a direct child with no row of its own to its root's row", () => {
+    expect(resolveRowIndex(rows, forest, "p1-c1")).toBe(0);
+  });
+
+  it("resolves a grandchild to the row of the root above it", () => {
+    expect(resolveRowIndex(rows, forest, "p1-c2-g1")).toBe(0);
+  });
+
+  it("returns -1 for an id that isn't in the forest at all", () => {
+    expect(resolveRowIndex(rows, forest, "nope")).toBe(-1);
+  });
+
+  it("resolves past a root with no row of its own, so rows and forest aren't positionally aligned", () => {
+    // p0 is a terminal root — listRows drops it, so rows[0] is p1's row while
+    // forest[0] is p0. A lookup by position (forest[i]) would check p0's
+    // subtree at i=0 and fail to find p1-c1, even though the id-keyed lookup
+    // finds it fine.
+    const withTerminalRoot: Forest = [
+      node(thing({ id: "p0", title: "Done plan", type: "plan", status: "done" }), [
+        node(thing({ id: "p0-c1", title: "Done child", type: "task", status: "done" })),
+      ]),
+      ...forest,
+    ];
+    const withTerminalRows = listRows(withTerminalRoot, noLens);
+    expect(withTerminalRows.map((r) => r.thing.id)).toEqual(["p1", "p2"]);
+
+    expect(resolveRowIndex(withTerminalRows, withTerminalRoot, "p1-c1")).toBe(0);
+    expect(resolveRowIndex(withTerminalRows, withTerminalRoot, "p2")).toBe(1);
+  });
+});
+
+describe("relatedByTag", () => {
+  const subject = thing({ id: "s", title: "Subject", tags: ["dashboard", "web"] });
+  const forest: Forest = [
+    node(subject, [node(thing({ id: "kid", title: "Tagged child", tags: ["web"] }))]),
+    node(thing({ id: "other", title: "One shared tag", tags: ["dashboard", "cli"] })),
+    node(thing({ id: "none", title: "No shared tag", tags: ["cli"] })),
+    node(thing({ id: "bare", title: "No tags at all" })),
+  ];
+
+  it("finds things sharing any tag, at any depth, in forest order", () => {
+    expect(relatedByTag(forest, subject).map((t) => t.id)).toEqual(["kid", "other"]);
+  });
+
+  it("never includes the subject itself", () => {
+    expect(relatedByTag(forest, subject).some((t) => t.id === "s")).toBe(false);
+  });
+
+  it("finds nothing for a thing with no tags, rather than everything", () => {
+    expect(relatedByTag(forest, thing({ id: "x", title: "Untagged" }))).toEqual([]);
+  });
+});
+
+describe("countWork", () => {
+  it("counts claimed and reviewable things at any depth", () => {
+    const forest: Forest = [
+      node(thing({ id: "p", title: "Plan", type: "plan", frontier: "blocked" }), [
+        node(thing({ id: "c1", title: "Claimed task", claimed: true, frontier: "ready" })),
+        node(thing({ id: "c2", title: "Reviewable task", frontier: "reviewable" }), [
+          node(thing({ id: "g1", title: "Deep claimed", claimed: true, frontier: "reviewable" })),
+        ]),
+        node(thing({ id: "c3", title: "Just ready", frontier: "ready" })),
+      ]),
+    ];
+    // A thing can be both: g1 counts once in each.
+    expect(countWork(forest)).toEqual({ claimed: 2, reviewable: 2 });
+  });
+
+  it("excludes terminal things the API still returns in the tree", () => {
+    const forest: Forest = [
+      node(thing({ id: "done", title: "Done but claimed", status: "done", claimed: true }), [
+        node(thing({ id: "canceled", title: "Canceled", status: "canceled", frontier: "reviewable" })),
+      ]),
+      node(thing({ id: "live", title: "Live", claimed: true, frontier: "reviewable" })),
+    ];
+    expect(countWork(forest)).toEqual({ claimed: 1, reviewable: 1 });
+  });
+
+  it("counts nothing for an empty forest", () => {
+    expect(countWork([])).toEqual({ claimed: 0, reviewable: 0 });
   });
 });

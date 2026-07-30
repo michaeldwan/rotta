@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatTime } from "./time";
+import { daysSince, formatEpochMS, formatTime } from "./time";
 
 describe("formatTime", () => {
   const now = new Date("2026-06-19T12:00:00.000Z");
@@ -43,5 +43,36 @@ describe("formatTime", () => {
   it("does not label a future time as relative", () => {
     const result = formatTime("2026-06-19T13:00:00.000Z", now);
     expect(result).not.toContain("ago");
+  });
+});
+
+describe("formatEpochMS", () => {
+  const now = new Date("2026-06-19T12:00:00.000Z");
+
+  it("formats an epoch-ms value the same way formatTime does", () => {
+    const ms = Date.parse("2026-06-19T11:30:00.000Z");
+    expect(formatEpochMS(ms, now)).toBe(formatTime("2026-06-19T11:30:00.000Z", now));
+  });
+
+  it("renders 0 as empty rather than as 1970", () => {
+    // 0 is the fold value for a missing or unparseable timestamp.
+    expect(formatEpochMS(0, now)).toBe("");
+  });
+});
+
+describe("daysSince", () => {
+  const now = new Date("2026-06-19T12:00:00.000Z");
+
+  it("floors the elapsed days", () => {
+    expect(daysSince("2026-05-29T12:00:00.000Z", now)).toBe(21);
+    expect(daysSince("2026-05-29T00:00:00.000Z", now)).toBe(21);
+  });
+
+  it("never goes negative on a future timestamp", () => {
+    expect(daysSince("2026-07-01T00:00:00.000Z", now)).toBe(0);
+  });
+
+  it("reads an unparseable timestamp as 0", () => {
+    expect(daysSince("", now)).toBe(0);
   });
 });

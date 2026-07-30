@@ -107,9 +107,8 @@ touch "$dest/.gitkeep"
 """
 
 [tasks.web-dev]
-description = "Run the vite dev server (proxies /api to a running `things web`)"
-dir = "web"
-run = "pnpm run dev"
+description = "The dashboard iteration loop: vite (HMR on web/src) in front of a `things web` API server on the dev store. Use this for any work on web/src."
+run = "./scripts/web-dev"
 
 [tasks.setup]
 description = "Bootstrap a fresh worktree: install deps and build every generated/copied embed asset so bin/things-dev works"
@@ -129,7 +128,7 @@ depends = ["web-build", "embed-assets"]
 run = "go build -o dist/things ./cmd/things"
 
 [tasks.web-test]
-description = "Run the web frontend unit tests (vitest) — forest filtering, routing, time"
+description = "Run the web frontend unit and component tests (vitest)"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail

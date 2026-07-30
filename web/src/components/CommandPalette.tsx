@@ -82,8 +82,9 @@ export function CommandPalette(props: { scope: string; onClose: () => void; onJu
   }
 
   function onKeyDown(e: KeyboardEvent) {
-    // The palette owns its keys while open — stop them reaching App's window
-    // handler (which would clear the find box on Escape or move the tree).
+    // The palette owns its keys while open. App's window handler already ignores
+    // keystrokes aimed at a text field, and stopping propagation keeps that true
+    // even if that guard changes.
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();

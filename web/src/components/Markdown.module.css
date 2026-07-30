@@ -1,10 +1,12 @@
 /* Rendered-markdown block: typographic spacing for headings, lists, code, and
- * links produced by micromark. Tuned to the dashboard's compact 12px body so
- * formatted content reads like prose without dwarfing the surrounding chrome. */
+ * links produced by micromark. Size and leading are deliberately absent — every
+ * caller passes its own class (a body at 14.5/1.65, a goal outcome in serif at
+ * 18/1.45, a rail comment at 12.5/1.55), and the elements below inherit from it.
+ * Setting a size here too would leave two single-class rules on the same element
+ * to be resolved by stylesheet order. */
 .markdown {
-  font-size: 13px;
-  line-height: 1.55;
   word-break: break-word;
+  text-wrap: pretty;
 }
 
 .markdown > :first-child {
@@ -46,29 +48,30 @@
 .markdown ul,
 .markdown ol {
   margin: var(--sp-2) 0;
-  padding-left: var(--sp-4);
+  padding-left: 20px;
 }
 .markdown li {
-  margin: var(--sp-1) 0;
+  margin: 3px 0;
 }
 
 .markdown a {
-  color: var(--accent);
+  color: var(--state-working-text);
   text-decoration: underline;
 }
 
 .markdown code {
   font-family: var(--font-mono);
-  font-size: 0.9em;
-  background: var(--bg-header);
-  padding: 0.1em 0.3em;
+  font-size: 0.88em;
+  background: var(--bg-hover);
+  color: var(--fg);
+  padding: 1px 5px;
   border-radius: 3px;
 }
 
 .markdown pre {
-  background: var(--bg-header);
+  background: var(--bg-hover);
   padding: var(--sp-2);
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   overflow-x: auto;
   margin: var(--sp-2) 0;
 }
@@ -80,8 +83,9 @@
 .markdown blockquote {
   margin: var(--sp-2) 0;
   padding-left: var(--sp-3);
-  border-left: 2px solid var(--rule);
+  border-left: 2px solid var(--node-border);
   color: var(--fg-dim);
+  font-style: italic;
 }
 
 .markdown hr {

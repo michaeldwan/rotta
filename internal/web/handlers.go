@@ -323,9 +323,10 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 // handleMeta serves the vocabularies the UI's controls need, sourced from the db
 // at request time so the front-end never hardcodes a curated subset: statuses is
 // the full lifecycle list (db.ValidStatuses) the write control offers, frontiers
-// is the derived-value vocabulary (db.Frontiers) the status filter matches on —
-// the same set forest.ts's statusInSet compares against, so the chips and the
-// matcher share one writer — terminal is the subset whose write requires a
+// is the derived-value vocabulary (db.Frontiers) a status filter would match on,
+// served as its own key so a filter control and its matcher can share one writer
+// (the dashboard has no status facet today, so nothing reads it), terminal is the
+// subset whose write requires a
 // message (db.TerminalStatuses), and scopes is the set of project values the
 // scope selector offers (db.DistinctScopes).
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {

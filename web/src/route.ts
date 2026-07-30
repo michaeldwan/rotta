@@ -5,44 +5,37 @@
 //   /scope/<id>                    one scope's forest
 //   /scope/<id>/thing/<thingId>    list + focused thing
 //   /thing/<id>                    canonical entry → resolves scope, redirects in
-//       ?status=…&subtype=…&q=…&all=1   lenses, stack freely on the list routes
+//       ?subtype=…&tag=…              lenses, stack freely on the list routes
 //
-// Scope is a location (path); filters and search are lenses (query params). A
+// Scope is a location (path); narrowing the list is a lens (query param). There is
+// no search, no show-everything toggle and no status facet in the URL: finding one
+// thing is the palette's job, and the list shows live work only. A
 // scope id is a typed kind:value (e.g. git:github.com/acme/repo) carrying ':'
 // and '/', so it's percent-encoded into its single path segment and decoded back
 // out — the client router does not decode params itself.
 
-// Lenses is the query-param state: the full-text search (q, served by
-// /api/search), the done/canceled toggle (all), the status filter, the subtype
-// filter, and the tag filter. Empty values drop out of the URL entirely so a
-// bare list route stays clean.
+// Lenses is the query-param state: the subtype filter and the tag filter.
+// Narrowing the list to see patterns is a different job from finding one thing,
+// so these two survive while q, all and status are gone. Empty values drop out of
+// the URL entirely so a bare list route stays clean. No UI writes them yet — a
+// lens arrives from a link.
 export interface Lenses {
-  query: string;
-  showAll: boolean;
-  status: string[];
   subtype: string[];
   // tags is the selected tag values, read from the comma-joined `tag` param (see
-  // Param.tag, same shape as status/subtype) and matched against a thing's own
-  // tags (thing.tags).
+  // Param.tag, same shape as subtype) and matched against a thing's own tags
+  // (thing.tags).
   tags: string[];
 }
 
-export const emptyLenses: Lenses = { query: "", showAll: false, status: [], subtype: [], tags: [] };
+export const emptyLenses: Lenses = { subtype: [], tags: [] };
 
-// Param is the reserved lens query-param names. encode (lensQuery), decode
-// (parseLenses), and the incremental writers (App's setSearch patches) all key
-// off this one vocabulary, so a rename can't drift between them.
+// Param is the reserved lens query-param names. encode (lensQuery) and decode
+// (parseLenses) both key off this one vocabulary, so a rename can't drift
+// between them.
 export const Param = {
-  query: "q",
-  all: "all",
-  status: "status",
   subtype: "subtype",
   tag: "tag",
 } as const;
-
-// ALL_ON is the truthy value of the done/canceled toggle's `all` param — a
-// presence flag, so any non-matching value (including absence) reads as off.
-const ALL_ON = "1";
 
 // SearchParams is the shape the client router's useSearchParams exposes: each
 // param is a string, a repeated-key string[], or absent.
@@ -52,24 +45,13 @@ export type SearchParams = Record<string, string | string[] | undefined>;
 // read side of lensQuery, kept here so encode and decode share one definition of
 // the keys and the `all` sentinel.
 export function parseLenses(search: SearchParams): Lenses {
-  const q = search[Param.query];
-  const tags = parseList(search[Param.tag]);
   return {
-    query: typeof q === "string" ? q : "",
-    showAll: search[Param.all] === ALL_ON,
-    status: parseList(search[Param.status]),
     subtype: parseList(search[Param.subtype]),
-    tags,
+    tags: parseList(search[Param.tag]),
   };
 }
 
-// allParam encodes the done/canceled toggle for an incremental URL patch: the
-// sentinel when on, null to drop the param when off.
-export function allParam(on: boolean): string | null {
-  return on ? ALL_ON : null;
-}
-
-// parseList splits a comma-joined multi-value param (status, subtype) into its
+// parseList splits a comma-joined multi-value param (subtype, tag) into its
 // non-empty members; an absent param is an empty list.
 export function parseList(raw: string | string[] | undefined): string[] {
   if (raw == null) return [];
@@ -103,9 +85,6 @@ export function canonicalThingPath(id: string): string {
 // is set), so a path navigation can carry the current filters forward.
 export function lensQuery(lenses: Lenses): string {
   const sp = new URLSearchParams();
-  if (lenses.query) sp.set(Param.query, lenses.query);
-  if (lenses.showAll) sp.set(Param.all, ALL_ON);
-  if (lenses.status.length > 0) sp.set(Param.status, lenses.status.join(","));
   if (lenses.subtype.length > 0) sp.set(Param.subtype, lenses.subtype.join(","));
   if (lenses.tags.length > 0) sp.set(Param.tag, lenses.tags.join(","));
   const s = sp.toString();
