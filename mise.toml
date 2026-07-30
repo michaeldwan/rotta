@@ -32,6 +32,7 @@ auto = true
 [tasks.web-build]
 description = "Build the web dashboard frontend (vite) into web/dist, the tree web/ embeds in place"
 run = """
+#!/usr/bin/env bash
 # Builds the frontend at web/ into web/dist. web/ is itself a Go package
 # (package webassets) that embeds its own web/dist via //go:embed all:dist — no
 # copy, no mirror dir; the build output and the embed source are one tree. This
@@ -48,6 +49,7 @@ touch web/dist/.gitkeep
 [tasks.embed-assets]
 description = "Generate per-harness skills, then stage the dep-free setup assets into the embedded tree the binary bakes in"
 run = """
+#!/usr/bin/env bash
 # Stages the dependency-free setup assets into cmd/things/embedded/, the tree
 # //go:embed all:embedded bakes into the binary so `things setup` works with no
 # repo checkout. Mirrors web-build's stage-then-embed. node_modules is never
@@ -129,6 +131,7 @@ run = "go build -o dist/things ./cmd/things"
 [tasks.web-test]
 description = "Run the web frontend unit tests (vitest) — forest filtering, routing, time"
 run = """
+#!/usr/bin/env bash
 set -euo pipefail
 ( cd web && pnpm run test )
 """
@@ -143,6 +146,7 @@ description = "Run the behavior eval unit tests (vitest)"
 # staging before the build.
 depends = ["web-build", "embed-assets"]
 run = """
+#!/usr/bin/env bash
 set -euo pipefail
 ( cd evals && pnpm run typecheck && pnpm run test )
 """
@@ -162,6 +166,7 @@ depends = ["web-build", "embed-assets"]
 # The file list is every Go file the editor would see: tracked plus new, minus
 # gitignored, minus what --cached still lists after an unstaged `rm`.
 run = """
+#!/usr/bin/env bash
 set -euo pipefail
 go vet ./...
 go fix -diff ./...
@@ -190,6 +195,7 @@ description = "Check Go files with gofmt without writing changes"
 # The file list is every Go file the editor would see: tracked plus new, minus
 # gitignored, minus what --cached still lists after an unstaged `rm`.
 run = """
+#!/usr/bin/env bash
 set -euo pipefail
 unformatted="$(
   git ls-files --cached --others --exclude-standard '*.go' | while IFS= read -r file; do
@@ -206,6 +212,7 @@ fi
 [tasks.ci]
 description = "Run the local validation entrypoint used by CI: check, formatting, and harness package typechecks"
 run = """
+#!/usr/bin/env bash
 set -euo pipefail
 mise run check
 mise run fmt-check
@@ -221,6 +228,7 @@ depends = ["lint", "test"]
 description = "Install the things binary to ~/bin (stage embeds first, then bake into the binary)"
 depends = ["web-build", "embed-assets"]
 run = """
+#!/usr/bin/env bash
 set -euo pipefail
 branch="$(git branch --show-current)"
 if [ "$branch" != "main" ]; then
@@ -244,6 +252,7 @@ run = "pnpm run eval:report"
 [tasks."data:seed"]
 description = "Seed the dev store from the live store (idempotent — a no-op once already seeded)"
 run = """
+#!/usr/bin/env bash
 set -euo pipefail
 target="${THINGS_ISOLATED_DIR:-$(git rev-parse --show-toplevel)/storage/things-dev}"
 go run ./scripts/dev-seed "$target"
@@ -252,6 +261,7 @@ go run ./scripts/dev-seed "$target"
 [tasks."data:reset"]
 description = "Wipe and reseed the dev store from the live store, so bin/things-dev picks up fresh test data"
 run = """
+#!/usr/bin/env bash
 set -euo pipefail
 target="${THINGS_ISOLATED_DIR:-$(git rev-parse --show-toplevel)/storage/things-dev}"
 rm -rf "$target"
