@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/alecthomas/kong"
 
@@ -47,36 +49,91 @@ type CLI struct {
 
 type VersionCmd struct{}
 
+type versionMetadata struct {
+	moduleVersion string
+	revision      string
+	commitTime    string
+	modified      bool
+}
+
+type versionData struct {
+	release  bool
+	version  string
+	revision string
+	builtAt  string
+	metadata versionMetadata
+	goos     string
+	goarch   string
+}
+
 func (v *VersionCmd) Run() error {
+	fmt.Println(formatVersion(versionData{
+		release:  devhelpers.IsRelease,
+		version:  devhelpers.Version,
+		revision: devhelpers.Revision,
+		builtAt:  devhelpers.BuiltAt,
+		metadata: readVersionMetadata(),
+		goos:     runtime.GOOS,
+		goarch:   runtime.GOARCH,
+	}))
+	return nil
+}
+
+func readVersionMetadata() versionMetadata {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
-		fmt.Println("things dev")
-		return nil
+		return versionMetadata{moduleVersion: "dev"}
 	}
-	var rev, when, modified string
-	for _, s := range info.Settings {
-		switch s.Key {
+	metadata := versionMetadata{moduleVersion: info.Main.Version}
+	for _, setting := range info.Settings {
+		switch setting.Key {
 		case "vcs.revision":
-			rev = s.Value
+			metadata.revision = setting.Value
 		case "vcs.time":
-			when = s.Value
+			metadata.commitTime = setting.Value
 		case "vcs.modified":
-			modified = s.Value
+			metadata.modified = setting.Value == "true"
 		}
 	}
-	if rev == "" {
-		fmt.Printf("things %s\n", info.Main.Version)
-		return nil
+	return metadata
+}
+
+func formatVersion(data versionData) string {
+	platform := data.goos + "/" + data.goarch
+	if data.release && data.version != "" && data.revision != "" && data.builtAt != "" {
+		builtAt := data.builtAt
+		if parsed, err := time.Parse(time.RFC3339, builtAt); err == nil {
+			builtAt = parsed.UTC().Format(time.RFC3339)
+		}
+		return fmt.Sprintf(
+			"things %s (%s, built %s, %s)",
+			strings.TrimPrefix(data.version, "v"),
+			shortRevision(data.revision),
+			builtAt,
+			platform,
+		)
 	}
-	if len(rev) > 12 {
-		rev = rev[:12]
+	if data.metadata.revision == "" {
+		return fmt.Sprintf("things %s (%s)", data.metadata.moduleVersion, platform)
 	}
 	dirty := ""
-	if modified == "true" {
+	if data.metadata.modified {
 		dirty = "-dirty"
 	}
-	fmt.Printf("things %s%s (%s)\n", rev, dirty, when)
-	return nil
+	return fmt.Sprintf(
+		"things %s%s (%s, %s)",
+		shortRevision(data.metadata.revision),
+		dirty,
+		data.metadata.commitTime,
+		platform,
+	)
+}
+
+func shortRevision(revision string) string {
+	if len(revision) > 12 {
+		return revision[:12]
+	}
+	return revision
 }
 
 // cleanupLegacySyncArtifacts is a temporary best-effort cleanup for stores

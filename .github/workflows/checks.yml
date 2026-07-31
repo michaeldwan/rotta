@@ -1,0 +1,63 @@
+name: Checks
+
+# The validation sequence, defined once. Both ci.yml and release.yml call this
+# so a step added here can't reach one path and miss the other. Steps stay
+# separate rather than collapsing into `mise run ci` so a failure names itself
+# in the Actions UI. mise.toml's `ci` task runs the same sequence locally.
+on:
+  workflow_call:
+    inputs:
+      snapshot-release:
+        description: >-
+          Build and verify a snapshot release. True on the CI path, where a
+          snapshot is the only way to exercise packaging. False on the release
+          path, which builds the real artifacts and verifies those instead.
+        type: boolean
+        default: true
+
+env:
+  MISE_EXPERIMENTAL: "1"
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up mise toolchains
+        uses: jdx/mise-action@v4
+        with:
+          install: true
+
+      - name: Lint Go
+        run: mise run lint
+
+      - name: Run tests
+        run: mise run test
+
+      - name: Check formatting
+        run: mise run fmt-check
+
+      - name: Build CLI
+        run: mise run build
+
+      - name: Typecheck Pi harness
+        run: mise run harness:pi:typecheck
+
+      - name: Typecheck OpenCode harness
+        run: mise run harness:opencode:typecheck
+
+      - name: Validate release configuration
+        run: mise run release:validate
+
+      - name: Build snapshot release
+        if: inputs.snapshot-release
+        run: mise run release:build
+
+      - name: Verify snapshot artifacts
+        if: inputs.snapshot-release
+        run: mise run release:verify

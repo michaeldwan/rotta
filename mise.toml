@@ -2,6 +2,7 @@
 go = "1.26"
 node = "24"
 pnpm = "11.17.0"
+goreleaser = "2.17.1"
 # Analyzers the lint gate runs beyond the toolchain's own, at exact versions
 # (never latest) so the gate is reproducible in CI. gopls is here for its
 # `check` subcommand, not the language server.
@@ -131,6 +132,29 @@ description = "Build the things CLI (stage embeds first, then bake into the bina
 depends = ["web-build", "embed-assets"]
 run = "go build -o dist/things ./cmd/things"
 
+[tasks."release:tag"]
+description = "Create the next guarded CalVer tag on current origin/main without pushing it"
+run = "go run ./scripts/release-tag"
+
+[tasks."release:validate"]
+description = "Validate the GoReleaser configuration"
+run = "goreleaser check"
+
+[tasks."release:build"]
+description = "Build a clean snapshot release into release-dist"
+run = "goreleaser release --snapshot --clean"
+
+[tasks."release:verify"]
+description = "Verify the artifacts already built in release-dist"
+run = "go run ./scripts/release-check"
+
+[tasks."release:publish"]
+description = "Build the tagged release and upload it to GitHub as a draft (release.yml verifies it, then promotes it)"
+# Draft, not a live release: release:verify runs against what this uploads, and
+# --clean means a later rebuild would ship different bytes than any earlier
+# check saw. Needs GITHUB_TOKEN and a tag; not meant to be run by hand.
+run = "goreleaser release --clean --draft"
+
 [tasks.web-test]
 description = "Run the web frontend unit and component tests (vitest)"
 run = """
@@ -184,8 +208,9 @@ if [ -n "$findings" ]; then
   printf 'gopls check found issues:\n%s\n' "$findings" >&2
   exit 1
 fi
-# Keep the release-tag build compiling so it can't rot unnoticed — it's
-# never exercised by the untagged `go build`/`go test` the rest of lint runs.
+# Keep the release-tag build compiling and exercise its side of the build-tag
+# contract — untagged tests can only prove the fail-safe default.
+go test -tags release ./internal/devhelpers
 go build -tags release -o /dev/null ./cmd/things
 """
 
@@ -213,14 +238,21 @@ fi
 """
 
 [tasks.ci]
-description = "Run the local validation entrypoint used by CI: check, formatting, and harness package typechecks"
+description = "Run the same validation sequence as CI"
+# Mirrors .github/workflows/checks.yml, which both CI and the release path call.
+# Keep the two in step: a task added there belongs here too.
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-mise run check
+mise run lint
+mise run test
 mise run fmt-check
+mise run build
 mise run harness:pi:typecheck
 mise run harness:opencode:typecheck
+mise run release:validate
+mise run release:build
+mise run release:verify
 """
 
 [tasks.check]

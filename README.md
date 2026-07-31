@@ -188,6 +188,23 @@ and agents load it plus the per-activity procedure by running `things prime` and
 
 This is the current setup for people trying `things` while it's still in flux.
 
+Prebuilt archives for macOS and Linux on amd64 and arm64 are on
+[GitHub Releases](https://github.com/michaeldwan/things/releases). Each holds a
+single `things` binary with the harness assets already baked in, so it needs no
+checkout and no toolchain:
+
+```console
+$ tar -xzf things_<version>_macos_arm64.tar.gz
+$ mv things ~/bin/          # anywhere on your PATH
+$ things setup all          # installs the agent integrations
+```
+
+If you extracted the archive by double-clicking it in Finder rather than with
+`tar`, macOS marks the binary as quarantined; clear it with
+`xattr -d com.apple.quarantine things`.
+
+To build from source instead, the rest of this section covers it.
+
 Prerequisites: [mise](https://mise.jdx.dev) installed and activated.
 
 ```console

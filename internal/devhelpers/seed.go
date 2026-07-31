@@ -1,8 +1,9 @@
-// Package devhelpers holds the build-tag release signal (IsRelease) and the
-// dev-store seeding logic shared by things-dev tooling. Seed and its helpers
-// are always compiled (no build tag) — they are kept out of the release
-// binary by the linker's dead-code elimination, since cmd/things imports
-// this package only for IsRelease and never references Seed.
+// Package devhelpers holds the build-tag release signal (IsRelease), the
+// release-build metadata injected alongside it (Version, Revision, BuiltAt),
+// and the dev-store seeding logic used by things-dev tooling. IsRelease is the
+// load-bearing export: it gates live-store access. Seed and its helpers have
+// no build tag; release binaries omit them through dead-code elimination
+// because cmd/things doesn't reference Seed.
 package devhelpers
 
 import (

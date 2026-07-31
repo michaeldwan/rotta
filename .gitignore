@@ -1,5 +1,6 @@
-# Build output (the CLI binary).
+# Build output (the CLI binary and GoReleaser artifacts).
 /dist/
+/release-dist/
 
 # Generated frontend build output (vite). web/ is a Go package (package
 # webassets) that embeds its own web/dist via //go:embed all:dist; web-build runs

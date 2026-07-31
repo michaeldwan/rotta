@@ -1,3 +1,5 @@
+//go:build !release
+
 package devhelpers
 
 import (
@@ -7,9 +9,7 @@ import (
 )
 
 // TestIsReleaseDefaultsFalse pins the fail-safe default: an untagged build
-// (which is what `go test` is, absent -tags release) must see IsRelease as
-// false. The `-tags release` side is exercised by go build in CI/validation,
-// not here — a single test binary can only be compiled with one tag set.
+// must see IsRelease as false.
 func TestIsReleaseDefaultsFalse(t *testing.T) {
 	assert.False(t, IsRelease)
 }
