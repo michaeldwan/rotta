@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Forest, Thing, TreeNode } from "../types.gen";
+import { titleHeight } from "./layout";
 import { blockedFromOutside, buildGraph, buildNodeModel } from "./model";
 
 function thing(over: Partial<Thing> & { id: string }): Thing {
@@ -171,26 +172,28 @@ describe("buildNodeModel", () => {
     expect(built.meta).toBeNull();
   });
 
-  it("keeps a note's own line even when its subtree holds a claim", () => {
+  it("never puts a claim line on a note whose subtree holds the claim", () => {
     // A `child_of` chain can run task → note → plan, so a note's subtree can hold a
     // claimed descendant. The claim is that descendant's, not the note's.
     const noteWithClaim = node(thing({ id: "n", type: "note", subtype: "idea", frontier: "open" }), [
       node(thing({ id: "kid", frontier: "ready", claimed: true })),
     ]);
-    expect(buildNodeModel(noteWithClaim).meta?.tone).toBe("note");
+    expect(buildNodeModel(noteWithClaim).meta).toBeNull();
   });
 
-  it("says what kind of note it is and how long it has sat", () => {
+  it("spends no line on a note's type, subtype or age — the chip already says note", () => {
+    // The meta row costs the title two of its three lines, so it is for the
+    // exceptional node only. `note · idea · 21d` was on every note in the box and
+    // duplicated the dashed chip.
     const iso = new Date(Date.now() - 21 * 86_400_000).toISOString();
     const built = buildNodeModel(
       node(thing({ id: "n", type: "note", subtype: "idea", frontier: "open", updated_at: iso })),
     );
-    expect(built.meta).toEqual({ text: "note · idea · 21d", tone: "note", hatched: false });
-    // A note filed today has no day count to show, and no subtype means no middle part.
-    const fresh = buildNodeModel(
-      node(thing({ id: "f", type: "note", frontier: "open", updated_at: new Date().toISOString() })),
-    );
-    expect(fresh.meta?.text).toBe("note");
+    expect(built.meta).toBeNull();
+    // The chip still carries the type, so nothing was lost by dropping the line.
+    expect(built.chip?.shape).toBe("dashed");
+    // And the title gets the full box back.
+    expect(built.titleHeight).toBe(titleHeight());
   });
 
   it("hatches the claim line, which has no backing", () => {
@@ -260,7 +263,10 @@ describe("buildGraph", () => {
     expect(graph.downstream.map((n) => n.id)).toEqual(["down"]);
     expect(graph.box.kind).toBe("own");
     expect(graph.box.label).toBe("THIS PLAN · 2 TASKS");
-    expect(graph.box.lane.columns).toEqual([["a"], ["b"]]);
+    // a blocks b, so the lane sequences them left to right and draws the one edge.
+    const at = (id: string) => graph.box.lane.nodes.find((n) => n.id === id)!;
+    expect(at("a").x).toBeLessThan(at("b").x);
+    expect(graph.box.lane.edges.map((e) => [e.from, e.to])).toEqual([["a", "b"]]);
   });
 
   it("counts the box's contents in its label, and only says TASKS when they all are", () => {

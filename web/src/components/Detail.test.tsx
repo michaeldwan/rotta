@@ -109,7 +109,7 @@ function renderDetail(over: { subject?: Thing; forest?: Forest } = {}) {
 }
 
 describe("Detail", () => {
-  it("reads as a document: header block, graph, goals, then body", async () => {
+  it("reads as a document: header block, graph, goals, body, then thread", async () => {
     const result = renderDetail();
     await result.findByText("Land the redesigned dashboard");
 
@@ -119,10 +119,22 @@ describe("Detail", () => {
     const goals = text.indexOf("goals ·");
     const outcome = text.indexOf("The detail pane reads as a document");
     const body = text.indexOf("The prose that supports the goals.");
+    const comment = text.indexOf("The rail lands with the document.");
     expect(graph).toBeGreaterThan(-1);
     expect(graph).toBeLessThan(goals);
     expect(goals).toBeLessThan(outcome);
     expect(outcome).toBeLessThan(body);
+    // The thread is prose and sits with the prose, after the body — not in the rail,
+    // where a comment wrapped to about thirty characters a line.
+    expect(body).toBeLessThan(comment);
+  });
+
+  it("keeps the thread out of the rail", async () => {
+    const result = renderDetail();
+    await result.findByText("Land the redesigned dashboard");
+    const rail = result.getByLabelText("properties, edges and related");
+    expect(rail.textContent).not.toContain("The rail lands with the document.");
+    expect(rail.textContent).not.toContain("thread");
   });
 
   it("shows the state the list shows, not the thing's own frontier", async () => {
@@ -151,7 +163,7 @@ describe("Detail", () => {
     // The subject is never its own neighbour, and its child carries no tags. Scoped
     // to the rail: the child does appear on screen, as a node in the graph, and
     // adjacency is a different question from containment.
-    const rail = result.getByLabelText("properties, thread, edges and related");
+    const rail = result.getByLabelText("properties, edges and related");
     expect(rail.textContent).not.toContain("A ready task");
   });
 
@@ -221,8 +233,10 @@ describe("Detail", () => {
 
     const item = (await result.findByText("A related, finished note")).closest("button")!;
     expect(item.className).toContain("relatedTerminal");
-    expect(item.textContent).toContain("→ relates_to");
-    expect(item.textContent).toContain("✓ done");
+    // The relation is the block's heading now, not a word repeated on every row.
+    expect(result.getByText("relates to")).toBeTruthy();
+    // The row carries only the terminal glyph, named for a screen reader.
+    expect(result.getByRole("img", { name: "done" })).toBeTruthy();
     fireEvent.click(item);
     expect(onNavigate).toHaveBeenLastCalledWith("r1");
   });

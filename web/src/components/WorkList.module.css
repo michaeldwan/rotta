@@ -1,3 +1,5 @@
+/* No gap between rows: the nesting guides are painted per row, and a gap would
+ * chop the rail into dashes. The rows' own padding carries the spacing. */
 .list {
   flex: 1 1 auto;
   min-height: 0;
@@ -6,20 +8,84 @@
   padding: var(--sp-2);
   display: flex;
   flex-direction: column;
-  gap: 2px;
 }
 
 /* Both silhouettes are buttons: a row is the one control in the list, so click,
- * focus and Enter come from the platform rather than from a keydown handler. */
+ * focus and Enter come from the platform rather than from a keydown handler.
+ * Every row spans the full width and carries its indent inside, as the guide
+ * columns — so the hit target stays the whole row at any depth.
+ *
+ * No border and no padding, not even the transparent border or the user agent's
+ * own `1px 6px`: together they put 4px between every pair of rows, and the nesting
+ * stems have to meet across the rows to read as one line rather than a column of
+ * stubs. Focus draws an inset outline instead, which takes no space. The card and
+ * the note own all the padding inside. */
 .row {
   appearance: none;
-  width: 100%;
-  border: 1px solid transparent;
+  display: flex;
+  border: 0;
+  padding: 0;
   background: none;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+/* The nesting connectors — one column per level of indent, drawn like `tree`:
+ *
+ *   Make tool and prose match docs/WORKFLOW.md
+ *   ├─ Make the shipped instructions work in any project
+ *   │  └─ Replace the stale traps with a few clean checks
+ *   └─ Something after it
+ *
+ * Each column is an empty span 13px wide and the full height of the row. The stem
+ * is a left border on the span; the arm is an ::after. A join (├) runs the stem top
+ * to bottom, an end (└) only as far as the arm, a through column (│) is stem with no
+ * arm, and a spent ancestor's column is blank. The rows sit flush (no list gap), so
+ * the stems meet across rows into one continuous line.
+ *
+ * --connector-y is where the arm sits: the optical centre of the card's first title
+ * line, not the middle of the row. A card is as tall as its title wraps, so a middle
+ * would drift down the card and point at the meta line on anything that wrapped. */
+.guide {
+  --connector-y: 17px;
+
+  flex: 0 0 auto;
+  position: relative;
+  width: 13px;
+  align-self: stretch;
+}
+
+/* The outermost column clears the selected row's rail, which sits in the row's own
+ * left edge — without this the depth-1 stem is drawn underneath it. */
+.guide:first-child {
+  margin-left: 5px;
+}
+
+.guideThrough,
+.guideJoin {
+  border-left: 1px solid var(--fg-faint);
+}
+
+.guideJoin::after,
+.guideEnd::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: var(--connector-y);
+  width: 10px;
+  border-top: 1px solid var(--fg-faint);
+}
+
+/* The last child's stem stops where the arm leaves it — nothing below to reach. */
+.guideEnd::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: var(--connector-y);
+  border-left: 1px solid var(--fg-faint);
 }
 
 .row:hover:not(.selected) {
@@ -29,13 +95,15 @@
 /* Focused but not selected — arrow keys move the selection, so this only shows
  * when focus and selection are apart (tabbing in, or a poll re-render). */
 .row:focus-visible {
-  border-color: var(--border);
   background: var(--bg-hover);
-  outline: none;
+  outline: 1px solid var(--border-hover);
+  outline-offset: -1px;
 }
 
 /* The selected row is marked by the composed state's own colour, set inline as
- * --marker-color, so the rail beside it says the same thing as the marker word. */
+ * --marker-color, so the rail beside it says the same thing as the marker word. It
+ * holds the pane's left edge at every depth — the connectors step aside for it
+ * (.guide:first-child below), not the other way round. */
 .selected {
   background: var(--bg-selected);
   box-shadow: inset 2px 0 0 var(--marker-color, var(--fg-dim));
@@ -43,31 +111,26 @@
 
 /* --- plan card (a plan, or anything else that isn't a note) --- */
 
+/* No type mark. A card is a plan and a dashed line is a note; a square that appeared
+ * on every card said only what the silhouette already said, and it held a 20px
+ * column open down the whole list to say it. */
 .card {
   display: flex;
-  gap: 11px;
-  padding: var(--sp-3);
-  border-radius: 9px;
-}
-
-/* Type is carried by shape, not hue: a square for a plan, a dash for a note. */
-.square {
-  flex: 0 0 auto;
-  width: 9px;
-  height: 9px;
-  margin-top: 5px;
-  border-radius: 2px;
-  background: var(--type-mark);
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 9px var(--sp-3) 9px 6px;
 }
 
 .cardBody {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
   min-width: 0;
   flex: 1 1 auto;
 }
 
+/* Everything the card says about itself besides its title, on one line under it:
+ * marker, subtype, strip, and the last activity pushed to the right. */
 .metaLine {
   display: flex;
   align-items: center;
@@ -75,16 +138,8 @@
   min-width: 0;
 }
 
-.type {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  color: var(--type-mark);
-  text-transform: uppercase;
-}
-
 .chip {
+  flex: 0 0 auto;
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--fg-dim);
@@ -93,9 +148,10 @@
   padding: 0 5px;
 }
 
-/* margin-left pushes the marker to the right edge of the meta line. */
+/* The marker leads the meta line, so the state words line up in a fixed column down
+ * the left of the list — that column is what the eye runs down looking for the one
+ * row it can act on. */
 .marker {
-  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -120,40 +176,43 @@
   box-shadow: 0 0 8px rgb(122 162 255 / 85%);
 }
 
-/* Titles sit one step down from full brightness, so the rows that want something
- * from you can stand above the rest (.cardTitleAttention). */
+/* Titles sit well down from full brightness. A pane of #f2eee5 serif on a
+ * near-black ground is a wall of near-maximum contrast, and reading down it is
+ * tiring; --fg-muted still clears AA on this ground by a wide margin. Coming down
+ * also opened a gap to .cardTitleAttention that you can actually see — it used to be
+ * --fg-bright against --fg, four points on each channel. */
 .cardTitle {
+  flex: 1 1 auto;
+  min-width: 0;
   font-family: var(--font-serif);
-  font-size: 17.5px;
+  font-size: 15px;
   font-weight: 500;
-  line-height: 1.26;
-  color: var(--fg);
+  line-height: 1.24;
+  color: var(--fg-muted);
   overflow-wrap: anywhere;
 }
 
+/* A row with work to pick up or something waiting on you carries the brighter
+ * title — two rungs up the ladder, and the brightest text in the list. */
 .cardTitleAttention {
-  color: var(--fg-bright);
+  color: var(--fg-soft);
 }
 
-.progress {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-}
 
 /* One segment per live child. The strip's width is set from the child count
  * (--segments, inline) rather than left to its contents: a nested flex
  * container's intrinsic width collapses shrinkable children to their minimum,
- * which flattened every segment to a 3px stub. Capped at 200px, past which the
- * segments shrink and the strip reads as a denser bar instead of a wrapped mess —
- * and the cap is what keeps the summary and the time in the same place on every
- * row. */
+ * which flattened every segment to a 3px stub. Capped at 130px, past which the
+ * segments shrink and the strip reads as a denser bar instead of a wrapped mess.
+ * It shrinks below that too, since it shares the meta line with the marker, the
+ * subtype and the time: it is the one item there that still reads at any width, so
+ * it is the one that gives. */
 .strip {
   display: flex;
   gap: 3px;
-  flex: 0 0 auto;
-  width: min(200px, calc(var(--segments) * 27px));
+  flex: 0 1 auto;
+  width: min(190px, calc(var(--segments) * 24px));
+  min-width: 34px;
 }
 
 .segment {
@@ -170,60 +229,74 @@
   opacity: 0.55;
 }
 
-.summary,
+/* The last activity holds the right edge of the meta line, whatever precedes it. */
 .when {
+  flex: 0 0 auto;
+  margin-left: auto;
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--fg-dim);
   white-space: nowrap;
 }
 
-.when {
-  margin-left: auto;
-}
-
-/* --- note row (a single line) --- */
-
-.note {
+/* The list's two headings. Set to be read: the UI face at the size of the titles
+ * below them, not a 10px uppercase whisper. They are here to say what the run under
+ * them is, and a heading too quiet to notice is a heading not worth keeping. */
+.sectionHead {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--r-lg);
+  align-items: baseline;
+  gap: var(--sp-3);
+  margin: 22px 0 6px;
+  padding: 0 var(--sp-3) 6px 6px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg-muted);
 }
 
-.dash {
-  flex: 0 0 auto;
-  width: 9px;
-  height: 1.5px;
-  background: var(--fg-faint);
+.sectionHead:first-child {
+  margin-top: 2px;
 }
 
-.noteKind {
-  flex: 0 0 auto;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.1em;
-  color: var(--fg-dim);
-  text-transform: uppercase;
-}
+/* --- note row --- */
 
+/* A note reuses the card's box and meta line; only the title differs. It is set in
+ * the UI face rather than the serif, which is what tells a note from a plan now
+ * that both are two-line cards — that and the marker and strip a note has none of.
+ *
+ * Two lines, then ellipsis. A note is often a sentence, and one clipped line of it
+ * was rarely enough to know which note it was; the whole thing would let a long one
+ * outweigh the work above it. */
 .noteTitle {
-  font-size: 13.5px;
-  font-style: italic;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.4;
   color: var(--fg-muted);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
-.noteMeta {
-  margin-left: auto;
+/* Staleness is a badge, not a word: filled where the subtype chip is outlined, so
+ * the two sit side by side and read as different kinds of fact. It leads the meta
+ * line, in the column a plan's marker holds — a note has no state, and whether it
+ * has gone cold is the closest thing it has to one. The word alone; the age sits at
+ * the other end of the same line. */
+.stale {
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--fg-dim);
-  white-space: nowrap;
+  background: var(--border);
+  border-radius: 3px;
+  padding: 1px 5px;
 }
 
 .empty {

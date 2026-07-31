@@ -3,13 +3,15 @@ import { Overlay } from "./Overlay";
 import styles from "./HelpOverlay.module.css";
 
 // This overlay describes exactly the keys the shell handles — nothing aspirational
-// and nothing left over. The tree's expand/collapse keys are gone with the tree.
+// and nothing left over.
 const GROUPS: { title: string; keys: [string, string][] }[] = [
   {
     title: "Navigation",
     keys: [
       ["↓", "down"],
       ["↑", "up"],
+      ["→", "step in to a plan's first subplan"],
+      ["←", "step out to the parent plan"],
     ],
   },
   {

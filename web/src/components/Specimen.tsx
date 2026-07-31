@@ -1,7 +1,7 @@
 import type { JSX } from "solid-js";
 import type { Forest, Thing, TreeNode } from "../types.gen";
 import { buildNodeModel } from "../graph/model";
-import { NODE_HEIGHT, PITCH, STACK_GAP, centre } from "../graph/layout";
+import { NODE_HEIGHT, NODE_SEP, NODE_WIDTH, RANK_SEP } from "../graph/layout";
 import { Graph, GraphNodeCard } from "./Graph";
 import styles from "./Specimen.module.css";
 
@@ -294,7 +294,7 @@ function chainCase() {
   blocks(b, c);
   return {
     label: "chain",
-    note: "Strict order: each waits on the one before. One connector per gutter, one stub on each side.",
+    note: "Strict order: each waits on the one before. One rank per step, one edge between them.",
     forest: plan(parent, [a, b, c]),
     focus: parent.id,
   };
@@ -309,7 +309,7 @@ function fanOutCase() {
   for (const t of [b, c, d]) blocks(a, t);
   return {
     label: "fan-out 1 → 3",
-    note: "One prerequisite unblocks three; they run in parallel. The trunk spans the three target centres.",
+    note: "One prerequisite unblocks three; they run in parallel. Three edges leave it, one per target.",
     forest: plan(parent, [a, b, c, d]),
     focus: parent.id,
   };
@@ -324,7 +324,7 @@ function fanInCase() {
   for (const t of [a, b, c]) blocks(t, d);
   return {
     label: "fan-in 3 → 1",
-    note: "A join: the last step waits on all three. Three stubs on the left, one on the right.",
+    note: "A join: the last step waits on all three. Three edges arrive, each drawn its whole length.",
     forest: plan(parent, [a, b, c, d]),
     focus: parent.id,
   };
@@ -342,7 +342,7 @@ function diamondCase() {
   blocks(c, d);
   return {
     label: "diamond 1 → 2 → 1",
-    note: "The common case in this repo: branch, then join before review. Two gutters, each a bus.",
+    note: "The common case in this repo: branch, then join before review. Four edges, four strokes.",
     forest: plan(parent, [a, b, c, d]),
     focus: parent.id,
   };
@@ -354,7 +354,7 @@ function independentCase() {
   const b = thing({ id: "i-b", title: "THINGS_PROJECT mangles a scope id", frontier: "ready" });
   return {
     label: "independent",
-    note: "No edges between them: both pickable now, and the order is the sort's business. One column, no connector.",
+    note: "No edges between them: both pickable now, and the order is the sort's business. They grid instead of ranking.",
     forest: plan(parent, [a, b]),
     focus: parent.id,
   };
@@ -474,7 +474,7 @@ function oneChildCase() {
   const a = thing({ id: "e-one-a", title: "openTestDB clones a once-migrated schema", frontier: "ready" });
   return {
     label: "one child",
-    note: "No connectors to draw; the box carries the containment on its own.",
+    note: "No edges to draw; the box carries the containment on its own.",
     forest: plan(p, [a]),
     focus: p.id,
   };
@@ -606,7 +606,7 @@ export function Specimen() {
       <header class={styles.head}>
         <h1 class={styles.title}>Focused graph — full specimen</h1>
         <span class={styles.formula}>
-          node {NODE_HEIGHT}px tall · gap {STACK_GAP} · pitch {PITCH} · centre(n) = {centre(0)} + n·{PITCH}
+          node {NODE_WIDTH}×{NODE_HEIGHT} · dagre nodesep {NODE_SEP} · ranksep {RANK_SEP} · laid out once, scaled to fit
         </span>
       </header>
       <p class={styles.intro}>

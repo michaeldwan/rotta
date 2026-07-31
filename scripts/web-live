@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# The dashboard's read-it-on-real-data loop, behind `mise run web-live`. Vite
+# serves web/src with HMR, exactly as `mise run web-dev` does, but proxies /api
+# to a `things web` server on the LIVE store instead of the seeded dev one.
+#
+# It exists because dev-store data can't answer the questions a design change
+# raises. Seeded rows have the shapes the seeder gave them, not the shapes a
+# year of real use produced: the plans that are actually deep, the titles that
+# are actually too long, the counts that are actually large. A layout that looks
+# right on the dev store and wrong on yours has been verified against nothing.
+#
+# The API is ALWAYS the installed release binary (~/bin/things), never a build
+# from this worktree. `things` migrates a store on connect, so a branch binary
+# on the live store silently upgrades your real database to unreviewed
+# migrations — the same hazard `mise run binstall` refuses off main for, and it
+# is not undoable. That means this loop shows you this branch's frontend against
+# main's API. If you are changing Go, the API half of what you see is main's;
+# the warning below says so when the branch has Go changes.
+#
+# Writes are real. The dashboard's status control posts to the live database
+# through the same mutation path the CLI uses. There is no undo.
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+release="$HOME/bin/things"
+
+# 5174, not web-dev's 5173, so both loops can be up at once and the URL in the
+# address bar says which store you are looking at. --strictPort below means a
+# second web-live fails on the busy port instead of drifting to another one.
+ui_port=5174
+
+if [[ ! -x "$release" ]]; then
+	echo "web-live: no installed release binary at $release." >&2
+	echo "web-live: it is what serves the live store here — build it from the main checkout with 'mise run binstall'." >&2
+	exit 1
+fi
+
+# The live store's directory, resolved by the same Go code the release binary
+# resolves it with (scripts/live-dir), so THINGS_DIR and the THINGS_DB error
+# case can't drift from a shell reimplementation of the precedence.
+store="$(go run "$root/scripts/live-dir")"
+lock="$store/things.db.web.lock"
+
+listener() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -n 1 || true; }
+
+# The pid and port `things web` recorded for the live store, or "" for neither.
+# The lock is written by writeLock (internal/web/lock.go) as {"pid":N,"port":M}.
+lock_field() {
+	grep -o "\"$1\":[0-9]*" "$lock" 2>/dev/null | head -n 1 | cut -d: -f2 || true
+}
+
+answers() { curl -sf -m 1 -o /dev/null "http://127.0.0.1:$1/api/version"; }
+
+ui_pid="$(listener "$ui_port")"
+if [[ -n "$ui_pid" ]]; then
+	echo "web-live: already running — vite on port $ui_port (pid $ui_pid). Use it, or stop it (kill $ui_pid) and rerun." >&2
+	exit 1
+fi
+
+# This script never stops a live-store server, and that is the design rather than
+# an omission. `things web` on the live store is not a disposable process the way
+# the dev-store one is — it is very likely the dashboard being worked in — so
+# every version of "stop it when we're done" has to first answer "is this one
+# mine to stop". An early version answered that by inspecting the process, got it
+# wrong once, and killed the running dashboard. There is no answer worth the
+# question here: a server left running is the machine's ordinary state, costs
+# nothing, and is what the next run reuses. So the loop contains no kill at all,
+# and the failure is not guarded against, it is absent.
+#
+# The consequence to know: a server this run starts outlives Ctrl-C. A background
+# process of a non-interactive shell has SIGINT ignored, so it does not die with
+# the process group the way an unthinking reading of `&` suggests. That is the
+# intended end state — you ran the loop, now you have a live dashboard server up,
+# exactly as if you had typed `things web`.
+api_pid="$(lock_field pid)"
+port="$(lock_field port)"
+
+# A live pid in the lock plus an answer on its port is enough to reuse. There is
+# no check on what the process is, because the lock is per-database: it is the
+# live store's own lock, it names a running pid, and that pid's port serves the
+# things API.
+if [[ -n "$api_pid" ]] && [[ "$api_pid" -gt 0 ]] && kill -0 "$api_pid" 2>/dev/null &&
+	[[ -n "$port" ]] && answers "$port"; then
+	echo "web-live: using the live-store server already running (pid $api_pid, port $port)" >&2
+else
+	# stdout to /dev/null: the server opens a browser tab when its stdout is a
+	# terminal, and the tab that should open is vite's, not the API's.
+	echo "web-live: no live-store server running — starting one (it stays up after this loop exits)" >&2
+	"$release" web >/dev/null &
+	launch_pid=$!
+	for _ in $(seq 1 300); do
+		api_pid="$(lock_field pid)"
+		port="$(lock_field port)"
+		if [[ -n "$api_pid" ]] && [[ -n "$port" ]] && answers "$port"; then break; fi
+		api_pid=""
+		# A failed bind ends the launch without ever answering; don't sit out the
+		# whole timeout waiting for a process that is gone.
+		kill -0 "$launch_pid" 2>/dev/null || break
+		sleep 0.1
+	done
+	if [[ -z "$api_pid" ]]; then
+		echo "web-live: the live-store server never came up — see its errors above." >&2
+		exit 1
+	fi
+fi
+
+# The API is main's code. Say so when this branch changes code that ends up in
+# the binary, because then what is on screen is this branch's frontend over a
+# different branch's server, and a difference you are looking at may be either
+# one. Scoped to cmd/ and internal/ on purpose: scripts/ and the test-only trees
+# never reach a release build, so a change there is not a reason to warn.
+if ! git -C "$root" diff --quiet main...HEAD -- cmd internal 2>/dev/null; then
+	echo "web-live: NOTE — this branch changes Go, but the API here is ~/bin/things (built from main)." >&2
+	echo "web-live: the frontend is this branch's; the server behind it is not. Use 'mise run web-dev' to exercise branch Go." >&2
+fi
+
+echo "web-live: THIS IS THE LIVE STORE ($store). Status changes you make here are real and there is no undo." >&2
+echo "web-live: API on http://127.0.0.1:$port — edit web/src and the browser updates; no rebuild, no restart" >&2
+cd "$root/web"
+# THINGS_WEB_PORT is what web/vite.config.ts reads to point its /api proxy, so
+# exporting the live server's actual port (which may be an ephemeral fallback,
+# not 7717) is what makes vite talk to this server and not the dev one.
+THINGS_WEB_PORT="$port" pnpm exec vite --open --strictPort --port "$ui_port"

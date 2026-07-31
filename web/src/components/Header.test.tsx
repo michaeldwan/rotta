@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Header } from "./Header";
+import { Header, devPill } from "./Header";
 import type { WorkCounts } from "../forest";
 
 afterEach(cleanup);
@@ -12,6 +12,7 @@ function renderHeader(over: Partial<Parameters<typeof Header>[0]> = {}) {
       scope=""
       scopes={[]}
       counts={{ claimed: 0, reviewable: 0 }}
+      store={undefined}
       onOpenPalette={() => undefined}
       onSelectScope={() => undefined}
       {...over}
@@ -29,6 +30,7 @@ describe("Header", () => {
         scope=""
         scopes={[]}
         counts={counts()}
+        store={undefined}
         onOpenPalette={() => undefined}
         onSelectScope={() => undefined}
       />
@@ -65,5 +67,29 @@ describe("Header", () => {
     expect(select.value).toBe("git:a");
     fireEvent.change(select, { target: { value: "git:b" } });
     expect(onSelectScope).toHaveBeenCalledWith("git:b");
+  });
+});
+
+describe("devPill", () => {
+  // These run under vitest, which is a dev build, so the pill is always present
+  // here. The production case — no pill at all — is the absence of these strings
+  // from the built bundle, which the build check covers, not a unit test.
+  it("says real data, in the alarming treatment, for the live store", () => {
+    const pill = devPill({ path: "/x/things.db", live: true });
+    expect(pill?.label).toContain("REAL DATA");
+    expect(pill?.class).toBe("pillLive");
+  });
+
+  it("says dev data for the dev store", () => {
+    expect(devPill({ path: "/x/things.db", live: false })?.label).toContain("dev data");
+  });
+
+  it("does not read as the dev store when the server didn't say", () => {
+    // A server too old to serve the store block could be on either one. Falling
+    // back to the dev pill would paint a page that might be on real data in the
+    // colour that means nothing here counts.
+    const pill = devPill(undefined);
+    expect(pill?.class).toBe("pillUnknown");
+    expect(pill?.label).not.toContain("dev data");
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { daysSince, formatEpochMS, formatTime } from "./time";
+import { formatAge, formatTime } from "./time";
 
 describe("formatTime", () => {
   const now = new Date("2026-06-19T12:00:00.000Z");
@@ -46,33 +46,30 @@ describe("formatTime", () => {
   });
 });
 
-describe("formatEpochMS", () => {
+describe("formatAge", () => {
   const now = new Date("2026-06-19T12:00:00.000Z");
+  const at = (iso: string) => formatAge(Date.parse(iso), now);
 
-  it("formats an epoch-ms value the same way formatTime does", () => {
-    const ms = Date.parse("2026-06-19T11:30:00.000Z");
-    expect(formatEpochMS(ms, now)).toBe(formatTime("2026-06-19T11:30:00.000Z", now));
+  it("degrades the unit as the row gets colder", () => {
+    expect(at("2026-06-19T11:59:30.000Z")).toBe("now");
+    expect(at("2026-06-19T11:35:00.000Z")).toBe("25m");
+    expect(at("2026-06-19T05:00:00.000Z")).toBe("7h");
+    expect(at("2026-06-01T12:00:00.000Z")).toBe("18d");
   });
 
-  it("renders 0 as empty rather than as 1970", () => {
-    // 0 is the fold value for a missing or unparseable timestamp.
-    expect(formatEpochMS(0, now)).toBe("");
-  });
-});
-
-describe("daysSince", () => {
-  const now = new Date("2026-06-19T12:00:00.000Z");
-
-  it("floors the elapsed days", () => {
-    expect(daysSince("2026-05-29T12:00:00.000Z", now)).toBe(21);
-    expect(daysSince("2026-05-29T00:00:00.000Z", now)).toBe(21);
+  it("names the date once counting days stops meaning anything", () => {
+    // The list's whole point in changing this: at 30 days the old formatter had
+    // been printing a minute-precise datetime for four weeks already.
+    expect(at("2026-05-21T12:00:00.000Z")).toBe("29d");
+    expect(at("2026-05-20T12:00:00.000Z")).toBe("20 May");
   });
 
-  it("never goes negative on a future timestamp", () => {
-    expect(daysSince("2026-07-01T00:00:00.000Z", now)).toBe(0);
+  it("prints the year only when it isn't this one", () => {
+    expect(at("2025-11-03T12:00:00.000Z")).toBe("3 Nov 25");
   });
 
-  it("reads an unparseable timestamp as 0", () => {
-    expect(daysSince("", now)).toBe(0);
+  it("reads a future timestamp as new and no timestamp as empty", () => {
+    expect(at("2026-07-01T12:00:00.000Z")).toBe("now");
+    expect(formatAge(0, now)).toBe("");
   });
 });

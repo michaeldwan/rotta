@@ -110,6 +110,10 @@ touch "$dest/.gitkeep"
 description = "The dashboard iteration loop: vite (HMR on web/src) in front of a `things web` API server on the dev store. Use this for any work on web/src."
 run = "./scripts/web-dev"
 
+[tasks.web-live]
+description = "Same HMR loop as web-dev, but pointed at the LIVE store through the installed release binary — for judging a design change against real data. Writes are real."
+run = "./scripts/web-live"
+
 [tasks.setup]
 description = "Bootstrap a fresh worktree: install deps and build every generated/copied embed asset so bin/things-dev works"
 # A fresh checkout has empty embed dirs (only the committed .gitkeep anchors), so

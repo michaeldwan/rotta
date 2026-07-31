@@ -55,16 +55,18 @@ function renderGraph(onNavigate = vi.fn()) {
 }
 
 describe("Graph", () => {
-  it("draws the parent chip, both flanks and the box with a connector between its columns", () => {
+  it("draws the parent chip, both flanks, and the box's members and edge", () => {
     const result = renderGraph();
     expect(result.getByText("THIS PLAN · 2 TASKS")).toBeTruthy();
     expect(result.getByText("The umbrella plan")).toBeTruthy();
     expect(result.getByText("A prerequisite")).toBeTruthy();
     expect(result.getByText("What this releases")).toBeTruthy();
-    // The `blocks` edge between the children puts them in separate columns with one
-    // gutter between them, so the lane holds three flex children.
-    const columns = result.container.querySelector('[class*="columns"]')!;
-    expect(columns.children).toHaveLength(3);
+    // Both children are drawn into the canvas, each in its own foreignObject, and
+    // the one `blocks` edge between them is drawn as exactly one path — one stroke
+    // per edge is the property the old shared-trunk connectors could not hold.
+    const svg = result.container.querySelector("svg")!;
+    expect(svg.querySelectorAll("foreignObject")).toHaveLength(2);
+    expect(svg.querySelectorAll("path")).toHaveLength(1);
   });
 
   it("navigates from a node in the box, from a flank, and from the parent chip", () => {

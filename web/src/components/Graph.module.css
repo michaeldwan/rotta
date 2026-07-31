@@ -5,26 +5,40 @@
  * the two densities differ by), colour, and type. */
 
 .graph {
-  --node-w: 124px;
-  --flank-w: 108px;
-  /* The node box's own chrome. layout.ts subtracts exactly these from the node
-   * height to derive the title height, so the two must agree. */
-  --node-pad-y: 9px;
+  /* The node box. layout.ts hands these same numbers to dagre and subtracts the
+   * padding and border from the height to derive the title height, so the two must
+   * agree — layout.test.ts reads this file back and checks. There is one node width
+   * now rather than one per density: the lane is laid out once and scaled to fit. */
+  --node-w: 180px;
+  --flank-w: 148px;
+  --node-pad-y: 8px;
   --node-pad-x: 10px;
-  --node-h: 88px;
+  --node-h: 68px;
   --stack-gap: 8px;
-  margin-top: var(--sp-4);
+  /* The graph is the document's first section, so the gap it owns is the one
+   * below it, matching the gap between every other pair of sections
+   * (`.section + .section` in Detail.module.css). The document's own padding
+   * carries the space above. */
+  margin-bottom: var(--sp-5);
 }
 
-/* The expanded density (screen 7b): wider nodes, so a plan with several parallel
- * branches is legible. Only widths change — the vertical geometry is shared. */
+/* Inside the overlay the panel's padding is the only edge there is. */
+.expandedPanel .graph {
+  margin-bottom: 0;
+}
+
+/* Expanded: the same lane, given room. The nodes are the size they always are —
+ * what changes is the scale the canvas fits them at, and that a zoom is available. */
 .wide {
-  --node-w: 182px;
-  --flank-w: 152px;
+  --flank-w: 180px;
 }
 
+/* A definite width, not just a cap. The box inside is now a flex item that shrinks
+ * to whatever it is given and fits its lane into that, so a panel sized shrink-to-fit
+ * would collapse to the flanks' width and then scale the graph down to match — the
+ * expanded view came out smaller than the in-pane one. */
 .expandedPanel {
-  max-width: min(1180px, 94vw);
+  width: min(1180px, 94vw);
   max-height: 88vh;
   overflow: auto;
   padding: 18px 22px 22px;
@@ -134,26 +148,20 @@
 
 .lane {
   display: flex;
-  align-items: center;
+  /* `safe` is load-bearing, not decoration. A centred flex item taller than its
+   * container overflows equally in both directions, and the top overflow is not
+   * reachable by scrolling — so with a height cap here the first node sat above the
+   * frame permanently, scrolled to the top. `safe center` falls back to start
+   * alignment exactly when centring would push content out of the scrollable
+   * region. */
+  align-items: safe center;
   min-width: 0;
-  /* A node must never hang half-clipped at the pane edge: the lane scrolls
-   * instead, in both axes. The vertical cap matters because the graph sits in the
-   * detail pane's header block, which does not scroll — without it a plan with a
-   * tall column pushes the goals off the pane. Roughly three stacked nodes plus the
-   * box's own chrome; past that, `⤢ expand` is the way to see the whole thing. The
-   * padding keeps a corner chip's overhang from being shaved by the scroll box.
-   *
-   * --lane-max is the knob. A container that scrolls on its own — the expanded
-   * overlay, the specimen sheet — sets it to none and lets the lane stand as tall
-   * as it needs. */
-  overflow: auto;
-  max-height: var(--lane-max, 336px);
+  /* No overflow rule and no height cap. The flanks are fixed-width and the box
+   * takes what is left, fitting its lane into it — so the row cannot outgrow the
+   * pane sideways, and vertically it stands as tall as it needs while the detail
+   * document scrolls it, the same scroll that carries the goals and the body.
+   * The padding is for the corner chips on the outermost nodes. */
   padding: 7px 2px 3px;
-}
-
-/* The expanded overlay scrolls on its own, so the lane needs no cap of its own. */
-.wide {
-  --lane-max: none;
 }
 
 .flank {
@@ -174,8 +182,12 @@
   color: var(--fg-chrome);
 }
 
+/* The box takes the width the flanks leave and its canvas fits the lane into that,
+ * so `min-width: 0` is load-bearing: a flex item's default minimum is its content,
+ * which would let the lane push the box past the pane instead of scaling down. */
 .box {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--stack-gap);
@@ -235,43 +247,55 @@
   border-radius: var(--r-lg);
 }
 
-/* --track is the tallest column's height, from layout.ts. Fixing it here is what
- * lets each column centre itself against the lane while the connectors position
- * their stubs from the same origin. */
-.columns {
-  display: flex;
-  align-items: stretch;
-  height: var(--track);
-}
+/* --- the canvas --- */
 
-.column {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--stack-gap);
-}
-
-/* --- connectors --- */
-
-.connector {
+/* The frame the lane is fitted into. The SVG inside is drawn at the lane's own size
+ * and scaled by a CSS transform, which takes no part in layout — so the frame is
+ * what reserves the scaled space: its height is set inline and it clips. Without the
+ * clip the untransformed 1794px SVG would size the column. */
+.canvas {
   position: relative;
-  flex: 0 0 var(--connector-w);
-  align-self: stretch;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.stub,
-.trunk {
+/* Expanded, the frame is a fixed viewport and the lane moves inside it under
+ * d3-zoom. `grab` because dragging pans; the nodes inside keep their own pointer. */
+.canvasInteractive {
+  height: min(68vh, 720px);
+  overflow: hidden;
+  cursor: grab;
+}
+
+.canvasInteractive:active {
+  cursor: grabbing;
+}
+
+/* Out of flow, and scaled from its top-left by the transform Graph.tsx sets. Both
+ * halves matter: the transform is the only scaling mechanism that reaches the HTML
+ * inside a foreignObject, and taking the element out of flow is what stops its
+ * unscaled natural size from sizing the column. */
+.svg {
   position: absolute;
-  background: var(--border-strong);
+  top: 0;
+  left: 0;
+  display: block;
+  transform-origin: 0 0;
 }
 
-.stub {
-  height: 1px;
+/* One stroke per edge, drawn under the nodes. dagre routes these around the nodes,
+ * so nothing here has to dodge anything. */
+.edge {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1;
 }
 
-.trunk {
-  width: 1px;
+/* The node's slot inside its foreignObject, which is inset by CHIP_BLEED on every
+ * side so the corner chip's overhang lands inside the rect a foreignObject clips
+ * to. The padding puts the node itself back at the coordinate dagre placed it. */
+.nodeSlot {
+  padding: 9px;
 }
 
 /* --- nodes --- */
@@ -309,12 +333,24 @@
   box-shadow: 0 0 0 2px rgb(122 162 255 / 16%);
 }
 
+/* The title fills the height the extras left it (--title-h) but ends on a line
+ * boundary (--title-lines, from layout.ts titleLines): the box is not a whole
+ * number of lines, and clipping at the raw height shows the top slice of the line
+ * that didn't fit. line-clamp ellipsises instead. */
 .nodeTitle {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--title-lines);
+  line-clamp: var(--title-lines);
   height: var(--title-h);
   overflow: hidden;
   font-size: 12.5px;
+  /* Explicit, not inherited: the node is a <button>, and leaving it to the UA
+   * stylesheet is how the graph ended up heavier than the prose beside it. At this
+   * size weight costs legibility rather than buying emphasis. */
+  font-weight: 400;
   line-height: 1.3;
+  letter-spacing: 0.005em;
   color: var(--fg-soft);
   /* So an identifier like THINGS_PROJECT wraps rather than being sliced
    * mid-glyph. */
@@ -426,7 +462,8 @@
   border-radius: 50%;
 }
 
-.column .chip {
+/* A node in the box sits on the containment surface, not on the pane. */
+.nodeSlot .chip {
   background: var(--bg-panel-2);
 }
 
@@ -507,8 +544,4 @@
 
 .meta-claim {
   color: var(--state-working-text);
-}
-
-.meta-note {
-  color: var(--fg-faint);
 }

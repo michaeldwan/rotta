@@ -2,7 +2,15 @@ import { createSignal, createMemo, createEffect, createResource, on, onMount, on
 import { Router, Route, Navigate, useParams, useSearchParams, useNavigate, type RouteSectionProps } from "@solidjs/router";
 import type { Forest } from "./types.gen";
 import { fetchForest, fetchVersion, fetchMeta, fetchThingScope } from "./api";
-import { listRows, buildRow, findNode, countWork, nextCursorIndex, resolveRowIndex, type WorkRow } from "./forest";
+import {
+  listRows,
+  buildRow,
+  findNode,
+  countWork,
+  nextCursorIndex,
+  resolveRowIndex,
+  type WorkRow,
+} from "./forest";
 import { scopePath, thingPath, canonicalThingPath, lensQuery, parseLenses, type Lenses } from "./route";
 import { Header } from "./components/Header";
 import { WorkList } from "./components/WorkList";
@@ -136,7 +144,8 @@ function Shell(props: RouteSectionProps) {
   const [dataVersion, setDataVersion] = createSignal(0);
 
   // rows is the ranked list: every live root, in the server's order, narrowed by
-  // the active lenses. No children — a plan's subtree is its progress strip.
+  // the active lenses, with each one's live child plans under it. A plan's tasks
+  // and notes are still not rows — they stay in its progress strip and its graph.
   const rows = createMemo<WorkRow[]>(() =>
     listRows(currentForest(), { subtype: lenses().subtype, tags: lenses().tags }),
   );
@@ -278,6 +287,38 @@ function Shell(props: RouteSectionProps) {
     openThing(list[next].thing.id, true);
   }
 
+  // cursorRow is the row the keyboard is on: the deepest open row containing the
+  // selection, which is the selection's own row unless it's a task, a note, or a
+  // subplan under something collapsed.
+  function cursorRow(): { row: WorkRow; index: number } | undefined {
+    const list = rows();
+    const index = resolveRowIndex(list, currentForest(), selID());
+    return index < 0 ? undefined : { row: list[index], index };
+  }
+
+  // ArrowRight steps into the row under the cursor: its first subplan is the next
+  // row down, since listRows is depth-first. Nothing happens on a row that holds
+  // none.
+  function descend() {
+    const at = cursorRow();
+    if (!at) return;
+    const below = rows()[at.index + 1];
+    if (below && below.depth > at.row.depth) openThing(below.thing.id, true);
+  }
+
+  // ArrowLeft steps out to the parent of the row under the cursor.
+  function ascend() {
+    const at = cursorRow();
+    if (!at) return;
+    const list = rows();
+    for (let i = at.index - 1; i >= 0; i--) {
+      if (list[i].depth < at.row.depth) {
+        openThing(list[i].thing.id, true);
+        return;
+      }
+    }
+  }
+
   // openPalette is the single entry to the palette — the header button, ⌘K and `/`
   // all land here. It closes help first so the two never stack.
   function openPalette() {
@@ -330,9 +371,17 @@ function Shell(props: RouteSectionProps) {
         e.preventDefault();
         moveCursor(-1);
         break;
-      // There is no expand/collapse: the list has no tree to open. h/l and the
-      // horizontal arrows are gone with it. j/k are gone too — arrow keys are
-      // the only cursor keys now, not a TUI-ported alias for them.
+      // The horizontal arrows are back now that the list nests child plans. h/l
+      // and j/k stay gone — arrow keys are the only cursor keys, not a
+      // TUI-ported alias for them.
+      case "ArrowRight":
+        e.preventDefault();
+        descend();
+        break;
+      case "ArrowLeft":
+        e.preventDefault();
+        ascend();
+        break;
       case "/":
         e.preventDefault();
         openPalette();
@@ -358,6 +407,7 @@ function Shell(props: RouteSectionProps) {
         scope={scope()}
         scopes={metaData()?.scopes ?? []}
         counts={counts()}
+        store={metaData()?.store}
         onOpenPalette={openPalette}
         onSelectScope={selectScope}
       />

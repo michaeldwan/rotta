@@ -22,20 +22,34 @@ function sameDay(a: Date, b: Date): boolean {
   );
 }
 
-// formatEpochMS formats an epoch-ms timestamp the same way — for values already
-// folded to a number (the list's subtree-max last-touched). 0 means "no
-// timestamp" (an unparseable or absent value folded in), and renders empty rather
-// than as 1970.
-export function formatEpochMS(ms: number, now: Date = new Date()): string {
-  return ms > 0 ? formatTime(new Date(ms).toISOString(), now) : "";
-}
+// AGE_ABSOLUTE_MS is where the work list stops counting elapsed time and names the
+// date instead. Thirty days: inside a month "18d" still tells you how cold a row
+// is, and past it the count stops meaning anything you'd act on.
+const AGE_ABSOLUTE_MS = 30 * 86_400_000;
 
-// daysSince is whole days elapsed since a timestamp, floored, never negative —
-// the number in a stale row's "stale 21d". 0 for an unparseable value.
-export function daysSince(iso: string, now: Date = new Date()): number {
-  const ms = Date.parse(iso);
-  if (Number.isNaN(ms)) return 0;
-  return Math.max(0, Math.floor((now.getTime() - ms) / 86_400_000));
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// formatAge is the work list's own timestamp: the shortest string that still says
+// how long a row has sat. It is deliberately not formatTime — that one mirrors
+// internal/tui/reltime.go and goes absolute after six hours, which on a backlog
+// this old printed "2026-07-07 12:45" on nearly every row: the widest string on the
+// card, minute-precise about something three weeks cold. Here the unit degrades as
+// the row does (m, h, d) and only becomes a date past AGE_ABSOLUTE_MS. No "ago" —
+// every row in the column is elapsed time, so the word never distinguishes two rows.
+// 0 means "no timestamp" and renders empty rather than as 1970.
+export function formatAge(ms: number, now: Date = new Date()): string {
+  if (ms <= 0) return "";
+  const d = now.getTime() - ms;
+  // A future timestamp (clock skew) reads as brand new rather than as a negative age.
+  if (d < 60_000) return "now";
+  if (d < 3_600_000) return `${Math.floor(d / 60_000)}m`;
+  if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h`;
+  if (d < AGE_ABSOLUTE_MS) return `${Math.floor(d / 86_400_000)}d`;
+  const t = new Date(ms);
+  const date = `${t.getDate()} ${MONTHS[t.getMonth()]}`;
+  // The year only appears when it isn't the current one — on a list where almost
+  // everything is from this year, printing it on every row says nothing.
+  return t.getFullYear() === now.getFullYear() ? date : `${date} ${t.getFullYear() % 100}`;
 }
 
 export function formatTime(iso: string, now: Date = new Date()): string {

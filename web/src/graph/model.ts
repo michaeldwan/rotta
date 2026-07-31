@@ -8,8 +8,7 @@ import {
   type TerminalMark,
 } from "../state";
 import { effective, findNode } from "../forest";
-import { daysSince } from "../time";
-import { layoutLane, titleHeight, type Lane } from "./layout";
+import { layoutLane, titleHeight, titleLines, type Lane } from "./layout";
 
 // The focused graph's model: everything the component renders, derived from the
 // loaded forest and nothing else. Pure — no Solid, no DOM, no fetch. The component
@@ -82,7 +81,7 @@ export type NodeTone =
 // MetaTone selects how the node's second meta line is painted. `snag` is the only
 // coloured one — red is reserved for a real snag, and a blocker outside the plan is
 // the graph's one instance of it.
-export type MetaTone = "snag" | "claim" | "note";
+export type MetaTone = "snag" | "claim";
 
 // NodeMeta is the optional second line under a node's title. hatched marks a line
 // whose value has no backing yet: `db.Thing` exposes `claimed` as a bare bool, so
@@ -116,8 +115,11 @@ export interface GraphNode {
   chip: NodeChip | null;
   meta: NodeMeta | null;
   strip: ChildStrip | null;
-  // titleHeight is derived from which extras this node carries (layout.ts).
+  // titleHeight is derived from which extras this node carries (layout.ts), and
+  // titleLines is the whole-line count that height holds — the title fills the one
+  // and ends on a boundary of the other.
   titleHeight: number;
+  titleLines: number;
   // dimmed recedes a node that is not the subject: a terminal thing, or a sibling
   // of the focused task.
   dimmed: boolean;
@@ -357,7 +359,13 @@ function appearanceOf(thing: Thing, state: ComposedState, outsideBlocked: boolea
 }
 
 // nodeMeta picks the node's one second line. At most one fits — the geometry allows a
-// single 17px row.
+// single 17px row, and that row costs the title two of its three lines, so the line is
+// for the exceptional node only: one whose obstruction sits outside the plan, or one an
+// agent is holding. Everything a node routinely is — its type, its state, its age —
+// is already on it without a second row, in the corner chip and the border tone.
+//
+// A note used to spend that row on `note · issue · 1d`. The dashed chip already says
+// note, so the row said almost nothing and said it on every note in the box.
 //
 // It branches in the same order appearanceOf does, on the same three questions —
 // terminal, then note, then the composed state — so the line and the chip are two
@@ -371,16 +379,10 @@ function appearanceOf(thing: Thing, state: ComposedState, outsideBlocked: boolea
 //     under a struck-through `✕` would read as an agent working on the canceled thing.
 //   - A note is not work. A `child_of` chain can run task → note → plan, so a note's
 //     subtree can hold a claimed descendant; the claim is that descendant's, not the
-//     note's, and the note's own line says what kind of note it is.
+//     note's, so neither of the two remaining lines is ever the note's to carry.
 function nodeMeta(thing: Thing, state: ComposedState, outsideBlocked: boolean): NodeMeta | null {
   if (isTerminal(thing)) return null;
-  if (thing.type === "note") {
-    const parts = ["note"];
-    if (thing.subtype) parts.push(thing.subtype);
-    const days = daysSince(thing.updated_at);
-    if (days > 0) parts.push(`${days}d`);
-    return { text: parts.join(" · "), tone: "note", hatched: false };
-  }
+  if (thing.type === "note") return null;
   if (outsideBlocked) return { text: "blocker outside the plan", tone: "snag", hatched: false };
   if (state.claimed) {
     // The holder and the elapsed time have no backing: `db.Thing` exposes `claimed`
@@ -443,6 +445,7 @@ function buildNode(node: TreeNode, opts: NodeOptions): GraphNode {
     meta,
     strip,
     titleHeight: titleHeight({ strip: strip != null, meta: meta != null }),
+    titleLines: titleLines({ strip: strip != null, meta: meta != null }),
     dimmed: isTerminal(thing) || (opts.dimSiblings && !focused),
     focused,
     struck: effective(thing) === "canceled",
@@ -476,6 +479,7 @@ function refNode(ref: EdgeRef): GraphNode {
     meta: null,
     strip: null,
     titleHeight: titleHeight(),
+    titleLines: titleLines(),
     dimmed: terminal,
     focused: false,
     struck: ref.status === "canceled",

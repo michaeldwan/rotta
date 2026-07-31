@@ -11,6 +11,8 @@
   },
   "devDependencies": {
     "@solidjs/testing-library": "^0.8.10",
+    "@types/d3-selection": "^3.0.11",
+    "@types/d3-zoom": "^3.0.8",
     "@types/node": "^26.1.2",
     "jsdom": "^30.0.0",
     "json-schema-to-typescript": "^15.0.4",
@@ -20,7 +22,10 @@
     "vitest": "^4.1.10"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.0.0",
     "@solidjs/router": "^0.16.3",
+    "d3-selection": "^3.0.0",
+    "d3-zoom": "^3.0.0",
     "micromark": "^4.0.2",
     "solid-js": "^1.9.4"
   }

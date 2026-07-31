@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  edgeGroups,
   goalStateSummary,
   goalStateToken,
   initials,
@@ -152,6 +153,89 @@ describe("relatedKind", () => {
   it("appends a closed neighbour's mark, so the rail says what the list would omit", () => {
     expect(relatedKind("plan", terminalMark("done"))).toBe("plan · same tag · ✓ done");
     expect(relatedKind("note", terminalMark("canceled"))).toBe("note · same tag · ✕ canceled");
+  });
+});
+
+describe("edgeGroups", () => {
+  const ref = (id: string, title: string, status = "open") => ({ id, title, status });
+  const withEdges = (outgoing: object, incoming: object): Thing =>
+    thing({ edges: { outgoing, incoming } } as Partial<Thing>);
+  const shape = (t: Thing) => edgeGroups(t).map((g) => [g.label, g.refs.map((r) => r.id)]);
+
+  it("names containment from this thing's side rather than arrowing it", () => {
+    // `→ child_of` reads either way round; `parent` and `children` do not.
+    expect(
+      shape(withEdges({ child_of: [ref("up", "The plan above")] }, { child_of: [ref("down", "A step in it")] })),
+    ).toEqual([
+      ["parent", ["up"]],
+      ["children", ["down"]],
+    ]);
+  });
+
+  it("orders the groups the way you'd picture them: containment, lineage, then loose", () => {
+    const groups = shape(
+      withEdges(
+        { relates_to: [ref("r", "Related")], child_of: [ref("p", "Parent")], duplicate_of: [ref("d", "Dupe")] },
+        { supersedes: [ref("s", "Replaced this")], child_of: [ref("c", "Child")] },
+      ),
+    );
+    expect(groups.map((g) => g[0])).toEqual([
+      "parent",
+      "children",
+      "superseded by",
+      "duplicate of",
+      "relates to",
+    ]);
+  });
+
+  it("puts the live neighbours above the finished ones in every group", () => {
+    // The row you can act on must not sit under a plan's whole finished history —
+    // which on this repo's biggest plan is seventeen rows of it.
+    const groups = shape(
+      withEdges(
+        {},
+        {
+          child_of: [
+            ref("a", "Done first", "done"),
+            ref("b", "Still open"),
+            ref("c", "Abandoned", "canceled"),
+            ref("d", "Also open"),
+          ],
+        },
+      ),
+    );
+    expect(groups).toEqual([["children", ["b", "d", "a", "c"]]]);
+  });
+
+  it("lists a finished child at all — this rail is the only place that does", () => {
+    const groups = edgeGroups(withEdges({}, { child_of: [ref("gone", "Landed ages ago", "done")] }));
+    expect(groups).toHaveLength(1);
+    expect(terminalMark(groups[0].refs[0].status)).toEqual(terminalMark("done"));
+  });
+
+  it("merges relates_to's two directions, because the relation reads the same either way", () => {
+    expect(
+      shape(withEdges({ relates_to: [ref("out", "One side")] }, { relates_to: [ref("in", "The other")] })),
+    ).toEqual([["relates to", ["out", "in"]]]);
+  });
+
+  it("leaves `blocks` to the graph, which draws it either side of the box", () => {
+    expect(
+      shape(withEdges({ blocks: [ref("x", "Unblocked by this")] }, { blocks: [ref("y", "Waiting on this")] })),
+    ).toEqual([]);
+  });
+
+  it("still shows an edge type nobody has placed, after the ones that are placed", () => {
+    // An unlisted type should surface as an unplaced group rather than vanish.
+    const groups = shape(withEdges({ child_of: [ref("p", "Parent")], invented: [ref("z", "Novel")] }, {}));
+    expect(groups).toEqual([
+      ["parent", ["p"]],
+      ["→ invented", ["z"]],
+    ]);
+  });
+
+  it("has nothing to list for a thing with no edges", () => {
+    expect(edgeGroups(thing({}))).toEqual([]);
   });
 });
 

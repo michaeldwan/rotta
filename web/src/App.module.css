@@ -79,9 +79,14 @@
   padding: 6px 12px;
 }
 
+/* The list gives width back as the window narrows instead of holding 460px and
+ * making the document column absorb the whole loss. With both side columns fixed,
+ * a 1100px window left the document 280px to hold content that needed 402 — so it
+ * overflowed its own track, which is the horizontal scrollbar. The list is the
+ * widest thing on screen and the least hurt by losing 100px. */
 .body {
   display: grid;
-  grid-template-columns: 460px minmax(0, 1fr);
+  grid-template-columns: clamp(320px, 30vw, 460px) minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
@@ -96,13 +101,23 @@
   background: var(--bg-header);
 }
 
-/* The detail pane is itself two columns: the document and a fixed 280px rail.
- * Detail renders both as siblings into this grid (see Detail.module.css). While
- * nothing is selected only the document column is filled, so the pane's geometry
- * doesn't shift when a selection arrives. */
+/* The detail pane is itself two columns: the document and the rail. Detail renders
+ * both as siblings into this grid (see Detail.module.css). While nothing is
+ * selected only the document column is filled, so the pane's geometry doesn't
+ * shift when a selection arrives.
+ *
+ * The rail tops out at 360px, not the 280px it was fixed at. Two things pushed it:
+ * it now holds a thing's whole relationship list, where a child's title at 280px
+ * wrapped to two lines almost every time; and the document column was so much wider
+ * than a readable line that every paragraph ended 240px short of its own right edge.
+ * The rail was the right place for that width to go.
+ *
+ * It is a clamp rather than a fixed track for the same reason the list is: a track
+ * that never yields makes the document column pay for every pixel the window
+ * loses. */
 .detailPane {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
+  grid-template-columns: minmax(0, 1fr) clamp(280px, 24vw, 360px);
   min-width: 0;
   min-height: 0;
   background: var(--bg);

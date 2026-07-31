@@ -4,7 +4,6 @@ import {
   listRows,
   buildRow,
   findNode,
-  summarize,
   SEGMENT_COLOR,
   priorityGlyph,
   effective,
@@ -13,6 +12,7 @@ import {
   countWork,
   nextCursorIndex,
   resolveRowIndex,
+  containingIds,
   type ListOptions,
 } from "./forest";
 
@@ -103,7 +103,6 @@ describe("progress strip", () => {
       { id: "r", kind: "ready" },
       { id: "b", kind: "blocked" },
     ]);
-    expect(row.summary).toBe("1 done · 1 claimed · 1 ready · 1 blocked");
   });
 
   it("lifts a child plan's segment to its own subtree's state", () => {
@@ -127,7 +126,6 @@ describe("progress strip", () => {
       { id: "rv", kind: "reviewable" },
       { id: "bc", kind: "claimed" },
     ]);
-    expect(row.summary).toBe("1 reviewable · 1 claimed");
   });
 
   it("keeps a done child's composed marker when actionable work still sits under it", () => {
@@ -164,25 +162,12 @@ describe("progress strip", () => {
     ]);
     const row = buildRow(plan);
     expect(row.segments).toEqual([{ id: "d", kind: "done" }]);
-    expect(row.summary).toBe("1 done");
   });
 
-  it("leaves a childless row with no strip and no summary", () => {
-    const row = buildRow(node(thing({ id: "n", title: "A note" })));
-    expect(row.segments).toEqual([]);
-    expect(row.summary).toBe("");
+  it("leaves a childless row with no strip", () => {
+    expect(buildRow(node(thing({ id: "n", title: "A note" }))).segments).toEqual([]);
   });
 
-  it("names buckets in a fixed order, however the children arrive", () => {
-    expect(
-      summarize([
-        { id: "1", kind: "blocked" },
-        { id: "2", kind: "reviewable" },
-        { id: "3", kind: "done" },
-        { id: "4", kind: "blocked" },
-      ]),
-    ).toBe("1 done · 1 reviewable · 2 blocked");
-  });
 });
 
 describe("lastTouchedMS", () => {
@@ -335,6 +320,21 @@ describe("resolveRowIndex", () => {
     expect(resolveRowIndex(withTerminalRows, withTerminalRoot, "p1-c1")).toBe(0);
     expect(resolveRowIndex(withTerminalRows, withTerminalRoot, "p2")).toBe(1);
   });
+
+  it("finds a thing under a live root when a finished root holds it too", () => {
+    // child_of gives a thing more than one parent, and most of a real backlog's
+    // roots are finished — so the first parent in forest order is routinely one
+    // with no row. Following only that one leaves the cursor nowhere for a thing
+    // that is plainly on screen under its live parent.
+    const shared = thing({ id: "shared", title: "Held by two plans", type: "task" });
+    const twoParents: Forest = [
+      node(thing({ id: "closed", title: "Finished plan", type: "plan", status: "done" }), [node(shared)]),
+      node(thing({ id: "live", title: "Live plan", type: "plan" }), [node(shared)]),
+    ];
+    const twoParentRows = listRows(twoParents, noLens);
+    expect(twoParentRows.map((r) => r.thing.id)).toEqual(["live"]);
+    expect(resolveRowIndex(twoParentRows, twoParents, "shared")).toBe(0);
+  });
 });
 
 describe("relatedByTag", () => {
@@ -386,5 +386,93 @@ describe("countWork", () => {
 
   it("counts nothing for an empty forest", () => {
     expect(countWork([])).toEqual({ claimed: 0, reviewable: 0 });
+  });
+});
+
+describe("listRows nesting", () => {
+  // A plan holding a subplan, a task and a note, plus a subplan of its own.
+  const forest: Forest = [
+    node(thing({ id: "root", title: "Root plan", type: "plan" }), [
+      node(thing({ id: "sub", title: "Subplan", type: "plan" }), [
+        node(thing({ id: "deep", title: "Deeper subplan", type: "plan" })),
+        node(thing({ id: "sub-task", title: "Sub task", type: "task" })),
+      ]),
+      node(thing({ id: "task", title: "A task", type: "task" })),
+      node(thing({ id: "note", title: "A note", type: "note" })),
+      node(thing({ id: "closed", title: "Finished subplan", type: "plan", status: "done" })),
+    ]),
+  ];
+
+  it("nests every live child plan, depth-first, and nothing else", () => {
+    const rows = listRows(forest, noLens);
+    // The task, the note and the done subplan get no rows at any depth.
+    expect(rows.map((r) => [r.thing.id, r.depth])).toEqual([
+      ["root", 0],
+      ["sub", 1],
+      ["deep", 2],
+    ]);
+  });
+
+  it("marks each row's connector column and every ancestor column still in use", () => {
+    // Two children under the root, and the first of them has a child of its own:
+    //   root
+    //   ├─ sub          <- sibling follows, so its column joins
+    //   │  └─ deep      <- ancestor `sub` still has `after` below it, so the
+    //   └─ after           column left of `deep` carries through
+    const withSibling: Forest = [
+      node(thing({ id: "root", title: "Root plan", type: "plan" }), [
+        node(thing({ id: "sub", title: "Subplan", type: "plan" }), [
+          node(thing({ id: "deep", title: "Deeper subplan", type: "plan" })),
+        ]),
+        node(thing({ id: "after", title: "Later subplan", type: "plan" })),
+      ]),
+    ];
+    expect(listRows(withSibling, noLens).map((r) => [r.thing.id, r.nesting])).toEqual([
+      ["root", []],
+      ["sub", [true]],
+      ["deep", [true, false]],
+      ["after", [false]],
+    ]);
+  });
+
+  it("blanks an ancestor's column once nothing follows it", () => {
+    // The same shape without the trailing sibling: `sub` is now the last child, so
+    // the column beside `deep` is spent and draws nothing.
+    expect(listRows(forest, noLens).map((r) => r.nesting)).toEqual([[], [false], [false, false]]);
+  });
+
+  it("puts the cursor on the deepest row containing the selection", () => {
+    const rows = listRows(forest, noLens);
+    expect(resolveRowIndex(rows, forest, "deep")).toBe(2);
+    // A task never has a row, so it resolves to the plan that holds it.
+    expect(resolveRowIndex(rows, forest, "sub-task")).toBe(1);
+    expect(resolveRowIndex(rows, forest, "task")).toBe(0);
+  });
+});
+
+describe("containingIds", () => {
+  const forest: Forest = [
+    node(thing({ id: "a", title: "A", type: "plan" }), [
+      node(thing({ id: "b", title: "B", type: "plan" }), [node(thing({ id: "c", title: "C", type: "task" }))]),
+    ]),
+    node(thing({ id: "z", title: "Z", type: "plan" })),
+  ];
+
+  it("returns the chain from the root down to the id, id included", () => {
+    expect([...containingIds(forest, "c")]).toEqual(["c", "b", "a"]);
+    expect([...containingIds(forest, "z")]).toEqual(["z"]);
+  });
+
+  it("returns nothing for an id the forest doesn't hold", () => {
+    expect(containingIds(forest, "nope").size).toBe(0);
+  });
+
+  it("collects every parent of a thing that has more than one", () => {
+    const shared = thing({ id: "shared", title: "Two parents", type: "task" });
+    const both: Forest = [
+      node(thing({ id: "first", title: "First", type: "plan" }), [node(shared)]),
+      node(thing({ id: "second", title: "Second", type: "plan" }), [node(shared)]),
+    ];
+    expect([...containingIds(both, "shared")].sort()).toEqual(["first", "second", "shared"]);
   });
 });

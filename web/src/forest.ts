@@ -8,10 +8,19 @@ import { composeState, isTerminal, MARKER_COLOR, type ComposedState, type StateM
 // prerequisites ahead of the work they enable. This renders that order as
 // received and never re-sorts.
 //
-// There is no tree. The root holds plans and notes only — the model guarantees it,
-// since a live task requires a live plan-or-task parent and so can never be a
-// forest root — and a plan's children are represented by its progress strip and
-// reached by focusing it.
+// The list nests one kind of child and one only: a live child plan gets a row of
+// its own under its parent. Tasks and notes below a plan never do — they stay in
+// the progress strip and the graph. A subplan is a unit of work you jump to and
+// hold in your head; a task is a step inside one, and putting every step in the
+// list is the tree that made this pane unreadable.
+//
+// Subplans are always shown. There is no collapsing: a plan's live subplans are
+// part of what the list is for, and a fold that starts closed hides them behind a
+// glyph you have to notice and a click you have to spend.
+//
+// Nesting only adds rows. A subplan is not a forest root, so none is taken away
+// from the server's ranking (sortForestNodes above): the roots stay exactly where
+// they were ranked, with their subplans under them in the server's sibling order.
 
 // SegmentKind is what one child contributes to a plan's progress strip: `done`,
 // or the child's own composed marker. Done and blocked are the only quiet ones;
@@ -32,11 +41,6 @@ export const SEGMENT_COLOR: Record<SegmentKind, string> = {
   blocked: "--segment-empty",
 };
 
-// SUMMARY_ORDER is the order the strip's summary names its buckets, and the order
-// segments are counted in. Done first (what's behind you), then what needs you,
-// then what's moving, then what's available, then what isn't.
-const SUMMARY_ORDER: SegmentKind[] = ["done", "reviewable", "claimed", "ready", "blocked"];
-
 // ChildSegment is one segment of a plan's progress strip: one per direct
 // child_of child.
 export interface ChildSegment {
@@ -44,10 +48,21 @@ export interface ChildSegment {
   kind: SegmentKind;
 }
 
-// WorkRow is one row of the list — a root plan or note, with everything the row
-// renders already derived.
+// WorkRow is one row of the list — a root plan or note, or a child plan under an
+// expanded parent, with everything the row renders already derived.
 export interface WorkRow {
   thing: Thing;
+  // depth is how far the row is indented: 0 for a forest root, +1 per plan above it.
+  // Always nesting.length — the two are the same fact, kept apart because most
+  // readers want the number and only the list wants the shape.
+  depth: number;
+  // nesting is one entry per level of indent, outermost first, and it is what lets
+  // the list draw `tree`-style connectors. The last entry is the row's own column:
+  // true when a sibling follows it (├), false when it is the last child (└). Every
+  // earlier entry is an ancestor's column: true when that ancestor still has a
+  // sibling below, so the column carries a │ past this row, and false when it is
+  // spent and the column is blank. Empty for a root.
+  nesting: boolean[];
   // state is the composed marker and claim dot (see state.ts): folded over the
   // row and its whole child_of subtree, not the row's own frontier.
   state: ComposedState;
@@ -55,9 +70,6 @@ export interface WorkRow {
   // server returned them. Canceled children are left out entirely — abandoned
   // work is not part of the plan any more, and counting it as done would lie.
   segments: ChildSegment[];
-  // summary is the strip's caption ("2 done · 1 ready"), naming only the buckets
-  // that have members; empty when the row has no children.
-  summary: string;
   // lastTouchedMS is MAX(updated_at) as epoch ms over the row and its whole
   // child_of subtree — the row's last activity, whatever moved.
   lastTouchedMS: number;
@@ -121,40 +133,53 @@ function segmentsOf(node: TreeNode): ChildSegment[] {
   return out;
 }
 
-// summarize captions the strip by counting its segments — "2 done · 1 ready",
-// naming only the buckets with members. Empty when there are no segments.
-export function summarize(segments: ChildSegment[]): string {
-  const counts = new Map<SegmentKind, number>();
-  for (const s of segments) counts.set(s.kind, (counts.get(s.kind) ?? 0) + 1);
-  return SUMMARY_ORDER.filter((kind) => counts.has(kind))
-    .map((kind) => `${counts.get(kind)} ${kind}`)
-    .join(" · ");
-}
-
 // buildRow derives everything a row renders from one forest node. Exported so the
-// detail pane can render the composed state of a focused thing that isn't a root
-// (a child task has no row of its own).
-export function buildRow(node: TreeNode): WorkRow {
-  const segments = segmentsOf(node);
+// detail pane can render the composed state of a focused thing that isn't a row
+// (a child task never gets one); those callers pass no nesting, since it isn't
+// rendered outside the list.
+export function buildRow(node: TreeNode, nesting: boolean[] = []): WorkRow {
   return {
     thing: node.thing,
+    depth: nesting.length,
+    nesting,
     state: composeState(node),
-    segments,
-    summary: summarize(segments),
+    segments: segmentsOf(node),
     lastTouchedMS: lastTouchedMS(node),
   };
 }
 
+// childRows returns the children that get rows of their own: live child plans, in
+// the server's sibling order, that satisfy the lenses. Same two exclusions the
+// roots get — terminal work is reached through the detail pane, the graph and the
+// palette, and a lens that nothing in the subtree carries hides the row.
+function childRows(node: TreeNode, opts: ListOptions): TreeNode[] {
+  return (node.children ?? []).filter(
+    (c) => c.thing.type === "plan" && !isTerminal(c.thing) && subtreeMatches(c, opts),
+  );
+}
+
 // listRows turns the forest into the list's rows: every live root, in the order
-// the server ranked them, narrowed by the active lenses. Terminal roots never
-// appear — the list shows live work only, and closed things are reached through
-// the detail pane, the graph and the palette instead.
+// the server ranked them, narrowed by the active lenses, with each one's live child
+// plans under it. Terminal things never appear — the list shows live work only, and
+// closed things are reached through the detail pane, the graph and the palette
+// instead.
+//
+// Rows come out in depth-first order, which is what lets resolveRowIndex find the
+// deepest row for an id by scanning from the end.
 export function listRows(forest: Forest, opts: ListOptions): WorkRow[] {
   const rows: WorkRow[] = [];
+  const push = (node: TreeNode, nesting: boolean[]) => {
+    rows.push(buildRow(node, nesting));
+    // The children are resolved before recursing because each one has to be told
+    // whether anything follows it — that is what turns its connector into a └ and
+    // blanks its column for everything underneath.
+    const children = childRows(node, opts);
+    children.forEach((child, i) => push(child, [...nesting, i < children.length - 1]));
+  };
   for (const root of forest) {
     if (isTerminal(root.thing)) continue;
     if (!subtreeMatches(root, opts)) continue;
-    rows.push(buildRow(root));
+    push(root, []);
   }
   return rows;
 }
@@ -272,28 +297,41 @@ export function nextCursorIndex(found: number, delta: number, len: number): numb
   return Math.min(Math.max(found + delta, 0), len - 1);
 }
 
-// subtreeContains reports whether id is the root itself or anywhere in its
-// child_of subtree.
-function subtreeContains(node: TreeNode, id: string): boolean {
-  if (node.thing.id === id) return true;
-  return (node.children ?? []).some((c) => subtreeContains(c, id));
+// containingIds returns every id whose child_of subtree holds id, id itself
+// included — the set of things whose row would put the cursor on id. Empty when
+// id isn't in the forest at all.
+//
+// Every path, not the first one. `child_of` allows a thing more than one parent,
+// and most of this backlog's roots are finished, so the first parent found is
+// routinely one with no row while a later one has one. Stopping at the first path
+// left the cursor nowhere for those.
+export function containingIds(forest: Forest, id: string): Set<string> {
+  const found = new Set<string>();
+  const walk = (node: TreeNode): boolean => {
+    let holds = node.thing.id === id;
+    // No short-circuit: a second parent further along is exactly what this is for.
+    for (const child of node.children ?? []) if (walk(child)) holds = true;
+    if (holds) found.add(node.thing.id);
+    return holds;
+  };
+  for (const root of forest) walk(root);
+  return found;
 }
 
-// resolveRowIndex finds the row whose subtree contains id — the row for id
-// itself when id is a root, or the row of the root above it when id is a
-// descendant with no row of its own (a graph node click, a rail link, a
-// frontier-reason link can all land a child id in the URL). Returns -1 when
-// id is in neither the rows nor anything under them, which nextCursorIndex
-// still has to cover: a selection filtered out by a lens, or deleted
-// underneath you.
+// resolveRowIndex finds the row the cursor sits on for id: id's own row when it
+// has one, and otherwise a row above it that holds it. A task below a plan has no
+// row and can still land in the URL (a graph node click, a rail link, a
+// frontier-reason link), so the cursor sits on the row that holds it. Returns -1
+// when id is nowhere in the forest, which nextCursorIndex still has to cover: a
+// selection filtered out by a lens, or deleted underneath you.
 export function resolveRowIndex(rows: WorkRow[], forest: Forest, id: string): number {
-  // One pass over the forest to index roots by id, then one pass over rows —
-  // O(forest + rows) rather than the O(rows × forest) a `forest.find` per row
-  // was. The lookup can't miss: every row's thing is a forest root that
-  // listRows pushed straight through, so its id is always a key here.
-  const rootsById = new Map(forest.map((root) => [root.thing.id, root]));
-  for (let i = 0; i < rows.length; i++) {
-    if (subtreeContains(rootsById.get(rows[i].thing.id)!, id)) return i;
+  // The holders are computed once and the rows are scanned from the end. Rows come
+  // out of listRows depth-first, so the last holder is the deepest one — O(forest +
+  // rows), and no per-row subtree walk.
+  const chain = containingIds(forest, id);
+  if (chain.size === 0) return -1;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (chain.has(rows[i].thing.id)) return i;
   }
   return -1;
 }

@@ -1,8 +1,21 @@
 /* The detail pane is a document beside a rail. Both live in App's detail grid
- * (minmax(0, 1fr) 280px), so this module styles two siblings rather than one
+ * (minmax(0, 1fr) 360px), so this module styles two siblings rather than one
  * container: .main is the document column, .rail is the second column. */
 
 .main {
+  /* One measure for every prose section, so the goals, the body and the thread
+   * share a right edge instead of each stopping wherever its own rule happened to
+   * put it. It is a length rather than a `ch` count because the sections are set in
+   * different faces and sizes, and 64ch of 30px serif is not the same line as 64ch
+   * of 15.5px sans.
+   *
+   * 630px is about 87 characters at the body's size, which is the top of the
+   * comfortable range. It is not what wrapping "early" looks like — filling the
+   * column instead would be 119 characters a line. The empty strip beside a
+   * paragraph is what read as broken, and the fix for that was narrowing the
+   * column (App.module.css), not loosening this. */
+  --measure: 630px;
+
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -26,9 +39,9 @@
   padding: 18px 26px 64px;
 }
 
-/* One orchestrated load reveal: the document's two sections — goals, then body —
- * rise and fade one after the other as the pane mounts, so a selection change
- * reads as a deliberate redraw rather than a flash. Disabled under
+/* One orchestrated load reveal: the document's sections — graph, goals, body,
+ * thread — rise and fade one after the other as the pane mounts, so a selection
+ * change reads as a deliberate redraw rather than a flash. Disabled under
  * reduced-motion. */
 @media (prefers-reduced-motion: no-preference) {
   .doc > * {
@@ -36,6 +49,12 @@
   }
   .doc > *:nth-child(2) {
     animation-delay: 40ms;
+  }
+  .doc > *:nth-child(3) {
+    animation-delay: 80ms;
+  }
+  .doc > *:nth-child(4) {
+    animation-delay: 120ms;
   }
 }
 
@@ -228,8 +247,12 @@
   font-weight: 500;
   line-height: 1.14;
   letter-spacing: -0.015em;
-  max-width: 26ch;
-  color: var(--fg);
+  /* Shares the document's measure rather than carrying its own, so the title,
+   * the goals, the body and the thread all break on one right edge. The old
+   * 26ch cap was 453px against a 728px header at a 1600px window, which put a
+   * 74-character title on three lines when it fits on two. */
+  max-width: var(--measure);
+  color: var(--fg-soft);
 }
 
 /* Frontier reasons sit under the title because they are what explains the state
@@ -289,10 +312,6 @@
   outline-offset: 2px;
 }
 
-/* The graph's slot: its place and its height in the flow, empty until the
- * focused-graph unit (kt6g36ee8rc4fvwn) fills it. The height is a containment box
- * holding one row of 88px nodes — label (14px) + 8px gap + node + 8px padding top
- * and bottom. */
 /* --- document sections --- */
 
 .section + .section {
@@ -303,6 +322,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  max-width: var(--measure);
   margin-bottom: 14px;
 }
 
@@ -372,12 +392,16 @@
   font-size: 11px;
 }
 
-/* The outcome is the headline — serif, bright, never a label. */
+/* The outcome is the headline — serif, never a label. It is set at the body's own
+ * brightness and separated from it by size and face instead: an approved goal runs
+ * to several 18px serif paragraphs, and at --fg-bright that block was the loudest
+ * thing on the screen and tiring to read straight down. */
 .goalOutcome {
+  max-width: var(--measure);
   font-family: var(--font-serif);
   font-size: 18px;
   line-height: 1.45;
-  color: var(--fg-bright);
+  color: var(--fg-body);
   margin-bottom: 10px;
 }
 
@@ -385,6 +409,7 @@
  * the standard this goal is graded against rather than as more body text. */
 .goalGrid {
   display: grid;
+  max-width: var(--measure);
   grid-template-columns: 64px minmax(0, 1fr);
   gap: 7px 14px;
 }
@@ -412,8 +437,8 @@
 }
 
 .bodyProse {
-  max-width: 64ch;
-  font-size: 14.5px;
+  max-width: var(--measure);
+  font-size: 15.5px;
   line-height: 1.65;
   color: var(--fg-body);
 }
@@ -431,6 +456,14 @@
   border-left: 1px solid var(--rule);
   background: var(--bg-header);
   padding: 18px 16px;
+}
+
+/* Every block stands at its own height and the rail scrolls past them. Without
+ * this a flex column shrinks its children to share the space, and one long block
+ * squeezes the others out: the edges block on a plan with eighteen children grew
+ * to 1561px in a 944px rail and flattened `related` to nothing. */
+.rail > * {
+  flex: 0 0 auto;
 }
 
 .railLabel {
@@ -560,17 +593,28 @@
 
 /* --- thread --- */
 
+/* The thread reads at document scale, not rail scale. Comments carry prose,
+ * code spans and lists, and in a 280px column those wrapped at about thirty
+ * characters and broke every identifier across two lines. */
 .commentList {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: 20px;
+}
+
+/* Each comment is separated by a rule rather than by gap alone: in a wide column
+ * whitespace stops being enough to say where one author stops and the next
+ * starts. */
+.comment + .comment {
+  border-top: 1px solid var(--rule);
+  padding-top: 20px;
 }
 
 .commentHead {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin-bottom: 3px;
+  margin-bottom: 6px;
   min-width: 0;
 }
 
@@ -623,24 +667,29 @@
   text-transform: uppercase;
 }
 
+/* One step down from .bodyProse — a comment is prose you read, but it is somebody
+ * annotating the body rather than the body itself. Same 64ch measure, because the
+ * limit on a comfortable line is the reader, not the column. */
 .commentBody {
-  font-size: 12.5px;
-  line-height: 1.55;
+  max-width: var(--measure);
+  font-size: 14.5px;
+  line-height: 1.6;
   color: var(--fg-muted);
 }
 
 .composer {
   display: flex;
   align-items: center;
-  margin-top: 11px;
-  padding: 7px 10px;
+  max-width: var(--measure);
+  margin-top: 20px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 7px;
 }
 
 .composerPlaceholder {
   flex: 1 1 auto;
-  font-size: 12.5px;
+  font-size: 13.5px;
   color: var(--fg-dim);
 }
 
@@ -651,17 +700,16 @@
 .relatedBlock {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
 }
 
+/* No scroller of its own. The rail is one scrolling column and each block stands
+ * at its full height inside it — a list that scrolled internally would be a second
+ * scroll region inside the first, and the edges block is long enough on a real plan
+ * (twenty rows on this repo's biggest) that you'd meet it constantly. */
 .relatedList {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 /* Two elements share this: the same-tag entries, which are buttons, and the
@@ -711,6 +759,54 @@ button.relatedItem:hover {
   font-size: 12.5px;
   line-height: 1.35;
   color: var(--fg-muted);
+}
+
+/* An edge row. One line where the title fits, never more than two — the block's
+ * own label already says what the relation is, so all a row has to carry is which
+ * thing is at the other end of it and whether it is closed. */
+.edgeItem {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 6px 9px;
+  border: none;
+  border-radius: 7px;
+  background: var(--bg-panel);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.edgeItem:hover {
+  background: var(--bg-hover);
+}
+
+.edgeItem:focus-visible {
+  outline: 1px solid var(--state-working);
+  outline-offset: 1px;
+}
+
+/* Held open on every row, live ones included, so the titles share one left edge
+ * and the closed rows' marks line up into a column you can run down. */
+.edgeMark {
+  flex: 0 0 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-dim);
+}
+
+.edgeTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--fg-muted);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .dim {

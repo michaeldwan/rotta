@@ -1,7 +1,9 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { select } from "d3-selection";
+import { zoom as d3zoom, zoomIdentity } from "d3-zoom";
 import type { Forest } from "../types.gen";
 import { buildGraph, type ChipShape, type GraphModel, type GraphNode } from "../graph/model";
-import type { Connector, ConnectorGroup } from "../graph/layout";
+import { edgePath, type Lane } from "../graph/layout";
 import { Overlay } from "./Overlay";
 import styles from "./Graph.module.css";
 
@@ -10,15 +12,17 @@ import styles from "./Graph.module.css";
 // same three whatever is focused: the parent as a chip above, upstream on the left,
 // the containment box in the middle, downstream on the right.
 //
-// Every coordinate comes from graph/layout.ts and every label and glyph from
-// graph/model.ts. This file draws boxes at those coordinates and nothing more; it
-// derives no geometry of its own, because a hand-placed connector stub is how the
+// Every coordinate comes from graph/layout.ts (dagre) and every label and glyph
+// from graph/model.ts. This file draws boxes at those coordinates and nothing more;
+// it derives no geometry of its own, because a hand-placed connector is how the
 // lines end up missing the nodes they join.
 //
-// Two densities. The in-pane one fits the detail pane's ~700px budget; `⤢ expand`
-// opens the same graph in an overlay at the wide treatment (screen 7b), where a
-// seven-task plan with three parallel branches is legible. The model is identical —
-// only the node widths change, and they change in CSS.
+// One geometry at two scales. The lane is laid out once, at one node size, and
+// scaled to fit whatever it is drawn into: the pane fits it to the width it has,
+// and `⤢ expand` opens the same lane in an overlay fitted to the whole box, where
+// d3-zoom then takes over for scroll-to-zoom and drag-to-pan. It used to be two
+// densities with two node widths set in CSS, which meant a plan that overflowed the
+// pane could only be read by opening the overlay; now it shrinks instead.
 //
 // Every sub-component reads through props rather than destructuring: a destructured
 // prop silently stops being reactive in Solid.
@@ -167,7 +171,7 @@ function GraphBody(props: {
             ›
           </span>
         </Show>
-        <Box model={props.model} onNavigate={props.onNavigate} />
+        <Box model={props.model} wide={props.wide} onNavigate={props.onNavigate} />
         <Show when={props.model.downstream.length > 0}>
           <span class={styles.chevron} aria-hidden="true">
             ›
@@ -190,13 +194,11 @@ function Flank(props: { nodes: GraphNode[]; onNavigate: (id: string) => void }) 
   );
 }
 
-// Box is the containment box: the label as an in-flow first child (never absolutely
-// positioned with a negative offset, which the scroll container would clip), then
-// the lane's columns with a connector in every gutter that carries an edge.
-function Box(props: { model: GraphModel; onNavigate: (id: string) => void }) {
+// Box is the containment box: the label as an in-flow first child, then the laid-out
+// lane drawn as one SVG.
+function Box(props: { model: GraphModel; wide: boolean; onNavigate: (id: string) => void }) {
   const box = () => props.model.box;
   const byID = createMemo(() => new Map(box().members.map((n) => [n.id, n])));
-  const connectorAt = (index: number) => box().lane.connectors.find((c) => c.index === index);
   return (
     <div classList={{ [styles.box]: true, [styles.bare]: box().kind === "none" }}>
       <Show when={box().label}>
@@ -211,76 +213,158 @@ function Box(props: { model: GraphModel; onNavigate: (id: string) => void }) {
       <Show when={box().empty}>
         <div class={styles.emptyLane}>nothing filed yet</div>
       </Show>
-      <div class={styles.columns} style={{ "--track": `${box().lane.track}px` }}>
-        <For each={box().lane.columns}>
-          {(column, index) => (
-            <>
-              <div class={styles.column}>
-                <For each={column}>
-                  {(id) => (
-                    <Show when={byID().get(id)}>
-                      {(node) => <NodeBox node={node()} onNavigate={props.onNavigate} />}
-                    </Show>
-                  )}
-                </For>
-              </div>
-              <Show when={connectorAt(index())}>
-                {(connector) => <ConnectorColumn connector={connector()} />}
-              </Show>
-            </>
-          )}
-        </For>
-      </div>
-    </div>
-  );
-}
-
-// ConnectorColumn draws one gutter: one group per connected component of edges
-// crossing it, each with its own stubs and trunk at its own x. Two groups that
-// share no edge never share a line — that is the property this file exists to
-// keep true, and every coordinate here is one layout.ts already computed
-// against the same track the columns are centred in.
-function ConnectorColumn(props: { connector: Connector }) {
-  return (
-    <div class={styles.connector} style={{ "--connector-w": `${props.connector.width}px` }} aria-hidden="true">
-      <For each={props.connector.groups}>
-        {(group) => <ConnectorGroupLines group={group} width={props.connector.width} />}
-      </For>
-    </div>
-  );
-}
-
-// ConnectorGroupLines draws one group's stubs and trunk. A left stub runs from
-// the column edge to the group's own trunkX, and a right stub runs from trunkX
-// to the gutter's far edge — so the non-overlapping case, where every group
-// shares slot 0, reproduces the single-line geometry exactly, and an
-// overlapping group's stubs are visibly longer or shorter as they reach past or
-// stop short of another group's line.
-function ConnectorGroupLines(props: { group: ConnectorGroup; width: number }) {
-  const trunkX = () => props.group.trunkX;
-  const rightWidth = () => props.width - props.group.trunkX;
-  return (
-    <>
-      <For each={props.group.leftStubs}>
-        {(top) => <span class={styles.stub} style={{ left: "0", top: `${top}px`, width: `${trunkX()}px` }} />}
-      </For>
-      <Show when={props.group.trunk}>
-        {(trunk) => (
-          <span
-            class={styles.trunk}
-            style={{ left: `${trunkX()}px`, top: `${trunk().top}px`, height: `${trunk().height}px` }}
-          />
-        )}
+      <Show when={box().lane.nodes.length > 0}>
+        <LaneCanvas
+          lane={box().lane}
+          nodeFor={(id) => byID().get(id)}
+          interactive={props.wide}
+          onNavigate={props.onNavigate}
+        />
       </Show>
-      <For each={props.group.rightStubs}>
-        {(top) => (
-          <span
-            class={styles.stub}
-            style={{ left: `${trunkX()}px`, top: `${top}px`, width: `${rightWidth()}px` }}
-          />
-        )}
-      </For>
-    </>
+    </div>
+  );
+}
+
+// CHIP_BLEED is how far outside its node a corner chip reaches. A foreignObject
+// clips its contents to its own rect, so each node's is inset by this much on every
+// side and the chip's overhang lands inside the rect rather than being shaved off.
+const CHIP_BLEED = 9;
+
+// LaneCanvas draws the lane: one SVG in the lane's own coordinate space, edges as
+// paths underneath and each node as HTML inside a foreignObject on top. The nodes
+// stay the same CSS cards they are everywhere else — that is the whole reason for
+// foreignObject over drawing them as SVG shapes, and it is how Dagster renders its
+// asset graph for the same reason.
+//
+// Two modes, one geometry. In the pane the lane is scaled to fit the width it has
+// and the SVG stands exactly as tall as that leaves it, so the graph never scrolls
+// sideways and never clips: it gets smaller. Expanded, the same lane starts at its
+// fit-to-box scale and d3-zoom takes over for scroll-to-zoom and drag-to-pan.
+//
+// The scale is never above 1. A four-node plan blown up to fill a 900px pane would
+// draw a 12.5px title at 30px and read as a mistake.
+function LaneCanvas(props: {
+  lane: Lane;
+  nodeFor: (id: string) => GraphNode | undefined;
+  interactive: boolean;
+  onNavigate: (id: string) => void;
+}) {
+  let frameEl: HTMLDivElement | undefined;
+  let svgEl: SVGSVGElement | undefined;
+
+  // frameWidth is the width available to draw into, tracked because it is the only
+  // input to the fit that isn't in the model. 0 until the first measurement, which
+  // is why fit() falls back to 1 rather than dividing by it.
+  const [frameWidth, setFrameWidth] = createSignal(0);
+
+  onMount(() => {
+    if (!frameEl) return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) setFrameWidth(entry.contentRect.width);
+    });
+    observer.observe(frameEl);
+    setFrameWidth(frameEl.clientWidth);
+    onCleanup(() => observer.disconnect());
+  });
+
+  // The drawn area is the lane plus the bleed a corner chip needs on every side. The
+  // chips overhang their nodes, so a node on the lane's own edge reaches CHIP_BLEED
+  // past it, and the drawing has to start that far out or the chip is off the canvas.
+  const drawnWidth = () => props.lane.width + CHIP_BLEED * 2;
+  const drawnHeight = () => props.lane.height + CHIP_BLEED * 2;
+
+  // fit is the scale that puts the whole drawn area inside the frame. In the pane
+  // only the width can bind — the canvas takes whatever height the fit leaves, and
+  // the document scrolls it. Expanded, the frame has a fixed height too, so both bind.
+  const fit = () => {
+    const w = frameWidth();
+    if (!w || drawnWidth() <= 0) return 1;
+    const byWidth = w / drawnWidth();
+    if (!props.interactive) return Math.min(1, byWidth);
+    const h = frameEl?.clientHeight ?? 0;
+    const byHeight = h && drawnHeight() > 0 ? h / drawnHeight() : byWidth;
+    return Math.min(1, byWidth, byHeight);
+  };
+
+  // The SVG is always drawn at the lane's own size and scaled by a CSS transform on
+  // the element. Never by the viewBox — neither engine applies a viewBox scale to the
+  // HTML inside a foreignObject at paint time, so the edges came out correctly scaled
+  // while every node painted full size and spilled down the page. Chrome only looked
+  // right because clipping hid the escapees; WebKit drew them.
+  //
+  // A transform doesn't affect layout, so the element is taken out of flow and the
+  // frame is given the scaled height instead (see .canvas). Otherwise the SVG's
+  // natural 1794px would size the column and put the pane back into overflow.
+  const scaledTransform = () => `scale(${fit()})`;
+  const frameHeight = () => (props.interactive ? undefined : `${drawnHeight() * fit()}px`);
+
+  createEffect(() => {
+    if (!props.interactive || !svgEl || !frameEl) return;
+    const el = svgEl;
+    const behavior = d3zoom<HTMLDivElement, unknown>()
+      .scaleExtent([0.2, 2])
+      // Written as CSS rather than handed to the transform attribute, for the same
+      // reason the fit is: an SVG transform would not reach the foreignObjects.
+      // d3's own toString() is SVG syntax (`translate(3,4)`), which CSS rejects for
+      // having no units, so the string is built here.
+      .on("zoom", (event) => {
+        const t = event.transform;
+        el.style.transform = `translate(${t.x}px, ${t.y}px) scale(${t.k})`;
+      });
+    // The behavior listens on the frame, not on the element it moves: the frame is
+    // the fixed viewport, so pointer coordinates stay in one space while the thing
+    // being transformed moves underneath.
+    const frame = select(frameEl);
+    frame.call(behavior);
+    // Centre the fitted drawing, and hand d3-zoom that as its starting transform
+    // rather than setting the style directly — otherwise the first scroll snaps back
+    // to identity, because the behavior would still believe nothing had moved.
+    const s = fit();
+    const x = Math.max(0, ((frameEl.clientWidth ?? 0) - drawnWidth() * s) / 2);
+    const y = Math.max(0, ((frameEl.clientHeight ?? 0) - drawnHeight() * s) / 2);
+    frame.call(behavior.transform, zoomIdentity.translate(x, y).scale(s));
+    onCleanup(() => frame.on(".zoom", null));
+  });
+
+  return (
+    <div
+      classList={{ [styles.canvas]: true, [styles.canvasInteractive]: props.interactive }}
+      style={{ height: frameHeight() }}
+      ref={frameEl}
+    >
+      <svg
+        ref={svgEl}
+        class={styles.svg}
+        width={drawnWidth()}
+        height={drawnHeight()}
+        viewBox={`${-CHIP_BLEED} ${-CHIP_BLEED} ${drawnWidth()} ${drawnHeight()}`}
+        style={{ transform: props.interactive ? undefined : scaledTransform() }}
+      >
+        <g>
+          <For each={props.lane.edges}>
+            {(edge) => <path class={styles.edge} d={edgePath(edge.points)} />}
+          </For>
+          <For each={props.lane.nodes}>
+            {(placed) => (
+              <Show when={props.nodeFor(placed.id)}>
+                {(node) => (
+                  <foreignObject
+                    x={placed.x - CHIP_BLEED}
+                    y={placed.y - CHIP_BLEED}
+                    width={placed.width + CHIP_BLEED * 2}
+                    height={placed.height + CHIP_BLEED * 2}
+                  >
+                    <div class={styles.nodeSlot}>
+                      <NodeBox node={node()} onNavigate={props.onNavigate} />
+                    </div>
+                  </foreignObject>
+                )}
+              </Show>
+            )}
+          </For>
+        </g>
+      </svg>
+    </div>
   );
 }
 
@@ -311,7 +395,7 @@ function NodeBox(props: { node: GraphNode; onNavigate: (id: string) => void }) {
         [styles.dimmed]: node().dimmed,
         [styles.focused]: node().focused,
       }}
-      style={{ "--title-h": `${node().titleHeight}px` }}
+      style={{ "--title-h": `${node().titleHeight}px`, "--title-lines": `${node().titleLines}` }}
       title={node().title}
       onClick={() => props.onNavigate(node().id)}
     >

@@ -38,10 +38,16 @@ interface DetailProps {
 }
 
 // Detail is the right pane, and it is a document: a header block (meta row, id,
-// title), the slot the focused graph will fill, the goals, then the body — in
-// that order, because the goals are what you review against and the body is
-// supporting prose. Beside it sits a 280px rail: properties, the comment thread,
-// and related items.
+// title), then the document itself — the graph, the goals, then the body — in that
+// order, because the goals are what you review against and the body is supporting
+// prose. Beside it sits a 280px rail: properties, the comment thread, and related
+// items.
+//
+// Only the header block holds still. The graph scrolls with the goals and the body
+// because it is part of the document, not a pane of its own: it is as tall as the
+// plan it draws, and pinning it above the scroll gave the pane a third fixed region
+// that grew until it had squeezed the goals and the body out of the viewport
+// entirely. A plan with eighteen children showed nothing but graph.
 //
 // The pane spans both columns of App's detail grid, so DetailBody returns the
 // document and the rail as siblings. Every other state (no selection, loading, a
@@ -140,16 +146,27 @@ function DetailBody(props: {
           <MetaRow thing={t()} row={ownRow()} />
           <h1 class={styles.title}>{t().title}</h1>
           <FrontierReasons thing={t()} forest={props.forest} onNavigate={props.onNavigate} />
-          <Graph forest={props.forest} id={t().id} onNavigate={props.onNavigate} />
         </div>
+        {/* The thread is a document section, after the body. It is prose — the
+            place a decision gets written down — and it belongs with the other
+            prose rather than in a 280px column, where a comment wrapped at about
+            thirty characters a line and every code span broke across two of them.
+            Chronologically it also comes last: the goals are what the work is
+            graded against, the body is what it is, and the thread is what happened
+            while it was done. */}
         <div class={styles.doc}>
+          <Graph forest={props.forest} id={t().id} onNavigate={props.onNavigate} />
           <Goals thing={t()} clock={props.clock} />
           <Body thing={t()} />
+          <Thread thing={t()} clock={props.clock} />
         </div>
       </div>
-      <aside class={styles.rail} aria-label="properties, thread, edges and related">
+      {/* What is left in the rail is all scan-and-click: fixed-size facts, then the
+          relationships, in the order you would picture them. Nothing in here is
+          read a line at a time any more, which is what lets every block stand at
+          its own height without one of them pushing the others out of view. */}
+      <aside class={styles.rail} aria-label="properties, edges and related">
         <Properties thing={t()} clock={props.clock} onChanged={props.onChanged} />
-        <Thread thing={t()} clock={props.clock} />
         <Edges thing={t()} onNavigate={props.onNavigate} />
         <Related thing={t()} forest={props.forest} onNavigate={props.onNavigate} />
       </aside>
@@ -576,12 +593,13 @@ export function transitionOrnament(comment: NonNullable<Thing["comments"]>[numbe
 function Thread(props: { thing: Thing; clock: number }) {
   const comments = () => props.thing.comments ?? [];
   return (
-    <RailBlock label={`thread · ${comments().length}`}>
+    <section class={styles.section}>
+      <SectionHeading label={`thread · ${comments().length}`} />
       <Show when={comments().length > 0} fallback={<div class={styles.dim}>(no comments yet)</div>}>
         <div class={styles.commentList}>
           <For each={comments()}>
             {(c) => (
-              <div>
+              <div class={styles.comment}>
                 <div class={styles.commentHead}>
                   <span class={styles.avatar} aria-hidden="true">
                     {initials(c.created_by)}
@@ -619,7 +637,7 @@ function Thread(props: { thing: Thing; clock: number }) {
       >
         <span class={styles.composerPlaceholder}>Comment…</span>
       </div>
-    </RailBlock>
+    </section>
   );
 }
 
@@ -636,72 +654,151 @@ function relative(clock: number, iso: string | undefined): string {
 type EdgeMap = NonNullable<NonNullable<Thing["edges"]>["outgoing"]>;
 type EdgeRef = EdgeMap[string][number];
 
-// DEPENDENCY_EDGE_TYPES are the two edge types the graph already draws —
-// containment (child_of) and blocks. Everything else on a thing's edges falls
-// through to this rail block instead: relates_to, supersedes, duplicate_of, and
-// any future type nobody has drawn a home for.
-const DEPENDENCY_EDGE_TYPES = new Set(["child_of", "blocks"]);
+// GRAPH_ONLY_EDGE_TYPES is what these blocks leave to the graph: `blocks`, which
+// the graph draws as the upstream and downstream flanks either side of the box.
+// Containment used to be left to it too, and that was the hole — it gave
+// `child_of` exactly one surface, the spatial one, so a plan's finished children
+// could only be reached by reading them off a picture.
+const GRAPH_ONLY_EDGE_TYPES = new Set(["blocks"]);
 
-// otherEdgeGroups flattens every non-dependency edge into one row per ref —
-// direction, type, and the ref itself — sorted by direction (outgoing before
-// incoming), then type, then id, so the order is stable across renders. A flat
-// list rather than main's per-type sub-headings, matching the same-tag related
-// list's own shape.
-function otherEdgeGroups(thing: Thing): { arrow: string; type: string; ref: EdgeRef }[] {
-  const out: { arrow: string; type: string; ref: EdgeRef }[] = [];
-  const collect = (arrow: string, byType: EdgeMap | undefined) => {
+// EDGE_GROUP_LABELS names each edge type from the focused thing's own side, per
+// direction. An `→ child_of` row is genuinely ambiguous — the arrow reads as
+// easily as "is a child of" as "has a child" — and the same is true of every
+// asymmetric type, so none of them are drawn as arrows. `relates_to` is symmetric
+// and takes one name in both directions, which merges its two directions into a
+// single group.
+const EDGE_GROUP_LABELS: Record<string, { outgoing: string; incoming: string }> = {
+  child_of: { outgoing: "parent", incoming: "children" },
+  supersedes: { outgoing: "supersedes", incoming: "superseded by" },
+  duplicate_of: { outgoing: "duplicate of", incoming: "duplicated by" },
+  relates_to: { outgoing: "relates to", incoming: "relates to" },
+};
+
+// GROUP_ORDER is the order the groups appear in the rail, and it is the whole
+// point of grouping them: it is meant to match where you would put each relation
+// if you were picturing the thing. Containment is the strong axis and comes first
+// — what holds this, then what this holds. Lineage follows, oldest relation to
+// newest: what this replaced, what replaced it, and the two duplicate directions.
+// Loose association comes last, because it says the least about where a thing sits.
+//
+// A type nobody has listed here still renders, after all of these, under its own
+// arrowed name — an unlisted type should show up as an unplaced group rather than
+// vanish from the rail.
+const GROUP_ORDER = [
+  "parent",
+  "children",
+  "supersedes",
+  "superseded by",
+  "duplicate of",
+  "duplicated by",
+  "relates to",
+];
+
+// EdgeGroup is one rail block's worth of edges: every neighbour reached by the
+// same relation, under the name of that relation.
+export interface EdgeGroup {
+  label: string;
+  refs: EdgeRef[];
+}
+
+// edgeGroups buckets a thing's direct edges by relation and orders both the
+// buckets and their contents.
+//
+// Within a group the live neighbours come first. A plan accumulates finished
+// children forever and only ever holds a few open ones, so the order the server
+// happened to return would bury the one row you can act on under seventeen you
+// cannot. Order within live and within closed is the server's own.
+export function edgeGroups(thing: Thing): EdgeGroup[] {
+  const byLabel = new Map<string, EdgeRef[]>();
+  const collect = (direction: "outgoing" | "incoming", byType: EdgeMap | undefined) => {
     for (const type of Object.keys(byType ?? {}).sort()) {
-      if (DEPENDENCY_EDGE_TYPES.has(type)) continue;
-      const refs = [...(byType?.[type] ?? [])].sort((a, b) => a.id.localeCompare(b.id));
-      for (const ref of refs) out.push({ arrow, type, ref });
+      if (GRAPH_ONLY_EDGE_TYPES.has(type)) continue;
+      const arrow = direction === "outgoing" ? "→" : "←";
+      const label = EDGE_GROUP_LABELS[type]?.[direction] ?? `${arrow} ${type}`;
+      const into = byLabel.get(label) ?? [];
+      into.push(...(byType?.[type] ?? []));
+      byLabel.set(label, into);
     }
   };
-  collect("→", thing.edges?.outgoing);
-  collect("←", thing.edges?.incoming);
-  return out;
+  collect("outgoing", thing.edges?.outgoing);
+  collect("incoming", thing.edges?.incoming);
+
+  const rank = (label: string) => {
+    const i = GROUP_ORDER.indexOf(label);
+    return i === -1 ? GROUP_ORDER.length : i;
+  };
+  return [...byLabel.entries()]
+    .map(([label, refs]) => ({
+      label,
+      refs: [
+        ...refs.filter((ref) => terminalMark(ref.status) == null),
+        ...refs.filter((ref) => terminalMark(ref.status) != null),
+      ],
+    }))
+    .sort((a, b) => rank(a.label) - rank(b.label) || a.label.localeCompare(b.label));
 }
 
-// edgeKind is one edge item's label line, the same shape as relatedKind: the
-// direction and type, then — when the target is closed — its terminal mark, so
-// a done target reads as done without being clicked.
-export function edgeKind(arrow: string, type: string, mark: TerminalMark | null): string {
-  const parts = [`${arrow} ${type}`];
-  if (mark) parts.push(`${mark.glyph} ${mark.word}`);
-  return parts.join(" · ");
-}
-
-// Edges is the rail's block for relates_to, supersedes and duplicate_of — the
-// edge types neither the graph (child_of, blocks only) nor the same-tag related
-// list reads. It sits beside Related rather than inside it: Related's own goal
-// (56q354wk9pxbw7r8) verified it lists only things sharing a tag, so these
-// edges get their own block instead of being folded in. A closed target renders
-// dimmed with its terminal mark and stays clickable, the same as a related item
-// — reusing the related item markup and CSS rather than restoring main's
-// generic per-type Edges component wholesale.
+// Edges is the rail's account of a thing's direct relationships — one block per
+// relation, in GROUP_ORDER. It is the dense, always-present counterpart to the
+// graph: the graph is what you read to see the shape of the work, and this is what
+// you read to find one specific thing and click it, which a picture scaled to fit
+// is bad at.
+//
+// One block per relation rather than one list with the relation repeated on every
+// row. The flat version is what the previous dashboard did and it was hard to
+// parse — on a plan with eighteen children the words `CHILD · ✕ CANCELED` appeared
+// seventeen times, so the repetition was most of the ink and told you nothing you
+// could not get from the block you were already inside.
+//
+// These blocks are the only surface that lists a plan's closed children. The work
+// list shows live things only and the graph is about to stop drawing finished
+// ones, so a closed neighbour renders dimmed, carrying its terminal mark, and
+// stays clickable.
 function Edges(props: { thing: Thing; onNavigate: (id: string) => void }) {
-  const groups = createMemo(() => otherEdgeGroups(props.thing));
+  const groups = createMemo(() => edgeGroups(props.thing));
   return (
-    <RailBlock label="edges">
-      <div class={styles.relatedList}>
-        <Show when={groups().length > 0} fallback={<div class={styles.dim}>(no other edges)</div>}>
-          <For each={groups()}>
-            {(g) => {
-              const mark = terminalMark(g.ref.status);
-              return (
-                <button
-                  type="button"
-                  classList={{ [styles.relatedItem]: true, [styles.relatedTerminal]: mark != null }}
-                  onClick={() => props.onNavigate(g.ref.id)}
-                >
-                  <span class={styles.relatedKind}>{edgeKind(g.arrow, g.type, mark)}</span>
-                  <span class={styles.relatedTitle}>{g.ref.title}</span>
-                </button>
-              );
-            }}
-          </For>
-        </Show>
-      </div>
-    </RailBlock>
+    <Show
+      when={groups().length > 0}
+      fallback={
+        <RailBlock label="edges">
+          <div class={styles.dim}>(no edges)</div>
+        </RailBlock>
+      }
+    >
+      <For each={groups()}>
+        {(group) => (
+          <RailBlock label={group.refs.length > 1 ? `${group.label} · ${group.refs.length}` : group.label}>
+            <div class={styles.relatedList}>
+              <For each={group.refs}>
+                {(ref) => {
+                  const mark = terminalMark(ref.status);
+                  return (
+                    <button
+                      type="button"
+                      classList={{ [styles.edgeItem]: true, [styles.relatedTerminal]: mark != null }}
+                      onClick={() => props.onNavigate(ref.id)}
+                    >
+                      {/* The mark holds a column of its own, empty on a live row, so
+                          the titles start at one x and the closed rows read as a
+                          column of marks rather than as ragged prefixes. */}
+                      <span
+                        class={styles.edgeMark}
+                        role={mark ? "img" : undefined}
+                        aria-label={mark?.word}
+                        title={mark?.word}
+                      >
+                        {mark?.glyph ?? ""}
+                      </span>
+                      <span class={styles.edgeTitle}>{ref.title}</span>
+                    </button>
+                  );
+                }}
+              </For>
+            </div>
+          </RailBlock>
+        )}
+      </For>
+    </Show>
   );
 }
 
