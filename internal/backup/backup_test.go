@@ -18,7 +18,7 @@ func TestNameParseName(t *testing.T) {
 	now := time.Date(2026, 7, 8, 16, 30, 45, 123, time.FixedZone("test", -7*60*60))
 	expectedTime := time.Date(2026, 7, 8, 23, 30, 45, 0, time.UTC)
 
-	for _, reason := range []Reason{Premigrate, Periodic, Manual} {
+	for _, reason := range []Reason{Premigrate, Periodic, Manual, Scope} {
 		t.Run(string(reason), func(t *testing.T) {
 			is := assert.New(t)
 

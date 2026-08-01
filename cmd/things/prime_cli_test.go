@@ -28,6 +28,7 @@ func TestPrimeHeaderCoversCLICommands(t *testing.T) {
 		"tui":     true, // human-only terminal UI
 		"web":     true, // human-only browser dashboard
 		"backup":  true, // operational — documented in the operating topic, not the prime header
+		"scope":   true, // operational — documented in the operating topic, not the prime header
 		"version": true, // meta
 	}
 

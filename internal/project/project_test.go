@@ -93,6 +93,39 @@ func TestParseID(t *testing.T) {
 	}
 }
 
+// TestResolveScopeArg pins the --project normalization path reused by scope
+// commands: typed ids are kept verbatim and bare values are normalized and
+// classified.
+func TestResolveScopeArg(t *testing.T) {
+	cases := map[string]string{
+		"project:alpha":                       "project:alpha",
+		"git:github.com/michaeldwan/things":   "git:github.com/michaeldwan/things",
+		"git@github.com:acme/widgets.git":     "git:github.com/acme/widgets",
+		"https://github.com/acme/widgets.git": "git:github.com/acme/widgets",
+		"/Users/md/notes":                     "path:/Users/md/notes",
+		"my-vault":                            "project:my-vault",
+	}
+	for in, want := range cases {
+		assert.Equal(t, want, ResolveScopeArg(in), "ResolveScopeArg(%q)", in)
+	}
+}
+
+// TestResolveScopeArgPreservesTypedWhitespace proves that typed kind:value ids
+// keep internal or trailing whitespace in their value; only bare values are
+// trimmed before classification.
+func TestResolveScopeArgPreservesTypedWhitespace(t *testing.T) {
+	cases := map[string]string{
+		"project:foo ":    "project:foo ",
+		"project:foo bar": "project:foo bar",
+		"path:/tmp/dir ":  "path:/tmp/dir ",
+		"my-vault ":       "project:my-vault",
+		" my-vault ":      "project:my-vault",
+	}
+	for in, want := range cases {
+		assert.Equal(t, want, ResolveScopeArg(in), "ResolveScopeArg(%q)", in)
+	}
+}
+
 // TestResolveEnvPinGitShaped: THINGS_PROJECT holding a git-shaped value pins
 // exactly one git scope and does not union the detected remote.
 func TestResolveEnvPinGitShaped(t *testing.T) {
@@ -109,6 +142,24 @@ func TestResolveEnvPinNameShaped(t *testing.T) {
 	r, err := Resolve(e)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"project:my-vault"}, r.IDs())
+}
+
+// TestResolveEnvPinTyped: an already-typed kind:value THINGS_PROJECT id is
+// preserved verbatim, matching how --project accepts the same printed id.
+func TestResolveEnvPinTyped(t *testing.T) {
+	cases := map[string][]string{
+		"project:notes-vault":               {"project:notes-vault"},
+		"git:github.com/michaeldwan/things": {"git:github.com/michaeldwan/things"},
+		"path:/Users/md/notes":              {"path:/Users/md/notes"},
+		"project:foo ":                      {"project:foo "},
+		"project:foo bar":                   {"project:foo bar"},
+	}
+	for in, want := range cases {
+		e := envStub(map[string]string{EnvVar: in}, "/tmp", "git@github.com:other/repo.git", nil)
+		r, err := Resolve(e)
+		require.NoError(t, err, "Resolve with THINGS_PROJECT=%q", in)
+		assert.Equal(t, want, r.IDs(), "Resolve with THINGS_PROJECT=%q", in)
+	}
 }
 
 // TestResolveConfigOnly: config name resolves, no remote -> one project scope.

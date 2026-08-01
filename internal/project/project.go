@@ -3,9 +3,11 @@
 //
 // A scope is a typed identifier, kind:value. The kind is recovered from a bare
 // value's shape by one classifier (Classify) and never re-guessed once stored.
+// An already-typed kind:value id is preserved as-is.
 // Resolution rules:
 //
-//  1. $THINGS_PROJECT — an exclusive pin: exactly one scope, classified by
+//  1. $THINGS_PROJECT — an exclusive pin: exactly one scope. A typed
+//     kind:value id is kept verbatim; otherwise a bare value is classified by
 //     shape (this is how non-repo automation and tests force a scope). It does
 //     not union with a detected remote.
 //  2. otherwise the union of project:<name> from .things.toml (`project =
@@ -106,6 +108,25 @@ func ParseID(value string) (Scope, bool) {
 	}
 }
 
+// ResolveScopeArg resolves a single scope argument the same way --project does:
+// an already-typed kind:value id is kept verbatim, and a bare value is
+// normalized like a remote and classified. Callers that need to reject an empty
+// input should do so before calling this.
+func ResolveScopeArg(value string) string {
+	return resolveScope(value).ID()
+}
+
+// resolveScope is the shared Scope-valued implementation of ResolveScopeArg and
+// THINGS_PROJECT handling. It keeps typed ids verbatim and normalizes/classifies
+// bare values. Only bare values are trimmed before classification; whitespace
+// inside a typed id's value is preserved so `project:foo ` stays `project:foo `.
+func resolveScope(value string) Scope {
+	if s, ok := ParseID(value); ok {
+		return s
+	}
+	return Classify(NormalizeRemote(strings.TrimSpace(value)))
+}
+
 // Resolution carries the resolved scope set. THINGS_PROJECT pins exactly one
 // scope; otherwise the set is the union of the config name and the git remote,
 // either or both.
@@ -125,13 +146,15 @@ func (r Resolution) IDs() []string {
 // Resolve returns the active scope set, or ErrUnresolved.
 //
 // THINGS_PROJECT is an exclusive pin: when set it yields exactly one scope,
-// classified by shape, and the function returns early without consulting the
-// config or remote. Otherwise Resolve unions the independently-reachable
-// inputs — project:<name> from .things.toml and git:<remote> from origin — and
-// returns whichever resolved. Neither resolving is ErrUnresolved.
+// kept verbatim if already typed and otherwise classified by shape, then the
+// function returns early without consulting the config or remote. Otherwise
+// Resolve unions the independently-reachable inputs — project:<name> from
+// .things.toml and git:<remote> from origin — and returns whichever resolved.
+// Neither resolving is ErrUnresolved.
 func Resolve(env Env) (Resolution, error) {
-	if v := strings.TrimSpace(env.LookupEnv(EnvVar)); v != "" {
-		return Resolution{Scopes: []Scope{Classify(NormalizeRemote(v))}}, nil
+	v := env.LookupEnv(EnvVar)
+	if strings.TrimSpace(v) != "" {
+		return Resolution{Scopes: []Scope{resolveScope(v)}}, nil
 	}
 
 	// Only shape-ambiguous, user-supplied input (THINGS_PROJECT, --project) runs

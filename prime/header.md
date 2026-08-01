@@ -155,9 +155,10 @@ things ready — everything 'ready' and not claimed. No arguments → all work.
   'unblocks' counts what landing a row would free.
 
 Projects (query-time boundary). A scope is 'kind:value' — git:<remote>,
-  project:<name>, or path:<dir>. $THINGS_PROJECT, if set, is an exclusive pin;
-  otherwise the boundary is the union of a `.things.toml` (project = "...",
-  walking up from cwd) and the normalized git origin remote — if neither
+  project:<name>, or path:<dir>. $THINGS_PROJECT, if set, is an exclusive pin:
+  a typed kind:value id is kept verbatim, and a bare value is classified by
+  shape. Otherwise the boundary is the union of a `.things.toml` (project =
+  "...", walking up from cwd) and the normalized git origin remote — if neither
   resolves, queries fail loudly. list/ready/tree default-filter to the
   resolved scopes and `new` stamps them on; --project <id> retargets one
   query, --all-projects drops the boundary. This header's context block's

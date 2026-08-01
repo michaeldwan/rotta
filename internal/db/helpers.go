@@ -17,6 +17,23 @@ func Exec(conn *sqlite.Conn, query string, args ...any) error {
 	return nil
 }
 
+// withReadTx executes fn inside a read transaction. At the top level it opens a
+// deferred transaction so readers see a consistent snapshot without taking the
+// writer lock. When already inside a transaction it nests with a SAVEPOINT.
+// Unlike WithTx, it skips type-invariant checks — the callback is read-only.
+func withReadTx(conn *sqlite.Conn, fn func() error) (err error) {
+	if conn.AutocommitEnabled() {
+		endFn := sqlitex.Transaction(conn)
+		defer endFn(&err)
+		err = fn()
+		return err
+	}
+	release := sqlitex.Save(conn)
+	defer release(&err)
+	err = fn()
+	return err
+}
+
 // ScanFunc reads column values from a result row.
 type ScanFunc func(stmt *sqlite.Stmt) error
 

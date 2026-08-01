@@ -20,6 +20,7 @@ const (
 	Premigrate Reason = "premigrate"
 	Periodic   Reason = "periodic"
 	Manual     Reason = "manual"
+	Scope      Reason = "scope"
 )
 
 const Interval = 2 * time.Hour
@@ -59,7 +60,7 @@ func parseName(name string) (time.Time, Reason, bool) {
 
 	reason := Reason(reasonText)
 	switch reason {
-	case Premigrate, Periodic, Manual:
+	case Premigrate, Periodic, Manual, Scope:
 		return t, reason, true
 	default:
 		return time.Time{}, "", false

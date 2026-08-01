@@ -44,6 +44,7 @@ type CLI struct {
 	Prime   PrimeCmd   `cmd:"" help:"Print session-stable context for an agent."`
 	Setup   SetupCmd   `cmd:"" help:"Install plugins that wire things into agent tools."`
 	Backup  BackupCmd  `cmd:"" help:"Create, list, and prune local DB backups."`
+	Scope   ScopeCmd   `cmd:"" help:"Project-scope maintenance commands."`
 	Version VersionCmd `cmd:"" help:"Print version information."`
 }
 

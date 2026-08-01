@@ -594,8 +594,10 @@ either way.
   prefix and reports ambiguity.
 
 `claim` and `release` write and clear the claim lease described in the identity
-model above. `backup` is documented in the `things prime operating` topic. There is
-no standalone `stamp` command — a verdict is a nested field in the `goals` payload
+model above. `backup` and `scope` (`scope list`, `scope rename`, and `scope delete`)
+are documented in the `things prime operating` topic. There is no standalone `stamp`
+command — a
+verdict is a nested field in the `goals` payload
 on `update`/`apply`; likewise, comment removal is a remove-only nested `comments`
 array on `update`/`apply`, not a standalone command.
 
@@ -707,8 +709,9 @@ first (ssh/https/scp forms of the same repo collapse to one value).
 Resolution (`internal/project`) returns the *set* of scopes for the current
 location:
 
-- `$THINGS_PROJECT` is an exclusive pin — when set, it is the only scope (also how
-  non-repo automation and tests pin a boundary).
+- `$THINGS_PROJECT` is an exclusive pin — when set, it is the only scope. A typed
+  `kind:value` id is kept verbatim; a bare value is classified by shape (this is
+  also how non-repo automation and tests pin a boundary).
 - Otherwise the union of `project:<name>` from a `.things.toml` (`project = "..."`,
   walking up from cwd) and `git:<remote>` from the normalized `origin` remote — one,
   both, or neither. A thing in a named repo carries both.

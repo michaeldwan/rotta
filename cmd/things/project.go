@@ -37,13 +37,7 @@ func (f projectFlags) scope() ([]string, error) {
 		return nil, nil
 	}
 	if f.Project != "" {
-		// A value already in kind:value form (the shape the tool prints) is taken
-		// as-is; a bare value is normalized like a remote and classified, so the
-		// flag and the auto-resolved boundary speak the same typed id.
-		if s, ok := project.ParseID(f.Project); ok {
-			return []string{s.ID()}, nil
-		}
-		return []string{project.Classify(project.NormalizeRemote(f.Project)).ID()}, nil
+		return []string{project.ResolveScopeArg(f.Project)}, nil
 	}
 	r, err := project.Resolve(project.Env{})
 	if err != nil {

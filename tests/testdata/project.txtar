@@ -1,9 +1,9 @@
 # Scope resolution + the query-time project boundary.
-# $THINGS_PROJECT is an exclusive pin (one scope, shape-classified); otherwise
-# the resolved set is the union of project:<name> from .things.toml (walking up)
-# and git:<remote> from origin; neither → loud error. list/ready/tree
-# default-filter to the resolved scope; new stamps it; --project /
-# --all-projects are the escape hatches.
+# $THINGS_PROJECT is an exclusive pin (one scope; a typed kind:value id is
+# kept verbatim, a bare value is shape-classified); otherwise the resolved set
+# is the union of project:<name> from .things.toml (walking up) and git:<remote>
+# from origin; neither → loud error. list/ready/tree default-filter to the
+# resolved scope; new stamps it; --project / --all-projects are the escape hatches.
 
 env THINGS_ACTOR=alice
 env AI_AGENT=
@@ -84,6 +84,35 @@ stdout 'in-repo'
 ! things list --project x --all-projects
 stderr 'mutually exclusive'
 
+# --- THINGS_PROJECT accepts the same typed ids --project does ---
+# cwd is still $WORK/cfgdir, but the env pin is exclusive so the resolved
+# scope does not depend on it.
+
+# A typed project id works as an env pin and matches the auto-resolved config.
+env THINGS_PROJECT=project:notes-vault
+things list --fields title
+stdout 'in-config'
+! stdout 'in-repo'
+
+# A typed git id works as an env pin and matches the auto-resolved git project.
+env THINGS_PROJECT=git:github.com/michaeldwan/things
+things list --fields title
+stdout 'in-repo'
+! stdout 'in-config'
+
+# A typed path id round-trips through the env pin and --project unchanged.
+env THINGS_PROJECT=path:/not/a/real/path
+things new --fields all --body '{"title":"in-path","status":"open"}'
+stdout '"scopes":\["path:/not/a/real/path"\]'
+things prime
+stdout 'project:    path:/not/a/real/path'
+things-id PATHID list --fields id
+things list --project path:/not/a/real/path --fields id
+stdout '"id":"'$PATHID'"'
+
+# Clear the env pin so the remaining failure checks behave normally.
+env THINGS_PROJECT=
+
 # --- tree root guard ---
 things-id REPOTHING list --project github.com/michaeldwan/things --fields id
 # From the config project, the repo root is out of boundary → refused. tree is
@@ -112,6 +141,17 @@ stdout 'cannot resolve a project'
 cd $WORK/badcfg
 ! things list
 stderr 'unknown key'
+
+# --- typed id whitespace preservation ---
+cd $WORK
+things new --body '{"title":"whitespace arg","scopes":["project:ws-vault "]}'
+stdout '"title":"whitespace arg"'
+
+# A trimmed typed id does not match the stored verbatim scope.
+things list --project 'project:ws-vault' --fields title
+! stdout .
+things list --project 'project:ws-vault ' --fields title
+stdout '"title":"whitespace arg"'
 
 -- cfgdir/.things.toml --
 project = "notes-vault"
