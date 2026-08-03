@@ -65,6 +65,18 @@ func TestDetailRendersTitleAndBody(t *testing.T) {
 	assert.Contains(t, out, "markdown", "body missing: %q", out)
 }
 
+func TestDetailRendersTags(t *testing.T) {
+	p := newDetailPanel(80, 50)
+	p.SetData(detailData{thing: db.Thing{
+		ID:     "abc123",
+		Title:  "My ticket",
+		Status: "open",
+		Tags:   []string{"api"},
+	}})
+	out := p.View()
+	assert.Contains(t, out, "tags: api", "tags missing: %q", out)
+}
+
 func TestRenderGoalsStateMarkersPerState(t *testing.T) {
 	styles := DefaultStyles()
 	goals := []db.Goal{

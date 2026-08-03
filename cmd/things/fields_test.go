@@ -48,10 +48,10 @@ func TestNamedFieldSetsExpand(t *testing.T) {
 }
 
 // The working view: list/ready/tree default to
-// id,title,status,frontier,claimed,stale,type,subtype,priority plus each
+// id,title,status,frontier,claimed,stale,type,subtype plus each
 // command's synthetic column, with properties.area dropped.
 func TestWorkingViewDefaults(t *testing.T) {
-	base := []string{"id", "title", "status", "frontier", "claimed", "stale", "type", "subtype", "priority"}
+	base := []string{"id", "title", "status", "frontier", "claimed", "stale", "type", "subtype"}
 	tests := []struct {
 		name string
 		sets projectionSets
@@ -150,7 +150,7 @@ func TestResolveApplySelectors(t *testing.T) {
 	t.Run("empty defaults to the working view per result type", func(t *testing.T) {
 		sels, err := resolveApplySelectors("")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"id", "title", "status", "frontier", "claimed", "stale", "type", "subtype", "priority", "effects"}, paths(sels.thing))
+		assert.Equal(t, []string{"id", "title", "status", "frontier", "claimed", "stale", "type", "subtype", "effects"}, paths(sels.thing))
 		assert.Equal(t, []string{"source_id", "target_id", "type", "updated_at", "updated_by"}, paths(sels.edge))
 	})
 

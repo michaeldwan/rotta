@@ -4,7 +4,7 @@ env CLAUDECODE=
 
 # Build a thing with body, properties, and an edge so projection has something
 # to chew on.
-things-id A new --body '{"title":"alpha","body":"some body","priority":1,"properties":{"area":"spine","rank":1000},"status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
+things-id A new --body '{"title":"alpha","body":"some body","properties":{"area":"spine","rank":1000},"status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
 things-goal-id GA show $A --fields goals
 things update $A --body '{"goals":[{"id":"'$GA'","stamp":{"verdict":"approved"}}]}'
 things-id B new --body '{"title":"bravo","body":"bravo body","status":"open","goals":[{"outcome":"o","verification":"verified"}]}'
@@ -16,14 +16,13 @@ things update $B --body '{"goals":[{"id":"'$GB'","stamp":{"verdict":"approved"}}
 things link $A $B --body '{"type":"relates_to"}'
 
 # Default list output is the working view: id, title, status, frontier, type,
-# subtype, priority (+ updated_identity). No body, no edges, no timestamps, no
+# subtype (+ updated_identity). No body, no edges, no timestamps, no
 # properties columns.
 things list
 stdout '"id":"'
 stdout '"title":"alpha"'
 stdout '"status":"open"'
 stdout '"frontier"'
-stdout '"priority":1'
 stdout '"type":"plan"'
 ! stdout '"properties"'
 ! stdout '"body":"some body"'
@@ -42,7 +41,6 @@ stdout '"title":"alpha"'
 # Free-form sub-keys under properties are projectable.
 things list --fields id,properties.rank
 stdout '"properties":\{"rank":1000\}'
-! stdout '"priority"'
 
 # --fields all restores the original full shape (body, timestamps, edges).
 things list --fields all

@@ -151,7 +151,6 @@ func TestValidateRawUpdatePatchNullSemantics(t *testing.T) {
 		// type sits beside subtype on the row but is not clearable: subtype's
 		// null clears the label, type's null is rejected.
 		{name: "type", raw: `{"type":null}`, field: "type"},
-		{name: "priority", raw: `{"priority":null}`, field: "priority"},
 		{name: "message", raw: `{"message":null}`, field: "message"},
 		{name: "properties", raw: `{"properties":null}`, field: "properties"},
 		{name: "reserved property non-null", raw: `{"properties":{"status":"done"}}`, field: "properties.status"},

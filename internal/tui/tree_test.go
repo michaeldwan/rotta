@@ -169,26 +169,7 @@ func TestTreeRowTagsDimWhenUnset(t *testing.T) {
 	node.Thing.Frontier = "ready"
 	p := newTree(t, []*view.ForestNode{node})
 	row := stripANSI(p.renderRow(p.rows[0]))
-	// Only the tags column renders the unset em dash; priority is the column
-	// (default 0), so it always renders the neutral · arrow rather than a placeholder.
 	assert.Equal(t, 1, strings.Count(row, "—"), "unset tags renders as —; row=%q", row)
-	assert.Contains(t, row, "·", "default priority renders as ·; row=%q", row)
-}
-
-func TestTreeRowPriorityRendersAsArrow(t *testing.T) {
-	cases := map[int]string{
-		1:  "↑",
-		0:  "·",
-		-1: "↓",
-	}
-	for value, glyph := range cases {
-		node := mkNode("a", "Title A")
-		node.Thing.Frontier = "ready"
-		node.Thing.Priority = value
-		p := newTree(t, []*view.ForestNode{node})
-		row := stripANSI(p.renderRow(p.rows[0]))
-		assert.Contains(t, row, glyph, "priority %d renders as %s; row=%q", value, glyph, row)
-	}
 }
 
 func TestTreeRowsAreColumnAligned(t *testing.T) {
@@ -197,7 +178,7 @@ func TestTreeRowsAreColumnAligned(t *testing.T) {
 	long := mkNode("b", strings.Repeat("X", 40))
 	long.Thing.Frontier = "blocked"
 	p := newTree(t, []*view.ForestNode{short, long})
-	// The PRIORITY/TAGS right rail must start at the same column on every row,
+	// The TAGS right rail must start at the same column on every row,
 	// regardless of title width. Locate the em-dash right-rail column.
 	col := func(r treeRow) int {
 		return strings.Index(stripANSI(p.renderRow(r)), "—")
@@ -230,13 +211,23 @@ func TestTreeRowRendersTags(t *testing.T) {
 	assert.Contains(t, stripANSI(p.renderRow(p.rows[0])), "api, web", "tags render comma-joined in the right rail")
 }
 
+func TestTreeRowFillsPanelWidth(t *testing.T) {
+	node := mkNode("a", "Title")
+	node.Thing.Frontier = "blocked"
+	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
+	p.SetSize(80, 100)
+	p.SetForest([]*view.ForestNode{node})
+	row := p.renderRow(p.rows[0])
+	assert.Equal(t, 80, lipgloss.Width(row), "row display width must fill the panel")
+}
+
 func TestTreeRowClipsToPanelWidth(t *testing.T) {
 	// On a panel narrower than the fixed columns, the row must still clip to
 	// p.width so app.go's Width(leftW) wrap doesn't push it onto a second line.
 	node := mkNode("a", "Title")
 	node.Thing.Frontier = "blocked"
 	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
-	p.SetSize(20, 100) // 20 < statusColWidth+priorityColWidth+tagsColWidth+gaps
+	p.SetSize(20, 100) // 20 < statusColWidth+tagsColWidth+gaps
 	p.SetForest([]*view.ForestNode{node})
 	row := p.renderRow(p.rows[0])
 	assert.LessOrEqual(t, lipgloss.Width(row), 20, "row display width must not exceed panel width")
@@ -314,16 +305,13 @@ func TestTreePassesThroughCanonicalForestOrder(t *testing.T) {
 	// TUI must preserve the received order, then flatten each subtree depth-first.
 	terminalNote := withStatus(mkNode("note", "Terminal note"), db.StatusDone)
 	terminalNote.Thing.Type = db.TypeNote
-	terminalNote.Thing.Priority = -1
 
 	highTask := withStatus(mkNode("task", "High task"), db.StatusOpen)
 	highTask.Thing.Type = db.TypeTask
-	highTask.Thing.Priority = 1
 
 	child := withStatus(mkNode("child", "Child"), db.StatusOpen)
 	lowPlan := withStatus(mkNode("plan", "Low plan", child), db.StatusOpen)
 	lowPlan.Thing.Type = db.TypePlan
-	lowPlan.Thing.Priority = -1
 
 	p := NewTreePanel(DefaultStyles(), DefaultKeyMap())
 	p.SetSize(80, 100)

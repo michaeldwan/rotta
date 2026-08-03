@@ -50,11 +50,6 @@ func TestTagsRoundTripOnCreateAndUpdate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"api", "web-platform"}, thing.Tags)
 
-	priority := 1
-	unchanged, _, err := UpdateThing(conn, thing.ID, UpdateParams{Priority: &priority})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"api", "web-platform"}, unchanged.Tags)
-
 	tags := []string{"database"}
 	updated, _, err := UpdateThing(conn, thing.ID, UpdateParams{Tags: &tags})
 	require.NoError(t, err)

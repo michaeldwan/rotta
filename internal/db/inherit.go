@@ -47,8 +47,8 @@ func WalkPlanAncestors(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 }
 
 // GetSiblings returns other things sharing any child_of parent with thingID.
-// Excludes thingID itself. Ordered by priority column descending, then
-// created_at — the same sibling rule GetChildren uses.
+// Excludes thingID itself. Ordered by created_at, then id — the same sibling
+// rule GetChildren uses.
 func GetSiblings(conn *sqlite.Conn, thingID string) ([]Thing, error) {
 	var siblings []Thing
 	err := Query(conn, `

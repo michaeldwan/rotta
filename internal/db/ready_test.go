@@ -49,10 +49,7 @@ func readyIDs(t *testing.T, conn *sqlite.Conn, targets ...string) []string {
 }
 
 func TestReadyOrderWithinParent(t *testing.T) {
-	// Siblings under one parent, same priority, surface in created_at order, then
-	// id. They're created in the same millisecond here, so the entropy-first id
-	// breaks the tie arbitrarily-but-deterministically — expect (created_at, id)
-	// order, not insertion order.
+	// Siblings under one parent surface in created_at order, then id.
 	_, conn := connForTest(t)
 	plan := mkPlan(t, conn, "p", "")
 	a := mkThing(t, conn, "a")
@@ -61,9 +58,13 @@ func TestReadyOrderWithinParent(t *testing.T) {
 	link(t, conn, a.ID, plan.ID, "child_of")
 	link(t, conn, b.ID, plan.ID, "child_of")
 	link(t, conn, c.ID, plan.ID, "child_of")
+	require.NoError(t, Exec(conn,
+		"UPDATE things SET created_at = CASE id WHEN ? THEN 300 WHEN ? THEN 100 WHEN ? THEN 200 END WHERE id IN (?, ?, ?)",
+		a.ID, b.ID, c.ID, a.ID, b.ID, c.ID,
+	))
 
 	got := readyIDs(t, conn, plan.ID)
-	assert.Equal(t, orderedIDs(a, b, c), got)
+	assert.Equal(t, []string{b.ID, c.ID, a.ID}, got)
 }
 
 func TestReadyPlanWithOpenChildSurfacesChild(t *testing.T) {

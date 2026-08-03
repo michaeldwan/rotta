@@ -20,12 +20,11 @@ stdout 'additional properties.*priorty'
 # typed decode can erase it.
 things new --body '{"title":"defaults"}'
 stdout '"status":"open"'
-stdout '"priority":0'
 
 ! things new --body '{"title":"bad null","status":null}'
 stdout '"code":"validation"'
 stdout '"field":"status"'
 
-! things new --body '{"title":"bad priority null","priority":null}'
-stdout '"code":"validation"'
-stdout '"field":"priority"'
+# List filters use the same strict decode rule.
+! things list --filter '{"nonesuch":[1]}'
+stderr 'unknown field \\"nonesuch\\"'

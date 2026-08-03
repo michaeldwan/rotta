@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `things` web dashboard (`web/` in the repo, SolidJS + CSS Modules, served by `things web`) is a read-mostly monitor over a local SQLite work graph. This handoff covers a full redesign of it: a single sorted work list, a document-style detail pane, a **focused dependency graph** that shows containment plus one level of upstream/downstream edges, light editing (status, priority, tags, comments, goal stamps), quick capture, and a unified search/jump palette.
+The `things` web dashboard (`web/` in the repo, SolidJS + CSS Modules, served by `things web`) is a read-mostly monitor over a local SQLite work graph. This handoff covers a full redesign of it: a single sorted work list, a document-style detail pane, a **focused dependency graph** that shows containment plus one level of upstream/downstream edges, light editing (status, tags, comments, goal stamps), quick capture, and a unified search/jump palette.
 
 The design is deliberately close to the existing information model — `plan` / `task` / `note`, derived `frontier`, goals as outcome+verification, claims, freshness — and does not invent new concepts. Where it needs data the API does not currently expose, that is called out under **API gaps**.
 
@@ -60,7 +60,7 @@ Screen **A** already has screen **B**'s graph in place, so the two agree.
 
 ### 2. Work list (section `5a`, left pane)
 
-**One list, no tabs, no filter chip bar, no children.** Sorted most-actionable-first (the ranking work already in flight: prerequisites ahead of what they enable, live above terminal, `plan` → `task` → `note`, priority desc, recency desc, id). Notes and stale things sink. **The root holds only plans and notes — tasks are steps of a plan and never appear at root level.** Do not render a child tree; a plan's children are represented by its progress strip and are reachable by focusing it.
+**One list, no tabs, no filter chip bar, no children.** Sorted most-actionable-first (the ranking work already in flight: prerequisites ahead of what they enable, live above terminal, `plan` → `task` → `note`, recency desc, id). Notes and stale things sink. **The root holds only plans and notes — tasks are steps of a plan and never appear at root level.** Do not render a child tree; a plan's children are represented by its progress strip and are reachable by focusing it.
 
 Two row silhouettes, so type reads without a label:
 
@@ -93,7 +93,7 @@ Order top to bottom: **header block → graph → goals → body → (rail: prop
 **Body** — label `BODY` + rule + a small `edit` button. Rendered markdown, `max-width: 64ch`: paragraphs 14.5px / 1.65 `#ded7c9`; `ul` `padding-left: 20px`, items 14px / 1.6; inline code mono 0.88em on `background: #1f1c16; border-radius: 3px; padding: 1px 5px; color: #f0e6d2`; blockquote `padding-left: 12px; border-left: 2px solid #332d24`, italic `#a09a8e`. Keep the existing `Markdown.tsx` (micromark) — only restyle.
 
 **Right rail** (`280px`), three blocks, each headed by a mono 10px `letter-spacing: 0.14em` `#a09a8e` label:
-- `PROPERTIES` — rows `padding: 5px 0; border-bottom: 1px solid #1e1b15`, label mono 10.5px `#a09a8e`, value right-aligned: **id** (truncated + `⧉` copy + `link` copy), **priority** stepper (`− +` in a `border: 1px solid #2b2720; border-radius: 5px` group, value mono 10.5px, `#f5b833` when positive), **status** select (`padding: 2px 8px; border: 1px solid #2b2720; border-radius: 5px`, 12px `#e6e0d4`, `▾` `#a09a8e`), **tags** (pills `padding: 1px 8px; border-radius: 999px; border: 1px solid #2b2720`, 11.5px `#e6e0d4`, plus a dashed `+` button), **created**, **updated** (mono 10.5px `#c4bdaf`).
+- `PROPERTIES` — rows `padding: 5px 0; border-bottom: 1px solid #1e1b15`, label mono 10.5px `#a09a8e`, value right-aligned: **id** (truncated + `⧉` copy + `link` copy), **status** select (`padding: 2px 8px; border: 1px solid #2b2720; border-radius: 5px`, 12px `#e6e0d4`, `▾` `#a09a8e`), **tags** (pills `padding: 1px 8px; border-radius: 999px; border: 1px solid #2b2720`, 11.5px `#e6e0d4`, plus a dashed `+` button), **created**, **updated** (mono 10.5px `#c4bdaf`).
 - `THREAD · n` — per comment: 18px circle avatar (initials, mono 10px, tinted background at 16% alpha), author 12px/600 `#e6e0d4`, relative time mono 10.5px `#a09a8e`, then body 12.5px / 1.55 `#c4bdaf`. A lifecycle comment adds a transition badge (mono 9px, `OPEN → CLAIMED`, `border: 1px solid rgba(79,201,138,0.4)`, `color: #4fc98a`). Composer at the bottom: `padding: 7px 10px; border: 1px solid #2b2720; border-radius: 7px; background: #1a1815`, placeholder 12.5px `#a09a8e`. **No `c` keycap** — the composer has no write path yet, so it renders hatched and inert instead; a keycap for a key that does nothing is an invented value, and the hatching already marks the surface as unbuilt. Add the keycap once `c` actually opens it.
 - `RELATED` — same-tag / mentioned-in items, `padding: 7px 9px; border-radius: 7px; background: #1a1815`, kind label mono 10px `#a09a8e`, title 12.5px / 1.35 `#c4bdaf`. **This is adjacency, not graph edges** — dependencies belong in the graph, and inherited context is gone entirely (the parent is one click away).
 
@@ -177,7 +177,7 @@ These are **one-off actions, not a review flow** — the maintainer reviews goal
 - **Hover states:** node/row `border-color: #5c5344` or `background: #1a1815`; buttons brighten text to `#f2eee5` and border to `#5c5344` (`#d99038` for the graph-expand affordance).
 - **Graph clicks:** any node navigates (existing `onNavigate` → canonical `/thing/<id>` resolve). The box label navigates to the containing plan. Keep the "focus the stable detail pane before navigating" trick in `App.tsx` so keyboard focus isn't lost.
 - **Copy buttons:** `⧉` copies the raw id; the `link` button copies `location.origin + /thing/<id>`. Confirm with a brief inline label change (the existing `HeaderMeta` behaviour, ~1.2s, `aria-live="polite"`).
-- **Editing:** inline and optimistic, reconciled by the next poll — the pattern `StatusControl` already uses. Priority stepper writes immediately. Tag add/remove writes immediately. Title/body use an explicit `Edit` affordance with save/cancel, because a mis-keyed title on a plan is expensive.
+- **Editing:** inline and optimistic, reconciled by the next poll — the pattern `StatusControl` already uses. Tag add/remove writes immediately. Title/body use an explicit `Edit` affordance with save/cancel, because a mis-keyed title on a plan is expensive.
 - **Empty states:** an empty plan still draws its containment box with a dashed `nothing filed yet` placeholder (`8a`, section 5). A thing with no edges at all draws as a single node.
 
 ## State management
@@ -286,7 +286,7 @@ The design needs data the current endpoints may not return. Check before buildin
 3. **Dependency ordering** — the lane needs prerequisite edges between siblings, plus enough information to lay out fan-out/fan-in (which sibling unblocks which). `edges.outgoing`/`incoming` carry the relations; confirm the ordering the ranking work produces is exposed.
 4. **Snag classification** — distinguishing "queued behind a sibling" from "blocked by something outside the plan" drives the neutral-vs-red decision. `frontier_reasons` has the reason types; make sure the outside-the-plan case is identifiable client-side.
 5. **Related items** — same-tag / mentioned-in for the rail. May not exist; the rail block can ship empty or be deferred.
-6. **Write endpoints** — priority, tags, title, body, comment create, goal stamp (approve/reject/reset/achieve). Only status writes exist in the web app today (`StatusControl`).
+6. **Write endpoints** — tags, title, body, comment create, goal stamp (approve/reject/reset/achieve). Only status writes exist in the web app today (`StatusControl`). The priority stepper this design drew is not listed because priority no longer exists; `screens.dc.html` predates the removal and stays an unchanged design export.
 
 ## Files
 

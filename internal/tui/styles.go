@@ -62,12 +62,6 @@ type Styles struct {
 	// Stale is the quiet marker for db.Thing.Stale. Its lowercase wording and dim
 	// treatment distinguish stale work from a goal's prominent [STALE] flag.
 	Stale lipgloss.Style
-
-	// Priority colors keyed by the sign of the priority column: positive (more
-	// important), zero (normal), negative (less). Use Priority(p) to look up.
-	priorityHigh   lipgloss.Style
-	priorityNormal lipgloss.Style
-	priorityLow    lipgloss.Style
 }
 
 // DefaultStyles returns the default dark-on-terminal palette.
@@ -123,11 +117,8 @@ func DefaultStyles() Styles {
 			string(db.FrontierReviewable): lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — awaiting a landing decision
 		},
 		// blue (12) — the claim signal, matching the web --claimed badge.
-		Claimed:        lipgloss.NewStyle().Foreground(lipgloss.Color("12")),
-		Stale:          dim,
-		priorityHigh:   lipgloss.NewStyle().Foreground(lipgloss.Color("11")), // yellow — more important
-		priorityNormal: lipgloss.NewStyle(),                                  // default
-		priorityLow:    lipgloss.NewStyle().Faint(true),                      // dim — less important
+		Claimed: lipgloss.NewStyle().Foreground(lipgloss.Color("12")),
+		Stale:   dim,
 	}
 }
 
@@ -162,19 +153,6 @@ func (s Styles) Status(name string) lipgloss.Style {
 		return st
 	}
 	return lipgloss.NewStyle()
-}
-
-// Priority returns the style for a priority value, colored by sign: positive
-// (more important), zero (normal), negative (less important).
-func (s Styles) Priority(value int) lipgloss.Style {
-	switch {
-	case value > 0:
-		return s.priorityHigh
-	case value < 0:
-		return s.priorityLow
-	default:
-		return s.priorityNormal
-	}
 }
 
 // NewMarkdownRenderer builds a Glamour renderer constrained to the given

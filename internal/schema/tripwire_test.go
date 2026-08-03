@@ -237,28 +237,12 @@ func hasEffectsProperty(schemaObj map[string]any) bool {
 	return ok
 }
 
-// --- db.Thing: JSONSchemaExtend (priority bound) ---------------------------
-
-// TestThingJSONSchemaAgreesWithPriorityBound proves Thing.JSONSchemaExtend's
-// {-1,0,1} priority bound — the same bound constrainPriority applies on the
-// input side — matches what a real persisted Thing can carry.
-func TestThingJSONSchemaAgreesWithPriorityBound(t *testing.T) {
-	sch := compileType(t, "https://things.dev/schema/tripwire/thing.json", db.Thing{})
-
-	for _, p := range []int{-1, 0, 1} {
-		thing := db.Thing{ID: "x", Title: "t", Status: db.StatusOpen, Type: db.TypeNote, Priority: p}
-		assert.True(t, validates(t, sch, thing), "priority %d must validate", p)
-	}
-	thing := db.Thing{ID: "x", Title: "t", Status: db.StatusOpen, Type: db.TypeNote, Priority: 5}
-	assert.False(t, validates(t, sch, thing), "an out-of-bound priority must be rejected")
-}
-
 // --- db.CreateParams / db.UpdateParams: JSONSchemaExtend + CreatePathGates -
 
 // TestCreateParamsJSONSchemaAgreesWithHandValidators exercises CreateParams'
 // hook (ApplyCreateConstraints + CreatePathGates) against the same commands'
-// compiled `new` schema, proving the hook's constraints (title pattern,
-// priority bound, the declaration/terminal-message gates) accept/reject real
+// compiled `new` schema, proving the hook's constraints (title pattern and the
+// declaration/terminal-message gates) accept/reject real
 // CreateParams values the way the domain validators they replaced did.
 func TestCreateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
 	valid := db.CreateParams{Title: "x"}
@@ -266,10 +250,6 @@ func TestCreateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
 
 	badTitle := db.CreateParams{Title: "a\x00b"}
 	assert.Error(t, schema.Validate("new", badTitle), "a control character in title must be rejected")
-
-	twoPriority := 2
-	badPriority := db.CreateParams{Title: "x", Priority: &twoPriority}
-	assert.Error(t, schema.Validate("new", badPriority), "an out-of-bound priority must be rejected")
 
 	// A goalless open payload is schema-valid: goals are optional at create —
 	// the authored type is what makes a thing actionable, not a status gate.
@@ -293,10 +273,6 @@ func TestUpdateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
 	assert.Error(t, schema.Validate("update", db.UpdateParams{Title: &badTitle}),
 		"a control character in title must be rejected")
 
-	badPriority := 5
-	assert.Error(t, schema.Validate("update", db.UpdateParams{Priority: &badPriority}),
-		"an out-of-bound priority must be rejected")
-
 	status := db.StatusOpen
 	assert.NoError(t, schema.Validate("update", db.UpdateParams{Status: &status}),
 		"cross-field gates are checked after the patch is overlaid onto the stored row")
@@ -308,7 +284,7 @@ func TestUpdateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
 		})
 	}
 
-	for _, field := range []string{"id", "title", "status", "priority", "message", "properties"} {
+	for _, field := range []string{"id", "title", "status", "message", "properties"} {
 		t.Run(field+" null rejected", func(t *testing.T) {
 			assert.Error(t, schema.Validate("update", map[string]any{field: nil}),
 				"published update schema must still reject null for non-clear fields")
@@ -360,10 +336,8 @@ func TestOplineOpTypesJSONSchemaAgreeWithApplyRequiredFields(t *testing.T) {
 	// doc comment above) — these rows pin that the property-level
 	// constraints and gates actually apply through that direct call, not
 	// just the op+title required pair.
-	newBadPriority := 2
 	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "hello\tworld"}}), "a control character in title must be rejected")
 	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Subtype: "   "}}), "a whitespace-only subtype must be rejected")
-	assert.False(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Priority: &newBadPriority}}), "an out-of-bound priority must be rejected")
 	assert.True(t, applyValid(t, opline.NewOp{Op: "new", CreateParams: db.CreateParams{Title: "x", Status: db.StatusOpen}}), "a goalless open create is schema-valid through the apply new-op schema too")
 
 	// UpdateOp: op+id required, unlike the standalone command's optional id.
@@ -379,9 +353,7 @@ func TestOplineOpTypesJSONSchemaAgreeWithApplyRequiredFields(t *testing.T) {
 	// property-level constraints apply through that direct call too, the
 	// same way NewOp's are pinned above.
 	updateBadTitle := "bad\nline"
-	updateBadPriority := 2
 	assert.False(t, applyValid(t, opline.UpdateOp{Op: "update", UpdateLine: opline.UpdateLine{ID: "x", UpdateParams: db.UpdateParams{Title: &updateBadTitle}}}), "a control character in a patched title must be rejected")
-	assert.False(t, applyValid(t, opline.UpdateOp{Op: "update", UpdateLine: opline.UpdateLine{ID: "x", UpdateParams: db.UpdateParams{Priority: &updateBadPriority}}}), "an out-of-bound patched priority must be rejected")
 
 	// EdgeOp: op+source+target+type all required, unlike the standalone
 	// commands' optional positional-or-payload source/target.

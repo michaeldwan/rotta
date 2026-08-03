@@ -48,35 +48,15 @@ func TestListRootThingsTreatsUnlinkedChildAsRoot(t *testing.T) {
 	assert.True(t, ids[parent.ID] && ids[child.ID], "roots = %v; want parent + child both present", ids)
 }
 
-// TestListRootThingsOrderByPriority pins the column-backed sort: higher priority
-// sorts first (DESC), inverting the old critical-first string ordering.
-func TestListRootThingsOrderByPriority(t *testing.T) {
-	_, conn := connForTest(t)
-	less := mkThingWithPriority(t, conn, "less", -1)
-	more := mkThingWithPriority(t, conn, "more", 1)
-	normal := mkThing(t, conn, "normal") // column default 0
-
-	roots, err := ListRootThings(conn, nil)
-	require.NoError(t, err, "ListRootThings")
-	gotIDs := make([]string, len(roots))
-	for i, r := range roots {
-		gotIDs[i] = r.ID
-	}
-	want := []string{more.ID, normal.ID, less.ID}
-	for i := range want {
-		assert.Equal(t, want[i], gotIDs[i], "position %d (titles: %s)", i, titles(roots))
-	}
-}
-
-func TestListRootThingsOrderByCreatedAtWithinPriority(t *testing.T) {
-	// Within one priority band, roots fall back to created_at ascending, then id
-	// ascending. Entropy-first ids are random, so when several rows land in the
+func TestListRootThingsOrderByCreatedAt(t *testing.T) {
+	// Roots sort by created_at ascending, then id. Entropy-first ids are random,
+	// so when several rows land in the
 	// same wall-clock millisecond the id tiebreak orders them arbitrarily but
 	// deterministically — expect (created_at, id) order, not insertion order.
 	_, conn := connForTest(t)
-	a := mkThingWithPriority(t, conn, "a", 1)
-	b := mkThingWithPriority(t, conn, "b", 1)
-	c := mkThingWithPriority(t, conn, "c", 1)
+	a := mkThing(t, conn, "a")
+	b := mkThing(t, conn, "b")
+	c := mkThing(t, conn, "c")
 
 	roots, err := ListRootThings(conn, nil)
 	require.NoError(t, err, "ListRootThings")
@@ -139,13 +119,6 @@ func mkThingWithProps(t *testing.T, conn *sqlite.Conn, title string, props map[s
 func mkThingScoped(t *testing.T, conn *sqlite.Conn, title string, scopes ...string) Thing {
 	t.Helper()
 	thing, err := CreateThing(conn, CreateParams{Title: title, Scopes: scopes})
-	require.NoError(t, err, "CreateThing(%s)", title)
-	return thing
-}
-
-func mkThingWithPriority(t *testing.T, conn *sqlite.Conn, title string, priority int) Thing {
-	t.Helper()
-	thing, err := CreateThing(conn, CreateParams{Title: title, Priority: &priority})
 	require.NoError(t, err, "CreateThing(%s)", title)
 	return thing
 }

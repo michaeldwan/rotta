@@ -5,7 +5,6 @@ import {
   buildRow,
   findNode,
   SEGMENT_COLOR,
-  priorityGlyph,
   effective,
   idPrefixMatches,
   relatedByTag,
@@ -22,7 +21,6 @@ function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
     body: "",
     status: "open",
     type: "note",
-    priority: 0,
     created_at: "2026-06-19T00:00:00.000Z",
     updated_at: "2026-06-19T00:00:00.000Z",
     ...over,
@@ -203,13 +201,7 @@ describe("findNode", () => {
   });
 });
 
-describe("priorityGlyph / effective", () => {
-  it("maps the priority column to a direction arrow by sign", () => {
-    expect(priorityGlyph(1)).toBe("↑");
-    expect(priorityGlyph(0)).toBe("·");
-    expect(priorityGlyph(-1)).toBe("↓");
-  });
-
+describe("effective", () => {
   it("falls back from frontier to raw status", () => {
     expect(effective(thing({ id: "x", title: "x", status: "open", frontier: "ready" }))).toBe("ready");
     expect(effective(thing({ id: "x", title: "x", status: "open" }))).toBe("open");

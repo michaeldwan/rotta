@@ -25,7 +25,6 @@ function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
     body: "",
     status: "open",
     type: "task",
-    priority: 0,
     frontier: "blocked",
     created_at: ISO(30),
     updated_at: ISO(1),

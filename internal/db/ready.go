@@ -98,12 +98,11 @@ type ListReadyParams struct {
 // things whose scopes column contains one of the given projects (the query-time
 // project boundary); empty means all-projects.
 //
-// Ordering: priority column descending (higher = more important), then siblings
-// grouped by their primary_parent (lowest target_id among child_of edges), then
-// by created_at, then by id. The trailing id makes the order total (created_at
-// is wall-clock ms, so same-ms candidates would otherwise tie); it shares
-// siblingOrderBy's priority-then-created_at intent but inlines its own ORDER BY
-// for the primary_parent grouping.
+// Ordering: siblings are grouped by their primary_parent (lowest target_id among
+// child_of edges), then by created_at, then by id. The trailing id makes the
+// order total (created_at is wall-clock ms, so same-ms candidates would otherwise
+// tie); it shares siblingOrderBy's created_at-then-id intent but inlines its own
+// ORDER BY for the primary_parent grouping.
 func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 	var (
 		scopeCTE    string
@@ -277,7 +276,6 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		LEFT JOIN primary_parent pp ON pp.id = t.id
 		WHERE t.id IN (SELECT id FROM scoped_candidates)
 		ORDER BY
-		  t.priority DESC,
 		  CASE WHEN pp.parent IS NULL THEN 1 ELSE 0 END,
 		  pp.parent,
 		  t.created_at,

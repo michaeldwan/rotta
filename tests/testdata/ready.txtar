@@ -30,7 +30,7 @@ stdout '"title":"second"'
 stdout '"title":"third"'
 
 # Targeting the plan: the plan has open children so it is gated out; the three
-# children are its closure frontier, in priority-then-creation order.
+# children are its closure frontier in creation order.
 things ready $PLAN
 stdout '"title":"first".*"unblocks":0'
 stdout '"title":"second"'

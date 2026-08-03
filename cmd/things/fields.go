@@ -66,7 +66,7 @@ var (
 	// alongside it as the freeform reading aid it has always been.
 	// tags is excluded so the default stays a static, project-independent slice
 	// (add it with an explicit --fields ...,tags when wanted).
-	baseDefaults = []string{"id", "title", "status", "frontier", "claimed", "stale", "type", "subtype", "priority"}
+	baseDefaults = []string{"id", "title", "status", "frontier", "claimed", "stale", "type", "subtype"}
 	// list carries updated_identity by default: it's the "who last touched this"
 	// projection (`actor · session`) for scanning a list of live work. Note this
 	// is the last writer, NOT the claimant — claiming writes only the claims table
@@ -125,7 +125,7 @@ var (
 
 	// mutationSets is the vocabulary for the thing-returning mutations (new,
 	// update, delete). An omitted --fields yields the working view
-	// (id,title,status,frontier,subtype,priority) — a mutation confirms
+	// (id,title,status,frontier,subtype) — a mutation confirms
 	// the write with the scan shape, and the full row is the deliberate
 	// `--fields all` ask, not the default dump. Validation is against
 	// mutationThingAllowed (base thing fields + effects; a db.ThingResult has no
@@ -305,7 +305,7 @@ var canonicalKeyOrder = []string{
 	// the tail (they're absent from the thing shape, so this never reorders things).
 	"id", "thing_id", "source_id", "target_id", "goal_id",
 	"title", "status", "frontier", "frontier_reasons", "claimed", "stale", "type", "subtype", "body",
-	"goals", "priority",
+	"goals",
 	"scopes", "tags", "properties", "edges",
 	// goal stamp-derivation fields (surfaced on a goal read via goals_current):
 	// the verdict and its optional rationale.

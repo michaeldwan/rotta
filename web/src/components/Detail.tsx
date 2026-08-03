@@ -467,9 +467,8 @@ function PropRow(props: { label: string; align?: "start"; children: JSX.Element 
 
 // Properties is the rail's first block. Two rows are live: the id (with its two
 // copy buttons) and the status select, which keeps writing through the existing
-// StatusControl path. The priority stepper and the tag editor have no write path
-// yet, so they render hatched around the real values — the values themselves are
-// never invented.
+// StatusControl path. The tag editor has no write path yet, so it renders
+// hatched and inert.
 function Properties(props: { thing: Thing; clock: number; onChanged: () => void }) {
   const t = () => props.thing;
   const copier = createCopier();
@@ -506,21 +505,6 @@ function Properties(props: { thing: Thing; clock: number; onChanged: () => void 
       <div class={styles.copyFeedback} role="status" aria-live="polite">
         {copier.copied()}
       </div>
-      <PropRow label="priority">
-        <span
-          class={`${styles.stepper} not-wired`}
-          title="the priority stepper isn't wired up yet"
-          aria-label={`priority ${t().priority} — the stepper isn't wired up yet`}
-        >
-          <span class={styles.stepperButton} aria-hidden="true">
-            −
-          </span>
-          <span class={styles.stepperValue}>{signed(t().priority)}</span>
-          <span class={styles.stepperButton} aria-hidden="true">
-            +
-          </span>
-        </span>
-      </PropRow>
       <div class={styles.propRow}>
         <Show when={t().id} keyed>
           {(id) => <StatusControl id={id} current={t().status} onChanged={props.onChanged} />}
@@ -553,12 +537,6 @@ function Properties(props: { thing: Thing; clock: number; onChanged: () => void 
       </PropRow>
     </RailBlock>
   );
-}
-
-// signed renders a priority the way the stepper shows it: +1 / 0 / -1, so a
-// positive value reads as a deliberate bump rather than a bare 1.
-export function signed(value: number): string {
-  return value > 0 ? `+${value}` : String(value);
 }
 
 // actorTime is a created/updated value: the timestamp, then who did it. clock is

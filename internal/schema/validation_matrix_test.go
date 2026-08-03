@@ -111,10 +111,10 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 			code:  "validation",
 		},
 		{
-			name:  "new invalid priority",
+			name:  "new unknown top-level key",
 			cmd:   "new",
-			input: map[string]any{"title": "x", "priority": 2},
-			field: "priority",
+			input: map[string]any{"title": "x", "nonesuch": 1},
+			field: "nonesuch",
 			code:  "validation",
 		},
 		{
@@ -190,10 +190,10 @@ func TestValidateInputErrorMatrix(t *testing.T) {
 			code:  "validation",
 		},
 		{
-			name:  "update invalid priority",
+			name:  "update unknown top-level key",
 			cmd:   "update",
-			input: map[string]any{"priority": 2},
-			field: "priority",
+			input: map[string]any{"nonesuch": 1},
+			field: "nonesuch",
 			code:  "validation",
 		},
 		{

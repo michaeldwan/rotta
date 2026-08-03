@@ -34,7 +34,6 @@ stdout '"title":"slim update"'
 stdout '"status":'
 ! stdout '"body"'
 ! stdout '"outcome"'
-! stdout '"priority"'
 
 # explicit list narrows to exactly the named paths.
 things update $A --fields id,status --body '{"status":"open","goals":[{"outcome":"o","verification":"v"}]}'

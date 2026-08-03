@@ -645,49 +645,6 @@ func TestUpdateNonStatusEditSkipsGoalGate(t *testing.T) {
 	assert.Equal(t, "retitled", updated.Title)
 }
 
-func TestPriorityColumn(t *testing.T) {
-	_, conn := connForTest(t)
-	one, neg := 1, -1
-
-	t.Run("defaults to 0", func(t *testing.T) {
-		created, err := CreateThing(conn, CreateParams{Title: "no priority"})
-		require.NoError(t, err)
-		assert.Equal(t, 0, created.Priority)
-		got, err := GetThing(conn, created.ID)
-		require.NoError(t, err)
-		assert.Equal(t, 0, got.Priority)
-	})
-
-	t.Run("create sets the column", func(t *testing.T) {
-		created, err := CreateThing(conn, CreateParams{Title: "high", Priority: &one})
-		require.NoError(t, err)
-		assert.Equal(t, 1, created.Priority)
-		got, err := GetThing(conn, created.ID)
-		require.NoError(t, err)
-		assert.Equal(t, 1, got.Priority)
-	})
-
-	// Priority-range rejection is schema-first now (internal/schema.Validate,
-	// run by the applier before CreateThing/UpdateThing are reached). The rule
-	// is covered by internal/schema tests; tests/testdata exercises the command path.
-
-	t.Run("update sets and leaves unchanged", func(t *testing.T) {
-		created, err := CreateThing(conn, CreateParams{Title: "u", Priority: &one})
-		require.NoError(t, err)
-
-		updated, _, err := UpdateThing(conn, created.ID, UpdateParams{Priority: &neg})
-		require.NoError(t, err)
-		assert.Equal(t, -1, updated.Priority)
-
-		// A non-priority update leaves the column untouched.
-		newTitle := "renamed"
-		again, _, err := UpdateThing(conn, created.ID, UpdateParams{Title: &newTitle})
-		require.NoError(t, err)
-		assert.Equal(t, -1, again.Priority)
-	})
-
-}
-
 // Status-enum-membership rejection on update is schema-first now
 // (internal/schema.Validate, run by the applier before UpdateThing is
 // reached). The rule is covered by internal/schema tests;

@@ -56,11 +56,11 @@ func Forest(conn *sqlite.Conn, scopes []string) ([]*ForestNode, error) {
 // tree calls it on its single requested root, so the assembly lives in one place.
 //
 // Siblings at every level — and the roots themselves — are sorted with live
-// things first, then by type (plan, task, note), priority descending,
-// loaded-subtree recency descending, and id. Unfinished blocks prerequisites
-// are then grouped immediately ahead of the highest-ranked unfinished sibling
-// they enable. This is the single sibling order for every forest surface: the
-// CLI tree, the TUI, and the web SPA all consume it, so they cannot drift.
+// things first, then by type (plan, task, note), loaded-subtree recency
+// descending, and id. Unfinished blocks prerequisites are then grouped
+// immediately ahead of the highest-ranked unfinished sibling they enable. This
+// is the single sibling order for every forest surface: the CLI tree, the TUI,
+// and the web SPA all consume it, so they cannot drift.
 //
 // maxDepth caps how far the walk descends (and how far it queries children): the
 // root is depth 0, so maxDepth 1 stops after the root's direct children; 0 means
@@ -170,16 +170,15 @@ func nodeRecency(node *ForestNode) string {
 }
 
 // sortForestNodes orders siblings by live status, type (plan, task, note),
-// priority descending, loaded-subtree recency descending, then id ascending for
-// a stable base order. It then groups unfinished blocks prerequisites ahead of
-// the highest-ranked unfinished sibling they enable. This is the one sibling
-// order every forest surface consumes.
+// loaded-subtree recency descending, then id ascending for a stable base order.
+// It then groups unfinished blocks prerequisites ahead of the highest-ranked
+// unfinished sibling they enable. This is the one sibling order every forest
+// surface consumes.
 func sortForestNodes(nodes []*ForestNode) {
 	slices.SortFunc(nodes, func(a, b *ForestNode) int {
 		return cmp.Or(
 			cmp.Compare(terminalOrder(a.Thing.Status), terminalOrder(b.Thing.Status)),
 			cmp.Compare(typeOrder(a.Thing.Type), typeOrder(b.Thing.Type)),
-			cmp.Compare(b.Thing.Priority, a.Thing.Priority),
 			cmp.Compare(nodeRecency(b), nodeRecency(a)),
 			cmp.Compare(a.Thing.ID, b.Thing.ID),
 		)

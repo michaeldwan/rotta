@@ -80,10 +80,9 @@ func openDescendantRefs(ds []ClosureDescendant) []ClosureRef {
 // deleted things and deleted child_of edges, so a tombstoned descendant or a
 // severed parent link never enters the analysis.
 //
-// The result is deterministic: descendants are ordered by priority (descending),
-// then created_at, then id, and the eligibility classification is a fixpoint
-// that does not depend on traversal order — so errors and tests built on it do
-// not flap.
+// The result is deterministic: descendants are ordered by created_at, then id,
+// and the eligibility classification is a fixpoint that does not depend on
+// traversal order — so errors and tests built on it do not flap.
 func AnalyzeChildClosure(conn *sqlite.Conn, rootID string) (ChildClosure, error) {
 	// Full downward closure of live child_of descendants, deterministically
 	// ordered. The walk descends through everything under the root (including
@@ -102,7 +101,7 @@ func AnalyzeChildClosure(conn *sqlite.Conn, rootID string) (ChildClosure, error)
 		SELECT t.id, t.title, t.status
 		FROM descendants d
 		JOIN things_live t ON t.id = d.id
-		ORDER BY t.priority DESC, t.created_at, t.id`,
+		ORDER BY t.created_at, t.id`,
 		func(stmt *sqlite.Stmt) error {
 			cd := ClosureDescendant{
 				ID:     stmt.ColumnText(0),

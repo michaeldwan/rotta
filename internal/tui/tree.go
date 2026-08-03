@@ -524,14 +524,13 @@ func (p *TreePanel) collapseOrAscend() {
 	}
 }
 
-// Column widths for the aligned tree row: FRESH · STATUS · TITLE · PRIORITY ·
-// TAGS. TITLE flexes to fill the remaining width; the rest are fixed so the
-// rails line up across rows.
+// Column widths for the aligned tree row: FRESH · STATUS · TITLE · TAGS.
+// TITLE flexes to fill the remaining width; the rest are fixed so the rails
+// line up across rows.
 const (
-	freshColWidth    = 1
-	priorityColWidth = 2
-	tagsColWidth     = 10
-	colGap           = "  "
+	freshColWidth = 1
+	tagsColWidth  = 10
+	colGap        = "  "
 )
 
 // freshnessLevels is the number of steps in the freshness ramp. Both
@@ -610,8 +609,7 @@ func (p TreePanel) renderRow(r treeRow) string {
 	status = sanitizeInline(status)
 	statusCol := padCol(p.styles.Status(status).Render(status), statusColWidth)
 
-	// PRIORITY / TAGS right-rail values.
-	priorityCol := padCol(p.priorityRail(r.thing.Priority), priorityColWidth)
+	// TAGS right-rail value.
 	tagsCol := padCol(p.railValue(sanitizeInline(strings.Join(r.thing.Tags, ", ")), nil), tagsColWidth)
 
 	// TITLE column flexes to the remaining width. Plans carry an N/M-done rollup.
@@ -625,11 +623,11 @@ func (p TreePanel) renderRow(r treeRow) string {
 	if r.hasChildren {
 		title += " " + p.styles.Dim.Render(progressRollup(r.doneDesc, r.totalDesc))
 	}
-	fixed := freshColWidth + statusColWidth + priorityColWidth + tagsColWidth + 4*len(colGap)
+	fixed := freshColWidth + statusColWidth + tagsColWidth + 3*len(colGap)
 	titleWidth := max(p.width-fixed, 1)
 	titleCol := padCol(title, titleWidth)
 
-	row := freshCol + colGap + statusCol + colGap + titleCol + colGap + priorityCol + colGap + tagsCol
+	row := freshCol + colGap + statusCol + colGap + titleCol + colGap + tagsCol
 	// On a narrow panel the fixed columns alone exceed p.width; clip to one
 	// physical line so the row never wraps, which would break the viewport's
 	// one-line-per-row invariant.
@@ -658,29 +656,6 @@ func (p TreePanel) railValue(value string, style func(string) lipgloss.Style) st
 		return style(value).Render(value)
 	}
 	return value
-}
-
-// priorityRail renders the priority right-rail column as a signed-direction
-// arrow, colored by sign. The column is NOT NULL DEFAULT 0, so every row has a
-// value and there is no unset placeholder. This is render-only.
-func (p TreePanel) priorityRail(value int) string {
-	return p.styles.Priority(value).Render(priorityGlyph(value))
-}
-
-// priorityGlyph maps the priority column to a direction arrow: 1 (more
-// important) → ↑, 0 (normal) → ·, -1 (less important) → ↓. The bound is
-// {-1,0,1} (schema-enforced on write, constrainPriority in
-// internal/db/schema_extend.go); an out-of-bound value falls through to the
-// neutral dot.
-func priorityGlyph(value int) string {
-	switch {
-	case value > 0:
-		return "↑"
-	case value < 0:
-		return "↓"
-	default:
-		return "·"
-	}
 }
 
 // progressRollup formats a plan's descendant progress as "N/M done".

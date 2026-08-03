@@ -21,13 +21,12 @@ func TestMergeUpdateDocument(t *testing.T) {
 	t.Parallel()
 
 	before := db.Thing{
-		ID:       "x",
-		Title:    "before title",
-		Body:     "before body",
-		Status:   db.StatusOpen,
-		Subtype:  "idea",
-		Priority: 1,
-		Scopes:   []string{"inbox"},
+		ID:      "x",
+		Title:   "before title",
+		Body:    "before body",
+		Status:  db.StatusOpen,
+		Subtype: "idea",
+		Scopes:  []string{"inbox"},
 	}
 
 	t.Run("empty patch keeps every stored value", func(t *testing.T) {
@@ -35,7 +34,6 @@ func TestMergeUpdateDocument(t *testing.T) {
 		merged := mergeUpdateDocument(before, db.UpdateParams{})
 		assert.Equal(t, "before title", merged["title"])
 		assert.Equal(t, "before body", merged["body"])
-		assert.Equal(t, 1, merged["priority"])
 		assert.Equal(t, []string{"inbox"}, merged["scopes"])
 		// subtype only enters the merged doc when non-empty or the patch
 		// touched it; before.Subtype is non-empty here, so it's included.

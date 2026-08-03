@@ -21,8 +21,8 @@ stdout '"type":"note"'
 # anchored start-to-end on exactly one line (same encoder + trailing newline as
 # the pre-variadic json.NewEncoder path), so an encoder regression — pretty-
 # printing, field reorder, missing/extra newline — would fail here.
-things show $A --fields id,title,priority
-stdout '^\{"id":"'$A'","title":"alpha","priority":0\}\n\z'
+things show $A --fields id,title
+stdout '^\{"id":"'$A'","title":"alpha"\}\n\z'
 stdout -count=1 '"id":'
 
 # Zero ids: the arg is required (like tree), so a bare `things show` is a usage

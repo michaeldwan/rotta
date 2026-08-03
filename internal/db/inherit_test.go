@@ -161,8 +161,8 @@ func TestGetSiblings(t *testing.T) {
 	link(t, conn, b.ID, plan.ID, "child_of")
 	link(t, conn, c.ID, plan.ID, "child_of")
 
-	// Same priority and same creation millisecond, so siblings fall back to the
-	// id tiebreak — arbitrary but deterministic. Expect (created_at, id) order.
+	// The same creation millisecond leaves the id tiebreak — arbitrary but
+	// deterministic. Expect (created_at, id) order.
 	got, err := GetSiblings(conn, b.ID)
 	require.NoError(t, err, "siblings")
 	require.Len(t, got, 2)

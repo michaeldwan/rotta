@@ -36,7 +36,7 @@ func NormalizeUpdateNulls(raw json.RawMessage, p *db.UpdateParams) error {
 			p.Subtype = &v
 		case "properties":
 			return &thingserr.ValidationError{Field: field, Message: "must be an object; use null values inside properties to delete keys"}
-		case "id", "title", "status", "type", "priority", "message":
+		case "id", "title", "status", "type", "message":
 			return &thingserr.ValidationError{Field: field, Message: "must not be null"}
 		}
 	}
@@ -75,16 +75,11 @@ func mergeUpdateDocument(before db.Thing, patch db.UpdateParams) map[string]any 
 	if patch.Subtype != nil {
 		subtype = *patch.Subtype
 	}
-	priority := before.Priority
-	if patch.Priority != nil {
-		priority = *patch.Priority
-	}
 	properties := mergePropertiesForValidation(before.Properties, patch.Properties)
 
 	merged := map[string]any{
-		"title":    title,
-		"body":     body,
-		"priority": priority,
+		"title": title,
+		"body":  body,
 	}
 	// Status-dependent gates are operation-scoped: an already-terminal row should
 	// not need fresh narration on an unrelated edit. Include status only when this

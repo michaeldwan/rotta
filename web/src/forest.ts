@@ -3,10 +3,9 @@ import { composeState, isTerminal, MARKER_COLOR, type ComposedState, type StateM
 
 // The work list: the forest the server returns turned into the rows the left pane
 // scans. Order is the server's — sortForestNodes and placePrerequisites in
-// internal/view/forest.go rank by terminal status, type, priority descending,
-// recency descending and id, then walk `blocks` edges to put unfinished
-// prerequisites ahead of the work they enable. This renders that order as
-// received and never re-sorts.
+// internal/view/forest.go rank by terminal status, type, recency descending and
+// id, then walk `blocks` edges to put unfinished prerequisites ahead of the work
+// they enable. This renders that order as received and never re-sorts.
 //
 // The list nests one kind of child and one only: a live child plan gets a row of
 // its own under its parent. Tasks and notes below a plan never do — they stay in
@@ -334,22 +333,4 @@ export function resolveRowIndex(rows: WorkRow[], forest: Forest, id: string): nu
     if (chain.has(rows[i].thing.id)) return i;
   }
   return -1;
-}
-
-// priorityGlyph maps the priority column to a direction arrow: 1 (more important)
-// → ↑, 0 (normal) → ·, -1 (less important) → ↓. The bound is {-1,0,1}; an
-// out-of-bound value falls through to the neutral dot.
-export function priorityGlyph(value: number): string {
-  if (value > 0) return "↑";
-  if (value < 0) return "↓";
-  return "·";
-}
-
-// priorityToken names the CSS color token for a priority value by sign: positive
-// (more important) amber, negative (less) dim, zero (normal) default. Callers
-// render it as var(--<token>).
-export function priorityToken(value: number): string {
-  if (value > 0) return "priority-pos";
-  if (value < 0) return "priority-neg";
-  return "priority-zero";
 }

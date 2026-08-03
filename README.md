@@ -55,7 +55,7 @@ while the work runs.
 
 ```console
 $ things tree 7zs8pts6hy2wfkc7
-{"id":"7zs8pts6hy2wfkc7","title":"Add email signup","status":"open","frontier":"blocked","type":"plan","priority":0,"children":[{"id":"b43emv36fckcrz2r","title":"Schema + migration","status":"open","frontier":"ready","type":"task","priority":0,"children":[]},{"id":"kvtvbw6xzcsx4fsk","title":"Signup endpoint","status":"open","frontier":"blocked","type":"task","priority":0,"children":[]},{"id":"tn2gcbvt9kxksr5g","title":"Confirmation email","status":"open","frontier":"blocked","type":"task","priority":0,"children":[]}]}
+{"id":"7zs8pts6hy2wfkc7","title":"Add email signup","status":"open","frontier":"blocked","type":"plan","children":[{"id":"b43emv36fckcrz2r","title":"Schema + migration","status":"open","frontier":"ready","type":"task","children":[]},{"id":"kvtvbw6xzcsx4fsk","title":"Signup endpoint","status":"open","frontier":"blocked","type":"task","children":[]},{"id":"tn2gcbvt9kxksr5g","title":"Confirmation email","status":"open","frontier":"blocked","type":"task","children":[]}]}
 ```
 
 `frontier` is the derived read on each row — `ready`, `blocked`, or `reviewable`,
@@ -78,7 +78,7 @@ the finished thing in front of you.
 
 ```console
 $ things ready 7zs8pts6hy2wfkc7
-{"id":"b43emv36fckcrz2r","title":"Schema + migration","status":"open","frontier":"ready","type":"task","priority":0,"unblocks":1}
+{"id":"b43emv36fckcrz2r","title":"Schema + migration","status":"open","frontier":"ready","type":"task","unblocks":1}
 ```
 
 When every task lands and the plan's goals are verified against what actually

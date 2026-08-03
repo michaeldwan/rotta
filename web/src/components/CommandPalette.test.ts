@@ -8,7 +8,6 @@ const thing = (id: string, title: string): Thing => ({
   body: "",
   status: "open",
   type: "note",
-  priority: 0,
   created_at: "2026-06-26T00:00:00.000Z",
   updated_at: "2026-06-26T00:00:00.000Z",
 });

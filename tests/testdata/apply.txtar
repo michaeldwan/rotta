@@ -167,8 +167,8 @@ things list --filter '{"search":"ephemeral"}'
 # mutations, not a full-row dump. ---
 stdin fields_mixed.json
 exec $THINGS_BIN apply --body=@-
-stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan","status":"open","frontier":"open","type":"note","priority":0\}$'
-stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected child","status":"open","frontier":"open","type":"note","priority":0\}$'
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected plan","status":"open","frontier":"open","type":"note"\}$'
+stdout '(?m)^\{"id":"[0-9a-z]+","title":"projected child","status":"open","frontier":"open","type":"note"\}$'
 stdout '(?m)^\{"source_id":"[0-9a-z]+","target_id":"[0-9a-z]+","type":"child_of","updated_at":"[^"]+","updated_by":"test-actor"\}$'
 
 # --- --fields all restores the FULL row for thing ops (body, created_at) and the

@@ -22,7 +22,7 @@ import { layoutLane, titleHeight, titleLines, type Lane } from "./layout";
 //
 // Everything comes from /api/forest. ListRootThings and GetChildren both call
 // attachEdgesBulk, so every forest node arrives with its full EdgesByDirection
-// alongside its frontier, type, priority, goals and tags. No per-child fetch, no
+// alongside its frontier, type, goals and tags. No per-child fetch, no
 // new endpoint, no N+1.
 
 // A `blocks` EdgeRef as it arrives on a forest node: id, title, status and

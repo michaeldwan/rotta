@@ -124,24 +124,15 @@
   "message": {
    "type": "string"
   },
-  "priority": {
-   "enum": [
-    -1,
-    0,
-    1
-   ],
-   "type": "integer"
-  },
   "properties": {
    "additionalProperties": true,
-   "description": "Free-form property bag. Keys that name a column (title, status, priority, …) are reserved as top-level fields and rejected here.",
+   "description": "Free-form property bag. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here.",
    "properties": {
     "body": false,
     "created_at": false,
     "created_by": false,
     "created_session": false,
     "id": false,
-    "priority": false,
     "scopes": false,
     "status": false,
     "subtype": false,
@@ -332,17 +323,9 @@
   "message": {
    "type": "string"
   },
-  "priority": {
-   "enum": [
-    -1,
-    0,
-    1
-   ],
-   "type": "integer"
-  },
   "properties": {
    "additionalProperties": true,
-   "description": "Free-form property bag. Keys that name a column (title, status, priority, …) are reserved as top-level fields and rejected here. On update, a null value deletes that key.",
+   "description": "Free-form property bag. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here. On update, a null value deletes that key.",
    "properties": {
     "body": {
      "type": "null"
@@ -357,9 +340,6 @@
      "type": "null"
     },
     "id": {
-     "type": "null"
-    },
-    "priority": {
      "type": "null"
     },
     "scopes": {
@@ -649,24 +629,15 @@
     "op": {
      "const": "new"
     },
-    "priority": {
-     "enum": [
-      -1,
-      0,
-      1
-     ],
-     "type": "integer"
-    },
     "properties": {
      "additionalProperties": true,
-     "description": "Free-form property bag. Keys that name a column (title, status, priority, …) are reserved as top-level fields and rejected here.",
+     "description": "Free-form property bag. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here.",
      "properties": {
       "body": false,
       "created_at": false,
       "created_by": false,
       "created_session": false,
       "id": false,
-      "priority": false,
       "scopes": false,
       "status": false,
       "subtype": false,
@@ -860,17 +831,9 @@
     "op": {
      "const": "update"
     },
-    "priority": {
-     "enum": [
-      -1,
-      0,
-      1
-     ],
-     "type": "integer"
-    },
     "properties": {
      "additionalProperties": true,
-     "description": "Free-form property bag. Keys that name a column (title, status, priority, …) are reserved as top-level fields and rejected here. On update, a null value deletes that key.",
+     "description": "Free-form property bag. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here. On update, a null value deletes that key.",
      "properties": {
       "body": {
        "type": "null"
@@ -885,9 +848,6 @@
        "type": "null"
       },
       "id": {
-       "type": "null"
-      },
-      "priority": {
        "type": "null"
       },
       "scopes": {
@@ -1277,14 +1237,6 @@
   "id": {
    "type": "string"
   },
-  "priority": {
-   "enum": [
-    -1,
-    0,
-    1
-   ],
-   "type": "integer"
-  },
   "properties": {
    "additionalProperties": true,
    "type": "object"
@@ -1566,14 +1518,6 @@
   "id": {
    "type": "string"
   },
-  "priority": {
-   "enum": [
-    -1,
-    0,
-    1
-   ],
-   "type": "integer"
-  },
   "properties": {
    "additionalProperties": true,
    "type": "object"
@@ -1854,14 +1798,6 @@
   },
   "id": {
    "type": "string"
-  },
-  "priority": {
-   "enum": [
-    -1,
-    0,
-    1
-   ],
-   "type": "integer"
   },
   "properties": {
    "additionalProperties": true,
@@ -2228,14 +2164,6 @@
     },
     "id": {
      "type": "string"
-    },
-    "priority": {
-     "enum": [
-      -1,
-      0,
-      1
-     ],
-     "type": "integer"
     },
     "properties": {
      "additionalProperties": true,

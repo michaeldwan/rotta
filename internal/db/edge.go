@@ -61,19 +61,17 @@ type EdgesByDirection struct {
 	Incoming map[string][]EdgeRef `json:"incoming,omitempty"`
 }
 
-// siblingOrderBy orders things priority-column descending (higher = more
-// important), then created_at ascending, then id ascending. Requires the
-// things table aliased `t`. ListRootThings, GetChildren, and GetSiblings all
-// use it as their database retrieval order. view.Forest applies the forest's
-// display order after loading. The trailing t.id makes this query order total:
-// created_at is wall-clock milliseconds (time.Now().UnixMilli), so two siblings
-// created in the same ms would otherwise tie; the random id breaks that tie
-// deterministically (its order is arbitrary but stable). ListReady orders by the
-// same priority-then-created_at intent but inlines its own ORDER BY because it
-// interposes primary_parent grouping between the two — keep the two in sync.
+// siblingOrderBy orders things by created_at ascending, then id ascending.
+// Requires the things table aliased `t`. ListRootThings, GetChildren, and
+// GetSiblings all use it as their database retrieval order. view.Forest applies
+// the forest's display order after loading. The trailing t.id makes this query
+// order total: created_at is wall-clock milliseconds (time.Now().UnixMilli), so
+// two siblings created in the same ms would otherwise tie; the random id breaks
+// that tie deterministically (its order is arbitrary but stable). ListReady
+// shares the same created_at-then-id intent but inlines its own ORDER BY because
+// it groups by primary_parent first — keep the two in sync.
 const siblingOrderBy = `
 	ORDER BY
-	  t.priority DESC,
 	  t.created_at,
 	  t.id`
 
@@ -240,10 +238,10 @@ func attachEdgesBulk(conn *sqlite.Conn, things []Thing) error {
 	}, args...)
 }
 
-// GetChildren returns things with `child_of` edge → parentID, ordered by the
-// priority column descending (higher = more important), then by created_at.
-// Properties, edges, goals, and the derived frontier are attached in bulk, so
-// the forest walk reads each child's frontier without a per-node query.
+// GetChildren returns things with `child_of` edge → parentID, ordered by
+// created_at, then id. Properties, edges, goals, and the derived frontier are
+// attached in bulk, so the forest walk reads each child's frontier without a
+// per-node query.
 func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 	var things []Thing
 	err := Query(conn, `

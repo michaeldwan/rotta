@@ -7,7 +7,6 @@ import {
   nameForReasons,
   pillState,
   relatedKind,
-  signed,
   stampMeta,
   transitionOrnament,
 } from "./Detail";
@@ -21,7 +20,6 @@ const base = {
   body: "",
   status: "open",
   type: "plan",
-  priority: 0,
   created_at: "",
   updated_at: "",
 } as unknown as Thing;
@@ -122,14 +120,6 @@ describe("stampMeta", () => {
   it("carries whichever parts the stamp has", () => {
     expect(stampMeta(0, { ...stamped, stamp_actor: undefined })).not.toContain("md");
     expect(stampMeta(0, { ...stamped, verdict: undefined, stamped_at: undefined })).toBe("md");
-  });
-});
-
-describe("signed", () => {
-  it("signs a raised priority and leaves the rest alone", () => {
-    expect(signed(1)).toBe("+1");
-    expect(signed(0)).toBe("0");
-    expect(signed(-1)).toBe("-1");
   });
 });
 

@@ -32,8 +32,8 @@ const SubtypeValuePattern = `^$|\S`
 
 // ApplyCreateConstraints patches a reflected create-payload schema with the
 // property-level rules struct reflection and tags can't express on their own:
-// title's non-empty/control-character bound, priority's {-1,0,1} bound, the
-// properties-bag column-key rejection (formerly rejectColumnProperties,
+// title's non-empty/control-character bound, the properties-bag column-key
+// rejection (formerly rejectColumnProperties,
 // now schema-only — see ColumnKeys), and the goals-array description
 // (create-authoring text; ApplyUpdateConstraints overrides it with the
 // merge-by-id text).
@@ -45,7 +45,6 @@ const SubtypeValuePattern = `^$|\S`
 func ApplyCreateConstraints(s *jsonschema.Schema) {
 	constrainTitle(s, true)
 	constrainSubtype(s)
-	constrainPriority(s)
 	constrainPropertiesBag(s, propertiesBagDescription)
 	constrainGoals(s, goalsCreateDescription)
 }
@@ -64,7 +63,7 @@ func ApplyUpdateConstraints(s *jsonschema.Schema) {
 	allowNullClears(s, "body", "subtype")
 }
 
-const propertiesBagDescription = `Free-form property bag. Keys that name a column (title, status, priority, …) are reserved as top-level fields and rejected here.`
+const propertiesBagDescription = `Free-form property bag. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here.`
 
 // goalsCreateDescription documents the goals array on new/apply's new op:
 // fresh authoring, no merge fields.
@@ -137,19 +136,6 @@ func constrainSubtype(s *jsonschema.Schema) {
 	}
 }
 
-// constrainPriority bounds the reflected "priority" property (a bare *int, so
-// invopop reflects it as an unconstrained integer) to the priority column's
-// bound — {-1,0,1}, 1 = more important, 0 = normal, -1 = less (formerly
-// validatePriority, now schema-only).
-func constrainPriority(s *jsonschema.Schema) {
-	prop, ok := s.Properties.Get("priority")
-	if !ok {
-		return
-	}
-	prop.Type = "integer"
-	prop.Enum = []any{-1, 0, 1}
-}
-
 // constrainPropertiesBag marks the keys reserved for real columns as
 // not-allowed inside the properties bag, and documents the field with desc.
 // invopop reflects the bare map[string]json.RawMessage field as an
@@ -204,16 +190,6 @@ func allowNull(prop *jsonschema.Schema) {
 		&original,
 		{Type: "null"},
 	}}
-}
-
-// JSONSchemaExtend bounds Thing's reflected Priority property to the same
-// {-1,0,1} range constrainPriority applies on the input side. Reflection
-// alone reflects the bare int field as an unconstrained integer. Applies
-// wherever Thing is reflected, including embedded in ThingResult — invopop
-// promotes an embedded type's JSONSchemaExtend unless the outer type defines
-// its own (see ApplyCreateConstraints' doc for the shadowing case).
-func (Thing) JSONSchemaExtend(s *jsonschema.Schema) {
-	constrainPriority(s)
 }
 
 // CreatePathGates returns the cross-field rules the merged-document schema can

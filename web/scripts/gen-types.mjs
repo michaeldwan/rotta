@@ -48,7 +48,7 @@ delete showSchema.title;
 // projects — it serializes the full db.Thing — so the columns Go tags without
 // `omitempty` are always present. Mark them required so the generated type isn't
 // uniformly optional, matching what the endpoints actually emit.
-showSchema.required = ["id", "title", "body", "status", "type", "priority", "created_at", "updated_at"];
+showSchema.required = ["id", "title", "body", "status", "type", "created_at", "updated_at"];
 
 const thingTs = await compile(showSchema, "Thing", {
   bannerComment: "",

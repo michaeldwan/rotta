@@ -82,7 +82,7 @@ scopes and tags are JSON arrays on `things`, so none are separate mutable rows.
 ```
 id, title, body, status, type, created_at, updated_at,
 created_by, updated_by, created_session, updated_session,
-subtype, priority, deleted_at, deleted_by
+subtype, deleted_at, deleted_by
 ```
 
 The one work table. `type` is the authored kind — exactly
@@ -99,22 +99,17 @@ type `plan`, and a live task needs a live plan-or-task `child_of` parent.
 the other two terminal. It is pure lifecycle: it carries no type meaning, so a
 future value like `deferred` slots in without disturbing anything. Progress is
 not stored here either — it derives into `frontier` (below).
-`subtype` is a free-form reading aid with zero system behavior.
-`priority`
-is a signed-int column (`INTEGER NOT NULL DEFAULT 0`), validated to {-1, 0, 1}
-on write (1 = more important, 0 = normal, -1 = less); higher sorts first.
-The forest surfaces — the CLI `tree`, the TUI, and the web SPA — share one
-sibling order, applied while `view.Forest` or `view.Subtree` assembles the tree
-and consumed verbatim by all three. At every level, the base order is live
-before terminal, then type
-(`plan`, `task`, `note`), priority descending, subtree recency descending, and
-id. Subtree recency is the newest `updated_at` or comment `created_at` on the
-thing or any loaded descendant. After that base sort, each unfinished `blocks`
-prerequisite chain is grouped immediately before its highest-ranked unfinished
-dependent when both are siblings; completed prerequisites and cross-subtree
-edges don't change the order. The `ready` command keeps its separate
-priority-descending order. Body is markdown. The `created_*`/`updated_*`
-identity twins are the per-write provenance — see the identity model below.
+`subtype` is a free-form reading aid with zero system behavior. The forest
+surfaces — the CLI `tree`, the TUI, and the web SPA — share one sibling order,
+applied while `view.Forest` or `view.Subtree` assembles the tree and consumed
+verbatim by all three. At every level, the base order is live before terminal,
+then type (`plan`, `task`, `note`), subtree recency descending, and id. Subtree
+recency is the newest `updated_at` or comment `created_at` on the thing or any
+loaded descendant. After that base sort, each unfinished `blocks` prerequisite
+chain is grouped immediately before its highest-ranked unfinished dependent
+when both are siblings; completed prerequisites and cross-subtree edges don't
+change the order. Body is markdown. The `created_*`/`updated_*` identity twins
+are the per-write provenance — see the identity model below.
 
 Bare `things ready` is the all-work actionable frontier. With one or more
 positional target ids, `ready` instead returns the frontier of the targets'

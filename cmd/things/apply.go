@@ -249,7 +249,7 @@ func (a *applier) applyNew(line applyNewOp) (opResult, error) {
 		return opResult{}, err
 	}
 	// Schema-validate the decoded (and now resolved) payload — enum membership,
-	// required title, minLength, priority range, reserved-property-keys, and
+	// required title, minLength, reserved-property-keys, and
 	// the create-path declaration/terminal-message gates — before any domain
 	// validator runs (db.CreateThing's remaining checks are the stateful ones
 	// a static schema can't express). Shared by both write surfaces that reach

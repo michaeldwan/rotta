@@ -153,9 +153,9 @@ func childTitles(node *ForestNode) []string {
 }
 
 func TestSortForestNodesKeys(t *testing.T) {
-	mk := func(id string, status db.Status, thingType db.Type, priority int, updatedAt string) *ForestNode {
+	mk := func(id string, status db.Status, thingType db.Type, updatedAt string) *ForestNode {
 		return &ForestNode{Thing: db.Thing{
-			ID: id, Status: status, Type: thingType, Priority: priority, UpdatedAt: updatedAt,
+			ID: id, Status: status, Type: thingType, UpdatedAt: updatedAt,
 		}}
 	}
 	ids := func(nodes []*ForestNode) []string {
@@ -174,43 +174,34 @@ func TestSortForestNodesKeys(t *testing.T) {
 		{
 			name: "live above terminal",
 			nodes: []*ForestNode{
-				mk("done-plan", db.StatusDone, db.TypePlan, 1, "2026-06-16T00:00:00Z"),
-				mk("live-note", db.StatusOpen, db.TypeNote, -1, "2026-06-15T00:00:00Z"),
-				mk("canceled-plan", db.StatusCanceled, db.TypePlan, 1, "2026-06-16T00:00:00Z"),
+				mk("done-plan", db.StatusDone, db.TypePlan, "2026-06-16T00:00:00Z"),
+				mk("live-note", db.StatusOpen, db.TypeNote, "2026-06-15T00:00:00Z"),
+				mk("canceled-plan", db.StatusCanceled, db.TypePlan, "2026-06-16T00:00:00Z"),
 			},
 			want: []string{"live-note", "canceled-plan", "done-plan"},
 		},
 		{
 			name: "plan above task above note",
 			nodes: []*ForestNode{
-				mk("note", db.StatusOpen, db.TypeNote, 0, "2026-06-15T00:00:00Z"),
-				mk("task", db.StatusOpen, db.TypeTask, 0, "2026-06-15T00:00:00Z"),
-				mk("plan", db.StatusOpen, db.TypePlan, 0, "2026-06-15T00:00:00Z"),
+				mk("note", db.StatusOpen, db.TypeNote, "2026-06-15T00:00:00Z"),
+				mk("task", db.StatusOpen, db.TypeTask, "2026-06-15T00:00:00Z"),
+				mk("plan", db.StatusOpen, db.TypePlan, "2026-06-15T00:00:00Z"),
 			},
 			want: []string{"plan", "task", "note"},
 		},
 		{
-			name: "priority descending",
-			nodes: []*ForestNode{
-				mk("low", db.StatusOpen, db.TypeNote, -1, "2026-06-16T00:00:00Z"),
-				mk("high", db.StatusOpen, db.TypeNote, 1, "2026-06-15T00:00:00Z"),
-				mk("normal", db.StatusOpen, db.TypeNote, 0, "2026-06-15T00:00:00Z"),
-			},
-			want: []string{"high", "normal", "low"},
-		},
-		{
 			name: "recency descending",
 			nodes: []*ForestNode{
-				mk("older", db.StatusOpen, db.TypeNote, 0, "2026-06-15T00:00:00Z"),
-				mk("newer", db.StatusOpen, db.TypeNote, 0, "2026-06-16T00:00:00Z"),
+				mk("older", db.StatusOpen, db.TypeNote, "2026-06-15T00:00:00Z"),
+				mk("newer", db.StatusOpen, db.TypeNote, "2026-06-16T00:00:00Z"),
 			},
 			want: []string{"newer", "older"},
 		},
 		{
 			name: "id ascending",
 			nodes: []*ForestNode{
-				mk("02bbb", db.StatusOpen, db.TypeNote, 0, "2026-06-15T00:00:00Z"),
-				mk("01aaa", db.StatusOpen, db.TypeNote, 0, "2026-06-15T00:00:00Z"),
+				mk("02bbb", db.StatusOpen, db.TypeNote, "2026-06-15T00:00:00Z"),
+				mk("01aaa", db.StatusOpen, db.TypeNote, "2026-06-15T00:00:00Z"),
 			},
 			want: []string{"01aaa", "02bbb"},
 		},
@@ -225,9 +216,9 @@ func TestSortForestNodesKeys(t *testing.T) {
 }
 
 func TestSortForestNodesPlacesPrerequisites(t *testing.T) {
-	mk := func(id string, status db.Status, priority int) *ForestNode {
+	mk := func(id string, status db.Status) *ForestNode {
 		return &ForestNode{Thing: db.Thing{
-			ID: id, Status: status, Type: db.TypeNote, Priority: priority, UpdatedAt: "2026-06-15T00:00:00Z",
+			ID: id, Status: status, Type: db.TypeNote, UpdatedAt: "2026-06-15T00:00:00Z",
 		}}
 	}
 	attachBlocks := func(source *ForestNode, targetIDs ...string) {
@@ -257,9 +248,9 @@ func TestSortForestNodesPlacesPrerequisites(t *testing.T) {
 		{
 			name: "transitive chain reads prerequisite first",
 			nodes: func() []*ForestNode {
-				target := mk("a-target", db.StatusOpen, 0)
-				middle := mk("b-middle", db.StatusOpen, 0)
-				first := mk("c-first", db.StatusOpen, 0)
+				target := mk("a-target", db.StatusOpen)
+				middle := mk("b-middle", db.StatusOpen)
+				first := mk("c-first", db.StatusOpen)
 				attachBlocks(first, middle.Thing.ID)
 				attachBlocks(middle, target.Thing.ID)
 				return []*ForestNode{target, middle, first}
@@ -269,9 +260,9 @@ func TestSortForestNodesPlacesPrerequisites(t *testing.T) {
 		{
 			name: "multiple prerequisites retain base order",
 			nodes: func() []*ForestNode {
-				target := mk("a-target", db.StatusOpen, 0)
-				first := mk("b-first", db.StatusOpen, 0)
-				second := mk("c-second", db.StatusOpen, 0)
+				target := mk("a-target", db.StatusOpen)
+				first := mk("b-first", db.StatusOpen)
+				second := mk("c-second", db.StatusOpen)
 				attachBlocks(first, target.Thing.ID)
 				attachBlocks(second, target.Thing.ID)
 				return []*ForestNode{target, first, second}
@@ -281,10 +272,10 @@ func TestSortForestNodesPlacesPrerequisites(t *testing.T) {
 		{
 			name: "shared prerequisite appears before highest-ranked dependent",
 			nodes: func() []*ForestNode {
-				high := mk("a-high", db.StatusOpen, 0)
-				independent := mk("b-independent", db.StatusOpen, 0)
-				low := mk("c-low", db.StatusOpen, 0)
-				shared := mk("d-shared", db.StatusOpen, 0)
+				high := mk("a-high", db.StatusOpen)
+				independent := mk("b-independent", db.StatusOpen)
+				low := mk("c-low", db.StatusOpen)
+				shared := mk("d-shared", db.StatusOpen)
 				attachBlocks(shared, high.Thing.ID, low.Thing.ID)
 				return []*ForestNode{high, independent, low, shared}
 			},
@@ -293,10 +284,10 @@ func TestSortForestNodesPlacesPrerequisites(t *testing.T) {
 		{
 			name: "higher dependent chain stays ahead of lower shared dependent",
 			nodes: func() []*ForestNode {
-				high := mk("a-high", db.StatusOpen, 0)
-				low := mk("b-low", db.StatusOpen, 0)
-				last := mk("c-last", db.StatusOpen, 0)
-				shared := mk("d-shared", db.StatusOpen, 0)
+				high := mk("a-high", db.StatusOpen)
+				low := mk("b-low", db.StatusOpen)
+				last := mk("c-last", db.StatusOpen)
+				shared := mk("d-shared", db.StatusOpen)
 				attachBlocks(shared, high.Thing.ID, low.Thing.ID)
 				attachBlocks(high, last.Thing.ID)
 				return []*ForestNode{high, low, last, shared}
@@ -306,10 +297,10 @@ func TestSortForestNodesPlacesPrerequisites(t *testing.T) {
 		{
 			name: "lower shared dependent still follows its prerequisite",
 			nodes: func() []*ForestNode {
-				last := mk("a-last", db.StatusOpen, 0)
-				high := mk("b-high", db.StatusOpen, 0)
-				low := mk("c-low", db.StatusOpen, 0)
-				shared := mk("d-shared", db.StatusOpen, 0)
+				last := mk("a-last", db.StatusOpen)
+				high := mk("b-high", db.StatusOpen)
+				low := mk("c-low", db.StatusOpen)
+				shared := mk("d-shared", db.StatusOpen)
 				attachBlocks(shared, high.Thing.ID, low.Thing.ID)
 				attachBlocks(low, last.Thing.ID)
 				return []*ForestNode{last, high, low, shared}
@@ -319,12 +310,12 @@ func TestSortForestNodesPlacesPrerequisites(t *testing.T) {
 		{
 			name: "fan-in prerequisites retain base order across a shared chain",
 			nodes: func() []*ForestNode {
-				first := mk("a-first", db.StatusOpen, 0)
-				independent := mk("b-independent", db.StatusOpen, 0)
-				shared := mk("c-shared", db.StatusOpen, 0)
-				middle := mk("d-middle", db.StatusOpen, 0)
-				target := mk("e-target", db.StatusOpen, 0)
-				low := mk("f-low", db.StatusOpen, 0)
+				first := mk("a-first", db.StatusOpen)
+				independent := mk("b-independent", db.StatusOpen)
+				shared := mk("c-shared", db.StatusOpen)
+				middle := mk("d-middle", db.StatusOpen)
+				target := mk("e-target", db.StatusOpen)
+				low := mk("f-low", db.StatusOpen)
 				attachBlocks(first, target.Thing.ID)
 				attachBlocks(shared, middle.Thing.ID, low.Thing.ID)
 				attachBlocks(middle, target.Thing.ID)
@@ -335,19 +326,28 @@ func TestSortForestNodesPlacesPrerequisites(t *testing.T) {
 		{
 			name: "completed prerequisite stays in terminal base order",
 			nodes: func() []*ForestNode {
-				target := mk("a-target", db.StatusOpen, 0)
-				completed := mk("z-completed", db.StatusDone, 0)
+				target := mk("a-target", db.StatusOpen)
+				completed := mk("z-completed", db.StatusDone)
 				attachBlocks(completed, target.Thing.ID)
 				return []*ForestNode{completed, target}
 			},
 			want: []string{"a-target", "z-completed"},
 		},
 		{
-			name: "prerequisite crosses priority bands without pulling independent work into the thread",
+			// The prerequisite outranks its dependent in the base order, so
+			// threading has to pull it down beside the target while leaving the
+			// independent sibling where the base order put it. The recency values
+			// are what make the base order (prerequisite, independent, target)
+			// differ from want — leave them tied and the id tiebreak alone yields
+			// want, so the case would pass with the threading pass disabled.
+			name: "prerequisite threads down to its dependent without pulling independent work along",
 			nodes: func() []*ForestNode {
-				prerequisite := mk("prerequisite", db.StatusOpen, 1)
-				independent := mk("independent", db.StatusOpen, 0)
-				target := mk("target", db.StatusOpen, -1)
+				prerequisite := mk("prerequisite", db.StatusOpen)
+				prerequisite.Thing.UpdatedAt = "2026-06-17T00:00:00Z"
+				independent := mk("independent", db.StatusOpen)
+				independent.Thing.UpdatedAt = "2026-06-16T00:00:00Z"
+				target := mk("target", db.StatusOpen)
+				target.Thing.UpdatedAt = "2026-06-15T00:00:00Z"
 				attachBlocks(prerequisite, target.Thing.ID)
 				return []*ForestNode{independent, prerequisite, target}
 			},
@@ -356,10 +356,10 @@ func TestSortForestNodesPlacesPrerequisites(t *testing.T) {
 		{
 			name: "malformed cycle keeps every member in base order",
 			nodes: func() []*ForestNode {
-				first := mk("a-first", db.StatusOpen, 0)
-				second := mk("b-second", db.StatusOpen, 0)
-				independent := mk("c-independent", db.StatusOpen, 0)
-				outsidePrerequisite := mk("d-outside-prerequisite", db.StatusOpen, 0)
+				first := mk("a-first", db.StatusOpen)
+				second := mk("b-second", db.StatusOpen)
+				independent := mk("c-independent", db.StatusOpen)
+				outsidePrerequisite := mk("d-outside-prerequisite", db.StatusOpen)
 				attachBlocks(first, second.Thing.ID)
 				attachBlocks(second, first.Thing.ID)
 				attachBlocks(outsidePrerequisite, first.Thing.ID)
@@ -370,8 +370,8 @@ func TestSortForestNodesPlacesPrerequisites(t *testing.T) {
 		{
 			name: "malformed self-cycle keeps base order",
 			nodes: func() []*ForestNode {
-				first := mk("a-first", db.StatusOpen, 0)
-				independent := mk("b-independent", db.StatusOpen, 0)
+				first := mk("a-first", db.StatusOpen)
+				independent := mk("b-independent", db.StatusOpen)
 				attachBlocks(first, first.Thing.ID)
 				return []*ForestNode{independent, first}
 			},
@@ -380,8 +380,8 @@ func TestSortForestNodesPlacesPrerequisites(t *testing.T) {
 		{
 			name: "cross-subtree edge does not reorder siblings",
 			nodes: func() []*ForestNode {
-				first := mk("a-first", db.StatusOpen, 0)
-				second := mk("b-second", db.StatusOpen, 0)
+				first := mk("a-first", db.StatusOpen)
+				second := mk("b-second", db.StatusOpen)
 				attachBlocks(second, "outside-this-sibling-list")
 				return []*ForestNode{second, first}
 			},
@@ -575,12 +575,11 @@ func withoutEdgeProvenance(refs []db.EdgeRef) []db.EdgeRef {
 
 func TestForestSortsBaseOrderAtEveryLevel(t *testing.T) {
 	conn := testConn(t)
-	hi, lo := 1, -1
 
 	root := mkThing(t, conn, db.CreateParams{Title: "root", Type: db.TypePlan})
 	terminal := mkThing(t, conn, db.CreateParams{Title: "terminal-plan", Type: db.TypePlan})
 	newer := mkThing(t, conn, db.CreateParams{Title: "newer-note", Type: db.TypeNote})
-	nested := mkThing(t, conn, db.CreateParams{Title: "nested-plan", Type: db.TypePlan, Priority: &lo})
+	nested := mkThing(t, conn, db.CreateParams{Title: "nested-plan", Type: db.TypePlan})
 	older := mkThing(t, conn, db.CreateParams{Title: "older-note", Type: db.TypeNote})
 	for _, child := range []db.Thing{terminal, newer, nested, older} {
 		childOf(t, conn, child.ID, root.ID)
@@ -588,7 +587,7 @@ func TestForestSortsBaseOrderAtEveryLevel(t *testing.T) {
 
 	nestedTerminal := mkThing(t, conn, db.CreateParams{Title: "nested-terminal", Type: db.TypePlan})
 	nestedOlder := mkThing(t, conn, db.CreateParams{Title: "nested-older", Type: db.TypeNote})
-	nestedHigh := mkThing(t, conn, db.CreateParams{Title: "nested-high", Type: db.TypeNote, Priority: &hi})
+	nestedHigh := mkThing(t, conn, db.CreateParams{Title: "nested-high", Type: db.TypeNote})
 	nestedNewer := mkThing(t, conn, db.CreateParams{Title: "nested-newer", Type: db.TypeNote})
 	for _, child := range []db.Thing{nestedTerminal, nestedOlder, nestedHigh, nestedNewer} {
 		childOf(t, conn, child.ID, nested.ID)
@@ -620,7 +619,7 @@ func TestForestSortsBaseOrderAtEveryLevel(t *testing.T) {
 	)
 	require.Len(t, node.Children, 4)
 	assert.Equal(t,
-		[]string{"nested-high", "nested-newer", "nested-older", "nested-terminal"},
+		[]string{"nested-newer", "nested-older", "nested-high", "nested-terminal"},
 		childTitles(node.Children[0]),
 	)
 }
@@ -706,20 +705,16 @@ func TestSubtreeRecencyIgnoresDeletedComments(t *testing.T) {
 
 func TestForestOrdersRootsAndPlacesHydratedPrerequisite(t *testing.T) {
 	conn := testConn(t)
-	low := -1
-
 	recent := mkThing(t, conn, db.CreateParams{Title: "recent plan", Type: db.TypePlan})
 	target := mkThing(t, conn, db.CreateParams{Title: "target plan", Type: db.TypePlan})
-	lowPriority := mkThing(t, conn, db.CreateParams{
-		Title: "low-priority plan", Type: db.TypePlan, Priority: &low,
-	})
+	older := mkThing(t, conn, db.CreateParams{Title: "older plan", Type: db.TypePlan})
 	prerequisite := mkThing(t, conn, db.CreateParams{Title: "prerequisite note", Type: db.TypeNote})
 	terminal := mkThing(t, conn, db.CreateParams{Title: "terminal plan", Type: db.TypePlan})
 	blocks(t, conn, prerequisite.ID, target.ID)
 	require.NoError(t, db.Exec(conn, "UPDATE things SET status = ? WHERE id = ?", db.StatusDone, terminal.ID))
 	setUpdatedAt(t, conn, recent.ID, 500)
 	setUpdatedAt(t, conn, target.ID, 400)
-	setUpdatedAt(t, conn, lowPriority.ID, 600)
+	setUpdatedAt(t, conn, older.ID, 600)
 	setUpdatedAt(t, conn, prerequisite.ID, 700)
 	setUpdatedAt(t, conn, terminal.ID, 800)
 
@@ -731,14 +726,14 @@ func TestForestOrdersRootsAndPlacesHydratedPrerequisite(t *testing.T) {
 		rootTitles[i] = root.Thing.Title
 	}
 	assert.Equal(t, []string{
+		"older plan",
 		"recent plan",
 		"prerequisite note",
 		"target plan",
-		"low-priority plan",
 		"terminal plan",
 	}, rootTitles)
-	require.NotNil(t, forest[1].Thing.Edges)
-	outgoingBlocks := forest[1].Thing.Edges.Outgoing[string(db.EdgeTypeBlocks)]
+	require.NotNil(t, forest[2].Thing.Edges)
+	outgoingBlocks := forest[2].Thing.Edges.Outgoing[string(db.EdgeTypeBlocks)]
 	require.Len(t, outgoingBlocks, 1)
 	assert.Equal(t, target.ID, outgoingBlocks[0].ID)
 }

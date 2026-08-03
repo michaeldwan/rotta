@@ -91,7 +91,6 @@ func TestApplyUpdateNullSemantics(t *testing.T) {
 	}{
 		{field: "title", raw: `{"title":null}`},
 		{field: "status", raw: `{"status":null}`},
-		{field: "priority", raw: `{"priority":null}`},
 		{field: "message", raw: `{"message":null}`},
 		{field: "properties", raw: `{"properties":null}`},
 	} {
@@ -141,10 +140,10 @@ func TestApplyUpdateReservedPropertyLegacyCleanup(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	priorityRaw := json.RawMessage(`{"id":"` + thing.ID + `","priority":1}`)
-	var priorityUpdate applyUpdateOp
-	require.NoError(t, strictDecode(priorityRaw, &priorityUpdate))
-	_, err = a.applyUpdate(priorityUpdate, priorityRaw)
+	subtypeRaw := json.RawMessage(`{"id":"` + thing.ID + `","subtype":"issue"}`)
+	var subtypeUpdate applyUpdateOp
+	require.NoError(t, strictDecode(subtypeRaw, &subtypeUpdate))
+	_, err = a.applyUpdate(subtypeUpdate, subtypeRaw)
 	require.NoError(t, err, "unrelated edits must not revalidate stored reserved properties")
 
 	deleteRaw := json.RawMessage(`{"id":"` + thing.ID + `","properties":{"title":null}}`)

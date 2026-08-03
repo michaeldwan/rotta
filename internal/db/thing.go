@@ -46,7 +46,6 @@ type Thing struct {
 	// attachFrontierBulk/frontierForThing (internal/db/frontier.go).
 	Stale          bool   `json:"stale,omitempty"`
 	Subtype        string `json:"subtype,omitempty"`
-	Priority       int    `json:"priority"`
 	CreatedAt      string `json:"created_at"`
 	UpdatedAt      string `json:"updated_at"`
 	CreatedBy      string `json:"created_by,omitempty"`
@@ -103,11 +102,6 @@ type CreateParams struct {
 	// Goals author in payload order (or by explicit position; see
 	// orderGoalDeclarations) at contiguous positions 1..N.
 	Goals []GoalDeclaration `json:"goals,omitempty"`
-	// Priority is a bounded signed integer {-1,0,1}: 1 = more important, 0 =
-	// normal, -1 = less. nil leaves the column at its DEFAULT 0; a supplied value
-	// is validated to the bound schema-first (constrainPriority in
-	// internal/db/schema_extend.go).
-	Priority *int `json:"priority,omitempty"`
 	// Scopes is the caller-supplied typed-scope write path onto the things.scopes
 	// column. Bare values are classified by the shared classifier;
 	// already-typed kind:value ids are kept.
@@ -160,11 +154,7 @@ type UpdateParams struct {
 	// Comments, when non-nil, is a remove-only merge payload reconciled against
 	// the thing's live comments (ReconcileComments). A nil slice leaves comments
 	// untouched; an empty array is a no-op.
-	Comments *[]CommentDeclaration `json:"comments,omitempty"`
-	// Priority is a pointer so callers can distinguish "leave unchanged" (nil)
-	// from "set" — a supplied value is validated to {-1,0,1} schema-first
-	// (constrainPriority in internal/db/schema_extend.go).
-	Priority   *int                       `json:"priority,omitempty"`
+	Comments   *[]CommentDeclaration      `json:"comments,omitempty"`
 	Tags       *[]string                  `json:"tags,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
 	// Message, when supplied alongside a Status field, is routed to a comment
@@ -207,7 +197,6 @@ type ListParams struct {
 	// Unparented, not an "only fresh" selector.
 	Stale      bool                `json:"stale,omitempty"`
 	Subtype    []string            `json:"subtype,omitempty"`
-	Priority   *PriorityFilter     `json:"-"`
 	Properties map[string][]string `json:"properties,omitempty"`
 	Tags       []string            `json:"tags,omitempty"`
 	// Frontier post-filters on the derived frontier value, applied after
@@ -228,35 +217,6 @@ type ListParams struct {
 	Search string `json:"-"`
 }
 
-// PriorityFilter restricts a list to rows whose priority column matches. It is
-// either a membership set (Values, e.g. [1,-1] — match any listed value) or an
-// inclusive range (Min/Max, either bound optional). The two forms are mutually
-// exclusive; the CLI parser picks one based on the JSON shape (array vs object).
-type PriorityFilter struct {
-	Values []int
-	Min    *int
-	Max    *int
-}
-
-// predicate renders the SQL WHERE fragment (relative to column alias `col`) and
-// its args. Returns an empty string when the filter constrains nothing.
-func (f *PriorityFilter) predicate(col string) (string, []any) {
-	if len(f.Values) > 0 {
-		return inClause(col, f.Values)
-	}
-	var preds []string
-	var args []any
-	if f.Min != nil {
-		preds = append(preds, col+" >= ?")
-		args = append(args, *f.Min)
-	}
-	if f.Max != nil {
-		preds = append(preds, col+" <= ?")
-		args = append(args, *f.Max)
-	}
-	return strings.Join(preds, " AND "), args
-}
-
 // inClause renders `<col> IN (?, ?, …)` and the bound args for vals, using
 // positional placeholders (never interpolating values). Returns "", nil for an
 // empty slice so callers omit the clause.
@@ -272,11 +232,11 @@ func inClause[T any](col string, vals []T) (string, []any) {
 	return col + " IN (" + ph[:len(ph)-2] + ")", args
 }
 
-const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, priority, created_by, created_session, updated_session, scopes, tags"
+const thingColumns = "id, title, body, status, type, subtype, created_at, updated_at, updated_by, created_by, created_session, updated_session, scopes, tags"
 
 // thingColumnsT is thingColumns with `t.` alias prefixes for queries that JOIN
 // things as `t`. Keep in lockstep with thingColumns and scanThing.
-const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.priority, t.created_by, t.created_session, t.updated_session, t.scopes, t.tags"
+const thingColumnsT = "t.id, t.title, t.body, t.status, t.type, t.subtype, t.created_at, t.updated_at, t.updated_by, t.created_by, t.created_session, t.updated_session, t.scopes, t.tags"
 
 // ColumnKeys returns the names of the things columns, derived from thingColumns
 // so it can't drift. A properties-bag key matching one of these would silently
@@ -296,13 +256,12 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 		Status:         Status(stmt.ColumnText(3)),
 		Type:           Type(stmt.ColumnText(4)),
 		Subtype:        subtype,
-		Priority:       int(stmt.ColumnInt64(9)),
 		CreatedAt:      FormatMS(stmt.ColumnInt64(6)),
 		UpdatedAt:      FormatMS(stmt.ColumnInt64(7)),
 		UpdatedBy:      stmt.ColumnText(8),
-		CreatedBy:      stmt.ColumnText(10),
-		CreatedSession: stmt.ColumnText(11),
-		UpdatedSession: stmt.ColumnText(12),
+		CreatedBy:      stmt.ColumnText(9),
+		CreatedSession: stmt.ColumnText(10),
+		UpdatedSession: stmt.ColumnText(11),
 	}
 	t.CreatedIdentity = FormatIdentity(t.CreatedBy, t.CreatedSession)
 	t.UpdatedIdentity = FormatIdentity(t.UpdatedBy, t.UpdatedSession)
@@ -314,12 +273,12 @@ func scanThing(stmt *sqlite.Stmt) Thing {
 	// degrading to nil would drop the thing out of every scope filter, so fail
 	// loudly instead — scanThing has no error return, and a corrupt column is
 	// not recoverable here.
-	if raw := stmt.ColumnText(13); raw != "" {
+	if raw := stmt.ColumnText(12); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &t.Scopes); err != nil {
 			panic(fmt.Sprintf("scanThing: malformed things.scopes for %s: %v", t.ID, err))
 		}
 	}
-	if raw := stmt.ColumnText(14); raw != "" {
+	if raw := stmt.ColumnText(13); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &t.Tags); err != nil {
 			panic(fmt.Sprintf("scanThing: malformed things.tags for %s: %v", t.ID, err))
 		}
@@ -360,7 +319,7 @@ func CreateThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 }
 
 // createThing is the shared insert worker. Schema validation owns required
-// fields, priority range, reserved-property keys, and the terminal-message
+// fields, reserved-property keys, and the terminal-message
 // gate. Storage keeps the checks that need runtime state or Go-only values:
 // the title control-character scan, subtype validation, and the
 // prose-resolved-by-storage-time invariant.
@@ -440,13 +399,6 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	thing.UpdatedIdentity = thing.CreatedIdentity
 
 	thing.Subtype = p.Subtype
-	// priority stores the column DEFAULT (0) when unspecified; reflect that on the
-	// returned thing so it matches what a subsequent read scans back.
-	priority := 0
-	if p.Priority != nil {
-		priority = *p.Priority
-	}
-	thing.Priority = priority
 	thing.Scopes = scopes
 	thing.Tags = tags
 	var subtypeArg any
@@ -455,8 +407,8 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 	err = WithTx(conn, func() error {
 		if err := Exec(conn,
-			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, priority, created_by, created_session, updated_session, scopes, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, priority, actor, session, session, string(scopesJSON), string(tagsJSON),
+			"INSERT INTO things (id, title, body, status, type, subtype, created_at, updated_at, updated_by, created_by, created_session, updated_session, scopes, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			thing.ID, thing.Title, thing.Body, thing.Status, thing.Type, subtypeArg, nowMs, nowMs, actor, actor, session, session, string(scopesJSON), string(tagsJSON),
 		); err != nil {
 			return err
 		}
@@ -678,13 +630,6 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		q.WriteString(" AND ")
 		q.WriteString(noLiveParentSQL("things_live"))
 	}
-	if p.Priority != nil {
-		if pred, prArgs := p.Priority.predicate("things_live.priority"); pred != "" {
-			q.WriteString(" AND ")
-			q.WriteString(pred)
-			args = append(args, prArgs...)
-		}
-	}
 	for _, tag := range p.Tags {
 		q.WriteString(" AND EXISTS (SELECT 1 FROM json_each(things_live.tags) WHERE value = ?)")
 		args = append(args, tag)
@@ -820,11 +765,11 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, ClosureOutcome, error) {
 	thingID := before.ID
 	var outcome ClosureOutcome
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Priority == nil && p.Tags == nil && p.Properties == nil && p.Goals == nil && p.Comments == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Tags == nil && p.Properties == nil && p.Goals == nil && p.Comments == nil {
 		return Thing{}, outcome, &EmptyUpdateError{}
 	}
 
-	// Schema validation owns enum membership, title non-emptiness, priority range,
+	// Schema validation owns enum membership, title non-emptiness,
 	// reserved-property keys, and the terminal-message gate. Storage keeps
 	// checks that need runtime state or Go-only values — plus type membership,
 	// for the reason createThing's doc comment gives: the column is NOT NULL
@@ -1000,10 +945,6 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		} else {
 			args = append(args, *p.Subtype)
 		}
-	}
-	if p.Priority != nil {
-		sets = append(sets, "priority = ?")
-		args = append(args, *p.Priority)
 	}
 	if p.Tags != nil {
 		tags, err := NormalizeTags(*p.Tags)

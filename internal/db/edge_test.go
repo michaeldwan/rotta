@@ -122,26 +122,28 @@ func TestCycleAllowedRelatesTo(t *testing.T) {
 }
 
 func TestGetChildrenOrdering(t *testing.T) {
-	// The database loader orders by priority desc, then created_at asc, then id
-	// asc. view.Forest applies the canonical display order after loading.
+	// The database loader orders by created_at ascending, then id. view.Forest
+	// applies the canonical display order after loading.
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "p")
-	c1 := mkThingWithPriority(t, conn, "c1", 0)
-	c2 := mkThingWithPriority(t, conn, "c2", 1)
-	c3 := mkThingWithPriority(t, conn, "c3", 0)
+	c1 := mkThing(t, conn, "c1")
+	c2 := mkThing(t, conn, "c2")
+	c3 := mkThing(t, conn, "c3")
 
 	for _, c := range []string{c1.ID, c2.ID, c3.ID} {
 		_, err := CreateEdge(conn, c, parent.ID, CreateEdgeParams{Type: "child_of"})
 		require.NoError(t, err, "link")
 	}
 
+	require.NoError(t, Exec(conn,
+		"UPDATE things SET created_at = CASE id WHEN ? THEN 300 WHEN ? THEN 100 WHEN ? THEN 200 END WHERE id IN (?, ?, ?)",
+		c1.ID, c2.ID, c3.ID, c1.ID, c2.ID, c3.ID,
+	))
+
 	got, err := GetChildren(conn, parent.ID)
 	require.NoError(t, err)
 	require.Len(t, got, 3)
-	// c2 (priority 1) first; then c1, c3 share priority 0 and the same creation
-	// millisecond, so the id tiebreak orders them.
-	rest := orderedIDs(c1, c3)
-	want := []string{c2.ID, rest[0], rest[1]}
+	want := []string{c2.ID, c3.ID, c1.ID}
 	for i, w := range want {
 		assert.Equalf(t, w, got[i].ID, "child[%d]", i)
 	}

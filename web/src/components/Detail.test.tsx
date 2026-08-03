@@ -33,7 +33,6 @@ function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
     body: "",
     status: "open",
     type: "plan",
-    priority: 0,
     created_at: "2026-07-01T00:00:00.000Z",
     updated_at: "2026-07-01T00:00:00.000Z",
     ...over,
@@ -133,6 +132,8 @@ describe("Detail", () => {
     const result = renderDetail();
     await result.findByText("Land the redesigned dashboard");
     const rail = result.getByLabelText("properties, edges and related");
+    expect(rail.textContent).toContain("tags");
+    expect(rail.textContent).toContain("dashboard");
     expect(rail.textContent).not.toContain("The rail lands with the document.");
     expect(rail.textContent).not.toContain("thread");
   });
@@ -263,10 +264,9 @@ describe("Detail", () => {
       expect(button.className, name).toContain("not-wired");
     }
 
-    // The stepper, the tag add and the composer aren't buttons at all — nothing
-    // there is clickable yet — so they carry the hatch and an accessible name.
+    // The tag add and composer aren't buttons at all — nothing there is clickable
+    // yet — so they carry the hatch and an accessible name.
     for (const label of [
-      "priority 0 — the stepper isn't wired up yet",
       "adding a tag isn't wired up yet",
       "the comment composer isn't wired up yet",
     ]) {

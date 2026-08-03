@@ -186,9 +186,6 @@ Other rules:
     --message, but each of its `new`/`update` ops carries `message` inline in its
     own payload — that is how a terminal-status op inside apply supplies the
     message its close requires.
-  - priority: signed-int -1/0/1 (1 = most important, default 0), top-level on
-    new/update; higher sorts first, INVERTING the P0/P1 convention (there,
-    lower means more urgent).
   - `done` fails while a child_of descendant is open; canceling and `things
     delete` cascade by default over the exclusively-owned subtree.
 

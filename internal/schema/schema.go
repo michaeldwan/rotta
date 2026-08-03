@@ -11,8 +11,8 @@
 // layer: dynamic enums sourced from the db package's exported accessors (so a
 // new status or edge type flows into the schemas without a second edit), the
 // prose oneOf (string | {"@file":...}), the create-path terminal-message gate,
-// and the property-level bounds (title, priority, the properties-bag reserved
-// keys) reflection alone can't express. comment/list stay hand-authored
+// and the property-level bounds (title and the properties-bag reserved keys)
+// reflection alone can't express. comment/list stay hand-authored
 // below, unchanged.
 //
 // Rules a static schema cannot express are documented inline and left to the
@@ -282,8 +282,7 @@ func effectsField() map[string]any {
 
 // thingProperties is the base property set of a thing as a read command emits
 // it, reflected from db.Thing itself via invopop (enums sourced from the db
-// accessors through Status/EdgeType/Frontier's JSONSchema() methods,
-// priority's {-1,0,1} bound from Thing.JSONSchemaExtend). No
+// accessors through Status/EdgeType/Frontier's JSONSchema() methods). No
 // "effects": a read reconstructs no mutation, so it can emit no secondary-effect
 // list — that field belongs only to thingResultProperties below. Query commands
 // project a subset via --fields, so output schemas mark nothing required and

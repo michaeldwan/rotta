@@ -8,7 +8,7 @@ env CLAUDECODE=
 #   ├── b (created second)
 #   └── c (created third)
 #         └── c1 (created under c)
-# Equal status, type, and priority: newer updated_at sorts first — c, b, a.
+# Equal status and type: newer updated_at sorts first — c, b, a.
 
 things-id PLAN new --body '{"title":"plan"}'
 things-id A new --body '{"title":"a"}'
@@ -48,11 +48,6 @@ stderr 'unknown field: children'
 things tree $PLAN --fields all
 stdout '"title":"c1"'
 stdout '"children":'
-
-# Reorder: drop a's priority to -1 so it stays after the priority-0 siblings.
-things update $A --body '{"priority":-1}'
-things tree $PLAN
-stdout '"title":"c".*"title":"c1".*"title":"b".*"title":"a"'
 
 # Depth=0 (default, unlimited) → shows everything including grandchildren.
 things tree --depth 0 $PLAN

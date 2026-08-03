@@ -308,6 +308,34 @@ func TestMigration050RenamesStampNoteToDescription(t *testing.T) {
 		"the stamp's free text carries across the rename")
 }
 
+// TestMigration051DropsPriorityFromPopulatedStore pins that the column drop
+// survives a store that has rows in it: the table loses the column and the rows
+// still read back through the re-indexed scan.
+func TestMigration051DropsPriorityFromPopulatedStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+
+	database := openAtSchema(t, path, 50)
+	conn, err := database.Conn(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, Exec(conn,
+		`INSERT INTO things (id, title, type, priority, created_at, updated_at)
+		 VALUES ('important', 'important', 'note', 1, 1000, 1000)`))
+	database.Put(conn)
+	require.NoError(t, database.Close())
+
+	database, err = Open(path)
+	require.NoError(t, err, "migrate the populated schema 50 database through 051")
+	defer database.Close()
+	conn, err = database.Conn(t.Context())
+	require.NoError(t, err)
+	defer database.Put(conn)
+
+	assert.NotContains(t, ColumnNames(mustTableColumns(t, conn, "things")), "priority")
+	thing, err := GetThing(conn, "important")
+	require.NoError(t, err)
+	assert.Equal(t, "important", thing.Title)
+}
+
 func TestExplicitMigrationsRejectNewerDB(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 

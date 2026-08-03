@@ -6,13 +6,12 @@ stdout '"status":"open"'
 stdout '"body":""'
 stdout '"id":'
 
-# The bare default is the working view: status/priority present, body absent.
+# The bare default is the working view: status and type present, body absent.
 # frontier rides along too — new derives it onto the confirmation row
 # (a fresh thing has no edges, so it mirrors the status).
 things new --body '{"title":"working view"}'
 stdout '"status":"open"'
 stdout '"frontier":"open"'
-stdout '"priority":0'
 ! stdout '"body"'
 
 # Create a thing with title and body; --fields all surfaces the stored body.
@@ -60,20 +59,18 @@ stdout 'missing.md'
 # --- --fields overrides the default working-view confirmation row ---
 
 # explicit list: only id + title, nothing else.
-things new --fields id,title --body '{"title":"projected","body":"hidden","priority":1}'
+things new --fields id,title --body '{"title":"projected","body":"hidden"}'
 stdout '"id":"'
 stdout '"title":"projected"'
 ! stdout '"status"'
 ! stdout '"body"'
 ! stdout '"type"'
-! stdout '"priority"'
 
 # named set slim → id,title,status only.
 things new --fields slim --body '{"title":"slim one"}'
 stdout '"title":"slim one"'
 stdout '"status":"open"'
 ! stdout '"body"'
-! stdout '"priority"'
 
 # compact is retired: it is no longer a named set and fails as an unknown field.
 ! things new --fields compact --body '{"title":"compact one"}'

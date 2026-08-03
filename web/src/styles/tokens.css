@@ -120,9 +120,6 @@
   --status-ready: var(--state-ready);
   --status-blocked: var(--fg-dim);
   --status-reviewable: var(--state-attention);
-  --priority-pos: var(--state-attention);
-  --priority-zero: var(--fg);
-  --priority-neg: var(--fg-dim);
   --warn: var(--state-attention);
   --danger: var(--state-snag);
 }
