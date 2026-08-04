@@ -2,7 +2,13 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount }
 import { select } from "d3-selection";
 import { zoom as d3zoom, zoomIdentity } from "d3-zoom";
 import type { Forest } from "../types.gen";
-import { buildGraph, type ChipShape, type GraphModel, type GraphNode } from "../graph/model";
+import {
+  buildGraph,
+  type ChipShape,
+  type CollapsedMembers,
+  type GraphModel,
+  type GraphNode,
+} from "../graph/model";
 import { edgePath, type Lane } from "../graph/layout";
 import { Overlay } from "./Overlay";
 import styles from "./Graph.module.css";
@@ -17,12 +23,14 @@ import styles from "./Graph.module.css";
 // it derives no geometry of its own, because a hand-placed connector is how the
 // lines end up missing the nodes they join.
 //
-// One geometry at two scales. The lane is laid out once, at one node size, and
-// scaled to fit whatever it is drawn into: the pane fits it to the width it has,
-// and `⤢ expand` opens the same lane in an overlay fitted to the whole box, where
-// d3-zoom then takes over for scroll-to-zoom and drag-to-pan. It used to be two
-// densities with two node widths set in CSS, which meant a plan that overflowed the
-// pane could only be read by opening the overlay; now it shrinks instead.
+// One node size, two pictures. Both graphs lay out at the same node size and scale
+// to fit what they are drawn into — the pane fits the width it has, and `⤢ expand`
+// fits an overlay where d3-zoom then takes over for scroll-to-zoom and drag-to-pan.
+// What differs is what each one holds, not how big it is drawn: the pane collapses
+// finished members to a count and the overlay draws them all (GraphScope in
+// graph/model.ts). Scaling alone could not carry both — seventeen finished children
+// chained eleven ranks deep is 2460px of lane, which fits a 630px column only at a
+// fifth, where a 12.5px title renders at three pixels.
 //
 // Every sub-component reads through props rather than destructuring: a destructured
 // prop silently stops being reactive in Solid.
@@ -36,8 +44,12 @@ interface GraphProps {
 }
 
 export function Graph(props: GraphProps) {
-  const model = createMemo(() => buildGraph(props.forest, props.id));
   const [expanded, setExpanded] = createSignal(false);
+  const model = createMemo(() => buildGraph(props.forest, props.id, "pane"));
+  // The expanded graph is a different model, not the same one drawn bigger, and it
+  // is built only once the overlay is open — laying out every finished member costs
+  // a dagre run nobody asked for while the overlay is shut.
+  const expandedModel = createMemo(() => (expanded() ? buildGraph(props.forest, props.id, "expanded") : null));
 
   // panelEl is the expanded panel, read to find which overlay this graph sits in
   // (see the Esc handler below).
@@ -77,20 +89,22 @@ export function Graph(props: GraphProps) {
       {(m) => (
         <>
           <GraphBody model={m()} wide={false} onNavigate={props.onNavigate} onExpand={() => setExpanded(true)} />
-          <Show when={expanded()}>
-            <Overlay onClose={() => setExpanded(false)}>
-              <div class={styles.expandedPanel} ref={panelEl}>
-                <GraphBody
-                  model={m()}
-                  wide={true}
-                  onNavigate={(id) => {
-                    setExpanded(false);
-                    props.onNavigate(id);
-                  }}
-                  onClose={() => setExpanded(false)}
-                />
-              </div>
-            </Overlay>
+          <Show when={expandedModel()}>
+            {(full) => (
+              <Overlay onClose={() => setExpanded(false)}>
+                <div class={styles.expandedPanel} ref={panelEl}>
+                  <GraphBody
+                    model={full()}
+                    wide={true}
+                    onNavigate={(id) => {
+                      setExpanded(false);
+                      props.onNavigate(id);
+                    }}
+                    onClose={() => setExpanded(false)}
+                  />
+                </div>
+              </Overlay>
+            )}
           </Show>
         </>
       )}
@@ -171,7 +185,12 @@ function GraphBody(props: {
             ›
           </span>
         </Show>
-        <Box model={props.model} wide={props.wide} onNavigate={props.onNavigate} />
+        <Box
+          model={props.model}
+          wide={props.wide}
+          onNavigate={props.onNavigate}
+          onExpand={props.onExpand}
+        />
         <Show when={props.model.downstream.length > 0}>
           <span class={styles.chevron} aria-hidden="true">
             ›
@@ -196,7 +215,12 @@ function Flank(props: { nodes: GraphNode[]; onNavigate: (id: string) => void }) 
 
 // Box is the containment box: the label as an in-flow first child, then the laid-out
 // lane drawn as one SVG.
-function Box(props: { model: GraphModel; wide: boolean; onNavigate: (id: string) => void }) {
+function Box(props: {
+  model: GraphModel;
+  wide: boolean;
+  onNavigate: (id: string) => void;
+  onExpand?: () => void;
+}) {
   const box = () => props.model.box;
   const byID = createMemo(() => new Map(box().members.map((n) => [n.id, n])));
   return (
@@ -221,7 +245,50 @@ function Box(props: { model: GraphModel; wide: boolean; onNavigate: (id: string)
           onNavigate={props.onNavigate}
         />
       </Show>
+      <Show when={box().collapsed}>{(c) => <CollapsedRow counts={c()} onExpand={props.onExpand} />}</Show>
     </div>
+  );
+}
+
+// CollapsedRow stands where the pane's finished members would have been drawn. It
+// is a row inside the box rather than a node in the lane: they have no sequence
+// left worth placing — the order between two finished things is not something
+// anyone needs — so giving them ranks is what cost the width in the first place.
+//
+// It opens the expanded graph, where every one of them is drawn. That, the detail
+// rail's `children` block, and the parent chip are three separate ways back to
+// finished work, which is the point: a thing that closes should not become hard to
+// find.
+function CollapsedRow(props: { counts: CollapsedMembers; onExpand?: () => void }) {
+  // The two words are only both drawn when both counts are non-zero. `12 done` says
+  // more than `12 finished` and `12 done · 0 canceled` says less than either.
+  const words = () => {
+    const c = props.counts;
+    const parts: string[] = [];
+    if (c.done > 0) parts.push(`${c.done} done`);
+    if (c.canceled > 0) parts.push(`${c.canceled} canceled`);
+    return parts.join(" · ");
+  };
+  return (
+    // The fallback is unreached today: a box only carries a collapsed count when it
+    // was built at `pane`, and the only pane-scoped body is passed an onExpand. It
+    // draws the same row without the affordance rather than dropping the count.
+    <Show
+      when={props.onExpand}
+      fallback={<div class={styles.collapsedRow}>{words()}</div>}
+    >
+      <button
+        type="button"
+        class={styles.collapsedRow}
+        onClick={() => props.onExpand?.()}
+        title="open the expanded graph, which draws these"
+      >
+        <span class={styles.collapsedCount}>{words()}</span>
+        <span class={styles.collapsedHint} aria-hidden="true">
+          ⤢
+        </span>
+      </button>
+    </Show>
   );
 }
 

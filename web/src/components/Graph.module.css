@@ -247,6 +247,46 @@
   border-radius: var(--r-lg);
 }
 
+/* The finished members the pane didn't draw. A quiet row on the box's floor rather
+ * than a node in the lane: two finished things have no order left that anyone
+ * needs, and it was giving them ranks that made the lane wider than the pane. */
+.collapsedRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 7px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-chrome);
+  text-align: left;
+  background: none;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-lg);
+}
+
+button.collapsedRow {
+  cursor: pointer;
+}
+
+button.collapsedRow:hover,
+button.collapsedRow:focus-visible {
+  color: var(--fg-muted);
+  border-color: var(--border-strong);
+}
+
+.collapsedCount {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.collapsedHint {
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+
 /* --- the canvas --- */
 
 /* The frame the lane is fitted into. The SVG inside is drawn at the lane's own size

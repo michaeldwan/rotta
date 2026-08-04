@@ -416,3 +416,94 @@ describe("buildGraph", () => {
     expect(graph.box.members.find((n) => n.id === "c")!.meta?.text).toBe("blocker outside the plan");
   });
 });
+
+// The pane and the overlay are two pictures, not one picture at two sizes: the pane
+// collapses finished members to a count and the overlay draws them all. What the
+// tests here pin is that only the drawn set differs — every other derivation the box
+// makes still asks about the members it really has, because measuring against the
+// drawn set is how a finished sibling becomes an outside blocker and a finished plan
+// starts reading as one nobody decomposed.
+describe("buildGraph scope", () => {
+  const done = (id: string) => thing({ id, status: "done", frontier: "done" });
+  const canceled = (id: string) => thing({ id, status: "canceled", frontier: "canceled" });
+
+  it("collapses finished members in the pane and draws them in the expanded graph", () => {
+    const parent = thing({ id: "p", title: "A plan", type: "plan" });
+    const members = [node(thing({ id: "live" })), node(done("d1")), node(done("d2")), node(canceled("x1"))];
+    const forest: Forest = [node(parent, members)];
+
+    const pane = buildGraph(forest, "p", "pane")!;
+    expect(pane.box.members.map((m) => m.id)).toEqual(["live"]);
+    expect(pane.box.collapsed).toEqual({ done: 2, canceled: 1 });
+
+    const full = buildGraph(forest, "p", "expanded")!;
+    expect(full.box.members.map((m) => m.id)).toEqual(["live", "d1", "d2", "x1"]);
+    expect(full.box.collapsed).toBeNull();
+  });
+
+  it("defaults to the pane, which is what the graph in the detail pane asks for", () => {
+    const parent = thing({ id: "p", title: "A plan", type: "plan" });
+    const forest: Forest = [node(parent, [node(thing({ id: "live" })), node(done("d1"))])];
+    expect(buildGraph(forest, "p")).toEqual(buildGraph(forest, "p", "pane"));
+  });
+
+  it("leaves collapsed null when the pane had nothing to leave out", () => {
+    const parent = thing({ id: "p", title: "A plan", type: "plan" });
+    const graph = buildGraph([node(parent, [node(thing({ id: "a" })), node(thing({ id: "b" }))])], "p", "pane")!;
+    expect(graph.box.collapsed).toBeNull();
+  });
+
+  it("keeps the focused thing drawn even when it is itself finished", () => {
+    // Dropping the subject would leave you looking at a graph of everything except
+    // the thing you opened.
+    const parent = thing({ id: "p", title: "A plan", type: "plan" });
+    const focus = done("f");
+    contains(parent, focus);
+    const graph = buildGraph([node(parent, [node(focus), node(done("d1"))])], "f", "pane")!;
+    expect(graph.box.members.map((m) => m.id)).toEqual(["f"]);
+    expect(graph.box.collapsed).toEqual({ done: 1, canceled: 0 });
+  });
+
+  it("counts every member in the label, drawn or collapsed", () => {
+    // `3 TASKS · 2 DONE` is the box's own truth and does not change with which graph
+    // you are looking at.
+    const parent = thing({ id: "p", title: "A plan", type: "plan" });
+    const forest: Forest = [node(parent, [node(thing({ id: "live" })), node(done("d1")), node(done("d2"))])];
+    expect(buildGraph(forest, "p", "pane")!.box.label).toBe("THIS PLAN · 3 TASKS · 2 DONE");
+    expect(buildGraph(forest, "p", "expanded")!.box.label).toBe("THIS PLAN · 3 TASKS · 2 DONE");
+  });
+
+  it("does not read a plan whose work is all behind it as one nobody decomposed", () => {
+    const p = thing({ id: "p", title: "Finished", type: "plan" });
+    const graph = buildGraph([node(p, [node(done("d1"))])], "p", "pane")!;
+    expect(graph.box.empty).toBe(false);
+    expect(graph.box.members).toEqual([]);
+    expect(graph.box.collapsed).toEqual({ done: 1, canceled: 0 });
+  });
+
+  it("collapses the finished siblings of a focused task, in its borrowed parent box", () => {
+    // The most common view there is: a task's own graph borrows its parent's box and
+    // draws the siblings, and on a plan most of the way through, most of those are
+    // done. The collapse runs after the box kind is settled, so it applies here too.
+    const parent = thing({ id: "p", title: "A plan", type: "plan" });
+    const focus = thing({ id: "live" });
+    contains(parent, focus);
+    const graph = buildGraph([node(parent, [node(focus), node(done("d1")), node(canceled("x1"))])], "live", "pane")!;
+    expect(graph.box.kind).toBe("parent");
+    expect(graph.box.members.map((m) => m.id)).toEqual(["live"]);
+    expect(graph.box.collapsed).toEqual({ done: 1, canceled: 1 });
+  });
+
+  it("still reads a collapsed sibling as inside the plan, not as an outside blocker", () => {
+    // The membership set is taken over every member, not the drawn ones. Measured
+    // against the drawn set, the one blocker a folded plan is most likely to have —
+    // a finished sibling — would be reported as coming from outside.
+    const parent = thing({ id: "p", title: "A plan", type: "plan" });
+    const finished = done("d1");
+    const live = thing({ id: "live", frontier_reasons: [{ type: "open_blocker", thing_id: "d1" }] });
+    blocks(finished, live);
+    const graph = buildGraph([node(parent, [node(finished), node(live)])], "p", "pane")!;
+    expect(graph.box.members.map((m) => m.id)).toEqual(["live"]);
+    expect(graph.box.members.find((n) => n.id === "live")!.meta).toBeNull();
+  });
+});

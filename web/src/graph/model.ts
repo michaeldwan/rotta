@@ -138,6 +138,14 @@ export interface GraphNode {
 //   none   — nothing contains it and it contains nothing; the graph is one node.
 export type BoxKind = "own" | "parent" | "none";
 
+// CollapsedMembers stands in for the finished members the pane leaves out. It is a
+// count, not a disappearance: the row it draws is clickable and opens the expanded
+// graph, which draws every one of them in their own ranks.
+export interface CollapsedMembers {
+  done: number;
+  canceled: number;
+}
+
 // GraphBox is the containment box: its label, the thing the label links to, and the
 // laid-out lane of members.
 export interface GraphBox {
@@ -149,8 +157,13 @@ export interface GraphBox {
   members: GraphNode[];
   lane: Lane;
   // empty is a plan nobody has decomposed yet. The box still draws, with a dashed
-  // placeholder, so the state is legible.
+  // placeholder, so the state is legible. It asks about the members the box really
+  // has, not the ones the pane chose to draw, so a plan whose work is all behind it
+  // does not read as one nobody has decomposed.
   empty: boolean;
+  // collapsed is the finished members the pane left out — null in the expanded
+  // graph, and on a box that had none to leave out.
+  collapsed: CollapsedMembers | null;
 }
 
 // ParentChip is the containing plan, drawn above the graph as a chip rather than a
@@ -526,10 +539,29 @@ function laneEdges(members: TreeNode[]): { from: string; to: string }[] {
   );
 }
 
+// GraphScope is which of the two graphs is being built. They are different
+// pictures, not one picture at two sizes:
+//
+//   pane — the glance. The focused thing, what comes before it, what comes after
+//          it, and the children that are still live. Finished members collapse to
+//          a count, because a chain of seventeen done tasks costs seventeen ranks
+//          of lane (NODE_WIDTH + RANK_SEP each) and the sequence between them is
+//          the part nobody needs: they are all done. That width is what scaled the
+//          pane's drawing to a fifth and made every title unreadable.
+//   expanded — the overlay behind `⤢ expand`. Everything, in its own ranks. The
+//          overlay pans and zooms, so width costs it nothing. The word is the one
+//          the component already uses for this state, in its `expanded` signal and
+//          its `expandedPanel` class.
+//
+// Nothing is hidden either way. A collapsed member keeps its row in the detail
+// rail's `children` block, and the pane's collapsed count opens this same graph at
+// `expanded`.
+export type GraphScope = "pane" | "expanded";
+
 // buildGraph derives the whole graph for a focused thing, or null when the loaded
 // forest does not hold it (the detail pane fetches its subject by id, so it can be
 // showing a thing from outside the current scope).
-export function buildGraph(forest: Forest, focusID: string): GraphModel | null {
+export function buildGraph(forest: Forest, focusID: string, scope: GraphScope = "pane"): GraphModel | null {
   const node = findNode(forest, focusID);
   if (!node) return null;
   const focus = node.thing;
@@ -566,9 +598,27 @@ export function buildGraph(forest: Forest, focusID: string): GraphModel | null {
 
   // The plan's membership, as the outside-blocker line means it: the box owner plus
   // everything in the members' subtrees. A blocker in that set is inside the plan;
-  // anything else is outside.
+  // anything else is outside. Taken over every member, not the drawn ones — a
+  // finished sibling is still inside the plan whether or not the pane drew it, and
+  // measuring against the drawn set would call it an outside blocker.
   const inside = new Set<string>([kind === "parent" && parentNode ? parentNode.thing.id : focus.id]);
   for (const m of members) collectSubtree(m, inside);
+
+  // The pane draws the live members and collapses the rest. The focused thing is
+  // always drawn, even when it is itself closed: the graph is what you are looking
+  // at, and dropping its subject would leave you nowhere.
+  const allMembers = members;
+  let collapsed: CollapsedMembers | null = null;
+  if (scope === "pane") {
+    const dropped = allMembers.filter((m) => isTerminal(m.thing) && m.thing.id !== focusID);
+    if (dropped.length > 0) {
+      members = allMembers.filter((m) => !isTerminal(m.thing) || m.thing.id === focusID);
+      collapsed = {
+        done: dropped.filter((m) => effective(m.thing) === "done").length,
+        canceled: dropped.filter((m) => effective(m.thing) === "canceled").length,
+      };
+    }
+  }
 
   const memberOpts: NodeOptions = {
     inside,
@@ -583,14 +633,17 @@ export function buildGraph(forest: Forest, focusID: string): GraphModel | null {
 
   const box: GraphBox = {
     kind,
+    // The label counts every member, drawn or collapsed — `4 TASKS · 3 DONE` is the
+    // box's own truth and does not change with which graph you are looking at.
     label:
       kind === "none"
         ? ""
-        : boxLabel(kind, focus, parentNode?.thing.title ?? parentRef?.title ?? "", members, parentTerminal),
+        : boxLabel(kind, focus, parentNode?.thing.title ?? parentRef?.title ?? "", allMembers, parentTerminal),
     link: kind === "parent" && parentRef ? parentRef.id : null,
     members: members.map((m) => buildNode(m, memberOpts)),
     lane,
-    empty: kind === "own" && members.length === 0,
+    empty: kind === "own" && allMembers.length === 0,
+    collapsed,
   };
 
   // A flank is context: never dimmed for that (only for being terminal), and never

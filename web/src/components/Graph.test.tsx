@@ -95,6 +95,38 @@ describe("Graph", () => {
     expect(labelCount()).toBe(1);
   });
 
+  it("collapses the finished members to a row, and opens the overlay that draws them", () => {
+    // The pane and the overlay hold different members, so the wiring worth checking
+    // is that the row stands where the finished node would have been and that
+    // clicking it gets you to the graph that has the node.
+    const parent = thing({ id: "p", title: "The focused plan", type: "plan" });
+    const live = thing({ id: "live", title: "Still going", frontier: "ready" });
+    const finished = thing({ id: "fin", title: "Finished child", status: "done", frontier: "done" });
+    const dropped = thing({ id: "gone", title: "Abandoned child", status: "canceled", frontier: "canceled" });
+    const forest: Forest = [node(parent, [node(live), node(finished), node(dropped)])];
+    const result = render(() => <Graph forest={forest} id="p" onNavigate={vi.fn()} />);
+
+    expect(result.getByText("1 done · 1 canceled")).toBeTruthy();
+    expect(result.getByTitle("Still going")).toBeTruthy();
+    expect(result.queryByTitle("Finished child")).toBeNull();
+
+    fireEvent.click(result.getByText("1 done · 1 canceled"));
+    expect(result.getByTitle("Finished child")).toBeTruthy();
+    expect(result.getByTitle("Abandoned child")).toBeTruthy();
+    // The overlay draws them all, so it has nothing left to collapse.
+    expect(result.queryAllByText("1 done · 1 canceled").length).toBe(1);
+  });
+
+  it("says only the word it has a count for", () => {
+    const parent = thing({ id: "p", title: "The focused plan", type: "plan" });
+    const live = thing({ id: "live", title: "Still going", frontier: "ready" });
+    const finished = thing({ id: "fin", title: "Finished child", status: "done", frontier: "done" });
+    const forest: Forest = [node(parent, [node(live), node(finished)])];
+    const result = render(() => <Graph forest={forest} id="p" onNavigate={vi.fn()} />);
+    // `1 done`, not `1 done · 0 canceled`.
+    expect(result.getByText("1 done")).toBeTruthy();
+  });
+
   it("leaves Escape to an overlay opened over it", () => {
     // ⌘K opens the palette from anywhere, including over the expanded graph. This
     // listener captures on window and stops the event, so it used to close the graph
