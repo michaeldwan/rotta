@@ -159,64 +159,50 @@ Repeat until `things ready <id>...` returns no units:
    On any unmet goal, hand the evidence back to step 2. Cap at 2 accept↔implement
    cycles, then surface the unit to the user.
 
-4. **CLOSE and COMMIT.** Before closing any NON-target task or plan, inspect its
-   `child_of` subtree and preserve every open note its `done` gate would count.
-   This sweep applies even when a task still reads `ready` after its implementer returns.
-   They belong in the given target's delivery review, not in an autonomous disposition and not
-   under a member that must close. Move the topmost open note branch on each
-   affected `child_of` path to the single given PLAN target whose completion closure
-   brought this member into the run. A moved note carries its descendants, so
-   do not flatten the branch.
+4. **CLOSE and COMMIT.** A task's `done` gate doesn't count open notes, so a task just
+   closes — no note needs to move first, and one left under it still counts against the
+   given target the same as before: the target's own `done` gate reaches every open
+   `child_of` descendant regardless of which closed task sits between them, so the note
+   still reaches delivery review.
 
-   Read the note's actual live `child_of` parents first
-   (`things show <note> --fields all`) — do not assume it has exactly one. Sort
-   them into three groups:
-   - parents inside the non-target member's own closing subtree (the member itself, or
-     one of its committed descendants) — these are what you're moving the note
-     off of;
-   - the given target itself, if the note is already attached to it;
-   - anything else — a parent that is neither inside the closing subtree nor the given
-     target.
+   A non-target PLAN — one picked up as a unit, or an interior sub-plan routed here by
+   step 2 — is the one case that still gates on its open notes, so closing it needs the
+   sweep: name `reparent_notes_to` on the same `update` that closes it (shown below). It
+   moves the plan's open note descendants onto the given target in the same transaction
+   as the close, so a refusal rolls both back together, and it classifies each note's
+   parents by reachability rather than asking you to sort them by hand: a parent inside
+   the closing plan's own subtree is unlinked, a parent already under the given target is
+   left alone (this is what lets a note shared with a sibling member move without halting
+   the run), and any other live parent refuses the whole call, naming the note and that
+   parent — a boundary the given target's `done` gate would refuse to close across
+   regardless, and there is no unrelated-target delivery review to disposition it. A note
+   carrying open non-note work under it refuses the same way: moving it would carry that
+   work out of the closing plan's reach, so close or relocate the work first.
 
-   If there's a parent in that third group, stop and surface the note with it:
-   moving the note would leave it attached to both the given target and that
-   unrelated parent, a shared boundary the target's `done` gate rejects regardless of
-   ownership — the target would sit blocked on a note nobody can see is holding
-   it, and there is no unrelated-target delivery review to disposition it. Otherwise, build one
-   `things apply` transaction: unlink every parent from the first group, and link the
-   given target only if it isn't already there (a note already attached to the
-   target needs no `link` op — the transaction is unlink-only for it):
+   A task-target run has no plan to name as the destination, and a member shared by
+   several given targets has no single delivery review that owns it — in either case there
+   is no valid target to move notes to, so stop and surface the notes with the candidate
+   target ids instead. Never close, cancel, defer, or refine a note here; those are
+   decisions for delivery review — with one exception: a note this run filed and then
+   fixed in its own diff, where the fix is the whole of it. Close that one, with the
+   commit as its evidence. The test is whether a decision is left, not whether the diff
+   touched the subject — a note that was fixed and also proposes a convention still
+   carries a live ask, and that ask is the human's. If a moved note carried a committed
+   (already-closed) descendant along with it, route the member back through step 3 ACCEPT
+   before close: some goals verify against the `things` graph itself, and an achieved
+   stamp holds only against the shape that graph had when it was walked — nothing
+   revalidates it when the shape moves, and a moved committed row changed that shape.
 
-   ```jsonl
-   {"op":"link","source":"<note>","target":"<given-plan-target>","type":"child_of"}
-   {"op":"unlink","source":"<note>","target":"<old-parent>","type":"child_of"}
-   ```
-
-   (one `unlink` line per parent in the first group.)
-
-   A task-target run has no delivery review to receive a moved note, and a member
-   shared by several given targets has no single delivery review that owns it — in either case
-   there is no valid target to move to, so stop and surface the notes with the
-   candidate target ids instead of moving them. Never close, cancel, defer, or refine a
-   note here; those are decisions for delivery review — with one exception: a note this run
-   filed and then fixed in its own diff, where the fix is the whole of it. Close that one,
-   with the commit as its evidence. The test is whether a decision is left, not whether the
-   diff touched the subject — a note that was fixed and also proposes a convention still
-   carries a live ask, and that ask is the human's. If the moved branch carried committed
-   descendants, route the member back through step 3 ACCEPT before close. Some goals
-   verify against the `things` graph itself, and an achieved stamp holds only against the
-   shape that graph had when it was walked — nothing revalidates it when the shape moves,
-   and committed rows are the work a goal walks against in a way notes aren't.
-
-   Then close the member — a task once its implementer hands back, a plan (picked up as a unit,
-   or an interior sub-plan routed here by step 2) once every one of its goals is stamped
-   `achieved`:
-   `things update <id> --body '{"status":"done","message":"<what the walk accepted>"}'`.
-   For a plan the achieved stamps are what make the close legal — `done` is rejected
-   unless every goal reads `achieved` — and step 3's walk is the acceptance behind it. A
-   task has no such gate: the message alone lands it. Either way, inside a target's
-   closure the executor closes verified work, it does not hand a reviewable unit
-   back to the user. Closing clears the unit's claim on its own, so
+   Then close the member — a task once its implementer hands back, a plan (picked up as a
+   unit, or an interior sub-plan routed here by step 2) once every one of its goals is
+   stamped `achieved`:
+   `things update <id> --body '{"status":"done","message":"<what the walk accepted>"}'`,
+   a plan adding `"reparent_notes_to":"<given-plan-target>"` to that same payload when it
+   carries open notes. For a plan the achieved stamps are what make the close legal —
+   `done` is rejected unless every goal reads `achieved` — and step 3's walk is the
+   acceptance behind it. A task has no such gate: the message alone lands it. Either way,
+   inside a target's closure the executor closes verified work, it does not hand a
+   reviewable unit back to the user. Closing clears the unit's claim on its own, so
    there's no separate `things release`. Then read what you're about to commit — `git
    status` and the full diff in the run's worktree — before committing it with the unit id
    in the message subject and the stamp walk in the body. You are committing on an
@@ -405,9 +391,10 @@ checks re-run and its changed area gets a challenge before you declare `reviewab
 on evidence from a superseded diff.
 
 **Leave notes for delivery review.** Execution captures discoveries as notes under
-the plan (see Rerouting and `things prime implementing`). Step 4 moves notes out of
-non-target tasks and plans before those members close; notes already under a
-given target stay there. They aren't committed work, so an open note doesn't hold
+the plan (see Rerouting and `things prime implementing`). A closing task leaves its
+notes exactly where they are; step 4 sweeps them out of a closing non-target plan
+with `reparent_notes_to` before it closes; notes already under a given target stay
+there. They aren't committed work, so an open note doesn't hold
 the target out of `reviewable` and Finish doesn't disposition it. The human reviews those
 notes with the artifact; `things prime delivery-review` sorts each one as fixed, refined,
 deferred, or dismissed before the target closes. The unchanged `done` gate refuses the

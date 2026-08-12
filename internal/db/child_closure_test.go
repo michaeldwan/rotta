@@ -226,6 +226,8 @@ func TestAnalyzeChildClosureFixpointMultiPass(t *testing.T) {
 }
 
 // The carried id/title/status let a caller build output without re-querying.
+// insertClosureThing writes every row as type note, so that's what a caller
+// building on this fixture reads back.
 func TestAnalyzeChildClosureCarriesRowData(t *testing.T) {
 	_, conn := connForTest(t)
 
@@ -240,4 +242,29 @@ func TestAnalyzeChildClosureCarriesRowData(t *testing.T) {
 	assert.Equal(t, "child", d.ID)
 	assert.Equal(t, "title child", d.Title)
 	assert.Equal(t, StatusOpen, d.Status)
+	assert.Equal(t, TypeNote, d.Type)
+}
+
+// The closure carries each descendant's own type, not just its id/title/
+// status — a task descendant and a note descendant are distinguishable
+// without a re-query.
+func TestAnalyzeChildClosureCarriesType(t *testing.T) {
+	_, conn := connForTest(t)
+
+	plan := mkThing(t, conn, "container plan")
+	task := mkTask(t, conn, "a step", plan.ID)
+	note := mkNote(t, conn, "an observation")
+	link(t, conn, note.ID, plan.ID, EdgeTypeChildOf)
+
+	got, err := AnalyzeChildClosure(conn, plan.ID)
+	require.NoError(t, err)
+
+	byID := make(map[string]ClosureDescendant, len(got.EligibleDescendants))
+	for _, d := range got.EligibleDescendants {
+		byID[d.ID] = d
+	}
+	require.Contains(t, byID, task.ID)
+	require.Contains(t, byID, note.ID)
+	assert.Equal(t, TypeTask, byID[task.ID].Type)
+	assert.Equal(t, TypeNote, byID[note.ID].Type)
 }

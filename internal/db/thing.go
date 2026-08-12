@@ -157,6 +157,26 @@ type UpdateParams struct {
 	Comments   *[]CommentDeclaration      `json:"comments,omitempty"`
 	Tags       *[]string                  `json:"tags,omitempty"`
 	Properties map[string]json.RawMessage `json:"properties,omitempty"`
+	// ReparentNotesTo, when named, sweeps this row's open note descendants onto
+	// the named plan before the rest of the update lands — the whole behavior is
+	// ReparentNotes (internal/db/reparent.go). It is a pointer for the same
+	// reason the others are, but nil is the only "leave alone" value: it is not
+	// one of allowNullClears' fields, so the published schema types it plain
+	// string and an explicit null is refused at the wire — a run with no valid
+	// destination has to reach a human rather than quietly orphan the notes.
+	ReparentNotesTo *string `json:"reparent_notes_to,omitempty"`
+	// ReparentTo, when named, replaces every one of this row's own live
+	// child_of parents with the named one — a single-row move, the whole
+	// behavior is reparentTo (internal/db/reparent.go). Unlike
+	// ReparentNotesTo, this is one of allowNullClears' fields: an explicit
+	// top-level null is accepted at the wire and NormalizeUpdateNulls turns it
+	// into the empty-string sentinel this field treats as "unparent", leaving
+	// the row parentless (the inbox, for a note) — a pointer so absent (leave
+	// alone) stays distinct from that sentinel through decode and the schema
+	// re-marshal. Runs before the type invariants are checked against final
+	// state, so a retype-plus-reparent in the same payload is judged on where
+	// the row ends up, not an invalid intermediate.
+	ReparentTo *string `json:"reparent_to,omitempty"`
 	// Message, when supplied alongside a Status field, is routed to a comment
 	// homed on the thing and tagged with the from→to transition (see UpdateThing);
 	// it is not written to the change row. A message on a non-status update is
@@ -765,7 +785,7 @@ func UpdateThing(conn *sqlite.Conn, thingID string, p UpdateParams) (Thing, Clos
 func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, ClosureOutcome, error) {
 	thingID := before.ID
 	var outcome ClosureOutcome
-	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Tags == nil && p.Properties == nil && p.Goals == nil && p.Comments == nil {
+	if p.Title == nil && p.Body == nil && p.Status == nil && p.Type == nil && p.Subtype == nil && p.Tags == nil && p.Properties == nil && p.Goals == nil && p.Comments == nil && p.ReparentNotesTo == nil && p.ReparentTo == nil {
 		return Thing{}, outcome, &EmptyUpdateError{}
 	}
 
@@ -844,6 +864,31 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		}
 	}
 
+	// Sweep the row's open note descendants onto the named plan before the gate
+	// below counts them. One transaction: reparent, then the gate decides the
+	// close, and a refused close rolls the moves back with everything else.
+	if p.ReparentNotesTo != nil {
+		moved, err := reparentNotes(conn, thingID, *p.ReparentNotesTo)
+		if err != nil {
+			return Thing{}, outcome, err
+		}
+		outcome.ReparentedNotes = moved
+	}
+
+	// Replace this row's own live child_of parents with the named one (or with
+	// none, unparenting it) before the closure/invariant checks below read final
+	// state — a retype-plus-reparent in the same payload is judged on where the
+	// row ends up, not an invalid intermediate. This moves the row's own
+	// upward edges, never a descendant's, so it doesn't change what the
+	// parent-closure guard below sees.
+	if p.ReparentTo != nil {
+		removed, err := reparentTo(conn, thingID, p.ReparentTo)
+		if err != nil {
+			return Thing{}, outcome, err
+		}
+		outcome.RemovedParents = removed
+	}
+
 	// Parent-closure guard: a terminal transition accounts for the target's
 	// open child_of descendants before mutating anything. done is a strict
 	// completion gate (open decomposition contradicts "complete"); canceled
@@ -860,15 +905,28 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 			return Thing{}, outcome, err
 		}
 		if resultStatus == StatusCanceled {
-			cascadeTargets = closure.OpenDescendants
+			// excludeNotes: canceling a parent never disposes of an open note under
+			// it, whatever type is closing — see excludeNotes' doc comment.
+			cascadeTargets = excludeNotes(closure.OpenDescendants)
 			outcome.PreservedBoundaryDescendants = closure.PreservedBoundaryDescendants
-		} else if len(closure.AllOpenDescendants) > 0 {
+		} else {
 			// done — strict completion gate, no cascade. Gates on every open
 			// descendant reachable by child_of, not just the ones the closing
 			// subtree would own: a descendant shared with a live parent outside
 			// the subtree is still open work under this root, so it blocks done
-			// the same as one with no outside parent at all.
-			return Thing{}, outcome, &OpenDescendantsError{Op: "mark done", Open: openDescendantRefs(closure.AllOpenDescendants)}
+			// the same as one with no outside parent at all. A closing task is the
+			// one exception (see excludeNotes): it closes on the implementer's own
+			// judgment, so an open note under it does not block done — it stays
+			// open and still counts against whichever ancestor plan reaches
+			// delivery review. A closing plan still gates on every open
+			// descendant, notes included.
+			open := closure.AllOpenDescendants
+			if resultType == TypeTask {
+				open = excludeNotes(open)
+			}
+			if len(open) > 0 {
+				return Thing{}, outcome, &OpenDescendantsError{Op: "mark done", Open: openDescendantRefs(open)}
+			}
 		}
 	}
 

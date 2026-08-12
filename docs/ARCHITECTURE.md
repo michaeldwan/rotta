@@ -310,8 +310,10 @@ through `unapproved_ancestors`, the descendants building toward it. Migration 04
 reviewability gate while leaving the done gate unchanged, and makes notes
 transparent when committed work sits below them. Direct task/plan
 children behave unchanged, and a task/plan row stops the walk even when deeper
-committed descendants remain. `AnalyzeChildClosure` (the done gate) still walks
-every type in the full recursive descendant closure. For a cancel or delete
+committed descendants remain. `AnalyzeChildClosure` itself still walks every
+type in the full recursive descendant closure — a task's own done gate
+additionally drops the note-typed ones from what it counts before gating (see
+the done gate below); a plan's gate does not. For a cancel or delete
 cascade it holds out preserved boundary descendants — a descendant with a live
 `child_of` parent outside the closing subtree survives under that parent. The
 done gate does not extend it that courtesy: it reads `AllOpenDescendants`, the
@@ -549,11 +551,74 @@ reaching `achieved` means someone walked its verification and stamped the result
 see `stamps` above and WORKFLOW.md. Closing a parent also accounts for open
 `child_of` descendants before mutating: an update to `done` fails while any descendant
 is open (done is a strict completion gate — open decomposition contradicts
-"complete"). An update to `canceled` cascades by
-default, canceling the eligible open descendants; `delete` cascades by default
-too, tombstoning every eligible descendant (terminal ones included). Boundary
-descendants shared with a parent outside the closing subtree are preserved
-either way.
+"complete") — except a TASK's own gate, which first drops open descendants of
+type `note` from that count: a note is captured, not decomposed, work, so it
+does not block the task's own close. A PLAN's gate is unchanged, still
+counting every open descendant, notes included. An update to `canceled`
+cascades by default, canceling the eligible open descendants, but never a
+note, whatever type is closing — an open note stays open under the canceled
+row instead of being disposed of by the cascade. `delete` cascades by default
+too, tombstoning every eligible descendant (terminal ones and notes included —
+delete is untouched by this exception). Boundary descendants shared with a
+parent outside the closing subtree are preserved either way. Because the
+closure walk carries no status predicate, a note surviving a task's close or
+cancel is still reachable from an ancestor plan, so it still counts as an open
+descendant against that plan's own (unfiltered) done gate.
+
+**`reparent_notes_to`** (`internal/db/reparent.go`) is how a PLAN gets past that
+gate without hand-assembling graph surgery: named on an `update`, it sweeps the
+closing row's open note descendants onto a destination plan in the same
+transaction, before the gate runs — so the gate decides the close over the
+post-sweep graph, and a refused close rolls the moves back with it. The
+destination must be live, of type `plan`, and a `child_of` ancestor of the
+closing row; each is its own refusal, and there is no null sweep (no valid
+destination reaches a human instead of quietly orphaning the notes).
+
+Parents are classified by REACHABILITY, not identity. A parent that is itself
+being swept is left alone (a nested note rides along under it); a parent the
+closing row reaches is unlinked; a parent under the destination is left alone,
+because the destination's review already sees the note through it; anything
+else refuses, naming the note and that parent (`foreign_note_parent`).
+Everything the closing row reaches is also under the destination — the
+destination is an ancestor — so those clauses overlap and that order is the
+tiebreak. The destination edge is added only for a note left with no parent at
+all after the unlinks; every parent the sweep keeps is by construction already
+under the destination.
+
+Three consequences worth naming. Classifying by reachability is what lets a note
+shared with a SIBLING member move instead of halting the run: the sibling is
+outside the closing row's reach but under the destination. "Reaches" is the
+full downward walk, not `ChildClosure`'s narrower closing subtree — a parent
+held out of that subtree by a live parent elsewhere survives the close and is
+*still* unlinked, because the done gate counts what the closing row reaches with
+no test on the rows in between, so that edge is what would refuse the close.
+And a note carries its subtree wherever it goes, so a note with OPEN non-note
+work under it refuses rather than moves: relocating that work would take open
+decomposition out of the closing row's reach, landing the close over exactly
+what the gate had just refused it for (and leaving the cancel cascade alive
+what it was told to close). Nested notes are exempt — they ride along by design.
+
+The sweep only ever edits a note's own `child_of` edges; no other row's
+parentage moves. Each moved note surfaces in the result's `effects` under
+relation `reparented_note`, carrying the parents removed from it, so the caller
+narrates the sweep without re-querying.
+
+**`reparent_to`** (`internal/db/reparent.go`) is the single-row counterpart:
+named on an `update`, it replaces the row's OWN live `child_of` parents with
+the named one, in the same transaction as the rest of the patch and before the
+type invariants are checked against final state — a note retyped to task and
+reparented in one payload is validated on what it ends up as, not an invalid
+intermediate. Unlike `reparent_notes_to`, it moves only the row it's called
+on, never a descendant, so it carries none of that sweep's reachability
+classification or subtree refusals — no destination-type, ancestor, or
+liveness requirement either (a terminal-status destination is accepted; a
+live task parented there still trips invariant 2 on its own). Null is
+accepted (unlike `reparent_notes_to`) and removes
+every parent, leaving the row unparented — the inbox, for a note. A parent
+the payload already names is left untouched rather than unlinked and
+relinked. The parents actually removed surface in the result's `effects`
+under relation `removed_parent`, so a caller that overreached can see it and
+re-link.
 
 ---
 
@@ -586,7 +651,23 @@ either way.
 - **`list`** takes a literal JSON `--filter` (no file/stdin polymorphism — filters
   are small inline payloads). Output is JSON Lines.
 - **Prefix resolution** (`GetThingByPrefix`) matches the shortest unique id
-  prefix and reports ambiguity.
+  prefix and reports ambiguity. It also resolves the `reparent_notes_to` and
+  `reparent_to` destinations, so those fields take a prefix like any other id
+  position — and in an `apply` batch, a `$ref` too.
+- **`reparent_notes_to`** is an `update` payload field (so `apply`'s `update` op
+  carries it too), not a command: it sweeps the row's open note descendants onto
+  a named plan in the same transaction as the rest of the patch. Semantics are
+  in the closure section above. It reflects into `things schema update` from
+  `db.UpdateParams` like every other patch field; only its description is
+  hand-written (`constrainReparentNotesTo`), since reflection gives a bare
+  string none.
+- **`reparent_to`** is the same kind of `update`/`apply` payload field, not a
+  command: it replaces the row's own `child_of` parents with the named one, or
+  with none on an explicit `null` (unlike `reparent_notes_to`, which refuses
+  null). Semantics are in the closure section above. Also reflected, with a
+  hand-written description (`constrainReparentTo`); it's also one of
+  `allowNullClears`' fields, unlike `reparent_notes_to`, so the published
+  schema types it nullable.
 
 `claim` and `release` write and clear the claim lease described in the identity
 model above. `backup` and `scope` (`scope list`, `scope rename`, and `scope delete`)

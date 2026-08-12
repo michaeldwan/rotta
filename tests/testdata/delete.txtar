@@ -20,7 +20,7 @@ stdout '"title":"plan: ship it"'
 stdout '"frontier":"open"'
 # the cascaded child rides the result line as an effect carrying a slim ref
 # (id/title/status).
-stdout '"effects":\[\{"record":\{"id":"'$CHILD'","title":"a leaf","status":"open"\},"relation":"cascaded_descendant"\}\]'
+stdout '"effects":\[\{"record":\{"id":"'$CHILD'","title":"a leaf","status":"open","type":"note"\},"relation":"cascaded_descendant"\}\]'
 
 # --- both the parent and its cascaded child are gone: the live-only resolver
 # hides them, so `things show` emits a per-line not-found envelope ---
@@ -102,7 +102,7 @@ things-id FDP new --body '{"title":"fd-parent"}'
 things-id FDC new --body '{"title":"fd-child"}'
 things link $FDC $FDP --body '{"type":"child_of"}'
 things delete $FDP --fields id,effects
-stdout '"id":"'$FDP'","effects":\[\{"record":\{"id":"'$FDC'","title":"fd-child","status":"open"\},"relation":"cascaded_descendant"\}\]'
+stdout '"id":"'$FDP'","effects":\[\{"record":\{"id":"'$FDC'","title":"fd-child","status":"open","type":"note"\},"relation":"cascaded_descendant"\}\]'
 
 # unknown field errors command-level, before the delete (the thing survives).
 things-id KEEP new --body '{"title":"survivor"}'

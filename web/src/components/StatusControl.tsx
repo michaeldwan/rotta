@@ -4,9 +4,11 @@ import { isTerminal, reactionOf, asConflict, type WriteError, type Effect } from
 import styles from "./StatusControl.module.css";
 
 // effectRecord narrows an effect's untyped record to the id/title shape every
-// effect carries (cascaded_descendant and preserved_boundary are both a
-// db.ClosureDescendant). record is deliberately typed as an open object on the
-// wire, so the title stays optional here rather than assumed.
+// effect carries. A status write can only produce cascaded_descendant and
+// preserved_boundary, both a db.ClosureDescendant; other relations exist on the
+// CLI (reparented_note) and never reach this control. record is deliberately
+// typed as an open object on the wire, so the title stays optional here rather
+// than assumed.
 function effectRecord(effect: Effect): { id?: string; title?: string } {
   return (effect.record ?? {}) as { id?: string; title?: string };
 }

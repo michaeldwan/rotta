@@ -144,6 +144,132 @@ func TestUpdateDoneGuardsSharedBoundaryDescendant(t *testing.T) {
 	assert.Equal(t, StatusOpen, statusOf(t, conn, shared.ID))
 }
 
+// A task's done gate does not count an open note descendant: a note is a
+// captured observation, not decomposed work, so a task closes on the
+// implementer's judgment regardless of one sitting under it. The note is
+// left open, not swept.
+func TestUpdateDoneTaskIgnoresOpenNote(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := mkThing(t, conn, "container plan")
+	task := mkTask(t, conn, "a step", plan.ID)
+	note := mkNote(t, conn, "an observation")
+	link(t, conn, note.ID, task.ID, EdgeTypeChildOf)
+
+	_, _, err := UpdateThing(conn, task.ID, UpdateParams{Status: doneP(), Message: "step shipped"})
+	require.NoError(t, err)
+	assert.Equal(t, StatusDone, statusOf(t, conn, task.ID))
+	assert.Equal(t, StatusOpen, statusOf(t, conn, note.ID), "note is left open, not swept")
+}
+
+// A plan's done gate is unchanged: an open note descendant blocks it exactly
+// like any other open descendant — only a task's gate skips notes.
+func TestUpdateDonePlanStillGuardsOpenNote(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := mkThing(t, conn, "container plan")
+	note := mkNote(t, conn, "an observation")
+	link(t, conn, note.ID, plan.ID, EdgeTypeChildOf)
+
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	_, _, err := UpdateThing(conn, plan.ID, UpdateParams{Status: doneP(), Message: "landing it"})
+	var ode *OpenDescendantsError
+	require.ErrorAs(t, err, &ode)
+	require.Len(t, ode.Open, 1)
+	assert.Equal(t, note.ID, ode.Open[0].ID)
+}
+
+// The exemption is task-specific, not "any non-plan type": a note closing
+// done still gates on every open descendant, notes included, exactly like a
+// plan. Only a task's own gate skips notes.
+func TestUpdateDoneNoteStillGuardsOpenNote(t *testing.T) {
+	_, conn := connForTest(t)
+	parent := mkNote(t, conn, "a captured observation")
+	child := mkNote(t, conn, "a note under it")
+	link(t, conn, child.ID, parent.ID, EdgeTypeChildOf)
+
+	_, _, err := UpdateThing(conn, parent.ID, UpdateParams{Status: doneP(), Message: "closing it out"})
+	var ode *OpenDescendantsError
+	require.ErrorAs(t, err, &ode)
+	require.Len(t, ode.Open, 1)
+	assert.Equal(t, child.ID, ode.Open[0].ID)
+}
+
+// Canceling a task leaves an open note descendant untouched — the cancel
+// cascade never disposes of an observation nobody read — while an ordinary
+// task descendant still cascades as before.
+func TestUpdateCancelSkipsOpenNoteUnderTask(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := mkThing(t, conn, "container plan")
+	task := mkTask(t, conn, "a step", plan.ID)
+	note := mkNote(t, conn, "an observation")
+	link(t, conn, note.ID, task.ID, EdgeTypeChildOf)
+	subtask := mkTask(t, conn, "a substep", task.ID)
+
+	_, outcome, err := UpdateThing(conn, task.ID, UpdateParams{Status: canceledP(), Message: "dropping this step"})
+	require.NoError(t, err)
+	assert.Equal(t, StatusCanceled, statusOf(t, conn, task.ID))
+	assert.Equal(t, []string{subtask.ID}, ids(outcome.CascadedDescendants), "the note is not cascaded")
+	assert.Equal(t, StatusCanceled, statusOf(t, conn, subtask.ID))
+	assert.Equal(t, StatusOpen, statusOf(t, conn, note.ID), "note stays open under the canceled task")
+}
+
+// The cancel cascade skips open notes for every closing type, not just task:
+// canceling a plan leaves a note child untouched too.
+func TestUpdateCancelSkipsOpenNoteUnderPlan(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := mkThing(t, conn, "container plan")
+	note := mkNote(t, conn, "an observation")
+	link(t, conn, note.ID, plan.ID, EdgeTypeChildOf)
+
+	_, outcome, err := UpdateThing(conn, plan.ID, UpdateParams{Status: canceledP(), Message: "dropping the plan"})
+	require.NoError(t, err)
+	assert.Equal(t, StatusCanceled, statusOf(t, conn, plan.ID))
+	assert.Empty(t, outcome.CascadedDescendants)
+	assert.Equal(t, StatusOpen, statusOf(t, conn, note.ID), "note stays open under the canceled plan")
+}
+
+// The case that makes both changes above safe: a note left under an
+// already-closed task still counts against an ancestor plan's done. The
+// closure walk has no status predicate, so a note surviving a task's close
+// (or cancel) is still reachable open work under the plan, which is what
+// keeps it reaching delivery review instead of getting lost.
+func TestUpdateDoneAncestorPlanStillBlockedByNoteUnderClosedTask(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := mkThing(t, conn, "container plan")
+	task := mkTask(t, conn, "a step", plan.ID)
+	note := mkNote(t, conn, "an observation")
+	link(t, conn, note.ID, task.ID, EdgeTypeChildOf)
+
+	_, _, err := UpdateThing(conn, task.ID, UpdateParams{Status: doneP(), Message: "step shipped"})
+	require.NoError(t, err)
+
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	_, _, err = UpdateThing(conn, plan.ID, UpdateParams{Status: doneP(), Message: "landing it"})
+	var ode *OpenDescendantsError
+	require.ErrorAs(t, err, &ode)
+	require.Len(t, ode.Open, 1)
+	assert.Equal(t, note.ID, ode.Open[0].ID)
+}
+
+// Same safety case through cancel rather than done: a note left under a
+// canceled task still blocks the ancestor plan's done.
+func TestUpdateDoneAncestorPlanStillBlockedByNoteUnderCanceledTask(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := mkThing(t, conn, "container plan")
+	task := mkTask(t, conn, "a step", plan.ID)
+	note := mkNote(t, conn, "an observation")
+	link(t, conn, note.ID, task.ID, EdgeTypeChildOf)
+
+	_, _, err := UpdateThing(conn, task.ID, UpdateParams{Status: canceledP(), Message: "not needed"})
+	require.NoError(t, err)
+
+	plan = stampFirstGoalAchieved(t, conn, plan)
+	_, _, err = UpdateThing(conn, plan.ID, UpdateParams{Status: doneP(), Message: "landing it"})
+	var ode *OpenDescendantsError
+	require.ErrorAs(t, err, &ode)
+	require.Len(t, ode.Open, 1)
+	assert.Equal(t, note.ID, ode.Open[0].ID)
+}
+
 // A terminal transition over a subtree whose descendants are already terminal
 // succeeds without cascade — closed descendants are not open work.
 func TestUpdateDoneAllowsTerminalDescendants(t *testing.T) {

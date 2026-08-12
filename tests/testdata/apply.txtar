@@ -221,7 +221,7 @@ stdout '"title":"cascade-child","status":"canceled"'
 # cascaded descendant rides the update op line.
 stdin cascade_fields_apply.json
 exec $THINGS_BIN apply --fields effects --body=@-
-stdout '"effects":\[\{"record":\{"id":"[0-9a-z]+","title":"cf-child","status":"canceled"\},"relation":"cascaded_descendant"\}\]'
+stdout '"effects":\[\{"record":\{"id":"[0-9a-z]+","title":"cf-child","status":"canceled","type":"task"\},"relation":"cascaded_descendant"\}\]'
 
 # A done update op over an open child fails with the open-descendants guard (done
 # is a strict completion gate), rolling back the batch.
@@ -243,14 +243,16 @@ things list --filter '{"search":"del-child"}'
 ! stdout '"title":"del-child"'
 
 -- cascade_apply.json --
-{"op":"new","ref":"$p","title":"cascade-parent"}
+{"op":"new","ref":"$p","title":"cascade-parent","type":"plan"}
 {"op":"new","ref":"$c","title":"cascade-child"}
 {"op":"link","source":"$c","target":"$p","type":"child_of"}
+{"op":"update","id":"$c","type":"task"}
 {"op":"update","id":"$p","status":"canceled","message":"drop subtree"}
 -- cascade_fields_apply.json --
-{"op":"new","ref":"$p","title":"cf-parent"}
+{"op":"new","ref":"$p","title":"cf-parent","type":"plan"}
 {"op":"new","ref":"$c","title":"cf-child"}
 {"op":"link","source":"$c","target":"$p","type":"child_of"}
+{"op":"update","id":"$c","type":"task"}
 {"op":"update","id":"$p","status":"canceled","message":"drop"}
 -- done_guard_reject.json --
 {"op":"new","ref":"$p","title":"guard-parent"}

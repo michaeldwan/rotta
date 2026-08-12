@@ -288,6 +288,26 @@ func (a *applier) applyUpdate(line applyUpdateOp, raw json.RawMessage) (opResult
 	if err != nil {
 		return opResult{}, err
 	}
+	// reparent_notes_to is an id position like any other, so a $ref resolves
+	// there too.
+	if line.ReparentNotesTo != nil {
+		dest, err := a.resolveRef(*line.ReparentNotesTo)
+		if err != nil {
+			return opResult{}, err
+		}
+		line.ReparentNotesTo = &dest
+	}
+	// reparent_to is an id position too, so a $ref resolves there — including
+	// the empty-string sentinel NormalizeUpdateNulls wrote for an explicit
+	// null (unparent): resolveRef passes any non-"$" value through unchanged,
+	// so it's a no-op for that case.
+	if line.ReparentTo != nil {
+		dest, err := a.resolveRef(*line.ReparentTo)
+		if err != nil {
+			return opResult{}, err
+		}
+		line.ReparentTo = &dest
+	}
 
 	var thing db.Thing
 	var outcome db.ClosureOutcome

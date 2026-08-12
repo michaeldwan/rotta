@@ -1,7 +1,7 @@
 # A resumed autonomous run can find a non-target nested plan reviewable while an
-# open note still makes its done transition illegal. Move that note
-# to the given plan target, close the nested plan, and preserve the note
-# through the target's Review.
+# open note still makes its done transition illegal. One `reparent_notes_to` on
+# the closing call sweeps the notes to the given plan target and lands the close,
+# and the target's Review still sees them.
 
 env THINGS_ACTOR=test-actor
 env AI_AGENT=
@@ -32,10 +32,21 @@ things ready $TARGET
 stdout '"code":"open_descendants"'
 stdout '"id":"'$OUTER'"'
 
-# The executing procedure moves only the topmost note branch. Its nested
-# note keeps its actual parent and moves with the branch.
-things apply --body '{"op":"link","source":"'$OUTER'","target":"'$TARGET'","type":"child_of"}{"op":"unlink","source":"'$OUTER'","target":"'$NESTED'","type":"child_of"}'
-things update $NESTED --body '{"status":"done","message":"checkpoint accepted"}'
+# The destination has to be somewhere a note can actually be reviewed: a live
+# plan, and an ancestor of the closing row. Each is its own refusal.
+! things update $NESTED --body '{"status":"done","message":"checkpoint accepted","reparent_notes_to":"'$OUTER'"}'
+stdout '"code":"validation"'
+stdout 'only a plan'
+! things update $NESTED --body '{"status":"done","message":"checkpoint accepted","reparent_notes_to":null}'
+stdout '"field":"reparent_notes_to","message":"got null, want string"'
+
+# One call sweeps the notes and closes. Only the topmost note branch moves —
+# its nested note keeps its actual parent and rides along — and the result names
+# each note moved and the parent it lost, so the caller reports without
+# re-querying.
+things update $NESTED --fields effects --body '{"status":"done","message":"checkpoint accepted","reparent_notes_to":"'$TARGET'"}'
+stdout '"effects":\[\{"record":\{"id":"'$OUTER'","title":"review this outer discovery","status":"open","type":"note","linked_to":"'$TARGET'","removed_parents":\["'$NESTED'"\]\},"relation":"reparented_note"\}\]'
+things show $NESTED --fields status
 stdout '"status":"done"'
 things tree $NESTED --fields id,title,status,type
 ! stdout '"title":"review this outer discovery"'

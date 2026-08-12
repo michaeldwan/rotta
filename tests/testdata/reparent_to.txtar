@@ -1,0 +1,50 @@
+# reparent_to replaces every one of a row's own live child_of parents with the
+# named one, in a single call. Unlike reparent_notes_to, it moves only the row
+# it's called on (no descendant sweep, no plan/ancestor requirement on the
+# destination), and it accepts a null.
+
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+things-id A new --body '{"title":"plan A","type":"plan","goals":[{"outcome":"a shipped","verification":"run a check"}]}'
+things-id B new --body '{"title":"plan B","type":"plan","goals":[{"outcome":"b shipped","verification":"run b check"}]}'
+things-id C new --body '{"title":"plan C","type":"plan","goals":[{"outcome":"c shipped","verification":"run c check"}]}'
+things-id NOTE new --body '{"title":"an observation"}'
+things link $NOTE $A --body '{"type":"child_of"}'
+things link $NOTE $B --body '{"type":"child_of"}'
+
+# A multi-parent replace: both old parents are unlinked and named in the
+# result; the row ends up parented to the new one alone.
+things update $NOTE --fields effects --body '{"reparent_to":"'$C'"}'
+stdout '"record":\{"id":"'$A'","title":"plan A","status":"open","type":"plan"\},"relation":"removed_parent"'
+stdout '"record":\{"id":"'$B'","title":"plan B","status":"open","type":"plan"\},"relation":"removed_parent"'
+things show $NOTE --fields edges
+stdout '"child_of":\[\{"id":"'$C'"'
+! stdout '"id":"'$A'"'
+! stdout '"id":"'$B'"'
+
+# An explicit null unparents the row entirely — the inbox, for a note —
+# unlike reparent_notes_to, which refuses null outright.
+things update $NOTE --fields effects --body '{"reparent_to":null}'
+stdout '"record":\{"id":"'$C'","title":"plan C","status":"open","type":"plan"\},"relation":"removed_parent"'
+things show $NOTE --fields edges
+! stdout 'child_of'
+
+# Retype-plus-reparent in one payload: a task under a note fails invariant 2
+# (a live task needs a live plan-or-task parent) on its own, but landing both
+# edits in the same call is judged on the FINAL state — task, live plan
+# parent — not the invalid intermediate.
+things link $NOTE $A --body '{"type":"child_of"}'
+things-id STEP new --body '{"title":"a captured step"}'
+things link $STEP $NOTE --body '{"type":"child_of"}'
+things update $STEP --body '{"type":"task","reparent_to":"'$C'"}'
+things show $STEP --fields type,edges
+stdout '"type":"task"'
+stdout '"child_of":\[\{"id":"'$C'"'
+
+# The field rides on apply's update op too, $ref included.
+things apply --fields edges --body '{"op":"new","ref":"$D","title":"plan D","type":"plan","goals":[{"outcome":"d shipped","verification":"run d check"}]}{"op":"update","id":"'$STEP'","reparent_to":"$D"}'
+! stdout '"id":"'$C'"'
+things show $STEP --fields edges
+! stdout '"id":"'$C'"'

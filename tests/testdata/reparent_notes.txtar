@@ -1,0 +1,98 @@
+# reparent_notes_to classifies a note's parents by reachability, not identity.
+# A note also held by a SIBLING member under the same target moves without
+# stopping the run — the target's delivery review can see it through the sibling
+# either way — while a parent outside the target's subtree refuses, naming the
+# note and that parent. The field rides on `apply`'s update op too.
+
+env THINGS_ACTOR=test-actor
+env AI_AGENT=
+env CLAUDECODE=
+
+things-id TARGET new --body '{"title":"given target","type":"plan","goals":[{"outcome":"target shipped","verification":"run target check"}]}'
+things-goal-id GTARGET show $TARGET --fields goals
+things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"approved"}}]}'
+
+things-id M1 new --body '{"title":"first member","type":"plan","goals":[{"outcome":"first shipped","verification":"run first check"}]}'
+things-goal-id GM1 show $M1 --fields goals
+things update $M1 --body '{"goals":[{"id":"'$GM1'","stamp":{"verdict":"achieved"}}]}'
+things link $M1 $TARGET --body '{"type":"child_of"}'
+
+things-id M2 new --body '{"title":"second member","type":"plan","goals":[{"outcome":"second shipped","verification":"run second check"}]}'
+things-goal-id GM2 show $M2 --fields goals
+things update $M2 --body '{"goals":[{"id":"'$GM2'","stamp":{"verdict":"achieved"}}]}'
+things link $M2 $TARGET --body '{"type":"child_of"}'
+
+things-id OTHER new --body '{"title":"an unrelated plan","type":"plan","goals":[{"outcome":"other shipped","verification":"run other check"}]}'
+
+# SHARED hangs off both members; FOREIGN hangs off the first member and a plan
+# outside the target entirely.
+things-id SHARED new --body '{"title":"a shared discovery"}'
+things link $SHARED $M1 --body '{"type":"child_of"}'
+things link $SHARED $M2 --body '{"type":"child_of"}'
+things-id FOREIGN new --body '{"title":"a discovery held elsewhere"}'
+things link $FOREIGN $M1 --body '{"type":"child_of"}'
+things link $FOREIGN $OTHER --body '{"type":"child_of"}'
+
+# The foreign parent refuses the whole sweep, naming both rows. Nothing moved:
+# the shared note still hangs off the closing member.
+! things update $M1 --body '{"status":"done","message":"first accepted","reparent_notes_to":"'$TARGET'"}'
+stdout '"code":"foreign_note_parent"'
+stdout '"note_id":"'$FOREIGN'"'
+stdout '"parent_id":"'$OTHER'"'
+things show $M1 --fields status
+stdout '"status":"open"'
+things show $SHARED --fields edges
+stdout '"id":"'$M1'"'
+
+# Resolve the foreign parent the way a human would, then close. The shared note
+# keeps its sibling-member parent and is NOT relinked (the sibling already
+# carries it under the target); the other note has nothing left and lands on the
+# target itself.
+things unlink $FOREIGN $OTHER --body '{"type":"child_of"}'
+things update $M1 --fields effects --body '{"status":"done","message":"first accepted","reparent_notes_to":"'$TARGET'"}'
+stdout '"record":\{"id":"'$SHARED'","title":"a shared discovery","status":"open","type":"note","removed_parents":\["'$M1'"\]\},"relation":"reparented_note"'
+stdout '"record":\{"id":"'$FOREIGN'","title":"a discovery held elsewhere","status":"open","type":"note","linked_to":"'$TARGET'","removed_parents":\["'$M1'"\]\},"relation":"reparented_note"'
+things show $SHARED --fields edges
+stdout '"child_of":\[\{"id":"'$M2'"'
+! stdout '"id":"'$M1'"'
+
+# The destination must be an ancestor of the closing row: a note only moves up
+# its own tree.
+! things update $M2 --body '{"status":"done","message":"second accepted","reparent_notes_to":"'$OTHER'"}'
+stdout 'not a child_of ancestor'
+
+# The field rides on apply's update op, in one transaction with the rest of the
+# batch. The shared note now has only the second member holding it, so closing
+# that member sweeps it to the target.
+things apply --body '{"op":"update","id":"'$M2'","status":"done","message":"second accepted","reparent_notes_to":"'$TARGET'"}{"op":"update","id":"'$TARGET'","body":"both members landed"}'
+stdout '"id":"'$M2'","title":"second member","status":"done"'
+things show $SHARED --fields status,edges
+stdout '"status":"open"'
+stdout '"child_of":\[\{"id":"'$TARGET'"'
+
+# A later failing op rolls the whole batch back, the sweep and its close with
+# it: the note stays where it was captured and the member stays open.
+things-id M3 new --body '{"title":"third member","type":"plan","goals":[{"outcome":"third shipped","verification":"run third check"}]}'
+things-goal-id GM3 show $M3 --fields goals
+things update $M3 --body '{"goals":[{"id":"'$GM3'","stamp":{"verdict":"achieved"}}]}'
+things link $M3 $TARGET --body '{"type":"child_of"}'
+things-id LATE new --body '{"title":"a late discovery"}'
+things link $LATE $M3 --body '{"type":"child_of"}'
+
+! things apply --body '{"op":"update","id":"'$M3'","status":"done","message":"third accepted","reparent_notes_to":"'$TARGET'"}{"op":"update","id":"nosuchthing","body":"never lands"}'
+stderr '"code":"not_found"'
+things show $M3 --fields status
+stdout '"status":"open"'
+things show $LATE --fields edges
+stdout '"child_of":\[\{"id":"'$M3'"'
+
+# reparent_notes_to is an id position, so a $ref resolves there: the destination
+# can be a plan the same batch just created. A literal "$wrapper" reaching the
+# store would fail the lookup, so the note landing under the wrapper is the
+# proof the ref resolved.
+things apply --body '{"op":"new","ref":"$wrapper","title":"a wrapping plan","type":"plan","goals":[{"outcome":"wrapper shipped","verification":"run wrapper check"}]}{"op":"link","source":"'$TARGET'","target":"$wrapper","type":"child_of"}{"op":"update","id":"'$M3'","status":"done","message":"third accepted","reparent_notes_to":"$wrapper"}'
+stdout '"id":"'$M3'","title":"third member","status":"done"'
+stdout '"relation":"reparented_note"'
+things show $LATE --fields status,edges
+stdout '"status":"open"'
+stdout '"child_of":\[\{"id":"[0-9a-z]+","title":"a wrapping plan"'

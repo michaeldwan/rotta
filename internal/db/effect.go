@@ -3,9 +3,10 @@ package db
 import "github.com/invopop/jsonschema"
 
 // Effect is the uniform secondary-effect shape a mutation returns alongside its
-// primary record: a flat list of {record, relation}. The two cascade arrays
-// (cascaded_descendants, preserved_boundary_descendants) both map onto this one
-// list, distinguished by relation.
+// primary record: a flat list of {record, relation}. Every ClosureOutcome array
+// (reparented_notes, removed_parents, cascaded_descendants,
+// preserved_boundary_descendants) maps onto this one list, distinguished by
+// relation.
 type Effect struct {
 	Record   any    `json:"record"`
 	Relation string `json:"relation"`
@@ -13,10 +14,11 @@ type Effect struct {
 
 // JSONSchemaExtend narrows Effect's reflected Record property to "some
 // object": Record is typed any, which invopop reflects as a schema matching
-// anything at all, including non-objects. Record is a ClosureDescendant for
-// both of today's relations, but it stays typed any because the list is meant
-// to carry structurally different records per relation — so it's bounded to
-// "an object" and no further, the same call the hand-written schema made
+// anything at all, including non-objects. The list carries structurally
+// different records per relation — a ClosureDescendant for the two cascade
+// relations and removed_parent, a ReparentedNote (which adds the parents it
+// removed) for reparented_note — which is why Record stays typed any, bounded
+// to "an object" and no further: the same call the hand-written schema made
 // before reflection replaced it.
 func (Effect) JSONSchemaExtend(s *jsonschema.Schema) {
 	s.Properties.Set("record", &jsonschema.Schema{Type: "object"})
@@ -37,9 +39,21 @@ type ThingResult struct {
 }
 
 // EffectsFromClosure flattens an update/delete ClosureOutcome into the uniform
-// effects list: cancel-cascade descendants, then preserved boundaries.
+// effects list, in this function's own fixed emission order: reparented
+// notes, then a reparent_to's removed parents, then cancel-cascade
+// descendants, then preserved boundaries. That order is not a record of when
+// the transaction computed each field — PreservedBoundaryDescendants is
+// assigned during the pre-mutation closure analysis, before the row UPDATE,
+// while CascadedDescendants is only populated afterward, in the post-update
+// cancel-cascade loop — the reverse of the order emitted here.
 func EffectsFromClosure(o ClosureOutcome) []Effect {
 	var effects []Effect
+	for _, n := range o.ReparentedNotes {
+		effects = append(effects, Effect{Record: n, Relation: "reparented_note"})
+	}
+	for _, d := range o.RemovedParents {
+		effects = append(effects, Effect{Record: d, Relation: "removed_parent"})
+	}
 	for _, d := range o.CascadedDescendants {
 		effects = append(effects, Effect{Record: d, Relation: "cascaded_descendant"})
 	}

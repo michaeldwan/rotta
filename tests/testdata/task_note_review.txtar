@@ -1,6 +1,8 @@
-# A task stays ready with an open child note, but the unchanged done gate
-# refuses to close it. The executing procedure must move that note to the
-# given plan target before closing the task.
+# A task closes done straight over an open note child: a note is a captured
+# observation, not decomposed work, so a task's done gate does not wait on one
+# being reviewed. The note stays where it was captured, under the closed
+# task, and still counts against the ancestor plan's done — so it still
+# reaches delivery review even though the task never had to move it.
 
 env THINGS_ACTOR=test-actor
 env AI_AGENT=
@@ -17,27 +19,27 @@ things-id NOTE new --body '{"title":"review this task discovery"}'
 things link $NOTE $TASK --body '{"type":"child_of"}'
 
 # Notes are transparent to frontier, so the task remains the actionable
-# closure member. Its done transition still sees the note.
+# closure member.
 things show $TASK --fields status,frontier
 stdout '"status":"open","frontier":"ready"'
 things ready $TARGET --fields id,title,type,frontier
 stdout '"id":"'$TASK'"'
 stdout '"title":"task with a discovery"'
-! things update $TASK --body '{"status":"done","message":"implementation complete"}'
-stdout '"code":"open_descendants"'
-stdout '"id":"'$NOTE'"'
 
-# Step 4 applies to tasks as well as plans. Move the note to the single
-# given plan target, then close the task without weakening the done gate.
-things apply --body '{"op":"link","source":"'$NOTE'","target":"'$TARGET'","type":"child_of"}{"op":"unlink","source":"'$NOTE'","target":"'$TASK'","type":"child_of"}'
+# The task's done gate skips the open note descendant: it closes directly,
+# no reparenting needed first, and the note is left exactly where it was.
 things update $TASK --body '{"status":"done","message":"implementation complete"}'
 stdout '"status":"done"'
+things show $NOTE --fields status
+stdout '"status":"open"'
 
-# Finish can now bring the target to Review while preserving the note for
-# human disposition. The target itself still can't close over it.
+# The note still counts against the ancestor plan: it still names itself on
+# the review agenda, and the plan's own done gate still refuses to close
+# past it — a task's own close never had the power to waive that.
 things update $TARGET --body '{"goals":[{"id":"'$GTARGET'","stamp":{"verdict":"achieved"}}]}'
-things show $TARGET --fields status,frontier
+things show $TARGET --fields status,frontier,frontier_reasons
 stdout '"status":"open","frontier":"reviewable"'
+stdout '"type":"open_descendant"'
 things tree $TARGET --fields id,title,status,type,frontier
 stdout '"title":"task with a discovery","status":"done"'
 stdout '"title":"review this task discovery","status":"open","frontier":"open","type":"note"'

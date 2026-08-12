@@ -75,34 +75,28 @@ ways:
   human actually meant. It lands as tasks or nested plans under the same plan, and the next
   iteration executes it. A note folded in this way is converted into that work,
   context and all — you don't leave the note behind and file a fresh row beside it.
-  If a nested note's actual parent is another note, reparent it to the plan or
-  another committed row chosen during planning. Put the type update and every `child_of`
-  link/unlink in one `things apply` transaction so the final state, not an invalid
-  task-under-note intermediate, is checked.
+  If a nested note's actual parent is another note, carry `reparent_to` alongside the type
+  update in the same `things apply` update op, naming the plan or another committed row
+  chosen during planning — one call, so the final state (task, live plan-or-task parent),
+  not an invalid task-under-note intermediate, is what's checked.
 
-- **Defer** — real, but SEPARATE value; it doesn't block calling this plan good. State the
-  mechanics, because an agent can't infer them. Find every actual `child_of` parent that
-  keeps the note in this plan's subtree. Then use one `things apply` transaction to:
-  - unlink the note from each of those parents, so it stops counting as an open
-    descendant — a plan can't close while an open `child_of` descendant hangs off it; and
-  - link a `relates_to` edge from the note back to the plan, unless that live
-    edge already exists, so the connection survives.
-
-  For one nested note, the transaction has this shape:
+- **Defer** — real, but SEPARATE value; it doesn't block calling this plan good. Detach the
+  note from the plan and connect it back by a different edge, in one `things apply`
+  transaction so a failed detach can't strand the new connection:
 
   ```jsonl
+  {"op":"update","id":"<note>","reparent_to":null}
   {"op":"link","source":"<note>","target":"<plan-id>","type":"relates_to"}
-  {"op":"unlink","source":"<note>","target":"<actual-parent>","type":"child_of"}
   ```
 
-  Add an unlink op for every other in-subtree `child_of` parent. Don't run these as separate
-  commands — a failed unlink must roll back the new association too. `relates_to` is the
-  right edge: a plain associative link that keeps the connection without claiming the plan
-  resolved, duplicated, or replaced the note. Not `blocks`, which would make the
-  note gate the plan instead of freeing it. Not leaving an in-subtree `child_of`
-  edge, which makes the unchanged done gate refuse the close. Not `duplicate_of` or
-  `supersedes`, which would falsely say the plan stands in for the note. The
-  note stays open in the inbox as its own work; the plan is free to land.
+  `reparent_to:null` unparents the note — every live `child_of` parent it has, gone in the
+  one call, however many there are, so there's nothing to enumerate by hand. `relates_to`
+  is the right edge for what's left: a plain associative link that keeps the connection
+  without claiming the plan resolved, duplicated, or replaced the note. Check first whether
+  that edge already exists and drop the `link` op if it does — a duplicate `link` errors
+  and rolls the whole apply back, the detach with it. The note stays open in the inbox as
+  its own work; the plan is free to land, since the note is no longer an open `child_of`
+  descendant of it.
 
 - **Dismissed** — nothing was actually wrong: a misunderstanding, user error, or not worth
   acting on. Close it with a line saying why, or file nothing at all.

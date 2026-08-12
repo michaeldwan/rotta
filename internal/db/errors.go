@@ -30,5 +30,6 @@ type UnachievedGoalRef = thingserr.UnachievedGoalRef
 type GoalsRequirePlanError = thingserr.GoalsRequirePlanError
 type TaskParentError = thingserr.TaskParentError
 type TaskRef = thingserr.TaskRef
+type ForeignNoteParentError = thingserr.ForeignNoteParentError
 type RequestTooLargeError = thingserr.RequestTooLargeError
 type InternalError = thingserr.InternalError

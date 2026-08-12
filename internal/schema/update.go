@@ -14,7 +14,9 @@ import (
 // clear-to-empty operation. type is NOT one of them, despite sitting beside
 // subtype on the row: subtype is a freeform label that can legitimately be
 // cleared, while every thing has a type, so a null there is a mistake, not an
-// erasure. Properties keeps its existing
+// erasure. reparent_to also accepts a top-level null: it means "unparent",
+// unlike its sibling reparent_notes_to, which refuses null outright (a sweep
+// with no destination has to reach a human). Properties keeps its existing
 // bag-level rule: the object itself must be present, and null values inside it
 // delete keys. Required/scalar fields reject null before the merged document is
 // built.
@@ -34,6 +36,9 @@ func NormalizeUpdateNulls(raw json.RawMessage, p *db.UpdateParams) error {
 		case "subtype":
 			v := ""
 			p.Subtype = &v
+		case "reparent_to":
+			v := ""
+			p.ReparentTo = &v
 		case "properties":
 			return &thingserr.ValidationError{Field: field, Message: "must be an object; use null values inside properties to delete keys"}
 		case "id", "title", "status", "type", "message":

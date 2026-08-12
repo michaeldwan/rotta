@@ -133,17 +133,22 @@ func TestProseFieldJSONSchemaAgreesWithMarshal(t *testing.T) {
 
 // TestEffectJSONSchemaAgreesWithConstructors proves Effect.JSONSchemaExtend's
 // "record is some object" bound accepts every shape EffectsFromClosure
-// actually constructs (a ClosureDescendant, for both cascaded_descendant and
-// preserved_boundary).
+// actually constructs: a ClosureDescendant for cascaded_descendant and
+// preserved_boundary, and a ReparentedNote for reparented_note.
 func TestEffectJSONSchemaAgreesWithConstructors(t *testing.T) {
 	sch := compileType(t, "https://things.dev/schema/tripwire/effect.json", db.Effect{})
 
 	outcome := db.ClosureOutcome{
+		ReparentedNotes: []db.ReparentedNote{{
+			ClosureDescendant: db.ClosureDescendant{ID: "n", Title: "N", Status: db.StatusOpen, Type: db.TypeNote},
+			RemovedParents:    []string{"p"},
+			LinkedTo:          "d",
+		}},
 		CascadedDescendants:          []db.ClosureDescendant{{ID: "a", Title: "A", Status: db.StatusCanceled}},
 		PreservedBoundaryDescendants: []db.ClosureDescendant{{ID: "b", Title: "B", Status: db.StatusOpen}},
 	}
 	effects := db.EffectsFromClosure(outcome)
-	require.Len(t, effects, 2, "expected one effect per cascade/boundary entry")
+	require.Len(t, effects, 3, "expected one effect per outcome entry")
 	for _, e := range effects {
 		assert.True(t, validates(t, sch, e), "Effect{relation:%s} must validate against Effect's reflected schema", e.Relation)
 	}
@@ -277,19 +282,38 @@ func TestUpdateParamsJSONSchemaAgreesWithHandValidators(t *testing.T) {
 	assert.NoError(t, schema.Validate("update", db.UpdateParams{Status: &status}),
 		"cross-field gates are checked after the patch is overlaid onto the stored row")
 
-	for _, field := range []string{"body", "subtype"} {
+	for _, field := range []string{"body", "subtype", "reparent_to"} {
 		t.Run(field+" null clear", func(t *testing.T) {
 			assert.NoError(t, schema.Validate("update", map[string]any{field: nil}),
 				"published update schema must allow the null-clear fields the CLI accepts")
 		})
 	}
 
-	for _, field := range []string{"id", "title", "status", "message", "properties"} {
+	for _, field := range []string{"id", "title", "status", "message", "properties", "reparent_notes_to"} {
 		t.Run(field+" null rejected", func(t *testing.T) {
 			assert.Error(t, schema.Validate("update", map[string]any{field: nil}),
 				"published update schema must still reject null for non-clear fields")
 		})
 	}
+
+	// An explicit empty string is not the same as null and must not silently
+	// reach reparentTo/reparentNotes as their internal "unparent"/no-destination
+	// sentinel. reparent_to's null branch (the real unparent path) must still
+	// work — it's the sibling assertion right beside these two.
+	for _, field := range []string{"reparent_to", "reparent_notes_to"} {
+		t.Run(field+" empty string rejected", func(t *testing.T) {
+			assert.Error(t, schema.Validate("update", map[string]any{field: ""}),
+				"published update schema must reject an explicit empty string, distinct from null")
+		})
+		t.Run(field+" real id accepted", func(t *testing.T) {
+			assert.NoError(t, schema.Validate("update", map[string]any{field: "someid"}),
+				"a real id must still validate")
+		})
+	}
+	t.Run("reparent_to null still accepted", func(t *testing.T) {
+		assert.NoError(t, schema.Validate("update", map[string]any{"reparent_to": nil}),
+			"null must keep unparenting a row — only the empty string is newly rejected")
+	})
 }
 
 // --- internal/opline wire types: JSONSchemaExtend --------------------------

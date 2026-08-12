@@ -60,7 +60,9 @@ func ApplyUpdateConstraints(s *jsonschema.Schema) {
 	constrainUpdatePropertiesBag(s)
 	constrainGoals(s, goalsUpdateDescription)
 	constrainComments(s, commentsUpdateDescription)
-	allowNullClears(s, "body", "subtype")
+	constrainReparentNotesTo(s)
+	constrainReparentTo(s)
+	allowNullClears(s, "body", "subtype", "reparent_to")
 }
 
 const propertiesBagDescription = `Free-form property bag. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here.`
@@ -78,7 +80,11 @@ const goalsCreateDescription = `Goals declared on this thing (outcome fused to v
 // deletes. A bare {id} with no other field is an error.
 const goalsUpdateDescription = `Merge payload reconciled into the thing's live goals: {id, outcome?/verification?/position?} edits that goal in place (a real prose edit reopens it for re-review); no id appends a fresh declared goal; {id, remove:true} tombstones it; {id, stamp:{verdict, description?}} records a verdict, applied after any edit in the same entry so it binds the edit. Goals the payload doesn't name are untouched — omission never deletes. A bare {id} with no other field is an error.`
 
+const reparentNotesToDescription = `Sweep this row's open note descendants onto the named plan, in the same transaction as the rest of the patch — so a close this update also asks for still decides, and a refused close rolls the moves back. The destination must be live, of type "plan", and a child_of ancestor of this row. Each note is unlinked from every parent this row reaches, since those are the edges that refuse the close; it keeps any parent already under the destination (a note shared with a sibling member moves without stopping the run); and it is linked to the destination only when nothing else there still holds it. A note also held by a parent outside the destination's subtree refuses the whole call, naming the note and that parent. So does a note with open non-note work under it: a note carries its subtree, and moving that work would take it out of this close instead of closing it. Null is not accepted — no valid destination is a human's call, not a quiet orphaning. The result's effects name each note moved and the parents removed from it.`
+
 const commentsUpdateDescription = `Remove-only merge payload reconciled into the thing's live comments: each {id, remove:true} tombstones one comment homed on this thing. Comments the payload doesn't name are untouched — omission never deletes. Create comments with things comment; editing isn't supported here.`
+
+const reparentToDescription = `Replace every one of this row's own live child_of parents with the named one, in the same transaction as the rest of the patch — so a retype in the same payload is validated on where the row ends up, not an invalid intermediate. Null removes every parent, leaving the row unparented (the inbox, for a note). A parent already named is left untouched rather than unlinked and relinked. The result's effects name each parent removed under relation "removed_parent".`
 
 // constrainGoals documents the reflected "goals" array property with desc.
 // invopop reflects the []GoalDeclaration/*[]GoalDeclaration field itself with
@@ -91,6 +97,45 @@ func constrainGoals(s *jsonschema.Schema, desc string) {
 		return
 	}
 	prop.Description = desc
+}
+
+// constrainReparentNotesTo documents the reflected "reparent_notes_to" string
+// property. Reflection gives a bare *string no description, and this is the
+// field an agent reaches for at the moment a close is refused, so the published
+// schema has to say what it does and what it refuses. minLength 1 rejects an
+// explicit empty string at the wire. This field is never null-clearable (see
+// reparentNotesToDescription), so before this bound an empty string was the
+// one way past that: it fell through to GetThingByPrefix and came back as a
+// confusing "ambiguous prefix" error instead of a clean rejection here.
+func constrainReparentNotesTo(s *jsonschema.Schema) {
+	prop, ok := s.Properties.Get("reparent_notes_to")
+	if !ok {
+		return
+	}
+	prop.Description = reparentNotesToDescription
+	one := uint64(1)
+	prop.MinLength = &one
+}
+
+// constrainReparentTo documents the reflected "reparent_to" string property.
+// Reflection gives a bare *string no description; unlike
+// constrainReparentNotesTo, this field also gets allowNullClears treatment
+// (called separately in ApplyUpdateConstraints), so its description has to
+// cover the null case too. minLength 1 here rejects an explicit empty string
+// as its own literal value; allowNullClears (run after this, in
+// ApplyUpdateConstraints) still adds its separate {type:"null"} branch on
+// top. reparentTo's own "" is an internal sentinel — what NormalizeUpdateNulls
+// writes for a real top-level null — and should never be reachable as a
+// literal string from the wire: a caller that means "unparent" writes null,
+// not "".
+func constrainReparentTo(s *jsonschema.Schema) {
+	prop, ok := s.Properties.Get("reparent_to")
+	if !ok {
+		return
+	}
+	prop.Description = reparentToDescription
+	one := uint64(1)
+	prop.MinLength = &one
 }
 
 func constrainComments(s *jsonschema.Schema, desc string) {

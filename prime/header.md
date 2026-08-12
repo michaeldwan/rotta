@@ -186,8 +186,12 @@ Other rules:
     --message, but each of its `new`/`update` ops carries `message` inline in its
     own payload — that is how a terminal-status op inside apply supplies the
     message its close requires.
-  - `done` fails while a child_of descendant is open; canceling and `things
-    delete` cascade by default over the exclusively-owned subtree.
+  - `done` fails while a child_of descendant is open — a task's own gate doesn't count
+    open notes, a plan's still counts every one. Canceling cascades by default over the
+    exclusively-owned subtree too, but never over an open note: a canceled row's open
+    notes stay open, whatever type is closing. `things delete` cascades over that
+    subtree with no such exclusion — delete means the row should not exist anywhere,
+    notes included.
 
 Procedure (boots-on-ground how-to, fetched when you're doing that activity):
   things prime <topic> — planning · implementing · executing · goal-verification · delivery-review · triage · operating

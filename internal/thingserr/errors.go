@@ -39,6 +39,7 @@ var (
 	_ Structured = (*UnachievedGoalsError)(nil)
 	_ Structured = (*GoalsRequirePlanError)(nil)
 	_ Structured = (*TaskParentError)(nil)
+	_ Structured = (*ForeignNoteParentError)(nil)
 	_ Structured = (*RequestTooLargeError)(nil)
 	_ Structured = (*InternalError)(nil)
 )
@@ -260,8 +261,9 @@ func (e *ClaimHeldError) ErrorDetail() map[string]any {
 
 // ClosureRef is the slim descendant reference an OpenDescendantsError carries in
 // its detail: enough to name a stranded descendant without re-querying the row.
-// It mirrors db.ClosureDescendant, redeclared here so thingserr stays free of a
-// db import (db depends on thingserr, not the reverse).
+// It is a deliberately slimmer id/title/status subset of db.ClosureDescendant
+// (which also carries Type), redeclared here so thingserr stays free of a db
+// import (db depends on thingserr, not the reverse).
 type ClosureRef struct {
 	ID     string `json:"id"`
 	Title  string `json:"title"`
@@ -401,6 +403,33 @@ func (e *TaskParentError) ErrorDetail() map[string]any {
 		tasks[i] = map[string]any{"id": t.ID, "title": t.Title}
 	}
 	return map[string]any{"tasks": tasks}
+}
+
+// ForeignNoteParentError is returned when a reparent_notes_to sweep finds a
+// note held by a live child_of parent outside the destination's subtree. The
+// sweep unlinks a parent the closing row reaches and leaves one already under
+// the destination, but a parent outside it owns the note somewhere the
+// destination's delivery review would never look — so the sweep refuses and
+// names both rows for the human who has to decide.
+type ForeignNoteParentError struct {
+	NoteID        string
+	ParentID      string
+	DestinationID string
+}
+
+func (e *ForeignNoteParentError) Error() string {
+	return fmt.Sprintf("cannot reparent note %s to %s: it is also a child of %s, which is outside %s's subtree — unlink that parent, or name a destination that contains it",
+		e.NoteID, e.DestinationID, e.ParentID, e.DestinationID)
+}
+
+func (e *ForeignNoteParentError) ErrorCode() string { return "foreign_note_parent" }
+
+func (e *ForeignNoteParentError) ErrorDetail() map[string]any {
+	return map[string]any{
+		"note_id":        e.NoteID,
+		"parent_id":      e.ParentID,
+		"destination_id": e.DestinationID,
+	}
 }
 
 // RequestTooLargeError is returned when a request body exceeds the server's
