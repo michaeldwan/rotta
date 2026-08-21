@@ -25,8 +25,12 @@ things prime planning --harness pi
 ! stdout 'AskUserQuestion'
 ! stdout '\{\{'
 
+# With no hook configured the topic says nothing about review — it neither names
+# the hook nor narrates its absence; validation still gates the handoff.
 things prime implementing
 stdout 'IMPLEMENTING'
+stdout '4. VALIDATE'
+! stdout 'after_task'
 
 # Old topic name errors — no alias survives the rename.
 ! things prime working
@@ -37,11 +41,20 @@ stderr '"field":"topic"'
 things prime executing
 stdout 'EXECUTING'
 stdout 'EXECUTOR'
+# With no models configured the Models section is one instruction; with no
+# after_run the Finish pass has no such step, and the absence is not narrated.
+stdout 'Nothing is configured: spawn on your session model'
+! stdout '- standard:'
+stdout 'Then validate the whole diff'
+! stdout 'after_run'
+! stdout 'after_task'
 ! stdout 'Pi: extension subagents are transport only'
 ! stdout 'Workflow tool'
+! stdout 'ONE broad'
 
 things prime executing --harness pi
 stdout 'Pi: extension subagents are transport only'
+stdout 'things prime implementing --harness pi'
 ! stdout 'Workflow tool'
 
 things prime executing --harness claude-code
@@ -51,6 +64,36 @@ stdout 'Workflow tool'
 things prime executing --harness opencode
 ! stdout 'Pi: extension subagents are transport only'
 ! stdout 'Workflow tool'
+
+# executing resolves global models with per-key harness overrides from the store
+# config. An empty override deliberately falls back to the session model instead
+# of exposing the global value it replaced.
+mkdir $THINGS_ISOLATED_DIR
+cp prime-config.json $THINGS_ISOLATED_DIR/config.json
+things prime implementing --harness pi
+stdout '5. AFTER TASK'
+stdout '<after_task_prompt>'
+stdout 'pi task prompt'
+! stdout 'global task prompt'
+things prime executing --harness pi
+stdout '- small: `global-small`'
+stdout '- standard: `pi-standard`'
+stdout '- large: session model'
+stdout 'Then `after_run`, once over the whole diff'
+stdout '<after_run_prompt>'
+stdout 'pi run prompt'
+! stdout 'global-standard'
+! stdout 'global-large'
+! stdout 'global run prompt'
+things prime implementing --harness claude-code
+stdout 'global task prompt'
+! stdout 'pi task prompt'
+things prime executing --harness claude-code
+stdout '- standard: `global-standard`'
+stdout '- large: `global-large`'
+stdout 'global run prompt'
+! stdout 'pi-standard'
+! stdout 'pi run prompt'
 
 # Unknown harness: structured validation error to stderr, non-zero exit.
 ! things prime executing --harness bogus
@@ -87,3 +130,80 @@ stderr '"code":"validation"'
 stderr '"field":"topic"'
 stderr 'no procedure topic'
 stderr 'planning, implementing, executing, goal-verification, delivery-review, triage, operating'
+
+# Config consumption rejects typo'd harness override keys using prime's shared
+# harness vocabulary.
+cp typo-harness-config.json $THINGS_ISOLATED_DIR/config.json
+! things prime executing --harness pi
+stderr '"field":"config.harness"'
+stderr 'unsupported harness override'
+stderr 'p1'
+
+# The exact retired sync-only shape migrates before an execution topic loads it.
+cp retired-sync-config.json $THINGS_ISOLATED_DIR/config.json
+things prime executing --harness pi
+stdout 'Nothing is configured: spawn on your session model'
+cmp empty-config.json $THINGS_ISOLATED_DIR/config.json
+
+# Static prime output never resolves storage. A from-source binary can print the
+# bare header and static topics with no isolated store, while execution topics
+# retain the source-build isolation refusal.
+env THINGS_ISOLATED_DIR=
+things prime
+stdout 'things — a structured task system'
+things prime planning
+stdout 'PLANNING'
+things prime triage
+stdout 'TRIAGE'
+! things prime implementing
+stderr 'THINGS_ISOLATED_DIR'
+! things prime executing --harness pi
+stderr 'THINGS_ISOLATED_DIR'
+
+-- prime-config.json --
+{
+  "models": {
+    "small": "global-small",
+    "standard": "global-standard",
+    "large": "global-large"
+  },
+  "hooks": {
+    "after_task": "global task prompt",
+    "after_run": "global run prompt"
+  },
+  "harness": {
+    "pi": {
+      "models": {
+        "standard": "pi-standard",
+        "large": ""
+      },
+      "hooks": {
+        "after_task": "pi task prompt",
+        "after_run": "pi run prompt"
+      }
+    }
+  }
+}
+
+-- typo-harness-config.json --
+{
+  "harness": {
+    "p1": {
+      "models": {"standard": "typo-model"}
+    }
+  }
+}
+
+-- retired-sync-config.json --
+{
+  "remotes": [
+    {
+      "name": "default",
+      "remote": "git@example.com:retired.git",
+      "branch": "main"
+    }
+  ]
+}
+
+-- empty-config.json --
+{}

@@ -34,8 +34,9 @@ type Options struct {
 
 // Resolve applies the local storage override rules.
 //
-// Release binaries keep the historical precedence: THINGS_DIR / THINGS_DB /
-// --db / default (~/.config/things). Non-release binaries ignore all of
+// Release binaries reject THINGS_DIR combined with either exact-path override,
+// then resolve THINGS_DIR / --db / THINGS_DB / default (~/.config/things).
+// Non-release binaries ignore all of
 // that and resolve only from THINGS_ISOLATED_DIR, erroring if it is unset,
 // so a from-source build can never reach the live store by accident.
 func Resolve(opts Options) (Resolved, error) {

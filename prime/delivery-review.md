@@ -1,8 +1,8 @@
 DELIVERY-REVIEW — "did it achieve your objective, and is it what you wanted?"
 
-Execution halts at `reviewable`: every goal is stamped achieved and the standing quality
-bar is green. The bar is the project's own checks — tests, a code review over the whole of
-what changed. That is where delivery review begins. The human is back at the table, looking
+Execution halts a plan at `reviewable`: every goal is stamped achieved and Finish's gates
+(`things prime executing`) are green on the final diff. That is
+where delivery review begins. The human is back at the table, looking
 at the finished thing — runnable, demoable, inspectable, with a summary of what changed —
 and judging it. Two questions, and neither is "did the agents follow the plan":
 
@@ -102,10 +102,13 @@ ways:
   acting on. Close it with a line saying why, or file nothing at all.
   `things update <note> --body '{"status":"canceled","message":"<why nothing was wrong>"}'`
 
-**After ANY artifact change made during delivery review, re-verify every goal and re-run
-the quality bar against the current diff before landing.** This includes "Fixed on the spot".
-Nothing in the store un-achieves a goal when the artifact moves — an achieved stamp says the
-check held against the diff it was walked on, and that call is yours to make again.
+**After ANY artifact change made during delivery review, re-run Finish before landing.**
+This includes "Fixed on the spot". Commit the review edit with the target id in the subject
+and a body naming the delivery-review feedback, then re-run Finish's gates over that clean
+diff and re-walk every goal. The edit never waits until after those gates and never remains uncommitted for
+merge to omit. Nothing in the store un-achieves a goal when the artifact moves — an achieved
+stamp says the check held against the diff it was walked on, and that call is yours to make
+again.
 
 ## Delivery review is planning with the human present
 
@@ -138,7 +141,7 @@ right.
 When the human calls it good, the work lands: across whatever completion point the project's
 convention names — a commit, an opened PR, a published draft. Crossing that point is
 ALWAYS the human's trigger. No earlier approval — not the plan's approved goals, not a
-verified `reviewable`, not a clean code review — is permission to merge, push, or publish. That
+verified `reviewable`, not a green Finish pass — is permission to merge, push, or publish. That
 endpoint is where the tool's job ends: `things` runs the loop to completion and stops there.
 What happens beyond it — team review, merge trains, releases — is outside its boundary.
 

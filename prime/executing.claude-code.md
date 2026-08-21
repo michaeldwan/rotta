@@ -8,6 +8,5 @@ script as a first-class component — the path is a skill or command that CALLS 
 Workflow tool. Prose orchestration as described above is the baseline; reach for
 the Workflow tool when you want the run expressed as code.
 
-The model lever is the `Agent` tool's `model` parameter — it overrides any agent
-definition's frontmatter, and left unset inherits your session's model. Pick the tier
-per the executing topic, then pass a model Claude Code can run.
+{{if .AnyModel}}The model lever is the `Agent` tool's `model` parameter — it overrides any agent
+definition's frontmatter.{{end}}

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"sort"
 	"strings"
 	"text/template"
 
+	"github.com/michaeldwan/things/internal/config"
 	"github.com/michaeldwan/things/internal/project"
 	"github.com/michaeldwan/things/internal/provenance"
 	"github.com/michaeldwan/things/internal/thingserr"
@@ -27,7 +29,7 @@ type PrimeCmd struct {
 // JSON ValidationError shape as an unknown topic.
 var primeHarnesses = append([]string{""}, prime.Harnesses...)
 
-func (c *PrimeCmd) Run() error {
+func (c *PrimeCmd) Run(resolveStore storeResolver) error {
 	if !slices.Contains(primeHarnesses, c.Harness) {
 		return &thingserr.ValidationError{
 			Field:   "harness",
@@ -41,7 +43,18 @@ func (c *PrimeCmd) Run() error {
 				Message: fmt.Sprintf("no procedure topic %q (known: %s)", c.Topic, strings.Join(prime.Topics, ", ")),
 			}
 		}
-		rendered, err := renderTopic(c.Topic, c.Harness)
+		resolved := config.Resolved{}
+		if c.Topic == "implementing" || c.Topic == "executing" {
+			store, err := resolveStore()
+			if err != nil {
+				return err
+			}
+			resolved, err = loadPrimeConfig(store.ConfigPath(), c.Harness)
+			if err != nil {
+				return err
+			}
+		}
+		rendered, err := renderTopic(c.Topic, c.Harness, resolved)
 		if err != nil {
 			return err
 		}
@@ -70,9 +83,8 @@ func (c *PrimeCmd) Run() error {
 // planningFillValues are the per-harness values the planning topic substitutes
 // into its own sentences. Substitution puts a harness-specific detail where the
 // prose needs it — beside the instruction it qualifies — which a fragment
-// appended below the whole topic can't do. planning is the only topic that
-// varies this way; a second one would want its own value type, since these
-// field names are planning's own.
+// appended below the whole topic can't do. These field names are planning's
+// own; other topics with inline values use their own fill types.
 type planningFillValues struct {
 	// QuestionTool names what a proposal is put through, at each point the prose
 	// makes a proposal. Only claude-code has a tool that can be named outright.
@@ -102,41 +114,176 @@ func planningFills(harness string) planningFillValues {
 	return fills
 }
 
+// implementingFillValues are the resolved config values the implementing topic
+// renders. The topic branches on them with {{if}}: a configured value renders
+// the concrete instruction where it applies, an unset one renders nothing — the
+// prose never tells the agent to check whether something is configured.
+type implementingFillValues struct {
+	// AfterTask is the rendered `after_task` prompt block, indented to sit inside
+	// the numbered step list; empty when no prompt is configured.
+	AfterTask string
+}
+
+func implementingFills(hooks config.Hooks) implementingFillValues {
+	return implementingFillValues{AfterTask: renderPrompt("after_task", hooks.AfterTask, "     ")}
+}
+
+// executingFillValues are the resolved config values the executing topic (and its
+// harness fragments) render, on the same terms as implementingFillValues.
+type executingFillValues struct {
+	// SmallModel, StandardModel, and LargeModel are the resolved model ids in
+	// backticks; empty when the tier is unset, which the topic renders as the
+	// session model.
+	SmallModel    string
+	StandardModel string
+	LargeModel    string
+	// AnyModel is whether any tier is configured; with none, the topic's model
+	// section collapses to "spawn on your session model".
+	AnyModel bool
+	// AfterTask is whether the implementer has an after_task step, so the
+	// executor's description of the implementer's handback matches.
+	AfterTask bool
+	// AfterRun is the rendered `after_run` prompt block; empty when unset.
+	AfterRun            string
+	ImplementingCommand string
+}
+
+func executingFills(harness string, resolved config.Resolved) executingFillValues {
+	implementingCommand := "`things prime implementing`"
+	if harness != "" {
+		implementingCommand = fmt.Sprintf("`things prime implementing --harness %s`", harness)
+	}
+	fills := executingFillValues{
+		SmallModel:          renderModel(resolved.Models.Small),
+		StandardModel:       renderModel(resolved.Models.Standard),
+		LargeModel:          renderModel(resolved.Models.Large),
+		AfterTask:           isSet(resolved.Hooks.AfterTask),
+		AfterRun:            renderPrompt("after_run", resolved.Hooks.AfterRun, ""),
+		ImplementingCommand: implementingCommand,
+	}
+	fills.AnyModel = fills.SmallModel != "" || fills.StandardModel != "" || fills.LargeModel != ""
+	return fills
+}
+
+func isSet(value *string) bool { return value != nil && *value != "" }
+
+// renderPrompt wraps a configured hook prompt, verbatim, in a named tag pair so
+// the procedure around it reads where the prompt ends. Every line after the
+// first is prefixed with indent, so the block can sit inside a list item.
+// Returns "" for an unset prompt, which the topic's {{if}} reads as "no hook".
+func renderPrompt(name string, prompt *string, indent string) string {
+	if !isSet(prompt) {
+		return ""
+	}
+	body := strings.ReplaceAll(*prompt, "\n", "\n"+indent)
+	return fmt.Sprintf("%s<%s_prompt>\n%s%s\n%s</%s_prompt>", indent, name, indent, body, indent, name)
+}
+
+// renderModel renders a configured model id in backticks; "" when unset.
+func renderModel(model *string) string {
+	if !isSet(model) {
+		return ""
+	}
+	return "`" + *model + "`"
+}
+
+func loadPrimeConfig(path, harness string) (config.Resolved, error) {
+	cfg, err := config.Load(path)
+	if errors.Is(err, config.ErrNotFound) {
+		return (config.Config{}).Resolve(harness), nil
+	}
+	if err != nil {
+		return config.Resolved{}, fmt.Errorf("load prime config: %w", err)
+	}
+	if err := validatePrimeConfig(cfg); err != nil {
+		return config.Resolved{}, err
+	}
+	return cfg.Resolve(harness), nil
+}
+
+func validatePrimeConfig(cfg *config.Config) error {
+	unsupported := make([]string, 0)
+	for harness := range cfg.Harness {
+		if !slices.Contains(prime.Harnesses, harness) {
+			unsupported = append(unsupported, harness)
+		}
+	}
+	if len(unsupported) > 0 {
+		sort.Strings(unsupported)
+		return &thingserr.ValidationError{
+			Field: "config.harness",
+			Message: fmt.Sprintf(
+				"unsupported harness override %q (known: %s)",
+				unsupported[0],
+				strings.Join(prime.Harnesses, ", "),
+			),
+		}
+	}
+
+	type modelValue struct {
+		field string
+		value *string
+	}
+	models := []modelValue{
+		{field: "models.small", value: cfg.Models.Small},
+		{field: "models.standard", value: cfg.Models.Standard},
+		{field: "models.large", value: cfg.Models.Large},
+	}
+	for harness, override := range cfg.Harness {
+		models = append(models,
+			modelValue{field: "harness." + harness + ".models.small", value: override.Models.Small},
+			modelValue{field: "harness." + harness + ".models.standard", value: override.Models.Standard},
+			modelValue{field: "harness." + harness + ".models.large", value: override.Models.Large},
+		)
+	}
+	for _, model := range models {
+		if model.value != nil && strings.ContainsAny(*model.value, "\r\n") {
+			return &thingserr.ValidationError{
+				Field:   "config." + model.field,
+				Message: "model IDs must fit on one line",
+			}
+		}
+	}
+	return nil
+}
+
 // renderTopic assembles a topic for the selected harness: the base <topic>.md
-// with its per-harness values substituted in, followed by the optional
-// <topic>.<harness>.md fragment if one exists. A topic with no fragment for the
-// harness (or the harness-neutral empty harness) renders as the base alone. The
-// fragment files carry their own leading blank line, so concatenation reproduces
-// the section spacing.
-func renderTopic(topic, harness string) (string, error) {
+// followed by the optional <topic>.<harness>.md fragment if one exists, then
+// the topic's resolved values filled into the whole. A topic with no fragment
+// for the harness (or the harness-neutral empty harness) renders as the base
+// alone. The fragment files carry their own leading blank line, so
+// concatenation reproduces the section spacing. Filling after concatenation
+// lets a fragment branch on the same values as its base.
+func renderTopic(topic, harness string, resolved config.Resolved) (string, error) {
 	base, err := prime.FS.ReadFile(topic + ".md")
 	if err != nil {
 		return "", fmt.Errorf("read embedded topic %q: %w", topic, err)
 	}
 	body := string(base)
-	if topic == "planning" {
-		body, err = fillTopic(topic, body, planningFills(harness))
-		if err != nil {
-			return "", err
+	if harness != "" {
+		fragment, err := prime.FS.ReadFile(topic + "." + harness + ".md")
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("read embedded fragment %q: %w", topic+"."+harness+".md", err)
 		}
+		body += string(fragment)
 	}
-	if harness == "" {
-		return body, nil
+	switch topic {
+	case "planning":
+		return fillTopic(topic, body, planningFills(harness))
+	case "implementing":
+		return fillTopic(topic, body, implementingFills(resolved.Hooks))
+	case "executing":
+		return fillTopic(topic, body, executingFills(harness, resolved))
 	}
-	fragment, err := prime.FS.ReadFile(topic + "." + harness + ".md")
-	if errors.Is(err, fs.ErrNotExist) {
-		return body, nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read embedded fragment %q: %w", topic+"."+harness+".md", err)
-	}
-	return body + string(fragment), nil
+	return body, nil
 }
 
-// fillTopic substitutes fills into a topic's prose. text/template, not
-// html/template: the output is plain text an agent reads, and escaping would
-// mangle it.
-func fillTopic(topic, body string, fills planningFillValues) (string, error) {
+// fillTopic renders a topic's prose with its resolved values. text/template,
+// not html/template: the output is plain text an agent reads, and escaping
+// would mangle it. Topics branch with {{if}} on whether a value is set, so a
+// configured value renders its concrete instruction and an unset one renders
+// nothing; read the topic rendered both ways, not the template, to review it.
+func fillTopic(topic, body string, fills any) (string, error) {
 	tmpl, err := template.New(topic).Parse(body)
 	if err != nil {
 		return "", fmt.Errorf("parse embedded topic %q: %w", topic, err)

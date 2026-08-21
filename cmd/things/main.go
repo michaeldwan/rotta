@@ -160,6 +160,8 @@ func cleanupLegacySyncArtifacts(store storage.Resolved) {
 	}
 }
 
+type storeResolver func() (storage.Resolved, error)
+
 func triggersBackup(command string) bool {
 	fields := strings.Fields(command)
 	if len(fields) == 0 {
@@ -187,17 +189,22 @@ func main() {
 		}
 	}()
 
+	resolveStore := storeResolver(func() (storage.Resolved, error) {
+		store, err := storage.Resolve(storage.Options{DBPath: cli.DB, Release: devhelpers.IsRelease})
+		if err != nil {
+			return storage.Resolved{}, err
+		}
+		cleanupLegacySyncArtifacts(store)
+		return store, nil
+	})
+
 	kctx := kong.Parse(&cli,
 		kong.Name("things"),
 		kong.Description("A structured, queryable task system."),
 		kong.BindTo(ctx, (*context.Context)(nil)),
-		kong.BindSingletonProvider(func() (storage.Resolved, error) {
-			store, err := storage.Resolve(storage.Options{DBPath: cli.DB, Release: devhelpers.IsRelease})
-			if err != nil {
-				return storage.Resolved{}, err
-			}
-			cleanupLegacySyncArtifacts(store)
-			return store, nil
+		kong.Bind(resolveStore),
+		kong.BindSingletonProvider(func(resolve storeResolver) (storage.Resolved, error) {
+			return resolve()
 		}),
 		kong.BindSingletonProvider(func(store storage.Resolved) (*db.DB, error) {
 			d, err := db.OpenStorage(store, db.WithPeriodicBackup(triggersBackup(selected)))

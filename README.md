@@ -96,10 +96,12 @@ the tool won't close a plan over an unprocessed note.
 
 To run an entire plan end-to-end without babysitting it, the local
 `/things:execute` skill drives the loop autonomously inside an isolated
-`git worktree` — implementing each ready task, running a code review over it,
-walking the plan's goals against what shipped, closing and committing — then
-stopping at `reviewable` for your sign-off and merge. Create the worktree from
-your default-branch checkout (where `<branch>` is a short name for this run):
+`git worktree` — implementing each ready task, running configured `after_task`
+review prompts, committing the settled artifact, validating the combined final
+diff, firing the configured `after_run` prompt once, walking the plan's goals
+against what shipped, then stopping at `reviewable` for your sign-off and merge.
+Create the worktree from your default-branch checkout (where `<branch>` is a short
+name for this run):
 
 ```console
 $ git worktree add -b <branch> ../<branch>
@@ -230,6 +232,49 @@ scope to it without a flag. For a non-repo directory, drop a `.things.toml` with
 resolution and storage in full; run `things prime` anytime to see what resolved.
 
 Then point your agent at a fresh project and say "let's plan it."
+
+## Execution config
+
+Execution policy is optional, per install, and separate from `.things.toml`.
+An installed release resolves storage in this order: `$THINGS_DIR`, `--db`,
+`$THINGS_DB`, then `$XDG_CONFIG_HOME/things` or `~/.config/things`. `$THINGS_DIR`
+cannot be combined with either exact-DB override; when `--db` and `$THINGS_DB`
+are both set, `--db` wins. Release builds ignore `$THINGS_ISOLATED_DIR`.
+`config.json` lives in the selected directory, or beside the exact database.
+
+A source build does the opposite: it requires `$THINGS_ISOLATED_DIR`, uses
+`$THINGS_ISOLATED_DIR/config.json`, and ignores `$THINGS_DIR`, `$THINGS_DB`,
+`--db`, and the default. `things` doesn't ship a file. A missing file, `{}`, or
+`null` means no execution overrides; an empty or whitespace-only file is invalid.
+
+```json
+{
+  "models": {
+    "small": "provider/small-model",
+    "standard": "provider/standard-model",
+    "large": "provider/large-model"
+  },
+  "hooks": {
+    "after_task": "Run the project's per-unit review",
+    "after_run": "Review the combined final diff"
+  },
+  "harness": {
+    "pi": {
+      "models": {"standard": "provider/pi-standard"},
+      "hooks": {"after_task": "Run the pi review workflow"}
+    }
+  }
+}
+```
+
+Harness overrides merge one key at a time. In the example, pi overrides only
+`models.standard` and `hooks.after_task`; every sibling falls through to the
+global value. An absent model tier, or an explicit empty string that suppresses
+a global model, leaves the spawned agent on the executor's session model. An
+absent or explicitly empty hook means nothing runs at that checkpoint -- the
+procedure simply has no such step; validation still runs. Supported override
+keys are `claude-code`, `opencode`,
+`pi`, and `codex`; unknown config fields and harness names are rejected.
 
 ## Updating
 

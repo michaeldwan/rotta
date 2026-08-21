@@ -15,7 +15,7 @@
     {
       "name": "execute",
       "topic": "executing",
-      "description": "Drive one or more filed `things` plans or tasks to done autonomously: an executor claims each ready unit in dependency order, drives it to a verified close, and halts at the target's own reviewable for your sign-off. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or units) as arguments. Procedure lives in `things prime executing`.",
+      "description": "Drive one or more filed `things` plans or tasks autonomously: an executor claims each ready unit in dependency order, drains the combined frontier, commits the settled artifact, runs final-diff validation and the run-wide after-run hook once, then leaves plan targets reviewable and closes task targets done. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or units) as arguments. Procedure lives in `things prime executing`.",
       "harnesses": ["claude-code", "opencode", "pi", "codex"]
     }
   ]

@@ -2,15 +2,17 @@ OPERATING — keep the local store recoverable
 
 `things` keeps its live SQLite store on this machine. Local backups are the recovery path
 when that file is corrupt, accidentally changed, or ahead of the binary that needs to open
-it. The store lives under `THINGS_DIR` (default `~/.config/things`), or the exact path
-given by `THINGS_DB`/`--db`.
+it. An installed release rejects `THINGS_DIR` combined with `THINGS_DB` or `--db`, then
+resolves `THINGS_DIR`, `--db`, `THINGS_DB`, and the XDG/`~/.config/things` default in that
+order; `--db` wins when both exact paths are set. It ignores `THINGS_ISOLATED_DIR`. A source
+build ignores all release paths and requires `THINGS_ISOLATED_DIR`.
 
 BACKUPS.
 
 - `things backup create` takes a manual snapshot now. It writes a self-contained `.db`
-  under `$THINGS_DIR/backups/` and prints one JSON Lines (JSONL) object with `path`, `reason`,
-  `created_at`, and `size`. `THINGS_DB` and `--db` are short-term exact DB-path
-  compatibility; when one is used, backups live under the DB path's parent directory.
+  under `backups/` in the resolved storage directory and prints one JSON Lines (JSONL)
+  object with `path`, `reason`, `created_at`, and `size`. With an exact DB path, that
+  directory is the DB path's parent.
 - `things backup list` prints one JSON Lines object per backup, newest first: `path`,
   `reason`, `created_at`, and `size`.
 - `things backup prune` applies retention now and prints one JSON Lines object per deleted

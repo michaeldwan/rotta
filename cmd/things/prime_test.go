@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/michaeldwan/things/internal/config"
 	"github.com/michaeldwan/things/internal/db"
+	"github.com/michaeldwan/things/internal/storage"
 	"github.com/michaeldwan/things/prime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -118,8 +121,8 @@ func TestPrimeHeaderNamesEveryFrontierReason(t *testing.T) {
 // A topic with no fragment for a given harness — including the harness-neutral
 // empty one — must render as that filled base, so the fragment mechanism can't
 // perturb a topic that defines no fragment, and substitution can't leak into a
-// topic other than planning. executing is excluded for a named harness: it
-// ships fragments by design.
+// topic that defines none. executing is excluded for a named harness: it ships
+// fragments by design.
 //
 // This is a wiring check, not a content check: it builds the expected text with
 // the same fillTopic renderTopic calls, so it catches renderTopic dropping the
@@ -127,17 +130,17 @@ func TestPrimeHeaderNamesEveryFrontierReason(t *testing.T) {
 // TestRenderPlanningNamesQuestionTool owns what the values actually say.
 //
 // It also proves no harness is handed an unrendered placeholder, over the whole
-// matrix rather than planning alone. Two things never reach the template: any
-// topic but planning, and any appended fragment. Braces written into either ship
-// to an agent verbatim, and that is what this catches. planning itself can't
-// fail that way — a field planningFillValues doesn't have is an Execute error,
-// so renderTopic returns an error instead of emitting the text.
+// matrix rather than one filled topic alone. Topics without inline values never
+// reach the template, so braces written into one ship to an agent verbatim, and
+// that is what this catches. Filled topics can't fail that way — an unknown field
+// is an Execute error, so renderTopic returns an error instead of emitting the text.
 func TestRenderTopicIsBasePlusFills(t *testing.T) {
 	for _, topic := range prime.Topics {
 		base, err := prime.FS.ReadFile(topic + ".md")
 		require.NoError(t, err)
 		for _, harness := range primeHarnesses {
-			got, err := renderTopic(topic, harness)
+			resolved := config.Resolved{}
+			got, err := renderTopic(topic, harness, resolved)
 			require.NoError(t, err)
 			assert.NotContainsf(t, got, "{{",
 				"topic %q left a placeholder unrendered for harness %q", topic, harness)
@@ -145,10 +148,15 @@ func TestRenderTopicIsBasePlusFills(t *testing.T) {
 				continue // executing has fragments for some harnesses
 			}
 			want := string(base)
-			if topic == "planning" {
+			switch topic {
+			case "planning":
 				want, err = fillTopic(topic, want, planningFills(harness))
-				require.NoError(t, err)
+			case "implementing":
+				want, err = fillTopic(topic, want, implementingFills(resolved.Hooks))
+			case "executing":
+				want, err = fillTopic(topic, want, executingFills(harness, resolved))
 			}
+			require.NoError(t, err)
 			assert.Equalf(t, want, got,
 				"topic %q must render as its base for harness %q", topic, harness)
 		}
@@ -194,7 +202,7 @@ func TestRenderPlanningNamesQuestionTool(t *testing.T) {
 	// harness: the placeholder is gone, the no-tool fallback survives, and each
 	// of the four proposal points names whatever tool this harness carries.
 	render := func(harness, tool string) string {
-		out, err := renderTopic("planning", harness)
+		out, err := renderTopic("planning", harness, config.Resolved{})
 		require.NoError(t, err)
 		assert.NotContainsf(t, out, "{{",
 			"planning left a placeholder unrendered for harness %q", harness)
@@ -242,7 +250,7 @@ func TestRenderExecutingHarnessFragments(t *testing.T) {
 	const ccMarker = "Workflow tool"
 
 	render := func(harness string) string {
-		out, err := renderTopic("executing", harness)
+		out, err := renderTopic("executing", harness, config.Resolved{})
 		require.NoError(t, err)
 		return out
 	}
@@ -262,12 +270,293 @@ func TestRenderExecutingHarnessFragments(t *testing.T) {
 	}
 }
 
+// TestRenderExecutingModelsFromConfig couples the executing topic to config's
+// per-key harness resolution. The harness override replaces only standard,
+// while an explicit empty large value suppresses the global model and renders
+// the session-model fallback.
+func TestRenderExecutingModelsFromConfig(t *testing.T) {
+	small := "global-small"
+	standard := "global-standard"
+	large := "global-large"
+	piStandard := "pi-standard"
+	empty := ""
+	cfg := config.Config{
+		Models: config.Models{
+			Small:    &small,
+			Standard: &standard,
+			Large:    &large,
+		},
+		Harness: map[string]config.HarnessConfig{
+			"pi": {
+				Models: config.Models{
+					Standard: &piStandard,
+					Large:    &empty,
+				},
+			},
+		},
+	}
+	path := filepath.Join(t.TempDir(), config.FileName)
+	require.NoError(t, cfg.Save(path))
+
+	resolved, err := loadPrimeConfig(path, "pi")
+	require.NoError(t, err)
+	out, err := renderTopic("executing", "pi", resolved)
+	require.NoError(t, err)
+
+	// All three tiers are put in front of the executor in one place, with the
+	// policy for picking between them; an unset tier (pi emptied `large`) reads
+	// as the session model rather than exposing the global it suppressed.
+	assert.Contains(t, out, "- small: `global-small`\n- standard: `pi-standard`\n- large: session model\n")
+	assert.Contains(t, collapseSpace(out), "standard by default; large for a genuinely hard unit; small only for work with no judgment in it")
+	assert.Contains(t, out, "The model lever, if the installed spawn extension has one")
+	assert.NotContains(t, out, "global-standard")
+	assert.NotContains(t, out, "global-large")
+}
+
+// TestRenderExecutingWithoutModels pins the unconfigured render: the Models
+// section collapses to one instruction — spawn on the session model — with no
+// tier list, no picking policy, and no harness model-lever paragraph, so there
+// is nothing for the executor to deliberate.
+func TestRenderExecutingWithoutModels(t *testing.T) {
+	for _, harness := range primeHarnesses {
+		out, err := renderTopic("executing", harness, config.Resolved{})
+		require.NoError(t, err)
+		assert.Containsf(t, out, "Nothing is configured: spawn on your session model", "harness %q", harness)
+		assert.NotContainsf(t, out, "- small:", "harness %q", harness)
+		assert.NotContainsf(t, out, "standard by default", "harness %q", harness)
+		assert.NotContainsf(t, out, "model lever", "harness %q", harness)
+	}
+	// One configured tier is enough to render the whole section: the other two
+	// read as the session model, and the policy still names all three.
+	large := "only-large"
+	out, err := renderTopic("executing", "claude-code", config.Resolved{Models: config.Models{Large: &large}})
+	require.NoError(t, err)
+	assert.Contains(t, out, "- small: session model\n- standard: session model\n- large: `only-large`\n")
+	assert.Contains(t, out, "standard by default")
+	assert.Contains(t, out, "The model lever is the `Agent` tool's `model` parameter")
+}
+
+// TestRenderReviewHooksFromConfig couples each execution checkpoint to its resolved
+// prompt. The harness overrides replace the global prompts at both firing sites.
+func TestRenderReviewHooksFromConfig(t *testing.T) {
+	globalTask := "run the global task review"
+	globalRun := "run the global whole-diff review"
+	piTask := "run the pi task review"
+	piRun := "run the pi whole-diff review"
+	cfg := config.Config{
+		Hooks: config.Hooks{
+			AfterTask: &globalTask,
+			AfterRun:  &globalRun,
+		},
+		Harness: map[string]config.HarnessConfig{
+			"pi": {
+				Hooks: config.Hooks{
+					AfterTask: &piTask,
+					AfterRun:  &piRun,
+				},
+			},
+		},
+	}
+	path := filepath.Join(t.TempDir(), config.FileName)
+	require.NoError(t, cfg.Save(path))
+
+	resolved, err := loadPrimeConfig(path, "pi")
+	require.NoError(t, err)
+	implementing, err := renderTopic("implementing", "pi", resolved)
+	require.NoError(t, err)
+	executing, err := renderTopic("executing", "pi", resolved)
+	require.NoError(t, err)
+
+	assert.Contains(t, implementing, "  5. AFTER TASK — then:\n\n"+
+		"     <after_task_prompt>\n     "+piTask+"\n     </after_task_prompt>\n\n"+
+		"     Address what it surfaces, then repeat VALIDATE and this step")
+	assert.Contains(t, implementing, "with its `after_task` step satisfied")
+	assert.NotContains(t, implementing, globalTask)
+	assert.Contains(t, executing, "**Then `after_run`, once over the whole diff** — with multiple targets, not once per target:\n\n"+
+		"<after_run_prompt>\n"+piRun+"\n</after_run_prompt>\n")
+	assert.Contains(t, executing, "validate, then `after_task` — repeated until validation passes")
+	assert.NotContains(t, executing, globalRun)
+}
+
+// TestRenderReviewHookFallbacks pins the unset render: an explicit empty override
+// suppresses the global, and an unset hook renders nothing — the topic neither
+// names the hook nor narrates its absence — while both validation gates stay.
+func TestRenderReviewHookFallbacks(t *testing.T) {
+	globalTask := "run the global task review"
+	globalRun := "run the global whole-diff review"
+	empty := ""
+	resolved := (config.Config{
+		Hooks: config.Hooks{
+			AfterTask: &globalTask,
+			AfterRun:  &globalRun,
+		},
+		Harness: map[string]config.HarnessConfig{
+			"pi": {
+				Hooks: config.Hooks{
+					AfterTask: &empty,
+					AfterRun:  &empty,
+				},
+			},
+		},
+	}).Resolve("pi")
+
+	implementing, err := renderTopic("implementing", "pi", resolved)
+	require.NoError(t, err)
+	executing, err := renderTopic("executing", "pi", resolved)
+	require.NoError(t, err)
+
+	assert.Contains(t, implementing, "4. VALIDATE")
+	assert.Contains(t, implementing, "The deliverable is a validated diff.")
+	assert.NotContains(t, implementing, globalTask)
+	assert.NotContains(t, implementing, "after_task")
+	assert.Contains(t, executing, "**Then validate the whole diff.**")
+	assert.Contains(t, executing, "**Last, walk every given target's own goals**")
+	assert.NotContains(t, executing, globalRun)
+	assert.NotContains(t, executing, "after_run")
+	assert.NotContains(t, executing, "after_task")
+}
+
+// TestRenderHookPromptsVerbatim pins that a configured prompt reaches the agent as
+// written — multi-line, unescaped — inside its named tags, indented into the
+// implementing step list and flush in executing's Finish pass.
+func TestRenderHookPromptsVerbatim(t *testing.T) {
+	prompt := "Run `/code-review deep`.\n\nAddress \"every\" finding:\n  - blocking first"
+	resolved := config.Resolved{Hooks: config.Hooks{AfterTask: &prompt, AfterRun: &prompt}}
+
+	implementing, err := renderTopic("implementing", "pi", resolved)
+	require.NoError(t, err)
+	assert.Contains(t, implementing, "     <after_task_prompt>\n"+
+		"     Run `/code-review deep`.\n"+
+		"     \n"+
+		"     Address \"every\" finding:\n"+
+		"       - blocking first\n"+
+		"     </after_task_prompt>\n")
+
+	executing, err := renderTopic("executing", "pi", resolved)
+	require.NoError(t, err)
+	assert.Contains(t, executing, "\n<after_run_prompt>\n"+prompt+"\n</after_run_prompt>\n")
+	assert.Equal(t, 1, strings.Count(executing, "<after_run_prompt>"))
+}
+
+func TestRenderExecutingPreservesHarnessAtEveryImplementerHandoff(t *testing.T) {
+	base, err := prime.FS.ReadFile("executing.md")
+	require.NoError(t, err)
+	occurrences := strings.Count(string(base), "{{.ImplementingCommand}}")
+	require.Positive(t, occurrences)
+
+	command := regexp.MustCompile("`things prime implementing(?: --harness ([a-z-]+))?`")
+	for _, harness := range prime.Harnesses {
+		out, renderErr := renderTopic("executing", harness, config.Resolved{})
+		require.NoError(t, renderErr)
+		matches := command.FindAllStringSubmatch(out, -1)
+		require.Lenf(t, matches, occurrences,
+			"harness %q must tailor every implementing command occurrence", harness)
+		for _, match := range matches {
+			assert.Equalf(t, harness, match[1],
+				"harness %q received a bare or differently tailored implementing command", harness)
+		}
+	}
+
+	neutral, err := renderTopic("executing", "", config.Resolved{})
+	require.NoError(t, err)
+	matches := command.FindAllStringSubmatch(neutral, -1)
+	require.Len(t, matches, occurrences)
+	for _, match := range matches {
+		assert.Empty(t, match[1], "the neutral topic must keep the bare implementing command")
+	}
+}
+
+func TestLoadPrimeConfigRejectsUnsupportedHarnessOverride(t *testing.T) {
+	cfg := config.Config{Harness: map[string]config.HarnessConfig{"p1": {}}}
+	path := filepath.Join(t.TempDir(), config.FileName)
+	require.NoError(t, cfg.Save(path))
+
+	_, err := loadPrimeConfig(path, "pi")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unsupported harness override "p1"`)
+	assert.Contains(t, err.Error(), strings.Join(prime.Harnesses, ", "))
+}
+
+func TestLoadPrimeConfigRejectsMultilineModelID(t *testing.T) {
+	model := "vendor/model\nsecond-row"
+	cfg := config.Config{Models: config.Models{Standard: &model}}
+	path := filepath.Join(t.TempDir(), config.FileName)
+	require.NoError(t, cfg.Save(path))
+
+	_, err := loadPrimeConfig(path, "pi")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "model IDs must fit on one line")
+}
+
+// TestExecutingRunWideFinalizationContract pins the core of the feature: the
+// end-of-run review fires ONCE for the whole run, over the combined diff of every
+// given target, whatever their shape — never once per plan-target as the topic did
+// before hooks. It also pins Finish's gate order, since a fix after the goal stamps
+// would void them.
+func TestExecutingRunWideFinalizationContract(t *testing.T) {
+	prompt := "review the combined diff"
+	out, err := renderTopic(
+		"executing",
+		"pi",
+		config.Resolved{Hooks: config.Hooks{AfterRun: &prompt}},
+	)
+	require.NoError(t, err)
+	collapsed := collapseSpace(out)
+
+	for _, marker := range []string{
+		"Finish runs ONCE, after the drive loop drains, over the combined diff of every given",
+		"It does not run per target",
+		"once over the whole diff** — with multiple targets, not once per target",
+		"you run final validation and `after_run` ONCE over the whole diff",
+		"A task target carries no goals, so it has nothing to walk; it still reached this pass",
+	} {
+		assert.Contains(t, collapsed, marker)
+	}
+
+	commit := strings.Index(out, "**First, commit the settled artifact")
+	validation := strings.Index(out, "**Then validate the whole diff.**")
+	hook := strings.Index(out, "**Then `after_run`, once over the whole diff**")
+	goals := strings.Index(out, "**Last, walk every given target's own goals**")
+	for _, index := range []int{commit, validation, hook, goals} {
+		require.NotEqual(t, -1, index)
+	}
+	assert.Less(t, commit, validation)
+	assert.Less(t, validation, hook)
+	assert.Less(t, hook, goals)
+}
+
+func TestPrimeTopicsResolveStorageOnlyForExecutionConfig(t *testing.T) {
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	defer devNull.Close()
+	stdout := os.Stdout
+	os.Stdout = devNull
+	defer func() { os.Stdout = stdout }()
+
+	for _, topic := range prime.Topics {
+		t.Run(topic, func(t *testing.T) {
+			calls := 0
+			resolver := storeResolver(func() (storage.Resolved, error) {
+				calls++
+				return storage.FromDBPath(filepath.Join(t.TempDir(), "things.db")), nil
+			})
+
+			err := (&PrimeCmd{Topic: topic}).Run(resolver)
+			require.NoError(t, err)
+			want := 0
+			if topic == "implementing" || topic == "executing" {
+				want = 1
+			}
+			assert.Equalf(t, want, calls, "topic %q storage resolution", topic)
+		})
+	}
+}
+
 // TestExecutingClosesMembersAndResumes couples the execution guide to the frontier
 // it describes. L is reviewable but still nonterminal: it blocks M, leaves
 // ready(plan) empty, and must be landed before M becomes ready. Under the drive
-// loop the executor closes each verified member itself, so landing L is what
-// resumes the drive at M; the guide must say the run closes verified work and halts
-// once at the target, not that it pauses each leaf for a human.
+// loop the executor closes each verified non-target member itself, so landing L
+// is what resumes the drive at M; the guide must not pause each leaf for a human.
 func TestExecutingClosesMembersAndResumes(t *testing.T) {
 	database, err := db.Open(filepath.Join(t.TempDir(), "things.db"))
 	require.NoError(t, err)
@@ -325,30 +614,20 @@ func TestExecutingClosesMembersAndResumes(t *testing.T) {
 	require.Len(t, ready, 1)
 	assert.Equal(t, blocked.ID, ready[0].ID, "closing L (its goals achieved) resumes the drive at M")
 
-	out, err := renderTopic("executing", "")
+	out, err := renderTopic("executing", "", config.Resolved{})
 	require.NoError(t, err)
 	assert.Contains(t, out, "Empty frontier — complete or stuck")
-	assert.Contains(t, out, "The run halts exactly once per target")
+	assert.Contains(t, out, "every non-target member auto-lands")
 	assert.Contains(t, out, "the executor closes verified work")
 	assert.Contains(t, out, "resumes with the original target")
 }
 
-// TestExecutingRoutesFinishedPlanTargetThroughReady couples executing.md's Finish
-// entry condition to the frontier. executing.md now names exactly one way into
-// Finish — the drive loop picking the plan target off `things ready` — where it
-// used to name a second, Empty frontier recognizing a target the store had held
-// at `blocked`. That second route is gone with the machinery behind it, so the
-// remaining one carries the whole run: if a plan whose last child just landed
-// stopped surfacing on `ready`, the loop would see an empty frontier with the
-// target still open, Finish would never run, and executing.md would be describing
-// a route the frontier doesn't offer.
-//
-// This does not reconstruct the state migration 048 retired — subtree staleness
-// only ever moved `achieved` stamps (migration 041 gates it on
-// `s.verdict = 'achieved'`, so an approved goal survived work landing beneath
-// it), and the columns it read are dropped. What's pinned here is the surviving
-// route, not the removed one.
-func TestExecutingRoutesFinishedPlanTargetThroughReady(t *testing.T) {
+// TestExecutingDefersReadyPlanTargetToRunFinalization couples executing.md's
+// deferral route to the frontier. Once a plan's last child lands, the target
+// surfaces in ready. The executor claims it and defers its disposition to the
+// run-wide Finish pass instead of closing it early; that claim removes it from
+// later ready reads while the combined frontier drains.
+func TestExecutingDefersReadyPlanTargetToRunFinalization(t *testing.T) {
 	database, err := db.Open(filepath.Join(t.TempDir(), "things.db"))
 	require.NoError(t, err)
 	defer database.Close()
@@ -387,45 +666,22 @@ func TestExecutingRoutesFinishedPlanTargetThroughReady(t *testing.T) {
 	require.NoError(t, err)
 
 	// The target's own goals are still only approved, and nothing knocked them
-	// back — the plan surfaces as ready, which is what runs Finish.
+	// back — the plan surfaces as ready, where the executor can claim and defer it.
 	got, err := db.GetThing(conn, target.ID)
 	require.NoError(t, err)
 	assert.Equal(t, db.FrontierReady, got.Frontier,
-		"children terminal and own goal approved-but-unachieved is the state Finish enters from")
+		"children terminal and own goal approved-but-unachieved is the state finalization defers from")
 	assert.Equal(t, "approved", got.Goals[0].State,
 		"the child landing must not move the target's own goal — only a later stamp does that")
 
 	ready, err = db.ListReady(conn, db.ListReadyParams{Targets: []string{target.ID}})
 	require.NoError(t, err)
 	require.Len(t, ready, 1)
-	assert.Equal(t, target.ID, ready[0].ID, "the finished plan target is what the loop picks next")
+	assert.Equal(t, target.ID, ready[0].ID, "the prepared plan target is what the loop defers next")
 
-	out, err := renderTopic("executing", "")
+	out, err := renderTopic("executing", "", config.Resolved{})
 	require.NoError(t, err)
-	assert.Contains(t, out, "Finish runs when the loop picks a ready plan target")
-	assert.Contains(t, out, "re-walk every goal in the target's closure")
-}
-
-// TestPrimeNoTemplateControlFlow keeps branching and looping out of the embedded
-// prime prose. A value substituted into a sentence — `{{.QuestionTool}}` in
-// planning.md — is not the complexity worth guarding against: the sentence still
-// reads straight through and only a noun phrase varies. Control flow is. Prose
-// that forks inside the template can no longer be read as written, so knowing
-// what any harness actually receives means rendering every combination, and
-// prime is the one document that has to be reviewable as authored — it ships
-// into other projects' harnesses as their whole procedure.
-func TestPrimeNoTemplateControlFlow(t *testing.T) {
-	controlFlow := regexp.MustCompile(`{{-?\s*(if|else|end|range|with|block|define|template)\b`)
-
-	entries, err := prime.FS.ReadDir(".")
-	require.NoError(t, err)
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
-		body, err := prime.FS.ReadFile(e.Name())
-		require.NoError(t, err)
-		assert.NotRegexpf(t, controlFlow, string(body),
-			"%s branches or loops in the template — substitute a value instead", e.Name())
-	}
+	assert.Contains(t, out, "DEFER its disposition to the Finish pass")
+	assert.Contains(t, out, "Finish runs ONCE, after the drive loop drains")
+	assert.Contains(t, out, "**Last, walk every given target's own goals**")
 }

@@ -67,6 +67,22 @@ func TestManifestCoversAllSkills(t *testing.T) {
 	}, topics)
 }
 
+func TestManifestExecuteDescriptionNamesRunWideFinalization(t *testing.T) {
+	m := repoManifest(t)
+	var description string
+	for _, skill := range m.Skills {
+		if skill.Name == "execute" {
+			description = skill.Description
+			break
+		}
+	}
+	require.NotEmpty(t, description)
+	assert.Contains(t, description, "run-wide after-run hook once")
+	assert.Contains(t, description, "leaves plan targets reviewable")
+	assert.Contains(t, description, "closes task targets done")
+	assert.NotContains(t, description, "target's own reviewable")
+}
+
 // TestDirNameRule covers the directory-name rule: bare under claude-code,
 // things- prefixed everywhere else.
 func TestDirNameRule(t *testing.T) {

@@ -31,10 +31,16 @@ canonical and defaults to `$XDG_CONFIG_HOME/things` (or
 `things.db` inside that directory. There is no server. Local backups live under
 `backups/` in the same directory.
 
-`THINGS_DB` and `--db` are short-term exact DB-path compatibility shims. When one
-is used, that file remains the DB path and its parent directory becomes the local
-storage directory for backups. `THINGS_DIR` can't be combined with
-either compatibility DB-path override.
+Installed release builds reject `$THINGS_DIR` combined with `$THINGS_DB` or
+`--db`, then resolve in this order: `$THINGS_DIR`, `--db`, `$THINGS_DB`, default.
+If both exact-path shims are set, `--db` wins. An exact path remains the DB path
+and its parent becomes the directory for config and backups. Release builds
+ignore `$THINGS_ISOLATED_DIR`.
+
+Untagged source builds (`things-dev`, `go run`, or `go build` without the release
+tag) ignore `$THINGS_DIR`, `$THINGS_DB`, `--db`, and the default. They resolve
+only from mandatory `$THINGS_ISOLATED_DIR`, or fail before opening a store. This
+keeps branch binaries off live data even when live release variables are set.
 
 The DB layer is `internal/db`, built on `zombiezen.com/go/sqlite` with a
 `sqlitex.Pool` (size 10). Connections open with WAL journaling,
@@ -713,11 +719,18 @@ skill directory name and the `--harness` flag baked into the pointer. Claude Cod
 gets bare-named dirs (`execute/`, `planning/`, …), invoked `/things:execute` under
 the plugin's `things:` namespace; pi, opencode, and codex get `things-`-prefixed
 dirs (`things-execute/`, …). The `execute` skill maps to
-the `executing` prime topic — which appends a `--harness` fragment so each harness
-gets its own orchestration guidance. `planning` varies by harness too, but by
-substituting a value into its own sentences rather than appending a section below
-them: it names the tool a proposal is put through at each point it tells the agent
-to make one. Every other topic renders the same for every harness.
+the `executing` prime topic. That topic appends a `--harness` fragment for
+harness-specific orchestration guidance and renders the resolved model tiers (one
+section, with the policy for picking between them), the `after_run` prompt in its
+Finish pass, and the harness-preserving `implementing` command. `implementing`
+renders its resolved `after_task` prompt as a step after validation. Both branch
+on what is configured (`{{if}}` in the embedded
+`.md`): a configured value renders its concrete instruction where it applies, an
+unset one renders nothing — the prose never narrates an absence or tells the
+agent to check whether something is configured. `planning` substitutes a static
+value into its own sentences rather than appending a section below them: it
+names the tool a proposal is put through at each point it tells the agent to
+make one. Every other topic renders the same for every harness.
 
 `ensureAssets` materializes the embedded tree into `~/.local/share/things/plugins`
 (its destination is a parameter, so tests drive it into a `t.TempDir()`), which the
@@ -797,13 +810,75 @@ location:
 
 ## Config
 
-One optional project file configures the local boundary:
+Two optional files have different scopes:
 
-- **`.things.toml`** (per project, in a repo) — currently just
-  `project = "..."`, the boundary override for non-repo directories.
+- **`.things.toml`** is per project. It currently carries only `project = "..."`,
+  the boundary override for non-repo directories.
+- **`config.json`** is per install. It lives in the storage directory resolved
+  by the release precedence above, beside an exact database selected by `--db`
+  or `$THINGS_DB`, or under mandatory `$THINGS_ISOLATED_DIR` for a source build.
+  No default file ships; a missing file is an empty config.
+
+`config.json` configures execution models and prompt hooks:
+
+```json
+{
+  "models": {
+    "small": "provider/small-model",
+    "standard": "provider/standard-model",
+    "large": "provider/large-model"
+  },
+  "hooks": {
+    "after_task": "Run the per-unit review",
+    "after_run": "Review the combined final diff"
+  },
+  "harness": {
+    "pi": {
+      "models": {"standard": "provider/pi-standard"},
+      "hooks": {"after_task": "Run the pi review workflow"}
+    }
+  }
+}
+```
+
+The top-level `models` and `hooks` values are global. `harness.<name>` overrides
+merge per key: naming `pi.models.standard` replaces only `models.standard` for
+pi, while `small`, `large`, and every hook still fall through to their global
+values. Supported harness names come from `prime.Harnesses` -- `claude-code`,
+`opencode`, `pi`, and `codex` -- and are validated when an execution topic
+consumes config.
+
+Pointers in the Go shape distinguish absence from an explicit empty string. Both
+render as unset, but empty has override semantics: an empty harness value
+suppresses the corresponding global. An unset model tier reads as the session
+model in the tier list (with no tier configured the section is one line: spawn
+on your session model); an unset `after_task`/`after_run` renders no step at that
+checkpoint, while validation remains mandatory. Configured model IDs must fit on one line. Hook
+prompts render verbatim inside `<after_task_prompt>`/`<after_run_prompt>` tags.
+
+Parsing is strict and consumes exactly one JSON value. `{}` and `null` are both
+empty configs; a blank or whitespace-only file is invalid. Unknown fields,
+trailing JSON, unsupported harness overrides, and multiline model IDs are
+rejected.
+
+One compatibility migration runs before `implementing` or `executing` consumes
+config. It atomically replaces only a retired sync config that its historical
+strict schema would have accepted: `remotes` is the sole top-level field and is
+non-empty; each remote has only `name`, `remote`, optional `branch`, and optional
+`filters`; names are required, path-safe, and unique ignoring case; remote URLs
+are required and use the historical transport allowlist; and each filter has
+only a non-empty `scope`. Unknown or malformed legacy fields -- including a
+misspelled `branche` -- remain errors and the file is not replaced. A shape mixing
+`remotes` with current keys is also an error.
+
+Only `implementing` and `executing` resolve storage and load `config.json`.
+Bare `prime` and every static topic stay store-independent. For those two
+execution topics, a source build requires `$THINGS_ISOLATED_DIR` exactly as the
+storage rules above specify.
 
 Environment: `$THINGS_DIR` (canonical local storage directory), `$THINGS_DB`
 (short-term exact DB-path compatibility), `$THINGS_PROJECT` (boundary override),
-and the session id read from the harness (`CLAUDE_CODE_SESSION_ID` /
-`THINGS_SESSION`) for change provenance. The global `--db` flag is the CLI form
-of the same temporary exact DB-path compatibility.
+`$THINGS_ISOLATED_DIR` (mandatory source-build store), and the session id read
+from the harness (`CLAUDE_CODE_SESSION_ID` / `THINGS_SESSION`) for change
+provenance. The global `--db` flag is the CLI form of the same temporary exact
+DB-path compatibility.
