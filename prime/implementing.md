@@ -1,57 +1,36 @@
-IMPLEMENTING — take a claimed unit to a validated diff
+IMPLEMENTING — build one claimed task or plan
 
-You are handed a single UNIT id. A unit is the smallest unit of work: a task, or a plan with
-nothing open under it — what `things ready` hands you. The executor (`things prime executing`)
-has already claimed it (`things claim`, so it carries the `claimed` signal). Take it from
-claimed to a validated implementation{{if .AfterTask}} with its `after_task` step satisfied{{end}} — then
-stop. The goal walk and the close are the executor's, not yours: you hand back a clean diff,
-not a closed unit.
+You are given one claimed `things` id by an executor. Build it, run its checks{{if .AfterTask}} and
+`after_task`{{end}}, then report back. Don't close it; the executor closes it.
 
-This is the per-unit playbook the executor composes; there is no `implementing` skill. If you
-got here by being told "do <plan-id>", that whole-plan drive is the executor's job — see
-`things prime executing`.
+## Read
 
-THE WORK. Given a claimed unit id:
+Run `things show <id> --fields all`. Read the body, inherited context, comments, linked things,
+and every file it names.
 
-  1. READ THE SPEC — `things show <id> --fields all` carries the body, the inherited plan
-     context, and any comments; read the reading-list files it names. The ticket is the
-     spec — if it's ambiguous or contradictory, that's a spec bug: halt and escalate,
-     don't guess. (The executor claimed the unit before handing it to you; if for some
-     reason it isn't claimed, `things claim <id>` before anything else.)
-  2. BUILD — implement the deliverables the unit describes.
-  3. SIMPLIFY — pass over your diff for reuse, dead code, and unnecessary complexity, and
-     address what it surfaces.
-  4. VALIDATE — run the checks the project declares: tests, lint, a build, whatever its
-     own instructions (its AGENTS.md or the like) name. Read them for the command. `things`
-     defines the slot, not the content: if the project declares none, say so explicitly and
-     run nothing — don't invent a check it never asked for.
-{{if .AfterTask}}  5. AFTER TASK — then:
+If the work is ambiguous, contradictory, blocked, or asks for a goal that is wrong or
+unreachable, stop. Report the exact problem and what you recommend doing. Don't guess or edit
+a goal.
+
+## Build
+
+Implement what the thing asks for. Run the tests, lint, build, and other checks declared by
+the project. Keep fixing the work until every check passes. If the project declares no checks,
+say so and run none. If a check can't run, stop and report why.
+
+Capture anything you notice but won't do as an open note under the plan. Create the note and
+its `child_of` edge together with `things apply`.
+
+{{if .AfterTask}}## after_task
+
+After the project checks pass, run:
 
 {{.AfterTask}}
 
-     Address what it surfaces, then repeat VALIDATE and this step until validation passes and
-     nothing is left to address. Cap at 3 rounds; still failing, stop and surface the unit.
-{{end}}
-  The deliverable is a validated diff{{if .AfterTask}} with nothing left for `after_task` to surface{{end}}.
-  REPORT — never silently skip — if you can't run the simplify pass{{if .AfterTask}}, validation, or
-  `after_task`{{else}} or validation{{end}}. Then hand back: the executor walks the goals, stamps them, and
-  closes the unit.
+Address everything it finds. Run the project checks and `after_task` again after each change.
+Continue until the checks pass and `after_task` finds nothing. If it can't run, stop and report
+why.
 
-REPORT IN PLAIN TERMS. What you hand back is for a human to skim — state what happened,
-name what's load-bearing, skip the scorekeeping. A reader landing cold should grasp it in
-one pass.
+{{end}}## Report
 
-CAPTURE AS YOU GO. When you hit friction, a win, or a missing capability, capture it the
-same turn — don't batch, don't defer. An artifact-noticing ("this output is wrong") is a
-note: file it and link it under the plan (`child_of`), where it waits out of `ready` for
-delivery review — not in the global inbox. A process-noticing ("I burned four turns before
-realizing X") is a `things comment` on the relevant thing. Zero-cost capture is the point;
-under-capture is the failure mode.
-
-HALT AND ESCALATE when:
-  - the unit is blocked by something you can't resolve in place,
-  - the spec is under-specified or contradictory (don't guess, don't re-design in flight),
-  - the target is wrong or unreachable — a plan's goals or a task's stated deliverables.
-    Rerouting the path is your job; changing the target is re-planning. Editing a goal to
-    match what you built hides the miss instead of reporting it. Halt instead.
-Escalation engages the user with a recommendation, not an open question.
+Report what changed, the checks you ran, and any notes you filed. Don't close the task or plan.

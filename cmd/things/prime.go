@@ -68,7 +68,9 @@ func (c *PrimeCmd) Run(resolveStore storeResolver) error {
 	}
 	fmt.Print(string(header))
 	props := provenance.Detect(provenance.Env{})
-	fmt.Println("Current context:")
+	fmt.Println()
+	fmt.Println("## Current context")
+	fmt.Println()
 	fmt.Printf("  project:    %s\n", resolvedProjectLine())
 	fmt.Printf("  cwd:        %s\n", strOrDash(props["cwd"]))
 	fmt.Printf("  git_remote: %s\n", strOrDash(props["git_remote"]))

@@ -67,6 +67,11 @@ The two stores split by job when you work this repo's own backlog. An implemente
 
 - **When you change a command surface** (add, remove, rename, or change behavior), update `prime` output and grep the repo for stale references (AGENTS.md, docs/ARCHITECTURE.md, tests).
 - **`prime` is hand-written but coupled to the code** so it can't silently drift — `TestPrimeTopicsConsistent` pins the topic set and `TestPrimeHeaderCoversCLICommands` asserts every Kong command is documented (or deliberately excluded). It ships into other projects' harnesses, so it stays self-contained: never point `prime` at this repo's docs, only at the tool's own output. If usage guidance is missing or wrong, fix `prime`, and the coupling tests will tell you what else to update.
+
+Prime topics are procedure -- steps, commands, what the tool refuses, and a rule only
+where a capable agent would otherwise do the wrong thing. Don't include incidents,
+rebuttals, narrated tool errors, or material already explained by another topic.
+
 - **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary — CLI wiring, not core logic (see Code style). New CLI-surface behavior gets a script; a core-logic edge case a ticket calls out gets a Go test.
 
 ## Dogfooding

@@ -67,7 +67,7 @@ func TestManifestCoversAllSkills(t *testing.T) {
 	}, topics)
 }
 
-func TestManifestExecuteDescriptionNamesRunWideFinalization(t *testing.T) {
+func TestManifestExecuteDescriptionNamesEndPass(t *testing.T) {
 	m := repoManifest(t)
 	var description string
 	for _, skill := range m.Skills {
@@ -77,10 +77,10 @@ func TestManifestExecuteDescriptionNamesRunWideFinalization(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, description)
-	assert.Contains(t, description, "run-wide after-run hook once")
-	assert.Contains(t, description, "leaves plan targets reviewable")
-	assert.Contains(t, description, "closes task targets done")
-	assert.NotContains(t, description, "target's own reviewable")
+	assert.Contains(t, description, "claim ready work in dependency order")
+	assert.Contains(t, description, "configured `after_run` hook across the full change")
+	assert.Contains(t, description, "Given plans stay open for human review")
+	assert.Contains(t, description, "given tasks close after the end pass")
 }
 
 // TestDirNameRule covers the directory-name rule: bare under claude-code,

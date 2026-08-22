@@ -1,12 +1,7 @@
 
 ## Claude Code: the Workflow tool
 
-The Workflow tool is Claude's code-driven equivalent of this prose orchestration:
-it drives the same fan-out, just expressed as code rather than narrated steps, and
-is roughly token-equivalent for equal fan-out. Plugins cannot bundle a workflow
-script as a first-class component — the path is a skill or command that CALLS the
-Workflow tool. Prose orchestration as described above is the baseline; reach for
-the Workflow tool when you want the run expressed as code.
+The Workflow tool can run the subagent loop. Keep this procedure responsible for claims,
+status changes, goal stamps, and commits.
 
-{{if .AnyModel}}The model lever is the `Agent` tool's `model` parameter — it overrides any agent
-definition's frontmatter.{{end}}
+{{if .AnyModel}}The model lever is the `Agent` tool's `model` parameter.{{end}}

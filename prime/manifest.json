@@ -3,7 +3,7 @@
     {
       "name": "planning",
       "topic": "planning",
-      "description": "Turn an intent into a filed plan in `things` through an interactive shaping session and a plan review. It puts one thing to you at a time to approve or refine — the outcome first, then each fork, then each goal. What it converges on is a parent plan with child tasks scoped so another agent could pick up any unit and ship it without asking questions. Use when the user says 'plan this', 'plan xyz', 'turn this into a plan', 'I need to build X — what now?', or hands off a design conversation that needs to land as executable work.",
+      "description": "Turn an intent into a filed plan in `things`: agree on the outcome, settle human-visible decisions one question at a time, define goals and tasks, then have a fresh agent review the result. Use when the user says 'plan this', 'plan xyz', 'turn this into a plan', 'I need to build X — what now?', or hands off a design conversation that needs to land as executable work.",
       "harnesses": ["claude-code", "opencode", "pi", "codex"]
     },
     {
@@ -15,7 +15,7 @@
     {
       "name": "execute",
       "topic": "executing",
-      "description": "Drive one or more filed `things` plans or tasks autonomously: an executor claims each ready unit in dependency order, drains the combined frontier, commits the settled artifact, runs final-diff validation and the run-wide after-run hook once, then leaves plan targets reviewable and closes task targets done. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or units) as arguments. Procedure lives in `things prime executing`.",
+      "description": "Drive one or more filed `things` plans or tasks autonomously: claim ready work in dependency order, have each task built, close and commit completed work, then run the project checks and configured `after_run` hook across the full change before verifying goals. Given plans stay open for human review; given tasks close after the end pass. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or tasks) as arguments. Procedure lives in `things prime executing`.",
       "harnesses": ["claude-code", "opencode", "pi", "codex"]
     }
   ]

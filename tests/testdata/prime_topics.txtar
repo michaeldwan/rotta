@@ -25,11 +25,9 @@ things prime planning --harness pi
 ! stdout 'AskUserQuestion'
 ! stdout '\{\{'
 
-# With no hook configured the topic says nothing about review — it neither names
-# the hook nor narrates its absence; validation still gates the handoff.
+# With no hook configured the topic says nothing about review.
 things prime implementing
 stdout 'IMPLEMENTING'
-stdout '4. VALIDATE'
 ! stdout 'after_task'
 
 # Old topic name errors — no alias survives the rename.
@@ -41,16 +39,14 @@ stderr '"field":"topic"'
 things prime executing
 stdout 'EXECUTING'
 stdout 'EXECUTOR'
-# With no models configured the Models section is one instruction; with no
-# after_run the Finish pass has no such step, and the absence is not narrated.
+# With no models configured the Models section uses its fixed fallback marker;
+# with no hooks configured neither hook renders.
 stdout 'Nothing is configured: spawn on your session model'
 ! stdout '- standard:'
-stdout 'Then validate the whole diff'
 ! stdout 'after_run'
 ! stdout 'after_task'
 ! stdout 'Pi: extension subagents are transport only'
 ! stdout 'Workflow tool'
-! stdout 'ONE broad'
 
 things prime executing --harness pi
 stdout 'Pi: extension subagents are transport only'
@@ -71,7 +67,6 @@ things prime executing --harness opencode
 mkdir $THINGS_ISOLATED_DIR
 cp prime-config.json $THINGS_ISOLATED_DIR/config.json
 things prime implementing --harness pi
-stdout '5. AFTER TASK'
 stdout '<after_task_prompt>'
 stdout 'pi task prompt'
 ! stdout 'global task prompt'
@@ -79,7 +74,6 @@ things prime executing --harness pi
 stdout '- small: `global-small`'
 stdout '- standard: `pi-standard`'
 stdout '- large: session model'
-stdout 'Then `after_run`, once over the whole diff'
 stdout '<after_run_prompt>'
 stdout 'pi run prompt'
 ! stdout 'global-standard'
@@ -150,7 +144,7 @@ cmp empty-config.json $THINGS_ISOLATED_DIR/config.json
 # retain the source-build isolation refusal.
 env THINGS_ISOLATED_DIR=
 things prime
-stdout 'things — a structured task system'
+stdout 'things — structured work for agents and humans'
 things prime planning
 stdout 'PLANNING'
 things prime triage
