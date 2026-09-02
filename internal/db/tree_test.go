@@ -29,6 +29,27 @@ func TestListRootThingsExcludesChildren(t *testing.T) {
 	assert.True(t, ids[parent.ID] && ids[other.ID] && !ids[child.ID], "roots = %v; want parent + other only", ids)
 }
 
+func TestListForestThingIDsIncludesFullScopedClosure(t *testing.T) {
+	_, conn := connForTest(t)
+	root := mkThingScoped(t, conn, "alpha root", "project:alpha")
+	child := mkThingScoped(t, conn, "beta child", "project:beta")
+	grandchild := mkThingScoped(t, conn, "beta grandchild", "project:beta")
+	outside := mkThingScoped(t, conn, "beta root", "project:beta")
+	_, err := CreateEdge(conn, child.ID, root.ID, CreateEdgeParams{Type: EdgeTypeChildOf})
+	require.NoError(t, err)
+	_, err = CreateEdge(conn, grandchild.ID, child.ID, CreateEdgeParams{Type: EdgeTypeChildOf})
+	require.NoError(t, err)
+
+	ids, err := ListForestThingIDs(conn, []string{"project:alpha"})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{root.ID, child.ID, grandchild.ID}, ids)
+	assert.NotContains(t, ids, outside.ID)
+
+	none, err := ListForestThingIDs(conn, []string{"project:missing"})
+	require.NoError(t, err)
+	assert.Empty(t, none)
+}
+
 func TestListRootThingsTreatsUnlinkedChildAsRoot(t *testing.T) {
 	_, conn := connForTest(t)
 	parent := mkThing(t, conn, "parent")

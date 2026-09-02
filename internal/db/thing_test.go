@@ -159,6 +159,34 @@ func TestListThingsInvalidStatus(t *testing.T) {
 	require.Error(t, err, "expected error for invalid status")
 }
 
+func TestListRecentThings(t *testing.T) {
+	_, conn := connForTest(t)
+	oldLive := mkThingScoped(t, conn, "old live", "project:alpha")
+	newDone := mkThingScoped(t, conn, "new done", "project:alpha")
+	middleCanceled := mkThingScoped(t, conn, "middle canceled", "project:beta")
+	outside := mkThingScoped(t, conn, "outside", "project:beta")
+	_, err := CreateEdge(conn, middleCanceled.ID, oldLive.ID, CreateEdgeParams{Type: EdgeTypeChildOf})
+	require.NoError(t, err)
+	require.NoError(t, Exec(conn, "UPDATE things SET status = 'done', updated_at = 300 WHERE id = ?", newDone.ID))
+	require.NoError(t, Exec(conn, "UPDATE things SET status = 'canceled', updated_at = 200 WHERE id = ?", middleCanceled.ID))
+	require.NoError(t, Exec(conn, "UPDATE things SET updated_at = 100 WHERE id = ?", oldLive.ID))
+	require.NoError(t, Exec(conn, "UPDATE things SET updated_at = 400 WHERE id = ?", outside.ID))
+
+	all, err := ListRecentThings(conn, nil, 2)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	assert.Equal(t, []string{"outside", "new done"}, []string{all[0].Title, all[1].Title})
+
+	scoped, err := ListRecentThings(conn, []string{"project:alpha"}, 3)
+	require.NoError(t, err)
+	require.Len(t, scoped, 3)
+	assert.Equal(t, []string{"new done", "middle canceled", "old live"}, []string{scoped[0].Title, scoped[1].Title, scoped[2].Title})
+
+	empty, err := ListRecentThings(conn, []string{"project:missing"}, 2)
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+}
+
 func TestListThingsSearch(t *testing.T) {
 	// addComment sets a non-deleted comment on a thing.
 	addComment := func(conn *sqlite.Conn, thingID, title, body string) {

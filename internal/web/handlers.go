@@ -14,7 +14,6 @@ import (
 	"github.com/michaeldwan/things/internal/schema"
 	"github.com/michaeldwan/things/internal/thingserr"
 	"github.com/michaeldwan/things/internal/view"
-	"zombiezen.com/go/sqlite"
 )
 
 // handleThingScope resolves the scope the canonical /thing/<id> entry redirects
@@ -86,6 +85,13 @@ func (s *Server) handleForest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, forest)
 }
 
+const searchResultLimit = 50
+
+type searchResponse struct {
+	Items   []db.Thing `json:"items"`
+	HasMore bool       `json:"has_more"`
+}
+
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.database.Conn(r.Context())
 	if err != nil {
@@ -94,84 +100,109 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.database.Put(conn)
 
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" {
-		writeJSON(w, http.StatusOK, []db.Thing{})
-		return
-	}
-
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	var scopes []string
 	if scope := r.URL.Query().Get("scope"); scope != "" && scope != "all" {
 		scopes = []string{scope}
 	}
-	things, err := db.ListThings(conn, db.ListParams{
-		Status: db.AllStatuses(),
-		Search: q,
-	})
+	var visibleIDs map[string]bool
+	if len(scopes) > 0 && q != "" {
+		ids, listErr := db.ListForestThingIDs(conn, scopes)
+		if listErr != nil {
+			writeError(w, listErr)
+			return
+		}
+		visibleIDs = idSet(ids)
+	}
+
+	var things []db.Thing
+	if q == "" {
+		things, err = db.ListRecentThings(conn, scopes, searchResultLimit+1)
+	} else if len(scopes) > 0 && len(visibleIDs) == 0 {
+		things = []db.Thing{}
+	} else {
+		// Every endpoint match survives ListThings' candidate prefilter: title
+		// matches hit its prose search, and valid ID prefixes hit its ID search.
+		// matchSearchResults removes the prefilter's broader matches below.
+		things, err = db.ListThings(conn, db.ListParams{Status: db.AllStatuses(), Search: q})
+		if err == nil {
+			if len(scopes) > 0 {
+				things = filterThingsByID(things, visibleIDs)
+			}
+			things = matchSearchResults(things, q)
+			sortSearchResults(things, q)
+		}
+	}
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	if len(scopes) > 0 {
-		visibleIDs, err := scopedForestIDs(conn, scopes)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		things = filterThingsByID(things, visibleIDs)
+
+	response := searchResponse{
+		Items:   []db.Thing{},
+		HasMore: len(things) > searchResultLimit,
 	}
-	// db.ListThings returns a nil slice on no matches, which writeJSON would render
-	// as `null`. Normalize to an empty slice so the no-match path emits `[]`,
-	// matching the empty-q branch above.
-	if things == nil {
-		things = []db.Thing{}
+	if len(things) > 0 {
+		response.Items = things[:min(len(things), searchResultLimit)]
 	}
-	rankSearchResults(things, q)
-	writeJSON(w, http.StatusOK, things)
+	writeJSON(w, http.StatusOK, response)
 }
 
-func rankSearchResults(things []db.Thing, q string) {
-	q = strings.ToLower(strings.TrimSpace(q))
-	if q == "" {
-		return
+func matchSearchResults(things []db.Thing, q string) []db.Thing {
+	terms := strings.Fields(q)
+	out := things[:0]
+	for _, thing := range things {
+		if _, matches := searchRank(thing, q, terms); matches {
+			out = append(out, thing)
+		}
 	}
+	return out
+}
+
+func sortSearchResults(things []db.Thing, q string) {
 	terms := strings.Fields(q)
 	ranks := make(map[string]int, len(things))
 	for _, thing := range things {
-		ranks[thing.ID] = searchRank(thing, q, terms)
+		ranks[thing.ID], _ = searchRank(thing, q, terms)
 	}
-	slices.SortStableFunc(things, func(a, b db.Thing) int {
-		return cmp.Compare(ranks[a.ID], ranks[b.ID])
+	slices.SortFunc(things, func(a, b db.Thing) int {
+		return cmp.Or(
+			cmp.Compare(ranks[a.ID], ranks[b.ID]),
+			cmp.Compare(terminalOrder(a.Status), terminalOrder(b.Status)),
+			cmp.Compare(b.UpdatedAt, a.UpdatedAt),
+			cmp.Compare(a.ID, b.ID),
+		)
 	})
 }
 
-func searchRank(t db.Thing, q string, terms []string) int {
+func searchRank(t db.Thing, q string, terms []string) (int, bool) {
 	id := strings.ToLower(t.ID)
 	if id == q {
-		return 0
-	}
-	if prefix, ok := db.IDSearchPrefix(q); ok && strings.HasPrefix(id, prefix) {
-		return 1
+		return 0, true
 	}
 	title := strings.ToLower(t.Title)
+	if title == q {
+		return 1, true
+	}
+	if prefix, ok := db.IDSearchPrefix(q); ok && strings.HasPrefix(id, prefix) {
+		return 2, true
+	}
 	if strings.Contains(title, q) {
-		return 2
+		return 3, true
 	}
 	if containsAllTerms(title, terms) {
-		return 3
+		return 4, true
 	}
-	goalText := make([]string, 0, len(t.Goals)*2)
-	for _, goal := range t.Goals {
-		goalText = append(goalText, goal.Outcome, goal.Verification)
+	return 0, false
+}
+
+func terminalOrder(status db.Status) int {
+	switch status {
+	case db.StatusDone, db.StatusCanceled:
+		return 1
+	default:
+		return 0
 	}
-	ownText := strings.ToLower(strings.Join(append([]string{t.Body}, goalText...), "\n"))
-	if strings.Contains(ownText, q) {
-		return 4
-	}
-	if containsAllTerms(ownText, terms) {
-		return 5
-	}
-	return 6
 }
 
 func containsAllTerms(s string, terms []string) bool {
@@ -186,21 +217,12 @@ func containsAllTerms(s string, terms []string) bool {
 	return true
 }
 
-func scopedForestIDs(conn *sqlite.Conn, scopes []string) (map[string]bool, error) {
-	forest, err := view.Forest(conn, scopes)
-	if err != nil {
-		return nil, err
+func idSet(ids []string) map[string]bool {
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
 	}
-	ids := make(map[string]bool)
-	var walk func(nodes []*view.ForestNode)
-	walk = func(nodes []*view.ForestNode) {
-		for _, node := range nodes {
-			ids[node.Thing.ID] = true
-			walk(node.Children)
-		}
-	}
-	walk(forest)
-	return ids, nil
+	return set
 }
 
 func filterThingsByID(things []db.Thing, ids map[string]bool) []db.Thing {

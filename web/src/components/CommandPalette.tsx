@@ -5,9 +5,8 @@ import { effective } from "../forest";
 import { Overlay } from "./Overlay";
 import styles from "./CommandPalette.module.css";
 
-// CommandPalette is the Cmd-K overlay: type text, an id, or an id prefix to run
-// /api/search in the current scope, then jump to a hit. /api/search does
-// substring text matching over prose/comments and prefix-only matching over ids.
+// CommandPalette is the Cmd-K overlay: type title words, an id, or an id prefix
+// to run /api/search in the current scope, then jump to a hit.
 // It hands the chosen id back to App, which routes through the canonical
 // /thing/<id> entry so the scope resolves wherever the thing lives.
 // LISTBOX_ID / optionId tie the combobox input to its listbox and active option
@@ -49,7 +48,7 @@ export function CommandPalette(props: { scope: string; onClose: () => void; onJu
   const searchKey = createMemo<SearchKey | null>(() => (trimmedQuery() ? { q: trimmedQuery(), scope: props.scope } : null));
   const [hits] = createResource(
     searchKey,
-    async (key): Promise<SearchResult> => ({ key, things: await fetchSearch(key.q, key.scope) }),
+    async (key): Promise<SearchResult> => ({ key, things: (await fetchSearch(key.q, key.scope)).items }),
   );
 
   // A rejected search re-throws when read; fall back to no results rather than
@@ -114,7 +113,7 @@ export function CommandPalette(props: { scope: string; onClose: () => void; onJu
         <input
           ref={inputEl}
           class={styles.input}
-          placeholder="Jump to id or search title + body…"
+          placeholder="Search titles or jump to ID…"
           aria-label="Jump to a thing by id or search"
           role="combobox"
           aria-expanded={items().length > 0}

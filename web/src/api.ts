@@ -1,6 +1,7 @@
 import type {
   Forest,
   Thing,
+  SearchResponse,
   VersionResponse,
   ApiError,
   Meta,
@@ -62,16 +63,14 @@ export function fetchThing(id: string): Promise<Thing> {
   return getJSON<Thing>(`/api/things/${encodeURIComponent(id)}`);
 }
 
-// fetchSearch runs the full-text search (GET /api/search): case-insensitive
-// substring across title/body, goals' outcome/verification, and comments, optionally narrowed
-// to one scope. A blank q comes back as an empty list (the server won't dump the
-// live set), so callers gate on a non-empty query before calling. The rows are
-// bare things (no edges/comments hydration) — enough for a result list and a
-// jump by id.
-export function fetchSearch(q: string, scope?: string): Promise<Thing[]> {
+// fetchSearch loads recent activity for a blank query or title-word and ID-prefix
+// matches for a typed query, optionally narrowed to one forest scope. The rows
+// are bare things (no detail hydration); has_more reports whether the 50-row
+// response omitted another result.
+export function fetchSearch(q: string, scope?: string): Promise<SearchResponse> {
   const params = new URLSearchParams({ q });
   if (scope) params.set("scope", scope);
-  return getJSON<Thing[]>(`/api/search?${params.toString()}`);
+  return getJSON<SearchResponse>(`/api/search?${params.toString()}`);
 }
 
 // ThingScope is the GET /api/things/{id}/scope payload: the scope the canonical

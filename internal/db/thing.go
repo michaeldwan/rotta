@@ -709,13 +709,7 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list things: %w", err)
 	}
-	if err := attachPropertiesBulk(conn, things); err != nil {
-		return nil, err
-	}
-	if err := attachGoalsBulk(conn, things); err != nil {
-		return nil, err
-	}
-	if err := attachFrontierBulk(conn, things); err != nil {
+	if err := attachThingListDetails(conn, things); err != nil {
 		return nil, err
 	}
 	if len(p.Frontier) > 0 {
@@ -725,6 +719,47 @@ func ListThings(conn *sqlite.Conn, p ListParams) ([]Thing, error) {
 		things = filterStale(things)
 	}
 	return things, nil
+}
+
+// ListRecentThings returns up to limit things across all statuses, newest update
+// first with ID as the stable tie-breaker. A non-empty scopes list restricts
+// results to the forest beneath roots carrying one of those scopes.
+func ListRecentThings(conn *sqlite.Conn, scopes []string, limit int) ([]Thing, error) {
+	if limit <= 0 {
+		return []Thing{}, nil
+	}
+
+	query := "SELECT " + thingColumns + " FROM things_live"
+	args := make([]any, 0, len(scopes)+1)
+	if len(scopes) > 0 {
+		closureSQL, closureArgs := forestClosureSQL(scopes)
+		query = "WITH RECURSIVE " + closureSQL + " " + query + " WHERE id IN (SELECT id FROM visible)"
+		args = append(args, closureArgs...)
+	}
+	query += " ORDER BY updated_at DESC, id ASC LIMIT ?"
+	args = append(args, limit)
+
+	things := []Thing{}
+	if err := Query(conn, query, func(stmt *sqlite.Stmt) error {
+		things = append(things, scanThing(stmt))
+		return nil
+	}, args...); err != nil {
+		return nil, fmt.Errorf("list recent things: %w", err)
+	}
+	if err := attachThingListDetails(conn, things); err != nil {
+		return nil, err
+	}
+	return things, nil
+}
+
+func attachThingListDetails(conn *sqlite.Conn, things []Thing) error {
+	if err := attachPropertiesBulk(conn, things); err != nil {
+		return err
+	}
+	if err := attachGoalsBulk(conn, things); err != nil {
+		return err
+	}
+	return attachFrontierBulk(conn, things)
 }
 
 // filterByFrontier post-filters an already-derived thing set to those whose

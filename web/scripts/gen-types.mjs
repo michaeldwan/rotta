@@ -80,6 +80,13 @@ export interface TreeNode {
 /** The forest: GET /api/forest returns an array of root TreeNodes. */
 export type Forest = TreeNode[];
 
+/** GET /api/search payload — at most 50 bare things plus a signal that
+ * another matching or recent thing exists. */
+export interface SearchResponse {
+  items: Thing[];
+  has_more: boolean;
+}
+
 /** GET /api/version payload — the watermark the poll compares. */
 export interface VersionResponse {
   data_version: number;

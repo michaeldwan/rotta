@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -587,245 +587,196 @@ func TestForestScopeFilter(t *testing.T) {
 	assert.Len(t, getForest(t, srv, "?scope=all"), 2)
 }
 
-func TestSearchMatchesTextAndScope(t *testing.T) {
-	srv, database := newTestServer(t)
+func getSearch(t *testing.T, srv *Server, query string) searchResponse {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search"+query, nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got searchResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	return got
+}
+
+func setThingUpdatedAt(t *testing.T, database *db.DB, thingID string, ms int64) {
+	t.Helper()
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
 	defer database.Put(conn)
+	require.NoError(t, db.Exec(conn, "UPDATE things SET updated_at = ? WHERE id = ?", ms, thingID))
+}
 
+func TestSearchMatchesTitleWordsAndIDPrefixes(t *testing.T) {
+	srv, database := newTestServer(t)
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
 	alpha, err := db.CreateThing(conn, db.CreateParams{
-		Title:  "alpha launch",
-		Body:   db.NewProseLiteral("ordinary body"),
+		Title:  "Alpha launch dashboard",
+		Body:   db.NewProseLiteral("body-only needle"),
 		Scopes: []string{"project:alpha"},
-		Goals: []db.GoalDeclaration{{
-			Outcome:      "reviewable web dashboard",
-			Verification: "goal-verification-needle",
-		}},
+		Goals:  []db.GoalDeclaration{{Outcome: "goal-only needle", Verification: "check it"}},
 	})
 	require.NoError(t, err)
-	beta, err := db.CreateThing(conn, db.CreateParams{
-		Title:  "beta notes",
-		Body:   db.NewProseLiteral("contains spline fragment"),
-		Scopes: []string{"project:beta"},
-	})
-	require.NoError(t, err)
-	_, err = db.CreateThing(conn, db.CreateParams{Title: "quiet work", Scopes: []string{"project:alpha"}})
+	_, err = db.CreateComment(conn, db.CreateCommentParams{Body: "comment-only needle"}, []string{alpha.ID})
 	require.NoError(t, err)
 	done, err := db.CreateThing(conn, db.CreateParams{
-		Title:   "closed work",
-		Status:  db.StatusDone,
-		Message: "accepted",
-		Scopes:  []string{"project:alpha"},
+		Title: "Closed work", Status: db.StatusDone, Message: "accepted", Scopes: []string{"project:alpha"},
 	})
 	require.NoError(t, err)
 	canceled, err := db.CreateThing(conn, db.CreateParams{
-		Title:   "canceled work",
-		Status:  db.StatusCanceled,
-		Message: "not needed",
-		Scopes:  []string{"project:alpha"},
+		Title: "Canceled work", Status: db.StatusCanceled, Message: "not needed", Scopes: []string{"project:alpha"},
 	})
 	require.NoError(t, err)
-	_, err = db.CreateComment(conn, db.CreateCommentParams{Body: "needle comment"}, []string{alpha.ID})
+	shortOnly, err := db.CreateThing(conn, db.CreateParams{Title: "-"})
 	require.NoError(t, err)
+	database.Put(conn)
 
-	search := func(query string) []db.Thing {
-		t.Helper()
-		rec := httptest.NewRecorder()
-		srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search"+query, nil))
-		require.Equal(t, http.StatusOK, rec.Code)
-		var got []db.Thing
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-		return got
+	words := getSearch(t, srv, "?q=dashboard%20alpha&scope=project:alpha")
+	require.Len(t, words.Items, 1)
+	assert.Equal(t, alpha.ID, words.Items[0].ID)
+	assert.Empty(t, getSearch(t, srv, "?q=body-only%20needle").Items)
+	assert.Empty(t, getSearch(t, srv, "?q=goal-only%20needle").Items)
+	assert.Empty(t, getSearch(t, srv, "?q=comment-only%20needle").Items)
+
+	for _, thing := range []db.Thing{alpha, done, canceled} {
+		got := getSearch(t, srv, "?q="+strings.ToUpper(thing.ID[:2])+"&scope=project:alpha")
+		assert.Contains(t, idsOf(got.Items), thing.ID, "two-character ID prefixes include every status")
 	}
-
-	fullWord := search("?q=dashboard&scope=project:alpha")
-	require.Len(t, fullWord, 1)
-	assert.Equal(t, alpha.ID, fullWord[0].ID)
-
-	verification := search("?q=goal-verification-needle&scope=project:alpha")
-	require.Len(t, verification, 1)
-	assert.Equal(t, alpha.ID, verification[0].ID)
-
-	// scope=all searches every project (same as omitting scope), so the alpha-only
-	// match still surfaces.
-	allScopes := search("?q=dashboard&scope=all")
-	require.Len(t, allScopes, 1)
-	assert.Equal(t, alpha.ID, allScopes[0].ID)
-
-	substring := search("?q=plin")
-	require.Len(t, substring, 1)
-	assert.Equal(t, beta.ID, substring[0].ID)
-
-	comment := search("?q=needle")
-	require.Len(t, comment, 1)
-	assert.Equal(t, alpha.ID, comment[0].ID)
-
-	donePrefix := search("?q=" + done.ID[:2] + "&scope=project:alpha")
-	assert.Contains(t, idsOf(donePrefix), done.ID, "terminal things remain jumpable by id prefix")
-
-	canceledPrefix := search("?q=" + canceled.ID[:2] + "&scope=project:alpha")
-	assert.Contains(t, idsOf(canceledPrefix), canceled.ID, "canceled things remain jumpable by id prefix")
-
-	idPrefix := search("?q=" + alpha.ID[:8])
-	require.Len(t, idPrefix, 1)
-	assert.Equal(t, alpha.ID, idPrefix[0].ID)
-
-	upperIDPrefix := search("?q=" + strings.ToUpper(alpha.ID[:8]))
-	require.Len(t, upperIDPrefix, 1)
-	assert.Equal(t, alpha.ID, upperIDPrefix[0].ID)
-
-	exactID := search("?q=" + alpha.ID)
-	require.Len(t, exactID, 1)
-	assert.Equal(t, alpha.ID, exactID[0].ID)
-
-	assert.Empty(t, search("?q="+alpha.ID[4:12]), "id search is prefix-only, not fuzzy/substring")
-
-	wrongScopeID := search("?q=" + alpha.ID[:8] + "&scope=project:beta")
-	assert.Empty(t, wrongScopeID)
-
-	assert.Empty(t, search("?q=dashboard&scope=project:beta"))
-	assert.Empty(t, search("?q=absent"))
-	assert.Empty(t, search(""), "blank search does not dump the live set")
-	assert.Empty(t, search("?q=%20%20"), "whitespace search does not dump the live set")
+	oneCharacter := getSearch(t, srv, "?q="+shortOnly.ID[:1])
+	assert.NotContains(t, idsOf(oneCharacter.Items), shortOnly.ID, "one-character ID prefixes aren't valid")
+	assert.Empty(t, getSearch(t, srv, "?q="+alpha.ID[4:12]).Items, "ID matching is prefix-only")
+	assert.Empty(t, getSearch(t, srv, "?q=dashboard&scope=project:beta").Items)
+	missingScope := getSearch(t, srv, "?scope=project:missing")
+	assert.Empty(t, missingScope.Items)
+	assert.False(t, missingScope.HasMore)
+	assert.Empty(t, getSearch(t, srv, "?q=dashboard&scope=project:missing").Items)
+	assert.Equal(t, []string{alpha.ID}, idsOf(getSearch(t, srv, "?q=dashboard&scope=all").Items))
 }
 
-// TestSearchMatchesShortIDPrefix proves a two-character ID prefix reaches the
-// record by ID rather than through a coincidental prose match. The fixture's
-// one-character title has no body, goals, or comments, so no two-character
-// query can match its searchable prose.
-func TestSearchMatchesShortIDPrefix(t *testing.T) {
-	srv, database := newTestServer(t)
-	thing := createThing(t, database, "-")
-
-	rec := httptest.NewRecorder()
-	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q="+thing.ID[:2], nil))
-	require.Equal(t, http.StatusOK, rec.Code)
-	var got []db.Thing
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-
-	assert.Contains(t, idsOf(got), thing.ID, "short ID prefixes are searchable even when they aren't unique")
-}
-
-func TestSearchRanksDirectThingMatchesBeforeBroadMatches(t *testing.T) {
+func TestSearchRanksTypedResults(t *testing.T) {
 	srv, database := newTestServer(t)
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
-	defer database.Put(conn)
+	exactLive, err := db.CreateThing(conn, db.CreateParams{Title: "Alpha Omega"})
+	require.NoError(t, err)
+	exactTerminal, err := db.CreateThing(conn, db.CreateParams{
+		Title: "alpha omega", Status: db.StatusDone, Message: "accepted",
+	})
+	require.NoError(t, err)
+	olderPhrase, err := db.CreateThing(conn, db.CreateParams{Title: "Ship alpha omega safely"})
+	require.NoError(t, err)
+	newerPhrase, err := db.CreateThing(conn, db.CreateParams{Title: "Review alpha omega today"})
+	require.NoError(t, err)
+	wordA, err := db.CreateThing(conn, db.CreateParams{Title: "Alpha bridge omega"})
+	require.NoError(t, err)
+	wordB, err := db.CreateThing(conn, db.CreateParams{Title: "Omega follows alpha"})
+	require.NoError(t, err)
+	database.Put(conn)
 
-	_, err = db.CreateThing(conn, db.CreateParams{
-		Title:  "prove unrelated",
-		Body:   db.NewProseLiteral("it became real later"),
-		Scopes: []string{"project:alpha"},
-	})
-	require.NoError(t, err)
-	commentOnly, err := db.CreateThing(conn, db.CreateParams{
-		Title:  "comment-only hit",
-		Scopes: []string{"project:alpha"},
-	})
-	require.NoError(t, err)
-	_, err = db.CreateComment(conn, db.CreateCommentParams{Body: "prove it real"}, []string{commentOnly.ID})
-	require.NoError(t, err)
-	target, err := db.CreateThing(conn, db.CreateParams{
-		Title:  "Prove it real + document the add-a-test path",
-		Scopes: []string{"project:alpha"},
-	})
-	require.NoError(t, err)
-	_, err = db.CreateThing(conn, db.CreateParams{
-		Title:  "Prove it real + outside scope",
-		Scopes: []string{"project:beta"},
-	})
-	require.NoError(t, err)
+	setThingUpdatedAt(t, database, exactLive.ID, 100)
+	setThingUpdatedAt(t, database, exactTerminal.ID, 500)
+	setThingUpdatedAt(t, database, olderPhrase.ID, 200)
+	setThingUpdatedAt(t, database, newerPhrase.ID, 300)
+	setThingUpdatedAt(t, database, wordA.ID, 400)
+	setThingUpdatedAt(t, database, wordB.ID, 400)
 
-	rec := httptest.NewRecorder()
-	q := url.QueryEscape("prove it real")
-	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q="+q+"&scope=project:alpha", nil))
-	require.Equal(t, http.StatusOK, rec.Code)
-	var got []db.Thing
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.NotEmpty(t, got)
-	assert.Equal(t, target.ID, got[0].ID)
-	for _, thing := range got {
-		assert.NotEqual(t, "Prove it real + outside scope", thing.Title)
-	}
+	wordIDs := []string{wordA.ID, wordB.ID}
+	slices.Sort(wordIDs)
+	want := []string{exactLive.ID, exactTerminal.ID, newerPhrase.ID, olderPhrase.ID, wordIDs[0], wordIDs[1]}
+	assert.Equal(t, want, idsOf(getSearch(t, srv, "?q=alpha%20omega").Items))
+}
 
-	rec = httptest.NewRecorder()
-	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q="+target.ID+"&scope=project:alpha", nil))
-	require.Equal(t, http.StatusOK, rec.Code)
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.NotEmpty(t, got)
-	assert.Equal(t, target.ID, got[0].ID, "exact id ranks first")
+func TestSearchRanksExactIDThenExactTitleThenIDPrefix(t *testing.T) {
+	srv, database := newTestServer(t)
+	target := createThing(t, database, "unrelated")
+	exactIDTitle := createThing(t, database, target.ID)
+	prefix := target.ID[:8]
+	prefixTitle := createThing(t, database, prefix)
+	phraseTitle := createThing(t, database, "work "+prefix+" later")
 
-	rec = httptest.NewRecorder()
-	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q="+target.ID[:2]+"&scope=project:alpha", nil))
-	require.Equal(t, http.StatusOK, rec.Code)
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.NotEmpty(t, got)
-	assert.Equal(t, target.ID, got[0].ID, "id prefix ranks first")
+	exact := getSearch(t, srv, "?q="+target.ID)
+	assert.Equal(t, []string{target.ID, exactIDTitle.ID}, idsOf(exact.Items))
 
-	_, err = db.CreateThing(conn, db.CreateParams{
-		Title:  "alpha broad match",
-		Body:   db.NewProseLiteral("mentions omega elsewhere"),
-		Scopes: []string{"project:alpha"},
-	})
-	require.NoError(t, err)
-	nonContiguous, err := db.CreateThing(conn, db.CreateParams{
-		Title:  "Alpha bridge omega",
-		Scopes: []string{"project:alpha"},
-	})
-	require.NoError(t, err)
-	rec = httptest.NewRecorder()
-	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q=alpha%20omega&scope=project:alpha", nil))
-	require.Equal(t, http.StatusOK, rec.Code)
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.NotEmpty(t, got)
-	assert.Equal(t, nonContiguous.ID, got[0].ID, "title all-terms match ranks above broad one-term matches")
+	prefixResults := getSearch(t, srv, "?q="+prefix)
+	require.Len(t, prefixResults.Items, 4)
+	assert.Equal(t, prefixTitle.ID, prefixResults.Items[0].ID, "exact title ranks first")
+	assert.Equal(t, target.ID, prefixResults.Items[1].ID, "ID prefix ranks before title phrases")
+	assert.ElementsMatch(t, []string{exactIDTitle.ID, phraseTitle.ID}, idsOf(prefixResults.Items[2:]))
 }
 
 func TestSearchScopeMatchesVisibleForestClosure(t *testing.T) {
 	srv, database := newTestServer(t)
 	conn, err := database.Conn(context.Background())
 	require.NoError(t, err)
-	defer database.Put(conn)
-
-	alphaRoot, err := db.CreateThing(conn, db.CreateParams{
-		Title:  "alpha root",
-		Scopes: []string{"project:alpha"},
-	})
+	alphaRoot, err := db.CreateThing(conn, db.CreateParams{Title: "alpha root", Scopes: []string{"project:alpha"}})
 	require.NoError(t, err)
-	child, err := db.CreateThing(conn, db.CreateParams{
-		Title:  "visible child needle",
-		Scopes: []string{"project:beta"},
-	})
+	child, err := db.CreateThing(conn, db.CreateParams{Title: "visible child needle", Scopes: []string{"project:beta"}})
 	require.NoError(t, err)
 	_, err = db.CreateEdge(conn, child.ID, alphaRoot.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
 	require.NoError(t, err)
-	outsideRoot, err := db.CreateThing(conn, db.CreateParams{
-		Title:  "visible child needle outside",
-		Scopes: []string{"project:beta"},
-	})
+	grandchild, err := db.CreateThing(conn, db.CreateParams{Title: "visible grandchild needle", Scopes: []string{"project:beta"}})
 	require.NoError(t, err)
+	_, err = db.CreateEdge(conn, grandchild.ID, child.ID, db.CreateEdgeParams{Type: db.EdgeTypeChildOf})
+	require.NoError(t, err)
+	outside, err := db.CreateThing(conn, db.CreateParams{Title: "visible child needle outside", Scopes: []string{"project:beta"}})
+	require.NoError(t, err)
+	database.Put(conn)
 
-	rec := httptest.NewRecorder()
-	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q=visible%20child%20needle&scope=project:alpha", nil))
-	require.Equal(t, http.StatusOK, rec.Code)
-	var got []db.Thing
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	assert.Contains(t, idsOf(got), child.ID, "scoped search includes visible descendants under scoped roots")
-	assert.NotContains(t, idsOf(got), outsideRoot.ID, "scoped search excludes matching roots outside the visible forest")
+	got := getSearch(t, srv, "?q=visible%20child%20needle&scope=project:alpha")
+	assert.Contains(t, idsOf(got.Items), child.ID)
+	assert.NotContains(t, idsOf(got.Items), outside.ID)
+	grandchildResult := getSearch(t, srv, "?q=visible%20grandchild%20needle&scope=project:alpha")
+	assert.Equal(t, []string{grandchild.ID}, idsOf(grandchildResult.Items))
+
+	recent := getSearch(t, srv, "?scope=project:alpha")
+	assert.Contains(t, idsOf(recent.Items), child.ID, "scoped recents include descendants in the forest closure")
+	assert.Contains(t, idsOf(recent.Items), grandchild.ID, "scoped recents include the full descendant closure")
+	assert.NotContains(t, idsOf(recent.Items), outside.ID)
 }
 
-// TestSearchNoMatchIsEmptyArray pins the JSON shape on the no-match path: a query
-// that matches nothing must emit `[]`, not `null`. db.ListThings returns a nil
-// slice on no matches, which would otherwise marshal as `null` — inconsistent
-// with the empty-q branch — so the handler normalizes it.
-func TestSearchNoMatchIsEmptyArray(t *testing.T) {
+func TestSearchBlankReturnsAllStatusesByRecentActivity(t *testing.T) {
 	srv, database := newTestServer(t)
-	createThing(t, database, "present work")
+	live := createThing(t, database, "live")
+	conn, err := database.Conn(context.Background())
+	require.NoError(t, err)
+	done, err := db.CreateThing(conn, db.CreateParams{Title: "done", Status: db.StatusDone, Message: "accepted"})
+	require.NoError(t, err)
+	canceled, err := db.CreateThing(conn, db.CreateParams{Title: "canceled", Status: db.StatusCanceled, Message: "dismissed"})
+	require.NoError(t, err)
+	database.Put(conn)
+	setThingUpdatedAt(t, database, live.ID, 100)
+	setThingUpdatedAt(t, database, done.ID, 300)
+	setThingUpdatedAt(t, database, canceled.ID, 200)
+
+	want := []string{done.ID, canceled.ID, live.ID}
+	assert.Equal(t, want, idsOf(getSearch(t, srv, "").Items))
+	assert.Equal(t, want, idsOf(getSearch(t, srv, "?q=%20%20").Items))
+}
+
+func TestSearchResponseIsBoundedAndStable(t *testing.T) {
+	srv, database := newTestServer(t)
+	for range searchResultLimit {
+		createThing(t, database, "bounded result")
+	}
+
+	typed := getSearch(t, srv, "?q=bounded%20result")
+	assert.Len(t, typed.Items, searchResultLimit)
+	assert.False(t, typed.HasMore, "exactly 50 matches are not truncated")
+	recent := getSearch(t, srv, "")
+	assert.Len(t, recent.Items, searchResultLimit)
+	assert.False(t, recent.HasMore, "exactly 50 recent things are not truncated")
+
+	createThing(t, database, "bounded result")
+	typed = getSearch(t, srv, "?q=bounded%20result")
+	assert.Len(t, typed.Items, searchResultLimit)
+	assert.True(t, typed.HasMore)
+	recent = getSearch(t, srv, "")
+	assert.Len(t, recent.Items, searchResultLimit)
+	assert.True(t, recent.HasMore)
 
 	rec := httptest.NewRecorder()
 	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q=absent", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, "[]", strings.TrimSpace(rec.Body.String()), "no match emits an empty array, not null")
+	assert.JSONEq(t, `{"items":[],"has_more":false}`, rec.Body.String())
 }
 
 // TestGuardHostRejectsForeignHost covers the DNS-rebinding defense: once bound,
