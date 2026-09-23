@@ -1,24 +1,37 @@
 PLANNING — turn a request into agreed work
 
 Planning is an interactive session with the human. Shape the result first, then file the
-whole plan once it is agreed.
+whole plan once it is agreed. Use this procedure only after the human explicitly asks to
+plan. Design, exploration, or discussing future work isn't that request. If this topic
+was loaded without one, return to the conversation -- don't start its question sequence
+or file a plan. You may offer planning as an optional next step at a natural handoff.
 
-Put every proposal to the human through {{.QuestionTool}}, one per turn, and end the turn
-there — don't continue until they answer. Without a structured-question tool, ask the one
-question in prose, name your recommendation, and end the turn the same way.{{.QuestionToolNote}}
+Ask only about unresolved decisions that change what the human receives. Put one such
+question per turn through {{.QuestionTool}}, with enough context to understand why it
+matters, real options, and a recommendation; end the turn until they answer. Without a
+structured-question tool, ask it in prose and end the turn the same way.{{.QuestionToolNote}}
 
-## Agree on the result
+## Align on the work
 
-Start by proposing, in one sentence, what will be true when the work is done. If the human
-revises it, propose the revised version.
+Carry forward what the conversation has already settled. Say back the purpose of this
+work, what will be true when it's done, what belongs here and what doesn't, the systems
+or logical chunks involved, and how the work fits together. Work from that picture down
+to specifics, not through a sequence of isolated decisions. If the human corrects the
+picture, update it; don't ask them to approve a restatement of their correction.
 
-Work out which decisions would change what the human receives: behavior, names, commands,
-output, and what ships. Propose those decisions one at a time, with real options and a
-recommendation. Make internal choices yourself. Don't spend the human's turns on private
-structure or implementation mechanics.
+Settle only remaining decisions about behavior, names, commands, output, or what ships.
+Make internal implementation choices yourself. If two answers lead to the same result
+for the human, don't ask them to choose a secret name, test harness, or other private
+mechanic just to complete the plan. Before asking a specific question, explain the part
+of the work it affects; don't ask about a detail they can't yet place in the whole.
 
-Turn the agreed result and decisions into the top plan's goals and propose them one at a
-time. File nothing until the result, visible decisions, and goals are agreed.
+Draft the top plan's goals from the agreed picture. Show the whole picture and the
+proposed goals with their verifications together, so the human can catch a goal that
+sounds right alone but serves the wrong request. A recap without the goals isn't this
+check. Pause for a correction to the whole plan before filing, unless the human has
+already confirmed that whole picture and goal set. Don't seek separate approval of
+each goal or re-ask settled choices. File nothing until the result and any human-visible
+decisions are agreed.
 
 ## Write the plan
 
@@ -28,13 +41,29 @@ work.
 
 Write the plan so an agent who missed this conversation can execute it:
 
-- State each goal's outcome as what will be true when the request is complete. Don't make an
-  implementation artifact, file, function, or test the outcome.
-- Give each goal a verification that can be run or walked now. Name the command or what to
-  inspect and what result passes. Don't depend on a check this plan proposes to create or on
-  a judgment only the human can make during delivery review.
-- Settle user-visible choices in the body. Leave internal implementation choices to the
-  implementer.
+- Put the agreed purpose, boundaries, systems or logical chunks, and sequencing in the
+  body. Settle user-visible choices there; leave internal choices to the implementer.
+- State each goal's outcome as what will be true when this request is complete, including
+  internal capabilities, not the helper, secret, file, function, or test used to get there.
+  For internal work, follow the operation that uses the helper to the effect the request
+  was meant to enable. A helper or setup step belongs in a task unless it was
+  independently requested as the result. Start with one goal for the requested
+  capability; add another only for a separate result that matters on its own. A
+  constraint on what this plan may do (such as not deploying elsewhere) goes in the
+  body, not a goal requiring that nothing exists there. Together, the goals must
+  deliver the agreed result, not just individually sensible improvements.
+- Give each goal an actionable verification: what existing system behavior to exercise
+  or inspect, and what observation would show the outcome holds. Don't invent an API or
+  test-only interface to make internal work observable; check the real operation and its
+  effect, not just a helper's return value, a secret listing, or the absence of errors.
+  Use an available way to check the finished work, not a new check the plan proposes to
+  create or a judgment only the human can make during delivery review. Name a specific
+  environment, command, implementation route, or absence of side effects only if the
+  agreed outcome requires it. Don't turn a likely way to
+  prove the result into an extra condition for success.
+- Check that the verification is feasible with the access, environments, and deployment
+  rules available to the executor after the plan's work is done. It needn't pass before
+  then, but its prerequisites and side effects must not contradict each other.
 - Describe each child by its purpose, useful reading, and concrete deliverables. Don't turn
   file paths and symbol names into an exhaustive edit inventory. The implementer may find a
   better route or another affected site.
@@ -76,7 +105,9 @@ things update <plan-id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"
 ## Review the plan
 
 Give a fresh, capable agent the filed plan. It reviews without relying on this conversation.
-Fix every defect it finds, then have the same reviewer approve each nested plan's goals with:
+Fix defects without changing the agreed result or prescribing a narrower path to it.
+If a check can't establish its outcome, repair the check rather than adding more steps
+for the implementer. Then have the same reviewer approve each nested plan's goals with:
 
 ```sh
 things update <nested-plan-id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"approved"}}]}'
@@ -89,8 +120,11 @@ The top plan's goals stay under the human's approval. Use one checklist:
 - Is each child typed correctly: task for a step, plan with sufficient goals for separable
   work?
 - Do the bodies and edges agree about parentage and order?
-- Does every outcome describe the completed request, and can every verification be performed
-  against the finished work?
+- Do the goals together deliver the request described in the body? Could every check pass
+  while the human still couldn't do what they asked for?
+- Can each verification be performed against the finished work with the available access,
+  environments, and deployment path? Does it invent an interface just for the check or
+  require a method or negative condition that isn't part of the agreed outcome?
 - Is any verification coupled to an implementation choice owned by another child?
 - Are factual claims current, user-visible choices settled, and internal implementation left
   open rather than prescribed by file or symbol inventories?

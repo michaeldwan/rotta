@@ -8,8 +8,10 @@ goals to verify and stop.
        things show <id> --fields all
 
 2. Run each goal's `verification` against what was built. You may share setup between
-   checks, but judge and stamp every goal separately. Pass or fail is about the
-   verification, not how the work was done.
+   checks, but judge and stamp every goal separately. Check that the evidence establishes
+   the goal's outcome in the context of the plan; completing the named steps or passing
+   tests that don't establish it isn't enough. Pass or fail is about the result the
+   verification shows, not the implementation route taken.
 
 3. Stamp what you checked and saw. Use `unmet` when a verification fails or can't be
    checked, including when it doesn't name an actionable check.

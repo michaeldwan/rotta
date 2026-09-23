@@ -8,6 +8,13 @@ the end pass.
 Use {{.ImplementingCommand}} for the implementation procedure. The implementer builds and
 reports back. You verify goals, close work, and commit.
 
+Before claiming the first thing, read the goals and verifications of each given plan and
+its nested plans. Check whether the specified proof is possible with the access and
+environments the plan will have after its work is done, including deployment side effects.
+This is a feasibility check, not a demand to run the verification before building. If a
+goal or its check is wrong or unreachable, stop and return the exact conflict to the human
+before doing the work. Don't edit the goal.
+
 ## Models
 
 {{if .AnyModel}}- small: {{if .SmallModel}}{{.SmallModel}}{{else}}session model{{end}}

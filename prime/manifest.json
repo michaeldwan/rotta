@@ -3,7 +3,7 @@
     {
       "name": "planning",
       "topic": "planning",
-      "description": "Turn an intent into a filed plan in `things`: agree on the outcome, settle human-visible decisions one question at a time, define goals and tasks, then have a fresh agent review the result. Use when the user says 'plan this', 'plan xyz', 'turn this into a plan', 'I need to build X — what now?', or hands off a design conversation that needs to land as executable work.",
+      "description": "Use only when the human explicitly asks to plan in `things` -- for example, 'plan this', 'let's make a plan', 'write up a plan', or 'turn this into an executable plan'. Carry forward what's settled, align on the whole effort before goals, then file and review the plan. Don't trigger for design, brainstorming, exploration, 'what's involved?', or 'I need to build X' unless the human asks to plan.",
       "harnesses": ["claude-code", "opencode", "pi", "codex"]
     },
     {

@@ -172,8 +172,8 @@ const (
 )
 
 // TestRenderPlanningNamesQuestionTool pins the planning template values without
-// coupling the test to procedure sentences. Every proposal point gets the
-// harness-specific question tool, pi gets its extension note, and no harness is
+// coupling the test to procedure sentences. Questions about unresolved decisions
+// use the harness-specific tool, pi gets its extension note, and no harness is
 // handed an unsubstituted placeholder.
 func TestRenderPlanningNamesQuestionTool(t *testing.T) {
 	const neutral = "your harness's structured-question tool"
