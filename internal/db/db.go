@@ -671,7 +671,7 @@ func (db *DB) Put(conn *sqlite.Conn) {
 // DataVersion returns SQLite's PRAGMA data_version, read on a connection pinned
 // for this purpose. The value advances whenever another connection commits, so
 // it detects changes regardless of which table or row timestamp changed. The
-// read-only TUI polls this to decide when to reload.
+// web client polls this to decide when to reload.
 //
 // The pinned connection is required, not an optimization: data_version is a
 // per-connection counter, so two reads are only comparable when taken on the
@@ -679,11 +679,8 @@ func (db *DB) Put(conn *sqlite.Conn) {
 func (db *DB) DataVersion(ctx context.Context) (int64, error) {
 	db.wmMu.Lock()
 	defer db.wmMu.Unlock()
-	// Guard against a poll goroutine that outlived the program: Bubble Tea does
-	// not join in-flight tea.Cmd goroutines, so a refresh() can reach here after
-	// Close has begun. Without this, the lazy pool.Take below could check out a
-	// connection during pool.Close() and hang its drain loop. The caller routes
-	// this error to a harmless post-quit errMsg.
+	// Reject reads after Close has begun so the lazy pool.Take below can't
+	// check out a connection during pool.Close() and hang its drain loop.
 	if db.wmClosed {
 		return 0, errors.New("db: closed")
 	}
@@ -705,9 +702,9 @@ func (db *DB) DataVersion(ctx context.Context) (int64, error) {
 }
 
 // Close returns the pinned data_version connection to the pool, then closes the
-// pool. wmClosed is set under the lock first so any concurrent DataVersion (a
-// poll goroutine that outlived the program) errors out instead of checking out a
-// connection mid-close. Call once; the DB must not be used afterward.
+// pool. wmClosed is set under the lock first so any concurrent DataVersion
+// errors out instead of checking out a connection mid-close. Call once;
+// the DB must not be used afterward.
 func (db *DB) Close() error {
 	db.wmMu.Lock()
 	db.wmClosed = true

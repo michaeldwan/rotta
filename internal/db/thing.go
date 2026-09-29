@@ -319,18 +319,6 @@ func FormatMS(ms int64) string {
 	return time.UnixMilli(ms).UTC().Format(isoMS)
 }
 
-// ParseMS is the inverse of FormatMS. Empty string parses to 0.
-func ParseMS(s string) (int64, error) {
-	if s == "" {
-		return 0, nil
-	}
-	t, err := time.Parse(isoMS, s)
-	if err != nil {
-		return 0, err
-	}
-	return t.UnixMilli(), nil
-}
-
 // CreateThing inserts a new work thing — the surface behind `things new` and
 // apply's `new` op. A comment is captured with `things comment` (see
 // CreateComment), never typed into `new`. Status defaults to "open".

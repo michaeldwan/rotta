@@ -53,8 +53,6 @@ func TestLoad_UnknownFieldRejected(t *testing.T) {
 		data string
 	}{
 		{name: "top level", data: `{"unknown":[]}`},
-		{name: "mixed retired and current", data: `{"remotes":[],"hooks":{}}`},
-		{name: "malformed retired value", data: `{"remotes":"not-an-array"}`},
 		{name: "models", data: `{"models":{"medium":"model"}}`},
 		{name: "hooks", data: `{"hooks":{"before_task":"prompt"}}`},
 		{name: "harness", data: `{"harness":{"pi":{"unknown":true}}}`},
@@ -67,55 +65,6 @@ func TestLoad_UnknownFieldRejected(t *testing.T) {
 
 			_, err := Load(path)
 			require.Error(t, err, "strict parse rejects unknown fields")
-		})
-	}
-}
-
-func TestLoad_MigratesRetiredSyncOnlyConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), FileName)
-	retired := `{"remotes":[
-		{"name":"default","remote":"git@example.com:archive.git","branch":"main"},
-		{"name":"work","remote":"https://example.com/work.git","filters":[{"scope":"project:work"}]}
-	]}`
-	require.NoError(t, os.WriteFile(path, []byte(retired), 0o600))
-
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	assert.Equal(t, &Config{}, cfg)
-
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, "{}\n", string(data), "the retired sync-only shape is migrated on disk")
-}
-
-func TestLoad_RejectsMalformedRetiredSyncConfigWithoutReplacing(t *testing.T) {
-	tests := []struct {
-		name string
-		data string
-	}{
-		{name: "misspelled branch", data: `{"remotes":[{"name":"default","remote":"a","branche":"main"}]}`},
-		{name: "unknown remote field", data: `{"remotes":[{"name":"default","remote":"a","timeout":"30s"}]}`},
-		{name: "unknown filter field", data: `{"remotes":[{"name":"default","remote":"a","filters":[{"label":"x"}]}]}`},
-		{name: "empty remotes", data: `{"remotes":[]}`},
-		{name: "missing name", data: `{"remotes":[{"remote":"a"}]}`},
-		{name: "missing remote", data: `{"remotes":[{"name":"default"}]}`},
-		{name: "empty filter scope", data: `{"remotes":[{"name":"default","remote":"a","filters":[{"scope":""}]}]}`},
-		{name: "invalid name", data: `{"remotes":[{"name":"has/slash","remote":"a"}]}`},
-		{name: "duplicate name", data: `{"remotes":[{"name":"Work","remote":"a"},{"name":"work","remote":"b"}]}`},
-		{name: "retired remote helper transport", data: `{"remotes":[{"name":"default","remote":"ext::sh -c bad"}]}`},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), FileName)
-			require.NoError(t, os.WriteFile(path, []byte(tt.data), 0o600))
-
-			_, err := Load(path)
-			require.Error(t, err)
-
-			data, readErr := os.ReadFile(path)
-			require.NoError(t, readErr)
-			assert.Equal(t, tt.data, string(data), "invalid retired config must remain untouched")
 		})
 	}
 }
@@ -178,16 +127,7 @@ func TestResolve_AbsentValuesUnset(t *testing.T) {
 	assert.Nil(t, resolved.Hooks.AfterRun)
 }
 
-func TestSave_Empty(t *testing.T) {
-	path := filepath.Join(t.TempDir(), FileName)
-	require.NoError(t, (&Config{}).Save(path))
-
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, "{}\n", string(data))
-}
-
-func TestSaveLoadRoundTrip(t *testing.T) {
+func TestLoad_ModelsAndHooks(t *testing.T) {
 	small := "small-model"
 	empty := ""
 	afterTask := "global task prompt"
@@ -209,7 +149,21 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		},
 	}
 	path := filepath.Join(t.TempDir(), FileName)
-	require.NoError(t, expected.Save(path))
+	require.NoError(t, os.WriteFile(path, []byte(`{
+		"models": {
+			"small": "small-model",
+			"standard": ""
+		},
+		"hooks": {
+			"after_task": "global task prompt"
+		},
+		"harness": {
+			"pi": {
+				"models": {"large": "pi-large-model"},
+				"hooks": {"after_run": "pi run prompt"}
+			}
+		}
+	}`), 0o600))
 
 	actual, err := Load(path)
 	require.NoError(t, err)

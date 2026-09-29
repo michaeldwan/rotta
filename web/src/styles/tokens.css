@@ -106,14 +106,11 @@
   --font-ui: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
-  /* Compatibility names for components that the later dashboard units restyle. */
+  /* Component aliases */
   --accent: var(--state-working);
-  --accent-wash: var(--tint-working);
-  --accent-fill: color-mix(in srgb, var(--state-working) 18%, var(--bg-panel));
   --scrim: rgb(0 0 0 / 52%);
   --shadow: rgb(0 0 0 / 60%);
   --fg-id: var(--fg-dim);
-  --claimed: var(--state-working);
   --status-open: var(--fg-dim);
   --status-done: var(--state-ready);
   --status-canceled: var(--state-snag);

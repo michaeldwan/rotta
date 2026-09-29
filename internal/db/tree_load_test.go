@@ -32,16 +32,15 @@ func TestDataVersion(t *testing.T) {
 	require.NoError(t, err, "DataVersion after insert")
 	assert.NotEqual(t, v0, v1, "data_version advances after a write on another connection")
 
-	// No write between reads → unchanged, so the TUI's poll stays a no-op.
+	// No write between reads → unchanged, so the web client's poll stays a no-op.
 	v2, err := database.DataVersion(ctx)
 	require.NoError(t, err, "DataVersion no-op")
 	assert.Equal(t, v1, v2, "data_version is stable when nothing changed")
 }
 
-// A poll goroutine can outlive the program (Bubble Tea doesn't join tea.Cmd
-// goroutines), reaching DataVersion after Close has begun. It must error rather
-// than check a connection out of the closing pool and hang its drain loop. Uses
-// a dedicated Open (not openTestDB) because it closes the DB itself.
+// DataVersion after Close must error rather than check a connection out of the
+// closing pool and hang its drain loop. Uses a dedicated Open (not openTestDB)
+// because it closes the DB itself.
 func TestDataVersionAfterCloseErrors(t *testing.T) {
 	database, err := Open(filepath.Join(t.TempDir(), "wm.db"))
 	require.NoError(t, err, "Open")

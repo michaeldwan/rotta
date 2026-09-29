@@ -25,8 +25,8 @@ goreleaser = "2.17.1"
 # writes it, and fails rather than reconciling when a package.json and the
 # lockfile disagree.
 [deps.js]
-sources = ["pnpm-workspace.yaml", "pnpm-lock.yaml", "web/package.json", "evals/package.json", "harness/pi/package.json", "harness/opencode/package.json"]
-outputs = ["node_modules/", "web/node_modules/", "evals/node_modules/", "harness/pi/node_modules/", "harness/opencode/node_modules/"]
+sources = ["pnpm-workspace.yaml", "pnpm-lock.yaml", "web/package.json", "harness/pi/package.json"]
+outputs = ["node_modules/", "web/node_modules/", "harness/pi/node_modules/"]
 run = "pnpm install --frozen-lockfile"
 auto = true
 
@@ -54,9 +54,9 @@ run = """
 # Stages the dependency-free setup assets into cmd/things/embedded/, the tree
 # //go:embed all:embedded bakes into the binary so `things setup` works with no
 # repo checkout. Mirrors web-build's stage-then-embed. node_modules is never
-# copied: claude-code carries none, opencode ships only src/plugin.ts, and pi
-# ships package.json + index.ts + skills/ (it resolves its own SDK peer dep at
-# load). Only cmd/things/embedded/.gitkeep is committed; the staged copies are
+# copied: claude-code carries none, and pi ships package.json + index.ts +
+# skills/ (it resolves its own SDK peer dep at load).
+# Only cmd/things/embedded/.gitkeep is committed; the staged copies are
 # gitignored. A prerequisite of build/test/lint/binstall.
 set -euo pipefail
 
@@ -74,36 +74,21 @@ dest="cmd/things/embedded"
 # git checkout never prunes a stale subtree itself. Keeping .gitkeep means a
 # failure mid-stage still leaves the anchor //go:embed needs to compile.
 find "$dest" -mindepth 1 -not -name .gitkeep -prune -exec rm -rf {} +
-mkdir -p "$dest/harness/opencode/src" "$dest/harness/pi" "$dest/codex/.agents/plugins" "$dest/codex/plugins/things"
+mkdir -p "$dest/harness/pi"
 cp -R .claude-plugin "$dest/.claude-plugin"
 cp -R harness/claude-code "$dest/harness/claude-code"
-cp harness/opencode/src/plugin.ts "$dest/harness/opencode/src/plugin.ts"
 # Stage the pi package dep-free: package.json + index.ts + the resolved skills
 # tree (real files from dist/skills/pi, NOT the harness/pi/skills symlink). pi
-# resolves its own SDK peer dep at load, so no node_modules — mirrors opencode
-# shipping only plugin.ts.
+# resolves its own SDK peer dep at load, so no node_modules.
 cp harness/pi/package.json "$dest/harness/pi/package.json"
 cp harness/pi/index.ts "$dest/harness/pi/index.ts"
 cp -R dist/skills/pi "$dest/harness/pi/skills"
-# Stage the Codex plugin as its own Codex marketplace root under codex/. The
-# shared asset root also contains Claude's .claude-plugin marketplace; keeping
-# Codex separate prevents `codex plugin marketplace add` from selecting the
-# Claude payload by mistake. Codex local marketplace roots use the
-# .agents/plugins/marketplace.json manifest location.
-cp harness/codex/marketplace.json "$dest/codex/.agents/plugins/marketplace.json"
-cp -R harness/codex/.codex-plugin "$dest/codex/plugins/things/.codex-plugin"
-cp harness/codex/hooks.json "$dest/codex/plugins/things/hooks.json"
-cp -R dist/skills/codex "$dest/codex/plugins/things/skills"
 # Stage the generated per-harness skill trees:
 #  - claude-code's bare-named skills go straight into its plugin payload, so
 #    `claude plugin install` ships them (plugins auto-discover skills/<name>/).
-#  - opencode's things-prefixed skills go to embedded/skills/, the tree
-#    installOpencode copies into ~/.config/opencode/skills.
 #  - pi's things-prefixed skills ship inside its package (above), so setupPi
 #    installs one canonical dir with no repo checkout.
-#  - codex's things-prefixed skills ship inside its plugin payload (above).
 cp -R dist/skills/claude-code "$dest/harness/claude-code/skills"
-cp -R dist/skills/opencode "$dest/skills"
 touch "$dest/.gitkeep"
 """
 
@@ -163,24 +148,9 @@ set -euo pipefail
 ( cd web && pnpm run test )
 """
 
-[tasks.eval-test]
-description = "Run the behavior eval unit tests (vitest)"
-# The eval host builds a real binary (`go build ./cmd/things` in
-# evals/src/things-binary.ts), which embeds web/dist and cmd/things/embedded.
-# Without these deps eval-test races web-build's vite emptyOutDir (and
-# embed-assets), so `go build` intermittently fails with "cannot embed
-# directory dist: contains no embeddable files". Declaring them serializes the
-# staging before the build.
-depends = ["web-build", "embed-assets"]
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-( cd evals && pnpm run typecheck && pnpm run test )
-"""
-
 [tasks.test]
 description = "Run all tests: web frontend (vitest) + Go (stage embeds first, so the embedded-asset tests run)"
-depends = ["web-build", "embed-assets", "web-test", "eval-test"]
+depends = ["web-build", "embed-assets", "web-test"]
 run = "go test ./..."
 
 [tasks.lint]
@@ -249,7 +219,6 @@ mise run test
 mise run fmt-check
 mise run build
 mise run harness:pi:typecheck
-mise run harness:opencode:typecheck
 mise run release:validate
 mise run release:build
 mise run release:verify
@@ -272,17 +241,6 @@ if [ "$branch" != "main" ]; then
 fi
 go build -tags release -o ~/bin/things ./cmd/things
 """
-
-[tasks.eval]
-description = "Run the pi-driven `things` eval suite on vitest-evals (creds-gated; skips real runs without CLOUDFLARE_* auth). NEVER part of test/CI. Writes a report to evals/eval-results/latest.json. Pass a name to run one eval: `mise run eval planning`."
-dir = "evals"
-usage = 'arg "<filter>" default="" help="Name to run one eval, e.g. `planning`"'
-run = 'pnpm run eval -- "$usage_filter"'
-
-[tasks.eval-report]
-description = "Serve the report UI for the last `mise run eval` (transcripts, judge scores, tool calls). Prints a localhost URL."
-dir = "evals"
-run = "pnpm run eval:report"
 
 [tasks."data:seed"]
 description = "Seed the dev store from the live store (idempotent — a no-op once already seeded)"

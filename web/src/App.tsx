@@ -20,11 +20,10 @@ import { CommandPalette } from "./components/CommandPalette";
 import { Specimen } from "./components/Specimen";
 import styles from "./App.module.css";
 
-// Poll cadence -- internal/tui/app.go's pollInterval. A committed change reaches
-// the view within about 500ms.
+// Poll for committed changes every 500ms.
 const POLL_MS = 500;
 // Redraw cadence so relative timestamps ("2m ago") advance while data is
-// unchanged — internal/tui/app.go's redrawInterval (30s).
+// unchanged.
 const REDRAW_MS = 30_000;
 
 // App wires the URL grammar to the shell. State lives in the URL: the scope and
@@ -371,9 +370,7 @@ function Shell(props: RouteSectionProps) {
         e.preventDefault();
         moveCursor(-1);
         break;
-      // The horizontal arrows are back now that the list nests child plans. h/l
-      // and j/k stay gone — arrow keys are the only cursor keys, not a
-      // TUI-ported alias for them.
+      // Arrow keys are the only cursor keys; h/l and j/k aren't aliases.
       case "ArrowRight":
         e.preventDefault();
         descend();

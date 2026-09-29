@@ -11,9 +11,8 @@ import (
 )
 
 // ForestNode is a thing plus its ordered child_of subtree. Thing + Children give
-// the nesting; consumers that surface "N/M done" (the TUI's subtreeProgress, the
-// web client's forest fold) re-fold the subtree themselves, since they also need
-// the freshest-descendant timestamp the same walk produces.
+// the nesting; the web client's forest fold computes "N/M done" and the
+// freshest-descendant timestamp in the same walk.
 type ForestNode struct {
 	Thing    db.Thing      `json:"thing"`
 	Children []*ForestNode `json:"children,omitempty"`
@@ -59,8 +58,7 @@ func Forest(conn *sqlite.Conn, scopes []string) ([]*ForestNode, error) {
 // things first, then by type (plan, task, note), loaded-subtree recency
 // descending, and id. Unfinished blocks prerequisites are then grouped
 // immediately ahead of the highest-ranked unfinished sibling they enable. This
-// is the single sibling order for every forest surface: the CLI tree, the TUI,
-// and the web SPA all consume it, so they cannot drift.
+// is the single sibling order for the CLI tree and the web SPA.
 //
 // maxDepth caps how far the walk descends (and how far it queries children): the
 // root is depth 0, so maxDepth 1 stops after the root's direct children; 0 means

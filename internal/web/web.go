@@ -1,6 +1,6 @@
 // Package web is the read-only JSON API and embedded SPA shell for things
-// (`things web`). It is a peer to internal/tui, consuming internal/db: Go
-// renders no HTML, only JSON; the SolidJS frontend is built by Vite and served
+// (`things web`). It consumes internal/db: Go renders no HTML, only JSON;
+// the SolidJS frontend is built by Vite and served
 // from the embedded dist tree.
 package web
 
@@ -95,8 +95,7 @@ func Launch(ctx context.Context, database *db.DB, dbPath string) error {
 
 // Run binds 127.0.0.1 (the desired port, ephemeral on conflict or when 0),
 // writes the lockfile, prints and opens the URL, and serves until ctx is
-// canceled (Ctrl-C), then shuts down cleanly and removes the lockfile. It
-// mirrors `things tui`: foreground, loopback-only, Ctrl-C to stop.
+// canceled (Ctrl-C), then shuts down cleanly and removes the lockfile.
 func (s *Server) Run(ctx context.Context) error {
 	ln, fellBack, err := bindLoopback(s.desiredPort)
 	if err != nil {

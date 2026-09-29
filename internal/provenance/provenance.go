@@ -70,9 +70,8 @@ func CurrentSession() string { return Session(Env{}) }
 //
 // Claude Code is covered natively via CLAUDE_CODE_SESSION_ID. Any other harness
 // adopts session-scoped provenance by exporting THINGS_SESSION into the
-// environment its `things` invocations inherit — that is the documented
-// adoption point for codex, custom harnesses, and the opencode plugin. A
-// subagent inherits its parent's session id (observed: Claude Code reuses
+// environment its `things` invocations inherit. A subagent inherits its
+// parent's session id (observed: Claude Code reuses
 // CLAUDE_CODE_SESSION_ID across child sessions, marking them with
 // CLAUDE_CODE_CHILD_SESSION=1), so parent and subagent stamp the same session.
 //

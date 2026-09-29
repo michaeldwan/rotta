@@ -2,36 +2,29 @@ package main
 
 import (
 	"embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
-
-	"github.com/michaeldwan/things/prime"
 )
 
 // embeddedAssets holds the dep-free setup assets baked into the binary so
 // `things setup` works with no repo checkout. The tree is staged into
 // cmd/things/embedded/ by the `embed-assets` mise task — .claude-plugin/,
-// harness/claude-code/ (with its bare-named skills), harness/opencode/src/plugin.ts,
-// harness/pi/ (package.json + index.ts + the resolved skills tree), and a
-// Codex marketplace root (codex/.agents/plugins/marketplace.json +
-// codex/plugins/things/) — plus opencode's things-prefixed skills at
-// embedded/skills/, before `go build` embeds it. Mirrors how internal/web
-// embeds the mise-built SPA from the web package
-// (webassets). all: pulls in dotfiles like .claude-plugin. Only embedded/.gitkeep
-// is committed; the rest is gitignored.
+// harness/claude-code/ (with its bare-named skills), and harness/pi/
+// (package.json + index.ts + the resolved skills tree), before `go build`
+// embeds it. Mirrors how internal/web embeds the mise-built SPA from the web
+// package (webassets). all: pulls in dotfiles like .claude-plugin. Only
+// embedded/.gitkeep is committed; the rest is gitignored.
 //
 //go:embed all:embedded
 var embeddedAssets embed.FS
 
 type SetupCmd struct {
-	Target string `arg:"" enum:"all,claude-code,opencode,pi,codex" help:"Which agent to set up: all, claude-code, opencode, pi, or codex."`
+	Target string `arg:"" enum:"all,claude-code,pi" help:"Which agent to set up: all, claude-code, or pi."`
 	JSON   bool   `help:"Emit JSON status to stdout."`
 }
 
@@ -39,12 +32,8 @@ func (c *SetupCmd) Run() error {
 	switch c.Target {
 	case "claude-code":
 		return setupClaudeCode(c.JSON)
-	case "opencode":
-		return setupOpencode(c.JSON)
 	case "pi":
 		return setupPi(c.JSON)
-	case "codex":
-		return setupCodex(c.JSON)
 	case "all":
 		return setupAll(c.JSON)
 	}
@@ -58,9 +47,7 @@ func setupAll(asJSON bool) error {
 	}
 	agents := []agentSetup{
 		{"claude-code", setupClaudeCode},
-		{"opencode", setupOpencode},
 		{"pi", setupPi},
-		{"codex", setupCodex},
 	}
 	var errs []error
 	succeeded := 0
@@ -104,17 +91,13 @@ func installedPluginsDir() (string, error) {
 //
 // The embed-assets build step generates the per-harness skill trees and stages
 // them: claude-code's bare-named skills are inside its plugin payload
-// (embedded/harness/claude-code/skills/), opencode's things-prefixed skills
-// are at embedded/skills/, pi's are inside embedded/harness/pi/skills/, and
-// codex's are inside embedded/codex/plugins/things/skills/. ensureAssets only
-// copies what the build produced — the bare-name flip on a Claude reinstall is
-// handled by this wholesale payload replacement (RemoveAll + CopyFS drops any
-// stale things-execute/).
+// (embedded/harness/claude-code/skills/), and pi's are inside
+// embedded/harness/pi/skills/. ensureAssets only copies what the build produced
+// — the bare-name flip on a Claude reinstall is handled by this wholesale
+// payload replacement (RemoveAll + CopyFS drops any stale things-execute/).
 func ensureAssets(dest string) error {
-	// Strip the embedded/ staging prefix so the subtree matches the staged
-	// layout: skills/, .claude-plugin/, harness/, and codex/ at the root. Codex
-	// gets a clean marketplace subtree so its plugin manager never
-	// mistakes Claude's .claude-plugin marketplace for the Codex payload.
+	// Strip the embedded/ staging prefix while retaining the marketplace and
+	// harness paths it references.
 	assets, err := fs.Sub(embeddedAssets, "embedded")
 	if err != nil {
 		return fmt.Errorf("rooting embedded assets: %w", err)
@@ -122,7 +105,7 @@ func ensureAssets(dest string) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return fmt.Errorf("creating plugin directory: %w", err)
 	}
-	for _, sub := range []string{".claude-plugin", "harness", "skills", "codex"} {
+	for _, sub := range []string{".claude-plugin", "harness/claude-code", "harness/pi"} {
 		target := filepath.Join(dest, sub)
 		if err := os.RemoveAll(target); err != nil {
 			return fmt.Errorf("removing old %s: %w", sub, err)
@@ -203,9 +186,8 @@ func setupClaudeCode(asJSON bool) error {
 // ~/.pi/agent/extensions/things/ for auto-discovery. pi loads any subdir there
 // with an index.ts + package.json, so this is a pure file copy — no `pi install`,
 // no settings.json mutation. RemoveAll + os.CopyFS refreshes the dir on every run,
-// dropping any stale file from a prior install. Mirrors installOpencode's
-// copy-to-config shape, sourced straight from the embedded tree (no two-hop
-// staging through installedPluginsDir — that's only for the shared plugins dir).
+// dropping any stale file from a prior install. It's sourced straight from the
+// embedded tree, without staging through installedPluginsDir.
 func setupPi(asJSON bool) error {
 	if !asJSON {
 		fmt.Fprintln(os.Stderr, "==> pi")
@@ -252,378 +234,6 @@ func setupPi(asJSON bool) error {
 	return nil
 }
 
-func setupOpencode(asJSON bool) error {
-	if !asJSON {
-		fmt.Fprintln(os.Stderr, "==> opencode")
-	}
-
-	// Materialize the embedded assets, then copy the opencode plugin and skills
-	// out of them. Sourcing from the binary (not a repo checkout) means setup
-	// works anywhere; copying instead of symlinking means no link dangles when
-	// the repo moves, and a renamed-away skill can be pruned by name.
-	assetRoot, err := installedPluginsDir()
-	if err != nil {
-		return err
-	}
-	if err := ensureAssets(assetRoot); err != nil {
-		return err
-	}
-
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	opencodeRoot := filepath.Join(home, ".config", "opencode")
-	if err := installOpencode(opencodeRoot, assetRoot); err != nil {
-		return err
-	}
-
-	pluginPath := filepath.Join(opencodeRoot, "plugins", "things.ts")
-	skillsDir := filepath.Join(opencodeRoot, "skills")
-	if asJSON {
-		return emitJSON(os.Stdout, map[string]string{
-			"agent":  "opencode",
-			"status": "ok",
-			"plugin": pluginPath,
-			"skills": skillsDir,
-		})
-	}
-	fmt.Fprintf(os.Stderr, "  copied plugin to %s\n", pluginPath)
-	fmt.Fprintf(os.Stderr, "  installed skills into %s\n", skillsDir)
-	fmt.Fprintln(os.Stderr, "  done. Restart opencode to activate.")
-	return nil
-}
-
-func setupCodex(asJSON bool) error {
-	if !asJSON {
-		fmt.Fprintln(os.Stderr, "==> codex")
-	}
-	if _, err := exec.LookPath("codex"); err != nil {
-		return fmt.Errorf("codex CLI not found. Install Codex first")
-	}
-
-	assetRoot, err := installedPluginsDir()
-	if err != nil {
-		return err
-	}
-	if err := ensureAssets(assetRoot); err != nil {
-		return err
-	}
-
-	codexRoot := filepath.Join(assetRoot, "codex")
-	pluginDir := filepath.Join(codexRoot, "plugins", "things")
-	if err := validateCodexPluginPayload(pluginDir); err != nil {
-		return err
-	}
-
-	// Codex keys marketplaces by name. A prior setup may have registered the
-	// shared things asset root, where Codex can discover Claude's .claude-plugin
-	// marketplace first. Remove the installed plugin and marketplace entry before
-	// adding the clean Codex-only root so setup always refreshes the source path.
-	if err := runAllowingAbsent(exec.Command("codex", "plugin", "remove", "things@things"), "remove plugin"); err != nil {
-		return err
-	}
-	if err := runAllowingAbsent(exec.Command("codex", "plugin", "marketplace", "remove", "things"), "remove marketplace"); err != nil {
-		return err
-	}
-	if !asJSON {
-		fmt.Fprintf(os.Stderr, "  adding marketplace from %s\n", codexRoot)
-	}
-	if err := runAllowingAlready(exec.Command("codex", "plugin", "marketplace", "add", codexRoot), "add marketplace"); err != nil {
-		return err
-	}
-
-	if !asJSON {
-		fmt.Fprintln(os.Stderr, "  installing plugin")
-	}
-	if err := runAllowingAlready(exec.Command("codex", "plugin", "add", "things@things"), "install plugin"); err != nil {
-		return err
-	}
-
-	if asJSON {
-		return emitJSON(os.Stdout, map[string]string{
-			"agent":  "codex",
-			"status": "ok",
-			"plugin": pluginDir,
-		})
-	}
-	fmt.Fprintf(os.Stderr, "  installed plugin from %s\n", pluginDir)
-	fmt.Fprintln(os.Stderr, "  done. Start a new Codex thread to activate.")
-	return nil
-}
-
-type codexPluginManifest struct {
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Description string `json:"description"`
-	Author      struct {
-		Name string `json:"name"`
-	} `json:"author"`
-	Skills    string          `json:"skills"`
-	Hooks     json.RawMessage `json:"hooks"`
-	Interface struct {
-		DisplayName      string   `json:"displayName"`
-		ShortDescription string   `json:"shortDescription"`
-		LongDescription  string   `json:"longDescription"`
-		DeveloperName    string   `json:"developerName"`
-		Category         string   `json:"category"`
-		Capabilities     []string `json:"capabilities"`
-	} `json:"interface"`
-}
-
-type codexHooksConfig struct {
-	Hooks map[string][]struct {
-		Matcher string `json:"matcher"`
-		Hooks   []struct {
-			Type          string `json:"type"`
-			Command       string `json:"command"`
-			StatusMessage string `json:"statusMessage"`
-		} `json:"hooks"`
-	} `json:"hooks"`
-}
-
-func validateCodexPluginPayload(pluginDir string) error {
-	for _, rel := range []string{
-		filepath.Join(".codex-plugin", "plugin.json"),
-		"hooks.json",
-		filepath.Join("skills", "things-execute", "SKILL.md"),
-	} {
-		if !fileExists(filepath.Join(pluginDir, rel)) {
-			return fmt.Errorf("codex plugin asset missing at %s", filepath.Join(pluginDir, rel))
-		}
-	}
-
-	if err := validateCodexPluginManifest(filepath.Join(pluginDir, ".codex-plugin", "plugin.json")); err != nil {
-		return err
-	}
-	if err := validateCodexHooks(filepath.Join(pluginDir, "hooks.json")); err != nil {
-		return err
-	}
-	return nil
-}
-
-func validateCodexPluginManifest(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("reading codex plugin manifest: %w", err)
-	}
-	var manifest codexPluginManifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		return fmt.Errorf("parsing codex plugin manifest: %w", err)
-	}
-	if len(manifest.Hooks) > 0 {
-		return fmt.Errorf("codex plugin manifest %s must not declare hooks; hooks live in root hooks.json", path)
-	}
-	missing := []string{}
-	if manifest.Name == "" {
-		missing = append(missing, "name")
-	}
-	if manifest.Version == "" {
-		missing = append(missing, "version")
-	}
-	if manifest.Description == "" {
-		missing = append(missing, "description")
-	}
-	if manifest.Author.Name == "" {
-		missing = append(missing, "author.name")
-	}
-	if manifest.Skills != "./skills/" {
-		return fmt.Errorf("codex plugin manifest skills must be ./skills/, got %q", manifest.Skills)
-	}
-	if manifest.Interface.DisplayName == "" {
-		missing = append(missing, "interface.displayName")
-	}
-	if manifest.Interface.ShortDescription == "" {
-		missing = append(missing, "interface.shortDescription")
-	}
-	if manifest.Interface.LongDescription == "" {
-		missing = append(missing, "interface.longDescription")
-	}
-	if manifest.Interface.DeveloperName == "" {
-		missing = append(missing, "interface.developerName")
-	}
-	if manifest.Interface.Category == "" {
-		missing = append(missing, "interface.category")
-	}
-	if len(manifest.Interface.Capabilities) == 0 {
-		missing = append(missing, "interface.capabilities")
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("codex plugin manifest missing required fields: %s", strings.Join(missing, ", "))
-	}
-	return nil
-}
-
-func validateCodexHooks(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("reading codex hooks: %w", err)
-	}
-	var config codexHooksConfig
-	if err := json.Unmarshal(data, &config); err != nil {
-		return fmt.Errorf("parsing codex hooks: %w", err)
-	}
-	entries := config.Hooks["SessionStart"]
-	if len(config.Hooks) != 1 || len(entries) != 1 {
-		return fmt.Errorf("codex hooks must define exactly one SessionStart entry")
-	}
-	entry := entries[0]
-	if entry.Matcher != "" {
-		return fmt.Errorf("codex SessionStart matcher must be empty")
-	}
-	if len(entry.Hooks) != 1 {
-		return fmt.Errorf("codex SessionStart must define exactly one hook")
-	}
-	hook := entry.Hooks[0]
-	if hook.Type != "command" || hook.Command != "things prime" {
-		return fmt.Errorf("codex SessionStart hook must run command %q", "things prime")
-	}
-	return nil
-}
-
-// installOpencode copies the opencode plugin and the discovery skills from a
-// materialized asset root into opencodeRoot (~/.config/opencode in production, a
-// t.TempDir() under test). Everything lands as real files and directories — no
-// symlinks. opencodeRoot's skills/ is shared with the user's own skills, so
-// stale entries can't be cleaned by wiping the dir; instead retired things-owned
-// names are pruned explicitly and user entries are left untouched.
-func installOpencode(opencodeRoot, assetRoot string) error {
-	// The plugin's sole import is type-only (erased by Bun at load), so a copied
-	// plugin.ts runs with no node_modules — ship it by copy, no bundling.
-	source := filepath.Join(assetRoot, "harness", "opencode", "src", "plugin.ts")
-	if !fileExists(source) {
-		return fmt.Errorf("opencode plugin not found at %s", source)
-	}
-	pluginsDir := filepath.Join(opencodeRoot, "plugins")
-	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
-		return err
-	}
-	if err := copyFile(filepath.Join(pluginsDir, "things.ts"), source); err != nil {
-		return fmt.Errorf("copying opencode plugin: %w", err)
-	}
-
-	skillsDir := filepath.Join(opencodeRoot, "skills")
-	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
-		return err
-	}
-	// The opencode skill names come from the staged embedded/skills/ tree, which
-	// the embed-assets step generated from the manifest (things-prefixed). No
-	// hardcoded list — adding a skill to the manifest ships it here automatically.
-	srcSkills := filepath.Join(assetRoot, "skills")
-	entries, err := os.ReadDir(srcSkills)
-	if err != nil {
-		return fmt.Errorf("reading staged skills: %w", err)
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		src := filepath.Join(srcSkills, name)
-		if !fileExists(filepath.Join(src, "SKILL.md")) {
-			return fmt.Errorf("skill %q not found at %s", name, src)
-		}
-		dst := filepath.Join(skillsDir, name)
-		// RemoveAll first: os.CopyFS refuses to overwrite, and this also clears a
-		// leftover symlink from the old scheme (RemoveAll drops the link itself,
-		// not its target).
-		if err := os.RemoveAll(dst); err != nil {
-			return fmt.Errorf("clearing old skill %q: %w", name, err)
-		}
-		if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
-			return fmt.Errorf("copying skill %q: %w", name, err)
-		}
-	}
-
-	return removeRetiredSkills(skillsDir)
-}
-
-// removeRetiredSkills deletes stale skill dirs from skillsDir: the bare
-// (unprefixed) form of every live manifest skill, left over from the old
-// pre-things- scheme, plus both the bare and things-<name> forms of every
-// prime.RetiredSkillNames entry, which the copy loop no longer touches once
-// a skill leaves the manifest. Reads the live set from prime.SkillNames
-// rather than a hardcoded list so it can't drift from the manifest. Only
-// unprefixed verbs and retired names are pruned — an unrelated things-*
-// skill a user owns is left alone. Removing a name that isn't present is a
-// no-op.
-func removeRetiredSkills(skillsDir string) error {
-	live, err := prime.SkillNames()
-	if err != nil {
-		return err
-	}
-	prune := slices.Clone(live)
-	for _, name := range prime.RetiredSkillNames {
-		prune = append(prune, name, "things-"+name)
-	}
-	for _, name := range prune {
-		path := filepath.Join(skillsDir, name)
-		// Delete by name only after confirming the entry is one this tool
-		// installed. The opencode skills dir is shared with the user's own
-		// skills, so a blind RemoveAll on a retired or verb name would nuke a
-		// user's same-named skill that we never created.
-		ours, err := isThingsGeneratedSkill(path)
-		if err != nil {
-			return fmt.Errorf("checking retired skill %q: %w", name, err)
-		}
-		if !ours {
-			continue
-		}
-		if err := os.RemoveAll(path); err != nil {
-			return fmt.Errorf("removing retired skill %q: %w", name, err)
-		}
-	}
-	return nil
-}
-
-// isThingsGeneratedSkill reports whether path is a skill entry this tool
-// installed, so cleanup never deletes a user's own same-named skill in the
-// shared opencode skills dir. Two recognizable forms: a symlink (the old install
-// scheme linked into dist/), or a directory whose SKILL.md is a `things prime`
-// pointer (the current scheme). A missing path, a plain file, or a directory
-// without our pointer is not ours and is left untouched.
-func isThingsGeneratedSkill(path string) (bool, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return true, nil
-	}
-	if !info.IsDir() {
-		return false, nil
-	}
-	body, err := os.ReadFile(filepath.Join(path, "SKILL.md"))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return strings.Contains(string(body), "things prime"), nil
-}
-
-// copyFile writes src's contents to dst as a real file, replacing any existing
-// file or symlink at dst. It removes dst first so a leftover symlink isn't
-// followed — writing through it would clobber the link's target rather than
-// replace the link.
-func copyFile(dst, src string) error {
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return fmt.Errorf("reading %s: %w", src, err)
-	}
-	if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("clearing %s: %w", dst, err)
-	}
-	if err := os.WriteFile(dst, data, 0o644); err != nil {
-		return fmt.Errorf("writing %s: %w", dst, err)
-	}
-	return nil
-}
-
 func runAllowingAlready(cmd *exec.Cmd, label string) error {
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -647,9 +257,4 @@ func runAllowingAbsent(cmd *exec.Cmd, label string) error {
 		}
 	}
 	return fmt.Errorf("%s: %w: %s", label, err, strings.TrimSpace(string(out)))
-}
-
-func fileExists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
 }

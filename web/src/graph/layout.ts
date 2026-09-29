@@ -19,14 +19,6 @@ import type { EdgeLabel, GraphLabel, NodeLabel } from "@dagrejs/dagre";
 // stylesheet has to agree with, and layout.test.ts reads the stylesheet back to
 // check that it does.
 
-// The node box. These are the implementation's own numbers, not the handoff's:
-// docs/design/dashboard-2026-07/README.md specifies 118–130px wide in the pane and
-// 174–190px expanded, at 88px tall, and none of that survived. The two densities
-// collapsed into one when the lane started being scaled to fit rather than drawn at
-// a size per context, and the same document's connector-column primitive (its stubs
-// and trunks) was replaced by dagre's per-edge routing. Read it for the design's
-// intent, not for these values.
-//
 // Several of these are also written in CSS, because a stylesheet cannot read a TS
 // constant: NODE_WIDTH and NODE_HEIGHT as `--node-w` and `--node-h`,
 // NODE_PADDING_Y as `--node-pad-y`, NODE_BORDER_Y as the node's 1px border, and

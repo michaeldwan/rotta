@@ -3,9 +3,8 @@
  *
  * Integrates the things task tracker with pi (https://pi.dev): runs
  * `things prime` and injects its output into the LLM context once at session
- * start, and re-injects after compaction. Mirrors the opencode plugin
- * (harness/opencode/src/plugin.ts): same AVAILABILITY_HINT fallback, same
- * "binary absent -> skip silently" behavior.
+ * start, and re-injects after compaction. Uses AVAILABILITY_HINT when things
+ * runs but fails; skips silently when the binary is absent.
  *
  * ── API choices (pinned by the scaffold unit, verified against the bundled
  *    pi 0.79.6 docs and SDK type defs) ──────────────────────────────────────
@@ -27,7 +26,7 @@
  *
  * exec semantics: `pi.exec` spawns with `shell: false`, so a missing binary
  * surfaces as ENOENT -> `{ code: 1, stdout: "", stderr: "" }` (exec.js +
- * child-process.js), NOT exit 127 the way opencode's shell `$` reports it.
+ * child-process.js).
  * The discriminator is therefore output, not the code: a nonzero exit with
  * empty stdout and stderr means the binary could not run (absent) -> skip
  * silently; a nonzero exit that produced stderr means things ran and complained

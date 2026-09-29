@@ -1,10 +1,7 @@
 packages:
   - web
-  - evals
   - harness/pi
-  - harness/opencode
 allowBuilds:
   '@google/genai': true
   esbuild: true
-  msgpackr-extract: true
   protobufjs: true

@@ -14,12 +14,6 @@ import (
 	"github.com/michaeldwan/things/internal/provenance"
 )
 
-// MigratedGoalNote prefixes every goal minted by migration 018. It flags a
-// goal whose text is legacy prose carried verbatim, so a reviewer re-frames it
-// into a value-framed goal before approving. The migration SQL embeds this
-// same literal; the migration test cross-checks the two so they can't drift.
-const MigratedGoalNote = "[MIGRATED — replace with value-framed goals before approving]"
-
 // Goal is one row fusing an outcome (the end state, true once it lands) to its verification
 // (how you confirm it), homed on exactly one thing. A thing has one or more
 // goals, each addressable on its own.
@@ -56,15 +50,6 @@ type Goal struct {
 	StampActor   string `json:"stamp_actor,omitempty"`
 	StampSession string `json:"stamp_session,omitempty"`
 }
-
-// goalColumns is the base goal projection, positions 0..9, used by scanGoal
-// for reads straight off the goals table (raw stored position, no ROW_NUMBER
-// renumbering — the goals_current reads below inline their own column list so
-// they can renumber position). content_digest is not read into Go — it is an
-// internal staleness key the goals_current view compares, never surfaced.
-// created_at/updated_at are INTEGER epoch-ms (like every other table), read with
-// ColumnInt64 + FormatMS.
-const goalColumns = "id, thing_id, outcome, verification, position, created_at, created_by, created_session, updated_at, updated_by"
 
 // goalsCurrentColumns is the read projection over the goals_current view for
 // the bulk (multi-thing) path: the stored base goal columns plus the derived
@@ -701,7 +686,7 @@ func orderGoalDeclarations(decls []GoalDeclaration) []GoalDeclaration {
 
 // GetGoals returns the live goals homed on thingID with their derived review
 // state, ordered by position. It reads goals_current (the goal joined to its
-// stamp history), the shared read path for CLI/TUI/web — so every reader sees
+// stamp history), the shared read path for CLI/web — so every reader sees
 // the same derived State fields, not a bare goal row.
 func GetGoals(conn *sqlite.Conn, thingID string) ([]Goal, error) {
 	var goals []Goal

@@ -4,7 +4,7 @@ Why the tool exists, the model it runs on, and what the human does versus what a
 
 ## Why this exists
 
-You work through agents now. The work you want done — "fix the opencode plugin", "add file attachments", "set up binary distributions" — gets done by agent sessions. The two places intent lives today both fail:
+You work through agents now. The work you want done — "fix the pi extension", "add file attachments", "set up binary distributions" — gets done by agent sessions. The two places intent lives today both fail:
 
 **The session cannot be the unit of work.** One session holds the kickoff prompt, the refinement, the plan, the implementation, the iteration, the delivery review. It degrades as it grows, it dies when it ends, and nothing survives it. It can't run in parallel, can't be handed off, can't run autonomously, and offers no way to manage context deliberately. It cannot scale past one sitting.
 

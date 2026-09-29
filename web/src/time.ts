@@ -1,6 +1,6 @@
-// Relative/absolute timestamp formatting, mirroring internal/tui/reltime.go's
-// formatTime: under 6h shows a relative label, same-day shows "today HH:MM",
-// otherwise an absolute date. Input is the canonical ISO-ms string the API
+// Relative/absolute timestamp formatting: under 6h shows a relative label,
+// same-day shows "today HH:MM", otherwise an absolute date.
+// Input is the canonical ISO-ms string the API
 // returns (created_at/updated_at); an empty or unparseable value is returned
 // verbatim so a time is never dropped.
 
@@ -30,10 +30,10 @@ const AGE_ABSOLUTE_MS = 30 * 86_400_000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // formatAge is the work list's own timestamp: the shortest string that still says
-// how long a row has sat. It is deliberately not formatTime — that one mirrors
-// internal/tui/reltime.go and goes absolute after six hours, which on a backlog
-// this old printed "2026-07-07 12:45" on nearly every row: the widest string on the
-// card, minute-precise about something three weeks cold. Here the unit degrades as
+// how long a row has sat. It is deliberately not formatTime — that one goes
+// absolute after six hours, which on a backlog this old printed
+// "2026-07-07 12:45" on nearly every row: the widest string on the card,
+// minute-precise about something three weeks cold. Here the unit degrades as
 // the row does (m, h, d) and only becomes a date past AGE_ABSOLUTE_MS. No "ago" —
 // every row in the column is elapsed time, so the word never distinguishes two rows.
 // 0 means "no timestamp" and renders empty rather than as 1970.
@@ -60,7 +60,7 @@ export function formatTime(iso: string, now: Date = new Date()): string {
   const d = now.getTime() - ms;
 
   // Only past timestamps get a relative label; a future time (clock skew) falls
-  // through to the absolute branch, matching reltime.go.
+  // through to the absolute branch.
   if (d >= 0) {
     if (d < 60_000) return "just now";
     if (d < 3_600_000) return `${Math.floor(d / 60_000)}m ago`;

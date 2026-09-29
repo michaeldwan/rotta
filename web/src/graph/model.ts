@@ -31,10 +31,8 @@ import { layoutLane, titleHeight, titleLines, type Lane } from "./layout";
 // another project, say) draws from its status alone (refNode below).
 type EdgeRef = NonNullable<NonNullable<Thing["edges"]>["incoming"]>[string][number];
 
-// CHIP_GLYPH is the corner-chip vocabulary, as the handoff draws it. These glyphs are
-// this surface's own; they do not come from `internal/tui/detail.go`, where `◐` means a
-// goal is approved and `✓` means it is achieved — the goal review axis, not a thing's
-// state. The handoff README claimed that provenance and has been corrected.
+// CHIP_GLYPH is the corner-chip vocabulary for a thing's state and type,
+// not its goals' review states.
 //
 // The done and canceled glyphs are not here: they come from state.ts's
 // terminalMark, shared with the parent chip and the rail's related items so a

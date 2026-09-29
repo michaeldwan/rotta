@@ -16,7 +16,7 @@ BACKUPS.
 - `things backup prune` applies retention and prints one such object per deleted backup.
 
 Automatic backups are opportunistic. A DB-opening CLI invocation takes one before running
-when the newest periodic backup is older than 2h, then prunes. `tui`, `web`, and `backup`
+when the newest periodic backup is older than 2h, then prunes. `web` and `backup`
 commands are excluded. An invocation that creates the DB also skips the snapshot.
 
 Retention covers manual, periodic, and pre-migration backups: keep every backup from the

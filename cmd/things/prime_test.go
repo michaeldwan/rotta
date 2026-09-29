@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -235,11 +236,18 @@ func TestRenderExecutingHarnessFragments(t *testing.T) {
 	assert.Contains(t, cc, ccMarker, "claude-code variant must carry the Workflow note")
 	assert.NotContains(t, cc, piMarker, "claude-code variant must not carry the Pi section")
 
-	for _, neutral := range []string{"", "opencode", "codex"} {
-		out := render(neutral)
-		assert.NotContainsf(t, out, piMarker, "neutral variant (%q) must omit the Pi section", neutral)
-		assert.NotContainsf(t, out, ccMarker, "neutral variant (%q) must omit the Workflow note", neutral)
-	}
+	out := render("")
+	assert.NotContains(t, out, piMarker, "neutral variant must omit the Pi section")
+	assert.NotContains(t, out, ccMarker, "neutral variant must omit the Workflow note")
+}
+
+func writePrimeConfigFixture(t *testing.T, cfg config.Config) string {
+	t.Helper()
+	data, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), config.FileName)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	return path
 }
 
 // TestRenderExecutingModelsFromConfig couples the executing topic to config's
@@ -267,8 +275,7 @@ func TestRenderExecutingModelsFromConfig(t *testing.T) {
 			},
 		},
 	}
-	path := filepath.Join(t.TempDir(), config.FileName)
-	require.NoError(t, cfg.Save(path))
+	path := writePrimeConfigFixture(t, cfg)
 
 	resolved, err := loadPrimeConfig(path, "pi")
 	require.NoError(t, err)
@@ -323,8 +330,7 @@ func TestRenderReviewHooksFromConfig(t *testing.T) {
 			},
 		},
 	}
-	path := filepath.Join(t.TempDir(), config.FileName)
-	require.NoError(t, cfg.Save(path))
+	path := writePrimeConfigFixture(t, cfg)
 
 	resolved, err := loadPrimeConfig(path, "pi")
 	require.NoError(t, err)
@@ -428,8 +434,7 @@ func TestRenderExecutingPreservesHarnessAtEveryImplementerHandoff(t *testing.T) 
 
 func TestLoadPrimeConfigRejectsUnsupportedHarnessOverride(t *testing.T) {
 	cfg := config.Config{Harness: map[string]config.HarnessConfig{"p1": {}}}
-	path := filepath.Join(t.TempDir(), config.FileName)
-	require.NoError(t, cfg.Save(path))
+	path := writePrimeConfigFixture(t, cfg)
 
 	_, err := loadPrimeConfig(path, "pi")
 	require.Error(t, err)
@@ -440,8 +445,7 @@ func TestLoadPrimeConfigRejectsUnsupportedHarnessOverride(t *testing.T) {
 func TestLoadPrimeConfigRejectsMultilineModelID(t *testing.T) {
 	model := "vendor/model\nsecond-row"
 	cfg := config.Config{Models: config.Models{Standard: &model}}
-	path := filepath.Join(t.TempDir(), config.FileName)
-	require.NoError(t, cfg.Save(path))
+	path := writePrimeConfigFixture(t, cfg)
 
 	_, err := loadPrimeConfig(path, "pi")
 	require.Error(t, err)

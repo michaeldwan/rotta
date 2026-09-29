@@ -13,8 +13,7 @@ export function renderMarkdown(text: string): string {
   return micromark(text);
 }
 
-// Markdown renders agent-authored text as formatted HTML, matching the TUI's
-// glamour rendering of bodies/comments/outcome. The conversion is memoized on
+// Markdown renders agent-authored text as formatted HTML. The conversion is memoized on
 // the source text so it re-parses only when the text changes, not on unrelated
 // reactive re-renders (the redraw clock tick, sibling signal updates).
 export function Markdown(props: { text: string; class?: string }) {

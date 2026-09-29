@@ -48,9 +48,6 @@ jobs:
       - name: Typecheck Pi harness
         run: mise run harness:pi:typecheck
 
-      - name: Typecheck OpenCode harness
-        run: mise run harness:opencode:typecheck
-
       - name: Validate release configuration
         run: mise run release:validate
 

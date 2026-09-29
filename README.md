@@ -213,12 +213,12 @@ Prerequisites: [mise](https://mise.jdx.dev) installed and activated.
 # Clone, install tool dependencies, build and install `things`, and wire it
 # into your agent harnesses.
 $ git clone https://github.com/michaeldwan/things && cd things
-$ mise install           # installs Go, Node.js, Bun
+$ mise install           # installs Go, Node.js, pnpm
 $ mise run dogfood       # builds `things` into ~/bin, installs plugin integrations
 ```
 
 `mise run dogfood` builds `things` into `~/bin`, then runs `things setup all`
-to install the Claude Code, OpenCode, pi, and Codex integrations globally.
+to install the Claude Code and pi integrations globally.
 Package dependencies install invisibly through `mise deps` when tasks run.
 Integrations whose CLI is missing are skipped so one absent harness doesn't block
 the others.
@@ -273,8 +273,7 @@ global value. An absent model tier, or an explicit empty string that suppresses
 a global model, leaves the spawned agent on the executor's session model. An
 absent or explicitly empty hook means nothing runs at that checkpoint -- the
 procedure simply has no such step; validation still runs. Supported override
-keys are `claude-code`, `opencode`,
-`pi`, and `codex`; unknown config fields and harness names are rejected.
+keys are `claude-code` and `pi`; unknown config fields and harness names are rejected.
 
 ## Updating
 
@@ -293,4 +292,3 @@ $ mise run dogfood
 | **README.md** | This — the canonical overview | Start here |
 | **docs/WORKFLOW.md** | How you work with it — the cycle and the model | Anyone adopting or driving it |
 | **docs/ARCHITECTURE.md** | How the tool is built — storage, project boundaries, internals | Contributors and the curious |
-| **docs/JOURNAL.md** | The bootstrap log of building `things` with `things` | Anyone who wants the design story, warts and all |

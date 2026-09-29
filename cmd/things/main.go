@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -39,7 +38,6 @@ type CLI struct {
 	Claim   ClaimCmd   `cmd:"" help:"Claim a thing as being worked right now (sets the claimed signal, out of ready)."`
 	Release ReleaseCmd `cmd:"" help:"Release a claimed thing (clears the claimed signal)."`
 	Schema  SchemaCmd  `cmd:"" help:"Print JSON Schema for command inputs and outputs."`
-	Tui     TuiCmd     `cmd:"" help:"Launch the read-only terminal UI."`
 	Web     WebCmd     `cmd:"" help:"Launch the browser dashboard (read-only JSON API + embedded SPA)."`
 	Prime   PrimeCmd   `cmd:"" help:"Print session-stable context for an agent."`
 	Setup   SetupCmd   `cmd:"" help:"Install plugins that wire things into agent tools."`
@@ -137,29 +135,6 @@ func shortRevision(revision string) string {
 	return revision
 }
 
-// cleanupLegacySyncArtifacts is a temporary best-effort cleanup for stores
-// created before sync was removed. It deletes the sync-only artifact patterns
-// from the resolved store directory and swallows every error (including missing
-// files): cleanup must never fail the CLI invocation riding on it. config.json
-// is deliberately left alone — it is a live config file again, not a sync
-// artifact. Delete this shim when the baseline rebuild plan lands.
-func cleanupLegacySyncArtifacts(store storage.Resolved) {
-	dir := string(store.Dir)
-	for _, name := range []string{"sync-state.json", "sync.lock"} {
-		_ = os.Remove(filepath.Join(dir, name))
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasPrefix(name, "sync-") && strings.HasSuffix(name, ".git") {
-			_ = os.RemoveAll(filepath.Join(dir, name))
-		}
-	}
-}
-
 type storeResolver func() (storage.Resolved, error)
 
 func triggersBackup(command string) bool {
@@ -190,12 +165,7 @@ func main() {
 	}()
 
 	resolveStore := storeResolver(func() (storage.Resolved, error) {
-		store, err := storage.Resolve(storage.Options{DBPath: cli.DB, Release: devhelpers.IsRelease})
-		if err != nil {
-			return storage.Resolved{}, err
-		}
-		cleanupLegacySyncArtifacts(store)
-		return store, nil
+		return storage.Resolve(storage.Options{DBPath: cli.DB, Release: devhelpers.IsRelease})
 	})
 
 	kctx := kong.Parse(&cli,

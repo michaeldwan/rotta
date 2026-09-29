@@ -1,5 +1,5 @@
 -- Every live goal joined to its stamp history. The shared read path for a goal
--- (CLI, TUI, web).
+-- (CLI, web).
 --
 -- state is the whole answer: the gate the goal sits at right now, with an edited
 -- goal's voided approval and failed verification folded in. No staleness flag

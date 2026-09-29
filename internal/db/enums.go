@@ -18,9 +18,6 @@ func ValidStatuses() []string { return enumStrings(validStatuses) }
 // AllStatuses returns the canonical status enum as typed values.
 func AllStatuses() []Status { return append([]Status(nil), validStatuses...) }
 
-// LiveStatuses returns the non-terminal status subset.
-func LiveStatuses() []string { return enumStrings(liveStatuses) }
-
 // TerminalStatuses returns the statuses that require a message to land.
 func TerminalStatuses() []string { return enumStrings(terminalStatuses) }
 

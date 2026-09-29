@@ -42,10 +42,3 @@ things apply --body '{"op":"update","id":"'$T'","goals":[{"id":"'$G'","outcome":
 things show $T --fields goals
 stdout '"outcome":"via apply"'
 stdout '"state":"approved"'
-
-# The standalone `stamp` verb is retired — stamping only reaches the goals
-# payload above, via update/apply. The old top-level command no longer exists.
-! things stamp $G --body '{"verdict":"approved"}'
-stderr 'unexpected argument stamp'
-things --help
-! stdout 'stamp'

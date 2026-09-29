@@ -5,7 +5,7 @@ A [pi](https://pi.dev) package that integrates the [things](https://github.com/m
 - **Context injection** — runs `things prime` and injects its output into the LLM context once at session start, re-injecting after compaction (see `index.ts`).
 - **Bundled discovery skills** — ships the three `things` discovery skills (`things-planning`, `things-triage`, `things-execute`) with the package itself.
 
-pi is the first harness to bundle these skills into the package. The claude-code and opencode plugins only inject `things prime` — they don't ship the discovery skills at all. pi gets both from this one extension: `index.ts` does the context injection, and its `resources_discover` handler contributes the skills.
+`index.ts` does the context injection, and its `resources_discover` handler contributes the skills.
 
 ## Install
 
@@ -29,4 +29,4 @@ The `skills` directory is a git-tracked symlink to the generated pi skill tree (
 
 ## Why marketplace.json is untouched
 
-The repo's `.claude-plugin/marketplace.json` lists only the claude-code plugin — not even opencode. pi needs no marketplace entry: `things setup pi` copies the extension straight into pi's auto-discovery dir. No remote npm or git distribution this cut.
+The repo's `.claude-plugin/marketplace.json` lists the Claude Code plugin. pi needs no marketplace entry: `things setup pi` copies the extension straight into pi's auto-discovery dir. No remote npm or git distribution this cut.

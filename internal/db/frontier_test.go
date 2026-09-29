@@ -547,21 +547,8 @@ func TestFrontier_OpenDescendantReasonTracksTheAgenda(t *testing.T) {
 		"a closed note must not hide an open one under it")
 }
 
-// A note under a reviewable plan belongs on the review agenda no matter
-// what it hangs from. The `done` gate walks every live child_of descendant with
-// no type test (AnalyzeChildClosure), so it counts one filed under a task that
-// has already closed, and one further down under work still open beneath that
-// closed task. The agenda walks the same descent, so for OPEN NOTES the
-// two sets are equal: what the reviewer is shown is what the close is refused
-// over.
-//
-// Open COMMITTED work has no such parity, and the last block records what the
-// reviewer actually gets: `things_frontier`'s open_child walk stops at the first
-// committed row on a path, so the plan can disposition its entire agenda, still
-// read reviewable with no reasons, and still be refused the close — over the
-// open sub-plan and open task below the closed child. That is a separate,
-// pre-existing gap, tracked on its own; asserting it here keeps this test from
-// claiming a parity that does not exist.
+// The review agenda names every open descendant that prevents closure,
+// including notes and work beneath terminal children.
 func TestFrontier_ReviewAgendaMatchesTheDoneGate(t *testing.T) {
 	_, conn := connForTest(t)
 

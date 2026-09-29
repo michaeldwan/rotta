@@ -11,10 +11,9 @@ web/dist/*
 !web/dist/.gitkeep
 
 # Staged setup assets baked into the binary. Assembled by the `embed-assets` mise
-# task from .claude-plugin/, harness/claude-code/, harness/opencode/src/plugin.ts,
-# harness/pi/ (package.json + index.ts + resolved skills), harness/codex/
-# (marketplace.json + .codex-plugin/ + hooks.json), and the generated per-harness
-# skill trees (dist/skills/<harness>/, emitted by scripts/skillgen from
+# task from .claude-plugin/, harness/claude-code/, harness/pi/ (package.json +
+# index.ts + resolved skills), and the generated per-harness skill trees
+# (dist/skills/<harness>/, emitted by scripts/skillgen from
 # prime/manifest.json) before `go build` embeds it; never committed.
 # Keep the dir itself (.gitkeep) so `//go:embed all:embedded` resolves on a fresh
 # worktree before any build.
@@ -48,17 +47,11 @@ web/src/types.gen.ts
 .DS_Store
 Thumbs.db
 
-# Old eval harness run artifacts. Local only.
-eval/runs/
-
 # Session transcripts (local only)
 session-*.md
 
 # desloppify local state (not committed)
 .desloppify/
-
-# vitest-evals report artifacts
-evals/eval-results/
 
 # things-dev isolated store plus its lockfile and seed staging dirs; never
 # committed, wiped with the worktree.

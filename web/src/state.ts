@@ -60,10 +60,8 @@ export type StateMarker = "reviewable" | "ready" | "claimed" | "blocked";
 // an obstruction sits inside or outside a plan is investigation work, and it
 // belongs on the surfaces built for investigating.
 //
-// blocked is --fg-dim, not --state-queued. The design's own accessibility floor
-// (docs/design/dashboard-2026-07/README.md) puts --fg-dim (#a09a8e) at the dimmest
-// colour allowed for text and reserves --state-queued (#6f6a5f) for dots, rules and
-// bars — a marker is a 10px label, so the quieter token would fail AA at ~3.2:1.
+// Blocked labels use --fg-dim for legibility. --state-queued is reserved for
+// dots, rules, and bars.
 export const MARKER_COLOR: Record<StateMarker, string> = {
   reviewable: "--state-attention",
   ready: "--state-ready",

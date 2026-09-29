@@ -35,10 +35,6 @@ func Name(t time.Time, r Reason) string {
 	return fmt.Sprintf("%s%s-%s%s", namePrefix, t.UTC().Format(timeLayout), r, nameSuffix)
 }
 
-func ParseName(name string) (time.Time, Reason, bool) {
-	return parseName(name)
-}
-
 func parseName(name string) (time.Time, Reason, bool) {
 	trimmed, ok := strings.CutPrefix(name, namePrefix)
 	if !ok {

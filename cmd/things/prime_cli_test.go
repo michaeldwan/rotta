@@ -23,7 +23,6 @@ func TestPrimeHeaderCoversCLICommands(t *testing.T) {
 	// Commands prime intentionally omits from the agent command reference:
 	// human-only UIs and operational/meta commands.
 	excluded := map[string]bool{
-		"tui":     true, // human-only terminal UI
 		"web":     true, // human-only browser dashboard
 		"setup":   true, // human-run install; README documents it
 		"backup":  true, // operational — documented in the operating topic, not the prime header

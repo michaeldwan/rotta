@@ -1,8 +1,0 @@
-# tui exits gracefully when stdout is not a TTY (testscript runs without one).
-# This protects scripted callers from hanging in an interactive loop.
-
-env THINGS_ACTOR=test-actor
-
-things tui
-stderr 'requires a terminal'
-! stdout .

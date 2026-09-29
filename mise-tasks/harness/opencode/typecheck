@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-#MISE description="Typecheck the OpenCode harness package"
-#MISE dir="harness/opencode"
-set -euo pipefail
-
-pnpm run typecheck

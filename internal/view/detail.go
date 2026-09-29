@@ -1,6 +1,6 @@
 // Package view composes db records into the Detail read view (the `things show`
 // contract, also rendered by the web detail endpoint). db stays records + gates;
-// transports (cli/tui/web) render from the view and stay thin. The layer owns the
+// transports (CLI/web) render from the view and stay thin. The layer owns the
 // cross-record COMPOSITION — assembling a thing with its own comments, inherited
 // context, and siblings — so consumers no longer each reach into db rows and
 // drift apart.

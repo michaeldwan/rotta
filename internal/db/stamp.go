@@ -68,11 +68,9 @@ type CreateStampParams struct {
 }
 
 // CreateStamp lands a stamp on goalID: one verdict, carrying actor/session
-// provenance read directly from the process. goalID must name a live goal —
-// resolving a prefix to that id (GetGoalByPrefix) is the CLI's job; CreateStamp
-// re-checks liveness itself so any caller (a $ref, a direct db consumer) gets
-// the same nonexistent-or-tombstoned guard. The digest binding is not
-// caller-supplied either: CreateStamp captures the goal's current content digest.
+// provenance read directly from the process. goalID must name a live goal;
+// CreateStamp checks liveness itself. The digest binding isn't caller-supplied:
+// CreateStamp captures the goal's current content digest.
 // goals_current uses that binding for forward stamps and ignores it for unmet.
 func CreateStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, error) {
 	var stamp Stamp

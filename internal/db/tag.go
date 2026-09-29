@@ -20,7 +20,7 @@ func NormalizeTags(tags []string) ([]string, error) {
 	for _, tag := range tags {
 		// Reject commas (the display/CSV separator), control characters, and
 		// invisible format characters like the bidi overrides (category Cf), which
-		// would silently reorder a tag in the TUI/web rail.
+		// would silently reorder a tag in the web rail.
 		if strings.Contains(tag, ",") || strings.IndexFunc(tag, disallowedTagRune) >= 0 {
 			return nil, &ValidationError{Field: "tags", Message: "tags cannot contain commas, control characters, or invisible formatting characters"}
 		}

@@ -19,7 +19,7 @@ import (
 
 type PrimeCmd struct {
 	Topic   string `arg:"" optional:"" help:"Procedure topic to print. Omit for the model + context."`
-	Harness string `help:"Harness to tailor harness-aware topics for: claude-code, opencode, pi, or codex. Omit for the harness-neutral variant."`
+	Harness string `help:"Harness to tailor harness-aware topics for: claude-code or pi. Omit for the harness-neutral variant."`
 }
 
 // primeHarnesses is the accepted set for --harness: prime.Harnesses (the named

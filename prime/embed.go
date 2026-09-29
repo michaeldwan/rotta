@@ -28,4 +28,4 @@ var Topics = []string{"planning", "implementing", "executing", "goal-verificatio
 // empty string), and the skill generator iterates it to emit per-harness
 // SKILL.md pointers. One source means a generated pointer can never name a
 // harness the CLI would reject.
-var Harnesses = []string{"claude-code", "opencode", "pi", "codex"}
+var Harnesses = []string{"claude-code", "pi"}

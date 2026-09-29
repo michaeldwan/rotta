@@ -57,10 +57,6 @@ things prime executing --harness claude-code
 stdout 'Workflow tool'
 ! stdout 'Pi: extension subagents are transport only'
 
-things prime executing --harness opencode
-! stdout 'Pi: extension subagents are transport only'
-! stdout 'Workflow tool'
-
 # executing resolves global models with per-key harness overrides from the store
 # config. An empty override deliberately falls back to the session model instead
 # of exposing the global value it replaced.
@@ -133,12 +129,6 @@ stderr '"field":"config.harness"'
 stderr 'unsupported harness override'
 stderr 'p1'
 
-# The exact retired sync-only shape migrates before an execution topic loads it.
-cp retired-sync-config.json $THINGS_ISOLATED_DIR/config.json
-things prime executing --harness pi
-stdout 'Nothing is configured: spawn on your session model'
-cmp empty-config.json $THINGS_ISOLATED_DIR/config.json
-
 # Static prime output never resolves storage. A from-source binary can print the
 # bare header and static topics with no isolated store, while execution topics
 # retain the source-build isolation refusal.
@@ -187,17 +177,3 @@ stderr 'THINGS_ISOLATED_DIR'
     }
   }
 }
-
--- retired-sync-config.json --
-{
-  "remotes": [
-    {
-      "name": "default",
-      "remote": "git@example.com:retired.git",
-      "branch": "main"
-    }
-  ]
-}
-
--- empty-config.json --
-{}

@@ -90,7 +90,7 @@ func Classify(value string) Scope {
 }
 
 // ParseID recognizes a value that is already a typed kind:value id and returns
-// the corresponding Scope. The tool prints these ids (prime, tui), so a user
+// the corresponding Scope. The tool prints these ids in prime, so a user
 // can paste one straight back into --project; without this they would be
 // re-run through NormalizeRemote+Classify, which mangles the colon (an
 // scp-style host:path split) and misfiles the kind. A bare value with no known

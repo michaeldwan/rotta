@@ -106,9 +106,9 @@ the other two terminal. It is pure lifecycle: it carries no type meaning, so a
 future value like `deferred` slots in without disturbing anything. Progress is
 not stored here either — it derives into `frontier` (below).
 `subtype` is a free-form reading aid with zero system behavior. The forest
-surfaces — the CLI `tree`, the TUI, and the web SPA — share one sibling order,
+surfaces — the CLI `tree` and the web SPA — share one sibling order,
 applied while `view.Forest` or `view.Subtree` assembles the tree and consumed
-verbatim by all three. At every level, the base order is live before terminal,
+verbatim by both. At every level, the base order is live before terminal,
 then type (`plan`, `task`, `note`), subtree recency descending, and id. Subtree
 recency is the newest `updated_at` or comment `created_at` on the thing or any
 loaded descendant. After that base sort, each unfinished `blocks` prerequisite
@@ -225,7 +225,7 @@ atomically, preserve the full stamp history, and leave `canceled` plans alone --
 cancellation never claimed that the goals were achieved.
 
 `goals_current` is a view (defined in `internal/db/views/goals_current.sql`) that is the
-shared read path (CLI, TUI, web) for a goal plus its derived review state: every
+shared read path (CLI, web) for a goal plus its derived review state: every
 live goal LEFT JOINed to its latest live stamp (ties broken by `created_at`, then
 `write_order`, then `id`), so a goal with no stamp still appears at `state =
 'declared'`. `achieved` and `approved` map directly to their corresponding
@@ -286,19 +286,12 @@ Here they want everything in the way of closing, so the walk crosses every
 `child_of` edge with no type test — the same full descent `AnalyzeChildClosure`
 performs. The agenda therefore holds exactly what the `done` gate refuses over,
 at any depth and whatever it hangs from, which makes working the agenda to empty
-sufficient to clear the close. It still needs the self filter the blocked branches spell out
-— filtering to notes already excludes the plan a legacy cycle walks back
-up to.
+sufficient to clear the close. A self filter keeps a legacy cycle from naming
+the plan itself.
 
-That parity covers open notes only. Open committed work below a terminal
-child is still never named: the `open_child` walk stops at the first committed
-row on a path (see below), so a plan whose done task has an open sub-plan under
-it reads `reviewable` with nothing named and is then refused the close over that
-sub-plan. That gap predates this branch and is tracked separately.
-
-Because of this branch, a thing carrying reasons is NOT necessarily blocked —
-`Thing.Frontier` is the only thing that says so, and the TUI and web detail
-panes head the section "Frontier reasons", not "Blocked by".
+A thing carrying reasons isn't necessarily blocked —
+`Thing.Frontier` is the only thing that says so, and the web detail
+pane heads the section "Frontier reasons", not "Blocked by".
 
 The predicate matches `ready`'s rules (`internal/db/ready.go`'s doc comment
 spells them out in prose): a thing is `blocked` if it has a non-terminal
@@ -515,18 +508,14 @@ an edit. (Full rules: WORKFLOW.md.)
 
 **A derived signal is not landed until a human surface renders it**, and that
 render ships in the same unit that introduces the signal — never as a followup.
-The API serves the whole model, but the human surfaces (the TUI, the web SPA)
-have to pick each new signal up by hand; a field that rides to the browser typed
+The API serves the whole model, but the human surface (the web SPA)
+has to pick each new signal up by hand; a field that rides to the browser typed
 but unread is invisible to the people the signal is for. Adding a `frontier`
 value, a `frontier_reasons` type, or a signal like `claimed` therefore includes:
-the CLI/TUI/web rendering, and — for a filter vocabulary — a single writer both
+the CLI/web rendering, and — for a filter vocabulary — a single writer both
 the control and the matcher read (`db.Frontiers()` feeds `/api/meta`'s `frontiers`
 key, which a status filter control and its client-side matcher would both consume, so a
-vocabulary change flows through as data with no UI edit). This rule exists
-because `claimed` shipped in the Tier 1 claim work with no surface at all: the
-TUI lost its old `db.FrontierClaimed` styling and the web `--status-claimed`
-token went dead, and the gap was caught by a code review, not by anyone using the
-tool. Tier 3's deferred disposition and stale signal inherit the rule.
+vocabulary change flows through as data with no UI edit).
 
 **Context inheritance** is the core primitive, and it is indifferent to `type`:
 every `child_of` ancestor's context reaches a descendant, whatever the ancestor
@@ -634,7 +623,7 @@ re-link.
 
 - **All commands emit JSON to stdout, errors as JSON to stderr.** The lone
   exception is `prime`, which emits plain text intended as agent system-prompt
-  material. `tui` (read-only terminal UI) and `web` (browser dashboard) are
+  material. `web` (browser dashboard) is
   human-only and absent from `prime`.
 - **Mutations** (`new`, `comment`, `update`, `link`, `unlink`, `apply`) take a
   JSON payload via `--body`, whose source is one of: inline literal, `@file`, or
@@ -689,10 +678,8 @@ array on `update`/`apply`, not a standalone command.
 
 `things setup <agent>` wires the tool into an agent harness. The assets it
 delivers — the discovery skills, the Claude Code plugin
-(`.claude-plugin/` + `harness/claude-code/`), the OpenCode plugin
-(`harness/opencode/src/plugin.ts`), and the pi extension (`harness/pi/`:
-package.json + index.ts + the resolved skills tree), and the Codex plugin
-(`codex/plugins/things/` under a generated local marketplace root) — are baked into
+(`.claude-plugin/` + `harness/claude-code/`), and the pi extension (`harness/pi/`:
+package.json + index.ts + the resolved skills tree) — are baked into
 the binary with `//go:embed`, so setup works from a machine with no repo checkout.
 A mise task (`embed-assets`) stages exactly those dep-free files into the gitignored
 `cmd/things/embedded/` before `go build`. The SPA embeds differently — in
@@ -717,7 +704,7 @@ the binary. A single manifest (`prime/manifest.json`) plus a Go generator
 generator handles the only per-harness differences that are file concerns: the
 skill directory name and the `--harness` flag baked into the pointer. Claude Code
 gets bare-named dirs (`execute/`, `planning/`, …), invoked `/things:execute` under
-the plugin's `things:` namespace; pi, opencode, and codex get `things-`-prefixed
+the plugin's `things:` namespace; pi gets `things-`-prefixed
 dirs (`things-execute/`, …). The `execute` skill maps to
 the `executing` prime topic. That topic appends a `--harness` fragment for
 harness-specific orchestration guidance and renders the resolved model tiers (one
@@ -734,9 +721,8 @@ make one. Every other topic renders the same for every harness.
 
 `ensureAssets` materializes the embedded tree into `~/.local/share/things/plugins`
 (its destination is a parameter, so tests drive it into a `t.TempDir()`), which the
-claude-code, opencode, and codex setups copy from into that agent's location or
-install from it. (pi reads the embedded tree directly — see its bullet below — so
-it skips this staging dir.)
+Claude Code setup installs from. pi reads the embedded tree directly — see its
+bullet below — so it skips this staging dir.
 
 - **claude-code** — `claude plugin install` consumes the materialized plugin dir.
   Claude distribution is plugin-only; a plain-skills install (dropping `SKILL.md`
@@ -747,38 +733,19 @@ it skips this staging dir.)
   slash commands (`/things:execute`), so plain-skills would add no slash-command
   benefit, only a degraded un-namespaced (`things-`-prefixed) duplicate without the
   prime hook. The plugin is the strict superset.
-- **opencode** — the plugin is *copied* (not symlinked) to
-  `~/.config/opencode/plugins/things.ts`, and each skill is copied to
-  `~/.config/opencode/skills/<name>`. The plugin's sole import is type-only
-  (erased by Bun at load), so the copied `.ts` runs with no `node_modules` and
-  needs no bundling. The skills dir is shared with the user's own skills, so a
-  renamed-away skill can't be cleaned by wiping the dir; setup prunes the bare
-  legacy skill names (read from the manifest via `prime.SkillNames`) explicitly,
-  leaving user entries untouched.
 - **pi** — the extension is *copied* (not symlinked) straight from the embedded
   tree into `~/.pi/agent/extensions/things/`. pi auto-discovers any subdir of
   `~/.pi/agent/extensions/` that has an `index.ts` and a `package.json`, so
   dropping the tree there registers it — no `pi install`, and steady-state setup
-  makes no settings.json mutation. Pure file materialization, like opencode's
-  copy-to-config. setup does `os.RemoveAll` then `os.CopyFS` on every run, so no
-  stale file from a prior install survives. The tree ships dep-free (package.json,
-  index.ts, and the resolved skills tree, no node_modules — pi resolves its own SDK peer dep at
-  load). Auto-discovery does not honor `package.json` `pi.skills`, so skill
+  makes no settings.json mutation. setup does `os.RemoveAll` then `os.CopyFS` on
+  every run, so no stale file from a prior install survives. The tree ships
+  dep-free (package.json, index.ts, and the resolved skills tree, no node_modules
+  — pi resolves its own SDK peer dep at load). Auto-discovery does not honor `package.json` `pi.skills`, so skill
   registration lives in `index.ts`: a `resources_discover` handler returns each
   `skills/<name>/SKILL.md` next to the file as a `skillPath`. Those skills carry
   pi's `scope:"temporary"` (re-discovered each launch, enable/disable not
   persisted) — they ride with the extension, leaving no settings entry to go
   stale.
-- **codex** — setup materializes a clean Codex marketplace subtree under the
-  things asset root: `codex/.agents/plugins/marketplace.json` points at
-  `./plugins/things`, whose `.codex-plugin/plugin.json` declares the plugin
-  metadata and bundled skills. The plugin also ships `hooks.json` with a
-  SessionStart command that runs `things prime`, matching the Claude auto-prime
-  behavior until the slimmer Codex bootstrap lands. `setup codex` adds the local
-  marketplace and reinstalls `things@things` so the copied plugin payload
-  refreshes after a rebuild. The Codex marketplace is separate from the sibling
-  `.claude-plugin` marketplace so Codex never installs the Claude payload by
-  accident.
 
 Copying everywhere rather than symlinking live repo source costs nothing in
 practice: every harness re-reads skills and `prime` at session start, so picking
@@ -844,9 +811,8 @@ Two optional files have different scopes:
 The top-level `models` and `hooks` values are global. `harness.<name>` overrides
 merge per key: naming `pi.models.standard` replaces only `models.standard` for
 pi, while `small`, `large`, and every hook still fall through to their global
-values. Supported harness names come from `prime.Harnesses` -- `claude-code`,
-`opencode`, `pi`, and `codex` -- and are validated when an execution topic
-consumes config.
+values. Supported harness names come from `prime.Harnesses` -- `claude-code`
+and `pi` -- and are validated when an execution topic consumes config.
 
 Pointers in the Go shape distinguish absence from an explicit empty string. Both
 render as unset, but empty has override semantics: an empty harness value
@@ -856,20 +822,10 @@ on your session model); an unset `after_task`/`after_run` renders no step at tha
 checkpoint, while validation remains mandatory. Configured model IDs must fit on one line. Hook
 prompts render verbatim inside `<after_task_prompt>`/`<after_run_prompt>` tags.
 
-Parsing is strict and consumes exactly one JSON value. `{}` and `null` are both
-empty configs; a blank or whitespace-only file is invalid. Unknown fields,
-trailing JSON, unsupported harness overrides, and multiline model IDs are
-rejected.
-
-One compatibility migration runs before `implementing` or `executing` consumes
-config. It atomically replaces only a retired sync config that its historical
-strict schema would have accepted: `remotes` is the sole top-level field and is
-non-empty; each remote has only `name`, `remote`, optional `branch`, and optional
-`filters`; names are required, path-safe, and unique ignoring case; remote URLs
-are required and use the historical transport allowlist; and each filter has
-only a non-empty `scope`. Unknown or malformed legacy fields -- including a
-misspelled `branche` -- remain errors and the file is not replaced. A shape mixing
-`remotes` with current keys is also an error.
+Loading config is read-only. Parsing is strict and consumes exactly one JSON
+value. `{}` and `null` are both empty configs; a blank or whitespace-only file is
+invalid. Unknown fields, trailing JSON, unsupported harness overrides, and
+multiline model IDs are rejected.
 
 Only `implementing` and `executing` resolve storage and load `config.json`.
 Bare `prime` and every static topic stay store-independent. For those two

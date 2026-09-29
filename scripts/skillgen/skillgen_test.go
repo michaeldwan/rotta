@@ -88,11 +88,8 @@ func TestManifestExecuteDescriptionNamesEndPass(t *testing.T) {
 func TestDirNameRule(t *testing.T) {
 	assert.Equal(t, "execute", dirName("execute", "claude-code"))
 	assert.Equal(t, "things-execute", dirName("execute", "pi"))
-	assert.Equal(t, "things-execute", dirName("execute", "opencode"))
-	assert.Equal(t, "things-execute", dirName("execute", "codex"))
 	assert.Equal(t, "planning", dirName("planning", "claude-code"))
-	assert.Equal(t, "things-planning", dirName("planning", "opencode"))
-	assert.Equal(t, "things-planning", dirName("planning", "codex"))
+	assert.Equal(t, "things-planning", dirName("planning", "pi"))
 }
 
 // TestRenderHarnessNamesAndFlags walks the rendered output per harness and
@@ -112,29 +109,10 @@ func TestRenderHarnessNamesAndFlags(t *testing.T) {
 	assert.NotContains(t, pi, "execute", "pi must not emit a bare execute/")
 	assert.Contains(t, pi["things-execute"], "things prime executing --harness pi")
 
-	oc := m.RenderHarness("opencode")
-	require.Contains(t, oc, "things-execute")
-	assert.Contains(t, oc["things-execute"], "things prime executing --harness opencode")
-
-	codex := m.RenderHarness("codex")
-	assert.ElementsMatch(t, []string{
-		"things-planning",
-		"things-triage",
-		"things-execute",
-	}, mapKeys(codex))
-	assert.Contains(t, codex["things-execute"], "things prime executing --harness codex")
 }
 
 // TestRenderedFrontmatterNameMatchesDir asserts the cosmetic frontmatter name
 // tracks the directory name and the body is a thin redirect, not a fat procedure.
-func mapKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
-}
-
 func TestRenderedFrontmatterNameMatchesDir(t *testing.T) {
 	m := repoManifest(t)
 	for _, harness := range harnesses {
@@ -157,12 +135,9 @@ func TestWriteStaging(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, written, filepath.Join("claude-code", "execute", "SKILL.md"))
 	assert.Contains(t, written, filepath.Join("pi", "things-execute", "SKILL.md"))
-	assert.Contains(t, written, filepath.Join("codex", "things-execute", "SKILL.md"))
 
 	assert.FileExists(t, filepath.Join(dest, "claude-code", "execute", "SKILL.md"))
 	assert.FileExists(t, filepath.Join(dest, "pi", "things-execute", "SKILL.md"))
-	assert.FileExists(t, filepath.Join(dest, "opencode", "things-planning", "SKILL.md"))
-	assert.FileExists(t, filepath.Join(dest, "codex", "things-planning", "SKILL.md"))
 	assert.NoFileExists(t, filepath.Join(dest, "claude-code", "things-execute", "SKILL.md"))
 }
 
