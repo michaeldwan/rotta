@@ -14,11 +14,30 @@ import (
 // hooks. Nil fields default to real implementations.
 type Env = repoenv.Env
 
-// Detect returns the auto-captured provenance properties for `things new`.
-// Missing signals are simply absent from the map.
+// Detect returns the auto-captured properties for `things new`. Location is
+// recorded as filed_from, not as an instruction to work in that directory.
 func Detect(env Env) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
+	if location := Location(env); len(location) > 0 {
+		b, _ := jsonutil.Marshal(location) // raw messages from toJSON are valid JSON
+		out["filed_from"] = b
+	}
 
+	// created_by and session are no longer written into the property bag: they
+	// are first-class columns on things now (012_identity_columns.sql), stamped
+	// per write in createThing. Writing them here too would double-record. agent
+	// stays a property — it has no column twin.
+	if agent := resolveAgent(env); agent != "" {
+		out["agent"] = toJSON(agent)
+	}
+
+	return out
+}
+
+// Location returns the current directory and git signals for prime's context
+// block. Detect stores these same signals under filed_from on new things.
+func Location(env Env) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
 	if cwd, err := env.WorkDir(); err == nil && cwd != "" {
 		out["cwd"] = toJSON(cwd)
 	}
@@ -34,15 +53,6 @@ func Detect(env Env) map[string]json.RawMessage {
 			out["git_remote"] = toJSON(v)
 		}
 	}
-
-	// created_by and session are no longer written into the property bag: they
-	// are first-class columns on things now (012_identity_columns.sql), stamped
-	// per write in createThing. Writing them here too would double-record. agent
-	// stays a property — it has no column twin.
-	if agent := resolveAgent(env); agent != "" {
-		out["agent"] = toJSON(agent)
-	}
-
 	return out
 }
 

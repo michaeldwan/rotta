@@ -67,7 +67,7 @@ func (c *PrimeCmd) Run(resolveStore storeResolver) error {
 		return fmt.Errorf("read embedded header: %w", err)
 	}
 	fmt.Print(string(header))
-	props := provenance.Detect(provenance.Env{})
+	props := provenance.Location(provenance.Env{})
 	fmt.Println()
 	fmt.Println("## Current context")
 	fmt.Println()

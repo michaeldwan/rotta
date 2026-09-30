@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -46,6 +47,69 @@ func readyIDs(t *testing.T, conn *sqlite.Conn, targets ...string) []string {
 		out[i] = c.ID
 	}
 	return out
+}
+
+func TestReadyIncludeClaimed(t *testing.T) {
+	_, conn := connForTest(t)
+	plan := mkPlan(t, conn, "plan", "")
+	claimed := mkThing(t, conn, "claimed")
+	unclaimed := mkThing(t, conn, "unclaimed")
+	blocked := mkThing(t, conn, "blocked")
+	for _, child := range []Thing{claimed, unclaimed, blocked} {
+		link(t, conn, child.ID, plan.ID, EdgeTypeChildOf)
+	}
+	link(t, conn, unclaimed.ID, blocked.ID, EdgeTypeBlocks)
+	claim, err := setClaimAs(conn, claimed.ID, "executor-session")
+	require.NoError(t, err)
+	_, err = setClaimAs(conn, blocked.ID, "executor-session")
+	require.NoError(t, err)
+	_, err = setClaimAs(conn, plan.ID, "executor-session")
+	require.NoError(t, err)
+
+	for _, targets := range [][]string{nil, {plan.ID}} {
+		plain, err := ListReady(conn, ListReadyParams{Targets: targets})
+		require.NoError(t, err)
+		require.Len(t, plain, 1)
+		assert.Equal(t, unclaimed.ID, plain[0].ID)
+		assert.False(t, plain[0].Claimed)
+		assert.Nil(t, plain[0].Session)
+		assert.Empty(t, plain[0].ClaimedAt)
+
+		withClaims, err := ListReady(conn, ListReadyParams{Targets: targets, IncludeClaimed: true})
+		require.NoError(t, err)
+		require.Len(t, withClaims, 2)
+		assert.Equal(t, claimed.ID, withClaims[0].ID)
+		assert.Equal(t, FrontierReady, withClaims[0].Frontier)
+		assert.True(t, withClaims[0].Claimed)
+		require.NotNil(t, withClaims[0].Session)
+		assert.Equal(t, claim.Session, *withClaims[0].Session)
+		assert.Equal(t, claim.ClaimedAt, withClaims[0].ClaimedAt)
+		assert.Equal(t, unclaimed.ID, withClaims[1].ID)
+		assert.Nil(t, withClaims[1].Session)
+		assert.Empty(t, withClaims[1].ClaimedAt)
+	}
+}
+
+func TestReadyIncludeClaimedOmitsReviewableAndPreservesEmptySession(t *testing.T) {
+	_, conn := connForTest(t)
+	reviewable := mkPlan(t, conn, "reviewable", "")
+	reviewable = stampFirstGoalAchieved(t, conn, reviewable)
+	_, err := setClaimAs(conn, reviewable.ID, "executor-session")
+	require.NoError(t, err)
+	ready := mkThing(t, conn, "ready")
+	claim, err := setClaimAs(conn, ready.ID, "")
+	require.NoError(t, err)
+
+	got, err := ListReady(conn, ListReadyParams{IncludeClaimed: true})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, ready.ID, got[0].ID)
+	require.NotNil(t, got[0].Session)
+	assert.Empty(t, *got[0].Session)
+	assert.Equal(t, claim.ClaimedAt, got[0].ClaimedAt)
+	encoded, err := json.Marshal(got[0])
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), `"session":""`)
 }
 
 func TestReadyOrderWithinParent(t *testing.T) {

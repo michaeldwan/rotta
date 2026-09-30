@@ -35,22 +35,26 @@ var terminalStatusSQL = sqlEnumList(terminalStatuses)
 // task (whose own chain roots in a plan).
 var qualifyingParentSQL = sqlEnumList([]Type{TypePlan, TypeTask})
 
-// ReadyCandidate is a thing that is eligible to be picked up right now,
-// annotated with `unblocks`: how many not-done things have an incoming
-// `blocks` edge from this thing (direct fan-out).
+// ReadyCandidate is a thing on the actionable frontier, annotated with
+// `unblocks`: how many not-done things have an incoming `blocks` edge from it.
+// When claimed work is included, Session and ClaimedAt identify its claim.
 type ReadyCandidate struct {
 	Thing
-	Unblocks int `json:"unblocks"`
+	Unblocks  int     `json:"unblocks"`
+	Session   *string `json:"session,omitempty"`
+	ClaimedAt string  `json:"claimed_at,omitempty"`
 }
 
 // ListReadyParams holds the optional filter inputs for ListReady.
 // Targets, when non-empty, restricts results to the completion closure of the
 // named target roots (their combined actionable frontier). Projects, when
 // non-empty, confines the frontier to things whose scopes column contains one of
-// the listed values (the query-time project boundary).
+// the listed values (the query-time project boundary). IncludeClaimed adds
+// claimed rows only if they otherwise pass the ready membership checks.
 type ListReadyParams struct {
-	Targets  []string `json:"targets,omitempty"`
-	Projects []string `json:"projects,omitempty"`
+	Targets        []string `json:"targets,omitempty"`
+	Projects       []string `json:"projects,omitempty"`
+	IncludeClaimed bool     `json:"include_claimed,omitempty"`
 }
 
 // ListReady returns the actionable frontier: every thing that is individually
@@ -78,9 +82,9 @@ type ListReadyParams struct {
 //     descendant, AND
 //   - it is not reviewable (a plan whose own goals all read achieved is
 //     awaiting a landing decision, not work to pick up), AND
-//   - no live claim (`things claim`) — someone is already working it. claimed
-//     is a signal (Thing.Claimed), not a frontier value, so ready.go excludes
-//     it directly rather than reading it off `frontier`.
+//   - by default, no live claim (`things claim`) — someone is already working
+//     it. IncludeClaimed retains claimed rows that pass every other check;
+//     blocked and reviewable claims still don't appear.
 //
 // There is no ancestor roll-up. A plan with three ready task children surfaces
 // the three children, not the plan: the plan has open committed work, so it is
@@ -219,11 +223,16 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		args = append(seedArgs, args...)
 	}
 
+	claimFilter := " AND NOT EXISTS (SELECT 1 FROM claims_live cl WHERE cl.thing_id = tf.id)"
+	if p.IncludeClaimed {
+		claimFilter = ""
+	}
+
 	q := `
 		WITH RECURSIVE` + blockersCTE + scopeCTE + blockedCTE + `,
 		  -- Individually pickable things: the per-thing frontier value (the
 		  -- things_frontier view, views/things_frontier.sql) reads 'ready', held open by no
-		  -- blocker, and held by no live claim. The view already encodes
+		  -- blocker, and (unless requested) held by no live claim. The view already encodes
 		  -- actionable-by-type + goals reviewed + not blocked-by-a-direct-edge +
 		  -- not gated by an ancestor's blocker (ancestor_blockers) or by an
 		  -- unapproved ancestor plan (unapproved_ancestors) — so a blocked or
@@ -231,7 +240,7 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		  -- + no open committed child, direct or behind only notes,
 		  -- + not reviewable, so this only
 		  -- adds ready.go's own membership layer: exclude anything blocked_things
-		  -- holds, and exclude anything with a live claim. blocked_things is the
+		  -- holds, and by default anything with a live claim. blocked_things is the
 		  -- transitive blocks walk in global mode and the closure-local check in
 		  -- targeted mode; it is a superset of the view's direct-blocker
 		  -- exclusion, so ANDing it in reproduces the pre-view predicate exactly,
@@ -239,13 +248,13 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		  -- only through a done node reads frontier 'ready' but is excluded here
 		  -- in global mode). The claim exclusion replaces the old claimed_flag
 		  -- CASE branch (migration 032): claimed no longer changes the frontier
-		  -- value itself, so ready.go filters it out directly here instead.
+		  -- value itself, so ready.go filters it out directly here by default.
 		  ready_things(id) AS (
 		    SELECT tf.id FROM things_frontier tf
 		    JOIN things_live t ON t.id = tf.id
 		    WHERE tf.frontier = 'ready'
 		      AND tf.id NOT IN (SELECT id FROM blocked_things)
-		      AND NOT EXISTS (SELECT 1 FROM claims_live cl WHERE cl.thing_id = tf.id)` + projectPred + `
+		      ` + claimFilter + projectPred + `
 		  ),
 		  -- ready_things IS the candidate set: every member is individually
 		  -- pickable (a live task or plan, goals approved, no open blocker, no open
@@ -270,8 +279,9 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 		    WHERE type = ` + sqlEnum(EdgeTypeChildOf) + ` GROUP BY source_id
 		  )
 		SELECT ` + thingColumnsT + `,
-		       COALESCE(u.n, 0)
+		       COALESCE(u.n, 0), cl.session, cl.claimed_at
 		FROM things_live t
+		LEFT JOIN claims_live cl ON cl.thing_id = t.id
 		LEFT JOIN unblocks_count u ON u.id = t.id
 		LEFT JOIN primary_parent pp ON pp.id = t.id
 		WHERE t.id IN (SELECT id FROM scoped_candidates)
@@ -283,13 +293,16 @@ func ListReady(conn *sqlite.Conn, p ListReadyParams) ([]ReadyCandidate, error) {
 
 	var candidates []ReadyCandidate
 	err := Query(conn, q, func(stmt *sqlite.Stmt) error {
-		candidates = append(candidates, ReadyCandidate{
-			Thing: scanThing(stmt),
-			// The unblocks COALESCE column is appended after the thing columns, so
-			// its index is the thing-column count — derived from thingColumns so it
-			// tracks any column added there rather than a literal that silently drifts.
-			Unblocks: int(stmt.ColumnInt64(len(ColumnKeys()))),
-		})
+		// The extra columns follow the thing columns; derive their offsets so
+		// adding a thing column doesn't silently move them.
+		extra := len(ColumnKeys())
+		candidate := ReadyCandidate{Thing: scanThing(stmt), Unblocks: int(stmt.ColumnInt64(extra))}
+		if p.IncludeClaimed && stmt.ColumnType(extra+2) != sqlite.TypeNull {
+			session := stmt.ColumnText(extra + 1)
+			candidate.Session = &session // even an empty session is meaningful claim data
+			candidate.ClaimedAt = FormatMS(stmt.ColumnInt64(extra + 2))
+		}
+		candidates = append(candidates, candidate)
 		return nil
 	}, args...)
 	if err != nil {

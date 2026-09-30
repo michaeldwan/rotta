@@ -59,12 +59,11 @@ func TestDetectInGitRepo(t *testing.T) {
 		"git_dir":    "/home/alice/work/.git",
 		"worktree":   "/home/alice/work",
 	}
-	for k, v := range want {
-		raw, ok := got[k]
-		if !assert.True(t, ok, "missing key %q", k) {
-			continue
-		}
-		assert.Equal(t, v, decodeString(t, raw), "%s = %s", k, raw)
+	var filedFrom map[string]string
+	require.NoError(t, json.Unmarshal(got["filed_from"], &filedFrom))
+	assert.Equal(t, want, filedFrom)
+	for k := range want {
+		assert.NotContains(t, got, k)
 	}
 	_, ok := got["agent"]
 	assert.False(t, ok, "agent should be absent when no AI env set; got %s", got["agent"])
@@ -81,11 +80,16 @@ func TestDetectNotInGitRepo(t *testing.T) {
 	}
 	got := Detect(s.build())
 
-	for _, k := range []string{"git_remote", "git_dir", "worktree"} {
-		_, ok := got[k]
-		assert.False(t, ok, "expected %q absent outside git repo, got %s", k, got[k])
-	}
-	assert.Equal(t, "/tmp", decodeString(t, got["cwd"]), "cwd")
+	assert.JSONEq(t, `{"cwd":"/tmp"}`, string(got["filed_from"]))
+	assert.NotContains(t, got, "cwd")
+}
+
+func TestDetectWithoutLocationOmitsFiledFrom(t *testing.T) {
+	got := Detect(Env{
+		Getwd:  func() (string, error) { return "", errors.New("no cwd") },
+		RunGit: func(...string) (string, error) { return "", errors.New("no git") },
+	})
+	assert.NotContains(t, got, "filed_from")
 }
 
 func TestActorPriorityThingsActor(t *testing.T) {

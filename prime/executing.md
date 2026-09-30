@@ -28,18 +28,21 @@ through the subagent tool's model parameter. Leave that parameter unset for the 
 
 Repeat these steps with all given ids:
 
-1. Run `things ready <id>...` and claim each result with `things claim <id>`. If a claim
-   belongs to another session, don't release it or start that work. If a claim fails because
-   the thing is already closed, skip it.
+1. Run `things ready <id>... --include-claimed`. Claim each unclaimed result with
+   `things claim <id>`; don't claim or start rows marked `claimed: true`. If a claim fails
+   because the thing is already closed, skip it; if another session claimed it, don't
+   start or release it. Use the session in `things prime`'s current
+   context to identify your claims. An empty session can't identify an owner: don't assume
+   a row with an empty session is yours or release it on that basis.
 
-2. Start every ready result at once. Give each task, and each plan with no `child_of` work,
-   its own git worktree on a new branch from the run's branch, and a fresh subagent with its
-   id and the worktree's absolute path. Tell it to follow {{.ImplementingCommand}} and to work
-   only in that worktree. It reads the thing and referenced files, builds the change, runs the
-   project's checks{{if .AfterTask}} and `after_task`{{end}}, and reports back without closing
-   anything. If only one thing is ready and no other subagent is running, build it in the
-   run's worktree; a lone task with nothing else open in the plan may run in your context. A plan whose children are already
-   terminal needs no implementation; continue to goal verification.
+2. Start every newly claimed result at once. Give each task, and each plan with no `child_of`
+   work, its own git worktree on a new branch from the run's branch, and a fresh subagent with
+   its id and the worktree's absolute path. Tell it to follow {{.ImplementingCommand}} and
+   to work only in that worktree. It reads the thing and referenced files, builds the change,
+   runs the project's checks{{if .AfterTask}} and `after_task`{{end}}, and reports back without
+   closing anything. If there's a lone task, nothing else is running, and you build it in
+   your own context rather than handing it to a subagent, use the run's worktree. A plan whose
+   children are already terminal needs no implementation; continue to goal verification.
 
 3. Read `git status` and the diff in the worktree the thing was built in. If it changed, commit
    that thing's work there with its id in the subject. If that is its own worktree, merge the
@@ -73,10 +76,16 @@ goes back to the human.
 
 ## Empty frontier
 
-Claimed work doesn't appear in `things ready`. When it returns nothing while subagents are
-still running, wait for the next report. When it returns nothing and none are running,
-inspect each target with `things show <id> --fields all` and plans with `things tree <id>
---fields all`.
+Use `things ready <id>... --include-claimed` again after each report and after context
+compaction. It returns only work eligible for `ready`, not blocked tasks or reviewable plans.
+If no unclaimed rows remain but rows claimed by your session remain, wait for those
+subagents' reports, even if compaction erased your list of subagents. A claim identifies the
+session, not whether a subagent is alive: if you can no longer receive its report, stop and
+report the claim for recovery; don't wait forever or release it. If the only rows left are
+claimed by other sessions, don't wait on or release them: stop and report their ids,
+`session`, and `claimed_at`. Treat an empty-session claim as belonging to an unknown owner.
+Only when `ready --include-claimed` returns no rows should you inspect each target with
+`things show <id> --fields all` and plans with `things tree <id> --fields all`.
 
 If all work inside the targets is terminal, continue to the end pass. If an earlier run left
 a non-target plan `reviewable`, close it as described above and re-run `ready`.

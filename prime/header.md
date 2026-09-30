@@ -13,7 +13,7 @@ things link <source> <target> --body '{"type":"child_of"}'
 things unlink <source> <target> --body '{"type":"child_of"}'
 things apply --body '<op-tagged JSON Lines>'
 things tree <id>... [--depth N]
-things ready [<target>...]
+things ready [<target>...] [--include-claimed]
 things claim <id>...
 things release <id>...
 things schema [<command>]
@@ -92,13 +92,15 @@ thing or goal to deal with:
 - `open_descendant` — reviewable work still has an open descendant; this is a
   review agenda, not a blocker.
 
-`things ready` lists ready work that isn't claimed. With target ids, it searches
-their descendants and unfinished blockers. Without ids, it searches the current
-project. `unblocks` counts what finishing a result would free.
+`things ready` lists ready work that isn't claimed. With `--include-claimed`,
+it also lists claimed work that otherwise qualifies as ready, with `claimed: true`,
+`session`, and `claimed_at`. Blocked and reviewable claims stay out. With target
+ids, it searches their descendants and unfinished blockers. Without ids, it
+searches the current project. `unblocks` counts what finishing a result would free.
 
 A claim marks work as in use without changing its frontier or authored data.
-Only one session can claim a thing. Claimed things don't appear in `things
-ready`. Release abandoned claims with `things release`; closing clears them.
+Only one session can claim a thing. Claimed things don't appear in plain
+`things ready`. Release abandoned claims with `things release`; closing clears them.
 
 ## Projects and scopes
 

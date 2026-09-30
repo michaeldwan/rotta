@@ -1,0 +1,39 @@
+# --include-claimed changes only ready's claim filter; the DB test checks
+# blocked/reviewable membership and claim metadata. This pins CLI flag wiring,
+# default projection, and explicit field selection.
+env THINGS_ACTOR=test-actor
+env THINGS_SESSION=sess1234
+env AI_AGENT=
+env CLAUDECODE=
+
+things-id PLAN new --body '{"title":"plan","type":"plan","goals":[{"outcome":"o","verification":"v"}]}'
+things-goal-id GOAL show $PLAN --fields goals
+things update $PLAN --body '{"goals":[{"id":"'$GOAL'","stamp":{"verdict":"approved"}}]}'
+things-id A new --body '{"title":"claimed plan","type":"plan","goals":[{"outcome":"a","verification":"v"}]}'
+things-id B new --body '{"title":"unclaimed plan","type":"plan","goals":[{"outcome":"b","verification":"v"}]}'
+things link $A $PLAN --body '{"type":"child_of"}'
+things link $B $PLAN --body '{"type":"child_of"}'
+things-goal-id GA show $A --fields goals
+things-goal-id GB show $B --fields goals
+things update $A --body '{"goals":[{"id":"'$GA'","stamp":{"verdict":"approved"}}]}'
+things update $B --body '{"goals":[{"id":"'$GB'","stamp":{"verdict":"approved"}}]}'
+things claim $A
+stdout '"session":"sess1234"'
+
+things ready $PLAN
+! stdout '"id":"'$A'"'
+stdout '"id":"'$B'"'
+! stdout '"session"'
+! stdout '"claimed_at"'
+
+things ready $PLAN --include-claimed
+stdout '"id":"'$A'".*"claimed":true.*"session":"sess1234".*"claimed_at":"[^"]+"'
+stdout '"id":"'$B'"'
+
+things ready $PLAN --include-claimed --fields id,claimed,session,claimed_at
+stdout '"id":"'$A'","claimed":true,"session":"sess1234","claimed_at":"[^"]+"'
+stdout '"id":"'$B'"'
+! stdout '"id":"'$B'".*"session"'
+
+things ready $PLAN --include-claimed --fields all
+stdout '"id":"'$A'".*"claimed":true.*"session":"sess1234".*"claimed_at":"[^"]+"'

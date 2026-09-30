@@ -18,13 +18,13 @@ import (
 
 func TestStampProvenanceScope_StampsResolvedProjectAndMergesProv(t *testing.T) {
 	params := &db.CreateParams{}
-	prov := map[string]json.RawMessage{"git_remote": json.RawMessage(`"git@example:repo"`)}
+	prov := map[string]json.RawMessage{"filed_from": json.RawMessage(`{"git_remote":"git@example:repo"}`)}
 
 	resolved := project.Resolution{Scopes: []project.Scope{{Kind: project.KindProject, Value: "repo"}}}
 	err := stampProvenanceScope(params, prov, resolved, nil)
 	require.NoError(t, err)
 
-	assert.JSONEq(t, `"git@example:repo"`, string(params.Properties["git_remote"]), "detected provenance is merged in")
+	assert.JSONEq(t, `{"git_remote":"git@example:repo"}`, string(params.Properties["filed_from"]), "detected location is merged in")
 	assert.Equal(t, []string{"project:repo"}, params.Scopes, "the resolved scope is stamped onto the Scopes column field as a typed kind:value id")
 }
 
@@ -43,15 +43,16 @@ func TestStampProvenanceScope_CallerSuppliedScopeWins(t *testing.T) {
 func TestStampProvenanceScope_CallerPropertyWinsOverDetected(t *testing.T) {
 	params := &db.CreateParams{
 		Scopes:     []string{"x"},
-		Properties: map[string]json.RawMessage{"git_remote": json.RawMessage(`"caller"`)},
+		Properties: map[string]json.RawMessage{"filed_from": json.RawMessage(`{"cwd":"caller"}`), "cwd": json.RawMessage(`"caller-owned"`)},
 	}
-	prov := map[string]json.RawMessage{"git_remote": json.RawMessage(`"detected"`)}
+	prov := map[string]json.RawMessage{"filed_from": json.RawMessage(`{"cwd":"detected"}`)}
 
 	resolved := project.Resolution{Scopes: []project.Scope{{Kind: project.KindProject, Value: "y"}}}
 	err := stampProvenanceScope(params, prov, resolved, nil)
 	require.NoError(t, err)
 
-	assert.JSONEq(t, `"caller"`, string(params.Properties["git_remote"]), "a caller-set property is not clobbered by detected provenance")
+	assert.JSONEq(t, `{"cwd":"caller"}`, string(params.Properties["filed_from"]), "a caller-set filed_from is not clobbered")
+	assert.JSONEq(t, `"caller-owned"`, string(params.Properties["cwd"]), "caller-owned top-level keys are left alone")
 	assert.Equal(t, []string{"x"}, params.Scopes, "a caller-supplied scope set is not clobbered by the resolved project")
 }
 

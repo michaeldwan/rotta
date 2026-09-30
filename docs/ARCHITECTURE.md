@@ -127,6 +127,10 @@ do now to get these done," so it pulls in a prerequisite blocker outside a
 target's child subtree — distinct from descendant-only scoping. Multiple targets
 union their closures; the closure decides membership, after which the same
 eligibility predicate and ordering select the frontier (`internal/db/ready.go`).
+Plain `ready` excludes claimed rows. `--include-claimed` keeps rows that would
+qualify without their claim, returning `claimed: true` with the claim's `session`
+and `claimed_at`. A blocked or reviewable claim doesn't qualify, and an empty
+session remains an empty string when the harness provides no session id.
 
 The project boundary is orthogonal and still filters the frontier, so a closure
 that reaches a prerequisite in another project drops it from the result. Whenever
@@ -388,10 +392,13 @@ thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by
 PRIMARY KEY (thing_id, key)
 ```
 
-Uniform key/value metadata: provenance (`git_remote`, `git_dir`, `worktree`,
-`cwd`, `created_by`) and arbitrary annotations. `value` is JSON (default `{}`),
-so a multi-valued key holds a JSON array under a single `(thing_id, key)` row —
-multiplicity lives in the value, not in the primary key. Classification
+Uniform key/value metadata: location captured when a thing was filed is one
+`filed_from` object (`cwd`, `worktree`, `git_dir`, `git_remote`); `agent` remains
+a top-level property. Identity (`created_by`, `created_session`) has its own
+columns on `things`. Caller-supplied properties are left as written, including
+location-named keys. `value` is JSON (default `{}`), so a multi-valued key holds
+a JSON array under a single `(thing_id, key)` row — multiplicity lives in the
+value, not in the primary key. Classification
 (labeling a thing for grouping and filtering) is not stored here — see
 `tags`.
 
@@ -502,8 +509,10 @@ whatever frontier value a thing already reads instead of overriding it (a
 `ready` or `reviewable` thing can carry `claimed` too). It's the runtime
 replacement for the retired `active` status: a row in the local `claims` table
 (`thing_id` → `session`, `claimed_at`, written by `things claim` and cleared by
-`things release`) sets `Thing.Claimed` and excludes the thing from `things
-ready` while live. A claim never touches the thing's own row, so claiming is not
+`things release`) sets `Thing.Claimed` and excludes the thing from plain
+`things ready` while live. `ready --include-claimed` returns it only when it
+passes the same frontier checks as unclaimed work. A claim never touches the
+thing's own row, so claiming is not
 an edit. (Full rules: WORKFLOW.md.)
 
 **A derived signal is not landed until a human surface renders it**, and that

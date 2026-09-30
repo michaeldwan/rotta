@@ -126,7 +126,7 @@
   },
   "properties": {
    "additionalProperties": true,
-   "description": "Free-form property bag. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here.",
+   "description": "Free-form property bag. Automatically captured location is under filed_from (cwd, worktree, git_dir, git_remote); agent stays top-level. Caller-supplied keys, including filed_from and location keys, are left as written. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here.",
    "properties": {
     "body": false,
     "created_at": false,
@@ -325,7 +325,7 @@
   },
   "properties": {
    "additionalProperties": true,
-   "description": "Free-form property bag. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here. On update, a null value deletes that key.",
+   "description": "Free-form property bag. Automatically captured location is under filed_from (cwd, worktree, git_dir, git_remote); agent stays top-level. Caller-supplied keys, including filed_from and location keys, are left as written. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here. On update, a null value deletes that key.",
    "properties": {
     "body": {
      "type": "null"
@@ -648,7 +648,7 @@
     },
     "properties": {
      "additionalProperties": true,
-     "description": "Free-form property bag. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here.",
+     "description": "Free-form property bag. Automatically captured location is under filed_from (cwd, worktree, git_dir, git_remote); agent stays top-level. Caller-supplied keys, including filed_from and location keys, are left as written. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here.",
      "properties": {
       "body": false,
       "created_at": false,
@@ -850,7 +850,7 @@
     },
     "properties": {
      "additionalProperties": true,
-     "description": "Free-form property bag. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here. On update, a null value deletes that key.",
+     "description": "Free-form property bag. Automatically captured location is under filed_from (cwd, worktree, git_dir, git_remote); agent stays top-level. Caller-supplied keys, including filed_from and location keys, are left as written. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here. On update, a null value deletes that key.",
      "properties": {
       "body": {
        "type": "null"

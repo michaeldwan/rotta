@@ -59,7 +59,7 @@ func TestWorkingViewDefaults(t *testing.T) {
 	}{
 		{"tree is the bare working view", treeSets, base},
 		{"list adds updated_identity", listSets, append(append([]string{}, base...), "updated_identity")},
-		{"ready adds unblocks", readySets, append(append([]string{}, base...), "unblocks")},
+		{"ready adds unblocks and claim details", readySets, append(append([]string{}, base...), "unblocks", "session", "claimed_at")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

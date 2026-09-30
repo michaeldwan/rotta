@@ -65,7 +65,7 @@ func ApplyUpdateConstraints(s *jsonschema.Schema) {
 	allowNullClears(s, "body", "subtype", "reparent_to")
 }
 
-const propertiesBagDescription = `Free-form property bag. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here.`
+const propertiesBagDescription = `Free-form property bag. Automatically captured location is under filed_from (cwd, worktree, git_dir, git_remote); agent stays top-level. Caller-supplied keys, including filed_from and location keys, are left as written. Keys that name a column (title, status, …) are reserved as top-level fields and rejected here.`
 
 // goalsCreateDescription documents the goals array on new/apply's new op:
 // fresh authoring, no merge fields.

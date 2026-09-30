@@ -12,12 +12,13 @@ exec git config user.name Test
 exec git remote add origin git@github.com:example/repo.git
 
 # Create a thing; auto-captured provenance appears. Actor lands in the
-# first-class created_by/updated_by columns; the git/cwd signals stay in the
-# property bag.
+# first-class created_by/updated_by columns; the location is nested under
+# filed_from rather than appearing as top-level properties.
 things new --fields all --body '{"title":"t1"}'
+stdout '"properties":{"filed_from":{"cwd":'
 stdout '"git_remote":"git@github.com:example/repo.git"'
 stdout '"worktree":'
-stdout '"cwd":'
+! stdout '"properties":{"cwd":'
 stdout '"created_by":"alice"'
 stdout '"updated_by":"alice"'
 ! stdout '"created_host":'
@@ -30,6 +31,15 @@ stdout '"created_identity":"alice"'
 # never invented.
 ! stdout '"created_session":'
 ! stdout '"updated_session":'
+
+# A caller's filed_from wins over detected location. A caller's top-level
+# location-named property remains their data, rather than being rewritten.
+things new --fields all --body '{"title":"manual","properties":{"filed_from":{"cwd":"/chosen"},"cwd":"/manual"}}'
+stdout '"properties":{"cwd":"/manual","filed_from":{"cwd":"/chosen"}}'
+
+# apply op=new uses the same provenance stamp as new.
+things apply --fields all --body '{"op":"new","title":"batch"}'
+stdout '"properties":{"filed_from":{"cwd":'
 
 # created_by is a column now, not a property: a payload may not set it via the
 # property bag. The per-line stream error lands on stdout as a JSON object.

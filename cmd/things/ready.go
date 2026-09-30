@@ -9,8 +9,9 @@ import (
 )
 
 type ReadyCmd struct {
-	Targets []string `arg:"" optional:"" name:"target" help:"Target root IDs or prefixes; ready returns the actionable frontier of their combined completion closure. With no targets, the global all-work frontier."`
-	Fields  string   `help:"Comma-separated dotted paths to project, or a named set: all (full shape) or slim (id,title,status). Default is the working view."`
+	Targets        []string `arg:"" optional:"" name:"target" help:"Target root IDs or prefixes; ready returns the actionable frontier of their combined completion closure. With no targets, the global all-work frontier."`
+	IncludeClaimed bool     `help:"Include claimed work that otherwise qualifies as ready, with its session and claimed_at."`
+	Fields         string   `help:"Comma-separated dotted paths to project, or a named set: all (full shape) or slim (id,title,status). Default is the working view."`
 	projectFlags
 }
 
@@ -40,7 +41,7 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
-	candidates, err := db.ListReady(conn, db.ListReadyParams{Targets: targets, Projects: projectScope})
+	candidates, err := db.ListReady(conn, db.ListReadyParams{Targets: targets, Projects: projectScope, IncludeClaimed: c.IncludeClaimed})
 	if err != nil {
 		return err
 	}
@@ -66,7 +67,7 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 	// the boundary dropped. Only meaningful with targets (no targets = the global
 	// frontier, nothing to reach across to) and an active boundary.
 	if len(targets) > 0 && len(projectScope) > 0 {
-		crossProject, err := db.ListReady(conn, db.ListReadyParams{Targets: targets})
+		crossProject, err := db.ListReady(conn, db.ListReadyParams{Targets: targets, IncludeClaimed: c.IncludeClaimed})
 		if err != nil {
 			return err
 		}

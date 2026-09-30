@@ -48,7 +48,7 @@ func topSet(names []string) map[string]bool {
 }
 
 var (
-	readyAllowed = thingAllowed.With("unblocks")
+	readyAllowed = thingAllowed.With("unblocks", "session", "claimed_at")
 	// tree's --fields narrows per-node fields only; children is structural and
 	// always rendered, so it's deliberately not a selectable field here.
 	treeAllowed = thingAllowed
@@ -73,7 +73,7 @@ var (
 	// and never bumps updated_by. Omitted when empty (legacy rows, human-only
 	// writes with no actor).
 	listDefaults  = fieldselect.Paths(slices.Concat(baseDefaults, []string{"updated_identity"})...)
-	readyDefaults = fieldselect.Paths(slices.Concat(baseDefaults, []string{"unblocks"})...)
+	readyDefaults = fieldselect.Paths(slices.Concat(baseDefaults, []string{"unblocks", "session", "claimed_at"})...)
 	treeDefaults  = fieldselect.Paths(baseDefaults...)
 
 	// thingSlim is the smallest useful confirmation shape for a thing row — the

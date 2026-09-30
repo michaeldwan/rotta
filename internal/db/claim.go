@@ -13,7 +13,7 @@ import (
 // meaningful only on the machine that made the claim. A live claim drives
 // Thing.Claimed (a signal alongside the derived frontier, not inside it — see
 // migration 032's things_frontier view) and excludes the thing from `things
-// ready` (ready.go).
+// ready` by default (ready.go).
 type Claim struct {
 	ThingID   string `json:"thing_id"`
 	Session   string `json:"session,omitempty"`

@@ -646,10 +646,14 @@ func treeCmd() Command {
 func readyCmd() Command {
 	out := thingOutput(
 		"https://things.dev/schema/ready/output.json",
-		"A ready-to-pick-up thing plus an unblocks count — projected to the selected --fields, the working view when --fields is omitted.",
-		map[string]any{"unblocks": map[string]any{"type": "integer"}},
+		"A thing on the actionable frontier plus an unblocks count. With --include-claimed, claimed rows also carry their session and claimed_at. Projected to the selected --fields, the working view when --fields is omitted.",
+		map[string]any{
+			"unblocks":   map[string]any{"type": "integer"},
+			"session":    strSchema(),
+			"claimed_at": strSchema(),
+		},
 	)
-	return Command{Name: "ready", Description: "List things eligible to be picked up right now.", Output: out}
+	return Command{Name: "ready", Description: "List actionable work, optionally including claimed rows with --include-claimed.", Output: out}
 }
 
 func withExtra(base, extra map[string]any) map[string]any {

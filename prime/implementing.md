@@ -5,8 +5,7 @@ You are given one claimed `things` id by an executor. Build it, run its checks{{
 
 ## Read
 
-Work only in the directory the executor names. A thing's `properties.cwd` and
-`properties.worktree` record where it was filed, not where to work.
+Work only in the directory the executor names.
 
 Run `things show <id> --fields all`. Read the body, inherited context, comments, linked things,
 and every file it names.

@@ -11,7 +11,7 @@ import (
 // table (db.SetClaim) — it never touches the thing's own updated_at/updated_by,
 // so claiming never looks like an edit. A claimed thing carries a `claimed`
 // signal alongside its own derived frontier (show/list render both) and drops
-// out of `things ready`. A claim is a coordination lease: admission rejects
+// out of plain `things ready`. A claim is a coordination lease: admission rejects
 // only when a live claim is held by a different session, or when the thing is
 // terminal (done/canceled) — a re-claim by the same session that already
 // holds it is idempotent.

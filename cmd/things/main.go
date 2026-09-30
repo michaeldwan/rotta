@@ -35,7 +35,7 @@ type CLI struct {
 	Apply   ApplyCmd   `cmd:"" help:"Run a batch of op-tagged operations in one transaction, with $ref handles."`
 	Tree    TreeCmd    `cmd:"" help:"Show the child_of hierarchy rooted at a thing."`
 	Ready   ReadyCmd   `cmd:"" help:"List things eligible to be picked up right now."`
-	Claim   ClaimCmd   `cmd:"" help:"Claim a thing as being worked right now (sets the claimed signal, out of ready)."`
+	Claim   ClaimCmd   `cmd:"" help:"Claim a thing as being worked right now (sets the claimed signal, out of plain ready)."`
 	Release ReleaseCmd `cmd:"" help:"Release a claimed thing (clears the claimed signal)."`
 	Schema  SchemaCmd  `cmd:"" help:"Print JSON Schema for command inputs and outputs."`
 	Web     WebCmd     `cmd:"" help:"Launch the browser dashboard (read-only JSON API + embedded SPA)."`
