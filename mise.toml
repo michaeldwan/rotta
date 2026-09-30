@@ -244,6 +244,13 @@ if [ "$branch" != "main" ]; then
   exit 1
 fi
 go build -tags release -o ~/bin/things ./cmd/things
+# A running server keeps the old binary until it restarts. Restart the
+# dev.things.serve LaunchAgent, when one is loaded, onto the new build.
+agent="gui/$(id -u)/dev.things.serve"
+if launchctl print "$agent" >/dev/null 2>&1; then
+  launchctl kickstart -k "$agent"
+  echo "restarted $agent"
+fi
 """
 
 [tasks."data:seed"]

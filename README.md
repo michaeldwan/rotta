@@ -218,7 +218,8 @@ $ mise run dogfood       # builds `things` into ~/bin, installs plugin integrati
 ```
 
 `mise run dogfood` builds `things` into `~/bin`, then runs `things setup all`
-to install the Claude Code and pi integrations globally.
+to install the Claude Code and pi integrations globally. If `things serve` runs
+as a `dev.things.serve` LaunchAgent, the build restarts it onto the new binary.
 Package dependencies install invisibly through `mise deps` when tasks run.
 Integrations whose CLI is missing are skipped so one absent harness doesn't block
 the others.
