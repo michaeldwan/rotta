@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { childConfigKey, delegationTools } from "./guard.ts";
 import { RpcProcess, assertSessionAvailable, type Invocation, type RecordValue } from "./rpc.ts";
 import type { AgentDefinition, Thinking } from "./agents.ts";
+import { WorkerActivity, notify, type ActivitySignal, type ActivityChange } from "./activity.ts";
 
 export interface WorkerOptions {
   task: string;
@@ -32,7 +33,14 @@ export async function preflight(rpc: RpcProcess, cwd: string, required: string[]
   let snapshot: RecordValue | undefined;
   do {
     signal?.throwIfAborted();
-    snapshot = await rpc.inspect(Math.max(1, deadline - Date.now()));
+    try {
+      snapshot = await rpc.inspect(Math.max(1, deadline - Date.now()));
+    } catch (error) {
+      // A final poll can time out at the capability deadline. Preserve the
+      // missing-tools diagnostic from the previous successful inspection.
+      if (snapshot && Date.now() >= deadline && error instanceof Error && error.message.startsWith("Pi RPC prompt timed out")) break;
+      throw error;
+    }
     if (realpathSync(snapshot.cwd) !== realpathSync(cwd)) throw new Error(`Pi worker cwd mismatch: ${snapshot.cwd}, expected ${cwd}`);
     const missing = required.filter((tool) => !snapshot!.callable.includes(tool));
     if (!missing.length) return snapshot;
@@ -77,6 +85,9 @@ export type WorkerResult = {
   stats?: RecordValue;
 }
 
+export type WorkerSummary = Pick<WorkerResult, "id" | "attempt" | "status" | "cwd" | "model" | "thinking" |
+  "pid" | "sessionFile" | "transcript" | "error" | "stopReason"> & { task: string; agent: string; stopping: boolean };
+
 export class Worker {
   readonly id: string;
   readonly directory: string;
@@ -91,6 +102,7 @@ export class Worker {
   private controller = new AbortController();
   private assistant?: RecordValue;
   private textLength = 0;
+  private observers = new Set<(event: ActivitySignal) => void>();
 
   private options: WorkerOptions;
   private confirmedSelection?: Pick<WorkerOptions, "model" | "thinking">;
@@ -109,7 +121,10 @@ export class Worker {
       preflight: join(this.directory, "preflight.json"), resultPath: join(this.directory, "result.json"),
       text: "", truncated: false, usage: emptyUsage() };
     if (!saved) writeFileSync(this.result.transcript, "", { mode: 0o600 });
-    if (!saved) this.save();
+    if (!saved) {
+      this.save();
+      this.recordAttempt();
+    }
     // Let the caller register the identity before startup or completion callbacks.
     this.done = saved ? Promise.resolve() : Promise.resolve().then(() => this.execute());
   }
@@ -117,6 +132,21 @@ export class Worker {
   get terminal() { return !["starting", "running"].includes(this.result.status); }
   snapshot(): WorkerResult { return structuredClone(this.result); }
   setChanged(changed: (worker: Worker) => void) { this.changed = changed; }
+  summary(): WorkerSummary {
+    const { id, attempt, status, cwd, model, thinking, pid, sessionFile, transcript, error, stopReason } = this.result;
+    return { id, attempt, status, cwd, model, thinking, pid, sessionFile, transcript, error, stopReason,
+      task: this.options.task, agent: this.options.agent.name, stopping: !this.terminal && this.stopped !== undefined };
+  }
+  onActivity(listener: (event: ActivitySignal) => void) {
+    this.observers.add(listener);
+    return () => { this.observers.delete(listener); };
+  }
+  observe(listener: (change: ActivityChange) => void) {
+    return new WorkerActivity(this.result.transcript, () => this.summary(), (listener) => this.onActivity(listener), listener);
+  }
+  private recordAttempt() {
+    this.record({ type: "worker_attempt", ...this.summary() });
+  }
 
   static recover(directory: string, invocation: Invocation) {
     const state = JSON.parse(readFileSync(join(directory, "state.json"), "utf8"));
@@ -166,6 +196,7 @@ export class Worker {
     this.stopping = undefined;
     this.controller = new AbortController();
     this.save();
+    this.recordAttempt();
     this.done = Promise.resolve().then(() => this.execute(session));
   }
 
@@ -177,6 +208,7 @@ export class Worker {
       writeFileSync(path + ".tmp", JSON.stringify(value, null, 2), { mode: 0o600 });
       renameSync(path + ".tmp", path);
     }
+    notify(this.observers, { kind: "summary" });
   }
 
   reconcile(notifiedAttempt: number, reportedUsage?: WorkerResult["usage"]) {
@@ -202,6 +234,7 @@ export class Worker {
   }
   private record(row: RecordValue) {
     appendFileSync(this.result.transcript, JSON.stringify(row) + "\n", { mode: 0o600 });
+    notify(this.observers, { kind: "record", row });
     if (row.type === "message_start" && row.message?.role === "assistant") {
       this.result.text = "";
       this.textLength = 0;
@@ -239,7 +272,8 @@ export class Worker {
 
   stop(reason = "Stopped by parent"): Promise<void> {
     if (this.terminal) return this.done;
-    return this.stopping ??= (async () => {
+    if (this.stopping) return this.stopping;
+    this.stopping = (async () => {
       this.stopped = reason;
       this.controller.abort();
       if (this.rpc) {
@@ -250,6 +284,8 @@ export class Worker {
       }
       await this.done;
     })();
+    notify(this.observers, { kind: "summary" });
+    return this.stopping;
   }
 
   private async execute(session?: string) {
@@ -321,7 +357,7 @@ export class Worker {
       options.signal?.removeEventListener("abort", abort);
       this.result.status = this.stopped ? (this.stopped.startsWith("Parent session ") ? "interrupted" : "stopped") : outcome;
       if (this.stopped) this.result.error = this.stopped;
-      appendFileSync(this.result.transcript, JSON.stringify({ type: "worker_result", result: this.result }) + "\n", { mode: 0o600 });
+      this.record({ type: "worker_result", result: this.result });
       this.save();
       this.changed(this);
     }

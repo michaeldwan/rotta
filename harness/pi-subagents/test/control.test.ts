@@ -53,8 +53,8 @@ export default function(pi) {
      text('partial provider output'); output.stopReason=prompt==='abort'?'aborted':'error';
      output.errorMessage=prompt==='retry'?'429 overloaded fixture':'fixture invalid API key';
      stream.push({type:'error',reason:output.stopReason,error:output}); stream.end(); return;
-    } else if(prompt==='slow' && !context.messages.some(m=>m.role==='toolResult')) {
-     tool('bash',{command:'echo $$ > owned-shell.pid; sleep 6'});
+    } else if((prompt==='slow' || prompt==='held') && !context.messages.some(m=>m.role==='toolResult')) {
+     tool('bash',{command:prompt==='held'?'set -euo pipefail; echo $$ > owned-shell.pid; while :; do sleep 1; done':'echo $$ > owned-shell.pid; sleep 6'});
     } else if(prompt==='steered' && !context.messages.some(m=>m.role==='toolResult' && m.toolName==='write')) {
      tool('write',{path:'steered.txt',content:'changed output\\n'});
     } else {
@@ -262,7 +262,8 @@ test("parent quit cleans up an active worker and its tool process", async () => 
 test("canceling a result wait keeps its worker alive; foreground cancellation stops only its worker", async () => {
   const p = await parent();
   try {
-    const background = (await p.launch("slow")).details;
+    // Keep work active until stop, regardless of subprocess startup speed.
+    const background = (await p.launch("held")).details;
     await toolStarted(join(p.cwd, "owned-shell.pid"));
     const start = p.rows.length;
     const waiting = p.call("get_subagent_result", { id: background.id, wait: true, timeoutMs: 60_000 });
@@ -278,7 +279,7 @@ test("canceling a result wait keeps its worker alive; foreground cancellation st
 
     // The foreground worker shares the parent's operation signal, not the
     // background worker's signal or lifetime.
-    const foreground = p.call("subagent", { task: "slow", cwd: p.cwd, approveProject: true });
+    const foreground = p.call("subagent", { task: "held", cwd: p.cwd, approveProject: true });
     const deadline = Date.now() + 10_000;
     let shellPid = Number(readFileSync(join(p.cwd, "owned-shell.pid"), "utf8"));
     while (shellPid === Number(readFileSync(join(p.cwd, "owned-shell.pid"), "utf8"))) {
@@ -374,7 +375,9 @@ test("stop/resume uses the same persisted conversation and preserves restriction
     assert(!preflight.callable.includes("write"));
     await p.reload();
     assert.equal((await p.call("get_subagent_result", { id: started.id })).usage, undefined);
-    await p.launch("must not run", { resume: started.id, tools: ["read"], requiredTools: [], startupTimeoutMs: 500 });
+    // Allow real CLI startup under the concurrent project check, then prove
+    // the retained bash requirement refuses the narrowed allowlist.
+    await p.launch("must not run", { resume: started.id, tools: ["read"], requiredTools: [], startupTimeoutMs: 5000 });
     const failed = await p.until(started.id, (result) => result.status === "failed");
     assert.match(failed.details.error, /required tools unavailable.*bash/);
     assert(!readFileSync(failed.details.transcript, "utf8").includes('"content":"must not run"'));
@@ -446,7 +449,7 @@ test("failed resume model override doesn't replace the last confirmed defaults a
   try {
     const started = (await p.launch("memory")).details;
     const first = await p.until(started.id, (result) => result.status === "completed");
-    await p.launch("memory", { resume: started.id, model: "missing-provider/not-a-model", thinking: "low", startupTimeoutMs: 1000 });
+    await p.launch("memory", { resume: started.id, model: "missing-provider/not-a-model", thinking: "low", startupTimeoutMs: 5000 });
     const failed = await p.until(started.id, (result) => result.status === "failed");
     assert.match(failed.details.error, /startup failed/);
     await p.rpc.close();
@@ -464,7 +467,7 @@ test("a second live parent can't control or resume the same persisted workers", 
   const p = await parent();
   let second: Awaited<ReturnType<typeof parent>> | undefined;
   try {
-    const started = (await p.launch("slow")).details;
+    const started = (await p.launch("held")).details;
     await toolStarted(join(p.cwd, "owned-shell.pid"));
     const running = (await p.call("get_subagent_result", { id: started.id })).details;
     second = await parent({ cwd: p.cwd, session: p.session });

@@ -7,6 +7,7 @@ import { childConfigKey } from "./guard.ts";
 import { piInvocation } from "./rpc.ts";
 import { Worker, type WorkerResult } from "./worker.ts";
 import { Registry } from "./registry.ts";
+import { registerSubagentsUI } from "./overlay.ts";
 
 const resultSchema = Type.Object({
   id: Type.String(), attempt: Type.Number(), status: Type.Union(["starting", "running", "completed", "failed", "stopped", "interrupted"].map((status) => Type.Literal(status))),
@@ -45,6 +46,7 @@ export default function subagents(pi: ExtensionAPI) {
   const usageEntry = "pi-rpc-subagent-usage";
   let registry: Registry | undefined;
   let quitting = false;
+  registerSubagentsUI(pi, () => registry);
   pi.on("session_start", (event, ctx) => {
     quitting = false;
     const opened = Registry.open(getAgentDir(), ctx.sessionManager.getSessionId(), piInvocation(), ctx.sessionManager.getSessionFile());

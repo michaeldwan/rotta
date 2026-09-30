@@ -110,6 +110,20 @@ test("missing required tools refuse work and leave diagnostics", async () => {
   assert.throws(() => readFileSync(join(f.cwd, "prompt-sent")), /ENOENT/);
 });
 
+test("a final capability poll timeout retains the missing-tools refusal", async () => {
+  const f = fake(`
+if(c.type==='prompt' && c.message==='/pi-rpc-worker-inspect') {
+ const reply=()=>{emit({type:'extension_ui_request',method:'notify',message:'pi-rpc-worker:'+JSON.stringify({cwd:process.cwd(),callable:[]})});response(c,{disposition:'handled'});};
+ if(process.inspected) setTimeout(reply,1000); else {process.inspected=true;reply();}
+} else { ${workerProtocol} }
+`);
+  const rpc = new RpcProcess(f.invocation, f.cwd, [], f.env);
+  try {
+    await assert.rejects(preflight(rpc, f.cwd, ["mcp__missing__show"], 500),
+      /required tools unavailable.*mcp__missing__show[\s\S]*No task prompt was sent/);
+  } finally { await rpc.close(); }
+});
+
 test("worker returns settlement evidence and usage, not process exit success", async () => {
   const f = fake(workerProtocol);
   const result = await runWorker({ ...f, task: "work", agent: { name: "test", prompt: "" },
