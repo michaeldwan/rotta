@@ -4,7 +4,7 @@
 
 How to work in the `things` codebase — the build, the dev conventions, and how the
 system is designed now. How to *use* `things` (the model, the commands, the cycle)
-is not here: `things prime` loads it live into every session, including this one.
+is not here: the `things` MCP server's instructions and its `prime` tool load it live into every session, including this one.
 For the product itself, see `README.md` for the problem and the thesis,
 `docs/WORKFLOW.md` for the model and the cycle, and `docs/ARCHITECTURE.md` for the
 full design.
@@ -17,18 +17,18 @@ full design.
 
 ## Running
 
-Two commands, two purposes:
+Two surfaces, two purposes:
 
-- **`things`** — the installed release binary (`~/bin/things`, built by `mise run binstall`). Use it for all real work: this project's actual backlog, in `$THINGS_DIR` (default `~/.config/things`). Agents here reach it through the `things` plugin (the SessionStart prime and the `things:` skills) and the CLI.
+- **The `things` MCP tools** — this project's actual backlog, in the live store (`$THINGS_DIR`, default `~/.config/things`). The checked-in `.mcp.json` names the server `things` at `http://127.0.0.1:7717/md/things/mcp`, served by `things serve` from the installed release binary (`~/bin/things`, built by `mise run binstall`) with `md/things` mapped in the live store's `config.json`. The server's instructions carry the operating reference and the project; the `prime` tool loads a procedure topic; `/mcp__things__execute`, `/mcp__things__planning` and `/mcp__things__triage` start a procedure. Claude Code agents in this repo use MCP only: the checked-in `.claude/settings.json` disables the `things` plugin (no SessionStart prime, no `things:` skills) and denies Bash calls to the installed `things` CLI. The deny rule matches the command name, not `~/bin/things` by path; don't reach around it. If the `things` tools are missing, the server isn't running: say so rather than falling back to the CLI. pi sessions here keep the pi extension and the CLI, since pi's subagents don't get MCP tools.
 - **`things-dev`** (`bin/things-dev`) — worktree source (`go run`) against an isolated `storage/things-dev/` store, seeded from live on first use and reset with `mise run data:reset`. Use it for all branch testing: manual experiments, scratch records, repro steps, exercising a migration, and `bin/things-dev serve` for the MCP server.
 
 From-source builds (`bin/things-dev`, a bare `go run`, or a local `go build` output) refuse to resolve a store unless `THINGS_ISOLATED_DIR` is set — they ignore `THINGS_DIR`/`THINGS_DB`/`--db`/the default entirely, so they can't silently touch the live store. `things-dev` sets `THINGS_ISOLATED_DIR` for you; there's no manual convention to remember. Only the release binary (built with `-tags release`) resolves the live store via `THINGS_DIR`/`THINGS_DB`/`--db`/default.
 
-Test records that do land in the live store are not free to undo: `things delete <id>` soft-deletes the row via `deleted_at`, and there is no undelete. Cleaning up a mistaken write is destructive and irreversible. Don't create the mess: use `things-dev`.
+Test records that do land in the live store are not free to undo: `delete` soft-deletes the row via `deleted_at`, and there is no undelete. Cleaning up a mistaken write is destructive and irreversible. Don't create the mess: use `things-dev`.
 
 **`things serve`** runs the same server as `things web` in the foreground without opening a browser, so a process supervisor can keep it running. It keeps `web`'s port (7717, `THINGS_WEB_PORT`; `bin/things-dev` sets 7718), lockfile and handoff: a second `serve` or `web` on the same database doesn't start another server and exits non-zero. Unlike `web`, it never falls back to an ephemeral port: with the port held by anything else it exits non-zero naming the port and `THINGS_WEB_PORT`, since its MCP clients have the port in their config. SIGINT or SIGTERM stops it cleanly. Besides the dashboard it serves `/{owner}/{project}/mcp`, resolved from `owner` and `projects` in `config.json` (docs/ARCHITECTURE.md, Config and MCP server). Exercise a branch with `bin/things-dev serve`, never against the live store: its MCP URL is `http://127.0.0.1:7718/<owner>/<project>/mcp`, with the project mapped in `storage/things-dev/config.json`.
 
-**The MCP server is proven on the dev store; this repo's agents don't use it yet.** There is no checked-in `.mcp.json`. The checked-in `.mcp.dev.json` names the server `things` at `http://127.0.0.1:7718/md/things/mcp`, the `bin/things-dev serve` URL with `md/things` mapped in `storage/things-dev/config.json`. Claude Code doesn't load it on its own: a test session passes `--strict-mcp-config --mcp-config .mcp.dev.json`, so it sees only the dev server, and gets no shell tools unless the test needs them, since the installed `things` CLI writes the live store. Switching this repo to MCP only (a checked-in `.mcp.json`, the plugin off, the installed CLI denied) is the cutover plan, `hvw6ta51ryyqqen0`.
+The checked-in `.mcp.dev.json` names the server `things` at `http://127.0.0.1:7718/md/things/mcp`, the `bin/things-dev serve` URL with `md/things` mapped in `storage/things-dev/config.json`. Claude Code doesn't load it on its own: a test session passes `--strict-mcp-config --mcp-config .mcp.dev.json`, so it sees only the dev server, and gets no shell tools unless the test needs them, since the installed `things` CLI writes the live store. The `--strict-mcp-config` keeps the checked-in `.mcp.json`, which points at the live server, out of the test session.
 
 **Editing `web/src`? Use `mise run web-dev`, not a rebuild.** It runs both halves of a dashboard session as one foreground command: a vite dev server for `web/src` in front of a `things web` API server on the dev store, so an edit reaches the open browser with no `mise run web-build`, no Go rebuild, no restart. `mise run web-build` plus `bin/things-dev web` is only for checking the embedded build that ships.
 
@@ -42,7 +42,7 @@ It reads `/api/meta`'s `store` block, which main serves.
 
 Do not judge a frontend change from a server you restarted by hand. `things web` binds one server per database, so a second launch hands off to the running one: it opens a tab, says so, and exits non-zero. It used to exit 0, which cost two sessions a debugging round each — the restart no-opped, the old binary kept serving the previous build, and what got measured was code that had already been fixed (recorded on `bssyjqpdxe8jh3rb`). `pkill -f things-dev` cannot help either: `bin/things-dev` execs `go run`, so the process holding the port is the binary it compiled, whose command line is that binary's path and never contains `things-dev`. `mise run web-dev` stops it by the pid in the dev store's lockfile instead.
 
-The two stores split by job when you work this repo's own backlog. An implementer reads its unit spec from the live store (`things show <id>`) — the backlog lives there, and that is the only place the spec is current. `things-dev` is for building and exercising the code you change, nothing else. Verification follows the same split: a goal's verification runs against the dev store, never live — exercise the branch's behavior with `things-dev`. Two verifiers once checked different stores and had to redo the verification to reconcile their verdicts; the rule is spec from live, behavior verified against the dev store.
+The two stores split by job when you work this repo's own backlog. An implementer reads its unit spec from the live store (the MCP `show` tool) — the backlog lives there, and that is the only place the spec is current. `things-dev` is for building and exercising the code you change, nothing else. Verification follows the same split: a goal's verification runs against the dev store, never live — exercise the branch's behavior with `things-dev`. Two verifiers once checked different stores and had to redo the verification to reconcile their verdicts; the rule is spec from live, behavior verified against the dev store.
 
 ## Code style
 

@@ -1,5 +1,12 @@
 {
   "enabledPlugins": {
-    "mcp-server-dev@claude-plugins-official": true
+    "mcp-server-dev@claude-plugins-official": true,
+    "things@things": false
+  },
+  "permissions": {
+    "deny": [
+      "Bash(things)",
+      "Bash(things *)"
+    ]
   }
 }

@@ -847,12 +847,13 @@ ends its session and carries no `Content-Type`; it still gets the cross-origin
 check. A request with no `Origin` or `Sec-Fetch-Site` (an MCP client, curl)
 isn't from a browser page and passes.
 
-This repo's own agents keep the `things` plugin and the installed CLI for the
-backlog while the MCP server is exercised on the dev store: `bin/things-dev
-serve` serves it at `http://127.0.0.1:7718/md/things/mcp`, and the checked-in
+This repo's own Claude Code agents use MCP only. The checked-in `.mcp.json`
+names the live server, `http://127.0.0.1:7717/md/things/mcp`, and the checked-in
+`.claude/settings.json` disables the `things` plugin and denies Bash calls to the
+installed CLI. A branch is exercised on the dev store: `bin/things-dev serve`
+serves it at `http://127.0.0.1:7718/md/things/mcp`, and the checked-in
 `.mcp.dev.json` names that URL for a test session to pass with
-`--strict-mcp-config --mcp-config .mcp.dev.json` (AGENTS.md, Running). There is
-no checked-in `.mcp.json`. Switching this repo to MCP only is the cutover plan.
+`--strict-mcp-config --mcp-config .mcp.dev.json` (AGENTS.md, Running).
 
 ---
 

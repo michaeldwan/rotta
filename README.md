@@ -314,8 +314,9 @@ one tool per agent command, a `prime` tool for procedure topics, and `execute`,
 `planning` and `triage` as prompts (in Claude Code, `/mcp__things__execute
 <ids>`, several ids separated by commas; pi starts them as skills, below). Writes are recorded under the
 client's name and version, and a claim is held by the token `claim` returns.
-Repos without an MCP config, this one included for now, keep the plugin and
-CLI.
+Repos without an MCP config keep the plugin and CLI. This one runs its Claude
+Code agents on MCP only: its `.claude/settings.json` also turns the plugin off
+and denies the installed CLI.
 
 ### Moving a pi project to MCP
 
