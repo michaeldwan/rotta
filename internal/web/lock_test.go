@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -143,17 +144,34 @@ func TestBindLoopbackFallsBackWhenPortHeld(t *testing.T) {
 	defer held.Close()
 	heldPort := held.Addr().(*net.TCPAddr).Port
 
-	ln, fellBack, err := bindLoopback(heldPort)
+	ln, fellBack, err := bindLoopback(heldPort, true)
 	require.NoError(t, err)
 	defer ln.Close()
 	assert.True(t, fellBack, "a held desired port forces a fallback")
 	assert.NotEqual(t, heldPort, ln.Addr().(*net.TCPAddr).Port, "the fallback binds a different port")
 }
 
+// TestBindLoopbackRefusesHeldPortWithoutFallback covers `things serve`: with
+// fallback off, a held desired port is an error naming the port and the
+// variable that moves it, not a server on some other port.
+func TestBindLoopbackRefusesHeldPortWithoutFallback(t *testing.T) {
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer held.Close()
+	heldPort := held.Addr().(*net.TCPAddr).Port
+
+	ln, fellBack, err := bindLoopback(heldPort, false)
+	require.Error(t, err)
+	assert.Nil(t, ln)
+	assert.False(t, fellBack)
+	assert.Contains(t, err.Error(), fmt.Sprintf("port %d is held", heldPort))
+	assert.Contains(t, err.Error(), portEnvVar)
+}
+
 func TestBindLoopbackUsesDesiredPortWhenFree(t *testing.T) {
 	freePort := closedPort(t)
 
-	ln, fellBack, err := bindLoopback(freePort)
+	ln, fellBack, err := bindLoopback(freePort, false)
 	require.NoError(t, err)
 	defer ln.Close()
 	assert.False(t, fellBack, "a free desired port is used as-is")
@@ -289,7 +307,7 @@ func TestLaunchHandsOffToLiveServer(t *testing.T) {
 	// under `go test`, so no browser opens.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	require.ErrorIs(t, Launch(ctx, database, dbPath), ErrAlreadyRunning)
+	require.ErrorIs(t, Launch(ctx, database, dbPath, Options{}), ErrAlreadyRunning)
 
 	after, ok := readLock(lp)
 	require.True(t, ok, "the lockfile survives the handoff")

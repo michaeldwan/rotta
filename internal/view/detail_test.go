@@ -2,6 +2,7 @@ package view
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -83,4 +84,25 @@ func TestDetailComposesSiblings(t *testing.T) {
 	require.Len(t, v.Siblings, 1, "the other child of the plan, not the leaf itself")
 	assert.Equal(t, sib.ID, v.Siblings[0].ID)
 	assert.Equal(t, "sibling", v.Siblings[0].Title)
+}
+
+// A claim held by a token never reaches the composed detail — the shape `things
+// show` and the web API's /api/things/{id} both serve — which carries only the
+// claimed signal.
+func TestDetailOmitsClaimToken(t *testing.T) {
+	conn := testConn(t)
+	thing, err := db.CreateThing(conn, db.CreateParams{Title: "claimed over MCP"})
+	require.NoError(t, err)
+	claim, err := db.SetClaimByToken(conn, thing.ID, "", "claude-code/2.1.284")
+	require.NoError(t, err)
+
+	hydrated, err := db.GetThing(conn, thing.ID)
+	require.NoError(t, err)
+	v, err := Compose(conn, &hydrated)
+	require.NoError(t, err)
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+
+	assert.True(t, v.Claimed, "the detail carries the claimed signal")
+	assert.NotContains(t, string(raw), claim.Token, "the detail never reveals the token")
 }

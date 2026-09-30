@@ -12,6 +12,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
+
+	"github.com/michaeldwan/things/internal/project"
 )
 
 // FileName is the config file's basename within the store directory.
@@ -22,6 +26,13 @@ type Config struct {
 	Models  Models                   `json:"models,omitzero"`
 	Hooks   Hooks                    `json:"hooks,omitzero"`
 	Harness map[string]HarnessConfig `json:"harness,omitempty"`
+
+	// Owner is the first segment of the server's /{owner}/{project}/ paths.
+	// Unset means $USER (see ResolveOwner).
+	Owner string `json:"owner,omitempty"`
+	// Projects maps a project name, the second path segment, to the typed scope
+	// ids (kind:value, as stored on things) the project covers.
+	Projects map[string][]string `json:"projects,omitempty"`
 }
 
 // Models maps execution tiers to model IDs. A nil field is unset; a non-nil
@@ -112,5 +123,81 @@ func parse(data []byte) (*Config, error) {
 		}
 		return nil, fmt.Errorf("config: parse: %w", err)
 	}
+	if err := c.validateProjects(); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
 	return &c, nil
+}
+
+// reservedOwners are owner names the server cannot route to: /api/... is the
+// dashboard's JSON API, and _ is held for server-wide routes.
+var reservedOwners = []string{"api", "_"}
+
+// ResolveOwner returns the configured owner, or user (the caller passes $USER)
+// when none is configured. It fails when the result can't be a path segment,
+// so a server never starts with an owner no request can name.
+func (c Config) ResolveOwner(user string) (string, error) {
+	if c.Owner != "" {
+		return c.Owner, nil // validated at parse
+	}
+	if err := validateOwner(user); err != nil {
+		return "", fmt.Errorf("config: owner is unset and $USER (%q) %w; set \"owner\" in config.json", user, err)
+	}
+	return user, nil
+}
+
+func (c Config) validateProjects() error {
+	if c.Owner != "" {
+		if err := validateOwner(c.Owner); err != nil {
+			return fmt.Errorf("owner %q %w", c.Owner, err)
+		}
+	}
+	names := make([]string, 0, len(c.Projects))
+	for name := range c.Projects {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if err := validateSegment(name); err != nil {
+			return fmt.Errorf("projects: name %q %w", name, err)
+		}
+		scopes := c.Projects[name]
+		if len(scopes) == 0 {
+			return fmt.Errorf("projects.%s: needs at least one scope id", name)
+		}
+		for _, id := range scopes {
+			if s, ok := project.ParseID(id); !ok || s.Value == "" {
+				return fmt.Errorf("projects.%s: %q is not a scope id (want kind:value, e.g. git:github.com/owner/repo or project:name)", name, id)
+			}
+		}
+	}
+	return nil
+}
+
+func validateOwner(owner string) error {
+	if err := validateSegment(owner); err != nil {
+		return err
+	}
+	if slices.Contains(reservedOwners, owner) {
+		return fmt.Errorf("is reserved (reserved owners: %s)", strings.Join(reservedOwners, ", "))
+	}
+	return nil
+}
+
+// validateSegment reports whether name can stand as one URL path segment
+// verbatim: letters, digits, '.', '_' and '-', and not "." or "..".
+func validateSegment(name string) error {
+	switch name {
+	case "":
+		return errors.New("is empty")
+	case ".", "..":
+		return errors.New("is not a usable path segment")
+	}
+	for _, r := range name {
+		ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-'
+		if !ok {
+			return fmt.Errorf("contains %q (use letters, digits, '.', '_' and '-')", r)
+		}
+	}
+	return nil
 }

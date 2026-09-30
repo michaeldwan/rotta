@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"zombiezen.com/go/sqlite"
-
-	"github.com/michaeldwan/things/internal/provenance"
 )
 
 // Edge is a typed relationship between two things.
@@ -97,7 +95,7 @@ func CreateEdge(conn *sqlite.Conn, sourceID, targetID string, p CreateEdgeParams
 	}
 
 	nowMs := time.Now().UnixMilli()
-	actor := provenance.CurrentActor()
+	actor := actorFor(conn)
 	edge := Edge{
 		SourceID:  sourceID,
 		TargetID:  targetID,
@@ -277,7 +275,7 @@ func GetChildren(conn *sqlite.Conn, parentID string) ([]Thing, error) {
 // is already tombstoned.
 func DeleteEdge(conn *sqlite.Conn, sourceID, targetID string, p DeleteEdgeParams) (Edge, error) {
 	nowMs := time.Now().UnixMilli()
-	actor := provenance.CurrentActor()
+	actor := actorFor(conn)
 	var edge Edge
 	var found bool
 	err := WithTx(conn, func() error {

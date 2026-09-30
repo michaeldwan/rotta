@@ -63,7 +63,19 @@ func TestEnsureAssetsMaterializesEmbeddedTree(t *testing.T) {
 	assert.Contains(t, string(body), "things prime executing --harness pi",
 		"the pi pointer must carry --harness pi")
 
-	// Only package.json + index.ts + skills/ are embedded under harness/pi —
+	// Beside it, the MCP-backed skills (real files from dist/skills/pi-mcp) the
+	// extension registers instead for a project on the things MCP server.
+	piMCPSkill := filepath.Join(dest, "harness", "pi", "skills-mcp", "things-execute", "SKILL.md")
+	info, err = os.Lstat(piMCPSkill)
+	require.NoError(t, err, "pi package must ship skills-mcp/things-execute/")
+	assert.Equal(t, os.FileMode(0), info.Mode()&os.ModeSymlink,
+		"staged pi MCP skill must be a real file, not a symlink")
+	body, err = os.ReadFile(piMCPSkill)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "`mcp__things__prime`",
+		"the pi MCP pointer must load its topic from the MCP prime tool")
+
+	// Only package.json + index.ts + skills/ + skills-mcp/ are embedded under harness/pi —
 	// tsconfig.json and package-lock.json are intentionally excluded because
 	// neither is needed at load.
 	for _, extra := range []string{
@@ -98,7 +110,7 @@ func TestEnsureAssetsPrunesStaleClaudeSkill(t *testing.T) {
 
 // TestSetupPiMaterializesExtension drives setupPi into an isolated HOME and
 // confirms it materializes the embedded pi tree into
-// ~/.pi/agent/extensions/things/{index.ts,package.json,skills/} and leaves
+// ~/.pi/agent/extensions/things/{index.ts,package.json,skills/,skills-mcp/} and leaves
 // ~/.pi/agent/settings.json untouched (no `pi install`, no packages[] entry).
 // Skipped when pi isn't on PATH, since setupPi requires the binary on the path.
 func TestSetupPiMaterializesExtension(t *testing.T) {
@@ -112,19 +124,21 @@ func TestSetupPiMaterializesExtension(t *testing.T) {
 	require.NoError(t, setupPi(true))
 
 	extDir := filepath.Join(home, ".pi", "agent", "extensions", "things")
-	for _, rel := range []string{"index.ts", "package.json", "skills"} {
+	for _, rel := range []string{"index.ts", "package.json", "skills", "skills-mcp"} {
 		_, err := os.Stat(filepath.Join(extDir, rel))
 		assert.NoError(t, err, "%s should be materialized in the extension dir", rel)
 	}
 
-	// The bundled discovery skills ride along as real subdirs.
-	entries, err := os.ReadDir(filepath.Join(extDir, "skills"))
-	require.NoError(t, err)
-	assert.NotEmpty(t, entries, "the extension must ship at least one skill")
+	// Both skill trees ride along as real subdirs.
+	for _, tree := range []string{"skills", "skills-mcp"} {
+		entries, err := os.ReadDir(filepath.Join(extDir, tree))
+		require.NoError(t, err)
+		assert.NotEmpty(t, entries, "the extension must ship at least one skill in %s", tree)
+	}
 
 	// Auto-discovery means no settings.json mutation — setupPi must not create or
 	// write the global settings file.
-	_, err = os.Stat(filepath.Join(home, ".pi", "agent", "settings.json"))
+	_, err := os.Stat(filepath.Join(home, ".pi", "agent", "settings.json"))
 	assert.True(t, os.IsNotExist(err), "setupPi must leave settings.json untouched")
 }
 

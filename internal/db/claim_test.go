@@ -2,13 +2,16 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"zombiezen.com/go/sqlite"
 )
 
 func TestSetClaimReturnsAndGetFinds(t *testing.T) {
@@ -171,15 +174,15 @@ func TestSetClaimRejectsHeldByAnotherSession(t *testing.T) {
 	thing := mkReady(t, conn, "contested")
 
 	require.NoError(t, Exec(conn,
-		"INSERT INTO claims (thing_id, session, claimed_at) VALUES (?, ?, ?)",
-		thing.ID, "other-session", time.Now().UnixMilli()))
+		"INSERT INTO claims (thing_id, holder, session, claimed_at) VALUES (?, ?, ?, ?)",
+		thing.ID, "other-session", "other-session", time.Now().UnixMilli()))
 
 	_, err := SetClaim(conn, thing.ID)
 	require.Error(t, err)
 	var held *ClaimHeldError
 	require.ErrorAs(t, err, &held, "held-by-another rejects with ClaimHeldError")
 	assert.Equal(t, thing.ID, held.ThingID)
-	assert.Equal(t, "other-session", held.Holder)
+	assert.Equal(t, "other-session", held.Session)
 
 	// The rejected admission left the other session's claim untouched.
 	got, ok, err := GetClaim(conn, thing.ID)
@@ -215,7 +218,7 @@ func TestSetClaimConcurrentDistinctSessionsOneWinner(t *testing.T) {
 
 		require.NotNilf(t, held, "attempt %d: the loser must be rejected, not admitted alongside the winner", attempt)
 		assert.Equal(t, thing.ID, held.ThingID)
-		assert.Equalf(t, winner, held.Holder, "attempt %d: the rejection names the session that won", attempt)
+		assert.Equalf(t, winner, held.Session, "attempt %d: the rejection names the session that won", attempt)
 
 		// The store agrees with what the winner was told.
 		stored, ok, err := GetClaim(conn, thing.ID)
@@ -410,4 +413,269 @@ func TestDeleteClearsClaim(t *testing.T) {
 	_, ok, err := GetClaim(conn, thing.ID)
 	require.NoError(t, err)
 	assert.False(t, ok, "a deleted thing leaves no claim behind")
+}
+
+// storedHolder reads thingID's claim holder straight from the table: no read
+// API returns it, by design.
+func storedHolder(t *testing.T, conn *sqlite.Conn, thingID string) string {
+	t.Helper()
+	var holder string
+	require.NoError(t, QueryRow(conn, "SELECT holder FROM claims WHERE thing_id = ?",
+		func(stmt *sqlite.Stmt) error { holder = stmt.ColumnText(0); return nil },
+		thingID))
+	return holder
+}
+
+// The CLI's claim is held by its session and records the claiming actor.
+func TestSetClaimHeldBySessionRecordsActor(t *testing.T) {
+	t.Setenv("THINGS_SESSION", "sess-cli")
+	t.Setenv("THINGS_ACTOR", "cli-actor")
+	_, conn := connForTest(t)
+	thing := mkReady(t, conn, "cli claim")
+
+	claim, err := SetClaim(conn, thing.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "sess-cli", claim.Session)
+	assert.Equal(t, "cli-actor", claim.ClaimedBy)
+	assert.Empty(t, claim.Token, "a session claim has no token")
+	assert.Equal(t, "sess-cli", storedHolder(t, conn, thing.ID), "the session is the holder")
+}
+
+// Claiming with no token mints one: it is returned to the caller, becomes the
+// holder, and the claim records the claiming agent but no session.
+func TestSetClaimByTokenMintsToken(t *testing.T) {
+	_, conn := connForTest(t)
+	thing := mkReady(t, conn, "mcp claim")
+
+	claim, err := SetClaimByToken(conn, thing.ID, "", "claude-code/2.1.284")
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(claim.Token, "claim_"), "a minted token: %q", claim.Token)
+	assert.NoError(t, validateClaimToken(claim.Token), "a minted token validates")
+	assert.Equal(t, "claude-code/2.1.284", claim.ClaimedBy)
+	assert.Empty(t, claim.Session, "a token claim records no session")
+	assert.Equal(t, claim.Token, storedHolder(t, conn, thing.ID), "the token is the holder")
+
+	got, err := GetThing(conn, thing.ID)
+	require.NoError(t, err)
+	assert.True(t, got.Claimed, "a token claim sets the claimed signal")
+	assert.NotContains(t, readyIDs(t, conn), thing.ID, "and drops the thing out of ready")
+
+	other, err := SetClaimByToken(conn, mkReady(t, conn, "another").ID, "", "claude-code/2.1.284")
+	require.NoError(t, err)
+	assert.NotEqual(t, claim.Token, other.Token, "each mint is a fresh token")
+}
+
+// Re-claiming with the token that holds the claim is idempotent.
+func TestSetClaimByTokenReclaimWithTokenIsIdempotent(t *testing.T) {
+	_, conn := connForTest(t)
+	thing := mkReady(t, conn, "mine twice")
+
+	first, err := SetClaimByToken(conn, thing.ID, "", "agent")
+	require.NoError(t, err)
+	second, err := SetClaimByToken(conn, thing.ID, first.Token, "agent")
+	require.NoError(t, err, "re-claiming with the holding token succeeds")
+	assert.Equal(t, first.Token, second.Token, "the re-claim returns the same token")
+	assert.Equal(t, first.Token, storedHolder(t, conn, thing.ID), "the holder is unchanged")
+}
+
+// A token-held claim refuses everyone else: a caller with no token (who would
+// mint a fresh one), a caller with a different token, and a CLI session. The
+// refusal names the claiming agent and never the token.
+func TestSetClaimByTokenRefusesOtherHolders(t *testing.T) {
+	t.Setenv("THINGS_SESSION", "sess-cli")
+	_, conn := connForTest(t)
+	thing := mkReady(t, conn, "contested")
+
+	held, err := SetClaimByToken(conn, thing.ID, "", "holding-agent")
+	require.NoError(t, err)
+
+	cases := map[string]func() error{
+		"no token": func() error {
+			_, err := SetClaimByToken(conn, thing.ID, "", "other-agent")
+			return err
+		},
+		"another token": func() error {
+			_, err := SetClaimByToken(conn, thing.ID, NewClaimToken(), "other-agent")
+			return err
+		},
+		"a CLI session": func() error {
+			_, err := SetClaim(conn, thing.ID)
+			return err
+		},
+	}
+	for name, claim := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := claim()
+			var heldErr *ClaimHeldError
+			require.ErrorAs(t, err, &heldErr, "refused as held by another")
+			assert.Equal(t, "holding-agent", heldErr.ClaimedBy, "the refusal names the claiming agent")
+			assert.Empty(t, heldErr.Session, "a token claim has no session to name")
+			assert.NotContains(t, err.Error(), held.Token, "the refusal never reveals the token")
+			assert.NotContains(t, heldErr.ErrorDetail(), "holder", "the detail carries no holder for a token claim")
+			assert.Equal(t, held.Token, storedHolder(t, conn, thing.ID), "the claim is untouched")
+		})
+	}
+}
+
+// A session-held claim refuses a token caller too: holders of the two kinds
+// never compare equal.
+func TestSetClaimByTokenRefusedBySessionClaim(t *testing.T) {
+	t.Setenv("THINGS_SESSION", "sess-cli")
+	t.Setenv("THINGS_ACTOR", "cli-actor")
+	_, conn := connForTest(t)
+	thing := mkReady(t, conn, "cli first")
+	_, err := SetClaim(conn, thing.ID)
+	require.NoError(t, err)
+
+	_, err = SetClaimByToken(conn, thing.ID, "", "mcp-agent")
+	var held *ClaimHeldError
+	require.ErrorAs(t, err, &held)
+	assert.Equal(t, "sess-cli", held.Session)
+	assert.Equal(t, "cli-actor", held.ClaimedBy)
+	assert.Equal(t, "sess-cli", held.ErrorDetail()["holder"], "a session holder reads in the detail as before")
+}
+
+// A presented token must be one a claim could have minted; anything else is
+// refused rather than adopted as a holder.
+func TestSetClaimByTokenRejectsMalformedToken(t *testing.T) {
+	_, conn := connForTest(t)
+	thing := mkReady(t, conn, "bad token")
+
+	for _, token := range []string{"none", thing.ID, "claim_", "claim_" + strings.Repeat("u", 26), NewClaimToken() + "x"} {
+		_, err := SetClaimByToken(conn, thing.ID, token, "agent")
+		var verr *ValidationError
+		require.ErrorAsf(t, err, &verr, "token %q is refused", token)
+		assert.Equal(t, "token", verr.Field)
+	}
+	_, ok, err := GetClaim(conn, thing.ID)
+	require.NoError(t, err)
+	assert.False(t, ok, "no refused token left a claim")
+}
+
+// A token is a holder the way a session is: presenting it claims an unclaimed
+// thing too, so one caller can hold several things with one token.
+func TestSetClaimByTokenHoldsSeveralThings(t *testing.T) {
+	_, conn := connForTest(t)
+	first := mkReady(t, conn, "first")
+	second := mkReady(t, conn, "second")
+
+	claim, err := SetClaimByToken(conn, first.ID, "", "agent")
+	require.NoError(t, err)
+	_, err = SetClaimByToken(conn, second.ID, claim.Token, "agent")
+	require.NoError(t, err)
+	assert.Equal(t, claim.Token, storedHolder(t, conn, second.ID))
+}
+
+// Release by token drops the claim the token holds, and is a no-op on an
+// unclaimed thing.
+func TestClearClaimByTokenReleasesOwnClaim(t *testing.T) {
+	_, conn := connForTest(t)
+	thing := mkReady(t, conn, "release me")
+	claim, err := SetClaimByToken(conn, thing.ID, "", "agent")
+	require.NoError(t, err)
+
+	require.NoError(t, ClearClaimByToken(conn, thing.ID, claim.Token))
+	_, ok, err := GetClaim(conn, thing.ID)
+	require.NoError(t, err)
+	assert.False(t, ok, "the token's claim is gone")
+
+	require.NoError(t, ClearClaimByToken(conn, thing.ID, claim.Token), "releasing an unclaimed thing is a no-op")
+}
+
+// Release by token refuses a claim the token doesn't hold, so a stale token
+// can't drop a claim someone else has since taken.
+func TestClearClaimByTokenRefusesOtherHolder(t *testing.T) {
+	t.Setenv("THINGS_SESSION", "sess-cli")
+	_, conn := connForTest(t)
+	byToken := mkReady(t, conn, "held by a token")
+	bySession := mkReady(t, conn, "held by a session")
+	held, err := SetClaimByToken(conn, byToken.ID, "", "holding-agent")
+	require.NoError(t, err)
+	_, err = SetClaim(conn, bySession.ID)
+	require.NoError(t, err)
+
+	stale := NewClaimToken()
+	for _, thingID := range []string{byToken.ID, bySession.ID} {
+		err := ClearClaimByToken(conn, thingID, stale)
+		var heldErr *ClaimHeldError
+		require.ErrorAs(t, err, &heldErr)
+		_, ok, err := GetClaim(conn, thingID)
+		require.NoError(t, err)
+		assert.True(t, ok, "the claim survives a release by the wrong token")
+	}
+	assert.Equal(t, held.Token, storedHolder(t, conn, byToken.ID))
+
+	var verr *ValidationError
+	assert.ErrorAs(t, ClearClaimByToken(conn, byToken.ID, "none"), &verr, "a malformed token is refused")
+}
+
+// Release by id alone drops a token-held claim, which is how a caller that lost
+// its token recovers.
+func TestClearClaimDropsTokenClaim(t *testing.T) {
+	_, conn := connForTest(t)
+	thing := mkReady(t, conn, "lost token")
+	_, err := SetClaimByToken(conn, thing.ID, "", "agent")
+	require.NoError(t, err)
+
+	require.NoError(t, ClearClaim(conn, thing.ID))
+	_, ok, err := GetClaim(conn, thing.ID)
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	_, err = SetClaimByToken(conn, thing.ID, "", "another agent")
+	assert.NoError(t, err, "the released thing is claimable by anyone")
+}
+
+// Closing a token-claimed thing clears the claim in the same transaction, as it
+// does a session claim, for either terminal status; delete does too.
+func TestTerminalAndDeleteClearTokenClaim(t *testing.T) {
+	for _, terminal := range []Status{StatusDone, StatusCanceled} {
+		t.Run(string(terminal), func(t *testing.T) {
+			_, conn := connForTest(t)
+			thing := mkReady(t, conn, "finishing")
+			claim, err := SetClaimByToken(conn, thing.ID, "", "agent")
+			require.NoError(t, err)
+
+			setStatus(t, conn, thing.ID, terminal)
+
+			_, ok, err := GetClaim(conn, thing.ID)
+			require.NoError(t, err)
+			assert.False(t, ok, "closing drops the token claim")
+			_, err = SetClaimByToken(conn, thing.ID, claim.Token, "agent")
+			var verr *ValidationError
+			assert.ErrorAs(t, err, &verr, "the closed thing can't be re-claimed, even with the token")
+		})
+	}
+	t.Run("delete", func(t *testing.T) {
+		_, conn := connForTest(t)
+		thing := mkReady(t, conn, "delete me")
+		_, err := SetClaimByToken(conn, thing.ID, "", "agent")
+		require.NoError(t, err)
+
+		_, _, err = DeleteThing(conn, thing.ID)
+		require.NoError(t, err)
+		_, ok, err := GetClaim(conn, thing.ID)
+		require.NoError(t, err)
+		assert.False(t, ok, "deleting drops the token claim")
+	})
+}
+
+// Reads never return the token: GetClaim and the hydrated thing omit it.
+func TestTokenClaimReadsOmitToken(t *testing.T) {
+	_, conn := connForTest(t)
+	thing := mkReady(t, conn, "secret holder")
+	claim, err := SetClaimByToken(conn, thing.ID, "", "agent")
+	require.NoError(t, err)
+
+	got, ok, err := GetClaim(conn, thing.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Empty(t, got.Token)
+	assert.Equal(t, "agent", got.ClaimedBy)
+
+	hydrated, err := GetThing(conn, thing.ID)
+	require.NoError(t, err)
+	raw, err := json.Marshal(hydrated)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), claim.Token)
 }

@@ -5,7 +5,7 @@ goals to verify and stop.
 
 1. Read the plan and its goals:
 
-       things show <id> --fields all
+       show {"ids":["<id>"],"fields":"all"}
 
 2. Run each goal's `verification` against what was built. You may share setup between
    checks, but judge and stamp every goal separately. Check that the evidence establishes
@@ -16,7 +16,7 @@ goals to verify and stop.
 3. Stamp what you checked and saw. Use `unmet` when a verification fails or can't be
    checked, including when it doesn't name an actionable check.
 
-       things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"achieved","description":"<what you checked and saw>"}}]}'
-       things update <id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"unmet","description":"<what failed or could not be checked>"}}]}'
+       update {"id":"<id>","goals":[{"id":"<goal-id>","stamp":{"verdict":"achieved","description":"<what you checked and saw>"}}]}
+       update {"id":"<id>","goals":[{"id":"<goal-id>","stamp":{"verdict":"unmet","description":"<what failed or could not be checked>"}}]}
 
 4. Report the results. Don't close the plan or anything under it.

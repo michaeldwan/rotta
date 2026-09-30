@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/opline"
@@ -23,7 +22,16 @@ type LinkCmd struct {
 type linkLine = opline.LinkLine
 
 func (c *LinkCmd) Run(ctx context.Context, database *db.DB) error {
-	return runEdgeStream(ctx, database, c.Source, c.Target, &c.Payload, c.Fields, "link", false)
+	conn, err := database.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
+
+func (c *LinkCmd) exec(cl *caller) error {
+	return runEdgeStream(cl, c.Source, c.Target, &c.Payload, c.Fields, "link", false)
 }
 
 // runEdgeStream backs both `link` and `unlink`. The (source, target)
@@ -32,8 +40,7 @@ func (c *LinkCmd) Run(ctx context.Context, database *db.DB) error {
 // pair, then hands each op to the engine (applyEdge) — the link-vs-unlink
 // branch, the type check, and the mutation all live there.
 func runEdgeStream(
-	ctx context.Context,
-	database *db.DB,
+	cl *caller,
 	positionalSource, positionalTarget string,
 	payload *Payload,
 	fields, cmd string,
@@ -52,15 +59,10 @@ func runEdgeStream(
 	}
 	sels := applySelectors{edge: sel}
 
-	conn, err := database.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer database.Put(conn)
-	a := newApplier(conn)
+	a := cl.applier()
 
 	positionalUsed := false
-	return runStream(payload.Reader, os.Stdout, cmd, func(enc *json.Encoder, raw []byte) bool {
+	return runStream(payload.Reader, cl.out, cmd, func(enc *json.Encoder, raw []byte) bool {
 		var line linkLine
 		if err := validateRawThenStrictDecode(cmd, raw, &line); err != nil {
 			return writeLineError(enc, err, raw)

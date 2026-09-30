@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/fieldselect"
@@ -12,7 +11,7 @@ import (
 type TreeCmd struct {
 	IDs    []string `arg:"" name:"id" help:"Root thing IDs or prefixes; one JSON Lines (JSONL) tree object per id, in input order."`
 	Depth  int      `help:"Max depth to walk (0 = unlimited)." default:"0"`
-	Fields string   `help:"Comma-separated dotted paths to project per node, or a named set: all (full shape) or slim (id,title,status). Default is the working view. The children subtree is always rendered regardless of this flag."`
+	Fields string   `help:"Comma-separated dotted paths to project per node, or a named set: all (full shape) or slim (id,title,status). Default is the working view. The children subtree is always rendered regardless of fields."`
 	projectFlags
 }
 
@@ -22,7 +21,10 @@ func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
 
+func (c *TreeCmd) exec(cl *caller) error {
 	sel, err := resolveSelector(c.Fields, treeSets)
 	if err != nil {
 		return err
@@ -30,20 +32,20 @@ func (c *TreeCmd) Run(ctx context.Context, database *db.DB) error {
 
 	// The project boundary is resolved once at query time for the whole batch;
 	// only the per-root guard check varies by id.
-	scope, err := c.scope()
+	scope, err := c.scope(cl)
 	if err != nil {
 		return err
 	}
 
-	return emitEach(os.Stdout, c.IDs, func(id string) (any, error) {
-		root, err := db.GetThingByPrefix(conn, id)
+	return emitEach(cl.out, c.IDs, func(id string) (any, error) {
+		root, err := db.GetThingByPrefix(cl.conn, id)
 		if err != nil {
 			return nil, err
 		}
-		if err := guardProjectBoundary(root, scope); err != nil {
+		if err := guardProjectBoundary(cl, root, scope); err != nil {
 			return nil, err
 		}
-		forest, err := view.Subtree(conn, root, c.Depth)
+		forest, err := view.Subtree(cl.conn, root, c.Depth)
 		if err != nil {
 			return nil, err
 		}

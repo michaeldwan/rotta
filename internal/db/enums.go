@@ -42,7 +42,7 @@ func Frontiers() []string {
 
 // FrontierReasonTypes returns the frontier_reasons vocabulary in the order a
 // thing's reasons sort. Exported so out-of-package couplings — notably
-// the test pinning prime/header.md's enumeration to the shipped set — read the
+// the test pinning prime/reference.md's enumeration to the shipped set — read the
 // same declaration the derivation does.
 func FrontierReasonTypes() []FrontierReasonType {
 	return append([]FrontierReasonType(nil), frontierReasonTypes...)

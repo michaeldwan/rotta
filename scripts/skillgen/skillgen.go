@@ -1,9 +1,11 @@
 // Package main holds the skill generator: it reads the single skills manifest
 // (prime/manifest.json) and renders, per harness, a thin SKILL.md that points at
-// `things prime <topic> --harness <harness>`. There is no hand-maintained
-// per-harness SKILL.md — directory names and the --harness flag are derived from
-// the manifest, so the namespacing rule (Claude bare, others prefixed)
-// lives as data in one place.
+// `things prime <topic> --harness <harness>`. For the harnesses a skill lists in
+// mcp_harnesses it also renders a second tree whose SKILL.md points at the
+// things MCP server's `prime` tool instead, for projects that reach things over
+// MCP. There is no hand-maintained per-harness SKILL.md — directory names and
+// the --harness flag are derived from the manifest, so the namespacing rule
+// (Claude bare, others prefixed) lives as data in one place.
 //
 // This generator renders SKILL.md pointers ONLY. It does not render the prime
 // topic files — that is `things prime`'s own renderer. The two share only the
@@ -34,14 +36,20 @@ const harnessClaudeCode = "claude-code"
 var harnesses = prime.Harnesses
 
 // Skill is one entry in the manifest. name is the canonical skill name (bare,
-// no things- prefix); topic is the `things prime` topic it redirects to (usually
+// no things- prefix); topic is the prime topic it redirects to (usually
 // identical to name, but execute -> executing); harnesses lists which harnesses
-// ship it.
+// ship the CLI-backed skill, and mcp_harnesses which also ship the MCP-backed
+// one. cli_description_suffix is appended to description in the CLI-backed
+// skill only. mcp_arguments, when set, is a sentence the MCP-backed skill adds
+// saying what the text given with the skill is.
 type Skill struct {
-	Name        string   `json:"name"`
-	Topic       string   `json:"topic"`
-	Description string   `json:"description"`
-	Harnesses   []string `json:"harnesses"`
+	Name                 string   `json:"name"`
+	Topic                string   `json:"topic"`
+	Description          string   `json:"description"`
+	CLIDescriptionSuffix string   `json:"cli_description_suffix"`
+	Harnesses            []string `json:"harnesses"`
+	MCPHarnesses         []string `json:"mcp_harnesses"`
+	MCPArguments         string   `json:"mcp_arguments"`
 }
 
 // Manifest is the top-level shape of prime/manifest.json.
@@ -76,6 +84,17 @@ func dirName(skillName, harness string) string {
 	return "things-" + skillName
 }
 
+// mcpTree is the staging directory for a harness's MCP-backed skills, beside
+// its CLI-backed tree: dist/skills/pi-mcp next to dist/skills/pi.
+func mcpTree(harness string) string {
+	return harness + "-mcp"
+}
+
+// mcpServer is the server name the MCP-backed skills expect the project's MCP
+// config to give things; the harness exposes its tools as
+// mcp__<server>__<tool>.
+const mcpServer = "things"
+
 // renderSkill builds the SKILL.md body for one skill under one harness: YAML
 // frontmatter (cosmetic name + the manifest description) and a one-line redirect
 // to `things prime <topic> --harness <harness>`.
@@ -96,7 +115,37 @@ things prime %s --harness %s
 
 This skill is only the discovery pointer — no procedure lives here. When the how-to
 changes, it changes in the binary, and this file stays a one-line redirect.
-`, name, jsonString(s.Description), name, s.Topic, harness)
+`, name, jsonString(s.Description+s.CLIDescriptionSuffix), name, s.Topic, harness)
+}
+
+// renderMCPSkill builds the MCP-backed SKILL.md for one skill under one
+// harness: the same frontmatter name, the description without its CLI suffix,
+// and a redirect to the things MCP server's prime tool for the skill's topic.
+// The server renders the topic for the harness the client names, so the
+// pointer carries no --harness flag.
+func renderMCPSkill(s Skill, harness string) string {
+	name := dirName(s.Name, harness)
+	arguments := ""
+	if s.MCPArguments != "" {
+		arguments = "\n" + s.MCPArguments + "\n"
+	}
+	return fmt.Sprintf(`---
+name: %s
+description: %s
+---
+
+# %s
+
+The procedure lives in the things MCP server, always current with the tool. Call its
+`+"`prime`"+` tool, `+"`mcp__%s__prime`"+`, with this input and follow the procedure it returns:
+
+`+"```json"+`
+{"topic": %s}
+`+"```"+`
+%s
+This skill is only the discovery pointer — no procedure lives here. When the how-to
+changes, it changes in the server, and this file stays a one-line redirect.
+`, name, jsonString(s.Description), name, mcpServer, jsonString(s.Topic), arguments)
 }
 
 // jsonString renders a string as a JSON-quoted scalar, which is valid YAML and
@@ -125,7 +174,23 @@ func (m *Manifest) RenderHarness(harness string) map[string]string {
 	return out
 }
 
-// writeStaging renders every harness into dest/<harness>/<dir>/SKILL.md, clearing
+// RenderMCPHarness returns the MCP-backed SKILL.md files for one harness, keyed
+// by directory name, for every skill that lists the harness in mcp_harnesses.
+// The directory names match RenderHarness's, so the same /skill: command loads
+// whichever tree the harness registers for a project.
+func (m *Manifest) RenderMCPHarness(harness string) map[string]string {
+	out := make(map[string]string)
+	for _, s := range m.Skills {
+		if !slices.Contains(s.MCPHarnesses, harness) {
+			continue
+		}
+		out[dirName(s.Name, harness)] = renderMCPSkill(s, harness)
+	}
+	return out
+}
+
+// writeStaging renders every harness into dest/<harness>/<dir>/SKILL.md, and
+// its MCP-backed skills into dest/<harness>-mcp/<dir>/SKILL.md, clearing
 // dest first so a removed skill leaves no stale file behind. It returns the
 // written paths (relative to dest) so the caller can report them without
 // re-rendering.
@@ -140,17 +205,26 @@ func writeStaging(m *Manifest, dest string) ([]string, error) {
 		return nil, fmt.Errorf("clearing staging dir: %w", err)
 	}
 	var written []string
-	for _, harness := range harnesses {
-		for dir, body := range m.RenderHarness(harness) {
-			rel := filepath.Join(harness, dir, "SKILL.md")
+	write := func(tree string, skills map[string]string) error {
+		for dir, body := range skills {
+			rel := filepath.Join(tree, dir, "SKILL.md")
 			path := filepath.Join(dest, rel)
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return nil, fmt.Errorf("creating %s: %w", filepath.Dir(path), err)
+				return fmt.Errorf("creating %s: %w", filepath.Dir(path), err)
 			}
 			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-				return nil, fmt.Errorf("writing %s: %w", path, err)
+				return fmt.Errorf("writing %s: %w", path, err)
 			}
 			written = append(written, rel)
+		}
+		return nil
+	}
+	for _, harness := range harnesses {
+		if err := write(harness, m.RenderHarness(harness)); err != nil {
+			return nil, err
+		}
+		if err := write(mcpTree(harness), m.RenderMCPHarness(harness)); err != nil {
+			return nil, err
 		}
 	}
 	return written, nil

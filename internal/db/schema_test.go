@@ -35,8 +35,9 @@ func TestMigration028SchemaHasNoHostReferences(t *testing.T) {
 }
 
 // TestMigration030CreatesClaimsSchema pins the claims table shape: keyed by
-// thing_id, carrying session + claimed_at and — deliberately — no host column
-// (a claim is local runtime state, and the host concept was dropped in 028).
+// thing_id, carrying the holder (053), the display fields session and
+// claimed_by (053), claimed_at, and — deliberately — no host column (a claim is
+// local runtime state, and the host concept was dropped in 028).
 func TestMigration030CreatesClaimsSchema(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "test.db")
@@ -49,8 +50,8 @@ func TestMigration030CreatesClaimsSchema(t *testing.T) {
 	defer d.Put(conn)
 
 	columns := ColumnNames(mustTableColumns(t, conn, "claims"))
-	assert.ElementsMatch(t, []string{"thing_id", "session", "claimed_at"}, columns,
-		"claims carries thing_id/session/claimed_at and no host column")
+	assert.ElementsMatch(t, []string{"thing_id", "session", "claimed_at", "holder", "claimed_by"}, columns,
+		"claims carries thing_id/holder/claimed_by/session/claimed_at and no host column")
 	assert.Equal(t, TargetSchemaVersion(), int(scanInt(t, conn, "PRAGMA user_version")))
 }
 

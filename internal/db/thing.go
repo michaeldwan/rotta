@@ -12,7 +12,6 @@ import (
 
 	"github.com/michaeldwan/things/internal/id"
 	"github.com/michaeldwan/things/internal/jsonutil"
-	"github.com/michaeldwan/things/internal/provenance"
 )
 
 // Thing is a trackable work item.
@@ -388,8 +387,8 @@ func createThing(conn *sqlite.Conn, p CreateParams) (Thing, error) {
 	}
 
 	nowMs := time.Now().UnixMilli()
-	actor := provenance.CurrentActor()
-	session := provenance.CurrentSession()
+	actor := actorFor(conn)
+	session := sessionFor(conn)
 	thing := Thing{
 		ID:             id.New(),
 		Title:          p.Title,
@@ -832,8 +831,8 @@ func UpdateLoadedThing(conn *sqlite.Conn, before Thing, p UpdateParams) (Thing, 
 		}
 	}
 
-	actor := provenance.CurrentActor()
-	session := provenance.CurrentSession()
+	actor := actorFor(conn)
+	session := sessionFor(conn)
 	// The thing row and goal reconciliation share one clock. Comment removals
 	// stamp provenance in DeleteComment, their db-layer deletion entry point.
 	nowMs := time.Now().UnixMilli()
@@ -1207,7 +1206,7 @@ func closeThingRow(conn *sqlite.Conn, thingID string, p closeParams) error {
 // is filtered from every read path while retaining deletion metadata.
 func DeleteThing(conn *sqlite.Conn, thingID string) (Thing, ClosureOutcome, error) {
 	nowMs := time.Now().UnixMilli()
-	actor := provenance.CurrentActor()
+	actor := actorFor(conn)
 	var thing Thing
 	var outcome ClosureOutcome
 	err := WithTx(conn, func() error {

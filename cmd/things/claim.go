@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 
 	"github.com/michaeldwan/things/internal/db"
 )
@@ -17,6 +16,11 @@ import (
 // holds it is idempotent.
 type ClaimCmd struct {
 	IDs []string `arg:"" name:"id" help:"Thing IDs or prefixes to claim; one JSON Lines (JSONL) claim object per id, in input order."`
+
+	// Token is the claim token a token-holding caller (MCP) presents; the CLI
+	// claims by session and never sets it. Empty mints one on the first claim,
+	// and the rest of the ids are claimed with that same token.
+	Token string `kong:"-"`
 }
 
 func (c *ClaimCmd) Run(ctx context.Context, database *db.DB) error {
@@ -25,16 +29,21 @@ func (c *ClaimCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
 
-	return emitEach(os.Stdout, c.IDs, func(id string) (any, error) {
-		thing, err := db.GetThingByPrefix(conn, id)
+func (c *ClaimCmd) exec(cl *caller) error {
+	token := c.Token
+	return emitEach(cl.out, c.IDs, func(id string) (any, error) {
+		thing, err := db.GetThingByPrefix(cl.conn, id)
 		if err != nil {
 			return nil, err
 		}
-		claim, err := db.SetClaim(conn, thing.ID)
+		claim, err := cl.claim(thing.ID, token)
 		if err != nil {
 			return nil, err
 		}
+		token = claim.Token
 		return claim, nil
 	})
 }

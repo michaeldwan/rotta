@@ -6,6 +6,15 @@
  * start, and re-injects after compaction. Uses AVAILABILITY_HINT when things
  * runs but fails; skips silently when the binary is absent.
  *
+ * Per project, a session reaches things either through the CLI (above) or
+ * through the things MCP server. A project is on MCP when its `.pi/mcp.json`
+ * has a `things` entry under `mcpServers` (pi reads project config only from
+ * `.pi/` in the working directory). There the extension injects nothing, since
+ * the server's instructions carry the overview, and registers the MCP-backed
+ * skills (skills-mcp/), which load their procedure from the server's `prime`
+ * tool, in place of the CLI-backed ones (skills/). Both trees use the same
+ * skill names, so `/skill:things-execute` works either way.
+ *
  * ── API choices (pinned by the scaffold unit, verified against the bundled
  *    pi 0.79.6 docs and SDK type defs) ──────────────────────────────────────
  *
@@ -33,7 +42,7 @@
  * (installed but not usable here) -> inject AVAILABILITY_HINT.
  */
 
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -47,6 +56,25 @@ const PRIMED_MARKER = "things-primed";
 const AVAILABILITY_HINT =
   "things task tracker is installed but not initialized for this project. " +
   "To set up task tracking, run `things` in the project root.";
+
+/**
+ * True when the project at cwd names a things MCP server in `.pi/mcp.json`. An
+ * entry with `enabled: false` doesn't count: pi keeps it without connecting, so
+ * the session has no things tools. A missing or unparseable file means CLI.
+ */
+function usesThingsMcp(cwd: string): boolean {
+  let config: unknown;
+  try {
+    config = JSON.parse(readFileSync(join(cwd, ".pi", "mcp.json"), "utf8"));
+  } catch {
+    return false;
+  }
+  const servers = (config as { mcpServers?: unknown } | null)?.mcpServers;
+  if (typeof servers !== "object" || servers === null) return false;
+  const entry = (servers as Record<string, unknown>)["things"];
+  if (typeof entry !== "object" || entry === null) return false;
+  return (entry as { enabled?: unknown }).enabled !== false;
+}
 
 /** True when nothing has primed the context since the latest compaction. */
 function shouldInject(ctx: ExtensionContext): boolean {
@@ -82,14 +110,16 @@ async function primeContent(pi: ExtensionAPI): Promise<string | undefined> {
 }
 
 /**
- * The bundled discovery skills sit under skills/ next to this file (a symlink
- * to dist/skills/pi in-repo; a real dir once materialized). Auto-discovery does
- * not honor package.json pi.skills, so we register each <subdir>/SKILL.md as a
- * resources_discover skillPath. readdirSync rather than a hardcoded list, so a
- * new skill skillgen emits rides along automatically.
+ * The bundled discovery skills sit next to this file: the CLI-backed ones under
+ * skills/ and the MCP-backed ones under skills-mcp/ (symlinks to dist/skills/pi
+ * and dist/skills/pi-mcp in-repo; real dirs once materialized). Auto-discovery
+ * does not honor package.json pi.skills, so we register each <subdir>/SKILL.md
+ * of the project's tree as a resources_discover skillPath. readdirSync rather
+ * than a hardcoded list, so a new skill skillgen emits rides along
+ * automatically.
  */
-function skillPaths(): string[] {
-  const skillsDir = join(dirname(fileURLToPath(import.meta.url)), "skills");
+function skillPaths(tree: "skills" | "skills-mcp"): string[] {
+  const skillsDir = join(dirname(fileURLToPath(import.meta.url)), tree);
   let entries;
   try {
     entries = readdirSync(skillsDir, { withFileTypes: true });
@@ -102,9 +132,12 @@ function skillPaths(): string[] {
 }
 
 export default function (pi: ExtensionAPI) {
-  pi.on("resources_discover", () => ({ skillPaths: skillPaths() }));
+  pi.on("resources_discover", (event) => ({
+    skillPaths: skillPaths(usesThingsMcp(event.cwd) ? "skills-mcp" : "skills"),
+  }));
 
   pi.on("before_agent_start", async (_event, ctx) => {
+    if (usesThingsMcp(ctx.cwd)) return;
     if (!shouldInject(ctx)) return;
 
     const content = await primeContent(pi);

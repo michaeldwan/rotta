@@ -24,9 +24,10 @@ type projectFlags struct {
 // scope returns the scope values to filter on: nil means no filter
 // (all-projects). An explicit --project is normalized like a remote so the
 // ssh/https/scp forms of a repo all resolve to one id. With neither flag, the
-// active project is resolved (THINGS_PROJECT → .things.toml → git remote) and a
-// failure is surfaced loudly rather than silently widening the query.
-func (f projectFlags) scope() ([]string, error) {
+// caller's project is used — on the CLI, resolved from THINGS_PROJECT →
+// .things.toml → git remote — and a failure is surfaced loudly rather than
+// silently widening the query.
+func (f projectFlags) scope(cl *caller) ([]string, error) {
 	if f.AllProjects && f.Project != "" {
 		return nil, &thingserr.ValidationError{
 			Field:   "project",
@@ -39,18 +40,15 @@ func (f projectFlags) scope() ([]string, error) {
 	if f.Project != "" {
 		return []string{project.ResolveScopeArg(f.Project)}, nil
 	}
-	r, err := project.Resolve(project.Env{})
-	if err != nil {
-		return nil, err
-	}
-	return r.IDs(), nil
+	return cl.scope()
 }
 
 // guardProjectBoundary enforces the project boundary on a rooted view (tree):
 // the root must belong to the active project. Descendants are not filtered — a
 // tree is a coherent unit — so the boundary is a guard on the root, not a
-// filter on the walk. A nil scope (--all-projects) disables the guard.
-func guardProjectBoundary(root db.Thing, scope []string) error {
+// filter on the walk. A nil scope (--all-projects) disables the guard. The
+// refusal ends with the caller's own way past it (caller.outsideProject).
+func guardProjectBoundary(cl *caller, root db.Thing, scope []string) error {
 	if scope == nil {
 		return nil
 	}
@@ -60,8 +58,7 @@ func guardProjectBoundary(root db.Thing, scope []string) error {
 		}
 	}
 	return &thingserr.ValidationError{
-		Field: "project",
-		Message: "root " + root.ID + " is not in the active project (" + strings.Join(scope, ", ") +
-			"); pass --project <id> to target its project or --all-projects to ignore the boundary",
+		Field:   "project",
+		Message: "root " + root.ID + " is not in the active project (" + strings.Join(scope, ", ") + "); " + cl.outsideProject,
 	}
 }

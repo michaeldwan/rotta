@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/michaeldwan/things/internal/jsonutil"
-	"github.com/michaeldwan/things/internal/provenance"
 	"zombiezen.com/go/sqlite"
 )
 
@@ -23,7 +22,7 @@ func SetProperty(conn *sqlite.Conn, thingID, key string, value json.RawMessage) 
 		}
 	}
 	nowMs := time.Now().UnixMilli()
-	actor := provenance.CurrentActor()
+	actor := actorFor(conn)
 	err := Exec(conn,
 		`INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by)
 		 VALUES (?, ?, ?, ?, ?, NULL, NULL)
@@ -79,7 +78,7 @@ func GetProperties(conn *sqlite.Conn, thingID string) (map[string]json.RawMessag
 // if the property never existed.
 func DeleteProperty(conn *sqlite.Conn, thingID, key string) error {
 	nowMs := time.Now().UnixMilli()
-	actor := provenance.CurrentActor()
+	actor := actorFor(conn)
 	err := Exec(conn,
 		`UPDATE properties SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
 		 WHERE thing_id = ? AND key = ? AND deleted_at IS NULL`,

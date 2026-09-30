@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/michaeldwan/things/internal/db"
 )
@@ -21,7 +20,10 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
 
+func (c *ReadyCmd) exec(cl *caller) error {
 	sel, err := resolveSelector(c.Fields, readySets)
 	if err != nil {
 		return err
@@ -29,24 +31,24 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 
 	targets := make([]string, len(c.Targets))
 	for i, t := range c.Targets {
-		target, err := db.GetThingByPrefix(conn, t)
+		target, err := db.GetThingByPrefix(cl.conn, t)
 		if err != nil {
 			return err
 		}
 		targets[i] = target.ID
 	}
 
-	projectScope, err := c.scope()
+	projectScope, err := c.scope(cl)
 	if err != nil {
 		return err
 	}
 
-	candidates, err := db.ListReady(conn, db.ListReadyParams{Targets: targets, Projects: projectScope, IncludeClaimed: c.IncludeClaimed})
+	candidates, err := db.ListReady(cl.conn, db.ListReadyParams{Targets: targets, Projects: projectScope, IncludeClaimed: c.IncludeClaimed})
 	if err != nil {
 		return err
 	}
 
-	enc := newJSONEncoder(os.Stdout)
+	enc := newJSONEncoder(cl.out)
 	for i := range candidates {
 		out, err := projectRecord(candidates[i], sel)
 		if err != nil {
@@ -67,12 +69,12 @@ func (c *ReadyCmd) Run(ctx context.Context, database *db.DB) error {
 	// the boundary dropped. Only meaningful with targets (no targets = the global
 	// frontier, nothing to reach across to) and an active boundary.
 	if len(targets) > 0 && len(projectScope) > 0 {
-		crossProject, err := db.ListReady(conn, db.ListReadyParams{Targets: targets, IncludeClaimed: c.IncludeClaimed})
+		crossProject, err := db.ListReady(cl.conn, db.ListReadyParams{Targets: targets, IncludeClaimed: c.IncludeClaimed})
 		if err != nil {
 			return err
 		}
 		if dropped := len(crossProject) - len(candidates); dropped > 0 {
-			fmt.Fprintf(os.Stderr, "note: %d actionable prerequisite(s) for the named target(s) are outside the current project; rerun with --all-projects to include them\n", dropped)
+			fmt.Fprintf(cl.notes, "note: %d actionable prerequisite(s) for the named target(s) are outside the current project; rerun with --all-projects to include them\n", dropped)
 		}
 	}
 	return nil

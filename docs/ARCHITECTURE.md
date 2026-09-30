@@ -458,29 +458,51 @@ write records *who* made it, not just *when*. Each `things` row carries two
 provenance fields, twinned across create and update:
 
 - **actor** (`created_by` / `updated_by`) -- who acted: a person like `md`, or a
-  harness like `claude-code/<ver>`.
+  harness. The CLI reads the harness from its environment
+  (`claude-code_2-1-284_agent`); the MCP server reads it from each request's
+  `clientInfo` as name/version (`claude-code/2.1.284`, `mcpActor`).
 - **session** (`created_session` / `updated_session`) -- which run, read from the
-  harness (`THINGS_SESSION` / `CLAUDE_CODE_SESSION_ID`). Empty means a human
-  acted directly, with no harness run around the write.
+  harness (`THINGS_SESSION` / `CLAUDE_CODE_SESSION_ID`). Empty means no session
+  was known: a human acted directly, or the write came over MCP, which has no
+  session.
+
+The CLI records the identity of its process. The server records each request's
+caller instead: `db.WithIdentity` attaches a `db.Identity` to the connection for
+one call, and every write reads the actor and session from the connection
+(`actorFor`/`sessionFor`), falling back to the process's. An MCP write records
+the client (see MCP server, Identity). A dashboard status write records the
+configured `owner` with no session: locally the person at the browser is the
+owner, not whatever environment started the server.
 
 Reads render actor and session together in the `created_identity` and
 `updated_identity` projections in `show` and `list`. The pattern motivates the
 agent-facing rule in `prime`: a status you didn't set is another actor's write,
 not corruption -- read the identity and respect in-flight (`claimed`, a signal
 alongside `frontier`) work rather than overwriting it. Identity records who
-acted; the store arbitrates the claim itself. `things claim` admits one holder at
-a time: a live claim held by a different session is rejected with `claim_held`,
-naming the holder, and a terminal thing is rejected outright (nothing left to
-work). Re-claiming from the session that already holds it is idempotent. The rejection
-is a check -- `SetClaim` reads the existing claim and compares its session -- and
-the write lock is what makes that check trustworthy: `WithTx` opens an IMMEDIATE
-transaction, so the read and the upsert that follows cannot interleave with
-another session's, and two claimers can't both read "unclaimed" and both write. A claim never outlives the work -- every
-terminal path (a done/canceled transition, the cancel cascade) and the delete
-tombstone clear it in the same
-transaction, so a closed thing never reports a holder and reopening it resurrects
-no dead lease. Releasing is unrestricted: `things release` drops any session's
-claim, which is what makes a claim a coordination lease rather than a lock.
+acted; the store arbitrates the claim itself. A claim is held by an opaque
+holder string. The CLI's holder is its session (`SetClaim`). A caller with no
+session -- the MCP server -- holds a claim by a token instead: `SetClaimByToken`
+mints one when none is presented, returns it, and the caller passes it back to
+re-claim or release. A claim also records the claiming actor (`claimed_by`) and,
+from the CLI, the session, for display; the holder itself is never read back, so
+`show`, the web API and a `claim_held` error never reveal a token.
+
+`claim` admits one holder at a time: a live claim with a different holder is
+rejected with `claim_held`, naming the actor and session that hold it, and a
+terminal thing is rejected outright (nothing left to work). Re-claiming with the
+holder that already holds it -- the same session, or the same token -- is
+idempotent. The rejection is a check -- the claim reads the existing holder and
+compares it -- and the write lock is what makes that check trustworthy: `WithTx`
+opens an IMMEDIATE transaction, so the read and the upsert that follows cannot
+interleave with another caller's, and two claimers can't both read "unclaimed"
+and both write. A claim never outlives the work -- every terminal path (a
+done/canceled transition, the cancel cascade) and the delete tombstone clear it
+in the same transaction, so a closed thing never reports a holder and reopening
+it resurrects no dead lease. Releasing by id alone is unrestricted: `things
+release` (`ClearClaim`) drops any holder's claim, which is what makes a claim a
+coordination lease rather than a lock, and is how a caller that lost its token
+recovers. Releasing by token (`ClearClaimByToken`) drops the claim only if the
+token holds it.
 
 ---
 
@@ -632,8 +654,25 @@ re-link.
 
 - **All commands emit JSON to stdout, errors as JSON to stderr.** The lone
   exception is `prime`, which emits plain text intended as agent system-prompt
-  material. `web` (browser dashboard) is
-  human-only and absent from `prime`.
+  material. `web` (browser dashboard) and `serve` are human-only and absent
+  from `prime`.
+- **`web` and `serve` run the same server.** `web` opens a browser tab on it;
+  `serve` runs it in the foreground without one, for a process supervisor, and
+  stops cleanly on SIGINT or SIGTERM. Both bind 127.0.0.1 on port 7717
+  (`THINGS_WEB_PORT` overrides) and write a per-database lockfile, so a second
+  launch of either doesn't start a second server and exits non-zero (`web`
+  opens a tab on the running one first). When the port is held by anything
+  else, `web` binds an ephemeral port and prints it, and `serve` exits non-zero
+  with an error naming the port and `THINGS_WEB_PORT` (`web.Options.FixedPort`):
+  `serve`'s MCP clients have the port in their config, so a server on another
+  port would serve none of them. Both
+  serve the dashboard (`/api/...` and the SPA) and `/{owner}/{project}/mcp`.
+  That path resolves, on every request, to a project configured in
+  `config.json` (see Config), and its handler gets the project's scope set.
+  A wrong owner or an unconfigured project is a 404 that lists the configured
+  projects. `/api` is routed first, so `/api/things/mcp` stays a thing lookup,
+  and the SPA's deep links (`/scope/<id>`, `/scope/<id>/thing/<id>`,
+  `/thing/<id>`) are untouched.
 - **Mutations** (`new`, `comment`, `update`, `link`, `unlink`, `apply`) take a
   JSON payload via `--body`, whose source is one of: inline literal, `@file`, or
   `@-` (stdin). stdin is read only when named explicitly — a
@@ -672,6 +711,13 @@ re-link.
   hand-written description (`constrainReparentTo`); it's also one of
   `allowNullClears`' fields, unlike `reparent_notes_to`, so the published
   schema types it nullable.
+- **`schema`** prints the published JSON Schema (`internal/schema`) of every
+  agent-facing command: the input and output of `new`, `comment`, `show`,
+  `list`, `update`, `delete`, `link`, `unlink`, `apply`, `tree`, `ready`, and the
+  output of `claim`, `release` and `schema` itself. `claim`'s output carries
+  `token` on a claim held by token. The MCP tools take their descriptions and
+  input and output schemas from these (see MCP server). `schema` itself is
+  CLI-only: over MCP each tool advertises its own schemas.
 
 `claim` and `release` write and clear the claim lease described in the identity
 model above. `backup` and `scope` (`scope list`, `scope rename`, and `scope delete`)
@@ -683,12 +729,139 @@ array on `update`/`apply`, not a standalone command.
 
 ---
 
+## MCP server
+
+`things serve` (and `things web`) serve MCP at `/{owner}/{project}/mcp`, one
+endpoint per project configured in `config.json` (see Config). The URL is all a
+client is configured with: the connection's project comes from the path, and
+the caller's identity from the protocol. Nothing is read from the client's cwd
+or git repo.
+
+**Protocol.** MCP 2026-07-28 (`mcpProtocolVersion`), and 2025-11-25
+(`mcpLegacyProtocolVersion`) beside it for clients that don't speak 2026-07-28
+yet, such as pi, both over Streamable HTTP. A 2026-07-28 request is stateless:
+no `initialize` and no `Mcp-Session-Id`. It carries its protocol version and
+`clientInfo` in `_meta`, and the `MCP-Protocol-Version`, `Mcp-Method` and
+`Mcp-Name` headers. `newMCPHandler` serves it with go-sdk's
+`StreamableHTTPHandler` (`Stateless`, `JSONResponse`), which builds a server
+per request (`newMCPServer`), so a request needs no state from an earlier one.
+A 2025-11-25 client starts with `initialize`, the only request that carries its
+`clientInfo`, so that protocol is served statefully: a second go-sdk handler,
+one per project, opens a session on `initialize` with a server built for the
+project, and the requests that follow name it in `Mcp-Session-Id`. go-sdk reads
+`clientInfo` from the session's `initialize` params for those requests. A
+session is unknown (404) at another project's URL, idles out after
+`mcpSessionTimeout` (24 hours), ends on a `DELETE`, and is lost when the server
+restarts. The server offers no event stream: a `GET` is 405. Both protocols
+serve the same tools, prompts and instructions, and `server/discover` lists
+both versions. `mcpProtocols` sends each request to one handler: an
+`initialize` for 2025-11-25 or a request with a session to the project's
+session handler, a request whose `MCP-Protocol-Version` is 2026-07-28 to the
+stateless one. It answers everything else with a JSON-RPC error naming both
+versions: an `initialize` for any other version, a request with neither the
+version header nor a session, a 2025-11-25 request without a session, and a
+request naming another version.
+
+**Routing.** `web.Projects.Resolve` maps the path's owner and project to the
+configured project on every request; a wrong owner or unconfigured project is a
+404 whose error lists the configured `owner/project` paths. The resolved
+`web.Project` rides the request context (`web.ProjectFromContext`). Its scopes
+are the connection's whole scope: `list`, `tree` and `ready` query them, `new`
+stamps them, and no tool takes a project argument. `new` and `apply`'s `new`
+ops don't take `scopes` either: the tools' input schemas drop it, and a call
+that sends it is refused with a validation error naming the field
+(`refuseScopes`). `tree` on a root outside the project is refused as on the
+CLI, but the error says the connection works only in its project rather than
+naming the CLI's `--project`/`--all-projects` (`caller.outsideProject`).
+Things addressed by id resolve anywhere in the store, as on the CLI.
+
+**Tools.** One tool per agent-facing command (`mcpTools` in
+`cmd/things/mcp_tools.go`): `new`, `comment`, `show`, `list`, `update`,
+`delete`, `link`, `unlink`, `apply`, `tree`, `ready`, `claim`, `release`.
+`schema` has no tool, since each tool advertises its own input and output
+schemas. A tool's input is one JSON object holding what the CLI takes as
+positional arguments, flags and `--body` payload (`apply` takes its ops as an
+`ops` array), validated against an input schema built from the command's
+published schema; its description is the command's `schema` description. Each
+call runs the command's own `exec` with a `caller` for the request
+(`mcpCaller`) and returns what it printed as one JSON object, both as
+`structuredContent` and as the same JSON in a text block for clients that
+ignore `structuredContent` (`mcpTool.result`). A command that prints one JSON
+line (`new`, `comment`, `update`, `delete`, `link`, `unlink`) returns that
+line. A command that can print several (`show`, `list`, `tree`, `ready`,
+`apply`, `claim`, `release`) returns `{"items":[...]}` whatever the count, so a
+tool's result shape doesn't depend on how many results there are. The
+`outputSchema` (`toolOutput`) is the command's published schema for one output
+line, or an object whose `items` hold them. A failure is a tool result with
+`isError` set carrying the CLI's error JSON as text, with no
+`structuredContent`. Each tool has a `title` and annotations: `readOnlyHint`
+on `show`, `list`, `tree`, `ready` and `prime`; `destructiveHint` on `delete`
+and `apply` (which can delete); `destructiveHint: false` on the other writes.
+`{"@file": path}` is refused over MCP (`schema.WithoutFileRefs`): it would read
+the server's disk, and a model writes JSON directly with no shell quoting to
+avoid.
+
+**Identity.** Writes are recorded as `mcpActor(clientInfo)` (name/version, or
+`unknown` without one) with no session, through `db.WithIdentity` (see Identity
+model). That holds on both protocols: a 2025-11-25 request's `clientInfo` is the
+one its session's `initialize` sent, and the MCP session is not recorded. Claims are held by token: `claim` returns `token`, `claim` with the
+token re-claims, `release` with it releases only what it holds, and `release`
+by id alone drops any claim.
+
+**Instructions.** The `server/discover` result's `instructions`, and the
+`initialize` result's for a 2025-11-25 client (`addMCPInstructions`,
+`renderMCPInstructions`), are the MCP header (see Setup & asset delivery, the
+two copies of the prime text), then a context block naming owner,
+project and agent. Claude Code keeps only the first 2,048 characters of a
+server's instructions (`mcpInstructionsLimit`), so the header is short enough
+for all of it, context block included, to arrive: it says what things, types,
+goals, the frontier and claims are and which tool does what, and leaves input
+and output shapes to the tools' schemas and the detail to the `reference`
+topic. `TestMCPInstructionsFitClaudeCode` holds it to that. The
+`server/discover` result is marked `cacheScope: private`, since it names the
+caller.
+
+**Prime tool and prompts.** The `prime` tool (`addPrimeTool`) takes a
+`topic` and returns it rendered for MCP and for the harness `clientInfo` names
+(`mcpHarness`: a `clientInfo` name in `prime.Harnesses`, so `claude-code` or
+`pi`, else none), with configured values (models,
+`after_task`, `after_run`) from the server's `config.json`. It has no output
+schema and returns text only: a client that finds `structuredContent` gives the
+model that instead of the text, which would turn a Markdown procedure into one
+JSON-escaped string.
+The procedures a human starts are MCP prompts
+(`mcpPrompts`): `execute` (topic `executing`, argument `ids`, comma-separated),
+`planning` and `triage`. Claude Code shows them as `/mcp__things__execute`,
+`/mcp__things__planning` and `/mcp__things__triage`. pi has no MCP prompt
+support, so for pi the instructions say its things skills start them instead
+(`/skill:things-execute <ids>`, `/skill:things-planning`,
+`/skill:things-triage`; `headerFills`). An agent loads every other
+topic (`implementing`, `goal-verification`, `delivery-review`, ...) with the
+`prime` tool.
+
+**Writes from browsers.** The MCP path and the status endpoint go through
+`guardWrites`: a write a browser sends from another site is refused 403
+(`cross_origin`), and a write without `Content-Type: application/json` is
+refused 415, except a `DELETE` with no body, which is how a 2025-11-25 client
+ends its session and carries no `Content-Type`; it still gets the cross-origin
+check. A request with no `Origin` or `Sec-Fetch-Site` (an MCP client, curl)
+isn't from a browser page and passes.
+
+This repo's own agents keep the `things` plugin and the installed CLI for the
+backlog while the MCP server is exercised on the dev store: `bin/things-dev
+serve` serves it at `http://127.0.0.1:7718/md/things/mcp`, and the checked-in
+`.mcp.dev.json` names that URL for a test session to pass with
+`--strict-mcp-config --mcp-config .mcp.dev.json` (AGENTS.md, Running). There is
+no checked-in `.mcp.json`. Switching this repo to MCP only is the cutover plan.
+
+---
+
 ## Setup & asset delivery
 
 `things setup <agent>` wires the tool into an agent harness. The assets it
 delivers — the discovery skills, the Claude Code plugin
 (`.claude-plugin/` + `harness/claude-code/`), and the pi extension (`harness/pi/`:
-package.json + index.ts + the resolved skills tree) — are baked into
+package.json + index.ts + the resolved skills and skills-mcp trees) — are baked into
 the binary with `//go:embed`, so setup works from a machine with no repo checkout.
 A mise task (`embed-assets`) stages exactly those dep-free files into the gitignored
 `cmd/things/embedded/` before `go build`. The SPA embeds differently — in
@@ -714,7 +887,11 @@ generator handles the only per-harness differences that are file concerns: the
 skill directory name and the `--harness` flag baked into the pointer. Claude Code
 gets bare-named dirs (`execute/`, `planning/`, …), invoked `/things:execute` under
 the plugin's `things:` namespace; pi gets `things-`-prefixed
-dirs (`things-execute/`, …). The `execute` skill maps to
+dirs (`things-execute/`, …). A skill that lists a harness in `mcp_harnesses`
+also renders into `dist/skills/<harness>-mcp/` under the same directory name, as
+a pointer to the MCP server's `prime` tool instead of the CLI. Only pi has one:
+its extension registers `skills-mcp/` in place of `skills/`, and injects no CLI
+prime, for a project whose `.pi/mcp.json` names a `things` server. The `execute` skill maps to
 the `executing` prime topic. That topic appends a `--harness` fragment for
 harness-specific orchestration guidance and renders the resolved model tiers (one
 section, with the policy for picking between them), the `after_run` prompt in its
@@ -727,6 +904,28 @@ agent to check whether something is configured. `planning` substitutes a static
 value into its own sentences rather than appending a section below them: it
 names the tool a proposal is put through at each point it tells the agent to
 make one. Every other topic renders the same for every harness.
+
+The prime text has two copies while projects move from the CLI to MCP. The MCP
+server renders the text in `prime/` (`prime.FS`, `prime.Topics`). Its header
+and topics name operations (`ready`, `claim`, `update` with a goal stamp) and
+write a call as the operation and its JSON input, such as
+`show {"ids":["<id>"],"fields":"all"}`. `prime/surface.mcp.md` defines the
+MCP-specific sections: the header's tool reference, who holds a claim (the
+token `claim` returns), the project, and a footer appended to each topic saying
+how to make a call. The `reference` topic holds the detail the short MCP header
+leaves out. The server adds a context block naming owner, project, and agent.
+
+`things prime` renders `prime/cli/` (`prime.CLIFS`, `prime.CLITopics`), a
+frozen copy of main's header, topics and fragments from before the MCP rewrite,
+through `renderCLITopic`, which renders them the way main did: CLI commands and
+`--body` payloads, the harness fragments, and the configured values above. The
+Claude Code plugin's SessionStart hook and the pi extension run bare `things
+prime`, and the skills run `things prime <topic>`, so a project still on them
+reads what it read before the MCP server landed, and moves to MCP when it gets
+an MCP config. `TestPrimeCLIMatchesMain` pins the output to golden files
+captured from main's build (`cmd/things/testdata/prime_cli/`), with no harness
+and each harness, and with models and hooks configured. Prime changes go to the
+MCP text only. The copy is deleted when the CLI's agent commands are removed.
 
 `ensureAssets` materializes the embedded tree into `~/.local/share/things/plugins`
 (its destination is a parameter, so tests drive it into a `t.TempDir()`), which the
@@ -831,10 +1030,28 @@ on your session model); an unset `after_task`/`after_run` renders no step at tha
 checkpoint, while validation remains mandatory. Configured model IDs must fit on one line. Hook
 prompts render verbatim inside `<after_task_prompt>`/`<after_run_prompt>` tags.
 
+`owner` and `projects` route the server's `/{owner}/{project}/mcp` path
+(`things web`/`things serve`):
+
+```json
+{
+  "owner": "md",
+  "projects": {
+    "things": ["git:github.com/michaeldwan/things", "project:agent-tasks"]
+  }
+}
+```
+
+`owner` defaults to `$USER`. Each project name maps to the typed scope ids
+(`kind:value`, as stored on things) that make up the project. Owner and project
+names are single path segments of letters, digits, `.`, `_` and `-`; `api` and
+`_` can't be owners. A project needs at least one scope id. The server warns
+at startup about a configured scope id that no thing carries.
+
 Loading config is read-only. Parsing is strict and consumes exactly one JSON
 value. `{}` and `null` are both empty configs; a blank or whitespace-only file is
-invalid. Unknown fields, trailing JSON, unsupported harness overrides, and
-multiline model IDs are rejected.
+invalid. Unknown fields, trailing JSON, unsupported harness overrides,
+multiline model IDs, and an invalid `owner` or `projects` entry are rejected.
 
 Only `implementing` and `executing` resolve storage and load `config.json`.
 Bare `prime` and every static topic stay store-independent. For those two

@@ -37,14 +37,11 @@ func (c *PrimeCmd) Run(resolveStore storeResolver) error {
 		}
 	}
 	if c.Topic != "" {
-		if !slices.Contains(prime.Topics, c.Topic) {
-			return &thingserr.ValidationError{
-				Field:   "topic",
-				Message: fmt.Sprintf("no procedure topic %q (known: %s)", c.Topic, strings.Join(prime.Topics, ", ")),
-			}
+		if err := validateTopic(c.Topic, prime.CLITopics); err != nil {
+			return err
 		}
 		resolved := config.Resolved{}
-		if c.Topic == "implementing" || c.Topic == "executing" {
+		if topicRendersConfig(c.Topic) {
 			store, err := resolveStore()
 			if err != nil {
 				return err
@@ -54,7 +51,7 @@ func (c *PrimeCmd) Run(resolveStore storeResolver) error {
 				return err
 			}
 		}
-		rendered, err := renderTopic(c.Topic, c.Harness, resolved)
+		rendered, err := renderCLITopic(c.Topic, c.Harness, resolved)
 		if err != nil {
 			return err
 		}
@@ -62,11 +59,11 @@ func (c *PrimeCmd) Run(resolveStore storeResolver) error {
 		return nil
 	}
 
-	header, err := prime.FS.ReadFile("header.md")
+	header, err := renderCLIHeader()
 	if err != nil {
-		return fmt.Errorf("read embedded header: %w", err)
+		return err
 	}
-	fmt.Print(string(header))
+	fmt.Print(header)
 	props := provenance.Location(provenance.Env{})
 	fmt.Println()
 	fmt.Println("## Current context")
@@ -80,6 +77,84 @@ func (c *PrimeCmd) Run(resolveStore storeResolver) error {
 	fmt.Printf("  actor:      %s\n", orDash(provenance.CurrentActor()))
 	fmt.Printf("  session:    %s\n", orDash(provenance.CurrentSession()))
 	return nil
+}
+
+// validateTopic refuses a topic outside topics, naming the ones in it: the
+// CLI serves prime.CLITopics, MCP prime.Topics.
+func validateTopic(topic string, topics []string) error {
+	if slices.Contains(topics, topic) {
+		return nil
+	}
+	return &thingserr.ValidationError{
+		Field:   "topic",
+		Message: fmt.Sprintf("no procedure topic %q (known: %s)", topic, strings.Join(topics, ", ")),
+	}
+}
+
+// topicRendersConfig reports whether topic renders values from config.json.
+// Only these topics read it, so every other topic renders without a store or
+// a valid config.
+func topicRendersConfig(topic string) bool {
+	return topic == "implementing" || topic == "executing"
+}
+
+// renderHeader renders the MCP overview for harness: header.md with the
+// tools, claims, and project sections from surface.mcp.md.
+// renderMCPInstructions adds the context block after it. The CLI prints its
+// frozen copy instead (renderCLIHeader).
+func renderHeader(harness string) (string, error) {
+	body, err := prime.FS.ReadFile("header.md")
+	if err != nil {
+		return "", fmt.Errorf("read embedded header: %w", err)
+	}
+	return fillTopic("header", string(body), headerFills(harness))
+}
+
+// headerFillValues are the per-harness values the MCP header renders.
+type headerFillValues struct {
+	// Skills is whether a human starts the execute, planning, and triage
+	// procedures with the harness's things skills rather than as MCP prompts.
+	// pi has no MCP prompt support, so its procedures start from the skills
+	// its things extension registers.
+	Skills bool
+}
+
+func headerFills(harness string) headerFillValues {
+	return headerFillValues{Skills: harness == "pi"}
+}
+
+// mcpPrimeContext is what the MCP instructions' context block names. MCP has
+// no session and no cwd or git repo of the client's, so the block names the
+// owner and project the connection's URL routes to and the agent from the
+// request's clientInfo.
+type mcpPrimeContext struct {
+	Owner   string
+	Project string
+	Agent   string
+}
+
+// mcpInstructionsLimit is the most instructions Claude Code passes to the
+// model: it keeps the first 2,048 characters of a server's instructions
+// (CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH) and marks the cut with
+// "[truncated]". The MCP header is written to fit within it, context block
+// included, and leaves the detail to the reference topic.
+const mcpInstructionsLimit = 2048
+
+// renderMCPInstructions renders the instructions an MCP server/discover
+// result carries for harness: the header, then a context block naming owner,
+// project, and agent in place of the CLI's cwd/git/session block.
+func renderMCPInstructions(harness string, ctx mcpPrimeContext) (string, error) {
+	header, err := renderHeader(harness)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString(header)
+	b.WriteString("\n## Current context\n\n")
+	fmt.Fprintf(&b, "  owner:   %s\n", orDash(ctx.Owner))
+	fmt.Fprintf(&b, "  project: %s\n", orDash(ctx.Project))
+	fmt.Fprintf(&b, "  agent:   %s\n", orDash(ctx.Agent))
+	return b.String(), nil
 }
 
 // planningFillValues are the per-harness values the planning topic substitutes
@@ -146,22 +221,24 @@ type executingFillValues struct {
 	// executor's description of the implementer's handback matches.
 	AfterTask bool
 	// AfterRun is the rendered `after_run` prompt block; empty when unset.
-	AfterRun            string
+	AfterRun string
+	// ImplementingCommand is how the executor tells an implementer to load
+	// the implementing topic.
 	ImplementingCommand string
 }
 
-func executingFills(harness string, resolved config.Resolved) executingFillValues {
-	implementingCommand := "`things prime implementing`"
-	if harness != "" {
-		implementingCommand = fmt.Sprintf("`things prime implementing --harness %s`", harness)
-	}
+// executingFills resolves the executing topic's values. Over MCP the server
+// reads the harness from the caller's clientInfo, so the topic name is all an
+// implementer passes; renderCLITopic replaces ImplementingCommand with the
+// CLI's command.
+func executingFills(resolved config.Resolved) executingFillValues {
 	fills := executingFillValues{
 		SmallModel:          renderModel(resolved.Models.Small),
 		StandardModel:       renderModel(resolved.Models.Standard),
 		LargeModel:          renderModel(resolved.Models.Large),
 		AfterTask:           isSet(resolved.Hooks.AfterTask),
 		AfterRun:            renderPrompt("after_run", resolved.Hooks.AfterRun, ""),
-		ImplementingCommand: implementingCommand,
+		ImplementingCommand: "the `implementing` topic from the `prime` tool",
 	}
 	fills.AnyModel = fills.SmallModel != "" || fills.StandardModel != "" || fills.LargeModel != ""
 	return fills
@@ -249,13 +326,17 @@ func validatePrimeConfig(cfg *config.Config) error {
 	return nil
 }
 
-// renderTopic assembles a topic for the selected harness: the base <topic>.md
-// followed by the optional <topic>.<harness>.md fragment if one exists, then
-// the topic's resolved values filled into the whole. A topic with no fragment
-// for the harness (or the harness-neutral empty harness) renders as the base
-// alone. The fragment files carry their own leading blank line, so
-// concatenation reproduces the section spacing. Filling after concatenation
-// lets a fragment branch on the same values as its base.
+// renderTopic assembles a topic of the MCP text for harness: the base
+// <topic>.md, then the optional <topic>.<harness>.md fragment if one exists,
+// then the footer from surface.mcp.md saying how to call the operations the
+// topic names, with the topic's resolved values filled into the whole. The
+// fragment and footer carry their own leading blank line, so concatenation
+// reproduces the section spacing. Filling after concatenation lets a fragment
+// branch on the same values as its base.
+//
+// The MCP server renders every topic through it, with the harness it reads
+// from clientInfo and the values resolved from its config.json. `things prime
+// <topic>` renders the frozen CLI copy instead (renderCLITopic).
 func renderTopic(topic, harness string, resolved config.Resolved) (string, error) {
 	base, err := prime.FS.ReadFile(topic + ".md")
 	if err != nil {
@@ -269,29 +350,43 @@ func renderTopic(topic, harness string, resolved config.Resolved) (string, error
 		}
 		body += string(fragment)
 	}
+	// operating documents CLI-only commands (backup, scope) written out in
+	// full, so it names no operation for a footer to explain.
+	if topic != "operating" {
+		body += `{{template "footer" .}}`
+	}
+	var fills any
 	switch topic {
 	case "planning":
-		return fillTopic(topic, body, planningFills(harness))
+		fills = planningFills(harness)
 	case "implementing":
-		return fillTopic(topic, body, implementingFills(resolved.Hooks))
+		fills = implementingFills(resolved.Hooks)
 	case "executing":
-		return fillTopic(topic, body, executingFills(harness, resolved))
+		fills = executingFills(resolved)
 	}
-	return body, nil
+	return fillTopic(topic, body, fills)
 }
 
-// fillTopic renders a topic's prose with its resolved values. text/template,
-// not html/template: the output is plain text an agent reads, and escaping
-// would mangle it. Topics branch with {{if}} on whether a value is set, so a
-// configured value renders its concrete instruction and an unset one renders
-// nothing; read the topic rendered both ways, not the template, to review it.
+// fillTopic renders MCP prose: the sections from surface.mcp.md, and the
+// topic's resolved values. text/template, not html/template: the output is
+// plain text an agent reads, and escaping would mangle it. Topics branch with
+// {{if}} on whether a value is set, so a configured value renders its concrete
+// instruction and an unset one renders nothing; read the topic rendered both
+// ways, not the template, to review it.
 func fillTopic(topic, body string, fills any) (string, error) {
-	tmpl, err := template.New(topic).Parse(body)
+	sections, err := prime.FS.ReadFile("surface.mcp.md")
+	if err != nil {
+		return "", fmt.Errorf("read embedded surface.mcp.md: %w", err)
+	}
+	tmpl, err := template.New(topic).Option("missingkey=error").Parse(body)
 	if err != nil {
 		return "", fmt.Errorf("parse embedded topic %q: %w", topic, err)
 	}
+	if _, err := tmpl.New("surface.mcp").Parse(string(sections)); err != nil {
+		return "", fmt.Errorf("parse embedded surface.mcp.md: %w", err)
+	}
 	var out strings.Builder
-	if err := tmpl.Execute(&out, fills); err != nil {
+	if err := tmpl.ExecuteTemplate(&out, topic, fills); err != nil {
 		return "", fmt.Errorf("render embedded topic %q: %w", topic, err)
 	}
 	return out.String(), nil

@@ -4,17 +4,16 @@ import (
 	"encoding/json"
 
 	"github.com/michaeldwan/things/internal/db"
-	"github.com/michaeldwan/things/internal/project"
 )
 
 // stampProvenanceScope merges detected provenance into a create payload's
-// properties and stamps the resolved project's typed scopes onto the payload's
+// properties and stamps the caller's project scopes onto the payload's
 // Scopes (the things.scopes column) when the caller didn't supply any. The
 // policy is load-bearing and shared by the thing-create surfaces (`new`, `apply`
 // op=new): a caller-supplied scope set always wins, and an unresolved project is
 // a loud failure (resolveErr) rather than a guess. Kept in one place so the
 // surfaces can't drift.
-func stampProvenanceScope(params *db.CreateParams, prov map[string]json.RawMessage, resolved project.Resolution, resolveErr error) error {
+func stampProvenanceScope(params *db.CreateParams, prov map[string]json.RawMessage, scopes []string, resolveErr error) error {
 	if params.Properties == nil {
 		params.Properties = make(map[string]json.RawMessage, len(prov))
 	}
@@ -27,7 +26,7 @@ func stampProvenanceScope(params *db.CreateParams, prov map[string]json.RawMessa
 		if resolveErr != nil {
 			return resolveErr
 		}
-		params.Scopes = resolved.IDs()
+		params.Scopes = scopes
 	}
 	return nil
 }

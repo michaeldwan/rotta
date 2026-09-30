@@ -98,6 +98,18 @@ func ValidateRaw(cmd string, raw []byte) error {
 	return validateInstance(cmd, inst)
 }
 
+// ValidateAgainst checks raw against input, a schema that isn't one of the
+// published command schemas (an MCP tool's input, say), reporting a failure
+// the same way ValidateRaw does. key names the schema for the compile cache:
+// one key must always be passed the same schema.
+func ValidateAgainst(key string, input map[string]any, raw []byte) error {
+	var inst any
+	if err := json.Unmarshal(raw, &inst); err != nil {
+		return &thingserr.InvalidJSONError{Detail: err.Error()}
+	}
+	return validateInstanceWithSchema(key, input, inst)
+}
+
 // Validate checks v — any Go value that marshals to the shape cmd's input
 // schema describes — against that compiled schema, before any domain
 // validator runs. A failure translates to a thingserr.ValidationError so the

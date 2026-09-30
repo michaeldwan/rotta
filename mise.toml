@@ -63,6 +63,7 @@ set -euo pipefail
 # Generate the per-harness skill trees from the single manifest (prime/manifest.json)
 # into dist/skills/<harness>/. claude-code gets bare-named skill dirs (execute/),
 # other harnesses get things-<name>/; each pointer body carries its --harness flag.
+# pi also gets dist/skills/pi-mcp/, the same skills pointing at the MCP prime tool.
 # This replaces the old hand-written per-skill SKILL.md tree.
 go run ./scripts/skillgen
 
@@ -77,12 +78,15 @@ find "$dest" -mindepth 1 -not -name .gitkeep -prune -exec rm -rf {} +
 mkdir -p "$dest/harness/pi"
 cp -R .claude-plugin "$dest/.claude-plugin"
 cp -R harness/claude-code "$dest/harness/claude-code"
-# Stage the pi package dep-free: package.json + index.ts + the resolved skills
-# tree (real files from dist/skills/pi, NOT the harness/pi/skills symlink). pi
-# resolves its own SDK peer dep at load, so no node_modules.
+# Stage the pi package dep-free: package.json + index.ts + the resolved skill
+# trees (real files from dist/skills/pi and dist/skills/pi-mcp, NOT the
+# harness/pi/skills and skills-mcp symlinks). The extension registers skills/
+# (CLI-backed) or skills-mcp/ (MCP-backed) per project. pi resolves its own
+# SDK peer dep at load, so no node_modules.
 cp harness/pi/package.json "$dest/harness/pi/package.json"
 cp harness/pi/index.ts "$dest/harness/pi/index.ts"
 cp -R dist/skills/pi "$dest/harness/pi/skills"
+cp -R dist/skills/pi-mcp "$dest/harness/pi/skills-mcp"
 # Stage the generated per-harness skill trees:
 #  - claude-code's bare-named skills go straight into its plugin payload, so
 #    `claude plugin install` ships them (plugins auto-discover skills/<name>/).

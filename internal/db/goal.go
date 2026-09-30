@@ -11,7 +11,6 @@ import (
 	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/id"
-	"github.com/michaeldwan/things/internal/provenance"
 )
 
 // Goal is one row fusing an outcome (the end state, true once it lands) to its verification
@@ -135,7 +134,7 @@ func CreateGoal(conn *sqlite.Conn, thingID string, p CreateGoalParams) (Goal, er
 
 func createGoalAtPosition(conn *sqlite.Conn, thingID string, p CreateGoalParams, position int) (Goal, error) {
 	nowMs := time.Now().UnixMilli()
-	actor := provenance.CurrentActor()
+	actor := actorFor(conn)
 	g := Goal{
 		ID:             id.New(),
 		ThingID:        thingID,
@@ -144,7 +143,7 @@ func createGoalAtPosition(conn *sqlite.Conn, thingID string, p CreateGoalParams,
 		Position:       position,
 		CreatedAt:      FormatMS(nowMs),
 		CreatedBy:      actor,
-		CreatedSession: provenance.CurrentSession(),
+		CreatedSession: sessionFor(conn),
 		UpdatedAt:      FormatMS(nowMs),
 		UpdatedBy:      actor,
 	}

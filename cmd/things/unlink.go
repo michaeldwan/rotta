@@ -14,5 +14,14 @@ type UnlinkCmd struct {
 }
 
 func (c *UnlinkCmd) Run(ctx context.Context, database *db.DB) error {
-	return runEdgeStream(ctx, database, c.Source, c.Target, &c.Payload, c.Fields, "unlink", true)
+	conn, err := database.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
+
+func (c *UnlinkCmd) exec(cl *caller) error {
+	return runEdgeStream(cl, c.Source, c.Target, &c.Payload, c.Fields, "unlink", true)
 }

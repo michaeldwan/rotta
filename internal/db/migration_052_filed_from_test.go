@@ -134,5 +134,5 @@ func TestMigration052MovesFiledLocationProperties(t *testing.T) {
 
 	version, err := DatabaseSchemaVersion(conn)
 	require.NoError(t, err)
-	assert.Equal(t, 52, version)
+	assert.Equal(t, TargetSchemaVersion(), version)
 }

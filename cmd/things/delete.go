@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/michaeldwan/things/internal/db"
@@ -30,13 +29,16 @@ func (c *DeleteCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
 
+func (c *DeleteCmd) exec(cl *caller) error {
 	sel, err := resolveSelector(c.Fields, mutationSets)
 	if err != nil {
 		return err
 	}
 	sels := applySelectors{thing: sel}
-	a := newApplier(conn)
+	a := cl.applier()
 
 	// `things delete <id>` is complete from the positional id alone — no payload
 	// needed. When an id is given and no --body was passed, drive one delete from
@@ -49,7 +51,7 @@ func (c *DeleteCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 
 	positionalUsed := false
-	return runStream(reader, os.Stdout, "delete", func(enc *json.Encoder, raw []byte) bool {
+	return runStream(reader, cl.out, "delete", func(enc *json.Encoder, raw []byte) bool {
 		var line deleteLine
 		if err := validateRawThenStrictDecode("delete", raw, &line); err != nil {
 			return writeLineError(enc, err, raw)

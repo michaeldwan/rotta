@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/opline"
@@ -27,16 +26,19 @@ func (c *UpdateCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
 
+func (c *UpdateCmd) exec(cl *caller) error {
 	sel, err := resolveSelector(c.Fields, mutationSets)
 	if err != nil {
 		return err
 	}
 	sels := applySelectors{thing: sel}
-	a := newApplier(conn)
+	a := cl.applier()
 
 	positionalUsed := false
-	return runStream(c.Reader, os.Stdout, "update", func(enc *json.Encoder, raw []byte) bool {
+	return runStream(c.Reader, cl.out, "update", func(enc *json.Encoder, raw []byte) bool {
 		var line updateLine
 		if err := validateRawThenStrictDecode("update", raw, &line); err != nil {
 			return writeLineError(enc, err, raw)

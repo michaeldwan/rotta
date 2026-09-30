@@ -14,6 +14,7 @@ import (
 	"github.com/michaeldwan/things/internal/schema"
 	"github.com/michaeldwan/things/internal/thingserr"
 	"github.com/michaeldwan/things/internal/view"
+	"zombiezen.com/go/sqlite"
 )
 
 // handleThingScope resolves the scope the canonical /thing/<id> entry redirects
@@ -259,6 +260,17 @@ func (s *Server) handleThing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, detail)
 }
 
+// asOwner runs fn with the writes on conn recorded as the configured owner: a
+// dashboard write is made by the person at the browser, and locally that is
+// the owner, not whatever environment started the server. With no owner
+// configured the process's identity stands.
+func (s *Server) asOwner(conn *sqlite.Conn, fn func() error) error {
+	if s.projects.Owner == "" {
+		return fn()
+	}
+	return db.WithIdentity(conn, db.Identity{Actor: s.projects.Owner}, fn)
+}
+
 // statusWriteRequest is the body of POST /api/things/{id}/status. From is the
 // status the client observed (the compare-and-swap guard); Status is the target.
 // Message routes to a comment homed on the thing and is required for terminal
@@ -308,27 +320,29 @@ func (s *Server) handleStatusWrite(w http.ResponseWriter, r *http.Request) {
 	from := db.Status(req.From)
 	var thing db.Thing
 	var outcome db.ClosureOutcome
-	err = db.WithTx(conn, func() error {
-		before, err := db.GetThing(conn, r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		if before.Status != from {
-			return &thingserr.StatusConflictError{Expected: string(from), Current: string(before.Status)}
-		}
-		if err := schema.ValidateMergedUpdate(before, db.UpdateParams{Status: &status, Message: req.Message}); err != nil {
-			return err
-		}
+	err = s.asOwner(conn, func() error {
+		return db.WithTx(conn, func() error {
+			before, err := db.GetThing(conn, r.PathValue("id"))
+			if err != nil {
+				return err
+			}
+			if before.Status != from {
+				return &thingserr.StatusConflictError{Expected: string(from), Current: string(before.Status)}
+			}
+			if err := schema.ValidateMergedUpdate(before, db.UpdateParams{Status: &status, Message: req.Message}); err != nil {
+				return err
+			}
 
-		// The stale-view check stays before schema validation so stale status writes
-		// report 409 even when the requested transition would also fail a gate.
-		var updateErr error
-		thing, outcome, updateErr = db.UpdateLoadedThing(conn, before, db.UpdateParams{
-			Status:   &status,
-			IfStatus: &from,
-			Message:  req.Message,
+			// The stale-view check stays before schema validation so stale status writes
+			// report 409 even when the requested transition would also fail a gate.
+			var updateErr error
+			thing, outcome, updateErr = db.UpdateLoadedThing(conn, before, db.UpdateParams{
+				Status:   &status,
+				IfStatus: &from,
+				Message:  req.Message,
+			})
+			return updateErr
 		})
-		return updateErr
 	})
 	if err != nil {
 		writeError(w, err)

@@ -13,10 +13,13 @@ things update $LEAF --body '{"goals":[{"id":"'$GL'","stamp":{"verdict":"approved
 things show $LEAF
 stdout '"frontier":"ready"'
 
-# Claim by full id: emits a claim object, exit 0.
+# Claim by full id: emits a claim object naming the claiming actor, exit 0. A
+# CLI claim is held by its session and carries no token.
 things claim $LEAF
 stdout '"thing_id":"'$LEAF'"'
+stdout '"claimed_by":"test-actor"'
 stdout '"claimed_at"'
+! stdout '"token"'
 
 # Claiming leaves the thing's frontier at ready and sets the claimed signal
 # alongside it; the claim still drops it out of ready.
@@ -54,15 +57,16 @@ things show $LEAF --fields updated_at,updated_by
 stdout '"updated_by":"test-actor"'
 
 # A claim held by another session is rejected: error code claim_held, details
-# naming the holder, non-zero exit. (The one-winner invariant itself is proven in
-# the Go test TestSetClaimConcurrentDistinctSessionsOneWinner; this pins the shape
-# an agent that loses the race actually sees.)
+# naming the holding session and the actor that claimed it, non-zero exit. (The
+# one-winner invariant itself is proven in the Go test
+# TestSetClaimConcurrentDistinctSessionsOneWinner; this pins the shape an agent
+# that loses the race actually sees.)
 env THINGS_SESSION=holder-a
 things claim $LEAF
 env THINGS_SESSION=holder-b
 ! things claim $LEAF
 stdout '"code":"claim_held"'
-stdout '"detail":\{"holder":"holder-a","thing_id":"'$LEAF'"\}'
+stdout '"detail":\{"claimed_by":"test-actor","holder":"holder-a","thing_id":"'$LEAF'"\}'
 stdout '"input":"'$LEAF'"'
 
 # Re-claiming from the holding session is idempotent, not a rejection.

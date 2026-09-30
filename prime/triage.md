@@ -7,16 +7,16 @@ when the human asks for it. The human decides every change.
 
 Run the existing queries:
 
-    things ready
-    things list
-    things list --filter '{"stale":true}'
-    things list --filter '{"type":["note"],"unparented":true}'
-    things list --filter '{"search":"..."}'
+    ready
+    list
+    list {"filter":{"stale":true}}
+    list {"filter":{"type":["note"],"unparented":true}}
+    list {"filter":{"search":"..."}}
 
 Use the search filter to find possible duplicates across titles, bodies, goals, and comments.
 Before judging any thing, read it:
 
-    things show <id> --fields all
+    show {"ids":["<id>"],"fields":"all"}
 
 Read its body, comments, goals, edges, and referenced artifacts as needed. Don't propose a
 change from its title alone.
@@ -35,12 +35,12 @@ mutations you would make. Then stop and wait.
 Apply only what the human accepts. If they adjust the proposal, apply only the adjusted action.
 If they skip it, leave it unchanged. Create new work only when they request it.
 
-Never run `things delete` without explicit approval to delete the named thing. Use deletion only
+Never call `delete` without explicit approval to delete the named thing. Use deletion only
 when the human wants the record removed rather than closed or canceled.
 
 A note may become a task or plan during triage. Update that note in place, including its parent
-and any goals required by its new type in the same `things apply`; don't create a replacement.
+and any goals required by its new type in the same `apply`; don't create a replacement.
 If it needs full goal shaping or decomposition, offer a planning session and wait. Start
-`things prime planning` only after the human accepts.
+the `planning` procedure only after the human accepts.
 
 Finish by reporting the accepted changes and the groups the human skipped or deferred.

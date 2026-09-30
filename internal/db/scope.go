@@ -11,7 +11,6 @@ import (
 	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/jsonutil"
-	"github.com/michaeldwan/things/internal/provenance"
 )
 
 // scopeMatchSQL renders a boolean predicate that is true when the thing under
@@ -464,8 +463,8 @@ func RenameScope(conn *sqlite.Conn, oldID, newID string) (RenameScopeResult, err
 		}
 
 		nowMs := time.Now().UnixMilli()
-		actor := provenance.CurrentActor()
-		session := provenance.CurrentSession()
+		actor := actorFor(conn)
+		session := sessionFor(conn)
 
 		for _, r := range rows {
 			seen := make(map[string]struct{}, len(r.scopes))
@@ -711,8 +710,8 @@ func deleteScopeInTx(conn *sqlite.Conn, scope string, dryRun bool) (DeleteScopeR
 	// set and preserving the JSON-array invariant.
 	if len(keptIDs) > 0 {
 		nowMs := time.Now().UnixMilli()
-		actor := provenance.CurrentActor()
-		session := provenance.CurrentSession()
+		actor := actorFor(conn)
+		session := sessionFor(conn)
 		for _, c := range candidates {
 			if _, ok := keptIDs[c.id]; !ok {
 				continue

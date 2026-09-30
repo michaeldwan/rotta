@@ -7,8 +7,8 @@ You are given one claimed `things` id by an executor. Build it, run its checks{{
 
 Work only in the directory the executor names.
 
-Run `things show <id> --fields all`. Read the body, inherited context, comments, linked things,
-and every file it names.
+Run `show {"ids":["<id>"],"fields":"all"}`. Read the body, inherited context, comments, linked
+things, and every file it names.
 
 If the work is ambiguous, contradictory, blocked, or asks for a goal that is wrong or
 unreachable, stop. Report the exact problem and what you recommend doing. Don't guess or edit
@@ -21,7 +21,7 @@ the project. Keep fixing the work until every check passes. If the project decla
 say so and run none. If a check can't run, stop and report why.
 
 Capture anything you notice but won't do as an open note under the plan. Create the note and
-its `child_of` edge together with `things apply`.
+its `child_of` edge together in one `apply`.
 
 {{if .AfterTask}}## after_task
 

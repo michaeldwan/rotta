@@ -99,6 +99,7 @@ func TestTriggersBackup(t *testing.T) {
 		{name: "tree", command: "tree <id>", want: true},
 		{name: "ready", command: "ready", want: true},
 		{name: "web", command: "web", want: false},
+		{name: "serve", command: "serve", want: false},
 		{name: "backup", command: "backup", want: false},
 		{name: "backup create", command: "backup create", want: false},
 		{name: "version", command: "version", want: false},

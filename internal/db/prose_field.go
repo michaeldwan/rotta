@@ -115,6 +115,11 @@ func (p ProseField) fileRef() (string, bool) {
 	return p.path, p.isRef
 }
 
+// IsFileRef reports whether the field is an {"@file": path} ref not yet read.
+func (p ProseField) IsFileRef() bool {
+	return p.isRef
+}
+
 // Literal returns the literal value. An unresolved file ref has no literal and
 // returns ""; callers must run the resolve pass first.
 func (p ProseField) Literal() string {

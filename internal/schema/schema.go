@@ -141,6 +141,9 @@ func initCommands() {
 			applyCmd(),
 			treeCmd(),
 			readyCmd(),
+			claimCmd(),
+			releaseCmd(),
+			schemaCmd(),
 		}
 		commandsCache.byName = make(map[string]Command, len(commandsCache.list))
 		for _, c := range commandsCache.list {
@@ -383,14 +386,14 @@ func edgeOutput(id, desc string) map[string]any {
 func newCmd() Command {
 	input := reflectInput(
 		"https://things.dev/schema/new/input.json",
-		"Payload for `things new`. Creates work only; title is required. Comments are captured with `things comment`. status defaults to open.",
+		"Input for `new`. Creates work only; title is required. Comments are captured with `comment`. status defaults to open.",
 		db.CreateParams{},
 	)
 	return Command{
 		Name:        "new",
 		Description: "Create a new work thing.",
 		Input:       input,
-		Output:      thingResultOutput("https://things.dev/schema/thing.json", "The created thing — projected to the selected --fields, the working view when --fields is omitted."),
+		Output:      thingResultOutput("https://things.dev/schema/thing.json", "The created thing — projected to the selected fields, the working view when fields is omitted."),
 	}
 }
 
@@ -402,7 +405,7 @@ func newCmd() Command {
 func commentCmd() Command {
 	input := rootObject(
 		"https://things.dev/schema/comment/input.json",
-		"Payload for `things comment`. The body carries its content; an optional title labels it. A single positional id (argv) homes the comment on that thing — a comment must have a home. No status/outcome/subtype/message — a comment is complete when written.",
+		"Input for `comment`. The body carries its content; an optional title labels it. The comment is homed on the thing its id names — a comment must have a home. No status/outcome/subtype/message — a comment is complete when written.",
 		map[string]any{
 			"title": map[string]any{"type": "string", "pattern": db.TitlePattern},
 			"body":  proseFieldSchema(),
@@ -426,7 +429,7 @@ func commentOutput() map[string]any {
 	return map[string]any{
 		"$schema":              Dialect,
 		"$id":                  "https://things.dev/schema/comment/output.json",
-		"description":          "The created comment, a row in the standalone comments table — projected to the selected --fields, a trimmed default when --fields is omitted.",
+		"description":          "The created comment, a row in the standalone comments table — projected to the selected fields, a trimmed default when fields is omitted.",
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
@@ -446,56 +449,56 @@ func commentOutput() map[string]any {
 func updateCmd() Command {
 	input := reflectInput(
 		"https://things.dev/schema/update/input.json",
-		"Payload for `things update`. All fields optional (a patch). id may be positional instead. The CLI overlays the patch onto the stored row and validates the merged document against the `new` input schema, so cross-field gates and required-field checks are shared with create.",
+		"Input for `update`. Every field but id is optional (a patch). The patch is overlaid onto the stored row and the merged document validated against the `new` input schema, so cross-field gates and required-field checks are shared with create.",
 		opline.UpdateLine{},
 	)
 	return Command{
 		Name:        "update",
 		Description: "Update a thing.",
 		Input:       input,
-		Output:      thingResultOutput("https://things.dev/schema/thing.json", "The updated thing — projected to the selected --fields, the working view when --fields is omitted."),
+		Output:      thingResultOutput("https://things.dev/schema/thing.json", "The updated thing — projected to the selected fields, the working view when fields is omitted."),
 	}
 }
 
 func deleteCmd() Command {
 	input := reflectInput(
 		"https://things.dev/schema/delete/input.json",
-		"Payload for `things delete`. id may be positional instead. No required fields — delete locally tombstones the thing and the rows it owns (properties, comments, incident edges) and cascades by default over the exclusively-owned child_of subtree (boundary descendants held by an outside parent are preserved). Distinct from status:canceled, which stays visible and queryable.",
+		"Input for `delete`. Delete locally tombstones the thing and the rows it owns (properties, comments, incident edges) and cascades by default over the exclusively-owned child_of subtree (boundary descendants held by an outside parent are preserved). Distinct from status:canceled, which stays visible and queryable.",
 		opline.DeleteLine{},
 	)
 	return Command{
 		Name:        "delete",
 		Description: "Delete a thing and locally tombstone the rows it owns.",
 		Input:       input,
-		Output:      thingResultOutput("https://things.dev/schema/thing.json", "The deleted thing, a pre-deletion snapshot — projected to the selected --fields, the working view when --fields is omitted."),
+		Output:      thingResultOutput("https://things.dev/schema/thing.json", "The deleted thing, a pre-deletion snapshot — projected to the selected fields, the working view when fields is omitted."),
 	}
 }
 
 func linkCmd() Command {
 	input := reflectInput(
 		"https://things.dev/schema/link/input.json",
-		"Payload for `things link`. source/target may be positional. Self-edges (source == target) are rejected by the CLI.",
+		"Input for `link`. Self-edges (source == target) are rejected.",
 		opline.LinkLine{},
 	)
 	return Command{
 		Name:        "link",
 		Description: "Create a typed edge between two things.",
 		Input:       input,
-		Output:      edgeOutput("https://things.dev/schema/edge.json", "The created edge — projected to the selected --fields, a trimmed default when --fields is omitted."),
+		Output:      edgeOutput("https://things.dev/schema/edge.json", "The created edge — projected to the selected fields, a trimmed default when fields is omitted."),
 	}
 }
 
 func unlinkCmd() Command {
 	input := reflectInput(
 		"https://things.dev/schema/unlink/input.json",
-		"Payload for `things unlink`. source/target may be positional.",
+		"Input for `unlink`.",
 		opline.LinkLine{},
 	)
 	return Command{
 		Name:        "unlink",
 		Description: "Remove a typed edge between two things.",
 		Input:       input,
-		Output:      edgeOutput("https://things.dev/schema/edge.json", "The removed edge — projected to the selected --fields, a trimmed default when --fields is omitted."),
+		Output:      edgeOutput("https://things.dev/schema/edge.json", "The removed edge — projected to the selected fields, a trimmed default when fields is omitted."),
 	}
 }
 
@@ -510,7 +513,7 @@ func applyCmd() Command {
 	input := map[string]any{
 		"$schema":     Dialect,
 		"$id":         "https://things.dev/schema/apply/input.json",
-		"description": "One op in the `things apply` JSON Lines stream (one JSON value per line, all in one transaction). $ref handles resolve forward-only at runtime.",
+		"description": "One op in an `apply` batch; the batch runs in order, in one transaction. $ref handles resolve forward-only at runtime.",
 		"oneOf": []any{
 			withOpConst(reflectOp(opline.NewOp{}), "new"),
 			withOpConst(reflectOp(opline.UpdateOp{}), "update"),
@@ -522,10 +525,10 @@ func applyCmd() Command {
 	output := map[string]any{
 		"$schema":     Dialect,
 		"$id":         "https://things.dev/schema/apply/output.json",
-		"description": "Per-op result, aligned 1:1 with input: a thing (new/update/delete) or an edge (link/unlink). --fields projects each op by its own result type; omitted, each op defaults to its result type's working view (the thing working view for new/update/delete, the trimmed edge default for link/unlink), matching the singular mutations. --fields all restores the full row.",
+		"description": "Per-op result, aligned 1:1 with input: a thing (new/update/delete) or an edge (link/unlink). `fields` projects each op by its own result type; omitted, each op defaults to its result type's working view (the thing working view for new/update/delete, the trimmed edge default for link/unlink), matching the singular mutations. fields `all` restores the full row.",
 		"oneOf": []any{
-			thingResultOutput("https://things.dev/schema/thing.json", "A thing, projected to the selected --fields."),
-			edgeOutput("https://things.dev/schema/edge.json", "An edge, projected to the selected --fields."),
+			thingResultOutput("https://things.dev/schema/thing.json", "A thing, projected to the selected fields."),
+			edgeOutput("https://things.dev/schema/edge.json", "An edge, projected to the selected fields."),
 		},
 	}
 	return Command{
@@ -593,7 +596,7 @@ func listCmd() Command {
 	filter := map[string]any{
 		"$schema":              Dialect,
 		"$id":                  "https://things.dev/schema/list/filter.json",
-		"description":          "Value of --filter. status/type/subtype accept a string or array of strings (any-of). unparented keeps only things with no live child_of parent; combined with type it is the inbox query, {\"type\":\"note\",\"unparented\":true}. stale:true keeps only live things untouched for more than 14 days. search is a case-insensitive substring query (OR across whitespace-separated terms) over a thing's title/body, its goals' outcome/verification, and its comments. properties maps each key to a value or array of values (any-of).",
+		"description":          "The `list` filter. status/type/subtype accept a string or array of strings (any-of). unparented keeps only things with no live child_of parent; combined with type it is the inbox query, {\"type\":\"note\",\"unparented\":true}. stale:true keeps only live things untouched for more than 14 days. search is a case-insensitive substring query (OR across whitespace-separated terms) over a thing's title/body, its goals' outcome/verification, and its comments. properties maps each key to a value or array of values (any-of). frontier (a string or array) selects on the derived frontier within whatever status matched. tags keeps things carrying all of the listed tags.",
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
@@ -603,6 +606,12 @@ func listCmd() Command {
 			"stale":      boolSchema(),
 			"subtype":    stringOrArray(),
 			"search":     strSchema(),
+			"frontier":   stringOrArray(),
+			"tags": map[string]any{
+				"type":     "array",
+				"minItems": 1,
+				"items":    strSchema(),
+			},
 			"properties": map[string]any{
 				"type":                 "object",
 				"additionalProperties": true,
@@ -611,9 +620,9 @@ func listCmd() Command {
 	}
 	return Command{
 		Name:        "list",
-		Description: "List things. Input schema describes the --filter JSON, not a stdin payload.",
+		Description: "List things.",
 		Input:       filter,
-		Output:      thingOutput("https://things.dev/schema/thing.json", "A thing — projected to the selected --fields, the working view when --fields is omitted.", nil),
+		Output:      thingOutput("https://things.dev/schema/thing.json", "A thing — projected to the selected fields, the working view when fields is omitted.", nil),
 	}
 }
 
@@ -630,7 +639,7 @@ func treeCmd() Command {
 	out := map[string]any{
 		"$schema":              Dialect,
 		"$id":                  "https://things.dev/schema/tree/output.json",
-		"description":          "A thing with its child_of subtree under `children` (recursive) — projected to the selected --fields, the working view (carried on every node including descendants) when --fields is omitted.",
+		"description":          "A thing with its child_of subtree under `children` (recursive) — projected to the selected fields, the working view (carried on every node including descendants) when fields is omitted.",
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": withExtra(thingProperties(), map[string]any{
@@ -646,14 +655,54 @@ func treeCmd() Command {
 func readyCmd() Command {
 	out := thingOutput(
 		"https://things.dev/schema/ready/output.json",
-		"A thing on the actionable frontier plus an unblocks count. With --include-claimed, claimed rows also carry their session and claimed_at. Projected to the selected --fields, the working view when --fields is omitted.",
+		"A thing on the actionable frontier plus an unblocks count. With include_claimed, claimed rows also carry their session and claimed_at. Projected to the selected fields, the working view when fields is omitted.",
 		map[string]any{
 			"unblocks":   map[string]any{"type": "integer"},
 			"session":    strSchema(),
 			"claimed_at": strSchema(),
 		},
 	)
-	return Command{Name: "ready", Description: "List actionable work, optionally including claimed rows with --include-claimed.", Output: out}
+	return Command{Name: "ready", Description: "List actionable work, optionally including claimed rows.", Output: out}
+}
+
+// claimCmd, releaseCmd and schemaCmd take only arguments, no JSON payload.
+// They're listed so every agent-facing command has one description, which the
+// MCP tools reuse. schema has no MCP tool: each tool advertises its own input
+// and output schemas.
+
+func claimCmd() Command {
+	out := reflectOp(db.Claim{})
+	out["$schema"] = Dialect
+	out["$id"] = "https://things.dev/schema/claim/output.json"
+	out["description"] = "The claim now held on the thing. token is present only on a claim held by token (MCP), where it is the value to pass back to re-claim or release."
+	return Command{
+		Name:        "claim",
+		Description: "Claim a thing as being worked right now (sets the claimed signal, out of ready).",
+		Output:      out,
+	}
+}
+
+func releaseCmd() Command {
+	out := map[string]any{
+		"$schema":              Dialect,
+		"$id":                  "https://things.dev/schema/release/output.json",
+		"description":          "The released thing's id. Releasing an unclaimed thing is not an error.",
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           map[string]any{"thing_id": strSchema()},
+	}
+	return Command{
+		Name:        "release",
+		Description: "Release a claimed thing (clears the claimed signal).",
+		Output:      out,
+	}
+}
+
+func schemaCmd() Command {
+	return Command{
+		Name:        "schema",
+		Description: "Print JSON Schema for command inputs and outputs.",
+	}
 }
 
 func withExtra(base, extra map[string]any) map[string]any {

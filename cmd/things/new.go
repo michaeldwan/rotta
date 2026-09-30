@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os"
 
 	"github.com/michaeldwan/things/internal/db"
 )
@@ -19,15 +18,18 @@ func (c *NewCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
 
+func (c *NewCmd) exec(cl *caller) error {
 	sel, err := resolveSelector(c.Fields, mutationSets)
 	if err != nil {
 		return err
 	}
 	sels := applySelectors{thing: sel}
-	a := newApplier(conn)
+	a := cl.applier()
 
-	return runStream(c.Reader, os.Stdout, "new", func(enc *json.Encoder, raw []byte) bool {
+	return runStream(c.Reader, cl.out, "new", func(enc *json.Encoder, raw []byte) bool {
 		if err := validateRawWithMessageFallback("new", raw, c.Message); err != nil {
 			return writeLineError(enc, err, raw)
 		}

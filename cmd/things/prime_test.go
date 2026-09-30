@@ -17,11 +17,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestPrimeTopicsConsistent couples the three independent copies of the topic
-// set — prime.Topics, the embedded base <topic>.md files in prime/, and the index
-// line printed in header.md — so adding or renaming a topic without updating all
-// three fails here instead of rotting silently (a prime.Topics name with no
+// TestPrimeTopicsConsistent couples the three independent copies of the MCP
+// topic set — prime.Topics, the embedded base <topic>.md files in prime/, and
+// the index line in header.md — so adding or renaming a topic without updating
+// all three fails here instead of rotting silently (a prime.Topics name with no
 // backing file that only errors at runtime, or a topic missing from the index).
+// TestPrimeCLITopicsConsistent does the same for the CLI's frozen copy.
 func TestPrimeTopicsConsistent(t *testing.T) {
 	header, err := prime.FS.ReadFile("header.md")
 	require.NoError(t, err)
@@ -36,15 +37,14 @@ func TestPrimeTopicsConsistent(t *testing.T) {
 
 	// Reverse: every embedded .md is accounted for — a base <topic>.md must be in
 	// prime.Topics (no orphan/dead file shipped to harnesses) and a fragment
-	// <topic>.<harness>.md must name a known topic. header.md is the bare-prime
-	// reference, not a topic. This replaces the old 1:1 length check, which no
-	// longer applies now that prime/ also contains header.md, manifest.json,
-	// and fragments alongside the base topic files.
+	// <topic>.<harness>.md must name a known topic. header.md is the overview
+	// and surface.mcp.md the MCP sections, not topics. The CLI's copy in cli/
+	// is a separate embed, not in prime.FS.
 	entries, err := prime.FS.ReadDir(".")
 	require.NoError(t, err)
 	for _, e := range entries {
 		name := e.Name()
-		if !strings.HasSuffix(name, ".md") || name == "header.md" {
+		if !strings.HasSuffix(name, ".md") || name == "header.md" || name == "surface.mcp.md" {
 			continue
 		}
 		stem := strings.TrimSuffix(name, ".md")
@@ -100,40 +100,39 @@ func TestPrimeNamesNoRetiredStatus(t *testing.T) {
 	assert.NotZero(t, checked, "no embedded prime files were checked")
 }
 
-// TestPrimeHeaderNamesEveryFrontierReason pins header.md's frontier_reasons
-// enumeration to the vocabulary the derivation actually emits. Migration 040
-// shipped `ancestor_unapproved` and `no_goals` while header.md went on listing
-// five reasons, so a primed agent reading a blocked thing met a reason the
-// documentation never mentioned. There's no way to explain a `blocked` frontier
-// from prime alone if prime doesn't name the reason, and prime is installed into
-// other projects' harnesses where this doc is all an agent has.
-func TestPrimeHeaderNamesEveryFrontierReason(t *testing.T) {
-	header, err := prime.FS.ReadFile("header.md")
+// TestPrimeReferenceNamesEveryFrontierReason pins the reference topic's
+// frontier_reasons enumeration to the vocabulary the derivation actually
+// emits. Migration 040 shipped `ancestor_unapproved` and `no_goals` while prime
+// went on listing five reasons, so a primed agent reading a blocked thing met a
+// reason the documentation never mentioned. There's no way to explain a
+// `blocked` frontier from prime alone if prime doesn't name the reason, and
+// prime is installed into other projects' harnesses where this doc is all an
+// agent has.
+func TestPrimeReferenceNamesEveryFrontierReason(t *testing.T) {
+	reference, err := prime.FS.ReadFile("reference.md")
 	require.NoError(t, err)
 	for _, reason := range db.FrontierReasonTypes() {
-		assert.Containsf(t, string(header), string(reason),
-			"frontier reason %q is emitted by the derivation but never named in prime/header.md", reason)
+		assert.Containsf(t, string(reference), string(reason),
+			"frontier reason %q is emitted by the derivation but never named in prime/reference.md", reason)
 	}
 }
 
 // TestRenderTopicIsBasePlusFills guards that renderTopic adds nothing beyond the
-// base <topic>.md and the values that topic substitutes into its own sentences.
-// A topic with no fragment for a given harness — including the harness-neutral
-// empty one — must render as that filled base, so the fragment mechanism can't
-// perturb a topic that defines no fragment, and substitution can't leak into a
-// topic that defines none. executing is excluded for a named harness: it ships
-// fragments by design.
+// base <topic>.md, the MCP footer, and the values that topic substitutes
+// into its own sentences. A topic with no fragment for a given harness —
+// including the harness-neutral empty one — must render as that filled base
+// plus footer, so the fragment mechanism can't perturb a topic that defines no
+// fragment, and substitution can't leak into a topic that defines none.
+// executing is excluded for a named harness: it ships fragments by design.
 //
 // This is a wiring check, not a content check: it builds the expected text with
 // the same fillTopic renderTopic calls, so it catches renderTopic dropping the
-// fills or picking the wrong harness, never a wrong value inside them.
-// TestRenderPlanningNamesQuestionTool owns what the values actually say.
+// fills, the footer, or picking the wrong harness, never a wrong
+// value inside them. TestRenderPlanningNamesQuestionTool owns what the values
+// actually say.
 //
-// It also proves no harness is handed an unrendered placeholder, over the whole
-// matrix rather than one filled topic alone. Topics without inline values never
-// reach the template, so braces written into one ship to an agent verbatim, and
-// that is what this catches. Filled topics can't fail that way — an unknown field
-// is an Execute error, so renderTopic returns an error instead of emitting the text.
+// It also proves no harness is handed an unrendered placeholder, over the
+// whole matrix rather than one filled topic alone.
 func TestRenderTopicIsBasePlusFills(t *testing.T) {
 	for _, topic := range prime.Topics {
 		base, err := prime.FS.ReadFile(topic + ".md")
@@ -143,24 +142,117 @@ func TestRenderTopicIsBasePlusFills(t *testing.T) {
 			got, err := renderTopic(topic, harness, resolved)
 			require.NoError(t, err)
 			assert.NotContainsf(t, got, "{{",
-				"topic %q left a placeholder unrendered for harness %q", topic, harness)
+				"topic %q left a placeholder unrendered for %q", topic, harness)
 			if topic == "executing" && harness != "" {
 				continue // executing has fragments for some harnesses
 			}
 			want := string(base)
+			if topic != "operating" {
+				want += `{{template "footer" .}}`
+			}
+			var fills any
 			switch topic {
 			case "planning":
-				want, err = fillTopic(topic, want, planningFills(harness))
+				fills = planningFills(harness)
 			case "implementing":
-				want, err = fillTopic(topic, want, implementingFills(resolved.Hooks))
+				fills = implementingFills(resolved.Hooks)
 			case "executing":
-				want, err = fillTopic(topic, want, executingFills(harness, resolved))
+				fills = executingFills(resolved)
 			}
+			want, err = fillTopic(topic, want, fills)
 			require.NoError(t, err)
 			assert.Equalf(t, want, got,
-				"topic %q must render as its base for harness %q", topic, harness)
+				"topic %q must render as its base plus footer for %q", topic, harness)
 		}
 	}
+}
+
+// TestPrimeMCPSectionsDefined pins surface.mcp.md to the sections the header
+// and topics call, so a missing one fails here rather than when that render
+// runs.
+func TestPrimeMCPSectionsDefined(t *testing.T) {
+	body, err := prime.FS.ReadFile("surface.mcp.md")
+	require.NoError(t, err)
+	for _, section := range []string{"commands", "calls", "claims", "projects", "footer"} {
+		assert.Containsf(t, string(body), `{{define "`+section+`"}}`,
+			"surface.mcp.md does not define section %q", section)
+	}
+}
+
+// TestPrimeMCPRenderingNamesNoCLIInput proves the MCP rendering of the header,
+// the instructions, and every topic, across harnesses and with values set and
+// unset, carries none of the CLI's input syntax: no --body, no @file refs, no
+// flags, no `things <command>` invocations. MCP tools take JSON arguments and
+// have no file refs. operating is exempt from the flag and command checks: it
+// documents CLI-only commands (backup, scope) with no MCP tool.
+func TestPrimeMCPRenderingNamesNoCLIInput(t *testing.T) {
+	flag := regexp.MustCompile("--[a-z]")
+	command := regexp.MustCompile("`things [a-z]")
+	check := func(name, text string, strict bool) {
+		for _, forbidden := range []string{"--body", "@file", "@path", "@-"} {
+			assert.NotContainsf(t, text, forbidden, "MCP %s names %q", name, forbidden)
+		}
+		if strict {
+			assert.NotRegexpf(t, flag, text, "MCP %s names a CLI flag", name)
+			assert.NotRegexpf(t, command, text, "MCP %s names a CLI command", name)
+		}
+	}
+
+	for _, harness := range primeHarnesses {
+		header, err := renderHeader(harness)
+		require.NoError(t, err)
+		check("header/"+harness, header, true)
+		instructions, err := renderMCPInstructions(harness, mcpPrimeContext{Owner: "md", Project: "things", Agent: "claude-code/2.1.284"})
+		require.NoError(t, err)
+		check("instructions/"+harness, instructions, true)
+	}
+
+	prompt := "run the review"
+	model := "some-model"
+	configured := config.Resolved{
+		Models: config.Models{Standard: &model},
+		Hooks:  config.Hooks{AfterTask: &prompt, AfterRun: &prompt},
+	}
+	for _, topic := range prime.Topics {
+		for _, harness := range primeHarnesses {
+			for _, resolved := range []config.Resolved{{}, configured} {
+				out, err := renderTopic(topic, harness, resolved)
+				require.NoError(t, err)
+				check(topic+"/"+harness, out, topic != "operating")
+			}
+		}
+	}
+}
+
+// TestRenderMCPInstructions pins the MCP instructions' shape: the MCP header,
+// then a context block naming owner, project, and agent, with no session or
+// cwd/git lines, which describe the CLI's process and not an MCP client.
+func TestRenderMCPInstructions(t *testing.T) {
+	header, err := renderHeader("claude-code")
+	require.NoError(t, err)
+	out, err := renderMCPInstructions("claude-code", mcpPrimeContext{Owner: "md", Project: "things", Agent: "claude-code/2.1.284"})
+	require.NoError(t, err)
+
+	assert.True(t, strings.HasPrefix(out, header), "instructions start with the MCP header")
+	block := strings.TrimPrefix(out, header)
+	assert.Equal(t, "\n## Current context\n\n"+
+		"  owner:   md\n"+
+		"  project: things\n"+
+		"  agent:   claude-code/2.1.284\n", block)
+
+	empty, err := renderMCPInstructions("claude-code", mcpPrimeContext{})
+	require.NoError(t, err)
+	assert.Contains(t, empty, "  agent:   -\n", "a missing value renders as a dash")
+}
+
+// TestPrimeMCPClaimsByToken pins who holds a claim over MCP: the token claim
+// returns and release accepts, not a session, which MCP doesn't have.
+func TestPrimeMCPClaimsByToken(t *testing.T) {
+	mcp, err := renderHeader("claude-code")
+	require.NoError(t, err)
+
+	assert.Contains(t, mcp, "`token`")
+	assert.NotContains(t, mcp, "session")
 }
 
 const (
@@ -404,31 +496,22 @@ func TestRenderHookPromptsVerbatim(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(executing, "<after_run_prompt>"))
 }
 
-func TestRenderExecutingPreservesHarnessAtEveryImplementerHandoff(t *testing.T) {
+// TestRenderExecutingNamesPrimeToolAtEveryImplementerHandoff pins the
+// executor's handoff over MCP: the server reads the harness from clientInfo, so
+// every handoff names the prime tool's topic and no CLI command. The CLI's
+// harness-carrying command is pinned by TestPrimeCLIMatchesMain.
+func TestRenderExecutingNamesPrimeToolAtEveryImplementerHandoff(t *testing.T) {
 	base, err := prime.FS.ReadFile("executing.md")
 	require.NoError(t, err)
 	occurrences := strings.Count(string(base), "{{.ImplementingCommand}}")
 	require.Positive(t, occurrences)
 
-	command := regexp.MustCompile("`things prime implementing(?: --harness ([a-z-]+))?`")
-	for _, harness := range prime.Harnesses {
-		out, renderErr := renderTopic("executing", harness, config.Resolved{})
-		require.NoError(t, renderErr)
-		matches := command.FindAllStringSubmatch(out, -1)
-		require.Lenf(t, matches, occurrences,
-			"harness %q must tailor every implementing command occurrence", harness)
-		for _, match := range matches {
-			assert.Equalf(t, harness, match[1],
-				"harness %q received a bare or differently tailored implementing command", harness)
-		}
-	}
-
-	neutral, err := renderTopic("executing", "", config.Resolved{})
-	require.NoError(t, err)
-	matches := command.FindAllStringSubmatch(neutral, -1)
-	require.Len(t, matches, occurrences)
-	for _, match := range matches {
-		assert.Empty(t, match[1], "the neutral topic must keep the bare implementing command")
+	for _, harness := range primeHarnesses {
+		out, err := renderTopic("executing", harness, config.Resolved{})
+		require.NoError(t, err)
+		assert.NotContainsf(t, out, "things prime", "harness %q got a CLI implementing command", harness)
+		assert.Equalf(t, occurrences, strings.Count(out, "the `implementing` topic from the `prime` tool"),
+			"harness %q must name the prime tool at every handoff", harness)
 	}
 }
 
@@ -489,7 +572,7 @@ func TestPrimeTopicsResolveStorageOnlyForExecutionConfig(t *testing.T) {
 	os.Stdout = devNull
 	defer func() { os.Stdout = stdout }()
 
-	for _, topic := range prime.Topics {
+	for _, topic := range prime.CLITopics {
 		t.Run(topic, func(t *testing.T) {
 			calls := 0
 			resolver := storeResolver(func() (storage.Resolved, error) {

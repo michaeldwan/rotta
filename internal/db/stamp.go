@@ -9,7 +9,6 @@ import (
 	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/id"
-	"github.com/michaeldwan/things/internal/provenance"
 )
 
 // Verdict is the vocabulary a reviewer stamps onto a goal. approved and
@@ -43,8 +42,8 @@ func isBlankHalfGated(v Verdict) bool { return slices.Contains(blankHalfGatedVer
 
 // Stamp is one append-only verdict on a goal — the review-trail row
 // goals_current derives a goal's state from. Actor and session are stamped from
-// the process, the same provenance source things and comments use, never passed
-// in by the caller. Forward stamps bind the goal's current content digest;
+// the connection's identity (see WithIdentity), the same source things and
+// comments use, never passed in by the caller. Forward stamps bind the goal's current content digest;
 // goals_current ignores an unmet stamp's binding and derives approval from the
 // latest non-unmet stamp. WriteOrder makes the latest-stamp projection follow
 // local write order when timestamps tie.
@@ -68,7 +67,7 @@ type CreateStampParams struct {
 }
 
 // CreateStamp lands a stamp on goalID: one verdict, carrying actor/session
-// provenance read directly from the process. goalID must name a live goal;
+// provenance from the connection's identity. goalID must name a live goal;
 // CreateStamp checks liveness itself. The digest binding isn't caller-supplied:
 // CreateStamp captures the goal's current content digest.
 // goals_current uses that binding for forward stamps and ignores it for unmet.
@@ -150,8 +149,8 @@ func createStamp(conn *sqlite.Conn, goalID string, p CreateStampParams) (Stamp, 
 		return Stamp{}, err
 	}
 	stampID := id.New()
-	actor := provenance.CurrentActor()
-	session := provenance.CurrentSession()
+	actor := actorFor(conn)
+	session := sessionFor(conn)
 
 	if err := Exec(conn,
 		`INSERT INTO stamps

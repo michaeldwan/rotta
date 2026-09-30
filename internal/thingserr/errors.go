@@ -239,24 +239,47 @@ func (e *StatusConflictError) ErrorDetail() map[string]any {
 	return map[string]any{"expected": e.Expected, "current": e.Current}
 }
 
-// ClaimHeldError is returned when SetClaim finds a live claim on the thing held
-// by a different session. A claim is a coordination lease: admission rejects
-// only on this held-by-another case, never on the thing's lifecycle state — a
-// re-claim by the same session that already holds it is not this error, it's
-// an idempotent no-op.
+// ClaimHeldError is returned when a claim or a release by token finds a live
+// claim on the thing with a different holder. A claim is a coordination lease:
+// admission rejects only on this held-by-another case, never on the thing's
+// lifecycle state — a re-claim by the holder is not this error, it's an
+// idempotent no-op.
+//
+// It names who holds the claim by the display fields recorded with it, never by
+// the holder itself: a token holder's token must not reach another caller.
 type ClaimHeldError struct {
-	ThingID string
-	Holder  string // the session currently holding the claim
+	ThingID   string
+	ClaimedBy string // the actor that claimed it; "" for a claim made before it was recorded
+	Session   string // the session holding the claim; "" for a token claim
 }
 
 func (e *ClaimHeldError) Error() string {
-	return fmt.Sprintf("%s is already claimed by session %q", e.ThingID, e.Holder)
+	switch {
+	case e.Session != "" && e.ClaimedBy != "":
+		return fmt.Sprintf("%s is already claimed by %s in session %q", e.ThingID, e.ClaimedBy, e.Session)
+	case e.Session != "":
+		return fmt.Sprintf("%s is already claimed by session %q", e.ThingID, e.Session)
+	case e.ClaimedBy != "":
+		return fmt.Sprintf("%s is already claimed by %s", e.ThingID, e.ClaimedBy)
+	default:
+		return fmt.Sprintf("%s is already claimed", e.ThingID)
+	}
 }
 
 func (e *ClaimHeldError) ErrorCode() string { return "claim_held" }
 
+// ErrorDetail keeps the "holder" key the CLI has always emitted for the holding
+// session, so a session holder reads as before. It is omitted for a token claim,
+// whose holder is the token.
 func (e *ClaimHeldError) ErrorDetail() map[string]any {
-	return map[string]any{"thing_id": e.ThingID, "holder": e.Holder}
+	detail := map[string]any{"thing_id": e.ThingID}
+	if e.Session != "" {
+		detail["holder"] = e.Session
+	}
+	if e.ClaimedBy != "" {
+		detail["claimed_by"] = e.ClaimedBy
+	}
+	return detail
 }
 
 // ClosureRef is the slim descendant reference an OpenDescendantsError carries in

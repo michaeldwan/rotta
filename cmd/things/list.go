@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/thingserr"
@@ -21,7 +20,10 @@ func (c *ListCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
 
+func (c *ListCmd) exec(cl *caller) error {
 	sel, err := resolveSelector(c.Fields, listSets)
 	if err != nil {
 		return err
@@ -34,18 +36,18 @@ func (c *ListCmd) Run(ctx context.Context, database *db.DB) error {
 		}
 	}
 
-	scope, err := c.scope()
+	scope, err := c.scope(cl)
 	if err != nil {
 		return err
 	}
 	params.Scope = scope
 
-	things, err := db.ListThings(conn, params)
+	things, err := db.ListThings(cl.conn, params)
 	if err != nil {
 		return err
 	}
 
-	enc := newJSONEncoder(os.Stdout)
+	enc := newJSONEncoder(cl.out)
 	for _, thing := range things {
 		out, err := projectRecord(thing, sel)
 		if err != nil {

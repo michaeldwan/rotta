@@ -70,7 +70,7 @@ const (
 
 // frontierReasonTypes is the declaration list consumers of the reason vocabulary
 // read instead of re-typing the constants — frontierReasonRank below, and the
-// test pinning prime/header.md's enumeration to what the derivation emits. It
+// test pinning prime/reference.md's enumeration to what the derivation emits. It
 // does NOT make one edit enough for a new reason type: the rank map is a second
 // hand-maintained list, and TestFrontierReasonRankCoversEveryType fails on the
 // length mismatch when only one of the two is updated. Order is the rank map's,

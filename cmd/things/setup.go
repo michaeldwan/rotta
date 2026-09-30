@@ -15,7 +15,7 @@ import (
 // `things setup` works with no repo checkout. The tree is staged into
 // cmd/things/embedded/ by the `embed-assets` mise task — .claude-plugin/,
 // harness/claude-code/ (with its bare-named skills), and harness/pi/
-// (package.json + index.ts + the resolved skills tree), before `go build`
+// (package.json + index.ts + the resolved skills and skills-mcp trees), before `go build`
 // embeds it. Mirrors how internal/web embeds the mise-built SPA from the web
 // package (webassets). all: pulls in dotfiles like .claude-plugin. Only
 // embedded/.gitkeep is committed; the rest is gitignored.
@@ -212,14 +212,18 @@ func setupPi(asJSON bool) error {
 		return fmt.Errorf("copying pi extension: %w", err)
 	}
 
-	// The embedded tree must ship the resolved skills with it. A binary built
-	// without the embed-assets prerequisite would materialize a skills-less
-	// extension and the bundled discovery skills would silently vanish — fail
-	// loudly instead, pointing at the build step that stages them.
-	skillsDir := filepath.Join(extDir, "skills")
-	entries, err := os.ReadDir(skillsDir)
-	if err != nil || len(entries) == 0 {
-		return fmt.Errorf("pi skills not materialized at %s — rebuild things with `mise run build` (the embed-assets prerequisite stages them)", skillsDir)
+	// The embedded tree must ship the resolved skills with it: the CLI-backed
+	// tree and the MCP-backed one the extension registers for a project on the
+	// things MCP server. A binary built without the embed-assets prerequisite
+	// would materialize a skills-less extension and the bundled discovery skills
+	// would silently vanish — fail loudly instead, pointing at the build step
+	// that stages them.
+	for _, tree := range []string{"skills", "skills-mcp"} {
+		skillsDir := filepath.Join(extDir, tree)
+		entries, err := os.ReadDir(skillsDir)
+		if err != nil || len(entries) == 0 {
+			return fmt.Errorf("pi skills not materialized at %s — rebuild things with `mise run build` (the embed-assets prerequisite stages them)", skillsDir)
+		}
 	}
 
 	if asJSON {

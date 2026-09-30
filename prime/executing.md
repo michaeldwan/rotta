@@ -28,12 +28,11 @@ through the subagent tool's model parameter. Leave that parameter unset for the 
 
 Repeat these steps with all given ids:
 
-1. Run `things ready <id>... --include-claimed`. Claim each unclaimed result with
-   `things claim <id>`; don't claim or start rows marked `claimed: true`. If a claim fails
-   because the thing is already closed, skip it; if another session claimed it, don't
-   start or release it. Use the session in `things prime`'s current
-   context to identify your claims. An empty session can't identify an owner: don't assume
-   a row with an empty session is yours or release it on that basis.
+1. Run `ready {"targets":["<id>",...],"include_claimed":true}` with every given id. Claim
+   each unclaimed result with `claim`; don't claim or start rows marked `claimed: true`. Use
+   one token for the whole run: pass the `token` your first `claim` returned to every later
+   `claim`. If a claim fails because the thing is already closed, skip it; if it fails with
+   `claim_held`, another holder has it: don't start or release it.
 
 2. Start every newly claimed result at once. Give each task, and each plan with no `child_of`
    work, its own git worktree on a new branch from the run's branch, and a fresh subagent with
@@ -50,19 +49,19 @@ Repeat these steps with all given ids:
    empty commit for a plan whose children already landed all artifact changes. If it's a given
    target whose close is deferred, commit and merge its implementation now.
 
-4. For a plan, follow `things prime goal-verification` in the run's worktree after its work has
-   merged. Fix an unmet goal before continuing. If a goal is wrong or unreachable, stop and
+4. For a plan, follow the `goal-verification` procedure in the run's worktree after its work
+   has merged. Fix an unmet goal before continuing. If a goal is wrong or unreachable, stop and
    return it to the human. Don't edit the goal. A task has no goals, so its implementer's
    report is enough to continue.
 
-5. Close completed work inside the given targets with `things update <id> --body
-   '{"status":"done","message":"<what was completed>"}'`, only after its work has merged. If a
-   non-target plan has open notes, move them to its given plan with `reparent_notes_to` in the
-   same update. Stop if there isn't one unambiguous given plan to receive them. Don't close a
-   given plan. Defer a given task's close until the end pass.
+5. Close completed work inside the given targets with
+   `update {"id":"<id>","status":"done","message":"<what was completed>"}`, only after its
+   work has merged. If a non-target plan has open notes, move them to its given plan with
+   `reparent_notes_to` in the same update. Stop if there isn't one unambiguous given plan to
+   receive them. Don't close a given plan. Defer a given task's close until the end pass.
 
-As each subagent reports, handle its result and re-run `things ready <id>...` to start whatever
-it unblocked. Don't wait for the others.
+As each subagent reports, handle its result and re-run `ready` on the given ids to start
+whatever it unblocked. Don't wait for the others.
 
 ### Change the tasks, not the goals
 
@@ -76,23 +75,24 @@ goes back to the human.
 
 ## Empty frontier
 
-Use `things ready <id>... --include-claimed` again after each report and after context
+Run `ready` with `"include_claimed":true` again after each report and after context
 compaction. It returns only work eligible for `ready`, not blocked tasks or reviewable plans.
-If no unclaimed rows remain but rows claimed by your session remain, wait for those
+A claimed row is yours when `claim` with your token succeeds on it; `claim_held` means another
+holder has it. If no unclaimed rows remain but rows you hold remain, wait for those
 subagents' reports, even if compaction erased your list of subagents. A claim identifies the
-session, not whether a subagent is alive: if you can no longer receive its report, stop and
+holder, not whether a subagent is alive: if you can no longer receive its report, stop and
 report the claim for recovery; don't wait forever or release it. If the only rows left are
-claimed by other sessions, don't wait on or release them: stop and report their ids,
-`session`, and `claimed_at`. Treat an empty-session claim as belonging to an unknown owner.
-Only when `ready --include-claimed` returns no rows should you inspect each target with
-`things show <id> --fields all` and plans with `things tree <id> --fields all`.
+held by others, don't wait on or release them: stop and report their ids and `claimed_at`.
+Only when `ready` with `"include_claimed":true` returns no rows should you inspect each
+target with `show {"ids":["<id>"],"fields":"all"}` and plans with
+`tree {"ids":["<id>"],"fields":"all"}`.
 
 If all work inside the targets is terminal, continue to the end pass. If an earlier run left
 a non-target plan `reviewable`, close it as described above and re-run `ready`.
 
 If a target isn't finished and nothing can be worked, stop. Report the exact blocked ids,
-their `frontier_reasons`, and what you'd do next. Release every claim made by your session
-with `things release <id>...`.
+their `frontier_reasons`, and what you'd do next. Release every claim you hold with
+`release` and your token.
 
 ## End pass
 
@@ -112,7 +112,7 @@ Run this once over the whole diff:
 
 {{end}}### Goal verification
 
-Follow `things prime goal-verification` for every given plan. A given task has no goals.
+Follow the `goal-verification` procedure for every given plan. A given task has no goals.
 
 If a step fails or finds a problem, fix it and commit the coherent change with the relevant
 target id in the subject. Then repeat the end pass against the new diff. Continue until the

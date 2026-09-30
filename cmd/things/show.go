@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/fieldselect"
@@ -24,18 +23,21 @@ func (c *ShowCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
 
+func (c *ShowCmd) exec(cl *caller) error {
 	sel, err := resolveSelector(c.Fields, showSets)
 	if err != nil {
 		return err
 	}
 
-	return emitEach(os.Stdout, c.IDs, func(id string) (any, error) {
-		thing, err := db.GetThingByPrefix(conn, id)
+	return emitEach(cl.out, c.IDs, func(id string) (any, error) {
+		thing, err := db.GetThingByPrefix(cl.conn, id)
 		if err != nil {
 			return nil, err
 		}
-		detail, err := view.Compose(conn, &thing)
+		detail, err := view.Compose(cl.conn, &thing)
 		if err != nil {
 			return nil, err
 		}

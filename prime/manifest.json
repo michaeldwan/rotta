@@ -4,19 +4,24 @@
       "name": "planning",
       "topic": "planning",
       "description": "Use only when the human explicitly asks to plan in `things` -- for example, 'plan this', 'let's make a plan', 'write up a plan', or 'turn this into an executable plan'. Carry forward what's settled, propose the whole plan, revise it from feedback, then file and review it. Don't trigger for design, brainstorming, exploration, 'what's involved?', or 'I need to build X' unless the human asks to plan.",
-      "harnesses": ["claude-code", "pi"]
+      "harnesses": ["claude-code", "pi"],
+      "mcp_harnesses": ["pi"]
     },
     {
       "name": "triage",
       "topic": "triage",
       "description": "Garden the `things` backlog — survey what's open, blocked, stale, or unplanned across a project and tidy the pile so the next session can find the frontier. Use when the user says 'triage the backlog', 'what's the state of everything', 'go through the pile', 'what's blocked', or 'clean up the things'.",
-      "harnesses": ["claude-code", "pi"]
+      "harnesses": ["claude-code", "pi"],
+      "mcp_harnesses": ["pi"]
     },
     {
       "name": "execute",
       "topic": "executing",
-      "description": "Drive one or more filed `things` plans or tasks autonomously: claim ready work in dependency order, have each task built, close and commit completed work, then run the project checks and configured `after_run` hook across the full change before verifying goals. Given plans stay open for human review; given tasks close after the end pass. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or tasks) as arguments. Procedure lives in `things prime executing`.",
-      "harnesses": ["claude-code", "pi"]
+      "description": "Drive one or more filed `things` plans or tasks autonomously: claim ready work in dependency order, have each task built, close and commit completed work, then run the project checks and configured `after_run` hook across the full change before verifying goals. Given plans stay open for human review; given tasks close after the end pass. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or tasks) as arguments.",
+      "cli_description_suffix": " Procedure lives in `things prime executing`.",
+      "harnesses": ["claude-code", "pi"],
+      "mcp_harnesses": ["pi"],
+      "mcp_arguments": "The ids to execute are the ones given with this skill."
     }
   ]
 }

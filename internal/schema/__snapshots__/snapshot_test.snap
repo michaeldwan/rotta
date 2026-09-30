@@ -32,7 +32,7 @@
    }
   }
  ],
- "description": "Payload for `things new`. Creates work only; title is required. Comments are captured with `things comment`. status defaults to open.",
+ "description": "Input for `new`. Creates work only; title is required. Comments are captured with `comment`. status defaults to open.",
  "properties": {
   "body": {
    "oneOf": [
@@ -202,7 +202,7 @@
  "$id": "https://things.dev/schema/update/input.json",
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "additionalProperties": false,
- "description": "Payload for `things update`. All fields optional (a patch). id may be positional instead. The CLI overlays the patch onto the stored row and validates the merged document against the `new` input schema, so cross-field gates and required-field checks are shared with create.",
+ "description": "Input for `update`. Every field but id is optional (a patch). The patch is overlaid onto the stored row and the merged document validated against the `new` input schema, so cross-field gates and required-field checks are shared with create.",
  "properties": {
   "body": {
    "oneOf": [
@@ -229,12 +229,12 @@
    ]
   },
   "comments": {
-   "description": "Remove-only merge payload reconciled into the thing's live comments: each {id, remove:true} tombstones one comment homed on this thing. Comments the payload doesn't name are untouched — omission never deletes. Create comments with things comment; editing isn't supported here.",
+   "description": "Remove-only merge payload reconciled into the thing's live comments: each {id, remove:true} tombstones one comment homed on this thing. Comments the payload doesn't name are untouched — omission never deletes. Create comments with the comment operation; editing isn't supported here.",
    "items": {
     "additionalProperties": false,
     "properties": {
      "id": {
-      "description": "Merge-only (update/apply): names a live comment homed on this thing. Rejected on create — use things comment to create a comment.",
+      "description": "Merge-only (update/apply): names a live comment homed on this thing. Rejected on create — use `comment` to create a comment.",
       "type": "string"
      },
      "remove": {
@@ -444,7 +444,7 @@
  "$id": "https://things.dev/schema/delete/input.json",
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "additionalProperties": false,
- "description": "Payload for `things delete`. id may be positional instead. No required fields — delete locally tombstones the thing and the rows it owns (properties, comments, incident edges) and cascades by default over the exclusively-owned child_of subtree (boundary descendants held by an outside parent are preserved). Distinct from status:canceled, which stays visible and queryable.",
+ "description": "Input for `delete`. Delete locally tombstones the thing and the rows it owns (properties, comments, incident edges) and cascades by default over the exclusively-owned child_of subtree (boundary descendants held by an outside parent are preserved). Distinct from status:canceled, which stays visible and queryable.",
  "properties": {
   "id": {
    "type": "string"
@@ -459,7 +459,7 @@
  "$id": "https://things.dev/schema/link/input.json",
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "additionalProperties": false,
- "description": "Payload for `things link`. source/target may be positional. Self-edges (source == target) are rejected by the CLI.",
+ "description": "Input for `link`. Self-edges (source == target) are rejected.",
  "properties": {
   "source": {
    "type": "string"
@@ -490,7 +490,7 @@
  "$id": "https://things.dev/schema/unlink/input.json",
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "additionalProperties": false,
- "description": "Payload for `things unlink`. source/target may be positional.",
+ "description": "Input for `unlink`.",
  "properties": {
   "source": {
    "type": "string"
@@ -520,7 +520,7 @@
 {
  "$id": "https://things.dev/schema/apply/input.json",
  "$schema": "https://json-schema.org/draft/2020-12/schema",
- "description": "One op in the `things apply` JSON Lines stream (one JSON value per line, all in one transaction). $ref handles resolve forward-only at runtime.",
+ "description": "One op in an `apply` batch; the batch runs in order, in one transaction. $ref handles resolve forward-only at runtime.",
  "oneOf": [
   {
    "additionalProperties": false,
@@ -751,12 +751,12 @@
      ]
     },
     "comments": {
-     "description": "Remove-only merge payload reconciled into the thing's live comments: each {id, remove:true} tombstones one comment homed on this thing. Comments the payload doesn't name are untouched — omission never deletes. Create comments with things comment; editing isn't supported here.",
+     "description": "Remove-only merge payload reconciled into the thing's live comments: each {id, remove:true} tombstones one comment homed on this thing. Comments the payload doesn't name are untouched — omission never deletes. Create comments with the comment operation; editing isn't supported here.",
      "items": {
       "additionalProperties": false,
       "properties": {
        "id": {
-        "description": "Merge-only (update/apply): names a live comment homed on this thing. Rejected on create — use things comment to create a comment.",
+        "description": "Merge-only (update/apply): names a live comment homed on this thing. Rejected on create — use `comment` to create a comment.",
         "type": "string"
        },
        "remove": {
@@ -1053,7 +1053,7 @@
  "$id": "https://things.dev/schema/thing.json",
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "additionalProperties": false,
- "description": "The created thing — projected to the selected --fields, the working view when --fields is omitted.",
+ "description": "The created thing — projected to the selected fields, the working view when fields is omitted.",
  "properties": {
   "body": {
    "type": "string"
@@ -1334,7 +1334,7 @@
  "$id": "https://things.dev/schema/thing.json",
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "additionalProperties": false,
- "description": "The updated thing — projected to the selected --fields, the working view when --fields is omitted.",
+ "description": "The updated thing — projected to the selected fields, the working view when fields is omitted.",
  "properties": {
   "body": {
    "type": "string"
@@ -1615,7 +1615,7 @@
  "$id": "https://things.dev/schema/thing.json",
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "additionalProperties": false,
- "description": "The deleted thing, a pre-deletion snapshot — projected to the selected --fields, the working view when --fields is omitted.",
+ "description": "The deleted thing, a pre-deletion snapshot — projected to the selected fields, the working view when fields is omitted.",
  "properties": {
   "body": {
    "type": "string"
@@ -1896,7 +1896,7 @@
  "$id": "https://things.dev/schema/edge.json",
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "additionalProperties": false,
- "description": "The created edge — projected to the selected --fields, a trimmed default when --fields is omitted.",
+ "description": "The created edge — projected to the selected fields, a trimmed default when fields is omitted.",
  "properties": {
   "created_at": {
    "type": "string"
@@ -1936,7 +1936,7 @@
  "$id": "https://things.dev/schema/edge.json",
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "additionalProperties": false,
- "description": "The removed edge — projected to the selected --fields, a trimmed default when --fields is omitted.",
+ "description": "The removed edge — projected to the selected fields, a trimmed default when fields is omitted.",
  "properties": {
   "created_at": {
    "type": "string"
@@ -1975,13 +1975,13 @@
 {
  "$id": "https://things.dev/schema/apply/output.json",
  "$schema": "https://json-schema.org/draft/2020-12/schema",
- "description": "Per-op result, aligned 1:1 with input: a thing (new/update/delete) or an edge (link/unlink). --fields projects each op by its own result type; omitted, each op defaults to its result type's working view (the thing working view for new/update/delete, the trimmed edge default for link/unlink), matching the singular mutations. --fields all restores the full row.",
+ "description": "Per-op result, aligned 1:1 with input: a thing (new/update/delete) or an edge (link/unlink). `fields` projects each op by its own result type; omitted, each op defaults to its result type's working view (the thing working view for new/update/delete, the trimmed edge default for link/unlink), matching the singular mutations. fields `all` restores the full row.",
  "oneOf": [
   {
    "$id": "https://things.dev/schema/thing.json",
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
-   "description": "A thing, projected to the selected --fields.",
+   "description": "A thing, projected to the selected fields.",
    "properties": {
     "body": {
      "type": "string"
@@ -2259,7 +2259,7 @@
    "$id": "https://things.dev/schema/edge.json",
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
-   "description": "An edge, projected to the selected --fields.",
+   "description": "An edge, projected to the selected fields.",
    "properties": {
     "created_at": {
      "type": "string"

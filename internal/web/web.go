@@ -1,7 +1,8 @@
-// Package web is the read-only JSON API and embedded SPA shell for things
-// (`things web`). It consumes internal/db: Go renders no HTML, only JSON;
-// the SolidJS frontend is built by Vite and served
-// from the embedded dist tree.
+// Package web is the server behind `things web` and `things serve`: the
+// dashboard's JSON API (reads plus one write, the status change), the embedded
+// SPA shell, and the /{owner}/{project}/mcp route that hands requests to the MCP
+// server. It consumes internal/db: Go renders no HTML, only JSON; the SolidJS
+// frontend is built by Vite and served from the embedded dist tree.
 package web
 
 import (
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -23,7 +25,7 @@ import (
 	webassets "github.com/michaeldwan/things/web"
 )
 
-// Server serves the JSON read API and the embedded SPA over loopback.
+// Server serves the JSON API, the embedded SPA and the MCP route over loopback.
 type Server struct {
 	database *db.DB
 
@@ -31,6 +33,10 @@ type Server struct {
 	// ephemeral port outright. New leaves it 0; Launch sets it to the
 	// fixed/overridable port so a re-launch finds a known address.
 	desiredPort int
+
+	// fixedPort makes Run fail when desiredPort is held instead of falling back
+	// to an ephemeral port (Options.FixedPort).
+	fixedPort bool
 
 	// lockPath is the per-DB lockfile Run writes on bind and removes on shutdown,
 	// so a second launch can detect this server. "" leaves the server unmanaged —
@@ -44,6 +50,16 @@ type Server struct {
 	// Serve starts and never mutated after, so the concurrent request handlers read
 	// it without a lock (goroutine happens-before).
 	cwdScopes []string
+
+	// projects routes /{owner}/{project}/mcp to a configured project's scope set,
+	// and mcp serves the requests that resolve (nil answers 501). Both are set
+	// before Run and never mutated after, like cwdScopes.
+	projects Projects
+	mcp      http.Handler
+
+	// openBrowser opens a tab on the server once it binds (`things web`); false
+	// serves without one (`things serve`, run under a process supervisor).
+	openBrowser bool
 
 	// mu guards baseCtx and boundAddr, both published by Run. baseCtx is the
 	// server-lifetime context that backs the pinned data_version connection: that
@@ -74,39 +90,78 @@ func New(database *db.DB) *Server {
 // server a person is using, in a tool whose whole job is not losing work.
 var ErrAlreadyRunning = errors.New("web: a server is already running for this database")
 
-// Launch is the front door for `things web`: it enforces one server per DB. If a
-// live server already serves this DB (its lockfile names a running pid whose
-// port answers), it opens a browser tab to that server at the cwd's scope and
-// returns ErrAlreadyRunning without starting a second one. Otherwise it
-// configures a fresh server on the fixed/overridable port and runs it.
-func Launch(ctx context.Context, database *db.DB, dbPath string) error {
+// Options configures a Launch.
+type Options struct {
+	// OpenBrowser opens a tab on the server: the fresh one once it binds, or the
+	// running one on a handoff. `things web` sets it; `things serve` doesn't.
+	OpenBrowser bool
+	// Projects routes /{owner}/{project}/mcp.
+	Projects Projects
+	// MCP serves /{owner}/{project}/mcp once the path resolves to a configured
+	// project. The server resolves the project on every request and puts it in the
+	// request's context (see ProjectFromContext); there is no per-client state.
+	// Nil answers 501.
+	MCP http.Handler
+	// FixedPort refuses to start when the fixed/overridable port is held by
+	// anything but a server on this database (that case is the handoff), instead
+	// of falling back to an ephemeral port. `things serve` sets it: its clients
+	// reach it at the port written in their config (an .mcp.json, say), so a
+	// server on another port serves nobody. `things web` falls back, since it
+	// prints and opens whatever URL it binds.
+	FixedPort bool
+}
+
+// Launch is the front door for `things web` and `things serve`: it enforces one
+// server per DB. If a live server already serves this DB (its lockfile names a
+// running pid whose port answers), it opens a browser tab to that server at the
+// cwd's scope (when opts.OpenBrowser) and returns ErrAlreadyRunning without
+// starting a second one. Otherwise it configures a fresh server on the
+// fixed/overridable port and runs it.
+func Launch(ctx context.Context, database *db.DB, dbPath string, opts Options) error {
 	lp := lockPath(dbPath)
 	if info, ok := liveServer(lp); ok {
-		url := fmt.Sprintf("http://127.0.0.1:%d%s", info.Port, scopePathForCwd(cwdScopes()))
-		fmt.Fprintf(os.Stderr, "things web already running (pid %d) on http://127.0.0.1:%d — opening a tab, not starting a second server\n", info.PID, info.Port)
-		openInBrowser(url)
+		if opts.OpenBrowser {
+			url := fmt.Sprintf("http://127.0.0.1:%d%s", info.Port, scopePathForCwd(cwdScopes()))
+			fmt.Fprintf(os.Stderr, "things web already running (pid %d) on http://127.0.0.1:%d — opening a tab, not starting a second server\n", info.PID, info.Port)
+			openInBrowser(url)
+		} else {
+			fmt.Fprintf(os.Stderr, "things serve: a server is already running for this database (pid %d) on http://127.0.0.1:%d — not starting a second one\n", info.PID, info.Port)
+		}
 		return ErrAlreadyRunning
 	}
 	s := New(database)
 	s.desiredPort = resolveDesiredPort()
+	s.fixedPort = opts.FixedPort
 	s.lockPath = lp
+	s.projects = opts.Projects
+	s.mcp = opts.MCP
+	s.openBrowser = opts.OpenBrowser
 	return s.Run(ctx)
 }
 
-// Run binds 127.0.0.1 (the desired port, ephemeral on conflict or when 0),
-// writes the lockfile, prints and opens the URL, and serves until ctx is
-// canceled (Ctrl-C), then shuts down cleanly and removes the lockfile.
+// logPrefix names the command in the server's stderr lines.
+func (s *Server) logPrefix() string {
+	if s.openBrowser {
+		return "things web"
+	}
+	return "things serve"
+}
+
+// Run binds 127.0.0.1 (the desired port; ephemeral when 0, or when the desired
+// port is held unless fixedPort, which fails instead), writes the lockfile,
+// prints and opens the URL, and serves until ctx is canceled (Ctrl-C), then
+// shuts down cleanly and removes the lockfile.
 func (s *Server) Run(ctx context.Context) error {
-	ln, fellBack, err := bindLoopback(s.desiredPort)
+	ln, fellBack, err := bindLoopback(s.desiredPort, !s.fixedPort)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", s.logPrefix(), err)
 	}
 	// bindLoopback only ever listens on tcp, so the address is always a *net.TCPAddr;
 	// hoist it once for the port (lockfile) and string form (boundAddr, url).
 	addr := ln.Addr().(*net.TCPAddr)
 	if fellBack {
-		fmt.Fprintf(os.Stderr, "things web: port %d is held by another process — using %s instead\n",
-			s.desiredPort, addr)
+		fmt.Fprintf(os.Stderr, "%s: port %d is held by another process — using %s instead\n",
+			s.logPrefix(), s.desiredPort, addr)
 	}
 
 	// Resolve the launch cwd's scope set best-effort, here at launch (not in New),
@@ -132,14 +187,15 @@ func (s *Server) Run(ctx context.Context) error {
 	// Two simultaneous cold starts can still both get here (each saw no live
 	// server before binding): one wins the fixed port, the other falls back to an
 	// ephemeral one, and the later writer's lock wins. Both serve the same DB
-	// correctly; the lock just names one of them. The race is narrow (concurrent
+	// correctly; the lock just names one of them. (Under `things serve` the loser
+	// fails to bind and exits instead.) The race is narrow (concurrent
 	// launches) and harmless to data, so it's accepted rather than serialized.
 	// removeLockIfOwned makes the cleanup safe under that race: a server deletes
 	// the lock only while it still names itself, so the loser's shutdown can't
 	// remove the winner's lock.
 	if s.lockPath != "" {
 		if err := writeLock(s.lockPath, lockInfo{PID: os.Getpid(), Port: addr.Port}); err != nil {
-			fmt.Fprintf(os.Stderr, "things web: lockfile: %s\n", err)
+			fmt.Fprintf(os.Stderr, "%s: lockfile: %s\n", s.logPrefix(), err)
 		} else {
 			defer removeLockIfOwned(s.lockPath)
 		}
@@ -156,12 +212,15 @@ func (s *Server) Run(ctx context.Context) error {
 		serveErr <- srv.Serve(ln)
 	}()
 
-	fmt.Fprintf(os.Stderr, "things web listening on %s\n", url)
+	fmt.Fprintf(os.Stderr, "%s listening on %s\n", s.logPrefix(), url)
+	s.announceProjects(ctx, url)
 	// Open the browser to the cwd's scope so the launch lands where the user is
 	// working, not the all-scopes root (scopePathForCwd falls back to "/"). url
 	// carries no trailing slash and the scope path leads with one, so they join
 	// directly.
-	openInBrowser(url + scopePathForCwd(s.cwdScopes))
+	if s.openBrowser {
+		openInBrowser(url + scopePathForCwd(s.cwdScopes))
+	}
 
 	select {
 	case <-ctx.Done():
@@ -214,7 +273,28 @@ func (s *Server) baseContext() context.Context {
 	return s.baseCtx
 }
 
+// handler routes /api/... to the dashboard's JSON API and everything else to
+// /{owner}/{project}/mcp or, failing that, the SPA. The API gets its own mux
+// because ServeMux refuses to hold /{owner}/{project}/mcp beside
+// GET /api/things/{id}: both match /api/things/mcp and neither is more specific.
+// Splitting on the first segment first settles that /api/things/mcp is a thing
+// lookup, which is also why "api" can't be an owner (see config.ResolveOwner).
 func (s *Server) handler() http.Handler {
+	app := s.appHandler()
+	projects := http.NewServeMux()
+	projects.HandleFunc("/{owner}/{project}/mcp", s.handleProjectMCP)
+	projects.Handle("/", app)
+	return s.guardHost(guardWrites(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+			app.ServeHTTP(w, r)
+			return
+		}
+		projects.ServeHTTP(w, r)
+	})))
+}
+
+// appHandler serves the dashboard: the JSON API and the SPA.
+func (s *Server) appHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/forest", s.handleForest)
 	mux.HandleFunc("GET /api/search", s.handleSearch)
@@ -226,7 +306,7 @@ func (s *Server) handler() http.Handler {
 	// Anything not under /api/ serves the embedded SPA, with a deep-link fallback
 	// to index.html so the client router's URLs (/scope/…, /thing/…) cold-load.
 	mux.Handle("/", s.spaHandler())
-	return s.guardHost(mux)
+	return mux
 }
 
 // guardHost rejects requests whose Host header isn't loopback — a DNS-rebinding
@@ -245,6 +325,54 @@ func (s *Server) guardHost(next http.Handler) http.Handler {
 		}
 		http.Error(w, "forbidden: host not allowed", http.StatusForbidden)
 	})
+}
+
+// guardWrites refuses a write (any method but GET, HEAD and OPTIONS) that a
+// browser sent from another origin, and a write whose body isn't JSON. Both
+// writes the server takes, the status endpoint and /{owner}/{project}/mcp, go
+// through it.
+//
+// guardHost doesn't cover this: a page on another site that targets
+// http://127.0.0.1:7717/ directly sends a loopback Host. A <form
+// enctype="text/plain"> needs no CORS preflight, so without this the browser
+// delivers it. http.CrossOriginProtection refuses the request when
+// Sec-Fetch-Site names another site or, from a browser too old to send that,
+// when Origin doesn't match Host. A request with neither header (curl, an MCP
+// client) isn't from a browser page and passes. Under `mise run web-dev` the
+// vite proxy rewrites Host to this server but passes the page's Origin
+// (http://localhost:5173) through; the browser sends Sec-Fetch-Site:
+// same-origin for those requests, which passes before Origin is compared.
+//
+// Requiring application/json also keeps a form from writing, since a browser
+// only sends that content type cross-origin after a preflight this server never
+// answers. A DELETE with no body is exempt from the content type (a form can't
+// send DELETE), so a 2025-11-25 MCP client can end its session.
+func guardWrites(next http.Handler) http.Handler {
+	cop := http.NewCrossOriginProtection()
+	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": "cross-origin write refused: the request came from a page on another site",
+			"code":  "cross_origin",
+		})
+	}))
+	return cop.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet, r.Method == http.MethodHead, r.Method == http.MethodOptions:
+		case r.Method == http.MethodDelete && r.ContentLength == 0:
+			// A 2025-11-25 MCP client ends its session with a DELETE that carries
+			// no body and so no Content-Type. With no body there is nothing for a
+			// content type to describe; the cross-origin check above still ran.
+		default:
+			if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+				writeJSON(w, http.StatusUnsupportedMediaType, map[string]any{
+					"error": "a write needs Content-Type: application/json",
+					"code":  "unsupported_media_type",
+				})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	}))
 }
 
 // hostIsLoopback reports whether a request's Host header names the loopback

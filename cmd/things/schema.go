@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/michaeldwan/things/internal/schema"
@@ -16,7 +17,11 @@ type SchemaCmd struct {
 }
 
 func (c *SchemaCmd) Run() error {
-	enc := newJSONEncoder(os.Stdout)
+	return c.exec(os.Stdout)
+}
+
+func (c *SchemaCmd) exec(out io.Writer) error {
+	enc := newJSONEncoder(out)
 	enc.SetIndent("", "  ")
 
 	if c.Command == "" {

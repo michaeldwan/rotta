@@ -336,6 +336,46 @@ func TestMigration051DropsPriorityFromPopulatedStore(t *testing.T) {
 	assert.Equal(t, "important", thing.Title)
 }
 
+// TestMigration053MakesSessionClaimsHeldBySession pins the backfill: a claim
+// made before 053 was a CLI claim, so its session becomes its holder. The same
+// session still re-claims it idempotently, and another session is refused.
+func TestMigration053MakesSessionClaimsHeldBySession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+
+	database := openAtSchema(t, path, 52)
+	conn, err := database.Conn(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, Exec(conn,
+		`INSERT INTO things (id, title, type, status, created_at, updated_at)
+		 VALUES ('held', 'held', 'task', 'open', 1000, 1000)`))
+	require.NoError(t, Exec(conn,
+		`INSERT INTO claims (thing_id, session, claimed_at) VALUES ('held', 'sess-old', 2000)`))
+	database.Put(conn)
+	require.NoError(t, database.Close())
+
+	database, err = Open(path)
+	require.NoError(t, err, "migrate the schema 52 database with a claim through 053")
+	defer database.Close()
+	conn, err = database.Conn(t.Context())
+	require.NoError(t, err)
+	defer database.Put(conn)
+
+	assert.Equal(t, "sess-old", storedHolder(t, conn, "held"),
+		"the old claim's session becomes its holder")
+	claim, ok, err := GetClaim(conn, "held")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "sess-old", claim.Session)
+	assert.Empty(t, claim.ClaimedBy, "the old claim's actor was never recorded")
+
+	_, err = setClaimAs(conn, "held", "sess-new")
+	var held *ClaimHeldError
+	require.ErrorAs(t, err, &held, "another session is refused the migrated claim")
+	assert.Equal(t, "sess-old", held.Session)
+	_, err = setClaimAs(conn, "held", "sess-old")
+	assert.NoError(t, err, "the holding session re-claims it idempotently")
+}
+
 func TestExplicitMigrationsRejectNewerDB(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 

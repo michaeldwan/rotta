@@ -79,32 +79,26 @@ Write the plan so an agent who missed this conversation can execute it:
   at the same time, so split the work so they don't edit the same files, and add a `blocks`
   edge where they must be ordered.
 
-File the parent, every new child, and all edges in one `things apply`. Use `$ref` values to
-connect things created in the transaction. Long prose can live in temporary files referenced
-with `{"@file":"path"}`.
+File the parent, every new child, and all edges in one `apply`. Use `$ref` values to connect
+things created in the transaction:
 
-```sh
-cat > plan_body.md <<'EOF'
-Why this plan matters and the context its children need.
-EOF
-things apply --body @- <<'JSON'
-{"op":"new","ref":"$p","title":"<plan>","type":"plan","body":{"@file":"plan_body.md"},"goals":[{"outcome":"<what will be true>","verification":"<existing check>"}]}
+```jsonl
+{"op":"new","ref":"$p","title":"<plan>","type":"plan","body":"<why this plan matters and the context its children need>","goals":[{"outcome":"<what will be true>","verification":"<existing check>"}]}
 {"op":"new","ref":"$a","title":"<step in the plan>","type":"task"}
 {"op":"new","ref":"$b","title":"<separable work>","type":"plan","goals":[{"outcome":"<what B delivers>","verification":"<existing check>"}]}
 {"op":"link","source":"$a","target":"$p","type":"child_of"}
 {"op":"link","source":"$b","target":"$p","type":"child_of"}
 {"op":"link","source":"$a","target":"$b","type":"blocks"}
-JSON
 ```
 
-When refining an existing note, use an `update` operation for it in the same apply instead of
+When refining an existing note, use an `update` operation for it in the same `apply` instead of
 the parent `new` operation.
 
 Stamp the top plan's goals approved immediately after filing. Their approval records the
 agreement already reached with the human:
 
-```sh
-things update <plan-id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"approved","description":"approved in conversation"}}]}'
+```
+update {"id":"<plan-id>","goals":[{"id":"<goal-id>","stamp":{"verdict":"approved","description":"approved in conversation"}}]}
 ```
 
 ## Review the plan
@@ -114,8 +108,8 @@ Fix defects without changing the agreed result or prescribing a narrower path to
 If a check can't establish its outcome, repair the check rather than adding more steps
 for the implementer. Then have the same reviewer approve each nested plan's goals with:
 
-```sh
-things update <nested-plan-id> --body '{"goals":[{"id":"<goal-id>","stamp":{"verdict":"approved"}}]}'
+```
+update {"id":"<nested-plan-id>","goals":[{"id":"<goal-id>","stamp":{"verdict":"approved"}}]}
 ```
 
 The top plan's goals stay under the human's approval. Use one checklist:
@@ -139,5 +133,5 @@ Editing a top-level goal clears its approval. If review only corrects its wordin
 verification without changing the agreed meaning, stamp it approved again. If the meaning
 changes, return it to the human for agreement and approval.
 
-Run `things ready <plan-id>` to confirm the intended work is available. End by handing over the
-plan id.
+Run `ready {"targets":["<plan-id>"]}` to confirm the intended work is available. End by
+handing over the plan id.

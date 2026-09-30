@@ -166,16 +166,21 @@ func resolveDesiredPort() int {
 }
 
 // bindLoopback binds 127.0.0.1 on the desired port. If that port is already
-// held, it falls back to an ephemeral port (port 0) and reports fellBack=true so
-// the caller can warn. A desired port of 0 means "ephemeral" outright and never
-// counts as a fallback.
-func bindLoopback(desired int) (ln net.Listener, fellBack bool, err error) {
+// held and fallback is true, it falls back to an ephemeral port (port 0) and
+// reports fellBack=true so the caller can warn; with fallback false it returns
+// an error naming the port and THINGS_WEB_PORT. A desired port of 0 means "ephemeral" outright and never counts
+// as a fallback.
+func bindLoopback(desired int, fallback bool) (ln net.Listener, fellBack bool, err error) {
 	ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", desired))
 	if err == nil {
 		return ln, false, nil
 	}
 	if desired == 0 {
 		return nil, false, fmt.Errorf("web: listen: %w", err)
+	}
+	if !fallback {
+		return nil, false, fmt.Errorf("port %d is held by another process; stop it or set %s to a free port: %w",
+			desired, portEnvVar, err)
 	}
 	// Keep the 'desired port held' cause: the ephemeral fallback below reassigns
 	// err, so without capturing it here the original reason is lost.

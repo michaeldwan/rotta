@@ -26,17 +26,36 @@ func repoManifest(t *testing.T) *Manifest {
 // only harnesses the generator emits for (harnesses == prime.Harnesses, the same
 // set `things prime` validates --harness against). Without this, a topic or
 // harness rename could ship a SKILL.md redirecting to a `things prime <topic>
-// --harness <harness>` that errors, with the suite still green. prime.Topics
-// stays honest against the embedded .md files via TestPrimeTopicsConsistent, so
+// --harness <harness>` that errors, with the suite still green. prime.CLITopics
+// stays honest against the embedded .md files via TestPrimeCLITopicsConsistent, so
 // membership here means the topic is servable.
 func TestManifestTopicsAndHarnessesCoupled(t *testing.T) {
 	m := repoManifest(t)
 	for _, s := range m.Skills {
-		assert.Contains(t, prime.Topics, s.Topic,
-			"skill %q points at topic %q, absent from prime.Topics, so `things prime %s` cannot serve it", s.Name, s.Topic, s.Topic)
+		assert.Contains(t, prime.CLITopics, s.Topic,
+			"skill %q points at topic %q, absent from prime.CLITopics, so `things prime %s` cannot serve it", s.Name, s.Topic, s.Topic)
 		for _, h := range s.Harnesses {
 			assert.Contains(t, harnesses, h,
 				"skill %q lists harness %q outside the accepted set", s.Name, h)
+		}
+	}
+}
+
+// TestManifestMCPSkillsCoupled is the same guard for the MCP-backed skills: each
+// points at a topic the MCP server's prime tool serves (prime.Topics), and ships
+// only to a harness that also gets the skill's CLI-backed pointer, since the
+// extension registers one tree or the other under the same /skill: name.
+func TestManifestMCPSkillsCoupled(t *testing.T) {
+	m := repoManifest(t)
+	for _, s := range m.Skills {
+		if len(s.MCPHarnesses) == 0 {
+			continue
+		}
+		assert.Contains(t, prime.Topics, s.Topic,
+			"skill %q points at topic %q, which the MCP prime tool does not serve", s.Name, s.Topic)
+		for _, h := range s.MCPHarnesses {
+			assert.Contains(t, s.Harnesses, h,
+				"skill %q ships an MCP-backed pointer to %q without its CLI-backed one", s.Name, h)
 		}
 	}
 }
@@ -108,7 +127,61 @@ func TestRenderHarnessNamesAndFlags(t *testing.T) {
 	require.Contains(t, pi, "things-execute", "pi must emit things-execute/")
 	assert.NotContains(t, pi, "execute", "pi must not emit a bare execute/")
 	assert.Contains(t, pi["things-execute"], "things prime executing --harness pi")
+	assert.Contains(t, pi["things-execute"], "Procedure lives in `things prime executing`.\"\n",
+		"the CLI-backed description keeps its CLI suffix")
+}
 
+// TestRenderMCPHarness covers the MCP-backed pointers: pi gets all three under
+// the same directory names as its CLI-backed tree, each loads its topic from
+// the things MCP server's prime tool, and none names the CLI. Claude Code gets
+// none; it starts procedures from the server's prompts.
+func TestRenderMCPHarness(t *testing.T) {
+	m := repoManifest(t)
+
+	assert.Empty(t, m.RenderMCPHarness("claude-code"))
+
+	pi := m.RenderMCPHarness("pi")
+	topics := map[string]string{
+		"things-execute":  "executing",
+		"things-planning": "planning",
+		"things-triage":   "triage",
+	}
+	require.Len(t, pi, len(topics))
+	for dir, topic := range topics {
+		body, ok := pi[dir]
+		require.True(t, ok, "pi must emit an MCP-backed %s/", dir)
+		assert.Contains(t, body, "`mcp__things__prime`", dir)
+		assert.Contains(t, body, `{"topic": "`+topic+`"}`, dir)
+		assert.NotContains(t, body, "things prime", "%s must not point at the CLI", dir)
+		assert.NotContains(t, body, "--harness", dir)
+	}
+	assert.Contains(t, pi["things-execute"], "The ids to execute are the ones given with this skill.")
+	assert.NotContains(t, pi["things-planning"], "ids")
+}
+
+// TestRenderedCLISkillsMatchMain pins the CLI-backed pi pointers to what main
+// shipped before the MCP-backed tree existed, so a project that hasn't moved to
+// MCP loads byte-identical skills. The expected text is main's renderSkill
+// output for the manifest as it was then.
+func TestRenderedCLISkillsMatchMain(t *testing.T) {
+	m := repoManifest(t)
+	pi := m.RenderHarness("pi")
+	assert.Equal(t, `---
+name: things-execute
+description: "Drive one or more filed `+"`things`"+` plans or tasks autonomously: claim ready work in dependency order, have each task built, close and commit completed work, then run the project checks and configured `+"`after_run`"+` hook across the full change before verifying goals. Given plans stay open for human review; given tasks close after the end pass. Use when the user says '/things-execute <id> [<id>...]', 'things-execute <plan-id>', 'build out this plan/task end to end', or hands off one or more things ids to run autonomously. Takes one or more things ids (plans and/or tasks) as arguments. Procedure lives in `+"`things prime executing`"+`."
+---
+
+# things-execute
+
+The procedure lives in the binary, always current with the tool. Run it and follow it:
+
+`+"```"+`
+things prime executing --harness pi
+`+"```"+`
+
+This skill is only the discovery pointer — no procedure lives here. When the how-to
+changes, it changes in the binary, and this file stays a one-line redirect.
+`, pi["things-execute"])
 }
 
 // TestRenderedFrontmatterNameMatchesDir asserts the cosmetic frontmatter name
@@ -116,12 +189,17 @@ func TestRenderHarnessNamesAndFlags(t *testing.T) {
 func TestRenderedFrontmatterNameMatchesDir(t *testing.T) {
 	m := repoManifest(t)
 	for _, harness := range harnesses {
-		for dir, body := range m.RenderHarness(harness) {
-			assert.Contains(t, body, "name: "+dir, "%s/%s frontmatter name must match dir", harness, dir)
-			assert.Contains(t, body, "discovery pointer", "%s/%s must stay a thin pointer", harness, dir)
-			// The pointer template is ~16 lines; cap well below a real procedure
-			// so a fat skill body can't sneak back in.
-			assert.Less(t, len(strings.Split(body, "\n")), 25, "%s/%s pointer should stay short", harness, dir)
+		for tree, skills := range map[string]map[string]string{
+			harness:          m.RenderHarness(harness),
+			mcpTree(harness): m.RenderMCPHarness(harness),
+		} {
+			for dir, body := range skills {
+				assert.Contains(t, body, "name: "+dir, "%s/%s frontmatter name must match dir", tree, dir)
+				assert.Contains(t, body, "discovery pointer", "%s/%s must stay a thin pointer", tree, dir)
+				// The pointer template is ~16 lines; cap well below a real procedure
+				// so a fat skill body can't sneak back in.
+				assert.Less(t, len(strings.Split(body, "\n")), 25, "%s/%s pointer should stay short", tree, dir)
+			}
 		}
 	}
 }
@@ -136,9 +214,13 @@ func TestWriteStaging(t *testing.T) {
 	assert.Contains(t, written, filepath.Join("claude-code", "execute", "SKILL.md"))
 	assert.Contains(t, written, filepath.Join("pi", "things-execute", "SKILL.md"))
 
+	assert.Contains(t, written, filepath.Join("pi-mcp", "things-execute", "SKILL.md"))
+
 	assert.FileExists(t, filepath.Join(dest, "claude-code", "execute", "SKILL.md"))
 	assert.FileExists(t, filepath.Join(dest, "pi", "things-execute", "SKILL.md"))
+	assert.FileExists(t, filepath.Join(dest, "pi-mcp", "things-execute", "SKILL.md"))
 	assert.NoFileExists(t, filepath.Join(dest, "claude-code", "things-execute", "SKILL.md"))
+	assert.NoDirExists(t, filepath.Join(dest, "claude-code-mcp"))
 }
 
 // TestWriteStagingRefusesSourceTree guards the RemoveAll: a dest holding

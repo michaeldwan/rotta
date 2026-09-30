@@ -169,3 +169,61 @@ func TestLoad_ModelsAndHooks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, expected, actual)
 }
+
+func TestLoad_OwnerAndProjects(t *testing.T) {
+	c, err := parse([]byte(`{
+		"owner": "md",
+		"projects": {
+			"things": ["git:github.com/michaeldwan/things", "project:agent-tasks"],
+			"blog-site": ["path:/Users/md/src/blog"]
+		}
+	}`))
+	require.NoError(t, err)
+	assert.Equal(t, "md", c.Owner)
+	assert.Equal(t, map[string][]string{
+		"things":      {"git:github.com/michaeldwan/things", "project:agent-tasks"},
+		"blog-site": {"path:/Users/md/src/blog"},
+	}, c.Projects)
+}
+
+func TestLoad_InvalidOwnerOrProjectsRejected(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		want string
+	}{
+		{name: "owner api is reserved", data: `{"owner":"api"}`, want: `owner "api" is reserved`},
+		{name: "owner _ is reserved", data: `{"owner":"_"}`, want: `owner "_" is reserved`},
+		{name: "owner with slash", data: `{"owner":"m/d"}`, want: `owner "m/d" contains '/'`},
+		{name: "project name with space", data: `{"projects":{"my things":["project:x"]}}`, want: `name "my things" contains ' '`},
+		{name: "project name ..", data: `{"projects":{"..":["project:x"]}}`, want: `not a usable path segment`},
+		{name: "project with no scopes", data: `{"projects":{"things":[]}}`, want: "projects.things: needs at least one scope id"},
+		{name: "untyped scope id", data: `{"projects":{"things":["github.com/michaeldwan/things"]}}`, want: `"github.com/michaeldwan/things" is not a scope id`},
+		{name: "unknown scope kind", data: `{"projects":{"things":["repo:things"]}}`, want: `"repo:things" is not a scope id`},
+		{name: "empty scope value", data: `{"projects":{"things":["project:"]}}`, want: `"project:" is not a scope id`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parse([]byte(tt.data))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
+}
+
+func TestResolveOwner(t *testing.T) {
+	owner, err := Config{Owner: "md"}.ResolveOwner("someone-else")
+	require.NoError(t, err)
+	assert.Equal(t, "md", owner, "a configured owner wins over $USER")
+
+	owner, err = Config{}.ResolveOwner("md")
+	require.NoError(t, err)
+	assert.Equal(t, "md", owner, "an unset owner defaults to $USER")
+
+	_, err = Config{}.ResolveOwner("")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `set "owner" in config.json`)
+
+	_, err = Config{}.ResolveOwner("api")
+	require.Error(t, err, "a $USER that collides with /api can't be the owner")
+}

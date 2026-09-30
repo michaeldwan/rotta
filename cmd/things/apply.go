@@ -6,16 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
-	"sync"
 
 	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/opline"
-	"github.com/michaeldwan/things/internal/project"
-	"github.com/michaeldwan/things/internal/provenance"
 	"github.com/michaeldwan/things/internal/schema"
 	"github.com/michaeldwan/things/internal/thingserr"
 )
@@ -42,7 +38,7 @@ import (
 // real ids substituted — each op lands exactly as if it had been issued
 // individually.
 type ApplyCmd struct {
-	Fields string `help:"Comma-separated dotted paths, or a named set: all or slim. Validated against the union of thing and edge fields; each op is projected by its own result type. Default (omitted) is the working view for new/update/delete ops and the trimmed edge default for link/unlink ops; --fields all restores the full row."`
+	Fields string `help:"Comma-separated dotted paths, or a named set: all or slim. Validated against the union of thing and edge fields; each op is projected by its own result type. Default (omitted) is the working view for new/update/delete ops and the trimmed edge default for link/unlink ops; all restores the full row."`
 	Payload
 }
 
@@ -77,6 +73,15 @@ type applyRawOp struct {
 }
 
 func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
+	conn, err := database.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
+
+func (c *ApplyCmd) exec(cl *caller) error {
 	// No --message flag: per-op messages live in each op's payload, and a
 	// single flag spanning a heterogeneous batch has no coherent meaning.
 	// ApplyCmd embeds the body-only Payload, so Kong rejects --message.
@@ -92,12 +97,6 @@ func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
-	conn, err := database.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer database.Put(conn)
-
 	// Read and parse the whole stream before touching the DB: a malformed op
 	// aborts the batch without ever opening a write transaction. Buffering is
 	// fine at CLI scale — same tradeoff runStream documents.
@@ -109,10 +108,10 @@ func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
 		return missingPayloadError("apply")
 	}
 
-	a := newApplier(conn)
+	a := cl.applier()
 	results := make([]opResult, len(ops))
 
-	err = db.WithTx(conn, func() error {
+	err = db.WithTx(cl.conn, func() error {
 		for i, op := range ops {
 			res, err := a.apply(op)
 			if err != nil {
@@ -126,7 +125,7 @@ func (c *ApplyCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 
-	enc := newJSONEncoder(os.Stdout)
+	enc := newJSONEncoder(cl.out)
 	failed := 0
 	for i, r := range results {
 		if emitOpResult(enc, r, sels, ops[i].raw) {
@@ -165,32 +164,27 @@ func decodeApplyOps(r io.Reader) ([]applyRawOp, error) {
 }
 
 // applier carries the batch-wide state threaded through every op: the $ref
-// table being built up, the provenance a `new` op stamps, and a lazily-resolved
-// project (see resolveProject).
+// table being built up, and the caller whose project and provenance a `new`
+// op stamps.
 type applier struct {
-	conn *sqlite.Conn
-	refs map[string]string
-	prov map[string]json.RawMessage
-	// resolveProject resolves the project at most once, on the first `new` op
-	// that needs it. project.Resolve shells out to git, so binding it lazily
-	// keeps a delete/update/link/unlink invocation (or an all-`new`-free batch)
-	// from paying a git subprocess it never consumes.
-	resolveProject func() (project.Resolution, error)
+	conn   *sqlite.Conn
+	refs   map[string]string
+	caller *caller
 }
 
-// newApplier builds the write engine over conn: an empty $ref table, the cheap
-// env-based provenance stamp, and a memoized project resolver. The singular
+// newApplier builds the write engine over conn for a CLI process. The singular
 // commands (new/update/delete/link/unlink) construct one and drive a single op
 // through it, exactly as apply drives a batch — so both share one
-// resolve→mutate→effect pipeline. Only a `new` op resolves the project (via
-// resolveProject), so the other ops spawn no git process.
+// resolve→mutate→effect pipeline.
 func newApplier(conn *sqlite.Conn) *applier {
-	return &applier{
-		conn:           conn,
-		refs:           map[string]string{},
-		prov:           provenance.Detect(provenance.Env{}),
-		resolveProject: sync.OnceValues(func() (project.Resolution, error) { return project.Resolve(project.Env{}) }),
-	}
+	return cliCaller(conn).applier()
+}
+
+// applier builds the write engine for c: an empty $ref table over c's
+// connection. Only a `new` op resolves c's project and provenance, so the other
+// ops spawn no git process on the CLI.
+func (c *caller) applier() *applier {
+	return &applier{conn: c.conn, refs: map[string]string{}, caller: c}
 }
 
 // apply dispatches op by its tag. op.raw was already schema-validated by
@@ -245,7 +239,7 @@ func (a *applier) applyNew(line applyNewOp) (opResult, error) {
 	// {"@file":...} sentinel: a file resolving to blank text must still trip
 	// the declaration gate, exactly as it did when the gate ran on resolved
 	// prose in the storage layer.
-	if err := db.ResolveCreateProse(&params); err != nil {
+	if err := a.caller.resolveProse("body", &params.Body); err != nil {
 		return opResult{}, err
 	}
 	// Schema-validate the decoded (and now resolved) payload — enum membership,
@@ -257,8 +251,8 @@ func (a *applier) applyNew(line applyNewOp) (opResult, error) {
 	if err := schema.Validate("new", params); err != nil {
 		return opResult{}, err
 	}
-	resolved, resolveErr := a.resolveProject()
-	if err := stampProvenanceScope(&params, a.prov, resolved, resolveErr); err != nil {
+	scopes, resolveErr := a.caller.scope()
+	if err := stampProvenanceScope(&params, a.caller.prov(), scopes, resolveErr); err != nil {
 		return opResult{}, err
 	}
 
@@ -281,8 +275,10 @@ func (a *applier) applyUpdate(line applyUpdateOp, raw json.RawMessage) (opResult
 	}
 	// Resolve prose file refs before building the merged document so schema gates
 	// see the stored text, not the {"@file":...} sentinel.
-	if err := db.ResolveUpdateProse(&line.UpdateParams); err != nil {
-		return opResult{}, err
+	if line.Body != nil {
+		if err := a.caller.resolveProse("body", line.Body); err != nil {
+			return opResult{}, err
+		}
 	}
 	id, err := a.resolveRef(line.ID)
 	if err != nil {

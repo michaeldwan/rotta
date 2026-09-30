@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -119,6 +120,7 @@ func postStatus(t *testing.T, srv *Server, id string, body string) *httptest.Res
 	t.Helper()
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/things/"+id+"/status", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	srv.handler().ServeHTTP(rec, req)
 	return rec
 }
@@ -202,6 +204,24 @@ func TestStatusWriteFlipsOnMatchingFrom(t *testing.T) {
 	var got db.Thing
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	assert.Equal(t, db.Status("open"), got.Status, "a matching from flips the status")
+}
+
+// A dashboard write is made by the person at the browser, which locally is the
+// configured owner, so it records the owner and no session rather than the
+// environment that started the server.
+func TestStatusWriteRecordsTheOwner(t *testing.T) {
+	t.Setenv("THINGS_ACTOR", "claude-code_9-9-9_agent")
+	srv, database := newTestServer(t)
+	srv.projects = Projects{Owner: "md"}
+	thing := closed(t, database, "reopen as md")
+
+	rec := postStatus(t, srv, thing.ID, `{"status":"open","from":"done","message":"reopening"}`)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got db.Thing
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Equal(t, "md", got.UpdatedBy)
+	assert.Empty(t, got.UpdatedSession)
 }
 
 func TestStatusWriteAcceptsMessageOnLiveTransition(t *testing.T) {
@@ -798,6 +818,112 @@ func TestGuardHostRejectsForeignHost(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, serve("evil.example.com"), "a foreign Host is rejected")
 	for _, host := range []string{"127.0.0.1:7717", "127.0.0.1", "localhost:7717", "localhost", "[::1]:7717"} {
 		assert.Equal(t, http.StatusOK, serve(host), "loopback Host %q passes", host)
+	}
+}
+
+// postStatusFrom sends a status write the way a browser page would: with the
+// given Host, content type and browser headers (Origin, Sec-Fetch-Site). The
+// write reopens a done thing.
+func postStatusFrom(t *testing.T, srv *Server, id, host, contentType string, browser map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/things/"+id+"/status",
+		strings.NewReader(`{"status":"open","from":"done"}`))
+	req.Host = host
+	req.Header.Set("Content-Type", contentType)
+	for k, v := range browser {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(rec, req)
+	return rec
+}
+
+// A page on another site can't write through the status endpoint, even though it
+// targets the loopback address directly and so passes guardHost: a
+// <form enctype="text/plain"> post, a fetch from a browser that sends
+// Sec-Fetch-Site, and one from a browser old enough to send only Origin are all
+// refused, and the thing keeps its status.
+func TestStatusWriteRefusesCrossOriginBrowserRequests(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := closed(t, database, "target")
+
+	for name, tt := range map[string]struct {
+		contentType string
+		browser     map[string]string
+	}{
+		"form post":                {"text/plain", map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}},
+		"fetch":                    {"application/json", map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}},
+		"old browser, Origin only": {"application/json", map[string]string{"Origin": "https://evil.example"}},
+		"same site, other origin":  {"application/json", map[string]string{"Origin": "http://localhost:9999", "Sec-Fetch-Site": "same-site"}},
+	} {
+		rec := postStatusFrom(t, srv, thing.ID, "127.0.0.1:7717", tt.contentType, tt.browser)
+		require.Equal(t, http.StatusForbidden, rec.Code, name)
+		assert.Equal(t, "cross_origin", decodeStatusWriteError(t, rec).Code, name)
+	}
+	assertThingStatus(t, srv, thing.ID, db.StatusDone)
+}
+
+// A write whose body isn't declared JSON is refused, browser or not.
+func TestStatusWriteNeedsJSONContentType(t *testing.T) {
+	srv, database := newTestServer(t)
+	thing := closed(t, database, "target")
+
+	for _, ct := range []string{"", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"} {
+		rec := postStatusFrom(t, srv, thing.ID, "127.0.0.1:7717", ct, nil)
+		require.Equal(t, http.StatusUnsupportedMediaType, rec.Code, "%q", ct)
+		assert.Equal(t, "unsupported_media_type", decodeStatusWriteError(t, rec).Code, "%q", ct)
+	}
+	assertThingStatus(t, srv, thing.ID, db.StatusDone)
+}
+
+// A body-less write other than DELETE still needs the JSON content type: the
+// exemption guardWrites makes for a 2025-11-25 MCP client's session DELETE
+// doesn't open a way for a body-less POST, and a DELETE with a body is still a
+// write whose body must be JSON.
+func TestGuardWritesExemptsOnlyBodylessDelete(t *testing.T) {
+	reached := false
+	h := guardWrites(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	send := func(method string, body io.Reader, browser map[string]string) int {
+		reached = false
+		req := httptest.NewRequest(method, "/md/things/mcp", body)
+		for k, v := range browser {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	assert.Equal(t, http.StatusNoContent, send(http.MethodDelete, nil, nil), "a body-less DELETE passes")
+	assert.True(t, reached)
+	assert.Equal(t, http.StatusForbidden, send(http.MethodDelete, nil, map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}),
+		"a cross-origin DELETE is refused")
+	assert.False(t, reached)
+	assert.Equal(t, http.StatusUnsupportedMediaType, send(http.MethodDelete, strings.NewReader("x"), nil), "a DELETE with a body needs JSON")
+	assert.Equal(t, http.StatusUnsupportedMediaType, send(http.MethodPost, nil, nil), "a body-less POST needs JSON")
+	assert.False(t, reached)
+}
+
+// The dashboard's own status control still writes: from the built UI the server
+// serves (Origin matches Host), under the vite dev server (its proxy rewrites
+// Host to this server but passes the page's Origin through, and the browser
+// marks the request same-origin), and from a client that sends no Origin at all.
+func TestStatusWriteAcceptsSameOriginAndNonBrowserRequests(t *testing.T) {
+	srv, database := newTestServer(t)
+
+	for name, browser := range map[string]map[string]string{
+		"built UI":              {"Origin": "http://127.0.0.1:7718", "Sec-Fetch-Site": "same-origin"},
+		"built UI, old browser": {"Origin": "http://127.0.0.1:7718"},
+		"vite dev server":       {"Origin": "http://localhost:5173", "Sec-Fetch-Site": "same-origin"},
+		"curl":                  nil,
+	} {
+		thing := closed(t, database, name)
+		rec := postStatusFrom(t, srv, thing.ID, "127.0.0.1:7718", "application/json; charset=utf-8", browser)
+		require.Equal(t, http.StatusOK, rec.Code, "%s: %s", name, rec.Body.String())
+		assertThingStatus(t, srv, thing.ID, db.StatusOpen)
 	}
 }
 

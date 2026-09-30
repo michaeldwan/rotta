@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 
 	"github.com/michaeldwan/things/internal/db"
 )
@@ -12,6 +11,10 @@ import (
 // an unclaimed thing is not an error.
 type ReleaseCmd struct {
 	IDs []string `arg:"" name:"id" help:"Thing IDs or prefixes to release; one JSON Lines (JSONL) result object per id, in input order."`
+
+	// Token, when set, releases only claims that token holds (MCP). Empty
+	// drops whoever's claim it is, as the CLI always does.
+	Token string `kong:"-"`
 }
 
 // releaseResult is the JSON shape emitted per id: just the thing_id, since
@@ -26,13 +29,16 @@ func (c *ReleaseCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
 
-	return emitEach(os.Stdout, c.IDs, func(id string) (any, error) {
-		thing, err := db.GetThingByPrefix(conn, id)
+func (c *ReleaseCmd) exec(cl *caller) error {
+	return emitEach(cl.out, c.IDs, func(id string) (any, error) {
+		thing, err := db.GetThingByPrefix(cl.conn, id)
 		if err != nil {
 			return nil, err
 		}
-		if err := db.ClearClaim(conn, thing.ID); err != nil {
+		if err := cl.release(thing.ID, c.Token); err != nil {
 			return nil, err
 		}
 		return releaseResult{ThingID: thing.ID}, nil

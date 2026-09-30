@@ -275,6 +275,79 @@ absent or explicitly empty hook means nothing runs at that checkpoint -- the
 procedure simply has no such step; validation still runs. Supported override
 keys are `claude-code` and `pi`; unknown config fields and harness names are rejected.
 
+## Serving agents over MCP
+
+`things serve` runs the dashboard server in the foreground without opening a
+browser, for a process supervisor to keep running. Besides the dashboard it
+serves MCP at `http://127.0.0.1:7717/<owner>/<project>/mcp` (`THINGS_WEB_PORT`
+changes the port), one endpoint per project named in `config.json`, beside the
+execution keys above:
+
+```json
+{
+  "owner": "md",
+  "projects": {
+    "things": ["git:github.com/michaeldwan/things", "project:agent-tasks"]
+  }
+}
+```
+
+`owner` defaults to `$USER`. Each project maps a name to the scope ids its
+things carry: `git:<remote>` for a repo, `project:<name>` for a `.things.toml`
+name. An agent connected to a project's URL works within those scopes and never
+names a project. A URL naming an unconfigured project is refused with the
+configured ones listed.
+
+Point a harness at the URL. For Claude Code, a `.mcp.json` at the repo root:
+
+```json
+{
+  "mcpServers": {
+    "things": {"type": "http", "url": "http://127.0.0.1:7717/md/things/mcp"}
+  }
+}
+```
+
+The server speaks MCP 2026-07-28, and 2025-11-25 for clients that don't speak
+2026-07-28 yet. It gives the agent the operating reference in its instructions,
+one tool per agent command, a `prime` tool for procedure topics, and `execute`,
+`planning` and `triage` as prompts (in Claude Code, `/mcp__things__execute
+<ids>`, several ids separated by commas; pi starts them as skills, below). Writes are recorded under the
+client's name and version, and a claim is held by the token `claim` returns.
+Repos without an MCP config, this one included for now, keep the plugin and
+CLI.
+
+### Moving a pi project to MCP
+
+pi projects move one at a time; a project without a things entry in its
+`.pi/mcp.json` keeps the CLI prime and CLI-backed skills. For each project:
+
+1. Map it in `~/.config/things/config.json` under `owner` and `projects`, as
+   above, and keep `things serve` running.
+2. Add `.pi/mcp.json` at the project root, naming the server `things` (the
+   skills call `mcp__things__prime`, so the name must be `things`):
+
+   ```json
+   {
+     "mcpServers": {
+       "things": {"url": "http://127.0.0.1:7717/<owner>/<project>/mcp"}
+     }
+   }
+   ```
+
+3. Trust the project in pi. pi reads a project's `.pi/mcp.json` only in a
+   trusted project.
+4. After `mise run binstall`, re-run `things setup pi` so the extension has the
+   MCP-backed skills.
+
+In that project the things extension injects no `things prime`, the server's
+instructions and all 14 tools reach the model through pi's default codemode,
+and the procedures start from the same skills: `/skill:things-execute <ids>`,
+`/skill:things-planning`, `/skill:things-triage`. pi doesn't support MCP
+prompts. Keep pi's default exposure: with `"exposure": "direct"` the server's
+instructions never reach the model. A scripted `pi -p` run needs
+`< /dev/null`, or it waits on stdin.
+
 ## Updating
 
 Because the skills are thin pointers to `things prime <topic>`, the procedure they

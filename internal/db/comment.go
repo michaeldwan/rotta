@@ -9,7 +9,6 @@ import (
 	"zombiezen.com/go/sqlite"
 
 	"github.com/michaeldwan/things/internal/id"
-	"github.com/michaeldwan/things/internal/provenance"
 )
 
 // Comment carries context or a stated decision, homed on exactly one thing.
@@ -89,7 +88,7 @@ type CommentDeclaration struct {
 func (CommentDeclaration) JSONSchemaExtend(s *jsonschema.Schema) {
 	s.AdditionalProperties = jsonschema.FalseSchema
 	if p, ok := s.Properties.Get("id"); ok {
-		p.Description = "Merge-only (update/apply): names a live comment homed on this thing. Rejected on create — use things comment to create a comment."
+		p.Description = "Merge-only (update/apply): names a live comment homed on this thing. Rejected on create — use `comment` to create a comment."
 	}
 	if p, ok := s.Properties.Get("remove"); ok {
 		p.Const = true
@@ -112,19 +111,19 @@ func CreateComment(conn *sqlite.Conn, p CreateCommentParams, targetIDs []string)
 	}
 
 	nowMs := time.Now().UnixMilli()
-	actor := provenance.CurrentActor()
+	actor := actorFor(conn)
 	c := Comment{
 		ID:      id.New(),
 		ThingID: targetIDs[0],
 		Title:   p.Title,
 		Body:    p.Body,
-		// created_by/session are stamped from provenance, the same source the
+		// created_by/session are stamped from the connection's identity, the same source the
 		// things identity columns use — a comment records who/which-run wrote it
 		// directly, not via the caller's property bag (which no longer carries
 		// them; provenance.Detect stopped double-recording them as properties).
 		CreatedAt:  FormatMS(nowMs),
 		CreatedBy:  actor,
-		Session:    provenance.CurrentSession(),
+		Session:    sessionFor(conn),
 		UpdatedAt:  FormatMS(nowMs),
 		UpdatedBy:  actor,
 		FromStatus: p.FromStatus,
@@ -154,7 +153,7 @@ func CreateComment(conn *sqlite.Conn, p CreateCommentParams, targetIDs []string)
 // already deleted or doesn't exist; ReconcileComments validates ownership and
 // liveness before it reaches this function.
 func DeleteComment(conn *sqlite.Conn, commentID string) error {
-	return deleteComment(conn, commentID, time.Now().UnixMilli(), provenance.CurrentActor())
+	return deleteComment(conn, commentID, time.Now().UnixMilli(), actorFor(conn))
 }
 
 func deleteComment(conn *sqlite.Conn, commentID string, nowMs int64, actor string) error {

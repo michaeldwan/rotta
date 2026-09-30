@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os"
 
 	"github.com/michaeldwan/things/internal/db"
 	"github.com/michaeldwan/things/internal/thingserr"
@@ -36,7 +35,10 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 		return err
 	}
 	defer database.Put(conn)
+	return c.exec(cliCaller(conn))
+}
 
+func (c *CommentCmd) exec(cl *caller) error {
 	sel, err := resolveSelector(c.Fields, commentSets)
 	if err != nil {
 		return err
@@ -49,7 +51,7 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 	targets := make([]string, 0, len(c.IDs))
 	seen := make(map[string]bool, len(c.IDs))
 	for _, raw := range c.IDs {
-		t, err := db.GetThingByPrefix(conn, raw)
+		t, err := db.GetThingByPrefix(cl.conn, raw)
 		if err != nil {
 			return err
 		}
@@ -61,12 +63,12 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 	}
 
 	targetsUsed := false
-	return runStream(c.Reader, os.Stdout, "comment", func(enc *json.Encoder, raw []byte) bool {
+	return runStream(c.Reader, cl.out, "comment", func(enc *json.Encoder, raw []byte) bool {
 		var line commentLine
 		if err := validateRawThenStrictDecode("comment", raw, &line); err != nil {
 			return writeLineError(enc, err, raw)
 		}
-		if err := db.ResolveProse("body", &line.Body); err != nil {
+		if err := cl.resolveProse("body", &line.Body); err != nil {
 			return writeLineError(enc, err, raw)
 		}
 
@@ -81,7 +83,7 @@ func (c *CommentCmd) Run(ctx context.Context, database *db.DB) error {
 		targetsUsed = true
 
 		commentParams := db.CreateCommentParams{Title: line.Title, Body: line.Body.Literal()}
-		comment, err := db.CreateComment(conn, commentParams, targets)
+		comment, err := db.CreateComment(cl.conn, commentParams, targets)
 		if err != nil {
 			return writeLineError(enc, err, raw)
 		}
