@@ -1,6 +1,7 @@
 packages:
   - web
   - harness/pi
+  - tests/mcp
 allowBuilds:
   '@google/genai': true
   esbuild: true

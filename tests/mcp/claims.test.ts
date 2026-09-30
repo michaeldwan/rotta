@@ -1,0 +1,210 @@
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { createClient, type ClientInfo, type MCPClient } from './client.js';
+import { startServer, type TestServer } from './launcher.js';
+
+type ID = string | number;
+interface Thing {
+  id: ID;
+  status: string;
+  frontier: string;
+  claimed?: boolean;
+  claimed_at?: string;
+  updated_at: string;
+  updated_by: string;
+  goals: { id: ID }[];
+  token?: unknown;
+}
+interface Claim { thing_id: ID; token: string; claimed_by: string; claimed_at: string }
+const agentA = { name: 'claude-code', version: 'claims-a' };
+const agentB = { name: 'pi', version: 'claims-b' };
+
+let server: TestServer;
+let client: MCPClient;
+beforeAll(async () => {
+  server = await startServer();
+  client = createClient(server.url);
+});
+afterAll(async () => { await server?.stop(); });
+
+async function readyPlan(title: string): Promise<Thing> {
+  const plan = await client.tool<Thing>('new', {
+    title, type: 'plan', goals: [{ outcome: 'work complete', verification: 'check work' }], fields: 'all',
+  }, agentA);
+  expect(plan.goals).toHaveLength(1);
+  return client.tool<Thing>('update', {
+    id: plan.id, goals: [{ id: plan.goals[0].id, stamp: { verdict: 'approved' } }], fields: 'all',
+  }, agentA);
+}
+async function claim(ids: ID[], token?: string, agent: ClientInfo = agentA): Promise<Claim[]> {
+  const { items } = await client.tool<{ items: Claim[] }>('claim', { ids, ...(token === undefined ? {} : { token }) }, agent);
+  expect(items.map(item => item.thing_id)).toEqual(ids);
+  for (const item of items) {
+    expect(typeof item.token).toBe('string');
+    expect(item.token.length).toBeGreaterThan(0);
+    expect(item.claimed_by).toBe(`${agent.name}/${agent.version}`);
+    expect(item.claimed_at.length).toBeGreaterThan(0);
+  }
+  return items;
+}
+async function show(id: ID): Promise<Thing> {
+  const { items } = await client.tool<{ items: Thing[] }>('show', { ids: [id], fields: 'all' });
+  expect(items).toHaveLength(1);
+  return items[0];
+}
+async function ready(id: ID, include_claimed = false): Promise<Thing[]> {
+  return (await client.tool<{ items: Thing[] }>('ready', { targets: [id], include_claimed, fields: 'all' })).items;
+}
+async function release(ids: ID[], token?: string, agent: ClientInfo = agentA) {
+  const { items } = await client.tool<{ items: { thing_id: ID }[] }>('release', {
+    ids, ...(token === undefined ? {} : { token }),
+  }, agent);
+  expect(items).toEqual(ids.map(thing_id => ({ thing_id })));
+}
+async function refuses(tool: string, args: Record<string, unknown>, code: string, agent: ClientInfo = agentB) {
+  const result = await client.callTool(tool, args, agent);
+  expect(result.isError).toBe(true);
+  expect(result.errors).toEqual([expect.objectContaining({ code })]);
+  return result;
+}
+
+describe('claims held by server-issued tokens', () => {
+  test('claim hides ready work, re-claim accepts its token, and release restores readiness without editing the thing', async () => {
+    const plan = await readyPlan('ready claimed plan');
+    expect(plan.frontier).toBe('ready');
+    expect((await ready(plan.id)).map(thing => thing.id)).toContain(plan.id);
+    const [held] = await claim([plan.id]);
+    const shown = await show(plan.id);
+    expect(shown).toMatchObject({ claimed: true, frontier: 'ready', updated_at: plan.updated_at, updated_by: plan.updated_by });
+    expect(shown.token).toBeUndefined();
+    const listed = await client.tool<{ items: Thing[] }>('list', { fields: 'all' });
+    expect(listed.items.find(thing => thing.id === plan.id)).toMatchObject({ claimed: true });
+    expect(JSON.stringify(listed)).not.toContain(held.token);
+    expect(await ready(plan.id)).toEqual([]);
+    const included = await ready(plan.id, true);
+    expect(included).toEqual([expect.objectContaining({ id: plan.id, claimed: true, frontier: 'ready', claimed_at: held.claimed_at })]);
+    expect(included[0].token).toBeUndefined();
+
+    const refused = await refuses('claim', { ids: [plan.id] }, 'claim_held');
+    expect(refused.errors[0].detail).toMatchObject({ thing_id: plan.id, claimed_by: `${agentA.name}/${agentA.version}` });
+    // Identity alone doesn't prove ownership, even for the same agent.
+    await refuses('claim', { ids: [plan.id] }, 'claim_held', agentA);
+    const [again] = await claim([plan.id], held.token);
+    expect(again.token).toBe(held.token);
+    await release([plan.id], held.token);
+    expect((await ready(plan.id)).map(thing => thing.id)).toContain(plan.id);
+    const released = await show(plan.id);
+    expect(released.claimed ?? false).toBe(false);
+    expect(released).toMatchObject({ frontier: 'ready', updated_at: plan.updated_at, updated_by: plan.updated_by });
+    await release([plan.id], held.token);
+    await release([plan.id]);
+  });
+
+  test('one batch shares a token, later claims can reuse it, and another agent can present it', async () => {
+    const a = await readyPlan('multi claim a');
+    const b = await readyPlan('multi claim b');
+    const c = await readyPlan('multi claim c');
+    const claims = await claim([a.id, b.id]);
+    expect(claims[1].token).toBe(claims[0].token);
+    const [later] = await claim([c.id], claims[0].token);
+    expect(later.token).toBe(claims[0].token);
+    const [transferred] = await claim([a.id], claims[0].token, agentB);
+    expect(transferred.token).toBe(claims[0].token);
+    await release([a.id, b.id, c.id], claims[0].token, agentB);
+    for (const id of [a.id, b.id, c.id]) expect((await show(id)).claimed ?? false).toBe(false);
+  });
+
+  test('release by token releases only the named ids, preserving other claims held by that token', async () => {
+    const a = await readyPlan('partial token release a');
+    const b = await readyPlan('partial token release b');
+    const claims = await claim([a.id, b.id]);
+    expect(claims[1].token).toBe(claims[0].token);
+
+    await release([a.id], claims[0].token);
+    expect((await show(a.id)).claimed ?? false).toBe(false);
+    expect((await ready(a.id)).map(thing => thing.id)).toContain(a.id);
+    expect((await show(b.id)).claimed).toBe(true);
+    expect(await ready(b.id)).toEqual([]);
+    await refuses('claim', { ids: [b.id] }, 'claim_held', agentB);
+
+    await release([b.id], claims[0].token);
+    expect((await ready(b.id)).map(thing => thing.id)).toContain(b.id);
+  });
+
+  test('a release with another or stale token cannot drop a claim, but tokenless release can', async () => {
+    const a = await readyPlan('token owner a');
+    const b = await readyPlan('token owner b');
+    const [heldA] = await claim([a.id]);
+    const [heldB] = await claim([b.id], undefined, agentB);
+    await refuses('claim', { ids: [a.id], token: heldB.token }, 'claim_held');
+    await refuses('release', { ids: [a.id], token: heldB.token }, 'claim_held');
+    expect((await show(a.id)).claimed).toBe(true);
+    expect(await ready(a.id)).toEqual([]);
+    await release([a.id], undefined, agentB);
+    const [replacement] = await claim([a.id], heldB.token, agentB);
+    await refuses('release', { ids: [a.id], token: heldA.token }, 'claim_held', agentA);
+    expect((await show(a.id)).claimed).toBe(true);
+    await release([a.id, b.id], replacement.token);
+    expect((await ready(a.id)).map(thing => thing.id)).toContain(a.id);
+  });
+
+  test('multi-id claim and release keep successful ids when another id is refused', async () => {
+    const held = await readyPlan('partial held');
+    const free = await readyPlan('partial free');
+    const [owner] = await claim([held.id]);
+    const failedClaim = await refuses('claim', { ids: [held.id, free.id] }, 'claim_held');
+    expect(failedClaim.errors[0].input).toBe(held.id);
+    expect((await show(held.id)).claimed).toBe(true);
+    expect((await show(free.id)).claimed).toBe(true);
+    await release([free.id]);
+    const [other] = await claim([free.id], undefined, agentB);
+    const failedRelease = await refuses('release', { ids: [held.id, free.id], token: other.token }, 'claim_held');
+    expect(failedRelease.errors[0].input).toBe(held.id);
+    expect((await show(held.id)).claimed).toBe(true);
+    expect((await show(free.id)).claimed ?? false).toBe(false);
+    await release([held.id], owner.token);
+  });
+
+  test('competing agents have only one successful claim', async () => {
+    const plan = await readyPlan('concurrent claim');
+    const results = await Promise.all([agentA, agentB].map(agent => client.callTool<{ items: Claim[] }>('claim', { ids: [plan.id] }, agent)));
+    const winners = results.filter(result => !result.isError);
+    const losers = results.filter(result => result.isError);
+    expect(winners).toHaveLength(1);
+    expect(losers).toHaveLength(1);
+    expect(losers[0].errors).toEqual([expect.objectContaining({ code: 'claim_held' })]);
+    expect(winners[0].data?.items).toHaveLength(1);
+    await release([plan.id], winners[0].data!.items[0].token);
+  });
+
+  test.each(['done', 'canceled'])('closing as %s clears the claim and reopening does not restore it', async status => {
+    const plan = await readyPlan(`claim closed ${status}`);
+    await claim([plan.id]);
+    await client.tool('update', {
+      id: plan.id, status, message: 'closed work',
+      ...(status === 'done' ? { goals: [{ id: plan.goals[0].id, stamp: { verdict: 'achieved' } }] } : {}),
+    });
+    expect((await show(plan.id)).claimed ?? false).toBe(false);
+    await refuses('claim', { ids: [plan.id] }, 'validation');
+    await client.tool('update', { id: plan.id, status: 'open', message: 'resume work' });
+    expect((await show(plan.id)).claimed ?? false).toBe(false);
+    await claim([plan.id], undefined, agentB);
+    await release([plan.id]);
+  });
+
+  test('blocked work can be claimed but include_claimed does not make it ready', async () => {
+    const blocked = await client.tool<Thing>('new', { title: 'blocked claimed plan', type: 'plan', fields: 'all' });
+    expect(blocked.frontier).toBe('blocked');
+    const [held] = await claim([blocked.id]);
+    expect((await show(blocked.id)).claimed).toBe(true);
+    expect(await ready(blocked.id, true)).toEqual([]);
+    await release([blocked.id], held.token);
+  });
+
+  test('deleted server-returned ids are refused by claim and release', async () => {
+    const plan = await readyPlan('deleted claimed plan');
+    const [held] = await claim([plan.id]);
+    await client.tool('delete', { id: plan.id });
+    await refuses('claim', { ids: [plan.id] }, 'not_found');
+    await refuses('release', { ids: [plan.id], token: held.token }, 'not_found');
+  });
+});

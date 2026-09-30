@@ -25,8 +25,8 @@ goreleaser = "2.17.1"
 # writes it, and fails rather than reconciling when a package.json and the
 # lockfile disagree.
 [deps.js]
-sources = ["pnpm-workspace.yaml", "pnpm-lock.yaml", "web/package.json", "harness/pi/package.json"]
-outputs = ["node_modules/", "web/node_modules/", "harness/pi/node_modules/"]
+sources = ["pnpm-workspace.yaml", "pnpm-lock.yaml", "web/package.json", "harness/pi/package.json", "tests/mcp/package.json"]
+outputs = ["node_modules/", "web/node_modules/", "harness/pi/node_modules/", "tests/mcp/node_modules/"]
 run = "pnpm install --frozen-lockfile"
 auto = true
 
@@ -152,9 +152,13 @@ set -euo pipefail
 ( cd web && pnpm run test )
 """
 
+[tasks."test:mcp"]
+description = "Typecheck and run the black-box MCP suite against a worktree build on fresh temporary stores"
+run = "pnpm --dir tests/mcp test"
+
 [tasks.test]
-description = "Run all tests: web frontend (vitest) + Go (stage embeds first, so the embedded-asset tests run)"
-depends = ["web-build", "embed-assets", "web-test"]
+description = "Run all tests: web frontend and MCP (vitest) + Go (stage embeds first)"
+depends = ["web-build", "embed-assets", "web-test", "test:mcp"]
 run = "go test ./..."
 
 [tasks.lint]
