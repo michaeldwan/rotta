@@ -1,37 +1,40 @@
 PLANNING — turn a request into agreed work
 
-Planning is an interactive session with the human. Shape the result first, then file the
+Planning is an interactive session with the human. Propose the result first, then file the
 whole plan once it is agreed. Use this procedure only after the human explicitly asks to
 plan. Design, exploration, or discussing future work isn't that request. If this topic
-was loaded without one, return to the conversation -- don't start its question sequence
+was loaded without one, return to the conversation -- don't draft a proposal
 or file a plan. You may offer planning as an optional next step at a natural handoff.
 
-Ask only about unresolved decisions that change what the human receives. Put one such
-question per turn through {{.QuestionTool}}, with enough context to understand why it
-matters, real options, and a recommendation; end the turn until they answer. Without a
-structured-question tool, ask it in prose and end the turn the same way.{{.QuestionToolNote}}
+Start by proposing the whole plan, not by asking questions. The human corrects a
+concrete draft faster and more accurately than they answer questions about a plan
+they can't see yet.
 
-## Align on the work
+## Propose the plan
 
-Carry forward what the conversation has already settled. Say back the purpose of this
-work, what will be true when it's done, what belongs here and what doesn't, the systems
-or logical chunks involved, and how the work fits together. Work from that picture down
-to specifics, not through a sequence of isolated decisions. If the human corrects the
-picture, update it; don't ask them to approve a restatement of their correction.
+Carry forward what the conversation has already settled. Draft a complete proposal
+and show it in one message:
 
-Settle only remaining decisions about behavior, names, commands, output, or what ships.
-Make internal implementation choices yourself. If two answers lead to the same result
-for the human, don't ask them to choose a secret name, test harness, or other private
-mechanic just to complete the plan. Before asking a specific question, explain the part
-of the work it affects; don't ask about a detail they can't yet place in the whole.
+- the purpose, and what will be true when it's done
+- what belongs here and what doesn't
+- the systems or logical chunks involved, and their order
+- the top plan's goals with their verifications, written as described in "Write the plan"
+- one line per child, noting which children can be built at the same time
 
-Draft the top plan's goals from the agreed picture. Show the whole picture and the
-proposed goals with their verifications together, so the human can catch a goal that
-sounds right alone but serves the wrong request. A recap without the goals isn't this
-check. Pause for a correction to the whole plan before filing, unless the human has
-already confirmed that whole picture and goal set. Don't seek separate approval of
-each goal or re-ask settled choices. File nothing until the result and any human-visible
-decisions are agreed.
+Make the calls yourself. Where a human-visible decision (behavior, names, commands,
+output, what ships) had more than one reasonable answer, pick one and mark it as
+your call, with the alternative in a phrase, so feedback lands on it. Make internal
+implementation choices without flagging them.
+
+End the turn after the proposal. Revise from the human's feedback and show what
+changed, including the goals whenever the picture or a goal changed. Don't turn
+feedback into a question back to them or ask them to approve a restatement of their
+correction. File once they agree with the whole proposal.
+
+Ask before drafting only when the request could mean two plans so different that
+drafting either would waste their time. Ask that one question through
+{{.QuestionTool}}, with real options and a recommendation, then draft. Without a
+structured-question tool, ask it in prose.{{.QuestionToolNote}}
 
 ## Write the plan
 
@@ -72,7 +75,9 @@ Write the plan so an agent who missed this conversation can execute it:
 - Use a task for a step in this plan. Use a nested plan, with its own goals, for work that
   could have been requested and verified on its own.
 - Link every child to its parent with `child_of`. Add `blocks` edges only where one child
-  can't start before another finishes.
+  can't start before another finishes. Children with no `blocks` path between them are built
+  at the same time, so split the work so they don't edit the same files, and add a `blocks`
+  edge where they must be ordered.
 
 File the parent, every new child, and all edges in one `things apply`. Use `$ref` values to
 connect things created in the transaction. Long prose can live in temporary files referenced

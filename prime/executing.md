@@ -1,12 +1,12 @@
 EXECUTING — finish tasks and prepare plans for review
 
 You are the EXECUTOR for one or more given `things` ids. Work through everything under them,
-one thing at a time. For each ready task or plan, claim it, have it built, close it, and commit it.
-Don't close a given plan -- the human reviews and closes it. A given task closes only after
-the end pass.
+building independent work in parallel. For each ready task or plan, claim it, have it built,
+merge it, and close it. Don't close a given plan -- the human reviews and closes it. A given
+task closes only after the end pass.
 
 Use {{.ImplementingCommand}} for the implementation procedure. The implementer builds and
-reports back. You verify goals, close work, and commit.
+reports back. You commit and merge its work, verify goals, and close it.
 
 Before claiming the first thing, read the goals and verifications of each given plan and
 its nested plans. Check whether the specified proof is possible with the access and
@@ -28,33 +28,38 @@ through the subagent tool's model parameter. Leave that parameter unset for the 
 
 Repeat these steps with all given ids:
 
-1. Run `things ready <id>...`. Claim the first result with `things claim <id>`. If the claim
-   belongs to another session, don't release it or start the work. Re-run `ready` and take
-   the next result. If the claim fails because the thing is already closed, re-run `ready`.
+1. Run `things ready <id>...` and claim each result with `things claim <id>`. If a claim
+   belongs to another session, don't release it or start that work. If a claim fails because
+   the thing is already closed, skip it.
 
-2. Send each task, and each plan with no `child_of` work, to a fresh subagent with its id.
-   Tell it to follow {{.ImplementingCommand}}. It reads the thing and referenced files,
-   builds the change, runs the project's checks{{if .AfterTask}} and `after_task`{{end}}, and
-   reports back without closing anything. A lone task with nothing else open in the plan may
-   run in your context. A plan whose children are already terminal needs no implementation;
-   continue to goal verification.
+2. Start every ready result at once. Give each task, and each plan with no `child_of` work,
+   its own git worktree on a new branch from the run's branch, and a fresh subagent with its
+   id and the worktree's absolute path. Tell it to follow {{.ImplementingCommand}} and to work
+   only in that worktree. It reads the thing and referenced files, builds the change, runs the
+   project's checks{{if .AfterTask}} and `after_task`{{end}}, and reports back without closing
+   anything. If only one thing is ready and no other subagent is running, build it in the
+   run's worktree; a lone task with nothing else open in the plan may run in your context. A plan whose children are already
+   terminal needs no implementation; continue to goal verification.
 
-3. For a plan, follow `things prime goal-verification`. Fix an unmet goal before continuing.
-   If a goal is wrong or unreachable, stop and return it to the human. Don't edit the goal.
-   A task has no goals, so its implementer's report is enough to continue.
+3. Read `git status` and the diff in the worktree the thing was built in. If it changed, commit
+   that thing's work there with its id in the subject. If that is its own worktree, merge the
+   branch into the run's branch, resolve any conflicts, and remove the worktree. Don't make an
+   empty commit for a plan whose children already landed all artifact changes. If it's a given
+   target whose close is deferred, commit and merge its implementation now.
 
-4. Close completed work inside the given targets with `things update <id> --body
-   '{"status":"done","message":"<what was completed>"}'`. If a non-target plan has open
-   notes, move them to its given plan with `reparent_notes_to` in the same update. Stop if
-   there isn't one unambiguous given plan to receive them. Don't close a given plan. Defer a
-   given task's close until the end pass.
+4. For a plan, follow `things prime goal-verification` in the run's worktree after its work has
+   merged. Fix an unmet goal before continuing. If a goal is wrong or unreachable, stop and
+   return it to the human. Don't edit the goal. A task has no goals, so its implementer's
+   report is enough to continue.
 
-5. Read `git status` and the diff. If the worktree changed, commit that thing's work with its
-   id in the subject. Don't make an empty commit for a plan whose children already landed all
-   artifact changes. If it's a given target whose close is deferred, commit its implementation
-   now.
+5. Close completed work inside the given targets with `things update <id> --body
+   '{"status":"done","message":"<what was completed>"}'`, only after its work has merged. If a
+   non-target plan has open notes, move them to its given plan with `reparent_notes_to` in the
+   same update. Stop if there isn't one unambiguous given plan to receive them. Don't close a
+   given plan. Defer a given task's close until the end pass.
 
-Re-run `things ready <id>...` after each close. Don't run tasks in parallel.
+As each subagent reports, handle its result and re-run `things ready <id>...` to start whatever
+it unblocked. Don't wait for the others.
 
 ### Change the tasks, not the goals
 
@@ -68,8 +73,10 @@ goes back to the human.
 
 ## Empty frontier
 
-When `things ready <id>...` returns nothing, inspect each target with `things show <id>
---fields all` and plans with `things tree <id> --fields all`.
+Claimed work doesn't appear in `things ready`. When it returns nothing while subagents are
+still running, wait for the next report. When it returns nothing and none are running,
+inspect each target with `things show <id> --fields all` and plans with `things tree <id>
+--fields all`.
 
 If all work inside the targets is terminal, continue to the end pass. If an earlier run left
 a non-target plan `reviewable`, close it as described above and re-run `ready`.
@@ -80,8 +87,8 @@ with `things release <id>...`.
 
 ## End pass
 
-Start from a clean worktree after all interior work has closed. Run this pass over all given
-targets together, not once per target.
+Start from a clean run worktree after all interior work has merged and closed. Run this pass
+over all given targets together, not once per target.
 
 ### Checks
 
