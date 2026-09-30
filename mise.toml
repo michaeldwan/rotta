@@ -25,8 +25,8 @@ goreleaser = "2.17.1"
 # writes it, and fails rather than reconciling when a package.json and the
 # lockfile disagree.
 [deps.js]
-sources = ["pnpm-workspace.yaml", "pnpm-lock.yaml", "web/package.json", "harness/pi/package.json", "tests/mcp/package.json"]
-outputs = ["node_modules/", "web/node_modules/", "harness/pi/node_modules/", "tests/mcp/node_modules/"]
+sources = ["pnpm-workspace.yaml", "pnpm-lock.yaml", "web/package.json", "harness/pi/package.json", "harness/pi-subagents/package.json", "tests/mcp/package.json"]
+outputs = ["node_modules/", "web/node_modules/", "harness/pi/node_modules/", "harness/pi-subagents/node_modules/", "tests/mcp/node_modules/"]
 run = "pnpm install --frozen-lockfile"
 auto = true
 
@@ -227,6 +227,7 @@ mise run test
 mise run fmt-check
 mise run build
 mise run harness:pi:typecheck
+mise run harness:pi-subagents:check
 mise run release:validate
 mise run release:build
 mise run release:verify
@@ -234,7 +235,7 @@ mise run release:verify
 
 [tasks.check]
 description = "Full check: vet + test"
-depends = ["lint", "test"]
+depends = ["lint", "test", "harness:pi-subagents:check"]
 
 [tasks.binstall]
 description = "Install the things binary to ~/bin (stage embeds first, then bake into the binary)"

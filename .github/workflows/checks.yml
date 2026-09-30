@@ -48,6 +48,9 @@ jobs:
       - name: Typecheck Pi harness
         run: mise run harness:pi:typecheck
 
+      - name: Check RPC subagent package
+        run: mise run harness:pi-subagents:check
+
       - name: Validate release configuration
         run: mise run release:validate
 
