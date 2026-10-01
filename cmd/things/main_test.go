@@ -103,7 +103,6 @@ func TestTriggersBackup(t *testing.T) {
 		{name: "backup", command: "backup", want: false},
 		{name: "backup create", command: "backup create", want: false},
 		{name: "version", command: "version", want: false},
-		{name: "setup", command: "setup", want: false},
 		{name: "empty", command: "", want: false},
 	}
 

@@ -64,55 +64,6 @@ set -euo pipefail
 touch web/dist/.gitkeep
 """
 
-[tasks.embed-assets]
-description = "Generate per-harness skills, then stage the dep-free setup assets into the embedded tree the binary bakes in"
-run = """
-#!/usr/bin/env bash
-# Stages the dependency-free setup assets into cmd/things/embedded/, the tree
-# //go:embed all:embedded bakes into the binary so `things setup` works with no
-# repo checkout. Mirrors web-build's stage-then-embed. node_modules is never
-# copied: claude-code carries none, and pi ships package.json + index.ts +
-# skills/ (it resolves its own SDK peer dep at load).
-# Only cmd/things/embedded/.gitkeep is committed; the staged copies are
-# gitignored. A prerequisite of build/test/lint/binstall.
-set -euo pipefail
-
-# Generate the per-harness skill trees from the single manifest (prime/manifest.json)
-# into dist/skills/<harness>/. claude-code gets bare-named skill dirs (execute/),
-# other harnesses get things-<name>/; each pointer body carries its --harness flag.
-# pi also gets dist/skills/pi-mcp/, the same skills pointing at the MCP prime tool.
-# This replaces the old hand-written per-skill SKILL.md tree.
-go run ./scripts/skillgen
-
-dest="cmd/things/embedded"
-# Clear every staged entry except the committed .gitkeep anchor. Removing by
-# exclusion (not by listing subtree names) means no stale tree can survive into
-# the binary — including a pre-rename name like the old plugins/ — without this
-# task needing a new special case after each rename. embedded/ is gitignored, so
-# git checkout never prunes a stale subtree itself. Keeping .gitkeep means a
-# failure mid-stage still leaves the anchor //go:embed needs to compile.
-find "$dest" -mindepth 1 -not -name .gitkeep -prune -exec rm -rf {} +
-mkdir -p "$dest/harness/pi"
-cp -R .claude-plugin "$dest/.claude-plugin"
-cp -R harness/claude-code "$dest/harness/claude-code"
-# Stage the pi package dep-free: package.json + index.ts + the resolved skill
-# trees (real files from dist/skills/pi and dist/skills/pi-mcp, NOT the
-# harness/pi/skills and skills-mcp symlinks). The extension registers skills/
-# (CLI-backed) or skills-mcp/ (MCP-backed) per project. pi resolves its own
-# SDK peer dep at load, so no node_modules.
-cp harness/pi/package.json "$dest/harness/pi/package.json"
-cp harness/pi/index.ts "$dest/harness/pi/index.ts"
-cp -R dist/skills/pi "$dest/harness/pi/skills"
-cp -R dist/skills/pi-mcp "$dest/harness/pi/skills-mcp"
-# Stage the generated per-harness skill trees:
-#  - claude-code's bare-named skills go straight into its plugin payload, so
-#    `claude plugin install` ships them (plugins auto-discover skills/<name>/).
-#  - pi's things-prefixed skills ship inside its package (above), so setupPi
-#    installs one canonical dir with no repo checkout.
-cp -R dist/skills/claude-code "$dest/harness/claude-code/skills"
-touch "$dest/.gitkeep"
-"""
-
 [tasks.web-dev]
 description = "The dashboard iteration loop: vite (HMR on web/src, port 5173) in front of this worktree's TS server on the dev store (storage/dev, port 7719). Use this for any work on web/src."
 run = "./scripts/web-dev"
@@ -122,20 +73,16 @@ description = "Same HMR loop as web-dev (port 5174), but in front of the install
 run = "./scripts/web-live"
 
 [tasks.setup]
-description = "Bootstrap a fresh worktree: install deps and build every generated/copied embed asset so bin/things-dev works"
-# A fresh checkout has empty embed dirs (only the committed .gitkeep anchors), so
-# `bin/things-dev` (go run) compiles but serves no SPA and bakes no setup assets. The
-# depends tasks populate them: mise auto-installs the [deps.js] packages,
-# web-build builds the SPA into web/dist (embedded in place), and embed-assets stages the
-# harness payload into cmd/things/embedded. They write disjoint trees, so the
-# default parallel run is safe. After this, bin/things-dev and a plain `go build`
-# produce a fully working binary.
-depends = ["web-build", "embed-assets"]
-run = "echo 'worktree ready — bin/things-dev now serves the SPA and bakes the setup assets'"
+description = "Bootstrap a fresh worktree: install deps and build the SPA so bin/things-dev works"
+# A fresh checkout has an empty web/dist (only the committed .gitkeep anchor), so
+# `bin/things-dev` (go run) compiles but serves no SPA. web-build populates it, and
+# mise auto-installs the [deps.js] packages first.
+depends = ["web-build"]
+run = "echo 'worktree ready — bin/things-dev now serves the SPA'"
 
 [tasks.build]
-description = "Build the things CLI (stage embeds first, then bake into the binary)"
-depends = ["web-build", "embed-assets"]
+description = "Build the things CLI (build the SPA first, then bake it into the binary)"
+depends = ["web-build"]
 run = "go build -o dist/things ./cmd/things"
 
 [tasks."release:tag"]
@@ -232,7 +179,7 @@ if [ "$branch" != "main" ]; then
   echo "mise run binstall: refusing on branch '$branch' — this replaces the single shared ~/bin/things every worktree, session and the dev.things.serve LaunchAgent run, and things migrates a project's database when it opens it. Running an unmerged branch's code against the live store silently upgrades your real data to unreviewed migrations. Switch to the main checkout to install. To try an install from a branch, run scripts/install-cli with a scratch install dir and bin dir." >&2
   exit 1
 fi
-# Its own directory: ~/bin/things-go setup keeps the Claude Code plugin
+# Its own directory: the Go binary's setup kept the Claude Code plugin
 # marketplace and the pi package in ~/.local/share/things/plugins.
 scripts/install-cli "$HOME/.local/share/things/cli" "$HOME/bin"
 # A running server keeps the old code until it restarts. Restart the
@@ -308,15 +255,44 @@ mise run data:seed
 """
 
 [tasks.dogfood]
-description = "Install the TS CLI and the pi extension (installed by the Go binary kept as ~/bin/things-go)"
+description = "Install the TS CLI, and install the Claude Code plugin and the pi extension in place from this checkout"
 depends = ["binstall"]
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-# binstall makes ~/bin/things the TS CLI, which has no setup command; the pi
-# extension still comes from the Go binary's setup. Not `setup all`: that also
-# installs and turns on the Claude Code plugin, whose hook and skills run
-# `things prime`, which the TS CLI doesn't have. Claude Code reaches things over
-# MCP from each repo's .mcp.json.
-~/bin/things-go setup pi
+repo="$PWD"
+
+# Claude Code: this checkout is the `things` marketplace. A directory marketplace
+# reads its relative-path plugins in place, so an edit to harness/claude-code
+# takes effect at the next session or /reload-plugins. Re-point a `things`
+# marketplace registered anywhere else (the Go binary's setup used
+# ~/.local/share/things/plugins); removing it uninstalls its plugin. Prints
+# "none" when no marketplace is named `things`, and "" for one with no path,
+# such as a GitHub source.
+marketplace="$(claude plugin marketplace list --json | node -e '
+  const all = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  const things = all.find((m) => m.name === "things");
+  console.log(things ? (things.path ?? "") : "none");
+')"
+if [ "$marketplace" != "$repo" ]; then
+  if [ "$marketplace" != "none" ]; then
+    claude plugin marketplace remove things
+  fi
+  claude plugin marketplace add "$repo"
+fi
+if ! claude plugin list --json | node -e '
+  const all = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  process.exit(all.some((p) => p.id === "things@things" && p.scope === "user") ? 0 : 1);
+'; then
+  claude plugin install things@things
+fi
+
+# pi: install the extension from this checkout; pi loads a local path without
+# copying. Remove the copy the Go binary's `setup pi` made, which pi would
+# otherwise auto-discover beside it.
+rm -rf "$HOME/.pi/agent/extensions/things"
+installed="$(pi list)"
+if ! grep -qxF "  $repo/harness/pi" <<<"$installed"; then
+  pi install "$repo/harness/pi"
+fi
 """

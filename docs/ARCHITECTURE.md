@@ -866,7 +866,7 @@ isn't from a browser page and passes.
 
 This repo's own Claude Code agents use MCP only. The checked-in `.mcp.json`
 names the live TS server, `http://127.0.0.1:7720/md/things/mcp`, and the
-checked-in `.claude/settings.json` disables the `things` plugin and denies Bash
+checked-in `.claude/settings.json` enables the `things` plugin and denies Bash
 calls to the installed CLI. A branch is exercised on a dev store: `mise run
 serve-dev` serves the TS server from source at
 `http://127.0.0.1:7719/md/things/mcp`, the URL the checked-in `.mcp.dev.json`
@@ -876,43 +876,30 @@ names for a test session to pass with `--strict-mcp-config --mcp-config
 
 ---
 
-## Setup & asset delivery
+## Agent integrations & asset delivery
 
-`things setup <agent>` wires the tool into an agent harness. The assets it
-delivers — the discovery skills, the Claude Code plugin
-(`.claude-plugin/` + `harness/claude-code/`), and the pi extension (`harness/pi/`:
-package.json + index.ts + the resolved skills and skills-mcp trees) — are baked into
-the binary with `//go:embed`, so setup works from a machine with no repo checkout.
-A mise task (`embed-assets`) stages exactly those dep-free files into the gitignored
-`cmd/things/embedded/` before `go build`. The SPA embeds differently — in
-place, with no copy: the
-SolidJS frontend source lives at the repo root in `web/`, which is itself a Go
-package (`webassets`) that embeds its own built output via `//go:embed all:dist`.
-`web-build` runs the Vite build into `web/dist`, and `internal/web` imports
-`webassets` to serve it. That path is what ships; it is not the path to develop
-on. `mise run web-dev` (`scripts/web-dev`) is the iteration loop: a vite dev
-server for `web/src`, proxying `/_/` and each project's `api` and `mcp` to the TS
-server (`things serve` from source) it starts on the dev store, so an edit
-reaches the browser with no Vite build and no restart. This mirrors `prime/`, which embeds its own committed
-files in place. `node_modules` is never staged (Go embeds only `dist`). `mise setup` bootstraps a fresh worktree
-by running `web-build` and `embed-assets` so `bin/things-dev` serves the real SPA and
-bakes the setup assets.
+Each harness gets things through its own plugin format, kept in the repo and
+installed in place from a checkout (`mise run dogfood`), so an edit reaches the
+next session with no build step:
 
-The skills themselves are not hand-written per-harness files. Each `SKILL.md` is a
-thin pointer to a `things prime <topic>` topic, where the live procedure lives in
-the binary. A single manifest (`prime/manifest.json`) plus a Go generator
-(`scripts/skillgen`) emits one per-harness skill tree per build into
-`dist/skills/<harness>/`; `embed-assets` runs the generator before staging. The
-generator handles the only per-harness differences that are file concerns: the
-skill directory name and the `--harness` flag baked into the pointer. Claude Code
-gets bare-named dirs (`execute/`, `planning/`, …), invoked `/things:execute` under
-the plugin's `things:` namespace; pi gets `things-`-prefixed
-dirs (`things-execute/`, …). A skill that lists a harness in `mcp_harnesses`
-also renders into `dist/skills/<harness>-mcp/` under the same directory name, as
-a pointer to the MCP server's `prime` tool instead of the CLI. Only pi has one:
-its extension registers `skills-mcp/` in place of `skills/`, and injects no CLI
-prime, for a project whose `.pi/mcp.json` names a `things` server. The `execute` skill maps to
-the `executing` prime topic. That topic appends a `--harness` fragment for
+- **Claude Code** — the plugin `harness/claude-code/`, listed by the repo's
+  `.claude-plugin/marketplace.json`. Its skills `plan`, `execute` and `triage`
+  are the commands `/things:plan`, `/things:execute <ids>` and `/things:triage`;
+  each tells the model to load its procedure from the MCP server's `prime` tool.
+  The plugin has no hooks and runs no CLI. A directory marketplace reads a
+  relative-path plugin in place, and the manifest sets no `version`, so a
+  git-hosted install tracks commits.
+- **pi** — the package `harness/pi/`, installed with `pi install <path>`, which
+  pi loads without copying. In a project whose `.pi/mcp.json` names a `things`
+  server, its `resources_discover` handler registers the skills under `skills/`
+  (`things-plan`, `things-execute`, `things-triage`) and the prompt templates
+  under `prompts/`, which are the commands `/things-plan`, `/things-execute
+  <ids>` and `/things-triage`. Elsewhere it registers nothing.
+
+The skill and command files are written by hand: each is a few lines pointing at
+a `prime` topic, and the procedure itself lives in `prime/` on the server.
+
+The `executing` prime topic appends a per-harness fragment for
 harness-specific orchestration guidance and renders the resolved model tiers (one
 section, with the policy for picking between them), the `after_run` prompt in its
 Finish pass, and the harness-preserving `implementing` command. `implementing`
@@ -924,6 +911,18 @@ agent to check whether something is configured. `planning` substitutes a static
 value into its own sentences rather than appending a section below them: it
 names the tool a proposal is put through at each point it tells the agent to
 make one. Every other topic renders the same for every harness.
+
+The SPA embeds in place, with no copy: the
+SolidJS frontend source lives at the repo root in `web/`, which is itself a Go
+package (`webassets`) that embeds its own built output via `//go:embed all:dist`.
+`web-build` runs the Vite build into `web/dist`, and `internal/web` imports
+`webassets` to serve it. That path is what ships; it is not the path to develop
+on. `mise run web-dev` (`scripts/web-dev`) is the iteration loop: a vite dev
+server for `web/src`, proxying `/_/` and each project's `api` and `mcp` to the TS
+server (`things serve` from source) it starts on the dev store, so an edit
+reaches the browser with no Vite build and no restart. This mirrors `prime/`, which embeds its own committed
+files in place. `mise setup` bootstraps a fresh worktree by running `web-build` so
+`bin/things-dev` serves the real SPA.
 
 The prime text has two copies while projects move from the CLI to MCP. The MCP
 server (the TS server, `packages/server/src/prime.ts`) renders the Mustache text
@@ -938,46 +937,11 @@ header plus a context block naming the owner and project, fixed per project.
 `things prime` renders `prime/cli/` (`prime.CLIFS`, `prime.CLITopics`), a
 frozen copy of main's header, topics and fragments from before the MCP rewrite,
 through `renderCLITopic`, which renders them the way main did: CLI commands and
-`--body` payloads, the harness fragments, and the configured values above. The
-Claude Code plugin's SessionStart hook and the pi extension run bare `things
-prime`, and the skills run `things prime <topic>`, so a project still on them
-reads what it read before the MCP server landed, and moves to MCP when it gets
-an MCP config. `TestPrimeCLIMatchesMain` pins the output to golden files
+`--body` payloads, the harness fragments, and the configured values above, so the
+Go CLI prints what it printed before the MCP server landed. `TestPrimeCLIMatchesMain` pins the output to golden files
 captured from main's build (`cmd/things/testdata/prime_cli/`), with no harness
 and each harness, and with models and hooks configured. Prime changes go to the
 MCP text only. The copy is deleted when the CLI's agent commands are removed.
-
-`ensureAssets` materializes the embedded tree into `~/.local/share/things/plugins`
-(its destination is a parameter, so tests drive it into a `t.TempDir()`), which the
-Claude Code setup installs from. pi reads the embedded tree directly — see its
-bullet below — so it skips this staging dir.
-
-- **claude-code** — `claude plugin install` consumes the materialized plugin dir.
-  Claude distribution is plugin-only; a plain-skills install (dropping `SKILL.md`
-  dirs into `~/.claude/skills/`) is rejected, not offered as a co-equal path. The
-  plugin's `harness/claude-code/hooks/hooks.json` carries the SessionStart hook that
-  fires `things prime` every session, and a plain skill cannot carry a hook — so a
-  skills-only install silently loses auto-prime. Plugin skills are already namespaced
-  slash commands (`/things:execute`), so plain-skills would add no slash-command
-  benefit, only a degraded un-namespaced (`things-`-prefixed) duplicate without the
-  prime hook. The plugin is the strict superset.
-- **pi** — the extension is *copied* (not symlinked) straight from the embedded
-  tree into `~/.pi/agent/extensions/things/`. pi auto-discovers any subdir of
-  `~/.pi/agent/extensions/` that has an `index.ts` and a `package.json`, so
-  dropping the tree there registers it — no `pi install`, and steady-state setup
-  makes no settings.json mutation. setup does `os.RemoveAll` then `os.CopyFS` on
-  every run, so no stale file from a prior install survives. The tree ships
-  dep-free (package.json, index.ts, and the resolved skills tree, no node_modules
-  — pi resolves its own SDK peer dep at load). Auto-discovery does not honor `package.json` `pi.skills`, so skill
-  registration lives in `index.ts`: a `resources_discover` handler returns each
-  `skills/<name>/SKILL.md` next to the file as a `skillPath`. Those skills carry
-  pi's `scope:"temporary"` (re-discovered each launch, enable/disable not
-  persisted) — they ride with the extension, leaving no settings entry to go
-  stale.
-
-Copying everywhere rather than symlinking live repo source costs nothing in
-practice: every harness re-reads skills and `prime` at session start, so picking
-up an edit needs a restart anyway — during which a re-copy is free.
 
 ---
 

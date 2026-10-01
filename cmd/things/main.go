@@ -41,7 +41,6 @@ type CLI struct {
 	Web     WebCmd     `cmd:"" help:"Launch the browser dashboard (JSON API with a status write, embedded SPA, and the MCP server)."`
 	Serve   ServeCmd   `cmd:"" help:"Run the dashboard and MCP server in the foreground without opening a browser, for a process supervisor. Exits non-zero if its port is held."`
 	Prime   PrimeCmd   `cmd:"" help:"Print session-stable context for an agent."`
-	Setup   SetupCmd   `cmd:"" help:"Install plugins that wire things into agent tools."`
 	Backup  BackupCmd  `cmd:"" help:"Create, list, and prune local DB backups."`
 	Scope   ScopeCmd   `cmd:"" help:"Project-scope maintenance commands."`
 	Version VersionCmd `cmd:"" help:"Print version information."`

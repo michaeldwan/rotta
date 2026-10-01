@@ -1,7 +1,7 @@
 {
   "name": "pi-things",
   "version": "0.1.0",
-  "description": "A pi extension that integrates the things task tracker (context injection + bundled discovery skills).",
+  "description": "A pi extension that adds the things procedures (skills and /things-* commands) to projects on the things MCP server.",
   "keywords": [
     "agent",
     "ai",
@@ -18,7 +18,9 @@
     "url": "https://github.com/michaeldwan/things"
   },
   "files": [
-    "index.ts"
+    "index.ts",
+    "skills",
+    "prompts"
   ],
   "type": "module",
   "scripts": {

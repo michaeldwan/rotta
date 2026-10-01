@@ -113,7 +113,6 @@ func TestPrimeHeaderCoversCLICommands(t *testing.T) {
 	excluded := map[string]bool{
 		"web":     true, // human-only browser dashboard
 		"serve":   true, // human-run server daemon, the same server as web
-		"setup":   true, // human-run install; README documents it
 		"backup":  true, // operational — documented in the operating topic, not the prime header
 		"scope":   true, // operational — documented in the operating topic, not the prime header
 		"version": true, // meta

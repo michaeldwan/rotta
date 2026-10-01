@@ -10,7 +10,6 @@ release:
 before:
   hooks:
     - mise run web-build
-    - mise run embed-assets
 
 builds:
   - id: things
