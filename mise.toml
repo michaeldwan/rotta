@@ -308,12 +308,15 @@ mise run data:seed
 """
 
 [tasks.dogfood]
-description = "Install the TS CLI and set up agent integrations (the Claude Code plugin and pi extension, installed by the Go binary kept as ~/bin/things-go)"
+description = "Install the TS CLI and the pi extension (installed by the Go binary kept as ~/bin/things-go)"
 depends = ["binstall"]
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-# binstall makes ~/bin/things the TS CLI, which has no setup command; the
-# plugin and the pi extension still come from the Go binary's setup.
-~/bin/things-go setup all
+# binstall makes ~/bin/things the TS CLI, which has no setup command; the pi
+# extension still comes from the Go binary's setup. Not `setup all`: that also
+# installs and turns on the Claude Code plugin, whose hook and skills run
+# `things prime`, which the TS CLI doesn't have. Claude Code reaches things over
+# MCP from each repo's .mcp.json.
+~/bin/things-go setup pi
 """

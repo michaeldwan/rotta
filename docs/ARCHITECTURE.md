@@ -25,10 +25,21 @@ judgment about meaning stays with the agent.
 
 ## Storage
 
-One local storage directory per machine holds the active store. `$THINGS_DIR` is
+The live server is the TS CLI (`packages/cli`), installed by `mise run binstall`
+as `~/bin/things` and serving on port 7720. Its store is a directory: `--dir`,
+else `$THINGS_DIR`, else `~/.config/things` (a copy run from a source checkout
+has no default and requires `--dir`). It holds `config.json`, one database per
+project at `projects/<project>.db`, each project's backups under
+`backups/<project>/`, and `server.lock`, the running server's pid and port. A
+project is its database, not a set of scopes. The rest of this section, like
+the CLI contract, MCP server and Config sections, describes the Go CLI, whose
+`things.db` sits in the same directory, left as it was at the cutover for
+rollback.
+
+The Go CLI keeps one local storage directory per machine. `$THINGS_DIR` is
 canonical and defaults to `$XDG_CONFIG_HOME/things` (or
 `~/.config/things` when `XDG_CONFIG_HOME` is unset). The SQLite DB is
-`things.db` inside that directory. There is no server. Local backups live under
+`things.db` inside that directory. Local backups live as files at the top of
 `backups/` in the same directory.
 
 Installed release builds reject `$THINGS_DIR` combined with `$THINGS_DB` or
@@ -731,7 +742,13 @@ array on `update`/`apply`, not a standalone command.
 
 ## MCP server
 
-`things serve` (and `things web`) serve MCP at `/{owner}/{project}/mcp`, one
+This section describes the Go server (`cmd/things`, `internal/web`). The live
+server is the TS one (`packages/server`, run by `packages/cli`'s `things
+serve`): the same tools, prompts and protocol versions, with
+`/{owner}/{project}/mcp` naming the project database `projects/<project>.db`
+rather than a `projects` entry in `config.json`.
+
+The Go `things serve` (and `things web`) serve MCP at `/{owner}/{project}/mcp`, one
 endpoint per project configured in `config.json` (see Config). The URL is all a
 client is configured with: the connection's project comes from the path, and
 the caller's identity from the protocol. Nothing is read from the client's cwd
@@ -848,12 +865,14 @@ check. A request with no `Origin` or `Sec-Fetch-Site` (an MCP client, curl)
 isn't from a browser page and passes.
 
 This repo's own Claude Code agents use MCP only. The checked-in `.mcp.json`
-names the live server, `http://127.0.0.1:7717/md/things/mcp`, and the checked-in
-`.claude/settings.json` disables the `things` plugin and denies Bash calls to the
-installed CLI. A branch is exercised on the dev store: `bin/things-dev serve`
-serves it at `http://127.0.0.1:7718/md/things/mcp`, and the checked-in
-`.mcp.dev.json` names that URL for a test session to pass with
-`--strict-mcp-config --mcp-config .mcp.dev.json` (AGENTS.md, Running).
+names the live TS server, `http://127.0.0.1:7720/md/things/mcp`, and the
+checked-in `.claude/settings.json` disables the `things` plugin and denies Bash
+calls to the installed CLI. A branch is exercised on a dev store: `mise run
+serve-dev` serves the TS server from source at
+`http://127.0.0.1:7719/md/things/mcp`, the URL the checked-in `.mcp.dev.json`
+names for a test session to pass with `--strict-mcp-config --mcp-config
+.mcp.dev.json`, and `bin/things-dev serve` serves the Go server at
+`http://127.0.0.1:7718/md/things/mcp` (AGENTS.md, Running).
 
 ---
 
@@ -1031,8 +1050,9 @@ on your session model); an unset `after_task`/`after_run` renders no step at tha
 checkpoint, while validation remains mandatory. Configured model IDs must fit on one line. Hook
 prompts render verbatim inside `<after_task_prompt>`/`<after_run_prompt>` tags.
 
-`owner` and `projects` route the server's `/{owner}/{project}/mcp` path
-(`things web`/`things serve`):
+`owner` and `projects` route the Go server's `/{owner}/{project}/mcp` path
+(`things web`/`things serve`). The TS server reads `owner` and ignores
+`projects`: its projects are the databases in `projects/`.
 
 ```json
 {

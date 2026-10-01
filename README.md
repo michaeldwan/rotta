@@ -94,8 +94,9 @@ round.
 a commit, a PR, a published draft. Crossing that line is always yours to trigger;
 the tool won't close a plan over an unprocessed note.
 
-To run an entire plan end-to-end without babysitting it, the local
-`/things:execute` skill drives the loop autonomously inside an isolated
+To run an entire plan end-to-end without babysitting it, the `execute`
+procedure (`/mcp__things__execute` in Claude Code, `/skill:things-execute` in pi)
+drives the loop autonomously inside an isolated
 `git worktree` — implementing each ready task, running configured `after_task`
 review prompts, committing the settled artifact, validating the combined final
 diff, firing the configured `after_run` prompt once, walking the plan's goals
@@ -183,70 +184,63 @@ sub-work.
 
 That's the surface. The full model — goals as outcome+verification, how plans
 nest and who approves them, the cycle stage by stage — lives in `docs/WORKFLOW.md`,
-and agents load it plus the per-activity procedure by running `things prime` and
-`things prime <topic>`.
+and agents get it plus the per-activity procedure from the MCP server: its
+instructions, and its `prime` tool for each topic.
 
 ## Installing (early testing)
 
 This is the current setup for people trying `things` while it's still in flux.
-
-Prebuilt archives for macOS and Linux on amd64 and arm64 are on
-[GitHub Releases](https://github.com/michaeldwan/things/releases). Each holds a
-single `things` binary with the harness assets already baked in, so it needs no
-checkout and no toolchain:
-
-```console
-$ tar -xzf things_<version>_macos_arm64.tar.gz
-$ mv things ~/bin/          # anywhere on your PATH
-$ things setup all          # installs the agent integrations
-```
-
-If you extracted the archive by double-clicking it in Finder rather than with
-`tar`, macOS marks the binary as quarantined; clear it with
-`xattr -d com.apple.quarantine things`.
-
-To build from source instead, the rest of this section covers it.
+`things` runs as a local server, `things serve`, that agents reach over MCP.
 
 Prerequisites: [mise](https://mise.jdx.dev) installed and activated.
 
 ```console
-# Clone, install tool dependencies, build and install `things`, and wire it
-# into your agent harnesses.
 $ git clone https://github.com/michaeldwan/things && cd things
 $ mise install           # installs Go, Node.js, pnpm
-$ mise run dogfood       # builds `things` into ~/bin, installs plugin integrations
+$ mise run dogfood       # installs `things` into ~/bin, then the agent integrations
 ```
 
-`mise run dogfood` builds `things` into `~/bin`, then runs `things setup all`
-to install the Claude Code and pi integrations globally. If `things serve` runs
-as a `dev.things.serve` LaunchAgent, the build restarts it onto the new binary.
-Package dependencies install invisibly through `mise deps` when tasks run.
-Integrations whose CLI is missing are skipped so one absent harness doesn't block
-the others.
+`mise run binstall` runs only on `main`. It bundles the CLI into
+`~/.local/share/things/cli` and writes a `~/bin/things` launcher that runs it
+with mise's `node` by absolute path, so run it again after a node major
+upgrade. A Go `things` binary already at `~/bin/things` moves to
+`~/bin/things-go`. If `things serve` runs as a `dev.things.serve` LaunchAgent,
+binstall restarts it onto the new install. Package dependencies install
+invisibly through `mise deps` when tasks run.
 
-If you only want the binary without agent integrations, run `mise run binstall`.
+`mise run dogfood` is binstall plus `~/bin/things-go setup pi`, which installs
+the pi extension (pi's `things-execute`, `things-planning` and `things-triage`
+skills) from the Go binary, so it needs one at
+`~/bin/things-go`: binstall moves an installed one there, or copy a release
+archive's `things` there. Without one, run `mise run binstall` alone.
+Integrations whose CLI is missing are skipped.
 
-There's nothing to configure per project. In any git repo, `things` uses the
-origin remote as the project boundary automatically — `list`, `ready`, and `tree`
-scope to it without a flag. For a non-repo directory, drop a `.things.toml` with
-`project = "<name>"` at the root. `docs/ARCHITECTURE.md` covers boundary
-resolution and storage in full; run `things prime` anytime to see what resolved.
+The [GitHub Releases](https://github.com/michaeldwan/things/releases) archives
+still hold the Go CLI, which keeps every project in one `things.db` and serves
+MCP on port 7717. To move a Go store to the server here, see
+[Moving from the Go store](#moving-from-the-go-store).
 
-Then point your agent at a fresh project and say "let's plan it."
+The store is `$THINGS_DIR`, else `~/.config/things`: `config.json`,
+`projects/<project>.db`, `backups/<project>/` and `server.lock`. Every command
+takes `--dir` to name another one; run from a source checkout, the CLI has no
+default store and requires it.
+
+Each repo that uses `things` gets a project. From the repo, run
+`things init <project>`: it creates `projects/<project>.db` and points the
+repo's `.mcp.json` (Claude Code) and `.pi/mcp.json` (pi) at
+`http://127.0.0.1:7720/<owner>/<project>/mcp`, keeping any other servers in
+them. Commit both. Claude Code needs no plugin. If the `things` Claude Code plugin is
+installed, turn it off (`"enabledPlugins": {"things@things": false}` in
+`~/.claude/settings.json`): its hook and skills run `things prime`, which this
+CLI doesn't have.
+
+Then point your agent at the repo and say "let's plan it."
 
 ## Execution config
 
-Execution policy is optional, per install, and separate from `.things.toml`.
-An installed release resolves storage in this order: `$THINGS_DIR`, `--db`,
-`$THINGS_DB`, then `$XDG_CONFIG_HOME/things` or `~/.config/things`. `$THINGS_DIR`
-cannot be combined with either exact-DB override; when `--db` and `$THINGS_DB`
-are both set, `--db` wins. Release builds ignore `$THINGS_ISOLATED_DIR`.
-`config.json` lives in the selected directory, or beside the exact database.
-
-A source build does the opposite: it requires `$THINGS_ISOLATED_DIR`, uses
-`$THINGS_ISOLATED_DIR/config.json`, and ignores `$THINGS_DIR`, `$THINGS_DB`,
-`--db`, and the default. `things` doesn't ship a file. A missing file, `{}`, or
-`null` means no execution overrides; an empty or whitespace-only file is invalid.
+Execution policy is optional, per install, and lives in the store's
+`config.json`. `things` doesn't ship a file; a missing file means no execution
+overrides.
 
 ```json
 {
@@ -274,91 +268,143 @@ global value. An absent model tier, or an explicit empty string that suppresses
 a global model, leaves the spawned agent on the executor's session model. An
 absent or explicitly empty hook means nothing runs at that checkpoint -- the
 procedure simply has no such step; validation still runs. Supported override
-keys are `claude-code` and `pi`; unknown config fields and harness names are rejected.
+keys are `claude-code` and `pi`; `executing` and `implementing` refuse to
+render with any other, or with a model id that spans lines. Keys the file
+doesn't use are ignored.
 
 ## Serving agents over MCP
 
-`things serve` runs the dashboard server in the foreground without opening a
-browser, for a process supervisor to keep running. Besides the dashboard it
-serves MCP at `http://127.0.0.1:7717/<owner>/<project>/mcp` (`THINGS_WEB_PORT`
-changes the port), one endpoint per project named in `config.json`, beside the
-execution keys above:
+`things serve` runs the server in the foreground for a process supervisor to
+keep running, such as a `dev.things.serve` LaunchAgent whose plist runs
+`~/bin/things serve`. It listens on `127.0.0.1:7720` (`THINGS_WEB_PORT` changes
+the port) and serves each project's MCP at `/<owner>/<project>/mcp` and its
+dashboard at `/<owner>/<project>/`, with the project list at `/`. `owner` is
+`config.json`'s `owner`, else `$USER`. A project is its database: `things init`
+creates it, and so does the first MCP call to its URL. One server serves a
+store: a second `things serve` on it, or anything else holding the port, exits
+non-zero. While it runs, it backs up each project every 2 hours into
+`backups/<project>/`; `things backup create|list|prune [project]` does the same
+by hand.
 
-```json
-{
-  "owner": "md",
-  "projects": {
-    "things": ["git:github.com/michaeldwan/things", "project:agent-tasks"]
-  }
-}
-```
-
-`owner` defaults to `$USER`. Each project maps a name to the scope ids its
-things carry: `git:<remote>` for a repo, `project:<name>` for a `.things.toml`
-name. An agent connected to a project's URL works within those scopes and never
-names a project. A URL naming an unconfigured project is refused with the
-configured ones listed.
-
-Point a harness at the URL. For Claude Code, a `.mcp.json` at the repo root:
+`things init` writes an entry like this into `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
-    "things": {"type": "http", "url": "http://127.0.0.1:7717/md/things/mcp"}
+    "things": {"type": "http", "url": "http://127.0.0.1:7720/md/things/mcp"}
   }
 }
 ```
 
 The server speaks MCP 2026-07-28, and 2025-11-25 for clients that don't speak
 2026-07-28 yet. It gives the agent the operating reference in its instructions,
-one tool per agent command, a `prime` tool for procedure topics, and `execute`,
+one tool per operation, a `prime` tool for procedure topics, and `execute`,
 `planning` and `triage` as prompts (in Claude Code, `/mcp__things__execute
-<ids>`, several ids separated by commas; pi starts them as skills, below). Writes are recorded under the
-client's name and version, and a claim is held by the token `claim` returns.
-Repos without an MCP config keep the plugin and CLI. This one runs its Claude
-Code agents on MCP only: its `.claude/settings.json` also turns the plugin off
-and denies the installed CLI.
+<ids>`, several ids separated by commas; pi starts them as skills, below).
+Writes are recorded under the client's name and version, and a claim is held
+by the token `claim` returns.
 
-### Moving a pi project to MCP
+### pi
 
-pi projects move one at a time; a project without a things entry in its
-`.pi/mcp.json` keeps the CLI prime and CLI-backed skills. For each project:
-
-1. Map it in `~/.config/things/config.json` under `owner` and `projects`, as
-   above, and keep `things serve` running.
-2. Add `.pi/mcp.json` at the project root, naming the server `things` (the
-   skills call `mcp__things__prime`, so the name must be `things`):
-
-   ```json
-   {
-     "mcpServers": {
-       "things": {"url": "http://127.0.0.1:7717/<owner>/<project>/mcp"}
-     }
-   }
-   ```
-
-3. Trust the project in pi. pi reads a project's `.pi/mcp.json` only in a
-   trusted project.
-4. After `mise run binstall`, re-run `things setup pi` so the extension has the
-   MCP-backed skills.
-
-In that project the things extension injects no `things prime`, the server's
-instructions and all 14 tools reach the model through pi's default codemode,
-and the procedures start from the same skills: `/skill:things-execute <ids>`,
-`/skill:things-planning`, `/skill:things-triage`. pi doesn't support MCP
+pi reads a project's `.pi/mcp.json` only in a trusted project, so trust each
+project in pi. With a `things` server in it, the things extension (from `mise
+run dogfood`) injects no `things prime`, the server's instructions and tools
+reach the model through pi's default codemode, and the procedures start from
+its skills: `/skill:things-execute <ids>`, `/skill:things-planning`,
+`/skill:things-triage`. The skills call `mcp__things__prime`, so the server
+must be named `things`, as `things init` names it. pi doesn't support MCP
 prompts. Keep pi's default exposure: with `"exposure": "direct"` the server's
 instructions never reach the model. A scripted `pi -p` run needs
 `< /dev/null`, or it waits on stdin.
 
+## Moving from the Go store
+
+For a machine whose data is in a Go store: `things.db` in `$THINGS_DIR`, else
+`~/.config/things`. The server here keeps a database per project, so each
+project in the Go `config.json` `projects` map, a name and the scopes its
+things carry, becomes one. Run these from the repo's `main` checkout; the
+paths below assume the default store.
+
+1. **Install.** Pause agent sessions, then `mise run dogfood`. It moves the Go
+   `~/bin/things` to `~/bin/things-go`, installs the new CLI as
+   `~/bin/things`, and restarts the `dev.things.serve` LaunchAgent, whose plist
+   runs `~/bin/things serve`: from here the new server serves port 7720 and the
+   Go server is gone, so nothing writes the Go store. Under another supervisor,
+   stop the Go server and start `things serve` yourself.
+2. **Take the final Go backup.** Every import reads it, never the live
+   `things.db`:
+
+   ```console
+   $ ~/bin/things-go backup create      # prints the backup's path: <backup>
+   ```
+
+3. **List the projects and their scopes:**
+
+   ```console
+   $ jq -r '.projects | to_entries[] | "\(.key): \(.value | join(" "))"' ~/.config/things/config.json
+   ```
+
+   For scopes no project names yet, `~/bin/things-go scope list` shows every
+   scope the store's things carry.
+4. **Import each project:**
+
+   ```console
+   $ things import --scope <scope> [--scope <scope> ...] <project> <backup>
+   ```
+
+   It prints the project's counts, then a line for each thing skipped, edge
+   dropped and old id left as written in prose. Rerunning adds only what's new.
+5. **Compare.** With the repo's `go-reference` tag fetched:
+
+   ```console
+   $ mise run import:compare -- --snapshot <backup> --imported ~/.config/things --config ~/.config/things/config.json
+   ```
+
+   It runs the Go server on a copy of the backup and the new server on a copy
+   of the store, and compares each project's things, statuses and frontier.
+   Zero differences is the pass; otherwise it exits non-zero.
+6. **Take the first backups:** `things backup create` (every project).
+7. **Point each repo at its project.** In each repo's checkout,
+   `things init <project>`, then commit `.mcp.json` and `.pi/mcp.json`. Turn the
+   Claude Code plugin off, as in Installing, if it's on. A local-scope
+   Claude Code entry overrides `.mcp.json`; remove one with
+   `claude mcp remove -s local things`.
+8. **Check.** `http://127.0.0.1:7720/` lists every project, and
+   `things backup list` shows a backup for each. In each repo, a new agent
+   session has the `things` tools, and `ready` lists the work you expect.
+
+**What stays behind.** An import takes the live things carrying one of the
+project's scopes, and the unscoped things under them through `child_of`. Left
+in the Go store: things whose scopes no project names, unscoped things with no
+scoped `child_of` ancestor, and deleted things. `~/bin/things-go scope list`
+counts them (`scope: null` for unscoped).
+
+**Rollback.** The Go store isn't written after step 1, so it is as the final
+backup left it; writes made through the new server are lost.
+
+```console
+$ mv ~/bin/things ~/bin/things-ts
+$ mv ~/bin/things-go ~/bin/things
+$ launchctl kickstart -k gui/$(id -u)/dev.things.serve
+```
+
+Then revert each repo's `things init` commit (restore by hand an MCP config
+that was untracked before), turn the Claude Code plugin back on if you use it
+with the Go CLI, and re-add any
+local-scope entries you removed.
+
 ## Updating
 
-Because the skills are thin pointers to `things prime <topic>`, the procedure they
-reference updates as soon as the binary changes. After pulling:
+The server reads its instructions and procedures from the installed copy when
+it starts, so a restart picks up a new install. After pulling, on `main`:
 
 ```console
 $ git pull
 $ mise run dogfood
 ```
+
+binstall restarts the `dev.things.serve` LaunchAgent; restart `things serve`
+yourself under any other supervisor.
 
 ## Going deeper
 

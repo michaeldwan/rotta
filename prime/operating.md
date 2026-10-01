@@ -1,74 +1,44 @@
 OPERATING — keep the local store recoverable
 
-`things` keeps its SQLite store locally. Backups recover a corrupt or accidentally changed
-store, or one ahead of the binary opening it. An installed release rejects `THINGS_DIR`
-combined with `THINGS_DB` or `--db`, then resolves `THINGS_DIR`, `--db`, `THINGS_DB`, and
-the XDG/`~/.config/things` default in that order; `--db` wins when both exact paths are
-set. It ignores `THINGS_ISOLATED_DIR`. A source build ignores release paths and requires
-`THINGS_ISOLATED_DIR`.
+`things serve` serves one store directory: `--dir` when given, else `THINGS_DIR`, else
+`~/.config/things`. A `things` run from a source checkout has no default store and refuses
+without `--dir`. Every command below takes `--dir`. The directory holds:
+
+- `config.json`: `owner`, `models`, `hooks`, `harness`.
+- `projects/<project>.db`: one SQLite database per project, created by `things init <project>`
+  or by the first MCP call to the project's URL.
+- `backups/<project>/`: the project's backups.
+- `server.lock`: the running server's pid and port. A second `things serve` on the directory
+  exits non-zero.
 
 BACKUPS.
 
-- `things backup create` writes a self-contained manual snapshot under `backups/` in the
-  resolved storage directory. With an exact DB path, this is the DB path's parent. It prints one
-  JSONL object with `path`, `reason`, `created_at`, and `size`.
-- `things backup list` prints one such object per backup, newest first.
-- `things backup prune` applies retention and prints one such object per deleted backup.
+A backup is a self-contained snapshot of one project's database, named
+`things-<UTC time>-<reason>.db`, with reason `manual` or `periodic`.
 
-Automatic backups are opportunistic. A DB-opening CLI invocation takes one before running
-when the newest periodic backup is older than 2h, then prunes. `web` and `backup`
-commands are excluded. An invocation that creates the DB also skips the snapshot.
+- `things backup create [project]` snapshots the project, or every project, into
+  `backups/<project>/`, then applies retention. It prints one JSON line per backup with
+  `project`, `path`, `reason`, `created_at`, and `size`. It can run while `things serve` does.
+- `things backup list [project]` prints one such line per backup, newest first within each
+  project. It opens no database, so it works when one is corrupt.
+- `things backup prune [project]` applies retention and prints one such line per deleted
+  backup.
 
-Retention covers manual, periodic, and pre-migration backups: keep every backup from the
-last 24h, then the newest per UTC day out to 3 days total; delete older backups.
+`things serve` takes the periodic backups: at start and every 10 minutes after, it backs up
+each project whose newest periodic backup is older than 2h, then applies retention. A failure
+at start stops the server; a failure while it runs is logged, retried at the next check, and
+shown on the dashboard.
 
-SCOPE SURVEY.
-
-`things scope list` prints one JSONL object per represented scope, newest activity first:
-
-- `scope`: typed `kind:value`, or `null` for unscoped things.
-- `resolved`: whether the scope is in the current cwd/project resolution.
-- `counts`: live `open`, `done`, and `canceled` things, plus `deleted` tombstones.
-- `first_activity` / `last_activity`: activity span across all things carrying it, in RFC3339 UTC.
-- `shared_with`: each co-occurring scope and thing count, symmetrically.
-- `crossing`: live edges whose other endpoint lacks this scope, attributed to one scope
-  there so multi-scope endpoints don't multiply counts; that scope is `null` when unscoped.
-
-The command works without a resolved project; every entry then has `resolved:false`.
-
-SCOPE REPAIR.
-
-`things scope rename <old> <new>` replaces the old scope on all live and tombstoned things.
-Scopes are sets: duplicate ids and things assigned both scopes collapse to one target id.
-Existing targets merge without a flag. It prints:
-
-    {"from":"...","to":"...","things_rewritten":N,"merged":true|false,"backup":"<path>"}
-
-Arguments use `--project` forms: typed `kind:value` stays verbatim; bare values are normalized
-and classified. The old id must exist, and the ids must differ. Before changing anything,
-the command takes a backup with reason `scope`, visible in `things backup list`.
-
-SCOPE DELETION.
-
-`things scope delete <id>` previews permanent removal; `--yes` executes it. It treats scopes
-as sets. Things carrying only the target are hard-deleted, cascading their properties,
-comments, goals, claims, stamps, and incident edges. Things with another scope survive
-without the target. Unscoped things remain untouched.
-
-Preview and successful execution print:
-
-    {"scope":"...","dry_run":true|false,
-     "things_deleted":N,"things_kept":N,"edges_severed":N,
-     "stranded_tasks":[],"backup":"<path>"}
-
-Preview sets `backup` to null. `things_kept` counts things surviving under another distinct
-scope. `edges_severed` counts live edges removed. `stranded_tasks` lists live tasks that
-would lose every live plan-or-task `child_of` parent. Execution refuses such a deletion with
-`task_parent_required` and changes nothing. Otherwise it takes a `scope` backup and mutates
-in one transaction. The argument uses `--project` forms; a missing scope errors.
+Retention covers manual and periodic backups: keep every backup from the last 24h, then the
+newest per UTC day until 3 days old; delete the rest.
 
 RECOVERY.
 
-Choose `things backup list` output and stop anything using the live DB. Remove the live DB
-and any `-wal` / `-shm` sidecars if present, then copy the backup `.db` to the live path.
-Sidecars belong to their original DB; retaining them can corrupt the replacement when reopened.
+Choose a backup from `things backup list <project>`. Stop `things serve`, including under a
+process supervisor that would restart it: it holds every project's database open. Remove
+`projects/<project>.db` and any `-wal` / `-shm` sidecars, copy the backup `.db` to
+`projects/<project>.db`, then start the server. Sidecars belong to their original DB;
+retaining them can corrupt the replacement when reopened.
+
+A project database migrated by a newer build of `things` is refused and left unchanged; serve
+it with that build or a newer one.

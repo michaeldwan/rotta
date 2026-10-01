@@ -16,9 +16,9 @@
 # you this branch's frontend over the installed server's API; the warning below
 # says so when the branch changes the server's code.
 #
-# It is the TS server's API this frontend reads, so until the live server moves
-# to TS (the cutover) there is nothing on the live store for it to read, and it
-# says so and stops.
+# It is the TS server's API this frontend reads, so with no TS server on the
+# live store (it is down, or the Go server is back after a rollback) there is
+# nothing for it to read, and it says so and stops.
 #
 # Writes are real. The dashboard's status control posts to the live database
 # through the same core the MCP tools write with. There is no undo.
@@ -64,8 +64,7 @@ port="$(lock_field port)"
 if [[ -z "$api_pid" ]] || [[ "$api_pid" -le 0 ]] || ! kill -0 "$api_pid" 2>/dev/null ||
 	[[ -z "$port" ]] || ! answers "$port"; then
 	echo "web-live: no TS server is serving the live store ($store): its server.lock names no running server that answers /_/version." >&2
-	echo "web-live: before the cutover that is expected — the live server is the Go binary, whose API this frontend doesn't read." >&2
-	echo "web-live: after it, start the installed server the way it is always run (launchctl kickstart gui/$(id -u)/dev.things.serve), then rerun." >&2
+	echo "web-live: start the installed server the way it is always run (launchctl kickstart gui/$(id -u)/dev.things.serve), then rerun." >&2
 	exit 1
 fi
 echo "web-live: using the live-store server already running (pid $api_pid, port $port)" >&2

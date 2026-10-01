@@ -52,8 +52,8 @@ goal to deal with:
   agenda, not a blocker.
 
 `ready` lists ready work that isn't claimed. With `"include_claimed":true`, it also lists
-claimed work that otherwise qualifies as ready, with `claimed: true`, `session` (empty for a
-claim held by token), and `claimed_at`; blocked and reviewable claims stay out. With target
+claimed work that otherwise qualifies as ready, with `claimed: true` and `claimed_at`;
+blocked and reviewable claims stay out. With target
 ids, it searches their descendants and unfinished blockers; without, the current project. `unblocks` counts what
 finishing a result would free.
 
