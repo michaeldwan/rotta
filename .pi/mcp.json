@@ -1,7 +1,8 @@
 {
   "mcpServers": {
     "things": {
-      "url": "http://127.0.0.1:7717/md/things/mcp"
+      "type": "http",
+      "url": "http://127.0.0.1:7720/md/things/mcp"
     }
   }
 }
