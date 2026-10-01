@@ -12,7 +12,14 @@ import {
 } from "solid-js";
 import { Router, Route, useParams, useSearchParams, useNavigate } from "@solidjs/router";
 import type { BackupStatus, Forest } from "./types";
-import { fetchForest, fetchVersion, fetchMeta, fetchServerStatus, fetchThing } from "./api";
+import {
+  BACKUP_POLL_MS,
+  fetchForest,
+  fetchVersion,
+  fetchMeta,
+  fetchServerStatus,
+  fetchThing,
+} from "./api";
 import {
   listRows,
   buildRow,
@@ -45,9 +52,6 @@ const POLL_MS = 500;
 // Redraw cadence so relative timestamps ("2m ago") advance while data is
 // unchanged.
 const REDRAW_MS = 30_000;
-// Read the project's backup state every minute: the server checks its backups
-// every ten, so the header's warning lags a check by at most this.
-const BACKUP_POLL_MS = 60_000;
 
 // App wires the URL grammar to the pages. State lives in the URL: the project and
 // the focused thing are the path; the lenses (subtype, tags) are query params

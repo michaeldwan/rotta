@@ -27,7 +27,10 @@ export interface Thing {
   unblocks?: number;
   children?: Thing[];
   edges?: { outgoing?: { child_of?: { id: ID }[]; relates_to?: { id: ID }[] } };
-  inherited_context?: { id: ID; title: string; body: string; kind?: string }[];
+  inherited_context?: (
+    | { id: ID; title: string; body: string }
+    | { kind: "comment"; comment_id: ID; thing_id: ID; title: string; body: string }
+  )[];
   siblings?: { id: ID; title: string }[];
   comments?: { id: ID; body: string }[];
   effects?: { relation: string; record: { id: ID; linked_to?: ID; removed_parents?: ID[] } }[];

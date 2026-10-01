@@ -3,6 +3,7 @@ import { SqlClient } from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { GoalsRequirePlanError, TaskParentError } from "../errors.ts";
 import type { ThingId } from "../ThingId.ts";
+import type { ThingType } from "../tools/inputs.ts";
 
 // The two type invariants, checked against the final state of a write
 // transaction rather than op by op, so a compound call lands even when a step
@@ -64,7 +65,7 @@ const checkInvariants = (checks: PendingChecks["Service"]) =>
     const sql = yield* SqlClient;
     // Invariant 1 reports the first offending row: its fix is one row's payload.
     for (const id of [...checks.goalType].toSorted(byId)) {
-      const [row] = yield* sql<{ readonly type: string }>`
+      const [row] = yield* sql<{ readonly type: ThingType }>`
         SELECT type FROM things_live WHERE id = ${id}
       `;
       if (row === undefined || row.type === "plan") {

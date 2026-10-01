@@ -5,7 +5,7 @@ import { assert, describe } from "@effect/vitest";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { forest, type TreeNode } from "../src/dashboard/index.ts";
-import { create, type Json, parent, run, show, T0, test } from "./helpers.ts";
+import { create, type Json, parent, run, show, T0, test, tick } from "./helpers.ts";
 
 /** A child_of edge written straight to the table, bypassing the cycle check. */
 const insertChildOf = (source: number, target: number) =>
@@ -69,6 +69,28 @@ describe("a child_of cycle in stored data", () => {
       assert.sameDeepMembers(forestOutline(yield* forest), [
         ["root", [["a", [["b", ["a"]]]]]],
         ["loose", [["self", ["self"]]]],
+      ]);
+    }));
+
+  test("the dashboard forest roots a cycle with no parent outside it at its oldest member", () =>
+    Effect.gen(function* () {
+      // Older than the cycle it sits under, so it isn't taken for the cycle's root.
+      const under = yield* create("under");
+      yield* tick;
+      const a = yield* create("a");
+      yield* tick;
+      const b = yield* create("b");
+      yield* parent(under.id, b.id);
+      yield* insertChildOf(a.id, b.id);
+      yield* insertChildOf(b.id, a.id);
+      // A thing whose only parent is itself, with a child.
+      const self = yield* create("self");
+      const child = yield* create("child");
+      yield* insertChildOf(self.id, self.id);
+      yield* parent(child.id, self.id);
+      assert.sameDeepMembers(forestOutline(yield* forest), [
+        ["a", [["b", ["a", "under"]]]],
+        ["self", ["self", "child"]],
       ]);
     }));
 

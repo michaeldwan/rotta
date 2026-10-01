@@ -9,8 +9,11 @@ export {
   layerProjectMcp,
   protocols,
   registerToolkit,
+  InternalRefusal,
   TextResult,
   ToolFailure,
+  toolFailure,
+  ToolRefusal,
 } from "./mcp.ts";
 export {
   harnessFor,

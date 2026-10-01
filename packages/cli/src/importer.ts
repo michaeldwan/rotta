@@ -924,7 +924,7 @@ export const importProject = (options: {
     });
 
     const { plan, prose } = yield* write.pipe(
-      Effect.provide(layerProjectDatabase(database)),
+      Effect.provide(layerProjectDatabase(database, paths(dir).backups(project))),
       Effect.mapError((cause) =>
         cause instanceof ImportError
           ? cause

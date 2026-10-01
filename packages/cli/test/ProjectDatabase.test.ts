@@ -1,26 +1,69 @@
 import { assert, describe, it } from "@effect/vitest";
-import { IdCounter, migrate } from "@things/core";
-import { Effect } from "effect";
+import { IdCounter, migrate, migrations, UnknownMigrationError } from "@things/core";
+import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { list } from "../src/backup.ts";
 import { layerProjectDatabase } from "../src/ProjectDatabase.ts";
+
+const tempDir = Effect.acquireRelease(
+  Effect.sync(() => mkdtempSync(join(tmpdir(), "things-db-"))),
+  (dir) => Effect.sync(() => rmSync(dir, { recursive: true })),
+);
+
+/** The build's migrations plus a 2 that adds a table. */
+const withExtra = {
+  ...migrations,
+  "0002_extra": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    yield* sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`;
+  }),
+};
+
+/** The migration ids a database file records, and whether it has the `extra` table. */
+const inspect = (path: string) => {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return {
+      recorded: db
+        .prepare("SELECT migration_id FROM effect_sql_migrations ORDER BY migration_id")
+        .all()
+        .map((row) => row["migration_id"]),
+      extra: db.prepare("SELECT name FROM sqlite_schema WHERE name = 'extra'").all().length === 1,
+      titles: db
+        .prepare("SELECT title FROM things ORDER BY id")
+        .all()
+        .map((row) => row["title"]),
+    };
+  } finally {
+    db.close();
+  }
+};
+
+const open = (
+  database: string,
+  backups: string,
+  options?: Parameters<typeof layerProjectDatabase>[2],
+) => Layer.build(layerProjectDatabase(database, backups, options)).pipe(Effect.scoped);
+
+const insertNote = (title: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const id = yield* (yield* IdCounter).nextThingId;
+    yield* sql`INSERT INTO things (id, type, title, created_at, updated_at) VALUES (${id}, 'note', ${title}, 0, 0)`;
+  });
 
 describe("layerProjectDatabase", () => {
   it.effect("migrates a new file, keeps its rows, and doesn't migrate it again", () =>
     Effect.gen(function* () {
-      const dir = yield* Effect.acquireRelease(
-        Effect.sync(() => mkdtempSync(join(tmpdir(), "things-db-"))),
-        (dir) => Effect.sync(() => rmSync(dir, { recursive: true })),
-      );
+      const dir = yield* tempDir;
       const filename = join(dir, "things.db");
+      const backups = join(dir, "backups");
 
-      yield* Effect.gen(function* () {
-        const sql = yield* SqlClient;
-        const id = yield* (yield* IdCounter).nextThingId;
-        yield* sql`INSERT INTO things (id, type, title, created_at, updated_at) VALUES (${id}, 'note', 'kept', 0, 0)`;
-      }).pipe(Effect.provide(layerProjectDatabase(filename)));
+      yield* insertNote("kept").pipe(Effect.provide(layerProjectDatabase(filename, backups)));
 
       const reopened = yield* Effect.gen(function* () {
         const sql = yield* SqlClient;
@@ -29,7 +72,7 @@ describe("layerProjectDatabase", () => {
         const [journal] = yield* sql<{ readonly journal_mode: string }>`PRAGMA journal_mode`;
         const [foreignKeys] = yield* sql<{ readonly foreign_keys: number }>`PRAGMA foreign_keys`;
         return { again, titles, journal, foreignKeys };
-      }).pipe(Effect.provide(layerProjectDatabase(filename)));
+      }).pipe(Effect.provide(layerProjectDatabase(filename, backups)));
 
       assert.deepStrictEqual(reopened.again, { applied: [], viewsRecreated: false });
       assert.deepStrictEqual(
@@ -38,6 +81,71 @@ describe("layerProjectDatabase", () => {
       );
       assert.strictEqual(reopened.journal?.journal_mode, "wal");
       assert.strictEqual(reopened.foreignKeys?.foreign_keys, 1);
+      // A new file and an up-to-date one have nothing to back up.
+      assert.isFalse(existsSync(backups));
+    }),
+  );
+
+  it.effect("backs up a database that existed before migrating it", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const filename = join(dir, "things.db");
+      const backups = join(dir, "backups", "things");
+      yield* insertNote("kept").pipe(Effect.provide(layerProjectDatabase(filename, backups)));
+
+      yield* open(filename, backups, { migrations: withExtra });
+
+      const files = yield* list(backups);
+      assert.lengthOf(files, 1);
+      assert.strictEqual(files[0]?.reason, "premigrate");
+      // The backup is the database as it was before the migration.
+      assert.deepStrictEqual(inspect(files[0]!.path), {
+        recorded: [1],
+        extra: false,
+        titles: ["kept"],
+      });
+      assert.deepStrictEqual(inspect(filename), {
+        recorded: [1, 2],
+        extra: true,
+        titles: ["kept"],
+      });
+
+      // Once migrated, opening it again takes no further backup.
+      yield* open(filename, backups, { migrations: withExtra });
+      assert.lengthOf(yield* list(backups), 1);
+    }),
+  );
+
+  it.effect("doesn't back up a database it creates", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const filename = join(dir, "things.db");
+      const backups = join(dir, "backups", "things");
+
+      yield* open(filename, backups, { migrations: withExtra });
+
+      assert.deepStrictEqual(inspect(filename), { recorded: [1, 2], extra: true, titles: [] });
+      assert.isFalse(existsSync(backups));
+    }),
+  );
+
+  it.effect("refuses a database recording a migration it doesn't have, without a backup", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const filename = join(dir, "things.db");
+      const backups = join(dir, "backups", "things");
+      yield* open(filename, backups);
+      // Another build's migration 2; this build's 2 is a different one.
+      const db = new DatabaseSync(filename);
+      db.exec("INSERT INTO effect_sql_migrations (migration_id, name) VALUES (2, 'elsewhere')");
+      db.close();
+
+      const error = yield* Effect.flip(open(filename, backups, { migrations: withExtra }));
+
+      assert.instanceOf(error, UnknownMigrationError);
+      assert.deepStrictEqual((error as UnknownMigrationError).unknown, [[2, "elsewhere"]]);
+      assert.isFalse(existsSync(backups));
+      assert.deepStrictEqual(inspect(filename), { recorded: [1, 2], extra: false, titles: [] });
     }),
   );
 });

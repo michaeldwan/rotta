@@ -90,6 +90,7 @@ describe("thingDetail", () => {
       const one = yield* task("one", plan.id);
       yield* task("two", plan.id);
       yield* run("comment", { id: one.id, body: "a comment" });
+      const onPlan = yield* run("comment", { id: plan.id, body: "a plan comment" });
       yield* importedIds(["pj3633mwv8gj2kq1", one.id]);
 
       const byAlias = yield* thingDetail("pj3633mwv8gj2kq1");
@@ -102,11 +103,18 @@ describe("thingDetail", () => {
         detail.comments.map((c: Json) => c.body),
         ["a comment"],
       );
-      assert.deepStrictEqual(detail.inherited_context[0], {
-        id: plan.id,
-        title: "plan",
-        body: "the plan body",
-      });
+      assert.deepStrictEqual(detail.inherited_context, [
+        { id: plan.id, title: "plan", body: "the plan body" },
+        {
+          kind: "comment",
+          comment_id: onPlan.id,
+          thing_id: plan.id,
+          title: "",
+          body: "a plan comment",
+          created_at: onPlan.created_at,
+          created_by: "claude-code/test",
+        },
+      ]);
       assert.deepStrictEqual(
         detail.siblings.map((s: Json) => s.title),
         ["two"],

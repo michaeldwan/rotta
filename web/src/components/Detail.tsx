@@ -8,7 +8,7 @@ import {
   onCleanup,
   type JSX,
 } from "solid-js";
-import type { Forest, Thing } from "../types";
+import type { EdgeGroups, EdgeType, Forest, Thing } from "../types";
 import type { WorkRow } from "../forest";
 import { fetchThing } from "../api";
 import { buildRow, effective, findNode, relatedByTag } from "../forest";
@@ -607,6 +607,13 @@ export function transitionOrnament(comment: NonNullable<Thing["comments"]>[numbe
   return comment.from_status?.trim() ? `${comment.from_status} → ${to}` : to;
 }
 
+// transitionColor is the transition badge's colour: the `--status-<name>` token of
+// the status it moved to, or a neutral one for a status with no token, such as
+// the `active` or `planned` a comment imported from the Go store can name.
+export function transitionColor(to: string): string {
+  return `var(--status-${to}, var(--fg-faint))`;
+}
+
 // Thread is the rail's comment stream, oldest to newest as the server returns it:
 // an avatar, the author, the relative time, and the body. A lifecycle comment adds
 // the transition badge, coloured by the status it moved to. The composer has no
@@ -632,7 +639,7 @@ function Thread(props: { thing: Thing; clock: number }) {
                   {(to) => (
                     <span
                       class={styles.transitionBadge}
-                      style={{ "--badge-color": `var(--status-${to()})` }}
+                      style={{ "--badge-color": transitionColor(to()) }}
                     >
                       {transitionOrnament(c)}
                     </span>
@@ -668,10 +675,10 @@ function relative(clock: number, iso: string | undefined): string {
 }
 
 // EdgeMap names the generated edges shape so the grouping code below reads
-// cleanly. NonNullable peels the optional edges container; the byType maps are
-// keyed by edge type (child_of, blocks, relates_to, …) to arrays of refs.
-type EdgeMap = NonNullable<NonNullable<Thing["edges"]>["outgoing"]>;
-type EdgeRef = EdgeMap[string][number];
+// cleanly: the byType maps are keyed by edge type (child_of, blocks,
+// relates_to, …) to arrays of refs.
+type EdgeMap = EdgeGroups;
+type EdgeRef = NonNullable<EdgeMap[EdgeType]>[number];
 
 // GRAPH_ONLY_EDGE_TYPES is what these blocks leave to the graph: `blocks`, which
 // the graph draws as the upstream and downstream flanks either side of the box.
@@ -730,7 +737,7 @@ export interface EdgeGroup {
 export function edgeGroups(thing: Thing): EdgeGroup[] {
   const byLabel = new Map<string, EdgeRef[]>();
   const collect = (direction: "outgoing" | "incoming", byType: EdgeMap | undefined) => {
-    for (const type of Object.keys(byType ?? {}).sort()) {
+    for (const type of Object.keys(byType ?? {}).sort() as EdgeType[]) {
       if (GRAPH_ONLY_EDGE_TYPES.has(type)) continue;
       const arrow = direction === "outgoing" ? "→" : "←";
       const label = EDGE_GROUP_LABELS[type]?.[direction] ?? `${arrow} ${type}`;
@@ -913,8 +920,8 @@ export function nameForReasons(thing: Thing, forest: Forest = []): Map<number, s
   fromForest(forest);
   if (thing.title) byId.set(thing.id, thing.title);
   for (const a of thing.inherited_context ?? []) {
-    // A comment's id is a comment's, not a thing's.
-    if (!a.kind && a.title) byId.set(a.id, a.title);
+    // A comment entry's title is the comment's, not its ancestor's.
+    if (!("kind" in a) && a.title) byId.set(a.id, a.title);
   }
   const edges = thing.edges;
   for (const byType of [edges?.outgoing, edges?.incoming]) {

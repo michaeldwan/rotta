@@ -88,6 +88,36 @@ describe("close gates by type", () => {
     expect((await close(client, root.id)).status).toBe("done");
   });
 
+  test("new refuses a plan created done, with or without goals; a note may be created done, not retyped to a plan", async () => {
+    await expectRefusal(
+      client,
+      "new",
+      { title: "goalless done plan", type: "plan", status: "done", message: "finished" },
+      "unachieved_goals",
+    );
+    await expectRefusal(
+      client,
+      "new",
+      {
+        title: "done plan with goals",
+        status: "done",
+        message: "finished",
+        goals: [{ outcome: "one", verification: "v1" }],
+      },
+      "unachieved_goals",
+    );
+    const captured = await client.tool<Thing>("new", {
+      title: "done note",
+      status: "done",
+      message: "handled",
+      fields: "all",
+    });
+    expect(captured.status).toBe("done");
+    // Retyping the done note to a plan would land a goalless done plan.
+    await expectRefusal(client, "update", { id: captured.id, type: "plan" }, "unachieved_goals");
+    expect(await show(client, captured.id)).toMatchObject({ type: "note", status: "done" });
+  });
+
   test("a note cannot close done over open descendants, unlike a task with only notes", async () => {
     const parent = await note(client, "note parent");
     const child = await note(client, "note child", parent.id);

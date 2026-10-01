@@ -43,8 +43,8 @@ interface CommentRow {
   readonly thing_id: ThingId;
   readonly title: string;
   readonly body: string;
-  readonly from_status: Status | null;
-  readonly to_status: Status | null;
+  readonly from_status: string | null;
+  readonly to_status: string | null;
   readonly created_at: number;
   readonly created_by: string;
   readonly updated_at: number;

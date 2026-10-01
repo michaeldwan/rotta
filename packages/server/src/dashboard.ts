@@ -22,7 +22,7 @@
 import { Caller, type IdCounter, parseThingRef } from "@things/core";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as Dashboard from "@things/core/dashboard";
-import { Context, Duration, Effect, Layer, Option, RcMap, Schema } from "effect";
+import { Cause, Context, Duration, Effect, Layer, Option, RcMap, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, Mime } from "effect/http";
 import { errorResponse } from "./guard.ts";
 import { routeProject } from "./project.ts";
@@ -76,8 +76,10 @@ const refuse = (error: Refusal) =>
     ...(Object.keys(error.detail).length === 0 ? {} : { detail: error.detail }),
   });
 
-const internal = (error: unknown) =>
-  Effect.logError("dashboard request failed", error).pipe(
+/** A defect's 500, naming the error it squashes to rather than the whole Cause. */
+const internal = (cause: Cause.Cause<unknown>) => {
+  const error = Cause.squash(cause);
+  return Effect.logError("dashboard request failed", cause).pipe(
     Effect.as(
       errorResponse(500, {
         error: error instanceof Error ? error.message : String(error),
@@ -85,6 +87,7 @@ const internal = (error: unknown) =>
       }),
     ),
   );
+};
 
 const json = <A, I>(schema: Schema.Codec<A, I>) => {
   const encode = HttpServerResponse.schemaJson(schema);
@@ -181,7 +184,7 @@ export const addDashboard = (options: {
       }).pipe(
         Effect.scoped,
         Effect.catchIf(HttpServerResponse.isHttpServerResponse, Effect.succeed),
-        Effect.catchCause((cause) => internal(cause)),
+        Effect.catchCause(internal),
       );
 
     const page = (path: string) =>

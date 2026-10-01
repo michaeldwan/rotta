@@ -1,7 +1,8 @@
-import { createResource, For, Show } from "solid-js";
-import { fetchProjects } from "../api";
+import { createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { BACKUP_POLL_MS, fetchProjects, fetchServerStatus } from "../api";
 import { projectPath } from "../route";
-import type { ProjectsResponse } from "../types";
+import type { BackupStatus, ProjectsResponse } from "../types";
+import { BackupPill } from "./Header";
 import styles from "./ProjectList.module.css";
 
 // ownersOf groups the server's projects under their owners, keeping the order the
@@ -20,10 +21,26 @@ export function ownersOf(
 }
 
 // ProjectList is the page at /: every project the server serves, by owner, each
-// linking to its dashboard. A project is a hard boundary, so this is the only
-// place more than one is in view.
+// linking to its dashboard and marked when its periodic backup is failing or
+// stale, so trouble in a project you don't have open is seen. A project is a
+// hard boundary, so this is the only place more than one is in view.
 export function ProjectList() {
   const [projects] = createResource(fetchProjects);
+  // Each project's entry in /_/status, which names projects without an owner:
+  // one server serves one owner. A failed read keeps the last one, as the
+  // header does.
+  const [backups, setBackups] = createSignal<readonly BackupStatus[]>([]);
+  function pollBackups() {
+    fetchServerStatus()
+      .then((status) => setBackups(status.backups))
+      .catch(() => undefined);
+  }
+  onMount(() => {
+    pollBackups();
+    const timer = setInterval(pollBackups, BACKUP_POLL_MS);
+    onCleanup(() => clearInterval(timer));
+  });
+  const backupOf = (project: string) => backups().find((b) => b.project === project);
   return (
     <main class={styles.page}>
       <header class={styles.header}>
@@ -47,13 +64,14 @@ export function ProjectList() {
                     <ul class={styles.projects}>
                       <For each={group.projects}>
                         {(project) => (
-                          <li>
+                          <li class={styles.item}>
                             <a
                               class={styles.project}
                               href={projectPath({ owner: group.owner, project })}
                             >
                               {project}
                             </a>
+                            <BackupPill backup={backupOf(project)} />
                           </li>
                         )}
                       </For>

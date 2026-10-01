@@ -332,14 +332,18 @@ export const ordered = (value: unknown): unknown => {
   return value;
 };
 
-/** Narrows one result to the selected fields, in canonical key order. */
-export const project = (record: Json, selector: Selector): Json => {
+/**
+ * Narrows one result to the selected fields, in canonical key order. A
+ * projection keeps any subset of the record's keys, and of a free-form map's
+ * keys below them, so it is typed as the record with every key optional.
+ */
+export const project = <T extends object>(record: T, selector: Selector): Partial<T> => {
   if (selector.all) {
-    return ordered(record) as Json;
+    return ordered(record) as Partial<T>;
   }
   const out: Json = {};
   for (const path of selector.paths) {
-    copyPath(record, out, path);
+    copyPath(record as Json, out, path);
   }
-  return ordered(out) as Json;
+  return ordered(out) as Partial<T>;
 };

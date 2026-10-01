@@ -6,9 +6,12 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 
-/** Why a backup was taken: `manual` by `things backup create`, `periodic` by `things serve`. */
-export type Reason = "manual" | "periodic";
-const reasons: ReadonlyArray<string> = ["manual", "periodic"];
+/**
+ * Why a backup was taken: `manual` by `things backup create`, `periodic` by
+ * `things serve`, `premigrate` before migrating a database that existed.
+ */
+export type Reason = "manual" | "periodic" | "premigrate";
+const reasons: ReadonlyArray<string> = ["manual", "periodic", "premigrate"];
 
 /** A periodic backup is due when the newest one is older than this. */
 export const interval = 2 * 60 * 60 * 1000;

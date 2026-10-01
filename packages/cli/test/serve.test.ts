@@ -1,74 +1,25 @@
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:net";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
-import { afterEach, assert, describe, it } from "vitest";
+import { assert, describe, it } from "vitest";
+import {
+  freePort,
+  listen,
+  onCleanup,
+  spawnCli,
+  tempDir as makeTempDir,
+  waitForServer,
+} from "./processes.ts";
 
-const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
-const cleanups: Array<() => Promise<void>> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
+const tempDir = () => makeTempDir("things-serve-");
 
-const tempDir = async () => {
-  const dir = await mkdtemp(join(tmpdir(), "things-serve-"));
-  cleanups.push(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-};
-
-const listen = async (port = 0) => {
-  const server: Server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("no port");
-  return {
-    port: address.port,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
-};
-
-const freePort = async () => {
-  const held = await listen();
-  await held.close();
-  return held.port;
-};
-
-const run = (args: ReadonlyArray<string>, port: number) => {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("THINGS_")),
-  );
-  const child = spawn(process.execPath, [main, ...args], {
-    env: { ...env, THINGS_WEB_PORT: String(port) },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stderr = "";
-  child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-  const exited = new Promise<number | null>((resolve) => child.once("close", resolve));
-  return { child, exited, stderr: () => stderr };
-};
+const run = (args: ReadonlyArray<string>, port: number) =>
+  spawnCli(args, { env: { THINGS_WEB_PORT: String(port) } });
 
 const startServer = async (dir: string, port: number) => {
   const server = run(["serve", "--dir", dir], port);
-  cleanups.push(async () => {
-    server.child.kill("SIGKILL");
-    await server.exited;
-  });
-  const lock = join(dir, "server.lock");
-  for (let i = 0; i < 400; i++) {
-    if (existsSync(lock)) {
-      const info = JSON.parse(await readFile(lock, "utf8")) as { pid: number; port: number };
-      if (info.pid === server.child.pid) return server;
-    }
-    await delay(25);
-  }
-  throw new Error(`the server didn't start:\n${server.stderr()}`);
+  await waitForServer(server, dir);
+  return server;
 };
 
 describe("things serve", () => {
@@ -88,7 +39,7 @@ describe("things serve", () => {
 
   it("refuses a port another process holds, naming it", async () => {
     const held = await listen();
-    cleanups.push(held.close);
+    onCleanup(held.close);
     const server = run(["serve", "--dir", await tempDir()], held.port);
     assert.strictEqual(await server.exited, 1);
     assert.include(server.stderr(), `port ${held.port}`);
@@ -152,7 +103,7 @@ describe("things serve", () => {
     await writeFile(join(dir, "projects", "alpha.db"), "");
     await mkdir(join(dir, "backups", "alpha"), { recursive: true });
     await chmod(join(dir, "backups", "alpha"), 0o500);
-    cleanups.push(() => chmod(join(dir, "backups", "alpha"), 0o700));
+    onCleanup(() => chmod(join(dir, "backups", "alpha"), 0o700));
     const server = run(["serve", "--dir", dir], await freePort());
     assert.strictEqual(await server.exited, 1);
     assert.include(server.stderr(), "periodic backup of alpha");

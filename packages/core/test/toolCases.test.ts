@@ -1,8 +1,6 @@
 import { assert, describe } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import { tools } from "../src/index.ts";
-import type { OperationName } from "../src/operations/index.ts";
 import {
   approvedPlan,
   close,
@@ -21,44 +19,9 @@ import {
 } from "./helpers.ts";
 
 // Tool-level behavior the MCP suite doesn't reach: which tools take the
-// effects field, the published output schemas against real results, update's
-// null and empty values, and a reviewable plan still holding what it blocks.
-
-/** The tools that return one thing or edge, rather than {items}. */
-const single = new Set<OperationName>(["new", "update", "delete", "link", "unlink", "comment"]);
-
-/** A tool's result rows: the items of a wrapped result, or the result itself. */
-const rows = (name: OperationName, result: Json): Array<Json> =>
-  single.has(name) ? [result] : (result.items as Array<Json>);
-
-type JsonSchema = {
-  readonly $ref?: string;
-  readonly anyOf?: ReadonlyArray<JsonSchema>;
-  readonly properties?: Record<string, JsonSchema>;
-  readonly items?: JsonSchema;
-};
-
-/** The keys a tool's output schema types on one result row. */
-const typedKeys = (name: OperationName): ReadonlySet<string> => {
-  const document = Schema.toJsonSchemaDocument(tools[name].output!) as unknown as {
-    readonly schema: JsonSchema;
-    readonly definitions?: Record<string, JsonSchema>;
-  };
-  const resolve = (schema: JsonSchema): JsonSchema =>
-    schema.$ref === undefined
-      ? schema
-      : resolve(document.definitions![schema.$ref.split("/").at(-1)!]!);
-  let row = resolve(document.schema);
-  if (!single.has(name)) row = resolve(row.properties!.items!.items!);
-  const shapes = (row.anyOf ?? [row]).map(resolve);
-  return new Set(shapes.flatMap((shape) => Object.keys(shape.properties ?? {})));
-};
-
-/** Encodes a result with the tool's output schema, as a host does before sending it. */
-const encodes = (name: OperationName, result: unknown) =>
-  Schema.encodeUnknownEffect(tools[name].output!)(result).pipe(
-    Effect.mapError((error) => new Error(`${name}: ${error.message}`)),
-  );
+// effects field, update's null and empty values, and a reviewable plan still
+// holding what it blocks. The output schemas against real results are in
+// outputs.test.ts.
 
 /** A plan with an approved goal, a task under it, and a note linked to both. */
 const fixture = Effect.gen(function* () {
@@ -151,90 +114,6 @@ describe("the effects field", () => {
         removed_parents: [nested.id],
         linked_to: root.id,
       });
-    }));
-});
-
-describe("output schemas", () => {
-  test("every tool's result encodes with its output schema, for the default, all and slim fields", () =>
-    Effect.gen(function* () {
-      const { root, step, note } = yield* fixture;
-      const edge = { source: note.id, target: root.id, type: "relates_to" };
-      for (const selection of [{}, { fields: "all" }, { fields: "slim" }]) {
-        const calls: ReadonlyArray<readonly [OperationName, Json]> = [
-          ["new", { title: "made", body: "b" }],
-          ["link", edge],
-          ["unlink", edge],
-          ["comment", { id: step.id, body: "a comment" }],
-          ["update", { id: step.id, title: "step, edited" }],
-          ["show", { ids: [root.id, step.id] }],
-          ["list", { filter: { status: "open" } }],
-          ["tree", { ids: [root.id] }],
-          ["ready", { targets: [root.id], include_claimed: true }],
-          [
-            "apply",
-            {
-              ops: [
-                { op: "new", title: "batched", ref: "$b" },
-                { op: "link", source: "$b", target: root.id, type: "child_of" },
-                { op: "update", id: "$b", title: "batched, edited" },
-              ],
-            },
-          ],
-        ];
-        for (const [name, args] of calls) {
-          yield* encodes(name, yield* run(name, { ...args, ...selection }));
-        }
-        const doomed = yield* create("doomed");
-        yield* encodes("delete", yield* run("delete", { id: doomed.id, ...selection }));
-      }
-
-      const claimed = yield* run("claim", { ids: [step.id] });
-      yield* encodes("claim", claimed);
-      yield* encodes("ready", yield* run("ready", { include_claimed: true, fields: "all" }));
-      yield* encodes(
-        "claim",
-        yield* run("claim", { ids: [step.id], token: claimed.items[0].token }),
-      );
-      yield* encodes("release", yield* run("release", { ids: [step.id] }));
-
-      const deleted = yield* run("delete", { id: root.id, fields: "all" });
-      assert.isNotEmpty(deleted.effects, "the delete cascades, so effects are encoded too");
-      yield* encodes("delete", deleted);
-    }));
-
-  test("a call without fields returns only fields its output schema types", () =>
-    Effect.gen(function* () {
-      const { root, step, note } = yield* fixture;
-      yield* run("claim", { ids: [step.id] });
-      const edge = { source: note.id, target: root.id, type: "relates_to" };
-      const calls: ReadonlyArray<readonly [OperationName, Json]> = [
-        ["new", { title: "another" }],
-        ["comment", { id: step.id, body: "c" }],
-        ["link", edge],
-        ["update", { id: note.id, title: "note, edited", subtype: "finding" }],
-        ["list", {}],
-        ["tree", { ids: [root.id] }],
-        ["ready", { include_claimed: true }],
-        [
-          "apply",
-          {
-            ops: [
-              { op: "new", title: "batched" },
-              { op: "unlink", ...edge },
-            ],
-          },
-        ],
-        ["delete", { id: note.id }],
-      ];
-      for (const [name, args] of calls) {
-        const typed = typedKeys(name);
-        const results = rows(name, yield* run(name, args));
-        assert.isNotEmpty(results, name);
-        for (const row of results) {
-          const untyped = Object.keys(row).filter((key) => key !== "children" && !typed.has(key));
-          assert.deepStrictEqual(untyped, [], name);
-        }
-      }
     }));
 });
 

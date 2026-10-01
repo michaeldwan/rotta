@@ -179,7 +179,12 @@ describe("fields", () => {
   );
 
   it("projects in canonical key order, keeping the shape of dotted paths", () => {
-    const record = { updated_by: "x", title: "t", id: 1, properties: { b: 2, a: { c: 3, d: 4 } } };
+    const record: Record<string, unknown> = {
+      updated_by: "x",
+      title: "t",
+      id: 1,
+      properties: { b: 2, a: { c: 3, d: 4 } },
+    };
     const all = project(record, { all: true });
     assert.deepStrictEqual(Object.keys(all), ["id", "title", "properties", "updated_by"]);
     assert.deepStrictEqual(Object.keys(all.properties as object), ["a", "b"]);

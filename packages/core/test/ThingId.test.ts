@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { isSqlError } from "effect/sql/SqlError";
+import { AmbiguousPrefixError } from "../src/errors.ts";
 import { resolveThingId } from "../src/model/things.ts";
 import { lookupAlias, parseThingRef, ThingId, type ThingRef } from "../src/ThingId.ts";
 import { create, importedIds, run, test } from "./helpers.ts";
@@ -176,10 +177,9 @@ describe("resolveThingId", () => {
         yield* alias(`zz00000000000${digit}00`, thing.id);
       }
       const error = yield* refusal("zz");
-      assert.strictEqual(error.code, "ambiguous_prefix");
-      const detail = error.detail as { matches: Array<unknown>; count: number };
-      assert.strictEqual(detail.matches.length, 10);
-      assert.strictEqual(detail.count, 12);
+      assert.instanceOf(error, AmbiguousPrefixError);
+      assert.strictEqual(error.detail.matches.length, 10);
+      assert.strictEqual(error.detail.count, 12);
       assert.match(error.message, /, and 2 more$/u);
     }));
 

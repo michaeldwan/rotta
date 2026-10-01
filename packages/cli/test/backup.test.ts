@@ -64,6 +64,13 @@ describe("backup names", () => {
     });
   });
 
+  it("accepts every reason", () => {
+    for (const reason of ["manual", "periodic", "premigrate"] as const) {
+      const time = Date.UTC(2026, 6, 8, 12, 0, 5);
+      assert.deepStrictEqual(parseName(backupName(time, reason)), { time, reason });
+    }
+  });
+
   it("rejects names that aren't a backup's", () => {
     for (const name of [
       "notes.txt",

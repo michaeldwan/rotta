@@ -1,43 +1,12 @@
 // `things import`, run as a process on small Go-schema backups.
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
-import { afterEach, assert, describe, it } from "vitest";
+import { assert, describe, it } from "vitest";
+import { runCli as run, tempDir as makeTempDir } from "./processes.ts";
 import { A, B, digest, edge, goId, writeSnapshot, type Row } from "./goSnapshot.ts";
 
-const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
-
-const cleanups: Array<() => Promise<void>> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
-
-const tempDir = async () => {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "things-import-")));
-  cleanups.push(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-};
-
-const run = (args: ReadonlyArray<string>) => {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("THINGS_")),
-  );
-  const child = spawn(process.execPath, [main, ...args], {
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-  child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) =>
-    child.once("close", (code) => resolve({ code, stdout, stderr })),
-  );
-};
+const tempDir = () => makeTempDir("things-import-");
 
 const lines = (stdout: string) =>
   stdout

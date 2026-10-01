@@ -155,7 +155,8 @@ export const layerStoreDirectory = (dir: string) =>
         owner,
         projects: listProjects(dir),
         config: readConfig(dir),
-        database: (project) => layerProjectDatabase(paths(dir).database(project)),
+        database: (project) =>
+          layerProjectDatabase(paths(dir).database(project), paths(dir).backups(project)),
       });
     }),
   );

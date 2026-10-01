@@ -227,7 +227,8 @@ describe("remaining txtar and reference contracts over MCP", () => {
       expect.arrayContaining([
         expect.objectContaining({ id: root.id, title: root.title, body: root.body }),
         expect.objectContaining({
-          id: comment.id,
+          comment_id: comment.id,
+          thing_id: root.id,
           kind: "comment",
           body: comment.body,
           created_by: `${actor.name}/${actor.version}`,
@@ -238,6 +239,9 @@ describe("remaining txtar and reference contracts over MCP", () => {
     const body = inherited.find((entry) => entry.id === root.id)!;
     expect(body).not.toHaveProperty("kind");
     expect(body).not.toHaveProperty("created_by");
+    // id only ever names a thing; a comment entry names its comment and ancestor apart.
+    const commentEntry = inherited.find((entry) => entry.kind === "comment")!;
+    expect(commentEntry).not.toHaveProperty("id");
     await client.tool("apply", {
       ops: [{ op: "update", id: root.id, comments: [{ id: comment.id, remove: true }] }],
     });

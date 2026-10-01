@@ -124,7 +124,7 @@ export const init = (options: {
           new StoreError({ message: `create ${paths(dir).projects}: ${String(cause)}`, cause }),
       });
       // Opening the database creates and migrates it.
-      yield* Layer.build(layerProjectDatabase(database)).pipe(
+      yield* Layer.build(layerProjectDatabase(database, paths(dir).backups(project))).pipe(
         Effect.scoped,
         Effect.mapError(
           (cause) => new StoreError({ message: `create ${database}: ${String(cause)}`, cause }),

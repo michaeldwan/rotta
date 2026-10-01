@@ -3,6 +3,7 @@ export { contentDigest } from "./contentDigest.ts";
 export * from "./errors.ts";
 export { IdCounter } from "./IdCounter.ts";
 export { mintClaimToken } from "./model/claims.ts";
+export { frontierReasonTypes } from "./model/things.ts";
 export {
   decodeToolInput,
   operations,
@@ -15,8 +16,18 @@ export {
   type ToolDefinition,
   type ToolName,
 } from "./operations/index.ts";
-export { DatabaseTooNewError, layerMigrate, migrate } from "./schema/migrate.ts";
-export { dropViews, syncViews, views, type ViewDefinition } from "./schema/views.ts";
+export {
+  DatabaseTooNewError,
+  layerMigrate,
+  makeMigrate,
+  migrate,
+  SkippedMigrationError,
+  UnknownMigrationError,
+  type MigrateOptions,
+  type MigrationKey,
+} from "./schema/migrate.ts";
+export { migrations } from "./schema/migrations/index.ts";
+export { syncViews, views, type ViewDefinition } from "./schema/views.ts";
 export { ConfigFile, Hooks, Models, ThingsConfig } from "./ThingsConfig.ts";
 export {
   lookupAlias,

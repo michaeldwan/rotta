@@ -1,5 +1,5 @@
 import type { JSX } from "solid-js";
-import type { Forest, Thing, TreeNode } from "../types";
+import type { EdgeType, Forest, Thing, TreeNode } from "../types";
 import { buildNodeModel } from "../graph/model";
 import { NODE_HEIGHT, NODE_SEP, NODE_WIDTH, RANK_SEP } from "../graph/layout";
 import { Graph, GraphNodeCard } from "./Graph";
@@ -60,7 +60,7 @@ function contains(parent: Thing, child: Thing): void {
 function push(
   t: Thing,
   direction: "incoming" | "outgoing",
-  relation: string,
+  relation: EdgeType,
   entry: ReturnType<typeof ref>,
 ): void {
   const edges = ((t as Draft<Thing>).edges ??= {});

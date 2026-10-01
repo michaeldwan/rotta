@@ -268,4 +268,175 @@ describe("MCP protocols", () => {
       await deleted.text();
     }
   });
+
+  test("unsupported protocol versions and a missing version header are refused", async () => {
+    const list = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/list", params: {} });
+    const status = async (response: Response) => {
+      await response.text();
+      return response.status;
+    };
+
+    // An initialize naming another version is answered with 2025-11-25, so
+    // the client sees the server doesn't speak it.
+    const initialized = await post(server.url, {
+      jsonrpc: "2.0",
+      id: 0,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "old", version: "1" },
+      },
+    });
+    expect(initialized.status).toBe(200);
+    const init = (await initialized.json()) as { result: { protocolVersion: string } };
+    expect(init.result.protocolVersion).toBe("2025-11-25");
+
+    const unsupported = await post(
+      server.url,
+      { ...list(1), params: { _meta: meta("2027-01-01") } },
+      { "MCP-Protocol-Version": "2027-01-01", "Mcp-Method": "tools/list" },
+    );
+    expect(unsupported.status).toBe(400);
+    const refusal = (await unsupported.json()) as {
+      error: { code: number; message: string; data: unknown };
+    };
+    expect(refusal.error.code).toBe(-32022);
+    expect(refusal.error.message).toContain("2027-01-01");
+    expect(refusal.error.data).toEqual({
+      supported: ["2026-07-28", "2025-11-25"],
+      requested: "2027-01-01",
+    });
+
+    expect(await status(await post(server.url, list(2))), "no version header").toBe(400);
+    const session = await initializeLegacy({ name: "pi", version: "refusals" });
+    expect(
+      await status(await post(server.url, list(3), { "Mcp-Session-Id": session })),
+      "a session without the version header",
+    ).toBe(400);
+    expect(
+      await status(
+        await post(server.url, list(4), {
+          "MCP-Protocol-Version": "2025-06-18",
+          "Mcp-Session-Id": session,
+        }),
+      ),
+      "a session naming another version",
+    ).toBe(400);
+    expect(
+      await status(await post(server.url, list(5), { "MCP-Protocol-Version": "2025-11-25" })),
+      "2025-11-25 without a session",
+    ).toBe(400);
+    expect(
+      await status(
+        await post(server.url, list(6), {
+          "MCP-Protocol-Version": "2025-11-25",
+          "Mcp-Session-Id": "no-such-session",
+        }),
+      ),
+      "a session this server never opened",
+    ).toBe(404);
+
+    // 2026-07-28 needs headers that match the request and its _meta.
+    const mismatched = async (
+      body: Record<string, unknown>,
+      headers: Record<string, string>,
+    ): Promise<number> => {
+      const response = await post(server.url, body, {
+        "MCP-Protocol-Version": "2026-07-28",
+        ...headers,
+      });
+      expect(response.status).toBe(400);
+      return ((await response.json()) as { error: { code: number } }).error.code;
+    };
+    const call = {
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: { name: "list", arguments: {}, _meta: meta("2026-07-28") },
+    };
+    expect(await mismatched(call, { "Mcp-Method": "tools/call" }), "no Mcp-Name").toBe(-32020);
+    expect(await mismatched({ ...list(8), params: { _meta: meta("2026-07-28") } }, {})).toBe(
+      -32020,
+    );
+    expect(
+      await mismatched(
+        { ...list(9), params: { _meta: meta("2025-11-25") } },
+        {
+          "Mcp-Method": "tools/list",
+        },
+      ),
+      "_meta naming another version than the header",
+    ).toBe(-32020);
+    expect(await mismatched(list(10), { "Mcp-Method": "tools/list" }), "no _meta").toBe(-32602);
+  });
+
+  test("a 2025-11-25 session belongs to the project that opened it", async () => {
+    const session = await initializeLegacy({ name: "pi", version: "per-project" });
+    const headers = { "MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session };
+    const list = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
+    const other = server.url.replace(`/${server.project}/mcp`, "/other/mcp");
+    expect(other).not.toBe(server.url);
+
+    const elsewhere = await post(other, list, headers);
+    await elsewhere.text();
+    expect(elsewhere.status).toBe(404);
+    const here = await post(server.url, list, headers);
+    await here.text();
+    expect(here.status).toBe(200);
+  });
+
+  test("a call without clientInfo is recorded as unknown", async () => {
+    const { "io.modelcontextprotocol/clientInfo": _, ...withoutClient } = meta("2026-07-28");
+    const response = await post(
+      server.url,
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "new",
+          arguments: { title: "from no client", fields: "all" },
+          _meta: withoutClient,
+        },
+      },
+      { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "new" },
+    );
+    expect(response.status).toBe(200);
+    const { result } = (await response.json()) as { result: { structuredContent: Thing } };
+    expect(result.structuredContent.created_by).toBe("unknown");
+    expect(result.structuredContent.updated_by).toBe("unknown");
+  });
 });
+
+// The _meta a 2026-07-28 request carries, naming the version it speaks.
+function meta(version: string) {
+  return {
+    "io.modelcontextprotocol/protocolVersion": version,
+    "io.modelcontextprotocol/clientInfo": { name: "protocol-suite", version: "1" },
+    "io.modelcontextprotocol/clientCapabilities": {},
+  };
+}
+
+// Opens a 2025-11-25 session as a client does: initialize, then the
+// initialized notification on the session it returned.
+async function initializeLegacy(clientInfo: { name: string; version: string }): Promise<string> {
+  const initialized = await post(server.url, {
+    jsonrpc: "2.0",
+    id: 0,
+    method: "initialize",
+    params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo },
+  });
+  expect(initialized.status).toBe(200);
+  await initialized.text();
+  const session = initialized.headers.get("Mcp-Session-Id");
+  expect(session).toBeTruthy();
+  const notified = await post(
+    server.url,
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    { "MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session! },
+  );
+  await notified.text();
+  expect(notified.status).toBe(202);
+  return session!;
+}

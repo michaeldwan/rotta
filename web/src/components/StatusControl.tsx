@@ -15,22 +15,13 @@ import { isTerminal, reactionOf, asConflict, type WriteError, type Effect } from
 import type { Status } from "../types";
 import styles from "./StatusControl.module.css";
 
-// effectRecord narrows an effect's untyped record to the id/title shape every
-// effect carries. A status write can only produce cascaded_descendant and
-// preserved_boundary, each naming a descendant; other relations (reparented_note)
-// come from other writes and never reach this control. record is deliberately
-// typed as an open object on the wire, so the title stays optional here rather
-// than assumed.
-function effectRecord(effect: Effect): { id?: number; title?: string } {
-  return (effect.record ?? {}) as { id?: number; title?: string };
-}
-
 // effectLabel renders one cascade effect as a short line: the closed thing's
-// title and id when it has a title, else its bare id.
+// title and id, or its bare id when the title is empty (an imported thing can
+// have one). A status write can only produce cascaded_descendant and
+// preserved_boundary, each naming a descendant.
 export function effectLabel(effect: Effect): string {
-  const { id, title } = effectRecord(effect);
-  const ref = id === undefined ? "" : `#${id}`;
-  return title ? `${title} (${ref})` : ref;
+  const { id, title } = effect.record;
+  return title ? `${title} (#${id})` : `#${id}`;
 }
 
 // EffectsList renders what else closed as a cascade of this write (e.g. a

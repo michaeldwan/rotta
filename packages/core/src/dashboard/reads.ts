@@ -42,7 +42,7 @@ const orDie = <A, E, R>(program: Effect.Effect<A, E | SqlError, R>) =>
     R
   >;
 
-const asThing = (thing: ThingRecord) => thingJson(thing) as unknown as Thing;
+const asThing = (thing: ThingRecord): Thing => thingJson(thing);
 
 const toTreeNode = (node: ForestNode): TreeNode =>
   node.children.length === 0
@@ -50,9 +50,10 @@ const toTreeNode = (node: ForestNode): TreeNode =>
     : { thing: asThing(node.thing), children: node.children.map(toTreeNode) };
 
 /**
- * Every root (a live thing with no live child_of parent) and its child_of
- * subtree, in the order `tree` shows siblings. A thing with several parents
- * appears under each. Reads the whole project in a fixed number of queries.
+ * Every root (a live thing with no live child_of parent, or the oldest member
+ * of a child_of cycle with no parent outside it) and its child_of subtree, in
+ * the order `tree` shows siblings. A thing with several parents appears under
+ * each. Reads the whole project in a fixed number of queries.
  */
 export const forest: Effect.Effect<Forest, never, SqlClient> = orDie(
   Effect.gen(function* () {
@@ -71,14 +72,16 @@ export const forest: Effect.Effect<Forest, never, SqlClient> = orDie(
       ORDER BY s.created_at, s.id
     `;
     const children = new Map<number, Array<ThingRecord>>();
-    const parented = new Set<number>();
+    const parents = new Map<number, Array<number>>();
     for (const edge of edges) {
       const child = byId.get(edge.source_id);
       if (child === undefined || !byId.has(edge.target_id)) continue;
-      parented.add(edge.source_id);
-      const list = children.get(edge.target_id) ?? [];
-      list.push(child);
-      children.set(edge.target_id, list);
+      const siblings = children.get(edge.target_id) ?? [];
+      siblings.push(child);
+      children.set(edge.target_id, siblings);
+      const above = parents.get(edge.source_id) ?? [];
+      above.push(edge.target_id);
+      parents.set(edge.source_id, above);
     }
     const latest = new Map(
       (yield* sql<{ readonly thing_id: number; readonly latest: number }>`
@@ -106,9 +109,35 @@ export const forest: Effect.Effect<Forest, never, SqlClient> = orDie(
       sortNodes(node.children);
       return node;
     };
-    const roots = things
-      .filter((thing) => !parented.has(thing.id))
-      .map((thing) => build(thing, new Set()));
+    const below = (id: number) => (children.get(id) ?? []).map((child) => child.id);
+    const above = (id: number) => parents.get(id) ?? [];
+    /** The ids reachable from `start` along `next`; `start` itself only when a cycle returns to it. */
+    const reach = (start: number, next: (id: number) => ReadonlyArray<number>) => {
+      const seen = new Set<number>();
+      const queue = [...next(start)];
+      for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        queue.push(...next(id));
+      }
+      return seen;
+    };
+    const rootThings = things.filter((thing) => !parents.has(thing.id));
+    const reached = new Set<number>();
+    for (const root of rootThings) for (const id of reach(root.id, below)) reached.add(id);
+    // A child_of cycle with no parent outside it, such as a thing whose only
+    // parent is itself, has no root above it, so it would be missing with
+    // everything under it. Its oldest member roots it: an unreached thing
+    // whose every ancestor is also its descendant is in such a cycle, and
+    // `things` is oldest first.
+    for (const thing of things) {
+      if (!parents.has(thing.id) || reached.has(thing.id)) continue;
+      const descendants = reach(thing.id, below);
+      if (![...reach(thing.id, above)].every((id) => descendants.has(id))) continue;
+      rootThings.push(thing);
+      for (const id of descendants) reached.add(id);
+    }
+    const roots = rootThings.map((thing) => build(thing, new Set()));
     sortNodes(roots);
     return roots.map(toTreeNode);
   }),
@@ -119,7 +148,8 @@ export const thingDetail = (ref: string) =>
   orDie(
     Effect.gen(function* () {
       const thing = yield* getThing(yield* resolveThingId(ref));
-      return (yield* composeDetail(thing)) as unknown as Thing;
+      const detail: Thing = yield* composeDetail(thing);
+      return detail;
     }),
   );
 

@@ -1,4 +1,4 @@
-import type { Forest, Thing, TreeNode } from "../types";
+import type { EdgeGroups, Forest, Thing, TreeNode } from "../types";
 import {
   composeState,
   isTerminal,
@@ -29,7 +29,7 @@ import { layoutLane, titleHeight, titleLines, type Lane } from "./layout";
 // updated_at/by — no type, no frontier. That is why a node's state comes from its
 // own forest node, and why a neighbour the loaded forest does not hold (one in
 // another project, say) draws from its status alone (refNode below).
-type EdgeRef = NonNullable<NonNullable<Thing["edges"]>["incoming"]>[string][number];
+type EdgeRef = NonNullable<EdgeGroups["blocks"]>[number];
 
 // CHIP_GLYPH is the corner-chip vocabulary for a thing's state and type,
 // not its goals' review states.

@@ -228,13 +228,13 @@ describe("the done gate on a plan", () => {
       ]);
     }));
 
-  test("a goalless plan created done can re-assert done, but once reopened must earn it", () =>
+  test("a goalless plan stored done can re-assert done, but once reopened must earn it", () =>
     Effect.gen(function* () {
-      const legacy = yield* create("legacy", {
-        type: "plan",
-        status: "done",
-        message: "closed long ago",
-      });
+      // new refuses a goalless plan at done, so the imported row is a note
+      // created done and retyped with raw SQL.
+      const legacy = yield* create("legacy", { status: "done", message: "closed long ago" });
+      const sql = yield* SqlClient;
+      yield* sql`UPDATE things SET type = 'plan' WHERE id = ${legacy.id}`;
       yield* close(legacy.id);
       const narration = yield* comments(legacy.id);
       assert.lengthOf(narration, 2);

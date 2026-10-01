@@ -1,27 +1,18 @@
 // scripts/install-cli's refusals, which it checks before it builds anything.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, assert, describe, it } from "vitest";
+import { assert, describe, it } from "vitest";
+import { tempDir as makeTempDir, track } from "./processes.ts";
 
 const script = fileURLToPath(new URL("../../../scripts/install-cli", import.meta.url));
 
-const cleanups: Array<() => Promise<void>> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
-
-const tempDir = async () => {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "things-install-")));
-  cleanups.push(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-};
+const tempDir = () => makeTempDir("things-install-");
 
 const install = (installDir: string, binDir: string) => {
-  const child = spawn(script, [installDir, binDir], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = track(spawn(script, [installDir, binDir], { stdio: ["ignore", "pipe", "pipe"] }));
   let stderr = "";
   child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
   return new Promise<{ code: number | null; stderr: string }>((resolve) =>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Forest, Thing, TreeNode } from "../types";
+import type { EdgeType, Forest, FrontierReason, Thing, TreeNode } from "../types";
 import { titleHeight } from "./layout";
 import { blockedFromOutside, buildGraph, buildNodeModel } from "./model";
 import { tid, tname, type Draft } from "../fixtureIds";
@@ -28,7 +28,7 @@ function ref(t: Thing) {
 function push(
   t: Thing,
   direction: "incoming" | "outgoing",
-  type: string,
+  type: EdgeType,
   entry: ReturnType<typeof ref>,
 ): void {
   const edges = ((t as Draft<Thing>).edges ??= {});
@@ -53,7 +53,7 @@ function contains(parent: Thing, child: Thing): void {
 // membership test can never find.
 describe("blockedFromOutside", () => {
   const inside = new Set(["me", "sibling", "a-child-of-my-sibling"].map(tid));
-  const reasons = (...pairs: [string, string][]) =>
+  const reasons = (...pairs: [FrontierReason["type"], string][]) =>
     thing({
       id: tid("me"),
       frontier_reasons: pairs.map(([type, name]) => ({ type, thing_id: tid(name) })),

@@ -81,6 +81,11 @@ export interface ToolDefinition<I = unknown, O = unknown> {
   readonly input: Schema.Codec<I>;
   /** Absent for prime, whose result is text. */
   readonly output?: Schema.Codec<O>;
+  /**
+   * For a call over several ids that fails with a PartialFailure: the result
+   * its lines carry for each id that succeeded, beside the refusals.
+   */
+  readonly partialResult?: Schema.Codec<unknown>;
 }
 
 const define = <I, O>(tool: ToolDefinition<I, O>) => tool;
@@ -95,6 +100,7 @@ export const tools = {
     destructive: false,
     input: Inputs.ShowInput,
     output: Outputs.ShowOutput,
+    partialResult: Outputs.ShowThingOutput,
   }),
   list: define({
     name: "list",
@@ -113,6 +119,7 @@ export const tools = {
     destructive: false,
     input: Inputs.TreeInput,
     output: Outputs.TreeOutput,
+    partialResult: Outputs.TreeNodeOutput,
   }),
   ready: define({
     name: "ready",
@@ -194,6 +201,7 @@ export const tools = {
     destructive: false,
     input: Inputs.ClaimInput,
     output: Outputs.ClaimsOutput,
+    partialResult: Outputs.ClaimOutput,
   }),
   release: define({
     name: "release",
@@ -203,6 +211,7 @@ export const tools = {
     destructive: false,
     input: Inputs.ReleaseInput,
     output: Outputs.ReleasesOutput,
+    partialResult: Outputs.ReleaseOutput,
   }),
   prime: define({
     name: "prime",

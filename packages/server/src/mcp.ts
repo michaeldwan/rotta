@@ -2,24 +2,47 @@
 import { Cause, Context, Effect, Layer, Option, Result, Schema, Stream } from "effect";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import type * as JsonSchema from "effect/JsonSchema";
-import { errorEnvelope, ValidationError } from "@things/core";
+import { errorEnvelope, Refusal, ValidationError } from "@things/core";
 import { harnessFor, PrimeText, renderInstructions, renderTopic } from "./prime.ts";
 import { Store } from "./Store.ts";
 
-/** A refusal as the model reads it: `{error, code, detail?}`, as Go reported one. */
-export interface Refusal {
-  readonly error: string;
-  readonly code: string;
-  readonly detail?: unknown;
-}
+/** A failure the host reports without detail: a defect, logged. */
+export const InternalRefusal = Schema.Struct({
+  error: Schema.String,
+  code: Schema.Literal("internal"),
+});
 
 /**
- * How every tool fails: the lines of the result's text, one JSON object each.
- * One refusal is one line; a call over several ids where some were refused
- * has a line per id, its result or its refusal.
+ * A refusal as the model reads it, `{error, code, detail?}` as Go reported
+ * one: an operation's refusal (`Refusal`), keyed by code with that code's
+ * detail, or the host's `internal`.
  */
-export const ToolFailure = Schema.Struct({ lines: Schema.Array(Schema.Unknown) });
-export type ToolFailure = typeof ToolFailure.Type;
+export const ToolRefusal = Schema.Union([...Refusal.members, InternalRefusal]);
+export type ToolRefusal = typeof ToolRefusal.Type;
+
+/**
+ * How a tool fails: the lines of the result's text, one JSON object each. One
+ * refusal is one line. A tool over several ids that can refuse some of them
+ * (`partialResult`) has a line per id: its result, or its refusal with the id
+ * as `input`.
+ */
+export const toolFailure = (partialResult?: Schema.Codec<unknown>) =>
+  Schema.Struct({
+    lines: Schema.Array(
+      partialResult === undefined ? ToolRefusal : Schema.Union([ToolRefusal, partialResult]),
+    ),
+  });
+
+/** The failure of a tool whose lines are only refusals. */
+export const ToolFailure = toolFailure();
+
+/**
+ * A failure as a handler returns it. A partial failure's lines are checked
+ * against its tool's `toolFailure` when the failure is encoded.
+ */
+export interface ToolFailure {
+  readonly lines: ReadonlyArray<unknown>;
+}
 
 /**
  * Marks a tool whose result is prose for the model to read, not JSON: its
@@ -55,16 +78,16 @@ export const renderTopicForClient = (
   text: PrimeText["Service"],
   store: Store["Service"],
   topic: string,
-): Effect.Effect<string, Refusal, McpSchema.McpRequestContext> =>
+): Effect.Effect<string, ToolRefusal, McpSchema.McpRequestContext> =>
   Effect.gen(function* () {
     const client = yield* currentClient;
     const config = yield* store.config.pipe(
-      Effect.mapError((error): Refusal => ({ error: error.message, code: "internal" })),
+      Effect.mapError((error): ToolRefusal => ({ error: error.message, code: "internal" })),
     );
     const rendered = renderTopic(text, topic, harnessFor(client?.name), config);
     if (Result.isFailure(rendered)) {
       const { field, message } = rendered.failure;
-      return yield* Effect.fail<Refusal>({
+      return yield* Effect.fail<ToolRefusal>({
         error: `${field}: ${message}`,
         code: "validation",
         detail: { field, message },
@@ -107,7 +130,7 @@ const procedurePrompts: ReadonlyArray<ProcedurePrompt> = [
   },
 ];
 
-const promptFailure = (refusal: Refusal) => new Error(refusal.error);
+const promptFailure = (refusal: ToolRefusal) => new Error(refusal.error);
 
 /**
  * Registers the procedures a human starts as prompts: `execute`, `planning`
@@ -155,6 +178,14 @@ export const registerPrompts = Effect.gen(function* () {
 // tools
 
 const decodeOptions = { onExcessProperty: "error", errors: "all" } as const;
+
+/**
+ * Results and failures are encoded strictly: a key the tool's schema doesn't
+ * name is an internal error, not a key silently dropped. The toolkit's own
+ * encoding drops one, and in a union of all-optional structs (apply's things
+ * and edges) can pick a member that drops several.
+ */
+const encodeOptions = { onExcessProperty: "error" } as const;
 
 const messageOf = (error: unknown): string =>
   error instanceof Error
@@ -211,8 +242,13 @@ export const registerToolkit = <Tools extends Record<string, Tool.Any>>(
       const inputSchema = yield* Schema.decodeUnknownEffect(McpSchema.ToolJson)(
         jsonSchemaOf(tool.parametersSchema),
       ).pipe(Effect.orDie);
+      const encodeSuccess = Schema.encodeUnknownEffect(tool.successSchema) as (
+        success: unknown,
+        options: typeof encodeOptions,
+      ) => Effect.Effect<unknown, Schema.SchemaError>;
       const encodeFailure = Schema.encodeUnknownEffect(tool.failureSchema) as (
         failure: unknown,
+        options: typeof encodeOptions,
       ) => Effect.Effect<unknown, Schema.SchemaError>;
       const isDeclaredFailure = Schema.is(tool.failureSchema);
       const title = Option.getOrUndefined(Context.getOption(annotations, Tool.Title));
@@ -252,14 +288,15 @@ export const registerToolkit = <Tools extends Record<string, Tool.Any>>(
             Stream.unwrap,
             Stream.runLast,
             Effect.flatMap(Effect.fromOption),
-            Effect.map(({ encodedResult }) =>
+            Effect.flatMap(({ result }) => encodeSuccess(result, encodeOptions)),
+            Effect.map((encoded) =>
               text
                 ? new McpSchema.CallToolResult({
-                    content: [{ type: "text", text: String(encodedResult) }],
+                    content: [{ type: "text", text: String(encoded) }],
                   })
                 : new McpSchema.CallToolResult({
-                    content: [{ type: "text", text: JSON.stringify(encodedResult) }],
-                    structuredContent: encodedResult as Schema.JsonObject,
+                    content: [{ type: "text", text: JSON.stringify(encoded) }],
+                    structuredContent: encoded as Schema.JsonObject,
                   }),
             ),
             Effect.catchCause((cause) => {
@@ -274,7 +311,7 @@ export const registerToolkit = <Tools extends Record<string, Tool.Any>>(
                 return Effect.succeed(toolError([errorEnvelope(refusal)]));
               }
               if (isDeclaredFailure(error)) {
-                return encodeFailure(error).pipe(
+                return encodeFailure(error, encodeOptions).pipe(
                   Effect.map((encoded) => toolError((encoded as ToolFailure).lines)),
                   Effect.catchCause(internal),
                 );

@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { StatusControl } from "./StatusControl";
+import { effectLabel, StatusControl } from "./StatusControl";
+import type { Effect } from "../status";
 import type { Status } from "../types";
 
 afterEach(() => {
@@ -47,5 +48,24 @@ describe("StatusControl", () => {
     fireEvent.click(result.getByRole("button", { name: "receive update" }));
 
     await waitFor(() => expect(status.value).toBe("done"));
+  });
+});
+
+describe("effectLabel", () => {
+  it("renders a titled record as title (id)", () => {
+    const effect: Effect = {
+      record: { id: 12, title: "open child", status: "canceled", type: "task" },
+      relation: "cascaded_descendant",
+    };
+    expect(effectLabel(effect)).toBe("open child (#12)");
+  });
+
+  // An imported thing can have an empty title.
+  it("falls back to the bare id for a record with an empty title", () => {
+    const effect: Effect = {
+      record: { id: 7, title: "", status: "canceled", type: "task" },
+      relation: "preserved_boundary",
+    };
+    expect(effectLabel(effect)).toBe("#7");
   });
 });

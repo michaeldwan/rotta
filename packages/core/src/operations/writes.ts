@@ -68,7 +68,7 @@ export const create = (input: NewInput) =>
   Effect.gen(function* () {
     const selector = yield* resolveSelector(input.fields, mutationSets);
     const result = yield* writeTransaction(createThing(withoutFields(input)));
-    return project(thingResultJson(result), selector) as NewOutput;
+    return project(thingResultJson(result), selector) satisfies NewOutput;
   });
 
 /** Updates a thing. */
@@ -76,7 +76,7 @@ export const update = (input: UpdateInput) =>
   Effect.gen(function* () {
     const selector = yield* resolveSelector(input.fields, mutationSets);
     const result = yield* writeTransaction(updateThing(withoutFields(input)));
-    return project(thingResultJson(result), selector) as UpdateOutput;
+    return project(thingResultJson(result), selector) satisfies UpdateOutput;
   });
 
 /** Deletes a thing and the subtree it owns, returning the thing as it was. */
@@ -84,7 +84,7 @@ export const remove = (input: DeleteInput) =>
   Effect.gen(function* () {
     const selector = yield* resolveSelector(input.fields, mutationSets);
     const result = yield* writeTransaction(deleteThing(input.id));
-    return project(thingResultJson(result), selector) as DeleteOutput;
+    return project(thingResultJson(result), selector) satisfies DeleteOutput;
   });
 
 /** Links two things. */
@@ -92,7 +92,7 @@ export const link = (input: LinkInput) =>
   Effect.gen(function* () {
     const selector = yield* resolveSelector(input.fields, edgeSets);
     const edge = yield* writeTransaction(linkThings(input.source, input.target, input.type));
-    return project({ ...edge }, selector) as LinkOutput;
+    return project({ ...edge }, selector) satisfies LinkOutput;
   });
 
 /** Removes the edge between two things. */
@@ -100,7 +100,7 @@ export const unlink = (input: UnlinkInput) =>
   Effect.gen(function* () {
     const selector = yield* resolveSelector(input.fields, edgeSets);
     const edge = yield* writeTransaction(unlinkThings(input.source, input.target, input.type));
-    return project({ ...edge }, selector) as UnlinkOutput;
+    return project({ ...edge }, selector) satisfies UnlinkOutput;
   });
 
 /** Homes a comment on a thing. */
@@ -108,7 +108,7 @@ export const comment = (input: CommentInput) =>
   Effect.gen(function* () {
     const selector = yield* resolveSelector(input.fields, commentSets);
     const created = yield* writeTransaction(commentOn(withoutFields(input)));
-    return project({ ...created }, selector) as CommentOutput;
+    return project({ ...created }, selector) satisfies CommentOutput;
   });
 
 /** The ready work, globally or under targets, projected with each row's unblocks and claimed_at. */
@@ -241,10 +241,7 @@ export const apply = (input: ApplyInput) =>
     const refs = new Map<string, ThingId>();
     const results = yield* writeTransaction(
       Effect.gen(function* () {
-        const out: Array<{
-          readonly kind: "thing" | "edge";
-          readonly json: Record<string, unknown>;
-        }> = [];
+        const out: Array<Effect.Success<ReturnType<typeof runOp>>> = [];
         for (const [index, op] of input.ops.entries()) {
           out.push(
             yield* runOp(op, refs).pipe(

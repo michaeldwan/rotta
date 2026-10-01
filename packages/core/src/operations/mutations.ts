@@ -93,6 +93,16 @@ export const createThing = (input: NewFields) =>
       actor,
     );
     yield* authorGoals(id, input.goals ?? [], at, actor);
+    // A plan lands done only as update lets one close: with at least one goal,
+    // every one achieved. new can't stamp goals, so filing a finished plan is an
+    // apply that creates it open, stamps its goals and then closes it.
+    if (status === "done" && type === "plan") {
+      const standing = yield* goalStanding(id);
+      if (standing.count === 0 || standing.unachieved.length > 0) {
+        // No thing_id: the refusal rolls the create back, so the id names nothing.
+        return yield* new UnachievedGoalsError({ unachieved_goals: standing.unachieved });
+      }
+    }
     // A create that lands closed narrates it like an update does. A message on
     // an open create narrates no transition, so it is dropped.
     if (isTerminal(status) && (input.message ?? "").trim() !== "") {
@@ -203,20 +213,21 @@ export const updateThing = (patch: UpdateFields) =>
     const sql = yield* SqlClient;
 
     // A plan closes done only with at least one goal, every one achieved, read
-    // after this write's goal merge. Re-asserting done on a done plan isn't a
-    // transition, unless this write's goals reopened it (an unmet stamp).
-    if (patch.status === "done" && type === "plan") {
-      const [stored] = yield* sql<{ readonly status: string }>`
-        SELECT status FROM things_live WHERE id = ${id}
-      `;
-      if (stored!.status !== "done") {
-        const standing = yield* goalStanding(id);
-        if (standing.count === 0 || standing.unachieved.length > 0) {
-          return yield* new UnachievedGoalsError({
-            thing_id: id,
-            unachieved_goals: standing.unachieved,
-          });
-        }
+    // after this write's goal merge. A write that lands a done plan is gated
+    // unless the thing already was one: re-asserting done on a done plan isn't
+    // a transition, unless this write's goals reopened it (an unmet stamp), and
+    // retyping a done note or task to a plan is one.
+    const [stored] = yield* sql<{ readonly status: string; readonly type: string }>`
+      SELECT status, type FROM things_live WHERE id = ${id}
+    `;
+    const landsDonePlan = (patch.status ?? stored!.status) === "done" && type === "plan";
+    if (landsDonePlan && !(stored!.status === "done" && stored!.type === "plan")) {
+      const standing = yield* goalStanding(id);
+      if (standing.count === 0 || standing.unachieved.length > 0) {
+        return yield* new UnachievedGoalsError({
+          thing_id: id,
+          unachieved_goals: standing.unachieved,
+        });
       }
     }
 

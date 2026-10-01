@@ -7,7 +7,8 @@ import {
   ValidationError,
 } from "../errors.ts";
 import { lookupAlias, parseThingRef, type ThingId } from "../ThingId.ts";
-import type { EdgeType, Status, ThingType } from "../tools/inputs.ts";
+import type { EdgeType, Frontier, Status, ThingType, Verdict } from "../tools/inputs.ts";
+import { FrontierReasonType, type GoalState } from "../tools/outputs.ts";
 import type { EdgeRef, FrontierReason, GoalRecord, ThingRecord } from "./records.ts";
 import { formatMs, now, omitEmpty } from "./records.ts";
 
@@ -62,17 +63,15 @@ export const idSet = (ids: Iterable<number>) => JSON.stringify([...ids]);
 /** How long live work goes untouched before it reads stale. */
 export const STALE_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 
-/** The order a thing's frontier reasons sort in: what's above it, its children, its goals, then the review agenda. */
-const reasonRank: Record<string, number> = {
-  open_blocker: 0,
-  ancestor_blocker: 1,
-  ancestor_unapproved: 2,
-  open_child: 3,
-  unplanned_child: 4,
-  goal_unapproved: 5,
-  no_goals: 6,
-  open_descendant: 7,
-};
+/**
+ * Every frontier reason the derivation emits, in the order a thing's reasons
+ * sort in: what's above it, its children, its goals, then the review agenda.
+ */
+export const frontierReasonTypes = FrontierReasonType.literals;
+
+const reasonRank: Record<string, number> = Object.fromEntries(
+  frontierReasonTypes.map((type, rank) => [type, rank]),
+);
 
 /** Loads a live thing's row, if it exists. */
 export const findThingRow = (id: ThingId) =>
@@ -236,8 +235,8 @@ interface GoalRow {
   readonly created_by: string;
   readonly updated_at: number;
   readonly updated_by: string;
-  readonly verdict: string | null;
-  readonly state: string;
+  readonly verdict: Verdict | null;
+  readonly state: GoalState;
   readonly description: string | null;
   readonly stamped_at: number | null;
   readonly stamp_actor: string | null;
@@ -276,8 +275,8 @@ export const loadGoals = (ids: ReadonlyArray<ThingId>) =>
           created_by: row.created_by,
           updated_at: formatMs(row.updated_at),
           updated_by: row.updated_by,
-          verdict: row.verdict ?? "",
         }),
+        ...(row.verdict === null ? {} : { verdict: row.verdict }),
         state: row.state,
         ...omitEmpty({
           description: row.description ?? "",
@@ -313,7 +312,7 @@ export const attachFrontier = (things: ReadonlyArray<ThingRecord>) =>
     const sql = yield* SqlClient;
     const byId = new Map(things.map((t) => [t.id as number, t]));
     const ids = idSet(byId.keys());
-    const frontiers = yield* sql<{ readonly id: number; readonly frontier: string }>`
+    const frontiers = yield* sql<{ readonly id: number; readonly frontier: Frontier }>`
       SELECT id, frontier FROM things_frontier WHERE id IN (SELECT value FROM json_each(${ids}))
     `;
     for (const row of frontiers) {
@@ -333,7 +332,7 @@ export const attachFrontier = (things: ReadonlyArray<ThingRecord>) =>
     }
     const reasons = yield* sql<{
       readonly thing_id: number;
-      readonly type: string;
+      readonly type: FrontierReasonType;
       readonly source_id: number;
     }>`
       SELECT thing_id, type, source_id FROM frontier_reasons

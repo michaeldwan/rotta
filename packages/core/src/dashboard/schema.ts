@@ -1,131 +1,48 @@
 import { Schema } from "effect";
-import { Frontier, Status, ThingType } from "../tools/inputs.ts";
-import { EffectEntry } from "../tools/outputs.ts";
-
-export { EffectEntry };
+import { Frontier, Status } from "../tools/inputs.ts";
+import {
+  Comment,
+  detailFields,
+  EdgeRef,
+  Edges,
+  EffectEntry,
+  FrontierReason,
+  Goal,
+  InheritedBody,
+  InheritedComment,
+  InheritedContext,
+  Sibling,
+  thingFields,
+} from "../tools/outputs.ts";
 
 // The dashboard API's wire shapes, served at /{owner}/{project}/api and read by
 // the SPA in web/, which imports these types. Unlike the tool outputs, nothing
-// here is projected: the API returns whole things. A field a thing doesn't have
-// (no subtype, no edges, not claimed) is left out, never null.
+// here is projected: the API returns whole things. The shapes both describe
+// (a thing's fields, its edges, goals, comments and inherited context) are the
+// tool outputs' (../tools/outputs.ts).
 
-const Id = Schema.Int;
+export {
+  Comment,
+  EdgeRef,
+  Edges,
+  EffectEntry,
+  FrontierReason,
+  Goal,
+  InheritedBody,
+  InheritedComment,
+  InheritedContext,
+  Sibling,
+};
+
 /** An ISO 8601 UTC timestamp with milliseconds. */
 const Timestamp = Schema.String;
 const optional = Schema.optionalKey;
-
-/** The thing at the other end of an edge, with the edge's last write. */
-export const EdgeRef = Schema.Struct({
-  id: Id,
-  title: Schema.String,
-  status: Status,
-  updated_at: optional(Timestamp),
-  updated_by: optional(Schema.String),
-});
-export type EdgeRef = typeof EdgeRef.Type;
-
-const EdgeGroups = Schema.Record(Schema.String, Schema.Array(EdgeRef));
-
-/** A thing's live edges by direction, then edge type. */
-export const Edges = Schema.Struct({
-  outgoing: optional(EdgeGroups),
-  incoming: optional(EdgeGroups),
-});
-export type Edges = typeof Edges.Type;
-
-/** Why a thing reads blocked, or what a reviewable plan still has open. */
-export const FrontierReason = Schema.Struct({
-  type: Schema.String,
-  /** The thing responsible; for goal_unapproved, the goal's number within the thing. */
-  thing_id: Id,
-});
-export type FrontierReason = typeof FrontierReason.Type;
-
-/** A live goal with its derived review state. */
-export const Goal = Schema.Struct({
-  id: Id,
-  thing_id: Id,
-  outcome: Schema.String,
-  verification: Schema.String,
-  position: Schema.Int,
-  created_at: Timestamp,
-  created_by: optional(Schema.String),
-  updated_at: optional(Timestamp),
-  updated_by: optional(Schema.String),
-  verdict: optional(Schema.String),
-  state: Schema.String,
-  description: optional(Schema.String),
-  stamped_at: optional(Timestamp),
-  stamp_actor: optional(Schema.String),
-});
-export type Goal = typeof Goal.Type;
-
-/**
- * A comment homed on the thing; a status change's message carries from_status
- * and to_status. They are strings, not Status: a comment imported from the Go
- * store can name a status Go had before open, done and canceled (active,
- * planned, observed, submitted).
- */
-export const Comment = Schema.Struct({
-  id: Id,
-  body: Schema.String,
-  created_at: Timestamp,
-  created_by: optional(Schema.String),
-  from_status: optional(Schema.String),
-  to_status: optional(Schema.String),
-});
-export type Comment = typeof Comment.Type;
-
-/**
- * What a thing inherits along child_of: each ancestor's title and body, then
- * the comments homed on them (`kind: "comment"`, and `id` is the comment's).
- */
-export const InheritedContext = Schema.Struct({
-  id: Id,
-  title: Schema.String,
-  body: Schema.String,
-  kind: optional(Schema.Literal("comment")),
-  created_at: optional(Timestamp),
-  created_by: optional(Schema.String),
-});
-export type InheritedContext = typeof InheritedContext.Type;
-
-/** A thing sharing a child_of parent. */
-export const Sibling = Schema.Struct({ id: Id, title: Schema.String, status: Status });
-export type Sibling = typeof Sibling.Type;
-
-const thingFields = {
-  id: Id,
-  title: Schema.String,
-  body: Schema.String,
-  type: ThingType,
-  status: Status,
-  subtype: optional(Schema.String),
-  tags: optional(Schema.Array(Schema.String)),
-  properties: optional(Schema.Record(Schema.String, Schema.Unknown)),
-  frontier: optional(Frontier),
-  frontier_reasons: optional(Schema.Array(FrontierReason)),
-  claimed: optional(Schema.Boolean),
-  stale: optional(Schema.Boolean),
-  created_at: Timestamp,
-  updated_at: Timestamp,
-  created_by: optional(Schema.String),
-  updated_by: optional(Schema.String),
-  edges: optional(Edges),
-  goals: optional(Schema.Array(Goal)),
-  /** The detail read only: the thing's own comments. */
-  comments: optional(Schema.Array(Comment)),
-  /** The detail read only. */
-  inherited_context: optional(Schema.Array(InheritedContext)),
-  /** The detail read only. */
-  siblings: optional(Schema.Array(Sibling)),
-};
 
 /**
  * A thing as the API returns it. The forest's things carry edges; search rows
  * don't; the detail read adds comments, inherited context and siblings.
  */
-export const Thing = Schema.Struct(thingFields);
+export const Thing = Schema.Struct({ ...thingFields, ...detailFields });
 export type Thing = typeof Thing.Type;
 
 /** A forest node: a thing and its child_of children, in display order. */
@@ -196,6 +113,7 @@ export type StatusConflictDetail = typeof StatusConflictDetail.Type;
 /** The status write's result: the thing after the write, and the write's effects. */
 export const StatusWriteResponse = Schema.Struct({
   ...thingFields,
+  ...detailFields,
   effects: optional(Schema.Array(EffectEntry)),
 });
 export type StatusWriteResponse = typeof StatusWriteResponse.Type;

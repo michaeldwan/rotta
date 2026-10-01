@@ -98,11 +98,14 @@ export const composeDetail = (thing: ThingRecord) =>
     });
     const inherited = [
       ...ancestors.map((a) => ({ id: a.id, title: a.title, body: a.body })),
+      // Comment ids count separately from thing ids, so a comment entry names
+      // its comment and its ancestor under their own keys, never under id.
       ...ancestorComments.map((row) => ({
-        id: row.id,
+        comment_id: row.id,
+        thing_id: row.thing_id,
         title: row.title,
         body: row.body,
-        kind: "comment",
+        kind: "comment" as const,
         created_at: formatMs(row.created_at),
         ...(row.created_by === "" ? {} : { created_by: row.created_by }),
       })),

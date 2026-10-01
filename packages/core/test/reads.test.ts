@@ -137,7 +137,7 @@ describe("show", () => {
       );
       // Nearest ancestor first: bodies, then the comments homed on them.
       assert.deepStrictEqual(
-        shown.inherited_context.map((e: Json) => [e.id, e.kind ?? "body", e.body]),
+        shown.inherited_context.map((e: Json) => [e.id ?? e.comment_id, e.kind ?? "body", e.body]),
         [
           [middle.id, "body", "Middle context"],
           [nested.id, "body", "Nested context"],
@@ -146,12 +146,12 @@ describe("show", () => {
           [rootComment.id, "comment", "Root decision"],
         ],
       );
-      // Comment ids count separately from thing ids; kind tells the entries apart.
       const inheritedComment = shown.inherited_context.find(
-        (e: Json) => e.kind === "comment" && e.id === rootComment.id,
+        (e: Json) => e.comment_id === rootComment.id,
       );
       assert.deepStrictEqual(inheritedComment, {
-        id: rootComment.id,
+        comment_id: rootComment.id,
+        thing_id: root.id,
         title: "decided",
         body: "Root decision",
         kind: "comment",
@@ -165,6 +165,36 @@ describe("show", () => {
       const top = yield* show(root.id);
       assert.notProperty(top, "inherited_context");
       assert.notProperty(top, "siblings");
+    }));
+
+  test("an inherited comment sharing its ancestor's id number names each under its own key", () =>
+    Effect.gen(function* () {
+      // Comment ids count separately from thing ids: in a fresh store the first
+      // thing and the first comment are both 1.
+      const root = yield* create("root", { body: "Root context" });
+      const leaf = yield* create("leaf");
+      yield* parent(leaf.id, root.id);
+      const comment = yield* run("comment", { id: root.id, body: "Root decision" });
+      assert.strictEqual(comment.id, root.id);
+
+      const inherited = (yield* show(leaf.id)).inherited_context as Array<Json>;
+      assert.deepStrictEqual(inherited, [
+        { id: root.id, title: "root", body: "Root context" },
+        {
+          comment_id: comment.id,
+          thing_id: root.id,
+          title: "",
+          body: "Root decision",
+          kind: "comment",
+          created_at: comment.created_at,
+          created_by: "claude-code/test",
+        },
+      ]);
+      // id means a thing: only the body entry has one.
+      assert.deepStrictEqual(
+        inherited.filter((e) => "id" in e).map((e) => e.id),
+        [root.id],
+      );
     }));
 
   test("only child_of inherits, and a shared ancestor appears once", () =>

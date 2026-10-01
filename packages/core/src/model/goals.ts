@@ -4,6 +4,7 @@ import { contentDigest } from "../contentDigest.ts";
 import { ValidationError } from "../errors.ts";
 import type { ThingId } from "../ThingId.ts";
 import type { GoalDeclaration, GoalMerge, Verdict } from "../tools/inputs.ts";
+import type { GoalState } from "../tools/outputs.ts";
 import { registerGoalTypeCheck } from "./transaction.ts";
 
 // Goal writes: declaring a new thing's goals, and merging an update's goal
@@ -391,7 +392,7 @@ const stampGoal = (
 export interface UnachievedGoal {
   readonly id: number;
   readonly outcome: string;
-  readonly state: string;
+  readonly state: GoalState;
 }
 
 /**

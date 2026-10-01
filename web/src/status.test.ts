@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isTerminal, classifyError, reactionOf, asConflict } from "./status";
+import { isTerminal, classifyError, reactionOf, asConflict, type Effect } from "./status";
 import { ApiRequestError } from "./api";
 import { tid } from "./fixtureIds";
 
@@ -79,9 +79,9 @@ describe("reactionOf", () => {
   });
 
   it("success carries the cascade effects through for display", () => {
-    const effects = [
+    const effects: Effect[] = [
       {
-        record: { id: tid("2"), title: "child", status: "canceled" },
+        record: { id: tid("2"), title: "child", status: "canceled", type: "task" },
         relation: "cascaded_descendant",
       },
     ];

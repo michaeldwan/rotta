@@ -48,6 +48,20 @@ export function backupWarning(
   };
 }
 
+// BackupPill is backupWarning as a pill, or nothing when there is no warning:
+// in the header for the open project, and beside each project on the list at /.
+export function BackupPill(props: { backup: BackupStatus | undefined }) {
+  return (
+    <Show when={backupWarning(props.backup)}>
+      {(warning) => (
+        <span class={`${styles.pill} ${styles.pillBackup}`} role="status" title={warning().title}>
+          {warning().label}
+        </span>
+      )}
+    </Show>
+  );
+}
+
 // Header is the shell's top bar: the wordmark, which leads back to the project
 // list, the project, the search-and-jump button, the capture button and the live
 // counters. It holds no state of its own — the shell owns the forest, the route
@@ -78,13 +92,7 @@ export function Header(props: {
           </span>
         )}
       </Show>
-      <Show when={backupWarning(props.backup)}>
-        {(warning) => (
-          <span class={`${styles.pill} ${styles.pillBackup}`} role="status" title={warning().title}>
-            {warning().label}
-          </span>
-        )}
-      </Show>
+      <BackupPill backup={props.backup} />
       {/* The one way to find a single thing: this button and ⌘K open the same
           palette, and there is no inline find field. */}
       <button type="button" class={styles.search} onClick={() => props.onOpenPalette()}>

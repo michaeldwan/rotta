@@ -24,7 +24,8 @@ import {
   registerPrompts,
   registerToolkit,
   TextResult,
-  ToolFailure,
+  toolFailure,
+  type ToolFailure,
 } from "./mcp.ts";
 import { Store } from "./Store.ts";
 
@@ -34,7 +35,7 @@ const toolOf = (name: ToolName) => {
     description: definition.description,
     parameters: definition.input as Schema.Codec<unknown>,
     success: (definition.output ?? Schema.String) as Schema.Codec<unknown>,
-    failure: ToolFailure,
+    failure: toolFailure("partialResult" in definition ? definition.partialResult : undefined),
     dependencies: [McpSchema.McpRequestContext],
   })
     .annotate(Tool.Title, definition.title)

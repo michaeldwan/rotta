@@ -14,8 +14,9 @@ import { SqlClient } from "effect/sql/SqlClient";
 // split across three views; keep every chain at 5 terms or fewer. The workerd
 // test in tests/workerd creates these views and queries them on DO SQLite.
 //
-// A migration that rebuilds a table must first drop the views that read it
-// (`dropViews`), since SQLite re-checks every view when a table is renamed.
+// `migrate` drops them before running any pending migration, so a migration
+// never reads or recreates a view: SQLite re-checks every view when a table is
+// renamed, and a migration rebuilding a table a view reads would fail.
 
 export interface ViewDefinition {
   readonly name: string;

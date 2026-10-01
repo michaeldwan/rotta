@@ -34,7 +34,9 @@ beforeEach(async () => {
   await mkdir(join(dir, "projects"));
   await writeFile(join(dir, "config.json"), JSON.stringify({ owner: "md" }));
   database = join(dir, "projects", "things.db");
-  await Effect.runPromise(Layer.build(layerProjectDatabase(database)).pipe(Effect.scoped));
+  await Effect.runPromise(
+    Layer.build(layerProjectDatabase(database, join(dir, "backups", "things"))).pipe(Effect.scoped),
+  );
   // What a newer build leaves: a migration this build doesn't have, and a view
   // definition it doesn't know.
   const db = new DatabaseSync(database);
@@ -81,7 +83,8 @@ describe("a project database a newer build migrated", () => {
 
     const api = await handler(new Request("http://127.0.0.1/md/things/api/forest"));
     assert.strictEqual(api.status, 500);
-    assert.include(((await api.json()) as Json).error, "migration 2");
+    // The plain message, the same one MCP gives, not a stringified Cause.
+    assert.deepStrictEqual(await api.json(), { error: body.error, code: "internal" });
 
     assert.deepStrictEqual(schema(), before);
   });

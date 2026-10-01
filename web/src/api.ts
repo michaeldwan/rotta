@@ -60,8 +60,13 @@ export function fetchProjects(): Promise<ProjectsResponse> {
   return getJSON<ProjectsResponse>("/_/projects");
 }
 
+// BACKUP_POLL_MS is how often a page rereads /_/status for its backup warnings:
+// the server checks its backups every ten minutes, so a warning lags a check by
+// at most this.
+export const BACKUP_POLL_MS = 60_000;
+
 // fetchServerStatus reads /_/status: the server's version and each project's
-// periodic backups, for the header's backup warning.
+// periodic backups, for the backup warnings in the header and the project list.
 export function fetchServerStatus(): Promise<ServerStatus> {
   return getJSON<ServerStatus>("/_/status");
 }

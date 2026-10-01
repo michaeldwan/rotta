@@ -14,7 +14,7 @@ without `--dir`. Every command below takes `--dir`. The directory holds:
 BACKUPS.
 
 A backup is a self-contained snapshot of one project's database, named
-`things-<UTC time>-<reason>.db`, with reason `manual` or `periodic`.
+`things-<UTC time>-<reason>.db`, with reason `manual`, `periodic`, or `premigrate`.
 
 - `things backup create [project]` snapshots the project, or every project, into
   `backups/<project>/`, then applies retention. It prints one JSON line per backup with
@@ -29,7 +29,10 @@ each project whose newest periodic backup is older than 2h, then applies retenti
 at start stops the server; a failure while it runs is logged, retried at the next check, and
 shown on the dashboard.
 
-Retention covers manual and periodic backups: keep every backup from the last 24h, then the
+Opening a project database that existed and has migrations to run first backs it up with
+reason `premigrate`. If that backup fails, the database is not migrated or served.
+
+Retention covers every backup: keep every backup from the last 24h, then the
 newest per UTC day until 3 days old; delete the rest.
 
 RECOVERY.
@@ -40,5 +43,8 @@ process supervisor that would restart it: it holds every project's database open
 `projects/<project>.db`, then start the server. Sidecars belong to their original DB;
 retaining them can corrupt the replacement when reopened.
 
-A project database migrated by a newer build of `things` is refused and left unchanged; serve
-it with that build or a newer one.
+A project database recording a migration this build of `things` doesn't have (a newer build's,
+or another branch's) is refused and left unchanged; serve it with a build that has that
+migration.
+A database missing a migration this build has, below one it records, ran its migrations out of
+order and is refused and left unchanged too; restore a backup taken before the later migration.

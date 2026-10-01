@@ -26,6 +26,22 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+// Every server startServer has started and not yet stopped. A beforeAll that
+// times out leaves its startServer running, and the server it starts would
+// then belong to no test; setup.ts stops them all when a test file ends, and
+// refuses to start one after that.
+const running = new Set<() => Promise<void>>();
+let accepting = true;
+
+export function acceptServers(): void {
+  accepting = true;
+}
+
+export async function stopServers(): Promise<void> {
+  accepting = false;
+  await Promise.all([...running].map((stop) => stop()));
+}
+
 export interface TestServer {
   url: string;
   owner: string;
@@ -38,6 +54,8 @@ export interface ServerOptions {
   owner?: string;
   project?: string;
   otherProjects?: string[];
+  /** More of `config.json`, such as models and hooks, beside the owner. */
+  config?: Record<string, unknown>;
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<TestServer> {
@@ -50,7 +68,7 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
   try {
     // A project exists when its database does: an empty file, which the
     // server migrates when it opens it.
-    await writeFile(join(store, "config.json"), JSON.stringify({ owner }));
+    await writeFile(join(store, "config.json"), JSON.stringify({ ...options.config, owner }));
     await mkdir(join(store, "projects"));
     for (const name of projects) await writeFile(join(store, "projects", `${name}.db`), "");
     const env = Object.fromEntries(
@@ -79,7 +97,7 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
       });
     });
     let stopping: Promise<void> | undefined;
-    cleanup = () =>
+    const stop = () =>
       (stopping ??= (async () => {
         if (!ended) child.kill("SIGTERM");
         const timer = setTimeout(() => {
@@ -90,8 +108,12 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
         } finally {
           clearTimeout(timer);
           await rm(store, { recursive: true, force: true });
+          running.delete(stop);
         }
       })());
+    cleanup = stop;
+    running.add(stop);
+    if (!accepting) throw new Error("the test file ended before its server started");
 
     const url = `http://127.0.0.1:${port}/${owner}/${project}/mcp`;
     const deadline = Date.now() + 20_000;

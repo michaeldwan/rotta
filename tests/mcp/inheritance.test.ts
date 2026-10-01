@@ -43,7 +43,12 @@ describe("show inherited context", () => {
     expect(direct.inherited_context).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: root.id, body: root.body }),
-        expect.objectContaining({ id: rootComment.id, body: "Root decision", kind: "comment" }),
+        expect.objectContaining({
+          comment_id: rootComment.id,
+          thing_id: root.id,
+          body: "Root decision",
+          kind: "comment",
+        }),
       ]),
     );
     expectIDs(direct.siblings!, [sibling.id]);
@@ -54,14 +59,28 @@ describe("show inherited context", () => {
         expect.objectContaining({ id: root.id, body: root.body }),
         expect.objectContaining({ id: nested.id, body: nested.body }),
         expect.objectContaining({ id: middle.id, body: "Task context also inherits" }),
-        expect.objectContaining({ id: rootComment.id, body: "Root decision", kind: "comment" }),
-        expect.objectContaining({ id: nestedComment.id, body: "Nested decision", kind: "comment" }),
+        expect.objectContaining({
+          comment_id: rootComment.id,
+          thing_id: root.id,
+          body: "Root decision",
+          kind: "comment",
+        }),
+        expect.objectContaining({
+          comment_id: nestedComment.id,
+          thing_id: nested.id,
+          body: "Nested decision",
+          kind: "comment",
+        }),
       ]),
     );
     expect(shown.comments).toEqual([
       expect.objectContaining({ id: ownComment.id, body: "Leaf observation" }),
     ]);
-    expect(shown.inherited_context!.some((entry) => entry.id === ownComment.id)).toBe(false);
+    expect(
+      shown.inherited_context!.some(
+        (entry) => "comment_id" in entry && entry.comment_id === ownComment.id,
+      ),
+    ).toBe(false);
     const top = await show(client, root.id);
     expect(top.inherited_context ?? []).toEqual([]);
     expect(top.siblings ?? []).toEqual([]);
@@ -81,12 +100,12 @@ describe("show inherited context", () => {
       body: "Shared ancestor decision",
     });
     const inherited = (await show(client, shared.id)).inherited_context!;
-    expect(inherited.filter((entry) => entry.id === root.id)).toEqual([
+    expect(inherited.filter((entry) => "id" in entry && entry.id === root.id)).toEqual([
       expect.objectContaining({ body: root.body }),
     ]);
-    expect(inherited.filter((entry) => entry.id === rootComment.id)).toEqual([
-      expect.objectContaining({ body: "Shared ancestor decision" }),
-    ]);
+    expect(
+      inherited.filter((entry) => "comment_id" in entry && entry.comment_id === rootComment.id),
+    ).toEqual([expect.objectContaining({ body: "Shared ancestor decision" })]);
     const tangential = await note(client, "non-inheriting edge");
     for (const type of ["relates_to", "blocks", "duplicate_of", "supersedes"]) {
       await link(client, tangential.id, root.id, type);

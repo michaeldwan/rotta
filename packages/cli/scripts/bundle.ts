@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Builds the CLI into a directory that runs with no repo checkout:
 //
-//   node packages/cli/scripts/bundle.ts <out dir>
+//   node packages/cli/scripts/bundle.ts [--web-dist <dir>] <out dir>
 //
 //   <out dir>/main.js        the CLI and its dependencies, one ES module
 //   <out dir>/package.json   the CLI's name and version
 //   <out dir>/prime/         the MCP prime text: prime/*.md, less the Go CLI's cli/
-//   <out dir>/web/dist/      the dashboard's build (mise run web-build)
+//   <out dir>/web/dist/      the dashboard's build (mise run web-build), or a
+//                            copy of the --web-dist directory
 //
 // Run it as `node <out dir>/main.js`. The code finds the files beside it
 // (src/resources.ts). The directory must not exist yet.
@@ -14,10 +15,21 @@ import { build } from "esbuild";
 import { cpSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
-const [out] = process.argv.slice(2);
-if (out === undefined) {
-  process.stderr.write("usage: node packages/cli/scripts/bundle.ts <out dir>\n");
+const usage = "usage: node packages/cli/scripts/bundle.ts [--web-dist <dir>] <out dir>\n";
+const parse = () => {
+  try {
+    return parseArgs({ options: { "web-dist": { type: "string" } }, allowPositionals: true });
+  } catch {
+    process.stderr.write(usage);
+    process.exit(2);
+  }
+};
+const { values, positionals } = parse();
+const [out, ...extra] = positionals;
+if (out === undefined || extra.length > 0) {
+  process.stderr.write(usage);
   process.exit(2);
 }
 const dir = resolve(out);
@@ -28,7 +40,8 @@ if (existsSync(dir)) {
 
 const cli = fileURLToPath(new URL("../", import.meta.url));
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
-const webDist = join(repo, "web", "dist");
+// A stand-in build lets a test bundle without running web-build.
+const webDist = resolve(values["web-dist"] ?? join(repo, "web", "dist"));
 if (!existsSync(join(webDist, "index.html"))) {
   process.stderr.write(`bundle: ${webDist} has no index.html; run mise run web-build\n`);
   process.exit(1);

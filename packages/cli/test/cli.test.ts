@@ -1,49 +1,15 @@
 // The CLI's commands, run as a process the way a person runs them.
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterEach, assert, describe, it } from "vitest";
+import { assert, describe, it } from "vitest";
+import { runCli as run, tempDir as makeTempDir } from "./processes.ts";
 
-const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const { version } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ) as { version: string };
 
-const cleanups: Array<() => Promise<void>> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
-
-const tempDir = async () => {
-  // The real path: a process's cwd has symlinks (macOS's /var) resolved.
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "things-cli-")));
-  cleanups.push(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-};
-
-const run = (
-  args: ReadonlyArray<string>,
-  options: { readonly cwd?: string; readonly env?: Record<string, string> } = {},
-) => {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("THINGS_")),
-  );
-  const child = spawn(process.execPath, [main, ...args], {
-    cwd: options.cwd,
-    env: { ...env, ...options.env },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-  child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) =>
-    child.once("close", (code) => resolve({ code, stdout, stderr })),
-  );
-};
+const tempDir = () => makeTempDir("things-cli-");
 
 const lines = (stdout: string) =>
   stdout
