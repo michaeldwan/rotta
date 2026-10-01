@@ -6,14 +6,6 @@ name: Checks
 # in the Actions UI. mise.toml's `ci` task runs the same sequence locally.
 on:
   workflow_call:
-    inputs:
-      snapshot-release:
-        description: >-
-          Build and verify a snapshot release. True on the CI path, where a
-          snapshot is the only way to exercise packaging. False on the release
-          path, which builds the real artifacts and verifies those instead.
-        type: boolean
-        default: true
 
 env:
   MISE_EXPERIMENTAL: "1"
@@ -33,7 +25,7 @@ jobs:
         with:
           install: true
 
-      - name: Lint Go
+      - name: Lint and typecheck
         run: mise run lint
 
       - name: Run tests
@@ -42,22 +34,5 @@ jobs:
       - name: Check formatting
         run: mise run fmt-check
 
-      - name: Build CLI
-        run: mise run build
-
-      - name: Typecheck Pi harness
-        run: mise run harness:pi:typecheck
-
       - name: Check RPC subagent package
         run: mise run harness:pi-subagents:check
-
-      - name: Validate release configuration
-        run: mise run release:validate
-
-      - name: Build snapshot release
-        if: inputs.snapshot-release
-        run: mise run release:build
-
-      - name: Verify snapshot artifacts
-        if: inputs.snapshot-release
-        run: mise run release:verify

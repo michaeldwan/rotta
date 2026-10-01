@@ -1,16 +1,20 @@
 import type {
-  Forest,
-  Thing,
-  SearchResponse,
-  VersionResponse,
   ApiError,
+  Forest,
   Meta,
+  ProjectsResponse,
+  SearchResponse,
+  ServerStatus,
   StatusWriteRequest,
   StatusWriteResponse,
-} from "./types.gen";
+  Thing,
+  VersionResponse,
+} from "./types";
+import { apiBase, type ProjectRef } from "./route";
 
-// Thin fetch wrappers over the JSON API. Errors surface the {error,code,detail}
-// envelope the Go handlers emit (web/handlers.go writeError).
+// Thin fetch wrappers over the JSON API: a project's at /<owner>/<project>/api,
+// and the project list at /_/projects. Errors surface the {error, code, detail}
+// envelope every route answers with (packages/server/src/dashboard.ts).
 
 // ApiRequestError carries the structured envelope so callers can branch on the
 // machine code (e.g. "conflict") and read detail (the live status on a 409)
@@ -51,58 +55,58 @@ async function getJSON<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-// fetchForest loads the forest, optionally narrowed to one project scope. An
-// empty scope loads every project (so does "all" — the server owns that alias,
-// but the UI's selector only ever emits "" for the all-projects option).
-export function fetchForest(scope?: string): Promise<Forest> {
-  const path = scope ? `/api/forest?scope=${encodeURIComponent(scope)}` : "/api/forest";
-  return getJSON<Forest>(path);
+// fetchProjects lists every project the server serves, for the page at /.
+export function fetchProjects(): Promise<ProjectsResponse> {
+  return getJSON<ProjectsResponse>("/_/projects");
 }
 
-export function fetchThing(id: string): Promise<Thing> {
-  return getJSON<Thing>(`/api/things/${encodeURIComponent(id)}`);
+// fetchServerStatus reads /_/status: the server's version and each project's
+// periodic backups, for the header's backup warning.
+export function fetchServerStatus(): Promise<ServerStatus> {
+  return getJSON<ServerStatus>("/_/status");
 }
 
-// fetchSearch loads recent activity for a blank query or title-word and ID-prefix
-// matches for a typed query, optionally narrowed to one forest scope. The rows
-// are bare things (no detail hydration); has_more reports whether the 50-row
-// response omitted another result.
-export function fetchSearch(q: string, scope?: string): Promise<SearchResponse> {
+// fetchForest loads the project's forest: every root and its child_of subtree.
+export function fetchForest(project: ProjectRef): Promise<Forest> {
+  return getJSON<Forest>(`${apiBase(project)}/forest`);
+}
+
+// fetchThing loads one thing with its detail. id is its integer id or, for an
+// imported thing, its old 16-character id or a unique prefix of it, which the
+// server resolves.
+export function fetchThing(project: ProjectRef, id: number | string): Promise<Thing> {
+  return getJSON<Thing>(`${apiBase(project)}/things/${encodeURIComponent(id)}`);
+}
+
+// fetchSearch loads recent activity for a blank query, or the things a typed
+// query names or whose titles match it. The rows are bare things (no detail);
+// has_more reports whether the 50-row response left another result out.
+export function fetchSearch(project: ProjectRef, q: string): Promise<SearchResponse> {
   const params = new URLSearchParams({ q });
-  if (scope) params.set("scope", scope);
-  return getJSON<SearchResponse>(`/api/search?${params.toString()}`);
+  return getJSON<SearchResponse>(`${apiBase(project)}/search?${params.toString()}`);
 }
 
-// ThingScope is the GET /api/things/{id}/scope payload: the scope the canonical
-// /thing/<id> entry should redirect into (server-resolved, preferring the cwd
-// scope for a multi-scope thing). scope is "" for a scopeless thing — the caller
-// then falls back to the all-scopes view.
-export interface ThingScope {
-  scope: string;
+export function fetchVersion(project: ProjectRef): Promise<number> {
+  return getJSON<VersionResponse>(`${apiBase(project)}/version`).then((v) => v.data_version);
 }
 
-export function fetchThingScope(id: string): Promise<ThingScope> {
-  return getJSON<ThingScope>(`/api/things/${encodeURIComponent(id)}/scope`);
-}
+// metaPromises memoizes one /api/meta fetch per project so every control shares a
+// single request rather than re-fetching on each selection move. Everything in it
+// is fixed for the server's lifetime.
+const metaPromises = new Map<string, Promise<Meta>>();
 
-export function fetchVersion(): Promise<number> {
-  return getJSON<VersionResponse>("/api/version").then((v) => v.data_version);
-}
-
-// metaPromise memoizes the one /api/meta fetch so every control shares a single
-// request rather than re-fetching on each selection move. statuses/terminal are
-// static for the server's lifetime; scopes can drift (a project created after
-// load won't appear in the selector until a page reload) — acceptable for a
-// dashboard, called out here so the staleness isn't a surprise.
-let metaPromise: Promise<Meta> | undefined;
-
-export function fetchMeta(): Promise<Meta> {
-  metaPromise ??= getJSON<Meta>("/api/meta").catch((err) => {
-    // Don't cache a failure — let the next caller retry.
-    metaPromise = undefined;
-    throw err;
-  });
-  return metaPromise;
+export function fetchMeta(project: ProjectRef): Promise<Meta> {
+  const base = apiBase(project);
+  let promise = metaPromises.get(base);
+  if (!promise) {
+    promise = getJSON<Meta>(`${base}/meta`).catch((err) => {
+      // Don't cache a failure — let the next caller retry.
+      metaPromises.delete(base);
+      throw err;
+    });
+    metaPromises.set(base, promise);
+  }
+  return promise;
 }
 
 // writeStatus POSTs a compare-and-swap status change. req.from is the observed
@@ -111,8 +115,12 @@ export function fetchMeta(): Promise<Meta> {
 // the server's post-write thing plus any cascade effects (e.g. a cancel
 // closing open child_of descendants) — used to reconcile the optimistic update
 // and to show what else closed.
-export async function writeStatus(id: string, req: StatusWriteRequest): Promise<StatusWriteResponse> {
-  const res = await fetch(`/api/things/${encodeURIComponent(id)}/status`, {
+export async function writeStatus(
+  project: ProjectRef,
+  id: number,
+  req: StatusWriteRequest,
+): Promise<StatusWriteResponse> {
+  const res = await fetch(`${apiBase(project)}/things/${id}/status`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(req),

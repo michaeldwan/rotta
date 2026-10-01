@@ -1,14 +1,23 @@
-import { createSignal, createMemo, createResource, createEffect, onMount, For, Show } from "solid-js";
+import {
+  createSignal,
+  createMemo,
+  createResource,
+  createEffect,
+  onMount,
+  For,
+  Show,
+} from "solid-js";
 import { fetchSearch } from "../api";
-import type { Thing } from "../types.gen";
+import type { ProjectRef } from "../route";
+import type { Thing } from "../types";
 import { effective } from "../forest";
 import { Overlay } from "./Overlay";
 import styles from "./CommandPalette.module.css";
 
-// CommandPalette is the Cmd-K overlay: type title words, an id, or an id prefix
-// to run /api/search in the current scope, then jump to a hit.
-// It hands the chosen id back to App, which routes through the canonical
-// /thing/<id> entry so the scope resolves wherever the thing lives.
+// CommandPalette is the Cmd-K overlay: type title words or an id (42, #42, or an
+// imported thing's old id or a unique prefix of it) to run the project's
+// api/search, then jump to a hit.
+// It hands the chosen id back to App, which routes to it.
 // LISTBOX_ID / optionId tie the combobox input to its listbox and active option
 // for assistive tech (aria-controls / aria-activedescendant). The option ids must
 // match the per-<li> ids rendered below.
@@ -17,24 +26,31 @@ const optionId = (i: number) => `cmdk-opt-${i}`;
 
 interface SearchKey {
   q: string;
-  scope: string;
 }
 
 interface SearchResult {
   key: SearchKey;
-  things: Thing[];
+  things: readonly Thing[];
 }
 
 function sameSearchKey(a: SearchKey | null, b: SearchKey | undefined): boolean {
-  return a != null && b != null && a.q === b.q && a.scope === b.scope;
+  return a != null && b != null && a.q === b.q;
 }
 
-export function commandPaletteItems(key: SearchKey | null, result: SearchResult | undefined, errored: boolean): Thing[] {
+export function commandPaletteItems(
+  key: SearchKey | null,
+  result: SearchResult | undefined,
+  errored: boolean,
+): readonly Thing[] {
   if (errored || !sameSearchKey(key, result?.key)) return [];
   return result?.things ?? [];
 }
 
-export function CommandPalette(props: { scope: string; onClose: () => void; onJump: (id: string) => void }) {
+export function CommandPalette(props: {
+  project: ProjectRef;
+  onClose: () => void;
+  onJump: (id: number) => void;
+}) {
   const [query, setQuery] = createSignal("");
   const [selected, setSelected] = createSignal(0);
   let inputEl: HTMLInputElement | undefined;
@@ -43,17 +59,21 @@ export function CommandPalette(props: { scope: string; onClose: () => void; onJu
   onMount(() => inputEl?.focus());
   const trimmedQuery = createMemo(() => query().trim());
 
-  // Search the current list scope. Gated on a non-empty query so a blank palette
-  // doesn't fetch.
-  const searchKey = createMemo<SearchKey | null>(() => (trimmedQuery() ? { q: trimmedQuery(), scope: props.scope } : null));
-  const [hits] = createResource(
-    searchKey,
-    async (key): Promise<SearchResult> => ({ key, things: (await fetchSearch(key.q, key.scope)).items }),
+  // Search the project. Gated on a non-empty query so a blank palette doesn't
+  // fetch.
+  const searchKey = createMemo<SearchKey | null>(() =>
+    trimmedQuery() ? { q: trimmedQuery() } : null,
   );
+  const [hits] = createResource(searchKey, async (key): Promise<SearchResult> => ({
+    key,
+    things: (await fetchSearch(props.project, key.q)).items,
+  }));
 
   // A rejected search re-throws when read; fall back to no results rather than
   // crashing the overlay (there's no ErrorBoundary above it).
-  const items = createMemo<Thing[]>(() => commandPaletteItems(searchKey(), hits.error ? undefined : hits(), Boolean(hits.error)));
+  const items = createMemo<readonly Thing[]>(() =>
+    commandPaletteItems(searchKey(), hits.error ? undefined : hits(), Boolean(hits.error)),
+  );
 
   // Keep the highlight in range as the result set changes (a new query usually
   // shrinks or grows the list); snap back to the top.
@@ -137,14 +157,16 @@ export function CommandPalette(props: { scope: string; onClose: () => void; onJu
               >
                 <span class={styles.title}>{item.title}</span>
                 <span class={styles.meta}>{effective(item)}</span>
-                <span class={styles.rowId}>{item.id}</span>
+                <span class={styles.rowId}>#{item.id}</span>
               </li>
             )}
           </For>
           <Show when={trimmedQuery() && items().length === 0 && !hits.loading}>
             {/* role=presentation: this is a status line, not a selectable option,
                 so it must not count as a listbox child for assistive tech. */}
-            <li role="presentation" class={styles.empty}>no matches</li>
+            <li role="presentation" class={styles.empty}>
+              no matches
+            </li>
           </Show>
         </ul>
       </div>

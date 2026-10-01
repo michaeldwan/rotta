@@ -95,8 +95,8 @@ export function titleLines(extras: NodeExtras = {}): number {
 // (`blocks`: from must land before to). Ids naming nodes outside the set handed
 // to layoutLane are ignored.
 export interface LayoutEdge {
-  from: string;
-  to: string;
+  from: number;
+  to: number;
 }
 
 // Point is a coordinate in the lane's own space, origin at its top-left.
@@ -109,7 +109,7 @@ export interface Point {
 // centre — dagre works in centres and this converts once, here, so nothing
 // downstream has to remember which convention it is holding.
 export interface PlacedNode {
-  id: string;
+  id: number;
   x: number;
   y: number;
   width: number;
@@ -121,8 +121,8 @@ export interface PlacedNode {
 // two edges never share a stroke, which is the property the hand-drawn connectors
 // could not hold.
 export interface PlacedEdge {
-  from: string;
-  to: string;
+  from: number;
+  to: number;
   points: Point[];
 }
 
@@ -154,7 +154,7 @@ export function gridColumns(count: number): number {
 // is what the members nothing has sequenced get: they carry no order, so dagre
 // would rank them all 0 and stack them into a single column — the shape that turned
 // a plan with ten undecomposed children into a 700px vertical strip.
-function layoutGrid(ids: string[], columns: number, originY: number): PlacedNode[] {
+function layoutGrid(ids: readonly number[], columns: number, originY: number): PlacedNode[] {
   return ids.map((id, i) => ({
     id,
     x: (i % columns) * (NODE_WIDTH + NODE_SEP),
@@ -176,11 +176,13 @@ function layoutGrid(ids: string[], columns: number, originY: number): PlacedNode
 // edges among eighteen children turned wrapping off for the other fifteen and piled
 // them into one column taller than the pane. The two shapes can coexist, because
 // they describe different members.
-export function layoutLane(ids: string[], edges: LayoutEdge[]): Lane {
+// Thing ids are numbers; dagre names its nodes with strings, so the ids cross
+// into it as String(id) and nothing else here sees the difference.
+export function layoutLane(ids: readonly number[], edges: readonly LayoutEdge[]): Lane {
   const members = new Set(ids);
   const within = edges.filter((e) => e.from !== e.to && members.has(e.from) && members.has(e.to));
 
-  const sequenced = new Set<string>();
+  const sequenced = new Set<number>();
   for (const e of within) {
     sequenced.add(e.from);
     sequenced.add(e.to);
@@ -199,12 +201,12 @@ export function layoutLane(ids: string[], edges: LayoutEdge[]): Lane {
     const g = new dagre.graphlib.Graph<GraphLabel, NodeLabel, EdgeLabel>({ directed: true });
     g.setGraph({ rankdir: "LR", ranksep: RANK_SEP, nodesep: NODE_SEP, marginx: 0, marginy: 0 });
     g.setDefaultEdgeLabel(() => ({}));
-    for (const id of ranked) g.setNode(id, { width: NODE_WIDTH, height: NODE_HEIGHT });
-    for (const e of within) g.setEdge(e.from, e.to);
+    for (const id of ranked) g.setNode(String(id), { width: NODE_WIDTH, height: NODE_HEIGHT });
+    for (const e of within) g.setEdge(String(e.from), String(e.to));
     dagre.layout(g);
 
     for (const id of ranked) {
-      const n = g.node(id);
+      const n = g.node(String(id));
       // x/y are optional on dagre's node label because they are only set once it has
       // run; it has, so they are there. Defaulting keeps a node on the canvas rather
       // than at NaN if that ever stops being true.
@@ -212,12 +214,22 @@ export function layoutLane(ids: string[], edges: LayoutEdge[]): Lane {
       const cy = n.y ?? n.height / 2;
       // dagre positions by centre; every coordinate leaving this module is a
       // top-left corner.
-      nodes.push({ id, x: cx - n.width / 2, y: cy - n.height / 2, width: n.width, height: n.height });
+      nodes.push({
+        id,
+        x: cx - n.width / 2,
+        y: cy - n.height / 2,
+        width: n.width,
+        height: n.height,
+      });
     }
     for (const e of within) {
-      const routed = g.edge(e.from, e.to);
+      const routed = g.edge(String(e.from), String(e.to));
       if (!routed?.points?.length) continue;
-      placedEdges.push({ from: e.from, to: e.to, points: routed.points.map((p) => ({ x: p.x, y: p.y })) });
+      placedEdges.push({
+        from: e.from,
+        to: e.to,
+        points: routed.points.map((p) => ({ x: p.x, y: p.y })),
+      });
     }
 
     const graph = g.graph();

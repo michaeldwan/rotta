@@ -82,8 +82,7 @@ function shouldInject(ctx: ExtensionContext): boolean {
   const compaction = getLatestCompactionEntry(entries);
   const cutoff = compaction ? entries.indexOf(compaction) : -1;
   const primed = entries.some(
-    (entry, i) =>
-      i > cutoff && entry.type === "custom" && entry.customType === PRIMED_MARKER,
+    (entry, i) => i > cutoff && entry.type === "custom" && entry.customType === PRIMED_MARKER,
   );
   return !primed;
 }
@@ -104,9 +103,7 @@ async function primeContent(pi: ExtensionAPI): Promise<string | undefined> {
     return text || undefined;
   }
 
-  return result.stdout.trim() || result.stderr.trim()
-    ? AVAILABILITY_HINT
-    : undefined;
+  return result.stdout.trim() || result.stderr.trim() ? AVAILABILITY_HINT : undefined;
 }
 
 /**

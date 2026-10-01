@@ -1,20 +1,20 @@
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Header, devPill } from "./Header";
+import { Header, backupWarning, devPill } from "./Header";
 import type { WorkCounts } from "../forest";
+import type { BackupStatus } from "../types";
 
 afterEach(cleanup);
 
 function renderHeader(over: Partial<Parameters<typeof Header>[0]> = {}) {
   return render(() => (
     <Header
-      scope=""
-      scopes={[]}
+      project={{ owner: "md", project: "things" }}
       counts={{ claimed: 0, reviewable: 0 }}
       store={undefined}
+      backup={undefined}
       onOpenPalette={() => undefined}
-      onSelectScope={() => undefined}
       {...over}
     />
   ));
@@ -27,12 +27,11 @@ describe("Header", () => {
     const [counts, setCounts] = createSignal<WorkCounts>({ claimed: 1, reviewable: 0 });
     const result = render(() => (
       <Header
-        scope=""
-        scopes={[]}
+        project={{ owner: "md", project: "things" }}
         counts={counts()}
         store={undefined}
+        backup={undefined}
         onOpenPalette={() => undefined}
-        onSelectScope={() => undefined}
       />
     ));
 
@@ -51,22 +50,17 @@ describe("Header", () => {
 
   it("renders capture hatched and inert, since nothing backs it yet", () => {
     const result = renderHeader();
-    const capture = result.getByRole("button", { name: "Capture — not wired up yet" }) as HTMLButtonElement;
+    const capture = result.getByRole("button", {
+      name: "Capture — not wired up yet",
+    }) as HTMLButtonElement;
     expect(capture.disabled).toBe(true);
     expect(capture.className).toContain("not-wired");
   });
 
-  it("shows the project selector only when the server offers scopes", () => {
-    const withoutScopes = renderHeader();
-    expect(withoutScopes.queryByRole("combobox")).toBeNull();
-    cleanup();
-
-    const onSelectScope = vi.fn();
-    const result = renderHeader({ scopes: ["git:a", "git:b"], scope: "git:a", onSelectScope });
-    const select = result.getByRole("combobox") as HTMLSelectElement;
-    expect(select.value).toBe("git:a");
-    fireEvent.change(select, { target: { value: "git:b" } });
-    expect(onSelectScope).toHaveBeenCalledWith("git:b");
+  it("names the project, linking to its list, and leads back to every project", () => {
+    const result = renderHeader();
+    expect(result.getByText("md/things").getAttribute("href")).toBe("/md/things/");
+    expect(result.getByText("things").getAttribute("href")).toBe("/");
   });
 });
 
@@ -75,13 +69,13 @@ describe("devPill", () => {
   // here. The production case — no pill at all — is the absence of these strings
   // from the built bundle, which the build check covers, not a unit test.
   it("says real data, in the alarming treatment, for the live store", () => {
-    const pill = devPill({ path: "/x/things.db", live: true });
+    const pill = devPill({ path: "/x/store", live: true });
     expect(pill?.label).toContain("REAL DATA");
     expect(pill?.class).toBe("pillLive");
   });
 
   it("says dev data for the dev store", () => {
-    expect(devPill({ path: "/x/things.db", live: false })?.label).toContain("dev data");
+    expect(devPill({ path: "/x/store", live: false })?.label).toContain("dev data");
   });
 
   it("does not read as the dev store when the server didn't say", () => {
@@ -91,5 +85,75 @@ describe("devPill", () => {
     const pill = devPill(undefined);
     expect(pill?.class).toBe("pillUnknown");
     expect(pill?.label).not.toContain("dev data");
+  });
+});
+
+describe("backupWarning", () => {
+  const now = new Date("2026-09-30T12:00:00Z");
+  const ok: BackupStatus = {
+    project: "things",
+    checked_at: "2026-09-30T11:55:00.000Z",
+    newest_backup_at: "2026-09-30T11:00:00.000Z",
+    stale: false,
+  };
+
+  it("says nothing when the latest check passed and the newest backup is recent", () => {
+    expect(backupWarning(ok, now)).toBeNull();
+  });
+
+  it("says nothing when the server reports no backups for the project", () => {
+    expect(backupWarning(undefined, now)).toBeNull();
+  });
+
+  it("says failing, with the error and the newest backup in its title, when a check failed", () => {
+    const warning = backupWarning(
+      { ...ok, error: "periodic backup of things: permission denied" },
+      now,
+    );
+    expect(warning?.label).toBe("backup failing");
+    expect(warning?.title).toContain("permission denied");
+    expect(warning?.title).toContain("newest backup 1h ago");
+  });
+
+  it("says stale when the newest backup is too old though the last check passed", () => {
+    const warning = backupWarning(
+      { ...ok, newest_backup_at: "2026-09-30T07:00:00.000Z", stale: true },
+      now,
+    );
+    expect(warning?.label).toBe("backup stale");
+    expect(warning?.title).toBe("newest backup 5h ago");
+  });
+});
+
+describe("Header backup warning", () => {
+  it("appears while the project's backup is failing and goes once it recovers", () => {
+    const [backup, setBackup] = createSignal<BackupStatus | undefined>({
+      project: "things",
+      checked_at: "2026-09-30T11:55:00.000Z",
+      error: "periodic backup of things: permission denied",
+      newest_backup_at: "2026-09-30T07:00:00.000Z",
+      stale: true,
+    });
+    const result = render(() => (
+      <Header
+        project={{ owner: "md", project: "things" }}
+        counts={{ claimed: 0, reviewable: 0 }}
+        store={undefined}
+        backup={backup()}
+        onOpenPalette={() => undefined}
+      />
+    ));
+
+    const warning = result.getByText("backup failing");
+    expect(warning.getAttribute("title")).toContain("permission denied");
+
+    setBackup({
+      project: "things",
+      checked_at: "2026-09-30T12:05:00.000Z",
+      newest_backup_at: "2026-09-30T12:05:00.000Z",
+      stale: false,
+    });
+    expect(result.queryByText("backup failing")).toBeNull();
+    expect(result.queryByText("backup stale")).toBeNull();
   });
 });

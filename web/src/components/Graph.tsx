@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { select } from "d3-selection";
 import { zoom as d3zoom, zoomIdentity } from "d3-zoom";
-import type { Forest } from "../types.gen";
+import type { Forest } from "../types";
 import {
   buildGraph,
   type ChipShape,
@@ -39,8 +39,8 @@ interface GraphProps {
   // forest is the loaded forest — the graph's only data source. Its nodes arrive
   // with their full edges, so nothing here fetches.
   forest: Forest;
-  id: string;
-  onNavigate: (id: string) => void;
+  id: number;
+  onNavigate: (id: number) => void;
 }
 
 export function Graph(props: GraphProps) {
@@ -49,7 +49,9 @@ export function Graph(props: GraphProps) {
   // The expanded graph is a different model, not the same one drawn bigger, and it
   // is built only once the overlay is open — laying out every finished member costs
   // a dagre run nobody asked for while the overlay is shut.
-  const expandedModel = createMemo(() => (expanded() ? buildGraph(props.forest, props.id, "expanded") : null));
+  const expandedModel = createMemo(() =>
+    expanded() ? buildGraph(props.forest, props.id, "expanded") : null,
+  );
 
   // panelEl is the expanded panel, read to find which overlay this graph sits in
   // (see the Esc handler below).
@@ -81,14 +83,18 @@ export function Graph(props: GraphProps) {
   });
 
   return (
-    // Nothing renders when the loaded forest doesn't hold the focused thing. That is a
-    // transient — the forest is [] for the moment after a scope change, and the
-    // canonical /thing/<id> entry resolves a thing into the scope whose forest holds it
-    // — so a placeholder here would only ever flash.
+    // Nothing renders when the loaded forest doesn't hold the focused thing. The
+    // forest holds the whole project, so that is a transient — a thing created since
+    // the last load — and a placeholder here would only ever flash.
     <Show when={model()}>
       {(m) => (
         <>
-          <GraphBody model={m()} wide={false} onNavigate={props.onNavigate} onExpand={() => setExpanded(true)} />
+          <GraphBody
+            model={m()}
+            wide={false}
+            onNavigate={props.onNavigate}
+            onExpand={() => setExpanded(true)}
+          />
           <Show when={expandedModel()}>
             {(full) => (
               <Overlay onClose={() => setExpanded(false)}>
@@ -117,7 +123,7 @@ export function Graph(props: GraphProps) {
 function GraphBody(props: {
   model: GraphModel;
   wide: boolean;
-  onNavigate: (id: string) => void;
+  onNavigate: (id: number) => void;
   onExpand?: () => void;
   onClose?: () => void;
 }) {
@@ -136,7 +142,10 @@ function GraphBody(props: {
                   filed under it is the whole point of drawing it here. */}
               <button
                 type="button"
-                classList={{ [styles.parentChip]: true, [styles.dimmed]: parent().terminal != null }}
+                classList={{
+                  [styles.parentChip]: true,
+                  [styles.dimmed]: parent().terminal != null,
+                }}
                 onClick={() => props.onNavigate(parent().id)}
                 title={parent().title}
               >
@@ -151,7 +160,12 @@ function GraphBody(props: {
                 </span>
                 <Show when={parent().terminal}>
                   {(mark) => (
-                    <span class={styles.parentState} role="img" aria-label={mark().word} title={mark().word}>
+                    <span
+                      class={styles.parentState}
+                      role="img"
+                      aria-label={mark().word}
+                      title={mark().word}
+                    >
                       {mark().glyph}
                     </span>
                   )}
@@ -205,10 +219,12 @@ function GraphBody(props: {
 // Flank is an upstream or downstream column, outside the box. Position carries
 // direction — left is what this waits on, right is what it releases — so there are
 // no axis labels, just the faint chevron the caller draws on the boundary.
-function Flank(props: { nodes: GraphNode[]; onNavigate: (id: string) => void }) {
+function Flank(props: { nodes: GraphNode[]; onNavigate: (id: number) => void }) {
   return (
     <div class={styles.flank}>
-      <For each={props.nodes}>{(node) => <NodeBox node={node} onNavigate={props.onNavigate} />}</For>
+      <For each={props.nodes}>
+        {(node) => <NodeBox node={node} onNavigate={props.onNavigate} />}
+      </For>
     </div>
   );
 }
@@ -218,7 +234,7 @@ function Flank(props: { nodes: GraphNode[]; onNavigate: (id: string) => void }) 
 function Box(props: {
   model: GraphModel;
   wide: boolean;
-  onNavigate: (id: string) => void;
+  onNavigate: (id: number) => void;
   onExpand?: () => void;
 }) {
   const box = () => props.model.box;
@@ -228,7 +244,11 @@ function Box(props: {
       <Show when={box().label}>
         <Show when={box().link} fallback={<span class={styles.boxLabel}>{box().label}</span>}>
           {(link) => (
-            <button type="button" class={styles.boxLabelLink} onClick={() => props.onNavigate(link())}>
+            <button
+              type="button"
+              class={styles.boxLabelLink}
+              onClick={() => props.onNavigate(link())}
+            >
               {box().label}
             </button>
           )}
@@ -245,7 +265,9 @@ function Box(props: {
           onNavigate={props.onNavigate}
         />
       </Show>
-      <Show when={box().collapsed}>{(c) => <CollapsedRow counts={c()} onExpand={props.onExpand} />}</Show>
+      <Show when={box().collapsed}>
+        {(c) => <CollapsedRow counts={c()} onExpand={props.onExpand} />}
+      </Show>
     </div>
   );
 }
@@ -273,10 +295,7 @@ function CollapsedRow(props: { counts: CollapsedMembers; onExpand?: () => void }
     // The fallback is unreached today: a box only carries a collapsed count when it
     // was built at `pane`, and the only pane-scoped body is passed an onExpand. It
     // draws the same row without the affordance rather than dropping the count.
-    <Show
-      when={props.onExpand}
-      fallback={<div class={styles.collapsedRow}>{words()}</div>}
-    >
+    <Show when={props.onExpand} fallback={<div class={styles.collapsedRow}>{words()}</div>}>
       <button
         type="button"
         class={styles.collapsedRow}
@@ -312,9 +331,9 @@ const CHIP_BLEED = 9;
 // draw a 12.5px title at 30px and read as a mistake.
 function LaneCanvas(props: {
   lane: Lane;
-  nodeFor: (id: string) => GraphNode | undefined;
+  nodeFor: (id: number) => GraphNode | undefined;
   interactive: boolean;
-  onNavigate: (id: string) => void;
+  onNavigate: (id: number) => void;
 }) {
   let frameEl: HTMLDivElement | undefined;
   let svgEl: SVGSVGElement | undefined;
@@ -451,7 +470,7 @@ export function GraphNodeCard(props: { node: GraphNode }) {
 // derived it), and the node itself must never set overflow: hidden — that would
 // slice the corner chip, which overhangs on purpose so it reads as a break in the
 // border rather than a sticker.
-function NodeBox(props: { node: GraphNode; onNavigate: (id: string) => void }) {
+function NodeBox(props: { node: GraphNode; onNavigate: (id: number) => void }) {
   const node = () => props.node;
   return (
     <button
@@ -467,13 +486,17 @@ function NodeBox(props: { node: GraphNode; onNavigate: (id: string) => void }) {
       onClick={() => props.onNavigate(node().id)}
     >
       <Show when={node().chip}>{(chip) => <Chip chip={chip()} />}</Show>
-      <span classList={{ [styles.nodeTitle]: true, [styles.struck]: node().struck }}>{node().title}</span>
+      <span classList={{ [styles.nodeTitle]: true, [styles.struck]: node().struck }}>
+        {node().title}
+      </span>
       <Show when={node().strip}>
         {(strip) => (
           <span class={styles.strip}>
             <span class={styles.segments} aria-hidden="true">
               <For each={strip().filled}>
-                {(filled) => <span classList={{ [styles.segment]: true, [styles.segmentFilled]: filled }} />}
+                {(filled) => (
+                  <span classList={{ [styles.segment]: true, [styles.segmentFilled]: filled }} />
+                )}
               </For>
             </span>
             <span class={styles.stripCount}>
@@ -526,12 +549,7 @@ function Chip(props: { chip: NonNullable<GraphNode["chip"]> }) {
   // discards an `undefined`-keyed entry) to paper over an unnamed one.
   const classes = () => chipClasses(chip().shape);
   return (
-    <span
-      classList={classes()}
-      role="img"
-      aria-label={chip().word}
-      title={chip().word}
-    >
+    <span classList={classes()} role="img" aria-label={chip().word} title={chip().word}>
       <Show when={chip().pulse} fallback={chip().glyph}>
         <span class={`${styles.chipDot} live-dot`} />
       </Show>

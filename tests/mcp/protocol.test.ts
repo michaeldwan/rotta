@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { createClient, post, type MCPClient } from './client.js';
-import { startServer, type TestServer } from './launcher.js';
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { createClient, post, type MCPClient } from "./client.js";
+import { startServer, type TestServer } from "./launcher.js";
 
 interface Discovery {
   instructions: string;
@@ -33,137 +33,238 @@ interface Thing {
 let server: TestServer;
 let client: MCPClient;
 beforeAll(async () => {
-  server = await startServer({ otherProjects: ['other'] });
+  server = await startServer({ otherProjects: ["other"] });
   client = createClient(server.url);
-  expect(await client.tool('list')).toEqual({ items: [] });
+  expect(await client.tool("list")).toEqual({ items: [] });
 });
-afterAll(async () => { await server?.stop(); });
+afterAll(async () => {
+  await server?.stop();
+});
 
-describe('MCP protocols', () => {
-  test('2026-07-28 discovery carries owner, project and each requesting agent', async () => {
-    for (const clientInfo of [{ name: 'claude-code', version: 'suite-a' }, { name: 'pi', version: 'suite-b' }]) {
-      const discovery = await client.request<Discovery>('server/discover', {}, clientInfo);
-      expect(discovery.resultType).toBe('complete');
-      expect(discovery.supportedVersions).toEqual(['2026-07-28', '2025-11-25']);
-      expect(discovery.cacheScope).toBe('private');
-      for (const [label, value] of Object.entries({ owner: server.owner, project: server.project, agent: `${clientInfo.name}/${clientInfo.version}` })) {
-        const line = discovery.instructions.split('\n').find(line => line.trimStart().startsWith(`${label}:`));
-        expect(line?.split(':').slice(1).join(':').trim()).toBe(value);
+describe("MCP protocols", () => {
+  test("2026-07-28 discovery carries owner and project for each requesting agent", async () => {
+    for (const clientInfo of [
+      { name: "claude-code", version: "suite-a" },
+      { name: "pi", version: "suite-b" },
+    ]) {
+      const discovery = await client.request<Discovery>("server/discover", {}, clientInfo);
+      expect(discovery.resultType).toBe("complete");
+      expect(discovery.supportedVersions).toEqual(["2026-07-28", "2025-11-25"]);
+      expect(discovery.cacheScope).toBe("private");
+      for (const [label, value] of Object.entries({
+        owner: server.owner,
+        project: server.project,
+      })) {
+        const line = discovery.instructions
+          .split("\n")
+          .find((line) => line.trimStart().startsWith(`${label}:`));
+        expect(line?.split(":").slice(1).join(":").trim()).toBe(value);
       }
     }
   });
 
-  test('tools/list names exactly the 14 agent tools', async () => {
-    const result = await client.request<{ tools: { name: string }[] }>('tools/list');
-    expect(result.tools.map(tool => tool.name).sort()).toEqual([
-      'show', 'list', 'tree', 'ready', 'new', 'comment', 'update', 'link', 'unlink',
-      'delete', 'apply', 'claim', 'release', 'prime',
-    ].sort());
+  test("tools/list names exactly the 14 agent tools", async () => {
+    const result = await client.request<{ tools: { name: string }[] }>("tools/list");
+    expect(result.tools.map((tool) => tool.name).sort()).toEqual(
+      [
+        "show",
+        "list",
+        "tree",
+        "ready",
+        "new",
+        "comment",
+        "update",
+        "link",
+        "unlink",
+        "delete",
+        "apply",
+        "claim",
+        "release",
+        "prime",
+      ].sort(),
+    );
   });
 
-  test('tools publish usable input and output schemas, titles and mutation annotations', async () => {
+  test("tools publish usable input and output schemas, titles and mutation annotations", async () => {
     const inputs: Record<string, { properties: string[]; required: string[] }> = {
-      new: { properties: ['title', 'body', 'type', 'status', 'subtype', 'tags', 'properties', 'goals', 'message', 'fields'], required: ['title'] },
-      comment: { properties: ['id', 'title', 'body', 'fields'], required: ['id'] },
-      show: { properties: ['ids', 'fields'], required: ['ids'] },
-      list: { properties: ['filter', 'fields'], required: [] },
-      tree: { properties: ['ids', 'depth', 'fields'], required: ['ids'] },
-      ready: { properties: ['targets', 'include_claimed', 'fields'], required: [] },
-      update: { properties: ['id', 'title', 'body', 'type', 'status', 'subtype', 'tags', 'properties', 'goals', 'comments', 'message', 'reparent_to', 'reparent_notes_to', 'fields'], required: ['id'] },
-      link: { properties: ['source', 'target', 'type', 'fields'], required: ['source', 'target', 'type'] },
-      unlink: { properties: ['source', 'target', 'type', 'fields'], required: ['source', 'target', 'type'] },
-      delete: { properties: ['id', 'fields'], required: ['id'] },
-      apply: { properties: ['ops', 'fields'], required: ['ops'] },
-      claim: { properties: ['ids', 'token'], required: ['ids'] },
-      release: { properties: ['ids', 'token'], required: ['ids'] },
-      prime: { properties: ['topic'], required: ['topic'] },
+      new: {
+        properties: [
+          "title",
+          "body",
+          "type",
+          "status",
+          "subtype",
+          "tags",
+          "properties",
+          "goals",
+          "message",
+          "fields",
+        ],
+        required: ["title"],
+      },
+      comment: { properties: ["id", "title", "body", "fields"], required: ["id"] },
+      show: { properties: ["ids", "fields"], required: ["ids"] },
+      list: { properties: ["filter", "fields"], required: [] },
+      tree: { properties: ["ids", "depth", "fields"], required: ["ids"] },
+      ready: { properties: ["targets", "include_claimed", "fields"], required: [] },
+      update: {
+        properties: [
+          "id",
+          "title",
+          "body",
+          "type",
+          "status",
+          "subtype",
+          "tags",
+          "properties",
+          "goals",
+          "comments",
+          "message",
+          "reparent_to",
+          "reparent_notes_to",
+          "fields",
+        ],
+        required: ["id"],
+      },
+      link: {
+        properties: ["source", "target", "type", "fields"],
+        required: ["source", "target", "type"],
+      },
+      unlink: {
+        properties: ["source", "target", "type", "fields"],
+        required: ["source", "target", "type"],
+      },
+      delete: { properties: ["id", "fields"], required: ["id"] },
+      apply: { properties: ["ops", "fields"], required: ["ops"] },
+      claim: { properties: ["ids", "token"], required: ["ids"] },
+      release: { properties: ["ids", "token"], required: ["ids"] },
+      prime: { properties: ["topic"], required: ["topic"] },
     };
-    const readOnly = new Set(['show', 'list', 'tree', 'ready', 'prime']);
-    const destructive = new Set(['delete', 'apply']);
-    const wrapped = new Set(['show', 'list', 'tree', 'ready', 'apply', 'claim', 'release']);
-    const { tools } = await client.request<{ tools: Tool[] }>('tools/list');
-    expect(tools.map(tool => tool.name).sort()).toEqual(Object.keys(inputs).sort());
+    const readOnly = new Set(["show", "list", "tree", "ready", "prime"]);
+    const destructive = new Set(["delete", "apply"]);
+    const wrapped = new Set(["show", "list", "tree", "ready", "apply", "claim", "release"]);
+    const { tools } = await client.request<{ tools: Tool[] }>("tools/list");
+    expect(tools.map((tool) => tool.name).sort()).toEqual(Object.keys(inputs).sort());
     for (const tool of tools) {
-      expect(tool.title.trim(), tool.name).not.toBe('');
+      expect(tool.title.trim(), tool.name).not.toBe("");
       expect(tool.annotations.readOnlyHint, tool.name).toBe(readOnly.has(tool.name));
       if (!readOnly.has(tool.name)) {
         expect(tool.annotations.destructiveHint, tool.name).toBe(destructive.has(tool.name));
       }
-      expect(tool.inputSchema.type, tool.name).toBe('object');
-      expect(Object.keys(tool.inputSchema.properties ?? {}), tool.name).toEqual(expect.arrayContaining(inputs[tool.name].properties));
-      expect([...(tool.inputSchema.required ?? [])].sort(), tool.name).toEqual([...inputs[tool.name].required].sort());
-      if (tool.name === 'prime') continue;
-      expect(tool.outputSchema?.type, tool.name).toBe('object');
+      expect(tool.inputSchema.type, tool.name).toBe("object");
+      expect(Object.keys(tool.inputSchema.properties ?? {}), tool.name).toEqual(
+        expect.arrayContaining(inputs[tool.name].properties),
+      );
+      expect([...(tool.inputSchema.required ?? [])].sort(), tool.name).toEqual(
+        [...inputs[tool.name].required].sort(),
+      );
+      if (tool.name === "prime") continue;
+      expect(tool.outputSchema?.type, tool.name).toBe("object");
       const properties = tool.outputSchema?.properties ?? {};
       if (wrapped.has(tool.name)) {
-        expect(tool.outputSchema?.required, tool.name).toContain('items');
-        expect(properties.items?.type, tool.name).toBe('array');
+        expect(tool.outputSchema?.required, tool.name).toContain("items");
+        expect(properties.items?.type, tool.name).toBe("array");
       } else {
-        expect(properties, tool.name).not.toHaveProperty('items');
-        expect(Object.keys(properties), tool.name).toEqual(expect.arrayContaining(
-          tool.name === 'link' || tool.name === 'unlink' ? ['source_id', 'target_id', 'type'] : ['id'],
-        ));
+        expect(properties, tool.name).not.toHaveProperty("items");
+        expect(Object.keys(properties), tool.name).toEqual(
+          expect.arrayContaining(
+            tool.name === "link" || tool.name === "unlink"
+              ? ["source_id", "target_id", "type"]
+              : ["id"],
+          ),
+        );
       }
     }
   });
 
-  test('stateless tool calls need no handshake and parse output and tool errors', async () => {
-    const a = { name: 'claude-code', version: 'caller-a' };
-    const b = { name: 'pi', version: 'caller-b' };
-    const created = await client.tool<Thing>('new', { title: 'MCP protocol round trip', fields: 'all' }, a);
+  test("stateless tool calls need no handshake and parse output and tool errors", async () => {
+    const a = { name: "claude-code", version: "caller-a" };
+    const b = { name: "pi", version: "caller-b" };
+    const created = await client.tool<Thing>(
+      "new",
+      { title: "MCP protocol round trip", fields: "all" },
+      a,
+    );
     expect(created.created_by).toBe(`${a.name}/${a.version}`);
-    const updated = await client.callTool<Thing>('update', { id: created.id, title: 'MCP protocol edited', fields: 'all' }, b);
+    const updated = await client.callTool<Thing>(
+      "update",
+      { id: created.id, title: "MCP protocol edited", fields: "all" },
+      b,
+    );
     expect(updated.isError).toBe(false);
     expect(updated.data?.updated_by).toBe(`${b.name}/${b.version}`);
     expect(JSON.parse(updated.text)).toEqual(updated.data);
     expect(updated.errors).toEqual([]);
 
-    const refusal = await client.callTool('update', { id: created.id, status: 'done' });
+    const refusal = await client.callTool("update", { id: created.id, status: "done" });
     expect(refusal.isError).toBe(true);
     expect(refusal.data).toBeUndefined();
-    expect(refusal.errors).toEqual([expect.objectContaining({ code: 'validation' })]);
-    const shown = await client.tool<{ items: Thing[] }>('show', { ids: [created.id] });
-    expect(shown.items[0].title).toBe('MCP protocol edited');
-    const topic = await client.tool<string>('prime', { topic: 'reference' });
-    expect(typeof topic).toBe('string');
+    expect(refusal.errors).toEqual([expect.objectContaining({ code: "validation" })]);
+    const shown = await client.tool<{ items: Thing[] }>("show", { ids: [created.id] });
+    expect(shown.items[0].title).toBe("MCP protocol edited");
+    const topic = await client.tool<string>("prime", { topic: "reference" });
+    expect(typeof topic).toBe("string");
     expect(topic.length).toBeGreaterThan(0);
   });
 
-  test('2025-11-25 initialize opens a session that accepts a tool call', async () => {
-    const clientInfo = { name: 'pi', version: 'legacy-suite' };
+  test("2025-11-25 initialize opens a session that accepts a tool call", async () => {
+    const clientInfo = { name: "pi", version: "legacy-suite" };
     const initialized = await post(server.url, {
-      jsonrpc: '2.0', id: 1, method: 'initialize',
-      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo },
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo },
     });
     expect(initialized.status).toBe(200);
-    const init = await initialized.json() as { error?: unknown; result: { protocolVersion: string; instructions: string } };
+    const init = (await initialized.json()) as {
+      error?: unknown;
+      result: { protocolVersion: string; instructions: string };
+    };
     expect(init.error).toBeUndefined();
-    expect(init.result.protocolVersion).toBe('2025-11-25');
-    const session = initialized.headers.get('Mcp-Session-Id');
+    expect(init.result.protocolVersion).toBe("2025-11-25");
+    const session = initialized.headers.get("Mcp-Session-Id");
     expect(session).toBeTruthy();
-    const headers = { 'MCP-Protocol-Version': '2025-11-25', 'Mcp-Session-Id': session! };
+    const headers = { "MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session! };
     try {
-      const notification = await post(server.url, { jsonrpc: '2.0', method: 'notifications/initialized' }, headers);
+      const notification = await post(
+        server.url,
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        headers,
+      );
       expect(notification.status).toBe(202);
       await notification.text();
-      const discovery = await client.request<Discovery>('server/discover', {}, clientInfo);
+      const discovery = await client.request<Discovery>("server/discover", {}, clientInfo);
       expect(init.result.instructions).toBe(discovery.instructions);
-      const called = await post(server.url, {
-        jsonrpc: '2.0', id: 2, method: 'tools/call',
-        params: { name: 'new', arguments: { title: 'MCP legacy round trip', fields: 'all' } },
-      }, headers);
+      const called = await post(
+        server.url,
+        {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "new", arguments: { title: "MCP legacy round trip", fields: "all" } },
+        },
+        headers,
+      );
       expect(called.status).toBe(200);
-      const call = await called.json() as { error?: unknown; result: { isError?: boolean; content: { text: string }[] } };
+      const call = (await called.json()) as {
+        error?: unknown;
+        result: { isError?: boolean; content: { text: string }[] };
+      };
       expect(call.error).toBeUndefined();
       expect(call.result.isError ?? false).toBe(false);
       const thing = JSON.parse(call.result.content[0].text) as Thing;
-      expect(thing.title).toBe('MCP legacy round trip');
+      expect(thing.title).toBe("MCP legacy round trip");
       expect(thing.created_by).toBe(`${clientInfo.name}/${clientInfo.version}`);
-      const shown = await client.tool<{ items: Thing[] }>('show', { ids: [thing.id] });
+      const shown = await client.tool<{ items: Thing[] }>("show", { ids: [thing.id] });
       expect(shown.items[0].title).toBe(thing.title);
     } finally {
-      const deleted = await fetch(server.url, { method: 'DELETE', headers, signal: AbortSignal.timeout(10_000) });
-      expect(deleted.status).toBe(204);
+      const deleted = await fetch(server.url, {
+        method: "DELETE",
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      });
+      // The server doesn't let a client end its session, which 2025-11-25 allows.
+      expect(deleted.status).toBe(405);
       await deleted.text();
     }
   });

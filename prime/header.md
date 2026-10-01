@@ -1,6 +1,12 @@
 things — structured work for agents and humans.
 
-{{template "commands" .}}
+## Tools
+
+`show`, `list`, `tree`, and `ready` read things. `new`, `comment`, `update`, `link`,
+`unlink`, and `delete` write them, and `apply` runs several writes in one transaction.
+`claim` and `release` hold work. `prime` loads a procedure. Each tool's schemas give its
+input and output. A human starts `execute`, `planning`, or `triage` as a prompt.
+
 ## Model
 
 A thing is a `note`, `task`, or `plan`, with status `open`, `done`, or `canceled`. A note
@@ -17,9 +23,13 @@ says on what), `reviewable` (a plan whose work is finished and goals achieved), 
 a note, `done`, or `canceled`. `ready` lists ready work nobody has claimed.
 
 A claim marks work as in use.
-{{template "claims" .}}
+{{> claims}}
 
-{{template "projects" .}}
+## Project
+
+Every call works within the project named under "Current context": `list`, `tree`, and
+`ready` search it, and `new` files into it. No tool takes a project.
+
 ## Procedures
 
 Load a procedure with `prime` and its topic: `planning`, `implementing`, `executing`,

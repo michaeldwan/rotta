@@ -5,7 +5,7 @@ building independent work in parallel. For each ready task or plan, claim it, ha
 merge it, and close it. Don't close a given plan -- the human reviews and closes it. A given
 task closes only after the end pass.
 
-Use {{.ImplementingCommand}} for the implementation procedure. The implementer builds and
+Use {{implementingCommand}} for the implementation procedure. The implementer builds and
 reports back. You commit and merge its work, verify goals, and close it.
 
 Before claiming the first thing, read the goals and verifications of each given plan and
@@ -17,12 +17,12 @@ before doing the work. Don't edit the goal.
 
 ## Models
 
-{{if .AnyModel}}- small: {{if .SmallModel}}{{.SmallModel}}{{else}}session model{{end}}
-- standard: {{if .StandardModel}}{{.StandardModel}}{{else}}session model{{end}}
-- large: {{if .LargeModel}}{{.LargeModel}}{{else}}session model{{end}}
+{{#anyModel}}- small: {{#smallModel}}{{smallModel}}{{/smallModel}}{{^smallModel}}session model{{/smallModel}}
+- standard: {{#standardModel}}{{standardModel}}{{/standardModel}}{{^standardModel}}session model{{/standardModel}}
+- large: {{#largeModel}}{{largeModel}}{{/largeModel}}{{^largeModel}}session model{{/largeModel}}
 
 Use standard by default, large for hard work, and small for mechanical work. Pass the choice
-through the subagent tool's model parameter. Leave that parameter unset for the session model.{{else}}Nothing is configured: spawn on your session model.{{end}}
+through the subagent tool's model parameter. Leave that parameter unset for the session model.{{/anyModel}}{{^anyModel}}Nothing is configured: spawn on your session model.{{/anyModel}}
 
 ## Drive loop
 
@@ -36,9 +36,9 @@ Repeat these steps with all given ids:
 
 2. Start every newly claimed result at once. Give each task, and each plan with no `child_of`
    work, its own git worktree on a new branch from the run's branch, and a fresh subagent with
-   its id and the worktree's absolute path. Tell it to follow {{.ImplementingCommand}} and
+   its id and the worktree's absolute path. Tell it to follow {{implementingCommand}} and
    to work only in that worktree. It reads the thing and referenced files, builds the change,
-   runs the project's checks{{if .AfterTask}} and `after_task`{{end}}, and reports back without
+   runs the project's checks{{#afterTask}} and `after_task`{{/afterTask}}, and reports back without
    closing anything. If there's a lone task, nothing else is running, and you build it in
    your own context rather than handing it to a subagent, use the run's worktree. A plan whose
    children are already terminal needs no implementation; continue to goal verification.
@@ -104,19 +104,19 @@ over all given targets together, not once per target.
 Run the executable checks declared by the project against everything the run changed. If the
 project declares none, run none.
 
-{{if .AfterRun}}### after_run
+{{#afterRun}}### after_run
 
 Run this once over the whole diff:
 
-{{.AfterRun}}
+{{afterRun}}
 
-{{end}}### Goal verification
+{{/afterRun}}### Goal verification
 
 Follow the `goal-verification` procedure for every given plan. A given task has no goals.
 
 If a step fails or finds a problem, fix it and commit the coherent change with the relevant
 target id in the subject. Then repeat the end pass against the new diff. Continue until the
-checks pass{{if .AfterRun}}, `after_run` has nothing left to address,{{end}} and every goal is
+checks pass{{#afterRun}}, `after_run` has nothing left to address,{{/afterRun}} and every goal is
 achieved. Stop and report if the requested outcome can't be reached without changing a goal.
 
 Record the checks and goal results as comments on each target. Close a given task after the

@@ -12,10 +12,11 @@ import {
 } from "./Detail";
 import { buildRow } from "../forest";
 import { terminalMark } from "../state";
-import type { Forest, Thing } from "../types.gen";
+import type { Forest, Thing } from "../types";
+import { tid, tname } from "../fixtureIds";
 
 const base = {
-  id: "self",
+  id: tid("self"),
   title: "Self",
   body: "",
   status: "open",
@@ -34,18 +35,22 @@ describe("pillState", () => {
   it("takes the row's composed marker and its colour", () => {
     // A plan holding a ready child composes to `ready` even though the plan's own
     // frontier is `blocked` — the pill has to show that same composition.
-    const plan = thing({ id: "p", frontier: "blocked" });
+    const plan = thing({ id: tid("p"), frontier: "blocked" });
     const row = buildRow({
       thing: plan,
-      children: [{ thing: thing({ id: "k", type: "task", frontier: "ready" }), children: [] }],
+      children: [{ thing: thing({ id: tid("k"), type: "task", frontier: "ready" }), children: [] }],
     });
     expect(pillState(plan, row)).toEqual({ word: "ready", color: "--state-ready", claimed: false });
   });
 
   it("carries the claim so the pill can pulse", () => {
-    const claimed = thing({ id: "p", frontier: "ready", claimed: true });
+    const claimed = thing({ id: tid("p"), frontier: "ready", claimed: true });
     const row = buildRow({ thing: claimed, children: [] });
-    expect(pillState(claimed, row)).toEqual({ word: "claimed", color: "--state-working", claimed: true });
+    expect(pillState(claimed, row)).toEqual({
+      word: "claimed",
+      color: "--state-working",
+      claimed: true,
+    });
   });
 
   it("composes over a childless node when the thing has no row", () => {
@@ -60,7 +65,9 @@ describe("pillState", () => {
       color: "--fg-dim",
       claimed: false,
     });
-    expect(pillState(thing({ status: "canceled", frontier: "canceled" }), undefined).word).toBe("canceled");
+    expect(pillState(thing({ status: "canceled", frontier: "canceled" }), undefined).word).toBe(
+      "canceled",
+    );
   });
 
   it("shows a live note its own word, quietly, rather than blocked by elimination", () => {
@@ -74,14 +81,18 @@ describe("pillState", () => {
 
 describe("goalStateSummary", () => {
   it("counts the states furthest-first, naming only the ones with members", () => {
-    const goals = [{ state: "declared" }, { state: "achieved" }, { state: "declared" }] as NonNullable<
-      Thing["goals"]
-    >;
+    const goals = [
+      { state: "declared" },
+      { state: "achieved" },
+      { state: "declared" },
+    ] as unknown as NonNullable<Thing["goals"]>;
     expect(goalStateSummary(goals)).toBe("1 achieved · 2 declared");
   });
 
   it("keeps an unrecognized state visible instead of dropping it", () => {
-    const goals = [{ state: "approved" }, { state: "invented" }] as NonNullable<Thing["goals"]>;
+    const goals = [{ state: "approved" }, { state: "invented" }] as unknown as NonNullable<
+      Thing["goals"]
+    >;
     expect(goalStateSummary(goals)).toBe("1 approved · 1 invented");
   });
 });
@@ -147,15 +158,20 @@ describe("relatedKind", () => {
 });
 
 describe("edgeGroups", () => {
-  const ref = (id: string, title: string, status = "open") => ({ id, title, status });
+  const ref = (name: string, title: string, status = "open") => ({ id: tid(name), title, status });
   const withEdges = (outgoing: object, incoming: object): Thing =>
     thing({ edges: { outgoing, incoming } } as Partial<Thing>);
-  const shape = (t: Thing) => edgeGroups(t).map((g) => [g.label, g.refs.map((r) => r.id)]);
+  const shape = (t: Thing) => edgeGroups(t).map((g) => [g.label, g.refs.map((r) => tname(r.id))]);
 
   it("names containment from this thing's side rather than arrowing it", () => {
     // `→ child_of` reads either way round; `parent` and `children` do not.
     expect(
-      shape(withEdges({ child_of: [ref("up", "The plan above")] }, { child_of: [ref("down", "A step in it")] })),
+      shape(
+        withEdges(
+          { child_of: [ref("up", "The plan above")] },
+          { child_of: [ref("down", "A step in it")] },
+        ),
+      ),
     ).toEqual([
       ["parent", ["up"]],
       ["children", ["down"]],
@@ -165,7 +181,11 @@ describe("edgeGroups", () => {
   it("orders the groups the way you'd picture them: containment, lineage, then loose", () => {
     const groups = shape(
       withEdges(
-        { relates_to: [ref("r", "Related")], child_of: [ref("p", "Parent")], duplicate_of: [ref("d", "Dupe")] },
+        {
+          relates_to: [ref("r", "Related")],
+          child_of: [ref("p", "Parent")],
+          duplicate_of: [ref("d", "Dupe")],
+        },
         { supersedes: [ref("s", "Replaced this")], child_of: [ref("c", "Child")] },
       ),
     );
@@ -198,26 +218,40 @@ describe("edgeGroups", () => {
   });
 
   it("lists a finished child at all — this rail is the only place that does", () => {
-    const groups = edgeGroups(withEdges({}, { child_of: [ref("gone", "Landed ages ago", "done")] }));
+    const groups = edgeGroups(
+      withEdges({}, { child_of: [ref("gone", "Landed ages ago", "done")] }),
+    );
     expect(groups).toHaveLength(1);
     expect(terminalMark(groups[0].refs[0].status)).toEqual(terminalMark("done"));
   });
 
   it("merges relates_to's two directions, because the relation reads the same either way", () => {
     expect(
-      shape(withEdges({ relates_to: [ref("out", "One side")] }, { relates_to: [ref("in", "The other")] })),
+      shape(
+        withEdges(
+          { relates_to: [ref("out", "One side")] },
+          { relates_to: [ref("in", "The other")] },
+        ),
+      ),
     ).toEqual([["relates to", ["out", "in"]]]);
   });
 
   it("leaves `blocks` to the graph, which draws it either side of the box", () => {
     expect(
-      shape(withEdges({ blocks: [ref("x", "Unblocked by this")] }, { blocks: [ref("y", "Waiting on this")] })),
+      shape(
+        withEdges(
+          { blocks: [ref("x", "Unblocked by this")] },
+          { blocks: [ref("y", "Waiting on this")] },
+        ),
+      ),
     ).toEqual([]);
   });
 
   it("still shows an edge type nobody has placed, after the ones that are placed", () => {
     // An unlisted type should surface as an unplaced group rather than vanish.
-    const groups = shape(withEdges({ child_of: [ref("p", "Parent")], invented: [ref("z", "Novel")] }, {}));
+    const groups = shape(
+      withEdges({ child_of: [ref("p", "Parent")], invented: [ref("z", "Novel")] }, {}),
+    );
     expect(groups).toEqual([
       ["parent", ["p"]],
       ["→ invented", ["z"]],
@@ -229,51 +263,59 @@ describe("edgeGroups", () => {
   });
 });
 
+// comment builds a comment with only the fields transitionOrnament reads.
+const comment = (over: object) =>
+  ({ id: 1, body: "", created_at: "", ...over }) as NonNullable<Thing["comments"]>[number];
+
 describe("transitionOrnament", () => {
   it("names both ends of a status change", () => {
-    expect(transitionOrnament({ from_status: "open", to_status: "done" })).toBe("open → done");
+    expect(transitionOrnament(comment({ from_status: "open", to_status: "done" }))).toBe(
+      "open → done",
+    );
   });
 
   it("drops the prefix when there is no from status (terminal on create)", () => {
-    expect(transitionOrnament({ to_status: "canceled" })).toBe("canceled");
+    expect(transitionOrnament(comment({ to_status: "canceled" }))).toBe("canceled");
   });
 });
 
 // nameForReasons resolves a frontier reason's thing_id to a display name from the
-// composed detail plus the loaded forest, without branching on the reason type, so
-// a new reason type resolves as data.
+// composed detail plus the loaded forest. Goals stay out of it: a goal's number
+// isn't a thing id.
 describe("nameForReasons", () => {
   it("names an edge neighbor (any direction) by its title", () => {
     const t = thing({
       edges: {
-        incoming: { child_of: [{ id: "kid", title: "Child work", status: "open" }] },
-        outgoing: { blocks: [{ id: "blk", title: "Blocker", status: "open" }] },
+        incoming: { child_of: [{ id: tid("kid"), title: "Child work", status: "open" }] },
+        outgoing: { blocks: [{ id: tid("blk"), title: "Blocker", status: "open" }] },
       },
     });
     const m = nameForReasons(t);
-    expect(m.get("kid")).toBe("Child work");
-    expect(m.get("blk")).toBe("Blocker");
+    expect(m.get(tid("kid"))).toBe("Child work");
+    expect(m.get(tid("blk"))).toBe("Blocker");
   });
 
-  it("names a goal (a goal_unapproved reason's id) by its outcome", () => {
+  it("leaves goals out: a goal's number is not a thing id", () => {
+    // goal_unapproved names a goal by its number within the thing, and goal 1 and
+    // thing #1 are different rows, so goals never enter the thing-id lookup.
     const t = thing({
       goals: [
         {
-          id: "g1",
+          id: 1,
           outcome: "The thing works",
           verification: "",
           state: "declared",
           position: 1,
-          thing_id: "self",
+          thing_id: tid("self"),
           created_at: "",
         },
       ],
     });
-    expect(nameForReasons(t).get("g1")).toBe("The thing works");
+    expect([...nameForReasons(t).values()]).not.toContain("The thing works");
   });
 
   it("names the thing itself (a no_goals reason's id) by its own title", () => {
-    expect(nameForReasons(base).get("self")).toBe("Self");
+    expect(nameForReasons(base).get(tid("self"))).toBe("Self");
   });
 
   it("names a gating ancestor (an ancestor_unapproved reason's id) from inherited context", () => {
@@ -281,13 +323,13 @@ describe("nameForReasons", () => {
     // thing.edges — inherited_context is the only source that carries it.
     const t = thing({
       inherited_context: [
-        { id: "gp", title: "Unshaped Plan", body: "" },
-        { id: "note", title: "A Note", body: "", kind: "comment" },
+        { id: tid("gp"), title: "Unshaped Plan", body: "" },
+        { id: tid("note"), title: "A Note", body: "", kind: "comment" },
       ],
     });
     const m = nameForReasons(t);
-    expect(m.get("gp")).toBe("Unshaped Plan");
-    expect(m.get("note")).toBeUndefined();
+    expect(m.get(tid("gp"))).toBe("Unshaped Plan");
+    expect(m.get(tid("note"))).toBeUndefined();
   });
 
   it("names an ancestor's blocker from the forest, the only source that carries it", () => {
@@ -296,14 +338,19 @@ describe("nameForReasons", () => {
     // it, and every payload-only source misses it.
     const forest: Forest = [
       {
-        thing: thing({ id: "root", title: "Root plan" }),
-        children: [{ thing: thing({ id: "blocker-of-parent", title: "Waiting on review" }), children: [] }],
+        thing: thing({ id: tid("root"), title: "Root plan" }),
+        children: [
+          {
+            thing: thing({ id: tid("blocker-of-parent"), title: "Waiting on review" }),
+            children: [],
+          },
+        ],
       },
     ];
-    expect(nameForReasons(base, forest).get("blocker-of-parent")).toBe("Waiting on review");
+    expect(nameForReasons(base, forest).get(tid("blocker-of-parent"))).toBe("Waiting on review");
   });
 
   it("has no entry for an unknown id (caller falls back to the bare id)", () => {
-    expect(nameForReasons(base).get("missing")).toBeUndefined();
+    expect(nameForReasons(base).get(tid("missing"))).toBeUndefined();
   });
 });

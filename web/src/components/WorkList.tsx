@@ -7,15 +7,16 @@ import styles from "./WorkList.module.css";
 
 interface WorkListProps {
   rows: WorkRow[];
-  selID: string;
+  // selID is the focused thing, undefined for no selection.
+  selID: number | undefined;
   // clock is the shell's 30s redraw tick, read so the relative times advance
   // while the data itself is unchanged.
   clock: number;
-  onSelect: (id: string) => void;
+  onSelect: (id: number) => void;
 }
 
 // WorkList is the left pane: one ranked list of live work, most actionable first.
-// The order is the server's (internal/view/forest.go) and is rendered as
+// The order is the server's (packages/core/src/model/forest.ts) and is rendered as
 // received. Two silhouettes carry type without a label — both are two-line cards,
 // and a plan is set in serif with a state marker and a progress strip where a note
 // is set in the UI face with neither. Neither prints the word for its own type: the
@@ -37,7 +38,7 @@ export function WorkList(props: WorkListProps) {
   // props.rows without a background poll yanking the scroll: a reload that leaves
   // the selection where it was re-runs the effect, sees the id it already scrolled
   // to, and does nothing.
-  let scrolledTo: string | undefined;
+  let scrolledTo: number | undefined;
 
   // Keep the selected row scrolled into view, and keep the focus ring on it. props.rows
   // is tracked because a deep-linked selection has no row to find on first paint — the
@@ -47,13 +48,13 @@ export function WorkList(props: WorkListProps) {
   createEffect(() => {
     void props.rows;
     const id = props.selID;
-    if (!listEl || !id || id === scrolledTo) return;
+    if (!listEl || id === undefined || id === scrolledTo) return;
     // The last match, not the first: child_of allows a thing more than one parent,
     // so a plan under two live plans gets a row beneath each of them, both carrying
     // the same data-id. resolveRowIndex — which is what put the cursor here — scans
     // from the end and lands on the last of them, and a querySelector taking the
     // first would scroll and focus a different row than the one the cursor is on.
-    const matches = listEl.querySelectorAll<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+    const matches = listEl.querySelectorAll<HTMLElement>(`[data-id="${id}"]`);
     const row = matches[matches.length - 1];
     if (!row) return;
     row.scrollIntoView({ block: "nearest" });
@@ -87,43 +88,45 @@ export function WorkList(props: WorkListProps) {
       <For each={props.rows} fallback={<div class={styles.empty}>nothing live here</div>}>
         {(row, i) => (
           <>
-          <Show when={headingAt(i())}>{(heading) => <span class={styles.sectionHead}>{heading()}</span>}</Show>
-          <button
-            type="button"
-            data-id={row.thing.id}
-            classList={{ [styles.row]: true, [styles.selected]: row.thing.id === props.selID }}
-            style={{ "--marker-color": `var(${MARKER_COLOR[row.state.marker]})` }}
-            aria-current={row.thing.id === props.selID ? "true" : undefined}
-            onClick={() => props.onSelect(row.thing.id)}
-          >
-            {/* The indent, drawn as `tree`'s connectors rather than left as blank
+            <Show when={headingAt(i())}>
+              {(heading) => <span class={styles.sectionHead}>{heading()}</span>}
+            </Show>
+            <button
+              type="button"
+              data-id={row.thing.id}
+              classList={{ [styles.row]: true, [styles.selected]: row.thing.id === props.selID }}
+              style={{ "--marker-color": `var(${MARKER_COLOR[row.state.marker]})` }}
+              aria-current={row.thing.id === props.selID ? "true" : undefined}
+              onClick={() => props.onSelect(row.thing.id)}
+            >
+              {/* The indent, drawn as `tree`'s connectors rather than left as blank
                 margin — one column per level, the last one elbowing into the row.
                 Columns are spans styled with borders, not box-drawing characters:
                 the bundled mono font is a latin subset and would fall back to
                 whatever the OS has for U+2500, which is how you get a rail that
                 doesn't line up with itself. */}
-            <For each={row.nesting}>
-              {(more, i) => (
-                <span
-                  aria-hidden="true"
-                  classList={{
-                    [styles.guide]: true,
-                    // The row's own column elbows in; every column before it is an
-                    // ancestor's, and only carries a line while that ancestor has
-                    // work left below.
-                    [styles.guideJoin]: i() === row.nesting.length - 1 && more,
-                    [styles.guideEnd]: i() === row.nesting.length - 1 && !more,
-                    [styles.guideThrough]: i() < row.nesting.length - 1 && more,
-                  }}
-                />
+              <For each={row.nesting}>
+                {(more, i) => (
+                  <span
+                    aria-hidden="true"
+                    classList={{
+                      [styles.guide]: true,
+                      // The row's own column elbows in; every column before it is an
+                      // ancestor's, and only carries a line while that ancestor has
+                      // work left below.
+                      [styles.guideJoin]: i() === row.nesting.length - 1 && more,
+                      [styles.guideEnd]: i() === row.nesting.length - 1 && !more,
+                      [styles.guideThrough]: i() < row.nesting.length - 1 && more,
+                    }}
+                  />
+                )}
+              </For>
+              {row.thing.type === "note" ? (
+                <NoteRow row={row} clock={props.clock} />
+              ) : (
+                <PlanCard row={row} clock={props.clock} />
               )}
-            </For>
-            {row.thing.type === "note" ? (
-              <NoteRow row={row} clock={props.clock} />
-            ) : (
-              <PlanCard row={row} clock={props.clock} />
-            )}
-          </button>
+            </button>
           </>
         )}
       </For>
@@ -162,7 +165,8 @@ function PlanCard(props: { row: WorkRow; clock: number }) {
   // Attention-worthy rows carry the brighter title: something in here is waiting on
   // you, or there is work to pick up. A claimed or blocked row has nothing for you
   // to do, so it reads one step down.
-  const attention = () => props.row.state.marker === "reviewable" || props.row.state.marker === "ready";
+  const attention = () =>
+    props.row.state.marker === "reviewable" || props.row.state.marker === "ready";
   return (
     // Everything inside the row button is a span: a button may only contain
     // phrasing content, and the layout is CSS either way.
@@ -173,7 +177,9 @@ function PlanCard(props: { row: WorkRow; clock: number }) {
         </span>
         <span class={styles.metaLine}>
           <StateMarkerLabel row={props.row} />
-          <Show when={props.row.thing.subtype}>{(subtype) => <span class={styles.chip}>{subtype()}</span>}</Show>
+          <Show when={props.row.thing.subtype}>
+            {(subtype) => <span class={styles.chip}>{subtype()}</span>}
+          </Show>
           <Show when={hasStrip()}>
             <Strip row={props.row} />
           </Show>
@@ -188,7 +194,11 @@ function PlanCard(props: { row: WorkRow; clock: number }) {
 // child's own composed marker.
 function Strip(props: { row: WorkRow }) {
   return (
-    <span class={styles.strip} style={{ "--segments": props.row.segments.length }} aria-hidden="true">
+    <span
+      class={styles.strip}
+      style={{ "--segments": props.row.segments.length }}
+      aria-hidden="true"
+    >
       <For each={props.row.segments}>
         {(segment) => (
           <span
@@ -247,7 +257,9 @@ function NoteRow(props: { row: WorkRow; clock: number }) {
               stale
             </span>
           </Show>
-          <Show when={props.row.thing.subtype}>{(subtype) => <span class={styles.chip}>{subtype()}</span>}</Show>
+          <Show when={props.row.thing.subtype}>
+            {(subtype) => <span class={styles.chip}>{subtype()}</span>}
+          </Show>
           <span class={styles.when}>{when()}</span>
         </span>
       </span>

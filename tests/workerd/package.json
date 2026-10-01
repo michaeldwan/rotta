@@ -1,0 +1,18 @@
+{
+  "name": "things-workerd-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "0.22.0",
+    "@cloudflare/workers-types": "^5.20260930.2",
+    "@effect/sql-sqlite-do": "4.0.0-rc.118",
+    "@things/core": "workspace:*",
+    "effect": "4.0.0-rc.118",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.11"
+  }
+}

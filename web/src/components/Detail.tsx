@@ -1,5 +1,14 @@
-import { createResource, createSignal, createEffect, Show, For, createMemo, onCleanup, type JSX } from "solid-js";
-import type { Forest, Thing } from "../types.gen";
+import {
+  createResource,
+  createSignal,
+  createEffect,
+  Show,
+  For,
+  createMemo,
+  onCleanup,
+  type JSX,
+} from "solid-js";
+import type { Forest, Thing } from "../types";
 import type { WorkRow } from "../forest";
 import { fetchThing } from "../api";
 import { buildRow, effective, findNode, relatedByTag } from "../forest";
@@ -8,11 +17,13 @@ import { formatTime } from "../time";
 import { StatusControl } from "./StatusControl";
 import { Graph } from "./Graph";
 import { Markdown } from "./Markdown";
-import { canonicalThingPath } from "../route";
+import { thingPath, type ProjectRef } from "../route";
 import styles from "./Detail.module.css";
 
 interface DetailProps {
-  id: string;
+  project: ProjectRef;
+  // id is the focused thing, undefined for no selection.
+  id: number | undefined;
   // row carries the focused thing's derived list row — its composed state, folded
   // over the whole child_of subtree — so a live thing's state pill says exactly
   // what its row marker says (pillState). undefined when the thing isn't in the
@@ -32,9 +43,8 @@ interface DetailProps {
   // onChanged is invoked after a status write so the parent reloads now, letting
   // the optimistic status reconcile with the server value without waiting out the poll.
   onChanged: () => void;
-  // onNavigate jumps selection to another thing — the canonical /thing/<id>
-  // entry resolves its scope and routes there (App.navigateTo).
-  onNavigate: (id: string) => void;
+  // onNavigate jumps selection to another thing in the project (App.navigateTo).
+  onNavigate: (id: number) => void;
 }
 
 // Detail is the right pane, and it is a document: a header block (meta row, id,
@@ -54,12 +64,12 @@ interface DetailProps {
 // failed fetch) is one placeholder in the document column.
 export function Detail(props: DetailProps) {
   // A primitive "id@version" key drives the fetch: it changes on a selection move
-  // or a data reload, so the resource refetches the selected thing then. An empty
-  // id yields a falsy source, so the resource stays unfetched (no "no selection"
+  // or a data reload, so the resource refetches the selected thing then. No id
+  // yields a falsy source, so the resource stays unfetched (no "no selection"
   // request). The fetch reads the id back off the key.
   const [thing] = createResource(
-    () => (props.id ? `${props.id}@${props.version}` : false),
-    (key) => fetchThing(key.slice(0, key.lastIndexOf("@"))),
+    () => (props.id !== undefined ? `${props.id}@${props.version}` : false),
+    (key) => fetchThing(props.project, Number(key.slice(0, key.lastIndexOf("@")))),
   );
 
   // stableRow/stableForest hold the row and forest that were current the last
@@ -84,11 +94,13 @@ export function Detail(props: DetailProps) {
   });
 
   return (
-    <Show when={props.id} fallback={<div class={styles.placeholder}>(no selection)</div>}>
+    <Show
+      when={props.id !== undefined}
+      fallback={<div class={styles.placeholder}>(no selection)</div>}
+    >
       {/* Gate the error BEFORE reading thing(): reading an errored resource
           re-throws, which the root ErrorBoundary would catch and tear down the
-          whole shell. A deleted/stale id shows an inline error instead — the
-          same guard ThingRedirect uses (when={!resolved.error}). */}
+          whole shell. A deleted/stale id shows an inline error instead. */}
       <Show
         when={!thing.error}
         fallback={<div class={`${styles.placeholder} ${styles.error}`}>{String(thing.error)}</div>}
@@ -96,6 +108,7 @@ export function Detail(props: DetailProps) {
         <Show when={thing()} fallback={<div class={styles.placeholder}>loading…</div>}>
           {(t) => (
             <DetailBody
+              project={props.project}
               thing={t()}
               row={stableRow()}
               forest={stableForest()}
@@ -111,18 +124,19 @@ export function Detail(props: DetailProps) {
 }
 
 function DetailBody(props: {
+  project: ProjectRef;
   thing: Thing;
   row: WorkRow | undefined;
   forest: Forest;
   clock: number;
   onChanged: () => void;
-  onNavigate: (id: string) => void;
+  onNavigate: (id: number) => void;
 }) {
   const t = () => props.thing;
   // row, but only when it is this thing's row. createResource reports `refreshing`
   // on a source change and its accessor keeps returning the previous value, so a
-  // same-scope selection move P→Q renders P's document for the whole
-  // /api/things/Q round-trip while the shell's row is already Q's. Handing that
+  // selection move P→Q renders P's document for the whole
+  // api/things/Q round-trip while the shell's row is already Q's. Handing that
   // row to pillState would paint Q's word, colour and claim dot over P's title,
   // goals and body — the one thing the pill must never do (state.ts).
   //
@@ -166,7 +180,12 @@ function DetailBody(props: {
           read a line at a time any more, which is what lets every block stand at
           its own height without one of them pushing the others out of view. */}
       <aside class={styles.rail} aria-label="properties, edges and related">
-        <Properties thing={t()} clock={props.clock} onChanged={props.onChanged} />
+        <Properties
+          project={props.project}
+          thing={t()}
+          clock={props.clock}
+          onChanged={props.onChanged}
+        />
         <Edges thing={t()} onNavigate={props.onNavigate} />
         <Related thing={t()} forest={props.forest} onNavigate={props.onNavigate} />
       </aside>
@@ -224,7 +243,9 @@ function MetaRow(props: { thing: Thing; row: WorkRow | undefined }) {
     <div class={styles.metaRow}>
       <span class={styles.typeSquare} aria-hidden="true" />
       <span class={styles.typeWord}>{props.thing.type}</span>
-      <Show when={props.thing.subtype}>{(subtype) => <span class={styles.chip}>{subtype()}</span>}</Show>
+      <Show when={props.thing.subtype}>
+        {(subtype) => <span class={styles.chip}>{subtype()}</span>}
+      </Show>
       <span class={styles.statePill} style={{ "--pill-color": `var(${state().color})` }}>
         <Show when={state().claimed}>
           <span
@@ -238,11 +259,11 @@ function MetaRow(props: { thing: Thing; row: WorkRow | undefined }) {
       </span>
       <span class={styles.spacer} />
       <span class={styles.idGroup}>
-        <span class={styles.headerId}>{props.thing.id}</span>
+        <span class={styles.headerId}>#{props.thing.id}</span>
         <button
           type="button"
           class={styles.glyphButton}
-          onClick={() => copier.copy(props.thing.id, "copied")}
+          onClick={() => copier.copy(String(props.thing.id), "copied")}
           aria-label="Copy id to clipboard"
           title="copy id"
         >
@@ -340,7 +361,7 @@ const GOAL_STATE_ORDER = ["achieved", "approved", "declared"];
 // progress summary (forest.ts summarize). The design's own caption reads "1 OF 2
 // APPROVED"; counting states directly says the same thing without claiming that
 // an achieved goal is also an approved one.
-export function goalStateSummary(goals: GoalEntry[]): string {
+export function goalStateSummary(goals: readonly GoalEntry[]): string {
   const counts = new Map<string, number>();
   for (const g of goals) counts.set(g.state, (counts.get(g.state) ?? 0) + 1);
   const known = GOAL_STATE_ORDER.filter((state) => counts.has(state));
@@ -386,7 +407,7 @@ function GoalRow(props: { goal: GoalEntry; clock: number }) {
     <div class={styles.goal} style={{ "--goal-color": `var(--${goalStateToken(g().state)})` }}>
       <div class={styles.goalStateLine}>
         <span class={styles.goalState}>{g().state}</span>
-        <span class={styles.goalStamp} title={g().stamp_session ? `session ${g().stamp_session}` : undefined}>
+        <span class={styles.goalStamp}>
           <Show when={g().stamped_at?.trim()} fallback="never reviewed">
             {stampMeta(props.clock, g())}
           </Show>
@@ -404,10 +425,20 @@ function GoalRow(props: { goal: GoalEntry; clock: number }) {
           ⋯
         </button>
       </div>
-      <Markdown text={g().outcome} class={styles.goalOutcome} />
+      {/* A goal imported from the Go store can have an empty outcome or
+          verification; say so rather than leave a gap. */}
+      <Show
+        when={g().outcome.trim()}
+        fallback={<div class={`${styles.goalOutcome} ${styles.goalMissing}`}>no outcome</div>}
+      >
+        <Markdown text={g().outcome} class={styles.goalOutcome} />
+      </Show>
       <div class={styles.goalGrid}>
-        <Show when={g().verification?.trim()}>
-          <span class={styles.gridLabel}>verify</span>
+        <span class={styles.gridLabel}>verify</span>
+        <Show
+          when={g().verification.trim()}
+          fallback={<div class={`${styles.goalVerification} ${styles.goalMissing}`}>none</div>}
+        >
           <Markdown text={g().verification} class={styles.goalVerification} />
         </Show>
         <Show when={g().description?.trim()}>
@@ -469,7 +500,12 @@ function PropRow(props: { label: string; align?: "start"; children: JSX.Element 
 // copy buttons) and the status select, which keeps writing through the existing
 // StatusControl path. The tag editor has no write path yet, so it renders
 // hatched and inert.
-function Properties(props: { thing: Thing; clock: number; onChanged: () => void }) {
+function Properties(props: {
+  project: ProjectRef;
+  thing: Thing;
+  clock: number;
+  onChanged: () => void;
+}) {
   const t = () => props.thing;
   const copier = createCopier();
   // Re-read on the redraw clock so the relative created/updated labels advance.
@@ -479,13 +515,11 @@ function Properties(props: { thing: Thing; clock: number; onChanged: () => void 
     <RailBlock label="properties">
       <PropRow label="id">
         <span class={styles.propValue}>
-          <span class={styles.railId} title={t().id}>
-            {t().id}
-          </span>
+          <span class={styles.railId}>#{t().id}</span>
           <button
             type="button"
             class={styles.glyphButton}
-            onClick={() => copier.copy(t().id, "copied")}
+            onClick={() => copier.copy(String(t().id), "copied")}
             aria-label="Copy id to clipboard"
             title="copy id"
           >
@@ -494,7 +528,9 @@ function Properties(props: { thing: Thing; clock: number; onChanged: () => void 
           <button
             type="button"
             class={styles.textButton}
-            onClick={() => copier.copy(`${location.origin}${canonicalThingPath(t().id)}`, "link copied")}
+            onClick={() =>
+              copier.copy(`${location.origin}${thingPath(props.project, t().id)}`, "link copied")
+            }
             aria-label="Copy a link to this thing"
             title="copy link"
           >
@@ -507,7 +543,14 @@ function Properties(props: { thing: Thing; clock: number; onChanged: () => void 
       </div>
       <div class={styles.propRow}>
         <Show when={t().id} keyed>
-          {(id) => <StatusControl id={id} current={t().status} onChanged={props.onChanged} />}
+          {(id) => (
+            <StatusControl
+              project={props.project}
+              id={id}
+              current={t().status}
+              onChanged={props.onChanged}
+            />
+          )}
         </Show>
       </div>
       <PropRow label="tags" align="start">
@@ -582,9 +625,7 @@ function Thread(props: { thing: Thing; clock: number }) {
                   <span class={styles.avatar} aria-hidden="true">
                     {initials(c.created_by)}
                   </span>
-                  <span class={styles.commentAuthor} title={c.session ? `session ${c.session}` : undefined}>
-                    {c.created_by?.trim() || "unknown"}
-                  </span>
+                  <span class={styles.commentAuthor}>{c.created_by?.trim() || "unknown"}</span>
                   <span class={styles.commentTime}>{relative(props.clock, c.created_at)}</span>
                 </div>
                 <Show when={c.to_status?.trim()}>
@@ -676,7 +717,7 @@ const GROUP_ORDER = [
 // same relation, under the name of that relation.
 export interface EdgeGroup {
   label: string;
-  refs: EdgeRef[];
+  refs: readonly EdgeRef[];
 }
 
 // edgeGroups buckets a thing's direct edges by relation and orders both the
@@ -732,7 +773,7 @@ export function edgeGroups(thing: Thing): EdgeGroup[] {
 // list shows live things only and the graph is about to stop drawing finished
 // ones, so a closed neighbour renders dimmed, carrying its terminal mark, and
 // stays clickable.
-function Edges(props: { thing: Thing; onNavigate: (id: string) => void }) {
+function Edges(props: { thing: Thing; onNavigate: (id: number) => void }) {
   const groups = createMemo(() => edgeGroups(props.thing));
   return (
     <Show
@@ -745,7 +786,9 @@ function Edges(props: { thing: Thing; onNavigate: (id: string) => void }) {
     >
       <For each={groups()}>
         {(group) => (
-          <RailBlock label={group.refs.length > 1 ? `${group.label} · ${group.refs.length}` : group.label}>
+          <RailBlock
+            label={group.refs.length > 1 ? `${group.label} · ${group.refs.length}` : group.label}
+          >
             <div class={styles.relatedList}>
               <For each={group.refs}>
                 {(ref) => {
@@ -753,7 +796,10 @@ function Edges(props: { thing: Thing; onNavigate: (id: string) => void }) {
                   return (
                     <button
                       type="button"
-                      classList={{ [styles.edgeItem]: true, [styles.relatedTerminal]: mark != null }}
+                      classList={{
+                        [styles.edgeItem]: true,
+                        [styles.relatedTerminal]: mark != null,
+                      }}
                       onClick={() => props.onNavigate(ref.id)}
                     >
                       {/* The mark holds a column of its own, empty on a live row, so
@@ -796,12 +842,15 @@ export function relatedKind(type: string, mark: TerminalMark | null): string {
 // the loaded forest: anything sharing a tag with this thing, in the forest's own
 // ranked order. Mentioned-in has no backing at all — nothing indexes the prose —
 // so it renders hatched.
-function Related(props: { thing: Thing; forest: Forest; onNavigate: (id: string) => void }) {
+function Related(props: { thing: Thing; forest: Forest; onNavigate: (id: number) => void }) {
   const sameTag = createMemo(() => relatedByTag(props.forest, props.thing));
   return (
     <RailBlock label="related" class={styles.relatedBlock}>
       <div class={styles.relatedList}>
-        <Show when={sameTag().length > 0} fallback={<div class={styles.dim}>(nothing shares a tag)</div>}>
+        <Show
+          when={sameTag().length > 0}
+          fallback={<div class={styles.dim}>(nothing shares a tag)</div>}
+        >
           <For each={sameTag()}>
             {(r) => {
               const mark = terminalMark(effective(r));
@@ -832,45 +881,47 @@ function Related(props: { thing: Thing; forest: Forest; onNavigate: (id: string)
 
 type FrontierReason = NonNullable<Thing["frontier_reasons"]>[number];
 
-// nameForReasons builds an id → display-name lookup for the ids a thing's
-// frontier_reasons point at. A reason's thing_id is the row responsible, and it
-// can be any of five things, so five sources feed the map and the component never
-// branches on the reason type:
+// GOAL_REASON is the one frontier reason whose thing_id names a goal rather than
+// a thing: goal_unapproved carries the goal's number within this thing. Goal
+// numbers and thing ids are both small integers, so the two can't share one
+// lookup — a goal numbered 3 and thing #3 would collide.
+const GOAL_REASON = "goal_unapproved";
+
+// nameForReasons builds an id → display-name lookup for the things a thing's
+// frontier_reasons point at (every reason but GOAL_REASON). A reason's thing_id
+// is the row responsible, and it can be any of four things, so four sources feed
+// the map:
 //
 //   - an open blocker or child — an edge neighbor, from thing.edges;
-//   - a goal (a goal reason carries the goal id) — from thing.goals;
 //   - the thing itself (no_goals) — its own title;
 //   - a child_of ancestor (ancestor_unapproved) — from inherited_context,
 //     which carries every ancestor, not just the direct parent;
-//   - a blocker OF an ancestor (ancestor_blocker) — from the loaded forest.
+//   - a blocker OF an ancestor (ancestor_blocker), or an open_descendant below a
+//     direct child — from the loaded forest.
 //
-// That last source is the fix for 6vv7ny42r0d1wwj4: an ancestor_blocker's
-// thing_id is neither an edge neighbor of this thing nor an ancestor of it, so
-// none of the composed payload's own collections carry its title and the row
-// rendered as a bare id. The forest does carry it, since it is a thing in the
-// project like any other. Two ids still fall back to the bare id, both because
-// the forest is the current scope's: a blocker in another scope, and (as before) an
-// open_descendant hanging below a direct child.
-export function nameForReasons(thing: Thing, forest: Forest = []): Map<string, string> {
-  const byId = new Map<string, string>();
+// An ancestor_blocker's thing_id is neither an edge neighbor of this thing nor an
+// ancestor of it, so none of the composed payload's own collections carry its
+// title. The forest does, since it holds every thing in the project.
+export function nameForReasons(thing: Thing, forest: Forest = []): Map<number, string> {
+  const byId = new Map<number, string>();
   const fromForest = (nodes: Forest) => {
     for (const n of nodes) {
-      if (n.thing.id && n.thing.title) byId.set(n.thing.id, n.thing.title);
+      if (n.thing.title) byId.set(n.thing.id, n.thing.title);
       fromForest(n.children ?? []);
     }
   };
   fromForest(forest);
-  if (thing.id && thing.title) byId.set(thing.id, thing.title);
+  if (thing.title) byId.set(thing.id, thing.title);
   for (const a of thing.inherited_context ?? []) {
-    if (!a.kind && a.id && a.title) byId.set(a.id, a.title);
+    // A comment's id is a comment's, not a thing's.
+    if (!a.kind && a.title) byId.set(a.id, a.title);
   }
   const edges = thing.edges;
   for (const byType of [edges?.outgoing, edges?.incoming]) {
     for (const refs of Object.values(byType ?? {})) {
-      for (const r of refs) if (r.id && r.title) byId.set(r.id, r.title);
+      for (const r of refs) if (r.title) byId.set(r.id, r.title);
     }
   }
-  for (const g of thing.goals ?? []) if (g.id && g.outcome) byId.set(g.id, g.outcome);
   return byId;
 }
 
@@ -879,27 +930,31 @@ export function nameForReasons(thing: Thing, forest: Forest = []): Map<string, s
 // in the header block, directly under the title, because it is what explains the
 // state pill above it.
 //
-// It is built as data: the raw `type` string is the label and there is no
-// hardcoded enum, so a vocabulary change flows through with no edit here. Each
-// reason names the responsible row by title with a click-through (onNavigate
-// resolves its scope); a reason pointing at one of this thing's goals or at this
-// thing itself renders as plain text instead. The reasons are pre-sorted
-// server-side (sortFrontierReasons).
-function FrontierReasons(props: { thing: Thing; forest: Forest; onNavigate: (id: string) => void }) {
+// It is built as data: the raw `type` string is the label, so a new reason type
+// flows through with no edit here; only GOAL_REASON is named, because its id is a
+// goal's. Each reason names the responsible row by title with a click-through; a
+// reason pointing at one of this thing's goals or at this thing itself renders as
+// plain text instead. The reasons arrive sorted by the server.
+function FrontierReasons(props: {
+  thing: Thing;
+  forest: Forest;
+  onNavigate: (id: number) => void;
+}) {
   const reasons = () => props.thing.frontier_reasons ?? [];
   const names = createMemo(() => nameForReasons(props.thing, props.forest));
-  // The responsible row's name, or its bare id when nothing carries a title for it.
-  const nameOf = (r: FrontierReason) => names().get(r.thing_id) ?? r.thing_id;
+  const goalOutcome = (n: number) => props.thing.goals?.find((g) => g.id === n)?.outcome;
+  // The responsible row's name, or its bare #id (or goal number) when nothing
+  // carries a title for it.
+  const nameOf = (r: FrontierReason) =>
+    r.type === GOAL_REASON
+      ? (goalOutcome(r.thing_id) ?? `goal ${r.thing_id}`)
+      : (names().get(r.thing_id) ?? `#${r.thing_id}`);
   // A reason that doesn't point at another row renders as plain text, not a
-  // click-through that goes nowhere: one of this thing's own goals
-  // (goal_unapproved carries the goal id, not a thing id, and the goal is already
-  // shown in the goals section below), or this thing itself (no_goals says the row
-  // you are looking at is what needs editing). Detected structurally — id ∈ our
-  // goals, or id === our id — not by matching the type string, so it stays
-  // vocabulary-agnostic.
-  const notAnotherRow = createMemo(
-    () => new Set([props.thing.id, ...(props.thing.goals ?? []).map((g) => g.id)]),
-  );
+  // click-through that goes nowhere: one of this thing's own goals (already shown
+  // in the goals section below), or this thing itself (no_goals says the row you
+  // are looking at is what needs editing).
+  const notAnotherRow = (r: FrontierReason) =>
+    r.type === GOAL_REASON || r.thing_id === props.thing.id;
   return (
     <Show when={reasons().length > 0}>
       <div class={styles.reasons}>
@@ -908,7 +963,7 @@ function FrontierReasons(props: { thing: Thing; forest: Forest; onNavigate: (id:
             <div class={styles.reasonRow}>
               <span class={styles.reasonType}>{r.type}</span>
               <Show
-                when={!notAnotherRow().has(r.thing_id)}
+                when={!notAnotherRow(r)}
                 fallback={
                   <span class={styles.reasonName} title={nameOf(r)}>
                     {nameOf(r)}

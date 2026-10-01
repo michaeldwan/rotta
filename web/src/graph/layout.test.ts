@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { tid, tname } from "../fixtureIds";
 import {
   GRID_MAX_COLUMNS,
   META_HEIGHT,
@@ -32,7 +33,9 @@ describe("titleHeight", () => {
   it("gives up a row to each extra the node carries", () => {
     expect(titleHeight({ strip: true })).toBe(titleHeight() - STRIP_HEIGHT);
     expect(titleHeight({ meta: true })).toBe(titleHeight() - META_HEIGHT);
-    expect(titleHeight({ strip: true, meta: true })).toBe(titleHeight() - STRIP_HEIGHT - META_HEIGHT);
+    expect(titleHeight({ strip: true, meta: true })).toBe(
+      titleHeight() - STRIP_HEIGHT - META_HEIGHT,
+    );
   });
 });
 
@@ -77,11 +80,18 @@ describe("gridColumns", () => {
 });
 
 describe("layoutLane", () => {
+  // The lane takes thing ids; these tests name them, through tid.
   const ids = (n: number) => Array.from({ length: n }, (_, i) => `n${i}`);
-  const at = (lane: ReturnType<typeof layoutLane>, id: string) => lane.nodes.find((n) => n.id === id)!;
+  const lay = (names: string[], edges: { from: string; to: string }[]) =>
+    layoutLane(
+      names.map(tid),
+      edges.map((e) => ({ from: tid(e.from), to: tid(e.to) })),
+    );
+  const at = (lane: ReturnType<typeof layoutLane>, name: string) =>
+    lane.nodes.find((n) => n.id === tid(name))!;
 
   it("lays an empty lane out as nothing", () => {
-    const lane = layoutLane([], []);
+    const lane = lay([], []);
     expect(lane.nodes).toEqual([]);
     expect(lane.edges).toEqual([]);
     expect(lane.width).toBe(0);
@@ -89,27 +99,33 @@ describe("layoutLane", () => {
   });
 
   it("places every member exactly once, whatever the edges", () => {
-    const lane = layoutLane(ids(7), [
+    const lane = lay(ids(7), [
       { from: "n0", to: "n1" },
       { from: "n1", to: "n2" },
     ]);
-    expect(lane.nodes.map((n) => n.id).sort()).toEqual(ids(7).sort());
+    expect(lane.nodes.map((n) => tname(n.id)).sort()).toEqual(ids(7).sort());
   });
 
   it("puts a chain in work order, left to right", () => {
-    const lane = layoutLane(["a", "b", "c"], [
-      { from: "a", to: "b" },
-      { from: "b", to: "c" },
-    ]);
+    const lane = lay(
+      ["a", "b", "c"],
+      [
+        { from: "a", to: "b" },
+        { from: "b", to: "c" },
+      ],
+    );
     expect(at(lane, "a").x).toBeLessThan(at(lane, "b").x);
     expect(at(lane, "b").x).toBeLessThan(at(lane, "c").x);
   });
 
   it("gives a fan-out's targets the same rank", () => {
-    const lane = layoutLane(["a", "b", "c"], [
-      { from: "a", to: "b" },
-      { from: "a", to: "c" },
-    ]);
+    const lane = lay(
+      ["a", "b", "c"],
+      [
+        { from: "a", to: "b" },
+        { from: "a", to: "c" },
+      ],
+    );
     expect(at(lane, "b").x).toBe(at(lane, "c").x);
     expect(at(lane, "b").y).not.toBe(at(lane, "c").y);
   });
@@ -117,20 +133,30 @@ describe("layoutLane", () => {
   it("draws one point list per edge and never shares a stroke", () => {
     // The property the hand-drawn connectors could not hold: a group of connected
     // edges shared one trunk, so a->b, a->c, d->c drew the line d->b as well.
-    const lane = layoutLane(["a", "b", "c", "d"], [
-      { from: "a", to: "b" },
-      { from: "a", to: "c" },
-      { from: "d", to: "c" },
+    const lane = lay(
+      ["a", "b", "c", "d"],
+      [
+        { from: "a", to: "b" },
+        { from: "a", to: "c" },
+        { from: "d", to: "c" },
+      ],
+    );
+    expect(lane.edges.map((e) => `${tname(e.from)}->${tname(e.to)}`).sort()).toEqual([
+      "a->b",
+      "a->c",
+      "d->c",
     ]);
-    expect(lane.edges.map((e) => `${e.from}->${e.to}`).sort()).toEqual(["a->b", "a->c", "d->c"]);
     for (const edge of lane.edges) expect(edge.points.length).toBeGreaterThanOrEqual(2);
   });
 
   it("ignores an edge naming something outside the lane, and a self-edge", () => {
-    const lane = layoutLane(["a", "b"], [
-      { from: "a", to: "elsewhere" },
-      { from: "a", to: "a" },
-    ]);
+    const lane = lay(
+      ["a", "b"],
+      [
+        { from: "a", to: "elsewhere" },
+        { from: "a", to: "a" },
+      ],
+    );
     expect(lane.edges).toEqual([]);
     // Neither edge sequences anything, so both members are loose and lay out as a
     // one-row grid.
@@ -138,7 +164,7 @@ describe("layoutLane", () => {
   });
 
   it("grids the members nothing has sequenced instead of stacking them", () => {
-    const lane = layoutLane(ids(9), []);
+    const lane = lay(ids(9), []);
     expect(new Set(lane.nodes.map((n) => n.y)).size).toBeGreaterThan(1);
     expect(new Set(lane.nodes.map((n) => n.x)).size).toBeGreaterThan(1);
     expect(lane.height).toBeLessThan(9 * NODE_HEIGHT);
@@ -149,14 +175,14 @@ describe("layoutLane", () => {
     // on whether it held any edge at all, so one `blocks` edge among many children
     // turned wrapping off for all the rest and piled them into a single column.
     const members = ids(12);
-    const lane = layoutLane(members, [{ from: "n0", to: "n1" }]);
-    const loose = lane.nodes.filter((n) => n.id !== "n0" && n.id !== "n1");
+    const lane = lay(members, [{ from: "n0", to: "n1" }]);
+    const loose = lane.nodes.filter((n) => n.id !== tid("n0") && n.id !== tid("n1"));
     expect(new Set(loose.map((n) => n.x)).size).toBeGreaterThan(1);
     expect(lane.height).toBeLessThan(members.length * NODE_HEIGHT);
   });
 
   it("keeps the sequenced part clear of the loose one", () => {
-    const lane = layoutLane(["a", "b", "x", "y"], [{ from: "a", to: "b" }]);
+    const lane = lay(["a", "b", "x", "y"], [{ from: "a", to: "b" }]);
     const rankedBottom = Math.max(
       at(lane, "a").y + at(lane, "a").height,
       at(lane, "b").y + at(lane, "b").height,
@@ -171,7 +197,7 @@ describe("layoutLane", () => {
     // every node is shrunk to make room for. A single-child plan was reporting 374px
     // for a 180px node and drawing it at half scale in a half-empty box.
     for (const n of [1, 2, 3, 5, 9]) {
-      const lane = layoutLane(ids(n), []);
+      const lane = lay(ids(n), []);
       const occupied = Math.max(...lane.nodes.map((node) => node.x + node.width));
       expect(lane.width, `${n} loose members`).toBe(occupied);
     }
@@ -180,13 +206,16 @@ describe("layoutLane", () => {
   it("reports bounds that actually contain every node", () => {
     // The component draws the lane into a viewBox of exactly these bounds and scales
     // that to fit, so a node outside them is a node drawn off the canvas.
-    const cases = [
+    const cases: { from: string; to: string }[][] = [
       [],
       [{ from: "n0", to: "n3" }],
-      [{ from: "n0", to: "n1" }, { from: "n1", to: "n4" }],
+      [
+        { from: "n0", to: "n1" },
+        { from: "n1", to: "n4" },
+      ],
     ];
     for (const edges of cases) {
-      const lane = layoutLane(ids(6), edges);
+      const lane = lay(ids(6), edges);
       for (const n of lane.nodes) {
         expect(n.x).toBeGreaterThanOrEqual(0);
         expect(n.y).toBeGreaterThanOrEqual(0);
@@ -197,21 +226,24 @@ describe("layoutLane", () => {
   });
 
   it("reports x/y as the node's top-left, at the size it told dagre", () => {
-    const lane = layoutLane(["only"], []);
+    const lane = lay(["only"], []);
     expect(lane.nodes[0]).toMatchObject({ x: 0, y: 0, width: NODE_WIDTH, height: NODE_HEIGHT });
   });
 
   it("lays a two-member grid out one gap apart", () => {
-    const lane = layoutLane(["a", "b"], []);
+    const lane = lay(["a", "b"], []);
     expect(at(lane, "b").x - at(lane, "a").x).toBe(NODE_WIDTH + NODE_SEP);
   });
 
   it("does not hang on a cycle", () => {
-    const lane = layoutLane(["a", "b", "c"], [
-      { from: "a", to: "b" },
-      { from: "b", to: "c" },
-      { from: "c", to: "a" },
-    ]);
+    const lane = lay(
+      ["a", "b", "c"],
+      [
+        { from: "a", to: "b" },
+        { from: "b", to: "c" },
+        { from: "c", to: "a" },
+      ],
+    );
     expect(lane.nodes).toHaveLength(3);
   });
 });
@@ -222,7 +254,12 @@ describe("edgePath", () => {
   });
 
   it("draws a straight line between two points", () => {
-    expect(edgePath([{ x: 0, y: 0 }, { x: 10, y: 4 }])).toBe("M0,0L10,4");
+    expect(
+      edgePath([
+        { x: 0, y: 0 },
+        { x: 10, y: 4 },
+      ]),
+    ).toBe("M0,0L10,4");
   });
 
   it("keeps both endpoints exact through the smoothing", () => {

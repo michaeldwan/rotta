@@ -1,7 +1,7 @@
 IMPLEMENTING — build one claimed task or plan
 
-You are given one claimed `things` id by an executor. Build it, run its checks{{if .AfterTask}} and
-`after_task`{{end}}, then report back. Don't close it; the executor closes it.
+You are given one claimed `things` id by an executor. Build it, run its checks{{#afterTask}} and
+`after_task`{{/afterTask}}, then report back. Don't close it; the executor closes it.
 
 ## Read
 
@@ -23,16 +23,16 @@ say so and run none. If a check can't run, stop and report why.
 Capture anything you notice but won't do as an open note under the plan. Create the note and
 its `child_of` edge together in one `apply`.
 
-{{if .AfterTask}}## after_task
+{{#afterTask}}## after_task
 
 After the project checks pass, run:
 
-{{.AfterTask}}
+{{afterTask}}
 
 Address everything it finds. Run the project checks and `after_task` again after each change.
 Continue until the checks pass and `after_task` finds nothing. If it can't run, stop and report
 why.
 
-{{end}}## Report
+{{/afterTask}}## Report
 
 Report what changed, the checks you ran, and any notes you filed. Don't close the task or plan.

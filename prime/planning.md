@@ -33,8 +33,8 @@ correction. File once they agree with the whole proposal.
 
 Ask before drafting only when the request could mean two plans so different that
 drafting either would waste their time. Ask that one question through
-{{.QuestionTool}}, with real options and a recommendation, then draft. Without a
-structured-question tool, ask it in prose.{{.QuestionToolNote}}
+{{questionTool}}, with real options and a recommendation, then draft. Without a
+structured-question tool, ask it in prose.{{questionToolNote}}
 
 ## Write the plan
 

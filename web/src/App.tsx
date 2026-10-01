@@ -1,7 +1,18 @@
-import { createSignal, createMemo, createEffect, createResource, on, onMount, onCleanup, Show, batch, ErrorBoundary } from "solid-js";
-import { Router, Route, Navigate, useParams, useSearchParams, useNavigate, type RouteSectionProps } from "@solidjs/router";
-import type { Forest } from "./types.gen";
-import { fetchForest, fetchVersion, fetchMeta, fetchThingScope } from "./api";
+import {
+  createSignal,
+  createMemo,
+  createEffect,
+  createResource,
+  on,
+  onMount,
+  onCleanup,
+  Show,
+  batch,
+  ErrorBoundary,
+} from "solid-js";
+import { Router, Route, useParams, useSearchParams, useNavigate } from "@solidjs/router";
+import type { BackupStatus, Forest } from "./types";
+import { fetchForest, fetchVersion, fetchMeta, fetchServerStatus, fetchThing } from "./api";
 import {
   listRows,
   buildRow,
@@ -11,13 +22,22 @@ import {
   resolveRowIndex,
   type WorkRow,
 } from "./forest";
-import { scopePath, thingPath, canonicalThingPath, lensQuery, parseLenses, type Lenses } from "./route";
+import {
+  projectPath,
+  thingPath,
+  parseThingId,
+  lensQuery,
+  parseLenses,
+  type Lenses,
+  type ProjectRef,
+} from "./route";
 import { Header } from "./components/Header";
 import { WorkList } from "./components/WorkList";
 import { Detail } from "./components/Detail";
 import { HelpOverlay } from "./components/HelpOverlay";
 import { CommandPalette } from "./components/CommandPalette";
 import { Specimen } from "./components/Specimen";
+import { ProjectList } from "./components/ProjectList";
 import styles from "./App.module.css";
 
 // Poll for committed changes every 500ms.
@@ -25,17 +45,20 @@ const POLL_MS = 500;
 // Redraw cadence so relative timestamps ("2m ago") advance while data is
 // unchanged.
 const REDRAW_MS = 30_000;
+// Read the project's backup state every minute: the server checks its backups
+// every ten, so the header's warning lags a check by at most this.
+const BACKUP_POLL_MS = 60_000;
 
-// App wires the URL grammar to the shell. State lives in the URL: the scope and
+// App wires the URL grammar to the pages. State lives in the URL: the project and
 // the focused thing are the path; the lenses (subtype, tags) are query params
-// (see route.ts). Shell is the Router root layout so it stays mounted across
-// every route — selecting a thing never tears down the poll loop or the loaded
-// forest. /thing/<id> is the canonical entry:
-// it resolves the thing's scope server-side and redirects into the two-pane URL.
+// (see route.ts). Root is the Router's root layout so it stays mounted across
+// every route: / shows the project list, and a project's routes show its Shell,
+// keyed by the project so moving to another one starts it fresh. Within a
+// project, selecting a thing never tears down the poll loop or the loaded forest.
 export function App() {
   // The graph's specimen sheet, at /_specimen. Dev-only and checked before the
   // router: `import.meta.env.DEV` is a compile-time constant, so the whole sheet and
-  // its fixtures are dropped from the production bundle that `things web` embeds.
+  // its fixtures are dropped from the production bundle the server serves.
   // The check is not reactive, which is what it wants to be — the sheet is a page
   // you load, not a view you navigate into.
   if (import.meta.env.DEV && window.location.pathname === "/_specimen") return <Specimen />;
@@ -46,11 +69,29 @@ export function App() {
   // offers a reload rather than a white screen.
   return (
     <ErrorBoundary fallback={(err, reset) => <AppError message={errorText(err)} reset={reset} />}>
-      <Router root={Shell}>
-        <Route path={["/", "/scope/:scope", "/scope/:scope/thing/:thingId"]} component={() => null} />
-        <Route path="/thing/:id" component={ThingRedirect} />
+      <Router root={Root}>
+        <Route path={["/", "/:owner/:project", "/:owner/:project/:id"]} component={() => null} />
       </Router>
     </ErrorBoundary>
+  );
+}
+
+// Root picks the page for the route: the project list at /, or the project's
+// dashboard.
+function Root() {
+  const params = useParams();
+  // A string key, so moving between a project's own routes (a new focused thing)
+  // leaves it unchanged and the Shell mounted.
+  const key = createMemo(() =>
+    params.owner && params.project ? JSON.stringify([params.owner, params.project]) : "",
+  );
+  return (
+    <Show when={key()} keyed fallback={<ProjectList />}>
+      {(k) => {
+        const [owner, project] = JSON.parse(k) as [string, string];
+        return <Shell project={{ owner, project }} />;
+      }}
+    </Show>
   );
 }
 
@@ -73,27 +114,7 @@ function AppError(props: { message: string; reset: () => void }) {
   );
 }
 
-// ThingRedirect is the /thing/<id> canonical entry. It asks the server which
-// scope to land in (a multi-scope thing is resolved server-side, preferring the
-// launch cwd) and replaces the URL with the two-pane route — or the all-scopes
-// root for a scopeless thing. replace, not push, so Back skips the bare entry.
-function ThingRedirect() {
-  const params = useParams();
-  const [resolved] = createResource(() => params.id, fetchThingScope);
-  return (
-    // A failed resolve (a bad or deleted id in a pasted /thing/<id> link) sends
-    // the user to the all-scopes view rather than white-screening on the thrown
-    // resource error — reading resolved() would re-throw, so the error case is
-    // checked first and never reaches that read.
-    <Show when={!resolved.error} fallback={<Navigate href="/" />}>
-      <Show when={resolved()} fallback={<div class={styles.empty}>resolving…</div>}>
-        {(r) => <Navigate href={r().scope ? thingPath(r().scope, params.id!) : "/"} />}
-      </Show>
-    </Show>
-  );
-}
-
-function Shell(props: RouteSectionProps) {
+function Shell(props: { project: ProjectRef }) {
   const routeParams = useParams();
   // Read-only: nothing in the shell writes a query param. The two surviving lens
   // params still narrow the list, but no UI sets them — a lens comes from the URL
@@ -101,38 +122,34 @@ function Shell(props: RouteSectionProps) {
   const [search] = useSearchParams();
   const navigate = useNavigate();
 
-  // Route-derived state — the single source of truth. Scope and the focused
-  // thing are the path; the lenses are query params. A scope id carries ':' and
-  // '/', so it rides the path percent-encoded and decodes back out here.
-  const scope = () => (routeParams.scope ? decodeURIComponent(routeParams.scope) : "");
-  const selID = () => routeParams.thingId ?? "";
+  // Route-derived state — the single source of truth. The project and the
+  // focused thing are the path; the lenses are query params. The project is fixed
+  // for the Shell's life: Root starts a new one for another project.
+  const project = props.project;
+  const selID = () => parseThingId(routeParams.id);
   // lenses decodes the query-param half of the URL (route.ts owns the grammar).
   const lenses = createMemo<Lenses>(() => parseLenses(search));
 
   const [forest, setForest] = createSignal<Forest>([]);
-  // forestScope is the scope the loaded forest belongs to (null before the first
-  // load). The forest signal still holds the previous scope's data during the
-  // async window after a scope change, so the rendered list gates on this matching
-  // the current route scope — otherwise a set scope would briefly show the prior
-  // scope's (or all) things (the cross-scope leak).
-  const [forestScope, setForestScope] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [loaded, setLoaded] = createSignal(false);
-  // -1 can't equal any real data_version, so the first poll always loads
-  // (app.go's watermark: -1 sentinel).
+  // -1 can't equal any real data_version, so the first poll always loads.
   let watermark = -1;
 
-  const [meta] = createResource(fetchMeta);
+  const [meta] = createResource(() => fetchMeta(project));
   // metaData reads the meta resource guarded: reading an errored resource
   // re-throws, so a transient /api/meta failure would otherwise crash through the
   // controls that read it. undefined while loading or after a failure — every
   // reader already tolerates an absent vocabulary.
   const metaData = () => (meta.error ? undefined : meta());
-  // currentForest is the forest only when it belongs to the current route scope;
-  // [] during the post-scope-change load window so no stale/other-scope rows
-  // render. Everything downstream reads this, keeping the rendered list
-  // consistent with the route scope.
-  const currentForest = createMemo<Forest>(() => (forestScope() === scope() ? forest() : []));
+  // backup is this project's entry in /_/status. A failed read keeps the last
+  // one: the disconnected banner already says when the server is gone.
+  const [backup, setBackup] = createSignal<BackupStatus | undefined>();
+  function pollBackup() {
+    fetchServerStatus()
+      .then((status) => setBackup(status.backups.find((b) => b.project === project.project)))
+      .catch(() => undefined);
+  }
   const [showHelp, setShowHelp] = createSignal(false);
   const [showPalette, setShowPalette] = createSignal(false);
 
@@ -146,11 +163,11 @@ function Shell(props: RouteSectionProps) {
   // the active lenses, with each one's live child plans under it. A plan's tasks
   // and notes are still not rows — they stay in its progress strip and its graph.
   const rows = createMemo<WorkRow[]>(() =>
-    listRows(currentForest(), { subtype: lenses().subtype, tags: lenses().tags }),
+    listRows(forest(), { subtype: lenses().subtype, tags: lenses().tags }),
   );
   // The header counters, derived client-side from the loaded forest — every node at
   // any depth, terminal things excluded.
-  const counts = createMemo(() => countWork(currentForest()));
+  const counts = createMemo(() => countWork(forest()));
 
   // selectedRow is the focused thing's derived row, looked up over the whole
   // forest rather than the visible rows: a plan's children are not rows, so the
@@ -158,7 +175,7 @@ function Shell(props: RouteSectionProps) {
   // focused one. undefined when the thing isn't in the loaded forest at all (the
   // detail pane still fetches it by id, so it renders regardless).
   const selectedRow = createMemo<WorkRow | undefined>(() => {
-    const node = findNode(currentForest(), selID());
+    const node = findNode(forest(), selID());
     return node ? buildRow(node) : undefined;
   });
 
@@ -166,21 +183,14 @@ function Shell(props: RouteSectionProps) {
     setError(errorText(e));
   }
 
-  // load fetches the (scoped) forest and applies it. version is the watermark to
-  // publish so the detail pane refetches the selected thing when its data changed
-  // (not only on a selection move).
+  // load fetches the forest and applies it. version is the watermark to publish so
+  // the detail pane refetches the selected thing when its data changed (not only
+  // on a selection move).
   function load(version: number): Promise<void> {
-    // Capture the scope this fetch is for. A rapid scope change can leave two
-    // loads in flight; without this guard an earlier scope's fetch resolving last
-    // would clobber the current scope's forest (the cross-scope leak). Drop any
-    // resolve whose scope is no longer current — the newer load owns the signal.
-    const reqScope = scope();
-    return fetchForest(reqScope)
+    return fetchForest(project)
       .then((f) => {
-        if (reqScope !== scope()) return;
         batch(() => {
           setForest(f);
-          setForestScope(reqScope);
           setLoaded(true);
           setError(null);
           setDataVersion(version);
@@ -189,11 +199,11 @@ function Shell(props: RouteSectionProps) {
       .catch(reportError);
   }
 
-  // poll mirrors app.go's refresh: read the watermark, reload the forest only
-  // when it advanced. Selection and scroll survive because the load only swaps
-  // the data — the focus lives in the URL, untouched by a reload.
+  // poll reads the watermark and reloads the forest only when it advanced.
+  // Selection and scroll survive because the load only swaps the data — the focus
+  // lives in the URL, untouched by a reload.
   function poll() {
-    fetchVersion()
+    fetchVersion(project)
       .then((v) => {
         setError(null);
         if (v === watermark) return;
@@ -203,76 +213,54 @@ function Shell(props: RouteSectionProps) {
       .catch(reportError);
   }
 
-  // The scope is a request param, not part of the data_version watermark, so the
-  // poll won't reload on its own when the route's scope changes — reload here.
-  // defer skips the initial run (onMount's poll does the first load); the version
-  // is unchanged since scope alters which roots show, not any one thing's data.
-  createEffect(on(scope, () => void load(dataVersion()), { defer: true }));
+  // An imported thing's old 16-character id, or a unique prefix of it, in the URL
+  // (a link from before the integer ids) is resolved and replaced by its integer id. The server does this
+  // on a page load; this covers the dev server, which serves the SPA for any path.
+  // An id that resolves to nothing leaves the project's list.
+  createEffect(
+    on(
+      () => routeParams.id,
+      (raw) => {
+        if (raw === undefined || parseThingId(raw) !== undefined) return;
+        fetchThing(project, raw)
+          .then((thing) => {
+            if (routeParams.id !== raw) return;
+            navigate(thingPath(project, thing.id) + lensQuery(lenses()), { replace: true });
+          })
+          .catch(() => {
+            if (routeParams.id === raw) navigate(projectPath(project), { replace: true });
+          });
+      },
+    ),
+  );
 
-  // openThing focuses a thing by routing to its two-pane URL. Within a scope the
-  // path is built directly and the active lenses ride along. From the all-scopes
-  // view the thing's scope is unknown client-side, so it routes through the
-  // canonical resolver (jumpToThing). replace=true is for keyboard cursor moves —
-  // they update the URL without stacking a history entry per keystroke; a click
-  // pushes so Back returns to the prior thing.
-  function openThing(id: string, replace: boolean) {
-    if (!id) return;
-    if (scope()) {
-      navigate(thingPath(scope(), id) + lensQuery(lenses()), { replace });
-      return;
-    }
-    jumpToThing(id, replace);
+  // openThing focuses a thing by routing to its two-pane URL, carrying the active
+  // lenses. replace=true is for keyboard cursor moves — they update the URL without
+  // stacking a history entry per keystroke; a click pushes so Back returns to the
+  // prior thing.
+  function openThing(id: number, replace: boolean) {
+    navigate(thingPath(project, id) + lensQuery(lenses()), { replace });
   }
 
-  // jumpToThing resolves a thing's scope server-side (it may belong to several;
-  // the server picks one, preferring the launch cwd) and routes into the two-pane
-  // URL for that scope — or the all-scopes root for a scopeless thing. Used for
-  // all-scopes selection and edge-neighbor jumps, where the target's scope may
-  // differ from the current one; it lands a fresh view, so it carries no lenses.
-  // The resolves are async, so a rapid second jump (e.g. holding the down arrow
-  // in the all-scopes view) must win even if it resolves first: pendingJump records the
-  // latest requested id, and a resolve that's no longer the latest is dropped so
-  // navigation can't land out of order.
-  let pendingJump = "";
-  function jumpToThing(id: string, replace: boolean) {
-    pendingJump = id;
-    fetchThingScope(id)
-      .then((r) => {
-        if (pendingJump !== id) return;
-        navigate(r.scope ? thingPath(r.scope, id) : "/", { replace });
-      })
-      // A failed resolve is a bad/deleted id, not a dead server — don't raise the
-      // "server stopped" banner (reportError). A genuinely down server surfaces
-      // through the poll instead. Log and leave the user where they are.
-      .catch((e) => console.error("jump resolve failed", e));
-  }
-
-  // selectScope changes the project filter, keeping the active lenses and dropping
-  // the focused thing (it may not exist in the new scope). A click on the selector
-  // is a deliberate move, so it pushes history.
-  function selectScope(value: string) {
-    if (value === scope()) return;
-    navigate(scopePath(value) + lensQuery(lenses()));
-  }
-
-  // navigateTo jumps to an edge neighbor. The neighbor may live in another scope,
-  // so it always routes through the canonical resolver. Focus lands on the stable
-  // detail pane first: the clicked edge button unmounts when the pane refetches,
-  // dropping focus to <body>, so a keyboard user would otherwise lose their place.
-  function navigateTo(id: string) {
-    if (!id) return;
+  // navigateTo jumps to an edge neighbor. Focus lands on the stable detail pane
+  // first: the clicked edge button unmounts when the pane refetches, dropping focus
+  // to <body>, so a keyboard user would otherwise lose their place.
+  function navigateTo(id: number) {
     focusDetail();
-    jumpToThing(id, false);
+    openThing(id, false);
   }
 
   onMount(() => {
     poll();
     const pollTimer = setInterval(poll, POLL_MS);
     const redrawTimer = setInterval(() => setClock((c) => c + 1), REDRAW_MS);
+    pollBackup();
+    const backupTimer = setInterval(pollBackup, BACKUP_POLL_MS);
     window.addEventListener("keydown", onKeyDown);
     onCleanup(() => {
       clearInterval(pollTimer);
       clearInterval(redrawTimer);
+      clearInterval(backupTimer);
       window.removeEventListener("keydown", onKeyDown);
     });
   });
@@ -281,7 +269,7 @@ function Shell(props: RouteSectionProps) {
   function moveCursor(delta: number) {
     const list = rows();
     if (list.length === 0) return;
-    const found = resolveRowIndex(list, currentForest(), selID());
+    const found = resolveRowIndex(list, forest(), selID());
     const next = nextCursorIndex(found, delta, list.length);
     openThing(list[next].thing.id, true);
   }
@@ -291,7 +279,7 @@ function Shell(props: RouteSectionProps) {
   // subplan under something collapsed.
   function cursorRow(): { row: WorkRow; index: number } | undefined {
     const list = rows();
-    const index = resolveRowIndex(list, currentForest(), selID());
+    const index = resolveRowIndex(list, forest(), selID());
     return index < 0 ? undefined : { row: list[index], index };
   }
 
@@ -325,15 +313,7 @@ function Shell(props: RouteSectionProps) {
     setShowPalette(true);
   }
 
-  // jumpById routes through the canonical /thing/<id> entry, which resolves the
-  // thing's scope server-side — so a palette jump lands correctly wherever the
-  // thing lives, even outside the current scope. push (not replace) so Back
-  // returns to where the palette was opened.
-  function jumpById(id: string) {
-    navigate(canonicalThingPath(id));
-  }
-
-  // --- keyboard routing (app.go handleKey + tree.go Update) ---
+  // --- keyboard routing ---
   function onKeyDown(e: KeyboardEvent) {
     // Cmd-K / Ctrl-K toggles the command palette from anywhere — even while a text
     // field or a result list is focused — so it's handled before the overlay and
@@ -346,7 +326,7 @@ function Shell(props: RouteSectionProps) {
       return;
     }
     // While the help overlay is up, ? and Esc close it and everything else is
-    // swallowed (app.go).
+    // swallowed.
     if (showHelp()) {
       if (e.key === "?" || e.key === "Escape") {
         e.preventDefault();
@@ -401,12 +381,11 @@ function Shell(props: RouteSectionProps) {
   return (
     <div class={styles.app}>
       <Header
-        scope={scope()}
-        scopes={metaData()?.scopes ?? []}
+        project={project}
         counts={counts()}
         store={metaData()?.store}
+        backup={backup()}
         onOpenPalette={openPalette}
-        onSelectScope={selectScope}
       />
       <Show when={error()}>
         {(message) => (
@@ -415,24 +394,34 @@ function Shell(props: RouteSectionProps) {
               <strong>server stopped — reconnecting…</strong>
               <span>{message()}</span>
             </div>
-            {/* No close button: window.close() silently no-ops for a tab the OS
-                (not a script) opened — which is how `things web` launches it — so
-                a button that looks like it closes the tab but doesn't would mislead.
-                Guide the manual close instead. */}
+            {/* No close button: window.close() silently no-ops for a tab a
+                script didn't open, so a button that looks like it closes the tab
+                but doesn't would mislead. Guide the manual close instead. */}
             <span class={styles.dismissHint}>you can close this tab</span>
           </div>
         )}
       </Show>
       <div class={styles.body}>
         <aside class={styles.listPane} aria-label="work list">
-          <WorkList rows={rows()} selID={selID()} clock={clock()} onSelect={(id) => openThing(id, false)} />
+          <WorkList
+            rows={rows()}
+            selID={selID()}
+            clock={clock()}
+            onSelect={(id) => openThing(id, false)}
+          />
         </aside>
-        <article class={styles.detailPane} ref={detailPaneEl} tabindex={-1} aria-label="selected work detail">
+        <article
+          class={styles.detailPane}
+          ref={detailPaneEl}
+          tabindex={-1}
+          aria-label="selected work detail"
+        >
           <Show when={loaded()} fallback={<div class={styles.empty}>loading…</div>}>
             <Detail
+              project={project}
               id={selID()}
               row={selectedRow()}
-              forest={currentForest()}
+              forest={forest()}
               clock={clock()}
               version={dataVersion()}
               onChanged={poll}
@@ -445,12 +434,12 @@ function Shell(props: RouteSectionProps) {
         <HelpOverlay onClose={() => setShowHelp(false)} />
       </Show>
       <Show when={showPalette()}>
-        <CommandPalette scope={scope()} onClose={() => setShowPalette(false)} onJump={jumpById} />
+        <CommandPalette
+          project={project}
+          onClose={() => setShowPalette(false)}
+          onJump={(id) => openThing(id, false)}
+        />
       </Show>
-      {/* The matched leaf route renders here. The list routes render nothing
-          (their state is read from the URL above); /thing/<id> renders
-          ThingRedirect, which resolves the scope and navigates away. */}
-      {props.children}
     </div>
   );
 }

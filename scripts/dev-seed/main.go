@@ -1,8 +1,7 @@
 // Command dev-seed seeds a dev store from the live store by calling
 // devhelpers.Seed. It is invoked by bin/things-dev (guarded, only when the
-// target store doesn't already exist) and by the mise data:seed/data:reset
-// tasks. It is never built into a release binary — only `go build -tags
-// release ./cmd/things` ships.
+// target store doesn't already exist). It is never built into a release
+// binary — only `go build -tags release ./cmd/things` ships.
 package main
 
 import (

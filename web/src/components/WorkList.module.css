@@ -198,7 +198,6 @@
   color: var(--fg-soft);
 }
 
-
 /* One segment per live child. The strip's width is set from the child count
  * (--segments, inline) rather than left to its contents: a nested flex
  * container's intrinsic width collapses shrinkable children to their minimum,

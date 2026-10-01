@@ -7,7 +7,11 @@ import styles from "./Overlay.module.css";
 // path, so it stops a click on the panel from bubbling out and closing the
 // overlay. align positions the panel — centered (help) or near the top (command
 // palette). The panel and its styling are the caller's.
-export function Overlay(props: { onClose: () => void; align?: "center" | "top"; children: JSX.Element }) {
+export function Overlay(props: {
+  onClose: () => void;
+  align?: "center" | "top";
+  children: JSX.Element;
+}) {
   // Restore focus to whatever was focused before the overlay opened, so closing
   // the palette/help returns the keyboard user to their place (a list row)
   // instead of dropping focus to <body>. Captured synchronously during

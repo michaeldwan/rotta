@@ -1,53 +1,69 @@
-import { createResource, createSignal, createEffect, onCleanup, Show, Switch, Match, For, batch } from "solid-js";
+import {
+  createResource,
+  createSignal,
+  createEffect,
+  onCleanup,
+  Show,
+  Switch,
+  Match,
+  For,
+  batch,
+} from "solid-js";
 import { fetchMeta, writeStatus } from "../api";
+import type { ProjectRef } from "../route";
 import { isTerminal, reactionOf, asConflict, type WriteError, type Effect } from "../status";
+import type { Status } from "../types";
 import styles from "./StatusControl.module.css";
 
 // effectRecord narrows an effect's untyped record to the id/title shape every
 // effect carries. A status write can only produce cascaded_descendant and
-// preserved_boundary, both a db.ClosureDescendant; other relations exist on the
-// CLI (reparented_note) and never reach this control. record is deliberately
+// preserved_boundary, each naming a descendant; other relations (reparented_note)
+// come from other writes and never reach this control. record is deliberately
 // typed as an open object on the wire, so the title stays optional here rather
 // than assumed.
-function effectRecord(effect: Effect): { id?: string; title?: string } {
-  return (effect.record ?? {}) as { id?: string; title?: string };
+function effectRecord(effect: Effect): { id?: number; title?: string } {
+  return (effect.record ?? {}) as { id?: number; title?: string };
 }
 
 // effectLabel renders one cascade effect as a short line: the closed thing's
-// title when it has one, else its bare id.
+// title and id when it has a title, else its bare id.
 export function effectLabel(effect: Effect): string {
-  const { id = "", title } = effectRecord(effect);
-  return title ? `${title} (${id})` : id;
+  const { id, title } = effectRecord(effect);
+  const ref = id === undefined ? "" : `#${id}`;
+  return title ? `${title} (${ref})` : ref;
 }
 
 // EffectsList renders what else closed as a cascade of this write (e.g. a
 // cancel closing open child_of descendants). Renders nothing when there are no
 // effects — a write that triggers no cascade leaves the control unchanged.
-export function EffectsList(props: { effects: Effect[] }) {
+export function EffectsList(props: { effects: readonly Effect[] }) {
   return (
     <Show when={props.effects.length > 0}>
       <ul class={styles.effects}>
-        <For each={props.effects}>{(effect) => <li class={styles.effectItem}>closed {effectLabel(effect)}</li>}</For>
+        <For each={props.effects}>
+          {(effect) => <li class={styles.effectItem}>closed {effectLabel(effect)}</li>}
+        </For>
       </ul>
     </Show>
   );
 }
 
 interface StatusControlProps {
+  project: ProjectRef;
+  id: number;
   // current is the observed status the compare-and-swap guards on (sent as `from`).
-  id: string;
-  current: string;
+  current: Status;
   // onChanged asks the parent to refresh now so the optimistic status reconciles
   // with the server value without waiting out the poll interval.
   onChanged: () => void;
 }
 
 // StatusControl is the detail-pane affordance for changing a thing's status. It
-// lists the real statuses from db.ValidStatuses (via /api/meta), writes with a
+// lists the real statuses (from api/meta), writes with a
 // compare-and-swap on the observed status, applies the change optimistically,
 // and surfaces a 409 conflict (changed-under-you) instead of clobbering.
 export function StatusControl(props: StatusControlProps) {
-  const [meta] = createResource(fetchMeta);
+  const [meta] = createResource(() => fetchMeta(props.project));
   // metaData guards the read (reading an errored resource re-throws); the readers
   // below tolerate an absent vocabulary, so undefined-on-error degrades gracefully
   // rather than taking down the detail pane. Same pattern as App's metaData.
@@ -56,17 +72,17 @@ export function StatusControl(props: StatusControlProps) {
   // pending is the optimistic target while the write is in flight; the select
   // shows it immediately and it clears once the parent reload brings the real
   // value through props.current.
-  const [pending, setPending] = createSignal<string | null>(null);
+  const [pending, setPending] = createSignal<Status | null>(null);
   // transient is the one failure notice on screen — a 409 conflict or a gate
   // error — cleared before each new attempt.
   const [transient, setTransient] = createSignal<WriteError | null>(null);
   // effects is the cascade a successful write reported (e.g. a cancel closing
   // open child_of descendants) — cleared before each new attempt, same as
   // transient.
-  const [effects, setEffects] = createSignal<Effect[]>([]);
+  const [effects, setEffects] = createSignal<readonly Effect[]>([]);
   // draft holds a chosen terminal target while its required message is collected;
   // the inline message field shows while it's set.
-  const [draft, setDraft] = createSignal<string | null>(null);
+  const [draft, setDraft] = createSignal<Status | null>(null);
   const [message, setMessage] = createSignal("");
   let messageInput: HTMLInputElement | undefined;
   let selectEl: HTMLSelectElement | undefined;
@@ -97,7 +113,7 @@ export function StatusControl(props: StatusControlProps) {
     disposed = true;
   });
 
-  async function submit(target: string, msg: string) {
+  async function submit(target: Status, msg: string) {
     const from = props.current;
     batch(() => {
       setTransient(null);
@@ -106,7 +122,11 @@ export function StatusControl(props: StatusControlProps) {
     });
     let result: Parameters<typeof reactionOf>[0];
     try {
-      const data = await writeStatus(props.id, { status: target, from, message: msg });
+      const data = await writeStatus(props.project, props.id, {
+        status: target,
+        from,
+        ...(msg === "" ? {} : { message: msg }),
+      });
       result = { ok: true, data };
     } catch (error) {
       result = { ok: false, error };
@@ -121,7 +141,7 @@ export function StatusControl(props: StatusControlProps) {
     if (reload) props.onChanged();
   }
 
-  function onPick(target: string) {
+  function onPick(target: Status) {
     if (target === props.current) return;
     // Terminal targets need a message (the db gate), so collect one first.
     if (isTerminal(target, metaData()?.terminal ?? [])) {
@@ -165,7 +185,7 @@ export function StatusControl(props: StatusControlProps) {
           id="status-select"
           class={styles.select}
           disabled={!!pending()}
-          onChange={(e) => onPick(e.currentTarget.value)}
+          onChange={(e) => onPick(e.currentTarget.value as Status)}
         >
           <For each={metaData()?.statuses ?? []}>{(s) => <option value={s}>{s}</option>}</For>
         </select>

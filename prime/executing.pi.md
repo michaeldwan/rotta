@@ -8,4 +8,4 @@ Start each worker with `requiredTools: ["codemode", "mcp__things__prime", "mcp__
 so a worker without the things tools fails at startup instead of working without them. If one
 fails that way, stop and report it. Workers use the things MCP tools, never a `things` binary.
 
-{{if .AnyModel}}The model lever is the extension's model parameter, when it has one.{{end}}
+{{#anyModel}}The model lever is the extension's model parameter, when it has one.{{/anyModel}}

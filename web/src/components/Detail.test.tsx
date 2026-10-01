@@ -1,21 +1,25 @@
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { batch, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Forest, Thing, TreeNode } from "../types.gen";
+import type { Forest, Thing, TreeNode } from "../types";
 import { buildRow } from "../forest";
 import { Detail } from "./Detail";
+import { tid } from "../fixtureIds";
+
+const project = { owner: "md", project: "things" };
 
 // The pane fetches its subject and the status control fetches the status
 // vocabulary, so the test stubs fetch and routes by path — the same approach
 // StatusControl's own test uses, which keeps api.ts in the exercised path.
 function stubFetch(subject: Thing) {
-  const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
   vi.stubGlobal(
     "fetch",
     vi.fn((input: string) =>
       Promise.resolve(
-        input.startsWith("/api/meta")
-          ? json({ statuses: ["open", "done"], frontiers: [], terminal: ["done"], scopes: [] })
+        input.endsWith("/api/meta")
+          ? json({ statuses: ["open", "done"], frontiers: [], terminal: ["done"] })
           : json(subject),
       ),
     ),
@@ -28,7 +32,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
+function thing(over: Partial<Thing> & { id: number; title: string }): Thing {
   return {
     body: "",
     status: "open",
@@ -42,7 +46,7 @@ function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
 // The plan under test: goals, a body, tags, a comment, inherited context —
 // everything the document and the rail decide what to do with.
 const subject = thing({
-  id: "p1",
+  id: tid("p1"),
   title: "Land the redesigned dashboard",
   type: "plan",
   subtype: "feature",
@@ -51,8 +55,8 @@ const subject = thing({
   body: "The prose that supports the goals.",
   goals: [
     {
-      id: "g1",
-      thing_id: "p1",
+      id: tid("g1"),
+      thing_id: tid("p1"),
       outcome: "The detail pane reads as a document",
       verification: "Open a plan and compare with screen A",
       state: "approved",
@@ -65,7 +69,7 @@ const subject = thing({
   ],
   comments: [
     {
-      id: "c1",
+      id: tid("c1"),
       body: "The rail lands with the document.",
       created_by: "md",
       created_at: "2026-07-01T00:00:00.000Z",
@@ -73,7 +77,9 @@ const subject = thing({
       to_status: "done",
     },
   ],
-  inherited_context: [{ id: "parent", title: "Umbrella plan", body: "Inherited guidance prose." }],
+  inherited_context: [
+    { id: tid("parent"), title: "Umbrella plan", body: "Inherited guidance prose." },
+  ],
 });
 
 // The forest the shell has loaded: the plan with a ready child (so its composed
@@ -81,10 +87,26 @@ const subject = thing({
 const forest: Forest = [
   {
     thing: subject,
-    children: [{ thing: thing({ id: "t1", title: "A ready task", type: "task", frontier: "ready" }), children: [] }],
+    children: [
+      {
+        thing: thing({ id: tid("t1"), title: "A ready task", type: "task", frontier: "ready" }),
+        children: [],
+      },
+    ],
   },
-  { thing: thing({ id: "n1", title: "Shares the dashboard tag", type: "note", tags: ["dashboard"] }), children: [] },
-  { thing: thing({ id: "n2", title: "Shares nothing", type: "note", tags: ["other"] }), children: [] },
+  {
+    thing: thing({
+      id: tid("n1"),
+      title: "Shares the dashboard tag",
+      type: "note",
+      tags: ["dashboard"],
+    }),
+    children: [],
+  },
+  {
+    thing: thing({ id: tid("n2"), title: "Shares nothing", type: "note", tags: ["other"] }),
+    children: [],
+  },
 ];
 
 function renderDetail(over: { subject?: Thing; forest?: Forest } = {}) {
@@ -96,6 +118,7 @@ function renderDetail(over: { subject?: Thing; forest?: Forest } = {}) {
   const node = tree.find((n) => n.thing.id === t.id);
   return render(() => (
     <Detail
+      project={project}
       id={t.id}
       row={node ? buildRow(node) : undefined}
       forest={tree}
@@ -157,6 +180,17 @@ describe("Detail", () => {
     expect(result.getByText("goals · 1 approved")).toBeTruthy();
   });
 
+  it("says so when a goal's outcome or verification is empty", async () => {
+    // Goals imported from the Go store can carry either as "".
+    const goal = subject.goals![0]!;
+    const result = renderDetail({
+      subject: { ...subject, goals: [{ ...goal, outcome: "", verification: " " }] },
+    });
+    expect(await result.findByText("no outcome")).toBeTruthy();
+    expect(result.getByText("verify")).toBeTruthy();
+    expect(result.getByText("none")).toBeTruthy();
+  });
+
   it("lists related things that share a tag, and nothing else", async () => {
     const result = renderDetail();
     expect(await result.findByText("Shares the dashboard tag")).toBeTruthy();
@@ -174,7 +208,7 @@ describe("Detail", () => {
     // clicked.
     const onNavigate = vi.fn();
     const closed = thing({
-      id: "d1",
+      id: tid("d1"),
       title: "A finished plan on the same tag",
       status: "done",
       frontier: "done",
@@ -184,6 +218,7 @@ describe("Detail", () => {
     const tree: Forest = [...forest, { thing: closed, children: [] }];
     const result = render(() => (
       <Detail
+        project={project}
         id={subject.id}
         row={buildRow(tree[0])}
         forest={tree}
@@ -198,7 +233,7 @@ describe("Detail", () => {
     expect(item.className).toContain("relatedTerminal");
     expect(item.textContent).toContain("✓ done");
     fireEvent.click(item);
-    expect(onNavigate).toHaveBeenLastCalledWith("d1");
+    expect(onNavigate).toHaveBeenLastCalledWith(tid("d1"));
 
     // The live neighbour beside it carries neither, so the mark means something.
     const live = result.getByText("Shares the dashboard tag").closest("button")!;
@@ -215,13 +250,14 @@ describe("Detail", () => {
       ...subject,
       edges: {
         outgoing: {
-          relates_to: [{ id: "r1", status: "done", title: "A related, finished note" }],
+          relates_to: [{ id: tid("r1"), status: "done", title: "A related, finished note" }],
         },
       },
     };
     stubFetch(withEdge);
     const result = render(() => (
       <Detail
+        project={project}
         id={withEdge.id}
         row={buildRow(forest[0])}
         forest={forest}
@@ -239,7 +275,7 @@ describe("Detail", () => {
     // The row carries only the terminal glyph, named for a screen reader.
     expect(result.getByRole("img", { name: "done" })).toBeTruthy();
     fireEvent.click(item);
-    expect(onNavigate).toHaveBeenLastCalledWith("r1");
+    expect(onNavigate).toHaveBeenLastCalledWith(tid("r1"));
   });
 
   it("drops the inherited-context section — the parent is one click away", async () => {
@@ -250,7 +286,9 @@ describe("Detail", () => {
 
   it("renders every unwired affordance hatched and inert", async () => {
     const result = renderDetail();
-    const edit = (await result.findByRole("button", { name: "Edit — not wired up yet" })) as HTMLButtonElement;
+    const edit = (await result.findByRole("button", {
+      name: "Edit — not wired up yet",
+    })) as HTMLButtonElement;
     expect(edit.disabled).toBe(true);
     expect(edit.className).toContain("not-wired");
 
@@ -287,12 +325,18 @@ describe("Detail", () => {
     const ready: TreeNode = { thing: subject, children: [] };
     const claimed: TreeNode = {
       thing: subject,
-      children: [{ thing: thing({ id: "t1", title: "A claimed task", type: "task", claimed: true }), children: [] }],
+      children: [
+        {
+          thing: thing({ id: tid("t1"), title: "A claimed task", type: "task", claimed: true }),
+          children: [],
+        },
+      ],
     };
     const [node, setNode] = createSignal(ready);
     stubFetch(subject);
     const result = render(() => (
       <Detail
+        project={project}
         id={subject.id}
         row={buildRow(node())}
         forest={forest}
@@ -320,9 +364,14 @@ describe("Detail", () => {
     // incoming row says `reviewable`, and composing over a childless node — the
     // fallback for a thing that isn't in the forest at all — would say `blocked`,
     // the plan's own frontier.
-    const child = thing({ id: "cc", title: "A ready task under it", type: "task", frontier: "ready" });
-    const outgoing = thing({ id: "pp", title: "The outgoing plan", frontier: "blocked" });
-    const incoming = thing({ id: "qq", title: "The incoming plan", frontier: "reviewable" });
+    const child = thing({
+      id: tid("cc"),
+      title: "A ready task under it",
+      type: "task",
+      frontier: "ready",
+    });
+    const outgoing = thing({ id: tid("pp"), title: "The outgoing plan", frontier: "blocked" });
+    const incoming = thing({ id: tid("qq"), title: "The incoming plan", frontier: "reviewable" });
     const tree: Forest = [
       { thing: outgoing, children: [{ thing: child, children: [] }] },
       { thing: incoming, children: [] },
@@ -334,10 +383,12 @@ describe("Detail", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string) => {
-        if (input.startsWith("/api/meta")) {
-          return Promise.resolve(json({ statuses: ["open", "done"], frontiers: [], terminal: ["done"], scopes: [] }));
+        if (input.endsWith("/api/meta")) {
+          return Promise.resolve(
+            json({ statuses: ["open", "done"], frontiers: [], terminal: ["done"] }),
+          );
         }
-        if (input.includes(incoming.id)) {
+        if (input.endsWith(`/things/${incoming.id}`)) {
           return new Promise<Response>((resolve) => {
             releaseIncoming = () => resolve(json(incoming));
           });
@@ -349,6 +400,7 @@ describe("Detail", () => {
     const [selID, setSelID] = createSignal(outgoing.id);
     const result = render(() => (
       <Detail
+        project={project}
         id={selID()}
         row={buildRow(tree.find((n) => n.thing.id === selID())!)}
         forest={tree}
@@ -381,12 +433,17 @@ describe("Detail", () => {
     // thing() keeps returning the old document for the whole round-trip. The pill
     // must still read the snapshot the displayed document came from, not the
     // parent's already-advanced row.
-    const child = thing({ id: "cc", title: "A ready task", type: "task", frontier: "ready" });
-    const plan = thing({ id: "pp", title: "The plan", frontier: "blocked" });
+    const child = thing({ id: tid("cc"), title: "A ready task", type: "task", frontier: "ready" });
+    const plan = thing({ id: tid("pp"), title: "The plan", frontier: "blocked" });
     const treeV1: Forest = [{ thing: plan, children: [{ thing: child, children: [] }] }];
     // v2's row composes `reviewable` for the same id — the fresher answer the
     // parent would have if it raced ahead of the still-fetching document.
-    const reviewableChild = thing({ id: "cc", title: "A ready task", type: "task", frontier: "reviewable" });
+    const reviewableChild = thing({
+      id: tid("cc"),
+      title: "A ready task",
+      type: "task",
+      frontier: "reviewable",
+    });
     const treeV2: Forest = [{ thing: plan, children: [{ thing: reviewableChild, children: [] }] }];
 
     let releaseV2 = () => undefined as void;
@@ -396,8 +453,10 @@ describe("Detail", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string) => {
-        if (input.startsWith("/api/meta")) {
-          return Promise.resolve(json({ statuses: ["open", "done"], frontiers: [], terminal: ["done"], scopes: [] }));
+        if (input.endsWith("/api/meta")) {
+          return Promise.resolve(
+            json({ statuses: ["open", "done"], frontiers: [], terminal: ["done"] }),
+          );
         }
         fetchCount++;
         if (fetchCount === 1) return Promise.resolve(json(plan));
@@ -414,6 +473,7 @@ describe("Detail", () => {
     const [tree, setTree] = createSignal(treeV1);
     const result = render(() => (
       <Detail
+        project={project}
         id={plan.id}
         row={buildRow(tree()[0])}
         forest={tree()}
@@ -448,12 +508,17 @@ describe("Detail", () => {
   it("re-reads a related item's mark when the forest reloads", async () => {
     // The poll swaps the whole forest, so a neighbour that finished between two polls
     // has to pick up its mark in place — the same silent failure as the pill above.
-    const live = thing({ id: "r1", title: "A neighbour on the same tag", tags: ["dashboard"] });
+    const live = thing({
+      id: tid("r1"),
+      title: "A neighbour on the same tag",
+      tags: ["dashboard"],
+    });
     const closed = thing({ ...live, status: "done", frontier: "done" });
     const [tree, setTree] = createSignal<Forest>([...forest, { thing: live, children: [] }]);
     stubFetch(subject);
     const result = render(() => (
       <Detail
+        project={project}
         id={subject.id}
         row={undefined}
         forest={tree()}
@@ -463,9 +528,9 @@ describe("Detail", () => {
         onNavigate={() => undefined}
       />
     ));
-    expect((await result.findByText("A neighbour on the same tag")).closest("button")!.textContent).not.toContain(
-      "done",
-    );
+    expect(
+      (await result.findByText("A neighbour on the same tag")).closest("button")!.textContent,
+    ).not.toContain("done");
     setTree([...forest, { thing: closed, children: [] }]);
     const item = result.getByText("A neighbour on the same tag").closest("button")!;
     expect(item.textContent).toContain("✓ done");
@@ -476,13 +541,21 @@ describe("Detail", () => {
     const [clock, setClock] = createSignal(0);
     const recent = thing({
       ...subject,
-      id: "p1",
+      id: tid("p1"),
       title: subject.title,
-      comments: [{ id: "c1", body: "just filed", created_by: "md", created_at: new Date().toISOString() }],
+      comments: [
+        {
+          id: tid("c1"),
+          body: "just filed",
+          created_by: "md",
+          created_at: new Date().toISOString(),
+        },
+      ],
     });
     stubFetch(recent);
     const result = render(() => (
       <Detail
+        project={project}
         id={recent.id}
         row={undefined}
         forest={forest}
@@ -505,6 +578,7 @@ describe("Detail", () => {
     const [version, setVersion] = createSignal(1);
     const result = render(() => (
       <Detail
+        project={project}
         id={subject.id}
         row={undefined}
         forest={forest}
@@ -517,7 +591,7 @@ describe("Detail", () => {
     await result.findByText("Land the redesigned dashboard");
     // The next poll brings an edited title through: the pane must show it, not the
     // title it fetched under the old watermark.
-    stubFetch(thing({ ...subject, id: "p1", title: "Retitled under a held selection" }));
+    stubFetch(thing({ ...subject, id: tid("p1"), title: "Retitled under a held selection" }));
     setVersion(2);
     expect(await result.findByText("Retitled under a held selection")).toBeTruthy();
   });
@@ -525,7 +599,8 @@ describe("Detail", () => {
   it("shows a placeholder with no selection, and an inline error on a failed fetch", async () => {
     const empty = render(() => (
       <Detail
-        id=""
+        project={project}
+        id={undefined}
         row={undefined}
         forest={forest}
         clock={0}
@@ -539,10 +614,14 @@ describe("Detail", () => {
 
     // A deleted or stale id must render inline. Reading an errored Solid resource
     // re-throws, so a missed guard here tears the whole shell down to a blank page.
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"error":"no such thing"}', { status: 404 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response('{"error":"no such thing"}', { status: 404 })),
+    );
     const failed = render(() => (
       <Detail
-        id="gone"
+        project={project}
+        id={tid("gone")}
         row={undefined}
         forest={forest}
         clock={0}
@@ -558,18 +637,18 @@ describe("Detail", () => {
     // 6vv7ny42r0d1wwj4, the web half: nothing in the composed payload carries the
     // title of a blocker of an ancestor, so the forest is what names it.
     const blocked = thing({
-      id: "t9",
+      id: tid("t9"),
       title: "A blocked task",
       type: "task",
       frontier: "blocked",
-      frontier_reasons: [{ thing_id: "blk", type: "ancestor_blocker" }],
+      frontier_reasons: [{ thing_id: tid("blk"), type: "ancestor_blocker" }],
     });
     const tree: Forest = [
       {
-        thing: thing({ id: "root", title: "Root plan" }),
+        thing: thing({ id: tid("root"), title: "Root plan" }),
         children: [
           { thing: blocked, children: [] },
-          { thing: thing({ id: "blk", title: "Waiting on review" }), children: [] },
+          { thing: thing({ id: tid("blk"), title: "Waiting on review" }), children: [] },
         ],
       },
     ];

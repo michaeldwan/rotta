@@ -1,4 +1,4 @@
-import type { Thing, TreeNode } from "./types.gen";
+import type { Thing, TreeNode } from "./types";
 
 // Presented state — the one place the dashboard turns a thing's canonical
 // signals into the word a person scanning the list reads. The list's row markers
@@ -119,6 +119,12 @@ export function composeState(node: TreeNode): ComposedState {
   };
   walk(node);
 
-  const marker: StateMarker = reviewable ? "reviewable" : ready ? "ready" : claimed ? "claimed" : "blocked";
+  const marker: StateMarker = reviewable
+    ? "reviewable"
+    : ready
+      ? "ready"
+      : claimed
+        ? "claimed"
+        : "blocked";
   return { marker, claimed };
 }

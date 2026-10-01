@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "overrides": [
+    {
+      "files": ["web/**/*.tsx"],
+      "rules": {
+        // Solid assigns a `let el!: HTMLElement` through its ref prop, which
+        // this rule can't see.
+        "no-unassigned-vars": "off"
+      }
+    }
+  ]
+}

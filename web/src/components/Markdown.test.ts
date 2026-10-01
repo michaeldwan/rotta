@@ -26,7 +26,11 @@ describe("Markdown rendering is XSS-inert", () => {
   it("drops unsafe link schemes to an empty href, never an executable scheme", () => {
     // micromark allowlists URL schemes; each unsafe scheme resolves to an empty
     // href. Covers the three schemes the component comment promises to drop.
-    for (const scheme of ["javascript:alert(1)", "vbscript:msgbox(1)", "data:text/html,<script>1</script>"]) {
+    for (const scheme of [
+      "javascript:alert(1)",
+      "vbscript:msgbox(1)",
+      "data:text/html,<script>1</script>",
+    ]) {
       const html = renderMarkdown(`[click](${scheme})`);
       expect(html.toLowerCase()).not.toContain("javascript:");
       expect(html.toLowerCase()).not.toContain("vbscript:");

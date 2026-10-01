@@ -872,9 +872,9 @@ package (`webassets`) that embeds its own built output via `//go:embed all:dist`
 `web-build` runs the Vite build into `web/dist`, and `internal/web` imports
 `webassets` to serve it. That path is what ships; it is not the path to develop
 on. `mise run web-dev` (`scripts/web-dev`) is the iteration loop: a vite dev
-server for `web/src`, proxying `/api` to a `things web` API server it starts on
-the isolated dev store, so an edit reaches the browser with no Vite build and no
-Go rebuild. This mirrors `prime/`, which embeds its own committed
+server for `web/src`, proxying `/_/` and each project's `api` and `mcp` to the TS
+server (`things serve` from source) it starts on the dev store, so an edit
+reaches the browser with no Vite build and no restart. This mirrors `prime/`, which embeds its own committed
 files in place. `node_modules` is never staged (Go embeds only `dist`). `mise setup` bootstraps a fresh worktree
 by running `web-build` and `embed-assets` so `bin/things-dev` serves the real SPA and
 bakes the setup assets.
@@ -898,7 +898,7 @@ harness-specific orchestration guidance and renders the resolved model tiers (on
 section, with the policy for picking between them), the `after_run` prompt in its
 Finish pass, and the harness-preserving `implementing` command. `implementing`
 renders its resolved `after_task` prompt as a step after validation. Both branch
-on what is configured (`{{if}}` in the embedded
+on what is configured (a Mustache section, `{{#afterTask}}`, in the
 `.md`): a configured value renders its concrete instruction where it applies, an
 unset one renders nothing — the prose never narrates an absence or tells the
 agent to check whether something is configured. `planning` substitutes a static
@@ -907,14 +907,14 @@ names the tool a proposal is put through at each point it tells the agent to
 make one. Every other topic renders the same for every harness.
 
 The prime text has two copies while projects move from the CLI to MCP. The MCP
-server renders the text in `prime/` (`prime.FS`, `prime.Topics`). Its header
-and topics name operations (`ready`, `claim`, `update` with a goal stamp) and
-write a call as the operation and its JSON input, such as
-`show {"ids":["<id>"],"fields":"all"}`. `prime/surface.mcp.md` defines the
-MCP-specific sections: the header's tool reference, who holds a claim (the
-token `claim` returns), the project, and a footer appended to each topic saying
-how to make a call. The `reference` topic holds the detail the short MCP header
-leaves out. The server adds a context block naming owner, project, and agent.
+server (the TS server, `packages/server/src/prime.ts`) renders the Mustache text
+in `prime/`. Its header and topics name operations (`ready`, `claim`, `update`
+with a goal stamp) and write a call as the operation and its JSON input, such as
+`show {"ids":["<id>"],"fields":"all"}`. `prime/partials/` holds the text more
+than one file uses: who holds a claim (the token `claim` returns), and the
+footer appended to each topic saying how to make a call. The `reference` topic
+holds the detail the short MCP header leaves out. The instructions are the
+header plus a context block naming the owner and project, fixed per project.
 
 `things prime` renders `prime/cli/` (`prime.CLIFS`, `prime.CLITopics`), a
 frozen copy of main's header, topics and fragments from before the MCP rewrite,

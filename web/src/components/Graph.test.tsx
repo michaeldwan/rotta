@@ -1,8 +1,9 @@
 import { cleanup, render, fireEvent } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Forest, Thing, TreeNode } from "../types.gen";
+import type { Forest, Thing, TreeNode } from "../types";
 import { Graph, chipClasses } from "./Graph";
 import styles from "./Graph.module.css";
+import { tid, type Draft } from "../fixtureIds";
 
 // The graph's geometry and its semantics are pinned directly, without a DOM
 // (graph/layout.test.ts, graph/model.test.ts). What only exists in the component is
@@ -12,7 +13,7 @@ import styles from "./Graph.module.css";
 
 afterEach(cleanup);
 
-function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
+function thing(over: Partial<Thing> & { id: number; title: string }): Thing {
   return {
     body: "",
     status: "open",
@@ -35,16 +36,22 @@ function ref(t: Thing) {
 // A plan with a parent, two children joined by a `blocks` edge, and one neighbour on
 // each side — enough to render every part the component owns: the parent chip, both
 // flanks, the box label, a connector, and two node columns.
-function fixture(): { forest: Forest; focus: string } {
-  const parent = thing({ id: "gp", title: "The umbrella plan", type: "plan" });
-  const focus = thing({ id: "p", title: "The focused plan", type: "plan" });
-  const up = thing({ id: "up", title: "A prerequisite" });
-  const down = thing({ id: "down", title: "What this releases" });
-  const a = thing({ id: "a", title: "First child", frontier: "ready" });
-  const b = thing({ id: "b", title: "Second child" });
-  focus.edges = { outgoing: { child_of: [ref(parent)], blocks: [ref(down)] }, incoming: { blocks: [ref(up)] } };
-  a.edges = { outgoing: { blocks: [ref(b)] } };
-  return { forest: [node(parent, [node(focus, [node(a), node(b)])]), node(down), node(up)], focus: "p" };
+function fixture(): { forest: Forest; focus: number } {
+  const parent = thing({ id: tid("gp"), title: "The umbrella plan", type: "plan" });
+  const focus = thing({ id: tid("p"), title: "The focused plan", type: "plan" });
+  const up = thing({ id: tid("up"), title: "A prerequisite" });
+  const down = thing({ id: tid("down"), title: "What this releases" });
+  const a = thing({ id: tid("a"), title: "First child", frontier: "ready" });
+  const b = thing({ id: tid("b"), title: "Second child" });
+  (focus as Draft<Thing>).edges = {
+    outgoing: { child_of: [ref(parent)], blocks: [ref(down)] },
+    incoming: { blocks: [ref(up)] },
+  };
+  (a as Draft<Thing>).edges = { outgoing: { blocks: [ref(b)] } };
+  return {
+    forest: [node(parent, [node(focus, [node(a), node(b)])]), node(down), node(up)],
+    focus: tid("p"),
+  };
 }
 
 function renderGraph(onNavigate = vi.fn()) {
@@ -71,11 +78,11 @@ describe("Graph", () => {
   it("navigates from a node in the box, from a flank, and from the parent chip", () => {
     const result = renderGraph();
     fireEvent.click(result.getByTitle("First child"));
-    expect(result.onNavigate).toHaveBeenLastCalledWith("a");
+    expect(result.onNavigate).toHaveBeenLastCalledWith(tid("a"));
     fireEvent.click(result.getByTitle("A prerequisite"));
-    expect(result.onNavigate).toHaveBeenLastCalledWith("up");
+    expect(result.onNavigate).toHaveBeenLastCalledWith(tid("up"));
     fireEvent.click(result.getByTitle("The umbrella plan"));
-    expect(result.onNavigate).toHaveBeenLastCalledWith("gp");
+    expect(result.onNavigate).toHaveBeenLastCalledWith(tid("gp"));
   });
 
   it("opens the expanded view, and closes it on Escape and on the close button", () => {
@@ -99,12 +106,22 @@ describe("Graph", () => {
     // The pane and the overlay hold different members, so the wiring worth checking
     // is that the row stands where the finished node would have been and that
     // clicking it gets you to the graph that has the node.
-    const parent = thing({ id: "p", title: "The focused plan", type: "plan" });
-    const live = thing({ id: "live", title: "Still going", frontier: "ready" });
-    const finished = thing({ id: "fin", title: "Finished child", status: "done", frontier: "done" });
-    const dropped = thing({ id: "gone", title: "Abandoned child", status: "canceled", frontier: "canceled" });
+    const parent = thing({ id: tid("p"), title: "The focused plan", type: "plan" });
+    const live = thing({ id: tid("live"), title: "Still going", frontier: "ready" });
+    const finished = thing({
+      id: tid("fin"),
+      title: "Finished child",
+      status: "done",
+      frontier: "done",
+    });
+    const dropped = thing({
+      id: tid("gone"),
+      title: "Abandoned child",
+      status: "canceled",
+      frontier: "canceled",
+    });
     const forest: Forest = [node(parent, [node(live), node(finished), node(dropped)])];
-    const result = render(() => <Graph forest={forest} id="p" onNavigate={vi.fn()} />);
+    const result = render(() => <Graph forest={forest} id={tid("p")} onNavigate={vi.fn()} />);
 
     expect(result.getByText("1 done · 1 canceled")).toBeTruthy();
     expect(result.getByTitle("Still going")).toBeTruthy();
@@ -118,11 +135,16 @@ describe("Graph", () => {
   });
 
   it("says only the word it has a count for", () => {
-    const parent = thing({ id: "p", title: "The focused plan", type: "plan" });
-    const live = thing({ id: "live", title: "Still going", frontier: "ready" });
-    const finished = thing({ id: "fin", title: "Finished child", status: "done", frontier: "done" });
+    const parent = thing({ id: tid("p"), title: "The focused plan", type: "plan" });
+    const live = thing({ id: tid("live"), title: "Still going", frontier: "ready" });
+    const finished = thing({
+      id: tid("fin"),
+      title: "Finished child",
+      status: "done",
+      frontier: "done",
+    });
     const forest: Forest = [node(parent, [node(live), node(finished)])];
-    const result = render(() => <Graph forest={forest} id="p" onNavigate={vi.fn()} />);
+    const result = render(() => <Graph forest={forest} id={tid("p")} onNavigate={vi.fn()} />);
     // `1 done`, not `1 done · 0 canceled`.
     expect(result.getByText("1 done")).toBeTruthy();
   });
@@ -153,12 +175,14 @@ describe("Graph", () => {
     fireEvent.click(result.getByText("⤢ expand"));
     const [, expanded] = result.getAllByTitle("Second child");
     fireEvent.click(expanded);
-    expect(result.onNavigate).toHaveBeenLastCalledWith("b");
+    expect(result.onNavigate).toHaveBeenLastCalledWith(tid("b"));
     expect(result.queryByText("✕ close")).toBeNull();
   });
 
   it("renders nothing for a thing the loaded forest does not hold", () => {
-    const result = render(() => <Graph forest={[]} id="nobody" onNavigate={() => undefined} />);
+    const result = render(() => (
+      <Graph forest={[]} id={tid("nobody")} onNavigate={() => undefined} />
+    ));
     expect(result.container.textContent).toBe("");
   });
 
@@ -169,13 +193,23 @@ describe("Graph", () => {
     { status: "canceled" as const, struck: true },
     { status: "done" as const, struck: false },
   ])("dims a $status parent, names its state, and still navigates to it", ({ status, struck }) => {
-    const closed = thing({ id: "gp", title: "The umbrella plan", type: "plan", status, frontier: status });
-    const focus = thing({ id: "p", title: "The focused plan", type: "plan" });
-    const child = thing({ id: "a", title: "First child" });
-    focus.edges = { outgoing: { child_of: [ref(closed)] } };
+    const closed = thing({
+      id: tid("gp"),
+      title: "The umbrella plan",
+      type: "plan",
+      status,
+      frontier: status,
+    });
+    const focus = thing({ id: tid("p"), title: "The focused plan", type: "plan" });
+    const child = thing({ id: tid("a"), title: "First child" });
+    (focus as Draft<Thing>).edges = { outgoing: { child_of: [ref(closed)] } };
     const onNavigate = vi.fn();
     const result = render(() => (
-      <Graph forest={[node(closed, [node(focus, [node(child)])])]} id="p" onNavigate={onNavigate} />
+      <Graph
+        forest={[node(closed, [node(focus, [node(child)])])]}
+        id={tid("p")}
+        onNavigate={onNavigate}
+      />
     ));
 
     const chip = result.getByTitle("The umbrella plan");
@@ -183,7 +217,7 @@ describe("Graph", () => {
     expect(result.getByLabelText(status)).toBeTruthy();
     expect(result.getByText("The umbrella plan").className.includes("struck")).toBe(struck);
     fireEvent.click(chip);
-    expect(onNavigate).toHaveBeenLastCalledWith("gp");
+    expect(onNavigate).toHaveBeenLastCalledWith(tid("gp"));
   });
 
   it("teaches each state on the chip, in the model's own word", () => {

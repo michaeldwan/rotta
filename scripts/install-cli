@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Installs the TS CLI as a copy that runs with no repo checkout:
+#
+#   scripts/install-cli <install dir> <bin dir>
+#
+# <install dir> gets the bundle packages/cli/scripts/bundle.ts builds (main.js,
+# package.json, prime/, web/dist/), replaced whole; one that holds anything
+# but an earlier install is refused, since replacing it would delete files the
+# install didn't write. <bin dir>/things becomes a launcher that runs it with
+# this node by absolute path, since a LaunchAgent has no PATH to find node on.
+# A <bin dir>/things that isn't such a launcher is the Go binary: it moves to
+# <bin dir>/things-go, kept for rollback, and with a things-go already there
+# this refuses rather than overwrite either.
+#
+# Needs web/dist built (mise run web-build). `mise run binstall` runs this for
+# ~/.local/share/things/cli and ~/bin, on main only.
+set -euo pipefail
+
+if [[ $# -ne 2 ]]; then
+  echo "usage: scripts/install-cli <install dir> <bin dir>" >&2
+  exit 2
+fi
+root="$(cd "$(dirname "$0")/.." && pwd)"
+mkdir -p "$(dirname "$1")" "$2"
+dir="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+bin="$(cd "$2" && pwd)"
+node="$(command -v node)"
+for path in "$dir" "$node"; do
+  if [[ "$path" == *"'"* ]]; then
+    echo "install-cli: can't write a launcher for a path with a single quote: $path" >&2
+    exit 1
+  fi
+done
+
+if [[ -e "$dir" ]]; then
+  if [[ ! -d "$dir" ]]; then
+    echo "install-cli: $dir isn't a directory" >&2
+    exit 1
+  fi
+  # An earlier install holds what bundle.ts writes and nothing else.
+  others="$(ls -A "$dir" | grep -vxE 'main\.js|package\.json|prime|web' || true)"
+  if [[ -n "$(ls -A "$dir")" ]] && {
+    [[ -n "$others" ]] ||
+      ! { [[ -f "$dir/main.js" ]] && grep -qF '"name": "@michaeldwan/things"' "$dir/package.json" 2>/dev/null; }
+  }; then
+    echo "install-cli: $dir isn't an earlier install, and installing replaces it whole; pick another install dir, or move it aside" >&2
+    exit 1
+  fi
+fi
+
+launcher="$bin/things"
+marker="# things launcher, written by scripts/install-cli"
+if [[ -e "$launcher" ]] && ! grep -qF "$marker" "$launcher"; then
+  if [[ -e "$bin/things-go" ]]; then
+    echo "install-cli: $launcher isn't a launcher, and $bin/things-go exists; move one of them aside" >&2
+    exit 1
+  fi
+fi
+
+rm -rf "$dir.new"
+node "$root/packages/cli/scripts/bundle.ts" "$dir.new"
+
+if [[ -e "$launcher" ]] && ! grep -qF "$marker" "$launcher"; then
+  mv "$launcher" "$bin/things-go"
+  echo "moved the Go binary $launcher to $bin/things-go"
+fi
+
+# A running server keeps the code it loaded; it reads the new copy's
+# dashboard build and, after a restart, the rest.
+rm -rf "$dir.old"
+if [[ -e "$dir" ]]; then mv "$dir" "$dir.old"; fi
+mv "$dir.new" "$dir"
+rm -rf "$dir.old"
+
+cat >"$launcher.new" <<EOF
+#!/bin/sh
+$marker
+exec '$node' '$dir/main.js' "\$@"
+EOF
+chmod +x "$launcher.new"
+mv "$launcher.new" "$launcher"
+
+echo "installed $("$launcher" --version) at $dir, run by $launcher"

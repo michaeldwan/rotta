@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { isTerminal, classifyError, reactionOf, asConflict } from "./status";
 import { ApiRequestError } from "./api";
+import { tid } from "./fixtureIds";
 
 describe("isTerminal", () => {
   const terminal = ["done", "canceled"];
@@ -60,7 +61,7 @@ describe("classifyError", () => {
 
 describe("reactionOf", () => {
   const thing = {
-    id: "1",
+    id: tid("1"),
     title: "x",
     body: "",
     status: "canceled",
@@ -70,11 +71,20 @@ describe("reactionOf", () => {
   } as const;
 
   it("success reconciles: no notice, reload so props.current catches up, no effects on a plain write", () => {
-    expect(reactionOf({ ok: true, data: thing })).toEqual({ notice: null, reload: true, effects: [] });
+    expect(reactionOf({ ok: true, data: thing })).toEqual({
+      notice: null,
+      reload: true,
+      effects: [],
+    });
   });
 
   it("success carries the cascade effects through for display", () => {
-    const effects = [{ record: { id: "2", title: "child", status: "canceled" }, relation: "cascaded_descendant" }];
+    const effects = [
+      {
+        record: { id: tid("2"), title: "child", status: "canceled" },
+        relation: "cascaded_descendant",
+      },
+    ];
     const reaction = reactionOf({ ok: true, data: { ...thing, effects } });
     expect(reaction.effects).toEqual(effects);
   });

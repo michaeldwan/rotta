@@ -1,28 +1,49 @@
 import { describe, it, expect } from "vitest";
-import { scopePath, thingPath, canonicalThingPath, lensQuery, parseLenses, parseList, emptyLenses } from "./route";
+import {
+  apiBase,
+  projectPath,
+  thingPath,
+  parseThingId,
+  lensQuery,
+  parseLenses,
+  parseList,
+  emptyLenses,
+} from "./route";
 
-describe("scopePath", () => {
-  it("roots the all-scopes view at /", () => {
-    expect(scopePath("")).toBe("/");
+const things = { owner: "md", project: "things" };
+
+describe("projectPath", () => {
+  it("roots a project's list at /<owner>/<project>/", () => {
+    expect(projectPath(things)).toBe("/md/things/");
   });
 
-  it("percent-encodes a typed scope id into one path segment", () => {
-    // The ':' and '/' in a git scope would otherwise split into extra segments and
-    // misroute, so they ride encoded.
-    expect(scopePath("git:github.com/acme/repo")).toBe("/scope/git%3Agithub.com%2Facme%2Frepo");
+  it("percent-encodes each segment", () => {
+    expect(projectPath({ owner: "a b", project: "c/d" })).toBe("/a%20b/c%2Fd/");
   });
 });
 
 describe("thingPath", () => {
-  it("nests the focused thing under its scope", () => {
-    expect(thingPath("project:alpha", "abc123")).toBe("/scope/project%3Aalpha/thing/abc123");
+  it("puts the focused thing's integer id after the project", () => {
+    expect(thingPath(things, 42)).toBe("/md/things/42");
+  });
+});
+
+describe("apiBase", () => {
+  it("is the project's api path", () => {
+    expect(apiBase(things)).toBe("/md/things/api");
+  });
+});
+
+describe("parseThingId", () => {
+  it("reads an integer id", () => {
+    expect(parseThingId("42")).toBe(42);
   });
 
-  it("falls back to the canonical entry when the scope is unknown", () => {
-    // A focused thing always implies a scope; with none, route through /thing/<id>,
-    // which resolves one server-side.
-    expect(thingPath("", "abc123")).toBe("/thing/abc123");
-    expect(thingPath("", "abc123")).toBe(canonicalThingPath("abc123"));
+  it("reads anything else as no id", () => {
+    // An old 16-character id is resolved by the shell, not parsed here.
+    for (const raw of [undefined, "", "0", "042", "-1", "4.2", "#42", "pj3633mwv8gj2kq1"]) {
+      expect(parseThingId(raw)).toBeUndefined();
+    }
   });
 });
 

@@ -1,18 +1,24 @@
 // Route helpers — the single place the URL grammar is encoded, so App.tsx and
-// the tests agree on it. The locked model (plans/01-web-revamp.md):
+// the tests agree on it:
 //
-//   /                              all scopes
-//   /scope/<id>                    one scope's forest
-//   /scope/<id>/thing/<thingId>    list + focused thing
-//   /thing/<id>                    canonical entry → resolves scope, redirects in
+//   /                              every project, by owner
+//   /<owner>/<project>/            the project's forest
+//   /<owner>/<project>/<id>        list + focused thing, by its integer id
 //       ?subtype=…&tag=…              lenses, stack freely on the list routes
 //
-// Scope is a location (path); narrowing the list is a lens (query param). There is
-// no search, no show-everything toggle and no status facet in the URL: finding one
-// thing is the palette's job, and the list shows live work only. A
-// scope id is a typed kind:value (e.g. git:github.com/acme/repo) carrying ':'
-// and '/', so it's percent-encoded into its single path segment and decoded back
-// out — the client router does not decode params itself.
+// The project is a location (path); narrowing the list is a lens (query param).
+// There is no search, no show-everything toggle and no status facet in the URL:
+// finding one thing is the palette's job, and the list shows live work only. An
+// imported thing's old 16-character id, or a unique prefix of it, in the thing
+// position is redirected to its integer id — by the server on a page load, and by
+// the SPA (Shell) when it gets one some other way.
+
+// ProjectRef names a project: the two path segments every project route starts
+// with. A project is a hard boundary — nothing in one links to another.
+export interface ProjectRef {
+  owner: string;
+  project: string;
+}
 
 // Lenses is the query-param state: the subtype filter and the tag filter.
 // Narrowing the list to see patterns is a different job from finding one thing,
@@ -43,7 +49,7 @@ export type SearchParams = Record<string, string | string[] | undefined>;
 
 // parseLenses decodes the query-param half of the URL grammar into Lenses — the
 // read side of lensQuery, kept here so encode and decode share one definition of
-// the keys and the `all` sentinel.
+// the keys.
 export function parseLenses(search: SearchParams): Lenses {
   return {
     subtype: parseList(search[Param.subtype]),
@@ -62,23 +68,29 @@ export function parseList(raw: string | string[] | undefined): string[] {
     .filter((s) => s !== "");
 }
 
-// scopePath is the list route for a scope; "" is the all-scopes root.
-export function scopePath(scope: string): string {
-  return scope ? `/scope/${encodeURIComponent(scope)}` : "/";
+// projectPath is a project's list route, with the trailing slash the server
+// serves it at.
+export function projectPath(project: ProjectRef): string {
+  return `/${encodeURIComponent(project.owner)}/${encodeURIComponent(project.project)}/`;
 }
 
-// thingPath is the two-pane route: a focused thing inside its scope. A focused
-// thing always implies a scope (the locked model has no scopeless focus), so an
-// empty scope falls back to the canonical /thing/<id> entry, which resolves one.
-export function thingPath(scope: string, id: string): string {
-  return scope ? `${scopePath(scope)}/thing/${encodeURIComponent(id)}` : canonicalThingPath(id);
+// thingPath is the two-pane route: a focused thing inside its project.
+export function thingPath(project: ProjectRef, id: number): string {
+  return `${projectPath(project)}${id}`;
 }
 
-// canonicalThingPath is the /thing/<id> path — the scope-resolving entry the
-// router redirects through (ThingRedirect). thingPath falls back to it when no
-// scope is known.
-export function canonicalThingPath(id: string): string {
-  return `/thing/${encodeURIComponent(id)}`;
+// apiBase is the root of a project's JSON API.
+export function apiBase(project: ProjectRef): string {
+  return `${projectPath(project)}api`;
+}
+
+// parseThingId reads the thing position of a route: a thing's integer id, or
+// undefined when the segment is absent or isn't one (an old 16-character id or a
+// prefix of one, which the shell resolves and redirects).
+export function parseThingId(raw: string | undefined): number | undefined {
+  if (raw == null || !/^[1-9][0-9]*$/.test(raw)) return undefined;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) ? id : undefined;
 }
 
 // lensQuery serializes the active lenses into a "?…" string (empty when no lens

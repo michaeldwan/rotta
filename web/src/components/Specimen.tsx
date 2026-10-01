@@ -1,9 +1,10 @@
 import type { JSX } from "solid-js";
-import type { Forest, Thing, TreeNode } from "../types.gen";
+import type { Forest, Thing, TreeNode } from "../types";
 import { buildNodeModel } from "../graph/model";
 import { NODE_HEIGHT, NODE_SEP, NODE_WIDTH, RANK_SEP } from "../graph/layout";
 import { Graph, GraphNodeCard } from "./Graph";
 import styles from "./Specimen.module.css";
+import { tid, type Draft } from "../fixtureIds";
 
 // The graph's specimen sheet — screen F of the handoff, at /_specimen in dev. It is
 // the graph's spec and its test surface in one: every node type, every state chip,
@@ -20,7 +21,7 @@ import styles from "./Specimen.module.css";
 const NOW = Date.now();
 const ISO = (daysAgo: number) => new Date(NOW - daysAgo * 86_400_000).toISOString();
 
-function thing(over: Partial<Thing> & { id: string; title: string }): Thing {
+function thing(over: Partial<Thing> & { id: number; title: string }): Thing {
   return {
     body: "",
     status: "open",
@@ -56,8 +57,13 @@ function contains(parent: Thing, child: Thing): void {
   push(child, "outgoing", "child_of", ref(parent));
 }
 
-function push(t: Thing, direction: "incoming" | "outgoing", relation: string, entry: ReturnType<typeof ref>): void {
-  const edges = (t.edges ??= {});
+function push(
+  t: Thing,
+  direction: "incoming" | "outgoing",
+  relation: string,
+  entry: ReturnType<typeof ref>,
+): void {
+  const edges = ((t as Draft<Thing>).edges ??= {});
   const side = (edges[direction] ??= {});
   (side[relation] ??= []).push(entry);
 }
@@ -74,21 +80,26 @@ function plan(parent: Thing, children: Thing[], childNodes?: TreeNode[]): Forest
 // Card renders one node with its caption. The node model comes from the same
 // derivation the graph uses.
 function Card(props: { label: string; note: string; node: TreeNode; inside?: string[] }) {
+  const inside = () => new Set(props.inside?.map(tid) ?? [props.node.thing.id]);
   return (
     <div class={styles.card}>
       <div class={styles.cardLabel}>{props.label}</div>
-      <GraphNodeCard node={buildNodeModel(props.node, new Set(props.inside ?? [props.node.thing.id]))} />
+      <GraphNodeCard node={buildNodeModel(props.node, inside())} />
       <div class={styles.cardNote}>{props.note}</div>
     </div>
   );
 }
 
 function Types() {
-  const task = thing({ id: "t-task", title: "Order branches by recent edits and comments" });
-  const smallPlan = thing({ id: "t-plan", title: "Make search find things", type: "plan" });
-  const deepPlan = thing({ id: "t-deep", title: "Make tool and prose match docs/WORKFLOW", type: "plan" });
+  const task = thing({ id: tid("t-task"), title: "Order branches by recent edits and comments" });
+  const smallPlan = thing({ id: tid("t-plan"), title: "Make search find things", type: "plan" });
+  const deepPlan = thing({
+    id: tid("t-deep"),
+    title: "Make tool and prose match docs/WORKFLOW",
+    type: "plan",
+  });
   const noteThing = thing({
-    id: "t-note",
+    id: tid("t-note"),
     title: "Search recall is too high and the tree drowns the hit",
     type: "note",
     subtype: "idea",
@@ -97,7 +108,11 @@ function Types() {
   });
   return (
     <Grid>
-      <Card label="task" note="No chip: it is queued, and no children, so no strip." node={node(task)} />
+      <Card
+        label="task"
+        note="No chip: it is queued, and no children, so no strip."
+        node={node(task)}
+      />
       <Card
         label="plan"
         note="Squared chip with the type mark, plus the child strip. Rolls up its own subtree."
@@ -119,7 +134,9 @@ function Types() {
 
 // openChildren builds n plain open children — enough to give a parent a strip.
 function openChildren(prefix: string, n: number): TreeNode[] {
-  return Array.from({ length: n }, (_, i) => node(thing({ id: `${prefix}-c${i}`, title: `child ${i + 1}` })));
+  return Array.from({ length: n }, (_, i) =>
+    node(thing({ id: tid(`${prefix}-c${i}`), title: `child ${i + 1}` })),
+  );
 }
 
 // mixedChildren builds n children of which `done` are done, so the strip fills
@@ -128,7 +145,7 @@ function mixedChildren(prefix: string, n: number, done: number): TreeNode[] {
   return Array.from({ length: n }, (_, i) =>
     node(
       thing({
-        id: `${prefix}-m${i}`,
+        id: tid(`${prefix}-m${i}`),
         title: `child ${i + 1}`,
         status: i < done ? "done" : "open",
         frontier: i < done ? "done" : "blocked",
@@ -143,32 +160,70 @@ function States() {
       <Card
         label="blocked"
         note="No mark, neutral border. Most of the graph. Waiting its turn is not a problem, so it gets no colour."
-        node={node(thing({ id: "s-queued", title: "Keep prerequisite threads together in sibling order" }))}
+        node={node(
+          thing({
+            id: tid("s-queued"),
+            title: "Keep prerequisite threads together in sibling order",
+          }),
+        )}
       />
       <Card
         label="ready"
         note="A green ring with nothing in it: no obstacle, nobody on it. Exactly what `things ready` would hand back."
-        node={node(thing({ id: "s-ready", title: "Confirm the three forest surfaces and update the doc", frontier: "ready" }))}
+        node={node(
+          thing({
+            id: tid("s-ready"),
+            title: "Confirm the three forest surfaces and update the doc",
+            frontier: "ready",
+          }),
+        )}
       />
       <Card
         label="claimed"
         note="Pulsing dot, blue border. The holder and the elapsed time have no backing yet, so that line is hatched."
-        node={node(thing({ id: "s-claimed", title: "Order branches by recent edits", frontier: "ready", claimed: true }))}
+        node={node(
+          thing({
+            id: tid("s-claimed"),
+            title: "Order branches by recent edits",
+            frontier: "ready",
+            claimed: true,
+          }),
+        )}
       />
       <Card
         label="reviewable"
         note="Half-circle in amber — the only colour that means you, and the only state nobody but you can move."
-        node={node(thing({ id: "s-review", title: "Re-walk the goals against what shipped", frontier: "reviewable" }))}
+        node={node(
+          thing({
+            id: tid("s-review"),
+            title: "Re-walk the goals against what shipped",
+            frontier: "reviewable",
+          }),
+        )}
       />
       <Card
         label="done"
         note="Check, dimmed green. Recedes without disappearing."
-        node={node(thing({ id: "s-done", title: "Squash migrations + rebuild DB to a clean baseline", status: "done", frontier: "done" }))}
+        node={node(
+          thing({
+            id: tid("s-done"),
+            title: "Squash migrations + rebuild DB to a clean baseline",
+            status: "done",
+            frontier: "done",
+          }),
+        )}
       />
       <Card
         label="canceled"
         note="Struck through, dashed, dimmest. Stays in the graph so the topology still explains itself."
-        node={node(thing({ id: "s-cancel", title: "Sort the review queue by recency", status: "canceled", frontier: "canceled" }))}
+        node={node(
+          thing({
+            id: tid("s-cancel"),
+            title: "Sort the review queue by recency",
+            status: "canceled",
+            frontier: "canceled",
+          }),
+        )}
       />
     </Grid>
   );
@@ -185,9 +240,9 @@ function WhyBlocked() {
         note="MUST carry the line. The reason names the blocker to go land, which gates a live ancestor's whole subtree — outside this plan by construction, so there is no test to run."
         node={node(
           thing({
-            id: "w-ancestor-blocker",
+            id: tid("w-ancestor-blocker"),
             title: "Make terminal things reachable everywhere but the list",
-            frontier_reasons: [{ type: "ancestor_blocker", thing_id: "other-thing" }],
+            frontier_reasons: [{ type: "ancestor_blocker", thing_id: tid("other-thing") }],
           }),
         )}
       />
@@ -196,9 +251,9 @@ function WhyBlocked() {
         note="MUST NOT. The reason names the ancestor plan, never something inside this node's own subtree. A membership test would read it as outside and mark a node waiting on its parent's goals as snagged."
         node={node(
           thing({
-            id: "w-ancestor-unapproved",
+            id: tid("w-ancestor-unapproved"),
             title: "Rebuild the detail pane as a document with a rail",
-            frontier_reasons: [{ type: "ancestor_unapproved", thing_id: "the-parent-plan" }],
+            frontier_reasons: [{ type: "ancestor_unapproved", thing_id: tid("the-parent-plan") }],
           }),
         )}
       />
@@ -207,9 +262,9 @@ function WhyBlocked() {
         note="MUST NOT. The reason names a goal id, not a thing — it can never be found in the forest, so a membership test could never place it inside. A node blocked only by its own unsettled goals is not blocked from outside."
         node={node(
           thing({
-            id: "w-goal-unapproved",
+            id: tid("w-goal-unapproved"),
             title: "Build the focused graph",
-            frontier_reasons: [{ type: "goal_unapproved", thing_id: "a-goal-id" }],
+            frontier_reasons: [{ type: "goal_unapproved", thing_id: tid("a-goal-id") }],
           }),
         )}
       />
@@ -219,9 +274,9 @@ function WhyBlocked() {
         inside={["w-open-inside", "a-sibling"]}
         node={node(
           thing({
-            id: "w-open-inside",
+            id: tid("w-open-inside"),
             title: "Make the palette the only way to find one thing",
-            frontier_reasons: [{ type: "open_blocker", thing_id: "a-sibling" }],
+            frontier_reasons: [{ type: "open_blocker", thing_id: tid("a-sibling") }],
           }),
         )}
       />
@@ -231,9 +286,9 @@ function WhyBlocked() {
         inside={["w-open-outside"]}
         node={node(
           thing({
-            id: "w-open-outside",
+            id: tid("w-open-outside"),
             title: "Bring the web toolchain up to date before rebuilding on it",
-            frontier_reasons: [{ type: "open_blocker", thing_id: "somewhere-else" }],
+            frontier_reasons: [{ type: "open_blocker", thing_id: tid("somewhere-else") }],
           }),
         )}
       />
@@ -242,12 +297,12 @@ function WhyBlocked() {
         note="MUST NOT. no_goals names the node itself and open_child names its child: both routine, neither an outside blocker."
         node={node(
           thing({
-            id: "w-routine",
+            id: tid("w-routine"),
             title: "Land the redesigned dashboard: ranked list, document detail, focused graph",
             type: "plan",
             frontier_reasons: [
-              { type: "no_goals", thing_id: "w-routine" },
-              { type: "open_child", thing_id: "w-routine-c0" },
+              { type: "no_goals", thing_id: tid("w-routine") },
+              { type: "open_child", thing_id: tid("w-routine-c0") },
             ],
           }),
           openChildren("w-routine", 2),
@@ -259,7 +314,7 @@ function WhyBlocked() {
 
 // --- the graph specimens (sections 3, 4 and 5) ---
 
-function Case(props: { label: string; note: string; forest: Forest; focus: string }) {
+function Case(props: { label: string; note: string; forest: Forest; focus: number }) {
   return (
     <div class={styles.case}>
       <div class={styles.cardLabel}>{props.label}</div>
@@ -285,10 +340,15 @@ function Topology() {
 }
 
 function chainCase() {
-  const parent = thing({ id: "c-p", title: "Ship the signup flow", type: "plan" });
-  const a = thing({ id: "c-a", title: "Schema + migration", status: "done", frontier: "done" });
-  const b = thing({ id: "c-b", title: "Signup endpoint", frontier: "ready" });
-  const c = thing({ id: "c-c", title: "Confirmation email" });
+  const parent = thing({ id: tid("c-p"), title: "Ship the signup flow", type: "plan" });
+  const a = thing({
+    id: tid("c-a"),
+    title: "Schema + migration",
+    status: "done",
+    frontier: "done",
+  });
+  const b = thing({ id: tid("c-b"), title: "Signup endpoint", frontier: "ready" });
+  const c = thing({ id: tid("c-c"), title: "Confirmation email" });
   blocks(a, b);
   blocks(b, c);
   return {
@@ -300,11 +360,20 @@ function chainCase() {
 }
 
 function fanOutCase() {
-  const parent = thing({ id: "fo-p", title: "Make tool and prose match docs/WORKFLOW", type: "plan" });
-  const a = thing({ id: "fo-a", title: "Audit the shipped skills against prime", status: "done", frontier: "done" });
-  const b = thing({ id: "fo-b", title: "Replace the stale traps", frontier: "ready" });
-  const c = thing({ id: "fo-c", title: "Make the instruction match the tool" });
-  const d = thing({ id: "fo-d", title: "Move classification into Go", frontier: "ready" });
+  const parent = thing({
+    id: tid("fo-p"),
+    title: "Make tool and prose match docs/WORKFLOW",
+    type: "plan",
+  });
+  const a = thing({
+    id: tid("fo-a"),
+    title: "Audit the shipped skills against prime",
+    status: "done",
+    frontier: "done",
+  });
+  const b = thing({ id: tid("fo-b"), title: "Replace the stale traps", frontier: "ready" });
+  const c = thing({ id: tid("fo-c"), title: "Make the instruction match the tool" });
+  const d = thing({ id: tid("fo-d"), title: "Move classification into Go", frontier: "ready" });
   for (const t of [b, c, d]) blocks(a, t);
   return {
     label: "fan-out 1 → 3",
@@ -315,11 +384,30 @@ function fanOutCase() {
 }
 
 function fanInCase() {
-  const parent = thing({ id: "fi-p", title: "Close out the docs refresh", type: "plan" });
-  const a = thing({ id: "fi-a", title: "Replace the stale traps", status: "done", frontier: "done" });
-  const b = thing({ id: "fi-b", title: "Make the instruction match", status: "done", frontier: "done" });
-  const c = thing({ id: "fi-c", title: "Move classification into Go", status: "done", frontier: "done" });
-  const d = thing({ id: "fi-d", title: "Re-walk the goals against what shipped", frontier: "reviewable" });
+  const parent = thing({ id: tid("fi-p"), title: "Close out the docs refresh", type: "plan" });
+  const a = thing({
+    id: tid("fi-a"),
+    title: "Replace the stale traps",
+    status: "done",
+    frontier: "done",
+  });
+  const b = thing({
+    id: tid("fi-b"),
+    title: "Make the instruction match",
+    status: "done",
+    frontier: "done",
+  });
+  const c = thing({
+    id: tid("fi-c"),
+    title: "Move classification into Go",
+    status: "done",
+    frontier: "done",
+  });
+  const d = thing({
+    id: tid("fi-d"),
+    title: "Re-walk the goals against what shipped",
+    frontier: "reviewable",
+  });
   for (const t of [a, b, c]) blocks(t, d);
   return {
     label: "fan-in 3 → 1",
@@ -330,11 +418,20 @@ function fanInCase() {
 }
 
 function diamondCase() {
-  const parent = thing({ id: "d-p", title: "Sort the forest by the signals you scan for", type: "plan" });
-  const a = thing({ id: "d-a", title: "Order branches by recent edits", frontier: "ready", claimed: true });
-  const b = thing({ id: "d-b", title: "Keep prerequisite threads together" });
-  const c = thing({ id: "d-c", title: "Confirm the three forest surfaces" });
-  const d = thing({ id: "d-d", title: "Re-walk the goals", frontier: "reviewable" });
+  const parent = thing({
+    id: tid("d-p"),
+    title: "Sort the forest by the signals you scan for",
+    type: "plan",
+  });
+  const a = thing({
+    id: tid("d-a"),
+    title: "Order branches by recent edits",
+    frontier: "ready",
+    claimed: true,
+  });
+  const b = thing({ id: tid("d-b"), title: "Keep prerequisite threads together" });
+  const c = thing({ id: tid("d-c"), title: "Confirm the three forest surfaces" });
+  const d = thing({ id: tid("d-d"), title: "Re-walk the goals", frontier: "reviewable" });
   blocks(a, b);
   blocks(a, c);
   blocks(b, d);
@@ -348,9 +445,17 @@ function diamondCase() {
 }
 
 function independentCase() {
-  const parent = thing({ id: "i-p", title: "Scope hygiene", type: "plan" });
-  const a = thing({ id: "i-a", title: "things scope list — survey what exists", frontier: "ready" });
-  const b = thing({ id: "i-b", title: "THINGS_PROJECT mangles a scope id", frontier: "ready" });
+  const parent = thing({ id: tid("i-p"), title: "Scope hygiene", type: "plan" });
+  const a = thing({
+    id: tid("i-a"),
+    title: "things scope list — survey what exists",
+    frontier: "ready",
+  });
+  const b = thing({
+    id: tid("i-b"),
+    title: "THINGS_PROJECT mangles a scope id",
+    frontier: "ready",
+  });
   return {
     label: "independent",
     note: "No edges between them: both pickable now, and the order is the sort's business. They grid instead of ranking.",
@@ -360,10 +465,15 @@ function independentCase() {
 }
 
 function nestedCase() {
-  const parent = thing({ id: "n-p", title: "Refresh the docs", type: "plan" });
-  const a = thing({ id: "n-a", title: "Audit the shipped skills", status: "done", frontier: "done" });
-  const b = thing({ id: "n-b", title: "Make the instruction match the tool", type: "plan" });
-  const c = thing({ id: "n-c", title: "Ship the docs refresh", frontier: "reviewable" });
+  const parent = thing({ id: tid("n-p"), title: "Refresh the docs", type: "plan" });
+  const a = thing({
+    id: tid("n-a"),
+    title: "Audit the shipped skills",
+    status: "done",
+    frontier: "done",
+  });
+  const b = thing({ id: tid("n-b"), title: "Make the instruction match the tool", type: "plan" });
+  const c = thing({ id: tid("n-c"), title: "Ship the docs refresh", frontier: "reviewable" });
   blocks(a, b);
   blocks(b, c);
   return {
@@ -387,13 +497,30 @@ function OutsideTheBox() {
 // planFocusedCase is the shape the detail pane draws most of the time: the parent as
 // a chip above, upstream left, children contained, downstream right.
 function planFocusedCase() {
-  const grandparent = thing({ id: "pf-gp", title: "forest ordering", type: "plan" });
-  const focus = thing({ id: "pf-p", title: "Sort the forest by the signals you actually scan for", type: "plan" });
-  const up = thing({ id: "pf-up", title: "Squash migrations + rebuild DB", status: "done", frontier: "done" });
-  const down = thing({ id: "pf-down", title: "Make search find things", type: "plan" });
-  const a = thing({ id: "pf-a", title: "Order branches by recent edits", frontier: "ready", claimed: true });
-  const b = thing({ id: "pf-b", title: "Keep prerequisite threads together in sibling order" });
-  const c = thing({ id: "pf-c", title: "Confirm the three forest surfaces" });
+  const grandparent = thing({ id: tid("pf-gp"), title: "forest ordering", type: "plan" });
+  const focus = thing({
+    id: tid("pf-p"),
+    title: "Sort the forest by the signals you actually scan for",
+    type: "plan",
+  });
+  const up = thing({
+    id: tid("pf-up"),
+    title: "Squash migrations + rebuild DB",
+    status: "done",
+    frontier: "done",
+  });
+  const down = thing({ id: tid("pf-down"), title: "Make search find things", type: "plan" });
+  const a = thing({
+    id: tid("pf-a"),
+    title: "Order branches by recent edits",
+    frontier: "ready",
+    claimed: true,
+  });
+  const b = thing({
+    id: tid("pf-b"),
+    title: "Keep prerequisite threads together in sibling order",
+  });
+  const c = thing({ id: tid("pf-c"), title: "Confirm the three forest surfaces" });
   contains(grandparent, focus);
   blocks(up, focus);
   blocks(focus, down);
@@ -402,7 +529,10 @@ function planFocusedCase() {
   return {
     label: "plan focused",
     note: "Parent as a chip above; upstream left, downstream right, children contained. The same three edges whatever you focus.",
-    forest: [node(grandparent, [node(focus, [node(a), node(b), node(c)])]), node(down, openChildren("pf-down", 3))],
+    forest: [
+      node(grandparent, [node(focus, [node(a), node(b), node(c)])]),
+      node(down, openChildren("pf-down", 3)),
+    ],
     focus: focus.id,
   };
 }
@@ -410,11 +540,25 @@ function planFocusedCase() {
 // taskFocusedCase: a childless task borrows its container. Siblings dim, the focused
 // task carries the ring, and the box label links to the plan.
 function taskFocusedCase() {
-  const parent = thing({ id: "tf-p", title: "Sort the forest by the signals you scan for", type: "plan" });
-  const focus = thing({ id: "tf-a", title: "Order branches by recent edits", frontier: "ready", claimed: true });
-  const b = thing({ id: "tf-b", title: "Keep prerequisite threads together" });
-  const c = thing({ id: "tf-c", title: "Confirm the three forest surfaces" });
-  const up = thing({ id: "tf-up", title: "Squash migrations", status: "done", frontier: "done" });
+  const parent = thing({
+    id: tid("tf-p"),
+    title: "Sort the forest by the signals you scan for",
+    type: "plan",
+  });
+  const focus = thing({
+    id: tid("tf-a"),
+    title: "Order branches by recent edits",
+    frontier: "ready",
+    claimed: true,
+  });
+  const b = thing({ id: tid("tf-b"), title: "Keep prerequisite threads together" });
+  const c = thing({ id: tid("tf-c"), title: "Confirm the three forest surfaces" });
+  const up = thing({
+    id: tid("tf-up"),
+    title: "Squash migrations",
+    status: "done",
+    frontier: "done",
+  });
   blocks(up, focus);
   blocks(focus, b);
   blocks(focus, c);
@@ -427,9 +571,9 @@ function taskFocusedCase() {
 }
 
 function noteFocusedCase() {
-  const parent = thing({ id: "nf-p", title: "Make search find things", type: "plan" });
+  const parent = thing({ id: tid("nf-p"), title: "Make search find things", type: "plan" });
   const focus = thing({
-    id: "nf-n",
+    id: tid("nf-n"),
     title: "Search recall is too high and the tree drowns the hit",
     type: "note",
     subtype: "idea",
@@ -459,7 +603,11 @@ function EdgeCases() {
 }
 
 function emptyPlanCase() {
-  const p = thing({ id: "e-empty", title: "Make the dashboard the surface you run work from", type: "plan" });
+  const p = thing({
+    id: tid("e-empty"),
+    title: "Make the dashboard the surface you run work from",
+    type: "plan",
+  });
   return {
     label: "empty plan",
     note: "Planning has not decomposed it. The box still draws, with a dashed placeholder, so the state is legible.",
@@ -469,8 +617,12 @@ function emptyPlanCase() {
 }
 
 function oneChildCase() {
-  const p = thing({ id: "e-one", title: "Speed up the test suite", type: "plan" });
-  const a = thing({ id: "e-one-a", title: "openTestDB clones a once-migrated schema", frontier: "ready" });
+  const p = thing({ id: tid("e-one"), title: "Speed up the test suite", type: "plan" });
+  const a = thing({
+    id: tid("e-one-a"),
+    title: "openTestDB clones a once-migrated schema",
+    frontier: "ready",
+  });
   return {
     label: "one child",
     note: "No edges to draw; the box carries the containment on its own.",
@@ -481,7 +633,7 @@ function oneChildCase() {
 
 function orphanCase() {
   const n = thing({
-    id: "e-orphan",
+    id: tid("e-orphan"),
     title: "Timestamps are string, not time.Time, across the API",
     type: "note",
     subtype: "defect",
@@ -497,31 +649,37 @@ function orphanCase() {
 }
 
 function longTitleCase() {
-  const p = thing({ id: "e-long", title: "Filing finished work", type: "plan" });
+  const p = thing({ id: tid("e-long"), title: "Filing finished work", type: "plan" });
   const a = thing({
-    id: "e-long-a",
-    title: "Filing finished work is held to exactly the same bar as the plan that asked for it, THINGS_PROJECT included",
+    id: tid("e-long-a"),
+    title:
+      "Filing finished work is held to exactly the same bar as the plan that asked for it, THINGS_PROJECT included",
     frontier: "ready",
   });
   const b = thing({
-    id: "e-long-b",
+    id: tid("e-long-b"),
     title: "A title this long on a node that also carries a meta line has three lines, not four",
-    frontier_reasons: [{ type: "ancestor_blocker", thing_id: "elsewhere" }],
+    frontier_reasons: [{ type: "ancestor_blocker", thing_id: tid("elsewhere") }],
   });
   return {
     label: "four-line title",
-    note: "The node fits four lines at 12.5/1.3; a fifth clips, which reads as \"there is more\" — the cue to open it. The node beside it carries a meta line, so its title height derives to three lines instead. Neither clips its extras.",
+    note: 'The node fits four lines at 12.5/1.3; a fifth clips, which reads as "there is more" — the cue to open it. The node beside it carries a meta line, so its title height derives to three lines instead. Neither clips its extras.',
     forest: plan(p, [a, b]),
     focus: p.id,
   };
 }
 
 function manyDownstreamCase() {
-  const p = thing({ id: "e-many", title: "Order branches by recent edits", type: "plan" });
-  const d1 = thing({ id: "e-many-1", title: "Keep prerequisite threads together" });
-  const d2 = thing({ id: "e-many-2", title: "Confirm the three forest surfaces" });
-  const d3 = thing({ id: "e-many-3", title: "Sort the review queue", status: "canceled", frontier: "canceled" });
-  const d4 = thing({ id: "e-many-4", title: "Rewrite the workflow doc around the loop" });
+  const p = thing({ id: tid("e-many"), title: "Order branches by recent edits", type: "plan" });
+  const d1 = thing({ id: tid("e-many-1"), title: "Keep prerequisite threads together" });
+  const d2 = thing({ id: tid("e-many-2"), title: "Confirm the three forest surfaces" });
+  const d3 = thing({
+    id: tid("e-many-3"),
+    title: "Sort the review queue",
+    status: "canceled",
+    frontier: "canceled",
+  });
+  const d4 = thing({ id: tid("e-many-4"), title: "Rewrite the workflow doc around the loop" });
   for (const d of [d1, d2, d3, d4]) blocks(p, d);
   return {
     label: "many downstream",
@@ -537,14 +695,14 @@ function manyDownstreamCase() {
 // its own box and the parent becomes the chip above.
 function closedContainerCase() {
   const closed = thing({
-    id: "e-closed",
+    id: tid("e-closed"),
     title: "Repo docs take back the rules that leaked into every project",
     type: "plan",
     status: "done",
     frontier: "done",
   });
   const focus = thing({
-    id: "e-closed-n",
+    id: tid("e-closed-n"),
     title: "prime verifying doesn't say how to verify work that lands later",
     type: "note",
     subtype: "defect",
@@ -562,14 +720,22 @@ function closedContainerCase() {
 
 function closedParentCase() {
   const closed = thing({
-    id: "e-cp",
+    id: tid("e-cp"),
     title: "Milestone 2: publish deployment state through owned keys",
     type: "plan",
     status: "canceled",
     frontier: "canceled",
   });
-  const focus = thing({ id: "e-cp-t", title: "Wire the publisher into the runtime", type: "plan" });
-  const a = thing({ id: "e-cp-a", title: "Record the publication metadata", frontier: "ready" });
+  const focus = thing({
+    id: tid("e-cp-t"),
+    title: "Wire the publisher into the runtime",
+    type: "plan",
+  });
+  const a = thing({
+    id: tid("e-cp-a"),
+    title: "Record the publication metadata",
+    frontier: "ready",
+  });
   contains(closed, focus);
   return {
     label: "closed parent",
@@ -605,13 +771,15 @@ export function Specimen() {
       <header class={styles.head}>
         <h1 class={styles.title}>Focused graph — full specimen</h1>
         <span class={styles.formula}>
-          node {NODE_WIDTH}×{NODE_HEIGHT} · dagre nodesep {NODE_SEP} · ranksep {RANK_SEP} · laid out once, scaled to fit
+          node {NODE_WIDTH}×{NODE_HEIGHT} · dagre nodesep {NODE_SEP} · ranksep {RANK_SEP} · laid out
+          once, scaled to fit
         </span>
       </header>
       <p class={styles.intro}>
-        Hand-written fixtures through the production path: <code>buildGraph</code> and <code>buildNodeModel</code>,
-        then the same components the detail pane renders. Hover any corner chip — it names the state in the model's
-        own word, the same word the list markers use.
+        Hand-written fixtures through the production path: <code>buildGraph</code> and{" "}
+        <code>buildNodeModel</code>, then the same components the detail pane renders. Hover any
+        corner chip — it names the state in the model's own word, the same word the list markers
+        use.
       </p>
       <Section n={1} title="TYPES — shape of the corner chip, not colour">
         <Types />

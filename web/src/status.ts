@@ -1,5 +1,5 @@
 import { ApiRequestError } from "./api";
-import type { StatusConflictDetail, StatusWriteResponse } from "./types.gen";
+import type { StatusConflictDetail, StatusWriteResponse } from "./types";
 
 // Effect is one entry of a mutation's effects list — derived from
 // StatusWriteResponse's own `effects` field (which is Thing's, generated from
@@ -10,7 +10,7 @@ export type Effect = NonNullable<StatusWriteResponse["effects"]>[number];
 // optimistic-update and conflict-recovery logic is unit-testable without a DOM.
 
 // isTerminal reports whether a target status requires a message to land. The set
-// comes from db.TerminalStatuses via GET /api/meta — never hardcoded here.
+// comes from api/meta's `terminal` — never hardcoded here.
 export function isTerminal(status: string, terminal: readonly string[]): boolean {
   return terminal.includes(status);
 }
@@ -39,7 +39,9 @@ export function classifyError(err: unknown): WriteError {
 // asConflict narrows a WriteError to its conflict variant or undefined, so a
 // `<Show when={asConflict(...)}>` callback receives the already-typed object
 // (boolean Show conditions don't narrow the union).
-export function asConflict(e: WriteError | null): Extract<WriteError, { kind: "conflict" }> | undefined {
+export function asConflict(
+  e: WriteError | null,
+): Extract<WriteError, { kind: "conflict" }> | undefined {
   return e?.kind === "conflict" ? e : undefined;
 }
 
@@ -51,7 +53,7 @@ export function asConflict(e: WriteError | null): Extract<WriteError, { kind: "c
 export interface Reaction {
   notice: WriteError | null;
   reload: boolean;
-  effects: Effect[];
+  effects: readonly Effect[];
 }
 
 // reactionOf classifies a settled write into its UI reaction. ok is the resolved

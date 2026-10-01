@@ -64,4 +64,4 @@ one claim holder at a time: claiming it while another holder has it fails with
 `claim_held`. Claimed things don't appear in plain `ready`. Closing a thing clears its claim;
 release an abandoned one with `release`.
 
-{{template "claims" .}}
+{{> claims}}

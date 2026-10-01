@@ -3,23 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "gen:types": "node scripts/gen-types.mjs",
     "dev": "vite",
-    "build": "node scripts/gen-types.mjs && tsc --noEmit && vite build",
-    "typecheck": "node scripts/gen-types.mjs && tsc --noEmit",
-    "test": "node scripts/gen-types.mjs && vitest run"
-  },
-  "devDependencies": {
-    "@solidjs/testing-library": "^0.8.10",
-    "@types/d3-selection": "^3.0.11",
-    "@types/d3-zoom": "^3.0.8",
-    "@types/node": "^26.1.2",
-    "jsdom": "^30.0.0",
-    "json-schema-to-typescript": "^15.0.4",
-    "typescript": "^7.0.2",
-    "vite": "^7.1.6",
-    "vite-plugin-solid": "^2.11.14",
-    "vitest": "^4.1.10"
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.0.0",
@@ -28,5 +15,17 @@
     "d3-zoom": "^3.0.0",
     "micromark": "^4.0.2",
     "solid-js": "^1.9.4"
+  },
+  "devDependencies": {
+    "@solidjs/testing-library": "^0.8.10",
+    "@things/core": "workspace:*",
+    "@types/d3-selection": "^3.0.11",
+    "@types/d3-zoom": "^3.0.8",
+    "@types/node": "^26.1.2",
+    "jsdom": "^30.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^7.1.6",
+    "vite-plugin-solid": "^2.11.14",
+    "vitest": "^4.1.10"
   }
 }

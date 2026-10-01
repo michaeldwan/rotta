@@ -1,4 +1,4 @@
-import type { Forest, Thing, TreeNode } from "../types.gen";
+import type { Forest, Thing, TreeNode } from "../types";
 import {
   composeState,
   isTerminal,
@@ -104,7 +104,7 @@ export interface ChildStrip {
 
 // GraphNode is one box the component draws.
 export interface GraphNode {
-  id: string;
+  id: number;
   title: string;
   // type is absent for a neighbour the loaded forest does not hold — an EdgeRef
   // carries no type, and guessing one would put the wrong shape on the chip.
@@ -151,7 +151,7 @@ export interface GraphBox {
   label: string;
   // link is the thing the label navigates to — the containing plan for a `parent`
   // box, null for the others (an `own` box labels the thing you are already on).
-  link: string | null;
+  link: number | null;
   members: GraphNode[];
   lane: Lane;
   // empty is a plan nobody has decomposed yet. The box still draws, with a dashed
@@ -167,7 +167,7 @@ export interface GraphBox {
 // ParentChip is the containing plan, drawn above the graph as a chip rather than a
 // container.
 export interface ParentChip {
-  id: string;
+  id: number;
   title: string;
   // terminal is the done/canceled mark (state.ts), null for a live parent. The chip
   // is the only thing on screen that can say the container is closed before you click
@@ -189,7 +189,7 @@ export interface GraphModel {
 // blocksEdges reads one direction's `blocks` refs off a thing. Incoming `blocks`
 // are the prerequisites (upstream); outgoing are what this thing unblocks
 // (downstream).
-function blocksEdges(thing: Thing, direction: "incoming" | "outgoing"): EdgeRef[] {
+function blocksEdges(thing: Thing, direction: "incoming" | "outgoing"): readonly EdgeRef[] {
   return thing.edges?.[direction]?.blocks ?? [];
 }
 
@@ -201,7 +201,7 @@ function firstParent(thing: Thing): EdgeRef | undefined {
 }
 
 // collectSubtree adds a forest node's id and every id beneath it to `into`.
-function collectSubtree(node: TreeNode, into: Set<string>): void {
+function collectSubtree(node: TreeNode, into: Set<number>): void {
   into.add(node.thing.id);
   for (const c of node.children ?? []) collectSubtree(c, into);
 }
@@ -239,8 +239,9 @@ function collectSubtree(node: TreeNode, into: Set<string>): void {
 //                         subtree. A membership test would read it as outside and
 //                         mark it wrongly: a node waiting on its parent plan's
 //                         goals is not snagged on anything external.
-//   goal_unapproved     — a *goal id*, not a thing. It can never be found in the
-//                         forest, so a membership test could never place it inside.
+//   goal_unapproved     — a goal's number within the node, not a thing id. A
+//                         membership test would compare it with thing ids it
+//                         has nothing to do with.
 //   no_goals            — the blocked node itself.
 //   open_child /
 //   unplanned_child     — the child. Routine, never an outside blocker.
@@ -248,7 +249,7 @@ function collectSubtree(node: TreeNode, into: Set<string>): void {
 // `inside` is the plan's membership: the box owner plus every id in the box members'
 // subtrees. "Outside the plan" is exactly "not in that set", which is what the meta
 // line's words claim.
-export function blockedFromOutside(thing: Thing, inside: ReadonlySet<string>): boolean {
+export function blockedFromOutside(thing: Thing, inside: ReadonlySet<number>): boolean {
   for (const reason of thing.frontier_reasons ?? []) {
     if (reason.type === "ancestor_blocker") return true;
     if (reason.type === "open_blocker" && !inside.has(reason.thing_id)) return true;
@@ -345,7 +346,10 @@ function appearanceOf(thing: Thing, state: ComposedState, outsideBlocked: boolea
   const marker = state.marker;
   switch (marker) {
     case "reviewable":
-      return { tone: "attention", chip: { glyph: CHIP_GLYPH.reviewable, pulse: false, shape, word: marker } };
+      return {
+        tone: "attention",
+        chip: { glyph: CHIP_GLYPH.reviewable, pulse: false, shape, word: marker },
+      };
     case "claimed":
       return { tone: "working", chip: { glyph: "", pulse: true, shape, word: marker } };
     case "ready":
@@ -354,16 +358,27 @@ function appearanceOf(thing: Thing, state: ComposedState, outsideBlocked: boolea
       // is what tells you the node rolls up a subtree.
       return {
         tone: "ready",
-        chip: { glyph: thing.type === "plan" ? CHIP_GLYPH.plan : "", pulse: false, shape, word: marker },
+        chip: {
+          glyph: thing.type === "plan" ? CHIP_GLYPH.plan : "",
+          pulse: false,
+          shape,
+          word: marker,
+        },
       };
     default:
       if (outsideBlocked) {
-        return { tone: "snag", chip: { glyph: CHIP_GLYPH.outsideBlocked, pulse: false, shape, word: marker } };
+        return {
+          tone: "snag",
+          chip: { glyph: CHIP_GLYPH.outsideBlocked, pulse: false, shape, word: marker },
+        };
       }
       // Queued behind its own siblings, with nothing external in the way: no chip.
       // A plan keeps its type mark, in the neutral hue.
       if (thing.type === "plan") {
-        return { tone: "plan", chip: { glyph: CHIP_GLYPH.plan, pulse: false, shape, word: marker } };
+        return {
+          tone: "plan",
+          chip: { glyph: CHIP_GLYPH.plan, pulse: false, shape, word: marker },
+        };
       }
       return { tone: "neutral", chip: null };
   }
@@ -405,8 +420,9 @@ function nodeMeta(thing: Thing, state: ComposedState, outsideBlocked: boolean): 
 
 // NodeOptions is what every node in one graph shares.
 interface NodeOptions {
-  inside: ReadonlySet<string>;
-  focusID: string;
+  inside: ReadonlySet<number>;
+  // focusID is the thing the graph is drawn for, undefined for a node drawn alone.
+  focusID: number | undefined;
   // dimSiblings recedes the box's members that are not the focused thing. It is set
   // only for a `parent` box, where the box is the containing plan and the siblings
   // are context rather than the subject.
@@ -470,8 +486,16 @@ function buildNode(node: TreeNode, opts: NodeOptions): GraphNode {
 //
 // `inside` defaults to the node itself, which is the honest reading for a node with
 // no plan around it: any `open_blocker` it carries is then outside.
-export function buildNodeModel(node: TreeNode, inside: ReadonlySet<string> = new Set([node.thing.id])): GraphNode {
-  return buildNode(node, { inside, focusID: "", dimSiblings: false, askWhyBlocked: true });
+export function buildNodeModel(
+  node: TreeNode,
+  inside: ReadonlySet<number> = new Set([node.thing.id]),
+): GraphNode {
+  return buildNode(node, {
+    inside,
+    focusID: undefined,
+    dimSiblings: false,
+    askWhyBlocked: true,
+  });
 }
 
 // refNode draws a neighbour the loaded forest does not hold. An EdgeRef carries a
@@ -507,7 +531,7 @@ function boxLabel(
   kind: BoxKind,
   focus: Thing,
   parentTitle: string,
-  members: TreeNode[],
+  members: readonly TreeNode[],
   terminal: TerminalMark | null,
 ): string {
   if (kind === "parent") {
@@ -531,7 +555,7 @@ function boxLabel(
 // laneEdges turns the members' `blocks` edges into the layout's edge list. Only
 // edges between two members place anything (layoutLane drops the rest); an edge
 // leaving the box is drawn as a flank instead.
-function laneEdges(members: TreeNode[]): { from: string; to: string }[] {
+function laneEdges(members: readonly TreeNode[]): { from: number; to: number }[] {
   return members.flatMap((m) =>
     blocksEdges(m.thing, "outgoing").map((ref) => ({ from: m.thing.id, to: ref.id })),
   );
@@ -558,8 +582,12 @@ export type GraphScope = "pane" | "expanded";
 
 // buildGraph derives the whole graph for a focused thing, or null when the loaded
 // forest does not hold it (the detail pane fetches its subject by id, so it can be
-// showing a thing from outside the current scope).
-export function buildGraph(forest: Forest, focusID: string, scope: GraphScope = "pane"): GraphModel | null {
+// showing a thing newer than the last forest load).
+export function buildGraph(
+  forest: Forest,
+  focusID: number,
+  scope: GraphScope = "pane",
+): GraphModel | null {
   const node = findNode(forest, focusID);
   if (!node) return null;
   const focus = node.thing;
@@ -570,14 +598,16 @@ export function buildGraph(forest: Forest, focusID: string, scope: GraphScope = 
   // graph, or the `parent` box's label). Its state comes from the forest node when
   // the forest holds it and from the edge ref's bare status otherwise — a ref
   // carries a status and nothing else.
-  const parentTerminal = terminalMark(parentNode ? effective(parentNode.thing) : (parentRef?.status ?? ""));
+  const parentTerminal = terminalMark(
+    parentNode ? effective(parentNode.thing) : (parentRef?.status ?? ""),
+  );
 
   // A thing with children shows what it is made of, whatever its type — that is the
   // box's question, and hiding a task's children to draw its siblings instead would
   // answer a different one. Only a childless thing borrows its container: a task
   // then sits among its dimmed siblings, a note alone in its home.
   let kind: BoxKind;
-  let members: TreeNode[];
+  let members: readonly TreeNode[];
   if (children.length > 0) {
     kind = "own";
     members = children;
@@ -599,7 +629,9 @@ export function buildGraph(forest: Forest, focusID: string, scope: GraphScope = 
   // anything else is outside. Taken over every member, not the drawn ones — a
   // finished sibling is still inside the plan whether or not the pane drew it, and
   // measuring against the drawn set would call it an outside blocker.
-  const inside = new Set<string>([kind === "parent" && parentNode ? parentNode.thing.id : focus.id]);
+  const inside = new Set<number>([
+    kind === "parent" && parentNode ? parentNode.thing.id : focus.id,
+  ]);
   for (const m of members) collectSubtree(m, inside);
 
   // The pane draws the live members and collapses the rest. The focused thing is
@@ -636,7 +668,13 @@ export function buildGraph(forest: Forest, focusID: string, scope: GraphScope = 
     label:
       kind === "none"
         ? ""
-        : boxLabel(kind, focus, parentNode?.thing.title ?? parentRef?.title ?? "", allMembers, parentTerminal),
+        : boxLabel(
+            kind,
+            focus,
+            parentNode?.thing.title ?? parentRef?.title ?? "",
+            allMembers,
+            parentTerminal,
+          ),
     link: kind === "parent" && parentRef ? parentRef.id : null,
     members: members.map((m) => buildNode(m, memberOpts)),
     lane,
@@ -647,7 +685,7 @@ export function buildGraph(forest: Forest, focusID: string, scope: GraphScope = 
   // A flank is context: never dimmed for that (only for being terminal), and never
   // asked why it is blocked — see askWhyBlocked.
   const flankOpts: NodeOptions = { inside, focusID, dimSiblings: false, askWhyBlocked: false };
-  const flank = (refs: EdgeRef[]) =>
+  const flank = (refs: readonly EdgeRef[]) =>
     refs.map((ref) => {
       const found = findNode(forest, ref.id);
       return found ? buildNode(found, flankOpts) : refNode(ref);

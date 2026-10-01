@@ -16,12 +16,32 @@
   font-weight: 500;
   letter-spacing: -0.01em;
   color: var(--fg);
+  text-decoration: none;
+}
+
+/* The project this dashboard is: owner/project, in the id's mono face. It links
+ * to the project's own list, the way the wordmark links to every project. */
+.project {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg-dim);
+  text-decoration: none;
+}
+
+.project:hover {
+  color: var(--fg);
 }
 
 /* The dev pill, beside the wordmark: which UI you are on, and which data behind
- * it. devPill returns null in a production build, so nothing ever carries these
- * classes there — though the rules themselves do ship, since CSS modules are not
- * tree-shaken. A few hundred bytes of never-matched selectors. */
+ * it. devPill returns null in a production build, so nothing ever carries its
+ * colour classes there — though the rules themselves do ship, since CSS modules
+ * are not tree-shaken. A few hundred bytes of never-matched selectors. .pill
+ * itself also shapes the backup warning, which renders in every build. */
 .pill {
   flex: 0 0 auto;
   padding: 1px 8px;
@@ -55,30 +75,28 @@
   color: var(--fg-faint);
 }
 
+/* The backup warning shares the pill's shape, in every build: the server's
+ * periodic backup of this project is failing or stale. Outlined in the snag
+ * red rather than filled, so it doesn't read as the REAL DATA pill. */
+.pillBackup {
+  border-color: var(--state-snag);
+  color: var(--state-snag);
+}
+
 /* Shared geometry for the header's controls: the search button, the capture
- * button, the counters pill and the project selector all sit on the same 34px
- * baseline. Background is set per control, not here — capture takes its hatch
+ * button and the counters pill all sit on the same 34px baseline. Background is set per control, not here — capture takes its hatch
  * from the global .not-wired class, and a background in this block would win
  * over it (module CSS loads after tokens.css). */
 .search,
 .capture,
 .counters,
-.scope {
-  display: flex;
-  align-items: center;
-  height: 34px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-}
-
 .search,
-.counters,
-.scope {
+.counters {
   background: var(--bg-panel);
 }
 
 /* The search button takes the slack in the row, which is what pushes the
- * counters and the project selector to the right edge. */
+ * counters to the right edge. */
 .search {
   flex: 1 1 auto;
   gap: var(--sp-2);
@@ -178,24 +196,6 @@
  * flat — no motion competing with the claimed pulse. */
 .reviewable {
   color: var(--state-attention);
-}
-
-/* A scope id is a whole repo path, so cap the width and let the longest option
- * clip rather than letting the selector eat the row. */
-.scope {
-  flex: 0 0 auto;
-  max-width: 15rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 0 var(--sp-3);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--fg-soft);
-}
-
-.scope:focus-visible {
-  outline: none;
-  border-color: var(--state-working);
 }
 
 @media (max-width: 1000px) {

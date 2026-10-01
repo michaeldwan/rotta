@@ -1,9 +1,15 @@
-import type { Forest, TreeNode, Thing } from "./types.gen";
-import { composeState, isTerminal, MARKER_COLOR, type ComposedState, type StateMarker } from "./state";
+import type { Forest, TreeNode, Thing } from "./types";
+import {
+  composeState,
+  isTerminal,
+  MARKER_COLOR,
+  type ComposedState,
+  type StateMarker,
+} from "./state";
 
 // The work list: the forest the server returns turned into the rows the left pane
-// scans. Order is the server's — sortForestNodes and placePrerequisites in
-// internal/view/forest.go rank by terminal status, type, recency descending and
+// scans. Order is the server's — sortNodes and placePrerequisites in
+// packages/core/src/model/forest.ts rank by terminal status, type, recency descending and
 // id, then walk `blocks` edges to put unfinished prerequisites ahead of the work
 // they enable. This renders that order as received and never re-sorts.
 //
@@ -18,7 +24,7 @@ import { composeState, isTerminal, MARKER_COLOR, type ComposedState, type StateM
 // glyph you have to notice and a click you have to spend.
 //
 // Nesting only adds rows. A subplan is not a forest root, so none is taken away
-// from the server's ranking (sortForestNodes above): the roots stay exactly where
+// from the server's ranking (sortNodes above): the roots stay exactly where
 // they were ranked, with their subplans under them in the server's sibling order.
 
 // SegmentKind is what one child contributes to a plan's progress strip: `done`,
@@ -43,7 +49,7 @@ export const SEGMENT_COLOR: Record<SegmentKind, string> = {
 // ChildSegment is one segment of a plan's progress strip: one per direct
 // child_of child.
 export interface ChildSegment {
-  id: string;
+  id: number;
   kind: SegmentKind;
 }
 
@@ -85,7 +91,8 @@ export interface ListOptions {
 
 // matchesLenses reports whether a thing's own fields satisfy every active lens.
 function matchesLenses(thing: Thing, opts: ListOptions): boolean {
-  if (opts.subtype.length > 0 && !(thing.subtype != null && opts.subtype.includes(thing.subtype))) return false;
+  if (opts.subtype.length > 0 && !(thing.subtype != null && opts.subtype.includes(thing.subtype)))
+    return false;
   if (opts.tags.length > 0 && !opts.tags.some((tag) => thing.tags?.includes(tag))) return false;
   return true;
 }
@@ -186,7 +193,8 @@ export function listRows(forest: Forest, opts: ListOptions): WorkRow[] {
 // findNode returns the forest node for an id at any depth, or undefined. The
 // detail pane focuses things that have no row of their own (a plan's children are
 // not rows), so it looks its subject up here rather than in the visible rows.
-export function findNode(forest: Forest, id: string): TreeNode | undefined {
+export function findNode(forest: Forest, id: number | undefined): TreeNode | undefined {
+  if (id === undefined) return undefined;
   for (const root of forest) {
     if (root.thing.id === id) return root;
     const hit = findNode(root.children ?? [], id);
@@ -202,8 +210,8 @@ export function findNode(forest: Forest, id: string): TreeNode | undefined {
 // narrows the list to a tag the URL names.
 //
 // A thing with no tags has no same-tag neighbours, so it returns nothing rather
-// than everything. The forest is the current scope's, so a neighbour in another
-// project isn't found — the same bound every other client-side derivation here has.
+// than everything. The forest is the current project's, and a project is a hard
+// boundary, so every neighbour there is is found.
 export function relatedByTag(forest: Forest, thing: Thing): Thing[] {
   const tags = new Set(thing.tags ?? []);
   if (tags.size === 0) return [];
@@ -222,7 +230,7 @@ export function effective(thing: Thing): string {
 }
 
 // walkForest visits every thing in the forest, depth-first — the shared traversal
-// for the header counts and the id-prefix scan below.
+// for the header counts and the same-tag scan.
 function walkForest(forest: Forest, visit: (thing: Thing) => void): void {
   const walk = (node: TreeNode) => {
     visit(node.thing);
@@ -254,36 +262,6 @@ export function countWork(forest: Forest): WorkCounts {
   return counts;
 }
 
-// idPrefixMatches and the two constants below have no caller in the list any more —
-// the search box they served is gone. They stay for the palette unit
-// (bqz4cxr39c08krce), which is where pasting an id or an id prefix has to land you
-// on that exact thing.
-//
-// ID_FRAGMENT_RE matches a string made entirely of id-alphabet characters
-// (Crockford base32 minus i/l/o/u, lowercase) — a plausible id or id-prefix the
-// user pasted. A query carrying any other character (a space, an excluded letter)
-// can't be an id, so it skips the id-prefix scan entirely.
-export const ID_FRAGMENT_RE = /^[0-9a-hjkmnp-tv-z]+$/;
-
-// ID_FRAGMENT_MIN is the shortest query treated as an id prefix. Two characters
-// is enough to jump by a visible prefix while keeping one-letter text searches
-// from coincidentally id-matching rows.
-const ID_FRAGMENT_MIN = 2;
-
-// idPrefixMatches returns the ids of forest things whose id begins with the
-// query (lowercased), when the query looks like an id fragment of at least
-// ID_FRAGMENT_MIN chars. A query that isn't an id fragment (or is too short)
-// yields the empty set.
-export function idPrefixMatches(forest: Forest, query: string): Set<string> {
-  const q = query.trim().toLowerCase();
-  const out = new Set<string>();
-  if (q.length < ID_FRAGMENT_MIN || !ID_FRAGMENT_RE.test(q)) return out;
-  walkForest(forest, (thing) => {
-    if (thing.id.startsWith(q)) out.add(thing.id);
-  });
-  return out;
-}
-
 // nextCursorIndex resolves the target row index for a keyboard cursor move.
 // found is the selection's index in the visible list, or -1 when the selection
 // isn't visible; delta is the move (+1 down, -1 up). With no visible selection a
@@ -304,8 +282,9 @@ export function nextCursorIndex(found: number, delta: number, len: number): numb
 // and most of this backlog's roots are finished, so the first parent found is
 // routinely one with no row while a later one has one. Stopping at the first path
 // left the cursor nowhere for those.
-export function containingIds(forest: Forest, id: string): Set<string> {
-  const found = new Set<string>();
+export function containingIds(forest: Forest, id: number | undefined): Set<number> {
+  const found = new Set<number>();
+  if (id === undefined) return found;
   const walk = (node: TreeNode): boolean => {
     let holds = node.thing.id === id;
     // No short-circuit: a second parent further along is exactly what this is for.
@@ -323,7 +302,11 @@ export function containingIds(forest: Forest, id: string): Set<string> {
 // frontier-reason link), so the cursor sits on the row that holds it. Returns -1
 // when id is nowhere in the forest, which nextCursorIndex still has to cover: a
 // selection filtered out by a lens, or deleted underneath you.
-export function resolveRowIndex(rows: WorkRow[], forest: Forest, id: string): number {
+export function resolveRowIndex(
+  rows: readonly WorkRow[],
+  forest: Forest,
+  id: number | undefined,
+): number {
   // The holders are computed once and the rows are scanned from the end. Rows come
   // out of listRows depth-first, so the last holder is the deepest one — O(forest +
   // rows), and no per-row subtree walk.

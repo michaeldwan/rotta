@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StatusControl } from "./StatusControl";
+import type { Status } from "../types";
 
 afterEach(() => {
   cleanup();
@@ -18,7 +19,6 @@ describe("StatusControl", () => {
             statuses: ["open", "done", "canceled"],
             frontiers: [],
             terminal: ["done", "canceled"],
-            scopes: [],
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
@@ -26,10 +26,15 @@ describe("StatusControl", () => {
     );
 
     function TestSubject() {
-      const [current, setCurrent] = createSignal("open");
+      const [current, setCurrent] = createSignal<Status>("open");
       return (
         <>
-          <StatusControl id="thing-1" current={current()} onChanged={() => undefined} />
+          <StatusControl
+            project={{ owner: "md", project: "things" }}
+            id={1}
+            current={current()}
+            onChanged={() => undefined}
+          />
           <button onClick={() => setCurrent("done")}>receive update</button>
         </>
       );
