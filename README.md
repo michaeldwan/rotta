@@ -192,13 +192,19 @@ instructions, and its `prime` tool for each topic.
 This is the current setup for people trying `things` while it's still in flux.
 `things` runs as a local server, `things serve`, that agents reach over MCP.
 
-Prerequisites: [mise](https://mise.jdx.dev) installed and activated.
+Prerequisites: [mise](https://mise.jdx.dev) installed and activated, and
+`claude` and `pi` on your PATH.
 
 ```console
 $ git clone https://github.com/michaeldwan/things && cd things
 $ mise install           # installs Go, Node.js, pnpm
-$ mise run binstall      # installs `things` into ~/bin
+$ mise run dogfood       # installs `things` into ~/bin, plus both agent plugins
 ```
+
+`mise run dogfood` is `mise run binstall` followed by the Claude Code plugin
+and pi extension installs in [Agent plugins](#agent-plugins). It runs both,
+so with only one agent installed, run `mise run binstall` and that agent's
+install by hand.
 
 `mise run binstall` runs only on `main`. It bundles the CLI into
 `~/.local/share/things/cli` and writes a `~/bin/things` launcher that runs it
@@ -217,6 +223,48 @@ The store is `$THINGS_DIR`, else `~/.config/things`: `config.json`,
 `projects/<project>.db`, `backups/<project>/` and `server.lock`. Every command
 takes `--dir` to name another one; run from a source checkout, the CLI has no
 default store and requires it.
+
+### Keeping the server running
+
+Agents reach `things serve` on port 7720, so something has to keep it running.
+On macOS, a LaunchAgent named `dev.things.serve` starts it at login and
+restarts it if it exits, and binstall restarts it onto each new install.
+Create it once:
+
+```sh
+mkdir -p ~/Library/LaunchAgents ~/Library/Logs
+cat > ~/Library/LaunchAgents/dev.things.serve.plist <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.things.serve</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$HOME/bin/things</string>
+    <string>serve</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>$HOME/Library/Logs/things-serve.log</string>
+  <key>StandardErrorPath</key>
+  <string>$HOME/Library/Logs/things-serve.log</string>
+</dict>
+</plist>
+EOF
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.things.serve.plist
+```
+
+`http://127.0.0.1:7720/` then lists the store's projects, and
+`~/Library/Logs/things-serve.log` says where it's serving. The store directory
+is created on first start. To serve a store other than `~/.config/things`, add
+an `EnvironmentVariables` dict setting `THINGS_DIR` to the plist. After editing
+the plist, run `launchctl bootout gui/$(id -u)/dev.things.serve` and the
+`bootstrap` line again.
 
 Each repo that uses `things` names its project in `THINGS_PROJECT`, in the
 environment its agent starts in. With mise active in your shell, the repo's
@@ -390,8 +438,9 @@ paths below assume the default store.
    `~/bin/things` to `~/bin/things-go`, installs the new CLI as
    `~/bin/things`, and restarts the `dev.things.serve` LaunchAgent, whose plist
    runs `~/bin/things serve`: from here the new server serves port 7720 and the
-   Go server is gone, so nothing writes the Go store. Under another supervisor,
-   stop the Go server and start `things serve` yourself.
+   Go server is gone, so nothing writes the Go store. If no LaunchAgent ran the
+   Go server, stop however you ran it (`things web` or `things serve`), then
+   set one up as in [Keeping the server running](#keeping-the-server-running).
 2. **Take the final Go backup.** Every import reads it, never the live
    `things.db`:
 
@@ -406,7 +455,9 @@ paths below assume the default store.
    ```
 
    For scopes no project names yet, `~/bin/things-go scope list` shows every
-   scope the store's things carry.
+   scope the store's things carry. A Go store that never served MCP has no
+   `projects` map, and this prints nothing. Pick a project name for each
+   group of scopes from `scope list` yourself.
 4. **Import each project:**
 
    ```console
@@ -423,7 +474,13 @@ paths below assume the default store.
 
    It runs the Go server on a copy of the backup and the new server on a copy
    of the store, and compares each project's things, statuses and frontier.
-   Zero differences is the pass; otherwise it exits non-zero.
+   Zero differences is the pass; otherwise it exits non-zero. Without a
+   `projects` map, compare one project at a time, naming the scopes you
+   imported it with:
+
+   ```console
+   $ mise run import:compare -- --snapshot <backup> --imported ~/.config/things --project <project> --scope <scope> [--scope <scope> ...]
+   ```
 6. **Take the first backups:** `things backup create` (every project).
 7. **Point each repo at its project.** In each repo, set `THINGS_PROJECT` to
    its project's name and remove the MCP config that named the Go server, as
@@ -475,7 +532,10 @@ server no longer serves those URLs. In each repo still configured that way:
    file that holds nothing else. Remove any local-scope Claude Code entry for
    the old URL too: `claude mcp list` shows it, and
    `claude mcp remove -s local <name>` removes it.
-3. Start a new session from a shell with `THINGS_PROJECT` set. `ready` lists
+3. If the repo's `.claude/settings.json` has `"things@things": false` under
+   `enabledPlugins`, remove it. That setting turns the plugin off in the repo,
+   and an earlier move to MCP added it.
+4. Start a new session from a shell with `THINGS_PROJECT` set. `ready` lists
    the project's work.
 
 ## Going deeper
