@@ -872,8 +872,8 @@ check. A request with no `Origin` or `Sec-Fetch-Site` (an MCP client, curl)
 isn't from a browser page and passes.
 
 This repo's own Claude Code agents use MCP only. The repo carries no MCP
-config: `mise.toml` sets `THINGS_PROJECT=things`, the `things` plugin (enabled
-in the checked-in `.claude/settings.json`) and the pi extension add the server
+config: `mise.toml` sets `THINGS_PROJECT=things`, the `things` plugin
+(installed for the user by `mise run dogfood`) and the pi extension add the server
 at `THINGS_MCP_URL`, default the live TS server at `http://127.0.0.1:7720/mcp`,
 and `.claude/settings.json` denies Bash calls to the installed CLI. A branch is
 exercised on a dev store: `mise run serve-dev` serves the TS server from source
