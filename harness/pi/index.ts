@@ -12,6 +12,12 @@
  *
  * Skills and prompts go through `resources_discover` rather than the package
  * manifest's `skills` and `prompts` keys, so they can depend on the opt-in.
+ *
+ * pi loads a local package once per path, so a worktree's copy loaded with
+ * `pi -e ./harness/pi` runs beside the one installed from the main checkout.
+ * pi throws when a second extension registers the same MCP server name, so the
+ * first copy to load (the `-e` one) claims the session and any other copy adds
+ * nothing.
  */
 
 import { readdirSync } from "node:fs";
@@ -39,8 +45,18 @@ function promptPaths(): string[] {
     .map((name) => join(dir, name));
 }
 
+/**
+ * The path of the copy that claimed this process, shared by every copy pi
+ * loads. Holding the path rather than a flag lets the same copy claim it again
+ * on `/reload`.
+ */
+const owner = Symbol.for("things.pi.extension");
+
 export default function (pi: ExtensionAPI) {
   if (!process.env.THINGS_PROJECT) return;
+  const shared = globalThis as { [owner]?: string };
+  shared[owner] ??= here;
+  if (shared[owner] !== here) return;
 
   pi.registerMcpServer("things", {
     type: "http",

@@ -33,7 +33,11 @@ export interface AppOptions {
 
 /**
  * The server's routes as a router layer. Each project's MCP server is built on
- * the first request naming the project and kept until the server stops. A
+ * the first request naming the project and released once no request has used
+ * it for five minutes, so a name nobody uses again, a mistyped
+ * THINGS_PROJECT say, doesn't hold one for the life of the server. Claude Code
+ * keeps a stream open while connected, which keeps its server, and pi carries
+ * on when its server is released between calls. A
  * project need not exist to be named: its server holds no database until the
  * project's first write creates one (ProjectDatabase.ts).
  */
@@ -46,7 +50,7 @@ export const layerApp = (options: AppOptions) =>
         const store = yield* Store;
         const servers = yield* RcMap.make({
           lookup: (project: string) => serverOf(layerProjectServer(project, options.version)),
-          idleTimeToLive: Duration.infinity,
+          idleTimeToLive: Duration.minutes(5),
         });
         const noProject = yield* serverOf(layerNoProjectServer(options.version));
 

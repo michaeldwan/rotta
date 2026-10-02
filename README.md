@@ -280,10 +280,9 @@ without it, it adds nothing.
 
 To try a branch's plugin for one session, from its worktree, run
 `claude --plugin-dir harness/claude-code`, which replaces the installed
-`things` plugin for that session, or `pi -ne -e builtin:mcp -e ./harness/pi`.
-pi loads the worktree's copy beside the installed one, and refuses to start
-when both register `things`; `-ne` leaves out every extension but the `-e`
-ones, and `-e builtin:mcp` keeps pi's MCP support. Set `THINGS_MCP_URL` to
+`things` plugin for that session, or `pi -e ./harness/pi`. pi loads the
+worktree's copy beside the installed one; the `-e` copy loads first, and the
+installed one then adds nothing. Set `THINGS_MCP_URL` to
 point the session at a dev server; without it, it uses the one on 7720.
 `mise run dogfood` is binstall plus both installs from the checkout.
 
