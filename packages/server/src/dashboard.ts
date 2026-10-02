@@ -1,23 +1,27 @@
-// The dashboard: the SPA built from web/ and the JSON API it reads.
+// The dashboard: the SPA built from web/ and the JSON API it reads. A project's
+// paths are its name, then `-` before what's in it; `-` and `_` are never a
+// segment of a name (project.ts), so neither can be read as one.
 //
-//   GET  /                                   the SPA: the project list
-//   GET  /_/projects                         ProjectsResponse
-//   GET  /_/assets/*                         the SPA's built assets
-//   GET  /{owner}/{project}/                 the SPA: the project's forest
-//   GET  /{owner}/{project}/{id}             the SPA, focused on a thing; an
-//                                            imported thing's old id, or a unique
-//                                            prefix of it, redirects to its
-//                                            integer id
-//   GET  /{owner}/{project}/api/forest       Forest
-//   GET  /{owner}/{project}/api/things/{id}  Thing, with its detail
-//   POST /{owner}/{project}/api/things/{id}/status
-//                                            StatusWriteRequest → StatusWriteResponse,
-//                                            409 conflict on a stale `from`
-//   GET  /{owner}/{project}/api/search?q=    SearchResponse
-//   GET  /{owner}/{project}/api/version      VersionResponse
-//   GET  /{owner}/{project}/api/meta         Meta
+//   GET  /                                 the SPA: the project list
+//   GET  /_/projects                       ProjectsResponse
+//   GET  /_/assets/*                       the SPA's built assets
+//   GET  /<project>/                       the SPA: the project's forest
+//   GET  /<project>/-/<id>                 the SPA, focused on a thing; an
+//                                          imported thing's old id, or a unique
+//                                          prefix of it, redirects to its
+//                                          integer id
+//   GET  /<project>/-/api/forest           Forest
+//   GET  /<project>/-/api/things/<id>      Thing, with its detail
+//   POST /<project>/-/api/things/<id>/status
+//                                          StatusWriteRequest → StatusWriteResponse,
+//                                          409 conflict on a stale `from`
+//   GET  /<project>/-/api/search?q=        SearchResponse
+//   GET  /<project>/-/api/version          VersionResponse
+//   GET  /<project>/-/api/meta             Meta
 //
-// The shapes are the core's (`@things/core/dashboard`). A failure answers
+// <project> is the name as it is, slashes included (`/scratch/demo/-/42`). A
+// project with no database has no paths: the dashboard creates none. The
+// shapes are the core's (`@things/core/dashboard`). A failure answers
 // `{error, code, detail?}`, with the HTTP status the code implies.
 import { Caller, type IdCounter, parseThingRef } from "@things/core";
 import type { SqlClient } from "effect/sql/SqlClient";
@@ -25,7 +29,7 @@ import * as Dashboard from "@things/core/dashboard";
 import { Cause, Context, Duration, Effect, Layer, Option, RcMap, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, Mime } from "effect/http";
 import { errorResponse } from "./guard.ts";
-import { routeProject } from "./project.ts";
+import { projectPath, routeProject } from "./project.ts";
 import { Store } from "./Store.ts";
 
 /**
@@ -138,7 +142,19 @@ const readStatusBody = (request: HttpServerRequest.HttpServerRequest) =>
     );
   });
 
-/** The dashboard's routes, added to the app's router. */
+/** A 404 naming the method and path no route answers. */
+const noRoute = (request: HttpServerRequest.HttpServerRequest, what: string) =>
+  errorResponse(404, {
+    error: `no ${what} ${request.method} ${new URL(request.url, "http://x").pathname}`,
+    code: "not_found",
+  });
+
+/**
+ * The dashboard's routes, added to the app's router: `/`, `/_/projects` and
+ * `/_/assets/*`, and a catch-all for the project paths. Returns the
+ * catch-all's handler, for a route that matches a path the dashboard owns
+ * (`/mcp/`, the project `mcp`'s page) to hand it on.
+ */
 export const addDashboard = (options: {
   readonly store?: { readonly path: string; readonly live: boolean } | undefined;
 }) =>
@@ -161,30 +177,16 @@ export const addDashboard = (options: {
       idleTimeToLive: Duration.infinity,
     });
 
-    /** Runs a project's API handler with its database, answering a refusal or a defect. */
-    const api = <
-      E extends Refusal,
-      R extends SqlClient | IdCounter | HttpServerRequest.HttpServerRequest,
-    >(
-      handler: (context: {
-        readonly project: string;
-        readonly request: HttpServerRequest.HttpServerRequest;
-        readonly params: Readonly<Record<string, string | undefined>>;
-      }) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+    /** Runs an API handler with the project's database, answering a refusal as its response. */
+    const withDatabase = <E extends Refusal>(
+      project: string,
+      handler: Effect.Effect<HttpServerResponse.HttpServerResponse, E, SqlClient | IdCounter>,
     ) =>
-      Effect.gen(function* () {
-        const project = yield* routeProject(store);
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        const params = yield* HttpRouter.params;
-        const { database } = yield* RcMap.get(connections, project);
-        return yield* handler({ project, request, params }).pipe(
+      Effect.flatMap(RcMap.get(connections, project), ({ database }) =>
+        handler.pipe(
           Effect.catch((error) => Effect.succeed(refuse(error))),
           Effect.provideContext(database),
-        );
-      }).pipe(
-        Effect.scoped,
-        Effect.catchIf(HttpServerResponse.isHttpServerResponse, Effect.succeed),
-        Effect.catchCause(internal),
+        ),
       );
 
     const page = (path: string) =>
@@ -223,6 +225,100 @@ export const addDashboard = (options: {
 
     const shell = page("index.html");
 
+    /**
+     * A thing's page: the SPA, unless `id` is an imported thing's old id, or a
+     * unique prefix of it, which redirects to its integer id.
+     */
+    const thingPage = (project: string, id: string, search: string) =>
+      Effect.gen(function* () {
+        const ref = parseThingRef(id);
+        if (Option.isNone(ref) || ref.value._tag !== "Alias") return yield* shell;
+        const { database } = yield* RcMap.get(connections, project);
+        const found = yield* Dashboard.thingDetail(id).pipe(
+          Effect.option,
+          Effect.provideContext(database),
+        );
+        if (Option.isNone(found)) return yield* shell;
+        return HttpServerResponse.redirect(`${projectPath(project)}-/${found.value.id}${search}`, {
+          status: 301,
+        });
+      });
+
+    /** A project's API: `route` is the path's segments after `/-/api/`. */
+    const api = (
+      project: string,
+      request: HttpServerRequest.HttpServerRequest,
+      route: ReadonlyArray<string>,
+    ) => {
+      const [first, id, last, ...extra] = route;
+      if (request.method === "GET" && route.length === 1) {
+        switch (first) {
+          case "forest":
+            return withDatabase(project, Effect.flatMap(Dashboard.forest, json(Dashboard.Forest)));
+          case "search":
+            return withDatabase(
+              project,
+              Effect.flatMap(
+                Dashboard.search(new URL(request.url, "http://x").searchParams.get("q") ?? ""),
+                json(Dashboard.SearchResponse),
+              ),
+            );
+          case "version":
+            return Effect.gen(function* () {
+              const { watermark } = yield* RcMap.get(connections, project);
+              const version = yield* Dashboard.dataVersion.pipe(Effect.provideContext(watermark));
+              return yield* json(Dashboard.VersionResponse)({ data_version: version });
+            });
+          case "meta":
+            return json(Dashboard.Meta)({ project, ...Dashboard.vocabulary, store: storeInfo });
+        }
+      }
+      if (first === "things" && id !== undefined && extra.length === 0) {
+        if (request.method === "GET" && last === undefined) {
+          return withDatabase(
+            project,
+            Effect.flatMap(Dashboard.thingDetail(id), json(Dashboard.Thing)),
+          );
+        }
+        if (request.method === "POST" && last === "status") {
+          return withDatabase(
+            project,
+            Effect.gen(function* () {
+              const body = yield* readStatusBody(request);
+              // A dashboard write is the store owner's.
+              const result = yield* Dashboard.writeStatus(id, body).pipe(
+                Effect.provideService(Caller, { actor: store.owner }),
+              );
+              return yield* json(Dashboard.StatusWriteResponse)(result);
+            }),
+          );
+        }
+      }
+      return Effect.succeed(noRoute(request, "API route"));
+    };
+
+    /**
+     * Every path under a project: `/<project>/` its page, `/<project>/-/<id>`
+     * a thing's page, and `/<project>/-/api/…` its API. The project is the
+     * path before the first `-` segment, and has to exist.
+     */
+    const projectRoutes = (request: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function* () {
+        const url = new URL(request.url, "http://x");
+        const { project, rest = [] } = yield* routeProject(store, url.pathname);
+        const [first, ...more] = rest;
+        if (first === "api") return yield* api(project, request, more);
+        if (request.method === "GET") {
+          if (first === undefined) return yield* shell;
+          if (more.length === 0) return yield* thingPage(project, first, url.search);
+        }
+        return noRoute(request, "dashboard route");
+      }).pipe(
+        Effect.scoped,
+        Effect.catchIf(HttpServerResponse.isHttpServerResponse, Effect.succeed),
+        Effect.catchCause(internal),
+      );
+
     yield* router.add("GET", "/", shell);
     yield* router.add("GET", "/_/assets/*", (request) =>
       page(new URL(request.url, "http://x").pathname.slice(1)),
@@ -233,114 +329,10 @@ export const addDashboard = (options: {
       Effect.gen(function* () {
         const projects = yield* store.projects;
         return yield* json(Dashboard.ProjectsResponse)({
-          projects: projects.map((project) => ({ owner: store.owner, project })),
+          projects: projects.map((project) => ({ project })),
         });
       }).pipe(Effect.catchCause(internal)),
     );
-
-    yield* router.add(
-      "GET",
-      "/:owner/:project",
-      routeProject(store).pipe(
-        Effect.andThen(shell),
-        Effect.catchIf(HttpServerResponse.isHttpServerResponse, Effect.succeed),
-      ),
-    );
-    yield* router.add(
-      "GET",
-      "/:owner/:project/:id",
-      Effect.gen(function* () {
-        const project = yield* routeProject(store);
-        const { id } = yield* HttpRouter.params;
-        if (id === undefined) return yield* shell;
-        const ref = parseThingRef(id);
-        if (Option.isNone(ref) || ref.value._tag !== "Alias") return yield* shell;
-        const { database } = yield* RcMap.get(connections, project);
-        const found = yield* Dashboard.thingDetail(id).pipe(
-          Effect.option,
-          Effect.provideContext(database),
-        );
-        if (Option.isNone(found)) return yield* shell;
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        const search = new URL(request.url, "http://x").search;
-        return HttpServerResponse.redirect(
-          `/${store.owner}/${project}/${found.value.id}${search}`,
-          { status: 301 },
-        );
-      }).pipe(
-        Effect.scoped,
-        Effect.catchIf(HttpServerResponse.isHttpServerResponse, Effect.succeed),
-        Effect.catchCause(internal),
-      ),
-    );
-
-    yield* router.add(
-      "GET",
-      "/:owner/:project/api/forest",
-      api(() => Effect.flatMap(Dashboard.forest, json(Dashboard.Forest))),
-    );
-    yield* router.add(
-      "GET",
-      "/:owner/:project/api/things/:id",
-      api(({ params }) =>
-        Effect.flatMap(Dashboard.thingDetail(params["id"] ?? ""), json(Dashboard.Thing)),
-      ),
-    );
-    yield* router.add(
-      "POST",
-      "/:owner/:project/api/things/:id/status",
-      api(({ params, request }) =>
-        Effect.gen(function* () {
-          const body = yield* readStatusBody(request);
-          const result = yield* Dashboard.writeStatus(params["id"] ?? "", body).pipe(
-            Effect.provideService(Caller, { actor: store.owner }),
-          );
-          return yield* json(Dashboard.StatusWriteResponse)(result);
-        }),
-      ),
-    );
-    yield* router.add(
-      "GET",
-      "/:owner/:project/api/search",
-      api(({ request }) =>
-        Effect.flatMap(
-          Dashboard.search(new URL(request.url, "http://x").searchParams.get("q") ?? ""),
-          json(Dashboard.SearchResponse),
-        ),
-      ),
-    );
-    yield* router.add(
-      "GET",
-      "/:owner/:project/api/version",
-      Effect.gen(function* () {
-        const project = yield* routeProject(store);
-        const { watermark } = yield* RcMap.get(connections, project);
-        const version = yield* Dashboard.dataVersion.pipe(Effect.provideContext(watermark));
-        return yield* json(Dashboard.VersionResponse)({ data_version: version });
-      }).pipe(
-        Effect.scoped,
-        Effect.catchIf(HttpServerResponse.isHttpServerResponse, Effect.succeed),
-        Effect.catchCause(internal),
-      ),
-    );
-    yield* router.add(
-      "GET",
-      "/:owner/:project/api/meta",
-      api(({ project }) =>
-        json(Dashboard.Meta)({
-          owner: store.owner,
-          project,
-          ...Dashboard.vocabulary,
-          store: storeInfo,
-        }),
-      ),
-    );
-    yield* router.add("*", "/:owner/:project/api/*", (request) =>
-      Effect.succeed(
-        errorResponse(404, {
-          error: `no API route ${request.method} ${new URL(request.url, "http://x").pathname}`,
-          code: "not_found",
-        }),
-      ),
-    );
+    yield* router.add("*", "/*", projectRoutes);
+    return projectRoutes;
   });

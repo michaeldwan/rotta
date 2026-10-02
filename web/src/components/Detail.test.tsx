@@ -19,7 +19,7 @@ import {
 import { terminalMark } from "../state";
 import { tid, tname } from "../fixtureIds";
 
-const project = { owner: "md", project: "things" };
+const project = "things";
 
 // The pane fetches its subject and the status control fetches the status
 // vocabulary, so the test stubs fetch and routes by path — the same approach

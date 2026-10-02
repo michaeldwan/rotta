@@ -50,7 +50,6 @@ describe("things serve", () => {
     ["a config.json that isn't JSON", "{bad", "parse"],
     ["a config.json key of the wrong type", '{"owner": 5}', '["owner"]'],
     ["a harness entry of the wrong shape", '{"harness": {"pi": {"models": "large"}}}', "harness"],
-    ["an owner that isn't a path segment", '{"owner": "a/b"}', "owner"],
   ] as const) {
     it(`refuses to start on ${name}`, async () => {
       const dir = await tempDir();

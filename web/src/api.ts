@@ -12,7 +12,7 @@ import type {
 } from "./types";
 import { apiBase, type ProjectRef } from "./route";
 
-// Thin fetch wrappers over the JSON API: a project's at /<owner>/<project>/api,
+// Thin fetch wrappers over the JSON API: a project's at /<project>/-/api,
 // and the project list at /_/projects. Errors surface the {error, code, detail}
 // envelope every route answers with (packages/server/src/dashboard.ts).
 

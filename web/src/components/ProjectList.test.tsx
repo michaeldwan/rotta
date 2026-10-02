@@ -12,9 +12,10 @@ afterEach(() => {
 function stubFetch(status: ServerStatus | Error) {
   const projects: ProjectsResponse = {
     projects: [
-      { owner: "md", project: "failing" },
-      { owner: "md", project: "healthy" },
-      { owner: "md", project: "stale" },
+      { project: "failing" },
+      { project: "healthy" },
+      { project: "scratch/demo" },
+      { project: "stale" },
     ],
   };
   const json = (body: unknown) =>
@@ -61,5 +62,20 @@ describe("ProjectList", () => {
     const result = render(() => <ProjectList />);
     await waitFor(() => expect(result.getByRole("link", { name: "healthy" })).toBeTruthy());
     expect(result.queryAllByRole("status")).toHaveLength(0);
+  });
+
+  it("lists every project by name, in the server's order, linking to its path", async () => {
+    stubFetch(new Error("offline"));
+    const result = render(() => <ProjectList />);
+    await waitFor(() => expect(result.getByRole("link", { name: "healthy" })).toBeTruthy());
+    expect(result.getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "failing",
+      "healthy",
+      "scratch/demo",
+      "stale",
+    ]);
+    expect(result.getByRole("link", { name: "scratch/demo" }).getAttribute("href")).toBe(
+      "/scratch/demo/",
+    );
   });
 });

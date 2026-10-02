@@ -68,16 +68,23 @@ const fill = (text: PrimeText["Service"], template: string, view: object): strin
 
 /**
  * The instructions a project's MCP server carries: the header, then a context
- * block naming the owner and project the server's URL routes to. They don't
- * name the caller, since one server answers every client of the project.
+ * block naming the project the request's `X-Things-Project` header chose, and
+ * marking it new while it has no database. They don't name the caller, since
+ * one server answers every client of the project.
  */
 export const renderInstructions = (
   text: PrimeText["Service"],
-  context: { readonly owner: string; readonly project: string },
+  context: { readonly project: string; readonly isNew: boolean },
 ): string =>
   `${fill(text, file(text, "header.md"), {})}\n## Current context\n\n` +
-  `  owner:   ${context.owner || "-"}\n` +
-  `  project: ${context.project || "-"}\n`;
+  `  project: ${context.project}${context.isNew ? " (new)" : ""}\n`;
+
+/**
+ * What the server says to a session that names no project, as its
+ * instructions and as every `prime` result: how to choose one.
+ */
+export const renderNoProject = (text: PrimeText["Service"]): string =>
+  fill(text, file(text, "partials/no-project.md"), {});
 
 /**
  * Renders a topic for a harness with the models and hooks the config resolves

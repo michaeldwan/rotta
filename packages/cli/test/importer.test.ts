@@ -141,9 +141,10 @@ describe("importProject", () => {
     let rpc = 0;
     const mcp = async (name: string, args: Json) => {
       const response = await web.handler(
-        new Request("http://127.0.0.1/md/alpha/mcp", {
+        new Request("http://127.0.0.1/mcp", {
           method: "POST",
           headers: {
+            "x-things-project": "alpha",
             "content-type": "application/json",
             accept: "application/json, text/event-stream",
             "mcp-protocol-version": "2026-07-28",

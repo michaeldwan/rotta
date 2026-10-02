@@ -1,43 +1,27 @@
 /**
  * pi things extension
  *
- * Adds the things procedures to pi (https://pi.dev) in a project whose
- * `.pi/mcp.json` names a `things` MCP server: the `things-plan`,
- * `things-execute` and `things-triage` skills, and the `/things-plan`,
- * `/things-execute` and `/things-triage` commands (prompt templates). Each tells
- * the model to load its procedure from the server's `prime` tool. pi itself
- * connects the server from `.pi/mcp.json`; this extension adds nothing in a
- * project without one.
+ * A session opts in to things by setting `THINGS_PROJECT` to the project's
+ * name. The extension then registers the `things` MCP server, at
+ * `THINGS_MCP_URL` (default `http://127.0.0.1:7720/mcp`) with the project in
+ * the `X-Things-Project` header, and adds the things procedures: the
+ * `things-plan`, `things-execute` and `things-triage` skills, and the
+ * `/things-plan`, `/things-execute` and `/things-triage` commands (prompt
+ * templates). Each tells the model to load its procedure from the server's
+ * `prime` tool. Without `THINGS_PROJECT` it registers nothing.
  *
- * Registration goes through `resources_discover` rather than the package
- * manifest's `skills` and `prompts` keys, so it can depend on the project.
+ * Skills and prompts go through `resources_discover` rather than the package
+ * manifest's `skills` and `prompts` keys, so they can depend on the opt-in.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-/**
- * True when the project at cwd names a things MCP server in `.pi/mcp.json`. An
- * entry with `enabled: false` doesn't count: pi keeps it without connecting, so
- * the session has no things tools. A missing or unparseable file means no.
- */
-function usesThingsMcp(cwd: string): boolean {
-  let config: unknown;
-  try {
-    config = JSON.parse(readFileSync(join(cwd, ".pi", "mcp.json"), "utf8"));
-  } catch {
-    return false;
-  }
-  const servers = (config as { mcpServers?: unknown } | null)?.mcpServers;
-  if (typeof servers !== "object" || servers === null) return false;
-  const entry = (servers as Record<string, unknown>)["things"];
-  if (typeof entry !== "object" || entry === null) return false;
-  return (entry as { enabled?: unknown }).enabled !== false;
-}
+const DEFAULT_MCP_URL = "http://127.0.0.1:7720/mcp";
 
 /** Each `skills/<name>/SKILL.md` next to this file. */
 function skillPaths(): string[] {
@@ -56,7 +40,16 @@ function promptPaths(): string[] {
 }
 
 export default function (pi: ExtensionAPI) {
-  pi.on("resources_discover", (event) =>
-    usesThingsMcp(event.cwd) ? { skillPaths: skillPaths(), promptPaths: promptPaths() } : {},
-  );
+  if (!process.env.THINGS_PROJECT) return;
+
+  pi.registerMcpServer("things", {
+    type: "http",
+    url: process.env.THINGS_MCP_URL || DEFAULT_MCP_URL,
+    // pi resolves header values as templates: `$NAME` and `${NAME}` expand, and
+    // a leading `!` runs a command. Naming the variable passes its value through
+    // as written.
+    headers: { "X-Things-Project": "${THINGS_PROJECT}" },
+  });
+
+  pi.on("resources_discover", () => ({ skillPaths: skillPaths(), promptPaths: promptPaths() }));
 }

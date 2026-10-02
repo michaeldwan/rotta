@@ -744,9 +744,15 @@ array on `update`/`apply`, not a standalone command.
 
 This section describes the Go server (`cmd/things`, `internal/web`). The live
 server is the TS one (`packages/server`, run by `packages/cli`'s `things
-serve`): the same tools, prompts and protocol versions, with
-`/{owner}/{project}/mcp` naming the project database `projects/<project>.db`
-rather than a `projects` entry in `config.json`.
+serve`): the same tools, prompts and protocol versions, served at one route,
+`/mcp`. The `X-Things-Project` header names the project, whose database is
+`projects/<project>.db` (a `/` in the name written as `+`), not a `projects`
+entry in `config.json`. A request with no header gets a server offering only
+`prime`, whose instructions and output say to set `THINGS_PROJECT`; a header
+that isn't a valid project name is a 400. A project's database is created by
+its first write, whose result carries `created_project`; reads of a project
+with no database answer as empty, and the instructions' context block names
+the project, marked new until then, and no owner.
 
 The Go `things serve` (and `things web`) serve MCP at `/{owner}/{project}/mcp`, one
 endpoint per project configured in `config.json` (see Config). The URL is all a
@@ -848,8 +854,9 @@ model that instead of the text, which would turn a Markdown procedure into one
 JSON-escaped string.
 The procedures a human starts are MCP prompts
 (`mcpPrompts`): `execute` (topic `executing`, argument `ids`, comma-separated),
-`planning` and `triage`. Claude Code shows them as `/mcp__things__execute`,
-`/mcp__things__planning` and `/mcp__things__triage`. pi has no MCP prompt
+`planning` and `triage`. Claude Code shows them as `/mcp__<server>__execute`,
+`/mcp__<server>__planning` and `/mcp__<server>__triage`: for the Claude Code
+plugin's server, `<server>` is `plugin_things_things`. pi has no MCP prompt
 support, so for pi the instructions say its things skills start them instead
 (`/skill:things-execute <ids>`, `/skill:things-planning`,
 `/skill:things-triage`; `headerFills`). An agent loads every other
@@ -864,14 +871,15 @@ ends its session and carries no `Content-Type`; it still gets the cross-origin
 check. A request with no `Origin` or `Sec-Fetch-Site` (an MCP client, curl)
 isn't from a browser page and passes.
 
-This repo's own Claude Code agents use MCP only. The checked-in `.mcp.json`
-names the live TS server, `http://127.0.0.1:7720/md/things/mcp`, and the
-checked-in `.claude/settings.json` enables the `things` plugin and denies Bash
-calls to the installed CLI. A branch is exercised on a dev store: `mise run
-serve-dev` serves the TS server from source at
-`http://127.0.0.1:7719/md/things/mcp`, the URL the checked-in `.mcp.dev.json`
-names for a test session to pass with `--strict-mcp-config --mcp-config
-.mcp.dev.json`, and `bin/things-dev serve` serves the Go server at
+This repo's own Claude Code agents use MCP only. The repo carries no MCP
+config: `mise.toml` sets `THINGS_PROJECT=things`, the `things` plugin (enabled
+in the checked-in `.claude/settings.json`) and the pi extension add the server
+at `THINGS_MCP_URL`, default the live TS server at `http://127.0.0.1:7720/mcp`,
+and `.claude/settings.json` denies Bash calls to the installed CLI. A branch is
+exercised on a dev store: `mise run serve-dev` serves the TS server from source
+at `http://127.0.0.1:7719/mcp`, which a test session reaches with
+`THINGS_MCP_URL` set to it and the worktree's plugin or extension, and
+`bin/things-dev serve` serves the Go server at
 `http://127.0.0.1:7718/md/things/mcp` (AGENTS.md, Running).
 
 ---
@@ -886,15 +894,26 @@ next session with no build step:
   `.claude-plugin/marketplace.json`. Its skills `plan`, `execute` and `triage`
   are the commands `/things:plan`, `/things:execute <ids>` and `/things:triage`;
   each tells the model to load its procedure from the MCP server's `prime` tool.
+  Its `.mcp.json` adds that server, `things`, as an HTTP server at
+  `${THINGS_MCP_URL:-http://127.0.0.1:7720/mcp}`, with a `headersHelper`,
+  `scripts/project-header`, that Claude Code runs on each connection: it prints
+  `{"X-Things-Project": "<THINGS_PROJECT>"}`, or `{}` when `THINGS_PROJECT` is
+  unset. The helper sees the shell's environment and the project's
+  `.claude/settings.json` `env`; the `${...}` in the URL sees only the shell's.
+  Claude Code names the server's tools `mcp__plugin_things_things__<tool>`.
   The plugin has no hooks and runs no CLI. A directory marketplace reads a
   relative-path plugin in place, and the manifest sets no `version`, so a
   git-hosted install tracks commits.
 - **pi** — the package `harness/pi/`, installed with `pi install <path>`, which
-  pi loads without copying. In a project whose `.pi/mcp.json` names a `things`
-  server, its `resources_discover` handler registers the skills under `skills/`
+  pi loads without copying. When `THINGS_PROJECT` is set, it registers the
+  `things` server with `pi.registerMcpServer`, at `THINGS_MCP_URL` (default
+  `http://127.0.0.1:7720/mcp`) with the `X-Things-Project` header, and its
+  `resources_discover` handler registers the skills under `skills/`
   (`things-plan`, `things-execute`, `things-triage`) and the prompt templates
   under `prompts/`, which are the commands `/things-plan`, `/things-execute
-  <ids>` and `/things-triage`. Elsewhere it registers nothing.
+  <ids>` and `/things-triage`. Without `THINGS_PROJECT` it registers nothing.
+  pi names the server's tools `mcp__things__<tool>`. A `things` server in a
+  project's `.pi/mcp.json` takes precedence over the registered one.
 
 The skill and command files are written by hand: each is a few lines pointing at
 a `prime` topic, and the procedure itself lives in `prime/` on the server.
@@ -959,7 +978,9 @@ location:
 
 - `$THINGS_PROJECT` is an exclusive pin — when set, it is the only scope. A typed
   `kind:value` id is kept verbatim; a bare value is classified by shape (this is
-  also how non-repo automation and tests pin a boundary).
+  also how non-repo automation and tests pin a boundary). The TS harnesses read
+  the same variable as a project name, and this repo's `mise.toml` sets it to
+  `things`, so `bin/things-dev` unsets it.
 - Otherwise the union of `project:<name>` from a `.things.toml` (`project = "..."`,
   walking up from cwd) and `git:<remote>` from the normalized `origin` remote — one,
   both, or neither. A thing in a named repo carries both.
@@ -1015,8 +1036,9 @@ checkpoint, while validation remains mandatory. Configured model IDs must fit on
 prompts render verbatim inside `<after_task_prompt>`/`<after_run_prompt>` tags.
 
 `owner` and `projects` route the Go server's `/{owner}/{project}/mcp` path
-(`things web`/`things serve`). The TS server reads `owner` and ignores
-`projects`: its projects are the databases in `projects/`.
+(`things web`/`things serve`). The TS server reads `owner` only as the actor
+it records for dashboard writes, and ignores `projects`: its projects are the
+databases in `projects/`.
 
 ```json
 {

@@ -1,9 +1,10 @@
-// Backups across a store directory: `backups/<project>/` for each project.
-import { isSegment, StoreError } from "@things/server";
+// Backups across a store directory: `backups/<project>/` for each project, `<project>`
+// its file name (`projectFileName`).
+import { projectNameError, StoreError } from "@things/server";
 import { Effect } from "effect";
 import { existsSync, readdirSync } from "node:fs";
 import { BackupError, type BackupFile, create, list, prune, runPeriodic } from "./backup.ts";
-import { listProjects, paths } from "./StoreDirectory.ts";
+import { listProjects, paths, projectFromFileName } from "./StoreDirectory.ts";
 
 /** A backup and the project it belongs to, as the `backup` commands print it. */
 export type ProjectBackup = { readonly project: string } & BackupFile;
@@ -11,19 +12,16 @@ export type ProjectBackup = { readonly project: string } & BackupFile;
 const withProject = (project: string) => (files: ReadonlyArray<BackupFile>) =>
   files.map((file): ProjectBackup => ({ project, ...file }));
 
-const refuseName = (project: string) =>
-  isSegment(project)
-    ? Effect.void
-    : Effect.fail(
-        new StoreError({
-          message: `project ${JSON.stringify(project)} isn't usable as a path segment (use letters, digits, '.', '_' and '-')`,
-        }),
-      );
+const refuseName = (project: string) => {
+  const invalid = projectNameError(project);
+  return invalid === undefined ? Effect.void : Effect.fail(new StoreError({ message: invalid }));
+};
 
 /**
- * The projects with a backups directory, sorted: the directories under
- * `backups/`. A project whose database is gone still has its backups listed
- * and pruned. The Go CLI's backups there are files, not directories.
+ * The projects with a backups directory, by name and sorted: the directories
+ * under `backups/` whose names map back to a usable project name. A project
+ * whose database is gone still has its backups listed and pruned. The Go CLI's
+ * backups there are files, not directories.
  */
 export const projectsWithBackups = (
   dir: string,
@@ -33,8 +31,9 @@ export const projectsWithBackups = (
       const root = paths(dir).backupsRoot;
       if (!existsSync(root)) return [];
       return readdirSync(root, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && isSegment(entry.name))
-        .map((entry) => entry.name)
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => projectFromFileName(entry.name))
+        .filter((project) => project !== undefined)
         .toSorted();
     },
     catch: (cause) =>

@@ -218,20 +218,32 @@ The store is `$THINGS_DIR`, else `~/.config/things`: `config.json`,
 takes `--dir` to name another one; run from a source checkout, the CLI has no
 default store and requires it.
 
-Each repo that uses `things` gets a project. From the repo, run
-`things init <project>`: it creates `projects/<project>.db` and points the
-repo's `.mcp.json` (Claude Code) and `.pi/mcp.json` (pi) at
-`http://127.0.0.1:7720/<owner>/<project>/mcp`, keeping any other servers in
-them. Commit both.
+Each repo that uses `things` names its project in `THINGS_PROJECT`, in the
+environment its agent starts in. With mise active in your shell, the repo's
+`mise.toml` does it:
 
-Then install the plugin for your agent, below, point it at the repo, and say
-"let's plan it."
+```toml
+[env]
+THINGS_PROJECT = "my-project"
+```
+
+A Claude Code-only repo can set it in `.claude/settings.json` `env` instead. A
+name is one or more `/`-separated segments of letters, digits, `.`, `_` and
+`-`, such as `things` or `michaeldwan/things`. Several repos can share a
+project. The project's database is created by its first write, so there's
+nothing else to set up, and the repo carries no MCP config: the agent plugins
+add the server.
+
+Then install the plugin for your agent, below, start the agent in the repo, and
+say "let's plan it."
 
 ### Agent plugins
 
-The server is all an agent needs: with the repo's MCP config, it has the
-`things` tools and the procedures. The plugins add commands that start a
-procedure: plan, execute, triage.
+Each plugin adds the `things` MCP server at `THINGS_MCP_URL`, default
+`http://127.0.0.1:7720/mcp`, and sends `THINGS_PROJECT` to it as the
+`X-Things-Project` header. The server gives the agent the `things` tools and
+the procedures. The plugins also add commands that start a procedure: plan,
+execute, triage.
 
 **Claude Code** — the repo is a plugin marketplace named `things`. Add it from
 GitHub, or from a checkout to load the plugin in place, so an edit reaches the
@@ -242,8 +254,10 @@ $ claude plugin marketplace add michaeldwan/things      # or /path/to/checkout
 $ claude plugin install things@things
 ```
 
-That gives `/things:plan`, `/things:execute <id> [<id>...]` and
-`/things:triage`. A private repo needs git access that doesn't prompt: an SSH key
+That gives the `things` server, whose tools are named
+`mcp__plugin_things_things__<tool>`, and `/things:plan`,
+`/things:execute <id> [<id>...]` and `/things:triage`. In a repo without
+`THINGS_PROJECT` the server offers only `prime`, which says how to opt in. A private repo needs git access that doesn't prompt: an SSH key
 in `ssh-agent`, or `gh auth login` then `gh auth setup-git`. A GitHub install
 updates with `claude plugin marketplace update things`, or turn on auto-update
 for the marketplace under **Marketplaces** in `/plugin`. The plugin is on in
@@ -257,12 +271,18 @@ so an edit reaches the next session or `/reload`:
 $ pi install /path/to/checkout/harness/pi
 ```
 
-In a project whose `.pi/mcp.json` names a `things` server it adds
-`/things-plan`, `/things-execute <id> [<id>...]` and `/things-triage`, and the
-matching skills; elsewhere it adds nothing.
+In a session started with `THINGS_PROJECT` set it adds the `things` server,
+whose tools are named `mcp__things__<tool>`, `/things-plan`,
+`/things-execute <id> [<id>...]` and `/things-triage`, and the matching skills;
+without it, it adds nothing.
 
-To try a branch's plugin for one session, use `claude --plugin-dir
-harness/claude-code` or `pi -e ./harness/pi` from its worktree.
+To try a branch's plugin for one session, from its worktree, run
+`claude --plugin-dir harness/claude-code`, which replaces the installed
+`things` plugin for that session, or `pi -ne -e builtin:mcp -e ./harness/pi`.
+pi loads the worktree's copy beside the installed one, and refuses to start
+when both register `things`; `-ne` leaves out every extension but the `-e`
+ones, and `-e builtin:mcp` keeps pi's MCP support. Set `THINGS_MCP_URL` to
+point the session at a dev server; without it, it uses the one on 7720.
 `mise run dogfood` is binstall plus both installs from the checkout.
 
 ## Execution config
@@ -306,21 +326,30 @@ doesn't use are ignored.
 `things serve` runs the server in the foreground for a process supervisor to
 keep running, such as a `dev.things.serve` LaunchAgent whose plist runs
 `~/bin/things serve`. It listens on `127.0.0.1:7720` (`THINGS_WEB_PORT` changes
-the port) and serves each project's MCP at `/<owner>/<project>/mcp` and its
-dashboard at `/<owner>/<project>/`, with the project list at `/`. `owner` is
-`config.json`'s `owner`, else `$USER`. A project is its database: `things init`
-creates it, and so does the first MCP call to its URL. One server serves a
-store: a second `things serve` on it, or anything else holding the port, exits
-non-zero. While it runs, it backs up each project every 2 hours into
+the port). MCP is at `/mcp`, for the project the request's
+`X-Things-Project` header names; a request with no header gets only the
+`prime` tool, which says to set `THINGS_PROJECT`, and a header that isn't a
+project name is refused. A project's dashboard is at `/<project>/`, a thing at
+`/<project>/-/<id>`, and `/` lists the projects. A project is its database,
+`projects/<project>.db`, with each `/` in the name written as `+`. Its first
+write creates it, and says so; connecting or reading creates nothing, and a
+project with no database reads as empty. Dashboard writes are recorded as
+`config.json`'s `owner`, else `$USER`. One server serves a store: a second
+`things serve` on it, or anything else holding the port, exits non-zero. While it runs, it backs up each project every 2 hours into
 `backups/<project>/`; `things backup create|list|prune [project]` does the same
 by hand.
 
-`things init` writes an entry like this into `.mcp.json`:
+The plugins configure the server for Claude Code and pi. Any other MCP client
+needs the URL and the header, as in this `mcpServers` entry:
 
 ```json
 {
   "mcpServers": {
-    "things": {"type": "http", "url": "http://127.0.0.1:7720/md/things/mcp"}
+    "things": {
+      "type": "http",
+      "url": "http://127.0.0.1:7720/mcp",
+      "headers": {"X-Things-Project": "my-project"}
+    }
   }
 }
 ```
@@ -328,8 +357,9 @@ by hand.
 The server speaks MCP 2026-07-28, and 2025-11-25 for clients that don't speak
 2026-07-28 yet. It gives the agent the operating reference in its instructions,
 one tool per operation, a `prime` tool for procedure topics, and `execute`,
-`planning` and `triage` as prompts (in Claude Code, `/mcp__things__execute
-<ids>`, several ids separated by commas). The Claude Code plugin's
+`planning` and `triage` as prompts (in Claude Code,
+`/mcp__plugin_things_things__execute <ids>`, several ids separated by
+commas). The Claude Code plugin's
 `/things:execute` and the pi extension's `/things-execute` start the same
 procedures.
 Writes are recorded under the client's name and version, and a claim is held
@@ -337,14 +367,13 @@ by the token `claim` returns.
 
 ### pi
 
-pi reads a project's `.pi/mcp.json` only in a trusted project, so trust each
-project in pi. With a `things` server in it, the things extension (from `mise
-run dogfood`) adds the `/things-plan`, `/things-execute <ids>` and
-`/things-triage` commands and the matching skills, and the server's
-instructions and tools reach the model through pi's default codemode. The
-commands and skills call `mcp__things__prime`, so the server must be named
-`things`, as `things init` names it. pi doesn't support MCP
-prompts. Keep pi's default exposure: with `"exposure": "direct"` the server's
+With `THINGS_PROJECT` set, the things extension (from `mise run dogfood`)
+registers the `things` server and adds the `/things-plan`,
+`/things-execute <ids>` and `/things-triage` commands and the matching skills,
+and the server's instructions and tools reach the model through pi's default
+codemode. A `things` server in the project's `.pi/mcp.json` takes precedence
+over the extension's, so delete one an earlier setup wrote. pi doesn't support
+MCP prompts. Keep pi's default exposure: with `"exposure": "direct"` the server's
 instructions never reach the model. A scripted `pi -p` run needs
 `< /dev/null`, or it waits on stdin.
 
@@ -395,10 +424,9 @@ paths below assume the default store.
    of the store, and compares each project's things, statuses and frontier.
    Zero differences is the pass; otherwise it exits non-zero.
 6. **Take the first backups:** `things backup create` (every project).
-7. **Point each repo at its project.** In each repo's checkout,
-   `things init <project>`, then commit `.mcp.json` and `.pi/mcp.json`. A local-scope
-   Claude Code entry overrides `.mcp.json`; remove one with
-   `claude mcp remove -s local things`.
+7. **Point each repo at its project.** In each repo, set `THINGS_PROJECT` to
+   its project's name and remove the MCP config that named the Go server, as
+   in [Moving a repo to `THINGS_PROJECT`](#moving-a-repo-to-things_project).
 8. **Check.** `http://127.0.0.1:7720/` lists every project, and
    `things backup list` shows a backup for each. In each repo, a new agent
    session has the `things` tools, and `ready` lists the work you expect.
@@ -418,8 +446,8 @@ $ mv ~/bin/things-go ~/bin/things
 $ launchctl kickstart -k gui/$(id -u)/dev.things.serve
 ```
 
-Then revert each repo's `things init` commit (restore by hand an MCP config
-that was untracked before) and re-add any local-scope entries you removed.
+Then restore the MCP config each repo had before step 7 and re-add any
+local-scope entries you removed.
 
 ## Updating
 
@@ -433,6 +461,21 @@ $ mise run dogfood
 
 binstall restarts the `dev.things.serve` LaunchAgent; restart `things serve`
 yourself under any other supervisor.
+
+### Moving a repo to `THINGS_PROJECT`
+
+The server used to serve each project's MCP at `/<owner>/<project>/mcp`, and
+`things init` wrote that URL into a repo's `.mcp.json` and `.pi/mcp.json`. The
+server no longer serves those URLs. In each repo still configured that way:
+
+1. Set `THINGS_PROJECT` to the project's current name, the `<project>` in the
+   old URL, for example in the repo's `mise.toml` `[env]`.
+2. Remove the `things` server from `.mcp.json` and `.pi/mcp.json`, deleting a
+   file that holds nothing else. Remove any local-scope Claude Code entry for
+   the old URL too: `claude mcp list` shows it, and
+   `claude mcp remove -s local <name>` removes it.
+3. Start a new session from a shell with `THINGS_PROJECT` set. `ready` lists
+   the project's work.
 
 ## Going deeper
 

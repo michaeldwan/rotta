@@ -53,8 +53,8 @@ const getJson = async (path: string, status = 200) => {
   return body;
 };
 
-const postStatus = (id: number | string, body: unknown) =>
-  get(`/md/things/api/things/${id}/status`, {
+const postStatus = (id: number | string, body: unknown, project = "things") =>
+  get(`/${project}/-/api/things/${id}/status`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -62,9 +62,10 @@ const postStatus = (id: number | string, body: unknown) =>
 
 let rpc = 0;
 const mcp = async (name: string, args: Json, project = "things") => {
-  const response = await get(`/md/${project}/mcp`, {
+  const response = await get("/mcp", {
     method: "POST",
     headers: {
+      "x-things-project": project,
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       "mcp-protocol-version": "2026-07-28",
@@ -141,14 +142,14 @@ describe("the dashboard API", () => {
     await mcp("link", { source: note.id, target: plan.id, type: "child_of" });
     await mcp("comment", { id: note.id, body: "a comment" });
 
-    const forest = (await getJson("/md/things/api/forest")) as unknown as Array<Json>;
+    const forest = (await getJson("/things/-/api/forest")) as unknown as Array<Json>;
     assert.deepStrictEqual(
       forest.map((node) => [node.thing.id, node.children?.map((c: Json) => c.thing.id)]),
       [[plan.id, [note.id]]],
     );
     assert.strictEqual(forest[0]!.thing.frontier, "blocked");
 
-    const detail = await getJson(`/md/things/api/things/${note.id}`);
+    const detail = await getJson(`/things/-/api/things/${note.id}`);
     assert.strictEqual(detail.title, "a note under it");
     assert.deepStrictEqual(
       detail.comments.map((c: Json) => c.body),
@@ -157,21 +158,20 @@ describe("the dashboard API", () => {
     assert.strictEqual(detail.inherited_context[0].id, plan.id);
     assert.strictEqual(detail.created_by, "claude-code/test");
 
-    const found = await getJson("/md/things/api/search?q=note");
+    const found = await getJson("/things/-/api/search?q=note");
     assert.deepStrictEqual(
       found.items.map((t: Json) => t.id),
       [note.id],
     );
     assert.isFalse(found.has_more);
 
-    const missing = await getJson("/md/things/api/things/99", 404);
+    const missing = await getJson("/things/-/api/things/99", 404);
     assert.strictEqual(missing.code, "not_found");
   });
 
   it("answers meta with the project, the vocabularies and the store", async () => {
-    const meta = await getJson("/md/things/api/meta");
+    const meta = await getJson("/things/-/api/meta");
     assert.deepStrictEqual(meta, {
-      owner: "md",
       project: "things",
       statuses: ["open", "done", "canceled"],
       frontiers: ["ready", "blocked", "reviewable", "open", "done", "canceled"],
@@ -181,7 +181,7 @@ describe("the dashboard API", () => {
   });
 
   it("moves the version on every write, the dashboard's own and MCP's", async () => {
-    const version = async () => (await getJson("/md/things/api/version")).data_version as number;
+    const version = async () => (await getJson("/things/-/api/version")).data_version as number;
     const start = await version();
     assert.strictEqual(await version(), start);
     const note = await mcp("new", { title: "note" });
@@ -227,7 +227,7 @@ describe("the dashboard API", () => {
     assert.strictEqual(extra.status, 400);
     assert.strictEqual(((await extra.json()) as Json).code, "validation");
 
-    const badJson = await get(`/md/things/api/things/${note.id}/status`, {
+    const badJson = await get(`/things/-/api/things/${note.id}/status`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: "{",
@@ -243,7 +243,7 @@ describe("the dashboard API", () => {
     assert.strictEqual(tooBig.status, 413);
     assert.strictEqual(((await tooBig.json()) as Json).code, "too_large");
 
-    const crossOrigin = await get(`/md/things/api/things/${note.id}/status`, {
+    const crossOrigin = await get(`/things/-/api/things/${note.id}/status`, {
       method: "POST",
       headers: { "content-type": "application/json", "sec-fetch-site": "cross-site" },
       body: JSON.stringify({ from: "open", status: "done", message: "x" }),
@@ -254,47 +254,91 @@ describe("the dashboard API", () => {
     assert.strictEqual(shown.items[0].status, "open");
   });
 
-  it("answers 404 for a project that doesn't exist and for an unknown API route", async () => {
-    const project = await getJson("/md/nope/api/forest", 404);
+  it("answers 404 for a project that doesn't exist and for an unknown route", async () => {
+    const project = await getJson("/nope/-/api/forest", 404);
     assert.strictEqual(project.code, "not_found");
-    assert.include(project.error, "md/things");
-    assert.strictEqual((await getJson("/someone/things/api/forest", 404)).code, "not_found");
-    assert.strictEqual((await getJson("/md/things/api/nope", 404)).code, "not_found");
+    assert.include(project.error, "existing: things");
+    for (const path of [
+      // The owner is no longer part of a project's path.
+      "/md/things/-/api/forest",
+      "/things/-/api/nope",
+      "/things/-/api/forest/x",
+      "/things/-/api/things/1/status",
+      "/things/-/api",
+      "/things/-/1/x",
+      "/-/api/forest",
+      "/_/nope",
+      // `-` and `_` are never a segment of a name, encoded or not.
+      "/things/%2D/api/forest",
+    ]) {
+      assert.strictEqual((await getJson(path, 404)).code, "not_found", path);
+    }
+    // A path that isn't valid percent-encoding matches no route.
+    assert.strictEqual((await get("/things/%ZZ/")).status, 404);
+    const wrongMethod = await get("/things/-/api/forest", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    assert.strictEqual(wrongMethod.status, 404);
+  });
+
+  it("serves a project whose name has a slash, and records the owner as a write's actor", async () => {
+    const note = await mcp("new", { title: "a demo note" }, "scratch/demo");
+    const forest = await getJson("/scratch/demo/-/api/forest");
+    assert.include(JSON.stringify(forest), "a demo note");
+    assert.strictEqual((await getJson("/scratch/demo/-/api/meta")).project, "scratch/demo");
+    assert.strictEqual(
+      (await getJson(`/scratch/demo/-/api/things/${note.id}`)).title,
+      "a demo note",
+    );
+    const written = await postStatus(
+      note.id,
+      { from: "open", status: "done", message: "done" },
+      "scratch/demo",
+    );
+    const body = (await written.json()) as Json;
+    assert.strictEqual(written.status, 200, JSON.stringify(body));
+    assert.strictEqual(body.updated_by, "md");
+    // Its things aren't another project's, and a prefix of its name is no project.
+    assert.notInclude(JSON.stringify(await getJson("/things/-/api/forest")), "a demo note");
+    assert.strictEqual((await get("/scratch/")).status, 404);
   });
 });
 
 describe("the dashboard pages", () => {
-  it("lists the projects at /_/projects", async () => {
+  it("lists the projects at /_/projects, by name", async () => {
     await writeFile(join(dir, "projects", "other.db"), "");
+    await writeFile(join(dir, "projects", "scratch+demo.db"), "");
     assert.deepStrictEqual(await getJson("/_/projects"), {
-      projects: [
-        { owner: "md", project: "other" },
-        { owner: "md", project: "things" },
-      ],
+      projects: [{ project: "other" }, { project: "scratch/demo" }, { project: "things" }],
     });
   });
 
   it("lists a project its first MCP request created; the dashboard creates none", async () => {
-    for (const path of ["/md/typo", "/md/typo/", "/md/typo/api/forest", "/md/typo/api/meta"]) {
+    for (const path of ["/typo", "/typo/", "/typo/-/1", "/typo/-/api/forest", "/typo/-/api/meta"]) {
       assert.strictEqual((await get(path)).status, 404, path);
     }
-    assert.deepStrictEqual(await getJson("/_/projects"), {
-      projects: [{ owner: "md", project: "things" }],
-    });
+    assert.deepStrictEqual(await getJson("/_/projects"), { projects: [{ project: "things" }] });
 
     await mcp("new", { title: "first" }, "fresh");
     assert.deepStrictEqual(await getJson("/_/projects"), {
-      projects: [
-        { owner: "md", project: "fresh" },
-        { owner: "md", project: "things" },
-      ],
+      projects: [{ project: "fresh" }, { project: "things" }],
     });
-    const forest = await getJson("/md/fresh/api/forest");
+    const forest = await getJson("/fresh/-/api/forest");
     assert.include(JSON.stringify(forest), "first");
   });
 
   it("serves the SPA at /, a project's path and a thing's path, and its assets", async () => {
-    for (const path of ["/", "/md/things", "/md/things/", "/md/things/42"]) {
+    await writeFile(join(dir, "projects", "scratch+demo.db"), "");
+    for (const path of [
+      "/",
+      "/things",
+      "/things/",
+      "/things/-/42",
+      "/scratch/demo/",
+      "/scratch/demo/-/42",
+    ]) {
       const response = await get(path);
       assert.strictEqual(response.status, 200, path);
       assert.strictEqual(response.headers.get("content-type"), "text/html", path);
@@ -305,7 +349,19 @@ describe("the dashboard pages", () => {
     assert.strictEqual(asset.headers.get("content-type"), "text/javascript");
     assert.strictEqual((await get("/_/assets/missing.js")).status, 404);
     assert.strictEqual((await get("/_/assets/..%2F..%2Fconfig.json")).status, 404);
-    assert.strictEqual((await get("/md/nope/")).status, 404);
+    assert.strictEqual((await get("/nope/")).status, 404);
+  });
+
+  it("serves a project named mcp at /mcp/, and MCP at /mcp", async () => {
+    await mcp("new", { title: "in mcp" }, "mcp");
+    for (const path of ["/mcp/", "/mcp/-/1"]) {
+      const response = await get(path);
+      assert.strictEqual(response.status, 200, path);
+      assert.include(await response.text(), "<title>things</title>", path);
+    }
+    assert.include(JSON.stringify(await getJson("/mcp/-/api/forest")), "in mcp");
+    // MCP still answers at /mcp, for the project the header names.
+    assert.strictEqual((await mcp("list", {}, "mcp")).items.length, 1);
   });
 
   it("redirects an imported thing's old id, or a unique prefix of it, to its integer id", async () => {
@@ -314,16 +370,16 @@ describe("the dashboard pages", () => {
     await mcp("update", { id: note.id, properties: { thing_oid: "pj3633mwv8gj2kq1" } });
     await mcp("update", { id: other.id, properties: { thing_oid: "pj36zzzzzzzzzzzz" } });
     for (const path of ["pj3633mwv8gj2kq1", "pj3633mw", "PJ3633MW"]) {
-      const response = await get(`/md/things/${path}?tag=x`);
+      const response = await get(`/things/-/${path}?tag=x`);
       assert.strictEqual(response.status, 301, path);
-      assert.strictEqual(response.headers.get("location"), `/md/things/${note.id}?tag=x`, path);
+      assert.strictEqual(response.headers.get("location"), `/things/-/${note.id}?tag=x`, path);
     }
     // No match, or a prefix two things share, serves the SPA, which falls back
     // to the project's list.
     for (const path of ["d5yv1mna58ew178n", "pj36"]) {
-      assert.strictEqual((await get(`/md/things/${path}`)).status, 200, path);
+      assert.strictEqual((await get(`/things/-/${path}`)).status, 200, path);
     }
-    assert.strictEqual((await getJson("/md/things/api/things/pj36", 400)).code, "ambiguous_prefix");
-    assert.strictEqual((await getJson("/md/things/api/things/pj3633mw")).id, note.id);
+    assert.strictEqual((await getJson("/things/-/api/things/pj36", 400)).code, "ambiguous_prefix");
+    assert.strictEqual((await getJson("/things/-/api/things/pj3633mw")).id, note.id);
   });
 });

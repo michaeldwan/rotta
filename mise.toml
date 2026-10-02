@@ -4,6 +4,12 @@ node = "24"
 pnpm = "11.17.0"
 goreleaser = "2.17.1"
 
+# This repo's things project. The Claude Code plugin and the pi extension send
+# it to the things server as the X-Things-Project header; a shell with mise
+# active passes it to both.
+[env]
+THINGS_PROJECT = "things"
+
 [settings]
 
 # mise deps auto-installs package dependencies before tasks run. One provider
@@ -52,7 +58,7 @@ description = "Build the web dashboard frontend (vite) into web/dist, which `thi
 run = """
 #!/usr/bin/env bash
 # Builds the frontend at web/ into web/dist, which the TS server serves from
-# the checkout (packages/cli/src/dashboardAssets.ts) at / and /{owner}/{project}/.
+# the checkout (packages/cli/src/dashboardAssets.ts) at / and /<project>/.
 # The Go binary embeds the same tree in place (web/ is the Go package
 # webassets, //go:embed all:dist). web/dist is gitignored except the committed
 # web/dist/.gitkeep anchor, so a fresh worktree's Go code compiles before any
@@ -196,9 +202,11 @@ description = "Serve the TS dev store (storage/dev) from this worktree's source 
 depends = ["data:seed"]
 run = """
 #!/usr/bin/env bash
-# The TS server from source, on the dev store, at the URLs .mcp.dev.json names
-# (http://127.0.0.1:7719/<owner>/<project>/mcp). 7719 keeps it off the live
-# servers (TS on 7720, Go on 7717) and bin/things-dev (7718). A second one on the
+# The TS server from source, on the dev store: MCP at http://127.0.0.1:7719/mcp,
+# for the project the X-Things-Project header names. A test session reaches it
+# with THINGS_MCP_URL=http://127.0.0.1:7719/mcp and the worktree's plugin or
+# extension (AGENTS.md, Running). 7719 keeps it off the live servers (TS on
+# 7720, Go on 7717) and bin/things-dev (7718). A second one on the
 # same store, or anything else on the port, stops it with an error.
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"

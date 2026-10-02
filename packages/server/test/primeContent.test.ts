@@ -5,7 +5,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import { frontierReasonTypes, type ConfigFile } from "@things/core";
 import { Result } from "effect";
-import { renderInstructions, renderTopic, ThingsToolkit, topics } from "../src/index.ts";
+import {
+  renderInstructions,
+  renderNoProject,
+  renderTopic,
+  ThingsToolkit,
+  topics,
+} from "../src/index.ts";
 import { everyHarness, primeText } from "./primeText.ts";
 
 // Claude Code keeps the first 2,048 characters of a server's instructions,
@@ -13,16 +19,17 @@ import { everyHarness, primeText } from "./primeText.ts";
 const claudeCodeInstructionsLimit = 2048;
 
 describe("the MCP instructions", () => {
-  it("fit Claude Code's limit for an owner and project at GitHub's longest names", () => {
+  it("fit Claude Code's limit for a new project named like GitHub's longest owner/repo", () => {
     const instructions = renderInstructions(primeText, {
-      owner: "o".repeat(39),
-      project: "p".repeat(100),
+      project: `${"o".repeat(39)}/${"p".repeat(100)}`,
+      isNew: true,
     });
     assert.isAtMost(instructions.length, claudeCodeInstructionsLimit);
+    assert.isAtMost(renderNoProject(primeText).length, claudeCodeInstructionsLimit);
   });
 
   it("name every tool the server serves", () => {
-    const instructions = renderInstructions(primeText, { owner: "md", project: "things" });
+    const instructions = renderInstructions(primeText, { project: "things", isNew: false });
     const names = Object.keys(ThingsToolkit.tools);
     assert.include(names, "prime");
     for (const name of names) assert.include(instructions, `\`${name}\``, name);
@@ -61,7 +68,8 @@ describe("the prime text", () => {
         assert.notMatch(text, /`things [a-z]/, `${name} names a CLI command`);
       }
     };
-    check("instructions", renderInstructions(primeText, { owner: "md", project: "things" }), true);
+    check("instructions", renderInstructions(primeText, { project: "things", isNew: false }), true);
+    check("no project", renderNoProject(primeText), true);
 
     const configured: ConfigFile = {
       models: { standard: "some-model" },

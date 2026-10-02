@@ -30,12 +30,7 @@ describe("StatusControl", () => {
       const [current, setCurrent] = createSignal<Status>("open");
       return (
         <>
-          <StatusControl
-            project={{ owner: "md", project: "things" }}
-            id={1}
-            current={current()}
-            onChanged={() => undefined}
-          />
+          <StatusControl project="things" id={1} current={current()} onChanged={() => undefined} />
           <button onClick={() => setCurrent("done")}>receive update</button>
         </>
       );

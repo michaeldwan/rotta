@@ -3,7 +3,7 @@ import { Cause, Context, Effect, Layer, Option, Result, Schema, Stream } from "e
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import type * as JsonSchema from "effect/JsonSchema";
 import { errorEnvelope, Refusal, ValidationError } from "@things/core";
-import { harnessFor, PrimeText, renderInstructions, renderTopic } from "./prime.ts";
+import { harnessFor, PrimeText, renderTopic } from "./prime.ts";
 import { Store } from "./Store.ts";
 
 /** A failure the host reports without detail: a defect, logged. */
@@ -330,30 +330,29 @@ export const registerToolkit = <Tools extends Record<string, Tool.Any>>(
 export const protocols = [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25] as const;
 
 /**
- * One project's MCP server, answering at `/{owner}/{project}/mcp` on the
- * router it's built into. Its instructions are fixed when it's built, so it
- * serves one project; `registrations` adds the tools and prompts, which reach
- * the project's database and read the caller from `McpRequestContext` on each
- * request.
+ * An MCP server answering at `/mcp` on the router it's built into, for the
+ * one project (or none) its `registrations` serve. `registrations` adds the
+ * tools and prompts, which read the caller from `McpRequestContext` on each
+ * request. `instructions` is called on each `initialize` and
+ * `server/discover`, so they describe the project as it is when the client
+ * connects, not as it was when the server was built: the effect MCP server
+ * reads its options' `instructions` on each of those requests, which the
+ * getter below relies on.
  */
-export const layerProjectMcp = <E, R>(options: {
-  readonly project: string;
+export const layerMcp = <E, R>(options: {
   readonly version: string;
+  readonly instructions: () => string;
   readonly registrations: Layer.Layer<never, E, R>;
 }) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const store = yield* Store;
-      const text = yield* PrimeText;
-      return Layer.mergeAll(
-        McpServer.layerHttp({
-          name: "things",
-          version: options.version,
-          instructions: renderInstructions(text, { owner: store.owner, project: options.project }),
-          path: `/${store.owner}/${options.project}/mcp`,
-          protocols,
-        }),
-        options.registrations.pipe(Layer.provide(McpServer.McpServer.layer)),
-      );
+  Layer.mergeAll(
+    McpServer.layerHttp({
+      name: "things",
+      version: options.version,
+      get instructions() {
+        return options.instructions();
+      },
+      path: "/mcp",
+      protocols,
     }),
+    options.registrations.pipe(Layer.provide(McpServer.McpServer.layer)),
   );

@@ -355,4 +355,40 @@ describe("store backups", () => {
       assert.isTrue(existsSync(join(root, "things-PRE-RESTORE-schema21-21.db")));
     }).pipe(Effect.scoped),
   );
+
+  it.effect("keep a slash-named project's backups in its '+' directory, listed by name", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const root = join(dir, "backups");
+      mkdirSync(join(dir, "projects"));
+      database(join(dir, "projects", "scratch+demo.db")).close();
+      const things = place(join(root, "things"), now - hour, "manual");
+      // Directories no usable project name maps to.
+      place(join(root, "a++b"), now - hour, "manual");
+      place(join(root, "_"), now - hour, "manual");
+
+      const created = yield* periodicBackups(dir, now);
+      assert.strictEqual(created.length, 1);
+      assert.strictEqual(created[0]?.project, "scratch/demo");
+      const backup =
+        created[0] !== undefined && "created" in created[0] ? created[0].created : undefined;
+      assert.strictEqual(backup?.path.startsWith(join(root, "scratch+demo") + "/"), true);
+
+      assert.deepStrictEqual(yield* projectsWithBackups(dir), ["scratch/demo", "things"]);
+      assert.deepStrictEqual(
+        (yield* listBackups(dir, "scratch/demo")).map((file) => [file.project, file.path]),
+        [["scratch/demo", backup?.path]],
+      );
+      assert.deepStrictEqual(
+        (yield* listBackups(dir, undefined)).map((file) => file.project),
+        ["scratch/demo", "things"],
+      );
+      assert.deepStrictEqual(
+        (yield* listBackups(dir, "things")).map((file) => file.path),
+        [things],
+      );
+      const refused = yield* Effect.flip(listBackups(dir, "a+b"));
+      assert.include(refused.message, "isn't usable as a project name");
+    }).pipe(Effect.scoped),
+  );
 });

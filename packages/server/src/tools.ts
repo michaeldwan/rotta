@@ -1,25 +1,26 @@
-// The agent tools as one Effect toolkit, and the server that serves them for
-// one project. Each tool's name, title, description, annotations and schemas
-// are the core's (`tools`); each handler runs the core's operation for it, or,
-// for `prime`, renders a procedure topic.
+// The agent tools as one Effect toolkit, and the servers that serve them: one
+// for each project, and one for a session that names no project. Each tool's
+// name, title, description, annotations and schemas are the core's (`tools`);
+// each handler runs the core's operation for it, or, for `prime`, renders a
+// procedure topic.
 import {
   Caller,
   errorEnvelope,
-  IdCounter,
   operations,
   PartialFailure,
   tools,
+  type IdCounter,
   type OperationError,
   type OperationName,
   type ToolName,
 } from "@things/core";
 import { Effect, Layer, Schema } from "effect";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
-import { SqlClient } from "effect/sql/SqlClient";
+import type { SqlClient } from "effect/sql/SqlClient";
 import {
   actorOf,
   currentClient,
-  layerProjectMcp,
+  layerMcp,
   makePrimeHandler,
   registerPrompts,
   registerToolkit,
@@ -27,14 +28,40 @@ import {
   toolFailure,
   type ToolFailure,
 } from "./mcp.ts";
-import { Store } from "./Store.ts";
+import { PrimeText, renderInstructions, renderNoProject } from "./prime.ts";
+import { layerProjectDatabase, ProjectDatabase } from "./ProjectDatabase.ts";
+
+/** The key a write's result carries when the write created the project. */
+const createdProject = {
+  created_project: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Present when this write created the project, as its first write: the project's name.",
+  }),
+};
+
+// A write's result schema is its operation's output with `created_project`
+// added, so a write's output must be a struct; the server refuses to start
+// with one that isn't.
+const successOf = (name: ToolName): Schema.Codec<unknown> => {
+  const definition = tools[name];
+  const output = definition.output as Schema.Codec<unknown> | undefined;
+  if (output === undefined) return Schema.String as Schema.Codec<unknown>;
+  if (definition.readOnly) return output;
+  if (!("fields" in output)) {
+    throw new Error(`the ${name} tool's output isn't a struct, so it can't carry created_project`);
+  }
+  const struct = output as unknown as Schema.Struct<Schema.Struct.Fields>;
+  return Schema.Struct({ ...struct.fields, ...createdProject }).annotate(
+    struct.ast.annotations ?? {},
+  ) as unknown as Schema.Codec<unknown>;
+};
 
 const toolOf = (name: ToolName) => {
   const definition = tools[name];
   return Tool.make(definition.name, {
     description: definition.description,
     parameters: definition.input as Schema.Codec<unknown>,
-    success: (definition.output ?? Schema.String) as Schema.Codec<unknown>,
+    success: successOf(name),
     failure: toolFailure("partialResult" in definition ? definition.partialResult : undefined),
     dependencies: [McpSchema.McpRequestContext],
   })
@@ -52,34 +79,42 @@ export const ThingsToolkit = Toolkit.make(
   ...[...operationNames, "prime" as const].map((name) => toolOf(name)),
 );
 
+/** The one tool a session that names no project gets. */
+export const PrimeToolkit = Toolkit.make(toolOf("prime"));
+
 const failure = (error: OperationError): ToolFailure =>
   error instanceof PartialFailure ? { lines: error.lines } : { lines: [errorEnvelope(error)] };
 
 type Handler = (input: unknown) => Effect.Effect<unknown, ToolFailure, McpSchema.McpRequestContext>;
 
 /**
- * The handlers: each operation runs on the project database's services it's
- * built with, as the caller the request's `clientInfo` names.
+ * The handlers: each operation runs on the project's database as the caller
+ * the request's `clientInfo` names, a read through `ProjectDatabase.read` and a
+ * write through `ProjectDatabase.write`, whose result names the project in
+ * `created_project` when the write created it.
  */
 export const layerHandlers = ThingsToolkit.toLayer(
   Effect.gen(function* () {
-    const database = yield* Effect.context<SqlClient | IdCounter>();
+    const database = yield* ProjectDatabase;
     const handlers: Record<string, Handler> = { prime: (yield* makePrimeHandler) as Handler };
     for (const name of operationNames) {
       const run = operations[name] as (
         input: unknown,
       ) => Effect.Effect<unknown, OperationError, SqlClient | IdCounter | Caller>;
       handlers[name] = (input) =>
-        Effect.flatMap(currentClient, (client) =>
-          run(input).pipe(
+        Effect.flatMap(currentClient, (client) => {
+          const operation = run(input).pipe(
             Effect.mapError(failure),
             Effect.provideService(Caller, {
               actor: actorOf(client),
               ...(client?.name ? { agent: client.name } : {}),
             }),
-            Effect.provide(database),
-          ),
-        );
+          );
+          if (tools[name].readOnly) return database.read(operation);
+          return Effect.map(database.write(operation), ({ result, created }) =>
+            created ? { ...(result as object), created_project: database.project } : result,
+          );
+        });
     }
     return handlers as never;
   }),
@@ -91,12 +126,40 @@ export const layerRegistrations = Layer.mergeAll(
   Layer.effectDiscard(registerPrompts),
 ).pipe(Layer.provide(layerHandlers));
 
-/** A project's MCP server over the project's database. */
+/**
+ * A project's MCP server over the project's database. Its instructions mark
+ * the project new until the project has a database.
+ */
 export const layerProjectServer = (project: string, version: string) =>
   Layer.unwrap(
-    Effect.map(Store, (store) =>
-      layerProjectMcp({ project, version, registrations: layerRegistrations }).pipe(
-        Layer.provide(store.database(project)),
-      ),
-    ),
+    Effect.gen(function* () {
+      const text = yield* PrimeText;
+      const database = yield* ProjectDatabase;
+      const existing = renderInstructions(text, { project, isNew: false });
+      const fresh = renderInstructions(text, { project, isNew: true });
+      return layerMcp({
+        version,
+        instructions: () => (database.isNew() ? fresh : existing),
+        registrations: layerRegistrations,
+      });
+    }),
+  ).pipe(Layer.provide(layerProjectDatabase(project)));
+
+/**
+ * The MCP server for a session that names no project: only `prime`, which, as
+ * the instructions do, says how to choose a project.
+ */
+export const layerNoProjectServer = (version: string) =>
+  Layer.unwrap(
+    Effect.map(PrimeText, (text) => {
+      const noProject = renderNoProject(text);
+      const handlers = PrimeToolkit.toLayer({ prime: () => Effect.succeed(noProject) });
+      return layerMcp({
+        version,
+        instructions: () => noProject,
+        registrations: Layer.effectDiscard(registerToolkit(PrimeToolkit)).pipe(
+          Layer.provide(handlers),
+        ),
+      });
+    }),
   );

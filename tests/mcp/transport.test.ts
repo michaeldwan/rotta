@@ -1,101 +1,131 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { createClient, HTTPError, post, protocolVersion, type MCPClient } from "./client.js";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  createClient,
+  HTTPError,
+  post,
+  projectHeaders,
+  protocolVersion,
+  type MCPClient,
+} from "./client.js";
 import { startServer, type TestServer } from "./launcher.js";
 
 let server: TestServer;
 let client: MCPClient;
 beforeAll(async () => {
-  server = await startServer({ otherProjects: ["other"] });
-  client = createClient(server.url);
+  server = await startServer({ otherProjects: ["other", "team/app"] });
+  client = createClient(server.url, server.project);
   expect(await client.tool("list")).toEqual({ items: [] });
 });
 afterAll(async () => {
   await server?.stop();
 });
 
-// The projects a 404 for another owner names: every project that exists.
-async function existingProjects(): Promise<string[]> {
-  const url = new URL(server.url);
-  url.pathname = `/unknown/${server.project}/mcp`;
-  const response = await post(url.href, {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/list",
-    params: {},
-  });
-  expect(response.status).toBe(404);
-  const body = (await response.json()) as { detail: { configured: string[] } };
-  return body.detail.configured.sort();
+// The database files in the store, which a project has once it exists.
+async function databases(): Promise<string[]> {
+  const names = await readdir(join(server.store, "projects"));
+  return names.filter((name) => name.endsWith(".db")).sort();
 }
 
-function projectURL(project: string): string {
-  const url = new URL(server.url);
-  url.pathname = `/${server.owner}/${project}/mcp`;
-  return url.href;
+async function instructions(project: string | undefined): Promise<string> {
+  const discovery = await createClient(server.url, project).request<{ instructions: string }>(
+    "server/discover",
+  );
+  return discovery.instructions;
+}
+
+function projectLine(text: string): string | undefined {
+  return text
+    .split("\n")
+    .find((line) => line.trimStart().startsWith("project:"))
+    ?.split(":")
+    .slice(1)
+    .join(":")
+    .trim();
 }
 
 describe("MCP routing and write guards", () => {
-  test("wrong owner is a 404 naming the existing projects", async () => {
-    const url = new URL(server.url);
-    url.pathname = `/unknown/${server.project}/mcp`;
-    const response = await post(url.href, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/list",
-      params: {},
-    });
-    expect(response.status).toBe(404);
-    const body = (await response.json()) as {
-      error: string;
-      code: string;
-      detail: { configured: string[] };
-    };
-    expect(body.code).toBe("not_found");
-    expect(body.detail.configured.sort()).toEqual(
-      server.projects.map((project) => `${server.owner}/${project}`).sort(),
-    );
-    for (const configured of body.detail.configured) expect(body.error).toContain(configured);
-    await expect(createClient(url.href).request("server/discover")).rejects.toMatchObject({
-      status: 404,
-    });
+  test("a request naming no project gets only prime, which says to set THINGS_PROJECT", async () => {
+    const before = await databases();
+    const none = createClient(server.url, undefined);
+    expect(await instructions(undefined)).toContain("THINGS_PROJECT");
+    const { tools } = await none.request<{ tools: { name: string }[] }>("tools/list");
+    expect(tools.map((tool) => tool.name)).toEqual(["prime"]);
+    const primed = await none.tool<string>("prime", { topic: "planning" });
+    expect(primed).toContain("THINGS_PROJECT");
+    expect(await databases()).toEqual(before);
   });
 
-  test("an unused project name serves a fresh project, created by its first request", async () => {
-    const fresh = createClient(projectURL("fresh"));
+  test("a new project reads as empty and is created by its first write, which says so", async () => {
+    const project = "scratch/fresh";
+    const fresh = createClient(server.url, project);
+    const before = await databases();
+
+    expect(projectLine(await instructions(project))).toMatch(/^scratch\/fresh \(new\b/);
     expect(await fresh.tool("list")).toEqual({ items: [] });
-    await fresh.tool("new", { title: "in the fresh project" });
+    expect(await fresh.tool("ready")).toEqual({ items: [] });
+    const missing = await fresh.callTool("show", { ids: [1] });
+    expect(missing.errors).toEqual([expect.objectContaining({ code: "not_found" })]);
+    const refused = await fresh.callTool("update", { id: 1, title: "nothing to update" });
+    expect(refused.isError).toBe(true);
+    expect(await databases()).toEqual(before);
+
+    const created = await fresh.tool<{ id: number; created_project?: string }>("new", {
+      title: "in the fresh project",
+    });
+    expect(created.created_project).toBe(project);
+    expect(await databases()).toEqual([...before, "scratch+fresh.db"].sort());
+    const second = await fresh.tool<{ created_project?: string }>("new", { title: "second" });
+    expect(second).not.toHaveProperty("created_project");
+
+    expect(projectLine(await instructions(project))).toBe(project);
     const listed = await fresh.tool<{ items: { title: string }[] }>("list");
-    expect(listed.items.map((thing) => thing.title)).toEqual(["in the fresh project"]);
+    expect(listed.items.map((thing) => thing.title).sort()).toEqual(
+      ["in the fresh project", "second"].sort(),
+    );
     const original = await client.tool<{ items: { title: string }[] }>("list");
     expect(original.items.some((thing) => thing.title === "in the fresh project")).toBe(false);
-    expect(await existingProjects()).toContain(`${server.owner}/fresh`);
+  });
+
+  test("a slash-named project serves its own things", async () => {
+    const app = createClient(server.url, "team/app");
+    expect(projectLine(await instructions("team/app"))).toBe("team/app");
+    await app.tool("new", { title: "in team/app" });
+    const listed = await app.tool<{ items: { title: string }[] }>("list");
+    expect(listed.items.map((thing) => thing.title)).toEqual(["in team/app"]);
+    const other = await createClient(server.url, "other").tool<{ items: unknown[] }>("list");
+    expect(other.items).toEqual([]);
   });
 
   test.each([
     ["the reserved name", "_"],
-    ["a name that isn't a path segment", "two%20words"],
+    ["a name with a space", "two words"],
+    ["a name with an empty segment", "a//b"],
     ["a name differing only in case from an existing project", "OTHER"],
-  ])("%s is a 400 and creates no project", async (_label, project) => {
-    const before = await existingProjects();
-    const response = await post(projectURL(project), {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/list",
-      params: {},
-    });
+  ])("%s is a 400 naming the rule and creates no project", async (_label, project) => {
+    const before = await databases();
+    const response = await post(
+      server.url,
+      { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+      projectHeaders(project),
+    );
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ code: "validation" });
-    expect(await existingProjects()).toEqual(before);
+    const body = (await response.json()) as { code: string; error: string };
+    expect(body.code).toBe("validation");
+    expect(body.error).toContain(project);
+    expect(await databases()).toEqual(before);
   });
 
-  test("a GET to an unused project name is a 404 and creates no project", async () => {
-    const before = await existingProjects();
-    const response = await fetch(projectURL("browsed"), {
-      headers: { Accept: "text/event-stream" },
+  test("a GET names a project without creating it", async () => {
+    const before = await databases();
+    const response = await fetch(server.url, {
+      headers: { Accept: "text/event-stream", ...projectHeaders("browsed") },
       signal: AbortSignal.timeout(10_000),
     });
-    expect(response.status).toBe(404);
-    expect(await existingProjects()).toEqual(before);
+    await response.text();
+    expect(response.status).toBe(405);
+    expect(await databases()).toEqual(before);
   });
 
   const refusedWrites: {
@@ -144,6 +174,7 @@ describe("MCP routing and write guards", () => {
           },
         },
         {
+          ...projectHeaders(server.project),
           "MCP-Protocol-Version": protocolVersion,
           "Mcp-Method": "tools/call",
           "Mcp-Name": "new",
@@ -158,8 +189,6 @@ describe("MCP routing and write guards", () => {
   );
 
   test("transport errors remain distinct from tool errors", async () => {
-    const url = new URL(server.url);
-    url.pathname = `/unknown/${server.project}/mcp`;
-    await expect(createClient(url.href).callTool("list")).rejects.toBeInstanceOf(HTTPError);
+    await expect(createClient(server.url, "_").callTool("list")).rejects.toBeInstanceOf(HTTPError);
   });
 });

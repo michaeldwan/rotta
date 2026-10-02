@@ -45,6 +45,12 @@ export class RPCError extends Error {
   }
 }
 
+// The header naming the project a request works in. A request without it
+// reaches the server a session gets when it names no project.
+export function projectHeaders(project: string | undefined): Record<string, string> {
+  return project === undefined ? {} : { "X-Things-Project": project };
+}
+
 // Transport tests can override headers without duplicating the normal request.
 export function post(
   url: string,
@@ -63,7 +69,8 @@ export function post(
   });
 }
 
-export function createClient(url: string) {
+// A client of the server at `url` working in `project`, or in none.
+export function createClient(url: string, project: string | undefined) {
   let nextID = 0;
 
   async function request<T>(
@@ -87,6 +94,7 @@ export function createClient(url: string) {
         },
       },
       {
+        ...projectHeaders(project),
         "MCP-Protocol-Version": protocolVersion,
         "Mcp-Method": method,
         ...(typeof params.name === "string" ? { "Mcp-Name": params.name } : {}),

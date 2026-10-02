@@ -16,7 +16,7 @@ let server: TestServer;
 let client: MCPClient;
 beforeAll(async () => {
   server = await startServer();
-  client = createClient(server.url);
+  client = createClient(server.url, server.project);
 });
 afterAll(async () => {
   await server?.stop();

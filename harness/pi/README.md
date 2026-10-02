@@ -1,13 +1,21 @@
 # pi-things
 
-A [pi](https://pi.dev) package for the [things](https://github.com/michaeldwan/things) task tracker. In a project whose `.pi/mcp.json` names a `things` MCP server (and doesn't set `"enabled": false`), it adds:
+A [pi](https://pi.dev) package for the [things](https://github.com/michaeldwan/things) task tracker. A session opts in by setting `THINGS_PROJECT` to the things project's name, for example in the repo's `mise.toml`:
 
+```toml
+[env]
+THINGS_PROJECT = "my-project"
+```
+
+pi inherits it from a shell with mise active. With `THINGS_PROJECT` set, the extension adds:
+
+- **MCP server** — `things`, at `THINGS_MCP_URL` (default `http://127.0.0.1:7720/mcp`), sending the project as the `X-Things-Project` header. Its tools are named `mcp__things__<tool>`.
 - **Commands** — `/things-plan`, `/things-execute <id> [<id>...]` and `/things-triage`, prompt templates under `prompts/`.
 - **Skills** — `things-plan`, `things-execute` and `things-triage` under `skills/`, so the model can load a procedure when a request matches, or you can force one with `/skill:<name>`.
 
-Each tells the model to load its procedure from the server's `prime` tool (`mcp__things__prime`). pi connects the server itself from `.pi/mcp.json`. In a project without a things server the extension adds nothing.
+Each command and skill tells the model to load its procedure from the server's `prime` tool. Without `THINGS_PROJECT` the extension adds nothing. The repo needs no `.pi/mcp.json`; a `things` server in one takes precedence over the extension's.
 
-`index.ts` registers both through a `resources_discover` handler rather than the manifest's `skills` and `prompts` keys, so it can check the project first.
+`index.ts` checks `THINGS_PROJECT` when it loads. It registers the server with `pi.registerMcpServer`, and the skills and prompts through a `resources_discover` handler rather than the manifest's `skills` and `prompts` keys, which would add them to every session.
 
 ## Install
 
@@ -17,4 +25,4 @@ From a checkout, install it in place; pi loads it from the path without copying,
 pi install /path/to/things/harness/pi
 ```
 
-`mise run dogfood` does this from the main checkout. To try a branch for one session: `pi -e ./harness/pi`.
+`mise run dogfood` does this from the main checkout. To try a branch for one session against a dev server: `THINGS_MCP_URL=http://127.0.0.1:7719/mcp pi -e ./harness/pi`.

@@ -11,22 +11,27 @@ export class StoreError extends Data.TaggedError("StoreError")<{
 /**
  * The store a host serves: one owner, one database per project, and the
  * install's config. The host provides it (the Node host from a directory of
- * `projects/<project>.db` files and a `config.json`). A project exists when its
- * database does, so one created while the server runs is served on its first
- * request.
+ * `projects/<project>.db` files, a `/` in a name stored as `+`, and a
+ * `config.json`). A project exists when its database does, so one created
+ * while the server runs is served on its next request.
  */
 export class Store extends Context.Service<
   Store,
   {
-    /** The first segment of every project's path. */
+    /** The actor the dashboard's writes are recorded as. */
     readonly owner: string;
-    /** The projects that exist now, sorted. */
+    /** The projects that exist now, by name, sorted. */
     readonly projects: Effect.Effect<ReadonlyArray<string>, StoreError>;
     /**
      * Opens a project's database, migrated, for as long as the layer lives,
      * creating it when the project doesn't exist yet.
      */
     readonly database: (project: string) => Layer.Layer<SqlClient | IdCounter, unknown>;
+    /**
+     * A new, empty, migrated database that lasts as long as the layer and is
+     * no project's: what a project with no database reads as.
+     */
+    readonly emptyDatabase: Layer.Layer<SqlClient | IdCounter, unknown>;
     /**
      * The install's config, read on each use so an edit reaches the next
      * request that renders from it.

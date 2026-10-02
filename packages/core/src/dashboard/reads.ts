@@ -31,7 +31,7 @@ import type {
 } from "./schema.ts";
 
 // The dashboard's reads and its one write, over a project's database. The
-// server's /{owner}/{project}/api routes run these and encode the results with
+// server's /<project>/-/api routes run these and encode the results with
 // the schemas in schema.ts.
 
 /** A SQL failure is a defect here, as in the operations: the host reports it as internal. */

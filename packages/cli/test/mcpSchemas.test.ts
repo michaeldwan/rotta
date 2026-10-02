@@ -40,9 +40,10 @@ afterEach(async () => {
 let rpc = 0;
 const request = async (method: string, params: Json, name?: string) => {
   const response = await handler(
-    new Request("http://127.0.0.1/md/things/mcp", {
+    new Request("http://127.0.0.1/mcp", {
       method: "POST",
       headers: {
+        "x-things-project": "things",
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         "mcp-protocol-version": "2026-07-28",

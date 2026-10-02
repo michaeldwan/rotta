@@ -1,8 +1,8 @@
-// The HTTP app: `/{owner}/{project}/mcp` for each project (an MCP request to
-// a project with no database creates it), `/_/version`,
-// `/_/status` (the version and each project's backups), and the dashboard
-// (dashboard.ts): `/` lists the projects, `/{owner}/{project}/` is a project's
-// dashboard and `/{owner}/{project}/api` its API.
+// The HTTP app: `/mcp`, serving the project the request's `X-Things-Project`
+// header names (a request naming none gets a server offering only `prime`),
+// `/_/version`, `/_/status` (the version and each project's backups), and the
+// dashboard (dashboard.ts): `/` lists the projects, `/<project>/` is a
+// project's dashboard and `/<project>/-/api` its API.
 // Runtime-agnostic: a host serves it with Node's HTTP server or as a Workers
 // fetch handler.
 import { type BackupStatus, ServerStatus } from "@things/core/dashboard";
@@ -11,9 +11,9 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { Backups } from "./Backups.ts";
 import { addDashboard } from "./dashboard.ts";
 import { errorResponse, refuseHost, refuseWrite } from "./guard.ts";
-import { routeProject } from "./project.ts";
+import { headerProject } from "./project.ts";
 import { Store } from "./Store.ts";
-import { layerProjectServer } from "./tools.ts";
+import { layerNoProjectServer, layerProjectServer } from "./tools.ts";
 
 export interface AppOptions {
   /** The server's version, reported by `/_/version` and in MCP `serverInfo`. */
@@ -33,9 +33,9 @@ export interface AppOptions {
 
 /**
  * The server's routes as a router layer. Each project's MCP server is built on
- * the project's first request and kept until the server stops, so a project
- * created while it runs, by `things init` or by that first request, is served
- * without a restart.
+ * the first request naming the project and kept until the server stops. A
+ * project need not exist to be named: its server holds no database until the
+ * project's first write creates one (ProjectDatabase.ts).
  */
 export const layerApp = (options: AppOptions) =>
   Layer.mergeAll(
@@ -45,10 +45,10 @@ export const layerApp = (options: AppOptions) =>
         const router = yield* HttpRouter.HttpRouter;
         const store = yield* Store;
         const servers = yield* RcMap.make({
-          lookup: (project: string) =>
-            HttpRouter.toHttpEffect(layerProjectServer(project, options.version)),
+          lookup: (project: string) => serverOf(layerProjectServer(project, options.version)),
           idleTimeToLive: Duration.infinity,
         });
+        const noProject = yield* serverOf(layerNoProjectServer(options.version));
 
         yield* router.add(
           "GET",
@@ -75,11 +75,21 @@ export const layerApp = (options: AppOptions) =>
             ),
           ),
         );
-        yield* router.add("*", "/:owner/:project/mcp", (request) =>
+        const dashboard = yield* addDashboard({ store: options.store });
+        // The router matches `/mcp/` and `/MCP` here too, ignoring a trailing
+        // slash and case; only `/mcp` itself is MCP, and the rest go to the
+        // dashboard: `/mcp/` is the page of a project named `mcp`.
+        yield* router.add("*", "/mcp", (request) =>
           Effect.gen(function* () {
-            // An MCP request (a POST) to a project with no database creates
-            // it; any other request, a browser's GET included, creates nothing.
-            const project = yield* routeProject(store, { create: request.method === "POST" });
+            if (new URL(request.url, "http://x").pathname !== "/mcp") {
+              return yield* dashboard(request);
+            }
+            const project = yield* headerProject(store, request);
+            if (project === undefined) {
+              return yield* noProject.pipe(
+                Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+              );
+            }
             // A project whose database won't open (one a newer build migrated,
             // say) answers with why, rather than an empty 500.
             const serve = yield* RcMap.get(servers, project).pipe(
@@ -102,9 +112,18 @@ export const layerApp = (options: AppOptions) =>
             );
           }).pipe(Effect.catchIf(HttpServerResponse.isHttpServerResponse, Effect.succeed)),
         );
-        yield* addDashboard({ store: options.store });
       }),
     ),
+  );
+
+/**
+ * An MCP server's HTTP handler, built on a router of its own: with a fresh
+ * memo map, since `toHttpEffect` forks the current one, which while the app is
+ * built holds the app's router, and every server's route is `/mcp`.
+ */
+const serverOf = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
+  Effect.flatMap(Layer.makeMemoMap, (memoMap) =>
+    HttpRouter.toHttpEffect(layer).pipe(Effect.provideService(Layer.CurrentMemoMap, memoMap)),
   );
 
 const guards =

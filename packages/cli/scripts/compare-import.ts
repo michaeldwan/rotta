@@ -114,12 +114,13 @@ interface Refusal {
   readonly input?: unknown;
 }
 
-const client = (url: string) => {
+const client = (url: string, headers: Record<string, string> = {}) => {
   let id = 0;
   return async (name: string, input: Record<string, unknown>) => {
     const response = await fetch(url, {
       method: "POST",
       headers: {
+        ...headers,
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
         "MCP-Protocol-Version": "2026-07-28",
@@ -322,7 +323,7 @@ const main = async () => {
       goPort,
     );
     const goClient = client(`http://127.0.0.1:${goPort}/compare/all/mcp`);
-    const ts = client(`http://127.0.0.1:${tsPort}/compare/${project}/mcp`);
+    const ts = client(`http://127.0.0.1:${tsPort}/mcp`, { "X-Things-Project": project });
     const fields = "id,status,frontier,frontier_reasons,goals";
 
     const goThings = new Map<string, Thing>();

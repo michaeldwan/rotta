@@ -43,23 +43,25 @@ export async function stopServers(): Promise<void> {
 }
 
 export interface TestServer {
+  /** The MCP endpoint, `/mcp`; a request names its project in a header. */
   url: string;
-  owner: string;
+  /** The project the tests work in, which exists from the start. */
   project: string;
+  /** Every project that exists from the start. */
   projects: string[];
+  /** The store directory the server serves. */
+  store: string;
   stop(): Promise<void>;
 }
 
 export interface ServerOptions {
-  owner?: string;
   project?: string;
   otherProjects?: string[];
-  /** More of `config.json`, such as models and hooks, beside the owner. */
+  /** `config.json`, such as models and hooks. */
   config?: Record<string, unknown>;
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<TestServer> {
-  const owner = options.owner ?? "suite-owner";
   const project = options.project ?? "things";
   const projects = [project, ...(options.otherProjects ?? [])];
   const port = await freePort();
@@ -68,9 +70,10 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
   try {
     // A project exists when its database does: an empty file, which the
     // server migrates when it opens it.
-    await writeFile(join(store, "config.json"), JSON.stringify({ ...options.config, owner }));
+    await writeFile(join(store, "config.json"), JSON.stringify({ ...options.config }));
     await mkdir(join(store, "projects"));
-    for (const name of projects) await writeFile(join(store, "projects", `${name}.db`), "");
+    for (const name of projects)
+      await writeFile(join(store, "projects", `${name.replaceAll("/", "+")}.db`), "");
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([key]) => !key.startsWith("THINGS_")),
     );
@@ -115,7 +118,7 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
     running.add(stop);
     if (!accepting) throw new Error("the test file ended before its server started");
 
-    const url = `http://127.0.0.1:${port}/${owner}/${project}/mcp`;
+    const url = `http://127.0.0.1:${port}/mcp`;
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
       if (ended || failure)
@@ -132,9 +135,9 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
         /* The server hasn't written its lock yet. */
       }
       if (ownsPort) {
-        await createClient(url).request("server/discover");
+        await createClient(url, project).request("server/discover");
         if (ended) throw new Error(`MCP server exited during readiness:\n${logs}`);
-        return { url, owner, project, projects, stop: cleanup };
+        return { url, project, projects, store, stop: cleanup };
       }
       await delay(25);
     }

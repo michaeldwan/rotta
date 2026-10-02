@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "things": {
+      "type": "http",
+      "url": "${THINGS_MCP_URL:-http://127.0.0.1:7720/mcp}",
+      "headersHelper": "\"${CLAUDE_PLUGIN_ROOT}/scripts/project-header\""
+    }
+  }
+}

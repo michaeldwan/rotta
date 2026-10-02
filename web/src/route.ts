@@ -1,10 +1,15 @@
 // Route helpers — the single place the URL grammar is encoded, so App.tsx and
 // the tests agree on it:
 //
-//   /                              every project, by owner
-//   /<owner>/<project>/            the project's forest
-//   /<owner>/<project>/<id>        list + focused thing, by its integer id
+//   /                              every project
+//   /<project>/                    the project's forest
+//   /<project>/-/<id>              list + focused thing, by its integer id
 //       ?subtype=…&tag=…              lenses, stack freely on the list routes
+//
+// <project> is the project's name, slashes included (/scratch/demo/-/42): the
+// path up to the first `-` segment, which no name has. The server reads the
+// same grammar (packages/server/src/project.ts, parseDashboardPath), and serves
+// the project's API under /<project>/-/api.
 //
 // The project is a location (path); narrowing the list is a lens (query param).
 // There is no search, no show-everything toggle and no status facet in the URL:
@@ -13,11 +18,34 @@
 // position is redirected to its integer id — by the server on a page load, and by
 // the SPA (Shell) when it gets one some other way.
 
-// ProjectRef names a project: the two path segments every project route starts
-// with. A project is a hard boundary — nothing in one links to another.
-export interface ProjectRef {
-  owner: string;
-  project: string;
+// ProjectRef names a project: its name, one or more '/'-separated segments. A
+// project is a hard boundary — nothing in one links to another.
+export type ProjectRef = string;
+
+// Route is what a path names: a project, and the raw thing position after its
+// `-` segment, if any. No project is the project list at /.
+export interface Route {
+  project?: ProjectRef;
+  id?: string;
+}
+
+// parseRoute reads a path: the project is every segment before the first `-`
+// (or the whole path), and the thing position is the segment after it. Each
+// segment is percent-decoded after the split, as the server does; a path that
+// isn't valid percent-encoding names nothing.
+export function parseRoute(pathname: string): Route {
+  const segments = pathname.replace(/^\//, "").replace(/\/$/, "").split("/");
+  const dash = segments.indexOf("-");
+  try {
+    const project = (dash < 0 ? segments : segments.slice(0, dash))
+      .map((segment) => decodeURIComponent(segment))
+      .join("/");
+    const id = dash < 0 ? undefined : segments[dash + 1];
+    if (project === "") return {};
+    return id === undefined || id === "" ? { project } : { project, id: decodeURIComponent(id) };
+  } catch {
+    return {};
+  }
 }
 
 // Lenses is the query-param state: the subtype filter and the tag filter.
@@ -69,19 +97,19 @@ export function parseList(raw: string | string[] | undefined): string[] {
 }
 
 // projectPath is a project's list route, with the trailing slash the server
-// serves it at.
+// serves it at. Each segment of the name is its own path segment.
 export function projectPath(project: ProjectRef): string {
-  return `/${encodeURIComponent(project.owner)}/${encodeURIComponent(project.project)}/`;
+  return `/${project.split("/").map(encodeURIComponent).join("/")}/`;
 }
 
 // thingPath is the two-pane route: a focused thing inside its project.
 export function thingPath(project: ProjectRef, id: number): string {
-  return `${projectPath(project)}${id}`;
+  return `${projectPath(project)}-/${id}`;
 }
 
 // apiBase is the root of a project's JSON API.
 export function apiBase(project: ProjectRef): string {
-  return `${projectPath(project)}api`;
+  return `${projectPath(project)}-/api`;
 }
 
 // parseThingId reads the thing position of a route: a thing's integer id, or

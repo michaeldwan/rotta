@@ -19,7 +19,7 @@
   text-decoration: none;
 }
 
-/* The project this dashboard is: owner/project, in the id's mono face. It links
+/* The project this dashboard is, by name, in the id's mono face. It links
  * to the project's own list, the way the wordmark links to every project. */
 .project {
   flex: 0 1 auto;

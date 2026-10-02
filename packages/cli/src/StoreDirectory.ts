@@ -1,12 +1,12 @@
 import { ConfigFile } from "@things/core";
-import { isSegment, Store, StoreError } from "@things/server";
+import { projectNameError, Store, StoreError } from "@things/server";
 import { Effect, Layer, Schema } from "effect";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { layerProjectDatabase } from "./ProjectDatabase.ts";
+import { layerEmptyDatabase, layerProjectDatabase } from "./ProjectDatabase.ts";
 
 /**
  * A store directory:
@@ -16,6 +16,9 @@ import { layerProjectDatabase } from "./ProjectDatabase.ts";
  *     backups/<project>/       the project's backups
  *     server.lock              the running server's pid and port
  *
+ * `<project>` is the project's file name, `projectFileName`: its name with
+ * each `/` as `+`, so `scratch/demo` is `projects/scratch+demo.db`.
+ *
  * The Go CLI keeps its single database's backups at the top of `backups/`, as
  * files; a project's backups are a directory beside them, so neither prunes
  * the other's.
@@ -24,13 +27,29 @@ export const paths = (dir: string) => ({
   dir,
   config: join(dir, "config.json"),
   projects: join(dir, "projects"),
-  database: (project: string) => join(dir, "projects", `${project}.db`),
+  database: (project: string) => join(dir, "projects", `${projectFileName(project)}.db`),
   backupsRoot: join(dir, "backups"),
-  backups: (project: string) => join(dir, "backups", project),
+  backups: (project: string) => join(dir, "backups", projectFileName(project)),
   lock: join(dir, "server.lock"),
 });
 
-const reservedOwners = ["api", "_"];
+/**
+ * The name a project's database (with `.db`) and backup directory take in the
+ * store: the project name with each `/` as `+`. No project name contains a
+ * `+`, so `projectFromFileName` reverses it, and a name with no `/` is its own
+ * file name.
+ */
+export const projectFileName = (project: string): string => project.replaceAll("/", "+");
+
+/**
+ * The project a database (without `.db`) or backup directory name in the
+ * store belongs to, or `undefined` when the name isn't one `projectFileName`
+ * gives for a usable project name.
+ */
+export const projectFromFileName = (name: string): string | undefined => {
+  const project = name.replaceAll("+", "/");
+  return projectNameError(project) === undefined ? project : undefined;
+};
 
 /**
  * Whether this CLI runs from a git checkout rather than an installed copy.
@@ -105,22 +124,17 @@ export const readConfig = (dir: string): Effect.Effect<ConfigFile, StoreError> =
     ),
   );
 
-/** The owner every path starts with: `config.json`'s `owner`, or else `$USER`. */
-export const resolveOwner = (config: ConfigFile): Effect.Effect<string, StoreError> => {
-  const owner = config.owner ?? process.env["USER"] ?? userInfo().username;
-  if (!isSegment(owner) || reservedOwners.includes(owner)) {
-    return Effect.fail(
-      new StoreError({
-        message: `owner ${JSON.stringify(owner)} isn't usable as a path segment (use letters, digits, '.', '_' and '-'; not ${reservedOwners.join(" or ")}); set "owner" in config.json`,
-      }),
-    );
-  }
-  return Effect.succeed(owner);
-};
+/**
+ * The store's owner, the actor the dashboard's writes are recorded as:
+ * `config.json`'s `owner`, or else `$USER`.
+ */
+export const resolveOwner = (config: ConfigFile): string =>
+  config.owner ?? process.env["USER"] ?? userInfo().username;
 
 /**
- * The projects in the directory: every `projects/<project>.db`, sorted. A
- * directory without `projects/` has none.
+ * The projects in the directory, by name and sorted: one for every
+ * `projects/<project>.db` whose file name maps back to a usable project name.
+ * A directory without `projects/` has none.
  */
 export const listProjects = (dir: string): Effect.Effect<ReadonlyArray<string>, StoreError> =>
   Effect.tryPromise({
@@ -134,8 +148,8 @@ export const listProjects = (dir: string): Effect.Effect<ReadonlyArray<string>, 
     Effect.map((names) =>
       names
         .filter((name) => name.endsWith(".db"))
-        .map((name) => name.slice(0, -".db".length))
-        .filter(isSegment)
+        .map((name) => projectFromFileName(name.slice(0, -".db".length)))
+        .filter((project) => project !== undefined)
         .toSorted(),
     ),
   );
@@ -150,13 +164,14 @@ export const layerStoreDirectory = (dir: string) =>
         catch: (cause) =>
           new StoreError({ message: `create ${paths(dir).projects}: ${String(cause)}`, cause }),
       });
-      const owner = yield* Effect.flatMap(readConfig(dir), resolveOwner);
+      const owner = resolveOwner(yield* readConfig(dir));
       return Store.of({
         owner,
         projects: listProjects(dir),
         config: readConfig(dir),
         database: (project) =>
           layerProjectDatabase(paths(dir).database(project), paths(dir).backups(project)),
+        emptyDatabase: layerEmptyDatabase,
       });
     }),
   );

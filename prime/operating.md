@@ -5,9 +5,9 @@ OPERATING — keep the local store recoverable
 without `--dir`. Every command below takes `--dir`. The directory holds:
 
 - `config.json`: `owner`, `models`, `hooks`, `harness`.
-- `projects/<project>.db`: one SQLite database per project, created by `things init <project>`
-  or by the first MCP call to the project's URL.
-- `backups/<project>/`: the project's backups.
+- `projects/<project>.db`: one SQLite database per project, a `/` in its name written as `+`,
+  created by the project's first write over MCP.
+- `backups/<project>/`: the project's backups, named the same way.
 - `server.lock`: the running server's pid and port. A second `things serve` on the directory
   exits non-zero.
 

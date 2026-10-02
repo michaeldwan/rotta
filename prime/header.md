@@ -28,7 +28,8 @@ A claim marks work as in use.
 ## Project
 
 Every call works within the project named under "Current context": `list`, `tree`, and
-`ready` search it, and `new` files into it. No tool takes a project.
+`ready` search it, and `new` files into it. No tool takes a project. A project marked new
+has no things yet: its first write creates it and says so in `created_project`.
 
 ## Procedures
 

@@ -15,7 +15,7 @@ import {
   thingFields,
 } from "../tools/outputs.ts";
 
-// The dashboard API's wire shapes, served at /{owner}/{project}/api and read by
+// The dashboard API's wire shapes, served at /<project>/-/api and read by
 // the SPA in web/, which imports these types. Unlike the tool outputs, nothing
 // here is projected: the API returns whole things. The shapes both describe
 // (a thing's fields, its edges, goals, comments and inherited context) are the
@@ -84,7 +84,6 @@ export type ApiError = typeof ApiError.Type;
  * store behind the server. `store.live` says whether writes land in real data.
  */
 export const Meta = Schema.Struct({
-  owner: Schema.String,
   project: Schema.String,
   statuses: Schema.Array(Status),
   frontiers: Schema.Array(Frontier),
@@ -118,9 +117,9 @@ export const StatusWriteResponse = Schema.Struct({
 });
 export type StatusWriteResponse = typeof StatusWriteResponse.Type;
 
-/** GET /_/projects: every project the server serves, by owner. */
+/** GET /_/projects: every project the server serves, by name. */
 export const ProjectsResponse = Schema.Struct({
-  projects: Schema.Array(Schema.Struct({ owner: Schema.String, project: Schema.String })),
+  projects: Schema.Array(Schema.Struct({ project: Schema.String })),
 });
 export type ProjectsResponse = typeof ProjectsResponse.Type;
 

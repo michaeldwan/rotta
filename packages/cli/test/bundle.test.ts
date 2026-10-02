@@ -31,10 +31,11 @@ const bundle = async () => {
   return { dir, main: join(out, "main.js") };
 };
 
-const mcp = (url: string, method: string, params: Record<string, unknown>) =>
+const mcp = (url: string, project: string, method: string, params: Record<string, unknown>) =>
   fetch(url, {
     method: "POST",
     headers: {
+      "X-Things-Project": project,
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       "MCP-Protocol-Version": "2026-07-28",
@@ -78,11 +79,11 @@ describe("the CLI bundle", () => {
     await waitForServer(server, store);
     const base = `http://127.0.0.1:${port}`;
 
-    const page = await fetch(`${base}/tester/demo/`);
+    const page = await fetch(`${base}/demo/`);
     assert.strictEqual(page.status, 200);
     assert.strictEqual(await page.text(), dashboard);
 
-    const response = await mcp(`${base}/tester/demo/mcp`, "tools/call", {
+    const response = await mcp(`${base}/mcp`, "demo", "tools/call", {
       name: "prime",
       arguments: { topic: "operating" },
     });

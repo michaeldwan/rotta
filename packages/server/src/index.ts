@@ -6,7 +6,7 @@ export { addDashboard, DashboardAssets, httpStatusFor } from "./dashboard.ts";
 export { errorResponse, isLoopbackHost, refuseHost, refuseWrite } from "./guard.ts";
 export {
   actorOf,
-  layerProjectMcp,
+  layerMcp,
   protocols,
   registerToolkit,
   InternalRefusal,
@@ -20,12 +20,27 @@ export {
   harnesses,
   PrimeText,
   renderInstructions,
+  renderNoProject,
   renderTopic,
   topics,
   type Harness,
   type Topic,
 } from "./prime.ts";
-export { isSegment, projectNameClash, projectNameError } from "./project.ts";
+export {
+  headerProject,
+  parseDashboardPath,
+  projectHeader,
+  projectNameClash,
+  projectNameError,
+  projectPath,
+} from "./project.ts";
+export { layerProjectDatabase, ProjectDatabase } from "./ProjectDatabase.ts";
 export { layerApp, type AppOptions } from "./router.ts";
 export { Store, StoreError } from "./Store.ts";
-export { layerProjectServer, layerRegistrations, ThingsToolkit } from "./tools.ts";
+export {
+  layerNoProjectServer,
+  layerProjectServer,
+  layerRegistrations,
+  PrimeToolkit,
+  ThingsToolkit,
+} from "./tools.ts";

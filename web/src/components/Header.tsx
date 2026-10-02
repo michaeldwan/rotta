@@ -83,7 +83,7 @@ export function Header(props: {
         things
       </a>
       <a class={styles.project} href={projectPath(props.project)} title="this project's list">
-        {props.project.owner}/{props.project.project}
+        {props.project}
       </a>
       <Show when={devPill(props.store)}>
         {(pill) => (

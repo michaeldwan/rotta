@@ -7,7 +7,7 @@ let server: TestServer;
 let client: MCPClient;
 beforeAll(async () => {
   server = await startServer({ config: { models: { standard: "two\nlines" } } });
-  client = createClient(server.url);
+  client = createClient(server.url, server.project);
 });
 afterAll(async () => {
   await server?.stop();

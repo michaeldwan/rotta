@@ -48,3 +48,12 @@ export const layerProjectDatabase = (
       );
     }),
   );
+
+/**
+ * A new database in memory, migrated: what a project with no database reads
+ * as. Each build is a database of its own.
+ */
+export const layerEmptyDatabase = Layer.mergeAll(
+  Layer.effectDiscard(makeMigrate(buildMigrations)),
+  IdCounter.layer,
+).pipe(Layer.provideMerge(SqliteClient.layer({ filename: ":memory:" })));

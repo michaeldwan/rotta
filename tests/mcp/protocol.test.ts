@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { createClient, post, type MCPClient } from "./client.js";
+import { createClient, post, projectHeaders, type MCPClient } from "./client.js";
 import { startServer, type TestServer } from "./launcher.js";
 
 interface Discovery {
@@ -34,15 +34,20 @@ let server: TestServer;
 let client: MCPClient;
 beforeAll(async () => {
   server = await startServer({ otherProjects: ["other"] });
-  client = createClient(server.url);
+  client = createClient(server.url, server.project);
   expect(await client.tool("list")).toEqual({ items: [] });
 });
 afterAll(async () => {
   await server?.stop();
 });
 
+// A POST to the server in the suite's project.
+function send(body: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  return post(server.url, body, { ...projectHeaders(server.project), ...headers });
+}
+
 describe("MCP protocols", () => {
-  test("2026-07-28 discovery carries owner and project for each requesting agent", async () => {
+  test("2026-07-28 discovery carries the project, and no owner, for each requesting agent", async () => {
     for (const clientInfo of [
       { name: "claude-code", version: "suite-a" },
       { name: "pi", version: "suite-b" },
@@ -51,15 +56,10 @@ describe("MCP protocols", () => {
       expect(discovery.resultType).toBe("complete");
       expect(discovery.supportedVersions).toEqual(["2026-07-28", "2025-11-25"]);
       expect(discovery.cacheScope).toBe("private");
-      for (const [label, value] of Object.entries({
-        owner: server.owner,
-        project: server.project,
-      })) {
-        const line = discovery.instructions
-          .split("\n")
-          .find((line) => line.trimStart().startsWith(`${label}:`));
-        expect(line?.split(":").slice(1).join(":").trim()).toBe(value);
-      }
+      const line = (label: string) =>
+        discovery.instructions.split("\n").find((line) => line.trimStart().startsWith(`${label}:`));
+      expect(line("project")?.split(":").slice(1).join(":").trim()).toBe(server.project);
+      expect(line("owner")).toBeUndefined();
     }
   });
 
@@ -209,7 +209,7 @@ describe("MCP protocols", () => {
 
   test("2025-11-25 initialize opens a session that accepts a tool call", async () => {
     const clientInfo = { name: "pi", version: "legacy-suite" };
-    const initialized = await post(server.url, {
+    const initialized = await send({
       jsonrpc: "2.0",
       id: 1,
       method: "initialize",
@@ -226,8 +226,7 @@ describe("MCP protocols", () => {
     expect(session).toBeTruthy();
     const headers = { "MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session! };
     try {
-      const notification = await post(
-        server.url,
+      const notification = await send(
         { jsonrpc: "2.0", method: "notifications/initialized" },
         headers,
       );
@@ -235,8 +234,7 @@ describe("MCP protocols", () => {
       await notification.text();
       const discovery = await client.request<Discovery>("server/discover", {}, clientInfo);
       expect(init.result.instructions).toBe(discovery.instructions);
-      const called = await post(
-        server.url,
+      const called = await send(
         {
           jsonrpc: "2.0",
           id: 2,
@@ -260,7 +258,7 @@ describe("MCP protocols", () => {
     } finally {
       const deleted = await fetch(server.url, {
         method: "DELETE",
-        headers,
+        headers: { ...projectHeaders(server.project), ...headers },
         signal: AbortSignal.timeout(10_000),
       });
       // The server doesn't let a client end its session, which 2025-11-25 allows.
@@ -278,7 +276,7 @@ describe("MCP protocols", () => {
 
     // An initialize naming another version is answered with 2025-11-25, so
     // the client sees the server doesn't speak it.
-    const initialized = await post(server.url, {
+    const initialized = await send({
       jsonrpc: "2.0",
       id: 0,
       method: "initialize",
@@ -292,8 +290,7 @@ describe("MCP protocols", () => {
     const init = (await initialized.json()) as { result: { protocolVersion: string } };
     expect(init.result.protocolVersion).toBe("2025-11-25");
 
-    const unsupported = await post(
-      server.url,
+    const unsupported = await send(
       { ...list(1), params: { _meta: meta("2027-01-01") } },
       { "MCP-Protocol-Version": "2027-01-01", "Mcp-Method": "tools/list" },
     );
@@ -308,15 +305,15 @@ describe("MCP protocols", () => {
       requested: "2027-01-01",
     });
 
-    expect(await status(await post(server.url, list(2))), "no version header").toBe(400);
+    expect(await status(await send(list(2))), "no version header").toBe(400);
     const session = await initializeLegacy({ name: "pi", version: "refusals" });
     expect(
-      await status(await post(server.url, list(3), { "Mcp-Session-Id": session })),
+      await status(await send(list(3), { "Mcp-Session-Id": session })),
       "a session without the version header",
     ).toBe(400);
     expect(
       await status(
-        await post(server.url, list(4), {
+        await send(list(4), {
           "MCP-Protocol-Version": "2025-06-18",
           "Mcp-Session-Id": session,
         }),
@@ -324,12 +321,12 @@ describe("MCP protocols", () => {
       "a session naming another version",
     ).toBe(400);
     expect(
-      await status(await post(server.url, list(5), { "MCP-Protocol-Version": "2025-11-25" })),
+      await status(await send(list(5), { "MCP-Protocol-Version": "2025-11-25" })),
       "2025-11-25 without a session",
     ).toBe(400);
     expect(
       await status(
-        await post(server.url, list(6), {
+        await send(list(6), {
           "MCP-Protocol-Version": "2025-11-25",
           "Mcp-Session-Id": "no-such-session",
         }),
@@ -342,7 +339,7 @@ describe("MCP protocols", () => {
       body: Record<string, unknown>,
       headers: Record<string, string>,
     ): Promise<number> => {
-      const response = await post(server.url, body, {
+      const response = await send(body, {
         "MCP-Protocol-Version": "2026-07-28",
         ...headers,
       });
@@ -375,21 +372,17 @@ describe("MCP protocols", () => {
     const session = await initializeLegacy({ name: "pi", version: "per-project" });
     const headers = { "MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session };
     const list = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
-    const other = server.url.replace(`/${server.project}/mcp`, "/other/mcp");
-    expect(other).not.toBe(server.url);
-
-    const elsewhere = await post(other, list, headers);
+    const elsewhere = await send(list, { ...headers, ...projectHeaders("other") });
     await elsewhere.text();
     expect(elsewhere.status).toBe(404);
-    const here = await post(server.url, list, headers);
+    const here = await send(list, headers);
     await here.text();
     expect(here.status).toBe(200);
   });
 
   test("a call without clientInfo is recorded as unknown", async () => {
     const { "io.modelcontextprotocol/clientInfo": _, ...withoutClient } = meta("2026-07-28");
-    const response = await post(
-      server.url,
+    const response = await send(
       {
         jsonrpc: "2.0",
         id: 1,
@@ -421,7 +414,7 @@ function meta(version: string) {
 // Opens a 2025-11-25 session as a client does: initialize, then the
 // initialized notification on the session it returned.
 async function initializeLegacy(clientInfo: { name: string; version: string }): Promise<string> {
-  const initialized = await post(server.url, {
+  const initialized = await send({
     jsonrpc: "2.0",
     id: 0,
     method: "initialize",
@@ -431,8 +424,7 @@ async function initializeLegacy(clientInfo: { name: string; version: string }): 
   await initialized.text();
   const session = initialized.headers.get("Mcp-Session-Id");
   expect(session).toBeTruthy();
-  const notified = await post(
-    server.url,
+  const notified = await send(
     { jsonrpc: "2.0", method: "notifications/initialized" },
     { "MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session! },
   );

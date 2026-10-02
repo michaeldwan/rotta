@@ -18,7 +18,7 @@ pi list
 pi --model provider/model --thinking high
 ```
 
-The package declares only `src/index.ts` as an extension -- no skills, prompts or themes. It loads independently of `harness/pi`. Workers use the same agent directory and their assigned cwd's resources; parent-only `-e` and `--skill` arguments aren't copied to child startup. Configure shared resources in scratch settings or the worker's project. Put project MCP configuration in the worker cwd's `.pi/mcp.json` before launching it.
+The package declares only `src/index.ts` as an extension -- no skills, prompts or themes. It loads independently of `harness/pi`. Workers use the same agent directory and their assigned cwd's resources; parent-only `-e` and `--skill` arguments aren't copied to child startup. Configure shared resources in scratch settings or the worker's project. Workers inherit the parent's environment, so with the things extension (`harness/pi`) installed, a worker gets the things server from the `THINGS_PROJECT` and `THINGS_MCP_URL` the parent was started with; it needs no `.pi/mcp.json`.
 
 Call `subagent` with:
 

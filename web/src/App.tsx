@@ -10,7 +10,7 @@ import {
   batch,
   ErrorBoundary,
 } from "solid-js";
-import { Router, Route, useParams, useSearchParams, useNavigate } from "@solidjs/router";
+import { Router, Route, useLocation, useSearchParams, useNavigate } from "@solidjs/router";
 import type { BackupStatus, Forest } from "./types";
 import {
   BACKUP_POLL_MS,
@@ -33,6 +33,7 @@ import {
   projectPath,
   thingPath,
   parseThingId,
+  parseRoute,
   lensQuery,
   parseLenses,
   type Lenses,
@@ -74,7 +75,9 @@ export function App() {
   return (
     <ErrorBoundary fallback={(err, reset) => <AppError message={errorText(err)} reset={reset} />}>
       <Router root={Root}>
-        <Route path={["/", "/:owner/:project", "/:owner/:project/:id"]} component={() => null} />
+        {/* Every path: a project's name can hold slashes, so Root reads the path
+            itself with route.ts's grammar rather than through route params. */}
+        <Route path="*" component={() => null} />
       </Router>
     </ErrorBoundary>
   );
@@ -83,18 +86,13 @@ export function App() {
 // Root picks the page for the route: the project list at /, or the project's
 // dashboard.
 function Root() {
-  const params = useParams();
-  // A string key, so moving between a project's own routes (a new focused thing)
-  // leaves it unchanged and the Shell mounted.
-  const key = createMemo(() =>
-    params.owner && params.project ? JSON.stringify([params.owner, params.project]) : "",
-  );
+  const location = useLocation();
+  // The project's name is the key, so moving between a project's own routes (a
+  // new focused thing) leaves it unchanged and the Shell mounted.
+  const project = createMemo(() => parseRoute(location.pathname).project ?? "");
   return (
-    <Show when={key()} keyed fallback={<ProjectList />}>
-      {(k) => {
-        const [owner, project] = JSON.parse(k) as [string, string];
-        return <Shell project={{ owner, project }} />;
-      }}
+    <Show when={project()} keyed fallback={<ProjectList />}>
+      {(name) => <Shell project={name} />}
     </Show>
   );
 }
@@ -119,7 +117,9 @@ function AppError(props: { message: string; reset: () => void }) {
 }
 
 function Shell(props: { project: ProjectRef }) {
-  const routeParams = useParams();
+  const location = useLocation();
+  // routeId is the raw thing position of the path, after the project's `-`.
+  const routeId = createMemo(() => parseRoute(location.pathname).id);
   // Read-only: nothing in the shell writes a query param. The two surviving lens
   // params still narrow the list, but no UI sets them — a lens comes from the URL
   // a link carried.
@@ -130,7 +130,7 @@ function Shell(props: { project: ProjectRef }) {
   // focused thing are the path; the lenses are query params. The project is fixed
   // for the Shell's life: Root starts a new one for another project.
   const project = props.project;
-  const selID = () => parseThingId(routeParams.id);
+  const selID = () => parseThingId(routeId());
   // lenses decodes the query-param half of the URL (route.ts owns the grammar).
   const lenses = createMemo<Lenses>(() => parseLenses(search));
 
@@ -151,7 +151,7 @@ function Shell(props: { project: ProjectRef }) {
   const [backup, setBackup] = createSignal<BackupStatus | undefined>();
   function pollBackup() {
     fetchServerStatus()
-      .then((status) => setBackup(status.backups.find((b) => b.project === project.project)))
+      .then((status) => setBackup(status.backups.find((b) => b.project === project)))
       .catch(() => undefined);
   }
   const [showHelp, setShowHelp] = createSignal(false);
@@ -223,16 +223,16 @@ function Shell(props: { project: ProjectRef }) {
   // An id that resolves to nothing leaves the project's list.
   createEffect(
     on(
-      () => routeParams.id,
+      () => routeId(),
       (raw) => {
         if (raw === undefined || parseThingId(raw) !== undefined) return;
         fetchThing(project, raw)
           .then((thing) => {
-            if (routeParams.id !== raw) return;
+            if (routeId() !== raw) return;
             navigate(thingPath(project, thing.id) + lensQuery(lenses()), { replace: true });
           })
           .catch(() => {
-            if (routeParams.id === raw) navigate(projectPath(project), { replace: true });
+            if (routeId() === raw) navigate(projectPath(project), { replace: true });
           });
       },
     ),

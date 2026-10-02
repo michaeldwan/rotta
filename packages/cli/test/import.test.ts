@@ -561,11 +561,20 @@ describe("things import", () => {
   }> = [
     { name: "a file named like the live store", snapshotName: "things.db", error: "live" },
     {
-      name: "a project name that isn't a path segment",
-      args: ["--scope", A, "a.b/c"],
+      name: "a project name with an empty segment",
+      args: ["--scope", A, "a.b//c"],
       error: "isn't usable as a project name",
     },
-    { name: "the reserved project name", args: ["--scope", A, "_"], error: "not _" },
+    {
+      name: "a project name with a '+'",
+      args: ["--scope", A, "a+b"],
+      error: "isn't usable as a project name",
+    },
+    {
+      name: "a reserved project segment",
+      args: ["--scope", A, "a/_"],
+      error: "isn't usable as a project name",
+    },
     { name: "an import with no scope", args: ["alpha"], error: "scope" },
   ];
   for (const refusal of refusals) {

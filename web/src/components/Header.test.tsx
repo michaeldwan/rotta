@@ -10,7 +10,7 @@ afterEach(cleanup);
 function renderHeader(over: Partial<Parameters<typeof Header>[0]> = {}) {
   return render(() => (
     <Header
-      project={{ owner: "md", project: "things" }}
+      project="things"
       counts={{ claimed: 0, reviewable: 0 }}
       store={undefined}
       backup={undefined}
@@ -27,7 +27,7 @@ describe("Header", () => {
     const [counts, setCounts] = createSignal<WorkCounts>({ claimed: 1, reviewable: 0 });
     const result = render(() => (
       <Header
-        project={{ owner: "md", project: "things" }}
+        project="things"
         counts={counts()}
         store={undefined}
         backup={undefined}
@@ -58,8 +58,8 @@ describe("Header", () => {
   });
 
   it("names the project, linking to its list, and leads back to every project", () => {
-    const result = renderHeader();
-    expect(result.getByText("md/things").getAttribute("href")).toBe("/md/things/");
+    const result = renderHeader({ project: "scratch/demo" });
+    expect(result.getByText("scratch/demo").getAttribute("href")).toBe("/scratch/demo/");
     expect(result.getByText("things").getAttribute("href")).toBe("/");
   });
 });
@@ -136,7 +136,7 @@ describe("Header backup warning", () => {
     });
     const result = render(() => (
       <Header
-        project={{ owner: "md", project: "things" }}
+        project="things"
         counts={{ claimed: 0, reviewable: 0 }}
         store={undefined}
         backup={backup()}

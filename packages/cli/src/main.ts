@@ -5,7 +5,6 @@ import { Cause, Effect, Exit, Option, Predicate } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { readFileSync } from "node:fs";
 import { importProject } from "./importer.ts";
-import { init } from "./init.ts";
 import { packageJsonUrl } from "./resources.ts";
 import { serve } from "./serve.ts";
 import { resolveDirectory } from "./StoreDirectory.ts";
@@ -17,7 +16,7 @@ const { version } = JSON.parse(readFileSync(packageJsonUrl, "utf8")) as {
 
 const dirFlag = Flag.String("dir").pipe(
   Flag.withDescription(
-    "The store directory: config.json, projects/<project>.db and backups/<project>/. Required when this CLI runs from a source checkout.",
+    "The store directory: config.json, projects/<project>.db and backups/<project>/, a '/' in the project name written as '+'. Required when this CLI runs from a source checkout.",
   ),
   Flag.optional,
 );
@@ -37,25 +36,7 @@ const serveCommand = Command.make("serve", { dir: dirFlag }, ({ dir }) =>
   withDirectory(dir, (dir) => serve({ dir, version })),
 ).pipe(
   Command.withDescription(
-    "Serve the store's projects on 127.0.0.1, port THINGS_WEB_PORT or 7720, until SIGINT or SIGTERM: MCP at /{owner}/{project}/mcp, the dashboard at /{owner}/{project}/ (built by mise run web-build) and the project list at /. Takes each project's periodic backup every 2h, checking at start and every 10 minutes.",
-  ),
-);
-
-const initCommand = Command.make(
-  "init",
-  {
-    dir: dirFlag,
-    project: Argument.String("project").pipe(
-      Argument.withDescription("The project: letters, digits, '.', '_' and '-'."),
-    ),
-  },
-  ({ dir, project }) =>
-    withDirectory(dir, (dir) =>
-      Effect.flatMap(init({ dir, project, cwd: process.cwd() }), (result) => printLines([result])),
-    ),
-).pipe(
-  Command.withDescription(
-    "Create the project's database if missing, and point the current repo's .mcp.json (Claude Code) and .pi/mcp.json (pi) at its MCP URL, http://127.0.0.1:<THINGS_WEB_PORT or 7720>/<owner>/<project>/mcp. Prints one JSON object.",
+    "Serve the store's projects on 127.0.0.1, port THINGS_WEB_PORT or 7720, until SIGINT or SIGTERM: MCP at /mcp for the project the X-Things-Project header names (a project's first write creates it), the dashboard at /<project>/ (built by mise run web-build) and the project list at /. Takes each project's periodic backup every 2h, checking at start and every 10 minutes.",
   ),
 );
 
@@ -128,7 +109,7 @@ const importCommand = Command.make(
     ),
     project: Argument.String("project").pipe(
       Argument.withDescription(
-        "The project to add to: letters, digits, '.', '_' and '-'. Created if missing.",
+        "The project to add to: one or more '/'-separated segments of letters, digits, '.', '_' and '-'. Created if missing.",
       ),
     ),
     snapshot: Argument.String("backup").pipe(
@@ -158,7 +139,7 @@ const importCommand = Command.make(
 );
 
 const things = Command.make("things").pipe(
-  Command.withSubcommands([serveCommand, initCommand, backupCommand, importCommand]),
+  Command.withSubcommands([serveCommand, backupCommand, importCommand]),
 );
 
 // A failure the CLI expects (a refused store, a held port) prints its message;

@@ -20,7 +20,7 @@ let server: TestServer;
 let client: MCPClient;
 beforeAll(async () => {
   server = await startServer();
-  client = createClient(server.url);
+  client = createClient(server.url, server.project);
   expect(await ready(client)).toEqual([]);
 });
 afterAll(async () => {

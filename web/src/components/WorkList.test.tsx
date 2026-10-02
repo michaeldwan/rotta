@@ -223,7 +223,7 @@ describe("WorkList", () => {
   });
 
   it("scrolls a deep-linked selection into view once the rows arrive", () => {
-    // A pasted /<owner>/<project>/<id> link paints before the forest fetch resolves, so
+    // A pasted /<project>/-/<id> link paints before the forest fetch resolves, so
     // there is no row to find — and props.selID never changes again, so an effect
     // tracking only the id would never look a second time and the row would sit
     // off-screen in the scroll pane.

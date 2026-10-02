@@ -30,20 +30,6 @@
   padding: var(--sp-4) 20px;
 }
 
-.owner + .owner {
-  margin-top: var(--sp-4);
-}
-
-.ownerName {
-  margin: 0 0 var(--sp-2);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 400;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--fg-faint);
-}
-
 .projects {
   display: flex;
   flex-direction: column;

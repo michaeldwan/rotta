@@ -1,5 +1,5 @@
 import { NodeHttpServer } from "@effect/platform-node";
-import { isLoopbackHost, layerApp, Store } from "@things/server";
+import { isLoopbackHost, layerApp } from "@things/server";
 import { Data, Duration, Effect, Layer, Schedule } from "effect";
 import { HttpRouter } from "effect/http";
 import { createServer } from "node:http";
@@ -85,7 +85,7 @@ export const serve = (options: { readonly dir: string; readonly version: string 
         ),
       ),
     );
-    const context = yield* Layer.build(server).pipe(
+    yield* Layer.build(server).pipe(
       Effect.catchTag("ServeError", (error) => {
         const code = (error.cause as NodeJS.ErrnoException | undefined)?.code;
         return Effect.fail(
@@ -121,13 +121,9 @@ export const serve = (options: { readonly dir: string; readonly version: string 
       Effect.catch((error) => log(`lockfile: ${error.message}`)),
     );
 
-    const store = yield* Effect.provideContext(Store, context);
     const url = `http://127.0.0.1:${port}`;
     yield* log(`listening on ${url}, serving ${dir}`);
     yield* log(`dashboard at ${url}/`);
-    const projects = yield* store.projects.pipe(Effect.orElseSucceed(() => []));
-    for (const project of projects) {
-      yield* log(`MCP for ${store.owner}/${project} at ${url}/${store.owner}/${project}/mcp`);
-    }
+    yield* log(`MCP at ${url}/mcp, for the project its X-Things-Project header names`);
     return yield* Effect.never;
   }).pipe(Effect.scoped);

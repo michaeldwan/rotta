@@ -26,7 +26,7 @@ let comment: Comment;
 let grandchild: Thing;
 beforeAll(async () => {
   server = await startServer();
-  client = createClient(server.url);
+  client = createClient(server.url, server.project);
   expect(await client.tool("list")).toEqual({ items: [] });
   note = await createThing(client, "MCP read Extension support", {
     body: "bodytoken information",

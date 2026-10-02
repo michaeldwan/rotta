@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# The headersHelper for the plugin's things MCP server (../.mcp.json). Claude
+# Code runs it on each connection and sends the JSON object it prints as
+# request headers: X-Things-Project names the project when THINGS_PROJECT is
+# set, and with no header the server offers only `prime`, which says how to
+# opt in.
+set -euo pipefail
+
+# Escapes a string for a JSON string literal: backslash, double quote, and
+# every control character.
+json_escape() {
+  local LC_ALL=C s="$1" out="" c i
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    case "$c" in
+      '"') out+='\"' ;;
+      '\') out+='\\' ;;
+      [[:cntrl:]]) out+="$(printf '\\u%04x' "'$c")" ;;
+      *) out+="$c" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+if [ -n "${THINGS_PROJECT:-}" ]; then
+  printf '{"X-Things-Project": "%s"}\n' "$(json_escape "$THINGS_PROJECT")"
+else
+  printf '{}\n'
+fi

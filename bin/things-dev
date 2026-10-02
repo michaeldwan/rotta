@@ -4,6 +4,12 @@ set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 export THINGS_ISOLATED_DIR="$root/storage/things-dev"
 
+# mise.toml sets THINGS_PROJECT=things for the TS harnesses, which send it as
+# the X-Things-Project header. The Go CLI reads THINGS_PROJECT as a scope pin
+# (project:things), which would hide the repo's git-scoped things, so drop it;
+# --project pins a scope.
+unset THINGS_PROJECT
+
 # things-dev web must not fight `things web` for a port. Only set the default
 # if the caller hasn't already exported one, so an explicit override wins.
 export THINGS_WEB_PORT="${THINGS_WEB_PORT:-7718}"

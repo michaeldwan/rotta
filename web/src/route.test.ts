@@ -3,6 +3,7 @@ import {
   apiBase,
   projectPath,
   thingPath,
+  parseRoute,
   parseThingId,
   lensQuery,
   parseLenses,
@@ -10,27 +11,62 @@ import {
   emptyLenses,
 } from "./route";
 
-const things = { owner: "md", project: "things" };
-
 describe("projectPath", () => {
-  it("roots a project's list at /<owner>/<project>/", () => {
-    expect(projectPath(things)).toBe("/md/things/");
+  it("roots a project's list at /<project>/", () => {
+    expect(projectPath("things")).toBe("/things/");
   });
 
-  it("percent-encodes each segment", () => {
-    expect(projectPath({ owner: "a b", project: "c/d" })).toBe("/a%20b/c%2Fd/");
+  it("keeps a name's slashes as path segments, percent-encoding each", () => {
+    expect(projectPath("scratch/demo")).toBe("/scratch/demo/");
+    expect(projectPath("a b/c")).toBe("/a%20b/c/");
   });
 });
 
 describe("thingPath", () => {
-  it("puts the focused thing's integer id after the project", () => {
-    expect(thingPath(things, 42)).toBe("/md/things/42");
+  it("puts the focused thing's integer id after the project's -", () => {
+    expect(thingPath("things", 42)).toBe("/things/-/42");
+    expect(thingPath("scratch/demo", 42)).toBe("/scratch/demo/-/42");
   });
 });
 
 describe("apiBase", () => {
-  it("is the project's api path", () => {
-    expect(apiBase(things)).toBe("/md/things/api");
+  it("is the project's api path, after its -", () => {
+    expect(apiBase("things")).toBe("/things/-/api");
+    expect(apiBase("scratch/demo")).toBe("/scratch/demo/-/api");
+  });
+});
+
+describe("parseRoute", () => {
+  it("reads / as no project: the project list", () => {
+    expect(parseRoute("/")).toEqual({});
+  });
+
+  it("reads a project's list, with or without its trailing slash", () => {
+    expect(parseRoute("/things/")).toEqual({ project: "things" });
+    expect(parseRoute("/things")).toEqual({ project: "things" });
+    expect(parseRoute("/scratch/demo/")).toEqual({ project: "scratch/demo" });
+  });
+
+  it("reads the thing position after the project's -", () => {
+    expect(parseRoute("/things/-/42")).toEqual({ project: "things", id: "42" });
+    expect(parseRoute("/scratch/demo/-/42")).toEqual({ project: "scratch/demo", id: "42" });
+    expect(parseRoute("/things/-/pj3633mw")).toEqual({ project: "things", id: "pj3633mw" });
+    expect(parseRoute("/things/-/")).toEqual({ project: "things" });
+  });
+
+  it("decodes each segment after splitting at -", () => {
+    expect(parseRoute("/a%20b/%2D/-/4%32")).toEqual({ project: "a b/-", id: "42" });
+  });
+
+  it("reads a path that isn't valid percent-encoding as nothing", () => {
+    expect(parseRoute("/things/%ZZ/")).toEqual({});
+  });
+
+  it("round-trips with projectPath and thingPath", () => {
+    for (const project of ["things", "scratch/demo", "md/things/web"]) {
+      expect(parseRoute(projectPath(project))).toEqual({ project });
+      expect(parseRoute(thingPath(project, 7))).toEqual({ project, id: "7" });
+    }
   });
 });
 

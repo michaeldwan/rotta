@@ -30,7 +30,7 @@ let server: TestServer;
 let client: MCPClient;
 beforeAll(async () => {
   server = await startServer();
-  client = createClient(server.url);
+  client = createClient(server.url, server.project);
 });
 afterAll(async () => {
   await server?.stop();
@@ -65,21 +65,16 @@ describe("prime and procedure prompts", () => {
       rendered(await client.tool<string>("prime", { topic }, clientInfo));
     });
 
-    test(`${clientInfo.name} instructions carry the owner and project`, async () => {
+    test(`${clientInfo.name} instructions carry the project and no owner`, async () => {
       const result = await client.request<{ instructions: string }>(
         "server/discover",
         {},
         clientInfo,
       );
-      for (const [label, value] of Object.entries({
-        owner: server.owner,
-        project: server.project,
-      })) {
-        const line = result.instructions
-          .split("\n")
-          .find((line) => line.trimStart().startsWith(`${label}:`));
-        expect(line?.split(":").slice(1).join(":").trim()).toBe(value);
-      }
+      const line = (label: string) =>
+        result.instructions.split("\n").find((line) => line.trimStart().startsWith(`${label}:`));
+      expect(line("project")?.split(":").slice(1).join(":").trim()).toBe(server.project);
+      expect(line("owner")).toBeUndefined();
     });
 
     test(`${clientInfo.name} refuses an unknown or absent topic as a tool error`, async () => {

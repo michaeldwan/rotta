@@ -65,9 +65,10 @@ describe("a project database a newer build migrated", () => {
     const before = schema();
 
     const response = await handler(
-      new Request("http://127.0.0.1/md/things/mcp", {
+      new Request("http://127.0.0.1/mcp", {
         method: "POST",
         headers: {
+          "x-things-project": "things",
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
           "mcp-protocol-version": "2026-07-28",
@@ -81,7 +82,7 @@ describe("a project database a newer build migrated", () => {
     assert.include(body.error, "migration 2");
     assert.include(body.error, "latest migration 1");
 
-    const api = await handler(new Request("http://127.0.0.1/md/things/api/forest"));
+    const api = await handler(new Request("http://127.0.0.1/things/-/api/forest"));
     assert.strictEqual(api.status, 500);
     // The plain message, the same one MCP gives, not a stringified Cause.
     assert.deepStrictEqual(await api.json(), { error: body.error, code: "internal" });
