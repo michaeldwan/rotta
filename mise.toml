@@ -263,17 +263,19 @@ mise run data:seed
 """
 
 [tasks.dogfood]
-description = "Install the TS CLI, and install the Claude Code plugin and the pi extension in place from this checkout"
+description = "Install the TS CLI, the Claude Code plugin at this checkout's commit, and the pi extension in place from this checkout"
 depends = ["binstall"]
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 repo="$PWD"
 
-# Claude Code: this checkout is the `things` marketplace. A directory marketplace
-# reads its relative-path plugins in place, so an edit to harness/claude-code
-# takes effect at the next session or /reload-plugins. Re-point a `things`
-# marketplace registered anywhere else (the Go binary's setup used
+# Claude Code: this checkout is the `things` marketplace. Claude Code runs the
+# plugin from a copy it caches per commit of this checkout
+# (~/.claude/plugins/cache/things/things/<sha>/), not from harness/claude-code,
+# so every run refreshes the marketplace and updates the user-scope install to
+# the checkout's commit; a session picks it up when it starts. Re-point a
+# `things` marketplace registered anywhere else (the Go binary's setup used
 # ~/.local/share/things/plugins); removing it uninstalls its plugin. Prints
 # "none" when no marketplace is named `things`, and "" for one with no path,
 # such as a GitHub source.
@@ -293,6 +295,9 @@ if ! claude plugin list --json | node -e '
   process.exit(all.some((p) => p.id === "things@things" && p.scope === "user") ? 0 : 1);
 '; then
   claude plugin install things@things
+else
+  claude plugin marketplace update things
+  claude plugin update things@things --scope user </dev/null
 fi
 
 # pi: install the extension from this checkout; pi loads a local path without

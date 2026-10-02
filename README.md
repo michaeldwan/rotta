@@ -246,8 +246,10 @@ the procedures. The plugins also add commands that start a procedure: plan,
 execute, triage.
 
 **Claude Code** — the repo is a plugin marketplace named `things`. Add it from
-GitHub, or from a checkout to load the plugin in place, so an edit reaches the
-next session or `/reload-plugins` with no update step:
+GitHub or from a checkout. Claude Code runs the plugin from a copy it caches
+per commit, so a checkout's new commits reach the next session after
+`claude plugin marketplace update things` and
+`claude plugin update things@things` (`mise run dogfood` runs both):
 
 ```console
 $ claude plugin marketplace add michaeldwan/things      # or /path/to/checkout

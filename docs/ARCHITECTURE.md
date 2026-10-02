@@ -887,8 +887,7 @@ at `http://127.0.0.1:7719/mcp`, which a test session reaches with
 ## Agent integrations & asset delivery
 
 Each harness gets things through its own plugin format, kept in the repo and
-installed in place from a checkout (`mise run dogfood`), so an edit reaches the
-next session with no build step:
+installed from a checkout by `mise run dogfood`:
 
 - **Claude Code** — the plugin `harness/claude-code/`, listed by the repo's
   `.claude-plugin/marketplace.json`. Its skills `plan`, `execute` and `triage`
@@ -901,9 +900,11 @@ next session with no build step:
   unset. The helper sees the shell's environment and the project's
   `.claude/settings.json` `env`; the `${...}` in the URL sees only the shell's.
   Claude Code names the server's tools `mcp__plugin_things_things__<tool>`.
-  The plugin has no hooks and runs no CLI. A directory marketplace reads a
-  relative-path plugin in place, and the manifest sets no `version`, so a
-  git-hosted install tracks commits.
+  The plugin has no hooks and runs no CLI. The manifest sets no `version`, so
+  Claude Code versions the plugin by commit and runs it from a copy cached per
+  commit (`~/.claude/plugins/cache/things/things/<sha>/`), from a checkout as
+  from GitHub. `mise run dogfood` refreshes the marketplace and updates the
+  user-scope install, so the next session runs the checkout's commit.
 - **pi** — the package `harness/pi/`, installed with `pi install <path>`, which
   pi loads without copying. When `THINGS_PROJECT` is set, it registers the
   `things` server with `pi.registerMcpServer`, at `THINGS_MCP_URL` (default
