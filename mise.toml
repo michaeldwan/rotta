@@ -16,13 +16,11 @@ THINGS_PROJECT = "things"
 # package.json/node_modules/ to the sources/outputs below, instead of adding
 # a whole new [deps.*] block.
 #
-# --frozen-lockfile, not a bare install: install may rewrite pnpm-lock.yaml,
-# and a fresh install normalized @earendil-works/pi-ai's bin path in the old
-# npm lockfiles the first time any task ran in a new worktree. The provider
-# only runs when an output is missing, so that landed staged with whatever it
-# was validating. --frozen-lockfile installs from the lockfile and never
-# writes it, and fails rather than reconciling when a package.json and the
-# lockfile disagree.
+# A plain install, so editing a package.json and running any task updates
+# pnpm-lock.yaml to match. Against a lockfile that already matches, pnpm
+# leaves it untouched. In CI (CI=true, which GitHub Actions sets) pnpm
+# defaults to --frozen-lockfile and fails if a package.json and the lockfile
+# disagree, so an unsynced lockfile can't pass checks.
 [deps.js]
 sources = [
   "pnpm-workspace.yaml",
@@ -48,7 +46,7 @@ outputs = [
   "packages/server/node_modules/",
   "packages/cli/node_modules/",
 ]
-run = "pnpm install --frozen-lockfile"
+run = "pnpm install"
 auto = true
 
 [tasks.web-build]

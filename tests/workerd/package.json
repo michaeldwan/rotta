@@ -9,9 +9,9 @@
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.22.0",
     "@cloudflare/workers-types": "^5.20260930.2",
-    "@effect/sql-sqlite-do": "4.0.0-rc.118",
+    "@effect/sql-sqlite-do": "catalog:",
     "@things/core": "workspace:*",
-    "effect": "4.0.0-rc.118",
+    "effect": "catalog:",
     "typescript": "^7.0.2",
     "vitest": "^4.1.11"
   }

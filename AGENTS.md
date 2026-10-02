@@ -20,8 +20,9 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
 - `mise run ci` runs lint, test, fmt-check and the RPC worker check, as CI does.
 - `mise run check` runs lint, test and the RPC worker check.
 
-Put multi-step scripts in `scripts/`. Pin `effect` and every `@effect/*` package
-to the same exact version. Package tests use `@effect/vitest` on vitest 5;
+Put multi-step scripts in `scripts/`. `effect` and every `@effect/*` package
+share one exact version, set in the `pnpm-workspace.yaml` catalog; packages
+depend on them as `catalog:`. Package tests use `@effect/vitest` on vitest 5;
 `tests/workerd` uses vitest 4 for `@cloudflare/vitest-pool-workers` compatibility.
 
 ## Stores and safety

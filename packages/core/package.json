@@ -13,11 +13,11 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "effect": "4.0.0-rc.118"
+    "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/sql-sqlite-node": "4.0.0-rc.118",
-    "@effect/vitest": "4.0.0-rc.118",
+    "@effect/sql-sqlite-node": "catalog:",
+    "@effect/vitest": "catalog:",
     "@types/node": "^26.6.3",
     "typescript": "^7.0.2",
     "vitest": "^5.0.3"

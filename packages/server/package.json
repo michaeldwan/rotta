@@ -11,11 +11,11 @@
   },
   "dependencies": {
     "@things/core": "workspace:*",
-    "effect": "4.0.0-rc.118",
+    "effect": "catalog:",
     "mustache": "4.2.0"
   },
   "devDependencies": {
-    "@effect/vitest": "4.0.0-rc.118",
+    "@effect/vitest": "catalog:",
     "@types/mustache": "4.2.6",
     "@types/node": "^26.6.3",
     "typescript": "^7.0.2",

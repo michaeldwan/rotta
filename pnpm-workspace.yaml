@@ -7,6 +7,14 @@ packages:
   - packages/core
   - packages/server
   - packages/cli
+# Effect packages must all be on the same exact version; packages depend on
+# them as "catalog:" so the version is set only here.
+catalog:
+  effect: 4.0.0
+  '@effect/platform-node': 4.0.0
+  '@effect/sql-sqlite-do': 4.0.0
+  '@effect/sql-sqlite-node': 4.0.0
+  '@effect/vitest': 4.0.0
 allowBuilds:
   '@google/genai': true
   esbuild: true
