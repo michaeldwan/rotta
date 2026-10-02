@@ -356,25 +356,20 @@ serve; a runtime failure is retried and appears in `/_/status` and the dashboard
 Recovery and legacy-file handling are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#backups-and-recovery).
 
-## Legacy import -- old Go backups only
+## Migrating from the Go version
 
-`import` remains for existing snapshots of the retired single-database system.
-It doesn't synchronize stores and isn't a TS project export/import command.
-Never give it a live `things.db`; it refuses that name.
-Choose the old typed scopes from your legacy records or config, then import a
-backup into an isolated destination:
+If your things live in the old Go store (`~/.config/things/things.db`), clone
+or pull this repo, check out `main`, start an agent in it, and give it this
+prompt:
 
-```sh
-node packages/cli/src/main.ts import legacy-demo \
-  --scope git:example.com/alpha --dir "$scratch/imported" "$legacy_backup"
+```text
+Follow scripts/migrate/SKILL.md to migrate this machine's Go things store.
 ```
 
-Here `$legacy_backup` is an existing legacy snapshot, not a current project
-backup. Repeat `--scope` for multiple scopes. The import takes live scoped
-things and unscoped descendants, assigns integer IDs, preserves old aliases,
-and reports dropped edges and IDs left unchanged in prose. Repeating it adds
-only previously unseen things; it doesn't update imported rows. Inspect the
-result in the scratch destination before any authorized production import.
+The agent installs the TS server, proposes how to split your scopes into
+projects and waits for your answer, does a dry run, imports, and verifies every
+imported thing against a snapshot of the Go store. The Go store isn't modified,
+so rolling back means restoring the old `~/bin/things` binary.
 
 ## Execution config
 
