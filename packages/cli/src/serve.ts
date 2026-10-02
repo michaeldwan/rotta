@@ -113,8 +113,11 @@ export const serve = (options: { readonly dir: string; readonly version: string 
       Effect.forkScoped,
     );
 
-    yield* writeLock(lock, { pid: process.pid, port }).pipe(
-      Effect.andThen(Effect.addFinalizer(() => removeLockIfOwned(lock))),
+    // Writing the lock can't be interrupted, so a SIGTERM while it's written
+    // still finds its removal registered.
+    yield* Effect.acquireRelease(writeLock(lock, { pid: process.pid, port }), () =>
+      removeLockIfOwned(lock),
+    ).pipe(
       // The server still serves without its lock; it only loses the check
       // that keeps a second one off this directory.
       Effect.catch((error) => log(`lockfile: ${error.message}`)),
