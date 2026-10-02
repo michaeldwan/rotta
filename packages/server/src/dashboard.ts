@@ -23,7 +23,7 @@
 // project with no database has no paths: the dashboard creates none. The
 // shapes are the core's (`@things/core/dashboard`). A failure answers
 // `{error, code, detail?}`, with the HTTP status the code implies.
-import { Caller, type IdCounter, parseThingRef } from "@things/core";
+import { Caller, type IdCounter } from "@things/core";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as Dashboard from "@things/core/dashboard";
 import { Cause, Context, Duration, Effect, Layer, Option, RcMap, Schema } from "effect";
@@ -231,7 +231,7 @@ export const addDashboard = (options: {
      */
     const thingPage = (project: string, id: string, search: string) =>
       Effect.gen(function* () {
-        const ref = parseThingRef(id);
+        const ref = Dashboard.parseThingRef(id);
         if (Option.isNone(ref) || ref.value._tag !== "Alias") return yield* shell;
         const { database } = yield* RcMap.get(connections, project);
         const found = yield* Dashboard.thingDetail(id).pipe(

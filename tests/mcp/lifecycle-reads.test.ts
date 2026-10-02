@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { createClient, type MCPClient } from "./client.js";
+import { createClient, thingFields, type MCPClient } from "./client.js";
 import { startServer, type TestServer } from "./launcher.js";
 import {
+  closeThing,
   createThing,
   goal,
   parent,
@@ -45,24 +46,19 @@ beforeAll(async () => {
     tags: ["api", "needs-review"],
     properties: { area: "alpha", rank: 2, enabled: true },
   });
-  await client.tool("update", {
-    id: ready.id,
-    goals: [{ id: ready.goals![0].id, stamp: { verdict: "approved" } }],
-  });
+  await client.tool("approve_goals", { id: ready.id });
   blocked = await createThing(client, "MCP read Unapproved plan", { goals: [goal] });
-  task = await createThing(client, "MCP read Child step", { subtype: "chore" });
-  await parent(client, task.id, blocked.id);
-  await client.tool("update", { id: task.id, type: "task" });
-  done = await createThing(client, "MCP read Finished note", {
-    status: "done",
-    message: "imported",
+  task = await createThing(client, "MCP read Child step", {
+    subtype: "chore",
+    type: "task",
+    parent: blocked.id,
   });
-  canceled = await createThing(client, "MCP read Canceled note", {
-    status: "canceled",
-    message: "dismissed",
-  });
+  done = await createThing(client, "MCP read Finished note");
+  done = await closeThing(client, done.id, "done", "imported");
+  canceled = await createThing(client, "MCP read Canceled note");
+  canceled = await closeThing(client, canceled.id, "canceled", "dismissed");
   await client.tool("link", { source: note.id, target: other.id, type: "relates_to" });
-  comment = await client.tool<Comment>("comment", {
+  comment = await client.tool<Comment>("add_comment", {
     id: note.id,
     title: "commenttitletoken",
     body: "commentbodytoken discussion",
@@ -99,7 +95,7 @@ describe("MCP show and list", () => {
   });
 
   test("show comments projection retains body and provenance without leaking comments into edges", async () => {
-    const shown = await client.tool<Items<Thing>>("show", { ids: [note.id], fields: "comments" });
+    const shown = await client.tool<Items<Thing>>("show", { ids: [note.id], fields: ["comments"] });
     expect(Object.keys(shown.items[0])).toEqual(["comments"]);
     expect(shown.items[0].comments).toEqual([
       expect.objectContaining({
@@ -109,29 +105,59 @@ describe("MCP show and list", () => {
         created_at: comment.created_at,
       }),
     ]);
-    const edges = await client.tool<Items<Thing>>("show", { ids: [note.id], fields: "edges" });
+    const edges = await client.tool<Items<Thing>>("show", { ids: [note.id], fields: ["edges"] });
     expect(edges.items[0].edges?.outgoing?.relates_to).toEqual([
       expect.objectContaining({ id: other.id }),
     ]);
-    await refuse(client, "show", { ids: [note.id], fields: "id,comments.body" });
+    await refuse(client, "show", { ids: [note.id], fields: ["id", "comments.body"] });
   });
 
-  test("show and list honor explicit, dotted and slim projections", async () => {
-    expect(await client.tool("show", { ids: [note.id], fields: "id,title" })).toEqual({
+  test("show over a real and a missing id returns the one that worked and an error naming the other", async () => {
+    const missing = 999_999;
+    const result = await client.tool<{
+      items: Thing[];
+      errors: Array<{ id: ID; code: string; message: string }>;
+    }>("show", { ids: [note.id, missing] });
+    expect(result.items.map((row) => row.id)).toEqual([note.id]);
+    expect(result.errors).toEqual([
+      expect.objectContaining({ id: missing, code: "not_found", message: expect.any(String) }),
+    ]);
+  });
+
+  test("a field show doesn't return is refused with the names it does", async () => {
+    const refusal = await refuse(client, "show", { ids: [note.id], fields: ["id", "parents"] });
+    expect(refusal.problems).toEqual([
+      expect.objectContaining({
+        path: "fields[1]",
+        allowed: expect.arrayContaining(["id", "title", "edges", "parent_ids", "ancestor_ids"]),
+      }),
+    ]);
+  });
+
+  test("an unknown key names the closest known one", async () => {
+    const refusal = await refuse(client, "show", { id: [note.id] });
+    expect(refusal.problems).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: "id", closest: "ids" })]),
+    );
+  });
+
+  test("a thing id is an integer: a numeric string, #N or an old id prefix is refused at its path", async () => {
+    for (const id of [String(note.id), `#${note.id}`, "pj3633mw"]) {
+      const refusal = await refuse(client, "show", { ids: [note.id, id] });
+      expect(refusal.problems).toEqual([expect.objectContaining({ path: "ids[1]" })]);
+    }
+  });
+
+  test("show and list return the fields named", async () => {
+    expect(await client.tool("show", { ids: [note.id], fields: ["id", "title"] })).toEqual({
       items: [{ id: note.id, title: note.title }],
     });
-    expect(await client.tool("show", { ids: [note.id], fields: "slim" })).toEqual({
-      items: [{ id: note.id, title: note.title, status: "open" }],
-    });
-    expect(await client.tool("show", { ids: [note.id], fields: "id,properties.rank" })).toEqual({
-      items: [{ id: note.id, properties: { rank: 1 } }],
-    });
-    const minimal = await client.tool<Items<Thing>>("list", { fields: "slim" });
+    const minimal = await client.tool<Items<Thing>>("list", { fields: ["id", "status", "title"] });
     for (const row of minimal.items)
       expect(Object.keys(row).sort()).toEqual(["id", "status", "title"]);
     const full = await client.tool<Items<Thing>>("list", {
-      filter: { properties: { area: "beta" } },
-      fields: "all",
+      filter: { properties: { area: ["beta"] } },
+      fields: thingFields,
     });
     expect(full.items).toEqual([
       expect.objectContaining({
@@ -142,7 +168,7 @@ describe("MCP show and list", () => {
       }),
     ]);
     for (const row of full.items) expect(row).not.toHaveProperty("comments");
-    for (const fields of ["bogus", "compact"]) {
+    for (const fields of ["all", "slim", "id,title", ["bogus"], [], ["id", "properties.rank"]]) {
       await refuse(client, "show", { ids: [note.id], fields });
       await refuse(client, "list", { fields });
     }
@@ -151,8 +177,8 @@ describe("MCP show and list", () => {
   test("list defaults to open; status values and arrays select authored disposition", async () => {
     const open = [note.id, other.id, ready.id, blocked.id, task.id, grandchild.id];
     sameIDs(await listed(), open);
-    sameIDs(await listed({ status: "open" }), open);
-    sameIDs(await listed({ status: "done" }), [done.id]);
+    sameIDs(await listed({ status: ["open"] }), open);
+    sameIDs(await listed({ status: ["done"] }), [done.id]);
     sameIDs(await listed({ status: ["done", "canceled"] }), [done.id, canceled.id]);
     sameIDs(await listed({ status: ["open", "done", "canceled"] }), [
       ...open,
@@ -166,16 +192,16 @@ describe("MCP show and list", () => {
     }
   });
 
-  test("type and subtype accept a value or any-of array and compose", async () => {
-    sameIDs(await listed({ type: "task" }), [task.id]);
+  test("type and subtype take an any-of array and compose", async () => {
+    sameIDs(await listed({ type: ["task"] }), [task.id]);
     sameIDs(await listed({ type: ["plan", "task"] }), [ready.id, blocked.id, task.id]);
-    sameIDs(await listed({ subtype: "question" }), [note.id]);
+    sameIDs(await listed({ subtype: ["question"] }), [note.id]);
     sameIDs(await listed({ subtype: ["question", "bug"] }), [note.id, other.id]);
-    sameIDs(await listed({ type: "plan", subtype: "milestone" }), [ready.id]);
+    sameIDs(await listed({ type: ["plan"], subtype: ["milestone"] }), [ready.id]);
   });
 
   test("frontier filters derived state without widening the default status filter", async () => {
-    sameIDs(await listed({ frontier: "ready" }), [ready.id]);
+    sameIDs(await listed({ frontier: ["ready"] }), [ready.id]);
     sameIDs(await listed({ frontier: ["blocked"] }), [blocked.id, task.id]);
     sameIDs(await listed({ frontier: ["open", "ready"] }), [
       note.id,
@@ -183,13 +209,13 @@ describe("MCP show and list", () => {
       ready.id,
       grandchild.id,
     ]);
-    sameIDs(await listed({ frontier: "done" }), []);
-    sameIDs(await listed({ status: "done", frontier: "done" }), [done.id]);
+    sameIDs(await listed({ frontier: ["done"] }), []);
+    sameIDs(await listed({ status: ["done"], frontier: ["done"] }), [done.id]);
   });
 
   test("unparented:true excludes child_of children; false does not constrain", async () => {
     sameIDs(await listed({ unparented: true }), [note.id, other.id, ready.id, blocked.id]);
-    sameIDs(await listed({ unparented: true, type: "note" }), [note.id, other.id]);
+    sameIDs(await listed({ unparented: true, type: ["note"] }), [note.id, other.id]);
     sameIDs(await listed({ unparented: false }), [
       note.id,
       other.id,
@@ -213,42 +239,53 @@ describe("MCP show and list", () => {
     ]);
   });
 
-  test("search matches case-insensitive substrings in titles, bodies, goals and comments, with OR across terms", async () => {
+  test("search matches case-insensitive substrings in titles, bodies, goals and comments, every term required", async () => {
     for (const term of ["eXtEnSiOn", "bodytoken", "commentbodytoken", "commenttitletoken"]) {
       sameIDs(await listed({ search: term }), [note.id]);
     }
     for (const term of ["outcometoken", "verificationtoken"])
       sameIDs(await listed({ search: term }), [ready.id]);
-    sameIDs(await listed({ search: "extension beta" }), [note.id, other.id]);
+    sameIDs(await listed({ search: "extension beta" }), []);
+    sameIDs(await listed({ search: "extension commentbodytoken" }), [note.id]);
+    sameIDs(await listed({ search: "outcometoken VERIFICATIONTOKEN" }), [ready.id]);
     sameIDs(await listed({ search: "not-present-anywhere" }), []);
-    sameIDs(await listed({ search: "extension beta", properties: { area: "beta" } }), [other.id]);
+    sameIDs(await listed({ search: "beta", properties: { area: ["beta"] } }), [other.id]);
   });
 
   test("tags require all normalized labels", async () => {
     sameIDs(await listed({ tags: ["API"] }), [note.id, other.id, ready.id]);
     sameIDs(await listed({ tags: ["api", "Needs Review"] }), [note.id, ready.id]);
     sameIDs(await listed({ tags: ["absent"] }), []);
-    sameIDs(await listed({ tags: ["api"], subtype: "bug" }), [other.id]);
+    sameIDs(await listed({ tags: ["api"], subtype: ["bug"] }), [other.id]);
   });
 
-  test("properties use scalar or any-of values, preserve JSON types, and AND different keys", async () => {
-    sameIDs(await listed({ properties: { area: "beta" } }), [other.id]);
+  test("properties take any-of values, preserve JSON types, and AND different keys", async () => {
+    sameIDs(await listed({ properties: { area: ["beta"] } }), [other.id]);
     sameIDs(await listed({ properties: { area: ["alpha", "beta"] } }), [
       note.id,
       other.id,
       ready.id,
     ]);
-    sameIDs(await listed({ properties: { rank: 1 } }), [note.id]);
-    sameIDs(await listed({ properties: { rank: "1" } }), [other.id]);
-    sameIDs(await listed({ properties: { enabled: true, area: "alpha" } }), [note.id, ready.id]);
-    sameIDs(await listed({ properties: { area: "absent" } }), []);
+    sameIDs(await listed({ properties: { rank: [1] } }), [note.id]);
+    sameIDs(await listed({ properties: { rank: ["1"] } }), [other.id]);
+    sameIDs(await listed({ properties: { enabled: [true], area: ["alpha"] } }), [
+      note.id,
+      ready.id,
+    ]);
+    sameIDs(await listed({ properties: { area: ["absent"] } }), []);
   });
 
   test.each([
-    { status: "bogus" },
-    { status: 123 },
-    { type: "epic" },
-    { frontier: "bogus" },
+    { status: "open" },
+    { status: ["bogus"] },
+    { status: [123] },
+    { status: [] },
+    { type: ["epic"] },
+    { type: "plan" },
+    { subtype: "bug" },
+    { frontier: ["bogus"] },
+    { frontier: "ready" },
+    { properties: { area: "beta" } },
     { tags: [] },
     { tags: "not-an-array" },
     { properties: { area: [] } },
@@ -273,17 +310,16 @@ describe("MCP tree", () => {
     expect(one.items).toEqual([result.items[0]]);
   });
 
-  test("depth zero is unlimited; depth and per-node projections compose", async () => {
+  test("an omitted depth is unlimited; depth and per-node projections compose", async () => {
     const unlimited = await client.tool<Items<Tree>>("tree", {
       ids: [blocked.id],
-      depth: 0,
-      fields: "id,title",
+      fields: ["id", "title"],
     });
     expect(unlimited.items[0].children[0].children[0].id).toBe(grandchild.id);
     const capped = await client.tool<Items<Tree>>("tree", {
       ids: [blocked.id],
       depth: 1,
-      fields: "id,title",
+      fields: ["id", "title"],
     });
     expect(capped.items[0]).toEqual({
       id: blocked.id,
@@ -293,37 +329,31 @@ describe("MCP tree", () => {
     const two = await client.tool<Items<Tree>>("tree", {
       ids: [blocked.id],
       depth: 2,
-      fields: "all",
+      fields: thingFields,
     });
     expect(two.items[0].children[0].children[0]).toMatchObject({
       id: grandchild.id,
       body: grandchild.body,
       children: [],
     });
-    await refuse(client, "tree", { ids: [blocked.id], fields: "id,children" });
+    await refuse(client, "tree", { ids: [blocked.id], fields: ["id", "children"] });
     await refuse(client, "tree", { ids: [blocked.id], depth: -1 });
+    await refuse(client, "tree", { ids: [blocked.id], depth: 0 });
     await refuse(client, "tree", { ids: [] });
   });
 
-  test("show and tree report a deleted root between successful ids without losing the surrounding results", async () => {
+  test("show and tree return the ids that worked and list a deleted root in errors", async () => {
     const deleted = await createThing(client, "MCP read deleted lookup");
     await client.tool("delete", { id: deleted.id });
     for (const tool of ["show", "tree"]) {
-      const failure = await client.callTool(tool, {
-        ids: [note.id, deleted.id, other.id],
-        fields: "id,title",
-      });
-      expect(failure.isError).toBe(true);
-      expect(failure.errors).toEqual([
-        expect.objectContaining({ code: "not_found", input: deleted.id }),
+      const result = await client.tool<{
+        items: Array<{ id: ID }>;
+        errors: Array<{ id: ID; code: string }>;
+      }>(tool, { ids: [note.id, deleted.id, other.id], fields: ["id", "title"] });
+      expect(result.items.map((item) => item.id)).toEqual([note.id, other.id]);
+      expect(result.errors).toEqual([
+        expect.objectContaining({ id: deleted.id, code: "not_found" }),
       ]);
-      const lines = failure.text
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line) as { id?: ID });
-      expect(lines).toHaveLength(3);
-      expect(lines[0].id).toBe(note.id);
-      expect(lines[2].id).toBe(other.id);
     }
   });
 

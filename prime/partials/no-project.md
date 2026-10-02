@@ -1,9 +1,8 @@
-things — structured work for agents and humans.
+things tracks a project's notes, tasks, and plans. This session names no project, so the server offers only `prime`.
 
-This session names no things project, so the server offers only `prime`. The project is
-`THINGS_PROJECT` in the environment the harness starts in, which the harness sends to the
-server as the `X-Things-Project` header. A name is one or more `/`-separated segments of
-letters, digits, `.`, `_` and `-`. A project is created by its first write.
+The project is `THINGS_PROJECT` in the environment the harness starts in, which the harness
+sends to the server as the `X-Things-Project` header. A name is one or more `/`-separated
+segments of letters, digits, `.`, `_` and `-`. A project is created by its first write.
 
 When the human asks for things work here, offer to set the repo up. The name decides where
 the repo's work is filed, so change nothing until they agree to one:

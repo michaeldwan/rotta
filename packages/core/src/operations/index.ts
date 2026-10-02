@@ -2,23 +2,17 @@ import { Effect, Schema } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { isSqlError, type SqlError } from "effect/sql/SqlError";
 import type { Caller } from "../Caller.ts";
-import { ValidationError, type OperationError } from "../errors.ts";
+import {
+  inputRefusal,
+  type OperationError,
+  type Refused,
+  type ValidationError,
+} from "../errors.ts";
 import type { IdCounter } from "../IdCounter.ts";
 import * as Inputs from "../tools/inputs.ts";
 import * as Outputs from "../tools/outputs.ts";
 import { list, show, tree } from "./reads.ts";
-import {
-  apply,
-  claim,
-  comment,
-  create,
-  link,
-  ready,
-  release,
-  remove,
-  unlink,
-  update,
-} from "./writes.ts";
+import { apply, claim, opFailure, ready, release, writeTools } from "./writes.ts";
 
 // The caller-facing API: one Effect program per agent tool, its input and
 // output schemas, and a helper that decodes raw tool arguments and runs the
@@ -43,8 +37,9 @@ const operation =
 
 /**
  * One program per tool, keyed by tool name. Each fails with a ThingsError, or
- * a PartialFailure: for show, tree, claim and release when some ids were
- * refused, and for apply when an op was. `prime` is the host's: it renders
+ * a Refused: for show, tree, claim and release when every id was refused, and
+ * for apply when an op was. Show, tree, claim and release succeed when some ids
+ * worked, listing the rest in `errors`. `prime` is the host's: it renders
  * procedure text.
  */
 export const operations = {
@@ -52,12 +47,23 @@ export const operations = {
   list: operation(list),
   tree: operation(tree),
   ready: operation(ready),
-  new: operation(create),
-  comment: operation(comment),
-  update: operation(update),
-  link: operation(link),
-  unlink: operation(unlink),
-  delete: operation(remove),
+  create: operation(writeTools.create),
+  update: operation(writeTools.update),
+  close: operation(writeTools.close),
+  reopen: operation(writeTools.reopen),
+  move: operation(writeTools.move),
+  delete: operation(writeTools.delete),
+  link: operation(writeTools.link),
+  unlink: operation(writeTools.unlink),
+  add_goal: operation(writeTools.add_goal),
+  edit_goal: operation(writeTools.edit_goal),
+  remove_goal: operation(writeTools.remove_goal),
+  approve_goals: operation(writeTools.approve_goals),
+  reject_goal: operation(writeTools.reject_goal),
+  mark_goal_achieved: operation(writeTools.mark_goal_achieved),
+  mark_goal_unmet: operation(writeTools.mark_goal_unmet),
+  add_comment: operation(writeTools.add_comment),
+  delete_comment: operation(writeTools.delete_comment),
   apply: operation(apply),
   claim: operation(claim),
   release: operation(release),
@@ -81,31 +87,27 @@ export interface ToolDefinition<I = unknown, O = unknown> {
   readonly input: Schema.Codec<I>;
   /** Absent for prime, whose result is text. */
   readonly output?: Schema.Codec<O>;
-  /**
-   * For a call over several ids that fails with a PartialFailure: the result
-   * its lines carry for each id that succeeded, beside the refusals.
-   */
-  readonly partialResult?: Schema.Codec<unknown>;
 }
 
 const define = <I, O>(tool: ToolDefinition<I, O>) => tool;
 
-/** The 14 agent tools: names, titles, descriptions, annotations and schemas. */
+/** The agent tools: names, titles, descriptions, annotations and schemas. */
 export const tools = {
   show: define({
     name: "show",
     title: "Show things",
-    description: "Show things by id.",
+    description:
+      "Read things by id: each one's body, goals, comments, edges and frontier, with the plans and tasks above it sent once per call.",
     readOnly: true,
     destructive: false,
     input: Inputs.ShowInput,
     output: Outputs.ShowOutput,
-    partialResult: Outputs.ShowThingOutput,
   }),
   list: define({
     name: "list",
     title: "List things",
-    description: "List things.",
+    description:
+      "Search the project's things by status, type, frontier, tags, properties or the words in them. Without a status filter it lists open things.",
     readOnly: true,
     destructive: false,
     input: Inputs.ListInput,
@@ -114,57 +116,91 @@ export const tools = {
   tree: define({
     name: "tree",
     title: "Show a subtree",
-    description: "Show the child_of hierarchy rooted at a thing.",
+    description:
+      "Show the plans, tasks and notes filed under a thing: its child_of subtree, to a depth.",
     readOnly: true,
     destructive: false,
     input: Inputs.TreeInput,
     output: Outputs.TreeOutput,
-    partialResult: Outputs.TreeNodeOutput,
   }),
   ready: define({
     name: "ready",
     title: "List ready work",
-    description: "List actionable work, optionally including claimed rows.",
+    description:
+      "List the work that can start now and nobody has claimed, across the project or under given plans and tasks.",
     readOnly: true,
     destructive: false,
     input: Inputs.ReadyInput,
     output: Outputs.ReadyOutput,
   }),
-  new: define({
-    name: "new",
+  create: define({
+    name: "create",
     title: "Create a thing",
-    description: "Create a new work thing.",
+    description:
+      "Create a note, task or plan, filed under a parent plan or task in the same write. A plan's goals can be declared with it.",
     readOnly: false,
     destructive: false,
-    input: Inputs.NewInput,
-    output: Outputs.NewOutput,
-  }),
-  comment: define({
-    name: "comment",
-    title: "Comment on a thing",
-    description: "Capture a comment homed on a thing.",
-    readOnly: false,
-    destructive: false,
-    input: Inputs.CommentInput,
-    output: Outputs.CommentOutput,
+    input: Inputs.CreateInput,
+    output: Outputs.ThingResultOutput,
   }),
   update: define({
     name: "update",
-    title: "Update a thing",
-    description: "Update a thing.",
+    title: "Edit a thing",
+    description:
+      "Edit a thing's title, body, type, subtype, tags or properties. Closing, moving, goals and comments have their own tools.",
     readOnly: false,
     destructive: false,
     input: Inputs.UpdateInput,
-    output: Outputs.UpdateOutput,
+    output: Outputs.ThingResultOutput,
+  }),
+  close: define({
+    name: "close",
+    title: "Close a thing",
+    description:
+      "Close a task, plan or note as done or canceled, with a message saying why. Canceling also cancels the open work under it.",
+    readOnly: false,
+    destructive: false,
+    input: Inputs.CloseInput,
+    output: Outputs.ThingEffectsOutput,
+  }),
+  reopen: define({
+    name: "reopen",
+    title: "Reopen a thing",
+    description: "Reopen a done or canceled thing, optionally saying why.",
+    readOnly: false,
+    destructive: false,
+    input: Inputs.ReopenInput,
+    output: Outputs.ThingResultOutput,
+  }),
+  move: define({
+    name: "move",
+    title: "Move a thing",
+    description:
+      "Move a thing under another plan or task, replacing its child_of parents, or detach it from every parent.",
+    readOnly: false,
+    destructive: false,
+    input: Inputs.MoveInput,
+    output: Outputs.ThingEffectsOutput,
+  }),
+  delete: define({
+    name: "delete",
+    title: "Delete a thing",
+    description:
+      "Delete a thing with its goals, comments and edges, and the part of its child_of subtree no other parent holds. It can't be undone.",
+    readOnly: false,
+    destructive: true,
+    input: Inputs.DeleteInput,
+    output: Outputs.ThingEffectsOutput,
   }),
   link: define({
     name: "link",
     title: "Link two things",
-    description: "Create a typed edge between two things.",
+    description:
+      "Link two things with a typed edge: child_of to file one under the other, blocks to order work, or duplicate_of, supersedes or relates_to.",
     readOnly: false,
     destructive: false,
     input: Inputs.LinkInput,
-    output: Outputs.LinkOutput,
+    output: Outputs.EdgeOutput,
   }),
   unlink: define({
     name: "unlink",
@@ -173,21 +209,98 @@ export const tools = {
     readOnly: false,
     destructive: false,
     input: Inputs.UnlinkInput,
-    output: Outputs.UnlinkOutput,
+    output: Outputs.EdgeOutput,
   }),
-  delete: define({
-    name: "delete",
-    title: "Delete a thing",
-    description: "Delete a thing and the rows it owns, and the child_of subtree only it holds.",
+  add_goal: define({
+    name: "add_goal",
+    title: "Add a goal",
+    description: "Add a goal to a plan: an outcome and how to verify it.",
+    readOnly: false,
+    destructive: false,
+    input: Inputs.AddGoalInput,
+    output: Outputs.GoalsResultOutput,
+  }),
+  edit_goal: define({
+    name: "edit_goal",
+    title: "Edit a goal",
+    description:
+      "Edit a plan's goal: its outcome, verification or position. Changing its text returns it to declared, so it needs approving again.",
+    readOnly: false,
+    destructive: false,
+    input: Inputs.EditGoalInput,
+    output: Outputs.GoalsResultOutput,
+  }),
+  remove_goal: define({
+    name: "remove_goal",
+    title: "Remove a goal",
+    description: "Remove a goal from a plan.",
     readOnly: false,
     destructive: true,
-    input: Inputs.DeleteInput,
-    output: Outputs.DeleteOutput,
+    input: Inputs.RemoveGoalInput,
+    output: Outputs.GoalsResultOutput,
+  }),
+  approve_goals: define({
+    name: "approve_goals",
+    title: "Approve goals",
+    description:
+      "Approve a plan's goals so work under the plan can start: the ones named, or every goal awaiting approval. With none named, it skips goals already approved or achieved, and goals rejected and not edited since, and says which it skipped.",
+    readOnly: false,
+    destructive: false,
+    input: Inputs.ApproveGoalsInput,
+    output: Outputs.ApproveGoalsOutput,
+  }),
+  reject_goal: define({
+    name: "reject_goal",
+    title: "Reject a goal",
+    description: "Reject a plan's goal with the reason, so it is revised before work starts.",
+    readOnly: false,
+    destructive: false,
+    input: Inputs.RejectGoalInput,
+    output: Outputs.GoalsResultOutput,
+  }),
+  mark_goal_achieved: define({
+    name: "mark_goal_achieved",
+    title: "Mark a goal achieved",
+    description:
+      "Mark a plan's goal achieved after running its verification, with the evidence it produced.",
+    readOnly: false,
+    destructive: false,
+    input: Inputs.MarkGoalAchievedInput,
+    output: Outputs.GoalsResultOutput,
+  }),
+  mark_goal_unmet: define({
+    name: "mark_goal_unmet",
+    title: "Mark a goal unmet",
+    description:
+      "Mark a plan's goal unmet when its verification fails or can't run, with the evidence. A done plan reopens.",
+    readOnly: false,
+    destructive: false,
+    input: Inputs.MarkGoalUnmetInput,
+    output: Outputs.GoalsResultOutput,
+  }),
+  add_comment: define({
+    name: "add_comment",
+    title: "Comment on a thing",
+    description: "Add a comment to a thing, recording progress, a finding or a decision.",
+    readOnly: false,
+    destructive: false,
+    input: Inputs.AddCommentInput,
+    output: Outputs.CommentOutput,
+  }),
+  delete_comment: define({
+    name: "delete_comment",
+    title: "Delete a comment",
+    description: "Delete a comment from a thing, by the comment's id.",
+    readOnly: false,
+    destructive: true,
+    input: Inputs.DeleteCommentInput,
+    output: Outputs.CommentOutput,
   }),
   apply: define({
     name: "apply",
-    title: "Apply a batch of ops",
-    description: "Run a batch of op-tagged operations in one transaction, with $ref handles.",
+    title: "Apply a batch of writes",
+    description:
+      "Run several writes in one transaction, all or nothing, such as a plan with its tasks and their edges. A create op's ref names the new thing for later ops.",
     readOnly: false,
     destructive: true,
     input: Inputs.ApplyInput,
@@ -196,28 +309,27 @@ export const tools = {
   claim: define({
     name: "claim",
     title: "Claim things",
-    description: "Claim a thing as being worked right now (sets the claimed signal, out of ready).",
+    description:
+      "Claim things you are working on, so ready stops offering them. Returns a token to re-claim and release them with.",
     readOnly: false,
     destructive: false,
     input: Inputs.ClaimInput,
     output: Outputs.ClaimsOutput,
-    partialResult: Outputs.ClaimOutput,
   }),
   release: define({
     name: "release",
     title: "Release claims",
-    description: "Release a claimed thing (clears the claimed signal).",
+    description: "Release claimed things, so ready offers them again.",
     readOnly: false,
     destructive: false,
     input: Inputs.ReleaseInput,
     output: Outputs.ReleasesOutput,
-    partialResult: Outputs.ReleaseOutput,
   }),
   prime: define({
     name: "prime",
     title: "Load a procedure",
     description:
-      "Return a procedure topic, rendered for this server and your harness: planning, implementing, executing, goal-verification, delivery-review, triage, operating, reference.",
+      "Load a procedure for planning, implementing, executing, goal verification, delivery review, triage or operating the store, or the reference for the model's rules, rendered for your harness.",
     readOnly: true,
     destructive: false,
     input: Inputs.PrimeInput,
@@ -231,19 +343,57 @@ export type InputOf<K extends ToolName> = (typeof tools)[K]["input"]["Type"];
 /** An operation's result. */
 export type OutputOf<K extends OperationName> = Effect.Success<ReturnType<(typeof operations)[K]>>;
 
+const decodeOptions = { onExcessProperty: "error", errors: "all" } as const;
+
+/** Decodes input against a schema strictly, refusing it with each problem it has. */
+const decodeStrict = <A>(schema: Schema.Codec<A>, args: unknown) =>
+  Schema.decodeUnknownEffect(schema)(args, decodeOptions).pipe(
+    Effect.mapError((error) => inputRefusal(error.issue, args)),
+  );
+
+const isOpName = (name: unknown): name is Inputs.ApplyOpName =>
+  typeof name === "string" && Object.hasOwn(Inputs.applyOps, name);
+
+/**
+ * Decodes apply's input: its shape, then each op by its `op` name, so a bad op
+ * is refused with that op's own problems, located by its index. An op whose
+ * `op` names no write tool is refused with the names it may take.
+ */
+const decodeApply = (args: unknown): Effect.Effect<Inputs.ApplyInput, ValidationError | Refused> =>
+  Effect.gen(function* () {
+    const shell = yield* decodeStrict(Inputs.ApplyShell, args);
+    const ops: Array<Inputs.ApplyOp> = [];
+    for (const [index, raw] of shell.ops.entries()) {
+      const name =
+        typeof raw === "object" && raw !== null ? (raw as { readonly op?: unknown }).op : undefined;
+      const schema = (
+        isOpName(name) ? Inputs.applyOps[name] : Inputs.ApplyOp
+      ) as Schema.Codec<Inputs.ApplyOp>;
+      ops.push(
+        yield* decodeStrict(schema, raw).pipe(
+          Effect.mapError((error) => opFailure(index, isOpName(name) ? name : undefined, error)),
+        ),
+      );
+    }
+    return { ops };
+  });
+
 /**
  * Decodes a tool's raw arguments against its input schema, strictly: an
  * unknown field, a wrong type or a missing required field is a ValidationError
- * (code `validation`), never a protocol error.
+ * (code `validation`) listing each problem with its path, never a protocol
+ * error. A bad apply op is refused located at the op (a Refused).
  */
 export const decodeToolInput = <K extends ToolName>(
   name: K,
   args: unknown,
-): Effect.Effect<InputOf<K>, ValidationError> =>
-  Schema.decodeUnknownEffect(tools[name].input as Schema.Codec<InputOf<K>>)(args ?? {}, {
-    onExcessProperty: "error",
-    errors: "all",
-  }).pipe(Effect.mapError((error) => new ValidationError({ reason: error.message })));
+): Effect.Effect<InputOf<K>, ValidationError | Refused> =>
+  (name === "apply"
+    ? decodeApply(args ?? {})
+    : decodeStrict(tools[name].input as Schema.Codec<InputOf<K>>, args ?? {})) as Effect.Effect<
+    InputOf<K>,
+    ValidationError | Refused
+  >;
 
 /** Decodes a tool's raw arguments and runs its operation. */
 export const runTool = <K extends OperationName>(

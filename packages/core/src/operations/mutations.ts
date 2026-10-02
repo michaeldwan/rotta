@@ -5,7 +5,15 @@ import { EmptyUpdateError, OpenDescendantsError, UnachievedGoalsError } from "..
 import { IdCounter } from "../IdCounter.ts";
 import { analyzeChildClosure, excludeNotes, thingRefs } from "../model/closure.ts";
 import { createEdge, deleteEdge, liveChildOfParents } from "../model/edges.ts";
-import { authorGoals, goalStanding, reconcileGoals } from "../model/goals.ts";
+import {
+  addGoal,
+  approveGoals,
+  authorGoals,
+  deleteGoal,
+  editGoal,
+  goalStanding,
+  stampOne,
+} from "../model/goals.ts";
 import type { EffectRecord, ThingRecord, ThingRef, ThingResult } from "../model/records.ts";
 import { formatMs, now } from "../model/records.ts";
 import { reparentNotes, type ReparentedNote } from "../model/reparentNotes.ts";
@@ -33,49 +41,53 @@ import {
 import {
   clearClaim,
   createComment,
-  removeComments,
+  deleteComment,
   setProperties,
   tombstoneOwnedRows,
   tombstoneThing,
+  touchThing,
 } from "../model/writes.ts";
 import type { ThingId } from "../ThingId.ts";
 import type {
-  CommentInput,
+  AddCommentInput,
+  AddGoalInput,
+  ApproveGoalsInput,
+  CloseInput,
+  CreateInput,
   EdgeType,
-  NewInput,
-  ThingRefInput,
+  EditGoalInput,
+  MoveInput,
+  RemoveGoalInput,
+  ReopenInput,
+  Status,
   UpdateInput,
+  Verdict,
 } from "../tools/inputs.ts";
 
-// The writes behind new, update, delete, link, unlink and comment, each run
-// inside a write transaction (they need PendingChecks) so apply can run several
-// in one. Each validates what the tool's schema can't, resolves the ids it is
-// given (apply replaces a $name with the id it stands for first), and returns
-// the record the tool projects.
-
-/** What `new` takes, less `fields`. */
-export type NewFields = Omit<NewInput, "fields">;
-/** What `update` takes, less `fields`. */
-export type UpdateFields = Omit<UpdateInput, "fields">;
+// The writes behind the write tools, each run inside a write transaction
+// (they need PendingChecks) so apply can run several in one. Each validates
+// what the tool's schema can't, resolves the ids it is given (apply replaces a
+// $name with the id it stands for first), and returns the record the tool
+// projects.
 
 const writer = Effect.gen(function* () {
   const caller = yield* Caller;
   return { actor: caller.actor, agent: caller.agent, at: yield* now };
 });
 
-/** Creates a thing. */
-export const createThing = (input: NewFields) =>
+/**
+ * Creates an open thing, filed under `parent` when one is given. A create that
+ * names no type is a plan when it declares goals, else a note.
+ */
+export const createThing = (input: CreateInput) =>
   Effect.gen(function* () {
     const { actor, agent, at } = yield* writer;
     yield* validateSubtype(input.subtype ?? "");
     const tags = yield* normalizeTags(input.tags ?? []);
     const properties = input.properties ?? {};
     yield* validateProperties(properties, false);
-    yield* validateClosingMessage(input.status, input.message);
+    const parent = input.parent === undefined ? undefined : yield* resolveThingId(input.parent);
 
-    const status = input.status ?? "open";
-    // A create that names no type is a plan when it declares goals, else a
-    // note: the one place the tool picks a type.
     const type = input.type ?? ((input.goals ?? []).length > 0 ? "plan" : "note");
     const subtype = input.subtype === undefined || input.subtype === "" ? null : input.subtype;
 
@@ -83,7 +95,7 @@ export const createThing = (input: NewFields) =>
     const id = yield* (yield* IdCounter).nextThingId;
     yield* sql`
       INSERT INTO things (id, type, status, title, body, subtype, tags, created_at, created_by, updated_at, updated_by)
-      VALUES (${id}, ${type}, ${status}, ${input.title}, ${input.body ?? ""}, ${subtype}, ${JSON.stringify(tags)},
+      VALUES (${id}, ${type}, 'open', ${input.title}, ${input.body ?? ""}, ${subtype}, ${JSON.stringify(tags)},
               ${at}, ${actor}, ${at}, ${actor})
     `;
     yield* setProperties(
@@ -93,21 +105,7 @@ export const createThing = (input: NewFields) =>
       actor,
     );
     yield* authorGoals(id, input.goals ?? [], at, actor);
-    // A plan lands done only as update lets one close: with at least one goal,
-    // every one achieved. new can't stamp goals, so filing a finished plan is an
-    // apply that creates it open, stamps its goals and then closes it.
-    if (status === "done" && type === "plan") {
-      const standing = yield* goalStanding(id);
-      if (standing.count === 0 || standing.unachieved.length > 0) {
-        // No thing_id: the refusal rolls the create back, so the id names nothing.
-        return yield* new UnachievedGoalsError({ unachieved_goals: standing.unachieved });
-      }
-    }
-    // A create that lands closed narrates it like an update does. A message on
-    // an open create narrates no transition, so it is dropped.
-    if (isTerminal(status) && (input.message ?? "").trim() !== "") {
-      yield* createComment(id, { body: input.message!, toStatus: status }, at, actor);
-    }
+    if (parent !== undefined) yield* createEdge(id, parent, "child_of", at, actor);
     // A task needs a parent, which a later op in the same apply may link.
     yield* registerTaskParentCheck(id);
     return { thing: yield* getThing(id), effects: [] } satisfies ThingResult;
@@ -132,109 +130,52 @@ const reparentTo = (id: ThingId, dest: ThingId | null, at: number, actor: string
     return removed;
   });
 
-const isEmptyPatch = (patch: UpdateFields) =>
+const isEmptyPatch = (patch: UpdateInput) =>
   patch.title === undefined &&
   patch.body === undefined &&
-  patch.status === undefined &&
   patch.type === undefined &&
   patch.subtype === undefined &&
   patch.tags === undefined &&
-  patch.properties === undefined &&
-  patch.goals === undefined &&
-  patch.comments === undefined &&
-  patch.reparent_notes_to === undefined &&
-  patch.reparent_to === undefined;
+  patch.properties === undefined;
+
+/** The done gate on a plan: at least one goal, and every one achieved. */
+const requireAchievedGoals = (id: ThingId) =>
+  Effect.gen(function* () {
+    const standing = yield* goalStanding(id);
+    if (standing.count === 0 || standing.unachieved.length > 0) {
+      return yield* new UnachievedGoalsError({
+        thing_id: id,
+        unachieved_goals: standing.unachieved,
+      });
+    }
+  });
 
 /**
- * Updates a thing. Fields left out are left alone; properties merge key by key.
- * A change to done or canceled needs a message, which lands as a comment
- * narrating the transition, and drops any claim. Canceling cascades: it cancels
- * the open work (not the notes) inside the closing subtree and leaves work held
- * by a parent outside it. Done is refused over open descendants (a task's open
- * notes excepted) and, for a plan, until it has goals and every one is
- * achieved; reparent_notes_to moves open notes out of the way first.
+ * Updates a thing's content: title, body, type, subtype, tags and properties.
+ * Fields left out are left alone; properties merge key by key, and null clears
+ * body or subtype or deletes a property. Retyping a done thing to a plan lands
+ * a done plan, so it passes the same goal gate a close does.
  */
-export const updateThing = (patch: UpdateFields) =>
+export const updateThing = (patch: UpdateInput) =>
   Effect.gen(function* () {
     const { actor, at } = yield* writer;
     if (typeof patch.subtype === "string") yield* validateSubtype(patch.subtype);
     const tags = patch.tags === undefined ? undefined : yield* normalizeTags(patch.tags);
     yield* validateProperties(patch.properties ?? {}, true);
-    yield* validateClosingMessage(patch.status, patch.message);
 
     const id = yield* resolveThingId(patch.id);
     const before = toRecord(yield* loadThingRow(id));
     if (isEmptyPatch(patch)) {
       return yield* new EmptyUpdateError({});
     }
-    const status = patch.status ?? before.status;
-    // The type the write lands on: the gates below judge where it ends up.
-    const type = patch.type ?? before.type;
-
-    if (patch.goals !== undefined) yield* reconcileGoals(id, patch.goals, at, actor);
-    if (patch.comments !== undefined) yield* removeComments(id, patch.comments, at, actor);
-    // The sweep runs before the done gate counts open descendants, so the notes
-    // it moves stop counting; a refused close rolls the moves back with it.
-    let reparented: ReadonlyArray<ReparentedNote> = [];
-    if (patch.reparent_notes_to !== undefined) {
-      reparented = yield* reparentNotes(id, patch.reparent_notes_to, at, actor);
-    }
-    let removedParents: ReadonlyArray<ThingRef> = [];
-    if (patch.reparent_to !== undefined) {
-      const dest =
-        patch.reparent_to === null ? null : yield* resolveThingId(patch.reparent_to, "reparent_to");
-      removedParents = yield* reparentTo(id, dest, at, actor);
-    }
-
-    // A close accounts for the open work under the thing before anything moves.
-    // Canceling cascades; done is refused over any open descendant, reachable
-    // by child_of whatever holds it, except that a task closes over open notes
-    // (they stay open for the plan above to review).
-    let cascade: ReadonlyArray<ThingRef> = [];
-    let preserved: ReadonlyArray<ThingRef> = [];
-    if (patch.status !== undefined && isTerminal(status)) {
-      const closure = yield* analyzeChildClosure(id);
-      for (const boundary of closure.preservedBoundary) {
-        yield* registerTaskParentCheck(boundary.id);
-      }
-      if (status === "canceled") {
-        cascade = excludeNotes(closure.open);
-        preserved = closure.preservedBoundary;
-      } else {
-        const open = type === "task" ? excludeNotes(closure.allOpen) : closure.allOpen;
-        if (open.length > 0) {
-          return yield* new OpenDescendantsError({
-            open_descendants: open.map((d) => ({ id: d.id, title: d.title, status: d.status })),
-          });
-        }
-      }
+    if (patch.type === "plan" && before.type !== "plan" && before.status === "done") {
+      yield* requireAchievedGoals(id);
     }
 
     const sql = yield* SqlClient;
-
-    // A plan closes done only with at least one goal, every one achieved, read
-    // after this write's goal merge. A write that lands a done plan is gated
-    // unless the thing already was one: re-asserting done on a done plan isn't
-    // a transition, unless this write's goals reopened it (an unmet stamp), and
-    // retyping a done note or task to a plan is one.
-    const [stored] = yield* sql<{ readonly status: string; readonly type: string }>`
-      SELECT status, type FROM things_live WHERE id = ${id}
-    `;
-    const landsDonePlan = (patch.status ?? stored!.status) === "done" && type === "plan";
-    if (landsDonePlan && !(stored!.status === "done" && stored!.type === "plan")) {
-      const standing = yield* goalStanding(id);
-      if (standing.count === 0 || standing.unachieved.length > 0) {
-        return yield* new UnachievedGoalsError({
-          thing_id: id,
-          unachieved_goals: standing.unachieved,
-        });
-      }
-    }
-
     const sets = [
       ...(patch.title === undefined ? [] : [sql`title = ${patch.title}`]),
       ...(patch.body === undefined ? [] : [sql`body = ${patch.body ?? ""}`]),
-      ...(patch.status === undefined ? [] : [sql`status = ${patch.status}`]),
       ...(patch.type === undefined ? [] : [sql`type = ${patch.type}`]),
       ...(patch.subtype === undefined
         ? []
@@ -248,27 +189,92 @@ export const updateThing = (patch: UpdateFields) =>
     yield* sql`UPDATE things SET ${sql.csv(sets)} WHERE id = ${id}`;
     yield* setProperties(id, patch.properties ?? {}, at, actor);
 
-    // Register the invariants this patch put in play. A status re-asserted at
-    // the value it already holds moves nothing invariant 2 can see.
-    if (patch.type !== undefined) yield* registerGoalTypeCheck(id);
-    if (
-      patch.type !== undefined ||
-      (patch.status !== undefined && patch.status !== before.status)
-    ) {
+    // A retype puts both invariants in play, for the thing and for the tasks
+    // it parents.
+    if (patch.type !== undefined) {
+      yield* registerGoalTypeCheck(id);
       yield* registerTaskParentCheck(id);
+      yield* registerChildTaskParentChecks(id);
     }
-    if (patch.type !== undefined) yield* registerChildTaskParentChecks(id);
+    return { thing: yield* getThing(id), effects: [] } satisfies ThingResult;
+  });
 
-    if (patch.status !== undefined && (patch.message ?? "").trim() !== "") {
+/**
+ * Sets a thing's status: what close, reopen and the dashboard's status write
+ * do. A change to done or canceled needs a message, which lands as a comment
+ * narrating the transition, as any message does, and drops any claim.
+ * Canceling cascades: it cancels the open work (not the notes) inside the
+ * closing subtree and leaves work held by a parent outside it. Done is refused
+ * over open descendants (a task's open notes excepted) and, for a plan, until
+ * it has goals and every one is achieved; `reparentNotesTo` moves open notes
+ * out of the way first.
+ */
+export const setStatus = (
+  id: ThingId,
+  status: Status,
+  message: string | undefined,
+  reparentNotesTo?: number,
+) =>
+  Effect.gen(function* () {
+    const { actor, at } = yield* writer;
+    yield* validateClosingMessage(status, message);
+    const before = toRecord(yield* loadThingRow(id));
+
+    // The sweep runs before the done gate counts open descendants, so the notes
+    // it moves stop counting; a refused close rolls the moves back with it.
+    let reparented: ReadonlyArray<ReparentedNote> = [];
+    if (reparentNotesTo !== undefined) {
+      reparented = yield* reparentNotes(id, reparentNotesTo, at, actor);
+    }
+
+    // A close accounts for the open work under the thing before anything moves.
+    // Canceling cascades; done is refused over any open descendant, reachable
+    // by child_of whatever holds it, except that a task closes over open notes
+    // (they stay open for the plan above to review).
+    let cascade: ReadonlyArray<ThingRef> = [];
+    let preserved: ReadonlyArray<ThingRef> = [];
+    if (isTerminal(status)) {
+      const closure = yield* analyzeChildClosure(id);
+      for (const boundary of closure.preservedBoundary) {
+        yield* registerTaskParentCheck(boundary.id);
+      }
+      if (status === "canceled") {
+        cascade = excludeNotes(closure.open);
+        preserved = closure.preservedBoundary;
+      } else {
+        const open = before.type === "task" ? excludeNotes(closure.allOpen) : closure.allOpen;
+        if (open.length > 0) {
+          return yield* new OpenDescendantsError({
+            open_descendants: open.map((d) => ({ id: d.id, title: d.title, status: d.status })),
+          });
+        }
+      }
+    }
+
+    // A plan closes done only with at least one goal, every one achieved.
+    // Re-asserting done on a done plan isn't a transition.
+    if (status === "done" && before.type === "plan" && before.status !== "done") {
+      yield* requireAchievedGoals(id);
+    }
+
+    const sql = yield* SqlClient;
+    yield* sql`
+      UPDATE things SET status = ${status}, updated_at = ${at}, updated_by = ${actor} WHERE id = ${id}
+    `;
+    // A status re-asserted at the value it already holds moves nothing the
+    // task-parent invariant can see.
+    if (status !== before.status) yield* registerTaskParentCheck(id);
+
+    if ((message ?? "").trim() !== "") {
       yield* createComment(
         id,
-        { body: patch.message!, fromStatus: before.status, toStatus: status },
+        { body: message!, fromStatus: before.status, toStatus: status },
         at,
         actor,
       );
     }
     // A claim never outlives the work.
-    if (patch.status !== undefined && isTerminal(status)) yield* clearClaim(id);
+    if (isTerminal(status)) yield* clearClaim(id);
 
     const cascaded: Array<ThingRef> = [];
     for (const d of cascade) {
@@ -291,10 +297,41 @@ export const updateThing = (patch: UpdateFields) =>
 
     const effects: Array<EffectRecord> = [
       ...reparented.map((record) => ({ relation: "reparented_note" as const, record })),
-      ...removedParents.map((record) => ({ relation: "removed_parent" as const, record })),
       ...cascaded.map((record) => ({ relation: "cascaded_descendant" as const, record })),
       ...preserved.map((record) => ({ relation: "preserved_boundary" as const, record })),
     ];
+    return { thing: yield* getThing(id), effects } satisfies ThingResult;
+  });
+
+/** Closes a thing done or canceled, with the message that says why. */
+export const closeThing = (input: CloseInput) =>
+  Effect.gen(function* () {
+    const id = yield* resolveThingId(input.id);
+    return yield* setStatus(id, input.status, input.message, input.reparent_notes_to);
+  });
+
+/** Reopens a thing; a message lands as a comment narrating the change. */
+export const reopenThing = (input: ReopenInput) =>
+  Effect.gen(function* () {
+    const id = yield* resolveThingId(input.id);
+    return yield* setStatus(id, "open", input.message);
+  });
+
+/**
+ * Makes `parent` the thing's only child_of parent, or, for null, removes every
+ * parent. The effects name the parents it removed.
+ */
+export const moveThing = (input: MoveInput) =>
+  Effect.gen(function* () {
+    const { actor, at } = yield* writer;
+    const id = yield* resolveThingId(input.id);
+    const dest = input.parent === null ? null : yield* resolveThingId(input.parent);
+    const removed = yield* reparentTo(id, dest, at, actor);
+    yield* touchThing(id, at, actor);
+    const effects: Array<EffectRecord> = removed.map((record) => ({
+      relation: "removed_parent" as const,
+      record,
+    }));
     return { thing: yield* getThing(id), effects } satisfies ThingResult;
   });
 
@@ -304,7 +341,7 @@ export const updateThing = (patch: UpdateFields) =>
  * by a live parent outside that subtree survives, losing only its edge to the
  * deleted thing. Returns the thing as it was.
  */
-export const deleteThing = (ref: ThingRefInput) =>
+export const deleteThing = (ref: number) =>
   Effect.gen(function* () {
     const { actor, at } = yield* writer;
     const id = yield* resolveThingId(ref);
@@ -344,32 +381,109 @@ export const deleteThing = (ref: ThingRefInput) =>
   });
 
 /** Links two live things. */
-export const linkThings = (source: ThingRefInput, target: ThingRefInput, type: EdgeType) =>
+export const linkThings = (source: number, target: number, type: EdgeType) =>
   Effect.gen(function* () {
     const { actor, at } = yield* writer;
-    const sourceId = yield* resolveThingId(source, "source");
-    const targetId = yield* resolveThingId(target, "target");
+    const sourceId = yield* resolveThingId(source);
+    const targetId = yield* resolveThingId(target);
     return yield* createEdge(sourceId, targetId, type, at, actor);
   });
 
 /** Removes the live edge between two things. */
-export const unlinkThings = (source: ThingRefInput, target: ThingRefInput, type: EdgeType) =>
+export const unlinkThings = (source: number, target: number, type: EdgeType) =>
   Effect.gen(function* () {
     const { actor, at } = yield* writer;
-    const sourceId = yield* resolveThingId(source, "source");
-    const targetId = yield* resolveThingId(target, "target");
+    const sourceId = yield* resolveThingId(source);
+    const targetId = yield* resolveThingId(target);
     return yield* deleteEdge(sourceId, targetId, type, at, actor);
   });
 
-/** Homes a comment on a live thing. */
-export const commentOn = (input: Omit<CommentInput, "fields">) =>
+/** Homes a comment on a live thing, and records the write on the thing. */
+export const commentOn = (input: AddCommentInput) =>
   Effect.gen(function* () {
     const { actor, at } = yield* writer;
     const id = yield* resolveThingId(input.id);
-    return yield* createComment(
+    const comment = yield* createComment(
       id,
       { ...(input.title === undefined ? {} : { title: input.title }), body: input.body ?? "" },
       at,
       actor,
     );
+    yield* touchThing(id, at, actor);
+    return comment;
   });
+
+/** Deletes a live comment, returning it as it was, and records the write on its thing. */
+export const uncomment = (id: number) =>
+  Effect.gen(function* () {
+    const { actor, at } = yield* writer;
+    const comment = yield* deleteComment(id, at, actor);
+    yield* touchThing(comment.thing_id, at, actor);
+    return comment;
+  });
+
+/**
+ * Runs a goal write on a live thing and records it as the thing's latest
+ * update, returning the thing.
+ */
+const onGoals = <E, R>(
+  ref: number,
+  write: (id: ThingId, at: number, actor: string) => Effect.Effect<unknown, E, R>,
+) =>
+  Effect.gen(function* () {
+    const { actor, at } = yield* writer;
+    const id = yield* resolveThingId(ref);
+    yield* write(id, at, actor);
+    yield* touchThing(id, at, actor);
+    return { thing: yield* getThing(id), effects: [] } satisfies ThingResult;
+  });
+
+/** Adds a goal to a plan. */
+export const addGoalTo = (input: AddGoalInput) =>
+  onGoals(input.id, (id, at, actor) =>
+    addGoal(
+      id,
+      {
+        outcome: input.outcome,
+        verification: input.verification,
+        ...(input.position === undefined ? {} : { position: input.position }),
+      },
+      at,
+      actor,
+    ),
+  );
+
+/** Edits a plan's goal. */
+export const editGoalOf = (input: EditGoalInput) =>
+  onGoals(input.id, (id, at, actor) => {
+    const { id: _id, goal, ...edit } = input;
+    return editGoal(id, goal, edit, at, actor);
+  });
+
+/** Removes a plan's goal. */
+export const removeGoalOf = (input: RemoveGoalInput) =>
+  onGoals(input.id, (id, at, actor) => deleteGoal(id, input.goal, at, actor));
+
+/**
+ * Approves a plan's named goals, or every one awaiting approval, returning the
+ * plan and the goals it skipped.
+ */
+export const approveGoalsOf = (input: ApproveGoalsInput) =>
+  Effect.gen(function* () {
+    const { actor, at } = yield* writer;
+    const id = yield* resolveThingId(input.id);
+    const skipped = yield* approveGoals(id, input.goals, input.reason ?? "", at, actor);
+    yield* touchThing(id, at, actor);
+    return { thing: yield* getThing(id), effects: [], skipped };
+  });
+
+/**
+ * Records a verdict on a plan's goal: rejected with a reason, or achieved or
+ * unmet with evidence. An unmet verdict on a done plan reopens it.
+ */
+export const stampGoalOf = (
+  input: { readonly id: number; readonly goal: number },
+  verdict: Exclude<Verdict, "approved">,
+  description: string,
+) =>
+  onGoals(input.id, (id, at, actor) => stampOne(id, input.goal, verdict, description, at, actor));

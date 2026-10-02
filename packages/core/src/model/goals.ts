@@ -3,12 +3,12 @@ import { SqlClient } from "effect/sql/SqlClient";
 import { contentDigest } from "../contentDigest.ts";
 import { ValidationError } from "../errors.ts";
 import type { ThingId } from "../ThingId.ts";
-import type { GoalDeclaration, GoalMerge, Verdict } from "../tools/inputs.ts";
-import type { GoalState } from "../tools/outputs.ts";
+import type { GoalDeclaration, Verdict } from "../tools/inputs.ts";
+import type { GoalState, SkippedGoal } from "../tools/outputs.ts";
 import { registerGoalTypeCheck } from "./transaction.ts";
 
-// Goal writes: declaring a new thing's goals, and merging an update's goal
-// entries into the live ones (edit, append, reorder, remove, stamp).
+// Goal writes: declaring a new thing's goals, and the goal tools' writes on
+// the live ones (add, edit, reorder, remove, stamp).
 //
 // A goal is numbered within its thing: the next number is one past the highest
 // the thing has ever used, deleted goals included, so a number is never reused.
@@ -16,8 +16,8 @@ import { registerGoalTypeCheck } from "./transaction.ts";
 // contiguous from 1; reads rank by (position, id), so stored duplicates or gaps
 // from elsewhere still read contiguous.
 //
-// Both entries run inside the caller's write transaction and register the
-// goal-type invariant (live goals imply a plan) for the thing they touch.
+// Each runs inside the caller's write transaction and registers the goal-type
+// invariant (live goals imply a plan) for the thing it touches.
 
 interface GoalRank {
   readonly id: number;
@@ -76,7 +76,7 @@ const insertGoal = (
     return id;
   });
 
-const goalField = (index: number, name: string) => `goals.${index}.${name}`;
+const goalField = (index: number, name: string) => `goals[${index}].${name}`;
 
 const isBlank = (text: string) => text.trim() === "";
 
@@ -123,168 +123,206 @@ export const authorGoals = (
     }
   });
 
-/** Reads the goal number an entry names: 3, "3" or "#3". */
-const parseGoalId = (ref: string | number) => {
-  if (typeof ref === "number") return Number.isInteger(ref) && ref > 0 ? ref : undefined;
-  const text = ref.trim();
-  const digits = text.startsWith("#") ? text.slice(1) : text;
-  return /^[0-9]+$/.test(digits) && Number(digits) > 0 ? Number(digits) : undefined;
-};
+/** Refuses a goal number that names no live goal of the thing. */
+const requireLiveGoal = (thing: ThingId, id: number, field: string) =>
+  Effect.gen(function* () {
+    const live = (yield* liveGoalsRanked(thing)).some((goal) => goal.id === id);
+    if (!live) {
+      return yield* new ValidationError({
+        field,
+        reason: `#${thing} has no goal ${id}`,
+      });
+    }
+  });
 
 /**
- * Merges an update's goal entries into the thing's live goals, in order:
- *
- * - no id: append a declared goal (outcome and verification required), at the
- *   end or at the position given, shifting the goals from there down;
- * - id and remove: remove that goal, closing the gap it leaves;
- * - id with outcome, verification or position: edit it in place. A prose edit
- *   returns it to declared (its digest no longer matches the latest stamp); a
- *   position-only edit keeps its approval;
- * - id with stamp: record a verdict, after any edit in the same entry, so it
- *   binds the edited text.
- *
- * An id that names no live goal of this thing, a goal named twice, a bare id,
- * and remove with anything else are refused. An empty list changes nothing and
- * registers nothing.
+ * Adds a declared goal to a thing, at the end or at the position given,
+ * shifting the goals from there down.
  */
-export const reconcileGoals = (
+export const addGoal = (
   thing: ThingId,
-  entries: ReadonlyArray<GoalMerge>,
+  goal: { readonly outcome: string; readonly verification: string; readonly position?: number },
   at: number,
   actor: string,
 ) =>
   Effect.gen(function* () {
-    if (entries.length === 0) return;
     yield* registerGoalTypeCheck(thing);
-    const live = new Set((yield* liveGoalsRanked(thing)).map((goal) => goal.id));
+    if (isBlank(goal.outcome) || isBlank(goal.verification)) {
+      return yield* new ValidationError({
+        field: "outcome,verification",
+        reason: "a goal needs a non-blank outcome and verification",
+      });
+    }
+    let position = yield* nextGoalPosition(thing);
+    if (goal.position !== undefined) {
+      yield* validatePosition(goal.position, position, "position");
+      const sql = yield* SqlClient;
+      yield* sql`
+        UPDATE goals SET position = position + 1, updated_at = ${at}, updated_by = ${actor}
+        WHERE thing_id = ${thing} AND deleted_at IS NULL AND position >= ${goal.position}
+      `;
+      position = goal.position;
+    }
+    return yield* insertGoal(thing, goal, position, at, actor);
+  });
+
+/**
+ * Edits a live goal in place: its outcome, verification or position. A prose
+ * edit returns it to declared (its digest no longer matches the latest stamp);
+ * a position-only edit keeps its approval. An edit that names nothing to
+ * change is refused.
+ */
+export const editGoal = (
+  thing: ThingId,
+  id: number,
+  edit: { readonly outcome?: string; readonly verification?: string; readonly position?: number },
+  at: number,
+  actor: string,
+) =>
+  Effect.gen(function* () {
+    yield* requireLiveGoal(thing, id, "goal");
+    const edits = edit.outcome !== undefined || edit.verification !== undefined;
+    if (!edits && edit.position === undefined) {
+      return yield* new ValidationError({
+        reason: "nothing to change: give an outcome, a verification or a position",
+      });
+    }
+    if (edit.outcome !== undefined && isBlank(edit.outcome)) {
+      return yield* new ValidationError({ field: "outcome", reason: "must not be blank" });
+    }
+    if (edit.verification !== undefined && isBlank(edit.verification)) {
+      return yield* new ValidationError({ field: "verification", reason: "must not be blank" });
+    }
+    yield* registerGoalTypeCheck(thing);
+    if (edit.position !== undefined) {
+      yield* reorderGoal(thing, id, edit.position, "position", at, actor);
+    }
+    if (edits) {
+      yield* editGoalText(thing, id, edit, at, actor);
+    }
+  });
+
+/** Removes a live goal, closing the gap it leaves in the order. */
+export const deleteGoal = (thing: ThingId, id: number, at: number, actor: string) =>
+  Effect.gen(function* () {
+    yield* requireLiveGoal(thing, id, "goal");
+    yield* registerGoalTypeCheck(thing);
+    yield* removeGoal(thing, id, at, actor);
+  });
+
+/** Records a verdict on one live goal: reject_goal, mark_goal_achieved and mark_goal_unmet. */
+export const stampOne = (
+  thing: ThingId,
+  id: number,
+  verdict: Verdict,
+  description: string,
+  at: number,
+  actor: string,
+) =>
+  Effect.gen(function* () {
+    yield* requireLiveGoal(thing, id, "goal");
+    yield* registerGoalTypeCheck(thing);
+    yield* stampGoal(thing, id, verdict, description, at, actor);
+  });
+
+/**
+ * Approves the named goals, each live, named once and not achieved, or, when
+ * none are named, every goal awaiting approval: not approved, not achieved,
+ * and not rejected since its text last changed. Returns the goals it skipped
+ * and why; naming goals skips none. A thing with no goals has nothing to
+ * approve, and is refused.
+ */
+export const approveGoals = (
+  thing: ThingId,
+  ids: ReadonlyArray<number> | undefined,
+  description: string,
+  at: number,
+  actor: string,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    // rejected: the latest stamp is a rejection bound to the goal's current
+    // text. An edit after the rejection changes the digest, so the revised
+    // goal awaits approval again.
+    const goals = yield* sql<{
+      readonly id: number;
+      readonly state: GoalState;
+      readonly rejected: number | null;
+    }>`
+      SELECT gc.id, gc.state, (s.verdict = 'rejected' AND s.bound_digest = g.content_digest) AS rejected
+      FROM goals_current gc
+      JOIN goals g ON g.thing_id = gc.thing_id AND g.id = gc.id
+      LEFT JOIN stamps s ON s.id = (
+        SELECT latest.id FROM stamps latest
+        WHERE latest.thing_id = g.thing_id AND latest.goal_id = g.id AND latest.deleted_at IS NULL
+        ORDER BY latest.id DESC
+        LIMIT 1
+      )
+      WHERE gc.thing_id = ${thing}
+      ORDER BY gc.position, gc.id
+    `;
+    if (goals.length === 0) {
+      return yield* new ValidationError({
+        field: "id",
+        reason: `#${thing} has no goals to approve: add one with add_goal`,
+      });
+    }
+    const live = new Map(goals.map((goal) => [goal.id, goal]));
     const seen = new Set<number>();
-    for (const [index, entry] of entries.entries()) {
-      if (entry.id === undefined) {
-        yield* appendGoal(thing, entry, index, at, actor);
-        continue;
-      }
-      const field = goalField(index, "id");
-      const id = parseGoalId(entry.id);
-      if (id === undefined || !live.has(id)) {
+    for (const [index, id] of (ids ?? []).entries()) {
+      if (!live.has(id)) {
         return yield* new ValidationError({
-          field,
-          reason: `unknown goal id ${JSON.stringify(entry.id)} on this thing`,
+          field: `goals[${index}]`,
+          reason: `#${thing} has no goal ${id}`,
+        });
+      }
+      if (live.get(id)!.state === "achieved") {
+        return yield* new ValidationError({
+          field: `goals[${index}]`,
+          reason: `goal ${id} is already achieved: record a failed check with mark_goal_unmet`,
         });
       }
       if (seen.has(id)) {
         return yield* new ValidationError({
-          field,
-          reason: `goal id ${id} named more than once in one payload`,
+          field: `goals[${index}]`,
+          reason: `goal ${id} is named more than once`,
         });
       }
       seen.add(id);
-      yield* applyToGoal(thing, id, entry, index, at, actor);
     }
-  });
-
-const appendGoal = (thing: ThingId, entry: GoalMerge, index: number, at: number, actor: string) =>
-  Effect.gen(function* () {
-    if (entry.remove === true) {
-      return yield* new ValidationError({
-        field: goalField(index, "remove"),
-        reason: "requires an id (there is no goal to remove without one)",
-      });
-    }
-    if (entry.stamp !== undefined) {
-      return yield* new ValidationError({
-        field: goalField(index, "stamp"),
-        reason: "requires an id (stamp an existing goal, not a fresh append)",
-      });
-    }
-    if (
-      entry.outcome === undefined ||
-      entry.verification === undefined ||
-      isBlank(entry.outcome) ||
-      isBlank(entry.verification)
-    ) {
-      return yield* new ValidationError({
-        field: `${goalField(index, "outcome")},${goalField(index, "verification")}`,
-        reason: "an appended goal needs a non-blank outcome and verification",
-      });
-    }
-    let position = yield* nextGoalPosition(thing);
-    if (entry.position !== undefined) {
-      yield* validatePosition(entry.position, position, goalField(index, "position"));
-      const sql = yield* SqlClient;
-      yield* sql`
-        UPDATE goals SET position = position + 1, updated_at = ${at}, updated_by = ${actor}
-        WHERE thing_id = ${thing} AND deleted_at IS NULL AND position >= ${entry.position}
-      `;
-      position = entry.position;
-    }
-    yield* insertGoal(
-      thing,
-      { outcome: entry.outcome, verification: entry.verification },
-      position,
-      at,
-      actor,
-    );
-  });
-
-const applyToGoal = (
-  thing: ThingId,
-  id: number,
-  entry: GoalMerge,
-  index: number,
-  at: number,
-  actor: string,
-) =>
-  Effect.gen(function* () {
-    const edits = entry.outcome !== undefined || entry.verification !== undefined;
-    const moves = entry.position !== undefined;
-    if (entry.remove === true) {
-      if (edits || moves || entry.stamp !== undefined) {
-        return yield* new ValidationError({
-          field: goalField(index, "remove"),
-          reason: "remove is exclusive; drop the other fields on this entry",
-        });
+    const approving: Array<number> = [];
+    const skipped: Array<SkippedGoal> = [];
+    for (const goal of ids === undefined ? goals : []) {
+      if (goal.state !== "declared") {
+        skipped.push({ id: goal.id, reason: goal.state });
+      } else if (goal.rejected === 1) {
+        skipped.push({ id: goal.id, reason: "rejected" });
+      } else {
+        approving.push(goal.id);
       }
-      return yield* removeGoal(thing, id, at, actor);
     }
-    if (!edits && !moves && entry.stamp === undefined) {
-      return yield* new ValidationError({
-        field: goalField(index, "id"),
-        reason:
-          "an id-only entry mutates nothing; add outcome/verification, position, stamp, or remove",
-      });
+    yield* registerGoalTypeCheck(thing);
+    for (const id of ids ?? approving) {
+      yield* stampGoal(thing, id, "approved", description, at, actor);
     }
-    if (entry.outcome !== undefined && isBlank(entry.outcome)) {
-      return yield* new ValidationError({
-        field: goalField(index, "outcome"),
-        reason: "outcome must not be blank",
-      });
-    }
-    if (entry.verification !== undefined && isBlank(entry.verification)) {
-      return yield* new ValidationError({
-        field: goalField(index, "verification"),
-        reason: "verification must not be blank",
-      });
-    }
-    if (entry.position !== undefined) {
-      yield* reorderGoal(thing, id, entry.position, goalField(index, "position"), at, actor);
-    }
-    if (edits) {
-      yield* editGoalText(thing, id, entry, at, actor);
-    }
-    if (entry.stamp !== undefined) {
-      yield* stampGoal(thing, id, entry.stamp.verdict, entry.stamp.description ?? "", at, actor);
-    }
+    return skipped;
   });
 
 /** Rewrites a goal's outcome and/or verification, and its digest over the text as it now stands. */
-const editGoalText = (thing: ThingId, id: number, entry: GoalMerge, at: number, actor: string) =>
+const editGoalText = (
+  thing: ThingId,
+  id: number,
+  edit: { readonly outcome?: string; readonly verification?: string },
+  at: number,
+  actor: string,
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     const [current] = yield* sql<{ readonly outcome: string; readonly verification: string }>`
       SELECT outcome, verification FROM goals WHERE thing_id = ${thing} AND id = ${id}
     `;
-    const outcome = entry.outcome ?? current!.outcome;
-    const verification = entry.verification ?? current!.verification;
+    const outcome = edit.outcome ?? current!.outcome;
+    const verification = edit.verification ?? current!.verification;
     const digest = yield* contentDigest(outcome, verification);
     yield* sql`
       UPDATE goals SET outcome = ${outcome}, verification = ${verification}, content_digest = ${digest},

@@ -29,13 +29,6 @@ export {
 export { migrations } from "./schema/migrations/index.ts";
 export { syncViews, views, type ViewDefinition } from "./schema/views.ts";
 export { ConfigFile, Hooks, Models, ThingsConfig } from "./ThingsConfig.ts";
-export {
-  lookupAlias,
-  oldIdProperty,
-  parseThingRef,
-  ThingId,
-  type AliasMatch,
-  type ThingRef,
-} from "./ThingId.ts";
+export { oldIdProperty, parseThingId, ThingId } from "./ThingId.ts";
 export * as Inputs from "./tools/inputs.ts";
 export * as Outputs from "./tools/outputs.ts";

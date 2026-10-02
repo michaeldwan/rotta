@@ -18,12 +18,10 @@ describe("prime over a config it can't render", () => {
     for (const topic of ["implementing", "executing"]) {
       const result = await client.callTool("prime", { topic });
       expect(result.isError, topic).toBe(true);
-      expect(result.errors, topic).toEqual([
-        expect.objectContaining({
-          code: "validation",
-          error: expect.stringContaining("model IDs must fit on one line"),
-        }),
-      ]);
+      expect(result.refusal, topic).toMatchObject({
+        code: "validation",
+        message: expect.stringContaining("model IDs must fit on one line"),
+      });
     }
     await expect(
       client.request("prompts/get", { name: "execute", arguments: { ids: "1" } }),

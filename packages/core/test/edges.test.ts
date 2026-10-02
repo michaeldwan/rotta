@@ -31,7 +31,7 @@ describe("link and unlink", () => {
           updated_at: at,
           updated_by: "claude-code/test",
         });
-        assert.deepStrictEqual((yield* show(source.id, "edges")).edges, {
+        assert.deepStrictEqual((yield* show(source.id, ["edges"])).edges, {
           outgoing: {
             [type]: [
               {
@@ -45,11 +45,11 @@ describe("link and unlink", () => {
           },
         });
         assert.deepStrictEqual(
-          (yield* show(target.id, "edges")).edges.incoming[type].map((e: { id: number }) => e.id),
+          (yield* show(target.id, ["edges"])).edges.incoming[type].map((e: { id: number }) => e.id),
           [source.id],
         );
         yield* refuse("link", args, "duplicate_edge");
-        assert.deepStrictEqual(yield* run("unlink", { ...args, fields: "slim" }), {
+        assert.deepInclude(yield* run("unlink", { ...args }), {
           source_id: source.id,
           target_id: target.id,
           type,
@@ -58,8 +58,8 @@ describe("link and unlink", () => {
         assert.notProperty(yield* show(target.id), "edges");
         yield* refuse("unlink", args, "not_found");
         yield* tick;
-        const relinked = yield* runAs({ actor: "pi/relinker" }, "link", { ...args, fields: "all" });
-        assert.strictEqual(relinked.created_by, "pi/relinker");
+        const relinked = yield* runAs({ actor: "pi/relinker" }, "link", { ...args });
+        assert.strictEqual(relinked.updated_by, "pi/relinker");
         yield* run("unlink", args);
       }
     }));
@@ -84,8 +84,10 @@ describe("link and unlink", () => {
           { source: live.id, target: other.id },
           { source: null, target: other.id, type: "relates_to" },
           { source: live.id, target: other.id, type: "relates_to", message: "no narration" },
-          { source: live.id, target: other.id, type: "relates_to", fields: "bogus" },
+          { source: live.id, target: other.id, type: "relates_to", fields: ["type"] },
           { source: "", target: other.id, type: "relates_to" },
+          { source: String(live.id), target: other.id, type: "relates_to" },
+          { source: live.id, target: `#${other.id}`, type: "relates_to" },
         ]) {
           yield* refuse(tool, args);
         }

@@ -81,7 +81,7 @@ describe("prime and procedure prompts", () => {
       for (const args of [{ topic: "unknown-topic" }, {}]) {
         const result = await client.callTool("prime", args, clientInfo);
         expect(result.isError).toBe(true);
-        expect(result.errors).toEqual([expect.objectContaining({ code: "validation" })]);
+        expect(result.refusal).toMatchObject({ code: "validation" });
       }
     });
 
@@ -105,11 +105,11 @@ describe("prime and procedure prompts", () => {
         const text = await prompt(name, {}, clientInfo);
         expect(text).toBe(await client.tool<string>("prime", { topic: name }, clientInfo));
       }
-      const a = await client.tool<{ id: string | number }>("new", {
+      const a = await client.tool<{ id: string | number }>("create", {
         title: "first execute argument",
         type: "plan",
       });
-      const b = await client.tool<{ id: string | number }>("new", {
+      const b = await client.tool<{ id: string | number }>("create", {
         title: "second execute argument",
         type: "plan",
       });

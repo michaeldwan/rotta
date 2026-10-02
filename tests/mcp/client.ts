@@ -6,18 +6,20 @@ export interface ClientInfo {
   version: string;
 }
 
+// A refusal: one JSON object with its code, message, and the fields that
+// locate and explain it.
 export interface ToolError {
-  error: string;
-  code?: string;
-  detail?: unknown;
-  input?: unknown;
+  code: string;
+  message: string;
+  // oxlint-disable-next-line typescript/no-explicit-any
+  [key: string]: any;
 }
 
 export interface ToolResult<T> {
   isError: boolean;
   data: T | undefined;
   text: string;
-  errors: ToolError[];
+  refusal: ToolError | undefined;
 }
 
 interface WireToolResult {
@@ -68,6 +70,31 @@ export function post(
     signal: AbortSignal.timeout(10_000),
   });
 }
+
+// Every field of a thing as list and tree return it, for `fields`.
+export const thingFields = [
+  "id",
+  "title",
+  "status",
+  "frontier",
+  "frontier_reasons",
+  "claimed",
+  "stale",
+  "type",
+  "subtype",
+  "body",
+  "goals",
+  "tags",
+  "properties",
+  "edges",
+  "parent_ids",
+  "created_at",
+  "updated_at",
+  "created_by",
+  "updated_by",
+];
+// Every field of a row ready returns.
+export const readyFields = [...thingFields, "unblocks", "claimed_at"];
 
 // A client of the server at `url` working in `project`, or in none.
 export function createClient(url: string, project: string | undefined) {
@@ -127,23 +154,10 @@ export function createClient(url: string, project: string | undefined) {
       .map((block) => block.text ?? "")
       .join("\n");
     if (result.isError) {
-      // Multi-id commands can return successes and errors in the same JSONL text.
-      const lines: unknown[] = text
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
-      const errors = lines.filter(
-        (line): line is ToolError =>
-          typeof line === "object" &&
-          line !== null &&
-          "error" in line &&
-          typeof line.error === "string",
-      );
-      return { isError: true, data: undefined, text, errors };
+      return { isError: true, data: undefined, text, refusal: JSON.parse(text) as ToolError };
     }
     const data = result.structuredContent ?? (name === "prime" ? text : JSON.parse(text));
-    return { isError: false, data: data as T, text, errors: [] };
+    return { isError: false, data: data as T, text, refusal: undefined };
   }
 
   // Use callTool for refusals; tool makes a failed setup call fail the test immediately.
@@ -157,7 +171,25 @@ export function createClient(url: string, project: string | undefined) {
     return result.data;
   }
 
-  return { request, callTool, tool };
+  // Runs a write that returns a thing (create, update, close, ...) and reads the thing back
+  // whole, with the write's effects when it had any: writes return only their
+  // working view.
+  async function write<T = Record<string, unknown>>(
+    name: string,
+    args: Record<string, unknown> = {},
+    clientInfo = defaultClientInfo,
+  ): Promise<T> {
+    const result = await tool<{ id: number; effects?: unknown }>(name, args, clientInfo);
+    const shown = await tool<{ items: Record<string, unknown>[] }>(
+      "show",
+      { ids: [result.id], fields: thingFields },
+      clientInfo,
+    );
+    const thing = shown.items[0];
+    return (result.effects === undefined ? thing : { ...thing, effects: result.effects }) as T;
+  }
+
+  return { request, callTool, tool, write };
 }
 
 export type MCPClient = ReturnType<typeof createClient>;

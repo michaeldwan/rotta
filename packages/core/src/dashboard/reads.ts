@@ -4,21 +4,21 @@ import { isSqlError, type SqlError } from "effect/sql/SqlError";
 import type { Caller } from "../Caller.ts";
 import type { ThingsError } from "../errors.ts";
 import type { IdCounter } from "../IdCounter.ts";
-import { composeDetail } from "../model/detail.ts";
+import { composeDetails } from "../model/detail.ts";
 import { sortNodes, type ForestNode } from "../model/forest.ts";
-import { thingJson, type ThingRecord } from "../model/records.ts";
+import { thingJson, thingResultJson, type ThingRecord } from "../model/records.ts";
 import {
   attachDetails,
   getThing,
   loadThingRow,
-  resolveAlias,
-  resolveThingId,
   thingColumns,
   toRecord,
   type ThingRow,
 } from "../model/things.ts";
-import { operations } from "../operations/index.ts";
-import { parseThingRef, type ThingId } from "../ThingId.ts";
+import { allFields, project } from "../fields.ts";
+import { writeTransaction } from "../model/transaction.ts";
+import { setStatus } from "../operations/mutations.ts";
+import type { ThingId } from "../ThingId.ts";
 import { Frontier, Status } from "../tools/inputs.ts";
 import type {
   Forest,
@@ -29,6 +29,12 @@ import type {
   Thing,
   TreeNode,
 } from "./schema.ts";
+import {
+  parseThingRef,
+  resolveAlias,
+  resolveThingRef,
+  type AmbiguousPrefixError,
+} from "./thingRef.ts";
 
 // The dashboard's reads and its one write, over a project's database. The
 // server's /<project>/-/api routes run these and encode the results with
@@ -143,12 +149,16 @@ export const forest: Effect.Effect<Forest, never, SqlClient> = orDie(
   }),
 );
 
-/** A thing with its edges, goals, comments, inherited context and siblings. */
+/**
+ * A thing with its edges, goals, comments and ancestor_ids, and the ancestors
+ * those name: the same read as show's, with the ancestors on the thing.
+ */
 export const thingDetail = (ref: string) =>
   orDie(
     Effect.gen(function* () {
-      const thing = yield* getThing(yield* resolveThingId(ref));
-      const detail: Thing = yield* composeDetail(thing);
+      const thing = yield* getThing(yield* resolveThingRef(ref));
+      const { items, ancestors } = yield* composeDetails([thing], { ancestors: true });
+      const detail: Thing = { ...items[0]!, ...(ancestors.length === 0 ? {} : { ancestors }) };
       return detail;
     }),
   );
@@ -268,7 +278,7 @@ export class StatusConflictError extends Schema.TaggedError<StatusConflictError>
 
 /**
  * Changes a thing's status if it still has the status the client saw
- * (`from`), as `update` would change it: a done or canceled needs a message,
+ * (`from`), as `close` or `reopen` would change it: a done or canceled needs a message,
  * a close is refused while its gates hold, and a cancel cascades. The check
  * and the write are one transaction.
  */
@@ -277,7 +287,7 @@ export const writeStatus = (
   request: StatusWriteRequest,
 ): Effect.Effect<
   StatusWriteResponse,
-  ThingsError | StatusConflictError,
+  ThingsError | AmbiguousPrefixError | StatusConflictError,
   SqlClient | IdCounter | Caller
 > =>
   Effect.gen(function* () {
@@ -285,7 +295,7 @@ export const writeStatus = (
     return yield* orDie(
       sql.withTransaction(
         Effect.gen(function* () {
-          const id = yield* resolveThingId(ref);
+          const id = yield* resolveThingRef(ref);
           const before = yield* loadThingRow(id);
           if (before.status !== request.from) {
             return yield* new StatusConflictError({
@@ -293,17 +303,13 @@ export const writeStatus = (
               current: before.status,
             });
           }
-          return yield* operations.update({
-            id,
-            status: request.status,
-            ...(request.message === undefined ? {} : { message: request.message }),
-            fields: "all",
-          });
+          const result = yield* writeTransaction(setStatus(id, request.status, request.message));
+          return project(thingResultJson(result), allFields);
         }),
       ),
     );
   }) as Effect.Effect<
     StatusWriteResponse,
-    ThingsError | StatusConflictError,
+    ThingsError | AmbiguousPrefixError | StatusConflictError,
     SqlClient | IdCounter | Caller
   >;

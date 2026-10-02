@@ -63,7 +63,7 @@ describe("MCP protocols", () => {
     }
   });
 
-  test("tools/list names exactly the 14 agent tools", async () => {
+  test("tools/list names exactly the agent tools", async () => {
     const result = await client.request<{ tools: { name: string }[] }>("tools/list");
     expect(result.tools.map((tool) => tool.name).sort()).toEqual(
       [
@@ -71,77 +71,130 @@ describe("MCP protocols", () => {
         "list",
         "tree",
         "ready",
-        "new",
-        "comment",
+        "prime",
+        "create",
         "update",
+        "close",
+        "reopen",
+        "move",
+        "delete",
         "link",
         "unlink",
-        "delete",
-        "apply",
+        "add_goal",
+        "edit_goal",
+        "remove_goal",
+        "approve_goals",
+        "reject_goal",
+        "mark_goal_achieved",
+        "mark_goal_unmet",
+        "add_comment",
+        "delete_comment",
         "claim",
         "release",
-        "prime",
+        "apply",
       ].sort(),
     );
   });
 
+  test("no input takes fields as a string, or a thing id as a string other than an apply $name", async () => {
+    const { tools } = await client.request<{ tools: Tool[] }>("tools/list");
+    const idKeys = new Set([
+      "ids",
+      "id",
+      "targets",
+      "source",
+      "target",
+      "parent",
+      "reparent_notes_to",
+    ]);
+    const found: string[] = [];
+    // Every schema node under a thing-id or fields key that admits a string.
+    const walk = (node: unknown, path: string[], under: string | undefined) => {
+      if (Array.isArray(node)) return node.forEach((item) => walk(item, path, under));
+      if (typeof node !== "object" || node === null) return;
+      const schema = node as Record<string, unknown>;
+      const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+      const isRef = typeof schema.pattern === "string" && schema.pattern.startsWith("^\\$");
+      if (under !== undefined && types.includes("string") && !isRef) {
+        // fields lists names: its items are strings, the value itself isn't.
+        if (!(under === "fields" && path.at(-1) === "items")) found.push(path.join("."));
+      }
+      for (const [key, value] of Object.entries(schema)) {
+        if (key === "properties" && typeof value === "object" && value !== null) {
+          for (const [name, child] of Object.entries(value)) {
+            const tracked = idKeys.has(name) || name === "fields" ? name : undefined;
+            walk(child, [...path, name], tracked ?? (name === "properties" ? undefined : under));
+          }
+        } else {
+          walk(value, [...path, key], under);
+        }
+      }
+    };
+    for (const tool of tools) {
+      walk(tool.inputSchema, [tool.name], undefined);
+      const fields = tool.inputSchema.properties?.fields as Record<string, unknown> | undefined;
+      if (fields !== undefined) expect(fields.type, tool.name).toBe("array");
+    }
+    expect(found).toEqual([]);
+  });
+
   test("tools publish usable input and output schemas, titles and mutation annotations", async () => {
     const inputs: Record<string, { properties: string[]; required: string[] }> = {
-      new: {
-        properties: [
-          "title",
-          "body",
-          "type",
-          "status",
-          "subtype",
-          "tags",
-          "properties",
-          "goals",
-          "message",
-          "fields",
-        ],
-        required: ["title"],
-      },
-      comment: { properties: ["id", "title", "body", "fields"], required: ["id"] },
       show: { properties: ["ids", "fields"], required: ["ids"] },
       list: { properties: ["filter", "fields"], required: [] },
       tree: { properties: ["ids", "depth", "fields"], required: ["ids"] },
       ready: { properties: ["targets", "include_claimed", "fields"], required: [] },
+      create: {
+        properties: ["title", "body", "type", "subtype", "tags", "properties", "goals", "parent"],
+        required: ["title"],
+      },
       update: {
-        properties: [
-          "id",
-          "title",
-          "body",
-          "type",
-          "status",
-          "subtype",
-          "tags",
-          "properties",
-          "goals",
-          "comments",
-          "message",
-          "reparent_to",
-          "reparent_notes_to",
-          "fields",
-        ],
+        properties: ["id", "title", "body", "type", "subtype", "tags", "properties"],
         required: ["id"],
       },
+      close: {
+        properties: ["id", "status", "message", "reparent_notes_to"],
+        required: ["id", "status", "message"],
+      },
+      reopen: { properties: ["id", "message"], required: ["id"] },
+      move: { properties: ["id", "parent"], required: ["id", "parent"] },
+      delete: { properties: ["id"], required: ["id"] },
       link: {
-        properties: ["source", "target", "type", "fields"],
+        properties: ["source", "target", "type"],
         required: ["source", "target", "type"],
       },
       unlink: {
-        properties: ["source", "target", "type", "fields"],
+        properties: ["source", "target", "type"],
         required: ["source", "target", "type"],
       },
-      delete: { properties: ["id", "fields"], required: ["id"] },
-      apply: { properties: ["ops", "fields"], required: ["ops"] },
+      add_goal: {
+        properties: ["id", "outcome", "verification", "position"],
+        required: ["id", "outcome", "verification"],
+      },
+      edit_goal: {
+        properties: ["id", "goal", "outcome", "verification", "position"],
+        required: ["id", "goal"],
+      },
+      remove_goal: { properties: ["id", "goal"], required: ["id", "goal"] },
+      approve_goals: { properties: ["id", "goals", "reason"], required: ["id"] },
+      reject_goal: { properties: ["id", "goal", "reason"], required: ["id", "goal", "reason"] },
+      mark_goal_achieved: {
+        properties: ["id", "goal", "evidence"],
+        required: ["id", "goal", "evidence"],
+      },
+      mark_goal_unmet: {
+        properties: ["id", "goal", "evidence"],
+        required: ["id", "goal", "evidence"],
+      },
+      add_comment: { properties: ["id", "title", "body"], required: ["id"] },
+      delete_comment: { properties: ["id"], required: ["id"] },
+      apply: { properties: ["ops"], required: ["ops"] },
       claim: { properties: ["ids", "token"], required: ["ids"] },
       release: { properties: ["ids", "token"], required: ["ids"] },
       prime: { properties: ["topic"], required: ["topic"] },
     };
     const readOnly = new Set(["show", "list", "tree", "ready", "prime"]);
-    const destructive = new Set(["delete", "apply"]);
+    const destructive = new Set(["delete", "delete_comment", "remove_goal", "apply"]);
     const wrapped = new Set(["show", "list", "tree", "ready", "apply", "claim", "release"]);
     const { tools } = await client.request<{ tools: Tool[] }>("tools/list");
     expect(tools.map((tool) => tool.name).sort()).toEqual(Object.keys(inputs).sort());
@@ -152,8 +205,8 @@ describe("MCP protocols", () => {
         expect(tool.annotations.destructiveHint, tool.name).toBe(destructive.has(tool.name));
       }
       expect(tool.inputSchema.type, tool.name).toBe("object");
-      expect(Object.keys(tool.inputSchema.properties ?? {}), tool.name).toEqual(
-        expect.arrayContaining(inputs[tool.name].properties),
+      expect(Object.keys(tool.inputSchema.properties ?? {}).sort(), tool.name).toEqual(
+        [...inputs[tool.name].properties].sort(),
       );
       expect([...(tool.inputSchema.required ?? [])].sort(), tool.name).toEqual(
         [...inputs[tool.name].required].sort(),
@@ -170,7 +223,9 @@ describe("MCP protocols", () => {
           expect.arrayContaining(
             tool.name === "link" || tool.name === "unlink"
               ? ["source_id", "target_id", "type"]
-              : ["id"],
+              : tool.name.endsWith("_comment")
+                ? ["id", "thing_id", "body"]
+                : ["id"],
           ),
         );
       }
@@ -180,28 +235,25 @@ describe("MCP protocols", () => {
   test("stateless tool calls need no handshake and parse output and tool errors", async () => {
     const a = { name: "claude-code", version: "caller-a" };
     const b = { name: "pi", version: "caller-b" };
-    const created = await client.tool<Thing>(
-      "new",
-      { title: "MCP protocol round trip", fields: "all" },
-      a,
-    );
+    const created = await client.write<Thing>("create", { title: "MCP protocol round trip" }, a);
     expect(created.created_by).toBe(`${a.name}/${a.version}`);
     const updated = await client.callTool<Thing>(
       "update",
-      { id: created.id, title: "MCP protocol edited", fields: "all" },
+      { id: created.id, title: "MCP protocol edited" },
       b,
     );
     expect(updated.isError).toBe(false);
-    expect(updated.data?.updated_by).toBe(`${b.name}/${b.version}`);
+    expect(updated.data?.title).toBe("MCP protocol edited");
     expect(JSON.parse(updated.text)).toEqual(updated.data);
-    expect(updated.errors).toEqual([]);
+    expect(updated.refusal).toBeUndefined();
 
     const refusal = await client.callTool("update", { id: created.id, status: "done" });
     expect(refusal.isError).toBe(true);
     expect(refusal.data).toBeUndefined();
-    expect(refusal.errors).toEqual([expect.objectContaining({ code: "validation" })]);
+    expect(refusal.refusal).toMatchObject({ code: "validation" });
     const shown = await client.tool<{ items: Thing[] }>("show", { ids: [created.id] });
     expect(shown.items[0].title).toBe("MCP protocol edited");
+    expect(shown.items[0].updated_by).toBe(`${b.name}/${b.version}`);
     const topic = await client.tool<string>("prime", { topic: "reference" });
     expect(typeof topic).toBe("string");
     expect(topic.length).toBeGreaterThan(0);
@@ -239,7 +291,7 @@ describe("MCP protocols", () => {
           jsonrpc: "2.0",
           id: 2,
           method: "tools/call",
-          params: { name: "new", arguments: { title: "MCP legacy round trip", fields: "all" } },
+          params: { name: "create", arguments: { title: "MCP legacy round trip" } },
         },
         headers,
       );
@@ -252,9 +304,9 @@ describe("MCP protocols", () => {
       expect(call.result.isError ?? false).toBe(false);
       const thing = JSON.parse(call.result.content[0].text) as Thing;
       expect(thing.title).toBe("MCP legacy round trip");
-      expect(thing.created_by).toBe(`${clientInfo.name}/${clientInfo.version}`);
       const shown = await client.tool<{ items: Thing[] }>("show", { ids: [thing.id] });
       expect(shown.items[0].title).toBe(thing.title);
+      expect(shown.items[0].created_by).toBe(`${clientInfo.name}/${clientInfo.version}`);
     } finally {
       const deleted = await fetch(server.url, {
         method: "DELETE",
@@ -388,17 +440,20 @@ describe("MCP protocols", () => {
         id: 1,
         method: "tools/call",
         params: {
-          name: "new",
-          arguments: { title: "from no client", fields: "all" },
+          name: "create",
+          arguments: { title: "from no client" },
           _meta: withoutClient,
         },
       },
-      { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "new" },
+      { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "create" },
     );
     expect(response.status).toBe(200);
     const { result } = (await response.json()) as { result: { structuredContent: Thing } };
-    expect(result.structuredContent.created_by).toBe("unknown");
-    expect(result.structuredContent.updated_by).toBe("unknown");
+    const shown = await client.tool<{ items: Thing[] }>("show", {
+      ids: [result.structuredContent.id],
+    });
+    expect(shown.items[0].created_by).toBe("unknown");
+    expect(shown.items[0].updated_by).toBe("unknown");
   });
 });
 

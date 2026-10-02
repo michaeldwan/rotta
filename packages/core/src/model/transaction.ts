@@ -7,7 +7,7 @@ import type { ThingType } from "../tools/inputs.ts";
 
 // The two type invariants, checked against the final state of a write
 // transaction rather than op by op, so a compound call lands even when a step
-// on its own wouldn't: `new` a task and `link` it under a plan in one apply.
+// on its own wouldn't: `update` a note into a task and `move` it under a plan in one apply.
 //
 //  1. Live goals imply type "plan".
 //  2. A live task has a live child_of parent that is a plan or a task.

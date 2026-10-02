@@ -1,6 +1,6 @@
 // Core behavior the MCP suite can't see: rows a delete or a comment removal
-// tombstones, reads that skip deleted rows, and the reparent_notes_to,
-// reparent_to and cancel cases the suite leaves out.
+// tombstones, reads that skip deleted rows, and the reparent_notes_to, move
+// and cancel cases the suite leaves out.
 import { assert, describe } from "@effect/vitest";
 import { Effect, Exit } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -66,7 +66,7 @@ describe("delete", () => {
       const target = yield* approvedPlan("target");
       yield* run("link", { source: blocker.id, target: thing.id, type: "blocks" });
       yield* run("link", { source: thing.id, target: target.id, type: "blocks" });
-      yield* run("comment", { id: thing.id, body: "a note" });
+      yield* run("add_comment", { id: thing.id, body: "a note" });
       assert.notInclude(yield* readyIds(), target.id);
       yield* tick;
 
@@ -122,7 +122,7 @@ describe("delete", () => {
       yield* parent(shared.id, outside.id);
       yield* parent(under.id, shared.id);
 
-      const deleted = yield* run("delete", { id: root.id, fields: "effects" });
+      const deleted = yield* run("delete", { id: root.id });
       assert.deepStrictEqual(
         (deleted.effects as Array<Json>).map((e) => [e.relation, e.record.id]),
         [
@@ -142,7 +142,7 @@ describe("delete", () => {
 });
 
 describe("reads skip deleted rows", () => {
-  test("siblings, tree children, ready and inherited context leave out a deleted thing", () =>
+  test("ancestor children, tree children, ready and ancestors leave out a deleted thing", () =>
     Effect.gen(function* () {
       const root = yield* approvedPlan("root", { body: "root body" });
       const me = yield* task("me", root.id);
@@ -151,10 +151,12 @@ describe("reads skip deleted rows", () => {
       yield* run("delete", { id: drop.id });
 
       assert.deepStrictEqual(
-        ((yield* show(me.id)).siblings as Array<Json>).map((s) => s.id),
-        [keep.id],
+        ((yield* run("show", { ids: [me.id] })).ancestors[0].children as Array<Json>).map(
+          (c) => c.id,
+        ),
+        [me.id, keep.id],
       );
-      const tree = yield* run("tree", { ids: [root.id], fields: "id" });
+      const tree = yield* run("tree", { ids: [root.id], fields: ["id"] });
       assert.sameMembers(
         (tree.items[0].children as Array<Json>).map((c) => c.id),
         [me.id, keep.id],
@@ -163,16 +165,17 @@ describe("reads skip deleted rows", () => {
       assert.includeMembers(ready, [me.id, keep.id]);
       assert.notInclude(ready, drop.id);
 
-      // A deleted ancestor in the middle of a chain is left out of the context.
+      // A deleted ancestor in the middle of a chain is left out of the ancestors.
       const middle = yield* create("middle", { body: "middle body" });
       const leaf = yield* create("leaf");
       yield* parent(middle.id, root.id);
       yield* parent(leaf.id, middle.id);
       const sql = yield* SqlClient;
       yield* sql`UPDATE things SET deleted_at = ${T0} WHERE id = ${middle.id}`;
-      const inherited = ((yield* show(leaf.id)).inherited_context ?? []) as Array<Json>;
+      const shownLeaf = yield* run("show", { ids: [leaf.id] });
+      assert.notInclude(shownLeaf.items[0].ancestor_ids ?? [], middle.id);
       assert.notInclude(
-        inherited.map((e) => e.id),
+        ((shownLeaf.ancestors ?? []) as Array<Json>).map((a) => a.id),
         middle.id,
       );
     }));
@@ -180,52 +183,50 @@ describe("reads skip deleted rows", () => {
   test("a property removed with null stops matching a filter, and setting it again brings it back", () =>
     Effect.gen(function* () {
       const thing = yield* create("keep", { properties: { junk: "here" } });
-      assert.deepStrictEqual(yield* listed({ properties: { junk: "here" } }), [thing.id]);
+      assert.deepStrictEqual(yield* listed({ properties: { junk: ["here"] } }), [thing.id]);
       yield* run("update", { id: thing.id, properties: { junk: null } });
-      assert.deepStrictEqual(yield* listed({ properties: { junk: "here" } }), []);
+      assert.deepStrictEqual(yield* listed({ properties: { junk: ["here"] } }), []);
       assert.notProperty((yield* show(thing.id)).properties, "junk");
       yield* run("update", { id: thing.id, properties: { junk: "back" } });
-      assert.deepStrictEqual(yield* listed({ properties: { junk: "back" } }), [thing.id]);
+      assert.deepStrictEqual(yield* listed({ properties: { junk: ["back"] } }), [thing.id]);
       assert.strictEqual((yield* show(thing.id)).properties.junk, "back");
     }));
 });
 
 describe("show and list", () => {
-  test("siblings are ordered by creation, listed once across shared parents", () =>
+  test("parents and an ancestor's children are ordered by creation", () =>
     Effect.gen(function* () {
       const first = yield* create("first parent");
       const second = yield* create("second parent");
       const self = yield* create("self");
       const later = yield* create("created later");
       const earlier = yield* create("created earlier");
-      const shared = yield* create("shared");
-      yield* parent(self.id, first.id);
       yield* parent(self.id, second.id);
+      yield* parent(self.id, first.id);
       yield* parent(later.id, first.id);
-      yield* parent(earlier.id, second.id);
-      yield* parent(shared.id, first.id);
-      yield* parent(shared.id, second.id);
+      yield* parent(earlier.id, first.id);
       const sql = yield* SqlClient;
       yield* sql`UPDATE things SET created_at = ${T0 - 1000} WHERE id = ${earlier.id}`;
+      const result = yield* run("show", { ids: [self.id] });
+      assert.deepStrictEqual(result.items[0].parent_ids, [first.id, second.id]);
       assert.deepStrictEqual(
-        ((yield* show(self.id)).siblings as Array<Json>).map((s) => s.id),
-        [earlier.id, later.id, shared.id],
+        (result.ancestors[0].children as Array<Json>).map((c) => c.id),
+        [earlier.id, self.id, later.id],
       );
     }));
 
-  test("a frontier filter of ready lists what ready lists; empty filter lists narrow nothing", () =>
+  test("a frontier filter of ready lists what ready lists; an empty filter list is refused", () =>
     Effect.gen(function* () {
       const ready = yield* approvedPlan("ready");
       const blocker = yield* approvedPlan("blocker");
       const blocked = yield* approvedPlan("blocked");
       yield* run("link", { source: blocker.id, target: blocked.id, type: "blocks" });
       yield* create("a note");
-      const byFrontier = yield* listed({ frontier: "ready" });
+      const byFrontier = yield* listed({ frontier: ["ready"] });
       assert.sameMembers(byFrontier, yield* readyIds());
       assert.sameMembers(byFrontier, [ready.id, blocker.id]);
-      const all = yield* listed();
-      assert.deepStrictEqual(yield* listed({ frontier: [] }), all);
-      assert.deepStrictEqual(yield* listed({ status: [] }), all);
+      yield* refuse("list", { filter: { frontier: [] } });
+      yield* refuse("list", { filter: { status: [] } });
     }));
 
   test("a thing whose child_of edge was removed reads as unparented", () =>
@@ -253,21 +254,38 @@ describe("show and list", () => {
       yield* run("update", { id: thing.id, tags: ["a>b"] });
       assert.strictEqual(yield* stored, `["a>b"]`);
       for (const tag of ["\t", "line\nbreak"]) {
-        yield* refuse("new", { title: "x", tags: [tag] });
+        yield* refuse("create", { title: "x", tags: [tag] });
       }
     }));
 });
 
-describe("comments merge", () => {
+describe("add_comment and delete_comment", () => {
+  test("adding or removing a comment records the write on its thing", () =>
+    Effect.gen(function* () {
+      const thing = yield* create("thing");
+      yield* tick;
+      const comment = yield* runAs({ actor: "pi/commenter" }, "add_comment", {
+        id: thing.id,
+        body: "a finding",
+      });
+      assert.deepInclude(yield* show(thing.id), {
+        updated_at: new Date(T0 + 1000).toISOString(),
+        updated_by: "pi/commenter",
+      });
+      yield* tick;
+      yield* runAs({ actor: "pi/remover" }, "delete_comment", { id: comment.id });
+      assert.deepInclude(yield* show(thing.id), {
+        updated_at: new Date(T0 + 2000).toISOString(),
+        updated_by: "pi/remover",
+      });
+    }));
+
   test("a removed comment's row records who removed it and when", () =>
     Effect.gen(function* () {
       const thing = yield* create("thing");
-      const comment = yield* run("comment", { id: thing.id, body: "stale guidance" });
+      const comment = yield* run("add_comment", { id: thing.id, body: "stale guidance" });
       yield* tick;
-      yield* runAs({ actor: "pi/remover" }, "update", {
-        id: thing.id,
-        comments: [{ id: comment.id, remove: true }],
-      });
+      yield* runAs({ actor: "pi/remover" }, "delete_comment", { id: comment.id });
       const sql = yield* SqlClient;
       const [row] = yield* sql<Json>`
         SELECT deleted_at, deleted_by, updated_at, updated_by FROM comments WHERE id = ${comment.id}
@@ -282,6 +300,14 @@ describe("comments merge", () => {
         },
       );
     }));
+});
+
+/** A done close of `id` that sweeps its open notes to `destination`. */
+const closing = (id: number, destination: number) => ({
+  id,
+  status: "done",
+  message: "accepted",
+  reparent_notes_to: destination,
 });
 
 describe("reparent_notes_to", () => {
@@ -301,10 +327,14 @@ describe("reparent_notes_to", () => {
       const note = yield* create("observation");
       yield* parent(note.id, stepA.id);
       yield* parent(note.id, stepB.id);
-      const result = yield* run("update", {
+      // A task closes over its open notes, which the plan's close then sweeps.
+      yield* close(stepA.id);
+      yield* close(stepB.id);
+      const result = yield* run("close", {
         id: member.id,
+        status: "done",
+        message: "accepted",
         reparent_notes_to: target.id,
-        fields: "effects",
       });
       assert.deepStrictEqual(result.effects, [
         {
@@ -332,9 +362,7 @@ describe("reparent_notes_to", () => {
       yield* parent(outer.id, member.id);
       yield* parent(inner.id, outer.id);
       yield* parent(inner.id, member.id);
-      const moved = sweepEffects(
-        yield* run("update", { id: member.id, reparent_notes_to: target.id, fields: "effects" }),
-      );
+      const moved = sweepEffects(yield* run("close", closing(member.id, target.id)));
       assert.deepInclude(moved.get(outer.id), {
         removed_parents: [member.id],
         linked_to: target.id,
@@ -354,11 +382,7 @@ describe("reparent_notes_to", () => {
       const shared = yield* create("shared");
       yield* parent(shared.id, outer.id);
       yield* parent(shared.id, elsewhere.id);
-      const error = yield* refuse(
-        "update",
-        { id: member.id, reparent_notes_to: target.id },
-        "foreign_note_parent",
-      );
+      const error = yield* refuse("close", closing(member.id, target.id), "foreign_note_parent");
       assert.deepStrictEqual("detail" in error ? error.detail : undefined, {
         note_id: shared.id,
         parent_id: elsewhere.id,
@@ -377,13 +401,13 @@ describe("reparent_notes_to", () => {
       yield* parent(outer.id, member.id);
       yield* parent(inner.id, outer.id);
       yield* parent(work.id, inner.id);
-      const error = yield* refuse("update", { id: member.id, reparent_notes_to: target.id });
+      const error = yield* refuse("close", closing(member.id, target.id));
       assert.include(error.message, `#${outer.id}`);
       assert.include(error.message, `#${work.id}`);
       assert.deepStrictEqual(yield* parents(outer.id), [member.id]);
 
       yield* close(work.id, "canceled");
-      yield* run("update", { id: member.id, reparent_notes_to: target.id });
+      yield* run("close", closing(member.id, target.id));
       assert.deepStrictEqual(yield* parents(outer.id), [target.id]);
       assert.deepStrictEqual(yield* parents(work.id), [inner.id]);
     }));
@@ -399,18 +423,12 @@ describe("reparent_notes_to", () => {
       const note = yield* create("note under shared");
       yield* parent(note.id, shared.id);
       yield* refuse(
-        "update",
+        "close",
         { id: member.id, status: "done", message: "accepted" },
         "open_descendants",
       );
 
-      const closed = yield* run("update", {
-        id: member.id,
-        status: "done",
-        message: "accepted",
-        reparent_notes_to: target.id,
-        fields: "status,effects",
-      });
+      const closed = yield* run("close", closing(member.id, target.id));
       assert.strictEqual(closed.status, "done");
       assert.deepInclude(sweepEffects(closed).get(note.id), {
         removed_parents: [shared.id],
@@ -420,20 +438,15 @@ describe("reparent_notes_to", () => {
       assert.deepStrictEqual(yield* sortedParents(shared.id), [member.id, outside.id].toSorted());
     }));
 
-  test("runs without a status change, with nothing to move, and beside reparent_to", () =>
+  test("runs with nothing to move, and beside a move in the same apply", () =>
     Effect.gen(function* () {
       const { target, member } = yield* members;
-      yield* refuse("update", { id: member.id, reparent_notes_to: 999 }, "not_found");
-      const nothing = yield* run("update", {
-        id: member.id,
-        status: "done",
-        message: "nothing to sweep",
-        reparent_notes_to: target.id,
-        fields: "status,effects",
-      });
-      assert.deepStrictEqual(nothing, { status: "done" });
+      yield* refuse("close", closing(member.id, 999), "not_found");
+      const nothing = yield* run("close", closing(member.id, target.id));
+      assert.strictEqual(nothing.status, "done");
+      assert.notProperty(nothing, "effects");
 
-      // A task's own note swept to one plan while the task moves to another.
+      // A task's own note swept to one plan as it closes, then the task moves to another.
       const notesDestination = yield* plan("notes destination", "approved");
       const oldParent = yield* plan("old parent", "approved");
       yield* parent(oldParent.id, notesDestination.id);
@@ -441,14 +454,14 @@ describe("reparent_notes_to", () => {
       const step = yield* task("step", oldParent.id);
       const note = yield* create("observation on the step");
       yield* parent(note.id, step.id);
-      const result = yield* run("update", {
-        id: step.id,
-        reparent_notes_to: notesDestination.id,
-        reparent_to: newParent.id,
-        fields: "type,status,effects",
-      });
-      assert.deepStrictEqual(result, {
-        status: "open",
+      const [closed, moved] = (yield* run("apply", {
+        ops: [
+          { op: "close", ...closing(step.id, notesDestination.id) },
+          { op: "move", id: step.id, parent: newParent.id },
+        ],
+      })).items as Array<Json>;
+      assert.deepInclude(closed, {
+        status: "done",
         type: "task",
         effects: [
           {
@@ -462,18 +475,20 @@ describe("reparent_notes_to", () => {
               linked_to: notesDestination.id,
             },
           },
-          {
-            relation: "removed_parent",
-            record: { id: oldParent.id, title: "old parent", status: "open", type: "plan" },
-          },
         ],
       });
+      assert.deepStrictEqual(moved!.effects, [
+        {
+          relation: "removed_parent",
+          record: { id: oldParent.id, title: "old parent", status: "open", type: "plan" },
+        },
+      ]);
       assert.deepStrictEqual(yield* parents(note.id), [notesDestination.id]);
       assert.deepStrictEqual(yield* parents(step.id), [newParent.id]);
     }));
 });
 
-describe("reparent_to", () => {
+describe("move", () => {
   test("a destination already among several parents stays; only the others are removed", () =>
     Effect.gen(function* () {
       const other = yield* create("other parent");
@@ -481,11 +496,7 @@ describe("reparent_to", () => {
       const note = yield* create("note");
       yield* parent(note.id, other.id);
       yield* parent(note.id, destination.id);
-      const moved = yield* run("update", {
-        id: note.id,
-        reparent_to: destination.id,
-        fields: "effects",
-      });
+      const moved = yield* run("move", { id: note.id, parent: destination.id });
       assert.deepStrictEqual(
         (moved.effects as Array<Json>).map((e) => [e.relation, e.record.id]),
         [["removed_parent", other.id]],
@@ -502,11 +513,10 @@ describe("cancel cascade", () => {
       const sub = yield* task("sub", step.id);
       const note = yield* create("observation");
       yield* parent(note.id, step.id);
-      const canceled = yield* run("update", {
+      const canceled = yield* run("close", {
         id: step.id,
         status: "canceled",
         message: "not needed",
-        fields: "effects",
       });
       assert.deepStrictEqual(
         (canceled.effects as Array<Json>).map((e) => [e.relation, e.record.id]),
@@ -514,7 +524,7 @@ describe("cancel cascade", () => {
       );
       assert.strictEqual((yield* show(note.id)).status, "open");
       const error = yield* refuse(
-        "update",
+        "close",
         { id: root.id, status: "done", message: "landing it" },
         "open_descendants",
       );
@@ -530,11 +540,10 @@ describe("cancel cascade", () => {
       const shared = yield* task("shared", root.id);
       yield* parent(shared.id, outside.id);
       const under = yield* task("under shared", shared.id);
-      const canceled = yield* run("update", {
+      const canceled = yield* run("close", {
         id: root.id,
         status: "canceled",
         message: "drop it",
-        fields: "effects",
       });
       assert.deepStrictEqual(
         (canceled.effects as Array<Json>).map((e) => [e.relation, e.record.id]),

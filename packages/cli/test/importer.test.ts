@@ -173,7 +173,7 @@ describe("importProject", () => {
     };
 
     // The first MCP request creates the project, and the server holds it open.
-    assert.strictEqual((await mcp("new", { title: "made in TS" })).id, 1);
+    assert.strictEqual((await mcp("create", { title: "made in TS" })).id, 1);
 
     const plan = goId("p");
     const task = goId("t");
@@ -190,12 +190,16 @@ describe("importProject", () => {
       { id: 3, old_id: task },
     ]);
     assert.strictEqual(counter(dir, "alpha"), 3);
-    const shown = await mcp("show", { ids: [plan, task.slice(0, 8)], fields: "id,title" });
+    // The server finds them by their old ids through the properties filter.
+    const listed = await mcp("list", {
+      filter: { properties: { thing_oid: [plan, task] } },
+      fields: ["id", "title"],
+    });
     assert.deepStrictEqual(
-      (shown.items as Array<Json>).map((thing) => thing.id),
+      (listed.items as Array<Json>).map((thing) => thing.id),
       [2, 3],
     );
-    assert.strictEqual((await mcp("new", { title: "after the import" })).id, 4);
+    assert.strictEqual((await mcp("create", { title: "after the import" })).id, 4);
   });
 
   it("skips things the project already holds, resolving edges and prose to them", async () => {

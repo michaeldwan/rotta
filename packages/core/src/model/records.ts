@@ -66,6 +66,8 @@ export interface ThingRecord {
   properties?: Record<string, unknown>;
   edges?: EdgesByDirection;
   goals?: Array<GoalRecord>;
+  /** The thing's child_of parents, oldest first. */
+  parent_ids?: Array<ThingId>;
   /** Epoch milliseconds of updated_at, for ordering; never output. */
   readonly updatedAtMs: number;
   /** Epoch milliseconds of created_at, for ordering; never output. */

@@ -17,6 +17,7 @@ import { contentDigest } from "../src/contentDigest.ts";
 import {
   approvedPlan,
   create,
+  createClosed,
   importedIds,
   parent,
   run,
@@ -47,7 +48,7 @@ describe("forest", () => {
       yield* tick;
       yield* create("loose note");
       yield* tick;
-      const done = yield* create("done note", { status: "done", message: "finished" });
+      const done = yield* createClosed("done note");
       yield* run("link", { source: newer.id, target: older.id, type: "blocks" });
 
       const roots = yield* forest;
@@ -84,13 +85,13 @@ describe("forest", () => {
 });
 
 describe("thingDetail", () => {
-  test("resolves an id or an imported id, and adds comments, inherited context and siblings", () =>
+  test("resolves an id or an imported id, and adds comments, ancestor_ids and the ancestors", () =>
     Effect.gen(function* () {
       const plan = yield* approvedPlan("plan", { body: "the plan body" });
       const one = yield* task("one", plan.id);
-      yield* task("two", plan.id);
-      yield* run("comment", { id: one.id, body: "a comment" });
-      const onPlan = yield* run("comment", { id: plan.id, body: "a plan comment" });
+      const two = yield* task("two", plan.id);
+      yield* run("add_comment", { id: one.id, body: "a comment" });
+      const onPlan = yield* run("add_comment", { id: plan.id, body: "a plan comment" });
       yield* importedIds(["pj3633mwv8gj2kq1", one.id]);
 
       const byAlias = yield* thingDetail("pj3633mwv8gj2kq1");
@@ -103,22 +104,28 @@ describe("thingDetail", () => {
         detail.comments.map((c: Json) => c.body),
         ["a comment"],
       );
-      assert.deepStrictEqual(detail.inherited_context, [
-        { id: plan.id, title: "plan", body: "the plan body" },
-        {
-          kind: "comment",
-          comment_id: onPlan.id,
-          thing_id: plan.id,
-          title: "",
-          body: "a plan comment",
-          created_at: onPlan.created_at,
-          created_by: "claude-code/test",
-        },
-      ]);
-      assert.deepStrictEqual(
-        detail.siblings.map((s: Json) => s.title),
-        ["two"],
-      );
+      assert.deepStrictEqual(detail.parent_ids, [plan.id]);
+      assert.deepStrictEqual(detail.ancestor_ids, [plan.id]);
+      // The ancestors show returns beside its items, here on the thing.
+      const shown = yield* run("show", { ids: [one.id] });
+      assert.deepStrictEqual(detail.ancestors, shown.ancestors);
+      assert.deepInclude(detail.ancestors[0], {
+        id: plan.id,
+        title: "plan",
+        body: "the plan body",
+        comments: [
+          {
+            id: onPlan.id,
+            body: "a plan comment",
+            created_at: onPlan.created_at,
+            created_by: "claude-code/test",
+          },
+        ],
+        children: [
+          { id: one.id, title: "one", status: "open" },
+          { id: two.id, title: "two", status: "open" },
+        ],
+      });
       const missing = yield* Effect.flip(thingDetail("999"));
       assert.strictEqual(missing.code, "not_found");
     }));
@@ -160,7 +167,7 @@ describe("imported data", () => {
       const encoded = (yield* Schema.encodeEffect(SearchResponse)(found)) as Json;
       assert.deepStrictEqual(pick(encoded.items[0].goals), expected);
       // show preserves empty goal text too.
-      assert.deepStrictEqual(pick((yield* show(plan.id, "goals")).goals), expected);
+      assert.deepStrictEqual(pick((yield* show(plan.id, ["goals"])).goals), expected);
     }));
 
   test("a status comment naming a retired status encodes", () =>
@@ -190,7 +197,7 @@ describe("search", () => {
       yield* tick;
       const words = yield* create("api for the dashboard");
       yield* tick;
-      const closed = yield* create("dashboard api later", { status: "done", message: "done" });
+      const closed = yield* createClosed("dashboard api later");
       yield* tick;
       yield* create("dashboard only");
       const result = yield* search("  Dashboard API ");

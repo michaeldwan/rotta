@@ -1,12 +1,7 @@
 import { Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import {
-  AmbiguousPrefixError,
-  ambiguousMatchLimit,
-  NotFoundError,
-  ValidationError,
-} from "../errors.ts";
-import { lookupAlias, parseThingRef, type ThingId } from "../ThingId.ts";
+import { NotFoundError } from "../errors.ts";
+import { parseThingId, type ThingId } from "../ThingId.ts";
 import type { EdgeType, Frontier, Status, ThingType, Verdict } from "../tools/inputs.ts";
 import { FrontierReasonType, type GoalState } from "../tools/outputs.ts";
 import type { EdgeRef, FrontierReason, GoalRecord, ThingRecord } from "./records.ts";
@@ -88,55 +83,21 @@ export const loadThingRow = (id: ThingId) =>
   Effect.flatMap(findThingRow(id), (row) =>
     Option.isSome(row)
       ? Effect.succeed(row.value)
-      : Effect.fail(new NotFoundError({ kind: "thing", id: String(id) })),
+      : Effect.fail(new NotFoundError({ kind: "thing", id })),
   );
 
 /**
- * The live thing a prefix (lowercase) of an old id names: the one thing whose
- * `thing_oid` is exactly the prefix, or else the one live thing whose
- * `thing_oid` starts with it. No match is not found. Several are ambiguous:
- * several things holding the same old id, or, with none holding it exactly,
- * several whose old ids start with it. input is what the caller wrote, for
- * the not-found refusal.
+ * The live thing a tool's integer id names. An id that isn't a positive
+ * integer, or names no live thing, is not found.
  */
-export const resolveAlias = (prefix: string, input: string = prefix) =>
+export const resolveThingId = (ref: number) =>
   Effect.gen(function* () {
-    const matches = yield* lookupAlias(prefix);
-    if (matches.length === 0) {
-      return yield* new NotFoundError({ kind: "thing", id: input });
-    }
-    const exact = matches.filter((match) => match.alias.toLowerCase() === prefix);
-    const named = exact.length > 0 ? exact : matches;
-    if (named.length === 1) {
-      return named[0]!.id;
-    }
-    return yield* new AmbiguousPrefixError({
-      prefix,
-      matches: named.slice(0, ambiguousMatchLimit),
-      count: named.length,
-    });
-  });
-
-/**
- * The live thing a caller's reference names: 42, "42", "#42", or an imported
- * thing's old id or a unique prefix of it (`resolveAlias`). Anything else, or
- * a deleted thing, is not found. field names the input it came from, for the
- * refusal of an empty value.
- */
-export const resolveThingId = (ref: string | number, field = "id") =>
-  Effect.gen(function* () {
-    if (typeof ref === "string" && ref.trim() === "") {
-      return yield* new ValidationError({ field, reason: "required" });
-    }
-    const notFound = new NotFoundError({ kind: "thing", id: String(ref) });
-    const parsed = parseThingRef(ref);
-    if (Option.isNone(parsed)) {
+    const notFound = new NotFoundError({ kind: "thing", id: ref });
+    const id = parseThingId(ref);
+    if (Option.isNone(id)) {
       return yield* notFound;
     }
-    if (parsed.value._tag === "Alias") {
-      return yield* resolveAlias(parsed.value.prefix, String(ref));
-    }
-    const row = yield* findThingRow(parsed.value.id);
+    const row = yield* findThingRow(id.value);
     if (Option.isNone(row)) {
       return yield* notFound;
     }
@@ -222,6 +183,24 @@ export const attachEdges = (things: ReadonlyArray<ThingRecord>) =>
           ...stamp,
         } satisfies EdgeRef);
       }
+    }
+  });
+
+/** Attaches each thing's child_of parents, oldest first, to things that have any. */
+export const attachParents = (things: ReadonlyArray<ThingRecord>) =>
+  Effect.gen(function* () {
+    if (things.length === 0) return;
+    const sql = yield* SqlClient;
+    const byId = new Map(things.map((t) => [t.id as number, t]));
+    const rows = yield* sql<{ readonly source_id: number; readonly target_id: ThingId }>`
+      SELECT e.source_id, e.target_id FROM edges_live e
+      JOIN things_live t ON t.id = e.target_id
+      WHERE e.type = 'child_of' AND e.source_id IN (SELECT value FROM json_each(${idSet(byId.keys())}))
+      ORDER BY t.created_at, t.id
+    `;
+    for (const row of rows) {
+      const thing = byId.get(row.source_id);
+      if (thing !== undefined) (thing.parent_ids ??= []).push(row.target_id);
     }
   });
 
@@ -358,10 +337,11 @@ export interface Details {
   readonly edges: boolean;
 }
 
-/** Attaches properties, goals, the derived signals and, when asked, edges. */
+/** Attaches properties, parents, goals, the derived signals and, when asked, edges. */
 export const attachDetails = (things: ReadonlyArray<ThingRecord>, details: Details) =>
   Effect.gen(function* () {
     yield* attachProperties(things);
+    yield* attachParents(things);
     if (details.edges) yield* attachEdges(things);
     yield* attachGoals(things);
     yield* attachFrontier(things);

@@ -24,7 +24,9 @@ One project is one SQLite database served by the local Node daemon. It can span
 several repos, but its graph can't cross into another project. The harness sends
 `THINGS_PROJECT` as the `X-Things-Project` header to `/mcp`; no project is inferred
 from cwd or git. Thing IDs are integers within the project, written `#42` in
-prose. Imported legacy IDs still resolve as aliases.
+prose and `42` in tool input. An imported thing's legacy ID is its `thing_oid`
+property, which `list`'s properties filter finds; the dashboard still resolves
+legacy IDs as aliases.
 
 Humans inspect the dashboard at `/<project>/`; agents use MCP operations.
 Claude Code's `/things:plan`, `/things:execute <id> [<id>...]` and
@@ -120,14 +122,11 @@ Capture uses MCP, not the Node CLI. In a scratch project where plan 1 exists,
 this files a discovery and its parent edge together:
 
 ```text
-apply {"ops":[
-  {"op":"new","ref":"$n","title":"Long titles overflow the detail pane","type":"note"},
-  {"op":"link","source":"$n","target":1,"type":"child_of"}
-]}
+create {"title":"Long titles overflow the detail pane","type":"note","parent":1}
 ```
 
-Use the actual parent ID returned by your server. Without a parent, `new`
-creates an inbox note; `list` with `{"filter":{"type":"note","unparented":true}}`
+Use the actual parent ID returned by your server. Without a parent, `create`
+makes an inbox note; `list` with `{"filter":{"type":["note"],"unparented":true}}`
 reads that inbox. Don't run examples in your real backlog.
 
 Anything on anyone's mind — yours or an agent's — enters as a note. A note lands under the plan it emerged from; the inbox is where the rest wait — the notes not colocated with active work. A note under a plan came out of that plan's work, so you can always tell what this plan surfaced from what was already lying around.

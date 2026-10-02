@@ -92,8 +92,15 @@ const subject = thing({
       to_status: "done",
     },
   ],
-  inherited_context: [
-    { id: tid("parent"), title: "Umbrella plan", body: "Inherited guidance prose." },
+  ancestors: [
+    {
+      id: tid("parent"),
+      title: "Umbrella plan",
+      type: "plan",
+      status: "open",
+      body: "Inherited guidance prose.",
+      updated_at: "2026-07-01T00:00:00.000Z",
+    },
   ],
 });
 
@@ -968,26 +975,28 @@ describe("nameForReasons", () => {
     expect(nameForReasons(thing({})).get(tid("self"))).toBe("Self");
   });
 
-  it("names a gating ancestor (an ancestor_unapproved reason's id) from inherited context", () => {
+  it("names a gating ancestor (an ancestor_unapproved reason's id) from ancestors", () => {
     // The gating ancestor can be several child_of hops up, so it is not in
-    // thing.edges — inherited_context is the only source that carries it.
+    // thing.edges — ancestors is the only source that carries it.
     const t = thing({
-      inherited_context: [
-        { id: tid("gp"), title: "Unshaped Plan", body: "" },
+      ancestors: [
         {
-          kind: "comment",
-          comment_id: tid("note"),
-          thing_id: tid("gp"),
-          title: "A Note",
+          id: tid("gp"),
+          title: "Unshaped Plan",
+          type: "plan",
+          status: "open",
           body: "",
-          created_at: "",
+          updated_at: "",
+          comments: [{ id: tid("note"), title: "A Note", body: "", created_at: "" }],
+          children: [{ id: tid("child"), title: "A Child", status: "open" }],
         },
       ],
     });
     const m = nameForReasons(t);
     expect(m.get(tid("gp"))).toBe("Unshaped Plan");
-    // A comment's title names neither the comment's id nor its ancestor's.
+    // Only the ancestor itself is named: not its comments, not its children.
     expect(m.get(tid("note"))).toBeUndefined();
+    expect(m.get(tid("child"))).toBeUndefined();
   });
 
   it("names an ancestor's blocker from the forest, the only source that carries it", () => {

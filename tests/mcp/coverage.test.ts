@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { createClient, type MCPClient } from "./client.js";
+import { createClient, readyFields, thingFields, type MCPClient } from "./client.js";
 import { startServer, type TestServer } from "./launcher.js";
 import {
   createThing,
@@ -15,6 +15,7 @@ import {
   type Thing,
   type Tree,
 } from "./lifecycle-fixtures.js";
+import type { ShowResult } from "./frontier-fixtures.js";
 
 let server: TestServer;
 let client: MCPClient;
@@ -34,67 +35,48 @@ async function missingID(): Promise<ID> {
 
 async function approvedPlan(title: string) {
   const plan = await createThing(client, title, { goals: [goal] });
-  await client.tool("update", {
-    id: plan.id,
-    goals: [{ id: plan.goals![0].id, stamp: { verdict: "approved" } }],
-  });
+  await client.tool("approve_goals", { id: plan.id });
   return plan;
 }
 
 describe("read and reference contracts over MCP", () => {
-  test("mixed apply projections select each result type, including explicit union fields and effects", async () => {
-    for (const fields of [undefined, "slim", "all", "id,title,source_id"]) {
-      const result = await client.tool<Items<Record<string, unknown>>>("apply", {
-        ...(fields === undefined ? {} : { fields }),
-        ops: [
-          { op: "new", ref: "$p", title: "MCP coverage projected parent" },
-          { op: "new", ref: "$c", title: "MCP coverage projected child" },
-          { op: "link", source: "$c", target: "$p", type: "child_of" },
-        ],
-      });
-      expect(result.items).toHaveLength(3);
-      const [p, c, edge] = result.items;
-      expect(p.id).toBeDefined();
-      expect(c.id).toBeDefined();
-      expect(edge).not.toHaveProperty("effects");
-      if (fields === "id,title,source_id") {
-        expect(p).toEqual({ id: p.id, title: "MCP coverage projected parent" });
-        expect(c).toEqual({ id: c.id, title: "MCP coverage projected child" });
-        expect(edge).toEqual({ source_id: c.id });
-      } else {
-        expect(edge).toMatchObject({ source_id: c.id, target_id: p.id, type: "child_of" });
-        if (fields === "slim") {
-          expect(Object.keys(p).sort()).toEqual(["id", "status", "title"]);
-          expect(Object.keys(edge).sort()).toEqual(["source_id", "target_id", "type"]);
-        } else if (fields === "all") {
-          expect(p).toMatchObject({ body: "", created_at: expect.any(String) });
-          expect(edge).toMatchObject({
-            created_at: expect.any(String),
-            created_by: expect.any(String),
-          });
-        } else {
-          expect(p.frontier).toBe("open");
-          expect(p).not.toHaveProperty("body");
-          expect(p).not.toHaveProperty("created_at");
-          expect(edge).toMatchObject({
-            updated_at: expect.any(String),
-            updated_by: expect.any(String),
-          });
-          expect(edge).not.toHaveProperty("created_at");
-        }
-      }
-    }
-    const { items } = await client.tool<Items<Record<string, unknown>>>("apply", {
-      fields: "effects",
+  test("apply returns each op's result in its type's working view, with effects on a cascade", async () => {
+    const result = await client.tool<Items<Record<string, unknown>>>("apply", {
       ops: [
-        { op: "new", ref: "$p", title: "MCP coverage effects parent", type: "plan" },
-        { op: "new", ref: "$c", title: "MCP coverage effects child", type: "task" },
+        { op: "create", ref: "$p", title: "MCP coverage projected parent" },
+        { op: "create", ref: "$c", title: "MCP coverage projected child" },
         { op: "link", source: "$c", target: "$p", type: "child_of" },
-        { op: "update", id: "$p", status: "canceled", message: "drop work" },
+      ],
+    });
+    expect(result.items).toHaveLength(3);
+    const [p, c, edge] = result.items;
+    expect(p).toMatchObject({ title: "MCP coverage projected parent", frontier: "open" });
+    expect(c.id).toBeDefined();
+    expect(p).not.toHaveProperty("body");
+    expect(p).not.toHaveProperty("created_at");
+    expect(edge).not.toHaveProperty("effects");
+    expect(edge).toMatchObject({
+      source_id: c.id,
+      target_id: p.id,
+      type: "child_of",
+      updated_at: expect.any(String),
+      updated_by: expect.any(String),
+    });
+    expect(edge).not.toHaveProperty("created_at");
+    await refuse(client, "apply", {
+      fields: ["id"],
+      ops: [{ op: "create", title: "MCP coverage apply takes no fields" }],
+    });
+    const { items } = await client.tool<Items<Record<string, unknown>>>("apply", {
+      ops: [
+        { op: "create", ref: "$p", title: "MCP coverage effects parent", type: "plan" },
+        { op: "create", ref: "$c", title: "MCP coverage effects child", type: "task" },
+        { op: "link", source: "$c", target: "$p", type: "child_of" },
+        { op: "close", id: "$p", status: "canceled", message: "drop work" },
       ],
     });
     expect(items).toHaveLength(4);
-    expect(Object.keys(items[3])).toEqual(["effects"]);
+    expect(items[3]).toMatchObject({ title: "MCP coverage effects parent", status: "canceled" });
     expect(items[3].effects).toEqual([
       expect.objectContaining({
         relation: "cascaded_descendant",
@@ -107,7 +89,7 @@ describe("read and reference contracts over MCP", () => {
     ]);
   });
 
-  test("edge and comment mutations honor default, slim, all and explicit projections", async () => {
+  test("edge and comment mutations return their working views and take no fields", async () => {
     const a = await createThing(client, "MCP coverage edge source");
     const b = await createThing(client, "MCP coverage edge target");
     const args = { source: a.id, target: b.id, type: "relates_to" };
@@ -122,37 +104,20 @@ describe("read and reference contracts over MCP", () => {
       updated_at: expect.any(String),
     });
     expect(edge).not.toHaveProperty("created_at");
-    expect(await client.tool("unlink", { ...args, fields: "slim" })).toEqual({
+    expect(await client.tool("unlink", { ...args })).toMatchObject({
       source_id: a.id,
       target_id: b.id,
       type: "relates_to",
     });
-    const full = await client.tool("link", { ...args, fields: "all" }, actor);
-    expect(full).toMatchObject({
-      created_by: `${actor.name}/${actor.version}`,
-      created_at: expect.any(String),
-    });
-    expect(await client.tool("unlink", { ...args, fields: "source_id,type" })).toEqual({
-      source_id: a.id,
-      type: "relates_to",
-    });
-    await refuse(client, "link", { ...args, fields: "bogus" });
+    await refuse(client, "link", { ...args, fields: ["source_id"] });
     expect((await showThing(client, a.id)).edges).toBeUndefined();
-    for (const fields of ["slim", "id,thing_id,body"]) {
-      const comment = await client.tool<Comment>("comment", {
-        id: a.id,
-        body: "MCP coverage projected comment",
-        fields,
-      });
-      expect(comment.id).toBeDefined();
-      expect(comment).toEqual({
-        id: comment.id,
-        thing_id: a.id,
-        body: "MCP coverage projected comment",
-      });
-    }
+    await refuse(client, "add_comment", {
+      id: a.id,
+      body: "MCP coverage projected",
+      fields: ["id"],
+    });
     const comment = await client.tool<Comment>(
-      "comment",
+      "add_comment",
       { id: a.id, body: "MCP coverage default comment" },
       actor,
     );
@@ -168,15 +133,17 @@ describe("read and reference contracts over MCP", () => {
     const a = await approvedPlan("MCP coverage ready projection");
     const b = await createThing(client, "MCP coverage related note");
     await client.tool("link", { source: a.id, target: b.id, type: "relates_to" });
-    await client.tool("comment", { id: a.id, body: "MCP coverage readiness comment" });
+    await client.tool("add_comment", { id: a.id, body: "MCP coverage readiness comment" });
     const projected = await client.tool<Items<Thing>>("ready", {
       targets: [a.id],
-      fields: "id,title,edges.outgoing",
+      fields: ["id", "title", "edges"],
     });
     expect(projected.items).toEqual([
       expect.objectContaining({
         id: a.id,
-        edges: { outgoing: { relates_to: [expect.objectContaining({ id: b.id })] } },
+        edges: expect.objectContaining({
+          outgoing: { relates_to: [expect.objectContaining({ id: b.id })] },
+        }),
       }),
     ]);
     expect(projected.items[0]).not.toHaveProperty("status");
@@ -185,24 +152,21 @@ describe("read and reference contracts over MCP", () => {
       expect.objectContaining({ id: a.id, frontier: "ready", type: "plan", unblocks: 0 }),
     ]);
     expect(defaults.items[0]).not.toHaveProperty("properties");
-    expect(await client.tool("ready", { targets: [a.id], fields: "slim" })).toEqual({
-      items: [{ id: a.id, title: a.title, status: "open" }],
-    });
-    expect(await client.tool("ready", { targets: [a.id], fields: "id,unblocks" })).toEqual({
+    expect(await client.tool("ready", { targets: [a.id], fields: ["id", "unblocks"] })).toEqual({
       items: [{ id: a.id, unblocks: 0 }],
     });
-    await refuse(client, "ready", { targets: [a.id], fields: "compact" });
+    await refuse(client, "ready", { targets: [a.id], fields: ["compact"] });
     for (const tool of ["list", "ready"]) {
       const rows = await client.tool<Items<Thing>>(tool, {
         ...(tool === "ready" ? { targets: [a.id] } : {}),
-        fields: "all",
+        fields: tool === "ready" ? readyFields : thingFields,
       });
       expect(rows.items.some((row) => row.id === a.id)).toBe(true);
       for (const row of rows.items) expect(row).not.toHaveProperty("comments");
     }
   });
 
-  test("inherited comments retain provenance and disappear after an apply removal; body entries stay plain", async () => {
+  test("an ancestor's comments retain provenance and disappear after an apply removal", async () => {
     const root = await createThing(client, "MCP coverage inheritance home", {
       body: "MCP coverage ancestor body",
     });
@@ -210,67 +174,56 @@ describe("read and reference contracts over MCP", () => {
     await parent(client, leaf.id, root.id);
     const actor = { name: "pi", version: "coverage-context" };
     const comment = await client.tool<Comment>(
-      "comment",
+      "add_comment",
       { id: root.id, body: "MCP coverage removable inherited guidance" },
       actor,
     );
-    const context = async () =>
-      (
-        await client.tool<Items<{ inherited_context: Record<string, unknown>[] }>>("show", {
-          ids: [leaf.id],
-          fields: "inherited_context",
-        })
-      ).items[0].inherited_context;
-    const inherited = await context();
-    expect(inherited).toHaveLength(2);
-    expect(inherited).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ id: root.id, title: root.title, body: root.body }),
-        expect.objectContaining({
-          comment_id: comment.id,
-          thing_id: root.id,
-          kind: "comment",
-          body: comment.body,
-          created_by: `${actor.name}/${actor.version}`,
-          created_at: comment.created_at,
-        }),
-      ]),
-    );
-    const body = inherited.find((entry) => entry.id === root.id)!;
-    expect(body).not.toHaveProperty("kind");
-    expect(body).not.toHaveProperty("created_by");
-    // id only ever names a thing; a comment entry names its comment and ancestor apart.
-    const commentEntry = inherited.find((entry) => entry.kind === "comment")!;
-    expect(commentEntry).not.toHaveProperty("id");
+    const ancestor = async () => {
+      const result = await client.tool<ShowResult>("show", {
+        ids: [leaf.id],
+        fields: ["ancestor_ids"],
+      });
+      expect(result.items).toEqual([{ ancestor_ids: [root.id] }]);
+      expect(result.ancestors).toHaveLength(1);
+      return result.ancestors![0];
+    };
+    const entry = await ancestor();
+    expect(entry).toMatchObject({ id: root.id, title: root.title, body: root.body });
+    expect(entry.comments).toEqual([
+      expect.objectContaining({
+        id: comment.id,
+        body: comment.body,
+        created_by: `${actor.name}/${actor.version}`,
+        created_at: comment.created_at,
+      }),
+    ]);
     await client.tool("apply", {
-      ops: [{ op: "update", id: root.id, comments: [{ id: comment.id, remove: true }] }],
+      ops: [{ op: "delete_comment", id: comment.id }],
     });
     expect((await showThing(client, root.id)).comments ?? []).toEqual([]);
-    expect(await context()).toEqual([
-      expect.objectContaining({ id: root.id, title: root.title, body: root.body }),
-    ]);
+    expect(await ancestor()).not.toHaveProperty("comments");
   });
 
   test("apply enforces create validation and rolls back close gates and final type invariants", async () => {
-    const before = await client.tool("list", { fields: "id" });
+    const before = await client.tool("list", { fields: ["id"] });
     for (const patch of [
       { status: "planned" },
-      { status: "submitted" },
-      { status: null },
-      { status: "canceled" },
+      { status: "open" },
+      { status: "canceled", message: "closed on create" },
+      { parent: "not an id" },
       { properties: { status: "hidden" } },
     ]) {
       await refuse(client, "apply", {
-        ops: [{ op: "new", title: "MCP coverage invalid apply create", ...patch }],
+        ops: [{ op: "create", title: "MCP coverage invalid apply create", ...patch }],
       });
-      expect(await client.tool("list", { fields: "id" })).toEqual(before);
+      expect(await client.tool("list", { fields: ["id"] })).toEqual(before);
     }
     await refuse(
       client,
       "apply",
       {
         ops: [
-          { op: "new", title: "MCP coverage apply goals on note", type: "note", goals: [goal] },
+          { op: "create", title: "MCP coverage apply goals on note", type: "note", goals: [goal] },
         ],
       },
       "goals_require_plan",
@@ -280,10 +233,10 @@ describe("read and reference contracts over MCP", () => {
       "apply",
       {
         ops: [
-          { op: "new", ref: "$p", title: "MCP coverage refused close parent" },
-          { op: "new", ref: "$c", title: "MCP coverage refused close child" },
+          { op: "create", ref: "$p", title: "MCP coverage refused close parent" },
+          { op: "create", ref: "$c", title: "MCP coverage refused close child" },
           { op: "link", source: "$c", target: "$p", type: "child_of" },
-          { op: "update", id: "$p", status: "done", message: "too early" },
+          { op: "close", id: "$p", status: "done", message: "too early" },
         ],
       },
       "open_descendants",
@@ -293,17 +246,17 @@ describe("read and reference contracts over MCP", () => {
       "apply",
       {
         ops: [
-          { op: "new", title: "MCP coverage orphan batch plan", type: "plan" },
-          { op: "new", title: "MCP coverage orphan batch task", type: "task" },
+          { op: "create", title: "MCP coverage orphan batch plan", type: "plan" },
+          { op: "create", title: "MCP coverage orphan batch task", type: "task" },
         ],
       },
       "task_parent_required",
     );
-    expect(await client.tool("list", { fields: "id" })).toEqual(before);
+    expect(await client.tool("list", { fields: ["id"] })).toEqual(before);
     const result = await client.tool<Items<Thing>>("apply", {
       ops: [
-        { op: "new", ref: "$p", title: "MCP coverage final-state parent", type: "plan" },
-        { op: "new", ref: "$t", title: "MCP coverage final-state task", type: "task" },
+        { op: "create", ref: "$p", title: "MCP coverage final-state parent", type: "plan" },
+        { op: "create", ref: "$t", title: "MCP coverage final-state task", type: "task" },
         { op: "link", source: "$t", target: "$p", type: "child_of" },
         { op: "update", id: "$t", type: "note" },
         { op: "unlink", source: "$t", target: "$p", type: "child_of" },
@@ -313,64 +266,73 @@ describe("read and reference contracts over MCP", () => {
     expect(await parents(client, result.items[1].id)).toEqual([]);
   });
 
-  test("goal ownership and blank verification with a forward stamp refuse atomically", async () => {
+  test("goal ownership and a blank verification refuse atomically", async () => {
     const own = await createThing(client, "MCP coverage goal validation home", { goals: [goal] });
     // Goal ids number within their plan, so name a goal of `other` that `own` doesn't have.
     const other = await createThing(client, "MCP coverage foreign goal home", {
       goals: [goal, goal],
     });
     const before = await showThing(client, own.id);
-    for (const goals of [
-      [{ id: other.goals![1].id, outcome: "foreign edit" }],
-      [{ id: own.goals![0].id, verification: " ", stamp: { verdict: "approved" } }],
+    for (const op of [
+      { op: "edit_goal", id: own.id, goal: other.goals![1].id, outcome: "foreign edit" },
+      { op: "edit_goal", id: own.id, goal: own.goals![0].id, verification: " " },
     ]) {
-      await refuse(client, "update", { id: own.id, title: "must roll back", goals });
+      await refuse(client, "apply", {
+        ops: [
+          { op: "update", id: own.id, title: "must roll back" },
+          op,
+          { op: "approve_goals", id: own.id },
+        ],
+      });
       expect(await showThing(client, own.id)).toEqual(before);
     }
-    for (const status of ["planned", "submitted"]) {
+    for (const status of ["planned", "submitted", "done"]) {
       await refuse(client, "apply", { ops: [{ op: "update", id: own.id, status }] });
       expect(await showThing(client, own.id)).toEqual(before);
     }
   });
 
-  test("new and delete validate selectors before writes and delete projects the pre-deletion row", async () => {
-    const before = await client.tool("list", { fields: "id" });
-    for (const fields of ["compact", "bogus"]) {
-      await refuse(client, "new", { title: "MCP coverage invalid create projection", fields });
-      expect(await client.tool("list", { fields: "id" })).toEqual(before);
+  test("create and delete take no fields, and delete returns the pre-deletion row's working view", async () => {
+    const before = await client.tool("list", { fields: ["id"] });
+    for (const fields of ["all", ["id"]]) {
+      await refuse(client, "create", { title: "MCP coverage invalid create projection", fields });
+      expect(await client.tool("list", { fields: ["id"] })).toEqual(before);
     }
     const full = await createThing(client, "MCP coverage delete full row", {
       body: "retained snapshot body",
     });
-    await refuse(client, "delete", { id: full.id, fields: "compact" });
+    await refuse(client, "delete", { id: full.id, fields: ["id"] });
     expect((await showThing(client, full.id)).body).toBe(full.body);
-    const snapshot = await client.tool<Thing>("delete", { id: full.id, fields: "all" });
-    expect(snapshot).toMatchObject({ id: full.id, body: full.body, created_at: full.created_at });
-    const slim = await createThing(client, "MCP coverage delete slim row");
-    expect(await client.tool("delete", { id: slim.id, fields: "slim" })).toEqual({
-      id: slim.id,
-      title: slim.title,
+    const snapshot = await client.tool<Thing>("delete", { id: full.id });
+    expect(snapshot).toMatchObject({
+      id: full.id,
+      title: full.title,
       status: "open",
+      frontier: "open",
+      type: "note",
     });
-    for (const thing of [full, slim])
-      await refuse(client, "show", { ids: [thing.id] }, "not_found");
+    expect(snapshot).not.toHaveProperty("body");
+    await refuse(client, "show", { ids: [full.id] }, "not_found");
   });
 
-  test("apply resolves both reparent destinations as refs and rolls back a sweep on a later failure", async () => {
+  test("apply resolves move and sweep destinations as refs and rolls back a sweep on a later failure", async () => {
     const old = await createThing(client, "MCP coverage original parent", { type: "plan" });
-    const step = await createThing(client, "MCP coverage movable step");
-    await client.tool("update", { id: step.id, type: "task", reparent_to: old.id });
+    const step = await createThing(client, "MCP coverage movable step", {
+      type: "task",
+      parent: old.id,
+    });
     const moved = await client.tool<Items<Thing>>("apply", {
       ops: [
-        { op: "new", ref: "$p", title: "MCP coverage ref destination", type: "plan" },
-        { op: "update", id: step.id, reparent_to: "$p" },
+        { op: "create", ref: "$p", title: "MCP coverage ref destination", type: "plan" },
+        { op: "move", id: step.id, parent: "$p" },
       ],
     });
     expect(await parents(client, step.id)).toEqual([moved.items[0].id]);
     const member = await createThing(client, "MCP coverage sweep member", { goals: [goal] });
-    await client.tool("update", {
+    await client.tool("mark_goal_achieved", {
       id: member.id,
-      goals: [{ id: member.goals![0].id, stamp: { verdict: "achieved" } }],
+      goal: member.goals![0].id,
+      evidence: "checked",
     });
     await parent(client, member.id, old.id);
     const note = await createThing(client, "MCP coverage swept discovery");
@@ -383,7 +345,7 @@ describe("read and reference contracts over MCP", () => {
       {
         ops: [
           {
-            op: "update",
+            op: "close",
             id: member.id,
             status: "done",
             message: "accepted",
@@ -397,12 +359,11 @@ describe("read and reference contracts over MCP", () => {
     expect(await showThing(client, member.id)).toEqual(before);
     expect(await parents(client, note.id)).toEqual([member.id]);
     const swept = await client.tool<Items<Thing>>("apply", {
-      fields: "all",
       ops: [
-        { op: "new", ref: "$wrapper", title: "MCP coverage sweep ref wrapper", type: "plan" },
+        { op: "create", ref: "$wrapper", title: "MCP coverage sweep ref wrapper", type: "plan" },
         { op: "link", source: old.id, target: "$wrapper", type: "child_of" },
         {
-          op: "update",
+          op: "close",
           id: member.id,
           status: "done",
           message: "accepted",
@@ -457,11 +418,10 @@ describe("read and reference contracts over MCP", () => {
     for (const thing of [child, shared])
       await client.tool("update", { id: thing.id, type: "task" });
     await client.tool("claim", { ids: [child.id] });
-    const canceled = await client.tool<Thing>("update", {
+    const canceled = await client.tool<Thing>("close", {
       id: root.id,
       status: "canceled",
       message: "drop work",
-      fields: "effects",
     });
     expect(canceled.effects).toEqual(
       expect.arrayContaining([
@@ -487,7 +447,7 @@ describe("read and reference contracts over MCP", () => {
     expect(shown.comments![0].body.trim()).not.toBe("");
     const claimed = await client.tool<Items<{ claimed?: boolean }>>("show", {
       ids: [child.id],
-      fields: "claimed",
+      fields: ["claimed"],
     });
     expect(claimed.items[0].claimed ?? false).toBe(false);
     expect((await showThing(client, shared.id)).status).toBe("open");
@@ -507,13 +467,17 @@ describe("read and reference contracts over MCP", () => {
       await client.tool("update", { id: thing.id, body: `activity on ${thing.title}` });
     }
     const tree = async () =>
-      (await client.tool<Items<Tree>>("tree", { ids: [root.id], fields: "id,title,frontier" }))
-        .items[0];
+      (
+        await client.tool<Items<Tree>>("tree", {
+          ids: [root.id],
+          fields: ["id", "title", "frontier"],
+        })
+      ).items[0];
     expect((await tree()).children.map((row) => row.id)).toEqual([c.id, b.id, a.id]);
     const nested = await createThing(client, "MCP coverage nested activity");
     await parent(client, nested.id, a.id);
     await delay(20);
-    await client.tool("comment", { id: nested.id, body: "newest subtree activity" });
+    await client.tool("add_comment", { id: nested.id, body: "newest subtree activity" });
     expect((await tree()).children.map((row) => row.id)).toEqual([a.id, c.id, b.id]);
     expect((await tree()).children[0].children.map((row) => row.id)).toEqual([nested.id]);
     const blocked = await approvedPlan("MCP coverage blocked tree child");
@@ -535,10 +499,10 @@ describe("read and reference contracts over MCP", () => {
     };
     const created = await client.tool<Items<Thing>>(
       "apply",
-      { fields: "all", ops: [{ op: "new", title: "MCP coverage batch provenance", properties }] },
+      { ops: [{ op: "create", title: "MCP coverage batch provenance", properties }] },
       author,
     );
-    const thing = created.items[0];
+    const thing = await showThing(client, created.items[0].id);
     expect(thing).toMatchObject({
       created_by: `${author.name}/${author.version}`,
       updated_by: `${author.name}/${author.version}`,
@@ -546,16 +510,10 @@ describe("read and reference contracts over MCP", () => {
     });
     const updated = await client.tool<Items<Thing>>(
       "apply",
-      { fields: "all", ops: [{ op: "update", id: thing.id, body: "edited through apply" }] },
+      { ops: [{ op: "update", id: thing.id, body: "edited through apply" }] },
       editor,
     );
-    expect(updated.items[0]).toMatchObject({
-      id: thing.id,
-      created_by: thing.created_by,
-      created_at: thing.created_at,
-      updated_by: `${editor.name}/${editor.version}`,
-      properties,
-    });
+    expect(updated.items[0]).toMatchObject({ id: thing.id });
     expect(await showThing(client, thing.id)).toMatchObject({
       created_by: thing.created_by,
       updated_by: `${editor.name}/${editor.version}`,
@@ -578,10 +536,10 @@ describe("read and reference contracts over MCP", () => {
     expect((await showThing(client, a.id)).edges?.outgoing?.relates_to).toEqual([
       expect.objectContaining({ id: b.id }),
     ]);
-    await refuse(client, "show", { ids: [a.id], fields: "outcome" });
+    await refuse(client, "show", { ids: [a.id], fields: ["outcome"] });
     const missing = await missingID();
     const failure = await refuse(client, "show", { ids: [missing] }, "not_found");
-    expect(failure).toMatchObject({ input: missing, detail: { kind: "thing" } });
+    expect(failure).toMatchObject({ id: missing, kind: "thing" });
     expect((await showThing(client, a.id)).title).toBe(a.title);
   });
 });

@@ -74,32 +74,29 @@ Write the plan so an agent who missed this conversation can execute it:
   make research a child only when answering it requires substantial implementation.
 - Use a task for a step in this plan. Use a nested plan, with its own goals, for work that
   could have been requested and verified on its own.
-- Link every child to its parent with `child_of`. Add `blocks` edges only where one child
-  can't start before another finishes. Children with no `blocks` path between them are built
-  at the same time, so split the work so they don't edit the same files, and add a `blocks`
-  edge where they must be ordered.
+- File every child under its parent with `parent`, which makes its `child_of` edge. Add
+  `blocks` edges only where one child can't start before another finishes. Children with no
+  `blocks` path between them are built at the same time, so split the work so they don't
+  edit the same files, and add a `blocks` edge where they must be ordered.
 
-File the parent, every new child, and all edges in one `apply`. Use `$ref` values to connect
-things created in the transaction:
+File the parent, every new child, and all edges in one `apply`. A `create` op's `ref` names
+the new thing for later ops, and its `parent` files it under another:
 
 ```jsonl
-{"op":"new","ref":"$p","title":"<plan>","type":"plan","body":"<why this plan matters and the context its children need>","goals":[{"outcome":"<what will be true>","verification":"<existing check>"}]}
-{"op":"new","ref":"$a","title":"<step in the plan>","type":"task"}
-{"op":"new","ref":"$b","title":"<separable work>","type":"plan","goals":[{"outcome":"<what B delivers>","verification":"<existing check>"}]}
-{"op":"link","source":"$a","target":"$p","type":"child_of"}
-{"op":"link","source":"$b","target":"$p","type":"child_of"}
+{"op":"create","ref":"$p","title":"<plan>","type":"plan","body":"<why this plan matters and the context its children need>","goals":[{"outcome":"<what will be true>","verification":"<existing check>"}]}
+{"op":"create","ref":"$a","title":"<step in the plan>","type":"task","parent":"$p"}
+{"op":"create","ref":"$b","title":"<separable work>","type":"plan","parent":"$p","goals":[{"outcome":"<what B delivers>","verification":"<existing check>"}]}
 {"op":"link","source":"$a","target":"$b","type":"blocks"}
 ```
 
-When refining an existing note, use an `update` operation for it in the same `apply` instead of
-the parent `new` operation.
+When refining an existing note, replace the parent's `create` op with an `update` op that
+sets its type, title, and body, an `add_goal` op for each goal, and a `move` op if its
+parent should change. Children then name the note's id as their `parent`.
 
-Stamp the top plan's goals approved immediately after filing. Their approval records the
-agreement already reached with the human:
+Approve the top plan's goals immediately after filing. Their approval records the agreement
+already reached with the human:
 
-```
-update {"id":"<plan-id>","goals":[{"id":"<goal-id>","stamp":{"verdict":"approved","description":"approved in conversation"}}]}
-```
+    approve_goals {"id":<plan-id>,"reason":"approved in conversation"}
 
 ## Review the plan
 
@@ -108,9 +105,7 @@ Fix defects without changing the agreed result or prescribing a narrower path to
 If a check can't establish its outcome, repair the check rather than adding more steps
 for the implementer. Then have the same reviewer approve each nested plan's goals with:
 
-```
-update {"id":"<nested-plan-id>","goals":[{"id":"<goal-id>","stamp":{"verdict":"approved"}}]}
-```
+    approve_goals {"id":<nested-plan-id>}
 
 The top plan's goals stay under the human's approval. Use one checklist:
 
@@ -129,9 +124,9 @@ The top plan's goals stay under the human's approval. Use one checklist:
   open rather than prescribed by file or symbol inventories?
 - Do each thing's title, body, type, deliverables, and goals still agree?
 
-Editing a top-level goal clears its approval. If review only corrects its wording or
-verification without changing the agreed meaning, stamp it approved again. If the meaning
+Editing a top-level goal with `edit_goal` clears its approval. If review only corrects its
+wording or verification without changing the agreed meaning, approve it again. If the meaning
 changes, return it to the human for agreement and approval.
 
-Run `ready {"targets":["<plan-id>"]}` to confirm the intended work is available. End by
+Run `ready {"targets":[<plan-id>]}` to confirm the intended work is available. End by
 handing over the plan id.

@@ -2,47 +2,31 @@
 import { Cause, Context, Effect, Layer, Option, Result, Schema, Stream } from "effect";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import type * as JsonSchema from "effect/JsonSchema";
-import { errorEnvelope, Refusal, ValidationError } from "@things/core";
+import {
+  decodeToolInput,
+  Refusal,
+  refusalOf,
+  toRefusal,
+  ValidationError,
+  type ToolName,
+} from "@things/core";
 import { harnessFor, PrimeText, renderTopic } from "./prime.ts";
 import { Store } from "./Store.ts";
 
 /** A failure the host reports without detail: a defect, logged. */
 export const InternalRefusal = Schema.Struct({
-  error: Schema.String,
   code: Schema.Literal("internal"),
+  message: Schema.String,
 });
 
 /**
- * A refusal as the model reads it: `{error, code, detail?}`. An operation's
- * refusal (`Refusal`) carries the detail for its code; the host can also return
+ * How a tool fails, as the model reads it: one JSON object with `code`,
+ * `message` and the fields that locate and explain it. An operation's refusal
+ * (`Refusal`) carries the fields for its code; the host can also return
  * `internal`.
  */
 export const ToolRefusal = Schema.Union([...Refusal.members, InternalRefusal]);
 export type ToolRefusal = typeof ToolRefusal.Type;
-
-/**
- * How a tool fails: the lines of the result's text, one JSON object each. One
- * refusal is one line. A tool over several ids that can refuse some of them
- * (`partialResult`) has a line per id: its result, or its refusal with the id
- * as `input`.
- */
-export const toolFailure = (partialResult?: Schema.Codec<unknown>) =>
-  Schema.Struct({
-    lines: Schema.Array(
-      partialResult === undefined ? ToolRefusal : Schema.Union([ToolRefusal, partialResult]),
-    ),
-  });
-
-/** The failure of a tool whose lines are only refusals. */
-export const ToolFailure = toolFailure();
-
-/**
- * A failure as a handler returns it. A partial failure's lines are checked
- * against its tool's `toolFailure` when the failure is encoded.
- */
-export interface ToolFailure {
-  readonly lines: ReadonlyArray<unknown>;
-}
 
 /**
  * Marks a tool whose result is prose for the model to read, not JSON: its
@@ -82,16 +66,14 @@ export const renderTopicForClient = (
   Effect.gen(function* () {
     const client = yield* currentClient;
     const config = yield* store.config.pipe(
-      Effect.mapError((error): ToolRefusal => ({ error: error.message, code: "internal" })),
+      Effect.mapError((error): ToolRefusal => ({ code: "internal", message: error.message })),
     );
     const rendered = renderTopic(text, topic, harnessFor(client?.name), config);
     if (Result.isFailure(rendered)) {
       const { field, message } = rendered.failure;
-      return yield* Effect.fail<ToolRefusal>({
-        error: `${field}: ${message}`,
-        code: "validation",
-        detail: { field, message },
-      });
+      return yield* Effect.fail<ToolRefusal>(
+        refusalOf(new ValidationError({ field, reason: message })),
+      );
     }
     return rendered.success;
   });
@@ -100,10 +82,7 @@ export const renderTopicForClient = (
 export const makePrimeHandler = Effect.gen(function* () {
   const text = yield* PrimeText;
   const store = yield* Store;
-  return ({ topic }: { readonly topic: string }) =>
-    renderTopicForClient(text, store, topic).pipe(
-      Effect.mapError((refusal): ToolFailure => ({ lines: [refusal] })),
-    );
+  return ({ topic }: { readonly topic: string }) => renderTopicForClient(text, store, topic);
 });
 
 // ---------------------------------------------------------------------------
@@ -130,7 +109,7 @@ const procedurePrompts: ReadonlyArray<ProcedurePrompt> = [
   },
 ];
 
-const promptFailure = (refusal: ToolRefusal) => new Error(refusal.error);
+const promptFailure = (refusal: ToolRefusal) => new Error(refusal.message);
 
 /**
  * Registers the procedures a human starts as prompts: `execute`, `planning`
@@ -194,10 +173,10 @@ const messageOf = (error: unknown): string =>
       ? error
       : JSON.stringify(error);
 
-const toolError = (lines: ReadonlyArray<unknown>) =>
+const toolError = (refusal: unknown) =>
   new McpSchema.CallToolResult({
     isError: true,
-    content: [{ type: "text", text: lines.map((line) => `${JSON.stringify(line)}\n`).join("") }],
+    content: [{ type: "text", text: JSON.stringify(refusal) }],
   });
 
 // MCP requires an object root, so a schema whose root is a `$ref` is inlined.
@@ -224,11 +203,11 @@ const jsonSchemaOf = (schema: Schema.Constraint): JsonSchema.JsonSchema => {
  *
  * - success: the encoded result as `structuredContent` and as JSON text, or,
  *   for a `TextResult` tool, the text alone;
- * - input that fails the parameters schema: a `validation` error. That
- *   includes a field the schema doesn't name, as the published schema
- *   (`additionalProperties: false`) says;
- * - a failure the tool declares: its encoded failure, one JSON object per line;
- * - anything else: an `internal` error, logged.
+ * - input that fails the parameters schema: a `validation` refusal listing
+ *   each problem with its path. That includes a field the schema doesn't name,
+ *   as the published schema (`additionalProperties: false`) says;
+ * - a failure the tool declares: its encoded refusal, one JSON object;
+ * - anything else: an `internal` refusal, logged.
  */
 export const registerToolkit = <Tools extends Record<string, Tool.Any>>(
   toolkit: Toolkit.Toolkit<Tools>,
@@ -254,7 +233,7 @@ export const registerToolkit = <Tools extends Record<string, Tool.Any>>(
       const title = Option.getOrUndefined(Context.getOption(annotations, Tool.Title));
       const internal = (cause: Cause.Cause<unknown>) =>
         Effect.logError(`tool ${tool.name} failed`, cause).pipe(
-          Effect.as(toolError([{ error: messageOf(Cause.squash(cause)), code: "internal" }])),
+          Effect.as(toolError({ code: "internal", message: messageOf(Cause.squash(cause)) })),
         );
       yield* server.addTool({
         tool: new McpSchema.Tool({
@@ -273,18 +252,24 @@ export const registerToolkit = <Tools extends Record<string, Tool.Any>>(
         }),
         annotations,
         handle: (payload) =>
-          (
-            built.handle(
-              tool.name as keyof Tools,
-              payload ?? {},
-              undefined,
-              decodeOptions,
-            ) as Effect.Effect<
-              Stream.Stream<Tool.HandlerResult<Tool.Any>, unknown, McpSchema.McpRequestContext>,
-              unknown,
-              McpSchema.McpRequestContext
-            >
-          ).pipe(
+          // The input is decoded here first, by the core, so a refusal can
+          // name each problem (and a bad apply op its index); the toolkit's
+          // own decode reports only a description.
+          decodeToolInput(tool.name as ToolName, payload ?? {}).pipe(
+            Effect.mapError(toRefusal),
+            Effect.flatMap(
+              () =>
+                built.handle(
+                  tool.name as keyof Tools,
+                  payload ?? {},
+                  undefined,
+                  decodeOptions,
+                ) as Effect.Effect<
+                  Stream.Stream<Tool.HandlerResult<Tool.Any>, unknown, McpSchema.McpRequestContext>,
+                  unknown,
+                  McpSchema.McpRequestContext
+                >,
+            ),
             Stream.unwrap,
             Stream.runLast,
             Effect.flatMap(Effect.fromOption),
@@ -308,11 +293,11 @@ export const registerToolkit = <Tools extends Record<string, Tool.Any>>(
                 : undefined;
               if (reason?._tag === "ToolParameterValidationError") {
                 const refusal = new ValidationError({ reason: reason.description });
-                return Effect.succeed(toolError([errorEnvelope(refusal)]));
+                return Effect.succeed(toolError(refusalOf(refusal)));
               }
               if (isDeclaredFailure(error)) {
                 return encodeFailure(error, encodeOptions).pipe(
-                  Effect.map((encoded) => toolError((encoded as ToolFailure).lines)),
+                  Effect.map(toolError),
                   Effect.catchCause(internal),
                 );
               }

@@ -135,12 +135,12 @@ rolled-back insert rolls back its counter change. Goals count upward within
 one plan and don't reuse removed goal numbers. `position` is display order,
 kept contiguous among live goals, not identity.
 
-Thing input accepts `42`, `"42"` or `"#42"`. A nonnumeric string resolves
-against live `thing_oid` properties, case-insensitively, as an exact old ID or
-unique prefix. Ambiguity is refused. Digit-only strings remain integer
-references, even if they also prefix an old ID. Integer prefixes aren't a
-lookup mechanism. Dashboard URLs using a resolvable legacy alias redirect to
-the integer URL.
+Tool input names a thing by its integer ID; in `apply`, a `$name` ref may
+stand in for one. An imported thing's old ID is its `thing_oid` property, found
+with `list`'s properties filter. The dashboard API still resolves `42`, `"#42"`,
+or a nonnumeric string against live `thing_oid` properties, case-insensitively,
+as an exact old ID or unique prefix; ambiguity is refused, and dashboard URLs
+using a resolvable legacy alias redirect to the integer URL.
 
 ### Edges and context
 
@@ -150,12 +150,16 @@ source a prerequisite. The other authored types are `duplicate_of`,
 `child_of` cycles, but legacy imports can retain them; recursive reads dedupe
 paths and bound tree expansion when a row repeats on the path.
 
-`show` composes a thing's goals, edges, comments and siblings with inherited
-context. Every `child_of` ancestor contributes its body and comments, regardless
-of type. A comment has exactly one home and isn't itself a thing or edge.
-Status changes append comments with `from_status` and `to_status`; ordinary
-comments have neither. Comments aren't edited through MCP. `update.comments`
-can irreversibly remove named comments belonging to that thing.
+`show` composes a thing's goals, edges, comments, `parent_ids` and
+`ancestor_ids`: every `child_of` ancestor at every depth, nearest first,
+regardless of type. Each ancestor comes once per call, in the result's
+`ancestors`, however many items name it: its title, type, status, body, goal
+outcomes and states, its own comments, and its `children`. The
+dashboard's detail read is the same core read (`composeDetails`), with the
+ancestors on the thing. A comment has exactly one home and isn't itself a thing
+or edge. Status changes append comments with `from_status` and `to_status`;
+ordinary comments have neither. Comments aren't edited through MCP;
+`delete_comment` irreversibly removes one.
 
 ### Goal state
 
@@ -234,8 +238,7 @@ changed, rather than revalidating all imported history:
 2. An open task requires an open task or plan `child_of` parent.
 
 This lets one apply create a task and link its parent without exposing an
-invalid intermediate state. Closing requires a nonblank `message`, including
-terminal creates. A plan's `done` requires at least one goal, all achieved,
+invalid intermediate state. Closing requires a nonblank `message`. A plan's `done` requires at least one goal, all achieved,
 and no open descendant of any type. A task's done gate ignores note-typed
 open descendants, but not unfinished tasks or plans below notes.
 
@@ -246,9 +249,9 @@ those cascades. The done gate counts every reachable open descendant --
 sharing another parent doesn't exempt it. Terminal transitions and deletion
 clear claims in the same transaction.
 
-`reparent_to` replaces one thing's own parents with a named parent, or removes
-all with `null`, before final invariant checks. `reparent_notes_to` sweeps open
-note descendants toward an ancestor plan before closing. It refuses foreign
+`move` replaces one thing's own parents with a named parent, or removes all
+with `null`, before final invariant checks. `close`'s `reparent_notes_to`
+sweeps open note descendants toward an ancestor plan before closing. It refuses foreign
 parent paths and notes carrying unfinished committed work; nested notes ride
 along. A refused close rolls the sweep back. Results expose `effects` such as
 `removed_parent`, `reparented_note`, `cascaded_descendant` and `preserved_boundary`.
@@ -274,55 +277,86 @@ transport rather than relying on a harness-specific session convention.
 No MCP-session identifier is stored as provenance. Instructions name the
 header-selected project and mark it new until its database exists; they don't
 name an owner or a caller. The header fits Claude Code's 2,048-character
-instruction limit, checked with a long project name by the TS tests.
+instruction limit, checked with a long project name by the TS tests. Its first
+line says what the server is and to load procedures with `prime`, since pi
+shows a codemode server by one line: the configured `description`, which the
+pi extension sets, or else the instructions' first line.
 
 ### Tools and results
 
 | Tools | Purpose |
 |---|---|
 | `show`, `list`, `tree`, `ready` | read composed work and the graph |
-| `new`, `comment`, `update` | author work, context and goal verdicts |
-| `link`, `unlink`, `delete` | graph changes and irreversible removal |
-| `apply` | batch op-tagged writes in one transaction |
+| `create`, `update`, `close`, `reopen`, `move`, `delete` | author and file things, change status, irreversible removal |
+| `link`, `unlink` | graph changes |
+| `add_goal`, `edit_goal`, `remove_goal`, `approve_goals`, `reject_goal`, `mark_goal_achieved`, `mark_goal_unmet` | a plan's goals and their verdicts |
+| `add_comment`, `delete_comment` | context on a thing |
+| `apply` | run several writes in one transaction |
 | `claim`, `release` | coordinate work using returned tokens |
 | `prime` | render a procedure topic as text |
 
 Inputs are JSON objects, decoded strictly. Unknown keys fail validation.
 There are no `--body`, stdin or file-reference conventions; the client sends
-strings directly. `fields` selects comma-separated dotted paths, `all` or
-`slim` where supported. `list` defaults to open things; its filter combines
-status, type, subtype, frontier, parentlessness, staleness, search, tags and
-properties. Search there matches any word in title, body, goal or comment;
-`stale` means untouched for fourteen days.
+strings directly. A read's `fields` is a list of the field names its results
+have, which its input schema lists; omitted, the read returns its default view
+(`show` returns every field, and sends `ancestors` when its items include
+`ancestor_ids`). Writes take no `fields` and return their default
+view. `list` defaults to open things; its filter combines status, type,
+subtype, frontier, parentlessness, staleness, search, tags and properties, each
+list-valued key taking a list. Search there matches things containing every
+word, each in a title, body, goal or comment; `stale` means untouched for
+fourteen days. `tree`'s `depth` is at least 1, and omitted walks the whole
+subtree.
 
-Singular writes return one object. `show`, `list`, `tree`, `ready`, `apply`,
+Singular writes return one object, as each tool's output schema lists it:
+`create`, `update` and `reopen` return the thing's working view; `close`,
+`move` and `delete` add the write's `effects`; the goal tools add the plan's
+`goals`. `show`, `list`, `tree`, `ready`, `apply`,
 `claim` and `release` return `{items:[...]}`, even for one item. Successful
 JSON results appear as `structuredContent` and matching text. Prime is text
 only, with no output schema, so a client doesn't replace Markdown with an
 escaped JSON string.
 
-Refusals return `isError:true` and JSON text lines shaped as
-`{error, code, detail?, input?}`, without structured content. Multi-ID
-operations can include successful lines beside failures. An unexpected defect
-is logged and returned as `internal`. Tool annotations distinguish reads and
+A refusal returns `isError:true` and one JSON object as text, without
+structured content: `code`, `message`, and the fields that locate and explain
+it, such as a validation refusal's `path`, or its `problems` when the input
+schema rejected the call, each with its path, what was expected, the allowed
+values of an enum and the closest known key to an unknown one; a code's own
+detail, such as `open_descendants` or `claimed_by`; and, in `apply`, the
+refused op's `op_index` (from 0) and `op`. `show`, `tree`, `claim` and
+`release` over several IDs succeed with the IDs that worked and an `errors`
+list naming each failed ID; they're refused only when every ID failed, with
+that ID's refusal, or `ids_failed` listing each. An unexpected defect is
+logged and returned as `internal`. Tool annotations distinguish reads and
 destructive operations; strict output encoding catches fields that the schema
 doesn't advertise.
 
-`apply` takes an `ops` array. A `new` op can declare a `$name` in `ref`; later
-ops use it in thing-reference positions. Goal updates are merges: named goals
-are edited, removed or stamped, unnamed goals remain, and entries without an
-ID add goals. There's no separate goal or stamp tool.
+Each write tool does one job. `create` makes an open thing, and its `parent`
+files the `child_of` edge with it. `update` edits content only: title, body,
+type, subtype, tags and properties. `close` takes `done` or `canceled` and a
+required `message`; `reopen` takes an optional one. The goal tools address a
+goal by its plan's `id` and its number. `approve_goals` approves the named
+goals. With none named, it approves every goal awaiting approval and lists
+the rest in `skipped`: goals already approved or achieved, and goals whose
+latest stamp is a rejection bound to their current digest, so a goal edited
+after its rejection is approved. `reject_goal` requires a `reason`, and
+`mark_goal_achieved` and `mark_goal_unmet` require `evidence`.
+
+`apply` takes an `ops` array, each `{op: <write tool name>, ...that tool's
+input}`, for every write tool. It decodes each op by its `op` name, so a bad
+op is refused with its own problems and its index. A `create` op can declare a
+`$name` in `ref`; later ops use it wherever they take a thing id.
 
 For an existing scratch plan 1, these are MCP calls, not CLI commands:
 
 ```text
-comment {"id":1,"body":"Keep the existing public API."}
-list {"filter":{"type":"note","unparented":true}}
-update {"id":1,"goals":[{"id":1,"stamp":{"verdict":"achieved","description":"Verification passed on the scratch artifact"}}]}
+add_comment {"id":1,"body":"Keep the existing public API."}
+list {"filter":{"type":["note"],"unparented":true}}
+mark_goal_achieved {"id":1,"goal":1,"evidence":"Verification passed on the scratch artifact"}
 prime {"topic":"reference"}
 ```
 
-Only stamp achieved after performing the verification. The example doesn't
+Only mark a goal achieved after performing the verification. The example doesn't
 assert that any real plan's goal has passed.
 
 ### Claims
@@ -345,7 +379,8 @@ explains operation calls on every topic except `operating`.
 Topics are `planning`, `implementing`, `executing`, `goal-verification`,
 `delivery-review`, `triage`, `operating` and `reference`. The server exposes
 `planning`, `execute` and `triage` as MCP prompts too; execute takes an `ids`
-string with comma-separated IDs. Tool `prime` takes the topic name. Planning
+string with comma-separated IDs. Tool `prime` takes the topic name, an enum of
+the topics. Planning
 substitutes the harness's structured-question guidance. Implementing and
 executing validate and resolve model/hook config; static topics don't consume
 those overrides, though the MCP renderer reads store config before rendering.
@@ -404,7 +439,7 @@ paths split at `/-/`, so a multi-segment project name is unambiguous.
 Dashboard search spans statuses, returns at most fifty items and `has_more`,
 and accepts integer IDs or imported aliases. A blank query returns recent
 activity. Forest and tree share sibling ordering and show multiple-parent
-work under each parent. Detail includes comments and inherited context, not
+work under each parent. Detail includes comments and the thing's ancestors, not
 just the stored row.
 
 Freshness uses `PRAGMA data_version` on a dedicated connection that never

@@ -106,8 +106,9 @@ as in use without changing its frontier, and plain `ready` excludes them.
 
 A project is a hard database boundary, not a git repo or a scope filter. Several
 repos can share a project. Thing IDs are integers within it: `#42` in prose,
-`42`, `"42"` or `"#42"` in tool input. Imported old IDs and their unique prefixes
-still resolve as aliases. No operation crosses project databases.
+`42` in tool input. An imported thing keeps its old ID in the `thing_oid`
+property, which `list`'s properties filter finds. No operation crosses project
+databases.
 
 ### MCP operations, not shell commands
 
@@ -117,11 +118,9 @@ plan and its two steps in a fresh scratch project:
 
 ```text
 apply {"ops":[
-  {"op":"new","ref":"$p","title":"Add email signup","type":"plan","goals":[{"outcome":"Visitors can sign up for email","verification":"Submit the signup form in a test environment and confirm the address is recorded"}]},
-  {"op":"new","ref":"$schema","title":"Schema and migration","type":"task"},
-  {"op":"new","ref":"$endpoint","title":"Signup endpoint","type":"task"},
-  {"op":"link","source":"$schema","target":"$p","type":"child_of"},
-  {"op":"link","source":"$endpoint","target":"$p","type":"child_of"},
+  {"op":"create","ref":"$p","title":"Add email signup","type":"plan","goals":[{"outcome":"Visitors can sign up for email","verification":"Submit the signup form in a test environment and confirm the address is recorded"}]},
+  {"op":"create","ref":"$schema","title":"Schema and migration","type":"task","parent":"$p"},
+  {"op":"create","ref":"$endpoint","title":"Signup endpoint","type":"task","parent":"$p"},
   {"op":"link","source":"$schema","target":"$endpoint","type":"blocks"}
 ]}
 ```
@@ -131,13 +130,14 @@ these are plan 1 and tasks 2 and 3; goal 1 is numbered within its plan. After
 agreement and plan review, the approval and reads look like:
 
 ```text
-update {"id":1,"goals":[{"id":1,"stamp":{"verdict":"approved"}}]}
-tree {"ids":[1],"fields":"all"}
+approve_goals {"id":1}
+tree {"ids":[1]}
 ready {"targets":[1]}
-show {"ids":[2],"fields":"all"}
+show {"ids":[2]}
 ```
 
-Task 2 is ready; task 3 waits on it. `show` includes inherited context.
+Task 2 is ready; task 3 waits on it. `show` sends the plan above task 2 in
+`ancestors`, once per call however many items share it.
 `apply`, `tree`, `ready` and `show` return `{items:[...]}`. This is a shape
 example, not a request to file demo work in your real backlog.
 
@@ -240,8 +240,9 @@ and send `THINGS_PROJECT` as `X-Things-Project`:
   `env`; set URL overrides in the shell.
 - **pi:** `harness/pi` loads in place, so edits reach the next session or
   `/reload`. It registers `mcp__things__<tool>` and the matching skills and
-  prompt templates only when `THINGS_PROJECT` is set. Keep default codemode
-  exposure so the server's instructions reach the model. A project-local
+  prompt templates only when `THINGS_PROJECT` is set, with a `description` that
+  pi's system prompt lists the server by. Keep default codemode exposure, which
+  lets scripts read the server's instructions. A project-local
   `things` MCP config takes precedence; remove stale entries pointing at an
   old endpoint before using the extension's registration.
 

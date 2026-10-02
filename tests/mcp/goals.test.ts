@@ -16,6 +16,7 @@ import {
   type Thing,
   type Verdict,
 } from "./frontier-fixtures.js";
+import { stampGoal } from "./lifecycle-fixtures.js";
 
 let server: TestServer;
 let client: MCPClient;
@@ -60,25 +61,18 @@ describe("goal states and stamps", () => {
   test.each(["outcome", "verification"] as const)(
     "editing %s returns only that goal to declared",
     async (field) => {
-      const root = await client.tool<Thing>("new", {
+      const root = await client.write<Thing>("create", {
         title: `edit ${field}`,
         type: "plan",
-        fields: "all",
         goals: [
           { outcome: "first", verification: "first check" },
           { outcome: "second", verification: "second check" },
         ],
       });
       const [first, second] = root.goals!;
-      await client.tool("update", {
-        id: root.id,
-        goals: root.goals!.map((goal) => ({ id: goal.id, stamp: { verdict: "achieved" } })),
-      });
+      for (const goal of root.goals!) await stampGoal(client, root.id, goal.id, "achieved");
       const before = await show(client, root.id);
-      await client.tool("update", {
-        id: root.id,
-        goals: [{ id: first.id, [field]: `changed ${field}` }],
-      });
+      await client.tool("edit_goal", { id: root.id, goal: first.id, [field]: `changed ${field}` });
       const after = await show(client, root.id);
       expect(after.goals![0]).toMatchObject({
         id: first.id,
@@ -98,9 +92,10 @@ describe("goal states and stamps", () => {
       if (prior === "rejected") await stamp(client, root, "rejected");
       if (prior === "edited") {
         await stamp(client, root, "approved");
-        await client.tool("update", {
+        await client.tool("edit_goal", {
           id: root.id,
-          goals: [{ id: root.goals![0].id, outcome: "new unapproved outcome" }],
+          goal: root.goals![0].id,
+          outcome: "new unapproved outcome",
         });
       }
       await stamp(client, root, "unmet", "verification failed");
@@ -130,12 +125,13 @@ describe("goal states and stamps", () => {
     }
   });
 
-  test("every goal must be approved; appends preserve existing goals, and an apply edit can stamp its new text", async () => {
+  test("every goal must be approved; an added goal leaves the others, and an apply can approve an edit's new text", async () => {
     const root = await plan(client, "merge goals", "approved");
     const original = (await show(client, root.id)).goals![0];
-    await client.tool("update", {
+    await client.tool("add_goal", {
       id: root.id,
-      goals: [{ outcome: "additional outcome", verification: "additional check" }],
+      outcome: "additional outcome",
+      verification: "additional check",
     });
     let shown = await show(client, root.id);
     expect(shown.goals).toHaveLength(2);
@@ -145,17 +141,8 @@ describe("goal states and stamps", () => {
     expectFrontier(shown, "blocked", [{ thing_id: appended.id, type: "goal_unapproved" }]);
     await client.tool("apply", {
       ops: [
-        {
-          op: "update",
-          id: root.id,
-          goals: [
-            {
-              id: appended.id,
-              outcome: "edited in apply",
-              stamp: { verdict: "approved", description: "approved the edited goal" },
-            },
-          ],
-        },
+        { op: "edit_goal", id: root.id, goal: appended.id, outcome: "edited in apply" },
+        { op: "approve_goals", id: root.id, reason: "approved the edited goal" },
       ],
     });
     shown = await show(client, root.id);
@@ -167,21 +154,75 @@ describe("goal states and stamps", () => {
       description: "approved the edited goal",
     });
     expectFrontier(shown, "ready");
-    await expectRefusal(
-      client,
-      "update",
-      { id: root.id, goals: [{ id: appended.id }] },
-      "validation",
-    );
+    await expectRefusal(client, "edit_goal", { id: root.id, goal: appended.id }, "validation");
     expect((await show(client, root.id)).goals).toEqual(shown.goals);
+  });
+
+  test("approve_goals with no goal named approves them all; reject, achieved and unmet each require their reason", async () => {
+    const root = await client.write<Thing>("create", {
+      title: "approve every goal",
+      goals: [
+        { outcome: "first", verification: "first check" },
+        { outcome: "second", verification: "second check" },
+      ],
+    });
+    const approved = await client.tool<Thing>("approve_goals", { id: root.id });
+    expect(approved.goals!.map((goal) => goal.state)).toEqual(["approved", "approved"]);
+    expectFrontier(await show(client, root.id), "ready");
+    const goal = root.goals![0].id;
+    for (const [tool, args] of [
+      ["reject_goal", { goal }],
+      ["reject_goal", { goal, reason: " " }],
+      ["mark_goal_achieved", { goal }],
+      ["mark_goal_unmet", { goal, evidence: "" }],
+      ["mark_goal_achieved", { goal, evidence: "ran", verdict: "achieved" }],
+    ] as const) {
+      await expectRefusal(client, tool, { id: root.id, ...args }, "validation");
+    }
+    const goalless = await client.write<Thing>("create", {
+      title: "nothing to approve",
+      type: "plan",
+    });
+    await expectRefusal(client, "approve_goals", { id: goalless.id }, "validation");
+  });
+
+  test("approve_goals with no goal named skips goals already approved or rejected and unedited, and says so", async () => {
+    const root = await client.write<Thing>("create", {
+      title: "approve what awaits approval",
+      goals: [
+        { outcome: "first", verification: "first check" },
+        { outcome: "second", verification: "second check" },
+        { outcome: "third", verification: "third check" },
+        { outcome: "fourth", verification: "fourth check" },
+      ],
+    });
+    const [first, second, third, fourth] = root.goals!.map((goal) => goal.id);
+    await client.tool("approve_goals", { id: root.id, goals: [first] });
+    await client.tool("reject_goal", { id: root.id, goal: second, reason: "too vague" });
+    await client.tool("reject_goal", { id: root.id, goal: third, reason: "wrong check" });
+    await client.tool("edit_goal", { id: root.id, goal: third, verification: "the right check" });
+    const approved = await client.tool<Thing>("approve_goals", { id: root.id });
+    expect(approved.skipped).toEqual([
+      { id: first, reason: "approved" },
+      { id: second, reason: "rejected" },
+    ]);
+    expect(approved.goals!.map((goal) => [goal.id, goal.state])).toEqual([
+      [first, "approved"],
+      [second, "declared"],
+      [third, "approved"],
+      [fourth, "approved"],
+    ]);
+    // Naming the rejected goal approves it, and skips nothing.
+    const named = await client.tool<Thing>("approve_goals", { id: root.id, goals: [second] });
+    expect(named.skipped).toBeUndefined();
+    expect(named.goals!.find((goal) => goal.id === second)!.state).toBe("approved");
   });
 
   test("positions are contiguous and goals render in show, list and tree", async () => {
     const parent = await plan(client, "goal rendering parent", "approved");
-    const child = await client.tool<Thing>("new", {
+    const child = await client.write<Thing>("create", {
       title: "ordered goals",
       type: "plan",
-      fields: "all",
       goals: [
         { outcome: "second", verification: "v2", position: 2 },
         { outcome: "first", verification: "v1", position: 1 },
@@ -193,12 +234,15 @@ describe("goal states and stamps", () => {
       ["first", 1, "declared"],
       ["second", 2, "declared"],
     ]);
-    const listed = await client.tool<Items<Thing>>("list", { fields: "id,goals" });
+    const listed = await client.tool<Items<Thing>>("list", { fields: ["id", "goals"] });
     expect(listed.items.find((row) => row.id === child.id)?.goals).toEqual(shown.goals);
-    const tree = await client.tool<Items<Thing>>("tree", { ids: [parent.id], fields: "id,goals" });
+    const tree = await client.tool<Items<Thing>>("tree", {
+      ids: [parent.id],
+      fields: ["id", "goals"],
+    });
     expect(tree.items[0].goals).toEqual(parent.goals);
     expect(tree.items[0].children?.find((row) => row.id === child.id)?.goals).toEqual(shown.goals);
-    await client.tool("update", { id: child.id, goals: [{ id: shown.goals![1].id, position: 1 }] });
+    await client.tool("edit_goal", { id: child.id, goal: shown.goals![1].id, position: 1 });
     expect((await show(client, child.id)).goals!.map((goal) => [goal.id, goal.position])).toEqual([
       [shown.goals![1].id, 1],
       [shown.goals![0].id, 2],
@@ -210,17 +254,16 @@ describe("goal states and stamps", () => {
     for (const field of ["outcome", "conditions"]) {
       await expectRefusal(
         client,
-        "new",
+        "create",
         { title: `legacy ${field}`, [field]: "legacy prose" },
         "validation",
       );
       await expectRefusal(client, "update", { id: root.id, [field]: "legacy prose" }, "validation");
-      const created = await client.tool<{ id: Thing["id"]; properties: Record<string, string> }>(
-        "new",
+      const created = await client.write<{ id: Thing["id"]; properties: Record<string, string> }>(
+        "create",
         {
           title: `property ${field}`,
           properties: { [field]: "allowed metadata" },
-          fields: "id,properties",
         },
       );
       expect(created.properties[field]).toBe("allowed metadata");

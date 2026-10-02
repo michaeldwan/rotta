@@ -4,7 +4,8 @@ import { SqlClient } from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { Caller } from "../src/Caller.ts";
 import { contentDigest } from "../src/contentDigest.ts";
-import type { OperationError } from "../src/errors.ts";
+import { toRefusal, type OperationError } from "../src/errors.ts";
+import { thingFieldNames } from "../src/fields.ts";
 import { runTool, type OperationName } from "../src/operations/index.ts";
 import { layerMemoryDatabase } from "./layer.ts";
 
@@ -47,24 +48,43 @@ export const runAs = (
   args: unknown,
 ) => run(name, args).pipe(Effect.provideService(Caller, caller));
 
-/** Runs a tool expecting a refusal with this code (a PartialFailure's tag for one), and returns it. */
+/** Runs a tool expecting a refusal with this code, and returns the error. */
 export const refuse = (name: OperationName, args: unknown, code = "validation") =>
   Effect.gen(function* () {
     const error = yield* Effect.flip(run(name, args));
-    assert.strictEqual("code" in error ? error.code : error._tag, code, error.message);
+    assert.strictEqual(toRefusal(error).code, code, error.message);
     return error;
   });
 
-/** Creates a thing with fields all. */
-export const create = (title: string, args: Json = {}) =>
-  run("new", { title, ...args, fields: "all" });
+/** Runs a tool expecting a refusal with this code, and returns it as a tool reports it. */
+export const refusal = (name: OperationName, args: unknown, code = "validation") =>
+  Effect.map(refuse(name, args, code), (error): Json => toRefusal(error));
 
 /** Shows one thing. */
-export const show = (id: number, fields?: string) =>
+export const show = (id: number, fields?: ReadonlyArray<string>) =>
   Effect.map(
     run("show", { ids: [id], ...(fields === undefined ? {} : { fields }) }),
     (result) => result.items[0] as Json,
   );
+
+/**
+ * A write's result as the whole thing, read back after the write, with the
+ * write's effects when it had any.
+ */
+export const whole = (result: Json) =>
+  Effect.map(show(result.id as number, thingFieldNames), (thing) =>
+    result.effects === undefined ? thing : { ...thing, effects: result.effects },
+  );
+
+/** Creates a thing, returning the whole thing. */
+export const create = (title: string, args: Json = {}) =>
+  Effect.flatMap(run("create", { title, ...args }), whole);
+
+/** Updates a thing, returning the whole thing. */
+export const update = (args: Json) => Effect.flatMap(run("update", args), whole);
+
+/** Runs a write tool, returning the whole thing it wrote. */
+export const write = (name: OperationName, args: Json) => Effect.flatMap(run(name, args), whole);
 
 /** Links child under target. */
 export const parent = (child: number, target: number) =>
@@ -72,7 +92,7 @@ export const parent = (child: number, target: number) =>
 
 /** The ids of a thing's child_of parents. */
 export const parents = (id: number) =>
-  Effect.map(show(id, "edges"), (thing) =>
+  Effect.map(show(id, ["edges"]), (thing) =>
     ((thing.edges?.outgoing?.child_of ?? []) as Array<Json>).map((edge) => edge.id as number),
   );
 
@@ -116,13 +136,9 @@ export const approvedPlan = (title: string, args: Json = {}) =>
     return plan;
   });
 
-/** A task under parent, made with one apply-free sequence: a note, linked, then retyped. */
+/** A task under parent. */
 export const task = (title: string, under: number, args: Json = {}) =>
-  Effect.gen(function* () {
-    const note = yield* create(title, args);
-    yield* parent(note.id, under);
-    return yield* run("update", { id: note.id, type: "task", fields: "all" });
-  });
+  create(title, { type: "task", parent: under, ...args });
 
 /** A goal to declare. */
 export const goal = (name: string) => ({
@@ -138,22 +154,41 @@ export const plan = (title: string, ...verdicts: ReadonlyArray<string>) =>
     return thing;
   });
 
-/** Stamps one of a thing's goals, returning the thing with fields all. */
-export const stamp = (thing: number, verdict: string, goalId = 1, description?: string) =>
-  run("update", {
-    id: thing,
-    goals: [
-      {
-        id: goalId,
-        stamp: { verdict, ...(description === undefined ? {} : { description }) },
-      },
-    ],
-    fields: "all",
-  });
+/** The goal tool that records each verdict, and the field its text goes in. */
+const verdictTools: Record<string, readonly [OperationName, string]> = {
+  approved: ["approve_goals", "reason"],
+  rejected: ["reject_goal", "reason"],
+  achieved: ["mark_goal_achieved", "evidence"],
+  unmet: ["mark_goal_unmet", "evidence"],
+};
 
-/** Closes a thing with a message. */
+/** The arguments of the goal tool that stamps a goal with a verdict. */
+export const stampArgs = (thing: number, verdict: string, goalId = 1, description?: string) => {
+  const [name, field] = verdictTools[verdict]!;
+  const text = description ?? (verdict === "approved" ? undefined : `${verdict} for the test`);
+  return {
+    name,
+    args: {
+      id: thing,
+      ...(name === "approve_goals" ? { goals: [goalId] } : { goal: goalId }),
+      ...(text === undefined ? {} : { [field]: text }),
+    },
+  };
+};
+
+/** Stamps one of a thing's goals with the tool for the verdict, returning the whole thing. */
+export const stamp = (thing: number, verdict: string, goalId = 1, description?: string) => {
+  const { name, args } = stampArgs(thing, verdict, goalId, description);
+  return write(name, args);
+};
+
+/** Closes a thing with a message, returning the whole thing. */
 export const close = (id: number, status = "done") =>
-  run("update", { id, status, message: `work ${status}`, fields: "all" });
+  write("close", { id, status, message: `work ${status}` });
+
+/** Creates a thing and closes it, returning the whole thing. */
+export const createClosed = (title: string, status = "done", args: Json = {}) =>
+  Effect.flatMap(create(title, args), (thing) => close(thing.id as number, status));
 
 /** The ids ready returns for these arguments. */
 export const readyIds = (args: Json = {}) => Effect.map(run("ready", args), ids);
@@ -167,15 +202,14 @@ export const frontierOf = (id: number) =>
       .toSorted(),
   }));
 
-/** Runs apply expecting a refused op with this code, and returns its line. */
+/** Runs apply expecting a refused op with this code, and returns its refusal. */
 export const refuseApply = (ops: ReadonlyArray<Json>, code: string) =>
   Effect.gen(function* () {
     const error = yield* Effect.flip(run("apply", { ops }));
-    assert.strictEqual(error._tag, "PartialFailure", error.message);
-    const lines = (error as unknown as { lines: Array<Json> }).lines;
-    assert.lengthOf(lines, 1);
-    assert.strictEqual(lines[0]!.code, code, lines[0]!.error);
-    return lines[0]!;
+    assert.strictEqual(error._tag, "Refused", error.message);
+    const refusal: Json = toRefusal(error);
+    assert.strictEqual(refusal.code, code, refusal.message);
+    return refusal;
   });
 
 /** Gives things imported ids, as the importer does: a `thing_oid` property each. */

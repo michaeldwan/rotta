@@ -8,6 +8,7 @@ import {
   approvedPlan,
   close,
   create,
+  createClosed,
   goal,
   ids,
   parent,
@@ -53,14 +54,14 @@ const goalsOnNote = Effect.gen(function* () {
 });
 
 const comments = (id: number) =>
-  Effect.map(show(id, "comments"), (thing) => (thing.comments ?? []) as Array<Json>);
+  Effect.map(show(id, ["comments"]), (thing) => (thing.comments ?? []) as Array<Json>);
 
 describe("stored rows that already break an invariant", () => {
   test("a write that doesn't touch what a stranded task violates lands", () =>
     Effect.gen(function* () {
       const { step, note } = yield* strandedTask;
       yield* run("update", { id: step.id, body: "fresh notes" });
-      assert.strictEqual((yield* show(step.id, "body")).body, "fresh notes");
+      assert.strictEqual((yield* show(step.id, ["body"])).body, "fresh notes");
       // Renaming its parent doesn't pull the task into a check either.
       yield* run("update", { id: note.id, title: "renamed parent" });
       assert.strictEqual((yield* show(note.id)).title, "renamed parent");
@@ -85,15 +86,14 @@ describe("stored rows that already break an invariant", () => {
       assert.deepStrictEqual(yield* parents(step.id), [note.id]);
     }));
 
-  test("goals on a note: an empty goals list or an unrelated edit lands; a goal entry is checked", () =>
+  test("goals on a note: an unrelated edit lands; a goal write is checked", () =>
     Effect.gen(function* () {
       const thing = yield* goalsOnNote;
-      yield* run("update", { id: thing.id, goals: [] });
       yield* run("update", { id: thing.id, title: "renamed" });
-      assert.lengthOf((yield* show(thing.id, "goals")).goals, 1);
+      assert.lengthOf((yield* show(thing.id, ["goals"])).goals, 1);
       yield* refuse(
-        "update",
-        { id: thing.id, goals: [{ outcome: "more", verification: "check" }] },
+        "add_goal",
+        { id: thing.id, outcome: "more", verification: "check" },
         "goals_require_plan",
       );
       // A close is a status write, which doesn't check the goals either.
@@ -108,12 +108,12 @@ describe("type invariant refusals", () => {
       const home = yield* approvedPlan("home");
       const step = yield* task("step", home.id);
       const error = yield* refuse(
-        "update",
-        { id: step.id, goals: [goal("step")] },
+        "add_goal",
+        { id: step.id, ...goal("step") },
         "goals_require_plan",
       );
       assert.deepInclude(detailOf(error), { thing_id: step.id, type: "task" });
-      assert.notProperty(yield* show(step.id, "goals"), "goals");
+      assert.notProperty(yield* show(step.id, ["goals"]), "goals");
       yield* refuse("update", { id: step.id, type: "epic" });
       assert.strictEqual((yield* show(step.id)).type, "task");
     }));
@@ -133,8 +133,8 @@ describe("type invariant refusals", () => {
         "apply",
         {
           ops: [
-            { op: "update", id: second.id, goals: [goal("b")] },
-            { op: "update", id: first.id, goals: [goal("a")] },
+            { op: "add_goal", id: second.id, ...goal("b") },
+            { op: "add_goal", id: first.id, ...goal("a") },
           ],
         },
         "goals_require_plan",
@@ -180,7 +180,7 @@ describe("type invariant refusals", () => {
       const shared = yield* task("shared step", closing.id);
       yield* parent(shared.id, note.id);
       const error = yield* refuse(
-        "update",
+        "close",
         { id: closing.id, status: "canceled", message: "not doing it" },
         "task_parent_required",
       );
@@ -196,17 +196,17 @@ describe("type invariant refusals", () => {
       yield* close(home.id, "canceled");
       assert.strictEqual((yield* show(step.id)).status, "canceled");
       // A re-asserted close with fresh narration lands on the closed task.
-      yield* run("update", {
+      yield* run("close", {
         id: step.id,
         status: "canceled",
         message: "for the record: superseded",
       });
-      yield* refuse("update", { id: step.id, status: "open" }, "task_parent_required");
+      yield* refuse("reopen", { id: step.id }, "task_parent_required");
       // Reopened child first, parent second: only the end state is judged.
       yield* run("apply", {
         ops: [
-          { op: "update", id: step.id, status: "open" },
-          { op: "update", id: home.id, status: "open" },
+          { op: "reopen", id: step.id },
+          { op: "reopen", id: home.id },
         ],
       });
       assert.strictEqual((yield* show(step.id)).status, "open");
@@ -217,9 +217,9 @@ describe("the done gate on a plan", () => {
   test("an achieved goal edited afterwards is back to declared and holds the close", () =>
     Effect.gen(function* () {
       const thing = yield* plan("edited after", "approved", "achieved");
-      yield* run("update", { id: thing.id, goals: [{ id: 1, outcome: "something else" }] });
+      yield* run("edit_goal", { id: thing.id, goal: 1, outcome: "something else" });
       const error = yield* refuse(
-        "update",
+        "close",
         { id: thing.id, status: "done", message: "shipped" },
         "unachieved_goals",
       );
@@ -230,23 +230,23 @@ describe("the done gate on a plan", () => {
 
   test("a goalless plan stored done can re-assert done, but once reopened must earn it", () =>
     Effect.gen(function* () {
-      // new refuses a goalless plan at done, so the imported row is a note
-      // created done and retyped with raw SQL.
-      const legacy = yield* create("legacy", { status: "done", message: "closed long ago" });
+      // The gates refuse a goalless plan at done, so the imported row is a
+      // note closed done and retyped with raw SQL.
+      const legacy = yield* create("legacy");
+      yield* close(legacy.id);
       const sql = yield* SqlClient;
       yield* sql`UPDATE things SET type = 'plan' WHERE id = ${legacy.id}`;
       yield* close(legacy.id);
       const narration = yield* comments(legacy.id);
       assert.lengthOf(narration, 2);
-      assert.notProperty(narration[0], "from_status");
       assert.deepInclude(narration[1], {
         body: "work done",
         from_status: "done",
         to_status: "done",
       });
-      yield* run("update", { id: legacy.id, status: "open" });
+      yield* run("reopen", { id: legacy.id });
       yield* refuse(
-        "update",
+        "close",
         { id: legacy.id, status: "done", message: "re-close" },
         "unachieved_goals",
       );
@@ -260,12 +260,12 @@ describe("transition comments", () => {
       yield* close(thing.id);
       assert.lengthOf(yield* comments(thing.id), 1);
       // Reopening without a message writes none.
-      yield* run("update", { id: thing.id, status: "open" });
-      // A message beside a non-status edit narrates no transition.
-      yield* run("update", { id: thing.id, body: "edited", message: "ignored" });
+      yield* run("reopen", { id: thing.id });
+      // An update takes no message.
+      yield* refuse("update", { id: thing.id, body: "edited", message: "ignored" });
       assert.lengthOf(yield* comments(thing.id), 1);
       // A reopen with a message narrates it.
-      yield* run("update", { id: thing.id, status: "open", message: "still open" });
+      yield* run("reopen", { id: thing.id, message: "still open" });
       const narration = yield* comments(thing.id);
       assert.lengthOf(narration, 2);
       assert.deepInclude(narration[1], {
@@ -288,11 +288,11 @@ describe("titles and subtypes", () => {
     "hello\u009fworld",
   ];
 
-  test("a title or subtype with a control character is refused on new and update", () =>
+  test("a title or subtype with a control character is refused on create and update", () =>
     Effect.gen(function* () {
       for (const bad of controls) {
-        yield* refuse("new", { title: bad });
-        yield* refuse("new", { title: "x", subtype: bad });
+        yield* refuse("create", { title: bad });
+        yield* refuse("create", { title: "x", subtype: bad });
       }
       const thing = yield* create("Valid");
       for (const bad of controls) {
@@ -317,16 +317,16 @@ describe("titles and subtypes", () => {
 });
 
 describe("list", () => {
-  test("search: blank terms add nothing, removed goals don't match, terms OR across fields and AND with status", () =>
+  test("search: blank terms add nothing, removed goals don't match, every term must match in some field, and status still narrows", () =>
     Effect.gen(function* () {
       const withGoal = yield* create("opaque goal-bearing", {
         goals: [{ outcome: "the goal-only-needle landed", verification: "v" }],
       });
       const titled = yield* create("title-only-needle");
       const commented = yield* create("opaque commented");
-      yield* run("comment", { id: commented.id, body: "mentions comment-only-needle" });
+      yield* run("add_comment", { id: commented.id, body: "mentions comment-only-needle" });
       const unrelated = yield* create("unrelated");
-      const closed = yield* create("title-only-needle closed", { status: "done", message: "x" });
+      const closed = yield* createClosed("title-only-needle closed");
 
       for (const search of ["", "   ", "\t\n"]) {
         assert.deepStrictEqual(
@@ -336,17 +336,23 @@ describe("list", () => {
       }
       assert.deepStrictEqual(
         yield* listed({ search: "goal-only-needle title-only-needle comment-only-needle" }),
-        set(withGoal, titled, commented),
+        set(),
+      );
+      yield* run("add_comment", { id: withGoal.id, body: "and the comment-only-needle too" });
+      assert.deepStrictEqual(
+        yield* listed({ search: "goal-only-needle COMMENT-only-needle" }),
+        set(withGoal),
       );
       assert.deepStrictEqual(
-        yield* listed({ search: "title-only-needle", status: "done" }),
+        yield* listed({ search: "comment-only-needle" }),
+        set(withGoal, commented),
+      );
+      assert.deepStrictEqual(
+        yield* listed({ search: "title-only-needle", status: ["done"] }),
         set(closed),
       );
 
-      yield* run("update", {
-        id: withGoal.id,
-        goals: [{ id: 1, remove: true }],
-      });
+      yield* run("remove_goal", { id: withGoal.id, goal: 1 });
       assert.deepStrictEqual(yield* listed({ search: "goal-only-needle" }), set());
     }));
 
@@ -356,9 +362,9 @@ describe("list", () => {
       const closed = yield* create("closed plan", { type: "plan" });
       yield* close(closed.id, "canceled");
       yield* create("note");
-      assert.deepStrictEqual(yield* listed({ type: "plan" }), set(live));
+      assert.deepStrictEqual(yield* listed({ type: ["plan"] }), set(live));
       assert.deepStrictEqual(
-        yield* listed({ type: "plan", status: ["open", "canceled"] }),
+        yield* listed({ type: ["plan"], status: ["open", "canceled"] }),
         set(live, closed),
       );
     }));
@@ -388,13 +394,13 @@ describe("edges", () => {
       yield* run("delete", { id: blocker.id });
       assert.strictEqual((yield* show(blocked.id)).frontier, "ready");
       // What's left on the blocked task is its own parent edge.
-      const left = (yield* show(blocked.id, "edges")).edges;
+      const left = (yield* show(blocked.id, ["edges"])).edges;
       assert.deepStrictEqual(Object.keys(left), ["outgoing"]);
       assert.deepStrictEqual(Object.keys(left.outgoing), ["child_of"]);
-      assert.notProperty(yield* show(related.id, "edges"), "edges");
+      assert.notProperty(yield* show(related.id, ["edges"]), "edges");
       // The plan's incoming child_of edges are down to the survivor.
       assert.deepStrictEqual(
-        (yield* show(home.id, "edges")).edges.incoming.child_of.map((e: Json) => e.id),
+        (yield* show(home.id, ["edges"])).edges.incoming.child_of.map((e: Json) => e.id),
         [blocked.id],
       );
     }));
@@ -405,7 +411,7 @@ describe("edges", () => {
       const child = yield* task("child", home.id);
       const other = yield* create("other");
       yield* run("link", { source: other.id, target: child.id, type: "relates_to" });
-      const root = (yield* run("tree", { ids: [home.id], fields: "id,edges" })).items[0];
+      const root = (yield* run("tree", { ids: [home.id], fields: ["id", "edges"] })).items[0];
       assert.deepStrictEqual(
         root.children[0].edges.incoming.relates_to.map((e: Json) => e.id),
         [other.id],

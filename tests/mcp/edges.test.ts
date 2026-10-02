@@ -29,12 +29,12 @@ afterAll(async () => {
 });
 
 async function note(title: string): Promise<Thing> {
-  return client.tool<Thing>("new", { title, type: "note" });
+  return client.tool<Thing>("create", { title, type: "note" });
 }
 async function show(id: ID): Promise<Thing> {
   const { items } = await client.tool<{ items: Thing[] }>("show", {
     ids: [id],
-    fields: "id,edges",
+    fields: ["id", "edges"],
   });
   expect(items).toHaveLength(1);
   return items[0];
@@ -42,7 +42,7 @@ async function show(id: ID): Promise<Thing> {
 async function refuses(tool: string, args: Record<string, unknown>, code: string) {
   const result = await client.callTool(tool, args);
   expect(result.isError).toBe(true);
-  expect(result.errors).toEqual([expect.objectContaining({ code })]);
+  expect(result.refusal).toMatchObject({ code });
 }
 
 describe("link and unlink", () => {
@@ -145,8 +145,8 @@ describe("link and unlink", () => {
   test("unlink cannot strand a live task, but can remove one of two qualifying parents", async () => {
     const { items } = await client.tool<{ items: Thing[] }>("apply", {
       ops: [
-        { op: "new", ref: "$p", title: "first task parent", type: "plan" },
-        { op: "new", ref: "$t", title: "task needing a parent", type: "task" },
+        { op: "create", ref: "$p", title: "first task parent", type: "plan" },
+        { op: "create", ref: "$t", title: "task needing a parent", type: "task" },
         { op: "link", source: "$t", target: "$p", type: "child_of" },
       ],
     });
@@ -157,7 +157,10 @@ describe("link and unlink", () => {
     expect((await show(task.id)).edges?.outgoing?.child_of).toEqual([
       expect.objectContaining({ id: parent.id }),
     ]);
-    const second = await client.tool<Thing>("new", { title: "second task parent", type: "plan" });
+    const second = await client.tool<Thing>("create", {
+      title: "second task parent",
+      type: "plan",
+    });
     await client.tool("link", { source: task.id, target: second.id, type: "child_of" });
     await client.tool("unlink", args);
     expect((await show(task.id)).edges?.outgoing?.child_of).toEqual([

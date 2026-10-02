@@ -21,6 +21,7 @@ import {
   runAs,
   show,
   stamp,
+  stampArgs,
   T0,
   task,
   test,
@@ -29,11 +30,10 @@ import {
 
 const goalsOf = (id: number) => Effect.map(show(id), (thing) => (thing.goals ?? []) as Array<Json>);
 
-const stampOp = (id: number, verdict: string, goalId = 1) => ({
-  op: "update",
-  id,
-  goals: [{ id: goalId, stamp: { verdict } }],
-});
+const stampOp = (id: number, verdict: string, goalId = 1) => {
+  const { name, args } = stampArgs(id, verdict, goalId);
+  return { op: name, ...args };
+};
 
 /** The stored stamps on a thing's goal, in id order. */
 const storedStamps = (thing: number, goalId = 1) =>
@@ -89,13 +89,14 @@ describe("goal text and approval", () => {
     Effect.gen(function* () {
       const thing = yield* plan("revert", "approved");
       const state = () => Effect.map(goalsOf(thing.id), (goals) => goals[0]!.state as string);
-      yield* run("update", { id: thing.id, goals: [{ id: 1, position: 1 }] });
+      yield* run("edit_goal", { id: thing.id, goal: 1, position: 1 });
       assert.strictEqual(yield* state(), "approved");
-      yield* run("update", { id: thing.id, goals: [{ id: 1, verification: "another check" }] });
+      yield* run("edit_goal", { id: thing.id, goal: 1, verification: "another check" });
       assert.strictEqual(yield* state(), "declared");
-      yield* run("update", {
+      yield* run("edit_goal", {
         id: thing.id,
-        goals: [{ id: 1, verification: goal("revert").verification }],
+        goal: 1,
+        verification: goal("revert").verification,
       });
       assert.strictEqual(yield* state(), "approved");
       assert.lengthOf(yield* storedStamps(thing.id), 1);
@@ -105,7 +106,7 @@ describe("goal text and approval", () => {
     Effect.gen(function* () {
       const thing = yield* plan("unmet then edited", "approved", "unmet");
       assert.strictEqual(thing.goals[0].state, "approved");
-      yield* run("update", { id: thing.id, goals: [{ id: 1, outcome: "a different target" }] });
+      yield* run("edit_goal", { id: thing.id, goal: 1, outcome: "a different target" });
       assert.deepInclude((yield* goalsOf(thing.id))[0], { verdict: "unmet", state: "declared" });
     }));
 
@@ -157,10 +158,8 @@ describe("a goal with a blank half", () => {
         const id = index + 1;
         yield* importedGoal(thing.id, id, outcome, verification);
         for (const verdict of ["approved", "achieved"]) {
-          const error = yield* refuse("update", {
-            id: thing.id,
-            goals: [{ id, stamp: { verdict } }],
-          });
+          const { name, args } = stampArgs(thing.id, verdict, id);
+          const error = yield* refuse(name, args);
           assert.include(error.message, `goal has ${blank}`);
         }
         assert.lengthOf(yield* storedStamps(thing.id, id), 0);
@@ -175,11 +174,11 @@ describe("a goal with a blank half", () => {
     Effect.gen(function* () {
       const thing = yield* create("imported", { type: "plan" });
       yield* importedGoal(thing.id, 1, "value delivered", "");
-      yield* refuse("update", {
-        id: thing.id,
-        status: "done",
-        message: "shipping it",
-        goals: [{ id: 1, stamp: { verdict: "approved" } }],
+      yield* refuse("apply", {
+        ops: [
+          { op: "approve_goals", id: thing.id },
+          { op: "close", id: thing.id, status: "done", message: "shipping it" },
+        ],
       });
       const shown = yield* show(thing.id);
       assert.strictEqual(shown.status, "open");
@@ -201,7 +200,7 @@ describe("reordering goals", () => {
           [2, 2],
         ],
       );
-      yield* run("update", { id: thing.id, goals: [{ id: 2, position: 1 }] });
+      yield* run("edit_goal", { id: thing.id, goal: 2, position: 1 });
       const stored = yield* sql<{ readonly id: number; readonly position: number }>`
         SELECT id, position FROM goals WHERE thing_id = ${thing.id} ORDER BY position
       `;
@@ -220,7 +219,7 @@ describe("reordering goals", () => {
         goals: [goal("a"), goal("b"), goal("c"), goal("d")],
       });
       yield* tick;
-      yield* run("update", { id: thing.id, goals: [{ id: 3, position: 2 }] });
+      yield* run("edit_goal", { id: thing.id, goal: 3, position: 2 });
       const later = new Date(T0 + 1000).toISOString();
       const original = new Date(T0).toISOString();
       assert.deepStrictEqual(
@@ -268,13 +267,10 @@ describe("provenance", () => {
       const home = yield* create("home", { properties: { k: 1 } });
       const target = yield* create("target");
       yield* parent(home.id, target.id);
-      const comment = yield* run("comment", { id: home.id, body: "remove me" });
+      const comment = yield* run("add_comment", { id: home.id, body: "remove me" });
       yield* tick;
-      yield* runAs(deleter, "update", {
-        id: home.id,
-        properties: { k: null },
-        comments: [{ id: comment.id, remove: true }],
-      });
+      yield* runAs(deleter, "update", { id: home.id, properties: { k: null } });
+      yield* runAs(deleter, "delete_comment", { id: comment.id });
       yield* runAs(deleter, "unlink", { source: home.id, target: target.id, type: "child_of" });
 
       const sql = yield* SqlClient;

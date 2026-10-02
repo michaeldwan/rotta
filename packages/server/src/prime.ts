@@ -2,21 +2,12 @@
 // the `prime` tool and the procedure prompts return. The text is the Mustache
 // source in the repo's `prime/` directory, which a host loads and provides as
 // `PrimeText` (the Node host reads the files; a Workers host bundles them).
-import type { ConfigFile, Hooks, Models } from "@things/core";
+import { Inputs, type ConfigFile, type Hooks, type Models } from "@things/core";
 import { Context, Result } from "effect";
 import Mustache from "mustache";
 
 /** The topics the `prime` tool and the prompts serve, in the order errors name them. */
-export const topics = [
-  "planning",
-  "implementing",
-  "executing",
-  "goal-verification",
-  "delivery-review",
-  "triage",
-  "operating",
-  "reference",
-] as const;
+export const topics = Inputs.primeTopics;
 export type Topic = (typeof topics)[number];
 
 /**

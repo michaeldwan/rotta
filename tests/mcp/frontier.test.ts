@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, test } from "vitest";
-import { createClient, type MCPClient } from "./client.js";
+import { createClient, thingFields, type MCPClient } from "./client.js";
 import { startServer, type TestServer } from "./launcher.js";
 import {
   close,
@@ -29,10 +29,9 @@ afterAll(async () => {
 describe("frontier values and reasons", () => {
   test("all six values read back through show and list; notes stay open even with blockers", async () => {
     const actionable = await plan(client, "ready plan", "approved");
-    const blocked = await client.tool<Thing>("new", {
+    const blocked = await client.write<Thing>("create", {
       title: "unshaped plan",
       type: "plan",
-      fields: "all",
     });
     const review = await plan(client, "review plan", "achieved");
     const captured = await note(client, "captured note");
@@ -49,7 +48,7 @@ describe("frontier values and reasons", () => {
     ] as const;
     const listed = await client.tool<Items<Thing>>("list", {
       filter: { status: ["open", "done", "canceled"] },
-      fields: "all",
+      fields: thingFields,
     });
     for (const [thing, frontier, reasons] of cases) {
       expectFrontier(await show(client, thing.id), frontier, [...reasons]);
@@ -98,10 +97,9 @@ describe("frontier values and reasons", () => {
     for (const hasGoals of [true, false]) {
       let root = hasGoals
         ? await plan(client, "declared ancestor")
-        : await client.tool<Thing>("new", {
+        : await client.write<Thing>("create", {
             title: "goalless ancestor",
             type: "plan",
-            fields: "all",
           });
       const middle = await task(client, "unapproved middle", root.id);
       const leaf = await task(client, "unapproved leaf", middle.id);
@@ -110,10 +108,10 @@ describe("frontier values and reasons", () => {
       ]);
       expectIDs(await ready(client, [root.id]), []);
       if (!hasGoals)
-        root = await client.tool<Thing>("update", {
+        root = await client.write<Thing>("add_goal", {
           id: root.id,
-          goals: [{ outcome: "scoped", verification: "scope checked" }],
-          fields: "all",
+          outcome: "scoped",
+          verification: "scope checked",
         });
       await stamp(client, root, "approved");
       expectFrontier(await show(client, leaf.id), "ready");
@@ -125,10 +123,9 @@ describe("frontier values and reasons", () => {
     const root = await plan(client, "child reason root", "approved");
     const step = await task(client, "work step", root.id);
     const declared = await plan(client, "declared child plan");
-    const unplanned = await client.tool<Thing>("new", {
+    const unplanned = await client.write<Thing>("create", {
       title: "unplanned child plan",
       type: "plan",
-      fields: "all",
     });
     await link(client, declared.id, root.id);
     await link(client, unplanned.id, root.id);
@@ -148,7 +145,7 @@ describe("frontier values and reasons", () => {
     expectFrontier(root, "blocked", [{ thing_id: root.goals![0].id, type: "goal_unapproved" }]);
     await stamp(client, root, "approved");
     expectFrontier(await show(client, root.id), "ready");
-    await client.tool("update", { id: root.id, goals: [{ id: root.goals![0].id, remove: true }] });
+    await client.tool("remove_goal", { id: root.id, goal: root.goals![0].id });
     expectFrontier(await show(client, root.id), "blocked", [
       { thing_id: root.id, type: "no_goals" },
     ]);

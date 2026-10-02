@@ -8,26 +8,45 @@ REFERENCE — types, goals, the frontier, and claims
 - `plan` is a task with goals. Its goals define what success means.
 
 A live task must have a live task or plan as its `child_of` parent. A write that would
-leave one without is refused with `task_parent_required`. File a new task and its parent
-link in one `apply`, where `$ref` connects entries within that transaction:
+leave one without is refused with `task_parent_required`. `create` with `parent` files a
+thing and its `child_of` edge together. In `apply`, a `create` op's `ref` names the new
+thing for later ops in the same transaction:
 
 ```jsonl
-{"op":"new","ref":"$p","title":"plan","type":"plan","goals":[{"outcome":"X is true","verification":"Run Y and see Z"}]}
-{"op":"new","ref":"$t","title":"step","type":"task"}
-{"op":"link","source":"$t","target":"$p","type":"child_of"}
+{"op":"create","ref":"$p","title":"plan","type":"plan","goals":[{"outcome":"X is true","verification":"Run Y and see Z"}]}
+{"op":"create","ref":"$t","title":"step","type":"task","parent":"$p"}
 ```
 
-A plan's body is inherited by its `child_of` descendants. The other edge types are
-`blocks`, `supersedes`, `duplicate_of`, and `relates_to`. Comments are append-only.
+`move` replaces a thing's `child_of` parents with one, or with `"parent":null` removes
+them all. A plan's body is inherited by its `child_of` descendants. The other edge types,
+made with `link` and removed with `unlink`, are `blocks`, `supersedes`, `duplicate_of`,
+and `relates_to`.
+
+## Reading a thing
+
+`show` returns each thing with its body, goals, comments, edges, `parent_ids`, and
+`ancestor_ids`, its `child_of` ancestors nearest first. The result's `ancestors` holds each
+of those ancestors once per call, with its body, goal outcomes, comments, and children.
+
+Things imported from an older store keep their old 16-character id in the `thing_oid`
+property. `list` returns open things unless a `status` filter says otherwise, so find one by
+its old id with:
+
+    list {"filter":{"properties":{"thing_oid":["<old id>"]},"status":["open","done","canceled"]}}
 
 ## Goals
 
-A goal goes `declared` → `approved` → `achieved`. Approve it before work starts. Stamp it
-`achieved` after running its verification, or `unmet` when the verification fails or can't
-be run. Editing a goal's outcome or verification returns it to `declared`.
+A goal goes `declared` → `approved` → `achieved`. Approve goals with `approve_goals` before
+work starts, or send one back with `reject_goal` and the reason. With no `goals` named,
+`approve_goals` skips goals already approved or achieved, and goals rejected and not edited
+since, and lists them in `skipped`; naming a goal approves it. After running a goal's
+verification, mark it with `mark_goal_achieved`, or with `mark_goal_unmet` when the
+verification fails or can't be run; each takes the evidence. Changing a goal's outcome or
+verification with `edit_goal` returns it to `declared`. A goal tool names the plan by `id`
+and the goal by `goal`, the goal's `id` as `show` returns it.
 
-A plan can't close until every goal is stamped `achieved`. Closing any thing requires a
-`message`, and open descendants can prevent closure.
+A plan can't close until every goal is achieved. `close` requires a `message`, and open
+descendants can prevent closure.
 
 ## Frontier
 
@@ -53,9 +72,9 @@ goal to deal with:
 
 `ready` lists ready work that isn't claimed. With `"include_claimed":true`, it also lists
 claimed work that otherwise qualifies as ready, with `claimed: true` and `claimed_at`;
-blocked and reviewable claims stay out. With target
-ids, it searches their descendants and unfinished blockers; without, the current project. `unblocks` counts what
-finishing a result would free.
+blocked and reviewable claims stay out. With `targets`, it searches their descendants and
+unfinished blockers; without, the current project. `unblocks` counts what finishing a
+result would free.
 
 ## Claims
 

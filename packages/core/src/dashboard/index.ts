@@ -11,3 +11,4 @@ export {
   writeStatus,
 } from "./reads.ts";
 export * from "./schema.ts";
+export { AmbiguousPrefixError, parseThingRef } from "./thingRef.ts";

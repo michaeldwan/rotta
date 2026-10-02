@@ -1,6 +1,9 @@
 import { Schema } from "effect";
 import { Frontier, Status } from "../tools/inputs.ts";
 import {
+  Ancestor,
+  AncestorGoal,
+  ChildRef,
   Comment,
   detailFields,
   EdgeRef,
@@ -8,30 +11,25 @@ import {
   EffectEntry,
   FrontierReason,
   Goal,
-  InheritedBody,
-  InheritedComment,
-  InheritedContext,
-  Sibling,
   thingFields,
 } from "../tools/outputs.ts";
 
 // The dashboard API's wire shapes, served at /<project>/-/api and read by
 // the SPA in web/, which imports these types. Unlike the tool outputs, nothing
 // here is projected: the API returns whole things. The shapes both describe
-// (a thing's fields, its edges, goals, comments and inherited context) are the
-// tool outputs' (../tools/outputs.ts).
+// (a thing's fields, its edges, goals, comments and ancestors) are the tool
+// outputs' (../tools/outputs.ts).
 
 export {
+  Ancestor,
+  AncestorGoal,
+  ChildRef,
   Comment,
   EdgeRef,
   Edges,
   EffectEntry,
   FrontierReason,
   Goal,
-  InheritedBody,
-  InheritedComment,
-  InheritedContext,
-  Sibling,
 };
 
 /** An ISO 8601 UTC timestamp with milliseconds. */
@@ -40,9 +38,14 @@ const optional = Schema.optionalKey;
 
 /**
  * A thing as the API returns it. The forest's things carry edges; search rows
- * don't; the detail read adds comments, inherited context and siblings.
+ * don't; the detail read adds comments, ancestor_ids, and the ancestors those
+ * name, which show returns beside its items.
  */
-export const Thing = Schema.Struct({ ...thingFields, ...detailFields });
+export const Thing = Schema.Struct({
+  ...thingFields,
+  ...detailFields,
+  ancestors: optional(Schema.Array(Ancestor)),
+});
 export type Thing = typeof Thing.Type;
 
 /** A forest node: a thing and its child_of children, in display order. */

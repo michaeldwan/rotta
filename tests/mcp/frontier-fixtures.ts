@@ -1,5 +1,6 @@
 import { expect } from "vitest";
-import type { MCPClient } from "./client.js";
+import { readyFields, type MCPClient } from "./client.js";
+import { closeThing, stampGoal } from "./lifecycle-fixtures.js";
 
 export type ID = string | number;
 export type Verdict = "approved" | "rejected" | "achieved" | "unmet";
@@ -27,20 +28,33 @@ export interface Thing {
   unblocks?: number;
   children?: Thing[];
   edges?: { outgoing?: { child_of?: { id: ID }[]; relates_to?: { id: ID }[] } };
-  inherited_context?: (
-    | { id: ID; title: string; body: string }
-    | { kind: "comment"; comment_id: ID; thing_id: ID; title: string; body: string }
-  )[];
-  siblings?: { id: ID; title: string }[];
-  comments?: { id: ID; body: string }[];
+  parent_ids?: ID[];
+  ancestor_ids?: ID[];
+  comments?: { id: ID; title?: string; body: string; created_at?: string; created_by?: string }[];
   effects?: { relation: string; record: { id: ID; linked_to?: ID; removed_parents?: ID[] } }[];
+  skipped?: { id: ID; reason: string }[];
 }
 export interface Items<T> {
   items: T[];
 }
+/** An ancestor show sends once per call; a skipped one has only id, title and updated_at. */
+export interface Ancestor {
+  id: ID;
+  title: string;
+  type?: Thing["type"];
+  status?: Thing["status"];
+  body?: string;
+  goals?: { id: ID; outcome: string; state: Goal["state"] }[];
+  updated_at: string;
+  comments?: NonNullable<Thing["comments"]>;
+  children?: { id: ID; title: string; status: Thing["status"] }[];
+}
+export interface ShowResult extends Items<Thing> {
+  ancestors?: Ancestor[];
+}
 
 export async function show(client: MCPClient, id: ID): Promise<Thing> {
-  const result = await client.tool<Items<Thing>>("show", { ids: [id], fields: "all" });
+  const result = await client.tool<Items<Thing>>("show", { ids: [id] });
   expect(result.items).toHaveLength(1);
   return result.items[0];
 }
@@ -51,12 +65,11 @@ export async function plan(
   verdict?: Verdict,
   body?: string,
 ): Promise<Thing> {
-  const created = await client.tool<Thing>("new", {
+  const created = await client.write<Thing>("create", {
     title,
     type: "plan",
     ...(body === undefined ? {} : { body }),
     goals: [{ outcome: `${title} shipped`, verification: `${title} check passes` }],
-    fields: "all",
   });
   if (verdict) return stamp(client, created, verdict);
   return created;
@@ -69,16 +82,7 @@ export async function stamp(
   description?: string,
 ): Promise<Thing> {
   expect(thing.goals).toHaveLength(1);
-  return client.tool<Thing>("update", {
-    id: thing.id,
-    goals: [
-      {
-        id: thing.goals![0].id,
-        stamp: { verdict, ...(description === undefined ? {} : { description }) },
-      },
-    ],
-    fields: "all",
-  });
+  return stampGoal<Thing>(client, thing.id, thing.goals![0].id, verdict, description);
 }
 
 export function link(client: MCPClient, source: ID, target: ID, type = "child_of") {
@@ -86,19 +90,17 @@ export function link(client: MCPClient, source: ID, target: ID, type = "child_of
 }
 
 export async function note(client: MCPClient, title: string, parent?: ID): Promise<Thing> {
-  const created = await client.tool<Thing>("new", { title, type: "note", fields: "all" });
+  const created = await client.write<Thing>("create", { title, type: "note" });
   if (parent !== undefined) await link(client, created.id, parent);
   return show(client, created.id);
 }
 
-// Retype only after linking: a live task needs a task or plan parent.
-export async function task(client: MCPClient, title: string, parent: ID): Promise<Thing> {
-  const created = await note(client, title, parent);
-  return client.tool<Thing>("update", { id: created.id, type: "task", fields: "all" });
+export function task(client: MCPClient, title: string, parent: ID): Promise<Thing> {
+  return client.write<Thing>("create", { title, type: "task", parent });
 }
 
 export function close(client: MCPClient, id: ID, status: "done" | "canceled" = "done") {
-  return client.tool<Thing>("update", { id, status, message: `Work ${status}`, fields: "all" });
+  return closeThing<Thing>(client, id, status);
 }
 
 export async function ready(
@@ -110,7 +112,7 @@ export async function ready(
     await client.tool<Items<Thing>>("ready", {
       ...(targets ? { targets } : {}),
       include_claimed: includeClaimed,
-      fields: "all",
+      fields: readyFields,
     })
   ).items;
 }
@@ -139,6 +141,6 @@ export async function expectRefusal(
 ) {
   const result = await client.callTool(name, args);
   expect(result.isError).toBe(true);
-  expect(result.errors).toEqual([expect.objectContaining({ code })]);
+  expect(result.refusal).toMatchObject({ code });
   return result;
 }

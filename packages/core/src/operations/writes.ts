@@ -1,123 +1,186 @@
 import { Effect } from "effect";
 import { isSqlError } from "effect/sql/SqlError";
 import { Caller } from "../Caller.ts";
-import { errorEnvelope, PartialFailure, ValidationError, type ThingsError } from "../errors.ts";
+import { refusalOf, Refused, ValidationError, type ThingsError } from "../errors.ts";
 import {
-  commentSets,
-  edgeSets,
-  mutationSets,
+  approveGoalsView,
+  commentView,
+  edgeView,
+  effectsMutationView,
+  goalMutationView,
+  mutationView,
   project,
   readySets,
-  resolveApplySelectors,
   resolveSelector,
+  type Selector,
 } from "../fields.ts";
 import { claimThing, releaseThing } from "../model/claims.ts";
 import { listReady } from "../model/ready.ts";
-import { now, thingJson, thingResultJson } from "../model/records.ts";
+import { now, thingJson, thingResultJson, type ThingResult } from "../model/records.ts";
 import { resolveThingId } from "../model/things.ts";
 import { writeTransaction } from "../model/transaction.ts";
 import type { ThingId } from "../ThingId.ts";
-import type {
-  ApplyInput,
-  ApplyOp,
-  ClaimInput,
-  CommentInput,
-  DeleteInput,
-  LinkInput,
-  NewInput,
-  ReadyInput,
-  ReleaseInput,
-  ThingRefInput,
-  UnlinkInput,
-  UpdateInput,
+import {
+  applyOpIdFields,
+  type AddCommentInput,
+  type AddGoalInput,
+  type ApplyIdInput,
+  type ApplyInput,
+  type ApplyOp,
+  type ApplyOpName,
+  type ApproveGoalsInput,
+  type ClaimInput,
+  type CloseInput,
+  type CreateInput,
+  type DeleteCommentInput,
+  type DeleteInput,
+  type EditGoalInput,
+  type LinkInput,
+  type MarkGoalAchievedInput,
+  type MarkGoalUnmetInput,
+  type MoveInput,
+  type ReadyInput,
+  type RejectGoalInput,
+  type ReleaseInput,
+  type RemoveGoalInput,
+  type ReopenInput,
+  type UnlinkInput,
+  type UpdateInput,
 } from "../tools/inputs.ts";
 import type {
   ApplyOutput,
+  ApproveGoalsOutput,
   ClaimsOutput,
   CommentOutput,
-  DeleteOutput,
-  LinkOutput,
-  NewOutput,
+  EdgeOutput,
   ReadyOutput,
   ReleasesOutput,
-  UnlinkOutput,
-  UpdateOutput,
+  GoalsResultOutput,
+  SkippedGoal,
+  ThingEffectsOutput,
+  ThingResultOutput,
 } from "../tools/outputs.ts";
 import {
+  addGoalTo,
+  approveGoalsOf,
+  closeThing,
   commentOn,
   createThing,
   deleteThing,
+  editGoalOf,
   linkThings,
+  moveThing,
+  removeGoalOf,
+  reopenThing,
+  stampGoalOf,
+  uncomment,
   unlinkThings,
   updateThing,
-  type UpdateFields,
 } from "./mutations.ts";
 import { eachId } from "./reads.ts";
 
-// The singular write tools. Each resolves its `fields` first, so a bad
-// selector refuses the call before anything is written, runs its write in one
-// transaction, and projects the result.
+// The write tools. Each runs its write in one transaction and returns its
+// result's default view; apply runs several in one transaction.
 
-const withoutFields = <T extends { readonly fields?: string }>(input: T): Omit<T, "fields"> => {
-  const { fields: _fields, ...rest } = input;
-  return rest;
+/** A write's result before projection, and the view (of output O) it is projected to. */
+interface Written<O> {
+  readonly json: object;
+  readonly view: Selector;
+  /** Never set: carries the projected output's type to `projected`. */
+  readonly _output?: O;
+}
+
+const thing = (result: ThingResult): Written<ThingResultOutput> => ({
+  json: thingResultJson(result),
+  view: mutationView,
+});
+const thingWithEffects = (result: ThingResult): Written<ThingEffectsOutput> => ({
+  json: thingResultJson(result),
+  view: effectsMutationView,
+});
+const goals = (result: ThingResult): Written<GoalsResultOutput> => ({
+  json: thingResultJson(result),
+  view: goalMutationView,
+});
+const approvedGoals = (
+  result: ThingResult & { readonly skipped: ReadonlyArray<SkippedGoal> },
+): Written<ApproveGoalsOutput> => ({
+  json: {
+    ...thingResultJson(result),
+    ...(result.skipped.length > 0 ? { skipped: result.skipped } : {}),
+  },
+  view: approveGoalsView,
+});
+const edge = (record: object): Written<EdgeOutput> => ({ json: { ...record }, view: edgeView });
+const comment = (record: object): Written<CommentOutput> => ({
+  json: { ...record },
+  view: commentView,
+});
+
+/**
+ * The write each write tool runs, inside the caller's write transaction, from
+ * its input with every thing id resolved. apply runs these too.
+ */
+const writes = {
+  create: (input: CreateInput) => Effect.map(createThing(input), thing),
+  update: (input: UpdateInput) => Effect.map(updateThing(input), thing),
+  close: (input: CloseInput) => Effect.map(closeThing(input), thingWithEffects),
+  reopen: (input: ReopenInput) => Effect.map(reopenThing(input), thing),
+  move: (input: MoveInput) => Effect.map(moveThing(input), thingWithEffects),
+  delete: (input: DeleteInput) => Effect.map(deleteThing(input.id), thingWithEffects),
+  link: (input: LinkInput) => Effect.map(linkThings(input.source, input.target, input.type), edge),
+  unlink: (input: UnlinkInput) =>
+    Effect.map(unlinkThings(input.source, input.target, input.type), edge),
+  add_goal: (input: AddGoalInput) => Effect.map(addGoalTo(input), goals),
+  edit_goal: (input: EditGoalInput) => Effect.map(editGoalOf(input), goals),
+  remove_goal: (input: RemoveGoalInput) => Effect.map(removeGoalOf(input), goals),
+  approve_goals: (input: ApproveGoalsInput) => Effect.map(approveGoalsOf(input), approvedGoals),
+  reject_goal: (input: RejectGoalInput) =>
+    Effect.map(stampGoalOf(input, "rejected", input.reason), goals),
+  mark_goal_achieved: (input: MarkGoalAchievedInput) =>
+    Effect.map(stampGoalOf(input, "achieved", input.evidence), goals),
+  mark_goal_unmet: (input: MarkGoalUnmetInput) =>
+    Effect.map(stampGoalOf(input, "unmet", input.evidence), goals),
+  add_comment: (input: AddCommentInput) => Effect.map(commentOn(input), comment),
+  delete_comment: (input: DeleteCommentInput) => Effect.map(uncomment(input.id), comment),
 };
 
-/** Creates a thing. */
-export const create = (input: NewInput) =>
-  Effect.gen(function* () {
-    const selector = yield* resolveSelector(input.fields, mutationSets);
-    const result = yield* writeTransaction(createThing(withoutFields(input)));
-    return project(thingResultJson(result), selector) satisfies NewOutput;
-  });
+const projected = <O>(written: Written<O>) => project(written.json, written.view) as O;
 
-/** Updates a thing. */
-export const update = (input: UpdateInput) =>
-  Effect.gen(function* () {
-    const selector = yield* resolveSelector(input.fields, mutationSets);
-    const result = yield* writeTransaction(updateThing(withoutFields(input)));
-    return project(thingResultJson(result), selector) satisfies UpdateOutput;
-  });
+/** A write tool: its write in its own transaction, projected to its view. */
+const writeTool =
+  <I, O, E, R>(write: (input: I) => Effect.Effect<Written<O>, E, R>) =>
+  (input: I) =>
+    Effect.map(writeTransaction(write(input)), projected);
 
-/** Deletes a thing and the subtree it owns, returning the thing as it was. */
-export const remove = (input: DeleteInput) =>
-  Effect.gen(function* () {
-    const selector = yield* resolveSelector(input.fields, mutationSets);
-    const result = yield* writeTransaction(deleteThing(input.id));
-    return project(thingResultJson(result), selector) satisfies DeleteOutput;
-  });
-
-/** Links two things. */
-export const link = (input: LinkInput) =>
-  Effect.gen(function* () {
-    const selector = yield* resolveSelector(input.fields, edgeSets);
-    const edge = yield* writeTransaction(linkThings(input.source, input.target, input.type));
-    return project({ ...edge }, selector) satisfies LinkOutput;
-  });
-
-/** Removes the edge between two things. */
-export const unlink = (input: UnlinkInput) =>
-  Effect.gen(function* () {
-    const selector = yield* resolveSelector(input.fields, edgeSets);
-    const edge = yield* writeTransaction(unlinkThings(input.source, input.target, input.type));
-    return project({ ...edge }, selector) satisfies UnlinkOutput;
-  });
-
-/** Homes a comment on a thing. */
-export const comment = (input: CommentInput) =>
-  Effect.gen(function* () {
-    const selector = yield* resolveSelector(input.fields, commentSets);
-    const created = yield* writeTransaction(commentOn(withoutFields(input)));
-    return project({ ...created }, selector) satisfies CommentOutput;
-  });
+/** The write tools apply can run, by name. */
+export const writeTools = {
+  create: writeTool(writes.create),
+  update: writeTool(writes.update),
+  close: writeTool(writes.close),
+  reopen: writeTool(writes.reopen),
+  move: writeTool(writes.move),
+  delete: writeTool(writes.delete),
+  link: writeTool(writes.link),
+  unlink: writeTool(writes.unlink),
+  add_goal: writeTool(writes.add_goal),
+  edit_goal: writeTool(writes.edit_goal),
+  remove_goal: writeTool(writes.remove_goal),
+  approve_goals: writeTool(writes.approve_goals),
+  reject_goal: writeTool(writes.reject_goal),
+  mark_goal_achieved: writeTool(writes.mark_goal_achieved),
+  mark_goal_unmet: writeTool(writes.mark_goal_unmet),
+  add_comment: writeTool(writes.add_comment),
+  delete_comment: writeTool(writes.delete_comment),
+} satisfies { readonly [K in ApplyOpName]: unknown };
 
 /** The ready work, globally or under targets, projected with each row's unblocks and claimed_at. */
 export const ready = (input: ReadyInput) =>
   Effect.gen(function* () {
-    const selector = yield* resolveSelector(input.fields, readySets);
+    const selector = resolveSelector(input.fields, readySets);
     const targets: Array<ThingId> = [];
     for (const target of input.targets ?? []) {
-      targets.push(yield* resolveThingId(target, "targets"));
+      targets.push(yield* resolveThingId(target));
     }
     const candidates = yield* listReady({
       targets,
@@ -140,136 +203,129 @@ export const ready = (input: ReadyInput) =>
 /**
  * Claims each thing, in order, each in its own transaction. With no token the
  * first claim mints one and the rest of the ids use it, so one call returns one
- * token. A refused id doesn't undo the others: the call fails with every id's
- * result or refusal.
+ * token. A refused id doesn't undo the others: it is listed in errors, and the
+ * call fails only when every id was refused.
  */
 export const claim = (input: ClaimInput) =>
   Effect.gen(function* () {
     const { actor } = yield* Caller;
     let token = input.token;
-    const items = yield* eachId(input.ids, (ref) =>
+    return (yield* eachId(input.ids, (ref) =>
       Effect.gen(function* () {
         const held = yield* writeTransaction(claimThing(ref, token, actor, yield* now));
         token = held.token;
         return held;
       }),
-    );
-    return { items } satisfies ClaimsOutput;
+    )) satisfies ClaimsOutput;
   });
 
-/** Releases each thing's claim, in order, each on its own; a refused id doesn't undo the others. */
+/**
+ * Releases each thing's claim, in order, each on its own. A refused id doesn't
+ * undo the others: it is listed in errors, and the call fails only when every
+ * id was refused.
+ */
 export const release = (input: ReleaseInput) =>
-  Effect.gen(function* () {
-    const items = yield* eachId(input.ids, (ref) =>
-      writeTransaction(releaseThing(ref, input.token)),
-    );
-    return { items } satisfies ReleasesOutput;
-  });
+  eachId(input.ids, (ref) => writeTransaction(releaseThing(ref, input.token))).pipe(
+    Effect.map((result) => result satisfies ReleasesOutput),
+  );
 
-/** Replaces a "$name" with the id an earlier new op in the batch bound it to. */
-const resolveRef = (refs: ReadonlyMap<string, ThingId>, value: ThingRefInput) => {
-  if (typeof value !== "string" || !value.startsWith("$")) return Effect.succeed(value);
+/** Replaces a "$name" with the id an earlier create op in the batch bound it to. */
+const resolveRef = (refs: ReadonlyMap<string, ThingId>, value: ApplyIdInput, field: string) => {
+  if (typeof value === "number") return Effect.succeed(value);
   const id = refs.get(value);
   return id === undefined
     ? Effect.fail(
         new ValidationError({
-          field: "ref",
-          reason: `unknown ref ${JSON.stringify(value)} — refs are forward-only and must be declared by an earlier new op`,
+          field,
+          reason: `unknown ref ${JSON.stringify(value)} — refs are forward-only and must be declared by an earlier create op`,
         }),
       )
     : Effect.succeed(id);
 };
 
-/** Runs one apply op, returning its result before projection. */
+/**
+ * Runs one apply op as the tool it names would, in the batch's transaction:
+ * each thing-id field's "$name" replaced by the id it stands for, and a create
+ * op's `ref` bound to the id it creates.
+ */
 const runOp = (op: ApplyOp, refs: Map<string, ThingId>) =>
   Effect.gen(function* () {
-    switch (op.op) {
-      case "new": {
-        const { op: _op, ref, ...fields } = op;
-        if (ref !== undefined && refs.has(ref)) {
-          return yield* new ValidationError({
-            field: "ref",
-            reason: `ref ${JSON.stringify(ref)} already declared`,
-          });
-        }
-        const result = yield* createThing(fields);
-        if (ref !== undefined) refs.set(ref, result.thing.id);
-        return { kind: "thing" as const, json: thingResultJson(result) };
-      }
-      case "update": {
-        const { op: _op, ...patch } = op;
-        const resolved: UpdateFields = {
-          ...patch,
-          id: yield* resolveRef(refs, patch.id),
-          ...(patch.reparent_to === undefined || patch.reparent_to === null
-            ? {}
-            : { reparent_to: yield* resolveRef(refs, patch.reparent_to) }),
-          ...(patch.reparent_notes_to === undefined
-            ? {}
-            : { reparent_notes_to: yield* resolveRef(refs, patch.reparent_notes_to) }),
-        };
-        return { kind: "thing" as const, json: thingResultJson(yield* updateThing(resolved)) };
-      }
-      case "link":
-      case "unlink": {
-        const source = yield* resolveRef(refs, op.source);
-        const target = yield* resolveRef(refs, op.target);
-        const edge =
-          op.op === "link"
-            ? yield* linkThings(source, target, op.type)
-            : yield* unlinkThings(source, target, op.type);
-        return { kind: "edge" as const, json: { ...edge } };
-      }
-      case "delete": {
-        const result = yield* deleteThing(yield* resolveRef(refs, op.id));
-        return { kind: "thing" as const, json: thingResultJson(result) };
+    const { op: name, ...fields } = op;
+    const input: Record<string, unknown> = { ...fields };
+    let ref: string | undefined;
+    if (name === "create" && "ref" in input) {
+      ref = input.ref as string;
+      delete input.ref;
+      if (refs.has(ref)) {
+        return yield* new ValidationError({
+          field: "ref",
+          reason: `ref ${JSON.stringify(ref)} already declared`,
+        });
       }
     }
+    for (const field of applyOpIdFields[name]) {
+      const value = input[field] as ApplyIdInput | null | undefined;
+      if (value === undefined || value === null) continue;
+      input[field] = yield* resolveRef(refs, value, field);
+    }
+    const write = writes[name] as (input: unknown) => ReturnType<(typeof writes)[ApplyOpName]>;
+    const written: Written<unknown> = yield* write(input);
+    if (ref !== undefined) refs.set(ref, (written.json as { readonly id: ThingId }).id);
+    return written;
   });
 
 /**
  * Runs a batch of ops, in order, in one transaction: each op lands as the tool
- * it names would land it, and one refusal rolls back every op. A new op may
+ * it names would land it, and one refusal rolls back every op. A create op may
  * declare a "$name" that later ops use wherever they take a thing id. The
- * result is one entry per op, projected by its own type (a thing for new,
- * update and delete, an edge for link and unlink). A refusal names the op, by
- * position, that failed.
+ * result is one entry per op, as the tool it names returns it. A refusal names
+ * the op, by index, that failed.
  */
 export const apply = (input: ApplyInput) =>
   Effect.gen(function* () {
-    const selectors = yield* resolveApplySelectors(input.fields);
     const refs = new Map<string, ThingId>();
     const results = yield* writeTransaction(
       Effect.gen(function* () {
-        const out: Array<Effect.Success<ReturnType<typeof runOp>>> = [];
+        const out: Array<Written<unknown>> = [];
         for (const [index, op] of input.ops.entries()) {
           out.push(
             yield* runOp(op, refs).pipe(
-              Effect.mapError((error) => (isSqlError(error) ? error : opFailure(index, op, error))),
+              Effect.mapError((error) =>
+                isSqlError(error) ? error : opFailure(index, op.op, error),
+              ),
             ),
           );
         }
         return out;
       }),
     );
-    return {
-      items: results.map((result) =>
-        project(result.json, result.kind === "thing" ? selectors.thing : selectors.edge),
-      ),
-    } satisfies ApplyOutput;
+    return { items: results.map(projected) } as ApplyOutput;
   });
 
 /**
- * A refused op: its refusal, with the op's position (1-based) and kind in
- * front of the message. A type invariant, checked once every op has run, is
- * reported as it is.
+ * A refused op: its refusal located at the op, by its index in ops (from 0)
+ * and its name, with both in front of the message and a validation refusal's
+ * path, and its problems' paths, made paths into the apply's input. A type
+ * invariant, checked once every op has run, is reported as it is.
  */
-const opFailure = (index: number, op: ApplyOp, error: ThingsError) =>
-  new PartialFailure({
-    lines: [
-      {
-        ...errorEnvelope(error),
-        error: `op ${index + 1} (${JSON.stringify(op.op)}): ${error.message}`,
-      },
-    ],
+export const opFailure = (index: number, op: string | undefined, error: ThingsError) => {
+  const at = `ops[${index}]`;
+  const within = (path: string) =>
+    path === "" ? at : path.startsWith("[") ? `${at}${path}` : `${at}.${path}`;
+  const refusal = refusalOf(error, { op_index: index, ...(op === undefined ? {} : { op }) });
+  return new Refused({
+    refusal: {
+      ...refusal,
+      message: `${at}${op === undefined ? "" : ` (${op})`}: ${error.message}`,
+      ...("path" in refusal && refusal.path !== undefined ? { path: within(refusal.path) } : {}),
+      ...("problems" in refusal && refusal.problems !== undefined
+        ? {
+            problems: refusal.problems.map((problem) => ({
+              ...problem,
+              path: within(problem.path),
+            })),
+          }
+        : {}),
+    },
   });
+};

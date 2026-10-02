@@ -5,9 +5,8 @@
 // procedure topic.
 import {
   Caller,
-  errorEnvelope,
   operations,
-  PartialFailure,
+  toRefusal,
   tools,
   type IdCounter,
   type OperationError,
@@ -25,8 +24,7 @@ import {
   registerPrompts,
   registerToolkit,
   TextResult,
-  toolFailure,
-  type ToolFailure,
+  ToolRefusal,
 } from "./mcp.ts";
 import { PrimeText, renderInstructions, renderNoProject } from "./prime.ts";
 import { layerProjectDatabase, ProjectDatabase } from "./ProjectDatabase.ts";
@@ -62,7 +60,7 @@ const toolOf = (name: ToolName) => {
     description: definition.description,
     parameters: definition.input as Schema.Codec<unknown>,
     success: successOf(name),
-    failure: toolFailure("partialResult" in definition ? definition.partialResult : undefined),
+    failure: ToolRefusal,
     dependencies: [McpSchema.McpRequestContext],
   })
     .annotate(Tool.Title, definition.title)
@@ -82,10 +80,7 @@ export const ThingsToolkit = Toolkit.make(
 /** The one tool a session that names no project gets. */
 export const PrimeToolkit = Toolkit.make(toolOf("prime"));
 
-const failure = (error: OperationError): ToolFailure =>
-  error instanceof PartialFailure ? { lines: error.lines } : { lines: [errorEnvelope(error)] };
-
-type Handler = (input: unknown) => Effect.Effect<unknown, ToolFailure, McpSchema.McpRequestContext>;
+type Handler = (input: unknown) => Effect.Effect<unknown, ToolRefusal, McpSchema.McpRequestContext>;
 
 /**
  * The handlers: each operation runs on the project's database as the caller
@@ -104,7 +99,7 @@ export const layerHandlers = ThingsToolkit.toLayer(
       handlers[name] = (input) =>
         Effect.flatMap(currentClient, (client) => {
           const operation = run(input).pipe(
-            Effect.mapError(failure),
+            Effect.mapError((error: OperationError): ToolRefusal => toRefusal(error)),
             Effect.provideService(Caller, {
               actor: actorOf(client),
               ...(client?.name ? { agent: client.name } : {}),

@@ -2,7 +2,6 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { ForeignNoteParentError, ValidationError } from "../errors.ts";
 import type { ThingId } from "../ThingId.ts";
-import type { ThingRefInput } from "../tools/inputs.ts";
 import { childOfDescendants } from "./closure.ts";
 import { createEdge, deleteEdge, liveChildOfParents } from "./edges.ts";
 import type { ThingRef } from "./records.ts";
@@ -40,9 +39,9 @@ const isAncestor = (thing: ThingId, ancestor: ThingId) =>
   });
 
 /** The destination, held to what a note's new home must be: an open plan above the closing thing. */
-const resolveDestination = (root: ThingId, ref: ThingRefInput) =>
+const resolveDestination = (root: ThingId, ref: number) =>
   Effect.gen(function* () {
-    const id = yield* resolveThingId(ref, field);
+    const id = yield* resolveThingId(ref);
     const dest = yield* loadThingRow(id);
     if (isTerminal(dest.status)) {
       return yield* new ValidationError({
@@ -82,12 +81,7 @@ const resolveDestination = (root: ThingId, ref: ThingRefInput) =>
  * it would carry that work out of the close. Nothing is written until every
  * note is classified. Runs inside the caller's write transaction.
  */
-export const reparentNotes = (
-  root: ThingId,
-  destination: ThingRefInput,
-  at: number,
-  actor: string,
-) =>
+export const reparentNotes = (root: ThingId, destination: number, at: number, actor: string) =>
   Effect.gen(function* () {
     const dest = yield* resolveDestination(root, destination);
     const descendants = yield* childOfDescendants(root);

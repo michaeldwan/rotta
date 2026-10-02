@@ -16,7 +16,7 @@ Run the existing queries:
 Use the search filter to find possible duplicates across titles, bodies, goals, and comments.
 Before judging any thing, read it:
 
-    show {"ids":["<id>"],"fields":"all"}
+    show {"ids":[<id>]}
 
 Read its body, comments, goals, edges, and referenced artifacts as needed. Don't propose a
 change from its title alone.
@@ -38,8 +38,9 @@ If they skip it, leave it unchanged. Create new work only when they request it.
 Never call `delete` without explicit approval to delete the named thing. Use deletion only
 when the human wants the record removed rather than closed or canceled.
 
-A note may become a task or plan during triage. Update that note in place, including its parent
-and any goals required by its new type in the same `apply`; don't create a replacement.
+A note may become a task or plan during triage. Change that note in place in one `apply`: an
+`update` op for its type, a `move` op for its parent, and an `add_goal` op for each goal a
+plan needs. Don't create a replacement.
 If it needs full goal shaping or decomposition, offer a planning session and wait. Start
 the `planning` procedure only after the human accepts.
 

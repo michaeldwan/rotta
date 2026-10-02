@@ -9,7 +9,7 @@ THINGS_PROJECT = "my-project"
 
 pi inherits it from a shell with mise active. With `THINGS_PROJECT` set, the extension adds:
 
-- **MCP server** — `things`, at `THINGS_MCP_URL` (default `http://127.0.0.1:7720/mcp`), sending the project as the `X-Things-Project` header. Its tools are named `mcp__things__<tool>`.
+- **MCP server** — `things`, at `THINGS_MCP_URL` (default `http://127.0.0.1:7720/mcp`), sending the project as the `X-Things-Project` header, with a `description` pi lists it by in the system prompt. Its tools are named `mcp__things__<tool>`.
 - **Commands** — `/things-plan`, `/things-execute <id> [<id>...]` and `/things-triage`, prompt templates under `prompts/`.
 - **Skills** — `things-plan`, `things-execute` and `things-triage` under `skills/`, so the model can load a procedure when a request matches, or you can force one with `/skill:<name>`.
 

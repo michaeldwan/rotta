@@ -2,32 +2,34 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import {
-  AmbiguousPrefixError,
   ClaimHeldError,
   CycleError,
   DuplicateEdgeError,
   EdgeNotFoundError,
   EmptyUpdateError,
-  errorEnvelope,
   ForeignNoteParentError,
   GoalsRequirePlanError,
   NotFoundError,
   OpenDescendantsError,
   Refusal,
+  refusalOf,
   TaskParentError,
   ThingsError,
   UnachievedGoalsError,
   ValidationError,
 } from "../src/errors.ts";
 import {
-  commentSets,
-  edgeSets,
+  approveGoalsView,
+  commentView,
+  edgeView,
+  effectsMutationView,
+  goalMutationView,
   listSets,
-  mutationSets,
+  mutationView,
   readySets,
   showSets,
   treeSets,
-  type ProjectionSets,
+  type Selector,
 } from "../src/fields.ts";
 import { tools, type OperationName } from "../src/operations/index.ts";
 import { close, create, goal, parent, plan, run, stamp, task, test, type Json } from "./helpers.ts";
@@ -47,6 +49,7 @@ type JsonSchema = {
   readonly properties?: Record<string, JsonSchema>;
   readonly additionalProperties?: boolean | JsonSchema;
   readonly items?: JsonSchema;
+  readonly required?: ReadonlyArray<string>;
 };
 
 /** A tool's published output schema, closed as the MCP server publishes it, with a resolver for its $refs. */
@@ -63,21 +66,61 @@ const outputDocument = (name: OperationName) => {
 };
 
 /** The tools that return one thing, edge or comment, rather than {items}. */
-const single = new Set<OperationName>(["new", "update", "delete", "link", "unlink", "comment"]);
+const single = new Set<OperationName>([
+  "create",
+  "update",
+  "close",
+  "reopen",
+  "move",
+  "delete",
+  "link",
+  "unlink",
+  "add_goal",
+  "edit_goal",
+  "remove_goal",
+  "approve_goals",
+  "reject_goal",
+  "mark_goal_achieved",
+  "mark_goal_unmet",
+  "add_comment",
+  "delete_comment",
+]);
 
-/** The fields each tool's result rows can carry. claim and release take no fields. */
-const fieldSets: Record<OperationName, ReadonlyArray<ProjectionSets>> = {
-  show: [showSets],
-  list: [listSets],
-  tree: [treeSets],
-  ready: [readySets],
-  new: [mutationSets],
-  update: [mutationSets],
-  delete: [mutationSets],
-  apply: [mutationSets, edgeSets],
-  link: [edgeSets],
-  unlink: [edgeSets],
-  comment: [commentSets],
+const names = (view: Selector) => (view.all ? [] : view.names);
+
+/**
+ * The fields each tool's result rows can carry: a read's `fields` names, a
+ * write's default view. claim and release return a fixed shape.
+ */
+const fieldSets: Record<OperationName, ReadonlyArray<ReadonlyArray<string>>> = {
+  show: [showSets.names],
+  list: [listSets.names],
+  tree: [treeSets.names],
+  ready: [readySets.names],
+  create: [names(mutationView)],
+  update: [names(mutationView)],
+  close: [names(effectsMutationView)],
+  reopen: [names(mutationView)],
+  move: [names(effectsMutationView)],
+  delete: [names(effectsMutationView)],
+  add_goal: [names(goalMutationView)],
+  edit_goal: [names(goalMutationView)],
+  remove_goal: [names(goalMutationView)],
+  approve_goals: [names(approveGoalsView)],
+  reject_goal: [names(goalMutationView)],
+  mark_goal_achieved: [names(goalMutationView)],
+  mark_goal_unmet: [names(goalMutationView)],
+  apply: [
+    names(effectsMutationView),
+    names(goalMutationView),
+    names(approveGoalsView),
+    names(edgeView),
+    names(commentView),
+  ],
+  link: [names(edgeView)],
+  unlink: [names(edgeView)],
+  add_comment: [names(commentView)],
+  delete_comment: [names(commentView)],
   claim: [],
   release: [],
 };
@@ -89,16 +132,27 @@ describe("output schemas", () => {
       const { schema, resolve } = outputDocument(name);
       const row = single.has(name) ? schema : resolve(schema.properties!.items!.items!);
       const shapes = (row.anyOf ?? [row]).map(resolve);
-      for (const sets of fieldSets[name]) {
-        const allowed = [...sets.allowed.top];
+      for (const allowed of fieldSets[name]) {
         assert.isTrue(
           shapes.some((shape) => allowed.every((field) => field in (shape.properties ?? {}))),
           `${name}: a row shape types every field of ${allowed.join(", ")}`,
         );
       }
+      // And no field the tool never returns. A tree node's children are structure.
+      if (fieldSets[name].length > 0) {
+        const returned = new Set([
+          ...fieldSets[name].flat(),
+          ...(name === "tree" ? ["children"] : []),
+        ]);
+        for (const shape of shapes) {
+          const extra = Object.keys(shape.properties ?? {}).filter((field) => !returned.has(field));
+          assert.deepStrictEqual(extra, [], `${name}: a row shape types only fields it returns`);
+        }
+      }
 
-      // Every object is closed, except a thing's free-form properties; nothing
-      // is typed as unknown, except a property's value.
+      // Every object is closed, except a thing's free-form properties and a
+      // refusal in errors, which carries its code's own fields; nothing is
+      // typed as unknown, except a property's value.
       const visited = new Set<JsonSchema>();
       const walk = (node: JsonSchema, path: string) => {
         const resolved = resolve(node);
@@ -107,6 +161,10 @@ describe("output schemas", () => {
         assert.isNotEmpty(Object.keys(resolved), `${name}: ${path} is typed`);
         if (path.endsWith(".properties") && resolved.type === "object") {
           assert.isUndefined(resolved.properties, `${name}: ${path} is free-form`);
+          return;
+        }
+        if (path === `${name}.errors[]`) {
+          assert.deepStrictEqual(resolved.required, ["id", "code", "message"]);
           return;
         }
         if (resolved.type === "object") {
@@ -141,7 +199,7 @@ describe("output schemas", () => {
 const fixture = Effect.gen(function* () {
   const root = yield* plan("root", "approved");
   yield* stamp(root.id, "approved", 1, "the target is right");
-  yield* run("comment", { id: root.id, title: "context", body: "read this first" });
+  yield* run("add_comment", { id: root.id, title: "context", body: "read this first" });
   const step = yield* task("step", root.id, {
     subtype: "issue",
     tags: ["schema"],
@@ -178,16 +236,29 @@ const rows = (name: OperationName, result: Json): Array<Json> =>
   single.has(name) ? [result] : (result.items as Array<Json>);
 
 describe("tool results", () => {
-  test("decode strictly with their tool's output schema, for every projection", () =>
+  test("decode strictly with their tool's output schema, for every projection and the default views", () =>
     Effect.gen(function* () {
       const { root, step, sibling, finished, note } = yield* fixture;
       const relates = { source: note.id, target: root.id, type: "relates_to" };
       const seen = new Map<OperationName, Set<string>>();
-      const call = (name: OperationName, args: Json, fields?: string) =>
+      const reads = new Set<OperationName>(["show", "list", "tree", "ready"]);
+      const every: Partial<Record<OperationName, ReadonlyArray<string>>> = {
+        show: showSets.names,
+        list: listSets.names,
+        tree: treeSets.names,
+        ready: readySets.names,
+      };
+      const call = (name: OperationName, args: Json, selection?: string) =>
         Effect.gen(function* () {
+          const fields =
+            !reads.has(name) || selection === undefined
+              ? undefined
+              : selection === "all"
+                ? every[name]
+                : [selection];
           const result = yield* run(name, { ...args, ...(fields === undefined ? {} : { fields }) });
           yield* decodes(name, result);
-          if (fields === "all") {
+          if (selection === "all" || !reads.has(name)) {
             const keys = seen.get(name) ?? new Set();
             for (const row of rows(name, result)) for (const key of Object.keys(row)) keys.add(key);
             seen.set(name, keys);
@@ -195,16 +266,11 @@ describe("tool results", () => {
           return result;
         });
 
-      const thingSelections = [
-        "properties.area",
-        "edges.outgoing",
-        "edges.incoming.blocks",
-        "goals",
-      ];
-      for (const fields of [undefined, "all", "slim", ...thingSelections]) {
+      const thingSelections = ["properties", "edges", "goals"];
+      for (const fields of [undefined, "all", ...thingSelections]) {
         const thingsOnly = thingSelections.includes(fields!);
         yield* call(
-          "new",
+          "create",
           {
             title: "made",
             body: "b",
@@ -224,9 +290,10 @@ describe("tool results", () => {
           "apply",
           {
             ops: [
-              { op: "new", title: "batched", ref: "$b" },
+              { op: "create", title: "batched", ref: "$b" },
               { op: "link", source: "$b", target: root.id, type: "child_of" },
               { op: "update", id: "$b", title: "batched, edited" },
+              { op: "add_comment", id: "$b", body: "batched comment" },
               { op: "unlink", source: "$b", target: root.id, type: "child_of" },
               { op: "delete", id: "$b" },
             ],
@@ -235,7 +302,7 @@ describe("tool results", () => {
         );
         const nested = yield* nestedPlan(root.id);
         yield* call(
-          "update",
+          "close",
           {
             id: nested.id,
             status: "canceled",
@@ -244,10 +311,28 @@ describe("tool results", () => {
           },
           fields,
         );
+        yield* call("reopen", { id: nested.id, message: "needed after all" }, fields);
+        yield* call("move", { id: note.id, parent: root.id }, fields);
+        yield* call("move", { id: note.id, parent: null }, fields);
+        const goals = yield* plan("goal tools");
+        yield* call("add_goal", { id: goals.id, ...goal("second") }, fields);
+        yield* call("edit_goal", { id: goals.id, goal: 2, outcome: "second, edited" }, fields);
+        yield* call("approve_goals", { id: goals.id }, fields);
+        yield* call("reject_goal", { id: goals.id, goal: 1, reason: "too vague" }, fields);
+        yield* call("approve_goals", { id: goals.id }, fields);
+        yield* call("apply", { ops: [{ op: "approve_goals", id: goals.id }] }, fields);
+        yield* call("mark_goal_achieved", { id: goals.id, goal: 2, evidence: "ran" }, fields);
+        yield* call("mark_goal_unmet", { id: goals.id, goal: 2, evidence: "failed" }, fields);
+        yield* call("remove_goal", { id: goals.id, goal: 2 }, fields);
         if (!thingsOnly) {
           yield* call("link", relates, fields);
           yield* call("unlink", relates, fields);
-          yield* call("comment", { id: step.id, title: "a title", body: "a comment" }, fields);
+          const comment = yield* call(
+            "add_comment",
+            { id: step.id, title: "a title", body: "a comment" },
+            fields,
+          );
+          yield* call("delete_comment", { id: comment.id }, fields);
         }
       }
 
@@ -258,37 +343,62 @@ describe("tool results", () => {
         yield* run("claim", { ids: [step.id], token: claimed.items[0].token }),
       );
       yield* decodes("release", yield* run("release", { ids: [step.id] }));
+      // A call over several ids where some failed lists them in errors.
+      for (const [name, args] of [
+        ["show", { ids: [step.id, 999] }],
+        ["tree", { ids: [999, step.id] }],
+        ["claim", { ids: [step.id, 999] }],
+        ["release", { ids: [999, step.id] }],
+      ] as const) {
+        const partial = yield* run(name, args);
+        assert.lengthOf(partial.errors, 1, name);
+        yield* decodes(name, partial);
+      }
 
       // The fixture reached every field, so the decodes above checked each one.
       const covers = (name: OperationName, fields: Iterable<string>) => {
         const missing = [...fields].filter((field) => !seen.get(name)?.has(field));
         assert.deepStrictEqual(missing, [], `${name} returned every field`);
       };
-      covers("show", showSets.allowed.top);
-      covers("update", ["effects"]);
-      covers("ready", ["unblocks", "claimed_at"]);
-      covers("link", edgeSets.allowed.top);
-      // The comment tool never narrates a status change; show's comments carry those.
+      covers("show", showSets.names);
+      // A write touches the thing, so it is never stale; the fixture writes no
+      // claimed thing.
       covers(
-        "comment",
-        [...commentSets.allowed.top].filter((field) => !field.endsWith("_status")),
+        "update",
+        names(mutationView).filter((field) => field !== "stale" && field !== "claimed"),
       );
+      covers("ready", ["unblocks", "claimed_at"]);
+      covers("close", ["effects"]);
+      covers("move", ["effects"]);
+      covers("add_goal", ["goals"]);
+      covers("approve_goals", ["goals", "skipped"]);
+      covers("link", names(edgeView));
+      covers("add_comment", names(commentView));
+      covers("delete_comment", names(commentView));
 
-      const [shownRoot, shownStep, , shownFinished] = (yield* run("show", {
-        ids: [root.id, step.id, sibling.id, finished.id],
-      })).items as Array<Json>;
+      const shown = yield* run("show", { ids: [root.id, step.id, sibling.id, finished.id] });
+      const [shownRoot, shownStep, , shownFinished] = shown.items as Array<Json>;
       assert.include(Object.keys(shownRoot!.goals[0]), "description");
       assert.include(Object.keys(shownRoot!.goals[0]), "stamped_at");
       assert.isTrue(shownRoot!.stale);
-      assert.deepInclude(shownStep!.inherited_context, {
-        comment_id: shownRoot!.comments[0].id,
-        thing_id: root.id,
-        title: "context",
-        body: "read this first",
-        kind: "comment",
-        created_at: shownRoot!.comments[0].created_at,
-        created_by: shownRoot!.comments[0].created_by,
-      });
+      assert.deepStrictEqual(shownStep!.ancestor_ids, [root.id]);
+      const [ancestor] = shown.ancestors as Array<Json>;
+      assert.deepStrictEqual(Object.keys(ancestor!), [
+        "id",
+        "title",
+        "status",
+        "type",
+        "body",
+        "goals",
+        "updated_at",
+        "children",
+        "comments",
+      ]);
+      assert.deepStrictEqual(ancestor!.goals, [
+        { id: 1, outcome: shownRoot!.goals[0].outcome, state: "approved" },
+      ]);
+      assert.deepStrictEqual(ancestor!.comments, shownRoot!.comments);
+      assert.deepInclude(ancestor!.comments[0], { title: "context", body: "read this first" });
       assert.deepInclude(shownFinished!.comments[0], { from_status: "open", to_status: "done" });
     }));
 });
@@ -297,12 +407,8 @@ describe("tool results", () => {
 const refusals: ReadonlyArray<ThingsError> = [
   new ValidationError({ reason: "a rule" }),
   new ValidationError({ field: "title", reason: "required" }),
-  new NotFoundError({ kind: "goal", id: "3" }),
-  new AmbiguousPrefixError({
-    prefix: "zz",
-    matches: [{ id: 1, alias: "zz000000000000a0", title: "one" }],
-    count: 12,
-  }),
+  new NotFoundError({ kind: "goal", id: 3 }),
+  new NotFoundError({ kind: "thing", id: "pj36" }),
   new EdgeNotFoundError({ source_id: 1, target_id: 2, edge_type: "blocks" }),
   new CycleError({ source_id: 1, target_id: 2, edge_type: "child_of" }),
   new DuplicateEdgeError({ source_id: 1, target_id: 2, edge_type: "relates_to" }),
@@ -314,14 +420,14 @@ const refusals: ReadonlyArray<ThingsError> = [
     thing_id: 1,
     unachieved_goals: [{ id: 1, outcome: "shipped", state: "approved" }],
   }),
-  new UnachievedGoalsError({ unachieved_goals: [] }),
+  new UnachievedGoalsError({ thing_id: 2, unachieved_goals: [] }),
   new GoalsRequirePlanError({ thing_id: 1, type: "task", goal_ids: [1, 2] }),
   new TaskParentError({ tasks: [{ id: 2, title: "stranded" }] }),
   new ForeignNoteParentError({ note_id: 3, parent_id: 4, destination_id: 1 }),
 ];
 
 describe("the refusal schema", () => {
-  it("decodes every refusal's envelope as the member its code names", () => {
+  it("decodes every refusal as the member its code names, wherever it happened", () => {
     const covered = new Set(refusals.map((error) => error.constructor));
     assert.isTrue(
       ThingsError.members.every((member) => covered.has(member)),
@@ -329,19 +435,25 @@ describe("the refusal schema", () => {
     );
     const decode = Schema.decodeUnknownSync(Refusal);
     for (const error of refusals) {
-      for (const input of [undefined, 7, "#7"]) {
-        const envelope = errorEnvelope(error, input);
-        const decoded = decode(envelope, strict);
-        assert.deepStrictEqual(decoded, envelope, error._tag);
+      for (const at of [{}, { id: 7 }, { op_index: 2, op: "update" }]) {
+        const refusal = refusalOf(error, at);
+        const decoded = decode(refusal, strict);
+        assert.deepStrictEqual(decoded, refusal, error._tag);
         assert.strictEqual(decoded.code, error.code);
       }
     }
+    const idsFailed = {
+      code: "ids_failed" as const,
+      message: "every id failed",
+      errors: refusals.slice(0, 3).map((error, index) => refusalOf(error, { id: index + 1 })),
+    };
+    assert.deepStrictEqual(decode(idsFailed, strict), idsFailed);
   });
 
-  it("refuses a detail its code doesn't have", () => {
+  it("refuses a field its code doesn't have", () => {
     const decode = Schema.decodeUnknownSync(Refusal);
-    const envelope = errorEnvelope(new ClaimHeldError({ thing_id: 1 }));
-    assert.throws(() => decode({ ...envelope, detail: { thing_id: 1, extra: true } }, strict));
-    assert.throws(() => decode({ ...envelope, code: "cycle" }, strict));
+    const refusal = refusalOf(new ClaimHeldError({ thing_id: 1 }));
+    assert.throws(() => decode({ ...refusal, extra: true }, strict));
+    assert.throws(() => decode({ ...refusal, code: "cycle" }, strict));
   });
 });

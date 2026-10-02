@@ -121,7 +121,7 @@ describe("/_/status", () => {
       assert.strictEqual(failing[0]!.project, "things");
       assert.include(failing[0]!.error, "periodic backup of things");
       assert.isFalse(failing[0]!.stale);
-      const note = await mcp("new", { title: "written while backups fail" });
+      const note = await mcp("create", { title: "written while backups fail" });
       assert.isNumber(note.id);
 
       await Effect.runPromise(monitor.check(start + 5 * 60 * 60 * 1000));
@@ -137,10 +137,10 @@ describe("/_/status", () => {
 
 describe("the dashboard API", () => {
   it("serves the forest, a thing's detail and search for the project in the path", async () => {
-    const plan = await mcp("new", { title: "a plan", type: "plan" });
-    const note = await mcp("new", { title: "a note under it" });
+    const plan = await mcp("create", { title: "a plan", type: "plan" });
+    const note = await mcp("create", { title: "a note under it" });
     await mcp("link", { source: note.id, target: plan.id, type: "child_of" });
-    await mcp("comment", { id: note.id, body: "a comment" });
+    await mcp("add_comment", { id: note.id, body: "a comment" });
 
     const forest = (await getJson("/things/-/api/forest")) as unknown as Array<Json>;
     assert.deepStrictEqual(
@@ -155,7 +155,8 @@ describe("the dashboard API", () => {
       detail.comments.map((c: Json) => c.body),
       ["a comment"],
     );
-    assert.strictEqual(detail.inherited_context[0].id, plan.id);
+    assert.deepStrictEqual(detail.ancestor_ids, [plan.id]);
+    assert.strictEqual(detail.ancestors[0].id, plan.id);
     assert.strictEqual(detail.created_by, "claude-code/test");
 
     const found = await getJson("/things/-/api/search?q=note");
@@ -184,7 +185,7 @@ describe("the dashboard API", () => {
     const version = async () => (await getJson("/things/-/api/version")).data_version as number;
     const start = await version();
     assert.strictEqual(await version(), start);
-    const note = await mcp("new", { title: "note" });
+    const note = await mcp("create", { title: "note" });
     const afterMcp = await version();
     assert.notStrictEqual(afterMcp, start);
     const response = await postStatus(note.id, { from: "open", status: "done", message: "done" });
@@ -193,7 +194,7 @@ describe("the dashboard API", () => {
   });
 
   it("writes a status with compare-and-swap, as the owner, and MCP reads it back", async () => {
-    const note = await mcp("new", { title: "note" });
+    const note = await mcp("create", { title: "note" });
     const written = await postStatus(note.id, {
       from: "open",
       status: "canceled",
@@ -204,7 +205,7 @@ describe("the dashboard API", () => {
     assert.strictEqual(body.status, "canceled");
     assert.strictEqual(body.updated_by, "md");
 
-    const shown = await mcp("show", { ids: [note.id], fields: "status,comments" });
+    const shown = await mcp("show", { ids: [note.id], fields: ["status", "comments"] });
     assert.strictEqual(shown.items[0].status, "canceled");
     assert.strictEqual(shown.items[0].comments[0].body, "not needed");
 
@@ -218,7 +219,7 @@ describe("the dashboard API", () => {
   });
 
   it("refuses a status write it can't read, or that update refuses", async () => {
-    const note = await mcp("new", { title: "note" });
+    const note = await mcp("create", { title: "note" });
     const noMessage = await postStatus(note.id, { from: "open", status: "done" });
     assert.strictEqual(noMessage.status, 400);
     assert.strictEqual(((await noMessage.json()) as Json).code, "validation");
@@ -250,7 +251,7 @@ describe("the dashboard API", () => {
     });
     assert.strictEqual(crossOrigin.status, 403);
 
-    const shown = await mcp("show", { ids: [note.id], fields: "status" });
+    const shown = await mcp("show", { ids: [note.id], fields: ["status"] });
     assert.strictEqual(shown.items[0].status, "open");
   });
 
@@ -284,7 +285,7 @@ describe("the dashboard API", () => {
   });
 
   it("serves a project whose name has a slash, and records the owner as a write's actor", async () => {
-    const note = await mcp("new", { title: "a demo note" }, "scratch/demo");
+    const note = await mcp("create", { title: "a demo note" }, "scratch/demo");
     const forest = await getJson("/scratch/demo/-/api/forest");
     assert.include(JSON.stringify(forest), "a demo note");
     assert.strictEqual((await getJson("/scratch/demo/-/api/meta")).project, "scratch/demo");
@@ -321,7 +322,7 @@ describe("the dashboard pages", () => {
     }
     assert.deepStrictEqual(await getJson("/_/projects"), { projects: [{ project: "things" }] });
 
-    await mcp("new", { title: "first" }, "fresh");
+    await mcp("create", { title: "first" }, "fresh");
     assert.deepStrictEqual(await getJson("/_/projects"), {
       projects: [{ project: "fresh" }, { project: "things" }],
     });
@@ -353,7 +354,7 @@ describe("the dashboard pages", () => {
   });
 
   it("serves a project named mcp at /mcp/, and MCP at /mcp", async () => {
-    await mcp("new", { title: "in mcp" }, "mcp");
+    await mcp("create", { title: "in mcp" }, "mcp");
     for (const path of ["/mcp/", "/mcp/-/1"]) {
       const response = await get(path);
       assert.strictEqual(response.status, 200, path);
@@ -365,8 +366,8 @@ describe("the dashboard pages", () => {
   });
 
   it("redirects an imported thing's old id, or a unique prefix of it, to its integer id", async () => {
-    const note = await mcp("new", { title: "note" });
-    const other = await mcp("new", { title: "other" });
+    const note = await mcp("create", { title: "note" });
+    const other = await mcp("create", { title: "other" });
     await mcp("update", { id: note.id, properties: { thing_oid: "pj3633mwv8gj2kq1" } });
     await mcp("update", { id: other.id, properties: { thing_oid: "pj36zzzzzzzzzzzz" } });
     for (const path of ["pj3633mwv8gj2kq1", "pj3633mw", "PJ3633MW"]) {

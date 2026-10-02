@@ -28,7 +28,7 @@ through the subagent tool's model parameter. Leave that parameter unset for the 
 
 Repeat these steps with all given ids:
 
-1. Run `ready {"targets":["<id>",...],"include_claimed":true}` with every given id. Claim
+1. Run `ready {"targets":[<id>,...],"include_claimed":true}` with every given id. Claim
    each unclaimed result with `claim`; don't claim or start rows marked `claimed: true`. Use
    one token for the whole run: pass the `token` your first `claim` returned to every later
    `claim`. If a claim fails because the thing is already closed, skip it; if it fails with
@@ -55,9 +55,9 @@ Repeat these steps with all given ids:
    report is enough to continue.
 
 5. Close completed work inside the given targets with
-   `update {"id":"<id>","status":"done","message":"<what was completed>"}`, only after its
+   `close {"id":<id>,"status":"done","message":"<what was completed>"}`, only after its
    work has merged. If a non-target plan has open notes, move them to its given plan with
-   `reparent_notes_to` in the same update. Stop if there isn't one unambiguous given plan to
+   `reparent_notes_to` in the same `close`. Stop if there isn't one unambiguous given plan to
    receive them. Don't close a given plan. Defer a given task's close until the end pass.
 
 As each subagent reports, handle its result and re-run `ready` on the given ids to start
@@ -65,9 +65,10 @@ whatever it unblocked. Don't wait for the others.
 
 ### Change the tasks, not the goals
 
-Add, cancel, or reorder tasks when the work requires it. Put new tasks under the plan and use
-`blocks` edges when order matters. If an existing note describes required work, turn it into
-the task instead of creating a duplicate.
+Add, cancel, or reorder tasks when the work requires it. Create new tasks with the plan as
+`parent`, and `link` `blocks` edges when order matters. If an existing note describes
+required work, turn it into the task with `update` and `move` instead of creating a
+duplicate.
 
 Capture anything noticed but not done as a note under the plan. Leave it open for delivery
 review. Goals don't change during execution. A goal that needs to change stops the run and
@@ -84,8 +85,7 @@ holder, not whether a subagent is alive: if you can no longer receive its report
 report the claim for recovery; don't wait forever or release it. If the only rows left are
 held by others, don't wait on or release them: stop and report their ids and `claimed_at`.
 Only when `ready` with `"include_claimed":true` returns no rows should you inspect each
-target with `show {"ids":["<id>"],"fields":"all"}` and plans with
-`tree {"ids":["<id>"],"fields":"all"}`.
+target with `show {"ids":[<id>]}` and plans with `tree {"ids":[<id>]}`.
 
 If all work inside the targets is terminal, continue to the end pass. If an earlier run left
 a non-target plan `reviewable`, close it as described above and re-run `ready`.
@@ -119,6 +119,6 @@ target id in the subject. Then repeat the end pass against the new diff. Continu
 checks pass{{#afterRun}}, `after_run` has nothing left to address,{{/afterRun}} and every goal is
 achieved. Stop and report if the requested outcome can't be reached without changing a goal.
 
-Record the checks and goal results as comments on each target. Close a given task after the
+Record the checks and goal results on each target with `add_comment`. Close a given task after the
 end pass. Leave a given plan open for the human's delivery review. Release the given plans'
 claims, then report what changed and any open notes.

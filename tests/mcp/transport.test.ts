@@ -66,17 +66,17 @@ describe("MCP routing and write guards", () => {
     expect(await fresh.tool("list")).toEqual({ items: [] });
     expect(await fresh.tool("ready")).toEqual({ items: [] });
     const missing = await fresh.callTool("show", { ids: [1] });
-    expect(missing.errors).toEqual([expect.objectContaining({ code: "not_found" })]);
+    expect(missing.refusal).toMatchObject({ code: "not_found" });
     const refused = await fresh.callTool("update", { id: 1, title: "nothing to update" });
     expect(refused.isError).toBe(true);
     expect(await databases()).toEqual(before);
 
-    const created = await fresh.tool<{ id: number; created_project?: string }>("new", {
+    const created = await fresh.tool<{ id: number; created_project?: string }>("create", {
       title: "in the fresh project",
     });
     expect(created.created_project).toBe(project);
     expect(await databases()).toEqual([...before, "scratch+fresh.db"].sort());
-    const second = await fresh.tool<{ created_project?: string }>("new", { title: "second" });
+    const second = await fresh.tool<{ created_project?: string }>("create", { title: "second" });
     expect(second).not.toHaveProperty("created_project");
 
     expect(projectLine(await instructions(project))).toBe(project);
@@ -91,7 +91,7 @@ describe("MCP routing and write guards", () => {
   test("a slash-named project serves its own things", async () => {
     const app = createClient(server.url, "team/app");
     expect(projectLine(await instructions("team/app"))).toBe("team/app");
-    await app.tool("new", { title: "in team/app" });
+    await app.tool("create", { title: "in team/app" });
     const listed = await app.tool<{ items: { title: string }[] }>("list");
     expect(listed.items.map((thing) => thing.title)).toEqual(["in team/app"]);
     const other = await createClient(server.url, "other").tool<{ items: unknown[] }>("list");
@@ -164,7 +164,7 @@ describe("MCP routing and write guards", () => {
           id: 1,
           method: "tools/call",
           params: {
-            name: "new",
+            name: "create",
             arguments: { title },
             _meta: {
               "io.modelcontextprotocol/protocolVersion": protocolVersion,
@@ -177,7 +177,7 @@ describe("MCP routing and write guards", () => {
           ...projectHeaders(server.project),
           "MCP-Protocol-Version": protocolVersion,
           "Mcp-Method": "tools/call",
-          "Mcp-Name": "new",
+          "Mcp-Name": "create",
           ...headers,
         },
       );

@@ -1,6 +1,6 @@
 import { assert, describe } from "@effect/vitest";
 import { Effect } from "effect";
-import { PartialFailure } from "../src/errors.ts";
+import { toRefusal } from "../src/errors.ts";
 import { mintClaimToken } from "../src/model/claims.ts";
 import {
   author,
@@ -28,13 +28,9 @@ const claim = (ids: ReadonlyArray<number>, token?: string, as = author) =>
 const release = (ids: ReadonlyArray<number>, token?: string) =>
   run("release", { ids, ...(token === undefined ? {} : { token }) });
 
-/** The per-id lines of a refused multi-id call. */
-const partial = (name: "claim" | "release", args: Json, as = other) =>
-  Effect.gen(function* () {
-    const error = yield* Effect.flip(runAs(as, name, args));
-    assert.instanceOf(error, PartialFailure);
-    return (error as PartialFailure).lines as Array<Json>;
-  });
+/** The refusal of a multi-id call where every id was refused. */
+const refused = (name: "claim" | "release", args: Json, as = other) =>
+  Effect.map(Effect.flip(runAs(as, name, args)), (error) => toRefusal(error) as Json);
 
 describe("claim tokens", () => {
   test("a token is claim_ and 26 lowercase Crockford base32 characters, fresh each time", () =>
@@ -48,8 +44,8 @@ describe("claim tokens", () => {
     Effect.gen(function* () {
       const thing = yield* plan("x", "approved");
       for (const token of ["none", "claim_", `claim_${"u".repeat(26)}`, String(thing.id)]) {
-        yield* refuse("claim", { ids: [thing.id], token }, "PartialFailure");
-        yield* refuse("release", { ids: [thing.id], token }, "PartialFailure");
+        yield* refuse("claim", { ids: [thing.id], token });
+        yield* refuse("release", { ids: [thing.id], token });
       }
       assert.notProperty(yield* show(thing.id), "claimed");
     }));
@@ -74,9 +70,13 @@ describe("claim and release", () => {
 
       // Anyone else, or the same caller without the token, is refused.
       for (const as of [other, author]) {
-        const [line] = yield* partial("claim", { ids: [thing.id] }, as);
-        assert.deepInclude(line, { code: "claim_held", input: thing.id });
-        assert.deepStrictEqual(line!.detail, { thing_id: thing.id, claimed_by: author.actor });
+        const refusal = yield* refused("claim", { ids: [thing.id] }, as);
+        assert.deepInclude(refusal, {
+          code: "claim_held",
+          id: thing.id,
+          thing_id: thing.id,
+          claimed_by: author.actor,
+        });
       }
       yield* tick;
       const [again] = yield* claim([thing.id], held!.token, other);
@@ -108,16 +108,23 @@ describe("claim and release", () => {
       const held = yield* plan("held", "approved");
       const free = yield* plan("free", "approved");
       const [owner] = yield* claim([held.id]);
-      const lines = yield* partial("claim", { ids: [held.id, free.id] });
-      assert.strictEqual(lines[0]!.code, "claim_held");
-      assert.deepInclude(lines[1], { thing_id: free.id, claimed_by: other.actor });
+      const claims = yield* runAs(other, "claim", { ids: [held.id, free.id] });
+      assert.lengthOf(claims.items, 1);
+      assert.deepInclude(claims.items[0], { thing_id: free.id, claimed_by: other.actor });
+      assert.deepStrictEqual(
+        claims.errors.map((error: Json) => [error.id, error.code]),
+        [[held.id, "claim_held"]],
+      );
       assert.isTrue((yield* show(free.id)).claimed);
-      const releases = yield* partial("release", {
+      const releases = yield* runAs(other, "release", {
         ids: [held.id, free.id],
-        token: lines[1]!.token,
+        token: claims.items[0].token,
       });
-      assert.strictEqual(releases[0]!.code, "claim_held");
-      assert.deepStrictEqual(releases[1], { thing_id: free.id });
+      assert.deepStrictEqual(releases.items, [{ thing_id: free.id }]);
+      assert.deepStrictEqual(
+        releases.errors.map((error: Json) => [error.id, error.code]),
+        [[held.id, "claim_held"]],
+      );
       assert.isTrue((yield* show(held.id)).claimed);
       assert.notProperty(yield* show(free.id), "claimed");
       // Without a token, release drops the claim whoever holds it.
@@ -133,10 +140,17 @@ describe("claim and release", () => {
       assert.isTrue((yield* show(blocked.id)).claimed);
       const finished = yield* plan("finished", "achieved");
       yield* close(finished.id);
-      const [closedLine] = yield* partial("claim", { ids: [finished.id] });
-      assert.strictEqual(closedLine!.code, "validation");
-      const [missing] = yield* partial("claim", { ids: [999] });
-      assert.strictEqual(missing!.code, "not_found");
+      assert.strictEqual((yield* refused("claim", { ids: [finished.id] })).code, "validation");
+      assert.strictEqual((yield* refused("claim", { ids: [999] })).code, "not_found");
+      const both = yield* refused("claim", { ids: [finished.id, 999] });
+      assert.strictEqual(both.code, "ids_failed");
+      assert.deepStrictEqual(
+        both.errors.map((error: Json) => [error.id, error.code]),
+        [
+          [finished.id, "validation"],
+          [999, "not_found"],
+        ],
+      );
     }));
 
   test("closing drops the claim, and reopening doesn't bring it back", () =>
@@ -145,7 +159,7 @@ describe("claim and release", () => {
         const thing = yield* plan(`closed ${status}`, "achieved");
         yield* claim([thing.id]);
         yield* close(thing.id, status);
-        yield* run("update", { id: thing.id, status: "open", message: "again" });
+        yield* run("reopen", { id: thing.id, message: "again" });
         assert.notProperty(yield* show(thing.id), "claimed");
         yield* claim([thing.id], undefined, other);
       }

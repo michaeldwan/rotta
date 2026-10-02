@@ -1,10 +1,11 @@
-import { Data, Schema } from "effect";
-import { EdgeType, Status, ThingRefInput, ThingType } from "./tools/inputs.ts";
-import { GoalState } from "./tools/outputs.ts";
+import { Data, Schema, SchemaAST, SchemaIssue } from "effect";
+import { EdgeType, GoalState, Status, ThingType } from "./tools/inputs.ts";
 
 // The refusals an operation can return. Each is a tagged Effect error with the
-// `code` and `detail` a caller reports. The MCP host uses `errorEnvelope` to
-// render `{error, code, detail}`; `Refusal` types each code's envelope.
+// `code` and `detail` a caller reports. A tool reports one as a `Refusal`
+// (`refusalOf`): one JSON object with `code`, `message`, and the fields that
+// locate and explain it. The dashboard API keeps its own `{error, code,
+// detail}` envelope, built from `code`, `message` and `detail`.
 
 const Id = Schema.Int;
 const Ref = Schema.Struct({ id: Id, title: Schema.String });
@@ -15,20 +16,33 @@ export const ValidationDetail = Schema.Struct({
   field: Schema.optionalKey(Schema.String),
 });
 
-const notFoundFields = { kind: Schema.Literals(["thing", "goal", "comment"]), id: Schema.String };
-const edgeFields = { source_id: Id, target_id: Id, edge_type: EdgeType };
-const ambiguousPrefixFields = {
-  prefix: Schema.String,
-  matches: Schema.Array(Schema.Struct({ id: Id, alias: Schema.String, title: Schema.String })),
-  count: Schema.Int,
+/**
+ * One problem a tool's input schema found: where it is in the input (`path`,
+ * like `ops[1].id`), what's wrong, and what was expected. An enum or a union
+ * of literals lists its `allowed` values, and an unknown key the keys allowed
+ * there; `closest` is the allowed value or key nearest to what was sent, when
+ * one is near.
+ */
+export const InputProblem = Schema.Struct({
+  path: Schema.String,
+  message: Schema.String,
+  expected: Schema.optionalKey(Schema.String),
+  allowed: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  closest: Schema.optionalKey(Schema.String),
+});
+export type InputProblem = typeof InputProblem.Type;
+
+const notFoundFields = {
+  kind: Schema.Literals(["thing", "goal", "comment"]),
+  id: Schema.Union([Schema.Int, Schema.String]),
 };
+const edgeFields = { source_id: Id, target_id: Id, edge_type: EdgeType };
 const claimHeldFields = { thing_id: Id, claimed_by: Schema.optionalKey(Schema.String) };
 const openDescendantsFields = {
   open_descendants: Schema.Array(Schema.Struct({ id: Id, title: Schema.String, status: Status })),
 };
 const unachievedGoalsFields = {
-  // Absent when new refused the plan: the id it would have had was rolled back.
-  thing_id: Schema.optionalKey(Id),
+  thing_id: Id,
   unachieved_goals: Schema.Array(
     Schema.Struct({ id: Id, outcome: Schema.String, state: GoalState }),
   ),
@@ -37,10 +51,15 @@ const goalsRequirePlanFields = { thing_id: Id, type: ThingType, goal_ids: Schema
 const taskParentFields = { tasks: Schema.Array(Ref) };
 const foreignNoteParentFields = { note_id: Id, parent_id: Id, destination_id: Id };
 
-/** Input that fails validation: a bad value, a missing field, a rule a schema can't state. */
+/**
+ * Input that fails validation: a bad value, a missing field, a rule a schema
+ * can't state. `field` is the input path it's about; `problems` lists what a
+ * tool's input schema refused, one entry per problem.
+ */
 export class ValidationError extends Schema.TaggedError<ValidationError>()("ValidationError", {
   field: Schema.optionalKey(Schema.String),
   reason: Schema.String,
+  problems: Schema.optionalKey(Schema.Array(InputProblem)),
 }) {
   get code() {
     return "validation" as const;
@@ -55,7 +74,7 @@ export class ValidationError extends Schema.TaggedError<ValidationError>()("Vali
   }
 }
 
-/** A thing, goal or comment that doesn't exist, or no longer does. `id` is what the caller wrote. */
+/** A thing, goal or comment that doesn't exist, or no longer does. `id` is the one the caller named. */
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()(
   "NotFoundError",
   notFoundFields,
@@ -68,32 +87,6 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()(
   }
   get detail(): NotFoundDetail {
     return { kind: this.kind, id: this.id };
-  }
-}
-
-/** The most candidates an ambiguous prefix refusal lists. */
-export const ambiguousMatchLimit = 10;
-
-/**
- * A prefix of an old id that several live things' imported ids start with.
- * `matches` lists the first `ambiguousMatchLimit` of them by old id; `count`
- * is how many there are.
- */
-export class AmbiguousPrefixError extends Schema.TaggedError<AmbiguousPrefixError>()(
-  "AmbiguousPrefixError",
-  ambiguousPrefixFields,
-) {
-  get code() {
-    return "ambiguous_prefix" as const;
-  }
-  override get message() {
-    const refs = this.matches.map((m) => `#${m.id} ${m.alias} (${m.title})`).join(", ");
-    const more =
-      this.count > this.matches.length ? `, and ${this.count - this.matches.length} more` : "";
-    return `ambiguous prefix "${this.prefix}": matches ${this.count} things: ${refs}${more}`;
-  }
-  get detail(): AmbiguousPrefixDetail {
-    return { prefix: this.prefix, matches: this.matches, count: this.count };
   }
 }
 
@@ -156,7 +149,7 @@ export class EmptyUpdateError extends Schema.TaggedError<EmptyUpdateError>()(
     return "empty_update" as const;
   }
   override get message() {
-    return "empty update: no fields to change";
+    return "empty update: no fields to change — update edits title, body, type, subtype, tags and properties";
   }
   get detail(): Record<string, never> {
     return {};
@@ -209,20 +202,14 @@ export class UnachievedGoalsError extends Schema.TaggedError<UnachievedGoalsErro
     return "unachieved_goals" as const;
   }
   override get message() {
-    if (this.thing_id === undefined) {
-      return "cannot create a plan done: a plan closes done only once it has goals and every one is achieved — create it open, or file a finished plan in one apply: new with its goals, update stamping each approved then achieved, then update to done";
-    }
     if (this.unachieved_goals.length === 0) {
-      return `cannot mark #${this.thing_id} done: it has no goals, so there is nothing to consider done — plan it (give it a goal and achieve it) or cancel it`;
+      return `cannot mark #${this.thing_id} done: it has no goals, so there is nothing to consider done — give it one with add_goal, approve it with approve_goals and mark it achieved with mark_goal_achieved, or close it canceled`;
     }
     const refs = this.unachieved_goals.map((g) => `${g.id} (${g.state})`).join(", ");
-    return `cannot mark #${this.thing_id} done: ${this.unachieved_goals.length} goal(s) not achieved: ${refs} — plan it (finish and stamp them achieved) or cancel it`;
+    return `cannot mark #${this.thing_id} done: ${this.unachieved_goals.length} goal(s) not achieved: ${refs} — finish the work and mark each achieved with mark_goal_achieved, or close it canceled`;
   }
   get detail(): UnachievedGoalsDetail {
-    return {
-      ...(this.thing_id === undefined ? {} : { thing_id: this.thing_id }),
-      unachieved_goals: this.unachieved_goals,
-    };
+    return { thing_id: this.thing_id, unachieved_goals: this.unachieved_goals };
   }
 }
 
@@ -235,7 +222,7 @@ export class GoalsRequirePlanError extends Schema.TaggedError<GoalsRequirePlanEr
     return "goals_require_plan" as const;
   }
   override get message() {
-    return `#${this.thing_id} would be left at type "${this.type}" with ${this.goal_ids.length} live goal(s) (${this.goal_ids.join(", ")}): goals require type "plan" — set type in the same payload, or remove the goals in it`;
+    return `#${this.thing_id} would be left at type "${this.type}" with ${this.goal_ids.length} live goal(s) (${this.goal_ids.join(", ")}): goals require type "plan" — in the same apply, update its type to plan or remove the goals with remove_goal`;
   }
   get detail(): GoalsRequirePlanDetail {
     return { thing_id: this.thing_id, type: this.type, goal_ids: this.goal_ids };
@@ -252,7 +239,7 @@ export class TaskParentError extends Schema.TaggedError<TaskParentError>()(
   }
   override get message() {
     const refs = this.tasks.map((t) => `#${t.id} (${t.title})`).join(", ");
-    return `${this.tasks.length} task(s) left with no live plan or task parent: ${refs} — in the same call, give each one a live plan or task parent (link one, or keep the one this write takes away), or take it out of the rule: retype it "note", or close it too. A new task's link needs the id the create returns, so use apply.`;
+    return `${this.tasks.length} task(s) left with no live plan or task parent: ${refs} — give each one a live plan or task parent (create with parent, link, or move, in the same apply as this write), or take it out of the rule: update its type to note, or close it too`;
   }
   get detail(): TaskParentDetail {
     return { tasks: this.tasks };
@@ -283,7 +270,6 @@ export class ForeignNoteParentError extends Schema.TaggedError<ForeignNoteParent
 export const ThingsError = Schema.Union([
   ValidationError,
   NotFoundError,
-  AmbiguousPrefixError,
   EdgeNotFoundError,
   CycleError,
   DuplicateEdgeError,
@@ -306,8 +292,6 @@ const EdgeDetail = Schema.Struct(edgeFields);
 type EdgeDetail = typeof EdgeDetail.Type;
 const EdgeNotFoundDetail = Schema.Struct({ kind: Schema.Literal("edge"), ...edgeFields });
 type EdgeNotFoundDetail = typeof EdgeNotFoundDetail.Type;
-const AmbiguousPrefixDetail = Schema.Struct(ambiguousPrefixFields);
-type AmbiguousPrefixDetail = typeof AmbiguousPrefixDetail.Type;
 const ClaimHeldDetail = Schema.Struct(claimHeldFields);
 type ClaimHeldDetail = typeof ClaimHeldDetail.Type;
 const OpenDescendantsDetail = Schema.Struct(openDescendantsFields);
@@ -321,72 +305,339 @@ type TaskParentDetail = typeof TaskParentDetail.Type;
 const ForeignNoteParentDetail = Schema.Struct(foreignNoteParentFields);
 type ForeignNoteParentDetail = typeof ForeignNoteParentDetail.Type;
 
-/**
- * The envelope of one refusal code: the message, the code, the code's detail
- * (left out for a code whose detail is empty), and, when the refusal is about
- * one item of a call over several ids, the id the caller named as `input`.
- */
-const envelope = <C extends string, D extends Schema.Top>(code: C, detail: D) =>
+/** Where a refusal happened: the id of a call over several ids, or the op of an apply. */
+const locatorFields = {
+  id: Schema.optionalKey(Id),
+  op_index: Schema.optionalKey(Schema.Int),
+  op: Schema.optionalKey(Schema.String),
+};
+export interface RefusalLocator {
+  readonly id?: number;
+  readonly op_index?: number;
+  readonly op?: string;
+}
+
+const refusal = <C extends string, F extends Schema.Struct.Fields>(code: C, fields: F) =>
   Schema.Struct({
-    error: Schema.String,
     code: Schema.Literal(code),
-    detail,
-    input: Schema.optionalKey(ThingRefInput),
+    message: Schema.String,
+    ...locatorFields,
+    ...fields,
   });
 
-/** Every refusal as the wire reports it, keyed by `code`, each with its error's detail. */
+const validationFields = {
+  path: Schema.optionalKey(Schema.String),
+  problems: Schema.optionalKey(Schema.Array(InputProblem)),
+};
+
+/** Every refusal an operation's error renders as, keyed by `code`. */
+export const ErrorRefusal = Schema.Union([
+  refusal("validation", validationFields),
+  refusal("not_found", notFoundFields),
+  refusal("not_found", { kind: Schema.Literal("edge"), ...edgeFields }),
+  refusal("cycle", edgeFields),
+  refusal("duplicate_edge", edgeFields),
+  refusal("empty_update", {}),
+  refusal("claim_held", claimHeldFields),
+  refusal("open_descendants", openDescendantsFields),
+  refusal("unachieved_goals", unachievedGoalsFields),
+  refusal("goals_require_plan", goalsRequirePlanFields),
+  refusal("task_parent_required", taskParentFields),
+  refusal("foreign_note_parent", foreignNoteParentFields),
+]);
+export type ErrorRefusal = typeof ErrorRefusal.Type;
+
+/**
+ * Every refusal as a tool reports it: one JSON object with `code`, `message`,
+ * the code's own fields, and, where it applies, the `id` or the apply op
+ * (`op_index`, from 0, and `op`) it happened at. A call over several ids where
+ * every id failed reports `ids_failed`, with one refusal per id in `errors`.
+ */
 export const Refusal = Schema.Union([
-  envelope("validation", ValidationDetail),
-  envelope("not_found", Schema.Union([NotFoundDetail, EdgeNotFoundDetail])),
-  envelope("ambiguous_prefix", AmbiguousPrefixDetail),
-  envelope("cycle", EdgeDetail),
-  envelope("duplicate_edge", EdgeDetail),
-  Schema.Struct({
-    error: Schema.String,
-    code: Schema.Literal("empty_update"),
-    input: Schema.optionalKey(ThingRefInput),
-  }),
-  envelope("claim_held", ClaimHeldDetail),
-  envelope("open_descendants", OpenDescendantsDetail),
-  envelope("unachieved_goals", UnachievedGoalsDetail),
-  envelope("goals_require_plan", GoalsRequirePlanDetail),
-  envelope("task_parent_required", TaskParentDetail),
-  envelope("foreign_note_parent", ForeignNoteParentDetail),
+  ...ErrorRefusal.members,
+  refusal("ids_failed", { errors: Schema.Array(ErrorRefusal) }),
 ]);
 export type Refusal = typeof Refusal.Type;
 
-/** One refusal as the wire reports it. */
-export type ErrorEnvelope = Refusal;
-
 /**
- * The JSON a caller reports for a refusal: `{error, code, detail, input}`,
- * detail left out when empty and input only when given.
+ * A refusal in the `errors` of a call over several ids that partly succeeded:
+ * the id it is about, its code and message, and the code's own fields.
  */
-export const errorEnvelope = (error: ThingsError, input?: ThingRefInput): Refusal => {
-  const detail: object = error.detail;
+export const IdRefusal = Schema.StructWithRest(
+  Schema.Struct({ id: Id, code: Schema.String, message: Schema.String }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
+).annotate({
+  description: "A refusal for one id: the id, its code and message, and the code's own fields.",
+});
+export type IdRefusal = typeof IdRefusal.Type;
+
+/** A refusal's own fields: a validation refusal's path and problems, any other's detail. */
+const ownFields = (error: ThingsError): object => {
+  if (error._tag !== "ValidationError") return error.detail;
   return {
-    error: error.message,
-    code: error.code,
-    ...(Object.keys(detail).length > 0 ? { detail } : {}),
-    ...(input === undefined ? {} : { input }),
-  } as Refusal;
+    ...(error.field === undefined ? {} : { path: error.field }),
+    ...(error.problems === undefined ? {} : { problems: error.problems }),
+  };
 };
 
+/** One refusal as a tool reports it, located at `at` when given. */
+export const refusalOf = (error: ThingsError, at: RefusalLocator = {}): ErrorRefusal =>
+  ({ code: error.code, message: error.message, ...ownFields(error), ...at }) as ErrorRefusal;
+
 /**
- * A refusal an operation reports as lines. For a call over several ids
- * (`show`, `tree`, `claim`, `release`) where at least one id was refused,
- * `lines` holds one entry per id in the order given: the result for an id that
- * succeeded, the `errorEnvelope` (with `input`) for one that didn't. For
- * `apply`, it is the one refused op's envelope, its message naming the op. The
- * MCP host returns them as a tool error whose text is one JSON line per entry.
+ * A refusal already rendered with where it happened: the op of an apply that
+ * refused one, or the ids of a call over several ids that all failed.
  */
-export class PartialFailure extends Data.TaggedError("PartialFailure")<{
-  readonly lines: ReadonlyArray<unknown>;
-}> {
+export class Refused extends Data.TaggedError("Refused")<{ readonly refusal: Refusal }> {
   override get message() {
-    return this.lines.map((line) => JSON.stringify(line)).join("\n");
+    return this.refusal.message;
   }
 }
 
-/** How an operation fails: one refusal, or per-id results with at least one refused. */
-export type OperationError = ThingsError | PartialFailure;
+/** How an operation fails: one refusal, or one already located. */
+export type OperationError = ThingsError | Refused;
+
+/** An operation's failure as a tool reports it. */
+export const toRefusal = (error: OperationError): Refusal =>
+  error._tag === "Refused" ? error.refusal : refusalOf(error);
+
+// ---------------------------------------------------------------------------
+// input problems
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A path into the input as it's written in a refusal: `ops[1].id`, `filter.status[0]`. */
+export const formatPath = (path: ReadonlyArray<PropertyKey>): string =>
+  path
+    .map((segment, index) =>
+      typeof segment === "number"
+        ? `[${segment}]`
+        : index === 0
+          ? String(segment)
+          : `.${String(segment)}`,
+    )
+    .join("");
+
+const valueAt = (input: unknown, path: ReadonlyArray<PropertyKey>): unknown => {
+  let value = input;
+  for (const segment of path) {
+    if (Array.isArray(value) && typeof segment === "number") value = value[segment];
+    else if (isObject(value)) value = value[String(segment)];
+    else return undefined;
+  }
+  return value;
+};
+
+const show = (value: unknown) => (value === undefined ? "nothing" : JSON.stringify(value));
+
+/** Edits between two strings, counting a swap of adjacent letters as one. */
+const distance = (a: string, b: string) => {
+  const d = Array.from({ length: a.length + 1 }, (_, i) =>
+    Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)),
+  );
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const row = d[i]!;
+      row[j] = Math.min(
+        d[i - 1]![j]! + 1,
+        row[j - 1]! + 1,
+        d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        row[j] = Math.min(row[j]!, d[i - 2]![j - 2]! + 1);
+      }
+    }
+  }
+  return d[a.length]![b.length]!;
+};
+
+/** The candidate nearest to `value`, when one is near enough to be a likely slip. */
+const closestTo = (value: unknown, candidates: ReadonlyArray<unknown>): string | undefined => {
+  if (typeof value !== "string" || value === "") return undefined;
+  const sent = value.toLowerCase();
+  let best: { readonly name: string; readonly score: number } | undefined;
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const name = candidate.toLowerCase();
+    const score = name.startsWith(sent) || sent.startsWith(name) ? 0.5 : distance(sent, name);
+    if (best === undefined || score < best.score) best = { name: candidate, score };
+  }
+  if (best === undefined) return undefined;
+  return best.score <= Math.max(1, Math.floor(sent.length / 3)) ? best.name : undefined;
+};
+
+const checkExpectations = (ast: SchemaAST.AST): Array<string> =>
+  (ast.checks ?? []).flatMap((check) => {
+    const expected = check.annotations?.expected;
+    return typeof expected === "string" && expected !== "an integer" ? [expected] : [];
+  });
+
+const isInteger = (ast: SchemaAST.AST) =>
+  (ast.checks ?? []).some((check) => check.annotations?.expected === "an integer");
+
+/** What a schema accepts, in words: `integer (a value greater than or equal to 1)`. */
+const describe = (ast: SchemaAST.AST): string => {
+  const expected = ast.annotations?.expected;
+  if (typeof expected === "string") return expected;
+  const base = (() => {
+    switch (ast._tag) {
+      case "Number":
+        return isInteger(ast) ? "integer" : "number";
+      case "String":
+        return "string";
+      case "Boolean":
+        return "boolean";
+      case "Null":
+        return "null";
+      case "Arrays":
+        return "array";
+      case "Objects":
+        return "object";
+      case "Literal":
+        return JSON.stringify(ast.literal);
+      case "Union":
+        return ast.types.map(describe).join(" or ");
+      default:
+        return "a valid value";
+    }
+  })();
+  const checks = checkExpectations(ast);
+  return checks.length === 0 ? base : `${base} (${checks.join(", ")})`;
+};
+
+const literalsOf = (ast: SchemaAST.Union): Array<unknown> | undefined =>
+  ast.types.every((member) => member._tag === "Literal")
+    ? ast.types.map((member) => (member as SchemaAST.Literal).literal)
+    : undefined;
+
+/**
+ * For a union of structs, a key every member gives a literal value (`op` on an
+ * apply op), with the values it takes.
+ */
+const discriminatorOf = (
+  ast: SchemaAST.Union,
+): { readonly key: string; readonly values: Array<unknown> } | undefined => {
+  const members = ast.types;
+  if (members.length === 0 || !members.every((member) => member._tag === "Objects")) {
+    return undefined;
+  }
+  const first = members[0] as SchemaAST.Objects;
+  for (const signature of first.propertySignatures) {
+    const values: Array<unknown> = [];
+    for (const member of members as ReadonlyArray<SchemaAST.Objects>) {
+      const match = member.propertySignatures.find((p) => p.name === signature.name);
+      if (match === undefined || match.type._tag !== "Literal") break;
+      values.push(match.type.literal);
+    }
+    if (values.length === members.length) return { key: String(signature.name), values };
+  }
+  return undefined;
+};
+
+const problem = (
+  path: ReadonlyArray<PropertyKey>,
+  message: string,
+  extra: Omit<InputProblem, "path" | "message"> = {},
+): InputProblem => ({ path: formatPath(path), message, ...extra });
+
+const notAllowed = (path: ReadonlyArray<PropertyKey>, value: unknown, allowed: Array<unknown>) => {
+  const closest = closestTo(value, allowed);
+  return problem(
+    path,
+    `${show(value)} is not one of the allowed values${closest === undefined ? "" : `; did you mean ${JSON.stringify(closest)}?`}`,
+    { allowed, ...(closest === undefined ? {} : { closest }) },
+  );
+};
+
+const problemsAt = (
+  issue: SchemaIssue.Issue,
+  path: ReadonlyArray<PropertyKey>,
+  input: unknown,
+): Array<InputProblem> => {
+  switch (issue._tag) {
+    case "Pointer":
+      return problemsAt(issue.issue, [...path, ...issue.path], input);
+    case "Composite":
+      return issue.issues.flatMap((inner) => problemsAt(inner, path, input));
+    case "Encoding":
+      return problemsAt(issue.issue, path, input);
+    case "Filter": {
+      if (issue.issue._tag !== "InvalidValue") return problemsAt(issue.issue, path, input);
+      const expected = issue.filter.annotations?.expected;
+      const text = typeof expected === "string" ? expected : "a valid value";
+      return [
+        problem(path, `Expected ${text}, got ${show(valueAt(input, path))}`, { expected: text }),
+      ];
+    }
+    case "AnyOf": {
+      const value = valueAt(input, path);
+      const expected = issue.ast.annotations?.expected;
+      if (typeof expected === "string") {
+        return [problem(path, `Expected ${expected}, got ${show(value)}`, { expected })];
+      }
+      const literals = literalsOf(issue.ast);
+      if (literals !== undefined) return [notAllowed(path, value, literals)];
+      if (issue.issues.length > 0) {
+        return issue.issues.flatMap((inner) => problemsAt(inner, path, input));
+      }
+      const discriminator = discriminatorOf(issue.ast);
+      if (discriminator !== undefined && isObject(value)) {
+        return [
+          notAllowed([...path, discriminator.key], value[discriminator.key], discriminator.values),
+        ];
+      }
+      const text = describe(issue.ast);
+      return [problem(path, `Expected ${text}, got ${show(value)}`, { expected: text })];
+    }
+    case "InvalidType": {
+      const text = describe(issue.ast);
+      return [
+        problem(path, `Expected ${text}, got ${show(valueAt(input, path))}`, { expected: text }),
+      ];
+    }
+    case "InvalidValue": {
+      const message = issue.annotations?.message;
+      return [problem(path, typeof message === "string" ? message : "Invalid value")];
+    }
+    case "MissingKey":
+      return [problem(path, "Missing required key")];
+    case "UnexpectedKey": {
+      const key = path.at(-1);
+      const known =
+        issue.ast._tag === "Objects"
+          ? issue.ast.propertySignatures.map((signature) => String(signature.name))
+          : [];
+      const closest = closestTo(key, known);
+      return [
+        problem(
+          path,
+          `Unknown key ${JSON.stringify(key)}${closest === undefined ? "" : `; did you mean ${JSON.stringify(closest)}?`}`,
+          {
+            ...(known.length === 0 ? {} : { allowed: known }),
+            ...(closest === undefined ? {} : { closest }),
+          },
+        ),
+      ];
+    }
+    case "Forbidden":
+      return [problem(path, "Forbidden")];
+    case "OneOf":
+      return [problem(path, "Matches more than one allowed shape")];
+  }
+};
+
+/**
+ * The refusal for input a tool's schema rejected: one problem per thing
+ * wrong, each with its path, and a message that lists them all.
+ */
+export const inputRefusal = (issue: SchemaIssue.Issue, input: unknown): ValidationError => {
+  const problems = problemsAt(issue, [], input);
+  const listed = problems
+    .map((entry) => (entry.path === "" ? entry.message : `${entry.path}: ${entry.message}`))
+    .join("; ");
+  return new ValidationError({
+    reason: `invalid input: ${listed}`,
+    problems,
+  });
+};

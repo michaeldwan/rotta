@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import { ValidationError } from "../errors.ts";
+import { NotFoundError, ValidationError } from "../errors.ts";
 import type { ThingId } from "../ThingId.ts";
 import type { Status } from "../tools/inputs.ts";
 import type { CommentRecord } from "./records.ts";
@@ -98,45 +98,29 @@ export const createComment = (thing: ThingId, content: CommentContent, at: numbe
   });
 
 /**
- * Applies an update's remove-only comments merge: each entry names one live
- * comment homed on the thing, once. An empty list changes nothing.
+ * Deletes a live comment, returning it as it was, its deletion its latest
+ * update. A comment id that names no live comment is not found.
  */
-export const removeComments = (
-  thing: ThingId,
-  entries: ReadonlyArray<{ readonly id: string | number; readonly remove: true }>,
-  at: number,
-  actor: string,
-) =>
+export const deleteComment = (id: number, at: number, actor: string) =>
   Effect.gen(function* () {
-    if (entries.length === 0) return;
     const sql = yield* SqlClient;
-    const live = new Set(
-      (yield* sql<{ readonly id: number }>`
-        SELECT id FROM comments WHERE thing_id = ${thing} AND deleted_at IS NULL
-      `).map((row) => row.id),
-    );
-    const seen = new Set<number>();
-    for (const [index, entry] of entries.entries()) {
-      const field = `comments.${index}.id`;
-      const id = typeof entry.id === "number" ? entry.id : Number(entry.id.trim());
-      if (!Number.isInteger(id) || !live.has(id)) {
-        return yield* new ValidationError({
-          field,
-          reason: `unknown comment id ${JSON.stringify(entry.id)} on this thing`,
-        });
-      }
-      if (seen.has(id)) {
-        return yield* new ValidationError({
-          field,
-          reason: `comment id ${id} named more than once in one payload`,
-        });
-      }
-      seen.add(id);
-      yield* sql`
-        UPDATE comments SET deleted_at = ${at}, deleted_by = ${actor}, updated_at = ${at}, updated_by = ${actor}
-        WHERE id = ${id} AND deleted_at IS NULL
-      `;
+    const [row] = yield* sql<CommentRow>`
+      UPDATE comments SET deleted_at = ${at}, deleted_by = ${actor}, updated_at = ${at}, updated_by = ${actor}
+      WHERE id = ${id} AND deleted_at IS NULL
+        AND thing_id IN (SELECT id FROM things WHERE deleted_at IS NULL)
+      RETURNING ${sql.literal(commentColumns())}
+    `;
+    if (row === undefined) {
+      return yield* new NotFoundError({ kind: "comment", id });
     }
+    return toCommentRecord(row);
+  });
+
+/** Records a write on a thing: its updated_at and updated_by. */
+export const touchThing = (id: ThingId, at: number, actor: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    yield* sql`UPDATE things SET updated_at = ${at}, updated_by = ${actor} WHERE id = ${id}`;
   });
 
 /** Drops any claim on a thing. */

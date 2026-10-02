@@ -900,8 +900,8 @@ const GOAL_REASON = "goal_unapproved";
 //
 //   - an open blocker or child — an edge neighbor, from thing.edges;
 //   - the thing itself (no_goals) — its own title;
-//   - a child_of ancestor (ancestor_unapproved) — from inherited_context,
-//     which carries every ancestor, not just the direct parent;
+//   - a child_of ancestor (ancestor_unapproved) — from ancestors, which
+//     carries every ancestor, not just the direct parent;
 //   - a blocker OF an ancestor (ancestor_blocker), or an open_descendant below a
 //     direct child — from the loaded forest.
 //
@@ -918,9 +918,8 @@ export function nameForReasons(thing: Thing, forest: Forest = []): Map<number, s
   };
   fromForest(forest);
   if (thing.title) byId.set(thing.id, thing.title);
-  for (const a of thing.inherited_context ?? []) {
-    // A comment entry's title is the comment's, not its ancestor's.
-    if (!("kind" in a) && a.title) byId.set(a.id, a.title);
+  for (const a of thing.ancestors ?? []) {
+    if (a.title) byId.set(a.id, a.title);
   }
   const edges = thing.edges;
   for (const byType of [edges?.outgoing, edges?.incoming]) {

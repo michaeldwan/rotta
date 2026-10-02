@@ -1,5 +1,5 @@
 import { tools, type ToolName } from "@things/core";
-import { layerApp, toolFailure } from "@things/server";
+import { layerApp, ToolRefusal } from "@things/server";
 import { Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -11,8 +11,8 @@ import { layerStoreDirectory } from "../src/StoreDirectory.ts";
 
 // The schemas the MCP server publishes and encodes with, through the whole app
 // in process: the output schemas in tools/list are closed and typed, results
-// are encoded without dropping a key, and a refusal's lines decode with the
-// tool's failure schema.
+// are encoded without dropping a key, and a refusal decodes with the tools'
+// failure schema.
 
 type Json = Record<string, any>; // oxlint-disable-line typescript/no-explicit-any
 
@@ -78,23 +78,17 @@ const succeed = async (name: ToolName, args: Json) => {
   return result.structuredContent as Json;
 };
 
-/** A refused call's lines, decoded strictly with the tool's failure schema. */
+/** A refused call's refusal, one JSON object, decoded strictly with the failure schema. */
 const refuse = async (name: ToolName, args: Json) => {
   const result = await call(name, args);
   assert.isTrue(result.isError, JSON.stringify(result));
-  const lines = (result.content[0].text as string)
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line) as Json);
-  const failure = toolFailure(
-    "partialResult" in tools[name] ? tools[name].partialResult : undefined,
-  );
-  const decoded = Schema.decodeUnknownSync(failure)(
-    { lines },
-    { onExcessProperty: "error", errors: "all" },
-  );
-  assert.deepStrictEqual(decoded.lines, lines);
-  return lines;
+  const refusal = JSON.parse(result.content[0].text as string) as Json;
+  const decoded = Schema.decodeUnknownSync(ToolRefusal)(refusal, {
+    onExcessProperty: "error",
+    errors: "all",
+  });
+  assert.deepStrictEqual(decoded, refusal);
+  return refusal;
 };
 
 type JsonSchema = Json;
@@ -117,8 +111,10 @@ describe("tools/list", () => {
           Object.keys(resolved).filter((key) => key !== "description"),
           `${tool.name}: ${path} is typed`,
         );
-        // A thing's properties are free-form by design.
+        // A thing's properties are free-form by design, and a refusal in
+        // errors carries its code's own fields.
         if (path.endsWith(".properties") && resolved.properties === undefined) return;
+        if (path === `${tool.name}.errors[]`) return;
         if (resolved.type === "object") {
           assert.strictEqual(
             resolved.additionalProperties,
@@ -141,48 +137,89 @@ describe("tools/list", () => {
 });
 
 describe("tool results", () => {
-  it("keep every key a projection selected, apply's edges included", async () => {
-    const note = await succeed("new", { title: "note" });
-    const plan = await succeed("new", { title: "plan", type: "plan" });
+  it("keep every key of each result's view, apply's edges included", async () => {
+    const note = await succeed("create", { title: "note" });
+    const plan = await succeed("create", { title: "plan", type: "plan" });
     const applied = await succeed("apply", {
       ops: [
         { op: "link", source: note.id, target: plan.id, type: "relates_to" },
         { op: "update", id: note.id, title: "note, edited" },
+        { op: "add_comment", id: note.id, body: "a comment" },
       ],
-      fields: "source_id,updated_at",
     });
     // Encoded leniently, a union of all-optional structs keeps the first member
     // that fits once the keys it doesn't name are dropped: the edge would come
-    // back as a thing with only updated_at.
-    assert.deepStrictEqual(Object.keys(applied.items[0]), ["source_id", "updated_at"]);
-    assert.deepStrictEqual(Object.keys(applied.items[1]), ["updated_at"]);
+    // back as a thing missing its edge keys.
+    assert.sameMembers(Object.keys(applied.items[0]), [
+      "source_id",
+      "target_id",
+      "type",
+      "updated_at",
+      "updated_by",
+    ]);
+    assert.sameMembers(Object.keys(applied.items[1]), [
+      "id",
+      "title",
+      "status",
+      "frontier",
+      "type",
+    ]);
+    assert.sameMembers(Object.keys(applied.items[2]), [
+      "id",
+      "thing_id",
+      "body",
+      "created_at",
+      "created_by",
+    ]);
   });
 });
 
 describe("refusals", () => {
   it("decode with the failure schema as the member their code names", async () => {
-    const plan = await succeed("new", {
+    const plan = await succeed("create", {
       title: "plan",
       type: "plan",
       goals: [{ outcome: "shipped", verification: "checked" }],
     });
 
-    const [gate] = await refuse("update", { id: plan.id, status: "done", message: "finished" });
-    assert.strictEqual(gate!.code, "unachieved_goals");
-    assert.deepStrictEqual(gate!.detail, {
-      thing_id: plan.id,
-      unachieved_goals: [{ id: 1, outcome: "shipped", state: "declared" }],
+    const gate = await refuse("close", { id: plan.id, status: "done", message: "finished" });
+    assert.strictEqual(gate.code, "unachieved_goals");
+    assert.deepStrictEqual(gate.unachieved_goals, [
+      { id: 1, outcome: "shipped", state: "declared" },
+    ]);
+    assert.strictEqual(gate.thing_id, plan.id);
+
+    // A call over several ids returns the ids that worked and lists the rest.
+    const shown = await succeed("show", { ids: [plan.id, 999], fields: ["id", "title"] });
+    assert.deepStrictEqual(shown.items, [{ id: plan.id, title: "plan" }]);
+    assert.deepInclude(shown.errors[0], { code: "not_found", id: 999 });
+    const missing = await refuse("show", { ids: [998, 999] });
+    assert.strictEqual(missing.code, "ids_failed");
+    assert.lengthOf(missing.errors, 2);
+
+    const op = await refuse("apply", { ops: [{ op: "update", id: plan.id }] });
+    assert.deepInclude(op, { code: "empty_update", op_index: 0, op: "update" });
+    // A bad op is refused on its own shape, located by its index.
+    const shape = await refuse("apply", {
+      ops: [
+        { op: "create", title: "fine" },
+        { op: "close", id: plan.id, status: "finished" },
+      ],
     });
+    assert.deepInclude(shape, { code: "validation", op_index: 1, op: "close" });
+    assert.sameMembers(
+      shape.problems.map((problem: Json) => problem.path),
+      ["ops[1].status", "ops[1].message"],
+    );
 
-    // A call over several ids carries a line per id: its result, or its refusal.
-    const [shown, missing] = await refuse("show", { ids: [plan.id, 999], fields: "slim" });
-    assert.deepStrictEqual(shown, { id: plan.id, title: "plan", status: "open" });
-    assert.deepInclude(missing, { code: "not_found", input: 999 });
+    const input = await refuse("show", { ids: ["1"], fields: ["parents"] });
+    assert.strictEqual(input.code, "validation");
+    assert.deepStrictEqual(
+      input.problems.map((problem: Json) => problem.path),
+      ["ids[0]", "fields[0]"],
+    );
 
-    const [op] = await refuse("apply", { ops: [{ op: "update", id: plan.id }] });
-    assert.strictEqual(op!.code, "empty_update");
-
-    const [validation] = await refuse("prime", { topic: "nope" });
-    assert.strictEqual(validation!.code, "validation");
+    const validation = await refuse("prime", { topic: "nope" });
+    assert.strictEqual(validation.code, "validation");
   });
 });

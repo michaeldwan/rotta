@@ -2,7 +2,7 @@ import { assert, describe } from "@effect/vitest";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { STALE_AFTER_MS } from "../src/model/things.ts";
-import { T0, create, ids, run, show, test } from "./helpers.ts";
+import { T0, create, createClosed, ids, run, show, test } from "./helpers.ts";
 
 const hour = 60 * 60 * 1000;
 const day = 24 * hour;
@@ -50,8 +50,8 @@ describe("stale", () => {
 
   test("only open things go stale, whatever the status filter asks for", () =>
     Effect.gen(function* () {
-      const done = yield* create("done", { status: "done", message: "x" });
-      const canceled = yield* create("canceled", { status: "canceled", message: "x" });
+      const done = yield* createClosed("done");
+      const canceled = yield* createClosed("canceled", "canceled");
       yield* lastWritten(done.id, 15 * day);
       yield* lastWritten(canceled.id, 15 * day);
       assert.deepStrictEqual(yield* staleIds({ status: ["open", "done", "canceled"] }), []);

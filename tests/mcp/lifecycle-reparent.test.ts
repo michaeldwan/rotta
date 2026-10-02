@@ -2,12 +2,14 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createClient, type MCPClient } from "./client.js";
 import { startServer, type TestServer } from "./launcher.js";
 import {
+  closeThing,
   createThing,
   goal,
   parent,
   parents,
   refuse,
   showThing,
+  stampGoal,
   type Thing,
 } from "./lifecycle-fixtures.js";
 
@@ -23,14 +25,11 @@ afterAll(async () => {
 
 async function achievedPlan(title: string) {
   const plan = await createThing(client, title, { goals: [goal] });
-  await client.tool("update", {
-    id: plan.id,
-    goals: [{ id: plan.goals![0].id, stamp: { verdict: "achieved" } }],
-  });
+  await stampGoal(client, plan.id, plan.goals![0].id, "achieved");
   return plan;
 }
 
-describe("MCP reparent_to", () => {
+describe("MCP move", () => {
   test("replaces every parent, reports removed parents, leaves descendants in place, and accepts null", async () => {
     const a = await createThing(client, "MCP reparent first parent", { type: "plan" });
     const b = await createThing(client, "MCP reparent second parent", { type: "plan" });
@@ -40,11 +39,7 @@ describe("MCP reparent_to", () => {
     await parent(client, note.id, a.id);
     await parent(client, note.id, b.id);
     await parent(client, descendant.id, note.id);
-    const moved = await client.tool<Thing>("update", {
-      id: note.id,
-      reparent_to: c.id,
-      fields: "effects",
-    });
+    const moved = await client.tool<Thing>("move", { id: note.id, parent: c.id });
     expect(moved.effects).toHaveLength(2);
     expect(new Set(moved.effects!.map((effect) => effect.record.id))).toEqual(
       new Set([a.id, b.id]),
@@ -52,7 +47,7 @@ describe("MCP reparent_to", () => {
     expect(moved.effects!.every((effect) => effect.relation === "removed_parent")).toBe(true);
     expect(await parents(client, note.id)).toEqual([c.id]);
     expect(await parents(client, descendant.id)).toEqual([note.id]);
-    await client.tool("update", { id: note.id, reparent_to: null });
+    await client.tool("move", { id: note.id, parent: null });
     expect(await parents(client, note.id)).toEqual([]);
     expect(await parents(client, descendant.id)).toEqual([note.id]);
   });
@@ -63,34 +58,31 @@ describe("MCP reparent_to", () => {
     await parent(client, note.id, destination.id);
     const before = (await showThing(client, note.id)).edges;
     await client.tool(
-      "update",
-      { id: note.id, reparent_to: destination.id },
+      "move",
+      { id: note.id, parent: destination.id },
       { name: "pi", version: "reparent-editor" },
     );
     expect((await showThing(client, note.id)).edges).toEqual(before);
-    const terminal = await createThing(client, "MCP reparent terminal destination", {
-      status: "canceled",
-      message: "dismissed",
-    });
-    await client.tool("update", { id: note.id, reparent_to: terminal.id });
+    const terminal = await createThing(client, "MCP reparent terminal destination");
+    await closeThing(client, terminal.id, "canceled", "dismissed");
+    await client.tool("move", { id: note.id, parent: terminal.id });
     expect(await parents(client, note.id)).toEqual([terminal.id]);
   });
 
-  test("task unparenting and moving under a note refuse atomically; retype and reparent judge final state", async () => {
+  test("task unparenting and moving under a note refuse atomically; a retype and a move in one apply judge the final state", async () => {
     const plan = await createThing(client, "MCP reparent task parent", { type: "plan" });
-    const step = await createThing(client, "MCP reparent step");
+    const step = await createThing(client, "MCP reparent step", { type: "task", parent: plan.id });
     const note = await createThing(client, "MCP reparent nonwork destination");
-    await client.tool("update", { id: step.id, type: "task", reparent_to: plan.id });
     for (const destination of [null, note.id]) {
-      await refuse(
-        client,
-        "update",
-        { id: step.id, reparent_to: destination },
-        "task_parent_required",
-      );
+      await refuse(client, "move", { id: step.id, parent: destination }, "task_parent_required");
       expect(await parents(client, step.id)).toEqual([plan.id]);
     }
-    await client.tool("update", { id: step.id, type: "note", reparent_to: null });
+    await client.tool("apply", {
+      ops: [
+        { op: "update", id: step.id, type: "note" },
+        { op: "move", id: step.id, parent: null },
+      ],
+    });
     expect((await showThing(client, step.id)).type).toBe("note");
     expect(await parents(client, step.id)).toEqual([]);
   });
@@ -114,21 +106,20 @@ describe("MCP reparent_notes_to", () => {
     await parent(client, nested.id, foreign.id);
     const failure = await refuse(
       client,
-      "update",
+      "close",
       { id: first.id, status: "done", message: "accepted", reparent_notes_to: target.id },
       "foreign_note_parent",
     );
-    expect(failure.detail).toMatchObject({ note_id: foreign.id, parent_id: outside.id });
+    expect(failure).toMatchObject({ note_id: foreign.id, parent_id: outside.id });
     expect((await showThing(client, first.id)).status).toBe("open");
     expect(new Set(await parents(client, shared.id))).toEqual(new Set([first.id, second.id]));
     expect(new Set(await parents(client, foreign.id))).toEqual(new Set([first.id, outside.id]));
     await client.tool("unlink", { source: foreign.id, target: outside.id, type: "child_of" });
-    const moved = await client.tool<Thing>("update", {
+    const moved = await client.write<Thing>("close", {
       id: first.id,
       status: "done",
       message: "accepted",
       reparent_notes_to: target.id,
-      fields: "all",
     });
     expect(moved.status).toBe("done");
     expect(moved.effects).toEqual(
@@ -151,7 +142,7 @@ describe("MCP reparent_notes_to", () => {
     expect(await parents(client, foreign.id)).toEqual([target.id]);
     expect(await parents(client, nested.id)).toEqual([foreign.id]);
     expect((await showThing(client, foreign.id)).status).toBe("open");
-    await client.tool("update", {
+    await client.tool("close", {
       id: second.id,
       status: "done",
       message: "accepted",
@@ -165,18 +156,15 @@ describe("MCP reparent_notes_to", () => {
     const member = await achievedPlan("MCP sweep destination validation");
     const note = await createThing(client, "MCP sweep validation note");
     const noteAncestor = await createThing(client, "MCP sweep non-plan ancestor");
-    const terminal = await createThing(client, "MCP sweep terminal ancestor", {
-      type: "plan",
-      status: "canceled",
-      message: "abandoned",
-    });
+    const terminal = await createThing(client, "MCP sweep terminal ancestor", { type: "plan" });
+    await closeThing(client, terminal.id, "canceled", "abandoned");
     const unrelated = await createThing(client, "MCP sweep non-ancestor", { type: "plan" });
     await parent(client, member.id, target.id);
     await parent(client, member.id, noteAncestor.id);
     await parent(client, member.id, terminal.id);
     await parent(client, note.id, member.id);
     for (const destination of [null, noteAncestor.id, terminal.id, unrelated.id]) {
-      await refuse(client, "update", {
+      await refuse(client, "close", {
         id: member.id,
         status: "done",
         message: "accepted",
@@ -195,7 +183,7 @@ describe("MCP reparent_notes_to", () => {
     await parent(client, note.id, member.id);
     await refuse(
       client,
-      "update",
+      "close",
       { id: member.id, status: "done", message: "premature", reparent_notes_to: target.id },
       "unachieved_goals",
     );
@@ -203,11 +191,8 @@ describe("MCP reparent_notes_to", () => {
     expect((await showThing(client, member.id)).status).toBe("open");
     const work = await createThing(client, "MCP sweep open work under note", { type: "plan" });
     await parent(client, work.id, note.id);
-    await client.tool("update", {
-      id: member.id,
-      goals: [{ id: member.goals![0].id, stamp: { verdict: "achieved" } }],
-    });
-    await refuse(client, "update", {
+    await stampGoal(client, member.id, member.goals![0].id, "achieved");
+    await refuse(client, "close", {
       id: member.id,
       status: "done",
       message: "premature",

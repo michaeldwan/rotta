@@ -1,5 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { createClient, type ClientInfo, type MCPClient } from "./client.js";
+import {
+  createClient,
+  readyFields,
+  thingFields,
+  type ClientInfo,
+  type MCPClient,
+} from "./client.js";
 import { startServer, type TestServer } from "./launcher.js";
 
 type ID = string | number;
@@ -34,26 +40,17 @@ afterAll(async () => {
 });
 
 async function readyPlan(title: string): Promise<Thing> {
-  const plan = await client.tool<Thing>(
-    "new",
+  const plan = await client.write<Thing>(
+    "create",
     {
       title,
       type: "plan",
       goals: [{ outcome: "work complete", verification: "check work" }],
-      fields: "all",
     },
     agentA,
   );
   expect(plan.goals).toHaveLength(1);
-  return client.tool<Thing>(
-    "update",
-    {
-      id: plan.id,
-      goals: [{ id: plan.goals[0].id, stamp: { verdict: "approved" } }],
-      fields: "all",
-    },
-    agentA,
-  );
+  return client.write<Thing>("approve_goals", { id: plan.id }, agentA);
 }
 async function claim(ids: ID[], token?: string, agent: ClientInfo = agentA): Promise<Claim[]> {
   const { items } = await client.tool<{ items: Claim[] }>(
@@ -71,7 +68,7 @@ async function claim(ids: ID[], token?: string, agent: ClientInfo = agentA): Pro
   return items;
 }
 async function show(id: ID): Promise<Thing> {
-  const { items } = await client.tool<{ items: Thing[] }>("show", { ids: [id], fields: "all" });
+  const { items } = await client.tool<{ items: Thing[] }>("show", { ids: [id] });
   expect(items).toHaveLength(1);
   return items[0];
 }
@@ -80,7 +77,7 @@ async function ready(id: ID, include_claimed = false): Promise<Thing[]> {
     await client.tool<{ items: Thing[] }>("ready", {
       targets: [id],
       include_claimed,
-      fields: "all",
+      fields: readyFields,
     })
   ).items;
 }
@@ -103,7 +100,7 @@ async function refuses(
 ) {
   const result = await client.callTool(tool, args, agent);
   expect(result.isError).toBe(true);
-  expect(result.errors).toEqual([expect.objectContaining({ code })]);
+  expect(result.refusal).toMatchObject({ code });
   return result;
 }
 
@@ -121,7 +118,7 @@ describe("claims held by server-issued tokens", () => {
       updated_by: plan.updated_by,
     });
     expect(shown.token).toBeUndefined();
-    const listed = await client.tool<{ items: Thing[] }>("list", { fields: "all" });
+    const listed = await client.tool<{ items: Thing[] }>("list", { fields: thingFields });
     expect(listed.items.find((thing) => thing.id === plan.id)).toMatchObject({ claimed: true });
     expect(JSON.stringify(listed)).not.toContain(held.token);
     expect(await ready(plan.id)).toEqual([]);
@@ -137,7 +134,7 @@ describe("claims held by server-issued tokens", () => {
     expect(included[0].token).toBeUndefined();
 
     const refused = await refuses("claim", { ids: [plan.id] }, "claim_held");
-    expect(refused.errors[0].detail).toMatchObject({
+    expect(refused.refusal).toMatchObject({
       thing_id: plan.id,
       claimed_by: `${agentA.name}/${agentA.version}`,
     });
@@ -210,18 +207,26 @@ describe("claims held by server-issued tokens", () => {
     const held = await readyPlan("partial held");
     const free = await readyPlan("partial free");
     const [owner] = await claim([held.id]);
-    const failedClaim = await refuses("claim", { ids: [held.id, free.id] }, "claim_held");
-    expect(failedClaim.errors[0].input).toBe(held.id);
+    const partialClaim = await client.tool<{
+      items: Claim[];
+      errors: Array<{ id: ID; code: string }>;
+    }>("claim", { ids: [held.id, free.id] }, agentB);
+    expect(partialClaim.items.map((item) => item.thing_id)).toEqual([free.id]);
+    expect(partialClaim.errors).toEqual([
+      expect.objectContaining({ id: held.id, code: "claim_held" }),
+    ]);
     expect((await show(held.id)).claimed).toBe(true);
     expect((await show(free.id)).claimed).toBe(true);
     await release([free.id]);
     const [other] = await claim([free.id], undefined, agentB);
-    const failedRelease = await refuses(
-      "release",
-      { ids: [held.id, free.id], token: other.token },
-      "claim_held",
-    );
-    expect(failedRelease.errors[0].input).toBe(held.id);
+    const partialRelease = await client.tool<{
+      items: Array<{ thing_id: ID }>;
+      errors: Array<{ id: ID; code: string }>;
+    }>("release", { ids: [held.id, free.id], token: other.token }, agentB);
+    expect(partialRelease.items).toEqual([{ thing_id: free.id }]);
+    expect(partialRelease.errors).toEqual([
+      expect.objectContaining({ id: held.id, code: "claim_held" }),
+    ]);
     expect((await show(held.id)).claimed).toBe(true);
     expect((await show(free.id)).claimed ?? false).toBe(false);
     await release([held.id], owner.token);
@@ -238,7 +243,7 @@ describe("claims held by server-issued tokens", () => {
     const losers = results.filter((result) => result.isError);
     expect(winners).toHaveLength(1);
     expect(losers).toHaveLength(1);
-    expect(losers[0].errors).toEqual([expect.objectContaining({ code: "claim_held" })]);
+    expect(losers[0].refusal).toMatchObject({ code: "claim_held" });
     expect(winners[0].data?.items).toHaveLength(1);
     await release([plan.id], winners[0].data!.items[0].token);
   });
@@ -248,17 +253,17 @@ describe("claims held by server-issued tokens", () => {
     async (status) => {
       const plan = await readyPlan(`claim closed ${status}`);
       await claim([plan.id]);
-      await client.tool("update", {
-        id: plan.id,
-        status,
-        message: "closed work",
-        ...(status === "done"
-          ? { goals: [{ id: plan.goals[0].id, stamp: { verdict: "achieved" } }] }
-          : {}),
+      await client.tool("apply", {
+        ops: [
+          ...(status === "done"
+            ? [{ op: "mark_goal_achieved", id: plan.id, goal: plan.goals[0].id, evidence: "ran" }]
+            : []),
+          { op: "close", id: plan.id, status, message: "closed work" },
+        ],
       });
       expect((await show(plan.id)).claimed ?? false).toBe(false);
       await refuses("claim", { ids: [plan.id] }, "validation");
-      await client.tool("update", { id: plan.id, status: "open", message: "resume work" });
+      await client.tool("reopen", { id: plan.id, message: "resume work" });
       expect((await show(plan.id)).claimed ?? false).toBe(false);
       await claim([plan.id], undefined, agentB);
       await release([plan.id]);
@@ -266,10 +271,9 @@ describe("claims held by server-issued tokens", () => {
   );
 
   test("blocked work can be claimed but include_claimed does not make it ready", async () => {
-    const blocked = await client.tool<Thing>("new", {
+    const blocked = await client.write<Thing>("create", {
       title: "blocked claimed plan",
       type: "plan",
-      fields: "all",
     });
     expect(blocked.frontier).toBe("blocked");
     const [held] = await claim([blocked.id]);

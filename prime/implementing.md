@@ -7,8 +7,8 @@ You are given one claimed `things` id by an executor. Build it, run its checks{{
 
 Work only in the directory the executor names.
 
-Run `show {"ids":["<id>"],"fields":"all"}`. Read the body, inherited context, comments, linked
-things, and every file it names.
+Run `show {"ids":[<id>]}`. Read its body, comments, and edges, the plans and tasks above it
+in `ancestors`, and every file they name.
 
 If the work is ambiguous, contradictory, blocked, or asks for a goal that is wrong or
 unreachable, stop. Report the exact problem and what you recommend doing. Don't guess or edit
@@ -20,8 +20,9 @@ Implement what the thing asks for. Run the tests, lint, build, and other checks 
 the project. Keep fixing the work until every check passes. If the project declares no checks,
 say so and run none. If a check can't run, stop and report why.
 
-Capture anything you notice but won't do as an open note under the plan. Create the note and
-its `child_of` edge together in one `apply`.
+Capture anything you notice but won't do as an open note under the plan:
+
+    create {"title":"<what you noticed>","type":"note","body":"<where and why>","parent":<plan-id>}
 
 {{#afterTask}}## after_task
 

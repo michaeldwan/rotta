@@ -35,7 +35,7 @@ const blocks = (source: number, target: number) => link(source, target, "blocks"
 
 /** A thing's frontier reasons as `type thing_id` strings, in the order a read returns them. */
 const reasonsOf = (id: number) =>
-  Effect.map(show(id, "frontier_reasons"), (thing) =>
+  Effect.map(show(id, ["frontier_reasons"]), (thing) =>
     ((thing.frontier_reasons ?? []) as Array<Json>).map(
       (reason) => `${reason.type} ${reason.thing_id}`,
     ),
@@ -164,14 +164,14 @@ describe("what holds a thing", () => {
       assert.deepStrictEqual(yield* frontierOf(root.id), { frontier: "reviewable", reasons: [] });
       assert.strictEqual(yield* goalState(), "achieved");
 
-      yield* run("update", { id: nested.id, goals: [goal("more nested work")] });
+      yield* run("add_goal", { id: nested.id, ...goal("more nested work") });
       assert.strictEqual(yield* goalState(), "achieved");
       yield* run("unlink", { source: step.id, target: root.id, type: "child_of" });
       assert.strictEqual(yield* goalState(), "achieved");
       yield* parent(step.id, root.id);
       assert.strictEqual(yield* goalState(), "achieved");
 
-      yield* run("update", { id: root.id, goals: [{ id: 1, outcome: "a different outcome" }] });
+      yield* run("edit_goal", { id: root.id, goal: 1, outcome: "a different outcome" });
       assert.strictEqual(yield* goalState(), "declared");
       assert.deepStrictEqual(yield* frontierOf(root.id), {
         frontier: "blocked",
@@ -223,7 +223,8 @@ describe("reason order", () => {
       ];
       assert.deepStrictEqual(yield* reasonsOf(unplanned.id), expectedUnplanned);
 
-      const listed = (yield* run("list", { fields: "id,frontier_reasons" })).items as Array<Json>;
+      const listed = (yield* run("list", { fields: ["id", "frontier_reasons"] }))
+        .items as Array<Json>;
       const listedReasons = (id: number) =>
         (listed.find((row) => row.id === id)!.frontier_reasons as Array<Json>).map(
           (reason) => `${reason.type} ${reason.thing_id}`,
@@ -242,7 +243,7 @@ describe("the review agenda", () => {
       const underB = yield* create("under b");
       yield* parent(underA.id, a.id);
       yield* parent(underB.id, b.id);
-      const listed = (yield* run("list", { fields: "id,frontier,frontier_reasons" }))
+      const listed = (yield* run("list", { fields: ["id", "frontier", "frontier_reasons"] }))
         .items as Array<Json>;
       for (const [thing, note] of [
         [a, underA],
@@ -308,7 +309,7 @@ describe("the review agenda", () => {
         sorted(agenda).map((id) => ["open_descendant", id]),
       );
       const refusal = yield* refuse(
-        "update",
+        "close",
         { id: root.id, status: "done", message: "land it" },
         "open_descendants",
       );
@@ -462,7 +463,7 @@ describe("an unapproved plan", () => {
         `no_goals ${f.proto.id}`,
       ]);
       assert.deepStrictEqual(yield* reasonsOf(f.t4.id), [`ancestor_unapproved ${f.proto.id}`]);
-      yield* run("update", { id: f.proto.id, goals: [goal("proto")] });
+      yield* run("add_goal", { id: f.proto.id, ...goal("proto") });
       assert.deepStrictEqual(yield* reasonsOf(f.proto.id), [
         `open_child ${f.t4.id}`,
         "goal_unapproved 1",
@@ -584,7 +585,7 @@ describe("ancestor gates", () => {
       for (let n = 0; n < 100; n++) {
         yield* blocks(blocker.id, (yield* plan(`blocked ${n}`, "approved")).id);
       }
-      const listed = (yield* run("list", { fields: "id,frontier" })).items as Array<Json>;
+      const listed = (yield* run("list", { fields: ["id", "frontier"] })).items as Array<Json>;
       assert.lengthOf(listed, 101);
       assert.strictEqual(listed.filter((row) => row.frontier === "blocked").length, 100);
       assert.deepStrictEqual(yield* readyIds(), [blocker.id]);

@@ -15,6 +15,7 @@ import {
   task,
   type Thing,
 } from "./frontier-fixtures.js";
+import { closeThing, stampGoal } from "./lifecycle-fixtures.js";
 
 let server: TestServer;
 let client: MCPClient;
@@ -29,7 +30,7 @@ afterAll(async () => {
 async function refuseDone(thing: Thing, code: string) {
   await expectRefusal(
     client,
-    "update",
+    "close",
     { id: thing.id, status: "done", message: "Attempted completion" },
     code,
   );
@@ -43,7 +44,7 @@ describe("close gates by type", () => {
       const step = await task(client, `message task ${status}`, root.id);
       const captured = await note(client, `message note ${status}`);
       for (const thing of [captured, step, root]) {
-        await expectRefusal(client, "update", { id: thing.id, status }, "validation");
+        await expectRefusal(client, "close", { id: thing.id, status }, "validation");
         expect((await show(client, thing.id)).status).toBe("open");
         const closed = await close(client, thing.id, status);
         expect(closed.status).toBe(status);
@@ -53,65 +54,45 @@ describe("close gates by type", () => {
   });
 
   test("plans need at least one goal and every goal achieved to close done; cancellation needs neither", async () => {
-    const empty = await client.tool<Thing>("new", {
+    const empty = await client.write<Thing>("create", {
       title: "goalless close",
       type: "plan",
-      fields: "all",
     });
     await refuseDone(empty, "unachieved_goals");
     await close(client, empty.id, "canceled");
-    const root = await client.tool<Thing>("new", {
+    const root = await client.write<Thing>("create", {
       title: "all goal close gate",
       type: "plan",
-      fields: "all",
       goals: [
         { outcome: "one", verification: "v1" },
         { outcome: "two", verification: "v2" },
       ],
     });
     await refuseDone(root, "unachieved_goals");
-    await client.tool("update", {
-      id: root.id,
-      goals: root.goals!.map((goal) => ({ id: goal.id, stamp: { verdict: "approved" } })),
-    });
+    await client.tool("approve_goals", { id: root.id });
     await refuseDone(root, "unachieved_goals");
-    await client.tool("update", {
-      id: root.id,
-      goals: [{ id: root.goals![0].id, stamp: { verdict: "achieved" } }],
-    });
+    await stampGoal(client, root.id, root.goals![0].id, "achieved");
     await refuseDone(root, "unachieved_goals");
-    await client.tool("update", {
-      id: root.id,
-      goals: [{ id: root.goals![1].id, stamp: { verdict: "achieved" } }],
-    });
+    await stampGoal(client, root.id, root.goals![1].id, "achieved");
     expectFrontier(await show(client, root.id), "reviewable");
     expect((await close(client, root.id)).status).toBe("done");
   });
 
-  test("new refuses a plan created done, with or without goals; a note may be created done, not retyped to a plan", async () => {
-    await expectRefusal(
+  test("create makes only open things, and a done note can't be retyped to a plan", async () => {
+    for (const closing of [{ status: "done", message: "finished" }, { status: "canceled" }]) {
+      await expectRefusal(
+        client,
+        "create",
+        { title: "closed create", type: "plan", ...closing },
+        "validation",
+      );
+    }
+    const captured = await closeThing(
       client,
-      "new",
-      { title: "goalless done plan", type: "plan", status: "done", message: "finished" },
-      "unachieved_goals",
+      (await client.write<Thing>("create", { title: "done note" })).id,
+      "done",
+      "handled",
     );
-    await expectRefusal(
-      client,
-      "new",
-      {
-        title: "done plan with goals",
-        status: "done",
-        message: "finished",
-        goals: [{ outcome: "one", verification: "v1" }],
-      },
-      "unachieved_goals",
-    );
-    const captured = await client.tool<Thing>("new", {
-      title: "done note",
-      status: "done",
-      message: "handled",
-      fields: "all",
-    });
     expect(captured.status).toBe("done");
     // Retyping the done note to a plan would land a goalless done plan.
     await expectRefusal(client, "update", { id: captured.id, type: "plan" }, "unachieved_goals");
@@ -191,7 +172,7 @@ describe("close gates by type", () => {
     for (const destination of [outer.id, unrelated.id]) {
       await expectRefusal(
         client,
-        "update",
+        "close",
         {
           id: nested.id,
           status: "done",
@@ -202,12 +183,11 @@ describe("close gates by type", () => {
       );
       expectIDs((await show(client, outer.id)).edges!.outgoing!.child_of!, [nested.id]);
     }
-    const closed = await client.tool<Thing>("update", {
+    const closed = await client.write<Thing>("close", {
       id: nested.id,
       status: "done",
       message: "checkpoint complete",
       reparent_notes_to: root.id,
-      fields: "all",
     });
     expect(closed.status).toBe("done");
     expect(closed.effects).toEqual([

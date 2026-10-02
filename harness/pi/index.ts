@@ -61,6 +61,10 @@ export default function (pi: ExtensionAPI) {
   pi.registerMcpServer("things", {
     type: "http",
     url: process.env.THINGS_MCP_URL || DEFAULT_MCP_URL,
+    // pi lists the server in its system prompt with this sentence, and tool
+    // search ranks the server's tools by it.
+    description:
+      "This project's notes, tasks and plans: read, file, close and claim work, and load the procedures for planning, building and review with the prime tool.",
     // pi resolves header values as templates: `$NAME` and `${NAME}` expand, and
     // a leading `!` runs a command. Naming the variable passes its value through
     // as written.

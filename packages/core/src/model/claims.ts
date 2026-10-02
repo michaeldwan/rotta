@@ -75,12 +75,7 @@ const checkHolder = (thing: ThingId, token: string) =>
  * write transaction so the holder check and the write can't interleave with
  * another caller's.
  */
-export const claimThing = (
-  ref: string | number,
-  token: string | undefined,
-  claimedBy: string,
-  at: number,
-) =>
+export const claimThing = (ref: number, token: string | undefined, claimedBy: string, at: number) =>
   Effect.gen(function* () {
     if (token !== undefined) yield* validateToken(token);
     const id = yield* resolveThingId(ref);
@@ -114,7 +109,7 @@ export const claimThing = (
  * whoever holds it, which is how a lost token is recovered. An unclaimed thing
  * is not an error.
  */
-export const releaseThing = (ref: string | number, token: string | undefined) =>
+export const releaseThing = (ref: number, token: string | undefined) =>
   Effect.gen(function* () {
     if (token !== undefined) yield* validateToken(token);
     const id = yield* resolveThingId(ref);

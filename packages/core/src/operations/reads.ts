@@ -1,17 +1,24 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Fragment } from "effect/sql/Statement";
-import { errorEnvelope, PartialFailure, ValidationError, type ThingsError } from "../errors.ts";
+import {
+  refusalOf,
+  Refused,
+  type ErrorRefusal,
+  type IdRefusal,
+  type ThingsError,
+} from "../errors.ts";
 import {
   listSets,
+  ordered,
   project,
   resolveSelector,
   showSets,
   treeSets,
   type Selector,
 } from "../fields.ts";
-import { composeDetail } from "../model/detail.ts";
+import { composeDetails } from "../model/detail.ts";
 import { subtree, type ForestNode } from "../model/forest.ts";
 import { thingJson } from "../model/records.ts";
 import {
@@ -23,80 +30,85 @@ import {
   type ThingRow,
 } from "../model/things.ts";
 import { normalizeTags } from "../model/validate.ts";
-import { parseThingRef } from "../ThingId.ts";
-import type {
-  ListFilter,
-  ListInput,
-  ShowInput,
-  ThingRefInput,
-  TreeInput,
-} from "../tools/inputs.ts";
+import { parseThingId } from "../ThingId.ts";
+import type { ListFilter, ListInput, ShowInput, TreeInput } from "../tools/inputs.ts";
 import type { ListOutput, ShowOutput, TreeNodeOutput, TreeOutput } from "../tools/outputs.ts";
 
 /**
- * Runs one lookup per id, in order. When every id succeeds the results are the
- * items; when any is refused the call fails with a PartialFailure holding each
- * id's result or refusal in the order given.
+ * What a call over several ids returns: the result of each id that worked, in
+ * the order given, and, when any failed, a refusal per failed id with the id.
+ */
+export interface EachId<A> {
+  readonly items: Array<A>;
+  readonly errors?: Array<IdRefusal>;
+}
+
+/**
+ * Runs one lookup per id, in order. The ids that worked are the items, and a
+ * refused id is an entry in errors. The call fails only when every id was
+ * refused: with that refusal when there was one id, else with `ids_failed`
+ * listing each.
  */
 export const eachId = <A, R>(
-  ids: ReadonlyArray<ThingRefInput>,
-  lookup: (id: ThingRefInput) => Effect.Effect<A, ThingsError | SqlError, R>,
+  ids: ReadonlyArray<number>,
+  lookup: (id: number) => Effect.Effect<A, ThingsError | SqlError, R>,
 ) =>
   Effect.gen(function* () {
-    const lines: Array<unknown> = [];
     const items: Array<A> = [];
-    let failed = false;
+    const errors: Array<ErrorRefusal & { readonly id: number }> = [];
     for (const id of ids) {
       const result = yield* Effect.result(lookup(id));
       if (result._tag === "Success") {
         items.push(result.success);
-        lines.push(result.success);
       } else if (result.failure._tag === "SqlError") {
         return yield* result.failure;
       } else {
-        failed = true;
-        lines.push(errorEnvelope(result.failure, id));
+        // The refusal names the id it is about, over a not_found's own id.
+        errors.push(refusalOf(result.failure, { id }) as ErrorRefusal & { readonly id: number });
       }
     }
-    if (failed) {
-      return yield* new PartialFailure({ lines });
+    if (items.length === 0) {
+      return yield* new Refused({
+        refusal:
+          errors.length === 1
+            ? errors[0]!
+            : {
+                code: "ids_failed",
+                message: `every id failed: ${errors.map((error) => `#${error.id}: ${error.message}`).join("; ")}`,
+                errors,
+              },
+      });
     }
-    return items;
+    return (errors.length === 0 ? { items } : { items, errors }) satisfies EachId<A>;
   });
 
-/** Shows each thing: the row with its edges, goals, comments, inherited context and siblings. */
+/**
+ * Shows each thing: the row with its edges, goals, comments and ancestor_ids.
+ * When the items carry ancestor_ids, the result carries each ancestor they
+ * name once, under ancestors.
+ */
 export const show = (input: ShowInput) =>
   Effect.gen(function* () {
-    const selector = yield* resolveSelector(input.fields, showSets);
-    const items = yield* eachId(input.ids, (ref) =>
-      Effect.gen(function* () {
-        const thing = yield* getThing(yield* resolveThingId(ref));
-        return project(yield* composeDetail(thing), selector);
-      }),
-    );
-    return { items } satisfies ShowOutput;
+    const selector = resolveSelector(input.fields, showSets);
+    const found = yield* eachId(input.ids, (ref) => Effect.flatMap(resolveThingId(ref), getThing));
+    const withAncestors = selector.all || selector.names.includes("ancestor_ids");
+    const { items, ancestors } = yield* composeDetails(found.items, { ancestors: withAncestors });
+    return {
+      items: items.map((item) => project(item, selector)),
+      ...(ancestors.length === 0
+        ? {}
+        : { ancestors: ancestors.map((a) => ordered(a) as typeof a) }),
+      ...(found.errors === undefined ? {} : { errors: found.errors }),
+    } satisfies ShowOutput;
   });
 
-const asList = <T extends string>(value: T | ReadonlyArray<T> | undefined): ReadonlyArray<T> =>
-  value === undefined ? [] : typeof value === "string" ? [value] : value;
+const asList = <T>(value: ReadonlyArray<T> | undefined): ReadonlyArray<T> => value ?? [];
 
 /** The properties filter as key to the stored JSON texts it accepts. */
-const propertyFilter = (properties: Readonly<Record<string, unknown>>) => {
-  const out: Array<readonly [string, ReadonlyArray<string>]> = [];
-  for (const [key, value] of Object.entries(properties)) {
-    const values = Array.isArray(value) ? value : [value];
-    if (values.length === 0) {
-      return Effect.fail(
-        new ValidationError({
-          field: `properties.${key}`,
-          reason: "filter array must not be empty",
-        }),
-      );
-    }
-    out.push([key, values.map((v) => JSON.stringify(v))]);
-  }
-  return Effect.succeed(out);
-};
+const propertyFilter = (properties: Readonly<Record<string, ReadonlyArray<unknown>>>) =>
+  Object.entries(properties).map(
+    ([key, values]) => [key, values.map((value) => JSON.stringify(value))] as const,
+  );
 
 /**
  * The things matching a filter, oldest first. Status defaults to open; frontier
@@ -124,20 +136,19 @@ export const listThings = (filter: ListFilter) =>
         );
       }
     }
-    for (const [key, values] of yield* propertyFilter(filter.properties ?? {})) {
+    for (const [key, values] of propertyFilter(filter.properties ?? {})) {
       conditions.push(sql`EXISTS (
         SELECT 1 FROM properties p WHERE p.thing_id = things_live.id AND p.deleted_at IS NULL
           AND p.key = ${key} AND p.value IN ${sql.in(values)})`);
     }
     const terms = (filter.search ?? "").split(/\s+/u).filter((term) => term !== "");
     if (terms.length > 0) {
-      // Any term, case-insensitively, in the title, body, a live goal or a live
-      // comment. A term naming a thing id (42, #42) also matches that thing.
+      // Every term, case-insensitively, in the title, body, a live goal or a
+      // live comment. A term naming a thing id (42, #42) also matches that thing.
       conditions.push(
-        sql.or(
+        sql.and(
           terms.map((term) => {
-            const ref = parseThingRef(term);
-            const byId = ref._tag === "Some" && ref.value._tag === "Id" ? ref.value.id : null;
+            const byId = Option.getOrNull(parseThingId(term));
             return sql`(
               instr(lower(things_live.title), lower(${term})) > 0
               OR instr(lower(things_live.body), lower(${term})) > 0
@@ -173,7 +184,7 @@ export const listThings = (filter: ListFilter) =>
 /** Lists things matching the filter, projected. */
 export const list = (input: ListInput) =>
   Effect.gen(function* () {
-    const selector = yield* resolveSelector(input.fields, listSets);
+    const selector = resolveSelector(input.fields, listSets);
     const things = yield* listThings(input.filter ?? {});
     return {
       items: things.map((thing) => project(thingJson(thing), selector)),
@@ -185,15 +196,14 @@ const renderTree = (node: ForestNode, selector: Selector): TreeNodeOutput => ({
   children: node.children.map((child) => renderTree(child, selector)),
 });
 
-/** Each thing's child_of subtree, depth levels deep (0 or omitted for all). */
+/** Each thing's child_of subtree, depth levels deep (omitted for all). */
 export const tree = (input: TreeInput) =>
   Effect.gen(function* () {
-    const selector = yield* resolveSelector(input.fields, treeSets);
-    const items = yield* eachId(input.ids, (ref) =>
+    const selector = resolveSelector(input.fields, treeSets);
+    return (yield* eachId(input.ids, (ref) =>
       Effect.gen(function* () {
         const root = yield* getThing(yield* resolveThingId(ref));
         return renderTree(yield* subtree(root, input.depth ?? 0), selector);
       }),
-    );
-    return { items } satisfies TreeOutput;
+    )) satisfies TreeOutput;
   });

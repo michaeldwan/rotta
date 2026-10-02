@@ -52,7 +52,7 @@ export const goal = {
 };
 
 export function createThing(client: MCPClient, title: string, args: Record<string, unknown> = {}) {
-  return client.tool<Thing>("new", { title, ...args, fields: "all" });
+  return client.write<Thing>("create", { title, ...args });
 }
 export async function showThing(client: MCPClient, id: ID): Promise<Thing> {
   const result = await client.tool<Items<Thing>>("show", { ids: [id] });
@@ -70,9 +70,53 @@ export async function refuse(
 ) {
   const result = await client.callTool(tool, args);
   expect(result.isError).toBe(true);
-  expect(result.errors).toEqual([expect.objectContaining({ code })]);
-  return result.errors[0];
+  expect(result.refusal).toMatchObject({ code });
+  return result.refusal!;
 }
 export async function parents(client: MCPClient, id: ID) {
   return (await showThing(client, id)).edges?.outgoing?.child_of?.map((edge) => edge.id) ?? [];
+}
+
+/** The goal tool that records each verdict, and the input its text goes in. */
+const verdictTools: Record<string, [tool: string, text: string]> = {
+  approved: ["approve_goals", "reason"],
+  rejected: ["reject_goal", "reason"],
+  achieved: ["mark_goal_achieved", "evidence"],
+  unmet: ["mark_goal_unmet", "evidence"],
+};
+
+/** The tool and arguments that stamp one goal of a plan with a verdict. */
+export function stampCall(id: ID, goalId: ID, verdict: string, description?: string) {
+  const [tool, field] = verdictTools[verdict]!;
+  const text = description ?? (verdict === "approved" ? undefined : `${verdict} in the test`);
+  return {
+    tool,
+    args: {
+      id,
+      ...(tool === "approve_goals" ? { goals: [goalId] } : { goal: goalId }),
+      ...(text === undefined ? {} : { [field]: text }),
+    },
+  };
+}
+
+/** Stamps one goal of a plan with the tool for the verdict, returning the plan read back whole. */
+export function stampGoal<T = Thing>(
+  client: MCPClient,
+  id: ID,
+  goalId: ID,
+  verdict: string,
+  description?: string,
+) {
+  const { tool, args } = stampCall(id, goalId, verdict, description);
+  return client.write<T>(tool, args);
+}
+
+/** Closes a thing with a message, returning it read back whole. */
+export function closeThing<T = Thing>(
+  client: MCPClient,
+  id: ID,
+  status: "done" | "canceled" = "done",
+  message = `Work ${status}`,
+) {
+  return client.write<T>("close", { id, status, message });
 }

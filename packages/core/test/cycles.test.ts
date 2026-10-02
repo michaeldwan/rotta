@@ -5,7 +5,7 @@ import { assert, describe } from "@effect/vitest";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { forest, type TreeNode } from "../src/dashboard/index.ts";
-import { create, type Json, parent, run, show, T0, test, tick } from "./helpers.ts";
+import { create, type Json, parent, run, T0, test, tick } from "./helpers.ts";
 
 /** A child_of edge written straight to the table, bypassing the cycle check. */
 const insertChildOf = (source: number, target: number) =>
@@ -42,12 +42,12 @@ const forestOutline = (nodes: ReadonlyArray<TreeNode>): Array<unknown> =>
   );
 
 describe("a child_of cycle in stored data", () => {
-  test("tree at depth 0 finishes, showing a thing already on the path without its children", () =>
+  test("tree over the whole subtree finishes, showing a thing already on the path without its children", () =>
     Effect.gen(function* () {
       const { root, a } = yield* cycleUnderRoot;
-      const fromRoot = yield* run("tree", { ids: [root.id], depth: 0, fields: "title" });
+      const fromRoot = yield* run("tree", { ids: [root.id], fields: ["title"] });
       assert.deepStrictEqual(treeOutline(fromRoot.items[0]), ["root", [["a", [["b", ["a"]]]]]]);
-      const fromA = yield* run("tree", { ids: [a.id], fields: "title" });
+      const fromA = yield* run("tree", { ids: [a.id], fields: ["title"] });
       assert.deepStrictEqual(treeOutline(fromA.items[0]), ["a", [["b", ["a"]]]]);
     }));
 
@@ -55,7 +55,7 @@ describe("a child_of cycle in stored data", () => {
     Effect.gen(function* () {
       const self = yield* create("self");
       yield* insertChildOf(self.id, self.id);
-      const result = yield* run("tree", { ids: [self.id], fields: "title" });
+      const result = yield* run("tree", { ids: [self.id], fields: ["title"] });
       assert.deepStrictEqual(treeOutline(result.items[0]), ["self", ["self"]]);
     }));
 
@@ -94,29 +94,33 @@ describe("a child_of cycle in stored data", () => {
       ]);
     }));
 
-  test("a thing in the cycle isn't in its own inherited context; its comments stay its own", () =>
+  test("a thing in the cycle isn't its own ancestor; its comments stay its own", () =>
     Effect.gen(function* () {
       const { a, b } = yield* cycleUnderRoot;
-      yield* run("comment", { id: a.id, body: "on a" });
-      yield* run("comment", { id: b.id, body: "on b" });
-      const shown = yield* show(a.id);
-      const inherited = shown.inherited_context as Array<Json>;
+      yield* run("add_comment", { id: a.id, body: "on a" });
+      yield* run("add_comment", { id: b.id, body: "on b" });
+      const result = yield* run("show", { ids: [a.id] });
+      const shown = result.items[0] as Json;
+      const ancestors = result.ancestors as Array<Json>;
       assert.deepStrictEqual(
-        inherited.filter((entry) => entry.kind === undefined).map((entry) => entry.title),
+        ancestors.map((entry) => entry.title),
         ["root", "b"],
       );
       assert.deepStrictEqual(
-        inherited.filter((entry) => entry.kind === "comment").map((entry) => entry.body),
+        shown.ancestor_ids,
+        ancestors.map((entry) => entry.id),
+      );
+      assert.deepStrictEqual(
+        ancestors.flatMap((entry) => (entry.comments ?? []) as Array<Json>).map((c) => c.body),
         ["on b"],
       );
       assert.deepStrictEqual(
         (shown.comments as Array<Json>).map((comment) => comment.body),
         ["on a"],
       );
-      assert.notProperty(shown, "siblings");
     }));
 
-  test("a child_of edge from a thing to itself gives it no inherited context or siblings", () =>
+  test("a child_of edge from a thing to itself makes it neither its own ancestor nor its own child", () =>
     Effect.gen(function* () {
       const home = yield* create("home");
       const self = yield* create("self");
@@ -124,15 +128,18 @@ describe("a child_of cycle in stored data", () => {
       yield* parent(self.id, home.id);
       yield* parent(child.id, self.id);
       yield* insertChildOf(self.id, self.id);
-      const shown = yield* show(self.id);
+      const shown = yield* run("show", { ids: [self.id] });
+      assert.deepStrictEqual(shown.items[0].ancestor_ids, [home.id]);
       assert.deepStrictEqual(
-        (shown.inherited_context as Array<Json>).map((entry) => entry.title),
+        (shown.ancestors as Array<Json>).map((entry) => entry.title),
         ["home"],
       );
-      assert.notProperty(shown, "siblings");
+      const fromChild = yield* run("show", { ids: [child.id] });
+      const [selfEntry, homeEntry] = fromChild.ancestors as Array<Json>;
+      assert.deepStrictEqual([selfEntry!.title, homeEntry!.title], ["self", "home"]);
       assert.deepStrictEqual(
-        ((yield* show(child.id)).inherited_context as Array<Json>).map((entry) => entry.title),
-        ["self", "home"],
+        (selfEntry!.children as Array<Json>).map((c) => c.id),
+        [child.id],
       );
     }));
 });

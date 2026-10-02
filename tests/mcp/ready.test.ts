@@ -38,7 +38,7 @@ describe("ready membership", () => {
     const grandchild = await plan(client, "live under terminal parent", "approved");
     await link(client, grandchild.id, terminal.id);
     const captured = await note(client, "root observation", root.id);
-    await client.tool("comment", { id: root.id, body: "A comment is not work" });
+    await client.tool("add_comment", { id: root.id, body: "A comment is not work" });
     const ids = [root.id, middle.id, a.id, b.id, terminal.id, grandchild.id, captured.id];
     expectIDs(
       (await ready(client)).filter((row) => ids.includes(row.id)),
@@ -142,7 +142,7 @@ describe("ready membership", () => {
       {
         targets: [root.id],
         include_claimed: true,
-        fields: "id,claimed,claimed_at",
+        fields: ["id", "claimed", "claimed_at"],
       },
     );
     expectIDs(projection.items, [claimed.id, unclaimed.id]);

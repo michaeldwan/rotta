@@ -154,7 +154,7 @@ describe("ready", () => {
       yield* blocks(shared.id, one.id);
       yield* blocks(shared.id, two.id);
       yield* blocks(onlyOne.id, one.id);
-      const rows = (yield* run("ready", { targets: [one.id, `#${two.id}`], fields: "id,unblocks" }))
+      const rows = (yield* run("ready", { targets: [one.id, two.id], fields: ["id", "unblocks"] }))
         .items as Array<Json>;
       assert.deepStrictEqual(rows, [
         { id: shared.id, unblocks: 2 },
@@ -162,7 +162,7 @@ describe("ready", () => {
       ]);
       yield* close(one.id, "canceled");
       assert.deepStrictEqual(
-        (yield* run("ready", { targets: [two.id], fields: "id,unblocks" })).items,
+        (yield* run("ready", { targets: [two.id], fields: ["id", "unblocks"] })).items,
         [{ id: shared.id, unblocks: 1 }],
       );
     }));
@@ -204,7 +204,14 @@ describe("ready", () => {
     Effect.gen(function* () {
       const error = yield* Effect.flip(run("ready", { targets: [99] }));
       assert.strictEqual("code" in error ? error.code : error._tag, "not_found");
-      const bad = yield* Effect.flip(run("ready", { fields: "compact" }));
-      assert.strictEqual("code" in bad ? bad.code : bad._tag, "validation");
+      for (const args of [
+        { fields: "compact" },
+        { fields: ["compact"] },
+        { fields: [] },
+        { targets: [`#${(yield* plan("x", "approved")).id}`] },
+      ]) {
+        const bad = yield* Effect.flip(run("ready", args));
+        assert.strictEqual("code" in bad ? bad.code : bad._tag, "validation");
+      }
     }));
 });

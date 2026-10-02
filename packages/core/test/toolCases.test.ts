@@ -32,40 +32,34 @@ const fixture = Effect.gen(function* () {
 });
 
 describe("the effects field", () => {
-  test("is selectable on thing writes and apply, and refused on reads and edge writes", () =>
+  test("thing writes and apply return it when there are effects; reads don't take it", () =>
     Effect.gen(function* () {
       const { root, step, note } = yield* fixture;
       const edge = { source: note.id, target: root.id, type: "relates_to" };
 
       // A write with no effects leaves the key out, rather than an empty list.
-      const created = yield* run("new", { title: "made", fields: "id,effects" });
-      assert.deepStrictEqual(created, { id: created.id });
-      assert.deepStrictEqual(
-        yield* run("update", { id: note.id, title: "renamed", fields: "effects" }),
-        {},
-      );
+      const created = yield* run("create", { title: "made" });
+      assert.notProperty(created, "effects");
+      assert.notProperty(yield* run("update", { id: note.id, title: "renamed" }), "effects");
       const applied = yield* run("apply", {
         ops: [
           { op: "update", id: note.id, title: "again" },
           { op: "link", ...edge },
         ],
-        fields: "id,effects",
       });
-      assert.deepStrictEqual(applied.items, [{ id: note.id }, {}]);
-      const deleted = yield* run("delete", { id: step.id, fields: "effects" });
-      assert.deepStrictEqual(Object.keys(deleted), []);
+      for (const item of applied.items as Array<Json>) assert.notProperty(item, "effects");
+      const deleted = yield* run("delete", { id: step.id });
+      assert.notProperty(deleted, "effects");
 
       for (const [name, args] of [
         ["show", { ids: [root.id] }],
         ["list", {}],
         ["tree", { ids: [root.id] }],
         ["ready", {}],
-        ["link", edge],
-        ["unlink", edge],
       ] as const) {
-        yield* refuse(name, { ...args, fields: "id,effects" });
+        yield* refuse(name, { ...args, fields: ["effects"] });
       }
-      yield* refuse("comment", { id: root.id, body: "x", fields: "effects" });
+      yield* refuse("add_comment", { id: root.id, body: "x", fields: ["effects"] });
       assert.notProperty(yield* show(root.id), "comments");
     }));
 
@@ -74,10 +68,10 @@ describe("the effects field", () => {
       const { root, note } = yield* fixture;
       const edge = { source: note.id, target: root.id, type: "relates_to" };
       for (const fields of ["cascaded_descendants", "preserved_boundary_descendants", "cascaded"]) {
-        yield* refuse("new", { title: "x", fields });
+        yield* refuse("create", { title: "x", fields });
         yield* refuse("update", { id: note.id, title: "x", fields });
         yield* refuse("link", { ...edge, fields });
-        yield* refuse("apply", { ops: [{ op: "new", title: "x" }], fields });
+        yield* refuse("apply", { ops: [{ op: "create", title: "x" }], fields });
       }
       assert.deepStrictEqual(ids(yield* run("list", {})), [root.id, 2, note.id]);
       assert.strictEqual((yield* show(note.id)).title, "note");
@@ -95,12 +89,11 @@ describe("the effects field", () => {
       const shared = yield* task("shared", nested.id);
       yield* parent(shared.id, other.id);
 
-      const canceled = yield* run("update", {
+      const canceled = yield* run("close", {
         id: nested.id,
         status: "canceled",
         message: "not needed",
         reparent_notes_to: root.id,
-        fields: "effects",
       });
       assert.deepStrictEqual(
         (canceled.effects as Array<Json>).map((effect) => [effect.relation, effect.record.id]),
@@ -118,7 +111,7 @@ describe("the effects field", () => {
 });
 
 describe("update values", () => {
-  test("null clears body and subtype; an empty title or status and a null message are refused", () =>
+  test("null clears body and subtype; an empty title, a status and a message are refused", () =>
     Effect.gen(function* () {
       const thing = yield* create("nullable", {
         body: "body",
@@ -146,9 +139,9 @@ describe("update values", () => {
         yield* refuse("update", { id: thing.id, ...patch });
         yield* refuse("apply", { ops: [{ op: "update", id: thing.id, ...patch }] });
       }
-      yield* refuse("apply", { ops: [{ op: "new", title: "" }] });
-      for (const status of ["planned", "submitted"]) {
-        yield* refuse("apply", { ops: [{ op: "new", title: "x", status }] });
+      yield* refuse("apply", { ops: [{ op: "create", title: "" }] });
+      for (const status of ["planned", "submitted", "done"]) {
+        yield* refuse("apply", { ops: [{ op: "create", title: "x", status }] });
       }
       assert.deepStrictEqual(yield* show(thing.id), before);
       assert.deepStrictEqual(ids(yield* run("list", {})), [thing.id]);
@@ -178,7 +171,7 @@ describe("update values", () => {
 describe("apply refs", () => {
   test("a bare $ is not a ref name", () =>
     Effect.gen(function* () {
-      yield* refuse("apply", { ops: [{ op: "new", ref: "$", title: "x" }] });
+      yield* refuse("apply", { ops: [{ op: "create", ref: "$", title: "x" }] });
       assert.deepStrictEqual(ids(yield* run("list", {})), []);
     }));
 });
@@ -193,7 +186,7 @@ describe("list filters", () => {
       });
       yield* create("find me too", { subtype: "question", tags: ["a"] });
       const filter = {
-        status: "open",
+        status: ["open"],
         type: ["note"],
         unparented: true,
         stale: false,
@@ -201,7 +194,7 @@ describe("list filters", () => {
         subtype: ["question"],
         search: "find",
         tags: ["a"],
-        properties: { k: "v" },
+        properties: { k: ["v"] },
       };
       assert.deepStrictEqual(ids(yield* run("list", { filter })), [match.id]);
       assert.deepStrictEqual(ids(yield* run("list", { filter: { ...filter, stale: true } })), []);

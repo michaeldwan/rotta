@@ -5,18 +5,18 @@ goals to verify and stop.
 
 1. Read the plan and its goals:
 
-       show {"ids":["<id>"],"fields":"all"}
+       show {"ids":[<id>]}
 
 2. Run each goal's `verification` against what was built. You may share setup between
-   checks, but judge and stamp every goal separately. Check that the evidence establishes
+   checks, but judge and mark every goal separately. Check that the evidence establishes
    the goal's outcome in the context of the plan; completing the named steps or passing
    tests that don't establish it isn't enough. Pass or fail is about the result the
    verification shows, not the implementation route taken.
 
-3. Stamp what you checked and saw. Use `unmet` when a verification fails or can't be
-   checked, including when it doesn't name an actionable check.
+3. Mark each goal with what you checked and saw. Mark it unmet when its verification fails
+   or can't be checked, including when it doesn't name an actionable check.
 
-       update {"id":"<id>","goals":[{"id":"<goal-id>","stamp":{"verdict":"achieved","description":"<what you checked and saw>"}}]}
-       update {"id":"<id>","goals":[{"id":"<goal-id>","stamp":{"verdict":"unmet","description":"<what failed or could not be checked>"}}]}
+       mark_goal_achieved {"id":<id>,"goal":<goal id>,"evidence":"<what you checked and saw>"}
+       mark_goal_unmet {"id":<id>,"goal":<goal id>,"evidence":"<what failed or could not be checked>"}
 
 4. Report the results. Don't close the plan or anything under it.

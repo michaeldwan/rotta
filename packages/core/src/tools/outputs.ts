@@ -1,26 +1,22 @@
 import { Schema, Struct } from "effect";
-import { EdgeType, Frontier, Status, ThingType, Verdict } from "./inputs.ts";
+import { IdRefusal } from "../errors.ts";
+import { commentResultNames, edgeResultNames, workingFieldNames } from "../fields.ts";
+import { EdgeType, Frontier, GoalState, Status, ThingType, Verdict } from "./inputs.ts";
 
 // The output of every agent tool, as Effect Schemas, and the shapes they share
-// with the dashboard API (../dashboard/schema.ts). A result is projected to the
-// fields the call asked for (`fields`), so every key of a tool's result is
-// optional; every field a result can carry is typed, and no schema admits a key
-// it doesn't name. `fields` reaches into an object only through `properties`
-// and `edges`, whose keys are all optional, so every other nested object keeps
-// its required keys. Ids are integers; timestamps are ISO 8601 UTC strings
-// with milliseconds.
+// with the dashboard API (../dashboard/schema.ts). A read's result is projected
+// to the fields the call asked for (`fields`), and a write's to its default
+// view, so every top-level key of a tool's result item is optional; every
+// field a result can carry is typed, and no schema admits a key it doesn't
+// name. Nested objects keep their required keys. Ids are integers; timestamps
+// are ISO 8601 UTC strings with milliseconds.
 
 const Id = Schema.Int;
 /** An ISO 8601 UTC timestamp with milliseconds. */
 const Timestamp = Schema.String;
 const optional = Schema.optionalKey;
 
-/**
- * A goal's derived review state: approved or achieved by its latest stamp, or
- * declared when it was never stamped, was rejected, or was edited since.
- */
-export const GoalState = Schema.Literals(["declared", "approved", "achieved"]);
-export type GoalState = typeof GoalState.Type;
+export { GoalState } from "./inputs.ts";
 
 /**
  * Why a thing reads blocked, or, for open_descendant, what a reviewable plan
@@ -60,7 +56,7 @@ export type Edges = typeof Edges.Type;
 /** Why a thing reads blocked, or what a reviewable plan still has open. */
 export const FrontierReason = Schema.Struct({
   type: FrontierReasonType,
-  /** The thing responsible; for goal_unapproved, the goal's number within the thing. */
+  /** The thing responsible; for goal_unapproved, the goal's id within the thing. */
   thing_id: Id,
 });
 export type FrontierReason = typeof FrontierReason.Type;
@@ -85,12 +81,13 @@ export const Goal = Schema.Struct({
 export type Goal = typeof Goal.Type;
 
 /**
- * A comment homed on the thing; a status change's message carries from_status
+ * A comment homed on a thing; a status change's message carries from_status
  * and to_status. They are strings, not Status: historical comments can name
  * statuses outside the current set.
  */
 export const Comment = Schema.Struct({
   id: Id,
+  title: optional(Schema.String),
   body: Schema.String,
   created_at: Timestamp,
   created_by: optional(Schema.String),
@@ -99,39 +96,32 @@ export const Comment = Schema.Struct({
 });
 export type Comment = typeof Comment.Type;
 
-/** An ancestor's title and body; `id` is the ancestor's. */
-export const InheritedBody = Schema.Struct({
+/** An ancestor's goal: its id, outcome and review state. */
+export const AncestorGoal = Schema.Struct({ id: Id, outcome: Schema.String, state: GoalState });
+export type AncestorGoal = typeof AncestorGoal.Type;
+
+/** A thing with a child_of edge to an ancestor. */
+export const ChildRef = Schema.Struct({ id: Id, title: Schema.String, status: Status });
+export type ChildRef = typeof ChildRef.Type;
+
+/**
+ * A child_of ancestor of a thing show returned, sent once per call however
+ * many items name it.
+ */
+export const Ancestor = Schema.Struct({
   id: Id,
   title: Schema.String,
-  body: Schema.String,
-});
-export type InheritedBody = typeof InheritedBody.Type;
-
-/**
- * A comment homed on an ancestor: `comment_id` is the comment's, `thing_id` the
- * ancestor's. Comment ids count separately from thing ids, so it has no `id`.
- */
-export const InheritedComment = Schema.Struct({
-  kind: Schema.Literal("comment"),
-  comment_id: Id,
-  thing_id: Id,
-  title: Schema.String,
-  body: Schema.String,
-  created_at: Timestamp,
-  created_by: optional(Schema.String),
-});
-export type InheritedComment = typeof InheritedComment.Type;
-
-/**
- * What a thing inherits along child_of: each ancestor's title and body, then
- * the comments homed on them. `id` is only ever a thing's.
- */
-export const InheritedContext = Schema.Union([InheritedBody, InheritedComment]);
-export type InheritedContext = typeof InheritedContext.Type;
-
-/** A thing sharing a child_of parent. */
-export const Sibling = Schema.Struct({ id: Id, title: Schema.String, status: Status });
-export type Sibling = typeof Sibling.Type;
+  type: ThingType,
+  status: Status,
+  body: optional(Schema.String),
+  goals: optional(Schema.Array(AncestorGoal)),
+  updated_at: Timestamp,
+  /** Its own comments. */
+  comments: optional(Schema.Array(Comment)),
+  /** Every thing with a child_of edge to it, oldest first. */
+  children: optional(Schema.Array(ChildRef)),
+}).annotate({ identifier: "Ancestor" });
+export type Ancestor = typeof Ancestor.Type;
 
 /**
  * A thing named in a mutation's effects: enough to act on without another
@@ -183,14 +173,16 @@ export const thingFields = {
   updated_by: optional(Schema.String),
   edges: optional(Edges),
   goals: optional(Schema.Array(Goal)),
+  /** The thing's child_of parents, oldest first. */
+  parent_ids: optional(Schema.Array(Id)),
 };
 
 /** What a thing's detail read (show, the dashboard's api/things/{id}) composes onto it. */
 export const detailFields = {
   /** The thing's own comments. */
   comments: optional(Schema.Array(Comment)),
-  inherited_context: optional(Schema.Array(InheritedContext)),
-  siblings: optional(Schema.Array(Sibling)),
+  /** Every child_of ancestor's id, nearest first. */
+  ancestor_ids: optional(Schema.Array(Id)),
 };
 
 /** Fields with every key optional, for a projected result. */
@@ -200,17 +192,68 @@ const projected = <F extends Schema.Struct.Fields>(fields: F) =>
 const projectedStruct = <F extends Schema.Struct.Fields>(fields: F, description: string) =>
   Schema.Struct(projected(fields)).annotate({ description });
 
-/** A thing new, update or delete returned, with the effects of the write. */
-export const ThingResultOutput = projectedStruct(
-  { ...thingFields, effects: Schema.Array(EffectEntry) },
-  "A thing, projected to the selected fields; the working view when fields is omitted.",
-);
+/** The working view: the fields every write that returns a thing returns. */
+const workingFields = Struct.pick(thingFields, workingFieldNames);
+
+const effectsField = {
+  effects: Schema.Array(EffectEntry).annotate({
+    description:
+      "What the write changed besides the thing: work a cancel cascaded to, notes it moved, parents it removed. Absent when nothing else changed.",
+  }),
+};
+
+/** What create, update and reopen return. */
+export const ThingResultOutput = projectedStruct(workingFields, "The thing in its working view.");
 export type ThingResultOutput = typeof ThingResultOutput.Type;
 
-/** A thing show returned: the row with its comments, inherited context and siblings. */
+/** What close, move and delete return: the thing, and what else the write changed. */
+export const ThingEffectsOutput = projectedStruct(
+  { ...workingFields, ...effectsField },
+  "The thing in its working view, with the write's effects.",
+);
+export type ThingEffectsOutput = typeof ThingEffectsOutput.Type;
+
+/** What the goal tools return: the plan with its goals. */
+export const GoalsResultOutput = projectedStruct(
+  { ...workingFields, goals: thingFields.goals },
+  "The plan in its working view, with its goals.",
+);
+export type GoalsResultOutput = typeof GoalsResultOutput.Type;
+
+/**
+ * A goal approve_goals left alone when no goals were named: already approved
+ * or achieved, or rejected and not edited since.
+ */
+export const SkippedGoal = Schema.Struct({
+  id: Id,
+  reason: Schema.Literals(["approved", "achieved", "rejected"]),
+});
+export type SkippedGoal = typeof SkippedGoal.Type;
+
+const skippedField = {
+  skipped: Schema.Array(SkippedGoal).annotate({
+    description:
+      "Goals approve_goals left alone because none were named, each with why: approved or achieved already, or rejected and not edited since. Absent when it skipped none.",
+  }),
+};
+
+/** What approve_goals returns: the plan with its goals, and the goals it skipped. */
+export const ApproveGoalsOutput = projectedStruct(
+  { ...workingFields, goals: thingFields.goals, ...skippedField },
+  "The plan in its working view, with its goals and the goals the call skipped.",
+);
+export type ApproveGoalsOutput = typeof ApproveGoalsOutput.Type;
+
+/** A thing an apply op returned: any of the shapes the write tools above return. */
+const ApplyThingOutput = projectedStruct(
+  { ...workingFields, goals: thingFields.goals, ...skippedField, ...effectsField },
+  "The thing in its working view, with the plan's goals for a goal op, the goals approve_goals skipped, and the write's effects for close, move and delete.",
+);
+
+/** A thing show returned: the row with its comments and its ancestors' ids. */
 export const ShowThingOutput = projectedStruct(
   { ...thingFields, ...detailFields },
-  "A thing with its edges, own comments, inherited context and siblings, projected to the selected fields.",
+  "A thing with its edges, own comments and ancestor ids, projected to the selected fields.",
 );
 export type ShowThingOutput = typeof ShowThingOutput.Type;
 
@@ -242,7 +285,7 @@ export const TreeNodeOutput: Schema.Codec<TreeNodeOutput> = Schema.Struct({
     "A thing with its child_of subtree under children, each node projected to the selected fields.",
 });
 
-/** An edge as link and unlink return it whole. */
+/** Every field of an edge row. link and unlink return the ones `edgeView` names. */
 export const edgeFields = {
   source_id: Id,
   target_id: Id,
@@ -255,12 +298,15 @@ export const edgeFields = {
 
 /** An edge link or unlink returned. */
 export const EdgeOutput = projectedStruct(
-  edgeFields,
-  "An edge, projected to the selected fields; a trimmed default when fields is omitted.",
+  Struct.pick(edgeFields, edgeResultNames),
+  "The edge, with its last write.",
 );
 export type EdgeOutput = typeof EdgeOutput.Type;
 
-/** A comment as comment returns it whole. from_status and to_status are strings, as on Comment. */
+/**
+ * Every field of a comment row; from_status and to_status are strings, as on
+ * Comment. add_comment and delete_comment return the ones `commentView` names.
+ */
 export const commentFields = {
   id: Id,
   thing_id: Id,
@@ -274,10 +320,10 @@ export const commentFields = {
   to_status: optional(Schema.String),
 };
 
-/** A comment comment returned. */
+/** A comment add_comment or delete_comment returned. */
 export const CommentOutput = projectedStruct(
-  commentFields,
-  "A comment, projected to the selected fields; a trimmed default when fields is omitted.",
+  Struct.pick(commentFields, commentResultNames),
+  "The comment: its id, home, body and who wrote it when.",
 );
 export type CommentOutput = typeof CommentOutput.Type;
 
@@ -297,31 +343,52 @@ export type ReleaseOutput = typeof ReleaseOutput.Type;
 const items = <S extends Schema.Top>(item: S, description: string) =>
   Schema.Struct({ items: Schema.Array(item).annotate({ description }) });
 
-export const NewOutput = ThingResultOutput;
-export type NewOutput = ThingResultOutput;
-export const UpdateOutput = ThingResultOutput;
-export type UpdateOutput = ThingResultOutput;
-export const DeleteOutput = ThingResultOutput;
-export type DeleteOutput = ThingResultOutput;
-export const LinkOutput = EdgeOutput;
-export type LinkOutput = EdgeOutput;
-export const UnlinkOutput = EdgeOutput;
-export type UnlinkOutput = EdgeOutput;
+/**
+ * The result of a call over several ids: the ids that worked, and a refusal
+ * for each that didn't. The call is refused only when every id failed.
+ */
+const eachIdResult = <S extends Schema.Top>(item: S, description: string) =>
+  Schema.Struct({
+    items: Schema.Array(item).annotate({ description }),
+    errors: optional(
+      Schema.Array(IdRefusal).annotate({
+        description:
+          "Present when some ids failed: a refusal for each, with its id. The call is refused only when every id failed.",
+      }),
+    ),
+  });
 
-export const ShowOutput = items(ShowThingOutput, "One thing per id, in the order given.");
+export const ShowOutput = Schema.Struct({
+  ...eachIdResult(ShowThingOutput, "One thing per id that worked, in the order given.").fields,
+  ancestors: optional(
+    Schema.Array(Ancestor).annotate({
+      description:
+        "Each ancestor an item's ancestor_ids names, once, in the order first named. Present when the items include ancestor_ids.",
+    }),
+  ),
+});
 export type ShowOutput = typeof ShowOutput.Type;
 export const ListOutput = items(ListThingOutput, "The matching things.");
 export type ListOutput = typeof ListOutput.Type;
-export const TreeOutput = items(TreeNodeOutput, "One tree per id, in the order given.");
+export const TreeOutput = eachIdResult(
+  TreeNodeOutput,
+  "One tree per id that worked, in the order given.",
+);
 export type TreeOutput = typeof TreeOutput.Type;
 export const ReadyOutput = items(ReadyThingOutput, "The things ready to pick up.");
 export type ReadyOutput = typeof ReadyOutput.Type;
 export const ApplyOutput = items(
-  Schema.Union([ThingResultOutput, EdgeOutput]),
-  "One result per op, in the order given: a thing for new, update and delete, an edge for link and unlink.",
+  Schema.Union([ApplyThingOutput, EdgeOutput, CommentOutput]),
+  "One result per op, in the order given, as the tool it names returns it: an edge for link and unlink, a comment for add_comment and delete_comment, else the thing.",
 );
 export type ApplyOutput = typeof ApplyOutput.Type;
-export const ClaimsOutput = items(ClaimOutput, "One claim per id, in the order given.");
+export const ClaimsOutput = eachIdResult(
+  ClaimOutput,
+  "One claim per id that worked, in the order given.",
+);
 export type ClaimsOutput = typeof ClaimsOutput.Type;
-export const ReleasesOutput = items(ReleaseOutput, "One result per id, in the order given.");
+export const ReleasesOutput = eachIdResult(
+  ReleaseOutput,
+  "One result per id that worked, in the order given.",
+);
 export type ReleasesOutput = typeof ReleasesOutput.Type;
