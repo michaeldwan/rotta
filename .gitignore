@@ -1,4 +1,5 @@
 # Build output (the CLI binary and GoReleaser artifacts).
+/things
 /dist/
 /release-dist/
 
