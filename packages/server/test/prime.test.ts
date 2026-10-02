@@ -3,6 +3,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { ConfigFile } from "@things/core";
 import { Result } from "effect";
+import Mustache from "mustache";
 import { renderTopic, topics, type Harness } from "../src/index.ts";
 import { everyHarness, primeText } from "./primeText.ts";
 
@@ -15,6 +16,98 @@ const render = (topic: string, harness: Harness | undefined, config: ConfigFile 
 };
 
 const count = (text: string, part: string) => text.split(part).length - 1;
+
+describe("topic rendering", () => {
+  // Compare assembly against the source templates, not a snapshot of procedure
+  // prose. Existing value tests below check config resolution and substitutions.
+  const cases = [
+    {
+      name: "unset",
+      config: {},
+      implementing: { afterTask: "" },
+      executing: {
+        anyModel: false,
+        smallModel: "",
+        standardModel: "",
+        largeModel: "",
+        afterTask: false,
+        afterRun: "",
+      },
+    },
+    {
+      name: "configured",
+      config: {
+        models: { small: "small-model", standard: "standard-model", large: "large-model" },
+        hooks: {
+          after_task: "review task & fix <findings>",
+          after_run: "review run & fix <findings>",
+        },
+      },
+      implementing: {
+        afterTask:
+          "     <after_task_prompt>\n     review task & fix <findings>\n     </after_task_prompt>",
+      },
+      executing: {
+        anyModel: true,
+        smallModel: "`small-model`",
+        standardModel: "`standard-model`",
+        largeModel: "`large-model`",
+        afterTask: true,
+        afterRun: "<after_run_prompt>\nreview run & fix <findings>\n</after_run_prompt>",
+      },
+    },
+  ] satisfies Array<{
+    name: string;
+    config: ConfigFile;
+    implementing: object;
+    executing: object;
+  }>;
+
+  for (const fixture of cases) {
+    it(`renders only the base, substitutions, partials, requesting harness's fragment, and footer (${fixture.name})`, () => {
+      const partials = Object.fromEntries(
+        Object.entries(primeText)
+          .filter(([path]) => path.startsWith("partials/"))
+          .map(([path, content]) => [path.slice("partials/".length, -3), content]),
+      );
+      for (const topic of topics) {
+        for (const harness of everyHarness) {
+          const name = `${topic}/${harness ?? "neutral"}/${fixture.name}`;
+          const view =
+            topic === "planning"
+              ? {
+                  questionTool:
+                    harness === "claude-code"
+                      ? "the `AskUserQuestion` tool"
+                      : "your harness's structured-question tool",
+                  questionToolNote:
+                    harness === "pi"
+                      ? " On pi that tool comes from an extension, so what this session has\n" +
+                        "depends on which ones it loaded — look before you assume you have none."
+                      : "",
+                }
+              : topic === "implementing"
+                ? fixture.implementing
+                : topic === "executing"
+                  ? {
+                      ...fixture.executing,
+                      implementingCommand: "the `implementing` topic from the `prime` tool",
+                    }
+                  : {};
+          const base = primeText[`${topic}.md`]!;
+          const fragment = harness === undefined ? "" : (primeText[`${topic}.${harness}.md`] ?? "");
+          const expected =
+            Mustache.render(base + fragment, view, partials, {
+              escape: (value: unknown) => String(value),
+            }) + (topic === "operating" ? "" : primeText["partials/footer.md"]!);
+          const actual = render(topic, harness, fixture.config);
+          assert.strictEqual(actual, expected, name);
+          assert.notInclude(actual, "{{", name);
+        }
+      }
+    });
+  }
+});
 
 describe("the executing topic", () => {
   it("adds only the requesting harness's fragment", () => {

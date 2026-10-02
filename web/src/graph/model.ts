@@ -82,7 +82,7 @@ export type NodeTone =
 export type MetaTone = "snag" | "claim";
 
 // NodeMeta is the optional second line under a node's title. hatched marks a line
-// whose value has no backing yet: `db.Thing` exposes `claimed` as a bare bool, so
+// whose value has no backing yet: `Thing` exposes `claimed` as a bare bool, so
 // the design's `claude · 4m` cannot be rendered and the line shows as not-wired
 // rather than inventing a holder and an elapsed time.
 export interface NodeMeta {
@@ -213,8 +213,8 @@ function collectSubtree(node: TreeNode, into: Set<number>): void {
 //
 // Classify by reason type first. Only `open_blocker` gets a membership test, and
 // getting that wrong is not a corner case: it would mark most nodes as
-// outside-blocked. What each reason's ThingID points at
-// (internal/db/frontier.go, internal/db/views/frontier_reasons.sql):
+// outside-blocked. What each reason's thing_id points at
+// (packages/core/src/schema/views.ts):
 //
 //   ancestor_blocker    — the blocker to go land, taken unconditionally with no
 //                         membership test. Usually outside the plan: it gates a
@@ -223,11 +223,11 @@ function collectSubtree(node: TreeNode, into: Set<number>): void {
 //                         that subtree entirely. It is not outside the plan by
 //                         construction, though: `blocks` and `child_of` are
 //                         validated as separate edge types (wouldCycle in
-//                         internal/db/edge.go checks only same-type
+//                         packages/core/src/model/edges.ts checks only same-type
 //                         reachability), so nothing stops a thing from being
 //                         both a live child of this plan and a direct `blocks`
 //                         predecessor of the plan itself. That thing is inside
-//                         the plan, and `ancestor_blockers` (internal/db/views/)
+//                         the plan, and `ancestor_blockers` (packages/core/src/schema/views.ts)
 //                         would still hand every one of its siblings an
 //                         `ancestor_blocker` reason pointing at it. That
 //                         reachable case is untested here; whether it should
@@ -401,7 +401,7 @@ function appearanceOf(thing: Thing, state: ComposedState, outsideBlocked: boolea
 //
 //   - A closed thing is behind you. A claim held somewhere under a canceled plan is
 //     real (cancel preserves a descendant that another live parent also holds — see
-//     PreservedBoundaryDescendants in internal/db/child_closure.go), but "claim holder"
+//     analyzeChildClosure in packages/core/src/model/closure.ts), but "claim holder"
 //     under a struck-through `✕` would read as an agent working on the canceled thing.
 //   - A note is not work. A `child_of` chain can run task → note → plan, so a note's
 //     subtree can hold a claimed descendant; the claim is that descendant's, not the
@@ -411,7 +411,7 @@ function nodeMeta(thing: Thing, state: ComposedState, outsideBlocked: boolean): 
   if (thing.type === "note") return null;
   if (outsideBlocked) return { text: "blocker outside the plan", tone: "snag", hatched: false };
   if (state.claimed) {
-    // The holder and the elapsed time have no backing: `db.Thing` exposes `claimed`
+    // The holder and the elapsed time have no backing: `Thing` exposes `claimed`
     // as a bare bool. The line renders hatched rather than inventing `claude · 4m`.
     return { text: "claim holder", tone: "claim", hatched: true };
   }
@@ -443,7 +443,7 @@ interface NodeOptions {
 // reads `ready` or `claimed` — there is something to get on with in there, so the node
 // is not what anyone is stuck on, and a red line under a green ring would say two
 // things at once. That case is reachable: `blocked_flag` on a plan comes from its own
-// `blocks` predecessor (internal/db/views/things_frontier.sql) and is independent of
+// `blocks` predecessor (packages/core/src/schema/views.ts) and is independent of
 // whether its children are individually ready, so a plan can carry an outside blocker
 // in its own reasons while composing to `ready`. Red stays for the node that really is
 // the obstruction.

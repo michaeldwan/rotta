@@ -196,7 +196,6 @@ describe("Detail", () => {
   });
 
   it("says so when a goal's outcome or verification is empty", async () => {
-    // Goals imported from the Go store can carry either as "".
     const goal = subject.goals![0]!;
     const result = renderDetail({
       subject: { ...subject, goals: [{ ...goal, outcome: "", verification: " " }] },
@@ -754,7 +753,7 @@ describe("goalStateToken", () => {
 });
 
 // The stamp line is where a verdict the derived state hides has to stay visible:
-// `unmet` reads approved and `rejected` reads declared (internal/db/views/goals_current.sql).
+// `unmet` reads approved and `rejected` reads declared (packages/core/src/schema/views.ts).
 describe("stampMeta", () => {
   const stamped = {
     state: "approved",
@@ -925,8 +924,7 @@ describe("transitionOrnament", () => {
 
 describe("transitionColor", () => {
   it("is the status's token, falling back to a neutral colour for a status with none", () => {
-    // `active` is a status Go had before open, done and canceled; tokens.css has no
-    // --status-active, and the fallback is what colours its badge.
+    // tokens.css has no --status-active; the fallback colours its badge.
     expect(transitionColor("active")).toBe("var(--status-active, var(--fg-faint))");
   });
 });

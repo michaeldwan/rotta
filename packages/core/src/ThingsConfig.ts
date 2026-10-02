@@ -16,9 +16,8 @@ export const Hooks = Schema.Struct({
 export type Hooks = typeof Hooks.Type;
 
 /**
- * The per-install `config.json`. Decoding ignores keys it doesn't name, which
- * is how the Go server's `projects` map is skipped: a project exists when its
- * database does.
+ * The per-install `config.json`. Decoding ignores unknown keys. Projects are
+ * discovered from their databases, not this file.
  */
 export const ConfigFile = Schema.Struct({
   owner: Schema.optionalKey(Schema.String),

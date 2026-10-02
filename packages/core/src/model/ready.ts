@@ -6,8 +6,7 @@ import { formatMs } from "./records.ts";
 import { attachDetails, idSet, thingColumns, toRecord, type ThingRow } from "./things.ts";
 
 // The ready work: every thing whose frontier reads ready and that nothing still
-// holds, the whole project's or what finishing some targets takes. Ported from
-// Go's internal/db/ready.go.
+// holds, the whole project's or what finishing some targets takes.
 
 /** A ready thing, with how many open things finishing it would unblock and, when claimed, since when. */
 export interface ReadyCandidate {

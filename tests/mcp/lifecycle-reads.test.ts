@@ -201,7 +201,7 @@ describe("MCP show and list", () => {
   });
 
   test("stale:true excludes fresh things; stale:false filters nothing", async () => {
-    // Aged rows can't be authored through MCP; list_stale.txtar covers the 14-day threshold.
+    // Aged rows can't be authored through MCP; packages/core/test/stale.test.ts covers the cutoff.
     sameIDs(await listed({ stale: true }), []);
     sameIDs(await listed({ stale: false }), [
       note.id,

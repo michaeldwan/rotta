@@ -86,9 +86,8 @@ export type Goal = typeof Goal.Type;
 
 /**
  * A comment homed on the thing; a status change's message carries from_status
- * and to_status. They are strings, not Status: a comment imported from the Go
- * store can name a status Go had before open, done and canceled (active,
- * planned, observed, submitted).
+ * and to_status. They are strings, not Status: historical comments can name
+ * statuses outside the current set.
  */
 export const Comment = Schema.Struct({
   id: Id,

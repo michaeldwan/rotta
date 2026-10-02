@@ -756,7 +756,7 @@ test("real pi RPC handles /subagents without a custom UI or model call", async (
 });
 
 async function until(predicate: () => boolean) {
-  // Real pi startup competes with Go/frontend checks in mise run check.
+  // Real pi startup competes with the other suites in mise run check.
   const deadline = Date.now() + 20_000;
   while (!predicate()) {
     assert(Date.now() < deadline, "Fixture didn't reach the expected state");

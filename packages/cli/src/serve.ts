@@ -51,8 +51,7 @@ const backUp = (monitor: ReturnType<typeof makeBackupMonitor>) =>
  *
  * When it starts, and every `backupCheckInterval` after, it backs up each
  * project whose newest periodic backup is more than two hours old, then
- * applies retention. A failure at start stops it, as a failed periodic backup
- * fails the Go CLI command that opens the database; a failure while it runs is
+ * applies retention. A failure at start stops it; a failure while it runs is
  * logged and tried again at the next check, so the server keeps serving, and
  * `/_/status` reports it (backupStatus.ts), where the dashboard shows it.
  */

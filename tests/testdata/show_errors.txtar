@@ -1,9 +1,0 @@
-# Show nonexistent thing: per-line error envelope on stdout, non-zero exit.
-# show streams JSON Lines with per-line errors (each id is an output row), so an
-# unresolved id is a {"error":...,"code":...,"input":"<id>"} line, not a
-# stderr abort.
-! things show nonexistent
-stdout '"code":"not_found"'
-stdout '"kind":"thing"'
-stdout '"input":"nonexistent"'
-! stderr '"code":"not_found"'

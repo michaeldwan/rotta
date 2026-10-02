@@ -1,7 +1,7 @@
 // What the prime text says, checked against the code it describes: the
 // instructions fit what Claude Code keeps, the header names every tool, the
 // reference names every frontier reason, and nothing teaches a retired status
-// or the Go CLI's input syntax.
+// or command-line input syntax.
 import { assert, describe, it } from "@effect/vitest";
 import { frontierReasonTypes, type ConfigFile } from "@things/core";
 import { Result } from "effect";
@@ -10,6 +10,7 @@ import {
   renderNoProject,
   renderTopic,
   ThingsToolkit,
+  harnesses,
   topics,
 } from "../src/index.ts";
 import { everyHarness, primeText } from "./primeText.ts";
@@ -40,6 +41,33 @@ describe("the reference topic", () => {
   it("names every frontier reason the derivation emits", () => {
     const reference = primeText["reference.md"]!;
     for (const reason of frontierReasonTypes) assert.include(reference, reason, reason);
+  });
+});
+
+describe("the prime topics", () => {
+  it("keeps advertised topics, base files, and the header's topic index consistent", () => {
+    const bases: string[] = [];
+    for (const path of Object.keys(primeText)) {
+      if (path.includes("/") || path === "header.md") continue;
+      const [topic, harness, ...extra] = path.slice(0, -3).split(".");
+      if (harness === undefined) {
+        bases.push(topic!);
+      } else {
+        assert.isEmpty(extra, path);
+        assert.include(topics, topic, path);
+        assert.include(harnesses, harness, path);
+      }
+    }
+    assert.sameMembers(bases, [...topics]);
+
+    const index = primeText["header.md"]!.match(/## Procedures\n([\s\S]*?)(?=\n## |$)/)?.[1];
+    assert.isString(index, "header.md has a procedure index");
+    const indexed = [...index!.matchAll(/`([^`]+)`/g)]
+      .map((match) => match[1]!)
+      .filter((name) => name !== "prime");
+    assert.sameMembers(indexed, [...topics]);
+    assert.strictEqual(new Set(indexed).size, indexed.length, "no duplicate index entries");
+    assert.strictEqual(new Set(topics).size, topics.length, "no duplicate advertised topics");
   });
 });
 

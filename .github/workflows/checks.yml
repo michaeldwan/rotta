@@ -1,8 +1,6 @@
 name: Checks
 
-# The validation sequence, defined once. Both ci.yml and release.yml call this
-# so a step added here can't reach one path and miss the other. Steps stay
-# separate rather than collapsing into `mise run ci` so a failure names itself
+# CI's validation sequence. Steps stay separate so a failure names itself
 # in the Actions UI. mise.toml's `ci` task runs the same sequence locally.
 on:
   workflow_call:

@@ -42,7 +42,7 @@ export const parseThingRef = (input: string | number): Option.Option<ThingRef> =
 };
 
 /**
- * The property an imported thing's old 16-character Go id is kept in, as a
+ * The property an imported thing's old 16-character id is kept in, as a
  * JSON string like every property value.
  */
 export const oldIdProperty = "thing_oid";

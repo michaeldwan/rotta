@@ -125,9 +125,8 @@ describe("thingDetail", () => {
 });
 
 describe("imported data", () => {
-  // The Go store holds goals with an empty outcome or verification, and status
-  // comments naming statuses Go had before open, done and canceled. The
-  // importer copies both as they are.
+  // Imported goals can have empty text, and status comments can name statuses
+  // outside the current set. Reads preserve both.
   const insertImportedGoal = (thing: number, id: number, outcome: string, verification: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient;
@@ -160,7 +159,7 @@ describe("imported data", () => {
       const found = yield* search("imported");
       const encoded = (yield* Schema.encodeEffect(SearchResponse)(found)) as Json;
       assert.deepStrictEqual(pick(encoded.items[0].goals), expected);
-      // show carries them too, as Go's show does.
+      // show preserves empty goal text too.
       assert.deepStrictEqual(pick((yield* show(plan.id, "goals")).goals), expected);
     }));
 

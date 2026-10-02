@@ -1,24 +1,9 @@
-# Build output (the CLI binary and GoReleaser artifacts).
-/things
+# Bundled TS CLI and generated frontend build output (vite).
 /dist/
-/release-dist/
 
-# Generated frontend build output (vite). web/ is a Go package (package
-# webassets) that embeds its own web/dist via //go:embed all:dist; web-build runs
-# the Vite build into web/dist before `go build` embeds it. The build artifacts
-# are never committed, but keep web/dist/.gitkeep so the embed resolves on a fresh
-# worktree before any build.
+# Keep the frontend build directory's committed anchor.
 web/dist/*
 !web/dist/.gitkeep
-
-# Go
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-*.test
-*.out
 
 # Editor
 .idea/
@@ -40,7 +25,6 @@ session-*.md
 # desloppify local state (not committed)
 .desloppify/
 
-# things-dev isolated store plus its lockfile and seed staging dirs; never
-# committed, wiped with the worktree.
-# Root-anchored so it only matches the top-level dev store, not internal/storage/.
+# Isolated dev stores, lockfiles and seed staging directories.
+# Root-anchored so it only matches this worktree's stores.
 /storage/

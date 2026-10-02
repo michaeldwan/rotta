@@ -373,7 +373,7 @@ function fanOutCase() {
   });
   const b = thing({ id: tid("fo-b"), title: "Replace the stale traps", frontier: "ready" });
   const c = thing({ id: tid("fo-c"), title: "Make the instruction match the tool" });
-  const d = thing({ id: tid("fo-d"), title: "Move classification into Go", frontier: "ready" });
+  const d = thing({ id: tid("fo-d"), title: "Move classification into core", frontier: "ready" });
   for (const t of [b, c, d]) blocks(a, t);
   return {
     label: "fan-out 1 → 3",
@@ -399,7 +399,7 @@ function fanInCase() {
   });
   const c = thing({
     id: tid("fi-c"),
-    title: "Move classification into Go",
+    title: "Move classification into core",
     status: "done",
     frontier: "done",
   });

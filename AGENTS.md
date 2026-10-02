@@ -1,100 +1,187 @@
-# things — agent instructions
+# things -- agent instructions
 
 ## What this is
 
-How to work in the `things` codebase — the build, the dev conventions, and how the
-system is designed now. How to *use* `things` (the model, the commands, the cycle)
-is not here: the `things` MCP server's instructions and its `prime` tool load it live into every session, including this one.
-For the product itself, see `README.md` for the problem and the thesis,
-`docs/WORKFLOW.md` for the model and the cycle, and `docs/ARCHITECTURE.md` for the
-full design.
+How to work in this codebase. How to use `things` comes from the MCP server's
+instructions and its `prime` tool. See `README.md` for the product thesis,
+`docs/WORKFLOW.md` for the model and cycle, and `docs/ARCHITECTURE.md` for the
+implementation.
 
-## Tooling
+## Tooling and checks
 
-- **mise** manages tool versions and task runner. See `mise.toml`.
-- Run `mise run <task>` for common operations (build, test, lint, fmt, check).
-- Scripts for more complex operations go in `scripts/`.
+mise manages Node 24, pnpm and the task runner (`mise.toml`). Dependencies
+install through mise's `deps.js` provider with the frozen pnpm lockfile.
 
-## Running
+- `mise run build` bundles the Node CLI, dashboard and prime text into `dist/cli`.
+- `mise run lint` typechecks the workspace and runs oxlint.
+- `mise run test` runs package, workerd, web and black-box MCP tests.
+- `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
+- `mise run harness:pi-subagents:check` typechecks and tests the RPC worker package.
+- `mise run ci` runs lint, test, fmt-check and the RPC worker check, as CI does.
+- `mise run check` runs lint, test and the RPC worker check.
 
-Two surfaces, two purposes:
+Put multi-step scripts in `scripts/`. Pin `effect` and every `@effect/*` package
+to the same exact version. Package tests use `@effect/vitest` on vitest 5;
+`tests/workerd` uses vitest 4 for `@cloudflare/vitest-pool-workers` compatibility.
 
-- **The `things` MCP tools** — this project's actual backlog, in the live store (`$THINGS_DIR`, default `~/.config/things`) as the project database `projects/things.db`, served by `things serve` from the installed TS CLI (`~/bin/things`, installed by `mise run binstall`; see `packages/cli/` below), which the `dev.things.serve` LaunchAgent keeps running on port 7720. The repo carries no MCP config. The Claude Code plugin (`things@things`, installed for the user) and the pi extension, both installed by `mise run dogfood`, each add a `things` server at `THINGS_MCP_URL`, default `http://127.0.0.1:7720/mcp`, and send `THINGS_PROJECT` as the `X-Things-Project` header. `mise.toml`'s `[env]` sets `THINGS_PROJECT=things`, so a harness started from a shell with mise active works the `things` project. The tools are `mcp__plugin_things_things__*` in Claude Code and `mcp__things__*` in pi. The server's instructions carry the operating reference and the project; the `prime` tool loads a procedure topic; `/things:plan`, `/things:execute` and `/things:triage` in Claude Code, and `/things-plan`, `/things-execute` and `/things-triage` in pi, start a procedure, as do, in Claude Code, the server's prompts `/mcp__plugin_things_things__planning`, `/mcp__plugin_things_things__execute` and `/mcp__plugin_things_things__triage`. Claude Code agents in this repo reach things over MCP only: the checked-in `.claude/settings.json` denies Bash calls to the installed `things` CLI. The deny rule matches the command name, not `~/bin/things` by path; don't reach around it. If the things server offers only `prime`, the session started without `THINGS_PROJECT`; if the `things` tools are missing altogether, the server isn't running. Say so rather than falling back to the CLI.
-- **`things-dev`** (`bin/things-dev`) — the Go CLI from worktree source (`go run`) against an isolated `storage/things-dev/` store, seeded on first use from the Go store's `things.db` (delete the directory to reseed). It unsets `THINGS_PROJECT`, which `mise.toml` sets for the TS harnesses and which the Go CLI would read as the scope pin `project:things`; pass `--project` to pin a scope. Use it for branch testing of the Go code: manual experiments, scratch records, repro steps, exercising a migration, and `bin/things-dev serve` for the Go MCP server.
-- **`mise run serve-dev`** — the TS server (`packages/cli`) from worktree source against the TS dev store `storage/dev/`, on port 7719, in the foreground. Use it for branch testing of the TS code. It seeds the store first unless an earlier seed finished (`mise run data:seed`, `packages/cli/scripts/seed-dev.ts`: a `things import <project> --scope …` from the newest Go backup in `~/.config/things/backups/` for each project in the Go store's `config.json` `projects`; since the cutover no new Go backups are taken, so the seed is the data as it stood then); `mise run data:reset` wipes and reseeds it, refusing while a server serves it. `mise run import:compare` checks the dev store's projects against Go's derived state for the backup they were seeded from. The TS CLI run from a checkout has no default store and refuses without `--dir`, so it can't reach `~/.config/things`.
+## Stores and safety
 
-The live server is the TS CLI on port 7720; the Go server (port 7717) no longer runs, and its store, `things.db` in the same directory, is left as it was at the cutover, for rollback. `mise run binstall` installs the TS CLI and moves a Go `~/bin/things` to `~/bin/things-go`; nothing installs the Go binary any more. The Go code still guards its store the same way: Go from-source builds (`bin/things-dev`, a bare `go run`, or a local `go build` output) refuse to resolve a store unless `THINGS_ISOLATED_DIR` is set — they ignore `THINGS_DIR`/`THINGS_DB`/`--db`/the default entirely, so they can't silently touch the Go store. `things-dev` sets `THINGS_ISOLATED_DIR` for you; there's no manual convention to remember. Only a Go release binary (built with `-tags release`, such as `~/bin/things-go`) resolves the Go store via `THINGS_DIR`/`THINGS_DB`/`--db`/default.
+**Spec from live, behavior verified against a dev or scratch store.** This
+project's backlog is the live `things` project. Read task specs with MCP `show`.
+Never create test records there: deletion is irreversible, not cleanup with undo.
 
-Test records that do land in the live store are not free to undo: `delete` soft-deletes the row via `deleted_at`, and there is no undelete. Cleaning up a mistaken write is destructive and irreversible. Don't create the mess: use a dev store (`mise run serve-dev`, or `things-dev` for Go).
+The installed `~/bin/things` serves the live store on port 7720 under the
+`dev.things.serve` LaunchAgent. The store defaults to `$THINGS_DIR`, else
+`~/.config/things`. One project is one database in `projects/`; backups are in
+`backups/<project>/`. A slash in a project name becomes `+` in both file paths.
 
-**`things serve`** (TS, `packages/cli/src/serve.ts`) serves the store's projects on 127.0.0.1, port 7720 (`THINGS_WEB_PORT` overrides), in the foreground until SIGINT or SIGTERM: MCP at `/mcp` for the project the `X-Things-Project` header names (a request with none gets only `prime`), the dashboard at `/<project>/` (a thing at `/<project>/-/<id>`, the project's API under `/<project>/-/api/`), the project list at `/`, and the server's own routes under `/_/`. A project is a database, `projects/<project>.db` (a `/` in its name written as `+`), created by the project's first MCP write, never by connecting or reading. `config.json`'s `owner` is only the actor recorded for dashboard writes, and its `projects` key is the Go server's, which the TS server ignores. One server per store directory: while `server.lock` names a running server, a second `serve` exits non-zero, and a port held by anything else fails too, naming the port. It also takes each project's periodic backup into `backups/<project>/`.
+A CLI run from a checkout requires `--dir` and ignores the installed CLI's
+default, even if `THINGS_DIR` is set. This isn't permission to pass a live path:
+opening an existing database can migrate it or replace its derived views.
+Never open live project databases with branch code. Backups, not live database
+files or WAL sidecars, are the source for dev copies.
 
-The Go **`things serve`** runs the same server as `things web` in the foreground without opening a browser, so a process supervisor can keep it running. It keeps `web`'s port (7717, `THINGS_WEB_PORT`; `bin/things-dev` sets 7718), lockfile and handoff: a second `serve` or `web` on the same database doesn't start another server and exits non-zero. Unlike `web`, it never falls back to an ephemeral port: with the port held by anything else it exits non-zero naming the port and `THINGS_WEB_PORT`, since its MCP clients have the port in their config. SIGINT or SIGTERM stops it cleanly. Besides the dashboard it serves `/{owner}/{project}/mcp`, resolved from `owner` and `projects` in `config.json` (docs/ARCHITECTURE.md, Config and MCP server). Exercise a Go branch with `bin/things-dev serve`, never against a live store: its MCP URL is `http://127.0.0.1:7718/<owner>/<project>/mcp`, with the project mapped in `storage/things-dev/config.json`.
+**No branch installs over the live installation.** `mise run binstall` refuses
+outside `main`; it replaces the shared launcher and bundle and restarts the
+LaunchAgent if loaded. `mise run dogfood` also updates the installed harness
+integrations. Don't use either to test a branch. Don't restart or replace the
+live server to inspect branch behavior. A bounded task can forbid these actions
+on `main` too -- follow its boundaries.
 
-A test session reaches the dev server through the worktree's copy of the plugin or the extension, with `THINGS_MCP_URL=http://127.0.0.1:7719/mcp` and `THINGS_PROJECT` from `mise.toml`, so it works the dev store's `things` project: `claude --plugin-dir harness/claude-code`, or `pi -e ./harness/pi`. Without `THINGS_MCP_URL` both default to the live server. Give it no shell tools unless the test needs them, since the installed `things` CLI writes the live store. What else the session loads:
+For scratch installation verification, `scripts/install-cli` takes explicit
+install and bin directories. Keep both isolated, and give its launcher `--dir`
+on a scratch store for every store command. The installer refuses an unrelated
+launcher, a symlink or a non-install directory; it doesn't preserve another
+binary under a second name.
 
-- **Claude Code** (2.1.287): `--plugin-dir` replaces the installed `things@things` plugin for that session, so its only things server is the worktree copy's. Don't add `--strict-mcp-config`: it drops the plugin's server too. Your other MCP servers still load, and a local-scope one added in the main checkout (`claude mcp add -s local`) loads in its worktrees as well: check `claude mcp list` for any server on port 7720.
-- **pi** (1.0): pi loads a local package once per absolute path, so a worktree's `-e ./harness/pi` loads beside the extension installed from the main checkout. The `-e` copy loads first and claims the session; the installed copy then registers nothing, since pi refuses a second extension's registration of `things` (`harness/pi/index.ts`). Your other extensions still load. Add `-e ./harness/pi-subagents` when the test runs workers.
+## Development loops
 
-**Editing `web/src`? Use `mise run web-dev`, not a rebuild.** It runs both halves of a dashboard session as one foreground command: a vite dev server for `web/src` (port 5173) in front of this worktree's TS server (`things serve` from source, port 7719) on the dev store, `storage/dev`, so an edit reaches the open browser with no `mise run web-build` and no restart. `mise run web-build` plus `mise run serve-dev` is only for checking the built SPA the server serves at `/` and `/<project>/`.
+`mise run serve-dev` serves worktree source on `storage/dev`, port 7719, in the
+foreground. It seeds first with `mise run data:seed`: copy each project's newest
+TS backup snapshot from `$THINGS_DIR` or `~/.config/things` into the isolated dev
+store. It lists and copies backups without opening source databases, and copies
+neither config nor lockfiles. `seeded-from` records the source snapshots. A
+completed seed is left alone.
 
-**Judging a layout or a density change? `mise run web-dev` is not enough — use `mise run web-live`.** Same HMR loop on the same `web/src`, but the proxy points at the server already running on the *live* store, so the rows are the ones a year of real use produced rather than the ones the seeder made: the plans that are actually deep, the titles that are actually too long, the counts that are actually large. A layout that looks right on the dev store and wrong on yours has been verified against nothing. It runs on port 5174, so it and `web-dev` (5173) can be up at once and the address bar says which store you are reading.
+`mise run data:reset` replaces a marked seed with fresh snapshots, refusing while
+a server may serve it. An unmarked nonempty destination must be moved aside,
+not deleted or merged. Both tasks accept an explicit destination and
+backup-source store for scratch verification:
 
-Two things it deliberately does not do. It never builds the server from this worktree — the server is always the installed one, because the server migrates a project's database when it opens it and branch code on the live store silently upgrades your real data to unreviewed migrations (the hazard `mise run binstall` refuses off main for). So `web-live` shows this branch's frontend over the installed server's API, and warns when the branch changes `packages/`. And it never starts, stops or replaces a live-store server: that server is the one your MCP URLs point at, kept up by its supervisor, and an earlier version that decided which server was its own by inspecting the process got it wrong once and killed the running dashboard. It reads the live store's `server.lock` and uses the server it names, or stops with a message. The frontend reads the TS server's API, so when no TS server is serving the live store it has nothing to read and says so.
+```sh
+mise run data:seed -- "$scratch/dev" "$scratch/source"
+mise run data:reset -- "$scratch/dev" "$scratch/source"
+```
 
-Writes from `web-live` are real. The status control posts to the live database through the same core the MCP tools write with, and there is no undo. Both loops mark themselves for that reason: a vite page shows a pill beside the `things` wordmark saying which UI you are on and which data is behind it — red `REAL DATA` on the live store, blue `dev data` on the dev one, with the database path in its tooltip. The pill renders only in a dev build, so a page without one is the built UI.
+Here `$scratch` is an isolated directory and its `source` store already has TS
+project backups. Never make the destination overlap the source or a live store.
 
-It reads the `store` block of the project's `api/meta`.
+**Editing `web/src`? Use `mise run web-dev`.** Vite HMR on port 5173 proxies to
+this worktree's server on the dev store, port 7719. Ctrl-C stops both. The script
+can stop a previous server identified by this worktree's dev lock; it doesn't
+reuse a stale API. Don't replace this loop with manual rebuild/restart attempts.
+`mise run web-build` and `serve-dev` are for checking the built SPA.
 
-Do not judge a frontend change from a server you restarted by hand. A server binds one per store, so a second launch doesn't replace the running one: it says so and exits non-zero (the Go `things web` opens a tab on it first). It used to exit 0, which cost two sessions a debugging round each — the restart no-opped, the old binary kept serving the previous build, and what got measured was code that had already been fixed (recorded on `bssyjqpdxe8jh3rb`). `pkill -f things-dev` cannot help either: `bin/things-dev` execs `go run`, so the process holding the port is the binary it compiled, whose command line is that binary's path and never contains `things-dev`. `mise run web-dev` stops it by the pid in the dev store's lockfile instead.
+**Judging layout or density? Use `mise run web-live` when authorized.** Vite on
+5174 shows this branch's frontend over the installed server already serving the
+live store. It reads `server.lock` and never starts, stops or replaces that server.
+It warns when the branch changes `packages/`, since the API isn't this branch's.
+Status writes from this UI are real and irreversible. Don't use them for tests.
+The dev build's pill says `REAL DATA` or `dev data`, with the store path in its
+tooltip, from the project's `api/meta`. A built UI has no pill.
 
-The two stores split by job when you work this repo's own backlog. An implementer reads its unit spec from the live store (the MCP `show` tool) — the backlog lives there, and that is the only place the spec is current. The dev stores are for building and exercising the code you change, nothing else. Verification follows the same split: a goal's verification runs against a dev store, never live — exercise the branch's behavior with `mise run serve-dev` (or `things-dev` for Go). Two verifiers once checked different stores and had to redo the verification to reconcile their verdicts; the rule is spec from live, behavior verified against the dev store.
+## MCP and harnesses
 
-## Code style
+The repo carries no MCP config. `mise.toml` sets `THINGS_PROJECT=things`; the
+Claude Code plugin and pi extension send it as `X-Things-Project` to
+`THINGS_MCP_URL`, default `http://127.0.0.1:7720/mcp`. No project is inferred
+from cwd or git. No header means only `prime`; a pi session without
+`THINGS_PROJECT` registers no things integration. If tools are missing, check
+project selection and server availability -- don't fall back to CLI agent
+commands. The Node CLI has none.
 
-- TypeScript (`packages/`, `tests/`, `web/`, `harness/pi`): formatted by oxfmt (`mise run fmt`), linted by oxlint and typechecked by `tsc` (`mise run lint`). The packages' tests use `@effect/vitest` (`it.effect`) on vitest 5; `tests/workerd` stays on vitest 4 because `@cloudflare/vitest-pool-workers` doesn't support 5. Pin `effect` and every `@effect/*` package to the same exact version.
-- Go standard formatting (`gofmt`).
-- `go vet` for linting.
-- Tests alongside code in `_test.go` files.
-- **Tests use `stretchr/testify`** — `require` for preconditions that must hold before the rest of the test makes sense (errors, nil checks, setup), `assert` for the actual claims being verified. Do not use bare `t.Fatal`/`t.Error` + `if err != nil` boilerplate; it's verbose and obscures intent. Existing tests that still use `t.Fatal` predate this rule — convert them opportunistically when you touch the file.
-- **Core behavior belongs in Go tests, not txtar.** A `_test.go` file in `internal/db` (or wherever the logic lives) is where a DB trigger, a staleness rule, a gate — any core behavior — gets proven, directly against the function or query that implements it. A `tests/testdata/*.txtar` script is for CLI-surface integration: does the binary wire the behavior through end to end. Reaching for a txtar script to cover a core-logic edge case (a trigger predicate, a migration backfill path, a staleness transition) means it's only provable by threading a verbose CLI script down through several layers to something a two-line Go test would pin directly — and a script built to assert CLI plumbing usually doesn't even assert the specific mechanism, so a regression in the core logic can still slip through if the surface-level output happens to look right for the wrong reason. Add the txtar case too if the CLI wiring itself is new, but the core assertion goes in the Go test.
+Claude Code tools are `mcp__plugin_things_things__*`; pi tools are
+`mcp__things__*`. `/things:plan`, `/things:execute` and `/things:triage` in
+Claude Code, and `/things-plan`, `/things-execute` and `/things-triage` in pi,
+load procedures through MCP `prime`. The server also exposes `planning`,
+`execute` and `triage` MCP prompts. `.claude/settings.json` denies Bash calls
+to the installed `things` CLI; don't reach around that restriction.
+
+A test session must explicitly use a dev MCP URL. From this worktree:
+
+```sh
+THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:7719/mcp \
+  claude --plugin-dir harness/claude-code
+THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:7719/mcp \
+  pi -e ./harness/pi
+```
+
+Without the URL override, both use live. Limit shell tools when testing agents.
+Check for extra MCP configurations pointing at live. `--strict-mcp-config`
+isn't a substitute -- it also drops Claude Code's plugin server. The worktree
+pi extension claims registration before an installed copy; only one registers.
+Add `harness/pi-subagents` separately when workers are needed. Parent-only `-e`
+resources aren't copied to workers; configure worker resources in their assigned
+project or a scratch agent directory. Never bypass a worker's recursion restriction.
 
 ## Project structure
 
-The TypeScript rebuild is what the live server runs; the Go code stays beside it until it is deleted:
+- `packages/core/` -- runtime-agnostic Effect operations, tool input/output
+  schemas, the model, migrations and derived SQL views. Host services provide
+  `SqlClient`, `Clock`, `IdCounter`, `Caller` and configuration where needed.
+- `packages/server/` -- runtime-agnostic HTTP router, MCP tool registration,
+  dashboard API and Mustache prime rendering.
+- `packages/cli/` -- Node host using `@effect/sql-sqlite-node` over `node:sqlite`:
+  store directories, serve, backups, legacy import, resources and bundling.
+- `web/` -- SolidJS dashboard; Vite builds `web/dist`, served from the checkout
+  or copied into the installed bundle. It isn't embedded in a binary.
+- `prime/` -- the single source of MCP instructions and procedures, including
+  shared partials and optional harness fragments.
+- `harness/claude-code/`, `harness/pi/` -- MCP-only integrations and procedure
+  entry points. Neither runs CLI agent commands or session-start hooks.
+- `harness/pi-subagents/` -- independent pi RPC worker transport and viewer;
+  no task policy, commits or worktree management.
+- `tests/mcp/` -- black-box HTTP/MCP suite against source on temporary stores.
+- `tests/workerd/` -- the core on Durable Object SQLite. This is backend test
+  support, not a shipped hosted service.
 
-- `packages/core/` (`@things/core`) — runtime-agnostic. The schema as Effect `Migrator` migrations (`src/schema/migrations/`, one module per migration, listed in its `index.ts`), and the derived views in `src/schema/views.ts`. The views are persistent (DO SQLite has no temp views) and not migrated: `migrate` drops every view before running pending migrations, so a migration never touches one, then `syncViews` recreates every view when any is missing or its stored definition differs, so changing a derivation is an edit to that file. DO SQLite allows at most 5 terms in one compound SELECT chain, which is why `frontier_reasons` is split across three views. Operations are Effect programs over the services a host provides: `SqlClient`, Effect's `Clock`, `IdCounter`, `ThingsConfig` and `Caller`. `@things/core/testing` holds the frontier fixture both SQLite backends are tested against.
-- `packages/server/` (`@things/server`) — the HTTP router, MCP server and prime rendering, runtime-agnostic.
-- `packages/cli/` (`@michaeldwan/things`) — the Node host: everything tied to Node (`@effect/sql-sqlite-node`, file layout) lives here. Its commands (`effect/cli`, `src/main.ts`): `serve`, `backup create|list|prune`, `import <project> --scope … <backup>` (one project's things from a Go store backup), `--version`. A store directory holds `config.json`, `projects/<project>.db`, `backups/<project>/` and `server.lock`; the Go CLI's backups sit as files at the top of `backups/`, and the TS code never reads or prunes them. Its tests run the commands as processes (`test/cli.test.ts`, `test/serve.test.ts`), since they have no MCP tool for the suite to reach. `mise run binstall` (main only) installs it to run with no checkout: `scripts/install-cli` bundles it with esbuild (`scripts/bundle.ts`) into `~/.local/share/things/cli/` (its own directory, since the Go binary's `setup` kept plugins in `~/.local/share/things/plugins/`; the install replaces its directory whole, refusing one that holds anything else), beside copies of `package.json`, `prime/` and `web/dist/` (`src/resources.ts` finds them from source or from the bundle), writes a `~/bin/things` launcher that runs it with the `node` the install ran under (mise's node 24), by absolute path, since a LaunchAgent has no PATH to find it on (so moving the repo to another node major needs a binstall rerun), and moves a Go `~/bin/things` to `~/bin/things-go`. binstall then restarts the `dev.things.serve` LaunchAgent, when one is loaded; its plist runs `~/bin/things serve`, so the restart runs the new install. `mise run dogfood` is binstall plus the Claude Code plugin, updated to the checkout's commit, and the pi extension, installed in place from the checkout (see `harness/` below). The installed copy isn't a checkout, so it defaults to `THINGS_DIR` or `~/.config/things`. To try an install from a branch, run `scripts/install-cli <scratch install dir> <scratch bin dir>`, and give every command it runs other than `--version` a `THINGS_DIR` or `--dir` on a scratch store.
-- `tests/workerd/` — the core's migrations and views on Durable Object SQLite through `@effect/sql-sqlite-do`, in workerd.
+## Changing behavior
 
-- `cmd/things/` — CLI entry point (Kong for arg parsing). All commands emit JSON to stdout, errors as JSON to stderr. `prime` is the one exception: plain text on stdout, intended as agent system-prompt material (`backup` and `scope`, including `scope list`, `scope rename`, and `scope delete`, are documented in the `things prime operating` topic, not the default header). `web` (browser dashboard) and `serve` (the same server, run by a process supervisor) are human-only commands and are intentionally absent from `prime`. The MCP server lives here too: `mcp.go` (`newMCPHandler`, `newMCPServer`, `mcpProtocols` routing MCP 2026-07-28 to a stateless handler and 2025-11-25 to per-project sessions, identity from `clientInfo` via `mcpActor`), `mcp_tools.go` (one tool per agent command, each running the command's own `exec` through a `caller` and returning its output as one JSON object, `{"items":[...]}` for a command that can print several lines), and `mcp_prime.go` (the `server/discover` instructions, the `prime` tool, and the `execute`/`planning`/`triage` prompts; `mcpHarness` renders topics for the harness `clientInfo` names, `claude-code` or `pi`). docs/ARCHITECTURE.md, MCP server, has the design. `prime_cli.go` renders `things prime` from the CLI's frozen copy of the prime text (see `prime/` below).
-- `internal/web/` — Browser dashboard server (`things web`, and `things serve` without the browser). Stdlib net/http + ServeMux, consuming internal/db. Binds 127.0.0.1 on a fixed port (7717 by default, `THINGS_WEB_PORT` override; when the port is held by something else, `web` falls back to an ephemeral port and `serve` exits non-zero naming the port), with a per-DB lockfile enforcing a single server per database — a second launch opens a tab on the running server and exits non-zero, so a scripted restart can't read a handoff as a fresh start. Serves a JSON API — reads (`/api/forest?scope=` for the scoped tree, `/api/things/{id}` for the composed `view.Detail` — the thing plus its comments, inherited context, and grouped edges, not the bare row — `/api/search?q=&scope=` for selected-forest title-word/ID-prefix matches or all-status recent activity, bounded to 50 in `{items, has_more}`, `/api/things/{id}/scope` for the canonical-entry scope resolution, and `/api/version`) plus a status write (`POST /api/things/{id}/status`, compare-and-swap on the status value, 409 on a stale `from`) — and the SolidJS SPA (source at root `web/`, built by Vite into `web/dist` and embedded in place — `web/` is itself a Go package, `webassets`, exporting an `embed.FS`). Writes go through the same `internal/db` mutation path as the CLI. Freshness uses the `db.DB.DataVersion` watermark. `/{owner}/{project}/mcp` resolves the path against `config.json`'s `owner` and `projects` on every request (404 naming the configured projects when it doesn't) and passes the request to `Options.MCP` with the project's scope set in its context (`web.ProjectFromContext`); `/api` is routed before it, so `/api/things/mcp` stays a thing lookup. Both writes, the status endpoint and MCP, go through `guardWrites`, which refuses a cross-origin browser write and a non-JSON body (a body-less `DELETE`, which ends a 2025-11-25 MCP session, needs no content type). The dashboard is human-facing; agents use the CLI or the MCP path.
-- `internal/db/` — SQLite database layer. `sqlitex.Pool` for connection pooling; migrations are embedded SQL files in `internal/db/migrations/`, named `NNN_name.sql`, parsed by filename version, and applied explicitly on a dedicated connection opened before the pool. The views that derive goal state and the frontier (`goals_current`, `ancestor_blockers`, `unapproved_ancestors`, `things_frontier`, `frontier_reasons`) are not migrated schema — they're temp views defined as embedded SQL files in `internal/db/views/` and created on every pooled connection, so changing a derivation is an edit, not a migration. The `*_live` views stay persistent, though nothing requires it since migration 048 dropped the `committed_subtree_*` triggers that named `things_live` and `edges_live` (a main-schema trigger can't name a temp view; no migration statement reads a `*_live` view). All three are persistent by inertia, and whether they can move is open. Query helpers (`Exec`, `Query`, `QueryRow`, `WithTx`) accept `*sqlite.Conn`. CRUD functions (`CreateThing`, `GetThing`, etc.) are free functions taking a connection.
-- `internal/id/` — id generation. 16-char lowercase Crockford base32 from crypto/rand, plus a deterministic `Remap` for migration.
-- `tests/` — CLI integration tests using `testscript` in `tests/testdata/*.txtar`, plus the TypeScript black-box MCP suite in `tests/mcp/` (vitest).
-- `prime/` — the procedure text the MCP server serves through `instructions` and the `prime` tool. Three topics render harness-dependent values: `planning` substitutes the question tool into its own sentences; `implementing` renders the resolved `after_task` prompt from per-install `config.json`; `executing` renders the resolved models, `after_run`, and the harness-preserving implementing command, then appends an optional `<topic>.<harness>.md` fragment (filled with the same values). Those two branch with Mustache sections (`{{#afterTask}}`) on what is configured — a configured value renders its concrete instruction, an unset one renders nothing; review the topic rendered both ways, never the template. Those two execution topics resolve storage lazily; bare prime and static topics must stay store-independent. Every other topic renders the same for every harness. The prime text has two copies while projects move to MCP. The MCP server (`packages/server/src/prime.ts`) renders the Mustache text in `prime/`: the header and topics name operations and write calls as an operation and its JSON input, and `prime/partials/` holds the text several files share (the claim holder, and the footer on each topic). `things prime` renders `prime/cli/`, a frozen copy of main's text from before the MCP rewrite, so the Go CLI prints what it did before; `TestPrimeCLIMatchesMain` pins that output to golden files captured from main's build (`cmd/things/testdata/prime_cli/`). Prime changes go to the MCP text; never edit `prime/cli/` or regenerate its goldens. The copy, its goldens and `cmd/things/prime_cli.go` are deleted when the CLI's agent commands are removed.
-- `harness/claude-code/` and `harness/pi/` — the Claude Code plugin (listed by `.claude-plugin/marketplace.json`) and the pi package. Each ships `plan`, `execute` and `triage` as commands (`/things:plan`, `/things-plan`) and skills, hand-written pointers that tell the model to load a topic from the MCP `prime` tool. Neither runs the CLI or hooks a session start. Each also adds the `things` MCP server: the plugin's `.mcp.json` names it at `${THINGS_MCP_URL:-http://127.0.0.1:7720/mcp}` with a `headersHelper`, `scripts/project-header`, that sends `THINGS_PROJECT` as `X-Things-Project` (no header when it's unset, so the server offers only `prime`); the pi extension registers it with `pi.registerMcpServer` only when `THINGS_PROJECT` is set, along with its skills and prompt templates, and otherwise adds nothing. `mise run dogfood` installs both from the checkout: pi loads the extension in place, while Claude Code runs the plugin from a copy it caches per commit, which dogfood updates to the checkout's commit; `claude --plugin-dir harness/claude-code` or `pi -e ./harness/pi` loads a worktree's copy for one session (Running says what else each loads).
+Core behavior belongs in `packages/core/test/`, directly against the operation
+or model. Add MCP wiring coverage in `tests/mcp/` when the tool surface changes,
+and CLI process coverage in `packages/cli/test/` for serve, backup or import.
+Shared core cases run on Node SQLite and workerd; use `@things/core/testing` for
+the common frontier fixture. IDs are opaque results in integration tests --
+pass them back rather than pinning their format. Don't snapshot error prose or
+whole tool outputs.
 
-## Architecture notes
+Use `tests/mcp/launcher.ts` to start/stop test servers, never a live or dev daemon.
+`createClient(url, project)` in `client.ts` exposes `tool` for successful setup,
+`callTool` for parsed refusals, and `request` for protocol calls. Multi-result
+operations return `{items:[...]}`; prime returns text.
 
-- DB connection is acquired once at the CLI boundary (`main.go`), passed down to all functions. Functions accept `*sqlite.Conn`, not the pool.
-- The CLI interface contract — the `--body` payload sources, JSONL, the goals/comments merge semantics, `list --filter`, and prefix resolution — lives in `docs/ARCHITECTURE.md` (CLI contract), not here.
+Add migrations as next-numbered modules in `packages/core/src/schema/migrations/`
+and list them in `index.ts`. Never edit a shipped migration. Change derivations
+in `src/schema/views.ts`: migration drops views before pending schema changes,
+then `syncViews` recreates them if missing or different. Views are persistent
+for DO SQLite compatibility. Keep compound SELECT chains within the tested
+five-term limit.
 
-## Changing the tool
+When changing a tool, update its core schemas, server registration and MCP prime
+text, then search the repo for stale guidance. `packages/server/test/primeContent.test.ts`
+pins topic files and the header index to advertised topics, instruction length,
+tool and frontier-reason coverage, retired statuses and absence of CLI-agent
+syntax. `prime.test.ts` checks substitutions, fragments, partials and footer for
+every harness with config set and unset. `tests/mcp/prime-config.test.ts` and
+`prime-prompts.test.ts` check the wire surface. Review execution topics rendered
+both with and without hooks, not just templates.
 
-- **When you change a command surface** (add, remove, rename, or change behavior), update the MCP prime text in `prime/` (the CLI's copy in `prime/cli/` stays frozen), the command's MCP tool in `cmd/things/mcp_tools.go` if it has one, and grep the repo for stale references (AGENTS.md, docs/ARCHITECTURE.md, tests). An agent command's tool description, input schema and output schema come from its `internal/schema` entry, so a command with no published schema has no tool.
-- **`prime` is hand-written but coupled to the code** so it can't silently drift — `TestPrimeTopicsConsistent` pins the MCP topic set, `TestPrimeCLITopicsConsistent` the CLI copy's, `TestPrimeHeaderCoversMCPTools` asserts every MCP tool is in the MCP header, and `TestPrimeHeaderCoversCLICommands` asserts every Kong command is documented in the CLI header (or deliberately excluded; since that header is frozen, a new agent command goes in the MCP text and the exclusion set). It ships into other projects' harnesses, so it stays self-contained: never point `prime` at this repo's docs, only at the tool's own output. If usage guidance is missing or wrong, fix the MCP text, and the coupling tests will tell you what else to update.
-
-Prime topics are procedure -- steps, commands, what the tool refuses, and a rule only
-where a capable agent would otherwise do the wrong thing. Don't include incidents,
-rebuttals, narrated tool errors, or material already explained by another topic.
-
-- **Integration tests** live in `tests/testdata/*.txtar` and exercise the real binary — CLI wiring, not core logic (see Code style). New CLI-surface behavior gets a script; a core-logic edge case a ticket calls out gets a Go test.
-- **MCP-surface behavior gets a test in `tests/mcp/`.** Run `mise run test:mcp` -- it's also part of `mise run test`, including CI. The suite typechecks and starts each test file's own TS server (`packages/cli/src/main.ts serve`, run from source) on a fresh temporary store and free port. It never uses the live or dev store. Only `launcher.ts` knows how to start the server; tests use its `startServer`/`stop` and call MCP through `client.ts`. `createClient(url)` exposes `tool<T>(name, args, clientInfo?)` for successful calls, `callTool<T>` for parsed results and refusals (`isError`, `data`, `text`, `errors`), and `request<T>(method, params, clientInfo?)` for protocol calls. Each call can select `{name, version}`; prime's successful `data` is text, and multi-result tools return `{items:[...]}`. IDs are opaque -- pass back the server's returned IDs, don't assert their format. Don't pin scopes, prime wording, error prose, or full output snapshots.
+Prime is procedure, not an incident log: steps, calls, refusals, and only rules a
+capable agent would otherwise miss. It ships to other projects, so never point
+it at this repo's docs.
 
 ## Dogfooding
 
-We build `things` and use it here. When the tool causes friction, or you reach for something that isn't there, file it directly in `things`. Fix the tool, don't codify a workaround.
-
-Never use harness memory (Claude Code memory, agent rules files, per-session notes) to patch a `things` shortcoming — a process correction, a "remember to do X when the tool does Y," a behavior the prime or a skill should have enforced. Harness memory is siloed to one machine and one harness; a fix parked there silently fails on every other machine and every other agent, and it hides the defect from the one place that reaches everyone. If the tool or a skill behaved wrong, fix it in the tool/skill (e.g. `prime`, the bundled skills) or file it in `things`. Memory is only for genuine user facts, not tool behavior.
+When things or a bundled skill causes friction, fix it or file it in things.
+Don't patch tool behavior through harness memory or per-machine agent rules.
+Memory is for genuine local facts, not workarounds that other agents won't see.

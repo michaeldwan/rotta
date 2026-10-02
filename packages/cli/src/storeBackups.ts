@@ -20,8 +20,7 @@ const refuseName = (project: string) => {
 /**
  * The projects with a backups directory, by name and sorted: the directories
  * under `backups/` whose names map back to a usable project name. A project
- * whose database is gone still has its backups listed and pruned. The Go CLI's
- * backups there are files, not directories.
+ * whose database is gone still has its backups listed and pruned.
  */
 export const projectsWithBackups = (
   dir: string,
@@ -45,7 +44,7 @@ export const projectsWithBackups = (
 
 /**
  * A manual backup of `project`, or of every project when it's omitted, each
- * followed by retention as the Go CLI does.
+ * followed by retention.
  */
 export const createBackups = (dir: string, project: string | undefined, now: number) =>
   Effect.gen(function* () {

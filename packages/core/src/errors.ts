@@ -3,10 +3,8 @@ import { EdgeType, Status, ThingRefInput, ThingType } from "./tools/inputs.ts";
 import { GoalState } from "./tools/outputs.ts";
 
 // The refusals an operation can return. Each is a tagged Effect error with the
-// `code` and `detail` a caller reports: the MCP host renders one as the JSON
-// envelope `errorEnvelope` builds, the same `{error, code, detail}` shape the
-// Go server returned, and `Refusal` types each code's envelope. Codes and
-// detail keys follow Go's thingserr package.
+// `code` and `detail` a caller reports. The MCP host uses `errorEnvelope` to
+// render `{error, code, detail}`; `Refusal` types each code's envelope.
 
 const Id = Schema.Int;
 const Ref = Schema.Struct({ id: Id, title: Schema.String });

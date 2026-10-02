@@ -1,61 +1,152 @@
 #!/usr/bin/env node
-// Seeds a dev store from a Go store's newest backup, one `things import` per
-// project in the Go store's config.json `projects`:
+// Copies TS backup snapshots without opening a source database or migrating it:
 //
-//   node packages/cli/scripts/seed-dev.ts <dev store> <Go store>
+//   node packages/cli/scripts/seed-dev.ts [--reset] <dev store> <backup source store>
 //
-// Reads the backup read-only and writes only under <dev store>. Writes
-// <dev store>/seeded-from, the backup's path, once every project has
-// imported; a store that has it is left alone. A run that fails partway leaves
-// no seeded-from, so the next one imports again, and an import skips the
-// things a project already holds.
-import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+// A completed seed is left alone. --reset replaces the whole seeded store, but
+// never while a server holds its lock.
+// Unmarked, nonempty destinations must be moved aside, not merged or deleted.
+import { Effect } from "effect";
+import {
+  chmodSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { parseArgs } from "node:util";
+import { readLock } from "../src/lock.ts";
+import { listBackups } from "../src/storeBackups.ts";
+import { paths } from "../src/StoreDirectory.ts";
 
-const fail = (message: string): never => {
-  process.stderr.write(`mise run data:seed: ${message}\n`);
-  process.exit(1);
+const usage = "usage: seed-dev.ts [--reset] <dev store> <backup source store>";
+
+// Resolve existing ancestors too, so a symlink can't disguise a live path.
+const canonical = (path: string): string => {
+  const absolute = resolve(path);
+  try {
+    return realpathSync.native(absolute);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const parent = dirname(absolute);
+    if (parent === absolute) throw error;
+    return join(canonical(parent), basename(absolute));
+  }
+};
+const contains = (parent: string, child: string) =>
+  parent === child || child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`);
+const overlaps = (a: string, b: string) => contains(a, b) || contains(b, a);
+
+const assertStopped = async (store: string) => {
+  const lockPath = paths(store).lock;
+  if (!existsSync(lockPath)) return;
+  const lock = await Effect.runPromise(readLock(lockPath));
+  if (lock === undefined) throw new Error(`unreadable ${lockPath}; inspect it before resetting`);
+  try {
+    process.kill(lock.pid, 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
+    throw new Error(`can't confirm pid ${lock.pid} stopped; stop it before resetting`);
+  }
+  throw new Error(`a server (pid ${lock.pid}) may be serving ${store}; stop it first`);
 };
 
-const [store, live] = process.argv.slice(2);
-if (store === undefined || live === undefined) {
-  fail("usage: node packages/cli/scripts/seed-dev.ts <dev store> <Go store>");
-}
-const marker = join(store!, "seeded-from");
-if (existsSync(marker)) process.exit(0);
+const isSeeded = (store: string): boolean => {
+  const marker = join(store, "seeded-from");
+  if (!existsSync(marker) || !lstatSync(marker).isFile()) return false;
+  try {
+    const data = JSON.parse(readFileSync(marker, "utf8")) as {
+      format?: string;
+      version?: number;
+    } | null;
+    return data?.format === "things-dev-seed" && data.version === 2;
+  } catch {
+    return false;
+  }
+};
 
-const backups = join(live!, "backups");
-const backup = (existsSync(backups) ? readdirSync(backups) : [])
-  .filter((name) => /^things-\d{8}T\d{6}Z-[a-z]+\.db$/.test(name))
-  .toSorted()
-  .at(-1);
-if (backup === undefined) fail(`no Go backup (things-<time>-<reason>.db) in ${backups}`);
-const config = join(live!, "config.json");
-if (!existsSync(config)) fail(`no Go store config at ${config}`);
-const projects = Object.entries(
-  (JSON.parse(readFileSync(config, "utf8")) as { projects?: Record<string, Array<string>> })
-    .projects ?? {},
-);
-if (projects.length === 0) fail(`${config} names no projects`);
-
-const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
-const path = join(backups, backup!);
-for (const [project, scopes] of projects) {
-  const args = [main, "import", "--dir", store!];
-  for (const scope of scopes) args.push("--scope", scope);
-  args.push(project, path);
-  const output = execFileSync(process.execPath, args, {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"],
-    maxBuffer: 64 * 1024 * 1024,
+const run = async () => {
+  const { values, positionals } = parseArgs({
+    options: { reset: { type: "boolean", default: false } },
+    allowPositionals: true,
   });
-  const { things, edges } = JSON.parse(output.split("\n")[0]!) as {
-    things: number;
-    edges: number;
-  };
-  process.stdout.write(`${project}: ${things} things, ${edges} edges\n`);
+  const [destination, source] = positionals;
+  if (destination === undefined || source === undefined || positionals.length !== 2) {
+    throw new Error(usage);
+  }
+  // Refuse a final symlink rather than replacing the directory it points at.
+  if (existsSync(destination) && lstatSync(destination).isSymbolicLink()) {
+    throw new Error(`destination ${destination} is a symlink`);
+  }
+  const store = canonical(destination);
+  const backups = canonical(source);
+  const livePaths = [join(homedir(), ".config", "things")];
+  if (process.env["THINGS_DIR"]?.trim()) livePaths.push(process.env["THINGS_DIR"]!);
+  if (overlaps(store, backups) || livePaths.some((live) => overlaps(store, canonical(live)))) {
+    throw new Error(`destination ${store} must be isolated from the backup source and live stores`);
+  }
+  const present = existsSync(store);
+  if (present && !lstatSync(store).isDirectory()) throw new Error(`${store} isn't a directory`);
+  const seeded = isSeeded(store);
+  if (seeded && !values.reset) return;
+  if (present && readdirSync(store).length > 0 && !seeded) {
+    throw new Error(`${store} isn't a seeded dev store; move it aside before seeding`);
+  }
+  await assertStopped(store);
+
+  const files = await Effect.runPromise(listBackups(backups, undefined));
+  const newest = new Map<string, (typeof files)[number]>();
+  for (const file of files) if (!newest.has(file.project)) newest.set(file.project, file);
+  if (newest.size === 0)
+    throw new Error(`no TS project backup snapshots in ${paths(backups).backupsRoot}`);
+
+  mkdirSync(dirname(store), { recursive: true });
+  const staging = mkdtempSync(join(dirname(store), `.${basename(store)}-seed-`));
+  const previous = `${staging}.previous`;
+  try {
+    mkdirSync(paths(staging).projects, { mode: 0o700 });
+    for (const [project, file] of newest) {
+      const target = paths(staging).database(project);
+      copyFileSync(file.path, target, constants.COPYFILE_EXCL);
+      chmodSync(target, 0o600);
+    }
+    writeFileSync(
+      join(staging, "seeded-from"),
+      `${JSON.stringify({ format: "things-dev-seed", version: 2, source: backups, snapshots: [...newest.values()] }, null, 2)}\n`,
+      { mode: 0o600 },
+    );
+    // A failed copy doesn't discard a previous seed. Check the lock again
+    // before replacing it, since collecting and copying backups takes time.
+    await assertStopped(store);
+    if (present) renameSync(store, previous);
+    try {
+      renameSync(staging, store);
+    } catch (error) {
+      if (present) renameSync(previous, store);
+      throw error;
+    }
+    rmSync(previous, { recursive: true, force: true });
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+  process.stdout.write(
+    `seeded ${store} from ${newest.size} TS project backup snapshots in ${backups}\n`,
+  );
+};
+
+try {
+  await run();
+} catch (error) {
+  process.stderr.write(`data:seed: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = 1;
 }
-writeFileSync(marker, `${path}\n`);
-process.stdout.write(`seeded ${store} from ${path}\n`);

@@ -4,8 +4,7 @@ import type { EffectEntry, FrontierReasonType, GoalState } from "../tools/output
 import type { ThingId } from "../ThingId.ts";
 
 // The rows the operations read and return, in the JSON shape a result carries
-// before projection. A field Go's output omitted when empty is optional here
-// and left out, never set to undefined.
+// before projection. Empty optional fields are left out, never set to undefined.
 
 /** Why a thing reads blocked, or, for open_descendant, what a reviewable plan still has open. */
 export interface FrontierReason {
@@ -95,9 +94,8 @@ export interface CommentRecord {
   readonly updated_at?: string;
   readonly updated_by?: string;
   /**
-   * The status change the comment narrates. A string, not Status: a comment
-   * imported from the Go store can name a status Go had before open, done and
-   * canceled (active, planned, observed, submitted).
+   * The status change the comment narrates. A string, not Status: historical
+   * comments can name statuses outside the current set.
    */
   readonly from_status?: string;
   readonly to_status?: string;
@@ -135,8 +133,8 @@ export const formatMs = (ms: number): string => (ms === 0 ? "" : new Date(ms).to
 export const now: Effect.Effect<number> = Clock.currentTimeMillis;
 
 /**
- * Drops each key whose value is empty, matching Go's omitempty. Pass only the
- * fields Go tags omitempty: a field Go always writes stays, even when empty.
+ * Drops empty optional fields. Pass only optional fields: required fields
+ * must stay, even when empty.
  */
 export const omitEmpty = <T extends object>(target: T): Partial<T> => {
   for (const [key, value] of Object.entries(target)) {

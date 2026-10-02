@@ -13,9 +13,9 @@ export const InternalRefusal = Schema.Struct({
 });
 
 /**
- * A refusal as the model reads it, `{error, code, detail?}` as Go reported
- * one: an operation's refusal (`Refusal`), keyed by code with that code's
- * detail, or the host's `internal`.
+ * A refusal as the model reads it: `{error, code, detail?}`. An operation's
+ * refusal (`Refusal`) carries the detail for its code; the host can also return
+ * `internal`.
  */
 export const ToolRefusal = Schema.Union([...Refusal.members, InternalRefusal]);
 export type ToolRefusal = typeof ToolRefusal.Type;

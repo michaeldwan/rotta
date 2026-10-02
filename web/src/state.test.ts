@@ -64,8 +64,8 @@ describe("composeState", () => {
   });
 
   it("reads CLAIMED, never READY, on a claimed leaf", () => {
-    // ready.go excludes claimed things from `things ready`, so a row reading READY
-    // here would promise work the CLI refuses to hand over.
+    // listReady excludes claimed things by default, so a row reading READY
+    // here would promise work MCP refuses to hand over.
     expect(composeState(node(thing({ id: tid("a"), frontier: "ready", claimed: true })))).toEqual({
       marker: "claimed",
       claimed: true,

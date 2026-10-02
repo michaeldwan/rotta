@@ -184,7 +184,7 @@ describe("buildNodeModel", () => {
 
   it("does not contradict itself when a blocked node's subtree still holds ready work", () => {
     // A plan's own blocked_flag comes from its own `blocks` predecessor and is
-    // independent of whether its children are ready (internal/db/views/things_frontier.sql),
+    // independent of whether its children are ready (packages/core/src/schema/views.ts),
     // so this shape is reachable: an outside blocker in its own reasons, and a ready
     // child. Composing to `ready` means there is work to get on with in there, so the
     // node is not the obstruction and must not also show the red snag line — a green
@@ -202,7 +202,7 @@ describe("buildNodeModel", () => {
 
   it("does not put a claim line on a closed node whose subtree still holds one", () => {
     // Reachable: cancel preserves a descendant another live parent also holds
-    // (PreservedBoundaryDescendant, internal/db/child_closure.go), and composeState
+    // (analyzeChildClosure, packages/core/src/model/closure.ts), and composeState
     // keeps walking children even when the node itself is closed. "claim holder" under
     // a struck-through `✕` would read as an agent working on the canceled thing.
     const closed = node(thing({ id: tid("x"), status: "canceled", frontier: "canceled" }), [

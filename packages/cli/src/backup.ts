@@ -1,6 +1,5 @@
 // Backups of one project's database: a directory of self-contained snapshots
-// named `things-<UTC time>-<reason>.db`, the naming and retention the Go CLI
-// uses for its single database.
+// named `things-<UTC time>-<reason>.db`.
 import { Data, Effect } from "effect";
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";

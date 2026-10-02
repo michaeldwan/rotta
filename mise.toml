@@ -1,8 +1,6 @@
 [tools]
-go = "1.26"
 node = "24"
 pnpm = "11.17.0"
-goreleaser = "2.17.1"
 
 # This repo's things project. The Claude Code plugin and the pi extension send
 # it to the things server as the X-Things-Project header; a shell with mise
@@ -59,14 +57,9 @@ run = """
 #!/usr/bin/env bash
 # Builds the frontend at web/ into web/dist, which the TS server serves from
 # the checkout (packages/cli/src/dashboardAssets.ts) at / and /<project>/.
-# The Go binary embeds the same tree in place (web/ is the Go package
-# webassets, //go:embed all:dist). web/dist is gitignored except the committed
-# web/dist/.gitkeep anchor, so a fresh worktree's Go code compiles before any
-# build.
 set -euo pipefail
 ( cd web && pnpm run build )
-# Vite's emptyOutDir wipes web/dist on each build; restore the committed anchor
-# so the embed still resolves if the tree is ever inspected before a commit.
+# Vite's emptyOutDir wipes web/dist on each build; restore the committed anchor.
 touch web/dist/.gitkeep
 """
 
@@ -79,40 +72,19 @@ description = "Same HMR loop as web-dev (port 5174), but in front of the install
 run = "./scripts/web-live"
 
 [tasks.setup]
-description = "Bootstrap a fresh worktree: install deps and build the SPA so bin/things-dev works"
-# A fresh checkout has an empty web/dist (only the committed .gitkeep anchor), so
-# `bin/things-dev` (go run) compiles but serves no SPA. web-build populates it, and
-# mise auto-installs the [deps.js] packages first.
-depends = ["web-build"]
-run = "echo 'worktree ready — bin/things-dev now serves the SPA'"
+description = "Bootstrap a fresh worktree: install dependencies and build the TS CLI and dashboard"
+depends = ["build"]
+run = "echo 'worktree ready — mise run serve-dev serves the TS CLI and dashboard'"
 
 [tasks.build]
-description = "Build the things CLI (build the SPA first, then bake it into the binary)"
+description = "Bundle the TS CLI into dist/cli with the dashboard and MCP prime text"
 depends = ["web-build"]
-run = "go build -o dist/things ./cmd/things"
-
-[tasks."release:tag"]
-description = "Create the next guarded CalVer tag on current origin/main without pushing it"
-run = "go run ./scripts/release-tag"
-
-[tasks."release:validate"]
-description = "Validate the GoReleaser configuration"
-run = "goreleaser check"
-
-[tasks."release:build"]
-description = "Build a clean snapshot release into release-dist"
-run = "goreleaser release --snapshot --clean"
-
-[tasks."release:verify"]
-description = "Verify the artifacts already built in release-dist"
-run = "go run ./scripts/release-check"
-
-[tasks."release:publish"]
-description = "Build the tagged release and upload it to GitHub as a draft (release.yml verifies it, then promotes it)"
-# Draft, not a live release: release:verify runs against what this uploads, and
-# --clean means a later rebuild would ship different bytes than any earlier
-# check saw. Needs GITHUB_TOKEN and a tag; not meant to be run by hand.
-run = "goreleaser release --clean --draft"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+rm -rf dist/cli
+node packages/cli/scripts/bundle.ts dist/cli
+"""
 
 [tasks.web-test]
 description = "Run the web frontend unit and component tests (vitest)"
@@ -136,8 +108,6 @@ run = "pnpm --dir tests/workerd test"
 
 [tasks.test]
 description = "Run all tests: the TS packages, the workerd tests, the web frontend and the MCP suite"
-# Go's own tests are not run on this branch: the TS core replaces it. The MCP
-# suite runs against the TS server.
 depends = ["test:packages", "test:workerd", "web-test", "test:mcp"]
 
 [tasks.typecheck]
@@ -159,7 +129,7 @@ run = "pnpm exec oxfmt --check packages tests/mcp tests/workerd web harness/pi"
 
 [tasks.ci]
 description = "Run the same validation sequence as CI"
-# Mirrors .github/workflows/checks.yml, which both CI and the release path call.
+# Mirrors CI's .github/workflows/checks.yml.
 # Keep the two in step: a task added there belongs here too.
 run = """
 #!/usr/bin/env bash
@@ -175,7 +145,7 @@ description = "Full check: lint + test"
 depends = ["lint", "test", "harness:pi-subagents:check"]
 
 [tasks.binstall]
-description = "Install the TS CLI as ~/bin/things (a bundle in ~/.local/share/things/cli), moving a Go ~/bin/things to ~/bin/things-go, and restart the dev.things.serve LaunchAgent"
+description = "Install the TS CLI as ~/bin/things (a bundle in ~/.local/share/things/cli) and restart the dev.things.serve LaunchAgent"
 depends = ["web-build"]
 run = """
 #!/usr/bin/env bash
@@ -185,8 +155,6 @@ if [ "$branch" != "main" ]; then
   echo "mise run binstall: refusing on branch '$branch' — this replaces the single shared ~/bin/things every worktree, session and the dev.things.serve LaunchAgent run, and things migrates a project's database when it opens it. Running an unmerged branch's code against the live store silently upgrades your real data to unreviewed migrations. Switch to the main checkout to install. To try an install from a branch, run scripts/install-cli with a scratch install dir and bin dir." >&2
   exit 1
 fi
-# Its own directory: the Go binary's setup kept the Claude Code plugin
-# marketplace and the pi package in ~/.local/share/things/plugins.
 scripts/install-cli "$HOME/.local/share/things/cli" "$HOME/bin"
 # A running server keeps the old code until it restarts. Restart the
 # dev.things.serve LaunchAgent, when one is loaded, onto the new install.
@@ -205,9 +173,8 @@ run = """
 # The TS server from source, on the dev store: MCP at http://127.0.0.1:7719/mcp,
 # for the project the X-Things-Project header names. A test session reaches it
 # with THINGS_MCP_URL=http://127.0.0.1:7719/mcp and the worktree's plugin or
-# extension (AGENTS.md, Running). 7719 keeps it off the live servers (TS on
-# 7720, Go on 7717) and bin/things-dev (7718). A second one on the
-# same store, or anything else on the port, stops it with an error.
+# extension (AGENTS.md, MCP and harnesses). 7719 keeps it off the live server on 7720.
+# A second one on the same store, or anything else on the port, stops it with an error.
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 export THINGS_WEB_PORT="${THINGS_WEB_PORT:-7719}"
@@ -215,51 +182,27 @@ exec node "$root/packages/cli/src/main.ts" serve --dir "$root/storage/dev"
 """
 
 [tasks."data:seed"]
-description = "Seed the TS dev store (storage/dev), unless it records a finished seed, by importing each project in the Go store's config.json from the newest Go backup in ~/.config/things/backups (idempotent)"
-run = """
-#!/usr/bin/env bash
-# The Go store's directory is $THINGS_DIR, else ~/.config/things, as for the
-# installed Go binary. packages/cli/scripts/seed-dev.ts reads its newest backup
-# read-only and writes only under storage/dev. bin/things-dev (the Go dev CLI)
-# seeds its own store, storage/things-dev, on first use.
-set -euo pipefail
-root="$(git rev-parse --show-toplevel)"
-exec node "$root/packages/cli/scripts/seed-dev.ts" "$root/storage/dev" "${THINGS_DIR:-$HOME/.config/things}"
-"""
-
-[tasks."import:compare"]
-description = "Compare imported projects with Go's derived state. With no arguments, the dev store against the backup data:seed imported; else node packages/cli/scripts/compare-import.ts --snapshot <backup> --imported <store dir> [--config <Go config.json>] [--project <project> --scope <scope>...] [--go <binary>]"
+description = "Copy each project's newest TS backup snapshot into storage/dev once. Optional arguments: <isolated dev store> <backup source store>."
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 if [[ $# -eq 0 ]]; then
-  store="$root/storage/dev"
-  if [[ ! -f "$store/seeded-from" ]]; then
-    echo "mise run import:compare: no $store/seeded-from; run mise run data:seed, or pass --snapshot and --imported" >&2
-    exit 1
-  fi
-  backup="$(cat "$store/seeded-from")"
-  set -- --snapshot "$backup" --imported "$store" --config "$(dirname "$(dirname "$backup")")/config.json"
+  set -- "$root/storage/dev" "${THINGS_DIR:-$HOME/.config/things}"
 fi
-exec node "$root/packages/cli/scripts/compare-import.ts" "$@"
+exec node "$root/packages/cli/scripts/seed-dev.ts" "$@"
 """
 
 [tasks."data:reset"]
-description = "Wipe the TS dev store (storage/dev) and seed it again from the newest Go backup. Stop serve-dev first."
+description = "Replace the seeded dev store with fresh TS backup snapshots; refuses while served. Optional arguments: <isolated dev store> <backup source store>."
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-store="$(git rev-parse --show-toplevel)/storage/dev"
-if [[ -f "$store/server.lock" ]]; then
-  pid="$(sed -E 's/.*"pid":([0-9]+).*/\\1/' "$store/server.lock")"
-  if kill -0 "$pid" 2>/dev/null; then
-    echo "mise run data:reset: a server (pid $pid) is serving $store; stop it first" >&2
-    exit 1
-  fi
+root="$(git rev-parse --show-toplevel)"
+if [[ $# -eq 0 ]]; then
+  set -- "$root/storage/dev" "${THINGS_DIR:-$HOME/.config/things}"
 fi
-rm -rf "$store"
-mise run data:seed
+exec node "$root/packages/cli/scripts/seed-dev.ts" --reset "$@"
 """
 
 [tasks.dogfood]
@@ -275,10 +218,9 @@ repo="$PWD"
 # (~/.claude/plugins/cache/things/things/<sha>/), not from harness/claude-code,
 # so every run refreshes the marketplace and updates the user-scope install to
 # the checkout's commit; a session picks it up when it starts. Re-point a
-# `things` marketplace registered anywhere else (the Go binary's setup used
-# ~/.local/share/things/plugins); removing it uninstalls its plugin. Prints
-# "none" when no marketplace is named `things`, and "" for one with no path,
-# such as a GitHub source.
+# `things` marketplace registered anywhere else; removing it uninstalls its
+# plugin. Prints "none" when no marketplace is named `things`, and "" for one
+# with no path, such as a GitHub source.
 marketplace="$(claude plugin marketplace list --json | node -e '
   const all = JSON.parse(require("fs").readFileSync(0, "utf8"));
   const things = all.find((m) => m.name === "things");
@@ -301,8 +243,7 @@ else
 fi
 
 # pi: install the extension from this checkout; pi loads a local path without
-# copying. Remove the copy the Go binary's `setup pi` made, which pi would
-# otherwise auto-discover beside it.
+# copying. Remove any auto-discovered copy to avoid loading the extension twice.
 rm -rf "$HOME/.pi/agent/extensions/things"
 installed="$(pi list)"
 if ! grep -qxF "  $repo/harness/pi" <<<"$installed"; then

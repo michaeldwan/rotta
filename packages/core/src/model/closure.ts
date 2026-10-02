@@ -8,7 +8,7 @@ import { isTerminal } from "./validate.ts";
 
 // The child_of closure below a thing, classified before a close or a delete so
 // it can act on the work under the thing without stranding work held
-// elsewhere. Ported from Go's internal/db/child_closure.go.
+// elsewhere.
 //
 // The closing subtree is the root plus every descendant whose live parents are
 // all inside it. A descendant with a live parent outside is a preserved

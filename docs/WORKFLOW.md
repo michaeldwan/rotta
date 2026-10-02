@@ -4,7 +4,7 @@ Why the tool exists, the model it runs on, and what the human does versus what a
 
 ## Why this exists
 
-You work through agents now. The work you want done — "fix the pi extension", "add file attachments", "set up binary distributions" — gets done by agent sessions. The two places intent lives today both fail:
+You work through agents now. The work you want done — "fix the pi extension", "add file attachments", "improve backups" — gets done by agent sessions. The two places intent lives today both fail:
 
 **The session cannot be the unit of work.** One session holds the kickoff prompt, the refinement, the plan, the implementation, the iteration, the delivery review. It degrades as it grows, it dies when it ends, and nothing survives it. It can't run in parallel, can't be handed off, can't run autonomously, and offers no way to manage context deliberately. It cannot scale past one sitting.
 
@@ -17,6 +17,27 @@ You work through agents now. The work you want done — "fix the pi extension", 
 3. **Keep the goal fixed while the path changes.** What you approved is the outcome. The route to it — the tasks, their order — changes as execution learns things, without touching the outcome.
 4. **Nothing discovered gets lost.** Things worth addressing separately are captured where they came up, without derailing the work in flight.
 5. **Automate the iteration loop.** Instead of one-shot execution and hoping, the loop keeps correcting toward what you actually want: execute, verify, put the real thing in your hands, fold your reaction back in, go again. Corrections and refinements are the loop working, not rework.
+
+## The project and the interfaces
+
+One project is one SQLite database served by the local Node daemon. It can span
+several repos, but its graph can't cross into another project. The harness sends
+`THINGS_PROJECT` as the `X-Things-Project` header to `/mcp`; no project is inferred
+from cwd or git. Thing IDs are integers within the project, written `#42` in
+prose. Imported legacy IDs still resolve as aliases.
+
+Humans inspect the dashboard at `/<project>/`; agents use MCP operations.
+Claude Code's `/things:plan`, `/things:execute <id> [<id>...]` and
+`/things:triage`, or pi's `/things-plan`, `/things-execute <id> [<id>...]`
+and `/things-triage`, load the procedures from the server's `prime` tool.
+The procedure is current at the server, not copied into a shell-command recipe
+or this doc. Planning starts only when you ask to plan; exploring an idea isn't
+permission to file executable work.
+
+When developing things itself, read the real task spec from the live MCP
+backlog and verify changed behavior on dev or scratch data. A demo record in
+the live store isn't disposable -- deletion has no undo. See
+[../AGENTS.md](../AGENTS.md) for store and installation boundaries.
 
 ## The model
 
@@ -31,7 +52,7 @@ Every record is one of three **types**, written on the row:
 | type | goals | in `ready` | closes |
 |---|---|---|---|
 | note | never | never | `done` (addressed) or `canceled` (dismissed), with a message |
-| task | never | when unblocked, under an open plan (or another task) | `done` with the executor's message |
+| task | never | when unblocked, under an open plan or task | `done` with the executor's message |
 | plan | required to close | when goals approved, unblocked, and no direct task/plan child or first task/plan behind notes is open | `done` when every goal is achieved and no child of any type is open |
 
 **Tasks are work to do; plans are outcomes to check.** Completing a plan's tasks is what makes its outcomes possible — verification is what confirms they're real.
@@ -95,6 +116,20 @@ flowchart LR
 
 ### Capture
 
+Capture uses MCP, not the Node CLI. In a scratch project where plan 1 exists,
+this files a discovery and its parent edge together:
+
+```text
+apply {"ops":[
+  {"op":"new","ref":"$n","title":"Long titles overflow the detail pane","type":"note"},
+  {"op":"link","source":"$n","target":1,"type":"child_of"}
+]}
+```
+
+Use the actual parent ID returned by your server. Without a parent, `new`
+creates an inbox note; `list` with `{"filter":{"type":"note","unparented":true}}`
+reads that inbox. Don't run examples in your real backlog.
+
 Anything on anyone's mind — yours or an agent's — enters as a note. A note lands under the plan it emerged from; the inbox is where the rest wait — the notes not colocated with active work. A note under a plan came out of that plan's work, so you can always tell what this plan surfaced from what was already lying around.
 
 There's no scheduled triage. Notes get read when planning touches related work: agents search for notes about the same underlying problem and fold what they find into the understanding. The point is depth, not scope. This is not "you asked for style changes on the pricing page, and there's a captured idea about a free plan, so I'll build that too." It's that the backlog holds notes about the problem you're describing that you didn't know existed — the same failure filed twice under different words, a pattern across sessions, the underlying need behind three surface complaints. You should be able to describe something and have the agents reach a *deeper* understanding than you started with, because they read the notes you hadn't. Work isn't "fixing tickets" — it's finding the patterns and the underlying need among the notes, and purging them once a completed plan resolves them.
@@ -112,7 +147,11 @@ Planning turns your intent into a plan, and it moves through stages — each one
 
 The bar for the finished plan: *could a cold agent — no visibility into this conversation or the sessions that filed the original notes — ship it from the plan and the repo alone, and achieve every goal, each verification walked against what shipped?*
 
-**The plan makes the decisions.** Everything that steers the outcome is decided during planning: approach, design, sequencing, algorithms, style, which way to go at every fork you'd care about. What's left to implementors is what doesn't steer the outcome — function names, file layout, the mechanical details. Two failure modes: a plan so vague it leaves outcome-steering decisions to implementors, and a plan so detailed it encodes things the work itself will change — task two citing line numbers that task one's work will move — so it invalidates itself as it runs.
+**The plan settles the result, not every implementation choice.** Purpose,
+boundaries, user-visible behavior and required sequencing belong in the plan.
+Internal choices stay with the implementer unless the agreed result requires
+one. A plan can fail both ways: too vague to say what should ship, or so detailed
+that it prescribes line numbers and helper names another task will change.
 
 **And the decisions rest on verified ground.** When planning hits an assumption about how something actually behaves — a library, a schema, a runtime — it probes the real thing right then, during planning, and bakes the finding in. A task that exists to find out whether the plan works is a sign planning isn't done; keep shaping until it is.
 
@@ -126,7 +165,12 @@ An executor that comes to believe a goal is wrong doesn't edit the goal — and 
 
 The stage ends when the plan's verification passes and the plan reads `reviewable`: every goal's verification walked against the artifact -- what's actually there, not anyone's memory of building it -- plus the project's declared executable checks green on the combined final diff. Review is configurable rather than baked into the cycle: an optional `after_task` prompt runs at each unit handoff, and an optional `after_run` prompt runs once after every target's frontier and the combined diff settle. An absent or explicitly empty hook runs no review at that checkpoint; validation still runs. A model tier left absent or explicitly empty makes that spawn inherit the executor's session model.
 
-A configured `after_run` hook and the goal walks must see the same diff. Before final validation, execution commits every artifact edit -- including target-unit work and resumed delivery-review fixes -- and keys evidence to the clean base-to-`HEAD` diff. A hook that changes the artifact ends that pass: its fixes are committed before validation, then the original targets resume in a new run. A post-hook goal failure first becomes a concrete task under the plan that owns the goal; the next run executes it and re-finalizes. Nothing reaches delivery review on evidence from a superseded diff, and no artifact commit happens after final gates pass.
+Checks, configured review and goal walks must describe the same finished
+artifact. If a check or hook finds a problem, the executor fixes and commits
+the coherent change, then repeats the end pass against the new diff. Earlier
+passing evidence doesn't cover a later fix. The executor records checks and
+goal results, closes given tasks after the end pass, and leaves given plans
+open for your delivery review.
 
 Completing every task doesn't prove the outcomes arrived — the decomposition may have drifted while rerouting. The plan's own goals are always verified against what actually shipped.
 

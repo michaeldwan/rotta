@@ -5,7 +5,7 @@
 //
 //   <out dir>/main.js        the CLI and its dependencies, one ES module
 //   <out dir>/package.json   the CLI's name and version
-//   <out dir>/prime/         the MCP prime text: prime/*.md, less the Go CLI's cli/
+//   <out dir>/prime/         the MCP prime text
 //   <out dir>/web/dist/      the dashboard's build (mise run web-build), or a
 //                            copy of the --web-dist directory
 //
@@ -13,7 +13,7 @@
 // (src/resources.ts). The directory must not exist yet.
 import { build } from "esbuild";
 import { cpSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -75,8 +75,6 @@ writeFileSync(
 const prime = join(repo, "prime");
 cpSync(prime, join(dir, "prime"), {
   recursive: true,
-  filter: (path) =>
-    relative(prime, path).split(sep)[0] !== "cli" &&
-    (path.endsWith(".md") || statSync(path).isDirectory()),
+  filter: (path) => path.endsWith(".md") || statSync(path).isDirectory(),
 });
 cpSync(webDist, join(dir, "web", "dist"), { recursive: true });

@@ -18,10 +18,6 @@ import { layerEmptyDatabase, layerProjectDatabase } from "./ProjectDatabase.ts";
  *
  * `<project>` is the project's file name, `projectFileName`: its name with
  * each `/` as `+`, so `scratch/demo` is `projects/scratch+demo.db`.
- *
- * The Go CLI keeps its single database's backups at the top of `backups/`, as
- * files; a project's backups are a directory beside them, so neither prunes
- * the other's.
  */
 export const paths = (dir: string) => ({
   dir,

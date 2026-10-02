@@ -4,10 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { primeDirectory } from "./resources.ts";
 
-/**
- * Reads the prime text: every `.md` under `prime/` except `cli/`, the frozen
- * copy the Go CLI renders.
- */
+/** Reads every `.md` under `prime/`. */
 export const readPrimeText = (dir: string) =>
   Effect.promise(async () => {
     const text: Record<string, string> = {};
@@ -15,7 +12,7 @@ export const readPrimeText = (dir: string) =>
     for (const entry of entries) {
       const path = join(entry.parentPath, entry.name);
       const key = relative(dir, path);
-      if (entry.isFile() && entry.name.endsWith(".md") && !key.startsWith("cli/")) {
+      if (entry.isFile() && entry.name.endsWith(".md")) {
         text[key] = await readFile(path, "utf8");
       }
     }

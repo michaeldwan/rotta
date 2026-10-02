@@ -5,11 +5,10 @@ import type { ThingId } from "../ThingId.ts";
 import type { ThingRecord } from "./records.ts";
 import { attachDetails, idSet, thingColumns, toRecord, type ThingRow } from "./things.ts";
 
-// The child_of subtree under a thing, as tree renders it, with the sibling
-// order ported from Go's internal/view/forest.go: live before closed, plans
-// before tasks before notes, then most recent activity in the node's subtree
-// (its own update or newest comment, or any descendant's), then id. After that
-// sort, an open sibling that blocks another open sibling is moved ahead of it.
+// The child_of subtree under a thing, as tree renders it. Siblings sort live
+// before closed, plans before tasks before notes, then by newest activity in
+// the subtree (update or comment), then id. After that sort, an open sibling
+// that blocks another open sibling is moved ahead of it.
 
 export interface ForestNode {
   readonly thing: ThingRecord;

@@ -198,7 +198,7 @@ export const attachEdges = (things: ReadonlyArray<ThingRecord>) =>
       ORDER BY e.type, e.created_at, e.source_id, e.target_id
     `;
     for (const row of rows) {
-      // Go's EdgeRef always carries title and status; only the stamp is omitempty.
+      // Edge references always carry title and status; empty provenance is omitted.
       const stamp = omitEmpty({ updated_at: formatMs(row.updated_at), updated_by: row.updated_by });
       const source = byId.get(row.source_id);
       if (source !== undefined) {
@@ -261,9 +261,8 @@ export const loadGoals = (ids: ReadonlyArray<ThingId>) =>
       ORDER BY thing_id, position, id
     `;
     for (const row of rows) {
-      // As in Go's Goal, outcome, verification, created_at and state are always
-      // present, even empty: a goal imported from the Go store can have an empty
-      // outcome or verification. Only the provenance and stamp fields are omitempty.
+      // Required goal fields stay present even when empty. Only optional
+      // provenance and stamp fields are omitted.
       const goal: GoalRecord = {
         id: row.id,
         thing_id: row.thing_id,

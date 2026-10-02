@@ -429,7 +429,7 @@
   color: var(--fg-muted);
 }
 
-/* An empty outcome or verification, which a goal imported from the Go store can have. */
+/* An empty outcome or verification. */
 .goalMissing {
   font-style: italic;
   color: var(--fg-dim);

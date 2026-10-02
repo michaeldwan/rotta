@@ -1,9 +1,7 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 
-// One project's database, squashed from the Go store's 53 migrations into the
-// shape they ended at, less scopes and sessions: a project is a whole database,
-// and MCP has no session.
+// One project's database.
 //
 // Tables are STRICT. Mutable records carry created/updated provenance (the
 // caller's actor) and soft-delete columns; a delete sets deleted_at and nothing
@@ -35,9 +33,7 @@ const statements = [
   ) STRICT`,
   `CREATE INDEX idx_things_live ON things (status) WHERE deleted_at IS NULL`,
 
-  // JSON values, one row per (thing, key). An imported thing's 16-character Go
-  // id is its `thing_oid` property, so references written before the import
-  // still resolve (ThingId.ts).
+  // JSON values, one row per (thing, key).
   `CREATE TABLE properties (
     thing_id INTEGER NOT NULL REFERENCES things (id) ON DELETE CASCADE,
     key TEXT NOT NULL,

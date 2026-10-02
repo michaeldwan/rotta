@@ -10,10 +10,10 @@ import { isTerminal } from "./validate.ts";
 // Claims: a thing is in use by whoever holds the token the server issued when
 // it was claimed. A claim changes neither the thing nor its frontier; it only
 // takes the thing out of plain `ready`. The token is compared on re-claim and
-// release and never shown by a read. Ported from Go's internal/db/claim.go.
+// release and never shown by a read.
 
 const tokenPrefix = "claim_";
-/** Lowercase Crockford base32, the alphabet thing ids used in the Go store. */
+/** Lowercase Crockford base32. */
 const alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
 /** What the server issues: the prefix, then 16 random bytes as 26 base32 characters. */
 const tokenPattern = /^claim_[0-9a-hjkmnp-tv-z]{26}$/;

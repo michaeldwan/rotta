@@ -16,9 +16,8 @@
 # you this branch's frontend over the installed server's API; the warning below
 # says so when the branch changes the server's code.
 #
-# It is the TS server's API this frontend reads, so with no TS server on the
-# live store (it is down, or the Go server is back after a rollback) there is
-# nothing for it to read, and it says so and stops.
+# This frontend reads the installed TS server's API. With no server on the
+# live store, there is nothing for it to read, and it says so and stops.
 #
 # Writes are real. The dashboard's status control posts to the live database
 # through the same core the MCP tools write with. There is no undo.
@@ -43,7 +42,7 @@ lock_field() {
 	grep -o "\"$1\":[0-9]*" "$lock" 2>/dev/null | head -n 1 | cut -d: -f2 || true
 }
 
-# /_/version is the TS server's own route; the Go server doesn't answer it.
+# /_/version is the TS server's own route.
 answers() { curl -sf -m 1 -o /dev/null "http://127.0.0.1:$1/_/version"; }
 
 ui_pid="$(listener "$ui_port")"

@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
 # Installs the TS CLI as a copy that runs with no repo checkout:
 #
-#   scripts/install-cli <install dir> <bin dir>
+#   scripts/install-cli [--web-dist <dir>] <install dir> <bin dir>
 #
 # <install dir> gets the bundle packages/cli/scripts/bundle.ts builds (main.js,
 # package.json, prime/, web/dist/), replaced whole; one that holds anything
 # but an earlier install is refused, since replacing it would delete files the
 # install didn't write. <bin dir>/things becomes a launcher that runs it with
 # this node by absolute path, since a LaunchAgent has no PATH to find node on.
-# A <bin dir>/things that isn't such a launcher is the Go binary: it moves to
-# <bin dir>/things-go, kept for rollback, and with a things-go already there
-# this refuses rather than overwrite either.
+# An existing <bin dir>/things must be this script's launcher, not an
+# unrelated file or a symlink.
 #
 # Needs web/dist built (mise run web-build). `mise run binstall` runs this for
 # ~/.local/share/things/cli and ~/bin, on main only.
 set -euo pipefail
 
+bundle_args=()
+if [[ "${1:-}" == "--web-dist" && $# -ge 2 ]]; then
+  bundle_args=(--web-dist "$2")
+  shift 2
+fi
 if [[ $# -ne 2 ]]; then
-  echo "usage: scripts/install-cli <install dir> <bin dir>" >&2
+  echo "usage: scripts/install-cli [--web-dist <dir>] <install dir> <bin dir>" >&2
   exit 2
 fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -32,6 +36,10 @@ for path in "$dir" "$node"; do
   fi
 done
 
+if [[ -L "$dir" ]]; then
+  echo "install-cli: $dir is a symlink; pick an install directory" >&2
+  exit 1
+fi
 if [[ -e "$dir" ]]; then
   if [[ ! -d "$dir" ]]; then
     echo "install-cli: $dir isn't a directory" >&2
@@ -50,24 +58,33 @@ fi
 
 launcher="$bin/things"
 marker="# things launcher, written by scripts/install-cli"
-if [[ -e "$launcher" ]] && ! grep -qF "$marker" "$launcher"; then
-  if [[ -e "$bin/things-go" ]]; then
-    echo "install-cli: $launcher isn't a launcher, and $bin/things-go exists; move one of them aside" >&2
-    exit 1
-  fi
+if [[ -L "$launcher" ]] || {
+  [[ -e "$launcher" ]] && { [[ ! -f "$launcher" ]] || ! grep -qxF "$marker" "$launcher"; }
+}; then
+  echo "install-cli: $launcher isn't this script's launcher; move it aside or pick another bin dir" >&2
+  exit 1
 fi
 
-rm -rf "$dir.new"
-node "$root/packages/cli/scripts/bundle.ts" "$dir.new"
-
-if [[ -e "$launcher" ]] && ! grep -qF "$marker" "$launcher"; then
-  mv "$launcher" "$bin/things-go"
-  echo "moved the Go binary $launcher to $bin/things-go"
+if [[ -e "$dir.new" || -L "$dir.new" || -e "$dir.old" || -L "$dir.old" ||
+  -e "$launcher.new" || -L "$launcher.new" ]]; then
+  echo "install-cli: an install staging path already exists; move it aside and retry" >&2
+  exit 1
+fi
+# The staging paths were absent above, so they're this run's own: remove them
+# on any exit, and put back the previous install if the swap didn't finish.
+cleanup() {
+  rm -rf "$dir.new" "$launcher.new"
+  if [[ -e "$dir.old" && ! -e "$dir" ]]; then mv "$dir.old" "$dir"; else rm -rf "$dir.old"; fi
+}
+trap cleanup EXIT
+if [[ ${#bundle_args[@]} -gt 0 ]]; then
+  node "$root/packages/cli/scripts/bundle.ts" "${bundle_args[@]}" "$dir.new"
+else
+  node "$root/packages/cli/scripts/bundle.ts" "$dir.new"
 fi
 
 # A running server keeps the code it loaded; it reads the new copy's
 # dashboard build and, after a restart, the rest.
-rm -rf "$dir.old"
 if [[ -e "$dir" ]]; then mv "$dir" "$dir.old"; fi
 mv "$dir.new" "$dir"
 rm -rf "$dir.old"

@@ -13,13 +13,13 @@ import type { Thing, TreeNode } from "./types";
 // nothing in here pickable. So the marker is composed over the row AND its whole
 // child_of subtree. Nothing here is faked: every signal (`frontier`, `claimed`,
 // `stale`) already arrives on each forest node, set together by
-// attachFrontierBulk in internal/db/frontier.go.
+// attachFrontier in packages/core/src/model/things.ts.
 //
 // The vocabulary is the model's own — `reviewable`, `ready`, `claimed`,
-// `blocked` — so the dashboard and the CLI teach one set of words.
+// `blocked` — so the dashboard and MCP teach one set of words.
 
 // TERMINAL_GLYPH is the glyph a closed thing carries, keyed by the terminal statuses
-// (db.TerminalStatuses()). One table, because the list is the only surface that drops
+// (done and canceled). One table, because the list is the only surface that drops
 // terminal things — everywhere else you already have a subject (the graph's nodes,
 // the parent chip above it, the rail's related items) a done thing has to look the
 // same. It is also the only place those two words are written down here.
@@ -74,8 +74,7 @@ export const MARKER_COLOR: Record<StateMarker, string> = {
 export interface ComposedState {
   marker: StateMarker;
   // claimed rides alongside the marker rather than replacing it — `claimed` is
-  // not a Frontier member (internal/db/frontier.go: it rides alongside whatever
-  // frontier a thing reads), and the pulsing dot treats it the same way. It is
+  // not a Frontier member, and the pulsing dot treats it the same way. It is
   // composed over the subtree exactly like the marker, so a plan with a claimed
   // child shows the dot even though the plan itself carries no claim.
   claimed: boolean;
@@ -94,11 +93,8 @@ export interface ComposedState {
 //     agents are on it and there is nothing else here to pick up.
 //  4. blocked — everything else.
 //
-// The property this produces: `ready` shows exactly when `things ready` on that
-// row would hand something back. That is what rule 2's not-claimed clause is
-// for — ready.go excludes claimed things from `things ready` (`AND NOT EXISTS
-// (SELECT 1 FROM claims_live ...)`), so dropping the clause would make the
-// marker promise work the CLI refuses to give. A claimed leaf therefore reads
+// Rule 2 excludes claimed things, just as listReady does by default
+// (packages/core/src/model/ready.ts). A claimed leaf therefore reads
 // `claimed`, not `ready`.
 //
 // Terminal things contribute nothing: closed work is neither waiting on you nor

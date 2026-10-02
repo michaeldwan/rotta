@@ -4,34 +4,34 @@ A task system your coding agents can actually be trusted to drive.
 
 You hand work to agents. They lose the thread between sessions, close things that
 were never verified, rediscover the same bug twice, and hand you a "ready" queue
-that's half-blocked. The problem isn't the agents — it's that the place they
+that's half-blocked. The problem isn't the agents -- it's that the place they
 track work is a markdown file or a ticket system built for humans, with no notion
-of what's actually pickable, what blocks what, or what "done" means.
+of what's pickable, what blocks what, or what "done" means.
 
-The agent starts cold every session — no memory of the last one, no channel to the
-agents working beside it. If the worker doesn't remember, the work-state can't live
-in the worker: not in the conversation, not in one agent's head, not in a markdown
-file the next agent has to read end-to-end before it knows which 5% mattered. It has
-to live outside — in something queryable and structured that hands the agent exactly
-what's relevant to the task in front of it, and nothing else. The conversation is
-disposable; the store is what persists.
+The agent starts cold every session. If the worker doesn't remember, the
+work-state can't live in the worker: not in the conversation, not in one agent's
+head, not in a markdown file the next agent has to read end-to-end before it knows
+which 5% mattered. It has to live outside -- in something queryable and structured
+that hands the agent what's relevant to the work in front of it. The conversation
+is disposable; the store is what persists.
 
-`things` is a local-first, queryable task store built for the agent first and the
-human second — one SQLite database on your machine, no service, no account, no
-cloud.
+`things` is a local task store driven by agents over MCP, with a dashboard for
+humans. A Node daemon serves one SQLite database per project. No account or cloud
+service is required. The core also runs in Durable Object SQLite tests; a hosted
+Cloudflare product isn't shipped.
 
 ## The loop you drive by talking
 
-The cycle is **capture → plan → execute → delivery review → land**. You're
-present for two moments — planning and delivery review; the rest runs on its
-own. `docs/WORKFLOW.md` is the full account; here's the shape.
+The cycle is **capture → plan → execute → delivery review → land**. Planning
+and delivery review take your attention; execution runs autonomously. The full
+account is in [docs/WORKFLOW.md](docs/WORKFLOW.md).
 
 ```mermaid
 flowchart LR
     capture["capture<br/>anything, zero friction"] --> plan["plan<br/>your intent → a plan"]
     plan --> execute["execute<br/>autonomous"]
     execute -->|"verification passes"| review["delivery review<br/>did it achieve your objective?"]
-    review -->|"refine — normal, not failure"| plan
+    review -->|"refine -- normal, not failure"| plan
     review -->|"you call it good"| land["land<br/>wrap up, plan closed"]
 
     classDef you fill:#e8d44d22,stroke:#b89b00,stroke-width:2px
@@ -40,189 +40,133 @@ flowchart LR
     class capture,execute,land system
 ```
 
-**Capture** costs one call, from you or an agent mid-task: a bug, an idea, a
-friction. It lands as a note under the work it came from and waits — out
-of the way, never lost.
+**Capture** costs one call: a bug, an idea, a friction. It lands as a note under
+the work it came from, or in the inbox, and waits -- out of the way, never lost.
 
-**Plan** — you describe what you want. The agent shapes it into a plan: a parent
-carrying one or more GOALS (an outcome fused to a walkable verification) and
-child tasks that decompose the work, filed in one transaction. Then a *separate*
-agent runs a plan review before you commit — could a cold agent ship every task
-from the repo and the graph alone, with none of this conversation? If anything
-load-bearing is still stuck in the chat, the plan fails and gets fixed.
-Goals live on the plan; you approve them, and that's the one bar that stays fixed
-while the work runs.
+**Plan** turns your request into a parent carrying goals and child work, filed
+in one transaction. Each goal pairs an outcome with a walkable verification.
+You approve the target. A fresh agent reviews whether a cold reader could ship
+it from the repo and graph alone. Anything load-bearing still stuck in the chat
+gets put into the plan.
 
-```console
-$ things tree 7zs8pts6hy2wfkc7
-{"id":"7zs8pts6hy2wfkc7","title":"Add email signup","status":"open","frontier":"blocked","type":"plan","children":[{"id":"b43emv36fckcrz2r","title":"Schema + migration","status":"open","frontier":"ready","type":"task","children":[]},{"id":"kvtvbw6xzcsx4fsk","title":"Signup endpoint","status":"open","frontier":"blocked","type":"task","children":[]},{"id":"tn2gcbvt9kxksr5g","title":"Confirmation email","status":"open","frontier":"blocked","type":"task","children":[]}]}
-```
+**Execute** picks ready work, claims it, reads its full context, builds and
+checks it. Tasks are steps, not independently graded outcomes. Work that could
+have been requested on its own is a nested plan with its own goals. Once the
+combined changes pass project checks and every goal has been verified against
+what shipped, the given plan is `reviewable` and comes back to you, still open.
 
-`frontier` is the derived read on each row — `ready`, `blocked`, or `reviewable`,
-computed from goals, blockers, and open committed sub-work (`task` or `plan`).
-Here the first task is `ready` and the rest wait on it.
+**Delivery review** puts the finished thing and execution's accumulated notes
+in front of you. Did the declared outcomes achieve your objective? Is it what
+you wanted? Refinement goes back through planning -- one plan for the work, not
+one per round of feedback.
 
-**Execute** is autonomous. The agent picks the next pickable task, reads its full
-context, does the work, and closes it on its own judgment — a step is not graded
-on its own; what is graded is whether the plan holding it achieved its ask. Work
-that could have been asked for on its own isn't a task at all — it's a nested plan
-carrying that ask as its goals, walked against the artifact before it closes.
-`things ready` only ever shows work that's genuinely pickable: nothing with an
-unfinished blocker or an open committed-work child. Notes wait for
-delivery review instead. The queue tells the truth. The loop only comes back to
-you when it has to — a blocker outside the plan, or a spec too ambiguous to
-execute — and each of those is a planning gap surfaced, not the loop failing.
-A judgment only you can make isn't a third reason, because it isn't a goal at
-all — goals are what an agent can walk. Yours happens at delivery review, with
-the finished thing in front of you.
+**Land** is yours to trigger: a merge, a submitted PR, a published draft,
+whatever completion means in the project. Earlier approval isn't permission to
+push or publish. The tool won't close a plan over unresolved open descendants.
 
-```console
-$ things ready 7zs8pts6hy2wfkc7
-{"id":"b43emv36fckcrz2r","title":"Schema + migration","status":"open","frontier":"ready","type":"task","unblocks":1}
-```
-
-When every task lands and the plan's goals are verified against what actually
-shipped, the plan turns `reviewable` — that's the loop handing it back to you.
-
-**Delivery review** — now you're looking at the finished thing, runnable and
-inspectable. You judge it against what you meant, with any notes execution
-surfaced on the table. Feedback that clarifies scope or intent *is* planning, so
-refinement loops back through plan — one plan for the work, not a new one per
-round.
-
-**Land** — you call it good and put the work across the project's completion point:
-a commit, a PR, a published draft. Crossing that line is always yours to trigger;
-the tool won't close a plan over an unprocessed note.
-
-To run an entire plan end-to-end without babysitting it, the `execute`
-procedure (`/things:execute` in Claude Code, `/things-execute` in pi)
-drives the loop autonomously inside an isolated
-`git worktree` — implementing each ready task, running configured `after_task`
-review prompts, committing the settled artifact, validating the combined final
-diff, firing the configured `after_run` prompt once, walking the plan's goals
-against what shipped, then stopping at `reviewable` for your sign-off and merge.
-Create the worktree from your default-branch checkout (where `<branch>` is a short
-name for this run):
-
-```console
-$ git worktree add -b <branch> ../<branch>
-$ cd ../<branch>
-```
-
-Start the agent in that directory and run `/things:execute <id>`.
+In Claude Code, start with `/things:plan`, `/things:execute <id> [<id>...]`,
+or `/things:triage`. In pi, use `/things-plan`, `/things-execute <id> [<id>...]`,
+or `/things-triage`. These entry points load the current procedure from MCP.
+The executor coordinates worktrees, implementers, commits, checks and goal
+verification; the server stores the graph and enforces its gates.
 
 ## Context rides the graph
 
-A plan's body, decisions, and comments inherit down to every task under it —
-so whoever picks up a task three levels deep reads them in the same call that
-hands them the work.
+A thing's body and comments inherit down every `child_of` path. Someone picking
+up a task three levels deep reads the relevant decisions in the same `show`
+call that hands them the work. Pin "use a single table for this" to the plan and
+the implementer reads it without anyone re-explaining it. Comments append new
+context without rewriting the goal being worked toward.
 
-```mermaid
-flowchart TB
-  PL["plan"] -->|child_of| T1["task"]
-  PL -->|child_of| T2["task"]
-  C>"comment — decision pinned up front,<br/>or context appended mid-flight"] -. attaches .-> PL
-  C -. inherits down .-> T1
-  C -. inherits down .-> T2
+**Identify the value, define the outcome, diff the world to make it happen.**
+Planning fixes a target and a first path to reach it. From there **the target
+holds still, the path is free to reroute** as the work teaches you. You **verify
+the outcome, not the implementation**, so execution can change how without
+changing what for.
+
+This kills untrustworthy ready queues, plans only their authors can run,
+checkbox "done", context lost between sessions, and discoveries filed into the
+void. An achieved stamp binds to the goal text it blessed: changing that text
+invalidates it instead of leaving a checkbox ticked over a different target.
+
+## The model
+
+Three authored types:
+
+- **note** -- something noticed but not adopted as work; no goals, never ready.
+- **task** -- a step under an open task or plan; no goals, closes on the
+  executor's judgment and message.
+- **plan** -- work with goals; closes only when every goal is achieved and no
+  descendant remains open.
+
+Status is `open`, `done` or `canceled`. Progress is derived as `frontier`:
+`ready`, `blocked`, `reviewable`, or the status itself for notes and terminal
+work. `frontier_reasons` names the work or goal to deal with. Claims mark work
+as in use without changing its frontier, and plain `ready` excludes them.
+
+A project is a hard database boundary, not a git repo or a scope filter. Several
+repos can share a project. Thing IDs are integers within it: `#42` in prose,
+`42`, `"42"` or `"#42"` in tool input. Imported old IDs and their unique prefixes
+still resolve as aliases. No operation crosses project databases.
+
+### MCP operations, not shell commands
+
+Call the tool named by the operation with the JSON input shown. The project
+comes from the MCP connection, never from these inputs. This example files a
+plan and its two steps in a fresh scratch project:
+
+```text
+apply {"ops":[
+  {"op":"new","ref":"$p","title":"Add email signup","type":"plan","goals":[{"outcome":"Visitors can sign up for email","verification":"Submit the signup form in a test environment and confirm the address is recorded"}]},
+  {"op":"new","ref":"$schema","title":"Schema and migration","type":"task"},
+  {"op":"new","ref":"$endpoint","title":"Signup endpoint","type":"task"},
+  {"op":"link","source":"$schema","target":"$p","type":"child_of"},
+  {"op":"link","source":"$endpoint","target":"$p","type":"child_of"},
+  {"op":"link","source":"$schema","target":"$endpoint","type":"blocks"}
+]}
 ```
 
-Pin "use a single table for this" to the plan, and the doer reads it without
-anyone re-explaining it. And mid-flight an agent narrates what it learns by
-*appending* a comment, never by editing the spec — so context accretes without
-anyone corrupting a goal it's working toward.
+Use the returned IDs in subsequent calls. In a fresh project's first batch,
+these are plan 1 and tasks 2 and 3; goal 1 is numbered within its plan. After
+agreement and plan review, the approval and reads look like:
 
-## Where the attention goes
+```text
+update {"id":1,"goals":[{"id":1,"stamp":{"verdict":"approved"}}]}
+tree {"ids":[1],"fields":"all"}
+ready {"targets":[1]}
+show {"ids":[2],"fields":"all"}
+```
 
-The discipline, in one line: **identify the value, define the outcome, diff the
-world to make it happen.** Planning fixes a target — one or more GOALS, each an
-outcome (the end state, true once it lands) fused to the verification that tests
-it — and a first path to reach it. From there **the target holds still, the path
-is free to reroute** as the work teaches you. You **verify the outcome, not
-the implementation**, so the plan is free to change everything about *how*
-without ever touching *what for*.
+Task 2 is ready; task 3 waits on it. `show` includes inherited context.
+`apply`, `tree`, `ready` and `show` return `{items:[...]}`. This is a shape
+example, not a request to file demo work in your real backlog.
 
-That's why planning is where you spend your attention, so execution needs almost
-none. You nail the goal — what "done" and "correct" mean — up front, with fresh
-agents attacking the plan until a cold reader could ship it from the repo and the
-graph alone. Once the goal is fixed, the agent runs the loop unattended: it picks
-the next pickable task, does it, and checks what shipped against the plan's
-goals — no round trip through you. Your attention is front-loaded onto the one
-decision that steers everything, not spread thin babysitting each step.
-
-## What it kills
-
-- **Untrustworthy "ready" queues.** `things ready` derives pickability from
-  blockers and open committed sub-work. If it shows up, you can start it.
-- **Plans only their author can run.** A plan clears plan review only if a cold
-  agent could execute every task from the repo and the graph alone. That's the
-  proof the front-loaded thinking landed in the store, not in the conversation
-  you're about to throw away.
-- **Checkbox "done."** A goal isn't a checkbox — it's an outcome fused to a
-  verification, and closing a plan requires that verification walked against the
-  real artifact. `reviewable` is a plan-level gate: every goal confirmed, grading
-  the outcome, not the steps.
-- **Verification that outlives its target.** An achieved stamp is bound to the
-  goal text it blessed. Re-declare that goal and the stamp is void, so the plan
-  can't close on a verification of an outcome nobody re-approved. Checkboxes stay
-  ticked when the target moves; these don't.
-- **Context lost between sessions.** A new session rebinds from a branch and an
-  id: `things show <id>` hands it the task plus everything that inherits down to
-  it. No handoff essay, no re-reading the last session's chat.
-- **Discoveries filed into the void.** Hit a bug mid-task? One call captures it as
-  work, linked to what you were doing — not a stray line in a chat log nobody reads
-  again.
-
-## The model, in one line
-
-Two nouns. **Work** is one of three authored types — a **note** (a
-noticing, no goals), a **task** (a committed step, carrying no goals), or a **plan**
-(work with its own goals). **Comments** carry context or a stated decision and
-inherit down to descendants. Status (`open → done | canceled`) and edges
-apply to any type; where the work actually stands is *derived* — a `frontier` of
-`ready`/`blocked`/`reviewable` computed from goals, blockers, and open committed
-sub-work.
-
-That's the surface. The full model — goals as outcome+verification, how plans
-nest and who approves them, the cycle stage by stage — lives in `docs/WORKFLOW.md`,
-and agents get it plus the per-activity procedure from the MCP server: its
-instructions, and its `prime` tool for each topic.
-
-## Installing (early testing)
-
-This is the current setup for people trying `things` while it's still in flux.
-`things` runs as a local server, `things serve`, that agents reach over MCP.
+## Installing -- early testing
 
 Prerequisites: [mise](https://mise.jdx.dev) installed and activated, and
 `claude` and `pi` on your PATH.
 
 ```console
 $ git clone https://github.com/michaeldwan/things && cd things
-$ mise install           # installs Go, Node.js, pnpm
+$ mise install           # installs Node 24 and pnpm
 $ mise run dogfood       # installs `things` into ~/bin, plus both agent plugins
 ```
 
 `mise run dogfood` is `mise run binstall` followed by the Claude Code plugin
-and pi extension installs in [Agent plugins](#agent-plugins). It runs both,
-so with only one agent installed, run `mise run binstall` and that agent's
-install by hand.
+and pi extension installs. It runs both, so with only one agent installed, run
+`mise run binstall` and that agent's install by hand. It updates user settings
+and the shared CLI/server, so use it only for an authorized install from
+`main`, never to verify a branch. The separate pi RPC worker package is
+described in [harness/pi-subagents/README.md](harness/pi-subagents/README.md).
 
-`mise run binstall` runs only on `main`. It bundles the CLI into
-`~/.local/share/things/cli` and writes a `~/bin/things` launcher that runs it
-with mise's `node` by absolute path, so run it again after a node major
-upgrade. A Go `things` binary already at `~/bin/things` moves to
-`~/bin/things-go`. If `things serve` runs as a `dev.things.serve` LaunchAgent,
-binstall restarts it onto the new install. Package dependencies install
-invisibly through `mise deps` when tasks run.
+`mise run binstall` builds the dashboard, bundles the CLI into
+`~/.local/share/things/cli`, and writes `~/bin/things`. Dependencies install
+through mise with the frozen lockfile. There's no current binary-release or
+npm-publishing pipeline.
 
-The [GitHub Releases](https://github.com/michaeldwan/things/releases) archives
-still hold the Go CLI, which keeps every project in one `things.db` and serves
-MCP on port 7717. To move a Go store to the server here, see
-[Moving from the Go store](#moving-from-the-go-store).
-
-The store is `$THINGS_DIR`, else `~/.config/things`: `config.json`,
-`projects/<project>.db`, `backups/<project>/` and `server.lock`. Every command
-takes `--dir` to name another one; run from a source checkout, the CLI has no
-default store and requires it.
+The launcher pins the install's Node executable by absolute path, so install
+again after a Node major upgrade. The installer refuses an unrelated existing
+launcher or symlink -- it doesn't move it to a fallback name.
 
 ### Keeping the server running
 
@@ -266,282 +210,192 @@ an `EnvironmentVariables` dict setting `THINGS_DIR` to the plist. After editing
 the plist, run `launchctl bootout gui/$(id -u)/dev.things.serve` and the
 `bootstrap` line again.
 
-Each repo that uses `things` names its project in `THINGS_PROJECT`, in the
-environment its agent starts in. With mise active in your shell, the repo's
-`mise.toml` does it:
+Under another supervisor, run the installed `things serve` in the foreground
+and restart it after an update.
+
+### Project selection and integrations
+
+Set `THINGS_PROJECT` in the environment the agent starts in. For example, in a
+repo's `mise.toml`:
 
 ```toml
 [env]
 THINGS_PROJECT = "my-project"
 ```
 
-A Claude Code-only repo can set it in `.claude/settings.json` `env` instead. A
-name is one or more `/`-separated segments of letters, digits, `.`, `_` and
-`-`, such as `things` or `michaeldwan/things`. Several repos can share a
-project. The project's database is created by its first write, so there's
-nothing else to set up, and the repo carries no MCP config: the agent plugins
-add the server.
+Project names have one or more `/`-separated segments containing letters,
+digits, `.`, `_` or `-`; no segment can be empty, `.`, `..`, `_` or `-`.
+Nothing is inferred from cwd or git. A project's first MCP write creates its
+database and returns `created_project`. Connecting and reading create none.
 
-Then install the plugin for your agent, below, start the agent in the repo, and
-say "let's plan it."
+Both integrations use `THINGS_MCP_URL`, default `http://127.0.0.1:7720/mcp`,
+and send `THINGS_PROJECT` as `X-Things-Project`:
 
-### Agent plugins
+- **Claude Code:** the marketplace lists `harness/claude-code`. Its plugin adds
+  the server and `/things:plan`, `/things:execute`, `/things:triage`. Tools are
+  `mcp__plugin_things_things__<tool>`. Claude Code caches plugins per commit;
+  dogfood refreshes the marketplace and user-scope plugin to the checkout's
+  commit. Without a project header the server offers only `prime`, explaining
+  opt-in. A Claude Code-only repo can set the project in `.claude/settings.json`
+  `env`; set URL overrides in the shell.
+- **pi:** `harness/pi` loads in place, so edits reach the next session or
+  `/reload`. It registers `mcp__things__<tool>` and the matching skills and
+  prompt templates only when `THINGS_PROJECT` is set. Keep default codemode
+  exposure so the server's instructions reach the model. A project-local
+  `things` MCP config takes precedence; remove stale entries pointing at an
+  old endpoint before using the extension's registration.
 
-Each plugin adds the `things` MCP server at `THINGS_MCP_URL`, default
-`http://127.0.0.1:7720/mcp`, and sends `THINGS_PROJECT` to it as the
-`X-Things-Project` header. The server gives the agent the `things` tools and
-the procedures. The plugins also add commands that start a procedure: plan,
-execute, triage.
+Neither integration runs CLI agent commands or session-start hooks. Custom MCP
+clients need the URL and `X-Things-Project` header. The server supports
+2026-07-28 stateless requests and 2025-11-25 sessions. Writes record the
+client's `clientInfo` name/version. Claim ownership uses the opaque token
+returned by `claim`, not protocol-session identity.
 
-**Claude Code** — the repo is a plugin marketplace named `things`. Add it from
-GitHub or from a checkout. Claude Code runs the plugin from a copy it caches
-per commit, so a checkout's new commits reach the next session after
-`claude plugin marketplace update things` and
-`claude plugin update things@things` (`mise run dogfood` runs both):
+## Serving and storage
 
-```console
-$ claude plugin marketplace add michaeldwan/things      # or /path/to/checkout
-$ claude plugin install things@things
+The installed `things serve` binds `127.0.0.1:7720`; `THINGS_WEB_PORT` overrides
+the port. It serves until SIGINT or SIGTERM. A second server on the store, or
+another process holding the port, fails rather than replacing it or choosing
+another port.
+
+The store is `--dir`, else `$THINGS_DIR`, else `~/.config/things`. A CLI run
+from a source checkout requires `--dir` even with `THINGS_DIR` set.
+
+```text
+config.json
+projects/<project>.db
+backups/<project>/things-<UTC time>-<reason>.db
+server.lock
 ```
 
-That gives the `things` server, whose tools are named
-`mcp__plugin_things_things__<tool>`, and `/things:plan`,
-`/things:execute <id> [<id>...]` and `/things:triage`. In a repo without
-`THINGS_PROJECT` the server offers only `prime`, which says how to opt in. A private repo needs git access that doesn't prompt: an SSH key
-in `ssh-agent`, or `gh auth login` then `gh auth setup-git`. A GitHub install
-updates with `claude plugin marketplace update things`, or turn on auto-update
-for the marketplace under **Marketplaces** in `/plugin`. The plugin is on in
-every repo once installed; turn it off in one with
-`"enabledPlugins": {"things@things": false}` in its `.claude/settings.json`.
+A `/` in a project's name becomes `+` in database and backup paths. Routes use
+the name with its slashes:
 
-**pi** — install the package from a checkout. pi loads a local path in place,
-so an edit reaches the next session or `/reload`:
+- `/` -- project list; `/<project>/` -- dashboard.
+- `/<project>/-/<id>` -- thing detail, with imported-alias redirects.
+- `/<project>/-/api/` -- project API; `/_/` -- server routes.
+- `/mcp` -- MCP for the header-selected project.
 
-```console
-$ pi install /path/to/checkout/harness/pi
+Dashboard status writes use `config.json`'s `owner`, else `$USER`. That owner
+is provenance, not authentication or project selection. This is a loopback
+service, not an authenticated remote endpoint.
+
+The supported Node commands are `serve`, `backup create|list|prune`,
+`import`, `--help` and `--version`. Agents use MCP for graph operations and
+prime; there are no CLI `new`, `ready`, `show`, `init` or `prime` commands.
+
+## Development and scratch verification
+
+Never test branch code against the live store or install it over the live
+launcher. Opening a database can migrate it or update its views. Read the real
+backlog over MCP, but verify behavior on a dev or scratch store.
+
+`mise run serve-dev` seeds `storage/dev` from each project's newest TS backup
+snapshot, then serves source on port 7719. `mise run data:seed` is idempotent;
+`mise run data:reset` replaces a marked seed with fresh snapshots and refuses
+while it may be served. Seeding reads backup files, never source databases,
+and copies no config or lockfile. The optional arguments let both tasks use
+scratch destinations and scratch backup sources -- see [AGENTS.md](AGENTS.md).
+
+For an empty scratch store, from a checkout:
+
+```sh
+scratch="$(mktemp -d)"
+THINGS_WEB_PORT=7719 node packages/cli/src/main.ts serve --dir "$scratch/store"
 ```
 
-In a session started with `THINGS_PROJECT` set it adds the `things` server,
-whose tools are named `mcp__things__<tool>`, `/things-plan`,
-`/things-execute <id> [<id>...]` and `/things-triage`, and the matching skills;
-without it, it adds nothing.
+Stop with Ctrl-C. Use a free test port if 7719 is already held; don't stop an
+unrelated listener. Point a branch's harness integration at that server:
 
-To try a branch's plugin for one session, from its worktree, run
-`claude --plugin-dir harness/claude-code`, which replaces the installed
-`things` plugin for that session, or `pi -e ./harness/pi`. pi loads the
-worktree's copy beside the installed one; the `-e` copy loads first, and the
-installed one then adds nothing. Set `THINGS_MCP_URL` to
-point the session at a dev server; without it, it uses the one on 7720.
-`mise run dogfood` is binstall plus both installs from the checkout.
+```sh
+THINGS_PROJECT=demo THINGS_MCP_URL=http://127.0.0.1:7719/mcp \
+  claude --plugin-dir harness/claude-code
+THINGS_PROJECT=demo THINGS_MCP_URL=http://127.0.0.1:7719/mcp \
+  pi -e ./harness/pi
+```
+
+Without the URL override, both connect to live. Check for additional MCP
+configurations pointing there; don't use `--strict-mcp-config` to isolate the
+Claude Code plugin, since it drops its server too. Restrict shell access in
+test agent sessions. The pi worktree extension registers before an installed
+copy, which then adds nothing.
+
+`mise run web-dev` gives frontend HMR on 5173 over the worktree's dev server.
+`mise run web-live` gives HMR on 5174 over the installed live server already
+running. It never starts, stops or replaces that server, and its status writes
+are real. Use it only for authorized inspection of real-data layouts, never
+for branch backend verification. Dev pages carry a data-source pill; built
+pages don't.
+
+Checks: `mise run ci` mirrors CI; `mise run build` produces the standalone
+bundle. Individual suites and scratch-install guidance are in
+[AGENTS.md](AGENTS.md).
+
+## Backups
+
+The installed CLI can create, list and prune project backups; each command
+accepts a project or operates on all projects when omitted. For a scratch
+store with a project created through MCP:
+
+```sh
+node packages/cli/src/main.ts backup create demo --dir "$scratch/store"
+node packages/cli/src/main.ts backup list demo --dir "$scratch/store"
+node packages/cli/src/main.ts backup prune demo --dir "$scratch/store"
+```
+
+Each emits JSON lines with project, path, reason, time and size. Listing opens
+no database. Snapshots are self-contained, including writes in WAL. serve
+checks at startup and every ten minutes, taking a periodic snapshot when the
+newest periodic backup is more than two hours old. Existing databases with
+pending migrations get a `premigrate` backup before migration.
+
+Retention keeps all backups younger than 24 hours, then the newest per UTC day
+until 72 hours old. Older backups are deleted. A startup backup failure stops
+serve; a runtime failure is retried and appears in `/_/status` and the dashboard.
+Recovery and legacy-file handling are in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#backups-and-recovery).
+
+## Legacy import -- old Go backups only
+
+`import` remains for existing snapshots of the retired single-database system.
+It doesn't synchronize stores and isn't a TS project export/import command.
+Never give it a live `things.db`; it refuses that name.
+Choose the old typed scopes from your legacy records or config, then import a
+backup into an isolated destination:
+
+```sh
+node packages/cli/src/main.ts import legacy-demo \
+  --scope git:example.com/alpha --dir "$scratch/imported" "$legacy_backup"
+```
+
+Here `$legacy_backup` is an existing legacy snapshot, not a current project
+backup. Repeat `--scope` for multiple scopes. The import takes live scoped
+things and unscoped descendants, assigns integer IDs, preserves old aliases,
+and reports dropped edges and IDs left unchanged in prose. Repeating it adds
+only previously unseen things; it doesn't update imported rows. Inspect the
+result in the scratch destination before any authorized production import.
 
 ## Execution config
 
-Execution policy is optional, per install, and lives in the store's
-`config.json`. `things` doesn't ship a file; a missing file means no execution
-overrides.
+Optional store-level `config.json` sets model tiers and prompt hooks:
 
 ```json
 {
-  "models": {
-    "small": "provider/small-model",
-    "standard": "provider/standard-model",
-    "large": "provider/large-model"
-  },
-  "hooks": {
-    "after_task": "Run the project's per-unit review",
-    "after_run": "Review the combined final diff"
-  },
-  "harness": {
-    "pi": {
-      "models": {"standard": "provider/pi-standard"},
-      "hooks": {"after_task": "Run the pi review workflow"}
-    }
-  }
+  "owner": "md",
+  "models": {"standard": "provider/standard-model"},
+  "hooks": {"after_task": "Run the project's per-unit review", "after_run": "Review the combined final diff"},
+  "harness": {"pi": {"models": {"standard": "provider/pi-standard"}}}
 }
 ```
 
-Harness overrides merge one key at a time. In the example, pi overrides only
-`models.standard` and `hooks.after_task`; every sibling falls through to the
-global value. An absent model tier, or an explicit empty string that suppresses
-a global model, leaves the spawned agent on the executor's session model. An
-absent or explicitly empty hook means nothing runs at that checkpoint -- the
-procedure simply has no such step; validation still runs. Supported override
-keys are `claude-code` and `pi`; `executing` and `implementing` refuse to
-render with any other, or with a model id that spans lines. Keys the file
-doesn't use are ignored.
-
-## Serving agents over MCP
-
-`things serve` runs the server in the foreground for a process supervisor to
-keep running, such as a `dev.things.serve` LaunchAgent whose plist runs
-`~/bin/things serve`. It listens on `127.0.0.1:7720` (`THINGS_WEB_PORT` changes
-the port). MCP is at `/mcp`, for the project the request's
-`X-Things-Project` header names; a request with no header gets only the
-`prime` tool, which says to set `THINGS_PROJECT`, and a header that isn't a
-project name is refused. A project's dashboard is at `/<project>/`, a thing at
-`/<project>/-/<id>`, and `/` lists the projects. A project is its database,
-`projects/<project>.db`, with each `/` in the name written as `+`. Its first
-write creates it, and says so; connecting or reading creates nothing, and a
-project with no database reads as empty. Dashboard writes are recorded as
-`config.json`'s `owner`, else `$USER`. One server serves a store: a second
-`things serve` on it, or anything else holding the port, exits non-zero. While it runs, it backs up each project every 2 hours into
-`backups/<project>/`; `things backup create|list|prune [project]` does the same
-by hand.
-
-The plugins configure the server for Claude Code and pi. Any other MCP client
-needs the URL and the header, as in this `mcpServers` entry:
-
-```json
-{
-  "mcpServers": {
-    "things": {
-      "type": "http",
-      "url": "http://127.0.0.1:7720/mcp",
-      "headers": {"X-Things-Project": "my-project"}
-    }
-  }
-}
-```
-
-The server speaks MCP 2026-07-28, and 2025-11-25 for clients that don't speak
-2026-07-28 yet. It gives the agent the operating reference in its instructions,
-one tool per operation, a `prime` tool for procedure topics, and `execute`,
-`planning` and `triage` as prompts (in Claude Code,
-`/mcp__plugin_things_things__execute <ids>`, several ids separated by
-commas). The Claude Code plugin's
-`/things:execute` and the pi extension's `/things-execute` start the same
-procedures.
-Writes are recorded under the client's name and version, and a claim is held
-by the token `claim` returns.
-
-### pi
-
-With `THINGS_PROJECT` set, the things extension (from `mise run dogfood`)
-registers the `things` server and adds the `/things-plan`,
-`/things-execute <ids>` and `/things-triage` commands and the matching skills,
-and the server's instructions and tools reach the model through pi's default
-codemode. A `things` server in the project's `.pi/mcp.json` takes precedence
-over the extension's, so delete one an earlier setup wrote. pi doesn't support
-MCP prompts. Keep pi's default exposure: with `"exposure": "direct"` the server's
-instructions never reach the model. A scripted `pi -p` run needs
-`< /dev/null`, or it waits on stdin.
-
-## Moving from the Go store
-
-For a machine whose data is in a Go store: `things.db` in `$THINGS_DIR`, else
-`~/.config/things`. The server here keeps a database per project, so each
-project in the Go `config.json` `projects` map, a name and the scopes its
-things carry, becomes one. Run these from the repo's `main` checkout; the
-paths below assume the default store.
-
-1. **Install.** Pause agent sessions, then `mise run dogfood`. It moves the Go
-   `~/bin/things` to `~/bin/things-go`, installs the new CLI as
-   `~/bin/things`, and restarts the `dev.things.serve` LaunchAgent, whose plist
-   runs `~/bin/things serve`: from here the new server serves port 7720 and the
-   Go server is gone, so nothing writes the Go store. If no LaunchAgent ran the
-   Go server, stop however you ran it (`things web` or `things serve`), then
-   set one up as in [Keeping the server running](#keeping-the-server-running).
-2. **Take the final Go backup.** Every import reads it, never the live
-   `things.db`:
-
-   ```console
-   $ ~/bin/things-go backup create      # prints the backup's path: <backup>
-   ```
-
-3. **List the projects and their scopes:**
-
-   ```console
-   $ jq -r '.projects | to_entries[] | "\(.key): \(.value | join(" "))"' ~/.config/things/config.json
-   ```
-
-   For scopes no project names yet, `~/bin/things-go scope list` shows every
-   scope the store's things carry. A Go store that never served MCP has no
-   `projects` map, and this prints nothing. Pick a project name for each
-   group of scopes from `scope list` yourself.
-4. **Import each project:**
-
-   ```console
-   $ things import --scope <scope> [--scope <scope> ...] <project> <backup>
-   ```
-
-   It prints the project's counts, then a line for each thing skipped, edge
-   dropped and old id left as written in prose. Rerunning adds only what's new.
-5. **Compare.** With the repo's `go-reference` tag fetched:
-
-   ```console
-   $ mise run import:compare -- --snapshot <backup> --imported ~/.config/things --config ~/.config/things/config.json
-   ```
-
-   It runs the Go server on a copy of the backup and the new server on a copy
-   of the store, and compares each project's things, statuses and frontier.
-   Zero differences is the pass; otherwise it exits non-zero. Without a
-   `projects` map, compare one project at a time, naming the scopes you
-   imported it with:
-
-   ```console
-   $ mise run import:compare -- --snapshot <backup> --imported ~/.config/things --project <project> --scope <scope> [--scope <scope> ...]
-   ```
-6. **Take the first backups:** `things backup create` (every project).
-7. **Point each repo at its project.** In each repo, set `THINGS_PROJECT` to
-   its project's name and remove the MCP config that named the Go server, as
-   in [Moving a repo to `THINGS_PROJECT`](#moving-a-repo-to-things_project).
-8. **Check.** `http://127.0.0.1:7720/` lists every project, and
-   `things backup list` shows a backup for each. In each repo, a new agent
-   session has the `things` tools, and `ready` lists the work you expect.
-
-**What stays behind.** An import takes the live things carrying one of the
-project's scopes, and the unscoped things under them through `child_of`. Left
-in the Go store: things whose scopes no project names, unscoped things with no
-scoped `child_of` ancestor, and deleted things. `~/bin/things-go scope list`
-counts them (`scope: null` for unscoped).
-
-**Rollback.** The Go store isn't written after step 1, so it is as the final
-backup left it; writes made through the new server are lost.
-
-```console
-$ mv ~/bin/things ~/bin/things-ts
-$ mv ~/bin/things-go ~/bin/things
-$ launchctl kickstart -k gui/$(id -u)/dev.things.serve
-```
-
-Then restore the MCP config each repo had before step 7 and re-add any
-local-scope entries you removed.
-
-## Updating
-
-The server reads its instructions and procedures from the installed copy when
-it starts, so a restart picks up a new install. After pulling, on `main`:
-
-```console
-$ git pull
-$ mise run dogfood
-```
-
-binstall restarts the `dev.things.serve` LaunchAgent; restart `things serve`
-yourself under any other supervisor.
-
-### Moving a repo to `THINGS_PROJECT`
-
-The server used to serve each project's MCP at `/<owner>/<project>/mcp`, and
-`things init` wrote that URL into a repo's `.mcp.json` and `.pi/mcp.json`. The
-server no longer serves those URLs. In each repo still configured that way:
-
-1. Set `THINGS_PROJECT` to the project's current name, the `<project>` in the
-   old URL, for example in the repo's `mise.toml` `[env]`.
-2. Remove the `things` server from `.mcp.json` and `.pi/mcp.json`, deleting a
-   file that holds nothing else. Remove any local-scope Claude Code entry for
-   the old URL too: `claude mcp list` shows it, and
-   `claude mcp remove -s local <name>` removes it.
-3. If the repo's `.claude/settings.json` has `"things@things": false` under
-   `enabledPlugins`, remove it. That setting turns the plugin off in the repo,
-   and an earlier move to MCP added it.
-4. Start a new session from a shell with `THINGS_PROJECT` set. `ready` lists
-   the project's work.
+Overrides merge per key. An absent tier uses the executor's session model;
+an empty harness value suppresses its global value. Absent or empty hooks
+render no step, but project checks still run. Supported harness keys are
+`claude-code` and `pi`. Execution-topic rendering refuses unsupported harness
+overrides and multiline model IDs. Missing config means no overrides.
 
 ## Going deeper
 
-| Doc | What it is | Who reads it |
-|---|---|---|
-| **README.md** | This — the canonical overview | Start here |
-| **docs/WORKFLOW.md** | How you work with it — the cycle and the model | Anyone adopting or driving it |
-| **docs/ARCHITECTURE.md** | How the tool is built — storage, project boundaries, internals | Contributors and the curious |
+- [docs/WORKFLOW.md](docs/WORKFLOW.md) -- the model and the cycle.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) -- storage, operations and hosts.
+- [AGENTS.md](AGENTS.md) -- contributor conventions, checks and safety boundaries.

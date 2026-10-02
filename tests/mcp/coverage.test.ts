@@ -41,7 +41,7 @@ async function approvedPlan(title: string) {
   return plan;
 }
 
-describe("remaining txtar and reference contracts over MCP", () => {
+describe("read and reference contracts over MCP", () => {
   test("mixed apply projections select each result type, including explicit union fields and effects", async () => {
     for (const fields of [undefined, "slim", "all", "id,title,source_id"]) {
       const result = await client.tool<Items<Record<string, unknown>>>("apply", {

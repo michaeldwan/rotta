@@ -77,7 +77,7 @@ describe("backup names", () => {
       "things-20260708T120000Z-other.db",
       "things-20261308T120000Z-manual.db",
       "things-20260708T120000Z-manual.db-wal",
-      "things-PRE-RESTORE-schema21-21.db",
+      "archive.db",
       "things",
     ]) {
       assert.isUndefined(parseName(name), name);
@@ -328,13 +328,13 @@ describe("backup status", () => {
 });
 
 describe("store backups", () => {
-  it.effect("keep each project's backups apart from the Go CLI's", () =>
+  it.effect("ignore top-level files when listing and pruning project backups", () =>
     Effect.gen(function* () {
       const dir = yield* tempDir;
       const root = join(dir, "backups");
-      // The Go CLI's backups: files at the top of backups/, old enough to prune.
-      const goBackup = place(root, now - 80 * hour, "periodic");
-      writeFileSync(join(root, "things-PRE-RESTORE-schema21-21.db"), "go");
+      // A top-level file with a backup name old enough to prune must stay untouched.
+      const topLevelBackup = place(root, now - 80 * hour, "periodic");
+      writeFileSync(join(root, "archive.db"), "unrelated");
       const things = place(join(root, "things"), now - 80 * hour, "manual");
       const other = place(join(root, "other"), now - hour, "manual");
 
@@ -351,8 +351,8 @@ describe("store backups", () => {
         deleted.map((file) => [file.project, file.path]),
         [["things", things]],
       );
-      assert.isTrue(existsSync(goBackup));
-      assert.isTrue(existsSync(join(root, "things-PRE-RESTORE-schema21-21.db")));
+      assert.isTrue(existsSync(topLevelBackup));
+      assert.isTrue(existsSync(join(root, "archive.db")));
     }).pipe(Effect.scoped),
   );
 

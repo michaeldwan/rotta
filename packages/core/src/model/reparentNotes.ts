@@ -12,7 +12,6 @@ import { isTerminal } from "./validate.ts";
 // The `reparent_notes_to` sweep: before a close, move the closing thing's open
 // note descendants onto a plan above it, so the done gate, which counts every
 // open descendant, stops counting them and the plan's review sees them.
-// Ported from Go's internal/db/reparent.go.
 
 const field = "reparent_notes_to";
 

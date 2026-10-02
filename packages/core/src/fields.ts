@@ -5,8 +5,7 @@ import { ValidationError } from "./errors.ts";
 // `slim`, or a comma-separated list of dotted paths ("id,properties.area").
 // Projection keeps the shape: "properties.area" returns {properties: {area}}.
 // A path that is missing on a row is skipped; a top-level name a result type
-// doesn't have is refused. Ported from Go's internal/fieldselect and
-// cmd/things/fields.go.
+// doesn't have is refused.
 
 /** A parsed `fields` value. */
 export type Selector =

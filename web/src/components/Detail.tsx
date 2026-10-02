@@ -425,8 +425,7 @@ function GoalRow(props: { goal: GoalEntry; clock: number }) {
           ⋯
         </button>
       </div>
-      {/* A goal imported from the Go store can have an empty outcome or
-          verification; say so rather than leave a gap. */}
+      {/* Say when an outcome or verification is empty rather than leave a gap. */}
       <Show
         when={g().outcome.trim()}
         fallback={<div class={`${styles.goalOutcome} ${styles.goalMissing}`}>no outcome</div>}
@@ -609,7 +608,7 @@ export function transitionOrnament(comment: NonNullable<Thing["comments"]>[numbe
 
 // transitionColor is the transition badge's colour: the `--status-<name>` token of
 // the status it moved to, or a neutral one for a status with no token, such as
-// the `active` or `planned` a comment imported from the Go store can name.
+// `active` or `planned` in historical comments.
 export function transitionColor(to: string): string {
   return `var(--status-${to}, var(--fg-faint))`;
 }

@@ -38,12 +38,12 @@ describe("things --version", () => {
 });
 
 describe("things backup", () => {
-  it("creates, lists and prunes backups per project, beside the Go CLI's", async () => {
+  it("creates, lists and prunes project backups without touching top-level files", async () => {
     const dir = await store(["alpha", "beta"]);
-    const goBackups = join(dir, "backups");
-    await mkdir(goBackups);
-    const goBackup = join(goBackups, "things-20000101T000000Z-periodic.db");
-    await writeFile(goBackup, "go");
+    const backupsRoot = join(dir, "backups");
+    await mkdir(backupsRoot);
+    const topLevelBackup = join(backupsRoot, "things-20000101T000000Z-periodic.db");
+    await writeFile(topLevelBackup, "unrelated");
 
     const created = await run(["backup", "create", "--dir", dir]);
     assert.strictEqual(created.code, 0, created.stderr);
@@ -85,7 +85,7 @@ describe("things backup", () => {
     assert.strictEqual(all[1]?.["path"], expired);
     assert.deepInclude(all[1], { reason: "manual", created_at: "2000-01-01T00:00:00Z", size: 3 });
     assert.notInclude(listed.stdout, "notes.txt");
-    assert.notInclude(listed.stdout, goBackup);
+    assert.notInclude(listed.stdout, topLevelBackup);
 
     const onlyBeta = await run(["backup", "list", "beta", "--dir", dir]);
     assert.deepStrictEqual(
@@ -105,7 +105,7 @@ describe("things backup", () => {
       },
     ]);
     assert.isFalse(existsSync(expired));
-    assert.isTrue(existsSync(goBackup));
+    assert.isTrue(existsSync(topLevelBackup));
   });
 
   it("backs up a slash-named project into its '+' directory, by name", async () => {

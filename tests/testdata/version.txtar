@@ -1,3 +1,0 @@
-# Version works without a database.
-things version
-stdout 'things '

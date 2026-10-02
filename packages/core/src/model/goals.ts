@@ -8,8 +8,7 @@ import type { GoalState } from "../tools/outputs.ts";
 import { registerGoalTypeCheck } from "./transaction.ts";
 
 // Goal writes: declaring a new thing's goals, and merging an update's goal
-// entries into the live ones (edit, append, reorder, remove, stamp). Ported
-// from Go's internal/db/goal.go and stamp.go.
+// entries into the live ones (edit, append, reorder, remove, stamp).
 //
 // A goal is numbered within its thing: the next number is one past the highest
 // the thing has ever used, deleted goals included, so a number is never reused.

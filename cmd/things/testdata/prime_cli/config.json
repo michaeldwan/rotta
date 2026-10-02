@@ -1,8 +1,0 @@
-{
-  "models": {"small": "cfg-small", "standard": "cfg-standard", "large": "cfg-large"},
-  "hooks": {
-    "after_task": "Run the task review.\n\nFix what it finds:\n  - blocking first",
-    "after_run": "Run the whole-diff review."
-  },
-  "harness": {"pi": {"models": {"standard": "pi-standard"}}}
-}

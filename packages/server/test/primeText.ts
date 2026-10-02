@@ -6,15 +6,11 @@ import { harnesses, type Harness } from "../src/index.ts";
 /** The repo's `prime/` directory, which the Node host serves from. */
 export const primeDirectory = fileURLToPath(new URL("../../../prime/", import.meta.url));
 
-/**
- * The prime text as a host provides it: every `.md` under `prime/` except
- * `cli/`, the frozen copy the Go CLI renders.
- */
+/** The prime text as a host provides it: every `.md` under `prime/`. */
 export const primeText: Readonly<Record<string, string>> = Object.fromEntries(
   readdirSync(primeDirectory, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
     .map((entry) => relative(primeDirectory, join(entry.parentPath, entry.name)))
-    .filter((path) => !path.startsWith("cli/"))
     .map((path) => [path, readFileSync(join(primeDirectory, path), "utf8")]),
 );
 

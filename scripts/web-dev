@@ -25,7 +25,7 @@ lock="$store/server.lock"
 
 listener() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -n 1 || true; }
 
-# /_/version is the TS server's own route; the Go server doesn't answer it.
+# /_/version is the TS server's own route.
 answers() { curl -sf -m 1 -o /dev/null "http://127.0.0.1:$port/_/version"; }
 
 # The pid the dev store's lock names, or "" if there is no lock. The lock, not
@@ -56,6 +56,10 @@ if [[ -n "$ui_pid" ]]; then
 	fi
 	exit 1
 fi
+
+# Validate the seed destination before stopping anything. This also refuses
+# storage/dev when a symlink would point it at the live store.
+mise run data:seed >&2
 
 # Stop a dev-store server this worktree left running. Always stop and restart
 # rather than reuse: a leftover server runs that session's code, and quietly
@@ -91,8 +95,6 @@ if [[ -n "$held" ]]; then
 	echo "web-dev: stop it yourself, or set THINGS_WEB_PORT to a free port." >&2
 	exit 1
 fi
-
-mise run data:seed >&2
 
 api_pid=""
 cleanup() { [[ -z "$api_pid" ]] || kill "$api_pid" 2>/dev/null || true; }
