@@ -157,6 +157,19 @@
   box-shadow: 0 0 7px color-mix(in srgb, var(--state-working) 90%, transparent);
 }
 
+/* Who holds the claim and for how long, beside the pill it explains. A holder
+ * name can be long (a client name and version), so it shrinks and truncates
+ * before it pushes the id and the head controls out of the row. */
+.claimMeta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
 .idGroup {
   display: flex;
   align-items: center;

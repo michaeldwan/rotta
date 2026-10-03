@@ -24,7 +24,7 @@ export interface Thing {
   goals?: Goal[];
   claimed?: boolean;
   session?: string;
-  claimed_at?: string;
+  claim?: { claimed_by?: string; claimed_at: string; expires_at: string; yours?: boolean };
   unblocks?: number;
   children?: Thing[];
   edges?: { outgoing?: { child_of?: { id: ID }[]; relates_to?: { id: ID }[] } };

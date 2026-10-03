@@ -102,7 +102,9 @@ Three authored types:
 Status is `open`, `done` or `canceled`. Progress is derived as `frontier`:
 `ready`, `blocked`, `reviewable`, or the status itself for notes and terminal
 work. `frontier_reasons` names the work or goal to deal with. Claims mark work
-as in use without changing its frontier, and plain `ready` excludes them.
+as in use without changing its frontier, and plain `ready` excludes them. A
+claim expires 30 minutes after the last call carrying its token, so work an
+agent abandons returns to `ready` on its own.
 
 A project is a hard database boundary, not a git repo or a scope filter. Several
 repos can share a project. Thing IDs are integers within it: `#42` in prose,

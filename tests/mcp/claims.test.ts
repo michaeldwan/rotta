@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
   createClient,
@@ -14,7 +16,7 @@ interface Thing {
   status: string;
   frontier: string;
   claimed?: boolean;
-  claimed_at?: string;
+  claim?: { claimed_by?: string; claimed_at: string; expires_at: string; yours?: boolean };
   updated_at: string;
   updated_by: string;
   goals: { id: ID }[];
@@ -25,6 +27,7 @@ interface Claim {
   token: string;
   claimed_by: string;
   claimed_at: string;
+  expires_at: string;
 }
 const agentA = { name: "claude-code", version: "claims-a" };
 const agentB = { name: "pi", version: "claims-b" };
@@ -128,7 +131,11 @@ describe("claims held by server-issued tokens", () => {
         id: plan.id,
         claimed: true,
         frontier: "ready",
-        claimed_at: held.claimed_at,
+        claim: {
+          claimed_by: held.claimed_by,
+          claimed_at: held.claimed_at,
+          expires_at: held.expires_at,
+        },
       }),
     ]);
     expect(included[0].token).toBeUndefined();
@@ -288,5 +295,171 @@ describe("claims held by server-issued tokens", () => {
     await client.tool("delete", { id: plan.id });
     await refuses("claim", { ids: [plan.id] }, "not_found");
     await refuses("release", { ids: [plan.id], token: held.token }, "not_found");
+  });
+});
+
+const leaseMs = 30 * 60 * 1000;
+
+/** Moves the stored expiry of the claims on ids into the past, as if 30 minutes went by. */
+function expire(ids: ID[]) {
+  const db = new DatabaseSync(join(server.store, "projects", `${server.project}.db`), {
+    timeout: 5_000,
+  });
+  try {
+    const update = db.prepare("UPDATE claims SET expires_at = ? WHERE thing_id = ?");
+    for (const id of ids) update.run(Date.now() - 1_000, Number(id));
+  } finally {
+    db.close();
+  }
+}
+
+/** Asserts a claim expires a full lease after `since`, the time just before the call that set it. */
+function expectLeaseFrom(claim: Thing["claim"], since: number) {
+  expect(claim).toBeDefined();
+  const expires = Date.parse(claim!.expires_at);
+  expect(expires).toBeGreaterThanOrEqual(since + leaseMs);
+  expect(expires).toBeLessThan(Date.now() + leaseMs + 1);
+}
+
+async function readyRows(args: Record<string, unknown>): Promise<Thing[]> {
+  return (await client.tool<{ items: Thing[] }>("ready", { fields: ["id", "claim"], ...args }))
+    .items;
+}
+
+describe("claim leases", () => {
+  test("a claim expires 30 minutes after it was taken, and show and ready report it", async () => {
+    const a = await readyPlan("lease a");
+    const b = await readyPlan("lease b");
+    const claims = await claim([a.id, b.id]);
+    for (const held of claims) {
+      expect(Date.parse(held.expires_at) - Date.parse(held.claimed_at)).toBe(leaseMs);
+      expect((await show(held.thing_id)).claim).toEqual({
+        claimed_by: held.claimed_by,
+        claimed_at: held.claimed_at,
+        expires_at: held.expires_at,
+      });
+    }
+    const rows = await readyRows({ targets: [a.id], include_claimed: true });
+    expect(rows).toEqual([
+      {
+        id: a.id,
+        claim: {
+          claimed_by: claims[0].claimed_by,
+          claimed_at: claims[0].claimed_at,
+          expires_at: claims[0].expires_at,
+        },
+      },
+    ]);
+    await release([a.id, b.id], claims[0].token);
+  });
+
+  test("add_comment with another token or none on a claimed thing leaves the holder's claim untouched", async () => {
+    const held = await readyPlan("held by A");
+    const other = await readyPlan("held by B");
+    const [mine] = await claim([held.id]);
+    const [theirs] = await claim([other.id], undefined, agentB);
+    const before = (await show(held.id)).claim;
+    for (const token of [theirs.token, undefined]) {
+      await client.tool(
+        "add_comment",
+        { id: held.id, body: "a note on work someone else holds", ...(token ? { token } : {}) },
+        agentB,
+      );
+    }
+    const after = await show(held.id);
+    expect(after.claimed).toBe(true);
+    expect(after.claim).toEqual(before);
+    await release([held.id], mine.token);
+    await release([other.id], theirs.token, agentB);
+  });
+
+  test("an expired claim frees its thing; its token renews it until another caller takes it", async () => {
+    const a = await readyPlan("expiring a");
+    const b = await readyPlan("expiring b");
+    const unrelated = await readyPlan("unrelated");
+    const claims = await claim([a.id, b.id]);
+    const token = claims[0].token;
+
+    expire([a.id, b.id]);
+    expect((await ready(a.id)).map((thing) => thing.id)).toEqual([a.id]);
+    expect((await ready(b.id)).map((thing) => thing.id)).toEqual([b.id]);
+    for (const id of [a.id, b.id]) {
+      const shown = await show(id);
+      expect(shown.claimed).toBeUndefined();
+      expect(shown.claim).toBeUndefined();
+    }
+
+    // ready with the token renews both and marks them as the token's.
+    let since = Date.now();
+    const mine = await readyRows({ targets: [a.id, b.id], include_claimed: true, token });
+    expect(mine.map((row) => row.id)).toEqual([a.id, b.id]);
+    for (const row of mine) {
+      expect(row.claim).toMatchObject({
+        claimed_at: claims.find((held) => held.thing_id === row.id)!.claimed_at,
+        yours: true,
+      });
+      expectLeaseFrom(row.claim, since);
+    }
+    expect(await ready(a.id)).toEqual([]);
+    expect(await ready(b.id)).toEqual([]);
+
+    // A write carrying the token, on any thing, renews them too.
+    expire([a.id, b.id]);
+    since = Date.now();
+    await client.tool("add_comment", { id: unrelated.id, body: "still working", token });
+    for (const id of [a.id, b.id]) {
+      const shown = await show(id);
+      expect(shown.claimed).toBe(true);
+      expectLeaseFrom(shown.claim, since);
+    }
+
+    // Once another caller takes one over, the old token gets claim_held on it.
+    expire([a.id, b.id]);
+    const [taken] = await claim([a.id], undefined, agentB);
+    const again = await client.tool<{ items: Claim[]; errors: Array<{ id: ID; code: string }> }>(
+      "claim",
+      { ids: [a.id, b.id], token },
+    );
+    expect(again.items.map((item) => item.thing_id)).toEqual([b.id]);
+    expect(again.errors).toEqual([expect.objectContaining({ id: a.id, code: "claim_held" })]);
+    await release([a.id], taken.token, agentB);
+    await release([b.id], token);
+  });
+
+  test("apply takes one token for the call, and its ops take none", async () => {
+    const held = await readyPlan("held across apply");
+    const note = await client.write<Thing>("create", { title: "apply target" });
+    const [mine] = await claim([held.id]);
+    expire([held.id]);
+    const since = Date.now();
+    await client.tool("apply", {
+      ops: [{ op: "add_comment", id: note.id, body: "batched" }],
+      token: mine.token,
+    });
+    expectLeaseFrom((await show(held.id)).claim, since);
+    const refused = await client.callTool("apply", {
+      ops: [{ op: "add_comment", id: note.id, body: "x", token: mine.token }],
+    });
+    expect(refused.refusal).toMatchObject({ code: "validation" });
+    await release([held.id], mine.token);
+  });
+
+  test("a token the server couldn't have issued is refused by writes, apply and ready", async () => {
+    const note = await client.write<Thing>("create", { title: "bad token target" });
+    for (const [tool, args] of [
+      ["add_comment", { id: note.id, body: "never lands" }],
+      ["update", { id: note.id, title: "never lands" }],
+      ["apply", { ops: [{ op: "update", id: note.id, title: "never lands" }] }],
+      ["ready", {}],
+    ] as const) {
+      const result = await client.callTool(tool, { ...args, token: "none" });
+      expect(result.refusal, tool).toMatchObject({ code: "validation", path: "token" });
+    }
+    const shown = await client.tool<{ items: Array<{ title: string; comments?: unknown[] }> }>(
+      "show",
+      { ids: [note.id] },
+    );
+    expect(shown.items[0].title).toBe("bad token target");
+    expect(shown.items[0].comments).toBeUndefined();
   });
 });

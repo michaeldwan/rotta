@@ -71,7 +71,7 @@ goal to deal with:
   agenda, not a blocker.
 
 `ready` lists ready work that isn't claimed. With `"include_claimed":true`, it also lists
-claimed work that otherwise qualifies as ready, with `claimed: true` and `claimed_at`;
+claimed work that otherwise qualifies as ready, with `claimed: true` and its `claim`;
 blocked and reviewable claims stay out. With `targets`, it searches their descendants and
 unfinished blockers; without, the current project. `unblocks` counts what finishing a
 result would free.
@@ -80,7 +80,24 @@ result would free.
 
 A claim marks work as in use without changing its frontier or authored data. A thing has
 one claim holder at a time: claiming it while another holder has it fails with
-`claim_held`. Claimed things don't appear in plain `ready`. Closing a thing clears its claim;
-release an abandoned one with `release`.
+`claim_held`. Claimed things don't appear in plain `ready`. Closing a thing clears its claim.
 
 {{> claims}}
+
+A call renews every claim its token holds, not only the ids it names. `apply` takes one
+`token` for the whole call; its ops take none. An expired claim stops counting at once:
+the thing is back in plain `ready`, reads show it unclaimed, and another token can claim
+it. Until one does, the old token's next call renews it; after, the old token gets
+`claim_held` on it.
+
+A token on a write only renews; it never checks who holds what the write touches. A
+comment, a child, or an edge on a thing someone else holds goes through and leaves their
+claim alone.
+
+`release` with the token releases only what it holds; without one, it drops the claim
+whoever holds it. An abandoned claim expires on its own; `release` frees it sooner.
+
+Reads report a live claim as `claim`: `claimed_by`, `claimed_at` (when it was first taken;
+re-claiming keeps it), and `expires_at`. `show` and `ready` include it by default, `list`
+and `tree` when `fields` names `claim`. `ready` given a token marks the rows that token
+holds `claim.yours: true`.

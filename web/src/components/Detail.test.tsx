@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Forest, Thing, TreeNode } from "../types";
 import { buildRow } from "../forest";
 import {
+  claimMeta,
+  claimTitle,
   Detail,
   edgeGroups,
   goalStateSummary,
@@ -594,6 +596,48 @@ describe("Detail", () => {
     vi.useRealTimers();
   });
 
+  it("names who holds the thing's claim and for how long, beside the pill", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-07-01T12:04:30.000Z"));
+    const claimed = thing({
+      id: tid("t1"),
+      title: "A claimed task",
+      type: "task",
+      frontier: "ready",
+      claimed: true,
+      claim: {
+        claimed_by: "claude-code/2.1.287",
+        claimed_at: "2026-07-01T12:00:00.000Z",
+        expires_at: "2026-07-01T12:30:00.000Z",
+      },
+    });
+    const result = renderDetail({ subject: claimed, forest: [{ thing: claimed, children: [] }] });
+    const meta = await result.findByText("claude-code/2.1.287 · 4m");
+    expect(meta.title).toMatch(/^claimed .* · expires /);
+    // The pill and its dot stay as they were.
+    expect(result.getByText("claimed")).toBeTruthy();
+    expect(result.getByLabelText("an agent holds a claim in here")).toBeTruthy();
+  });
+
+  it("names no holder on a plan whose claim dot comes from a claimed child", async () => {
+    const child = thing({
+      id: tid("t1"),
+      title: "A claimed task",
+      type: "task",
+      frontier: "ready",
+      claimed: true,
+      claim: {
+        claimed_by: "claude-code/2.1.287",
+        claimed_at: "2026-07-01T12:00:00.000Z",
+        expires_at: "2026-07-01T12:30:00.000Z",
+      },
+    });
+    const result = renderDetail({ forest: [{ thing: subject, children: [{ thing: child }] }] });
+    await result.findByText("Land the redesigned dashboard");
+    expect(result.getByLabelText("an agent holds a claim in here")).toBeTruthy();
+    expect(result.container.textContent).not.toContain("claude-code/2.1.287");
+  });
+
   it("refetches the subject when the data version advances", async () => {
     stubFetch(subject);
     const [version, setVersion] = createSignal(1);
@@ -726,6 +770,30 @@ describe("pillState", () => {
     // false, since a note is not work and cannot be blocked by anything.
     const note = thing({ type: "note", status: "open", frontier: "open" });
     expect(pillState(note, undefined)).toEqual({ word: "open", color: "--fg-dim", claimed: false });
+  });
+});
+
+describe("claimMeta", () => {
+  const now = new Date("2026-07-01T12:04:30.000Z");
+  const claim = {
+    claimed_by: "claude-code/2.1.287",
+    claimed_at: "2026-07-01T12:00:00.000Z",
+    expires_at: "2026-07-01T12:34:00.000Z",
+  };
+
+  it("names the holder and how long it has held the claim", () => {
+    expect(claimMeta(0, claim, now)).toBe("claude-code/2.1.287 · 4m");
+    expect(claimMeta(0, claim, new Date("2026-07-01T14:00:00.000Z"))).toBe(
+      "claude-code/2.1.287 · 2h",
+    );
+  });
+
+  it("shows the age alone when the claim records no holder", () => {
+    expect(claimMeta(0, { ...claim, claimed_by: undefined }, now)).toBe("4m");
+  });
+
+  it("says when the claim was taken and when it expires", () => {
+    expect(claimTitle(0, claim)).toMatch(/^claimed .+ · expires .+$/);
   });
 });
 

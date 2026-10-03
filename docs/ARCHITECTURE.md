@@ -118,7 +118,7 @@ fields. Live views filter `deleted_at IS NULL`; no operation undeletes rows.
 | `comments` | increasing integer `id`, one `thing_id` home; context and status narration |
 | `goals` | `(thing_id, id)`; outcome, verification, position, digest and provenance |
 | `stamps` | increasing integer `id`; append-only verdict bound to a goal's digest |
-| `claims` | `thing_id`; token, claiming actor and time, separate from authored work |
+| `claims` | `thing_id`; token, claiming actor, time and expiry, separate from authored work |
 
 There are no scope or harness-session columns. Provenance is an actor, not
 MCP-session identity. Properties don't automatically capture a client's cwd or
@@ -207,9 +207,10 @@ terminal rows pass their authored status through.
 The public reason field is `thing_id`; for `goal_unapproved` it names the goal
 number, not another thing. `open_descendant` blocks closure, not reviewability.
 
-`ready` consumes the view, then selects work nobody has claimed. With
-`include_claimed:true`, it includes claimed rows only if otherwise eligible,
-adding `claimed_at`. Blocked and reviewable claims aren't in that result.
+`ready` consumes the view, then selects work nobody holds a live claim on.
+With `include_claimed:true`, it includes claimed rows only if otherwise
+eligible, with their `claim`. Blocked and reviewable claims aren't in that
+result.
 
 Without targets, ready excludes work with any unfinished predecessor up its
 `blocks` chain, including behind terminal intermediates. With targets, it
@@ -364,10 +365,25 @@ assert that any real plan's goal has passed.
 A claim changes neither authored work nor its frontier. It admits one token
 holder; another token gets `claim_held`. Terminal things can't be claimed,
 but blocked work can. Re-claim with the same returned token succeeds and
-refreshes `claimed_at`. Tokens never appear in reads or claim-held errors.
-Release with a token clears only what it holds; release by ID alone clears
-any holder for recovery. Claims have no automatic expiry. They're coordination,
-not an authorization lock on writes.
+keeps `claimed_at`, when the claim was first taken. Tokens never appear in
+reads or claim-held errors. Release with a token clears only what it holds;
+release by ID alone clears any holder for recovery. They're coordination, not
+an authorization lock on writes.
+
+A claim is a 30-minute lease (`CLAIM_LEASE_MS`), stored as `expires_at`.
+`claim`, `release`, `ready`, every write tool and `apply` (once, not per op)
+take an optional `token`; a call carrying one renews every claim it holds,
+before the rest of the call runs, so a refused write still renews. A write's
+token is only for renewal: it never checks who holds what the write touches.
+An expired claim counts for nothing, with no cleanup job: reads leave out
+`claimed` and `claim`, `ready` offers the thing, and another token can claim
+it, replacing the row. Until then the old token's renewal revives it. Reads
+show a live claim as `claim` (`claimed_by`, `claimed_at`, `expires_at`), and
+`ready` given a token marks the rows it holds `claim.yours`.
+
+`ready` isn't read-only, since it can renew, but the server still runs it
+through `ProjectDatabase.read` (`writesOnlyRenewals` on its definition): a
+project with no database holds no claims, and `ready` must not create one.
 
 ### Prime and integrations
 

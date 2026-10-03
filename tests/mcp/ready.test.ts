@@ -131,24 +131,25 @@ describe("ready membership", () => {
     expectIDs(await ready(client, [root.id]), [unclaimed.id]);
     const included = await ready(client, [root.id], true);
     expectIDs(included, [claimed.id, unclaimed.id]);
-    expect(included.find((row) => row.id === claimed.id)).toMatchObject({
-      claimed: true,
-      claimed_at: expect.any(String),
-    });
-    expect(included.find((row) => row.id === claimed.id)?.claimed_at).not.toBe("");
-    expect(included.find((row) => row.id === unclaimed.id)?.claimed_at).toBeUndefined();
-    const projection = await client.tool<Items<{ id: ID; claimed: boolean; claimed_at?: string }>>(
+    const claim = {
+      claimed_by: expect.any(String),
+      claimed_at: expect.stringMatching(/^\d{4}-/),
+      expires_at: expect.stringMatching(/^\d{4}-/),
+    };
+    expect(included.find((row) => row.id === claimed.id)).toMatchObject({ claimed: true, claim });
+    expect(included.find((row) => row.id === unclaimed.id)?.claim).toBeUndefined();
+    const projection = await client.tool<Items<{ id: ID; claimed: boolean; claim?: unknown }>>(
       "ready",
       {
         targets: [root.id],
         include_claimed: true,
-        fields: ["id", "claimed", "claimed_at"],
+        fields: ["id", "claimed", "claim"],
       },
     );
     expectIDs(projection.items, [claimed.id, unclaimed.id]);
     expect(projection.items.find((row) => row.id === claimed.id)).toMatchObject({
       claimed: true,
-      claimed_at: expect.any(String),
+      claim,
     });
     await client.tool("release", { ids: [claimed.id], token: claims.items[0].token });
     expectIDs(await ready(client, [root.id]), [claimed.id, unclaimed.id]);

@@ -143,57 +143,70 @@ describe("MCP protocols", () => {
       show: { properties: ["ids", "fields"], required: ["ids"] },
       list: { properties: ["filter", "fields"], required: [] },
       tree: { properties: ["ids", "depth", "fields"], required: ["ids"] },
-      ready: { properties: ["targets", "include_claimed", "fields"], required: [] },
+      ready: { properties: ["targets", "include_claimed", "fields", "token"], required: [] },
       create: {
-        properties: ["title", "body", "type", "subtype", "tags", "properties", "goals", "parent"],
+        properties: [
+          "title",
+          "body",
+          "type",
+          "subtype",
+          "tags",
+          "properties",
+          "goals",
+          "parent",
+          "token",
+        ],
         required: ["title"],
       },
       update: {
-        properties: ["id", "title", "body", "type", "subtype", "tags", "properties"],
+        properties: ["id", "title", "body", "type", "subtype", "tags", "properties", "token"],
         required: ["id"],
       },
       close: {
-        properties: ["id", "status", "message", "reparent_notes_to"],
+        properties: ["id", "status", "message", "reparent_notes_to", "token"],
         required: ["id", "status", "message"],
       },
-      reopen: { properties: ["id", "message"], required: ["id"] },
-      move: { properties: ["id", "parent"], required: ["id", "parent"] },
-      delete: { properties: ["id"], required: ["id"] },
+      reopen: { properties: ["id", "message", "token"], required: ["id"] },
+      move: { properties: ["id", "parent", "token"], required: ["id", "parent"] },
+      delete: { properties: ["id", "token"], required: ["id"] },
       link: {
-        properties: ["source", "target", "type"],
+        properties: ["source", "target", "type", "token"],
         required: ["source", "target", "type"],
       },
       unlink: {
-        properties: ["source", "target", "type"],
+        properties: ["source", "target", "type", "token"],
         required: ["source", "target", "type"],
       },
       add_goal: {
-        properties: ["id", "outcome", "verification", "position"],
+        properties: ["id", "outcome", "verification", "position", "token"],
         required: ["id", "outcome", "verification"],
       },
       edit_goal: {
-        properties: ["id", "goal", "outcome", "verification", "position"],
+        properties: ["id", "goal", "outcome", "verification", "position", "token"],
         required: ["id", "goal"],
       },
-      remove_goal: { properties: ["id", "goal"], required: ["id", "goal"] },
-      approve_goals: { properties: ["id", "goals", "reason"], required: ["id"] },
-      reject_goal: { properties: ["id", "goal", "reason"], required: ["id", "goal", "reason"] },
+      remove_goal: { properties: ["id", "goal", "token"], required: ["id", "goal"] },
+      approve_goals: { properties: ["id", "goals", "reason", "token"], required: ["id"] },
+      reject_goal: {
+        properties: ["id", "goal", "reason", "token"],
+        required: ["id", "goal", "reason"],
+      },
       mark_goal_achieved: {
-        properties: ["id", "goal", "evidence"],
+        properties: ["id", "goal", "evidence", "token"],
         required: ["id", "goal", "evidence"],
       },
       mark_goal_unmet: {
-        properties: ["id", "goal", "evidence"],
+        properties: ["id", "goal", "evidence", "token"],
         required: ["id", "goal", "evidence"],
       },
-      add_comment: { properties: ["id", "title", "body"], required: ["id"] },
-      delete_comment: { properties: ["id"], required: ["id"] },
-      apply: { properties: ["ops"], required: ["ops"] },
+      add_comment: { properties: ["id", "title", "body", "token"], required: ["id"] },
+      delete_comment: { properties: ["id", "token"], required: ["id"] },
+      apply: { properties: ["ops", "token"], required: ["ops"] },
       claim: { properties: ["ids", "token"], required: ["ids"] },
       release: { properties: ["ids", "token"], required: ["ids"] },
       prime: { properties: ["topic"], required: ["topic"] },
     };
-    const readOnly = new Set(["show", "list", "tree", "ready", "prime"]);
+    const readOnly = new Set(["show", "list", "tree", "prime"]);
     const destructive = new Set(["delete", "delete_comment", "remove_goal", "apply"]);
     const wrapped = new Set(["show", "list", "tree", "ready", "apply", "claim", "release"]);
     const { tools } = await client.request<{ tools: Tool[] }>("tools/list");

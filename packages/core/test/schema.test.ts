@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit } from "effect";
 import * as Migrator from "effect/sql/Migrator";
 import { SqlClient } from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { IdCounter } from "../src/IdCounter.ts";
 import {
   DatabaseTooNewError,
@@ -20,7 +21,10 @@ describe("migrate", () => {
   it.effect("creates the schema once and then does nothing", () =>
     Effect.gen(function* () {
       const first = yield* migrate;
-      assert.deepStrictEqual(first.applied, [[1, "init"]]);
+      assert.deepStrictEqual(first.applied, [
+        [1, "init"],
+        [2, "claim_expiry"],
+      ]);
       assert.isTrue(first.viewsRecreated);
 
       const second = yield* migrate;
@@ -38,6 +42,20 @@ describe("migrate", () => {
     }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("gives a claim taken before claims expired a full lease from the migration", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      yield* makeMigrate({ "0001_init": migrations["0001_init"]! });
+      yield* sql`INSERT INTO things (id, type, title, created_at, updated_at) VALUES (1, 'task', 'x', 0, 0)`;
+      yield* sql`INSERT INTO claims (thing_id, token, claimed_at) VALUES (1, 't', 1000)`;
+      yield* TestClock.setTime(5_000_000);
+      assert.deepStrictEqual((yield* migrate).applied, [[2, "claim_expiry"]]);
+      assert.deepStrictEqual(yield* sql`SELECT claimed_at, expires_at FROM claims`, [
+        { claimed_at: 1000, expires_at: 5_000_000 + 30 * 60 * 1000 },
+      ]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("runs a newer build's added migrations on a database an older build migrated", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient;
@@ -45,11 +63,11 @@ describe("migrate", () => {
 
       const newer = makeMigrate({
         ...migrations,
-        "0002_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
+        "0003_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
       });
       const result = yield* newer;
       // The views are dropped for the migration and recreated after it.
-      assert.deepStrictEqual(result, { applied: [[2, "extra"]], viewsRecreated: true });
+      assert.deepStrictEqual(result, { applied: [[3, "extra"]], viewsRecreated: true });
       assert.lengthOf(yield* sql`SELECT name FROM sqlite_schema WHERE name = 'extra'`, 1);
     }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -67,8 +85,8 @@ describe("migrate", () => {
           yield* sql`DROP TABLE things`;
           yield* sql`ALTER TABLE things_new RENAME TO things`;
         });
-        const result = yield* makeMigrate({ ...migrations, "0002_rebuild": rebuild });
-        assert.deepStrictEqual(result, { applied: [[2, "rebuild"]], viewsRecreated: true });
+        const result = yield* makeMigrate({ ...migrations, "0003_rebuild": rebuild });
+        assert.deepStrictEqual(result, { applied: [[3, "rebuild"]], viewsRecreated: true });
         const stored = yield* sql<{ readonly name: string }>`
         SELECT name FROM sqlite_schema WHERE type = 'view' ORDER BY name
       `;
@@ -91,7 +109,7 @@ describe("migrate", () => {
       });
 
       // The Migrator reports a failed migration as a defect.
-      const exit = yield* Effect.exit(makeMigrate({ ...migrations, "0002_failing": failing }));
+      const exit = yield* Effect.exit(makeMigrate({ ...migrations, "0003_failing": failing }));
       assert.isTrue(Exit.isFailure(exit));
       assert.deepStrictEqual(
         yield* sql`SELECT type, name, sql FROM sqlite_schema ORDER BY name`,
@@ -107,17 +125,17 @@ describe("migrate", () => {
       yield* migrate;
       // What a newer build leaves: a migration this build doesn't have, and a
       // view definition it doesn't know.
-      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (2, 'future')`;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (3, 'future')`;
       yield* sql`DROP VIEW frontier_reasons`;
       yield* sql`CREATE VIEW frontier_reasons AS SELECT 1 AS thing_id`;
       const schemaBefore = yield* sql`SELECT type, name, sql FROM sqlite_schema ORDER BY name`;
 
       const error = yield* Effect.flip(migrate);
       assert.instanceOf(error, DatabaseTooNewError);
-      assert.strictEqual(error.recorded, 2);
-      assert.strictEqual(error.latest, 1);
+      assert.strictEqual(error.recorded, 3);
+      assert.strictEqual(error.latest, 2);
+      assert.include(error.message, "migration 3");
       assert.include(error.message, "migration 2");
-      assert.include(error.message, "migration 1");
 
       assert.deepStrictEqual(
         yield* sql`SELECT type, name, sql FROM sqlite_schema ORDER BY name`,
@@ -128,7 +146,7 @@ describe("migrate", () => {
       `;
       assert.deepStrictEqual(
         recorded.map((row) => row.migration_id),
-        [1, 2],
+        [1, 2, 3],
       );
     }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -139,25 +157,25 @@ describe("migrate", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient;
         yield* migrate;
-        // Another build ran a migration 2 this build doesn't have; this build
-        // has a 3 of its own, which Effect's Migrator would run on top of it.
-        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (2, 'elsewhere')`;
+        // Another build ran a migration 3 this build doesn't have; this build
+        // has a 4 of its own, which Effect's Migrator would run on top of it.
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (3, 'elsewhere')`;
         const schemaBefore = yield* sql`SELECT type, name, sql FROM sqlite_schema ORDER BY name`;
         const before: Array<ReadonlyArray<MigrationKey>> = [];
         const build = makeMigrate(
           {
             ...migrations,
-            "0003_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
+            "0004_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
           },
           { beforeMigrating: (pending) => Effect.sync(() => before.push(pending)) },
         );
 
         const error = yield* Effect.flip(build);
         assert.instanceOf(error, UnknownMigrationError);
-        assert.deepStrictEqual(error.unknown, [[2, "elsewhere"]]);
-        assert.strictEqual(error.latest, 3);
-        assert.include(error.message, "migration 2 (elsewhere),");
-        assert.include(error.message, "latest migration is 3");
+        assert.deepStrictEqual(error.unknown, [[3, "elsewhere"]]);
+        assert.strictEqual(error.latest, 4);
+        assert.include(error.message, "migration 3 (elsewhere),");
+        assert.include(error.message, "latest migration is 4");
 
         assert.deepStrictEqual(before, []);
         assert.deepStrictEqual(
@@ -169,7 +187,7 @@ describe("migrate", () => {
         `;
         assert.deepStrictEqual(
           recorded.map((row) => row.migration_id),
-          [1, 2],
+          [1, 2, 3],
         );
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -178,17 +196,17 @@ describe("migrate", () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient;
       yield* migrate;
-      // Two branches each added a migration 2.
-      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (2, 'elsewhere')`;
+      // Two branches each added a migration 3.
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (3, 'elsewhere')`;
       const build = makeMigrate({
         ...migrations,
-        "0002_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
+        "0003_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
       });
 
       const error = yield* Effect.flip(build);
       assert.instanceOf(error, UnknownMigrationError);
-      assert.deepStrictEqual(error.unknown, [[2, "elsewhere"]]);
-      assert.strictEqual(error.latest, 2);
+      assert.deepStrictEqual(error.unknown, [[3, "elsewhere"]]);
+      assert.strictEqual(error.latest, 3);
     }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 
@@ -196,24 +214,24 @@ describe("migrate", () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient;
       yield* migrate;
-      // A build with migrations 1 and 3, and not 2, ran 3.
+      // A build with migrations 1, 2 and 4, and not 3, ran 4.
       yield* sql`CREATE TABLE more (id INTEGER PRIMARY KEY) STRICT`;
-      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (3, 'more')`;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (4, 'more')`;
       const before: Array<ReadonlyArray<MigrationKey>> = [];
       const build = makeMigrate(
         {
           ...migrations,
-          "0002_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
-          "0003_more": Effect.asVoid(sql`CREATE TABLE more (id INTEGER PRIMARY KEY) STRICT`),
+          "0003_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
+          "0004_more": Effect.asVoid(sql`CREATE TABLE more (id INTEGER PRIMARY KEY) STRICT`),
         },
         { beforeMigrating: (pending) => Effect.sync(() => void before.push(pending)) },
       );
 
       const error = yield* Effect.flip(build);
       assert.instanceOf(error, SkippedMigrationError);
-      assert.deepStrictEqual(error.skipped, [[2, "extra"]]);
-      assert.strictEqual(error.recorded, 3);
-      assert.include(error.message, "migration 3 but not 2 (extra)");
+      assert.deepStrictEqual(error.skipped, [[3, "extra"]]);
+      assert.strictEqual(error.recorded, 4);
+      assert.include(error.message, "migration 4 but not 3 (extra)");
       assert.deepStrictEqual(before, []);
       const [extra] = yield* sql`SELECT name FROM sqlite_schema WHERE name = 'extra'`;
       assert.isUndefined(extra);
@@ -226,8 +244,8 @@ describe("migrate", () => {
       const before: Array<ReadonlyArray<MigrationKey>> = [];
       const record = {
         ...migrations,
-        "0002_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
-        "0003_more": Effect.asVoid(sql`CREATE TABLE more (id INTEGER PRIMARY KEY) STRICT`),
+        "0003_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
+        "0004_more": Effect.asVoid(sql`CREATE TABLE more (id INTEGER PRIMARY KEY) STRICT`),
       };
       yield* migrate;
 
@@ -240,14 +258,14 @@ describe("migrate", () => {
           }),
       });
       assert.deepStrictEqual((yield* build).applied, [
-        [2, "extra"],
-        [3, "more"],
+        [3, "extra"],
+        [4, "more"],
       ]);
       yield* build;
       assert.deepStrictEqual(before, [
         [
-          [2, "extra"],
-          [3, "more"],
+          [3, "extra"],
+          [4, "more"],
         ],
       ]);
     }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
@@ -260,7 +278,7 @@ describe("migrate", () => {
       const build = makeMigrate(
         {
           ...migrations,
-          "0002_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
+          "0003_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
         },
         { beforeMigrating: () => Effect.fail("no backup") },
       );
@@ -280,7 +298,7 @@ describe("Effect's Migrator", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient;
         yield* migrate;
-        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (2, 'future')`;
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (3, 'future')`;
 
         const applied = yield* Migrator.make({})({ loader: Migrator.fromRecord(migrations) });
         assert.deepStrictEqual(applied, []);
@@ -293,15 +311,15 @@ describe("Effect's Migrator", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient;
         yield* migrate;
-        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (2, 'elsewhere')`;
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (3, 'elsewhere')`;
 
         const applied = yield* Migrator.make({})({
           loader: Migrator.fromRecord({
             ...migrations,
-            "0003_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
+            "0004_extra": Effect.asVoid(sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`),
           }),
         });
-        assert.deepStrictEqual(applied, [[3, "extra"]]);
+        assert.deepStrictEqual(applied, [[4, "extra"]]);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 });

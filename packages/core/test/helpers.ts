@@ -6,6 +6,7 @@ import { Caller } from "../src/Caller.ts";
 import { contentDigest } from "../src/contentDigest.ts";
 import { toRefusal, type OperationError } from "../src/errors.ts";
 import { thingFieldNames } from "../src/fields.ts";
+import { CLAIM_LEASE_MS } from "../src/model/claims.ts";
 import { runTool, type OperationName } from "../src/operations/index.ts";
 import { layerMemoryDatabase } from "./layer.ts";
 
@@ -121,11 +122,14 @@ export const insertGoal = (thing: number, id = 1, verdicts: ReadonlyArray<string
     }
   });
 
-/** Writes a claim straight to the table, for tests that only need one to exist. */
+/** Writes a live claim straight to the table, for tests that only need one to exist. */
 export const insertClaim = (thing: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
-    yield* sql`INSERT INTO claims (thing_id, token, claimed_at, claimed_by) VALUES (${thing}, 'token', ${T0}, 'x')`;
+    yield* sql`
+      INSERT INTO claims (thing_id, token, claimed_at, claimed_by, expires_at)
+      VALUES (${thing}, 'token', ${T0}, 'x', ${T0 + CLAIM_LEASE_MS})
+    `;
   });
 
 /** A live plan with an approved goal, so work under it isn't gated. */

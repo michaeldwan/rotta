@@ -13,7 +13,7 @@ import type { WorkRow } from "../forest";
 import { fetchThing } from "../api";
 import { buildRow, effective, findNode, relatedByTag } from "../forest";
 import { composeState, isTerminal, terminalMark, MARKER_COLOR, type TerminalMark } from "../state";
-import { formatTime } from "../time";
+import { formatAge, formatTime } from "../time";
 import { StatusControl } from "./StatusControl";
 import { Graph } from "./Graph";
 import { Markdown } from "./Markdown";
@@ -157,7 +157,7 @@ function DetailBody(props: {
     <>
       <div class={styles.main}>
         <div class={styles.head}>
-          <MetaRow thing={t()} row={ownRow()} />
+          <MetaRow thing={t()} row={ownRow()} clock={props.clock} />
           <h1 class={styles.title}>{t().title}</h1>
           <FrontierReasons thing={t()} forest={props.forest} onNavigate={props.onNavigate} />
         </div>
@@ -232,11 +232,39 @@ export function pillState(thing: Thing, row: WorkRow | undefined): PillState {
   return { word: state.marker, color: MARKER_COLOR[state.marker], claimed: state.claimed };
 }
 
+type Claim = NonNullable<Thing["claim"]>;
+
+// claimMeta is a live claim on the thing itself in one line: who holds it and how
+// long they have held it, "claude-code/2.1.287 · 4m". The age counts from
+// claimed_at, when the claim was first taken, in the work list's units
+// (formatAge). A claim with no recorded holder shows its age alone. clock is the
+// redraw tick, read here so the age advances without a reload.
+export function claimMeta(clock: number, claim: Claim, now: Date = new Date()): string {
+  void clock;
+  const parts: string[] = [];
+  if (claim.claimed_by?.trim()) parts.push(claim.claimed_by);
+  const ms = Date.parse(claim.claimed_at);
+  if (!Number.isNaN(ms)) parts.push(formatAge(ms, now));
+  return parts.join(" · ");
+}
+
+// claimTitle is claimMeta's tooltip: when the claim was taken and when it expires
+// unless its holder makes another call carrying its token.
+export function claimTitle(clock: number, claim: Claim): string {
+  void clock;
+  return `claimed ${formatTime(claim.claimed_at)} · expires ${formatTime(claim.expires_at)}`;
+}
+
 // MetaRow is the header block's first line: type square, type word, subtype chip,
-// state pill, then — pushed right — the full id with its copy button and the two
-// controls that write the thing itself. Editing the title and body has no write
-// path yet, so Edit and the overflow menu render hatched and inert.
-function MetaRow(props: { thing: Thing; row: WorkRow | undefined }) {
+// state pill, the holder and age of a claim on this thing, then — pushed right —
+// the full id with its copy button and the two controls that write the thing
+// itself. Editing the title and body has no write path yet, so Edit and the
+// overflow menu render hatched and inert.
+//
+// The holder is read from the thing's own claim, not the pill's: the pill's dot is
+// composed over the subtree, so a plan shows it for a claimed child, and that
+// child's holder is not this plan's.
+function MetaRow(props: { thing: Thing; row: WorkRow | undefined; clock: number }) {
   const state = createMemo(() => pillState(props.thing, props.row));
   const copier = createCopier();
   return (
@@ -257,6 +285,13 @@ function MetaRow(props: { thing: Thing; row: WorkRow | undefined }) {
         </Show>
         {state().word}
       </span>
+      <Show when={props.thing.claim}>
+        {(claim) => (
+          <span class={styles.claimMeta} title={claimTitle(props.clock, claim())}>
+            {claimMeta(props.clock, claim())}
+          </span>
+        )}
+      </Show>
       <span class={styles.spacer} />
       <span class={styles.idGroup}>
         <span class={styles.headerId}>#{props.thing.id}</span>

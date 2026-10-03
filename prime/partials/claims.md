@@ -1,2 +1,2 @@
-`claim` returns a `token`. Pass it to `claim` to re-claim and to `release` to
-release only what it holds; `release` without it drops the claim whoever holds it.
+`claim` returns a `token`. A claim expires 30 minutes after the last call carrying it;
+`ready`, `claim`, `release`, and every write take it and renew all its claims.

@@ -11,6 +11,15 @@ import { isTerminal } from "./validate.ts";
 // it was claimed. A claim changes neither the thing nor its frontier; it only
 // takes the thing out of plain `ready`. The token is compared on re-claim and
 // release and never shown by a read.
+//
+// A claim is a lease: it expires CLAIM_LEASE_MS after the last call that
+// carried its token. Any call with a token renews every claim the token holds,
+// including an expired one nobody has taken since. An expired claim counts for
+// nothing: reads show the thing unclaimed, ready offers it, and another token
+// can claim it, which replaces the row. Until then the expired row stays.
+
+/** How long a claim lasts after the last call carrying its token. */
+export const CLAIM_LEASE_MS = 30 * 60 * 1000;
 
 const tokenPrefix = "claim_";
 /** Lowercase Crockford base32. */
@@ -52,12 +61,27 @@ const validateToken = (token: string) =>
         }),
       );
 
-/** Refuses when another token holds a claim on the thing. An unclaimed thing passes. */
-const checkHolder = (thing: ThingId, token: string) =>
+/**
+ * Renews every claim token holds, expired ones included, to a full lease from
+ * at, refusing a token the server couldn't have issued. A token holding
+ * nothing renews nothing.
+ */
+export const renewClaims = (token: string, at: number) =>
+  Effect.gen(function* () {
+    yield* validateToken(token);
+    const sql = yield* SqlClient;
+    yield* sql`UPDATE claims SET expires_at = ${at + CLAIM_LEASE_MS} WHERE token = ${token}`;
+  });
+
+/**
+ * Refuses when another token holds a live claim on the thing at `at`. An
+ * unclaimed thing, or one whose claim has expired, passes.
+ */
+const checkHolder = (thing: ThingId, token: string, at: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     const [held] = yield* sql<{ readonly token: string; readonly claimed_by: string }>`
-      SELECT token, claimed_by FROM claims WHERE thing_id = ${thing}
+      SELECT token, claimed_by FROM claims WHERE thing_id = ${thing} AND expires_at > ${at}
     `;
     if (held !== undefined && held.token !== token) {
       return yield* new ClaimHeldError({
@@ -69,15 +93,15 @@ const checkHolder = (thing: ThingId, token: string) =>
 
 /**
  * Claims a live, open thing for the holder of token, minting one when none is
- * given. Re-claiming with the token that holds it succeeds and restamps
- * claimed_at; any other token, or none, is refused while the claim stands. A
- * blocked thing can be claimed; a done or canceled one can't. Run it inside a
- * write transaction so the holder check and the write can't interleave with
- * another caller's.
+ * given, with a lease from at. Re-claiming with the token that holds it
+ * succeeds and keeps claimed_at, the time it was first taken; any other token,
+ * or none, is refused while the claim is live, and replaces it once it has
+ * expired. A blocked thing can be claimed; a done or canceled one can't. The
+ * caller has checked the token. Run it inside a write transaction so the
+ * holder check and the write can't interleave with another caller's.
  */
 export const claimThing = (ref: number, token: string | undefined, claimedBy: string, at: number) =>
   Effect.gen(function* () {
-    if (token !== undefined) yield* validateToken(token);
     const id = yield* resolveThingId(ref);
     const row = yield* loadThingRow(id);
     if (isTerminal(row.status)) {
@@ -87,34 +111,42 @@ export const claimThing = (ref: number, token: string | undefined, claimedBy: st
       });
     }
     const holder = token ?? mintClaimToken();
-    yield* checkHolder(id, holder);
+    yield* checkHolder(id, holder, at);
     const sql = yield* SqlClient;
-    yield* sql`
-      INSERT INTO claims (thing_id, token, claimed_at, claimed_by)
-      VALUES (${id}, ${holder}, ${at}, ${claimedBy})
+    const [held] = yield* sql<{ readonly claimed_at: number; readonly expires_at: number }>`
+      INSERT INTO claims (thing_id, token, claimed_at, claimed_by, expires_at)
+      VALUES (${id}, ${holder}, ${at}, ${claimedBy}, ${at + CLAIM_LEASE_MS})
       ON CONFLICT (thing_id) DO UPDATE SET
-        token = excluded.token, claimed_at = excluded.claimed_at, claimed_by = excluded.claimed_by
+        claimed_at = CASE WHEN claims.token = excluded.token THEN claims.claimed_at ELSE excluded.claimed_at END,
+        token = excluded.token, claimed_by = excluded.claimed_by, expires_at = excluded.expires_at
+      RETURNING claimed_at, expires_at
     `;
     return {
       thing_id: id,
       token: holder,
-      claimed_at: formatMs(at),
+      claimed_at: formatMs(held!.claimed_at),
+      expires_at: formatMs(held!.expires_at),
       ...(claimedBy === "" ? {} : { claimed_by: claimedBy }),
     } satisfies ClaimOutput;
   });
 
 /**
  * Releases the claim on a live thing. With a token it releases only a claim
- * that token holds, refusing one held by another; without, it drops the claim
- * whoever holds it, which is how a lost token is recovered. An unclaimed thing
- * is not an error.
+ * that token holds, refusing one another token holds live; without, it drops
+ * the claim whoever holds it, which is how a lost token is recovered. An
+ * unclaimed thing, or one whose expired claim another token holds, is not an
+ * error, and that expired claim stays its holder's to renew. The caller has
+ * checked the token.
  */
-export const releaseThing = (ref: number, token: string | undefined) =>
+export const releaseThing = (ref: number, token: string | undefined, at: number) =>
   Effect.gen(function* () {
-    if (token !== undefined) yield* validateToken(token);
     const id = yield* resolveThingId(ref);
-    if (token !== undefined) yield* checkHolder(id, token);
     const sql = yield* SqlClient;
-    yield* sql`DELETE FROM claims WHERE thing_id = ${id}`;
+    if (token === undefined) {
+      yield* sql`DELETE FROM claims WHERE thing_id = ${id}`;
+    } else {
+      yield* checkHolder(id, token, at);
+      yield* sql`DELETE FROM claims WHERE thing_id = ${id} AND token = ${token}`;
+    }
     return { thing_id: id };
   });

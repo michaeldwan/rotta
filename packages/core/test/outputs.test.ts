@@ -209,9 +209,10 @@ const fixture = Effect.gen(function* () {
   yield* run("link", { source: sibling.id, target: step.id, type: "blocks" });
   const finished = yield* task("finished", root.id);
   yield* close(finished.id);
-  yield* run("claim", { ids: [sibling.id] });
   const note = yield* create("note", { body: "a body" });
   yield* TestClock.adjust("15 days");
+  // Claimed after the clock moves, so the claim is still live.
+  yield* run("claim", { ids: [sibling.id] });
   return { root, step, sibling, finished, note };
 });
 
@@ -367,7 +368,7 @@ describe("tool results", () => {
         "update",
         names(mutationView).filter((field) => field !== "stale" && field !== "claimed"),
       );
-      covers("ready", ["unblocks", "claimed_at"]);
+      covers("ready", ["unblocks", "claim"]);
       covers("close", ["effects"]);
       covers("move", ["effects"]);
       covers("add_goal", ["goals"]);

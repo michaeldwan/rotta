@@ -262,6 +262,20 @@ export function countWork(forest: Forest): WorkCounts {
   return counts;
 }
 
+// nextClaimExpiry is when the soonest live claim in the forest expires, in Unix
+// milliseconds, or undefined when nothing is claimed. A claim expires without a
+// write, so the data version doesn't move when it does: the shell reloads at this
+// time to stop showing a claim the server no longer counts.
+export function nextClaimExpiry(forest: Forest): number | undefined {
+  let soonest: number | undefined;
+  walkForest(forest, (thing) => {
+    if (thing.claim === undefined) return;
+    const at = Date.parse(thing.claim.expires_at);
+    if (soonest === undefined || at < soonest) soonest = at;
+  });
+  return soonest;
+}
+
 // nextCursorIndex resolves the target row index for a keyboard cursor move.
 // found is the selection's index in the visible list, or -1 when the selection
 // isn't visible; delta is the move (+1 down, -1 up). With no visible selection a

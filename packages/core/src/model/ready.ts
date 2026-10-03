@@ -2,17 +2,16 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import type { ThingId } from "../ThingId.ts";
 import type { ThingRecord } from "./records.ts";
-import { formatMs } from "./records.ts";
+import { now } from "./records.ts";
 import { attachDetails, idSet, thingColumns, toRecord, type ThingRow } from "./things.ts";
 
 // The ready work: every thing whose frontier reads ready and that nothing still
 // holds, the whole project's or what finishing some targets takes.
 
-/** A ready thing, with how many open things finishing it would unblock and, when claimed, since when. */
+/** A ready thing, with how many open things finishing it would unblock. */
 export interface ReadyCandidate {
   readonly thing: ThingRecord;
   readonly unblocks: number;
-  readonly claimedAt?: string;
 }
 
 export interface ReadyParams {
@@ -20,18 +19,19 @@ export interface ReadyParams {
   readonly targets: ReadonlyArray<ThingId>;
   /** Keep claimed things that are otherwise ready. */
   readonly includeClaimed: boolean;
+  /** A claim token: the rows it holds have their claim marked yours. */
+  readonly token?: string;
 }
 
 interface ReadyRow extends ThingRow {
   readonly unblocks: number;
-  readonly claimed_at: number | null;
 }
 
 /**
  * The ready work. A thing is in it when its frontier reads ready (a live task
  * or plan with its goals approved, no open blocker, no unsettled or blocked
  * ancestor, and no open task or plan child, looking through notes), nothing
- * blocks it here, and, unless includeClaimed, nobody holds a claim on it. A
+ * blocks it here, and, unless includeClaimed, nobody holds a live claim on it. A
  * parent with open work doesn't stand in for it: the work itself is listed.
  *
  * Without targets, a thing is held by any open blocker up its blocks chain,
@@ -49,6 +49,7 @@ interface ReadyRow extends ThingRow {
 export const listReady = (params: ReadyParams) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
+    const at = yield* now;
     const targeted = params.targets.length > 0;
     const scope = targeted
       ? sql`
@@ -86,7 +87,7 @@ export const listReady = (params: ReadyParams) =>
     const inScope = targeted ? sql`AND tf.id IN (SELECT id FROM closure)` : sql.literal("");
     const unclaimed = params.includeClaimed
       ? sql.literal("")
-      : sql`AND NOT EXISTS (SELECT 1 FROM claims cl WHERE cl.thing_id = tf.id)`;
+      : sql`AND NOT EXISTS (SELECT 1 FROM claims cl WHERE cl.thing_id = tf.id AND cl.expires_at > ${at})`;
     const rows = yield* sql<ReadyRow>`
       WITH RECURSIVE ${scope}
       ready_things(id) AS (
@@ -105,21 +106,20 @@ export const listReady = (params: ReadyParams) =>
       primary_parent(id, parent) AS (
         SELECT source_id, MIN(target_id) FROM edges_live WHERE type = 'child_of' GROUP BY source_id
       )
-      SELECT ${sql.literal(thingColumns("t"))}, COALESCE(u.n, 0) AS unblocks, cl.claimed_at AS claimed_at
+      SELECT ${sql.literal(thingColumns("t"))}, COALESCE(u.n, 0) AS unblocks
       FROM things_live t
-      LEFT JOIN claims cl ON cl.thing_id = t.id
       LEFT JOIN unblocks_count u ON u.id = t.id
       LEFT JOIN primary_parent pp ON pp.id = t.id
       WHERE t.id IN (SELECT id FROM ready_things)
       ORDER BY CASE WHEN pp.parent IS NULL THEN 1 ELSE 0 END, pp.parent, t.created_at, t.id
     `;
     const things = rows.map(toRecord);
-    yield* attachDetails(things, { edges: true });
+    yield* attachDetails(things, {
+      edges: true,
+      ...(params.token === undefined ? {} : { token: params.token }),
+    });
     return rows.map((row, index): ReadyCandidate => ({
       thing: things[index]!,
       unblocks: row.unblocks,
-      ...(params.includeClaimed && row.claimed_at !== null
-        ? { claimedAt: formatMs(row.claimed_at) }
-        : {}),
     }));
   });

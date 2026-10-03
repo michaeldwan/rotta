@@ -20,6 +20,7 @@ export const thingFieldNames = [
   "frontier",
   "frontier_reasons",
   "claimed",
+  "claim",
   "stale",
   "type",
   "subtype",
@@ -78,10 +79,10 @@ export const showSets = {
   default: ALL,
 } satisfies ProjectionSets;
 
-/** ready: the working view plus the unblocks count and, for a claimed row, claimed_at. */
+/** ready: the working view plus the unblocks count and, for a claimed row, its claim. */
 export const readySets = {
-  names: [...thingFieldNames, "unblocks", "claimed_at"] as const,
-  default: named(...baseDefaults, "unblocks", "claimed_at"),
+  names: [...thingFieldNames, "unblocks"] as const,
+  default: named(...baseDefaults, "unblocks", "claim"),
 } satisfies ProjectionSets;
 
 /** What create, update and reopen return: the working view. */
@@ -142,6 +143,11 @@ const keyOrder = [
   "frontier",
   "frontier_reasons",
   "claimed",
+  "claim",
+  "claimed_by",
+  "claimed_at",
+  "expires_at",
+  "yours",
   "stale",
   "type",
   "subtype",

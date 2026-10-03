@@ -8,6 +8,7 @@ import {
   effective,
   relatedByTag,
   countWork,
+  nextClaimExpiry,
   nextCursorIndex,
   resolveRowIndex,
   containingIds,
@@ -344,6 +345,44 @@ describe("relatedByTag", () => {
 
   it("finds nothing for a thing with no tags, rather than everything", () => {
     expect(relatedByTag(forest, thing({ id: tid("x"), title: "Untagged" }))).toEqual([]);
+  });
+});
+
+describe("nextClaimExpiry", () => {
+  const claim = (expires_at: string) => ({
+    claimed_by: "claude-code/2.1.287",
+    claimed_at: "2026-10-02T12:00:00.000Z",
+    expires_at,
+  });
+
+  it("is the soonest expiry of any claim, at any depth", () => {
+    const forest: Forest = [
+      node(thing({ id: tid("p"), title: "Plan", type: "plan" }), [
+        node(
+          thing({
+            id: tid("c1"),
+            title: "Later",
+            claimed: true,
+            claim: claim("2026-10-02T12:30:00.000Z"),
+          }),
+        ),
+        node(thing({ id: tid("c2"), title: "Open" }), [
+          node(
+            thing({
+              id: tid("g1"),
+              title: "Sooner",
+              claimed: true,
+              claim: claim("2026-10-02T12:10:00.000Z"),
+            }),
+          ),
+        ]),
+      ]),
+    ];
+    expect(nextClaimExpiry(forest)).toBe(Date.parse("2026-10-02T12:10:00.000Z"));
+  });
+
+  it("is undefined when nothing is claimed", () => {
+    expect(nextClaimExpiry([node(thing({ id: tid("x"), title: "Free" }))])).toBeUndefined();
   });
 });
 

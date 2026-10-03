@@ -65,6 +65,10 @@ describe("MCP routing and write guards", () => {
     expect(projectLine(await instructions(project))).toMatch(/^scratch\/fresh \(new\b/);
     expect(await fresh.tool("list")).toEqual({ items: [] });
     expect(await fresh.tool("ready")).toEqual({ items: [] });
+    // A token makes ready renew claims, but it still creates no project.
+    expect(await fresh.tool("ready", { token: "claim_11w0m3hdxr3s87bx371hdyyn1g" })).toEqual({
+      items: [],
+    });
     const missing = await fresh.callTool("show", { ids: [1] });
     expect(missing.refusal).toMatchObject({ code: "not_found" });
     const refused = await fresh.callTool("update", { id: 1, title: "nothing to update" });

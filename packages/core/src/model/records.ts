@@ -46,6 +46,15 @@ export interface GoalRecord {
   readonly stamp_actor?: string;
 }
 
+/** The live claim on a thing: who took it, when, and when it expires unless renewed. */
+export interface ClaimRecord {
+  readonly claimed_by?: string;
+  readonly claimed_at: string;
+  readonly expires_at: string;
+  /** Set when the read was given the token that holds it. */
+  readonly yours?: true;
+}
+
 /** A thing as reads and mutations return it, before projection. */
 export interface ThingRecord {
   readonly id: ThingId;
@@ -56,6 +65,7 @@ export interface ThingRecord {
   frontier?: Frontier;
   frontier_reasons?: Array<FrontierReason>;
   claimed?: true;
+  claim?: ClaimRecord;
   stale?: true;
   readonly subtype?: string;
   readonly created_at: string;

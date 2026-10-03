@@ -104,6 +104,18 @@ const Properties = Schema.Record(Schema.String, Schema.Unknown);
 const propertiesDescription =
   "Free-form properties. A key naming a column (title, status, …) is refused.";
 
+/**
+ * A write's or apply's `token`: a token a claim returned, presented
+ * only to keep that token's claims from expiring. It never checks who holds
+ * what the call touches.
+ */
+const RenewToken = Schema.optionalKey(
+  Schema.String.annotate({
+    description:
+      "A token a claim returned: this call renews every claim the token holds, so they don't expire. It needn't hold what the call writes.",
+  }),
+);
+
 /** A goal declared on create: an outcome and how to verify it. */
 export const GoalDeclaration = Schema.Struct({
   outcome: NonBlank,
@@ -284,57 +296,79 @@ const addCommentFieldsWith = <Id extends Schema.Top>(Id: Id) => ({
 /** delete_comment's fields: a comment id, which no "$name" stands for. */
 const deleteCommentFields = { id: CommentIdInput };
 
-export const CreateInput = Schema.Struct(createFieldsWith(ThingIdInput));
+export const CreateInput = Schema.Struct({ ...createFieldsWith(ThingIdInput), token: RenewToken });
 export type CreateInput = typeof CreateInput.Type;
 
-export const UpdateInput = Schema.Struct(updateFieldsWith(ThingIdInput));
+export const UpdateInput = Schema.Struct({ ...updateFieldsWith(ThingIdInput), token: RenewToken });
 export type UpdateInput = typeof UpdateInput.Type;
 
-export const CloseInput = Schema.Struct(closeFieldsWith(ThingIdInput));
+export const CloseInput = Schema.Struct({ ...closeFieldsWith(ThingIdInput), token: RenewToken });
 export type CloseInput = typeof CloseInput.Type;
 
-export const ReopenInput = Schema.Struct(reopenFieldsWith(ThingIdInput));
+export const ReopenInput = Schema.Struct({ ...reopenFieldsWith(ThingIdInput), token: RenewToken });
 export type ReopenInput = typeof ReopenInput.Type;
 
-export const MoveInput = Schema.Struct(moveFieldsWith(ThingIdInput));
+export const MoveInput = Schema.Struct({ ...moveFieldsWith(ThingIdInput), token: RenewToken });
 export type MoveInput = typeof MoveInput.Type;
 
-export const DeleteInput = Schema.Struct(deleteFieldsWith(ThingIdInput));
+export const DeleteInput = Schema.Struct({ ...deleteFieldsWith(ThingIdInput), token: RenewToken });
 export type DeleteInput = typeof DeleteInput.Type;
 
-export const LinkInput = Schema.Struct(edgeFieldsWith(ThingIdInput));
+export const LinkInput = Schema.Struct({ ...edgeFieldsWith(ThingIdInput), token: RenewToken });
 export type LinkInput = typeof LinkInput.Type;
 
 export const UnlinkInput = LinkInput;
 export type UnlinkInput = LinkInput;
 
-export const AddGoalInput = Schema.Struct(addGoalFieldsWith(ThingIdInput));
+export const AddGoalInput = Schema.Struct({
+  ...addGoalFieldsWith(ThingIdInput),
+  token: RenewToken,
+});
 export type AddGoalInput = typeof AddGoalInput.Type;
 
-export const EditGoalInput = Schema.Struct(editGoalFieldsWith(ThingIdInput));
+export const EditGoalInput = Schema.Struct({
+  ...editGoalFieldsWith(ThingIdInput),
+  token: RenewToken,
+});
 export type EditGoalInput = typeof EditGoalInput.Type;
 
-export const RemoveGoalInput = Schema.Struct(removeGoalFieldsWith(ThingIdInput));
+export const RemoveGoalInput = Schema.Struct({
+  ...removeGoalFieldsWith(ThingIdInput),
+  token: RenewToken,
+});
 export type RemoveGoalInput = typeof RemoveGoalInput.Type;
 
-export const ApproveGoalsInput = Schema.Struct(approveGoalsFieldsWith(ThingIdInput));
+export const ApproveGoalsInput = Schema.Struct({
+  ...approveGoalsFieldsWith(ThingIdInput),
+  token: RenewToken,
+});
 export type ApproveGoalsInput = typeof ApproveGoalsInput.Type;
 
-export const RejectGoalInput = Schema.Struct(rejectGoalFieldsWith(ThingIdInput));
+export const RejectGoalInput = Schema.Struct({
+  ...rejectGoalFieldsWith(ThingIdInput),
+  token: RenewToken,
+});
 export type RejectGoalInput = typeof RejectGoalInput.Type;
 
-export const MarkGoalAchievedInput = Schema.Struct(
-  markGoalFieldsWith(ThingIdInput, achievedEvidence),
-);
+export const MarkGoalAchievedInput = Schema.Struct({
+  ...markGoalFieldsWith(ThingIdInput, achievedEvidence),
+  token: RenewToken,
+});
 export type MarkGoalAchievedInput = typeof MarkGoalAchievedInput.Type;
 
-export const MarkGoalUnmetInput = Schema.Struct(markGoalFieldsWith(ThingIdInput, unmetEvidence));
+export const MarkGoalUnmetInput = Schema.Struct({
+  ...markGoalFieldsWith(ThingIdInput, unmetEvidence),
+  token: RenewToken,
+});
 export type MarkGoalUnmetInput = typeof MarkGoalUnmetInput.Type;
 
-export const AddCommentInput = Schema.Struct(addCommentFieldsWith(ThingIdInput));
+export const AddCommentInput = Schema.Struct({
+  ...addCommentFieldsWith(ThingIdInput),
+  token: RenewToken,
+});
 export type AddCommentInput = typeof AddCommentInput.Type;
 
-export const DeleteCommentInput = Schema.Struct(deleteCommentFields);
+export const DeleteCommentInput = Schema.Struct({ ...deleteCommentFields, token: RenewToken });
 export type DeleteCommentInput = typeof DeleteCommentInput.Type;
 
 export const ShowInput = Schema.Struct({
@@ -388,7 +422,13 @@ export const ReadyInput = Schema.Struct({
   ),
   include_claimed: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description: "Also return claimed work that is otherwise ready, with claimed_at.",
+      description: "Also return claimed work that is otherwise ready, with its claim.",
+    }),
+  ),
+  token: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "A token a claim returned: this call renews every claim the token holds, so they don't expire, and marks the rows it holds claim.yours.",
     }),
   ),
   fields: Schema.optionalKey(Fields(readySets)),
@@ -400,7 +440,7 @@ export const ClaimInput = Schema.Struct({
   token: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        "A token an earlier claim returned, to re-claim what it holds. Omit it to get a new one.",
+        "A token an earlier claim returned: claims the ids with it, keeping when it first took each, and renews every claim it holds, so they don't expire. Omit it to get a new one.",
     }),
   ),
 });
@@ -411,7 +451,7 @@ export const ReleaseInput = Schema.Struct({
   token: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        "The token the claim returned: releases only what it holds. Omit it to release whoever holds it.",
+        "The token the claim returned: releases only what it holds, and renews every other claim it holds, so they don't expire. Omit it to release whoever holds it.",
     }),
   ),
 });
@@ -486,6 +526,7 @@ const opsDescription =
 
 export const ApplyInput = Schema.Struct({
   ops: nonEmpty(ApplyOp).annotate({ description: opsDescription }),
+  token: RenewToken,
 });
 export type ApplyInput = typeof ApplyInput.Type;
 
@@ -496,6 +537,7 @@ export type ApplyInput = typeof ApplyInput.Type;
  */
 export const ApplyShell = Schema.Struct({
   ops: nonEmpty(Schema.Unknown).annotate({ description: opsDescription }),
+  token: RenewToken,
 });
 
 /** The procedure topics `prime` serves, in the order a refusal lists them. */

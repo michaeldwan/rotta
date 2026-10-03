@@ -11,6 +11,7 @@ import {
   type IdCounter,
   type OperationError,
   type OperationName,
+  type ToolDefinition,
   type ToolName,
 } from "@things/core";
 import { Effect, Layer, Schema } from "effect";
@@ -37,6 +38,13 @@ const createdProject = {
   }),
 };
 
+/**
+ * Whether a call can create the project: a write's can, while a read's, or one
+ * whose only writes renew claims, can't.
+ */
+const createsProject = (definition: ToolDefinition) =>
+  !definition.readOnly && definition.writesOnlyRenewals !== true;
+
 // A write's result schema is its operation's output with `created_project`
 // added, so a write's output must be a struct; the server refuses to start
 // with one that isn't.
@@ -44,7 +52,7 @@ const successOf = (name: ToolName): Schema.Codec<unknown> => {
   const definition = tools[name];
   const output = definition.output as Schema.Codec<unknown> | undefined;
   if (output === undefined) return Schema.String as Schema.Codec<unknown>;
-  if (definition.readOnly) return output;
+  if (!createsProject(definition)) return output;
   if (!("fields" in output)) {
     throw new Error(`the ${name} tool's output isn't a struct, so it can't carry created_project`);
   }
@@ -84,9 +92,10 @@ type Handler = (input: unknown) => Effect.Effect<unknown, ToolRefusal, McpSchema
 
 /**
  * The handlers: each operation runs on the project's database as the caller
- * the request's `clientInfo` names, a read through `ProjectDatabase.read` and a
- * write through `ProjectDatabase.write`, whose result names the project in
- * `created_project` when the write created it.
+ * the request's `clientInfo` names, a read (or ready, whose only writes renew
+ * claims) through `ProjectDatabase.read` and a write through
+ * `ProjectDatabase.write`, whose result names the project in `created_project`
+ * when the write created it.
  */
 export const layerHandlers = ThingsToolkit.toLayer(
   Effect.gen(function* () {
@@ -105,7 +114,7 @@ export const layerHandlers = ThingsToolkit.toLayer(
               ...(client?.name ? { agent: client.name } : {}),
             }),
           );
-          if (tools[name].readOnly) return database.read(operation);
+          if (!createsProject(tools[name])) return database.read(operation);
           return Effect.map(database.write(operation), ({ result, created }) =>
             created ? { ...(result as object), created_project: database.project } : result,
           );

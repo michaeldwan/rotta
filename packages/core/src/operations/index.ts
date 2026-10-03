@@ -82,6 +82,11 @@ export interface ToolDefinition<I = unknown, O = unknown> {
   readonly description: string;
   /** Changes nothing. */
   readonly readOnly: boolean;
+  /**
+   * Its only writes renew claims, so a host can run it where it runs reads: a
+   * project with no database holds no claims, and the call shouldn't create one.
+   */
+  readonly writesOnlyRenewals?: boolean;
   /** Can delete or overwrite what's there, not only add to it. Meaningful only when not readOnly. */
   readonly destructive: boolean;
   readonly input: Schema.Codec<I>;
@@ -128,7 +133,8 @@ export const tools = {
     title: "List ready work",
     description:
       "List the work that can start now and nobody has claimed, across the project or under given plans and tasks.",
-    readOnly: true,
+    readOnly: false,
+    writesOnlyRenewals: true,
     destructive: false,
     input: Inputs.ReadyInput,
     output: Outputs.ReadyOutput,
@@ -310,7 +316,7 @@ export const tools = {
     name: "claim",
     title: "Claim things",
     description:
-      "Claim things you are working on, so ready stops offering them. Returns a token to re-claim and release them with.",
+      "Claim things you are working on, so ready stops offering them. Returns a token to re-claim and release them with. A claim expires 30 minutes after the last call that carried its token: ready, claim, release or any write.",
     readOnly: false,
     destructive: false,
     input: Inputs.ClaimInput,
@@ -375,7 +381,7 @@ const decodeApply = (args: unknown): Effect.Effect<Inputs.ApplyInput, Validation
         ),
       );
     }
-    return { ops };
+    return shell.token === undefined ? { ops } : { ops, token: shell.token };
   });
 
 /**

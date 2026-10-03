@@ -25,6 +25,7 @@ import {
   buildRow,
   findNode,
   countWork,
+  nextClaimExpiry,
   nextCursorIndex,
   resolveRowIndex,
   type WorkRow,
@@ -139,6 +140,9 @@ function Shell(props: { project: ProjectRef }) {
   const [loaded, setLoaded] = createSignal(false);
   // -1 can't equal any real data_version, so the first poll always loads.
   let watermark = -1;
+  // When the soonest claim in the loaded forest expires. Expiry writes nothing,
+  // so poll reloads at this time even when the watermark hasn't moved.
+  let claimExpiry: number | undefined;
 
   const [meta] = createResource(() => fetchMeta(project));
   // metaData reads the meta resource guarded: reading an errored resource
@@ -159,8 +163,8 @@ function Shell(props: { project: ProjectRef }) {
 
   // Bumped on the redraw tick to re-evaluate relative-time memos without a reload.
   const [clock, setClock] = createSignal(0);
-  // The last applied watermark, exposed reactively so the detail pane refetches
-  // the selected thing when the data changes (not only when the selection moves).
+  // Bumped on every applied load, so the detail pane refetches the selected thing
+  // when the data changes or a claim expires (not only when the selection moves).
   const [dataVersion, setDataVersion] = createSignal(0);
 
   // rows is the ranked list: every live root, in the server's order, narrowed by
@@ -187,32 +191,34 @@ function Shell(props: { project: ProjectRef }) {
     setError(errorText(e));
   }
 
-  // load fetches the forest and applies it. version is the watermark to publish so
-  // the detail pane refetches the selected thing when its data changed (not only
-  // on a selection move).
-  function load(version: number): Promise<void> {
+  // load fetches the forest and applies it, then bumps dataVersion so the detail
+  // pane refetches the selected thing too.
+  function load(): Promise<void> {
     return fetchForest(project)
       .then((f) => {
+        claimExpiry = nextClaimExpiry(f);
         batch(() => {
           setForest(f);
           setLoaded(true);
           setError(null);
-          setDataVersion(version);
+          setDataVersion((n) => n + 1);
         });
       })
       .catch(reportError);
   }
 
-  // poll reads the watermark and reloads the forest only when it advanced.
-  // Selection and scroll survive because the load only swaps the data — the focus
-  // lives in the URL, untouched by a reload.
+  // poll reads the watermark and reloads the forest only when it advanced or a
+  // claim it shows has expired. Selection and scroll survive because the load
+  // only swaps the data — the focus lives in the URL, untouched by a reload.
   function poll() {
     fetchVersion(project)
       .then((v) => {
         setError(null);
-        if (v === watermark) return;
+        const expired = claimExpiry !== undefined && Date.now() >= claimExpiry;
+        if (v === watermark && !expired) return;
         watermark = v;
-        void load(v);
+        claimExpiry = undefined;
+        void load();
       })
       .catch(reportError);
   }

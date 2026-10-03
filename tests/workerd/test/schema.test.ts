@@ -41,7 +41,13 @@ it("DO SQLite refuses a compound SELECT of more than 5 terms", async () => {
 
 it("runs the migrations once and creates the views", async () => {
   const [first, second] = await inProject("migrate", Effect.all([migrate, migrate]));
-  expect(first).toEqual({ applied: [[1, "init"]], viewsRecreated: true });
+  expect(first).toEqual({
+    applied: [
+      [1, "init"],
+      [2, "claim_expiry"],
+    ],
+    viewsRecreated: true,
+  });
   expect(second).toEqual({ applied: [], viewsRecreated: false });
 });
 

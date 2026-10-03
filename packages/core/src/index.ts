@@ -2,7 +2,7 @@ export { Caller } from "./Caller.ts";
 export { contentDigest } from "./contentDigest.ts";
 export * from "./errors.ts";
 export { IdCounter } from "./IdCounter.ts";
-export { mintClaimToken } from "./model/claims.ts";
+export { CLAIM_LEASE_MS, mintClaimToken } from "./model/claims.ts";
 export { frontierReasonTypes } from "./model/things.ts";
 export {
   decodeToolInput,

@@ -129,6 +129,27 @@ describe("thingDetail", () => {
       const missing = yield* Effect.flip(thingDetail("999"));
       assert.strictEqual(missing.code, "not_found");
     }));
+
+  test("carries a live claim's holder, start and expiry, as the forest does", () =>
+    Effect.gen(function* () {
+      const plan = yield* approvedPlan("plan");
+      const step = yield* task("step", plan.id);
+      const held = (yield* run("claim", { ids: [step.id] })).items[0] as Json;
+
+      const detail = (yield* Schema.encodeEffect(Thing)(
+        yield* thingDetail(String(step.id)),
+      )) as Json;
+      assert.strictEqual(detail.claimed, true);
+      assert.deepStrictEqual(detail.claim, {
+        claimed_by: "claude-code/test",
+        claimed_at: held.claimed_at,
+        expires_at: held.expires_at,
+      });
+      const roots = (yield* Schema.encodeEffect(Forest)(yield* forest)) as ReadonlyArray<Json>;
+      assert.deepStrictEqual(roots[0]!.children[0].thing.claim, detail.claim);
+      // The plan holds no claim of its own.
+      assert.notProperty(roots[0]!.thing, "claim");
+    }));
 });
 
 describe("imported data", () => {

@@ -187,7 +187,11 @@ describe("ready", () => {
           claimed: true,
           type: "task",
           unblocks: 0,
-          claimed_at: held[0]!.claimed_at,
+          claim: {
+            claimed_by: held[0]!.claimed_by,
+            claimed_at: held[0]!.claimed_at,
+            expires_at: held[0]!.expires_at,
+          },
         },
         {
           id: free.id,

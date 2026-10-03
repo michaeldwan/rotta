@@ -79,6 +79,7 @@ export const thingFields = [
   "frontier",
   "frontier_reasons",
   "claimed",
+  "claim",
   "stale",
   "type",
   "subtype",
@@ -94,7 +95,7 @@ export const thingFields = [
   "updated_by",
 ];
 // Every field of a row ready returns.
-export const readyFields = [...thingFields, "unblocks", "claimed_at"];
+export const readyFields = [...thingFields, "unblocks"];
 
 // A client of the server at `url` working in `project`, or in none.
 export function createClient(url: string, project: string | undefined) {

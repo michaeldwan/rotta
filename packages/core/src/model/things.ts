@@ -281,13 +281,15 @@ export const attachGoals = (things: ReadonlyArray<ThingRecord>) =>
 
 /**
  * Attaches the derived signals: frontier (from things_frontier), its reasons
- * (frontier_reasons), claimed (a claim is held) and stale (open and untouched
- * for 14 days). The things must still be live.
+ * (frontier_reasons), claimed and claim (a live claim is held: who took it,
+ * when, and when it expires; with token, whether that token holds it) and
+ * stale (open and untouched for 14 days). The things must still be live.
  */
-export const attachFrontier = (things: ReadonlyArray<ThingRecord>) =>
+export const attachFrontier = (things: ReadonlyArray<ThingRecord>, token?: string) =>
   Effect.gen(function* () {
     if (things.length === 0) return;
     const sql = yield* SqlClient;
+    const at = yield* now;
     const byId = new Map(things.map((t) => [t.id as number, t]));
     const ids = idSet(byId.keys());
     const frontiers = yield* sql<{ readonly id: number; readonly frontier: Frontier }>`
@@ -297,14 +299,28 @@ export const attachFrontier = (things: ReadonlyArray<ThingRecord>) =>
       const thing = byId.get(row.id);
       if (thing !== undefined) thing.frontier = row.frontier;
     }
-    const claims = yield* sql<{ readonly thing_id: number }>`
-      SELECT thing_id FROM claims WHERE thing_id IN (SELECT value FROM json_each(${ids}))
+    const claims = yield* sql<{
+      readonly thing_id: number;
+      readonly token: string;
+      readonly claimed_at: number;
+      readonly claimed_by: string;
+      readonly expires_at: number;
+    }>`
+      SELECT thing_id, token, claimed_at, claimed_by, expires_at FROM claims
+      WHERE thing_id IN (SELECT value FROM json_each(${ids})) AND expires_at > ${at}
     `;
     for (const row of claims) {
       const thing = byId.get(row.thing_id);
-      if (thing !== undefined) thing.claimed = true;
+      if (thing === undefined) continue;
+      thing.claimed = true;
+      thing.claim = {
+        ...(row.claimed_by === "" ? {} : { claimed_by: row.claimed_by }),
+        claimed_at: formatMs(row.claimed_at),
+        expires_at: formatMs(row.expires_at),
+        ...(token !== undefined && row.token === token ? { yours: true } : {}),
+      };
     }
-    const cutoff = (yield* now) - STALE_AFTER_MS;
+    const cutoff = at - STALE_AFTER_MS;
     for (const thing of things) {
       if (thing.status === "open" && thing.updatedAtMs < cutoff) thing.stale = true;
     }
@@ -335,6 +351,8 @@ export const attachFrontier = (things: ReadonlyArray<ThingRecord>) =>
 /** Which details a read attaches. */
 export interface Details {
   readonly edges: boolean;
+  /** A claim token: the live claims it holds are marked yours. */
+  readonly token?: string;
 }
 
 /** Attaches properties, parents, goals, the derived signals and, when asked, edges. */
@@ -344,7 +362,7 @@ export const attachDetails = (things: ReadonlyArray<ThingRecord>, details: Detai
     yield* attachParents(things);
     if (details.edges) yield* attachEdges(things);
     yield* attachGoals(things);
-    yield* attachFrontier(things);
+    yield* attachFrontier(things, details.token);
   });
 
 /** A live thing with its properties, edges, goals and derived signals: what show, and a mutation's result, read. */

@@ -150,6 +150,22 @@ export const EffectEntry = Schema.Struct({
 export type EffectEntry = typeof EffectEntry.Type;
 
 /**
+ * The live claim on a thing: who took it, when it was first taken, and when it
+ * expires unless a call carrying its token renews it.
+ */
+export const ThingClaim = Schema.Struct({
+  claimed_by: optional(Schema.String),
+  claimed_at: Timestamp,
+  expires_at: Timestamp,
+  yours: optional(
+    Schema.Boolean.annotate({
+      description: "Present, true, when ready was given the token that holds the claim.",
+    }),
+  ),
+}).annotate({ identifier: "ThingClaim" });
+export type ThingClaim = typeof ThingClaim.Type;
+
+/**
  * Every field of a thing as a read returns it whole. A field a thing doesn't
  * have (no subtype, no edges, not claimed) is left out, never null.
  */
@@ -165,7 +181,9 @@ export const thingFields = {
   properties: optional(Schema.Record(Schema.String, Schema.Unknown)),
   frontier: optional(Frontier),
   frontier_reasons: optional(Schema.Array(FrontierReason)),
+  /** A live claim is held. */
   claimed: optional(Schema.Boolean),
+  claim: optional(ThingClaim),
   stale: optional(Schema.Boolean),
   created_at: Timestamp,
   updated_at: Timestamp,
@@ -266,8 +284,8 @@ export type ListThingOutput = typeof ListThingOutput.Type;
 
 /** A thing ready returned. */
 export const ReadyThingOutput = projectedStruct(
-  { ...thingFields, unblocks: Schema.Int, claimed_at: Timestamp },
-  "A thing on the actionable frontier plus an unblocks count; with include_claimed, claimed rows carry claimed_at.",
+  { ...thingFields, unblocks: Schema.Int },
+  "A thing on the actionable frontier plus an unblocks count; with include_claimed, claimed rows carry their claim.",
 );
 export type ReadyThingOutput = typeof ReadyThingOutput.Type;
 
@@ -327,11 +345,16 @@ export const CommentOutput = projectedStruct(
 );
 export type CommentOutput = typeof CommentOutput.Type;
 
-/** The claim now held on a thing. token is the value to pass back to re-claim or release. */
+/**
+ * The claim now held on a thing. token is the value to pass back to re-claim,
+ * release and renew. It expires at expires_at unless a call carrying the token
+ * renews it first.
+ */
 export const ClaimOutput = Schema.Struct({
   thing_id: Id,
   token: optional(Schema.String),
   claimed_at: Timestamp,
+  expires_at: Timestamp,
   claimed_by: optional(Schema.String),
 });
 export type ClaimOutput = typeof ClaimOutput.Type;

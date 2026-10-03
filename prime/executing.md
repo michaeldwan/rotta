@@ -28,11 +28,15 @@ through the subagent tool's model parameter. Leave that parameter unset for the 
 
 Repeat these steps with all given ids:
 
-1. Run `ready {"targets":[<id>,...],"include_claimed":true}` with every given id. Claim
-   each unclaimed result with `claim`; don't claim or start rows marked `claimed: true`. Use
-   one token for the whole run: pass the `token` your first `claim` returned to every later
-   `claim`. If a claim fails because the thing is already closed, skip it; if it fails with
-   `claim_held`, another holder has it: don't start or release it.
+1. Run `ready {"targets":[<id>,...],"include_claimed":true,"token":"<token>"}` with every
+   given id, leaving out `token` until your first `claim` returns one. Claim each unclaimed
+   result with `claim`; don't claim or start rows marked `claimed: true`. Use one token for
+   the whole run: pass the `token` your first `claim` returned to every later `ready`,
+   `claim`, and `release`, and to every write you make (`close`, `add_comment`, `create`,
+   the goal tools, and `apply`, beside its `ops`). Each call carrying it renews all the run's
+   claims, which expire 30 minutes after the last one. If a claim fails because the thing is
+   already closed, skip it; if it fails with `claim_held`, another holder has it: don't
+   start or release it.
 
 2. Start every newly claimed result at once. Give each task, and each plan with no `child_of`
    work, its own git worktree on a new branch from the run's branch, and a fresh subagent with
@@ -55,10 +59,11 @@ Repeat these steps with all given ids:
    report is enough to continue.
 
 5. Close completed work inside the given targets with
-   `close {"id":<id>,"status":"done","message":"<what was completed>"}`, only after its
-   work has merged. If a non-target plan has open notes, move them to its given plan with
-   `reparent_notes_to` in the same `close`. Stop if there isn't one unambiguous given plan to
-   receive them. Don't close a given plan. Defer a given task's close until the end pass.
+   `close {"id":<id>,"status":"done","message":"<what was completed>","token":"<token>"}`,
+   only after its work has merged. If a non-target plan has open notes, move them to its
+   given plan with `reparent_notes_to` in the same `close`. Stop if there isn't one
+   unambiguous given plan to receive them. Don't close a given plan. Defer a given task's
+   close until the end pass.
 
 As each subagent reports, handle its result and re-run `ready` on the given ids to start
 whatever it unblocked. Don't wait for the others.
@@ -76,14 +81,15 @@ goes back to the human.
 
 ## Empty frontier
 
-Run `ready` with `"include_claimed":true` again after each report and after context
-compaction. It returns only work eligible for `ready`, not blocked tasks or reviewable plans.
-A claimed row is yours when `claim` with your token succeeds on it; `claim_held` means another
-holder has it. If no unclaimed rows remain but rows you hold remain, wait for those
+Run `ready` with `"include_claimed":true` and your token again after each report and after
+context compaction. It returns only work eligible for `ready`, not blocked tasks or reviewable
+plans. A row marked `claim.yours: true` is yours; another row marked `claimed: true` is held
+by someone else. If no unclaimed rows remain but rows you hold remain, wait for those
 subagents' reports, even if compaction erased your list of subagents. A claim identifies the
 holder, not whether a subagent is alive: if you can no longer receive its report, stop and
 report the claim for recovery; don't wait forever or release it. If the only rows left are
-held by others, don't wait on or release them: stop and report their ids and `claimed_at`.
+held by others, don't wait on or release them: stop and report their ids and each one's
+`claim.claimed_by` and `claim.expires_at`.
 Only when `ready` with `"include_claimed":true` returns no rows should you inspect each
 target with `show {"ids":[<id>]}` and plans with `tree {"ids":[<id>]}`.
 

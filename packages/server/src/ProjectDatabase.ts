@@ -19,7 +19,9 @@ export class ProjectDatabase extends Context.Service<
     readonly isNew: () => boolean;
     /**
      * Runs a read on the project's database, or, while the project has none,
-     * on an empty one.
+     * on an empty one. A call that writes only what an empty database can't
+     * hold (ready renewing claims) runs here too, so it never creates the
+     * project.
      */
     readonly read: <A, E>(effect: Effect.Effect<A, E, Database>) => Effect.Effect<A, E>;
     /**

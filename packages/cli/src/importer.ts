@@ -12,9 +12,15 @@
 // property. A thing whose old id the project already holds is skipped, so
 // rerunning an import only adds what's new. Old ids in prose become `#N`
 // (proseIds.ts).
-import { IdCounter, mintClaimToken, oldIdProperty, type ThingId } from "@things/core";
+import {
+  CLAIM_LEASE_MS,
+  IdCounter,
+  mintClaimToken,
+  oldIdProperty,
+  type ThingId,
+} from "@things/core";
 import { projectNameClash, projectNameError } from "@things/server";
-import { Data, Effect } from "effect";
+import { Clock, Data, Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { basename } from "node:path";
@@ -795,7 +801,10 @@ const insertRows = (rows: ProjectRows) =>
         s.deleted_at,
       ]);
     }
-    const claim = insert("claims", ["thing_id", "token", "claimed_at", "claimed_by"]);
+    const claim = insert("claims", ["thing_id", "token", "claimed_at", "claimed_by", "expires_at"]);
+    // Go's claims never expired: each gets a full lease from the import, as
+    // the migration that added expiry gave the claims it found.
+    const expiresAt = (yield* Clock.currentTimeMillis) + CLAIM_LEASE_MS;
     for (const c of rows.claims) {
       // A Go MCP claim's holder is a token of the same form, so its holder can
       // still release it; a CLI session's holder isn't, and gets a fresh one.
@@ -804,6 +813,7 @@ const insertRows = (rows: ProjectRows) =>
         claimToken.test(c.holder) ? c.holder : mintClaimToken(),
         c.claimed_at,
         c.claimed_by,
+        expiresAt,
       ]);
     }
   });

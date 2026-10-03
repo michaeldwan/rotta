@@ -1,6 +1,7 @@
 import type { Effect } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import m0001 from "./0001_init.ts";
+import m0002 from "./0002_claim_expiry.ts";
 
 /**
  * Every migration, keyed `<id>_<name>` for `Migrator.fromRecord`. A migration
@@ -10,4 +11,5 @@ import m0001 from "./0001_init.ts";
  */
 export const migrations: Record<string, Effect.Effect<void, unknown, SqlClient>> = {
   "0001_init": m0001,
+  "0002_claim_expiry": m0002,
 };

@@ -14,7 +14,7 @@ import {
   resolveSelector,
   type Selector,
 } from "../fields.ts";
-import { claimThing, releaseThing } from "../model/claims.ts";
+import { claimThing, releaseThing, renewClaims } from "../model/claims.ts";
 import { listReady } from "../model/ready.ts";
 import { now, thingJson, thingResultJson, type ThingResult } from "../model/records.ts";
 import { resolveThingId } from "../model/things.ts";
@@ -80,7 +80,12 @@ import {
 import { eachId } from "./reads.ts";
 
 // The write tools. Each runs its write in one transaction and returns its
-// result's default view; apply runs several in one transaction.
+// result's default view; apply runs several in one transaction. Each takes an
+// optional claim token, as claim, release and ready do: once the input decodes,
+// a call carrying one renews every claim it holds before running its write, so
+// the renewal stands even when the write is refused or rolled back. Input that
+// doesn't decode is refused before this, and renews nothing. The token is only
+// for renewal; a write never checks who holds what it writes.
 
 /** A write's result before projection, and the view (of output O) it is projected to. */
 interface Written<O> {
@@ -147,11 +152,20 @@ const writes = {
 
 const projected = <O>(written: Written<O>) => project(written.json, written.view) as O;
 
-/** A write tool: its write in its own transaction, projected to its view. */
+/**
+ * Renews every claim a presented token holds, refusing a token the server
+ * couldn't have issued; nothing without one.
+ */
+const renewing = (token: string | undefined) =>
+  token === undefined ? Effect.void : Effect.flatMap(now, (at) => renewClaims(token, at));
+
+/** A write tool: renewal by its token, then its write in its own transaction, projected to its view. */
 const writeTool =
-  <I, O, E, R>(write: (input: I) => Effect.Effect<Written<O>, E, R>) =>
-  (input: I) =>
-    Effect.map(writeTransaction(write(input)), projected);
+  <I extends { readonly token?: string }, O, E, R>(
+    write: (input: I) => Effect.Effect<Written<O>, E, R>,
+  ) =>
+  ({ token, ...input }: I) =>
+    Effect.andThen(renewing(token), Effect.map(writeTransaction(write(input as I)), projected));
 
 /** The write tools apply can run, by name. */
 export const writeTools = {
@@ -174,9 +188,14 @@ export const writeTools = {
   delete_comment: writeTool(writes.delete_comment),
 } satisfies { readonly [K in ApplyOpName]: unknown };
 
-/** The ready work, globally or under targets, projected with each row's unblocks and claimed_at. */
+/**
+ * The ready work, globally or under targets, projected with each row's
+ * unblocks and claim. With a token it first renews the token's claims, then
+ * marks the rows the token holds.
+ */
 export const ready = (input: ReadyInput) =>
   Effect.gen(function* () {
+    yield* renewing(input.token);
     const selector = resolveSelector(input.fields, readySets);
     const targets: Array<ThingId> = [];
     for (const target of input.targets ?? []) {
@@ -185,29 +204,25 @@ export const ready = (input: ReadyInput) =>
     const candidates = yield* listReady({
       targets,
       includeClaimed: input.include_claimed === true,
+      ...(input.token === undefined ? {} : { token: input.token }),
     });
     return {
       items: candidates.map((candidate) =>
-        project(
-          {
-            ...thingJson(candidate.thing),
-            unblocks: candidate.unblocks,
-            ...(candidate.claimedAt === undefined ? {} : { claimed_at: candidate.claimedAt }),
-          },
-          selector,
-        ),
+        project({ ...thingJson(candidate.thing), unblocks: candidate.unblocks }, selector),
       ),
     } satisfies ReadyOutput;
   });
 
 /**
- * Claims each thing, in order, each in its own transaction. With no token the
- * first claim mints one and the rest of the ids use it, so one call returns one
- * token. A refused id doesn't undo the others: it is listed in errors, and the
- * call fails only when every id was refused.
+ * Claims each thing, in order, each in its own transaction. With a token it
+ * first renews every claim the token holds. With no token the first claim
+ * mints one and the rest of the ids use it, so one call returns one token. A
+ * refused id doesn't undo the others: it is listed in errors, and the call
+ * fails only when every id was refused.
  */
 export const claim = (input: ClaimInput) =>
   Effect.gen(function* () {
+    yield* renewing(input.token);
     const { actor } = yield* Caller;
     let token = input.token;
     return (yield* eachId(input.ids, (ref) =>
@@ -220,14 +235,18 @@ export const claim = (input: ClaimInput) =>
   });
 
 /**
- * Releases each thing's claim, in order, each on its own. A refused id doesn't
- * undo the others: it is listed in errors, and the call fails only when every
- * id was refused.
+ * Releases each thing's claim, in order, each on its own. With a token it
+ * first renews every claim the token holds. A refused id doesn't undo the
+ * others: it is listed in errors, and the call fails only when every id was
+ * refused.
  */
 export const release = (input: ReleaseInput) =>
-  eachId(input.ids, (ref) => writeTransaction(releaseThing(ref, input.token))).pipe(
-    Effect.map((result) => result satisfies ReleasesOutput),
-  );
+  Effect.gen(function* () {
+    yield* renewing(input.token);
+    return (yield* eachId(input.ids, (ref) =>
+      Effect.flatMap(now, (at) => writeTransaction(releaseThing(ref, input.token, at))),
+    )) satisfies ReleasesOutput;
+  });
 
 /** Replaces a "$name" with the id an earlier create op in the batch bound it to. */
 const resolveRef = (refs: ReadonlyMap<string, ThingId>, value: ApplyIdInput, field: string) => {
@@ -279,10 +298,12 @@ const runOp = (op: ApplyOp, refs: Map<string, ThingId>) =>
  * it names would land it, and one refusal rolls back every op. A create op may
  * declare a "$name" that later ops use wherever they take a thing id. The
  * result is one entry per op, as the tool it names returns it. A refusal names
- * the op, by index, that failed.
+ * the op, by index, that failed. The batch's one token, if any, renews its
+ * claims first, as a write tool's does.
  */
 export const apply = (input: ApplyInput) =>
   Effect.gen(function* () {
+    yield* renewing(input.token);
     const refs = new Map<string, ThingId>();
     const results = yield* writeTransaction(
       Effect.gen(function* () {
