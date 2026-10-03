@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "vitest";
 import {
+  fakeLaunchctl,
   freePort,
   runCli as run,
   spawnCli,
@@ -40,6 +41,22 @@ describe("things --version", () => {
     const result = await run(["--version"]);
     assert.strictEqual(result.code, 0);
     assert.include(result.stdout, version);
+  });
+});
+
+describe("things service", () => {
+  it("refuses to install or uninstall from a source checkout, writing nothing and running no launchctl", async () => {
+    const home = await tempDir();
+    const launchctl = await fakeLaunchctl();
+    for (const args of [["install"], ["install", "--dir", join(home, "store")], ["uninstall"]]) {
+      const result = await run(["service", ...args], {
+        env: { HOME: home, PATH: launchctl.path, THINGS_EXECUTABLE: join(home, "things") },
+      });
+      assert.strictEqual(result.code, 1);
+      assert.include(result.stderr, "source checkout");
+    }
+    assert.isFalse(existsSync(join(home, "Library")));
+    assert.deepStrictEqual(await launchctl.calls(), []);
   });
 });
 

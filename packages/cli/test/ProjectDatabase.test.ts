@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { list } from "../src/backup.ts";
-import { layerProjectDatabase } from "../src/ProjectDatabase.ts";
+import { layerEmptyDatabase, layerProjectDatabase } from "../src/ProjectDatabase.ts";
 
 const tempDir = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(join(tmpdir(), "things-db-"))),
@@ -56,6 +56,63 @@ const insertNote = (title: string) =>
     yield* sql`INSERT INTO things (id, type, title, created_at, updated_at) VALUES (${id}, 'note', ${title}, 0, 0)`;
   });
 
+/** The connection's settings, and the outcome of an insert naming a thing that doesn't exist. */
+const settings = Effect.gen(function* () {
+  const sql = yield* SqlClient;
+  const [foreignKeys] = yield* sql<{ readonly foreign_keys: number }>`PRAGMA foreign_keys`;
+  const [journal] = yield* sql<{ readonly journal_mode: string }>`PRAGMA journal_mode`;
+  const [busy] = yield* sql<{ readonly timeout: number }>`PRAGMA busy_timeout`;
+  const orphan = yield* Effect.flip(
+    sql`INSERT INTO properties (thing_id, key, updated_at) VALUES (999, 'k', 0)`,
+  );
+  const [properties] = yield* sql<{ readonly n: number }>`SELECT count(*) AS n FROM properties`;
+  return {
+    foreignKeys: foreignKeys?.foreign_keys,
+    journalMode: journal?.journal_mode,
+    busyTimeout: busy?.timeout,
+    orphan: orphan.reason._tag,
+    properties: properties?.n,
+  };
+});
+
+describe("database settings", () => {
+  it.effect("a project database enforces foreign keys, uses WAL and waits 5000 ms when busy", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const filename = join(dir, "things.db");
+      const backups = join(dir, "backups");
+
+      const expected: Effect.Success<typeof settings> = {
+        foreignKeys: 1,
+        journalMode: "wal",
+        busyTimeout: 5000,
+        orphan: "ConstraintError",
+        properties: 0,
+      };
+      // Both a database the open creates and one it reopens.
+      for (let i = 0; i < 2; i++) {
+        assert.deepStrictEqual(
+          yield* settings.pipe(Effect.provide(layerProjectDatabase(filename, backups))),
+          expected,
+        );
+      }
+    }),
+  );
+
+  it.effect("the empty database enforces foreign keys and waits 5000 ms when busy", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* settings.pipe(Effect.provide(layerEmptyDatabase)), {
+        foreignKeys: 1,
+        // An in-memory database has no WAL.
+        journalMode: "memory",
+        busyTimeout: 5000,
+        orphan: "ConstraintError",
+        properties: 0,
+      });
+    }),
+  );
+});
+
 describe("layerProjectDatabase", () => {
   it.effect("migrates a new file, keeps its rows, and doesn't migrate it again", () =>
     Effect.gen(function* () {
@@ -69,9 +126,7 @@ describe("layerProjectDatabase", () => {
         const sql = yield* SqlClient;
         const again = yield* migrate;
         const titles = yield* sql<{ readonly title: string }>`SELECT title FROM things_live`;
-        const [journal] = yield* sql<{ readonly journal_mode: string }>`PRAGMA journal_mode`;
-        const [foreignKeys] = yield* sql<{ readonly foreign_keys: number }>`PRAGMA foreign_keys`;
-        return { again, titles, journal, foreignKeys };
+        return { again, titles };
       }).pipe(Effect.provide(layerProjectDatabase(filename, backups)));
 
       assert.deepStrictEqual(reopened.again, { applied: [], viewsRecreated: false });
@@ -79,8 +134,6 @@ describe("layerProjectDatabase", () => {
         reopened.titles.map((row) => row.title),
         ["kept"],
       );
-      assert.strictEqual(reopened.journal?.journal_mode, "wal");
-      assert.strictEqual(reopened.foreignKeys?.foreign_keys, 1);
       // A new file and an up-to-date one have nothing to back up.
       assert.isFalse(existsSync(backups));
     }),

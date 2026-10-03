@@ -1,4 +1,4 @@
-// The dashboard: the SPA built from web/ and the JSON API it reads. A project's
+// The dashboard: the SPA built from packages/web and the JSON API it reads. A project's
 // paths are its name, then `-` before what's in it; `-` and `_` are never a
 // segment of a name (project.ts), so neither can be read as one.
 //
@@ -33,7 +33,7 @@ import { projectPath, routeProject } from "./project.ts";
 import { Store } from "./Store.ts";
 
 /**
- * The SPA's build, which the host provides: the Node host reads `web/dist`.
+ * The SPA's build, which the host provides: the Node host serves `@things/web/assets`.
  * Without it the API still serves and the pages answer 503.
  */
 export class DashboardAssets extends Context.Service<

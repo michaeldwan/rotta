@@ -3,7 +3,7 @@
 // and `endTest` after it, including after a test that timed out.
 import { spawn, type ChildProcess, type ChildProcessByStdio } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -151,4 +151,25 @@ export const freePort = async () => {
   const held = await listen();
   await held.close();
   return held.port;
+};
+
+/**
+ * A directory holding a `launchctl` that records each call's arguments, one
+ * line each, instead of running the real one. Put `bin` first on a child's
+ * PATH. It reports every service as not loaded, and succeeds otherwise.
+ */
+export const fakeLaunchctl = async () => {
+  const bin = await tempDir("things-launchctl-");
+  const log = join(bin, "calls");
+  await writeFile(
+    join(bin, "launchctl"),
+    `#!/bin/sh\necho "$*" >> '${log}'\n[ "$1" = print ] && exit 113\nexit 0\n`,
+    { mode: 0o755 },
+  );
+  return {
+    bin,
+    path: `${bin}:${process.env["PATH"] ?? ""}`,
+    calls: async () =>
+      existsSync(log) ? (await readFile(log, "utf8")).split("\n").filter((line) => line) : [],
+  };
 };

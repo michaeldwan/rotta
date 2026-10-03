@@ -24,10 +24,10 @@ beforeEach(async () => {
   await mkdir(join(dir, "projects"));
   await writeFile(join(dir, "projects", "things.db"), "");
   await writeFile(join(dir, "config.json"), JSON.stringify({ owner: "md" }));
-  const dist = join(dir, "dist");
-  await mkdir(join(dist, "_", "assets"), { recursive: true });
-  await writeFile(join(dist, "index.html"), "<!doctype html><title>things</title>");
-  await writeFile(join(dist, "_", "assets", "index-abc.js"), "console.log(1)");
+  const dist = new Map([
+    ["index.html", new TextEncoder().encode("<!doctype html><title>things</title>")],
+    ["_/assets/index-abc.js", new TextEncoder().encode("console.log(1)")],
+  ]);
   const app = layerApp({ version: "test", store: { path: dir, live: false } }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(layerStoreDirectory(dir), layerPrimeText, layerDashboardAssets(dist)),

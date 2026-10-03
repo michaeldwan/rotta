@@ -25,7 +25,8 @@ the agent.
 - `packages/cli` (`@michaeldwan/things`) is the shipped Node host. It uses
   `@effect/sql-sqlite-node` over `node:sqlite`, reads files and serves HTTP on
   loopback.
-- `web` is a SolidJS SPA, built by Vite into `web/dist`.
+- `packages/web` (`@things/web`) is a SolidJS SPA. Its Vite build writes
+  `@things/web/assets`, a module mapping each built file's path to its bytes.
 - `tests/workerd` runs the core against Durable Object SQLite through
   `@effect/sql-sqlite-do`. It tests compatibility, including shared behavior
   cases. There's no shipped Worker, hosted routing, Access authentication or
@@ -387,10 +388,11 @@ project with no database holds no claims, and `ready` must not create one.
 
 ### Prime and integrations
 
-`prime/` is the single source of instructions and procedures. The host loads
-it as `PrimeText`; `prime.ts` renders Mustache partials, substitutions and
-optional `<topic>.<harness>.md` fragments, without HTML escaping. A footer
-explains operation calls on every topic except `operating`.
+`prime/` is the single source of instructions and procedures. The host
+provides its `.md` files as `PrimeText`, built into the bundled CLI; `prime.ts`
+renders Mustache partials, substitutions and optional `<topic>.<harness>.md`
+fragments, without HTML escaping. A footer explains operation calls on every
+topic except `operating`.
 
 Topics are `planning`, `implementing`, `executing`, `goal-verification`,
 `delivery-review`, `triage`, `operating` and `reference`. The server exposes
@@ -470,10 +472,11 @@ require `Content-Type: application/json` for unsafe methods. A bodyless DELETE
 can end a legacy MCP session without a content type but still gets the origin
 check. These guards aren't remote authentication.
 
-Assets come from `web/dist` in source or the bundle's copy. Without a build,
-APIs still work and pages return 503. Production assets aren't HMR. `web-dev`
-runs Vite 5173 over source serve on the dev store; `web-live` runs Vite 5174
-over the installed live server already running. The latter never builds or
+Assets come from `@things/web/assets`: from source, the module `web-build` last
+wrote, loaded when the server starts; in the bundle, the copy built into
+`main.js`. Without a build, APIs still work and pages return 503. Production
+assets aren't HMR. `web-dev` runs Vite 5173 over source serve on the dev store;
+`web-live` runs Vite 5174 over the installed live server already running. The latter never builds or
 restarts that server, and any writes are real. Dev-only pills show `REAL DATA`
 or `dev data` from `api/meta`; they aren't present in the built SPA.
 
@@ -484,6 +487,8 @@ or `dev data` from `api/meta`; they aren't present in the built SPA.
 - `serve [--dir <store>]` -- foreground daemon, no browser launch.
 - `backup create|list|prune [project] [--dir <store>]`.
 - `import <project> --scope <scope> ... [--dir <store>] <legacy-backup>`.
+- `service install [--dir <store>]` and `service uninstall` -- the macOS
+  LaunchAgent `dev.things.serve` (see below).
 - `--help`, `--version` and command-specific help.
 
 Backup/import results are JSON lines on stdout. Operational failures print
@@ -495,10 +500,13 @@ serve uses `THINGS_WEB_PORT`, default 7720, and records `{pid, port}` in
 an error. SIGINT/SIGTERM cleanly release owned resources and lock. It doesn't
 handoff, silently succeed, restart another server or bind an ephemeral fallback.
 
-`mise run build` builds the SPA and bundles source with esbuild into `dist/cli`.
-`packages/cli/scripts/bundle.ts` copies package metadata, prime text and
-frontend assets beside `main.js`, with no checkout needed at runtime.
-`resources.ts` resolves those paths from source or bundle.
+`mise run build` builds the SPA and bundles source with esbuild into
+`dist/cli/main.js`, the only file, with no checkout needed at runtime. The
+version is `packages/cli/package.json`, imported as JSON. `src/primeFiles.ts` reads `prime/` when it loads, so from source a prime
+edit shows up the next time the CLI or a test starts; `bundle.ts` replaces that
+module with one holding the text, so `main.js` carries it. `dashboardAssets.ts`
+imports `@things/web/assets`, and esbuild bundles it; from source with no build
+the import fails and the server goes without assets.
 
 `mise run binstall`, on `main` only, calls `scripts/install-cli` for
 `~/.local/share/things/cli` and `~/bin`, then restarts `dev.things.serve` when
@@ -506,7 +514,20 @@ loaded. `dogfood` also refreshes the Claude Code plugin and pi things extension.
 Neither task is a branch test. The installer accepts explicit isolated install
 and bin paths for scratch verification, refuses unrelated destinations or
 launchers, and writes a launcher using the current Node's absolute path.
-It doesn't install a supervisor or publish a package.
+The launcher sets `THINGS_EXECUTABLE` to its own path, since `main.js` can't
+otherwise tell what ran it. It doesn't install a supervisor or publish a package.
+
+`service.ts` is the supervisor command. `service install` writes
+`~/Library/LaunchAgents/dev.things.serve.plist`, whose `ProgramArguments` are
+`THINGS_EXECUTABLE` and `serve`, with `RunAtLoad`, `KeepAlive` and
+`~/Library/Logs/things-serve.log` for both streams. It sets `THINGS_DIR` and
+`THINGS_WEB_PORT` in the plist only when the store or port differs from the
+defaults. It then boots out the label from `gui/<uid>` when `launchctl print`
+finds it loaded, and bootstraps the plist. `service uninstall` boots it out the
+same way and removes the plist. Both refuse from a source checkout and off
+macOS, and install refuses without an absolute, existing `THINGS_EXECUTABLE`.
+Tests pass the host (platform, checkout, home, uid, launchctl runner) in, so
+they run against a scratch home with launchctl calls recorded.
 
 ## Backups and recovery
 

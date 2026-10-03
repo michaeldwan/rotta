@@ -1,5 +1,4 @@
 packages:
-  - web
   - harness/pi
   - harness/pi-subagents
   - tests/mcp
@@ -7,6 +6,7 @@ packages:
   - packages/core
   - packages/server
   - packages/cli
+  - packages/web
 # Effect packages must all be on the same exact version; packages depend on
 # them as "catalog:" so the version is set only here.
 catalog:

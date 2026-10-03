@@ -5,7 +5,7 @@ import { layerApp } from "@things/server";
 import { Effect, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -126,9 +126,9 @@ describe("importProject", () => {
   it("continues the project's counter while the server has the project open", async () => {
     const dir = await tempDir();
     await writeFile(join(dir, "config.json"), JSON.stringify({ owner: "md" }));
-    const dist = join(dir, "dist");
-    await mkdir(dist);
-    await writeFile(join(dist, "index.html"), "<!doctype html><title>things</title>");
+    const dist = new Map([
+      ["index.html", new TextEncoder().encode("<!doctype html><title>things</title>")],
+    ]);
     const web = HttpRouter.toWebHandler(
       layerApp({ version: "test", store: { path: dir, live: false } }).pipe(
         Layer.provideMerge(

@@ -1,12 +1,19 @@
 // scripts/install-cli's refusals, which it checks before it builds anything,
 // and its recovery from a failed build.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, readlink, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeAssetsModule } from "@things/web/assets-module";
 import { assert, describe, it } from "vitest";
-import { freePort, tempDir as makeTempDir, track, waitForServer } from "./processes.ts";
+import {
+  fakeLaunchctl,
+  freePort,
+  tempDir as makeTempDir,
+  track,
+  waitForServer,
+} from "./processes.ts";
 
 const script = fileURLToPath(new URL("../../../scripts/install-cli", import.meta.url));
 
@@ -16,12 +23,12 @@ const install = (
   installDir: string,
   binDir: string,
   {
-    webDist,
+    webAssets,
     executable = script,
     env = {},
-  }: { webDist?: string; executable?: string; env?: Record<string, string> } = {},
+  }: { webAssets?: string; executable?: string; env?: Record<string, string> } = {},
 ) => {
-  const args = [...(webDist ? ["--web-dist", webDist] : []), installDir, binDir];
+  const args = [...(webAssets ? ["--web-assets", webAssets] : []), installDir, binDir];
   const child = track(
     spawn(executable, args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] }),
   );
@@ -39,9 +46,13 @@ const binWithUnrelatedExecutable = async () => {
   return bin;
 };
 
+/** A main.js that starts the way bundle.ts's output does, and prints THINGS_EXECUTABLE. */
+const stubMain =
+  "#!/usr/bin/env node\n// things CLI, built by packages/cli/scripts/bundle.ts\nconsole.log(process.env.THINGS_EXECUTABLE);\n";
+
 /**
  * A checkout holding a copy of install-cli and a stub bundle.ts that takes no
- * --web-dist, and fails after creating its out dir when FAIL_BUNDLE is set. It
+ * --web-assets, and fails after creating its out dir when FAIL_BUNDLE is set. It
  * isolates shell handling from the default SPA build, which a fresh test
  * checkout needn't have; the integration case uses the real bundle.
  */
@@ -62,8 +73,7 @@ assert.equal(process.argv.length, 3);
 const out = process.argv[2];
 mkdirSync(out);
 if (process.env.FAIL_BUNDLE) process.exit(1);
-writeFileSync(join(out, "main.js"), "console.log('fixture CLI');");
-writeFileSync(join(out, "package.json"), '{\\n  "name": "@michaeldwan/things"\\n}\\n');
+writeFileSync(join(out, "main.js"), ${JSON.stringify(stubMain)});
 `,
   );
   return { root, executable };
@@ -79,6 +89,12 @@ describe("scripts/install-cli", () => {
     assert.isTrue(existsSync(join(share, "main.js")));
     assert.isTrue(existsSync(join(bin, "things")));
     assert.deepStrictEqual(await readdir(bin), ["things"]);
+    // The launcher passes its own path to the CLI.
+    const run = spawnSync(join(bin, "things"), [], {
+      env: { ...process.env, THINGS_EXECUTABLE: "inherited" },
+      encoding: "utf8",
+    });
+    assert.strictEqual(run.stdout, `${join(bin, "things")}\n`, run.stderr);
   });
 
   it("removes its staging paths after a failed bundle, so a retry installs", async () => {
@@ -159,12 +175,14 @@ describe("scripts/install-cli", () => {
     const root = await tempDir();
     const share = join(root, "cli");
     const bin = join(root, "bin");
-    const dist = join(root, "dist");
+    const site = join(root, "site");
+    const assets = join(root, "assets.js");
     const store = join(root, "store");
-    await mkdir(dist);
-    await writeFile(join(dist, "index.html"), "<!doctype html><title>scratch</title>");
+    await mkdir(site);
+    await writeFile(join(site, "index.html"), "<!doctype html><title>scratch</title>");
+    writeAssetsModule(site, assets);
     for (let i = 0; i < 2; i++) {
-      const result = await install(share, bin, { webDist: dist });
+      const result = await install(share, bin, { webAssets: assets });
       assert.strictEqual(result.code, 0, result.stderr);
       assert.deepStrictEqual(await readdir(bin), ["things"]);
     }
@@ -185,6 +203,80 @@ describe("scripts/install-cli", () => {
     assert.strictEqual(response.status, 200);
     child.kill("SIGTERM");
     assert.strictEqual(await exited, 0, stderr);
+
+    // The launcher's things service installs a LaunchAgent that runs the
+    // launcher, into a scratch home, with a launchctl that records its calls.
+    const home = join(root, "home");
+    await mkdir(home);
+    const launchctl = await fakeLaunchctl();
+    const env = { ...process.env, HOME: home, PATH: launchctl.path, THINGS_WEB_PORT: String(port) };
+    const found = spawnSync("sh", ["-c", "command -v launchctl"], { env, encoding: "utf8" });
+    assert.strictEqual(found.stdout.trim(), join(launchctl.bin, "launchctl"));
+    const service = (...args: Array<string>) =>
+      spawnSync(join(bin, "things"), ["service", ...args], { cwd: root, env, encoding: "utf8" });
+    const plist = join(home, "Library", "LaunchAgents", "dev.things.serve.plist");
+
+    const installed = service("install", "--dir", store);
+    if (process.platform !== "darwin") {
+      assert.strictEqual(installed.status, 1);
+      assert.include(installed.stderr, "macOS");
+      assert.isFalse(existsSync(plist));
+      assert.deepStrictEqual(await launchctl.calls(), []);
+      return;
+    }
+    assert.strictEqual(installed.status, 0, installed.stderr);
+    const lint = spawnSync("plutil", ["-lint", plist], { encoding: "utf8" });
+    assert.strictEqual(lint.status, 0, lint.stdout);
+    const json = spawnSync("plutil", ["-convert", "json", "-o", "-", plist], { encoding: "utf8" });
+    const agent = JSON.parse(json.stdout) as Record<string, unknown>;
+    assert.deepStrictEqual(agent["ProgramArguments"], [join(bin, "things"), "serve"]);
+    assert.deepStrictEqual(agent["EnvironmentVariables"], {
+      THINGS_DIR: store,
+      THINGS_WEB_PORT: String(port),
+    });
+    assert.isTrue(agent["RunAtLoad"]);
+    assert.isTrue(agent["KeepAlive"]);
+    const uid = process.getuid?.();
+    assert.deepStrictEqual(await launchctl.calls(), [
+      `print gui/${uid}/dev.things.serve`,
+      `bootstrap gui/${uid} ${plist}`,
+    ]);
+
+    const uninstalled = service("uninstall");
+    assert.strictEqual(uninstalled.status, 0, uninstalled.stderr);
+    assert.isFalse(existsSync(plist));
+  });
+
+  it("replaces an install from before the bundle marker, with package.json and prime/ beside main.js", async () => {
+    const { root, executable } = await stubCheckout();
+    const share = join(root, "install");
+    await mkdir(join(share, "prime"), { recursive: true });
+    await mkdir(join(share, "web", "dist"), { recursive: true });
+    await writeFile(join(share, "main.js"), "console.log('earlier CLI');");
+    await writeFile(join(share, "package.json"), '{\n  "name": "@michaeldwan/things"\n}\n');
+    await writeFile(join(share, "prime", "header.md"), "earlier prime");
+
+    const result = await install(share, join(root, "bin"), { executable });
+
+    assert.strictEqual(result.code, 0, result.stderr);
+    assert.deepStrictEqual(await readdir(share), ["main.js"]);
+    assert.strictEqual(await readFile(join(share, "main.js"), "utf8"), stubMain);
+  });
+
+  it("refuses an install dir whose main.js isn't the bundle's, and changes nothing", async () => {
+    const share = await tempDir();
+    await writeFile(join(share, "main.js"), "console.log('another program');");
+    const bin = await tempDir();
+
+    const result = await install(share, bin);
+
+    assert.strictEqual(result.code, 1);
+    assert.include(result.stderr, "isn't an earlier install");
+    assert.strictEqual(
+      await readFile(join(share, "main.js"), "utf8"),
+      "console.log('another program');",
+    );
+    assert.deepStrictEqual(await readdir(bin), []);
   });
 
   it("refuses occupied staging paths instead of deleting unrelated files", async () => {

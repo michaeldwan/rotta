@@ -61,6 +61,9 @@ export const runsFromCheckout = (): boolean => {
   }
 };
 
+/** The store an installed CLI serves under `home` when neither `--dir` nor `THINGS_DIR` names one. */
+export const defaultStoreDirectory = (home: string) => join(home, ".config", "things");
+
 /**
  * The store directory to serve: `--dir` when given. Otherwise an installed CLI
  * serves `THINGS_DIR`, or `~/.config/things`, and a CLI run from a checkout
@@ -78,7 +81,7 @@ export const resolveDirectory = (flag: string | undefined): Effect.Effect<string
     );
   }
   const env = process.env["THINGS_DIR"]?.trim();
-  return Effect.succeed(resolve(env || join(homedir(), ".config", "things")));
+  return Effect.succeed(resolve(env || defaultStoreDirectory(homedir())));
 };
 
 /**
@@ -91,7 +94,7 @@ export const resolveDirectory = (flag: string | undefined): Effect.Effect<string
 export const isLiveStore = (dir: string): boolean => {
   if (!runsFromCheckout()) return true;
   const env = process.env["THINGS_DIR"]?.trim();
-  const defaults = [join(homedir(), ".config", "things"), ...(env ? [resolve(env)] : [])];
+  const defaults = [defaultStoreDirectory(homedir()), ...(env ? [resolve(env)] : [])];
   return defaults.includes(resolve(dir));
 };
 

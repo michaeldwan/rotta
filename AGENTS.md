@@ -12,7 +12,8 @@ implementation.
 mise manages Node 24, pnpm and the task runner (`mise.toml`). Dependencies
 install through mise's `deps.js` provider with the frozen pnpm lockfile.
 
-- `mise run build` bundles the Node CLI, dashboard and prime text into `dist/cli`.
+- `mise run build` builds the dashboard and bundles the Node CLI, with its prime
+  text, version and dashboard built in, into `dist/cli/main.js`.
 - `mise run lint` typechecks the workspace and runs oxlint.
 - `mise run test` runs package, workerd, web and black-box MCP tests.
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
@@ -22,8 +23,10 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
 
 Put multi-step scripts in `scripts/`. `effect` and every `@effect/*` package
 share one exact version, set in the `pnpm-workspace.yaml` catalog; packages
-depend on them as `catalog:`. Package tests use `@effect/vitest` on vitest 5;
-`tests/workerd` uses vitest 4 for `@cloudflare/vitest-pool-workers` compatibility.
+depend on them as `catalog:`. The core, server and CLI tests use
+`@effect/vitest` on vitest 5. `packages/web` has its own vitest 4 suite, run by
+`mise run web-test` rather than `test:packages`. `tests/workerd` uses vitest 4
+for `@cloudflare/vitest-pool-workers` compatibility.
 
 ## Stores and safety
 
@@ -77,16 +80,18 @@ mise run data:reset -- "$scratch/dev" "$scratch/source"
 Here `$scratch` is an isolated directory and its `source` store already has TS
 project backups. Never make the destination overlap the source or a live store.
 
-**Editing `web/src`? Use `mise run web-dev`.** Vite HMR on port 5173 proxies to
+**Editing `packages/web/src`? Use `mise run web-dev`.** Vite HMR on port 5173 proxies to
 this worktree's server on the dev store, port 7719. Ctrl-C stops both. The script
 can stop a previous server identified by this worktree's dev lock; it doesn't
 reuse a stale API. Don't replace this loop with manual rebuild/restart attempts.
-`mise run web-build` and `serve-dev` are for checking the built SPA.
+`mise run web-build` and `serve-dev` are for checking the built SPA; a server
+from source loads the build when it starts, so rebuilding takes a restart.
 
 **Judging layout or density? Use `mise run web-live` when authorized.** Vite on
 5174 shows this branch's frontend over the installed server already serving the
 live store. It reads `server.lock` and never starts, stops or replaces that server.
-It warns when the branch changes `packages/`, since the API isn't this branch's.
+It warns when the branch changes `packages/` outside `packages/web`, since the
+API isn't this branch's.
 Status writes from this UI are real and irreversible. Don't use them for tests.
 The dev build's pill says `REAL DATA` or `dev data`, with the store path in its
 tooltip, from the project's `api/meta`. A built UI has no pill.
@@ -133,9 +138,10 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
 - `packages/server/` -- runtime-agnostic HTTP router, MCP tool registration,
   dashboard API and Mustache prime rendering.
 - `packages/cli/` -- Node host using `@effect/sql-sqlite-node` over `node:sqlite`:
-  store directories, serve, backups, legacy import, resources and bundling.
-- `web/` -- SolidJS dashboard; Vite builds `web/dist`, served from the checkout
-  or copied into the installed bundle. It isn't embedded in a binary.
+  store directories, serve, backups, legacy import and bundling.
+- `packages/web/` (`@things/web`) -- SolidJS dashboard. Its build writes
+  `dist/assets.js`, the `@things/web/assets` module of the built files, which
+  the CLI serves from and the bundle carries in `main.js`.
 - `prime/` -- the single source of MCP instructions and procedures, including
   shared partials and optional harness fragments.
 - `harness/claude-code/`, `harness/pi/` -- MCP-only integrations and procedure

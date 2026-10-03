@@ -18,6 +18,7 @@
     "@effect/sql-sqlite-node": "catalog:",
     "@things/core": "workspace:*",
     "@things/server": "workspace:*",
+    "@things/web": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

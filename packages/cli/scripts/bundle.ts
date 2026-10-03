@@ -1,26 +1,24 @@
 #!/usr/bin/env node
 // Builds the CLI into a directory that runs with no repo checkout:
 //
-//   node packages/cli/scripts/bundle.ts [--web-dist <dir>] <out dir>
+//   node packages/cli/scripts/bundle.ts [--web-assets <module>] <out dir>
 //
-//   <out dir>/main.js        the CLI and its dependencies, one ES module
-//   <out dir>/package.json   the CLI's name and version
-//   <out dir>/prime/         the MCP prime text
-//   <out dir>/web/dist/      the dashboard's build (mise run web-build), or a
-//                            copy of the --web-dist directory
-//
-// Run it as `node <out dir>/main.js`. The code finds the files beside it
-// (src/resources.ts). The directory must not exist yet.
+// <out dir>/main.js is the CLI and its dependencies, one ES module, with its
+// version, the MCP prime text and the dashboard's build in it. The dashboard is
+// `@things/web/assets`, the module mise run web-build writes, or the
+// --web-assets module in its place. Run it as `node <out dir>/main.js`. The
+// directory must not exist yet.
 import { build } from "esbuild";
-import { cpSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { primeFiles } from "../src/primeFiles.ts";
 
-const usage = "usage: node packages/cli/scripts/bundle.ts [--web-dist <dir>] <out dir>\n";
+const usage = "usage: node packages/cli/scripts/bundle.ts [--web-assets <module>] <out dir>\n";
 const parse = () => {
   try {
-    return parseArgs({ options: { "web-dist": { type: "string" } }, allowPositionals: true });
+    return parseArgs({ options: { "web-assets": { type: "string" } }, allowPositionals: true });
   } catch {
     process.stderr.write(usage);
     process.exit(2);
@@ -39,11 +37,12 @@ if (existsSync(dir)) {
 }
 
 const cli = fileURLToPath(new URL("../", import.meta.url));
-const repo = fileURLToPath(new URL("../../../", import.meta.url));
-// A stand-in build lets a test bundle without running web-build.
-const webDist = resolve(values["web-dist"] ?? join(repo, "web", "dist"));
-if (!existsSync(join(webDist, "index.html"))) {
-  process.stderr.write(`bundle: ${webDist} has no index.html; run mise run web-build\n`);
+// A stand-in module lets a test bundle without running web-build.
+const webAssets = resolve(
+  values["web-assets"] ?? fileURLToPath(new URL("../../web/dist/assets.js", import.meta.url)),
+);
+if (!existsSync(webAssets)) {
+  process.stderr.write(`bundle: ${webAssets} doesn't exist; run mise run web-build\n`);
   process.exit(1);
 }
 
@@ -54,27 +53,36 @@ await build({
   platform: "node",
   format: "esm",
   target: "node24",
-  define: { THINGS_BUNDLE: "true" },
   // Some dependencies are CommonJS and require Node's builtins (ws requires
-  // events); an ES module bundle has no require of its own.
+  // events); an ES module bundle has no require of its own. The first line
+  // marks the file as this script's output, which scripts/install-cli checks
+  // before it replaces an earlier install.
   banner: {
-    js: 'import { createRequire as __thingsCreateRequire } from "node:module"; const require = __thingsCreateRequire(import.meta.url);',
+    js: `// things CLI, built by packages/cli/scripts/bundle.ts
+import { createRequire as __thingsCreateRequire } from "node:module"; const require = __thingsCreateRequire(import.meta.url);`,
   },
+  plugins: [
+    {
+      // src/dashboardAssets.ts imports the dashboard's build, or goes without
+      // one when there is none; the bundle always carries it.
+      name: "web-assets",
+      setup: (build) => {
+        build.onResolve({ filter: /^@things\/web\/assets$/ }, () => ({ path: webAssets }));
+      },
+    },
+    {
+      // src/primeFiles.ts reads prime/ from disk when it loads; the bundle
+      // carries the text it read here instead.
+      name: "prime-files",
+      setup: (build) => {
+        const primeFilesPath = join(cli, "src", "primeFiles.ts");
+        build.onLoad({ filter: /[\\/]primeFiles\.ts$/ }, (args) =>
+          args.path === primeFilesPath
+            ? { contents: `export const primeFiles = ${JSON.stringify(primeFiles)};`, loader: "js" }
+            : undefined,
+        );
+      },
+    },
+  ],
   logLevel: "warning",
 });
-
-const { name, version } = JSON.parse(readFileSync(join(cli, "package.json"), "utf8")) as {
-  readonly name: string;
-  readonly version: string;
-};
-writeFileSync(
-  join(dir, "package.json"),
-  `${JSON.stringify({ name, version, private: true, type: "module" }, null, 2)}\n`,
-);
-
-const prime = join(repo, "prime");
-cpSync(prime, join(dir, "prime"), {
-  recursive: true,
-  filter: (path) => path.endsWith(".md") || statSync(path).isDirectory(),
-});
-cpSync(webDist, join(dir, "web", "dist"), { recursive: true });

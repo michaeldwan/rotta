@@ -1,5 +1,5 @@
 // The dashboard's API over the core: its reads, its status write, and the
-// wire schemas the server encodes with and the SPA (web/) takes its types from.
+// wire schemas the server encodes with and the SPA (packages/web) takes its types from.
 export {
   dataVersion,
   forest,

@@ -3,7 +3,7 @@ import { isLoopbackHost, layerApp } from "@things/server";
 import { Data, Duration, Effect, Layer, Schedule } from "effect";
 import { HttpRouter } from "effect/http";
 import { createServer } from "node:http";
-import { layerDashboardAssets } from "./dashboardAssets.ts";
+import { layerBuiltDashboard } from "./dashboardAssets.ts";
 import { liveServer, removeLockIfOwned, writeLock } from "./lock.ts";
 import { layerPrimeText } from "./primeText.ts";
 import { isLiveStore, layerStoreDirectory, paths } from "./StoreDirectory.ts";
@@ -12,11 +12,14 @@ import { failures, makeBackupMonitor } from "./backupStatus.ts";
 /** A failure `serve` reports on stderr before exiting non-zero. */
 export class ServeFailure extends Data.TaggedError("ServeFailure")<{ readonly message: string }> {}
 
-/** The fixed port `serve` binds: `THINGS_WEB_PORT` when it names a port, else 7720. */
+/** The port `serve` binds when `THINGS_WEB_PORT` doesn't name one. */
+export const defaultPort = 7720;
+
+/** The fixed port `serve` binds: `THINGS_WEB_PORT` when it names a port, else `defaultPort`. */
 export const resolvePort = (): number => {
   const value = process.env["THINGS_WEB_PORT"]?.trim();
   const port = value ? Number(value) : Number.NaN;
-  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : 7720;
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : defaultPort;
 };
 
 const log = (message: string) =>
@@ -79,7 +82,7 @@ export const serve = (options: { readonly dir: string; readonly version: string 
         Layer.mergeAll(
           layerStoreDirectory(dir),
           layerPrimeText,
-          layerDashboardAssets(),
+          layerBuiltDashboard,
           monitor.layer,
         ),
       ),

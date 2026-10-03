@@ -162,7 +162,8 @@ and the shared CLI/server, so use it only for an authorized install from
 described in [harness/pi-subagents/README.md](harness/pi-subagents/README.md).
 
 `mise run binstall` builds the dashboard, bundles the CLI into
-`~/.local/share/things/cli`, and writes `~/bin/things`. Dependencies install
+`~/.local/share/things/cli` -- a single `main.js` with the MCP prime text,
+version and dashboard built in -- and writes `~/bin/things`. Dependencies install
 through mise with the frozen lockfile. There's no current binary-release or
 npm-publishing pipeline.
 
@@ -173,44 +174,25 @@ launcher or symlink -- it doesn't move it to a fallback name.
 ### Keeping the server running
 
 Agents reach `things serve` on port 7720, so something has to keep it running.
-On macOS, a LaunchAgent named `dev.things.serve` starts it at login and
-restarts it if it exits, and binstall restarts it onto each new install.
-Create it once:
+On macOS, run this once after installing:
 
 ```sh
-mkdir -p ~/Library/LaunchAgents ~/Library/Logs
-cat > ~/Library/LaunchAgents/dev.things.serve.plist <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>dev.things.serve</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$HOME/bin/things</string>
-    <string>serve</string>
-  </array>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>StandardOutPath</key>
-  <string>$HOME/Library/Logs/things-serve.log</string>
-  <key>StandardErrorPath</key>
-  <string>$HOME/Library/Logs/things-serve.log</string>
-</dict>
-</plist>
-EOF
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.things.serve.plist
+things service install
 ```
 
-`http://127.0.0.1:7720/` then lists the store's projects, and
-`~/Library/Logs/things-serve.log` says where it's serving. The store directory
-is created on first start. To serve a store other than `~/.config/things`, add
-an `EnvironmentVariables` dict setting `THINGS_DIR` to the plist. After editing
-the plist, run `launchctl bootout gui/$(id -u)/dev.things.serve` and the
-`bootstrap` line again.
+It writes `~/Library/LaunchAgents/dev.things.serve.plist` and loads it, so
+launchd starts `things serve` at login and restarts it if it exits. The agent
+runs the `things` you ran -- `~/bin/things` after binstall -- and logs to
+`~/Library/Logs/things-serve.log`. `http://127.0.0.1:7720/` then lists the
+store's projects, and the log says where it's serving. The store directory is
+created on first start. binstall restarts the agent onto each new install.
+
+The agent serves the store and port `things serve` would use in the shell you
+ran the command from: `--dir`, else `THINGS_DIR`, else `~/.config/things`, and
+`THINGS_WEB_PORT`, else 7720. To change either, run `things service install`
+again with the new setting; it replaces the loaded agent, including one written
+by hand under the same label. `things service uninstall` stops the server and
+removes the agent, leaving the store and the log alone.
 
 Under another supervisor, run the installed `things serve` in the foreground
 and restart it after an update.

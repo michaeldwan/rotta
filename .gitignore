@@ -1,9 +1,8 @@
-# Bundled TS CLI and generated frontend build output (vite).
+# Bundled TS CLI.
 /dist/
 
-# Keep the frontend build directory's committed anchor.
-web/dist/*
-!web/dist/.gitkeep
+# The web dashboard's build (vite) and the assets module written from it.
+/packages/web/dist/
 
 # Editor
 .idea/

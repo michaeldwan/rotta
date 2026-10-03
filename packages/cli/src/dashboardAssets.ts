@@ -1,27 +1,35 @@
 import { DashboardAssets } from "@things/server";
 import { Effect, Layer, Option } from "effect";
-import { readFile } from "node:fs/promises";
-import { join, normalize, sep } from "node:path";
-import { webDistDirectory } from "./resources.ts";
+
+/** `DashboardAssets` over a build's files, each one's bytes by its path in the build. */
+export const layerDashboardAssets = (files: ReadonlyMap<string, Uint8Array>) =>
+  Layer.succeed(
+    DashboardAssets,
+    DashboardAssets.of({ read: (path) => Effect.succeed(Option.fromNullishOr(files.get(path))) }),
+  );
 
 /**
- * Reads a built file from `dir`, by its path in the build. A path that would
- * leave the directory, a directory, and a missing file are all absent. The
- * build is read on each request, so a rebuild needs no restart.
+ * `DashboardAssets` over `@things/web/assets`, the module the dashboard's
+ * build (`mise run web-build`) writes, which the bundle carries inside
+ * `main.js`. From source with no build there is no module, and no
+ * `DashboardAssets`: the API serves and the pages say the dashboard isn't
+ * built. A build made while the server runs takes a restart.
  */
-export const readAsset = (dir: string, path: string): Effect.Effect<Option.Option<Uint8Array>> => {
-  const relative = normalize(path);
-  if (relative.startsWith("..") || relative.startsWith(sep) || relative.includes(`${sep}..`)) {
-    return Effect.succeed(Option.none());
-  }
-  return Effect.promise(() =>
-    readFile(join(dir, relative)).then(
-      (bytes) => Option.some(new Uint8Array(bytes)),
-      () => Option.none(),
+export const layerBuiltDashboard = Layer.unwrap(
+  Effect.promise(() =>
+    import("@things/web/assets").then(
+      ({ files }) => layerDashboardAssets(files),
+      (error: unknown) => {
+        const { code, url } = error as { code?: unknown; url?: unknown };
+        if (
+          code === "ERR_MODULE_NOT_FOUND" &&
+          typeof url === "string" &&
+          url.endsWith("/dist/assets.js")
+        ) {
+          return Layer.empty;
+        }
+        throw error;
+      },
     ),
-  );
-};
-
-/** `DashboardAssets` over a build directory, `web/dist` by default. */
-export const layerDashboardAssets = (dir = webDistDirectory) =>
-  Layer.succeed(DashboardAssets, DashboardAssets.of({ read: (path) => readAsset(dir, path) }));
+  ),
+);

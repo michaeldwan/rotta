@@ -26,7 +26,6 @@ sources = [
   "pnpm-workspace.yaml",
   "pnpm-lock.yaml",
   "package.json",
-  "web/package.json",
   "harness/pi/package.json",
   "harness/pi-subagents/package.json",
   "tests/mcp/package.json",
@@ -34,10 +33,10 @@ sources = [
   "packages/core/package.json",
   "packages/server/package.json",
   "packages/cli/package.json",
+  "packages/web/package.json",
 ]
 outputs = [
   "node_modules/",
-  "web/node_modules/",
   "harness/pi/node_modules/",
   "harness/pi-subagents/node_modules/",
   "tests/mcp/node_modules/",
@@ -45,24 +44,25 @@ outputs = [
   "packages/core/node_modules/",
   "packages/server/node_modules/",
   "packages/cli/node_modules/",
+  "packages/web/node_modules/",
 ]
 run = "pnpm install"
 auto = true
 
 [tasks.web-build]
-description = "Build the web dashboard frontend (vite) into web/dist, which `things serve` serves"
+description = "Build the web dashboard (@things/web, vite) into the assets module the CLI serves it from"
 run = """
 #!/usr/bin/env bash
-# Builds the frontend at web/ into web/dist, which the TS server serves from
-# the checkout (packages/cli/src/dashboardAssets.ts) at / and /<project>/.
+# Builds packages/web into packages/web/dist/assets.js, the @things/web/assets
+# module: each built file's bytes by its path. The CLI serves the dashboard
+# from it at / and /<project>/ (packages/cli/src/dashboardAssets.ts), from
+# source after a server restart, and the bundle carries it in main.js.
 set -euo pipefail
-( cd web && pnpm run build )
-# Vite's emptyOutDir wipes web/dist on each build; restore the committed anchor.
-touch web/dist/.gitkeep
+pnpm --filter @things/web run build
 """
 
 [tasks.web-dev]
-description = "The dashboard iteration loop: vite (HMR on web/src, port 5173) in front of this worktree's TS server on the dev store (storage/dev, port 7719). Use this for any work on web/src."
+description = "The dashboard iteration loop: vite (HMR on packages/web/src, port 5173) in front of this worktree's TS server on the dev store (storage/dev, port 7719). Use this for any work on packages/web/src."
 run = "./scripts/web-dev"
 
 [tasks.web-live]
@@ -75,7 +75,7 @@ depends = ["build"]
 run = "echo 'worktree ready — mise run serve-dev serves the TS CLI and dashboard'"
 
 [tasks.build]
-description = "Bundle the TS CLI into dist/cli with the dashboard and MCP prime text"
+description = "Bundle the TS CLI, with its MCP prime text and dashboard built in, into dist/cli/main.js"
 depends = ["web-build"]
 run = """
 #!/usr/bin/env bash
@@ -85,20 +85,16 @@ node packages/cli/scripts/bundle.ts dist/cli
 """
 
 [tasks.web-test]
-description = "Run the web frontend unit and component tests (vitest)"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-( cd web && pnpm run test )
-"""
+description = "Run the web dashboard's unit and component tests (packages/web, on its own vitest 4)"
+run = "pnpm --filter @things/web run test"
 
 [tasks."test:mcp"]
 description = "Typecheck and run the black-box MCP suite against the TS server, from source, on fresh temporary stores"
 run = "pnpm --dir tests/mcp test"
 
 [tasks."test:packages"]
-description = "Run the vitest suites of the TS packages (packages/*)"
-run = "pnpm --filter './packages/*' run test"
+description = "Run the vitest suites of the TS packages (packages/*), except the web dashboard's, which web-test runs"
+run = "pnpm --filter './packages/*' --filter '!@things/web' run test"
 
 [tasks."test:workerd"]
 description = "Run the Durable Object tests in workerd (tests/workerd, on its own vitest 4)"
@@ -115,15 +111,15 @@ run = "pnpm --recursive run typecheck"
 [tasks.lint]
 description = "Lint (oxlint) and typecheck the TS workspace"
 depends = ["typecheck"]
-run = "pnpm exec oxlint --deny-warnings packages tests/mcp tests/workerd web harness/pi"
+run = "pnpm exec oxlint --deny-warnings packages tests/mcp tests/workerd harness/pi"
 
 [tasks.fmt]
 description = "Format the TS workspace (oxfmt)"
-run = "pnpm exec oxfmt packages tests/mcp tests/workerd web harness/pi"
+run = "pnpm exec oxfmt packages tests/mcp tests/workerd harness/pi"
 
 [tasks.fmt-check]
 description = "Check the TS workspace's formatting (oxfmt) without writing changes"
-run = "pnpm exec oxfmt --check packages tests/mcp tests/workerd web harness/pi"
+run = "pnpm exec oxfmt --check packages tests/mcp tests/workerd harness/pi"
 
 [tasks.ci]
 description = "Run the same validation sequence as CI"
@@ -143,7 +139,7 @@ description = "Full check: lint + test"
 depends = ["lint", "test", "harness:pi-subagents:check"]
 
 [tasks.binstall]
-description = "Install the TS CLI as ~/bin/things (a bundle in ~/.local/share/things/cli) and restart the dev.things.serve LaunchAgent"
+description = "Install the TS CLI as ~/bin/things (a main.js in ~/.local/share/things/cli) and restart the dev.things.serve LaunchAgent"
 depends = ["web-build"]
 run = """
 #!/usr/bin/env bash
@@ -154,8 +150,9 @@ if [ "$branch" != "main" ]; then
   exit 1
 fi
 scripts/install-cli "$HOME/.local/share/things/cli" "$HOME/bin"
-# A running server keeps the old code until it restarts. Restart the
-# dev.things.serve LaunchAgent, when one is loaded, onto the new install.
+# A running server keeps the old code, dashboard included, until it
+# restarts. Restart the dev.things.serve LaunchAgent, when one is loaded, onto
+# the new install.
 agent="gui/$(id -u)/dev.things.serve"
 if launchctl print "$agent" >/dev/null 2>&1; then
   launchctl kickstart -k "$agent"

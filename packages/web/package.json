@@ -1,7 +1,14 @@
 {
-  "name": "things-web",
+  "name": "@things/web",
   "private": true,
   "type": "module",
+  "exports": {
+    "./assets": {
+      "types": "./assets.d.ts",
+      "default": "./dist/assets.js"
+    },
+    "./assets-module": "./scripts/assetsModule.ts"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

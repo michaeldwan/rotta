@@ -15,7 +15,7 @@ import {
 } from "../tools/outputs.ts";
 
 // The dashboard API's wire shapes, served at /<project>/-/api and read by
-// the SPA in web/, which imports these types. Unlike the tool outputs, nothing
+// the SPA in packages/web, which imports these types. Unlike the tool outputs, nothing
 // here is projected: the API returns whole things. The shapes both describe
 // (a thing's fields, its edges, goals, comments and ancestors) are the tool
 // outputs' (../tools/outputs.ts).

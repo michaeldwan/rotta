@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Runs the things CLI from this checkout's source, with the checkout's mise
+# node, in the caller's working directory:
+#
+#   bin/things-dev <subcommand> [flags]
+#
+# A CLI run from source has no default store: pass --dir a dev or scratch
+# store, never ~/.config/things.
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+node="$(mise -C "$repo" which node)"
+exec "$node" "$repo/packages/cli/src/main.ts" "$@"

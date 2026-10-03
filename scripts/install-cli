@@ -1,27 +1,30 @@
 #!/usr/bin/env bash
 # Installs the TS CLI as a copy that runs with no repo checkout:
 #
-#   scripts/install-cli [--web-dist <dir>] <install dir> <bin dir>
+#   scripts/install-cli [--web-assets <module>] <install dir> <bin dir>
 #
-# <install dir> gets the bundle packages/cli/scripts/bundle.ts builds (main.js,
-# package.json, prime/, web/dist/), replaced whole; one that holds anything
-# but an earlier install is refused, since replacing it would delete files the
-# install didn't write. <bin dir>/things becomes a launcher that runs it with
-# this node by absolute path, since a LaunchAgent has no PATH to find node on.
-# An existing <bin dir>/things must be this script's launcher, not an
-# unrelated file or a symlink.
+# <install dir> gets the bundle packages/cli/scripts/bundle.ts builds, a single
+# main.js, replaced whole; one that holds anything but an earlier install is
+# refused, since replacing it would delete files the install didn't write.
+# <bin dir>/things becomes a launcher that runs it with this node by absolute
+# path, since a LaunchAgent has no PATH to find node on. The launcher sets
+# THINGS_EXECUTABLE to its own path, which `things service install` writes into
+# the LaunchAgent, since main.js can't otherwise tell what ran it. An existing
+# <bin dir>/things must be this script's launcher, not an unrelated file or a
+# symlink.
 #
-# Needs web/dist built (mise run web-build). `mise run binstall` runs this for
+# Needs the dashboard built (mise run web-build), or a --web-assets module
+# to pass to bundle.ts in its place. `mise run binstall` runs this for
 # ~/.local/share/things/cli and ~/bin, on main only.
 set -euo pipefail
 
 bundle_args=()
-if [[ "${1:-}" == "--web-dist" && $# -ge 2 ]]; then
-  bundle_args=(--web-dist "$2")
+if [[ "${1:-}" == "--web-assets" && $# -ge 2 ]]; then
+  bundle_args=(--web-assets "$2")
   shift 2
 fi
 if [[ $# -ne 2 ]]; then
-  echo "usage: scripts/install-cli [--web-dist <dir>] <install dir> <bin dir>" >&2
+  echo "usage: scripts/install-cli [--web-assets <module>] <install dir> <bin dir>" >&2
   exit 2
 fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,7 +32,8 @@ mkdir -p "$(dirname "$1")" "$2"
 dir="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 bin="$(cd "$2" && pwd)"
 node="$(command -v node)"
-for path in "$dir" "$node"; do
+launcher="$bin/things"
+for path in "$dir" "$node" "$launcher"; do
   if [[ "$path" == *"'"* ]]; then
     echo "install-cli: can't write a launcher for a path with a single quote: $path" >&2
     exit 1
@@ -45,18 +49,23 @@ if [[ -e "$dir" ]]; then
     echo "install-cli: $dir isn't a directory" >&2
     exit 1
   fi
-  # An earlier install holds what bundle.ts writes and nothing else.
+  # An earlier install holds what bundle.ts writes and nothing else: main.js,
+  # and in an older install the package.json, prime/ and web/ the CLI read
+  # beside it before they were built in. Its main.js starts with bundle.ts's
+  # marker line, after the shebang; an install from before the marker has the
+  # CLI's package.json instead.
   others="$(ls -A "$dir" | grep -vxE 'main\.js|package\.json|prime|web' || true)"
   if [[ -n "$(ls -A "$dir")" ]] && {
-    [[ -n "$others" ]] ||
-      ! { [[ -f "$dir/main.js" ]] && grep -qF '"name": "@michaeldwan/things"' "$dir/package.json" 2>/dev/null; }
+    [[ -n "$others" ]] || [[ ! -f "$dir/main.js" ]] || ! {
+      head -n 2 "$dir/main.js" | grep -xF '// things CLI, built by packages/cli/scripts/bundle.ts' >/dev/null ||
+        grep -qF '"name": "@michaeldwan/things"' "$dir/package.json" 2>/dev/null
+    }
   }; then
     echo "install-cli: $dir isn't an earlier install, and installing replaces it whole; pick another install dir, or move it aside" >&2
     exit 1
   fi
 fi
 
-launcher="$bin/things"
 marker="# things launcher, written by scripts/install-cli"
 if [[ -L "$launcher" ]] || {
   [[ -e "$launcher" ]] && { [[ ! -f "$launcher" ]] || ! grep -qxF "$marker" "$launcher"; }
@@ -83,8 +92,8 @@ else
   node "$root/packages/cli/scripts/bundle.ts" "$dir.new"
 fi
 
-# A running server keeps the code it loaded; it reads the new copy's
-# dashboard build and, after a restart, the rest.
+# A running server keeps the code it loaded, dashboard included, until it
+# restarts.
 if [[ -e "$dir" ]]; then mv "$dir" "$dir.old"; fi
 mv "$dir.new" "$dir"
 rm -rf "$dir.old"
@@ -92,6 +101,8 @@ rm -rf "$dir.old"
 cat >"$launcher.new" <<EOF
 #!/bin/sh
 $marker
+THINGS_EXECUTABLE='$launcher'
+export THINGS_EXECUTABLE
 exec '$node' '$dir/main.js' "\$@"
 EOF
 chmod +x "$launcher.new"

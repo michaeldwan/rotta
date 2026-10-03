@@ -1,14 +1,32 @@
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import { IdCounter, makeMigrate, migrations as buildMigrations } from "@things/core";
 import { Clock, Effect, Layer } from "effect";
-import type { SqlClient } from "effect/sql/SqlClient";
+import { SqlClient } from "effect/sql/SqlClient";
 import { existsSync } from "node:fs";
 import * as Backup from "./backup.ts";
 
 /**
- * One project's database file, opened with node:sqlite and migrated. Provides
- * the `SqlClient` and the `IdCounter` the core's operations run on. node:sqlite
- * enforces foreign keys by default; the client turns on WAL.
+ * A client on `filename` with the settings the schema relies on: foreign keys
+ * enforced, WAL, and a 5000 ms busy timeout. They're set here rather than left
+ * to node:sqlite's and the client's defaults, which another driver needn't
+ * share. The client holds one connection, so these pragmas apply to every
+ * query it runs. An in-memory database keeps `journal_mode=memory`.
+ */
+const layerClient = (filename: string) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      yield* sql`PRAGMA foreign_keys = ON`;
+      yield* sql`PRAGMA journal_mode = WAL`;
+      // Replaces the busy timeout the client sets when it opens.
+      yield* sql`PRAGMA busy_timeout = 5000`;
+    }),
+  ).pipe(Layer.provideMerge(SqliteClient.layer({ filename, disableWAL: true })));
+
+/**
+ * One project's database file, opened with `layerClient`'s settings and
+ * migrated. Provides the `SqlClient` and the `IdCounter` the core's operations
+ * run on.
  *
  * A database that existed before this open and has migrations to run is
  * first backed up, with reason `premigrate`, into `backups`: the project's
@@ -44,7 +62,7 @@ export const layerProjectDatabase = (
             : Effect.void,
       });
       return Layer.mergeAll(Layer.effectDiscard(migrate), IdCounter.layer).pipe(
-        Layer.provideMerge(SqliteClient.layer({ filename: database })),
+        Layer.provideMerge(layerClient(database)),
       );
     }),
   );
@@ -56,4 +74,4 @@ export const layerProjectDatabase = (
 export const layerEmptyDatabase = Layer.mergeAll(
   Layer.effectDiscard(makeMigrate(buildMigrations)),
   IdCounter.layer,
-).pipe(Layer.provideMerge(SqliteClient.layer({ filename: ":memory:" })));
+).pipe(Layer.provideMerge(layerClient(":memory:")));
