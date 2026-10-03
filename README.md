@@ -279,6 +279,11 @@ the name with its slashes:
 - `/<project>/-/api/` -- project API; `/_/` -- server routes.
 - `/mcp` -- MCP for the header-selected project.
 
+`things dash [project]` opens a project's dashboard on the server running on
+the store, found through `server.lock`. The project defaults to
+`THINGS_PROJECT`; with neither, it opens the project list. `--print` prints the
+URL without opening it.
+
 Dashboard status writes use `config.json`'s `owner`, else `$USER`. That owner
 is provenance, not authentication or project selection. This is a loopback
 service, not an authenticated remote endpoint.

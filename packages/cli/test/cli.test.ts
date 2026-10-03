@@ -3,7 +3,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "vitest";
-import { runCli as run, tempDir as makeTempDir } from "./processes.ts";
+import {
+  freePort,
+  runCli as run,
+  spawnCli,
+  tempDir as makeTempDir,
+  waitForServer,
+} from "./processes.ts";
 
 const { version } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -34,6 +40,55 @@ describe("things --version", () => {
     const result = await run(["--version"]);
     assert.strictEqual(result.code, 0);
     assert.include(result.stdout, version);
+  });
+});
+
+describe("things dash", () => {
+  /** A server on a store holding `projects`, and its port. */
+  const serving = async (projects: ReadonlyArray<string>) => {
+    const dir = await store(projects);
+    const port = await freePort();
+    const server = spawnCli(["serve", "--dir", dir], { env: { THINGS_WEB_PORT: String(port) } });
+    await waitForServer(server, dir);
+    return { dir, origin: `http://127.0.0.1:${port}` };
+  };
+
+  it("prints the dashboard URL of the named project, THINGS_PROJECT's, or the project list", async () => {
+    const { dir, origin } = await serving(["alpha", "scratch+demo"]);
+
+    const named = await run(["dash", "alpha", "--dir", dir, "--print"]);
+    assert.strictEqual(named.code, 0, named.stderr);
+    assert.strictEqual(named.stdout, `${origin}/alpha/\n`);
+
+    const fromEnv = await run(["dash", "--dir", dir, "--print"], {
+      env: { THINGS_PROJECT: "scratch/demo" },
+    });
+    assert.strictEqual(fromEnv.code, 0, fromEnv.stderr);
+    assert.strictEqual(fromEnv.stdout, `${origin}/scratch/demo/\n`);
+
+    const empty = await run(["dash", "", "--dir", dir, "--print"], {
+      env: { THINGS_PROJECT: "alpha" },
+    });
+    assert.strictEqual(empty.code, 0, empty.stderr);
+    assert.strictEqual(empty.stdout, `${origin}/alpha/\n`);
+
+    const list = await run(["dash", "--dir", dir, "--print"]);
+    assert.strictEqual(list.code, 0, list.stderr);
+    assert.strictEqual(list.stdout, `${origin}/\n`);
+  });
+
+  it("refuses a project with no database", async () => {
+    const { dir } = await serving(["alpha"]);
+    const result = await run(["dash", "beta", "--dir", dir, "--print"]);
+    assert.strictEqual(result.code, 1);
+    assert.include(result.stderr, "beta");
+  });
+
+  it("refuses a store no server is running on", async () => {
+    const dir = await store(["alpha"]);
+    const result = await run(["dash", "alpha", "--dir", dir, "--print"]);
+    assert.strictEqual(result.code, 1);
+    assert.include(result.stderr, "things serve");
   });
 });
 

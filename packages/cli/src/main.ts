@@ -4,6 +4,7 @@ import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Cause, Effect, Exit, Option, Predicate } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { readFileSync } from "node:fs";
+import { dashboardUrl, openUrl } from "./dash.ts";
 import { importProject } from "./importer.ts";
 import { packageJsonUrl } from "./resources.ts";
 import { serve } from "./serve.ts";
@@ -37,6 +38,39 @@ const serveCommand = Command.make("serve", { dir: dirFlag }, ({ dir }) =>
 ).pipe(
   Command.withDescription(
     "Serve the store's projects on 127.0.0.1, port THINGS_WEB_PORT or 7720, until SIGINT or SIGTERM: MCP at /mcp for the project the X-Things-Project header names (a project's first write creates it), the dashboard at /<project>/ (built by mise run web-build) and the project list at /. Takes each project's periodic backup every 2h, checking at start and every 10 minutes.",
+  ),
+);
+
+const dashCommand = Command.make(
+  "dash",
+  {
+    dir: dirFlag,
+    print: Flag.Boolean("print").pipe(
+      Flag.withDescription("Print the URL without opening it."),
+      Flag.withDefault(false),
+    ),
+    project: Argument.String("project").pipe(
+      Argument.withDescription(
+        "The project. Defaults to THINGS_PROJECT; without either, the project list.",
+      ),
+      Argument.optional,
+    ),
+  },
+  ({ dir, print, project }) =>
+    withDirectory(dir, (dir) =>
+      Effect.gen(function* () {
+        const name =
+          Option.getOrUndefined(project)?.trim() ||
+          process.env["THINGS_PROJECT"]?.trim() ||
+          undefined;
+        const url = yield* dashboardUrl(dir, name);
+        yield* Effect.sync(() => process.stdout.write(`${url}\n`));
+        if (!print) yield* openUrl(url);
+      }),
+    ),
+).pipe(
+  Command.withDescription(
+    "Open a project's dashboard on the server running on the store, found through its server.lock. Prints the URL. Fails when no server is running or the project has no database yet.",
   ),
 );
 
@@ -139,7 +173,7 @@ const importCommand = Command.make(
 );
 
 const things = Command.make("things").pipe(
-  Command.withSubcommands([serveCommand, backupCommand, importCommand]),
+  Command.withSubcommands([serveCommand, dashCommand, backupCommand, importCommand]),
 );
 
 // A failure the CLI expects (a refused store, a held port) prints its message;
@@ -148,6 +182,7 @@ const report = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
   const expected =
     Predicate.isTagged(error, "ServeFailure") ||
+    Predicate.isTagged(error, "DashFailure") ||
     Predicate.isTagged(error, "StoreError") ||
     Predicate.isTagged(error, "BackupError") ||
     Predicate.isTagged(error, "ImportError");

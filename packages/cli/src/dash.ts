@@ -1,0 +1,72 @@
+// `things dash`: the URL of a project's dashboard on the server already
+// running on a store directory, opened in the browser.
+import * as Dashboard from "@things/core/dashboard";
+import { projectPath } from "@things/server";
+import { Data, Effect, Schema } from "effect";
+import { spawn } from "node:child_process";
+import { liveServer } from "./lock.ts";
+import { paths } from "./StoreDirectory.ts";
+
+/** A failure `dash` reports on stderr before exiting non-zero. */
+export class DashFailure extends Data.TaggedError("DashFailure")<{ readonly message: string }> {}
+
+const decodeProjects = Schema.decodeUnknownEffect(Dashboard.ProjectsResponse);
+
+/**
+ * The dashboard URL for `project` on the server running on `dir`: the
+ * project's page, or the project list without a project. Fails when no server
+ * runs on `dir` or it serves no such project. Opens no database.
+ */
+export const dashboardUrl = (dir: string, project: string | undefined) =>
+  Effect.gen(function* () {
+    const server = yield* liveServer(paths(dir).lock);
+    if (server === undefined) {
+      return yield* new DashFailure({
+        message: `no server is running on ${dir}; start one with things serve`,
+      });
+    }
+    const origin = `http://127.0.0.1:${server.port}`;
+    if (project === undefined) return `${origin}/`;
+    const { projects } = yield* Effect.tryPromise(() =>
+      fetch(`${origin}/_/projects`, { signal: AbortSignal.timeout(2000) }).then((response) =>
+        response.json(),
+      ),
+    ).pipe(
+      Effect.flatMap(decodeProjects),
+      Effect.mapError(
+        (cause) => new DashFailure({ message: `list projects at ${origin}: ${String(cause)}` }),
+      ),
+    );
+    if (!projects.some((entry) => entry.project === project)) {
+      return yield* new DashFailure({
+        message: `${dir} has no project ${project}; its first write creates it`,
+      });
+    }
+    return `${origin}${projectPath(project)}`;
+  });
+
+/** Opens `url` in the default browser. */
+export const openUrl = (url: string) =>
+  Effect.callback<void, DashFailure>((resume) => {
+    const [command, ...args] =
+      process.platform === "darwin"
+        ? ["open", url]
+        : process.platform === "win32"
+          ? ["cmd", "/c", "start", "", url]
+          : ["xdg-open", url];
+    const child = spawn(command!, args, { stdio: "ignore" });
+    child.once("error", (error) =>
+      resume(Effect.fail(new DashFailure({ message: `open ${url}: ${error.message}` }))),
+    );
+    child.once("exit", (code, signal) =>
+      resume(
+        code === 0
+          ? Effect.void
+          : Effect.fail(
+              new DashFailure({
+                message: `open ${url}: ${command} ${signal === null ? `exited ${code}` : `killed by ${signal}`}`,
+              }),
+            ),
+      ),
+    );
+  });
