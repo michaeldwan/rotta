@@ -1,6 +1,6 @@
 {
   "name": "things",
-  "version": "0.0.0",
+  "version": "2026.10.1",
   "description": "things task tracker integration for Claude Code: the things MCP server, with the project from THINGS_PROJECT, and /things:plan, /things:execute and /things:triage",
   "author": { "name": "Michael Dwan" },
   "repository": "https://github.com/michaeldwan/things",

@@ -1,6 +1,6 @@
 {
   "name": "pi-things",
-  "version": "0.1.0",
+  "version": "2026.10.1",
   "description": "A pi extension that adds the things procedures (skills and /things-* commands) to projects on the things MCP server.",
   "keywords": [
     "agent",
