@@ -1,8 +1,7 @@
 OPERATING — keep the local store recoverable
 
 `things serve` serves one store directory: `--dir` when given, else `THINGS_DIR`, else
-`~/.config/things`. A `things` run from a source checkout has no default store and refuses
-without `--dir`. Every command below takes `--dir`. The directory holds:
+`~/.config/things`. Every command below takes `--dir`. The directory holds:
 
 - `config.json`: `owner`, `models`, `hooks`, `harness`, `summaries`.
 - `projects/<project>.db`: one SQLite database per project, a `/` in its name written as `+`,

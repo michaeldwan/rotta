@@ -7,7 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { list } from "../src/backup.ts";
-import { layerEmptyDatabase, layerProjectDatabase } from "../src/ProjectDatabase.ts";
+import {
+  DatabaseOpenError,
+  layerEmptyDatabase,
+  layerProjectDatabase,
+} from "../src/ProjectDatabase.ts";
 
 const tempDir = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(join(tmpdir(), "things-db-"))),
@@ -109,6 +113,51 @@ describe("database settings", () => {
         orphan: "ConstraintError",
         properties: 0,
       });
+    }),
+  );
+});
+
+describe("refusing a database", () => {
+  it.effect("refuses a SQLite older than the minimum, naming both versions, before migrating", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const filename = join(dir, "things.db");
+      const backups = join(dir, "backups");
+      yield* open(filename, backups);
+      const { recorded } = inspect(filename);
+
+      const error = yield* Effect.flip(
+        open(filename, backups, { migrations: withExtra, minimumSqliteVersion: "999.0.0" }),
+      );
+
+      assert.instanceOf(error, DatabaseOpenError);
+      const db = new DatabaseSync(":memory:");
+      const found = db.prepare("SELECT sqlite_version() AS version").get()?.["version"];
+      db.close();
+      assert.include(error.message, `SQLite ${String(found)} `);
+      assert.include(error.message, "999.0.0");
+      // Refused before the migration and its backup.
+      assert.isFalse(existsSync(backups));
+      assert.deepStrictEqual(inspect(filename).recorded, recorded);
+    }),
+  );
+
+  it.effect("refuses a file database SQLite leaves out of WAL, naming the mode it kept", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      // The unix-none VFS has no shared memory, so SQLite can't use WAL on it
+      // and keeps the file's journal mode rather than failing.
+      const filename = `file:${join(dir, "things.db")}?vfs=unix-none`;
+
+      const error = yield* Effect.flip(open(filename, join(dir, "backups")));
+
+      assert.instanceOf(error, DatabaseOpenError);
+      assert.include(error.message, "journal mode delete");
+      // Refused before migrating.
+      const db = new DatabaseSync(join(dir, "things.db"), { readOnly: true });
+      const tables = db.prepare("SELECT name FROM sqlite_schema").all();
+      db.close();
+      assert.lengthOf(tables, 0);
     }),
   );
 });

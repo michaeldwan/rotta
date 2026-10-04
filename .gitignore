@@ -1,4 +1,4 @@
-# Bundled TS CLI.
+# Compiled executables and release tarballs.
 /dist/
 
 # The web dashboard's build (vite) and the assets module written from it.

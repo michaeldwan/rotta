@@ -19,6 +19,14 @@ Each command and skill tells the model to load its procedure from the server's `
 
 ## Install
 
+Install a release from the repo's tag; the root `package.json` points pi at this directory:
+
+```bash
+pi install git:github.com/michaeldwan/things@v<version>
+```
+
+To update, run it again with the new tag. The things README covers the private-repo login this needs.
+
 From a checkout, install it in place; pi loads it from the path without copying, so an edit takes effect at the next session or `/reload`:
 
 ```bash

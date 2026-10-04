@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Effect, Exit } from "effect";
 import { assert, describe, it } from "vitest";
 import {
+  currentHost,
   installService,
   label,
   type LaunchctlResult,
@@ -118,8 +119,8 @@ const scratch = async (
     });
   const host: ServiceHost = {
     platform: "darwin",
-    fromCheckout: false,
-    executable,
+    environment: "production",
+    execPath: executable,
     home,
     uid: 501,
     port: 7720,
@@ -191,10 +192,7 @@ describe("things service install", () => {
       ["bootstrap", "gui/501", plist],
     ]);
     assert.isTrue(isLoaded());
-    assert.deepStrictEqual((await readPlist(plist))["ProgramArguments"], [
-      host.executable!,
-      "serve",
-    ]);
+    assert.deepStrictEqual((await readPlist(plist))["ProgramArguments"], [host.execPath, "serve"]);
   });
 
   it("waits for launchd to remove a booted-out agent before bootstrapping", async () => {
@@ -229,7 +227,7 @@ describe("things service install", () => {
     await writeFile(executable, "#!/bin/sh\n", { mode: 0o755 });
     const store = join(home, `store & <'more'>`);
 
-    assert.isUndefined(await failure(installService({ ...host, executable }, store)));
+    assert.isUndefined(await failure(installService({ ...host, execPath: executable }, store)));
 
     const written = await readPlist(plist);
     assert.deepStrictEqual(written["ProgramArguments"], [executable, "serve"]);
@@ -244,13 +242,13 @@ describe("things service install", () => {
     assert.deepStrictEqual(calls, []);
   });
 
-  it("refuses from a source checkout, on another OS, and without an absolute things executable, changing nothing", async () => {
+  it("refuses outside production, on another OS, and when its own path isn't an absolute one that exists, changing nothing", async () => {
     for (const [overrides, expected] of [
-      [{ fromCheckout: true }, "source checkout"],
+      [{ environment: "development" }, "runs in development"],
+      [{ environment: "test" }, "runs in test"],
       [{ platform: "linux" }, "macOS"],
-      [{ executable: undefined }, "THINGS_EXECUTABLE isn't set"],
-      [{ executable: "bin/things" }, "absolute path"],
-      [{ executable: "/nonexistent/things" }, "absolute path"],
+      [{ execPath: "bin/things" }, "absolute path"],
+      [{ execPath: "/nonexistent/things" }, "absolute path"],
     ] as const) {
       const { home, host, calls, plist } = await scratch({ host: overrides });
       const message = await failure(installService(host, join(home, "store")));
@@ -312,9 +310,9 @@ describe("things service uninstall", () => {
     assert.include(printed[1], "isn't installed");
   });
 
-  it("refuses from a source checkout and on another OS, changing nothing", async () => {
+  it("refuses outside production and on another OS, changing nothing", async () => {
     for (const [overrides, expected] of [
-      [{ fromCheckout: true }, "source checkout"],
+      [{ environment: "development" }, "runs in development"],
       [{ platform: "linux" }, "macOS"],
     ] as const) {
       const { home, host, calls, plist } = await scratch({ host: overrides, loaded: true });
@@ -324,5 +322,11 @@ describe("things service uninstall", () => {
       assert.isTrue(existsSync(plist));
       assert.deepStrictEqual(calls, []);
     }
+  });
+});
+
+describe("currentHost", () => {
+  it("runs in test under vitest", () => {
+    assert.strictEqual(currentHost().environment, "test");
   });
 });

@@ -16,7 +16,7 @@ that hands the agent what's relevant to the work in front of it. The conversatio
 is disposable; the store is what persists.
 
 `things` is a local task store driven by agents over MCP, with a dashboard for
-humans. A Node daemon serves one SQLite database per project. No account or cloud
+humans. A local server serves one SQLite database per project. No account or cloud
 service is required. The core also runs in Durable Object SQLite tests; a hosted
 Cloudflare product isn't shipped.
 
@@ -145,38 +145,51 @@ and children; `show {"ids":[1]}` reads its body.
 `apply`, `tree`, `ready` and `show` return `{items:[...]}`. This is a shape
 example, not a request to file demo work in your real backlog.
 
-## Installing -- early testing
+## Installing
 
-Prerequisites: [mise](https://mise.jdx.dev) installed and activated, and
-`claude` and `pi` on your PATH.
+Each release is a standalone `things` executable, published on the repo's
+GitHub releases for macOS 13 or later (Apple Silicon and Intel) and Linux
+(x64 and arm64, glibc). You need [mise](https://mise.jdx.dev) installed and
+activated, the GitHub CLI, and `claude` or `pi` for the agent you use.
 
-```console
-$ git clone https://github.com/michaeldwan/things && cd things
-$ mise install           # installs Node 24 and pnpm
-$ mise run dogfood       # installs `things` into ~/bin, plus both agent plugins
+The repo is private, so every install goes through your GitHub login:
+
+```sh
+gh auth login
+gh auth setup-git
 ```
 
-`mise run dogfood` is `mise run binstall` followed by the Claude Code plugin
-and pi extension installs. It runs both, so with only one agent installed, run
-`mise run binstall` and that agent's install by hand. It updates user settings
-and the shared CLI/server, so use it only for an authorized install from
-`main`, never to verify a branch. The separate pi RPC worker package is
-described in [harness/pi-subagents/README.md](harness/pi-subagents/README.md).
+mise finds the `gh` login token itself to download releases. `gh auth
+setup-git` makes git use the same login, which Claude Code and pi need to
+clone the repo over HTTPS. Claude Code can use an SSH key for github.com
+instead.
 
-`mise run binstall` builds the dashboard, bundles the CLI into
-`~/.local/share/things/cli` -- a single `main.js` with the MCP prime text,
-version and dashboard built in -- and writes `~/bin/things`. Dependencies install
-through mise with the frozen lockfile. There's no current binary-release or
-npm-publishing pipeline.
+### The server
 
-The launcher pins the install's Node executable by absolute path, so install
-again after a Node major upgrade. The installer refuses an unrelated existing
-launcher or symlink -- it doesn't move it to a fallback name.
+```sh
+mise use -g --postinstall "things service install" github:michaeldwan/things
+```
+
+This installs the newest release for your platform and adds the tool to
+`~/.config/mise/config.toml`:
+
+```toml
+[tools]
+"github:michaeldwan/things" = { version = "latest", postinstall = "things service install" }
+```
+
+mise runs the `postinstall` hook after each fresh install, with the new
+version's `things` first on PATH. The first install registers the server with
+launchd, and `mise upgrade github:michaeldwan/things` installs the next
+release and re-registers the server on the new binary. `latest` skips
+prereleases. On Linux, leave out `--postinstall` and run `things serve` under
+your system's supervisor.
 
 ### Keeping the server running
 
 Agents reach `things serve` on port 7720, so something has to keep it running.
-On macOS, run this once after installing:
+On macOS, that's `things service install` -- the hook above runs it, and you
+can run it yourself:
 
 ```sh
 things service install
@@ -184,20 +197,57 @@ things service install
 
 It writes `~/Library/LaunchAgents/dev.things.serve.plist` and loads it, so
 launchd starts `things serve` at login and restarts it if it exits. The agent
-runs the `things` you ran -- `~/bin/things` after binstall -- and logs to
+runs the `things` binary you ran the command with and logs to
 `~/Library/Logs/things-serve.log`. `http://127.0.0.1:7720/` then lists the
 store's projects, and the log says where it's serving. The store directory is
-created on first start. binstall restarts the agent onto each new install.
+created on first start.
 
 The agent serves the store and port `things serve` would use in the shell you
 ran the command from: `--dir`, else `THINGS_DIR`, else `~/.config/things`, and
 `THINGS_WEB_PORT`, else 7720. To change either, run `things service install`
 again with the new setting; it replaces the loaded agent, including one written
-by hand under the same label. `things service uninstall` stops the server and
+by hand under the same label. The postinstall hook runs it in the shell you
+run mise from, so an upgrade uses that shell's `THINGS_DIR` and
+`THINGS_WEB_PORT`. `things service uninstall` stops the server and
 removes the agent, leaving the store and the log alone.
 
 Under another supervisor, run the installed `things serve` in the foreground
 and restart it after an update.
+
+### Claude Code
+
+```sh
+claude plugin marketplace add michaeldwan/things
+claude plugin install things@things
+```
+
+The marketplace is `.claude-plugin/marketplace.json` on the repo's default
+branch. The plugin carries the release's version, so Claude Code takes a new
+copy only when a release bumps it, and that copy is the default branch's
+plugin at the time, which can be newer than the release. To update, refresh the marketplace, then
+the plugin, and restart Claude Code:
+
+```sh
+claude plugin marketplace update things
+claude plugin update things@things
+```
+
+`claude plugin update` alone checks the marketplace copy Claude Code already
+has, so it reports no update until the marketplace is refreshed.
+
+### pi
+
+pi installs from a release tag. Use the version of your installed `things`:
+
+```sh
+things --version   # things 2026.10.1
+pi install git:github.com/michaeldwan/things@v2026.10.1
+```
+
+pi doesn't check the version before updating a git package, so it stays on the
+tag you name. To update, run `pi install` again with the new release's tag; it
+replaces the old entry. The repo's root `package.json` points pi at
+`harness/pi`, which has no runtime dependencies.
 
 ### Project selection and integrations
 
@@ -219,24 +269,57 @@ and send `THINGS_PROJECT` as `X-Things-Project`:
 
 - **Claude Code:** the marketplace lists `harness/claude-code`. Its plugin adds
   the server and `/things:plan`, `/things:execute`, `/things:triage`. Tools are
-  `mcp__plugin_things_things__<tool>`. Claude Code caches plugins per commit;
-  dogfood refreshes the marketplace and user-scope plugin to the checkout's
-  commit. Without a project header the server offers only `prime`, explaining
-  opt-in. A Claude Code-only repo can set the project in `.claude/settings.json`
-  `env`; set URL overrides in the shell.
-- **pi:** `harness/pi` loads in place, so edits reach the next session or
-  `/reload`. It registers `mcp__things__<tool>` and the matching skills and
-  prompt templates only when `THINGS_PROJECT` is set, with a `description` that
-  pi's system prompt lists the server by. Keep default codemode exposure, which
-  lets scripts read the server's instructions. A project-local
-  `things` MCP config takes precedence; remove stale entries pointing at an
-  old endpoint before using the extension's registration.
+  `mcp__plugin_things_things__<tool>`. Without a project header the server
+  offers only `prime`, explaining opt-in. A Claude Code-only repo can set the
+  project in `.claude/settings.json` `env`; set URL overrides in the shell.
+- **pi:** the extension registers `mcp__things__<tool>` and the matching skills
+  and prompt templates only when `THINGS_PROJECT` is set, with a `description`
+  that pi's system prompt lists the server by. Keep default codemode exposure,
+  which lets scripts read the server's instructions. A project-local `things`
+  MCP config takes precedence; remove stale entries pointing at an old endpoint
+  before using the extension's registration.
 
 Neither integration runs CLI agent commands or session-start hooks. Custom MCP
 clients need the URL and `X-Things-Project` header. The server supports
 2026-07-28 stateless requests and 2025-11-25 sessions. Writes record the
 client's `clientInfo` name/version. Claim ownership uses the opaque token
 returned by `claim`, not protocol-session identity.
+
+### Installing main from a checkout
+
+To run unreleased code from `main`, install from a checkout instead of a
+release. This needs mise, plus `claude` and `pi` on your PATH:
+
+```console
+$ git clone https://github.com/michaeldwan/things && cd things
+$ mise install           # installs Node 24, pnpm and bun
+$ mise run dogfood       # installs `things` into ~/bin, plus both agent plugins
+```
+
+`mise run dogfood` is `mise run binstall` followed by the Claude Code plugin
+and pi extension installs. It runs both, so with only one agent installed, run
+`mise run binstall` and that agent's install by hand. It updates user settings
+and the shared CLI/server, so use it only for an authorized install from
+`main`, never to verify a branch. The separate pi RPC worker package is
+described in [harness/pi-subagents/README.md](harness/pi-subagents/README.md).
+
+`mise run binstall` builds the dashboard and compiles the CLI with bun into
+`~/bin/things`, one executable with the MCP prime text, version and dashboard
+built in. Like a release, it serves `THINGS_DIR`, or `~/.config/things`, by
+default; its version reads `dev <commit> <time>`. Dependencies install through
+mise with the frozen lockfile. The installer refuses an unrelated existing
+`~/bin/things` or a symlink -- it doesn't move it to a fallback name.
+
+binstall restarts a loaded `dev.things.serve` agent onto the new install, but
+doesn't change which binary the agent runs. Run `~/bin/things service install`
+once to move the agent from a release install to the checkout install, and
+`things service install` from the release to move it back.
+
+dogfood points the `things` marketplace at the checkout, replacing a GitHub
+one, and installs pi from `harness/pi` in place, so pi edits reach the next
+session or `/reload`. It leaves a release install of pi alone: run
+`pi remove git:github.com/michaeldwan/things` first, so only the checkout copy
+loads.
 
 ## Serving and storage
 
@@ -246,7 +329,8 @@ another process holding the port, fails rather than replacing it or choosing
 another port.
 
 The store is `--dir`, else `$THINGS_DIR`, else `~/.config/things`. A CLI run
-from a source checkout requires `--dir` even with `THINGS_DIR` set.
+from source, or compiled from a checkout without `--production`, defaults to
+that checkout's `storage/dev` instead, even with `THINGS_DIR` set.
 
 ```text
 config.json
@@ -272,14 +356,15 @@ Dashboard status writes use `config.json`'s `owner`, else `$USER`. That owner
 is provenance, not authentication or project selection. This is a loopback
 service, not an authenticated remote endpoint.
 
-The supported Node commands are `serve`, `backup create|list|prune`,
-`import`, `--help` and `--version`. Agents use MCP for graph operations and
-prime; there are no CLI `new`, `ready`, `show`, `init` or `prime` commands.
+The supported commands are `serve`, `service install|uninstall`, `dash`,
+`backup create|list|prune`, `import`, `--help` and `--version`. Agents use MCP
+for graph operations and prime; there are no CLI `new`, `ready`, `show`, `init`
+or `prime` commands.
 
 ## Development and scratch verification
 
 Never test branch code against the live store or install it over the live
-launcher. Opening a database can migrate it or update its views. Read the real
+`~/bin/things`. Opening a database can migrate it or update its views. Read the real
 backlog over MCP, but verify behavior on a dev or scratch store.
 
 `mise run serve-dev` seeds `storage/dev` from each project's newest TS backup
@@ -319,8 +404,8 @@ are real. Use it only for authorized inspection of real-data layouts, never
 for branch backend verification. Dev pages carry a data-source pill; built
 pages don't.
 
-Checks: `mise run ci` mirrors CI; `mise run build` produces the standalone
-bundle. Individual suites and scratch-install guidance are in
+Checks: `mise run ci` mirrors CI; `mise run compile` produces this machine's
+executable. Individual suites and scratch-install guidance are in
 [AGENTS.md](AGENTS.md).
 
 ## Backups

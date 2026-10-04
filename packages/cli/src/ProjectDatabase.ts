@@ -1,27 +1,94 @@
-import { SqliteClient } from "@effect/sql-sqlite-node";
 import { IdCounter, makeMigrate, migrations as buildMigrations } from "@things/core";
-import { Clock, Effect, Layer } from "effect";
+import { Clock, Data, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { existsSync } from "node:fs";
 import * as Backup from "./backup.ts";
 
 /**
+ * The oldest SQLite the schema, views and core queries work on: the JSON
+ * functions they call (json_each, json_extract) are built in from 3.38.0,
+ * where before they were an optional extension. Everything else is older
+ * (STRICT tables 3.37, RETURNING 3.35, window functions 3.25, upsert 3.24,
+ * WITH RECURSIVE 3.8.3, WITHOUT ROWID 3.8.2).
+ */
+export const minimumSqliteVersion = "3.38.0";
+
+/** A database this SQLite can't open with the settings the schema relies on. */
+export class DatabaseOpenError extends Data.TaggedError("DatabaseOpenError")<{
+  readonly message: string;
+}> {}
+
+/** Whether dotted version `found` is older than `minimum`. */
+const olderThan = (found: string, minimum: string) => {
+  const a = found.split(".").map(Number);
+  const b = minimum.split(".").map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+};
+
+/**
+ * The SQLite client for the runtime this process runs on: bun:sqlite's under
+ * bun, node:sqlite's under Node. node:sqlite's client opens with extension
+ * loading allowed, which bun's macOS build (the system SQLite) refuses, so
+ * under bun every open would fail. Both are imported here, when the first
+ * database opens, so neither runtime loads the other's module. Each client's
+ * own WAL switch is off: `layerClient` sets WAL and checks it took.
+ */
+const layerSqlite = (filename: string) =>
+  Layer.unwrap(
+    Effect.promise((): Promise<Layer.Layer<SqlClient>> =>
+      process.versions.bun !== undefined
+        ? import("@effect/sql-sqlite-bun").then(({ SqliteClient }) =>
+            SqliteClient.layer({ filename, disableWAL: true }),
+          )
+        : import("@effect/sql-sqlite-node").then(({ SqliteClient }) =>
+            SqliteClient.layer({ filename, disableWAL: true }),
+          ),
+    ),
+  );
+
+/**
  * A client on `filename` with the settings the schema relies on: foreign keys
  * enforced, WAL, and a 5000 ms busy timeout. They're set here rather than left
- * to node:sqlite's and the client's defaults, which another driver needn't
+ * to the driver's and the client's defaults, which another driver needn't
  * share. The client holds one connection, so these pragmas apply to every
- * query it runs. An in-memory database keeps `journal_mode=memory`.
+ * query it runs.
+ *
+ * Opening refuses a SQLite older than `minimumSqliteVersion` (a test passes
+ * its own minimum), and a file database left out of WAL: SQLite keeps the old
+ * journal mode rather than failing when it can't use WAL, as on a filesystem
+ * without shared memory. An in-memory database keeps `journal_mode=memory`.
  */
-const layerClient = (filename: string) =>
+const layerClient = (filename: string, minimum = minimumSqliteVersion) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const sql = yield* SqlClient;
+      const [version] = yield* sql<{
+        readonly version: string;
+      }>`SELECT sqlite_version() AS version`;
+      const found = version?.version ?? "unknown";
+      if (version === undefined || olderThan(found, minimum)) {
+        return yield* new DatabaseOpenError({
+          message: `open ${filename}: SQLite ${found} is too old; things needs SQLite ${minimum} or newer`,
+        });
+      }
       yield* sql`PRAGMA foreign_keys = ON`;
-      yield* sql`PRAGMA journal_mode = WAL`;
+      const [journal] = yield* sql<{ readonly journal_mode: string }>`PRAGMA journal_mode = WAL`;
+      const mode = journal?.journal_mode;
+      const expected = filename === ":memory:" ? "memory" : "wal";
+      if (mode !== expected) {
+        return yield* new DatabaseOpenError({
+          message: `open ${filename}: PRAGMA journal_mode = WAL left journal mode ${mode ?? "unknown"}; things needs WAL, which SQLite can't use here (for example on a filesystem without shared memory)`,
+        });
+      }
       // Replaces the busy timeout the client sets when it opens.
       yield* sql`PRAGMA busy_timeout = 5000`;
     }),
-  ).pipe(Layer.provideMerge(SqliteClient.layer({ filename, disableWAL: true })));
+  ).pipe(Layer.provideMerge(layerSqlite(filename)));
 
 /**
  * One project's database file, opened with `layerClient`'s settings and
@@ -31,13 +98,14 @@ const layerClient = (filename: string) =>
  * A database that existed before this open and has migrations to run is
  * first backed up, with reason `premigrate`, into `backups`: the project's
  * backup directory. `options.migrations` stands in for the build's migrations
- * in tests.
+ * in tests, and `options.minimumSqliteVersion` for `minimumSqliteVersion`.
  */
 export const layerProjectDatabase = (
   database: string,
   backups: string,
   options: {
     readonly migrations?: Record<string, Effect.Effect<void, unknown, SqlClient>>;
+    readonly minimumSqliteVersion?: string;
   } = {},
 ) =>
   Layer.unwrap(
@@ -62,7 +130,7 @@ export const layerProjectDatabase = (
             : Effect.void,
       });
       return Layer.mergeAll(Layer.effectDiscard(migrate), IdCounter.layer).pipe(
-        Layer.provideMerge(layerClient(database)),
+        Layer.provideMerge(layerClient(database, options.minimumSqliteVersion)),
       );
     }),
   );

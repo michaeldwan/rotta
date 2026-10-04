@@ -1,0 +1,5 @@
+# Loaded with MISE_ENV=darwin-x64, which the release workflow sets on its
+# Intel macOS runner: pnpm's own releases have no darwin-x64 binary for the
+# version mise.toml pins, so there it installs pnpm from npm instead.
+[tool_alias]
+pnpm = "npm:pnpm"

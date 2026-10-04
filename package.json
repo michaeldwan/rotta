@@ -4,5 +4,10 @@
   "devDependencies": {
     "oxfmt": "0.71.0",
     "oxlint": "1.86.0"
+  },
+  "pi": {
+    "extensions": [
+      "./harness/pi/index.ts"
+    ]
   }
 }

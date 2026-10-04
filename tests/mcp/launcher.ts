@@ -7,9 +7,20 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createClient } from "./client.js";
 
-// The TS server's CLI, run from source by node. Each test file starts its own
-// server on a fresh temporary store and a free port.
-const cli = fileURLToPath(new URL("../../packages/cli/src/main.ts", import.meta.url));
+/**
+ * The compiled things THINGS_TEST_SERVER names, by an absolute path since the
+ * server runs in its store, or undefined to test the source.
+ */
+export const compiled: string | undefined = process.env["THINGS_TEST_SERVER"] || undefined;
+
+// The command that runs the things CLI, to which startServer appends
+// `serve --dir <store>`: the compiled things, or else the TS server's CLI run
+// from source by this node. Each test file starts its own server on a fresh
+// temporary store and a free port.
+const [command, ...args]: readonly [string, ...string[]] =
+  compiled === undefined
+    ? [process.execPath, fileURLToPath(new URL("../../packages/cli/src/main.ts", import.meta.url))]
+    : [compiled];
 
 async function freePort(): Promise<number> {
   const listener = createServer();
@@ -77,7 +88,7 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([key]) => !key.startsWith("THINGS_")),
     );
-    const child = spawn(process.execPath, [cli, "serve", "--dir", store], {
+    const child = spawn(command, [...args, "serve", "--dir", store], {
       cwd: store,
       env: { ...env, THINGS_WEB_PORT: String(port) },
       stdio: ["ignore", "pipe", "pipe"],

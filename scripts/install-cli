@@ -1,111 +1,47 @@
 #!/usr/bin/env bash
-# Installs the TS CLI as a copy that runs with no repo checkout:
+# Installs the CLI as <bin dir>/things, an executable compiled for this
+# machine:
 #
-#   scripts/install-cli [--web-assets <module>] <install dir> <bin dir>
+#   scripts/install-cli <bin dir>
 #
-# <install dir> gets the bundle packages/cli/scripts/bundle.ts builds, a single
-# main.js, replaced whole; one that holds anything but an earlier install is
-# refused, since replacing it would delete files the install didn't write.
-# <bin dir>/things becomes a launcher that runs it with this node by absolute
-# path, since a LaunchAgent has no PATH to find node on. The launcher sets
-# THINGS_EXECUTABLE to its own path, which `things service install` writes into
-# the LaunchAgent, since main.js can't otherwise tell what ran it. An existing
-# <bin dir>/things must be this script's launcher, not an unrelated file or a
-# symlink.
-#
-# Needs the dashboard built (mise run web-build), or a --web-assets module
-# to pass to bundle.ts in its place. `mise run binstall` runs this for
-# ~/.local/share/things/cli and ~/bin, on main only.
+# packages/cli/scripts/compile.ts --production builds it, which needs the
+# dashboard built (mise run web-build). As production, it serves THINGS_DIR, or
+# ~/.config/things, by default, and its `things service install` puts its own
+# path in the LaunchAgent. It replaces <bin dir>/things by renaming over it, so
+# a running server keeps the executable it started with until it restarts. An
+# existing <bin dir>/things must be an earlier install, not a symlink or an
+# unrelated file. `mise run binstall` runs this for ~/bin, on main only.
 set -euo pipefail
 
-bundle_args=()
-if [[ "${1:-}" == "--web-assets" && $# -ge 2 ]]; then
-  bundle_args=(--web-assets "$2")
-  shift 2
-fi
-if [[ $# -ne 2 ]]; then
-  echo "usage: scripts/install-cli [--web-assets <module>] <install dir> <bin dir>" >&2
+if [[ $# -ne 1 ]]; then
+  echo "usage: scripts/install-cli <bin dir>" >&2
   exit 2
 fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
-mkdir -p "$(dirname "$1")" "$2"
-dir="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
-bin="$(cd "$2" && pwd)"
-node="$(command -v node)"
-launcher="$bin/things"
-for path in "$dir" "$node" "$launcher"; do
-  if [[ "$path" == *"'"* ]]; then
-    echo "install-cli: can't write a launcher for a path with a single quote: $path" >&2
-    exit 1
-  fi
-done
+mkdir -p "$1"
+bin="$(cd "$1" && pwd)"
+target="$bin/things"
 
-if [[ -L "$dir" ]]; then
-  echo "install-cli: $dir is a symlink; pick an install directory" >&2
-  exit 1
-fi
-if [[ -e "$dir" ]]; then
-  if [[ ! -d "$dir" ]]; then
-    echo "install-cli: $dir isn't a directory" >&2
-    exit 1
-  fi
-  # An earlier install holds what bundle.ts writes and nothing else: main.js,
-  # and in an older install the package.json, prime/ and web/ the CLI read
-  # beside it before they were built in. Its main.js starts with bundle.ts's
-  # marker line, after the shebang; an install from before the marker has the
-  # CLI's package.json instead.
-  others="$(ls -A "$dir" | grep -vxE 'main\.js|package\.json|prime|web' || true)"
-  if [[ -n "$(ls -A "$dir")" ]] && {
-    [[ -n "$others" ]] || [[ ! -f "$dir/main.js" ]] || ! {
-      head -n 2 "$dir/main.js" | grep -xF '// things CLI, built by packages/cli/scripts/bundle.ts' >/dev/null ||
-        grep -qF '"name": "@michaeldwan/things"' "$dir/package.json" 2>/dev/null
-    }
-  }; then
-    echo "install-cli: $dir isn't an earlier install, and installing replaces it whole; pick another install dir, or move it aside" >&2
-    exit 1
-  fi
-fi
-
-marker="# things launcher, written by scripts/install-cli"
-if [[ -L "$launcher" ]] || {
-  [[ -e "$launcher" ]] && { [[ ! -f "$launcher" ]] || ! grep -qxF "$marker" "$launcher"; }
-}; then
-  echo "install-cli: $launcher isn't this script's launcher; move it aside or pick another bin dir" >&2
-  exit 1
-fi
-
-if [[ -e "$dir.new" || -L "$dir.new" || -e "$dir.old" || -L "$dir.old" ||
-  -e "$launcher.new" || -L "$launcher.new" ]]; then
-  echo "install-cli: an install staging path already exists; move it aside and retry" >&2
-  exit 1
-fi
-# The staging paths were absent above, so they're this run's own: remove them
-# on any exit, and put back the previous install if the swap didn't finish.
-cleanup() {
-  rm -rf "$dir.new" "$launcher.new"
-  if [[ -e "$dir.old" && ! -e "$dir" ]]; then mv "$dir.old" "$dir"; else rm -rf "$dir.old"; fi
+# A compiled things holds its LaunchAgent's label as a string. Before the CLI
+# was compiled, this script wrote a shell launcher carrying a marker line.
+earlier_install() {
+  LC_ALL=C grep -aqF 'dev.things.serve' "$target" ||
+    grep -qxF '# things launcher, written by scripts/install-cli' "$target"
 }
-trap cleanup EXIT
-if [[ ${#bundle_args[@]} -gt 0 ]]; then
-  node "$root/packages/cli/scripts/bundle.ts" "${bundle_args[@]}" "$dir.new"
-else
-  node "$root/packages/cli/scripts/bundle.ts" "$dir.new"
+if [[ -L "$target" ]] || { [[ -e "$target" ]] && { [[ ! -f "$target" ]] || ! earlier_install; }; }; then
+  echo "install-cli: $target isn't an earlier install; move it aside or pick another bin dir" >&2
+  exit 1
+fi
+if [[ -e "$target.new" || -L "$target.new" ]]; then
+  echo "install-cli: $target.new already exists; move it aside and retry" >&2
+  exit 1
 fi
 
-# A running server keeps the code it loaded, dashboard included, until it
-# restarts.
-if [[ -e "$dir" ]]; then mv "$dir" "$dir.old"; fi
-mv "$dir.new" "$dir"
-rm -rf "$dir.old"
+# $target.new was absent above, so it's this run's own.
+out="$(mktemp -d)"
+trap 'rm -rf "$out" "$target.new"' EXIT
+bun "$root/packages/cli/scripts/compile.ts" --production --out "$out" >/dev/null
+cp "$out"/*/things "$target.new"
+mv "$target.new" "$target"
 
-cat >"$launcher.new" <<EOF
-#!/bin/sh
-$marker
-THINGS_EXECUTABLE='$launcher'
-export THINGS_EXECUTABLE
-exec '$node' '$dir/main.js' "\$@"
-EOF
-chmod +x "$launcher.new"
-mv "$launcher.new" "$launcher"
-
-echo "installed $("$launcher" --version) at $dir, run by $launcher"
+echo "installed $("$target" --version) at $target"

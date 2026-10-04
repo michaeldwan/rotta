@@ -1,5 +1,5 @@
 // The CLI's commands, run as a process the way a person runs them.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "vitest";
@@ -11,10 +11,6 @@ import {
   tempDir as makeTempDir,
   waitForServer,
 } from "./processes.ts";
-
-const { version } = JSON.parse(
-  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-) as { version: string };
 
 const tempDir = () => makeTempDir("things-cli-");
 
@@ -37,23 +33,26 @@ const store = async (
 };
 
 describe("things --version", () => {
-  it("prints the package version", async () => {
+  it("prints a dev version from source", async () => {
     const result = await run(["--version"]);
     assert.strictEqual(result.code, 0);
-    assert.include(result.stdout, version);
+    assert.match(
+      result.stdout,
+      /^things dev [0-9a-f]+(-dirty)? \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n$/,
+    );
   });
 });
 
 describe("things service", () => {
-  it("refuses to install or uninstall from a source checkout, writing nothing and running no launchctl", async () => {
+  it("refuses to install or uninstall from source, writing nothing and running no launchctl", async () => {
     const home = await tempDir();
     const launchctl = await fakeLaunchctl();
     for (const args of [["install"], ["install", "--dir", join(home, "store")], ["uninstall"]]) {
       const result = await run(["service", ...args], {
-        env: { HOME: home, PATH: launchctl.path, THINGS_EXECUTABLE: join(home, "things") },
+        env: { HOME: home, PATH: launchctl.path },
       });
       assert.strictEqual(result.code, 1);
-      assert.include(result.stderr, "source checkout");
+      assert.include(result.stderr, "manages no service");
     }
     assert.isFalse(existsSync(join(home, "Library")));
     assert.deepStrictEqual(await launchctl.calls(), []);
@@ -226,7 +225,7 @@ describe("things backup", () => {
     assert.include(result.stderr, "no project missing");
   });
 
-  it("refuses without --dir when run from a checkout", async () => {
+  it("refuses without --dir under test", async () => {
     const result = await run(["backup", "list"]);
     assert.strictEqual(result.code, 1);
     assert.include(result.stderr, "--dir");

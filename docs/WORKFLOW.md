@@ -20,7 +20,7 @@ You work through agents now. The work you want done — "fix the pi extension", 
 
 ## The project and the interfaces
 
-One project is one SQLite database served by the local Node daemon. It can span
+One project is one SQLite database served by the local server. It can span
 several repos, but its graph can't cross into another project. The harness sends
 `THINGS_PROJECT` as the `X-Things-Project` header to `/mcp`; no project is inferred
 from cwd or git. Thing IDs are integers within the project, written `#42` in

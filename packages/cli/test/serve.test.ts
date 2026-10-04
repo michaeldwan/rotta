@@ -23,7 +23,7 @@ const startServer = async (dir: string, port: number) => {
 };
 
 describe("things serve", () => {
-  it("refuses to start without --dir when run from a checkout", async () => {
+  it("refuses to start without --dir under test", async () => {
     const server = run(["serve"], await freePort());
     assert.strictEqual(await server.exited, 1);
     assert.include(server.stderr(), "--dir");

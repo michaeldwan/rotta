@@ -1,12 +1,11 @@
 import { ConfigFile } from "@things/core";
 import { projectNameError, Store, StoreError } from "@things/server";
 import { Duration, Effect, Layer, RcMap, Schema } from "effect";
-import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 import { layerEmptyDatabase, layerProjectDatabase } from "./ProjectDatabase.ts";
+import { developmentStore, environment, type Environment } from "./environment.ts";
 
 /**
  * A store directory:
@@ -47,54 +46,47 @@ export const projectFromFileName = (name: string): string | undefined => {
   return projectNameError(project) === undefined ? project : undefined;
 };
 
-/**
- * Whether this CLI runs from a git checkout rather than an installed copy.
- * A checkout's code is unreviewed on a branch, so it gets no default store.
- */
-export const runsFromCheckout = (): boolean => {
-  let dir = dirname(fileURLToPath(import.meta.url));
-  for (;;) {
-    if (existsSync(join(dir, ".git"))) return true;
-    const parent = dirname(dir);
-    if (parent === dir) return false;
-    dir = parent;
-  }
-};
-
-/** The store an installed CLI serves under `home` when neither `--dir` nor `THINGS_DIR` names one. */
+/** The real store under `home` when `THINGS_DIR` names none. */
 export const defaultStoreDirectory = (home: string) => join(home, ".config", "things");
 
 /**
- * The store directory to serve: `--dir` when given. Otherwise an installed CLI
- * serves `THINGS_DIR`, or `~/.config/things`, and a CLI run from a checkout
- * refuses: its code could migrate a store it shouldn't touch, and `THINGS_DIR`
- * may be inherited from a shell set up for the installed one.
+ * The store directory to serve: `--dir` when given, else the default for the
+ * `environment` this CLI was built for. Production's is `THINGS_DIR`, or
+ * `~/.config/things`. Development's is the checkout's development store,
+ * ignoring a `THINGS_DIR` inherited from a shell set up for the real one. Test
+ * has none, so a test that forgets `--dir` touches neither.
  */
-export const resolveDirectory = (flag: string | undefined): Effect.Effect<string, StoreError> => {
+export const resolveDirectory = (
+  flag: string | undefined,
+  env: Environment = environment,
+): Effect.Effect<string, StoreError> => {
   if (flag !== undefined) return Effect.succeed(resolve(flag));
-  if (runsFromCheckout()) {
-    return Effect.fail(
-      new StoreError({
-        message:
-          "this things runs from a source checkout, so it has no default store: pass --dir <store directory> (a dev or test store, never ~/.config/things)",
-      }),
-    );
+  switch (env) {
+    case "production": {
+      const dir = process.env["THINGS_DIR"]?.trim();
+      return Effect.succeed(resolve(dir || defaultStoreDirectory(homedir())));
+    }
+    case "development":
+      return Effect.succeed(developmentStore);
+    case "test":
+      return Effect.fail(
+        new StoreError({
+          message: "this things runs under test, so it has no default store: pass --dir",
+        }),
+      );
   }
-  const env = process.env["THINGS_DIR"]?.trim();
-  return Effect.succeed(resolve(env || defaultStoreDirectory(homedir())));
 };
 
 /**
- * Whether a server on `dir` writes real data, as the dashboard reports it: an
- * installed CLI's store, or the store an installed CLI would default to. Any
- * doubt reads as real, since that is the side a warning about irreversible
- * writes should err on; a checkout's `--dir` on a dev or test store reads as
- * not.
+ * Whether a server on `dir` writes real data, as the dashboard reports it: any
+ * production store, or the store production would default to. Any doubt reads
+ * as real, since that is the side a warning about irreversible writes should
+ * err on; a development or test `--dir` on another store reads as not.
  */
-export const isLiveStore = (dir: string): boolean => {
-  if (!runsFromCheckout()) return true;
-  const env = process.env["THINGS_DIR"]?.trim();
-  const defaults = [defaultStoreDirectory(homedir()), ...(env ? [resolve(env)] : [])];
+export const isLiveStore = (dir: string, env: Environment = environment): boolean => {
+  if (env === "production") return true;
+  const thingsDir = process.env["THINGS_DIR"]?.trim();
+  const defaults = [defaultStoreDirectory(homedir()), ...(thingsDir ? [resolve(thingsDir)] : [])];
   return defaults.includes(resolve(dir));
 };
 

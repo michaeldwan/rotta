@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Cuts the next release from main:
+#
+#   scripts/release
+#
+# The version is YYYY.M.N for the current month, N one more than the month's
+# highest release tag vYYYY.M.N, or 1 for its first. Suffixed tags, the
+# prereleases, don't count. It sets that version in packages/cli/package.json,
+# harness/claude-code/.claude-plugin/plugin.json and harness/pi/package.json,
+# commits them, tags the commit v<version> and pushes the commit and the tag to
+# origin together. The tag starts .github/workflows/release.yml, which builds,
+# tests and publishes the release.
+#
+# Refuses off main, with changes in the tree, or unless main is the same commit
+# as origin's main after fetching it and its tags.
+set -euo pipefail
+
+fail() {
+  echo "release: $1" >&2
+  exit 1
+}
+
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+
+branch="$(git branch --show-current)"
+[[ "$branch" == "main" ]] || fail "refusing on branch '${branch:-(detached)}'; releases are cut from main"
+[[ -z "$(git status --porcelain)" ]] || fail "the tree has changes; commit or remove them first"
+
+git fetch --quiet --tags origin main
+[[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] ||
+  fail "main isn't origin/main ($(git rev-parse --short HEAD) here, $(git rev-parse --short origin/main) there); pull or push first"
+
+year="$(date +%Y)"
+month="$((10#$(date +%m)))"
+last=0
+while IFS= read -r tag; do
+  if [[ "$tag" =~ ^v$year\.$month\.(0|[1-9][0-9]*)$ ]] && ((BASH_REMATCH[1] > last)); then
+    last="${BASH_REMATCH[1]}"
+  fi
+done < <(git tag --list "v$year.$month.*")
+version="$year.$month.$((last + 1))"
+tag="v$version"
+
+files=(packages/cli/package.json harness/claude-code/.claude-plugin/plugin.json harness/pi/package.json)
+# Rewrites only each file's top-level "version" line, keeping its formatting.
+# shellcheck disable=SC2016 # the ${...} are JavaScript's.
+node -e '
+  const fs = require("fs");
+  const [version, ...files] = process.argv.slice(1);
+  for (const file of files) {
+    const text = fs.readFileSync(file, "utf8");
+    const line = /^  "version": "[^"]*"/m;
+    if (!line.test(text)) throw new Error(`${file} has no top-level "version"`);
+    const next = text.replace(line, `  "version": "${version}"`);
+    if (JSON.parse(next).version !== version) throw new Error(`${file}: the version line set is not the top-level version`);
+    fs.writeFileSync(file, next);
+  }
+' "$version" "${files[@]}"
+
+git commit --quiet -m "Release $version" -- "${files[@]}"
+git tag -a "$tag" -m "Release $version"
+git push --atomic origin main "refs/tags/$tag" ||
+  fail "pushing failed, so the release commit and $tag are only here; undo them with: git tag -d $tag && git reset --hard HEAD~1"
+echo "released $version: pushed main and $tag"

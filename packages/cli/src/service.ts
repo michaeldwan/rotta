@@ -6,20 +6,14 @@ import { existsSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { environment, type Environment } from "./environment.ts";
 import { defaultPort, resolvePort } from "./serve.ts";
-import { defaultStoreDirectory, resolveDirectory, runsFromCheckout } from "./StoreDirectory.ts";
+import { defaultStoreDirectory, resolveDirectory } from "./StoreDirectory.ts";
 
 export class ServiceError extends Data.TaggedError("ServiceError")<{ readonly message: string }> {}
 
 /** The LaunchAgent's label, which names its plist and its launchd service. */
 export const label = "dev.things.serve";
-
-/**
- * The environment variable naming the `things` executable a person ran. The
- * launcher scripts/install-cli writes sets it to its own path before it runs
- * node on main.js, since main.js can't otherwise tell what ran it.
- */
-export const executableVariable = "THINGS_EXECUTABLE";
 
 /** A launchctl run's exit code and its stdout and stderr together. */
 export interface LaunchctlResult {
@@ -30,10 +24,10 @@ export interface LaunchctlResult {
 /** What the commands read from, and do to, the machine they run on. */
 export interface ServiceHost {
   readonly platform: string;
-  /** Whether this CLI runs from a source checkout, as `runsFromCheckout` decides. */
-  readonly fromCheckout: boolean;
-  /** `THINGS_EXECUTABLE`, when set. */
-  readonly executable: string | undefined;
+  /** The environment this CLI was built for. */
+  readonly environment: Environment;
+  /** `process.execPath`: a compiled CLI's own path. */
+  readonly execPath: string;
   readonly home: string;
   readonly uid: number;
   /** The port `serve` would bind, as `resolvePort` gives it. */
@@ -59,8 +53,8 @@ const runLaunchctl = (args: ReadonlyArray<string>) =>
 /** The host this process runs on. */
 export const currentHost = (): ServiceHost => ({
   platform: process.platform,
-  fromCheckout: runsFromCheckout(),
-  executable: process.env[executableVariable]?.trim() || undefined,
+  environment,
+  execPath: process.execPath,
   home: homedir(),
   uid: process.getuid?.() ?? -1,
   port: resolvePort(),
@@ -141,13 +135,12 @@ export const plist = (options: {
   ].join("\n");
 };
 
-/** Refuses from a source checkout, and anywhere but macOS. */
+/** Refuses outside production, and anywhere but macOS. */
 const refuseUnsupported = (host: ServiceHost) => {
-  if (host.fromCheckout) {
+  if (host.environment !== "production") {
     return Effect.fail(
       new ServiceError({
-        message:
-          "this things runs from a source checkout, so it manages no service: run the installed things instead",
+        message: `this things runs in ${host.environment}, so it manages no service: run a production build, such as a release or what mise run binstall installs`,
       }),
     );
   }
@@ -196,32 +189,35 @@ const bootOut = (host: ServiceHost, domain: string) =>
   });
 
 /**
+ * The things executable the plist runs: this one, which production means is
+ * compiled, so its `process.execPath` is its own path.
+ */
+const serviceExecutable = (host: ServiceHost) =>
+  isAbsolute(host.execPath) && existsSync(host.execPath)
+    ? Effect.succeed(host.execPath)
+    : Effect.fail(
+        new ServiceError({
+          message: `this things's path ${host.execPath} isn't an absolute path that exists`,
+        }),
+      );
+
+/**
  * Writes the plist for `things serve` on the store `dirFlag` or the default
  * one resolves to, and loads it into the user's launchd domain, booting out an
- * agent already loaded under the label first. The plist runs the
- * `THINGS_EXECUTABLE` the person ran, and sets THINGS_DIR and THINGS_WEB_PORT
+ * agent already loaded under the label first. The plist runs the things
+ * executable `serviceExecutable` gives, and sets THINGS_DIR and THINGS_WEB_PORT
  * only when they differ from `serve`'s defaults.
  */
 export const installService = (host: ServiceHost, dirFlag: string | undefined) =>
   Effect.gen(function* () {
     yield* refuseUnsupported(host);
-    const executable = host.executable;
-    if (executable === undefined) {
-      return yield* new ServiceError({
-        message: `can't tell which things executable to put in the LaunchAgent: ${executableVariable} isn't set. Run the things that scripts/install-cli installed, such as ~/bin/things`,
-      });
-    }
-    if (!isAbsolute(executable) || !existsSync(executable)) {
-      return yield* new ServiceError({
-        message: `${executableVariable} must be the absolute path of the things executable, and ${executable} isn't one`,
-      });
-    }
-    const dir = yield* resolveDirectory(dirFlag);
+    const executable = yield* serviceExecutable(host);
+    const dir = yield* resolveDirectory(dirFlag, host.environment);
     const { plist: path, log } = servicePaths(host.home);
-    const environment: Record<string, string> = {};
-    if (dir !== defaultStoreDirectory(host.home)) environment["THINGS_DIR"] = dir;
-    if (host.port !== defaultPort) environment["THINGS_WEB_PORT"] = String(host.port);
-    for (const value of [executable, log, ...Object.values(environment)]) {
+    const variables: Record<string, string> = {};
+    if (dir !== defaultStoreDirectory(host.home)) variables["THINGS_DIR"] = dir;
+    if (host.port !== defaultPort) variables["THINGS_WEB_PORT"] = String(host.port);
+    for (const value of [executable, log, ...Object.values(variables)]) {
       if (notXml(value)) {
         return yield* new ServiceError({
           message: `can't write ${JSON.stringify(value)} into a plist: it holds a control character`,
@@ -237,7 +233,7 @@ export const installService = (host: ServiceHost, dirFlag: string | undefined) =
     }
     yield* Effect.tryPromise({
       try: async () => {
-        await writeFile(`${path}.new`, plist({ executable, log, environment }));
+        await writeFile(`${path}.new`, plist({ executable, log, environment: variables }));
         await rename(`${path}.new`, path);
       },
       catch: fsError("write", path),

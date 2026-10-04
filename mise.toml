@@ -1,6 +1,8 @@
 [tools]
 node = "24"
 pnpm = "11.17.0"
+# Compiles the CLI into the standalone executables releases ship (mise run compile).
+bun = "1.4.2"
 
 # This repo's things project. The Claude Code plugin and the pi extension send
 # it to the things server as the X-Things-Project header; a shell with mise
@@ -56,7 +58,7 @@ run = """
 # Builds packages/web into packages/web/dist/assets.js, the @things/web/assets
 # module: each built file's bytes by its path. The CLI serves the dashboard
 # from it at / and /<project>/ (packages/cli/src/dashboardAssets.ts), from
-# source after a server restart, and the bundle carries it in main.js.
+# source after a server restart, and a compiled things carries it.
 set -euo pipefail
 pnpm --filter @things/web run build
 """
@@ -70,18 +72,33 @@ description = "Same HMR loop as web-dev (port 5174), but in front of the install
 run = "./scripts/web-live"
 
 [tasks.setup]
-description = "Bootstrap a fresh worktree: install dependencies and build the TS CLI and dashboard"
-depends = ["build"]
+description = "Bootstrap a fresh worktree: install dependencies and build the dashboard"
+depends = ["web-build"]
 run = "echo 'worktree ready — mise run serve-dev serves the TS CLI and dashboard'"
 
-[tasks.build]
-description = "Bundle the TS CLI, with its MCP prime text and dashboard built in, into dist/cli/main.js"
+[tasks.compile]
+description = "Compile the CLI with bun into standalone executables and release tarballs. Arguments: [--production] [--out <dir>] [<target>...], targets darwin-arm64, darwin-x64, linux-x64, linux-arm64 or all; default this machine's, into dist/release."
 depends = ["web-build"]
 run = """
 #!/usr/bin/env bash
+# For each target, <out>/<target>/things is the executable, and
+# <out>/things-<version>-<target>.tar.gz holds it, with a .sha256 beside it.
+# The version is the release tag's when the tree is clean at a release tag's
+# exact commit, and the build is production; otherwise it's dev-<commit>, and
+# development unless --production. packages/cli/scripts/compile.ts describes
+# the rest.
 set -euo pipefail
-rm -rf dist/cli
-node packages/cli/scripts/bundle.ts dist/cli
+exec bun packages/cli/scripts/compile.ts "$@"
+"""
+
+[tasks."test:compiled"]
+description = "Compile this machine's executable into dist/release and run the black-box MCP suite against it"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+target="$(node -p 'process.platform + "-" + process.arch')"
+mise run compile -- --out dist/release "$target"
+THINGS_TEST_SERVER="$PWD/dist/release/$target/things" mise run test:mcp
 """
 
 [tasks.web-test]
@@ -89,7 +106,7 @@ description = "Run the web dashboard's unit and component tests (packages/web, o
 run = "pnpm --filter @things/web run test"
 
 [tasks."test:mcp"]
-description = "Typecheck and run the black-box MCP suite against the TS server, from source, on fresh temporary stores"
+description = "Typecheck and run the black-box MCP suite on fresh temporary stores, against the TS server from source or the compiled things THINGS_TEST_SERVER names"
 run = "pnpm --dir tests/mcp test"
 
 [tasks."test:packages"]
@@ -132,27 +149,32 @@ mise run lint
 mise run test
 mise run fmt-check
 mise run harness:pi-subagents:check
+mise run test:compiled
 """
+
+[tasks.release]
+description = "Cut the next release from an up-to-date main: bump the version to the next YYYY.M.N in packages/cli/package.json, the Claude Code plugin and the pi extension, commit, tag v<version> and push both. The tag publishes the release (.github/workflows/release.yml)."
+run = "./scripts/release"
 
 [tasks.check]
 description = "Full check: lint + test"
 depends = ["lint", "test", "harness:pi-subagents:check"]
 
 [tasks.binstall]
-description = "Install the TS CLI as ~/bin/things (a main.js in ~/.local/share/things/cli) and restart the dev.things.serve LaunchAgent"
+description = "Install this machine's compiled CLI as ~/bin/things and restart the dev.things.serve LaunchAgent"
 depends = ["web-build"]
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 branch="$(git branch --show-current)"
 if [ "$branch" != "main" ]; then
-  echo "mise run binstall: refusing on branch '$branch' — this replaces the single shared ~/bin/things every worktree, session and the dev.things.serve LaunchAgent run, and things migrates a project's database when it opens it. Running an unmerged branch's code against the live store silently upgrades your real data to unreviewed migrations. Switch to the main checkout to install. To try an install from a branch, run scripts/install-cli with a scratch install dir and bin dir." >&2
+  echo "mise run binstall: refusing on branch '$branch' — this replaces the single shared ~/bin/things every worktree, session and the dev.things.serve LaunchAgent run, and things migrates a project's database when it opens it. Running an unmerged branch's code against the live store silently upgrades your real data to unreviewed migrations. Switch to the main checkout to install. To try an install from a branch, run scripts/install-cli with a scratch bin dir." >&2
   exit 1
 fi
-scripts/install-cli "$HOME/.local/share/things/cli" "$HOME/bin"
-# A running server keeps the old code, dashboard included, until it
-# restarts. Restart the dev.things.serve LaunchAgent, when one is loaded, onto
-# the new install.
+scripts/install-cli "$HOME/bin"
+# A running server keeps the executable it started with until it restarts.
+# Restart the dev.things.serve LaunchAgent, when one is loaded, onto the new
+# install.
 agent="gui/$(id -u)/dev.things.serve"
 if launchctl print "$agent" >/dev/null 2>&1; then
   launchctl kickstart -k "$agent"
@@ -173,7 +195,7 @@ run = """
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 export THINGS_WEB_PORT="${THINGS_WEB_PORT:-7719}"
-exec node "$root/packages/cli/src/main.ts" serve --dir "$root/storage/dev"
+exec node "$root/packages/cli/src/main.ts" serve
 """
 
 [tasks."data:seed"]
@@ -201,19 +223,20 @@ exec node "$root/packages/cli/scripts/seed-dev.ts" --reset "$@"
 """
 
 [tasks.dogfood]
-description = "Install the TS CLI, the Claude Code plugin at this checkout's commit, and the pi extension in place from this checkout"
+description = "Install the compiled CLI, and the Claude Code plugin and pi extension in place from this checkout"
 depends = ["binstall"]
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 repo="$PWD"
 
-# Claude Code: this checkout is the `things` marketplace. Claude Code runs the
-# plugin from a copy it caches per commit of this checkout
-# (~/.claude/plugins/cache/things/things/<sha>/), not from harness/claude-code,
-# so every run refreshes the marketplace and updates the user-scope install to
-# the checkout's commit; a session picks it up when it starts. Re-point a
-# `things` marketplace registered anywhere else; removing it uninstalls its
+# Claude Code: this checkout is the `things` marketplace. Claude Code reads a
+# plugin from a local directory marketplace in place (`claude plugin list`
+# shows harness/claude-code as its readFromFolder), so a session runs
+# harness/claude-code as the checkout has it when it starts or runs
+# /reload-plugins, whatever version plugin.json sets; `claude plugin update`
+# has nothing to do. Re-point a `things` marketplace registered anywhere else,
+# such as the GitHub one a release install adds; removing it uninstalls its
 # plugin. Prints "none" when no marketplace is named `things`, and "" for one
 # with no path, such as a GitHub source.
 marketplace="$(claude plugin marketplace list --json | node -e '
@@ -232,9 +255,6 @@ if ! claude plugin list --json | node -e '
   process.exit(all.some((p) => p.id === "things@things" && p.scope === "user") ? 0 : 1);
 '; then
   claude plugin install things@things
-else
-  claude plugin marketplace update things
-  claude plugin update things@things --scope user </dev/null
 fi
 
 # pi: install the extension from this checkout; pi loads a local path without

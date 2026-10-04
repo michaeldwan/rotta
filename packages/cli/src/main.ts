@@ -2,20 +2,18 @@
 // The `things` CLI: the Node host for the things server.
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Cause, Effect, Exit, Option, Predicate } from "effect";
-import { Argument, Command, Flag } from "effect/cli";
+import { Argument, CliOutput, Command, Flag } from "effect/cli";
 import { dashboardUrl, openUrl } from "./dash.ts";
 import { importProject } from "./importer.ts";
 import { serve } from "./serve.ts";
 import { currentHost, installService, uninstallService } from "./service.ts";
 import { resolveDirectory } from "./StoreDirectory.ts";
 import { createBackups, listBackups, pruneBackups } from "./storeBackups.ts";
-import packageJson from "../package.json" with { type: "json" };
-
-const { version } = packageJson;
+import { version } from "./version.ts";
 
 const dirFlag = Flag.String("dir").pipe(
   Flag.withDescription(
-    "The store directory: config.json, projects/<project>.db and backups/<project>/, a '/' in the project name written as '+'. Required when this CLI runs from a source checkout.",
+    "The store directory: config.json, projects/<project>.db and backups/<project>/, a '/' in the project name written as '+'. Defaults to THINGS_DIR, or ~/.config/things; for a development build or a run from source, to the build checkout's storage/dev.",
   ),
   Flag.optional,
 );
@@ -183,7 +181,7 @@ const serviceInstall = Command.make(
   ({ dir }) => Effect.suspend(() => installService(currentHost(), Option.getOrUndefined(dir))),
 ).pipe(
   Command.withDescription(
-    "Write ~/Library/LaunchAgents/dev.things.serve.plist and load it, so launchd starts things serve at login and restarts it whenever it exits, logging to ~/Library/Logs/things-serve.log. The agent runs this things executable, the path its launcher passes in THINGS_EXECUTABLE, on the store directory and port this shell's things serve would use (THINGS_WEB_PORT, or 7720), recording them only when they differ from the defaults. Boots out an agent already loaded under the label, a hand-written one included, before loading the new one. macOS only; refuses from a source checkout.",
+    "Write ~/Library/LaunchAgents/dev.things.serve.plist and load it, so launchd starts things serve at login and restarts it whenever it exits, logging to ~/Library/Logs/things-serve.log. The agent runs this things executable. It runs on the store directory and port this shell's things serve would use (THINGS_WEB_PORT, or 7720), recording them only when they differ from the defaults. Boots out an agent already loaded under the label, a hand-written one included, before loading the new one. macOS only; refuses from source.",
   ),
 );
 
@@ -191,7 +189,7 @@ const serviceUninstall = Command.make("uninstall", {}, () =>
   Effect.suspend(() => uninstallService(currentHost())),
 ).pipe(
   Command.withDescription(
-    "Boot dev.things.serve out of launchd if it's loaded, stopping its server, and remove ~/Library/LaunchAgents/dev.things.serve.plist. Leaves the store and the log alone. macOS only; refuses from a source checkout.",
+    "Boot dev.things.serve out of launchd if it's loaded, stopping its server, and remove ~/Library/LaunchAgents/dev.things.serve.plist. Leaves the store and the log alone. macOS only; refuses from source.",
   ),
 );
 
@@ -221,6 +219,7 @@ const report = (cause: Cause.Cause<unknown>) => {
     Predicate.isTagged(error, "DashFailure") ||
     Predicate.isTagged(error, "StoreError") ||
     Predicate.isTagged(error, "BackupError") ||
+    Predicate.isTagged(error, "DatabaseOpenError") ||
     Predicate.isTagged(error, "ImportError") ||
     Predicate.isTagged(error, "ServiceError");
   process.stderr.write(
@@ -229,6 +228,14 @@ const report = (cause: Cause.Cause<unknown>) => {
 };
 
 Command.run(things, { version }).pipe(
+  // `things --version` prints `things <version>`, without the default's `v`
+  // before a version that may be `dev <commit> <time>`.
+  Effect.provide(
+    CliOutput.layer({
+      ...CliOutput.defaultFormatter(),
+      formatVersion: (name, version) => `${name} ${version}`,
+    }),
+  ),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain({
     disableErrorReporting: true,

@@ -9,17 +9,33 @@ implementation.
 
 ## Tooling and checks
 
-mise manages Node 24, pnpm and the task runner (`mise.toml`). Dependencies
+mise manages Node 24, pnpm, bun and the task runner (`mise.toml`). bun only
+compiles and runs the `things` executables, released or installed; development and tests run on Node. Dependencies
 install through mise's `deps.js` provider with the frozen pnpm lockfile.
 
-- `mise run build` builds the dashboard and bundles the Node CLI, with its prime
-  text, version and dashboard built in, into `dist/cli/main.js`.
+- `mise run compile -- [--production] [--out <dir>] [<target>...]` compiles standalone `things`
+  executables with bun, the same files built in, for darwin-arm64, darwin-x64,
+  linux-x64, linux-arm64 or `all` (default this machine's, into
+  `dist/release`): `<target>/things` and the release tarball with its `.sha256`.
+  Darwin targets build only on macOS. A clean tree at a release tag's exact
+  commit gets the tag's version and is production; anything else is a dev
+  build, development unless `--production`. Don't pass it to test a branch.
+- `mise run test:compiled` compiles this machine's executable and runs the
+  black-box MCP suite against it.
 - `mise run lint` typechecks the workspace and runs oxlint.
 - `mise run test` runs package, workerd, web and black-box MCP tests.
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
 - `mise run harness:pi-subagents:check` typechecks and tests the RPC worker package.
-- `mise run ci` runs lint, test, fmt-check and the RPC worker check, as CI does.
+- `mise run ci` runs lint, test, fmt-check, the RPC worker check and
+  test:compiled, as CI does.
 - `mise run check` runs lint, test and the RPC worker check.
+- `mise run release`, run only by the human, cuts the next release from a clean
+  `main` up to date with origin: it sets the next `YYYY.M.N` in
+  `packages/cli/package.json`, `harness/claude-code/.claude-plugin/plugin.json`
+  and `harness/pi/package.json`, commits, tags `v<version>` and pushes both.
+  The tag starts `.github/workflows/release.yml`, which builds and tests each
+  platform on its own runner and publishes the GitHub release; a suffixed tag
+  publishes a prerelease.
 
 Put multi-step scripts in `scripts/`. `effect` and every `@effect/*` package
 share one exact version, set in the `pnpm-workspace.yaml` catalog; packages
@@ -39,24 +55,30 @@ The installed `~/bin/things` serves the live store on port 7720 under the
 `~/.config/things`. One project is one database in `projects/`; backups are in
 `backups/<project>/`. A slash in a project name becomes `+` in both file paths.
 
-A CLI run from a checkout requires `--dir` and ignores the installed CLI's
-default, even if `THINGS_DIR` is set. This isn't permission to pass a live path:
+The build fixes the CLI's environment (`packages/cli/src/environment.ts`),
+which picks the store without `--dir`. A release build, or one compiled with
+`--production` as binstall does, is production: `$THINGS_DIR`, else
+`~/.config/things`. Source and any other build are development: the build
+checkout's `storage/dev`, ignoring `THINGS_DIR`. Under vitest it's test, with no
+default. Only production manages the LaunchAgent. `--dir` isn't permission to
+pass a live path:
 opening an existing database can migrate it or replace its derived views.
 Never open live project databases with branch code. Backups, not live database
 files or WAL sidecars, are the source for dev copies.
 
 **No branch installs over the live installation.** `mise run binstall` refuses
-outside `main`; it replaces the shared launcher and bundle and restarts the
-LaunchAgent if loaded. `mise run dogfood` also updates the installed harness
+outside `main`; it replaces the shared `~/bin/things` with a fresh compile and
+restarts the LaunchAgent if loaded. `mise run dogfood` also updates the installed harness
 integrations. Don't use either to test a branch. Don't restart or replace the
 live server to inspect branch behavior. A bounded task can forbid these actions
 on `main` too -- follow its boundaries.
 
-For scratch installation verification, `scripts/install-cli` takes explicit
-install and bin directories. Keep both isolated, and give its launcher `--dir`
-on a scratch store for every store command. The installer refuses an unrelated
-launcher, a symlink or a non-install directory; it doesn't preserve another
-binary under a second name.
+For scratch installation verification, `scripts/install-cli` takes an explicit
+bin directory. Keep it isolated, and give the installed `things` `--dir` on a
+scratch store for every store command, since it defaults to the live store.
+Never run its `service` commands against the real launchd domain. The installer
+refuses an unrelated `things` or a symlink; it doesn't preserve another binary
+under a second name.
 
 ## Development loops
 
@@ -104,7 +126,7 @@ Claude Code plugin and pi extension send it as `X-Things-Project` to
 from cwd or git. No header means only `prime`; a pi session without
 `THINGS_PROJECT` registers no things integration. If tools are missing, check
 project selection and server availability -- don't fall back to CLI agent
-commands. The Node CLI has none.
+commands. The CLI has none.
 
 Claude Code tools are `mcp__plugin_things_things__*`; pi tools are
 `mcp__things__*`. `/things:plan`, `/things:execute` and `/things:triage` in
@@ -137,11 +159,12 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
   `SqlClient`, `Clock`, `IdCounter`, `Caller` and configuration where needed.
 - `packages/server/` -- runtime-agnostic HTTP router, MCP tool registration,
   dashboard API and Mustache prime rendering.
-- `packages/cli/` -- Node host using `@effect/sql-sqlite-node` over `node:sqlite`:
-  store directories, serve, backups, legacy import and bundling.
+- `packages/cli/` -- CLI host using `@effect/sql-sqlite-node` over `node:sqlite`
+  (`@effect/sql-sqlite-bun` under bun): store directories, serve, backups,
+  legacy import and compiling.
 - `packages/web/` (`@things/web`) -- SolidJS dashboard. Its build writes
   `dist/assets.js`, the `@things/web/assets` module of the built files, which
-  the CLI serves from and the bundle carries in `main.js`.
+  the CLI serves from and a compiled things carries.
 - `prime/` -- the single source of MCP instructions and procedures, including
   shared partials and optional harness fragments.
 - `harness/claude-code/`, `harness/pi/` -- MCP-only integrations and procedure

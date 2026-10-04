@@ -10,8 +10,8 @@ export const layerDashboardAssets = (files: ReadonlyMap<string, Uint8Array>) =>
 
 /**
  * `DashboardAssets` over `@things/web/assets`, the module the dashboard's
- * build (`mise run web-build`) writes, which the bundle carries inside
- * `main.js`. From source with no build there is no module, and no
+ * build (`mise run web-build`) writes, which a compiled things carries. From
+ * source with no build there is no module, and no
  * `DashboardAssets`: the API serves and the pages say the dashboard isn't
  * built. A build made while the server runs takes a restart.
  */

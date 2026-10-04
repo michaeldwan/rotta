@@ -1,6 +1,6 @@
 # things -- architecture
 
-Storage, derivation, MCP operations and the Node host. The product thesis is in
+Storage, derivation, MCP operations and the CLI host. The product thesis is in
 [README.md](../README.md); the model and cycle are in [WORKFLOW.md](WORKFLOW.md).
 
 ## Design principle
@@ -24,8 +24,9 @@ the agent.
   project names, owner and configuration. Hosts also supply `PrimeText`,
   `DashboardAssets`, optional `Backups` monitoring and an optional summary
   worker (`layerSummaryWorker`).
-- `packages/cli` (`@michaeldwan/things`) is the shipped Node host. It uses
-  `@effect/sql-sqlite-node` over `node:sqlite`, reads files and serves HTTP on
+- `packages/cli` (`@michaeldwan/things`) is the CLI host, shipped compiled with bun. It opens
+  project databases with `@effect/sql-sqlite-node` over `node:sqlite`, or with
+  `@effect/sql-sqlite-bun` when it runs on bun, reads files and serves HTTP on
   loopback.
 - `packages/web` (`@things/web`) is a SolidJS SPA. Its Vite build writes
   `@things/web/assets`, a module mapping each built file's path to its bytes.
@@ -92,7 +93,10 @@ build. It refuses:
 - an unknown ID or a different name for a known ID (`UnknownMigrationError`);
 - a missing known migration below one already recorded (`SkippedMigrationError`).
 
-The Node host opens with foreign keys and WAL. If an existing database has
+The CLI host opens with foreign keys, WAL and a 5000 ms busy timeout. It
+refuses a SQLite older than 3.38.0, which builds in the JSON functions the
+core uses, and a file
+database that SQLite leaves out of WAL. If an existing database has
 pending migrations, it first takes a `premigrate` snapshot. Failure stops the
 open before migration. Pending schema changes and view recreation run in one
 transaction, with all views dropped before migration so table rebuilds don't
@@ -482,7 +486,9 @@ those overrides, though the MCP renderer reads store config before rendering.
 Claude Code's MCP-only plugin under `harness/claude-code` adds the server and
 skills `/things:plan`, `/things:execute`, `/things:triage`. Its `headersHelper`
 prints the project header or `{}`; its URL defaults to loopback 7720, overridable
-with `THINGS_MCP_URL`. Claude Code caches the plugin by commit. pi's extension
+with `THINGS_MCP_URL`. Installed from GitHub, the plugin is a copy Claude Code
+replaces only when plugin.json's `version` changes, which `mise run release`
+sets; from a checkout's marketplace, Claude Code reads it in place. pi's extension
 under `harness/pi` registers the server, skills and prompt templates only with
 `THINGS_PROJECT` set, and loads in place. A worktree copy claims registration
 before another copy. Neither runs CLI agent commands or session-start hooks.
@@ -542,15 +548,15 @@ writes compare `from` to the current authored status inside the write
 transaction; a stale value returns HTTP 409. They use the same core mutation
 and close gates as MCP, recording the configured owner as actor.
 
-The Node host binds loopback and rejects non-loopback Host values to defend
+The CLI host binds loopback and rejects non-loopback Host values to defend
 against DNS rebinding. Global guards refuse cross-origin browser writes and
 require `Content-Type: application/json` for unsafe methods. A bodyless DELETE
 can end a legacy MCP session without a content type but still gets the origin
 check. These guards aren't remote authentication.
 
 Assets come from `@things/web/assets`: from source, the module `web-build` last
-wrote, loaded when the server starts; in the bundle, the copy built into
-`main.js`. Without a build, APIs still work and pages return 503. Production
+wrote, loaded when the server starts; in a compiled things, the copy built
+into the executable. Without a build, APIs still work and pages return 503. Production
 assets aren't HMR. `web-dev` runs Vite 5173 over source serve on the dev store;
 `web-live` runs Vite 5174 over the installed live server already running. The latter never builds or
 restarts that server, and any writes are real. Dev-only pills show `REAL DATA`
@@ -576,34 +582,43 @@ serve uses `THINGS_WEB_PORT`, default 7720, and records `{pid, port}` in
 an error. SIGINT/SIGTERM cleanly release owned resources and lock. It doesn't
 handoff, silently succeed, restart another server or bind an ephemeral fallback.
 
-`mise run build` builds the SPA and bundles source with esbuild into
-`dist/cli/main.js`, the only file, with no checkout needed at runtime. The
-version is `packages/cli/package.json`, imported as JSON. `src/primeFiles.ts` reads `prime/` when it loads, so from source a prime
-edit shows up the next time the CLI or a test starts; `bundle.ts` replaces that
-module with one holding the text, so `main.js` carries it. `dashboardAssets.ts`
-imports `@things/web/assets`, and esbuild bundles it; from source with no build
-the import fails and the server goes without assets.
+`mise run compile` builds the SPA and compiles source with bun into one
+executable per platform, with no checkout needed at runtime (`scripts/compile.ts`,
+`scripts/embed.ts`). The version is a release tag's on a clean tree at the
+tag's commit, else a dev build (`src/version.ts`). `src/primeFiles.ts` reads
+`prime/` when it loads, so from source a prime edit shows up the next time the
+CLI or a test starts; the compile replaces that module with one holding the
+text. `dashboardAssets.ts` imports `@things/web/assets`, which the compile
+builds in; from source with no build the import fails and the server goes
+without assets.
 
-`mise run binstall`, on `main` only, calls `scripts/install-cli` for
-`~/.local/share/things/cli` and `~/bin`, then restarts `dev.things.serve` when
-loaded. `dogfood` also refreshes the Claude Code plugin and pi things extension.
-Neither task is a branch test. The installer accepts explicit isolated install
-and bin paths for scratch verification, refuses unrelated destinations or
-launchers, and writes a launcher using the current Node's absolute path.
-The launcher sets `THINGS_EXECUTABLE` to its own path, since `main.js` can't
-otherwise tell what ran it. It doesn't install a supervisor or publish a package.
+The build also fixes the environment (`src/environment.ts`), which picks the
+store when there's no `--dir`. A release build, or one compiled with
+`--production` (binstall's), is production and defaults to `THINGS_DIR`, else
+`~/.config/things`. Source and any other build are development and default to
+the build checkout's `storage/dev`, ignoring `THINGS_DIR`. Source under vitest,
+and any process a test starts, which inherits `VITEST`, is test and has no
+default.
+
+`mise run binstall`, on `main` only, calls `scripts/install-cli` for `~/bin`,
+then restarts `dev.things.serve` when loaded. `dogfood` also refreshes the
+Claude Code plugin and pi things extension. Neither task is a branch test. The
+installer compiles this machine's executable with `--production` and renames it over
+`<bin>/things`. It accepts an explicit isolated bin path for scratch
+verification, and refuses a symlink or a `things` that isn't an earlier
+install. It doesn't install a supervisor or publish a package.
 
 `service.ts` is the supervisor command. `service install` writes
 `~/Library/LaunchAgents/dev.things.serve.plist`, whose `ProgramArguments` are
-`THINGS_EXECUTABLE` and `serve`, with `RunAtLoad`, `KeepAlive` and
-`~/Library/Logs/things-serve.log` for both streams. It sets `THINGS_DIR` and
-`THINGS_WEB_PORT` in the plist only when the store or port differs from the
-defaults. It then boots out the label from `gui/<uid>` when `launchctl print`
-finds it loaded, and bootstraps the plist. `service uninstall` boots it out the
-same way and removes the plist. Both refuse from a source checkout and off
-macOS, and install refuses without an absolute, existing `THINGS_EXECUTABLE`.
-Tests pass the host (platform, checkout, home, uid, launchctl runner) in, so
-they run against a scratch home with launchctl calls recorded.
+the executable's own path (`process.execPath`) and `serve`, with `RunAtLoad`,
+`KeepAlive` and `~/Library/Logs/things-serve.log` for both streams. It sets
+`THINGS_DIR` and `THINGS_WEB_PORT` in the plist only when the store or port
+differs from the defaults. It then boots out the label from `gui/<uid>` when
+`launchctl print` finds it loaded, and bootstraps the plist. `service
+uninstall` boots it out the same way and removes the plist. Both refuse outside
+production and off macOS. Tests pass the host (platform, environment, path,
+home, uid, launchctl runner) in, so they run against a scratch home with
+launchctl calls recorded.
 
 ## Backups and recovery
 
@@ -688,5 +703,5 @@ changes stay isolated.
 
 See [AGENTS.md](../AGENTS.md) for commands and test conventions. Read specs from
 the live MCP backlog; verify behavior and goal outcomes on dev or scratch data.
-Never install a branch over the shared launcher, restart live to inspect it,
+Never install a branch over the shared `~/bin/things`, restart live to inspect it,
 or use live records as disposable fixtures.
