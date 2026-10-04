@@ -111,10 +111,6 @@ describe("a child_of cycle in stored data", () => {
         ancestors.map((entry) => entry.id),
       );
       assert.deepStrictEqual(
-        ancestors.flatMap((entry) => (entry.comments ?? []) as Array<Json>).map((c) => c.body),
-        ["on b"],
-      );
-      assert.deepStrictEqual(
         (shown.comments as Array<Json>).map((comment) => comment.body),
         ["on a"],
       );

@@ -2,16 +2,17 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import type { ThingId } from "../ThingId.ts";
 import type { Status, ThingType } from "../tools/inputs.ts";
-import type { GoalState } from "../tools/outputs.ts";
 import type { CommentRecord, ThingRecord } from "./records.ts";
-import { formatMs, thingJson, type ThingJson } from "./records.ts";
-import { idSet, loadGoals } from "./things.ts";
+import { thingJson, type ThingJson } from "./records.ts";
+import { attachSummaries, currentSummaries } from "./summaries.ts";
+import { idSet } from "./things.ts";
 import { commentColumns, toCommentRecord } from "./writes.ts";
 
 // What a thing's detail read (show, and the dashboard's api/things/{id}) adds
 // to a thing: its own comments and the ids of its child_of ancestors, and, once
-// for every thing read together, each of those ancestors with its body, goal
-// outcomes, comments and children. Other edge types carry nothing.
+// for every thing read together, each of those ancestors with its current
+// summary and its children. show can also add a thing's own summary.
+// Only child_of edges make ancestors.
 
 /**
  * Every strict child_of ancestor of the thing bound first, with its depth (1 =
@@ -60,23 +61,14 @@ const detailComment = (c: CommentRecord): DetailComment => ({
   ...(c.to_status === undefined ? {} : { to_status: c.to_status }),
 });
 
-/**
- * A child_of ancestor as a detail read carries it. Its content (body, goals,
- * comments) can be joined or replaced by a summary without changing the rest.
- */
+/** A child_of ancestor as a detail read carries it. */
 export interface AncestorEntry {
   readonly id: ThingId;
   readonly title: string;
   readonly type: ThingType;
   readonly status: Status;
-  readonly body?: string;
-  readonly goals?: ReadonlyArray<{
-    readonly id: number;
-    readonly outcome: string;
-    readonly state: GoalState;
-  }>;
-  readonly updated_at: string;
-  readonly comments?: ReadonlyArray<DetailComment>;
+  /** Its current summary, else null. */
+  readonly summary: string | null;
   readonly children?: ReadonlyArray<{
     readonly id: ThingId;
     readonly title: string;
@@ -127,8 +119,9 @@ const loadComments = (ids: ReadonlyArray<ThingId>) =>
   });
 
 /**
- * Each ancestor named, in the order given. A child_of edge from a thing to
- * itself doesn't make it its own child.
+ * Each ancestor named, in the order given, with its current summary and its
+ * children. A child_of edge from a thing to itself doesn't make it its own
+ * child.
  */
 const loadAncestors = (ids: ReadonlyArray<ThingId>) =>
   Effect.gen(function* () {
@@ -139,14 +132,11 @@ const loadAncestors = (ids: ReadonlyArray<ThingId>) =>
       readonly title: string;
       readonly type: ThingType;
       readonly status: Status;
-      readonly body: string;
-      readonly updated_at: number;
     }>`
-      SELECT id, title, type, status, body, updated_at FROM things_live
+      SELECT id, title, type, status FROM things_live
       WHERE id IN (SELECT value FROM json_each(${idSet(ids)}))
     `;
-    const goals = yield* loadGoals(ids);
-    const comments = yield* loadComments(ids);
+    const summaries = yield* currentSummaries(ids);
     const childRows = yield* sql<{
       readonly parent_id: number;
       readonly id: ThingId;
@@ -170,20 +160,13 @@ const loadAncestors = (ids: ReadonlyArray<ThingId>) =>
     for (const id of ids) {
       const row = byId.get(id);
       if (row === undefined) continue;
-      const ownGoals = goals.get(id) ?? [];
-      const ownComments = comments.get(id) ?? [];
       const ownChildren = children.get(id) ?? [];
       entries.push({
         id: row.id,
         title: row.title,
         type: row.type,
         status: row.status,
-        body: row.body,
-        ...(ownGoals.length === 0
-          ? {}
-          : { goals: ownGoals.map((g) => ({ id: g.id, outcome: g.outcome, state: g.state })) }),
-        updated_at: formatMs(row.updated_at),
-        ...(ownComments.length === 0 ? {} : { comments: ownComments }),
+        summary: summaries.get(id) ?? null,
         ...(ownChildren.length === 0 ? {} : { children: ownChildren }),
       });
     }
@@ -194,16 +177,19 @@ const loadAncestors = (ids: ReadonlyArray<ThingId>) =>
 export interface DetailOptions {
   /** Whether to read each thing's ancestor_ids and the ancestors they name. */
   readonly ancestors: boolean;
+  /** Whether to set each thing's own summary. */
+  readonly summaries: boolean;
 }
 
 /**
  * The detail of things read together: each thing with its own comments and,
- * when asked, its ancestor_ids, plus every ancestor any of them names, once,
- * in the order first named.
+ * when asked, its ancestor_ids and its own summary, plus every ancestor any
+ * of them names, once, in the order first named.
  */
 export const composeDetails = (things: ReadonlyArray<ThingRecord>, options: DetailOptions) =>
   Effect.gen(function* () {
     const comments = yield* loadComments(things.map((thing) => thing.id));
+    if (options.summaries) yield* attachSummaries(things);
     const named: Array<ThingId> = [];
     const seen = new Set<number>();
     const items: Array<Detail> = [];

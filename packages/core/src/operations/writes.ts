@@ -12,11 +12,13 @@ import {
   project,
   readySets,
   resolveSelector,
+  selects,
   type Selector,
 } from "../fields.ts";
 import { claimThing, releaseThing, renewClaims } from "../model/claims.ts";
 import { listReady } from "../model/ready.ts";
 import { now, thingJson, thingResultJson, type ThingResult } from "../model/records.ts";
+import { attachEdgeSummaries, attachSummaries } from "../model/summaries.ts";
 import { resolveThingId } from "../model/things.ts";
 import { writeTransaction } from "../model/transaction.ts";
 import type { ThingId } from "../ThingId.ts";
@@ -206,6 +208,9 @@ export const ready = (input: ReadyInput) =>
       includeClaimed: input.include_claimed === true,
       ...(input.token === undefined ? {} : { token: input.token }),
     });
+    const things = candidates.map((candidate) => candidate.thing);
+    if (selects(selector, "summary")) yield* attachSummaries(things);
+    if (selects(selector, "edges")) yield* attachEdgeSummaries(things);
     return {
       items: candidates.map((candidate) =>
         project({ ...thingJson(candidate.thing), unblocks: candidate.unblocks }, selector),

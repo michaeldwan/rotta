@@ -5,7 +5,7 @@ import { ValidationError } from "../errors.ts";
 import type { ThingId } from "../ThingId.ts";
 import type { GoalDeclaration, Verdict } from "../tools/inputs.ts";
 import type { GoalState, SkippedGoal } from "../tools/outputs.ts";
-import { registerGoalTypeCheck } from "./transaction.ts";
+import { registerContentChange, registerGoalTypeCheck } from "./transaction.ts";
 
 // Goal writes: declaring a new thing's goals, and the goal tools' writes on
 // the live ones (add, edit, reorder, remove, stamp).
@@ -17,7 +17,9 @@ import { registerGoalTypeCheck } from "./transaction.ts";
 // from elsewhere still read contiguous.
 //
 // Each runs inside the caller's write transaction and registers the goal-type
-// invariant (live goals imply a plan) for the thing it touches.
+// invariant (live goals imply a plan) for the thing it touches. One that adds,
+// removes, reorders or rewords a goal also registers the thing's content
+// change, since its digest covers the outcomes in order.
 
 interface GoalRank {
   readonly id: number;
@@ -64,6 +66,7 @@ const insertGoal = (
   actor: string,
 ) =>
   Effect.gen(function* () {
+    yield* registerContentChange(thing);
     const sql = yield* SqlClient;
     const id = yield* nextGoalId(thing);
     const digest = yield* contentDigest(goal.outcome, goal.verification);
@@ -317,6 +320,7 @@ const editGoalText = (
   actor: string,
 ) =>
   Effect.gen(function* () {
+    yield* registerContentChange(thing);
     const sql = yield* SqlClient;
     const [current] = yield* sql<{ readonly outcome: string; readonly verification: string }>`
       SELECT outcome, verification FROM goals WHERE thing_id = ${thing} AND id = ${id}
@@ -334,6 +338,7 @@ const editGoalText = (
 /** Removes a goal and closes the gap it leaves in the stored order. */
 const removeGoal = (thing: ThingId, id: number, at: number, actor: string) =>
   Effect.gen(function* () {
+    yield* registerContentChange(thing);
     const sql = yield* SqlClient;
     const [row] = yield* sql<{ readonly position: number }>`
       UPDATE goals SET deleted_at = ${at}, deleted_by = ${actor}, updated_at = ${at}, updated_by = ${actor}
@@ -360,6 +365,7 @@ const reorderGoal = (
   actor: string,
 ) =>
   Effect.gen(function* () {
+    yield* registerContentChange(thing);
     const ranked = yield* liveGoalsRanked(thing);
     yield* validatePosition(position, ranked.length, field);
     const current = ranked.findIndex((goal) => goal.id === id);

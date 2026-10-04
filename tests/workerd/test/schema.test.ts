@@ -2,7 +2,18 @@
 // @effect/sql-sqlite-do: they load, and the frontier queries return what they
 // return on node:sqlite.
 import { SqliteClient } from "@effect/sql-sqlite-do";
-import { IdCounter, migrate } from "@things/core";
+import {
+  Caller,
+  generateQueuedSummaries,
+  IdCounter,
+  migrate,
+  SummaryGenerationError,
+  SummaryGenerator,
+  runTool,
+  saveSummary,
+  summarySource,
+  type ThingId,
+} from "@things/core";
 import {
   expectedFrontier,
   expectedReasons,
@@ -17,13 +28,16 @@ import { expect, it } from "vitest";
 
 const inProject = <A, E>(
   name: string,
-  program: Effect.Effect<A, E, SqlClient | IdCounter>,
+  program: Effect.Effect<A, E, SqlClient | IdCounter | Caller>,
 ): Promise<A> =>
   runInDurableObject(env.PROJECT.getByName(name), (_instance, state) =>
     Effect.runPromise(
       program.pipe(
         Effect.provide(
-          IdCounter.layer.pipe(Layer.provideMerge(SqliteClient.layer({ storage: state.storage }))),
+          Layer.mergeAll(
+            IdCounter.layer,
+            Layer.succeed(Caller, { actor: "workerd/test", agent: "workerd" }),
+          ).pipe(Layer.provideMerge(SqliteClient.layer({ storage: state.storage }))),
         ),
       ),
     ),
@@ -45,6 +59,7 @@ it("runs the migrations once and creates the views", async () => {
     applied: [
       [1, "init"],
       [2, "claim_expiry"],
+      [3, "summaries"],
     ],
     viewsRecreated: true,
   });
@@ -70,4 +85,57 @@ it("derives every frontier value and reason", async () => {
   expect(result.frontier).toEqual(expectedFrontier);
   expect(result.reasons).toEqual(expectedReasons);
   expect(result.gated).toEqual(["open_blocker", "open_child"]);
+});
+
+it("keeps content digests through writes and queues the summaries they make stale", async () => {
+  const result = await inProject(
+    "summaries",
+    Effect.gen(function* () {
+      yield* migrate;
+      const sql = yield* SqlClient;
+      const queue = Effect.map(
+        sql<{ readonly thing_id: number }>`SELECT thing_id FROM summary_queue ORDER BY thing_id`,
+        (rows) => rows.map((row) => row.thing_id),
+      );
+      const tool = (name: Parameters<typeof runTool>[0], args: unknown) =>
+        runTool(name, args) as Effect.Effect<{ readonly id: ThingId }, unknown>;
+
+      const home = yield* tool("create", { title: "the plan", body: "why" });
+      yield* tool("create", { title: "a step", parent: home.id });
+      const note = yield* tool("create", { title: "a note", body: "what" });
+      const queued = yield* queue;
+
+      for (const id of [home.id, note.id]) {
+        const read = yield* summarySource(id);
+        yield* saveSummary(id, "summary text", read!.digest, "test", 0);
+      }
+      yield* tool("add_comment", { id: home.id, body: "context" });
+      const drained = yield* queue;
+
+      yield* tool("update", { id: home.id, body: "why, rewritten" });
+      const requeued = yield* queue;
+
+      // A failed generation is recorded, and puts the summary off.
+      let calls = 0;
+      const failing = (pass: Effect.Effect<unknown, unknown, SummaryGenerator | SqlClient>) =>
+        pass.pipe(
+          Effect.provideService(SummaryGenerator, {
+            name: "test",
+            generate: () => {
+              calls++;
+              return Effect.fail(new SummaryGenerationError({ message: "it failed" }));
+            },
+          }),
+        );
+      yield* failing(generateQueuedSummaries(5, 2));
+      yield* failing(generateQueuedSummaries(5, 2));
+      const attempts = yield* sql`SELECT thing_id, failures, error FROM summary_attempts`;
+      return { queued, drained, requeued, calls, attempts };
+    }),
+  );
+  expect(result.queued).toEqual([1, 3]);
+  expect(result.drained).toEqual([]);
+  expect(result.requeued).toEqual([1]);
+  expect(result.calls).toBe(1);
+  expect(result.attempts).toEqual([{ thing_id: 1, failures: 1, error: "it failed" }]);
 });

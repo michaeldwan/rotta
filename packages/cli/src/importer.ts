@@ -17,6 +17,7 @@ import {
   IdCounter,
   mintClaimToken,
   oldIdProperty,
+  refreshDigests,
   type ThingId,
 } from "@things/core";
 import { projectNameClash, projectNameError } from "@things/server";
@@ -928,6 +929,9 @@ export const importProject = (options: {
           const plan = planImport(snapshot, selected, imported, ids);
           const prose = rewriteProseIds(snapshot, plan.rows, plan.named);
           yield* insertRows(prose.rows);
+          // The rows go in as they are, not through the write tools, so their
+          // content digests are computed here.
+          yield* refreshDigests(prose.rows.things.map((thing) => thing.id as ThingId));
           return { plan, prose };
         }),
       );

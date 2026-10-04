@@ -1,9 +1,16 @@
 export { Caller } from "./Caller.ts";
-export { contentDigest } from "./contentDigest.ts";
+export { contentDigest, digestFields } from "./contentDigest.ts";
 export * from "./errors.ts";
 export { IdCounter } from "./IdCounter.ts";
 export { CLAIM_LEASE_MS, mintClaimToken } from "./model/claims.ts";
+export {
+  refreshDigests,
+  saveSummary,
+  summarySource,
+  type SummarySource,
+} from "./model/summaries.ts";
 export { frontierReasonTypes } from "./model/things.ts";
+export { CommitListener } from "./model/transaction.ts";
 export {
   decodeToolInput,
   operations,
@@ -28,7 +35,14 @@ export {
 } from "./schema/migrate.ts";
 export { migrations } from "./schema/migrations/index.ts";
 export { syncViews, views, type ViewDefinition } from "./schema/views.ts";
-export { ConfigFile, Hooks, Models, ThingsConfig } from "./ThingsConfig.ts";
+export {
+  generateQueuedSummaries,
+  SummaryGenerationError,
+  SummaryGenerator,
+  summaryPrompt,
+  type SummaryFailure,
+} from "./SummaryGenerator.ts";
+export { ConfigFile, Hooks, Models, Summaries, ThingsConfig } from "./ThingsConfig.ts";
 export { oldIdProperty, parseThingId, ThingId } from "./ThingId.ts";
 export * as Inputs from "./tools/inputs.ts";
 export * as Outputs from "./tools/outputs.ts";

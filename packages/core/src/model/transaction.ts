@@ -4,6 +4,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import { GoalsRequirePlanError, TaskParentError } from "../errors.ts";
 import type { ThingId } from "../ThingId.ts";
 import type { ThingType } from "../tools/inputs.ts";
+import { refreshDigests } from "./summaries.ts";
 
 // The two type invariants, checked against the final state of a write
 // transaction rather than op by op, so a compound call lands even when a step
@@ -16,6 +17,14 @@ import type { ThingType } from "../tools/inputs.ts";
 // run when the outermost `writeTransaction` finishes. Stored history is never
 // revalidated: a write that registers nothing (a body edit) lands on a row that
 // already breaks an invariant.
+//
+// A write also registers the things whose title, body or goal outcomes it
+// changed, and their content digests (./summaries.ts) are brought up to date
+// before the transaction commits.
+//
+// Once the outermost write transaction commits, it tells the host's
+// `CommitListener`, when the host provides one: the server's summary worker
+// learns this way that a project's summaries may need generating.
 
 /** The rows the current write transaction owes a final-state check. */
 export class PendingChecks extends Context.Service<
@@ -25,8 +34,20 @@ export class PendingChecks extends Context.Service<
     readonly goalType: Set<ThingId>;
     /** Rows whose type, status or child_of parentage the write touched (invariant 2). */
     readonly taskParent: Set<ThingId>;
+    /** Rows whose title, body or goal outcomes the write touched (their digests). */
+    readonly content: Set<ThingId>;
   }
 >()("@things/core/PendingChecks") {}
+
+/**
+ * What a host runs after each outermost write transaction commits, when it
+ * provides one with the database. `committed` must not fail: the write it
+ * follows has landed, and its caller gets the write's result regardless.
+ */
+export class CommitListener extends Context.Service<
+  CommitListener,
+  { readonly committed: Effect.Effect<void> }
+>()("@things/core/CommitListener") {}
 
 /** Queue invariant 1 for a thing whose type or goals this write touched. */
 export const registerGoalTypeCheck = (id: ThingId) =>
@@ -38,6 +59,12 @@ export const registerGoalTypeCheck = (id: ThingId) =>
 export const registerTaskParentCheck = (id: ThingId) =>
   Effect.gen(function* () {
     (yield* PendingChecks).taskParent.add(id);
+  });
+
+/** Queue a digest refresh for a thing whose title, body or goal outcomes this write touched. */
+export const registerContentChange = (id: ThingId) =>
+  Effect.gen(function* () {
+    (yield* PendingChecks).content.add(id);
   });
 
 /**
@@ -113,9 +140,13 @@ const checkInvariants = (checks: PendingChecks["Service"]) =>
 /**
  * Runs a write in one transaction and checks the type invariants against its
  * final state before committing; a failed check rolls the whole write back.
+ * The things whose contents it changed get their digests refreshed with it.
  * Inside another write transaction it joins that one, and the checks run when
  * the outermost finishes. Every mutation runs inside one, which is what lets
- * `apply` batch several.
+ * `apply` batch several. After the outermost commits, it runs the
+ * `CommitListener`, if there is one. A caller that wraps it in its own
+ * `sql.withTransaction` runs the listener before that outer commit, so the
+ * outermost transaction of a write should be this one.
  */
 export const writeTransaction = <A, E, R>(
   program: Effect.Effect<A, E, R>,
@@ -130,12 +161,20 @@ export const writeTransaction = <A, E, R>(
       return yield* Effect.provideService(program, PendingChecks, current.value);
     }
     const sql = yield* SqlClient;
-    const checks = { goalType: new Set<ThingId>(), taskParent: new Set<ThingId>() };
-    return yield* sql.withTransaction(
+    const checks = {
+      goalType: new Set<ThingId>(),
+      taskParent: new Set<ThingId>(),
+      content: new Set<ThingId>(),
+    };
+    const result = yield* sql.withTransaction(
       Effect.gen(function* () {
         const result = yield* Effect.provideService(program, PendingChecks, checks);
         yield* checkInvariants(checks);
+        yield* refreshDigests(checks.content);
         return result;
       }),
     );
+    const listener = yield* Effect.serviceOption(CommitListener);
+    if (Option.isSome(listener)) yield* listener.value.committed;
+    return result;
   });

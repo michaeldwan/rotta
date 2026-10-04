@@ -38,6 +38,7 @@ describe("link and unlink", () => {
                 id: target.id,
                 title: target.title,
                 status: "open",
+                summary: null,
                 updated_at: at,
                 updated_by: "claude-code/test",
               },

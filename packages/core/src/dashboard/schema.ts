@@ -2,7 +2,6 @@ import { Schema } from "effect";
 import { Frontier, Status } from "../tools/inputs.ts";
 import {
   Ancestor,
-  AncestorGoal,
   ChildRef,
   Comment,
   detailFields,
@@ -11,6 +10,7 @@ import {
   EffectEntry,
   FrontierReason,
   Goal,
+  summaryFields,
   thingFields,
 } from "../tools/outputs.ts";
 
@@ -20,17 +20,7 @@ import {
 // (a thing's fields, its edges, goals, comments and ancestors) are the tool
 // outputs' (../tools/outputs.ts).
 
-export {
-  Ancestor,
-  AncestorGoal,
-  ChildRef,
-  Comment,
-  EdgeRef,
-  Edges,
-  EffectEntry,
-  FrontierReason,
-  Goal,
-};
+export { Ancestor, ChildRef, Comment, EdgeRef, Edges, EffectEntry, FrontierReason, Goal };
 
 /** An ISO 8601 UTC timestamp with milliseconds. */
 const Timestamp = Schema.String;
@@ -38,12 +28,13 @@ const optional = Schema.optionalKey;
 
 /**
  * A thing as the API returns it. The forest's things carry edges; search rows
- * don't; the detail read adds comments, ancestor_ids, and the ancestors those
- * name, which show returns beside its items.
+ * don't; the detail read adds comments, ancestor_ids, the thing's own
+ * summary, and the ancestors those name, which show returns beside its items.
  */
 export const Thing = Schema.Struct({
   ...thingFields,
   ...detailFields,
+  ...summaryFields,
   ancestors: optional(Schema.Array(Ancestor)),
 });
 export type Thing = typeof Thing.Type;

@@ -171,6 +171,7 @@ function DetailBody(props: {
         <div class={styles.doc}>
           <Graph forest={props.forest} id={t().id} onNavigate={props.onNavigate} />
           <Goals thing={t()} clock={props.clock} />
+          <Summary text={t().summary} />
           <Body thing={t()} />
           <Thread thing={t()} clock={props.clock} />
         </div>
@@ -504,6 +505,25 @@ function Body(props: { thing: Thing }) {
         <Markdown text={props.thing.body} class={styles.bodyProse} />
       </Show>
     </section>
+  );
+}
+
+// Summary is the server's generated summary of the body and goals, placed just
+// above the body so the two can be read against each other. It starts
+// collapsed. The server sends one only while it is current, else null.
+function Summary(props: { text: Thing["summary"] }) {
+  return (
+    <Show when={props.text}>
+      {(text) => (
+        <details class={`${styles.section} ${styles.summary}`}>
+          <summary class={styles.sectionHeading}>
+            <span class={styles.sectionLabel}>summary</span>
+            <span class={styles.rule} />
+          </summary>
+          <p class={styles.summaryText}>{text()}</p>
+        </details>
+      )}
+    </Show>
   );
 }
 

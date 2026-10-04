@@ -12,6 +12,7 @@ import {
   stamp,
   task,
   test,
+  summarize,
 } from "./helpers.ts";
 
 const blocks = (source: number, target: number) => run("link", { source, target, type: "blocks" });
@@ -167,6 +168,19 @@ describe("ready", () => {
       );
     }));
 
+  test("rows carry each thing's current summary, else null", () =>
+    Effect.gen(function* () {
+      const one = yield* plan("one", "approved");
+      const two = yield* plan("two", "approved");
+      yield* summarize(one.id, "One in brief");
+      const rows = (yield* run("ready", { targets: [one.id, two.id], fields: ["id", "summary"] }))
+        .items as Array<Json>;
+      assert.sameDeepMembers(rows, [
+        { id: one.id, summary: "One in brief" },
+        { id: two.id, summary: null },
+      ]);
+    }));
+
   test("claims leave plain ready; include_claimed brings back only otherwise-ready ones", () =>
     Effect.gen(function* () {
       const root = yield* plan("root", "approved");
@@ -186,6 +200,7 @@ describe("ready", () => {
           frontier: "ready",
           claimed: true,
           type: "task",
+          summary: null,
           unblocks: 0,
           claim: {
             claimed_by: held[0]!.claimed_by,
@@ -199,6 +214,7 @@ describe("ready", () => {
           status: "open",
           frontier: "ready",
           type: "task",
+          summary: null,
           unblocks: 0,
         },
       ]);

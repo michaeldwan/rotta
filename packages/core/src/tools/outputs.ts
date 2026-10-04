@@ -34,11 +34,22 @@ export const FrontierReasonType = Schema.Literals([
 ]);
 export type FrontierReasonType = typeof FrontierReasonType.Type;
 
-/** The thing at the other end of an edge, with the edge's last write. */
+/**
+ * A thing's current summary, else null: a TLDR of what it is and why it exists,
+ * generated from its title, body and goal outcomes as they are now.
+ */
+const Summary = Schema.NullOr(Schema.String).annotate({
+  description:
+    "A short summary of its title, body and goal outcomes as they are now; null when there is no current summary.",
+});
+
+/** The thing at the other end of an edge, with its summary and the edge's last write. */
 export const EdgeRef = Schema.Struct({
   id: Id,
   title: Schema.String,
   status: Status,
+  /** Sent by the tool reads (show, and list, tree and ready when edges is named); the dashboard leaves it out. */
+  summary: optional(Summary),
   updated_at: optional(Timestamp),
   updated_by: optional(Schema.String),
 }).annotate({ identifier: "EdgeRef" });
@@ -96,28 +107,21 @@ export const Comment = Schema.Struct({
 });
 export type Comment = typeof Comment.Type;
 
-/** An ancestor's goal: its id, outcome and review state. */
-export const AncestorGoal = Schema.Struct({ id: Id, outcome: Schema.String, state: GoalState });
-export type AncestorGoal = typeof AncestorGoal.Type;
-
 /** A thing with a child_of edge to an ancestor. */
 export const ChildRef = Schema.Struct({ id: Id, title: Schema.String, status: Status });
 export type ChildRef = typeof ChildRef.Type;
 
 /**
  * A child_of ancestor of a thing show returned, sent once per call however
- * many items name it.
+ * many items name it: what it is, its summary and its children. Show its id
+ * for the rest.
  */
 export const Ancestor = Schema.Struct({
   id: Id,
   title: Schema.String,
   type: ThingType,
   status: Status,
-  body: optional(Schema.String),
-  goals: optional(Schema.Array(AncestorGoal)),
-  updated_at: Timestamp,
-  /** Its own comments. */
-  comments: optional(Schema.Array(Comment)),
+  summary: Summary,
   /** Every thing with a child_of edge to it, oldest first. */
   children: optional(Schema.Array(ChildRef)),
 }).annotate({ identifier: "Ancestor" });
@@ -203,6 +207,9 @@ export const detailFields = {
   ancestor_ids: optional(Schema.Array(Id)),
 };
 
+/** The summary list, tree, ready and show can add to a thing. */
+export const summaryFields = { summary: optional(Summary) };
+
 /** Fields with every key optional, for a projected result. */
 const projected = <F extends Schema.Struct.Fields>(fields: F) =>
   Struct.map(fields, Schema.optionalKey);
@@ -268,23 +275,23 @@ const ApplyThingOutput = projectedStruct(
   "The thing in its working view, with the plan's goals for a goal op, the goals approve_goals skipped, and the write's effects for close, move and delete.",
 );
 
-/** A thing show returned: the row with its comments and its ancestors' ids. */
+/** A thing show returned: the row with its comments, its ancestors' ids and its summary. */
 export const ShowThingOutput = projectedStruct(
-  { ...thingFields, ...detailFields },
-  "A thing with its edges, own comments and ancestor ids, projected to the selected fields.",
+  { ...thingFields, ...detailFields, ...summaryFields },
+  "A thing with its edges, own comments, ancestor ids and summary, projected to the selected fields.",
 );
 export type ShowThingOutput = typeof ShowThingOutput.Type;
 
 /** A thing list returned. */
 export const ListThingOutput = projectedStruct(
-  thingFields,
+  { ...thingFields, ...summaryFields },
   "A thing, projected to the selected fields; the working view when fields is omitted.",
 );
 export type ListThingOutput = typeof ListThingOutput.Type;
 
 /** A thing ready returned. */
 export const ReadyThingOutput = projectedStruct(
-  { ...thingFields, unblocks: Schema.Int },
+  { ...thingFields, ...summaryFields, unblocks: Schema.Int },
   "A thing on the actionable frontier plus an unblocks count; with include_claimed, claimed rows carry their claim.",
 );
 export type ReadyThingOutput = typeof ReadyThingOutput.Type;
@@ -295,7 +302,7 @@ export interface TreeNodeOutput extends ListThingOutput {
 
 /** A node of a tree: a projected thing and its child_of children. */
 export const TreeNodeOutput: Schema.Codec<TreeNodeOutput> = Schema.Struct({
-  ...projected(thingFields),
+  ...projected({ ...thingFields, ...summaryFields }),
   children: Schema.Array(Schema.suspend((): Schema.Codec<TreeNodeOutput> => TreeNodeOutput)),
 }).annotate({
   identifier: "TreeNode",
@@ -386,7 +393,7 @@ export const ShowOutput = Schema.Struct({
   ancestors: optional(
     Schema.Array(Ancestor).annotate({
       description:
-        "Each ancestor an item's ancestor_ids names, once, in the order first named. Present when the items include ancestor_ids.",
+        "Each ancestor an item's ancestor_ids names, once, in the order first named: its id, title, type, status, summary and children. Present when the items include ancestor_ids.",
     }),
   ),
 });

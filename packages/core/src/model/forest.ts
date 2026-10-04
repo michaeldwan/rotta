@@ -55,16 +55,18 @@ const walk = (
     return node;
   });
 
+/** Every thing in a loaded subtree, root first, depth first. */
+export const subtreeThings = (node: ForestNode, into: Array<ThingRecord> = []) => {
+  into.push(node.thing);
+  for (const child of node.children) subtreeThings(child, into);
+  return into;
+};
+
 /** The subtree under root, maxDepth levels deep (0 for all), with siblings in display order. */
 export const subtree = (root: ThingRecord, maxDepth: number) =>
   Effect.gen(function* () {
     const node = yield* walk(root, 0, maxDepth, new Set());
-    const ids: Array<ThingId> = [];
-    const collect = (n: ForestNode) => {
-      ids.push(n.thing.id);
-      n.children.forEach(collect);
-    };
-    collect(node);
+    const ids = subtreeThings(node).map((thing) => thing.id);
     const sql = yield* SqlClient;
     const latest = new Map(
       (yield* sql<{ readonly thing_id: number; readonly latest: number }>`

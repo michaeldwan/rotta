@@ -1,6 +1,7 @@
 import { assert, describe } from "@effect/vitest";
 import { Effect } from "effect";
 import * as TestClock from "effect/testing/TestClock";
+import { thingDetail } from "../src/dashboard/index.ts";
 import { thingFieldNames } from "../src/fields.ts";
 import { STALE_AFTER_MS } from "../src/model/things.ts";
 import {
@@ -15,6 +16,7 @@ import {
   refuse,
   run,
   show,
+  summarize,
   task,
   test,
   tick,
@@ -121,7 +123,7 @@ describe("show", () => {
       assert.notInclude(refused.message, "properties.");
     }));
 
-  test("carries own comments, ancestor_ids nearest first, and each ancestor with its content", () =>
+  test("carries own comments, ancestor_ids nearest first, and each ancestor with its summary and children", () =>
     Effect.gen(function* () {
       const root = yield* approvedPlan("root", { body: "Root context" });
       const nested = yield* approvedPlan("nested", { body: "Nested context" });
@@ -129,11 +131,7 @@ describe("show", () => {
       const sibling = yield* task("sibling", root.id);
       const middle = yield* task("middle", nested.id, { body: "Middle context" });
       const leaf = yield* task("leaf", middle.id);
-      const rootComment = yield* run("add_comment", {
-        id: root.id,
-        title: "decided",
-        body: "Root decision",
-      });
+      yield* run("add_comment", { id: root.id, title: "decided", body: "Root decision" });
       yield* tick;
       yield* run("add_comment", { id: nested.id, body: "Nested decision" });
       const own = yield* run("add_comment", { id: leaf.id, body: "Leaf observation" });
@@ -148,38 +146,39 @@ describe("show", () => {
       assert.deepStrictEqual(shown!.ancestor_ids, [middle.id, nested.id, root.id]);
       const ancestors = result.ancestors as Array<Json>;
       assert.deepStrictEqual(
-        ancestors.map((a) => [a.id, a.type, a.status, a.body]),
+        ancestors.map((a) => [a.id, a.type, a.status, a.summary]),
         [
-          [middle.id, "task", "open", "Middle context"],
-          [nested.id, "plan", "open", "Nested context"],
-          [root.id, "plan", "open", "Root context"],
+          [middle.id, "task", "open", null],
+          [nested.id, "plan", "open", null],
+          [root.id, "plan", "open", null],
         ],
       );
-      const rootEntry = ancestors[2]!;
-      assert.deepStrictEqual(rootEntry.goals, [
-        { id: 1, outcome: `outcome ${root.id}/1`, state: "approved" },
-      ]);
-      assert.deepStrictEqual(rootEntry.comments, [
-        {
-          id: rootComment.id,
-          title: "decided",
-          body: "Root decision",
-          created_at: rootComment.created_at,
-          created_by: "claude-code/test",
-        },
-      ]);
-      // children replaces siblings: every child of the ancestor, the shown
-      // thing's own line included.
-      assert.deepStrictEqual(rootEntry.children, [
-        { id: nested.id, title: "nested", status: "open" },
-        { id: sibling.id, title: "sibling", status: "open" },
+      // No body, goals, comments or updated_at: show the ancestor for those.
+      // children is every child of the ancestor, the shown thing's own line
+      // included.
+      assert.deepStrictEqual(ancestors[2], {
+        id: root.id,
+        title: "root",
+        status: "open",
+        type: "plan",
+        summary: null,
+        children: [
+          { id: nested.id, title: "nested", status: "open" },
+          { id: sibling.id, title: "sibling", status: "open" },
+        ],
+      });
+      assert.deepStrictEqual(Object.keys(ancestors[2]!), [
+        "id",
+        "title",
+        "status",
+        "type",
+        "summary",
+        "children",
       ]);
       assert.deepStrictEqual(
         ancestors[0]!.children.map((c: Json) => c.id),
         [leaf.id],
       );
-      assert.notProperty(ancestors[0], "goals");
-      assert.notProperty(ancestors[0], "comments");
 
       const top = yield* run("show", { ids: [root.id] });
       assert.notProperty(top.items[0], "ancestor_ids");
@@ -243,6 +242,81 @@ describe("show", () => {
       assert.notProperty(unrelated.items[0], "parent_ids");
       assert.notProperty(unrelated, "ancestors");
     }));
+
+  test("sends an ancestor's summary while it is current, else null", () =>
+    Effect.gen(function* () {
+      const root = yield* approvedPlan("root", { body: "Root context" });
+      const leaf = yield* task("leaf", root.id);
+      const summary = Effect.map(
+        run("show", { ids: [leaf.id] }),
+        (result) => (result.ancestors as Array<Json>)[0]!.summary,
+      );
+      assert.isNull(yield* summary);
+
+      yield* summarize(root.id, "Root in brief");
+      assert.strictEqual(yield* summary, "Root in brief");
+
+      // A new comment leaves it current; an edit to the body leaves it behind.
+      yield* run("add_comment", { id: root.id, body: "Another decision" });
+      assert.strictEqual(yield* summary, "Root in brief");
+      yield* tick;
+      yield* run("update", { id: root.id, body: "Root context, revised" });
+      assert.isNull(yield* summary);
+    }));
+
+  test("sends the thing itself in full, and its own summary only when named", () =>
+    Effect.gen(function* () {
+      const root = yield* approvedPlan("root", { body: "Root context" });
+      yield* run("add_comment", { id: root.id, body: "Root decision" });
+      const leaf = yield* task("leaf", root.id);
+      const fields = ["body", "goals", "comments", "summary"];
+      const show = (id: number) =>
+        Effect.map(run("show", { ids: [id], fields }), (result) => result.items[0] as Json);
+      const before = yield* show(root.id);
+      assert.isNull(before.summary);
+
+      yield* summarize(root.id, "Root in brief");
+      // The default view leaves it out: the thing already comes in full.
+      assert.notProperty((yield* run("show", { ids: [root.id] })).items[0], "summary");
+      const summarized = yield* show(root.id);
+      assert.strictEqual(summarized.summary, "Root in brief");
+      assert.strictEqual(summarized.body, "Root context");
+      assert.deepStrictEqual(summarized.goals, before.goals);
+      assert.deepStrictEqual(summarized.comments, before.comments);
+
+      // A named thing that is also another named thing's ancestor still comes
+      // in full.
+      const both = yield* run("show", { ids: [leaf.id, root.id] });
+      assert.strictEqual(both.items[1].body, "Root context");
+      assert.strictEqual((both.ancestors as Array<Json>)[0]!.summary, "Root in brief");
+
+      yield* run("update", { id: root.id, body: "Root context, revised" });
+      const selected = yield* run("show", { ids: [root.id], fields: ["id", "summary"] });
+      assert.deepStrictEqual(selected.items, [{ id: root.id, summary: null }]);
+      const without = yield* run("show", { ids: [root.id], fields: ["id", "body"] });
+      assert.deepStrictEqual(without.items, [{ id: root.id, body: "Root context, revised" }]);
+    }));
+
+  test("edge entries in tool reads carry the other thing's summary while it is current, else null", () =>
+    Effect.gen(function* () {
+      const blocker = yield* create("blocker", { body: "Blocker context" });
+      const blocked = yield* create("blocked", { body: "Blocked context" });
+      yield* run("link", { source: blocker.id, target: blocked.id, type: "blocks" });
+      const edges = (id: number) =>
+        Effect.map(run("show", { ids: [id], fields: ["edges"] }), (r) => r.items[0].edges as Json);
+      assert.isNull((yield* edges(blocked.id)).incoming.blocks[0].summary);
+      yield* summarize(blocker.id, "Blocker in brief");
+      yield* summarize(blocked.id, "Blocked in brief");
+      assert.strictEqual((yield* edges(blocked.id)).incoming.blocks[0].summary, "Blocker in brief");
+      assert.strictEqual((yield* edges(blocker.id)).outgoing.blocks[0].summary, "Blocked in brief");
+      // tree sends them when edges is named; the dashboard detail never does.
+      const node = (yield* run("tree", { ids: [blocked.id], fields: ["edges"] })).items[0];
+      assert.strictEqual(node.edges.incoming.blocks[0].summary, "Blocker in brief");
+      const detail = yield* thingDetail(String(blocked.id));
+      assert.notProperty(detail.edges!.incoming!.blocks![0], "summary");
+      yield* run("update", { id: blocker.id, body: "Blocker context, revised" });
+      assert.isNull((yield* edges(blocked.id)).incoming.blocks[0].summary);
+    }));
 });
 
 describe("list", () => {
@@ -301,6 +375,7 @@ describe("list", () => {
         frontier: "open",
         type: "note",
         subtype: "question",
+        summary: null,
         updated_by: "claude-code/test",
       });
       const full = yield* run("list", {
@@ -316,6 +391,14 @@ describe("list", () => {
         rank: "1",
         enabled: false,
       });
+      yield* summarize(t.note.id, "Extension support in brief");
+      assert.deepStrictEqual(
+        (yield* run("list", { fields: ["id", "summary"] })).items.slice(0, 2),
+        [
+          { id: t.note.id, summary: "Extension support in brief" },
+          { id: t.other.id, summary: null },
+        ],
+      );
     }));
 
   test("filters on status, type, subtype, frontier and parentage", () =>
@@ -468,6 +551,7 @@ describe("tree", () => {
           status: "open",
           frontier: "blocked",
           type: "plan",
+          summary: null,
           children: [
             {
               id: step.id,
@@ -475,6 +559,7 @@ describe("tree", () => {
               status: "open",
               frontier: "blocked",
               type: "task",
+              summary: null,
               children: [
                 {
                   id: leaf.id,
@@ -482,6 +567,7 @@ describe("tree", () => {
                   status: "open",
                   frontier: "open",
                   type: "note",
+                  summary: null,
                   children: [],
                 },
               ],
@@ -494,6 +580,7 @@ describe("tree", () => {
           status: "open",
           frontier: "open",
           type: "note",
+          summary: null,
           children: [],
         },
       ]);
@@ -505,6 +592,14 @@ describe("tree", () => {
       assert.deepInclude(all.children[0].children[0], {
         id: leaf.id,
         body: "leaf body",
+        children: [],
+      });
+      yield* summarize(leaf.id, "leaf in brief");
+      const summarized = (yield* run("tree", { ids: [plan.id], fields: ["id", "summary"] }))
+        .items[0];
+      assert.deepStrictEqual(summarized.children[0].children[0], {
+        id: leaf.id,
+        summary: "leaf in brief",
         children: [],
       });
       yield* refuse("tree", { ids: [plan.id], fields: ["id", "children"] });

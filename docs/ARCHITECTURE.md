@@ -17,11 +17,13 @@ the agent.
 - `packages/core` (`@things/core`) owns Effect operations, input/output
   schemas, the model and SQL. It doesn't import Node APIs. Its host provides
   `SqlClient`, `Clock`, `IdCounter` and `Caller`; `ThingsConfig` describes
-  host-provided configuration.
+  host-provided configuration. A host may also provide a `SummaryGenerator`
+  and a `CommitListener` (see Summaries).
 - `packages/server` (`@things/server`) owns the HTTP router, MCP registration,
   prime rendering and dashboard routes. `Store` supplies project databases,
   project names, owner and configuration. Hosts also supply `PrimeText`,
-  `DashboardAssets` and optional `Backups` monitoring.
+  `DashboardAssets`, optional `Backups` monitoring and an optional summary
+  worker (`layerSummaryWorker`).
 - `packages/cli` (`@michaeldwan/things`) is the shipped Node host. It uses
   `@effect/sql-sqlite-node` over `node:sqlite`, reads files and serves HTTP on
   loopback.
@@ -113,13 +115,15 @@ fields. Live views filter `deleted_at IS NULL`; no operation undeletes rows.
 | Table | Key and purpose |
 |---|---|
 | `counters` | `name`; the `things` counter assigns increasing project-local IDs |
-| `things` | integer `id`; title, body, type, status, subtype, JSON tags, provenance |
+| `things` | integer `id`; title, body, type, status, subtype, JSON tags, provenance, content and comments digests |
 | `properties` | `(thing_id, key)`; JSON metadata values, including imported `thing_oid` |
 | `edges` | `(source_id, target_id, type)`; directed relationships and provenance |
 | `comments` | increasing integer `id`, one `thing_id` home; context and status narration |
 | `goals` | `(thing_id, id)`; outcome, verification, position, digest and provenance |
 | `stamps` | increasing integer `id`; append-only verdict bound to a goal's digest |
 | `claims` | `thing_id`; token, claiming actor, time and expiry, separate from authored work |
+| `summaries` | `thing_id`; generated text, the digest it was generated from, its generator, and when |
+| `summary_attempts` | `thing_id`; failures in a row for one digest and generator, the last error, and when to retry |
 
 There are no scope or harness-session columns. Provenance is an actor, not
 MCP-session identity. Properties don't automatically capture a client's cwd or
@@ -154,13 +158,16 @@ paths and bound tree expansion when a row repeats on the path.
 `show` composes a thing's goals, edges, comments, `parent_ids` and
 `ancestor_ids`: every `child_of` ancestor at every depth, nearest first,
 regardless of type. Each ancestor comes once per call, in the result's
-`ancestors`, however many items name it: its title, type, status, body, goal
-outcomes and states, its own comments, and its `children`. The
-dashboard's detail read is the same core read (`composeDetails`), with the
-ancestors on the thing. A comment has exactly one home and isn't itself a thing
-or edge. Status changes append comments with `from_status` and `to_status`;
-ordinary comments have neither. Comments aren't edited through MCP;
-`delete_comment` irreversibly removes one.
+`ancestors`, however many items name it: its id, title, type, status,
+`summary` (see Summaries) and `children`, with no body, goals or comments. A
+thing under a plan reads the plan's body by `show`ing its `ancestor_ids`
+(`prime/implementing.md`). A thing named in `show` always comes in full, even
+when it is also another named thing's ancestor. The dashboard's detail read is
+the same core read (`composeDetails`), with the ancestors on the thing. A
+comment has exactly one home and isn't itself a thing or edge. Status changes
+append comments with `from_status` and `to_status`; ordinary comments have
+neither. Comments aren't edited through MCP; `delete_comment` irreversibly
+removes one.
 
 ### Goal state
 
@@ -181,6 +188,76 @@ input schemas require nonblank outcome and verification, and forward stamping
 also refuses blank legacy text. There's no subtree-version binding: execution
 re-walks goals against the final artifact rather than predicting which child
 edits require verification.
+
+### Summaries
+
+A thing has at most one summary: a TLDR of what it is about and why it exists,
+generated from its title, body and live goal outcomes. Comments aren't an
+input. Each thing carries `content_digest` (`digestFields` in
+`contentDigest.ts`) over those parts, the goal outcomes in display order. A
+write registers the things whose title, body or goal outcomes it changed
+(`registerContentChange`), and `writeTransaction` recomputes their digests
+before it commits; a comment write changes no digest. A `summaries` row
+records the digest of the contents it was generated from and the generator
+that wrote it (`generated_by`); it is current while that digest equals the
+thing's `content_digest`. Summaries are derived data: no tool writes one.
+
+Reads send `summary` as the text while it is current and `null` otherwise:
+none generated yet, out of date, failing, no command configured, or no body.
+Ancestors in `show` carry it, and `list`, `tree` and `ready` rows by default. A thing's
+own summary is a `show` field sent only when named, and the dashboard's thing
+detail carries it. Edge entries carry it in `show`, and in `list`, `tree` and
+`ready` when `edges` is named; the dashboard's forest and detail, and write results,
+leave it out, since the SPA never reads it. A read takes the summaries for its
+whole result in one query (`currentSummaries`, `attachSummaries`,
+`attachEdgeSummaries`).
+
+`summary_state` lists every stored summary of a live thing with whether it is
+current. `summary_queue` is the work to do: every live thing with a nonempty body
+whose summary is missing or not current. A thing with an empty body isn't
+queued, even with goals.
+
+`generateQueuedSummaries` (`SummaryGenerator.ts`) makes one pass over the
+queue, of at most a given number of entries: open things first, then the most
+recently updated. For each entry it reads the contents and their stored digest
+together (`summarySource`), asks the host's `SummaryGenerator` for text from
+`summaryPrompt`, and saves it with the digest it read (`saveSummary`), never
+the digest at save time: a write that lands mid-run leaves the thing queued.
+The prompt escapes content that would open or close one of its tags.
+`saveSummary` won't replace a current summary with one from older contents. A
+pass generates a given number of entries at once. A failed, empty or overlong
+(`summaryMaxLength`) generation, a defect, or a failed read or save leaves the
+entry queued, and the pass records it in `summary_attempts` and goes on. That
+row counts the failures in a row for the contents the generator was given (or
+the entry was queued for, when the read failed) and the generator's `name`, and
+holds the last error and when to try again: `summaryRetryDelay` after the first
+failure, twice as long after each later one, up to `summaryMaxRetryDelay`, so a
+generator that fails everything for a while recovers on its own. A pass leaves
+out an entry until then. New contents or another generator count from one
+again, and a saved summary clears the row. An entry whose body was emptied
+after the pass took it is skipped.
+
+The server's summary worker (`packages/server/src/summaries.ts`) runs passes
+one project at a time. A pass generates at most `summaryBatchSize` summaries,
+`summaryConcurrency` at once; when it generated some and more can be taken, it
+asks for another pass behind the projects already waiting, so one project's
+backlog doesn't hold up another's fresh writes. After the outermost
+`writeTransaction` commits it runs the host's `CommitListener`; the MCP and
+dashboard connections, opened through `notifyingDatabase`, point it at the
+worker. MCP, the dashboard and the worker all run on the project's one shared
+connection (`Store.connection`), so the client's lock orders their
+transactions; a second connection writing would wait for SQLite's lock
+synchronously and block the process. The worker also sweeps every project when
+it starts and every `summarySweepInterval`. It opens only existing projects. A
+pass that generated nothing asks for no other, so a broken command fails one
+pass per write or sweep, not the whole queue. Failures are logged and never
+fail the write that asked for the pass, or a read. The Node host runs the
+worker only with `summaries.command` configured (README, Execution config).
+`runCommand` (`summaryCommand.ts`) runs it per summary in its own process
+group, killed when the program exits or the run ends; a non-zero exit, a failure to start, more than
+`summaryOutputLimit` characters on stdout, or a run past
+`summaryCommandTimeout` is a failed generation, and the command as JSON names
+the generator. The workerd tests provide no generator.
 
 ## Derived frontier and ready work
 
@@ -301,9 +378,8 @@ Inputs are JSON objects, decoded strictly. Unknown keys fail validation.
 There are no `--body`, stdin or file-reference conventions; the client sends
 strings directly. A read's `fields` is a list of the field names its results
 have, which its input schema lists; omitted, the read returns its default view
-(`show` returns every field, and sends `ancestors` when its items include
-`ancestor_ids`). Writes take no `fields` and return their default
-view. `list` defaults to open things; its filter combines status, type,
+(`show` returns every field but `summary`, and sends `ancestors` when its items
+include `ancestor_ids`). Writes take no `fields` and return their default view. `list` defaults to open things; its filter combines status, type,
 subtype, frontier, parentlessness, staleness, search, tags and properties, each
 list-valued key taking a list. Search there matches things containing every
 word, each in a title, body, goal or comment; `stale` means untouched for
@@ -583,7 +659,7 @@ get around the snapshot-only boundary.
 ## Config and development stores
 
 `config.json` is optional at store level. Missing means `{}`; it contains
-`owner`, `models`, `hooks` and `harness`. Unknown keys are ignored, including
+`owner`, `models`, `hooks`, `harness` and `summaries`. Unknown keys are ignored, including
 legacy `projects`; they neither create nor route projects. Invalid JSON or
 invalid known field types fail decoding. Owner defaults to `$USER` and is only
 the dashboard write actor.

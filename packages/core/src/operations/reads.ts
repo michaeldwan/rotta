@@ -14,13 +14,15 @@ import {
   ordered,
   project,
   resolveSelector,
+  selects,
   showSets,
   treeSets,
   type Selector,
 } from "../fields.ts";
 import { composeDetails } from "../model/detail.ts";
-import { subtree, type ForestNode } from "../model/forest.ts";
-import { thingJson } from "../model/records.ts";
+import { subtree, subtreeThings, type ForestNode } from "../model/forest.ts";
+import { thingJson, type ThingRecord } from "../model/records.ts";
+import { attachEdgeSummaries, attachSummaries } from "../model/summaries.ts";
 import {
   attachDetails,
   getThing,
@@ -83,16 +85,19 @@ export const eachId = <A, R>(
   });
 
 /**
- * Shows each thing: the row with its edges, goals, comments and ancestor_ids.
- * When the items carry ancestor_ids, the result carries each ancestor they
- * name once, under ancestors.
+ * Shows each thing: the row with its edges, goals, comments, ancestor_ids and
+ * its own summary. When the items carry ancestor_ids, the result carries each
+ * ancestor they name once, under ancestors, with its summary and children.
  */
 export const show = (input: ShowInput) =>
   Effect.gen(function* () {
     const selector = resolveSelector(input.fields, showSets);
     const found = yield* eachId(input.ids, (ref) => Effect.flatMap(resolveThingId(ref), getThing));
-    const withAncestors = selector.all || selector.names.includes("ancestor_ids");
-    const { items, ancestors } = yield* composeDetails(found.items, { ancestors: withAncestors });
+    if (selects(selector, "edges")) yield* attachEdgeSummaries(found.items);
+    const { items, ancestors } = yield* composeDetails(found.items, {
+      ancestors: selects(selector, "ancestor_ids"),
+      summaries: selects(selector, "summary"),
+    });
     return {
       items: items.map((item) => project(item, selector)),
       ...(ancestors.length === 0
@@ -186,6 +191,8 @@ export const list = (input: ListInput) =>
   Effect.gen(function* () {
     const selector = resolveSelector(input.fields, listSets);
     const things = yield* listThings(input.filter ?? {});
+    if (selects(selector, "summary")) yield* attachSummaries(things);
+    if (selects(selector, "edges")) yield* attachEdgeSummaries(things);
     return {
       items: things.map((thing) => project(thingJson(thing), selector)),
     } satisfies ListOutput;
@@ -200,10 +207,17 @@ const renderTree = (node: ForestNode, selector: Selector): TreeNodeOutput => ({
 export const tree = (input: TreeInput) =>
   Effect.gen(function* () {
     const selector = resolveSelector(input.fields, treeSets);
-    return (yield* eachId(input.ids, (ref) =>
+    const found = yield* eachId(input.ids, (ref) =>
       Effect.gen(function* () {
         const root = yield* getThing(yield* resolveThingId(ref));
-        return renderTree(yield* subtree(root, input.depth ?? 0), selector);
+        return yield* subtree(root, input.depth ?? 0);
       }),
-    )) satisfies TreeOutput;
+    );
+    const things: Array<ThingRecord> = found.items.flatMap((node) => subtreeThings(node));
+    if (selects(selector, "summary")) yield* attachSummaries(things);
+    if (selects(selector, "edges")) yield* attachEdgeSummaries(things);
+    return {
+      items: found.items.map((node) => renderTree(node, selector)),
+      ...(found.errors === undefined ? {} : { errors: found.errors }),
+    } satisfies TreeOutput;
   });

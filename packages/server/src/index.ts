@@ -35,6 +35,7 @@ export {
 export { layerProjectDatabase, ProjectDatabase } from "./ProjectDatabase.ts";
 export { layerApp, type AppOptions } from "./router.ts";
 export { Store, StoreError } from "./Store.ts";
+export { layerSummaryWorker, summaryBatchSize } from "./summaries.ts";
 export {
   layerNoProjectServer,
   layerProjectServer,

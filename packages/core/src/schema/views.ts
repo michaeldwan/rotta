@@ -297,6 +297,31 @@ UNION ALL
     AND d.id != tf.id
   WHERE tf.frontier = 'reviewable'`,
   ),
+
+  // Every stored summary of a live thing, and whether it is current: whether
+  // the digest it was generated from is the thing's content digest now.
+  view(
+    "summary_state",
+    `
+SELECT
+  s.thing_id,
+  s.text,
+  s.generated_at,
+  s.source_digest = t.content_digest AS current
+FROM summaries s
+JOIN things_live t ON t.id = s.thing_id`,
+  ),
+
+  // The summaries to generate: one for every live thing with a nonempty body,
+  // where there is none yet or the stored one isn't current.
+  view(
+    "summary_queue",
+    `
+SELECT t.id AS thing_id
+FROM things_live t
+WHERE t.body != ''
+  AND NOT EXISTS (SELECT 1 FROM summary_state s WHERE s.thing_id = t.id AND s.current)`,
+  ),
 ];
 
 const storedViews = Effect.gen(function* () {

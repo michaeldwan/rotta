@@ -100,8 +100,7 @@ const subject = thing({
       title: "Umbrella plan",
       type: "plan",
       status: "open",
-      body: "Inherited guidance prose.",
-      updated_at: "2026-07-01T00:00:00.000Z",
+      summary: "Inherited guidance in brief.",
     },
   ],
 });
@@ -183,6 +182,31 @@ describe("Detail", () => {
     expect(rail.textContent).toContain("dashboard");
     expect(rail.textContent).not.toContain("The rail lands with the document.");
     expect(rail.textContent).not.toContain("thread");
+  });
+
+  it("shows the summary collapsed, above the body", async () => {
+    const result = renderDetail({ subject: { ...subject, summary: "What the plan is for." } });
+    await result.findByText("Land the redesigned dashboard");
+    const sections = [...result.container.querySelectorAll("details")];
+    expect(sections.map((d) => [d.open, d.querySelector("summary")?.textContent])).toEqual([
+      [false, "summary"],
+    ]);
+
+    const text = result.container.textContent ?? "";
+    const outcome = text.indexOf("The detail pane reads as a document");
+    const summary = text.indexOf("What the plan is for.");
+    const body = text.indexOf("The prose that supports the goals.");
+    expect(outcome).toBeLessThan(summary);
+    expect(summary).toBeLessThan(body);
+  });
+
+  it("shows no summary section for a thing without a current summary", async () => {
+    for (const without of [subject, { ...subject, summary: null }]) {
+      const result = renderDetail({ subject: without });
+      await result.findByText("Land the redesigned dashboard");
+      expect(result.container.querySelector("details")).toBeNull();
+      result.unmount();
+    }
   });
 
   it("shows the state the list shows, not the thing's own frontier", async () => {
@@ -304,7 +328,7 @@ describe("Detail", () => {
   it("drops the inherited-context section — the parent is one click away", async () => {
     const result = renderDetail();
     await result.findByText("Land the redesigned dashboard");
-    expect(result.queryByText("Inherited guidance prose.")).toBeNull();
+    expect(result.queryByText("Inherited guidance in brief.")).toBeNull();
   });
 
   it("renders every unwired affordance hatched and inert", async () => {
@@ -1053,17 +1077,14 @@ describe("nameForReasons", () => {
           title: "Unshaped Plan",
           type: "plan",
           status: "open",
-          body: "",
-          updated_at: "",
-          comments: [{ id: tid("note"), title: "A Note", body: "", created_at: "" }],
+          summary: null,
           children: [{ id: tid("child"), title: "A Child", status: "open" }],
         },
       ],
     });
     const m = nameForReasons(t);
     expect(m.get(tid("gp"))).toBe("Unshaped Plan");
-    // Only the ancestor itself is named: not its comments, not its children.
-    expect(m.get(tid("note"))).toBeUndefined();
+    // Only the ancestor itself is named, not its children.
     expect(m.get(tid("child"))).toBeUndefined();
   });
 

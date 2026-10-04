@@ -22,6 +22,7 @@ import {
   parent,
   run,
   show,
+  summarize,
   T0,
   task,
   test,
@@ -91,7 +92,7 @@ describe("thingDetail", () => {
       const one = yield* task("one", plan.id);
       const two = yield* task("two", plan.id);
       yield* run("add_comment", { id: one.id, body: "a comment" });
-      const onPlan = yield* run("add_comment", { id: plan.id, body: "a plan comment" });
+      yield* run("add_comment", { id: plan.id, body: "a plan comment" });
       yield* importedIds(["pj3633mwv8gj2kq1", one.id]);
 
       const byAlias = yield* thingDetail("pj3633mwv8gj2kq1");
@@ -109,23 +110,36 @@ describe("thingDetail", () => {
       // The ancestors show returns beside its items, here on the thing.
       const shown = yield* run("show", { ids: [one.id] });
       assert.deepStrictEqual(detail.ancestors, shown.ancestors);
-      assert.deepInclude(detail.ancestors[0], {
+      assert.deepStrictEqual(detail.ancestors[0], {
         id: plan.id,
         title: "plan",
-        body: "the plan body",
-        comments: [
-          {
-            id: onPlan.id,
-            body: "a plan comment",
-            created_at: onPlan.created_at,
-            created_by: "claude-code/test",
-          },
-        ],
+        type: "plan",
+        status: "open",
+        summary: null,
         children: [
           { id: one.id, title: "one", status: "open" },
           { id: two.id, title: "two", status: "open" },
         ],
       });
+      // Ancestors carry their current summaries, as show sends them, and the
+      // thing carries its own while current, else null.
+      assert.isNull(detail.summary);
+      yield* summarize(plan.id);
+      yield* summarize(one.id);
+      const current = (yield* Schema.encodeEffect(Thing)(
+        yield* thingDetail(String(one.id)),
+      )) as Json;
+      assert.strictEqual(current.summary, `summary of #${one.id}`);
+      yield* run("update", { id: one.id, body: "a later body" });
+      const summarized = (yield* Schema.encodeEffect(Thing)(
+        yield* thingDetail(String(one.id)),
+      )) as Json;
+      assert.deepStrictEqual(
+        summarized.ancestors,
+        (yield* run("show", { ids: [one.id] })).ancestors,
+      );
+      assert.strictEqual(summarized.ancestors[0].summary, `summary of #${plan.id}`);
+      assert.isNull(summarized.summary);
       const missing = yield* Effect.flip(thingDetail("999"));
       assert.strictEqual(missing.code, "not_found");
     }));

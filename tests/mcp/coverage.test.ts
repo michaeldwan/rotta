@@ -166,7 +166,7 @@ describe("read and reference contracts over MCP", () => {
     }
   });
 
-  test("an ancestor's comments retain provenance and disappear after an apply removal", async () => {
+  test("an ancestor's comments, shown by its ancestor_ids, retain provenance and disappear after an apply removal", async () => {
     const root = await createThing(client, "MCP coverage inheritance home", {
       body: "MCP coverage ancestor body",
     });
@@ -184,8 +184,9 @@ describe("read and reference contracts over MCP", () => {
         fields: ["ancestor_ids"],
       });
       expect(result.items).toEqual([{ ancestor_ids: [root.id] }]);
-      expect(result.ancestors).toHaveLength(1);
-      return result.ancestors![0];
+      expect(result.ancestors).toEqual([expect.objectContaining({ id: root.id })]);
+      expect(result.ancestors![0]).not.toHaveProperty("comments");
+      return showThing(client, result.items[0].ancestor_ids![0]);
     };
     const entry = await ancestor();
     expect(entry).toMatchObject({ id: root.id, title: root.title, body: root.body });
@@ -200,7 +201,6 @@ describe("read and reference contracts over MCP", () => {
     await client.tool("apply", {
       ops: [{ op: "delete_comment", id: comment.id }],
     });
-    expect((await showThing(client, root.id)).comments ?? []).toEqual([]);
     expect(await ancestor()).not.toHaveProperty("comments");
   });
 

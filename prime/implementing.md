@@ -7,8 +7,9 @@ You are given one claimed `things` id by an executor. Build it, run its checks{{
 
 Work only in the directory the executor names.
 
-Run `show {"ids":[<id>]}`. Read its body, comments, and edges, the plans and tasks above it
-in `ancestors`, and every file they name.
+Run `show {"ids":[<id>]}`, then `show` the ids in its `ancestor_ids`, the plans and tasks
+above it, if it has any. Read their bodies, comments, and edges, and every file they name,
+before building.
 
 If the work is ambiguous, contradictory, blocked, or asks for a goal that is wrong or
 unreachable, stop. Report the exact problem and what you recommend doing. Don't guess or edit

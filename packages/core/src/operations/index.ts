@@ -102,7 +102,7 @@ export const tools = {
     name: "show",
     title: "Show things",
     description:
-      "Read things by id: each one's body, goals, comments, edges and frontier, with the plans and tasks above it sent once per call.",
+      "Read things by id: each one's body, goals, comments, edges and frontier, with the plans and tasks above it sent once per call: title, type, status, summary and children.",
     readOnly: true,
     destructive: false,
     input: Inputs.ShowInput,

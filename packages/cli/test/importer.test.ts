@@ -1,6 +1,7 @@
 // The importer's core behavior, run in process: which things an import takes,
 // ids continuing the project's counter, skipping what a project already
 // holds, rolling back on failure, and dropping edges.
+import { digestFields } from "@things/core";
 import { layerApp } from "@things/server";
 import { Effect, Layer } from "effect";
 import { HttpRouter } from "effect/http";
@@ -200,6 +201,35 @@ describe("importProject", () => {
       [2, 3],
     );
     assert.strictEqual((await mcp("create", { title: "after the import" })).id, 4);
+  });
+
+  it("computes the content digests of the things it imports", async () => {
+    const dir = await tempDir();
+    const plan = goId("p");
+    const task = goId("t");
+    const path = writeSnapshot(
+      dir,
+      [
+        { id: plan, type: "plan", title: "Plan", body: "why", scopes: [A], created_at: 1000 },
+        { id: task, title: "Task", body: "", scopes: [A], created_at: 2000 },
+      ],
+      (db) => edge(db, task, plan, "child_of"),
+    );
+    await importInto(dir, "alpha", [A], path);
+
+    const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
+    const [row] = query(
+      dir,
+      "alpha",
+      `SELECT hex(content_digest) AS content FROM things WHERE id = 1`,
+    );
+    assert.deepStrictEqual(row, {
+      content: hex(Effect.runSync(digestFields(["Plan", "why"]))).toUpperCase(),
+    });
+    // The task has no body, so only the plan is queued.
+    assert.deepStrictEqual(query(dir, "alpha", `SELECT thing_id FROM summary_queue`), [
+      { thing_id: 1 },
+    ]);
   });
 
   it("skips things the project already holds, resolving edges and prose to them", async () => {

@@ -27,26 +27,29 @@ export interface Thing {
   claim?: { claimed_by?: string; claimed_at: string; expires_at: string; yours?: boolean };
   unblocks?: number;
   children?: Thing[];
-  edges?: { outgoing?: { child_of?: { id: ID }[]; relates_to?: { id: ID }[] } };
+  edges?: {
+    outgoing?: {
+      child_of?: { id: ID; summary?: string | null }[];
+      relates_to?: { id: ID; summary?: string | null }[];
+    };
+  };
   parent_ids?: ID[];
   ancestor_ids?: ID[];
   comments?: { id: ID; title?: string; body: string; created_at?: string; created_by?: string }[];
+  summary?: string | null;
   effects?: { relation: string; record: { id: ID; linked_to?: ID; removed_parents?: ID[] } }[];
   skipped?: { id: ID; reason: string }[];
 }
 export interface Items<T> {
   items: T[];
 }
-/** An ancestor show sends once per call; a skipped one has only id, title and updated_at. */
+/** An ancestor show sends once per call: what it is, its summary and its children. */
 export interface Ancestor {
   id: ID;
   title: string;
-  type?: Thing["type"];
-  status?: Thing["status"];
-  body?: string;
-  goals?: { id: ID; outcome: string; state: Goal["state"] }[];
-  updated_at: string;
-  comments?: NonNullable<Thing["comments"]>;
+  type: Thing["type"];
+  status: Thing["status"];
+  summary: string | null;
   children?: { id: ID; title: string; status: Thing["status"] }[];
 }
 export interface ShowResult extends Items<Thing> {

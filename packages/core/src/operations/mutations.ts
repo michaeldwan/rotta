@@ -28,6 +28,7 @@ import {
 } from "../model/things.ts";
 import {
   registerChildTaskParentChecks,
+  registerContentChange,
   registerGoalTypeCheck,
   registerTaskParentCheck,
 } from "../model/transaction.ts";
@@ -98,6 +99,7 @@ export const createThing = (input: CreateInput) =>
       VALUES (${id}, ${type}, 'open', ${input.title}, ${input.body ?? ""}, ${subtype}, ${JSON.stringify(tags)},
               ${at}, ${actor}, ${at}, ${actor})
     `;
+    yield* registerContentChange(id);
     yield* setProperties(
       id,
       agent === undefined || "agent" in properties ? properties : { ...properties, agent },
@@ -187,6 +189,7 @@ export const updateThing = (patch: UpdateInput) =>
       sql`updated_by = ${actor}`,
     ];
     yield* sql`UPDATE things SET ${sql.csv(sets)} WHERE id = ${id}`;
+    if (patch.title !== undefined || patch.body !== undefined) yield* registerContentChange(id);
     yield* setProperties(id, patch.properties ?? {}, at, actor);
 
     // A retype puts both invariants in play, for the thing and for the tasks

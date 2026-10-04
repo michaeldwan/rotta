@@ -7,7 +7,9 @@ import { contentDigest } from "../src/contentDigest.ts";
 import { toRefusal, type OperationError } from "../src/errors.ts";
 import { thingFieldNames } from "../src/fields.ts";
 import { CLAIM_LEASE_MS } from "../src/model/claims.ts";
+import { saveSummary, summarySource } from "../src/model/summaries.ts";
 import { runTool, type OperationName } from "../src/operations/index.ts";
+import type { ThingId } from "../src/ThingId.ts";
 import { layerMemoryDatabase } from "./layer.ts";
 
 /** Who the tests write as, unless a test says otherwise. */
@@ -41,6 +43,17 @@ export type Json = Record<string, any>;
 /** Runs a tool with raw arguments, as a host would, and returns its result. */
 export const run = (name: OperationName, args: unknown) =>
   runTool(name, args) as Effect.Effect<Json, OperationError, never>;
+
+/**
+ * Generates a summary as a generator would: read the source, save with its
+ * digest. Returns what it read.
+ */
+export const summarize = (id: number, text = `summary of #${id}`) =>
+  Effect.gen(function* () {
+    const read = yield* summarySource(id as ThingId);
+    yield* saveSummary(id as ThingId, text, read!.digest, "test", T0);
+    return read!;
+  });
 
 /** Runs a tool as another caller. */
 export const runAs = (

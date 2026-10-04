@@ -11,9 +11,9 @@ several writes in one transaction. A claim marks work as in use: `claim`, `relea
 ## Model
 
 A thing is a `note`, `task`, or `plan`, with status `open`, `done`, or `canceled`. A note
-captures something noticed but not adopted as work. A task is a step of work under a plan
-or task, its `child_of` parent. A plan is a task with goals; its body is inherited by the
-things under it.
+captures something noticed but not adopted as work. A task is a step under a plan or task,
+its `child_of` parent. A plan is a task with goals; things under it read its body by
+`show`ing their ancestors.
 
 A goal pairs an `outcome` with a `verification`. It is approved before work starts and
 marked achieved or unmet after its verification runs. A plan can't close until every goal
@@ -28,8 +28,8 @@ a note, `done`, or `canceled`.
 ## Project
 
 Every call works in the project named under "Current context"; no tool takes a project. A
-project marked new has no things until its first write creates it, which says so in
-`created_project`.
+project marked new has no things until its first write; that write's `created_project`
+says so.
 
 ## Procedures
 

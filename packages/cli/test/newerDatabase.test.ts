@@ -41,7 +41,7 @@ beforeEach(async () => {
   // definition it doesn't know.
   const db = new DatabaseSync(database);
   db.exec(`
-    INSERT INTO effect_sql_migrations (migration_id, name) VALUES (3, 'future');
+    INSERT INTO effect_sql_migrations (migration_id, name) VALUES (4, 'future');
     DROP VIEW frontier_reasons;
     CREATE VIEW frontier_reasons AS SELECT 1 AS thing_id;
   `);
@@ -79,8 +79,8 @@ describe("a project database a newer build migrated", () => {
     const body = (await response.json()) as Json;
     assert.strictEqual(response.status, 500);
     assert.strictEqual(body.code, "internal");
-    assert.include(body.error, "migration 3");
-    assert.include(body.error, "latest migration 2");
+    assert.include(body.error, "migration 4");
+    assert.include(body.error, "latest migration 3");
 
     const api = await handler(new Request("http://127.0.0.1/things/-/api/forest"));
     assert.strictEqual(api.status, 500);

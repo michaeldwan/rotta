@@ -462,6 +462,44 @@
   color: var(--fg-body);
 }
 
+/* A summary is a collapsed section; its heading is the <summary> toggle, with
+ * a caret before the label. */
+.summary > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.summary > summary::-webkit-details-marker {
+  display: none;
+}
+
+.summary > summary::before {
+  content: "▸";
+  font-size: 10px;
+  color: var(--fg-dim);
+}
+
+.summary[open] > summary::before {
+  content: "▾";
+}
+
+.summary > summary:focus-visible {
+  outline: 1px solid var(--state-working);
+  outline-offset: 2px;
+}
+
+.summary:not([open]) > summary {
+  margin-bottom: 0;
+}
+
+.summaryText {
+  max-width: var(--measure);
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--fg-muted);
+}
+
 /* --- the rail --- */
 
 .rail {

@@ -2,7 +2,8 @@
 // listed by their names.
 import { assert, describe, it } from "@effect/vitest";
 import { Store } from "@things/server";
-import { Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
+import { SqlClient } from "effect/sql/SqlClient";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -92,6 +93,23 @@ describe("layerStoreDirectory", () => {
       assert.isTrue(existsSync(join(dir, "projects", "things.db")));
       assert.notInclude(readdirSync(join(dir, "projects")), "scratch");
       assert.deepStrictEqual(yield* store.projects, ["scratch/demo", "things"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("hands every user of a project the one shared connection, kept between uses", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      yield* Effect.gen(function* () {
+        const store = yield* Store;
+        const client = (project: string) =>
+          Effect.map(store.connection(project), (context) => Context.get(context, SqlClient)).pipe(
+            Effect.scoped,
+          );
+        const first = yield* client("things");
+        assert.strictEqual(yield* client("things"), first);
+        assert.notStrictEqual(yield* client("other"), first);
+        assert.isTrue(existsSync(join(dir, "projects", "things.db")));
+      }).pipe(Effect.provide(layerStoreDirectory(dir)));
     }).pipe(Effect.scoped),
   );
 });

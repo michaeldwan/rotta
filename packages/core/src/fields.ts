@@ -58,31 +58,32 @@ export interface ProjectionSets {
   readonly default: Selector;
 }
 
-/** list: the working view plus who last wrote the thing. */
+/** list: the working view plus the thing's summary and who last wrote it. */
 export const listSets = {
-  names: thingFieldNames,
-  default: named(...baseDefaults, "updated_by"),
+  names: [...thingFieldNames, "summary"] as const,
+  default: named(...baseDefaults, "summary", "updated_by"),
 } satisfies ProjectionSets;
 
-/** tree: the working view on every node. children is structural, not a field. */
+/** tree: the working view and the summary on every node. children is structural, not a field. */
 export const treeSets = {
-  names: thingFieldNames,
-  default: named(...baseDefaults),
+  names: [...thingFieldNames, "summary"] as const,
+  default: named(...baseDefaults, "summary"),
 } satisfies ProjectionSets;
 
 /**
- * show: the full detail by default, with its comments and ancestor_ids. The
- * ancestors ancestor_ids names come once per call, beside the items.
+ * show: the full detail by default, with its comments and ancestor_ids. A
+ * thing's own summary is sent only when named: the thing already arrives in
+ * full. The ancestors ancestor_ids names come once per call, beside the items.
  */
 export const showSets = {
-  names: [...thingFieldNames, "comments", "ancestor_ids"] as const,
-  default: ALL,
+  names: [...thingFieldNames, "comments", "ancestor_ids", "summary"] as const,
+  default: named(...thingFieldNames, "comments", "ancestor_ids"),
 } satisfies ProjectionSets;
 
-/** ready: the working view plus the unblocks count and, for a claimed row, its claim. */
+/** ready: the working view plus the summary, the unblocks count and, for a claimed row, its claim. */
 export const readySets = {
-  names: [...thingFieldNames, "unblocks"] as const,
-  default: named(...baseDefaults, "unblocks", "claim"),
+  names: [...thingFieldNames, "summary", "unblocks"] as const,
+  default: named(...baseDefaults, "summary", "unblocks", "claim"),
 } satisfies ProjectionSets;
 
 /** What create, update and reopen return: the working view. */
@@ -123,6 +124,10 @@ export const resolveSelector = (
   sets: ProjectionSets,
 ): Selector => (fields === undefined ? sets.default : named(...fields));
 
+/** Whether a selector includes the field `name`. */
+export const selects = (selector: Selector, name: string) =>
+  selector.all || selector.names.includes(name);
+
 type Json = Record<string, unknown>;
 
 const isObject = (value: unknown): value is Json =>
@@ -153,6 +158,7 @@ const keyOrder = [
   "subtype",
   "body",
   "goals",
+  "summary",
   "tags",
   "properties",
   "edges",

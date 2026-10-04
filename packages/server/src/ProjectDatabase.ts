@@ -7,6 +7,7 @@ import { Context, Effect, Layer, Semaphore } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { projectNameClash } from "./project.ts";
 import { Store } from "./Store.ts";
+import { notifyingDatabase } from "./summaries.ts";
 
 type Database = SqlClient | IdCounter;
 
@@ -52,7 +53,7 @@ export const layerProjectDatabase = (project: string) =>
       const scope = yield* Effect.scope;
       const opening = yield* Semaphore.make(1);
       const exists = Effect.map(store.projects, (projects) => projects.includes(project));
-      const open = Layer.buildWithScope(store.database(project), scope);
+      const open = Layer.buildWithScope(notifyingDatabase(store, project), scope);
 
       let database: Context.Context<Database> | undefined = (yield* exists)
         ? yield* open

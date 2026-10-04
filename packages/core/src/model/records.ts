@@ -18,6 +18,8 @@ export interface EdgeRef {
   readonly id: ThingId;
   readonly title: string;
   readonly status: Status;
+  /** Its current summary, else null; set only by a read that sends it (attachEdgeSummaries). */
+  summary?: string | null;
   readonly updated_at?: string;
   readonly updated_by?: string;
 }
@@ -78,6 +80,8 @@ export interface ThingRecord {
   goals?: Array<GoalRecord>;
   /** The thing's child_of parents, oldest first. */
   parent_ids?: Array<ThingId>;
+  /** Its current summary, else null; set only by a read that sends it. */
+  summary?: string | null;
   /** Epoch milliseconds of updated_at, for ordering; never output. */
   readonly updatedAtMs: number;
   /** Epoch milliseconds of created_at, for ordering; never output. */

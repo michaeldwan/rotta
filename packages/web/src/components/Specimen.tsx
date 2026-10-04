@@ -37,8 +37,8 @@ function node(t: Thing, children: TreeNode[] = []): TreeNode {
   return { thing: t, children };
 }
 
-// ref is the EdgeRef shape a forest node carries for its neighbours: id, title and
-// status, and nothing else.
+// ref is the EdgeRef shape a forest node carries for its neighbours: id, title,
+// status and when the edge was last written. The dashboard sends no summary.
 function ref(t: Thing) {
   return { id: t.id, title: t.title, status: t.status, updated_at: t.updated_at };
 }

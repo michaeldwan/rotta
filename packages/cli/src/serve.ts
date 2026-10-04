@@ -1,12 +1,13 @@
 import { NodeHttpServer } from "@effect/platform-node";
-import { isLoopbackHost, layerApp } from "@things/server";
+import { isLoopbackHost, layerApp, layerSummaryWorker } from "@things/server";
 import { Data, Duration, Effect, Layer, Schedule } from "effect";
 import { HttpRouter } from "effect/http";
 import { createServer } from "node:http";
 import { layerBuiltDashboard } from "./dashboardAssets.ts";
 import { liveServer, removeLockIfOwned, writeLock } from "./lock.ts";
 import { layerPrimeText } from "./primeText.ts";
-import { isLiveStore, layerStoreDirectory, paths } from "./StoreDirectory.ts";
+import { isLiveStore, layerStoreDirectory, paths, readConfig } from "./StoreDirectory.ts";
+import { layerSummaryCommand } from "./summaryCommand.ts";
 import { failures, makeBackupMonitor } from "./backupStatus.ts";
 
 /** A failure `serve` reports on stderr before exiting non-zero. */
@@ -57,6 +58,10 @@ const backUp = (monitor: ReturnType<typeof makeBackupMonitor>) =>
  * applies retention. A failure at start stops it; a failure while it runs is
  * logged and tried again at the next check, so the server keeps serving, and
  * `/_/status` reports it (backupStatus.ts), where the dashboard shows it.
+ *
+ * With `summaries.command` in `config.json` when it starts, it runs the
+ * summary worker (@things/server's summaries.ts) with that command; without
+ * one, no summaries are generated. A change to the command takes a restart.
  */
 export const serve = (options: { readonly dir: string; readonly version: string }) =>
   Effect.gen(function* () {
@@ -69,6 +74,13 @@ export const serve = (options: { readonly dir: string; readonly version: string 
     }
     const port = resolvePort();
     const monitor = makeBackupMonitor(dir);
+    const command = (yield* readConfig(dir).pipe(
+      Effect.mapError((error) => new ServeFailure({ message: error.message })),
+    )).summaries?.command;
+    const summaries =
+      command === undefined
+        ? Layer.empty
+        : layerSummaryWorker().pipe(Layer.provide(layerSummaryCommand(command)));
     const server = HttpRouter.serve(
       layerApp({
         version: options.version,
@@ -78,6 +90,7 @@ export const serve = (options: { readonly dir: string; readonly version: string 
       { disableLogger: true, disableListenLog: true },
     ).pipe(
       Layer.provide(NodeHttpServer.layer(createServer, { port, host: "127.0.0.1" })),
+      Layer.provideMerge(summaries),
       Layer.provideMerge(
         Layer.mergeAll(
           layerStoreDirectory(dir),
@@ -130,5 +143,6 @@ export const serve = (options: { readonly dir: string; readonly version: string 
     yield* log(`listening on ${url}, serving ${dir}`);
     yield* log(`dashboard at ${url}/`);
     yield* log(`MCP at ${url}/mcp, for the project its X-Things-Project header names`);
+    if (command !== undefined) yield* log(`generating summaries with ${command.join(" ")}`);
     return yield* Effect.never;
   }).pipe(Effect.scoped);

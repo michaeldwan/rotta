@@ -328,7 +328,7 @@ describe("refusalOf", () => {
 
 describe("fields", () => {
   it("resolves the default view when omitted, else the names given", () => {
-    assert.deepStrictEqual(resolveSelector(undefined, showSets), { all: true });
+    assert.deepStrictEqual(resolveSelector(undefined, showSets), showSets.default);
     assert.deepStrictEqual(resolveSelector(undefined, listSets), listSets.default);
     assert.deepStrictEqual(resolveSelector(["id", "title"], showSets), {
       all: false,

@@ -32,7 +32,19 @@ import {
   type Selector,
 } from "../src/fields.ts";
 import { tools, type OperationName } from "../src/operations/index.ts";
-import { close, create, goal, parent, plan, run, stamp, task, test, type Json } from "./helpers.ts";
+import {
+  close,
+  create,
+  goal,
+  parent,
+  plan,
+  run,
+  stamp,
+  summarize,
+  task,
+  test,
+  type Json,
+} from "./helpers.ts";
 
 // The tool output schemas and the refusal schema against what the tools
 // return: every field a result can carry is typed, closed sets are enums, no
@@ -193,8 +205,8 @@ describe("output schemas", () => {
 /**
  * A project whose things carry every field a result can: a stamped, commented
  * plan with an inherited comment, tasks with tags, properties, a subtype,
- * blocks edges and a claim, a closed task with its status-change comment, and,
- * after 15 days, stale work.
+ * blocks edges, summaries and a claim, a closed task with its status-change
+ * comment, and, after 15 days, stale work.
  */
 const fixture = Effect.gen(function* () {
   const root = yield* plan("root", "approved");
@@ -207,6 +219,7 @@ const fixture = Effect.gen(function* () {
   });
   const sibling = yield* task("sibling", root.id);
   yield* run("link", { source: sibling.id, target: step.id, type: "blocks" });
+  yield* summarize(sibling.id);
   const finished = yield* task("finished", root.id);
   yield* close(finished.id);
   const note = yield* create("note", { body: "a body" });
@@ -389,18 +402,17 @@ describe("tool results", () => {
         "title",
         "status",
         "type",
-        "body",
-        "goals",
-        "updated_at",
+        "summary",
         "children",
-        "comments",
       ]);
-      assert.deepStrictEqual(ancestor!.goals, [
-        { id: 1, outcome: shownRoot!.goals[0].outcome, state: "approved" },
-      ]);
-      assert.deepStrictEqual(ancestor!.comments, shownRoot!.comments);
-      assert.deepInclude(ancestor!.comments[0], { title: "context", body: "read this first" });
+      assert.isNull(ancestor!.summary);
       assert.deepInclude(shownFinished!.comments[0], { from_status: "open", to_status: "done" });
+
+      // An ancestor with a current summary carries it.
+      yield* summarize(root.id);
+      const summarized = yield* run("show", { ids: [step.id] });
+      yield* decodes("show", summarized);
+      assert.strictEqual(summarized.ancestors[0].summary, `summary of #${root.id}`);
     }));
 });
 

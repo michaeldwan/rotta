@@ -1,6 +1,6 @@
 import { ConfigFile } from "@things/core";
 import { projectNameError, Store, StoreError } from "@things/server";
-import { Effect, Layer, Schema } from "effect";
+import { Duration, Effect, Layer, RcMap, Schema } from "effect";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
@@ -11,7 +11,7 @@ import { layerEmptyDatabase, layerProjectDatabase } from "./ProjectDatabase.ts";
 /**
  * A store directory:
  *
- *     config.json              owner, models, hooks, harness
+ *     config.json              owner, models, hooks, harness, summaries
  *     projects/<project>.db    one database per project
  *     backups/<project>/       the project's backups
  *     server.lock              the running server's pid and port
@@ -164,12 +164,18 @@ export const layerStoreDirectory = (dir: string) =>
           new StoreError({ message: `create ${paths(dir).projects}: ${String(cause)}`, cause }),
       });
       const owner = resolveOwner(yield* readConfig(dir));
+      const database = (project: string) =>
+        layerProjectDatabase(paths(dir).database(project), paths(dir).backups(project));
+      const connections = yield* RcMap.make({
+        lookup: (project: string) => Layer.build(database(project)),
+        idleTimeToLive: Duration.infinity,
+      });
       return Store.of({
         owner,
         projects: listProjects(dir),
         config: readConfig(dir),
-        database: (project) =>
-          layerProjectDatabase(paths(dir).database(project), paths(dir).backups(project)),
+        connection: (project) => RcMap.get(connections, project),
+        database,
         emptyDatabase: layerEmptyDatabase,
       });
     }),

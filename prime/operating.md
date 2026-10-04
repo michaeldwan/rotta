@@ -4,7 +4,7 @@ OPERATING — keep the local store recoverable
 `~/.config/things`. A `things` run from a source checkout has no default store and refuses
 without `--dir`. Every command below takes `--dir`. The directory holds:
 
-- `config.json`: `owner`, `models`, `hooks`, `harness`.
+- `config.json`: `owner`, `models`, `hooks`, `harness`, `summaries`.
 - `projects/<project>.db`: one SQLite database per project, a `/` in its name written as `+`,
   created by the project's first write over MCP.
 - `backups/<project>/`: the project's backups, named the same way.

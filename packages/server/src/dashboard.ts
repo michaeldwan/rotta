@@ -31,6 +31,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse, Mime } from "effect/
 import { errorResponse } from "./guard.ts";
 import { projectPath, routeProject } from "./project.ts";
 import { Store } from "./Store.ts";
+import { notifyingDatabase } from "./summaries.ts";
 
 /**
  * The SPA's build, which the host provides: the Node host serves `@things/web/assets`.
@@ -170,7 +171,7 @@ export const addDashboard = (options: {
     const connections = yield* RcMap.make({
       lookup: (project: string) =>
         Effect.gen(function* () {
-          const database = yield* Layer.build(store.database(project));
+          const database = yield* Layer.build(notifyingDatabase(store, project));
           const watermark = yield* Layer.build(store.database(project));
           return { database, watermark };
         }).pipe(Effect.orDie),

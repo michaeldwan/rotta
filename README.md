@@ -72,11 +72,12 @@ verification; the server stores the graph and enforces its gates.
 
 ## Context rides the graph
 
-A thing's body and comments inherit down every `child_of` path. Someone picking
-up a task three levels deep reads the relevant decisions in the same `show`
-call that hands them the work. Pin "use a single table for this" to the plan and
-the implementer reads it without anyone re-explaining it. Comments append new
-context without rewriting the goal being worked toward.
+Context on a plan, in its body and comments, applies to everything under it.
+Someone picking up a task three levels deep finds the plans and tasks above it
+in `ancestor_ids`, and reads them by `show`ing those ids. Pin "use a single
+table for this" to the plan and the implementer reads it without anyone
+re-explaining it. Comments append new context without rewriting the goal being
+worked toward.
 
 **Identify the value, define the outcome, diff the world to make it happen.**
 Planning fixes a target and a first path to reach it. From there **the target
@@ -139,7 +140,8 @@ show {"ids":[2]}
 ```
 
 Task 2 is ready; task 3 waits on it. `show` sends the plan above task 2 in
-`ancestors`, once per call however many items share it.
+`ancestors`, once per call however many items share it, as its title, summary
+and children; `show {"ids":[1]}` reads its body.
 `apply`, `tree`, `ready` and `show` return `{items:[...]}`. This is a shape
 example, not a request to file demo work in your real backlog.
 
@@ -362,14 +364,19 @@ so rolling back means restoring the old `~/bin/things` binary.
 
 ## Execution config
 
-Optional store-level `config.json` sets model tiers and prompt hooks:
+Optional store-level `config.json` sets model tiers, prompt hooks and the
+summary command:
 
 ```json
 {
   "owner": "md",
   "models": {"standard": "provider/standard-model"},
   "hooks": {"after_task": "Run the project's per-unit review", "after_run": "Review the combined final diff"},
-  "harness": {"pi": {"models": {"standard": "provider/pi-standard"}}}
+  "harness": {"pi": {"models": {"standard": "provider/pi-standard"}}},
+  "summaries": {"command": ["/usr/bin/env", "MAX_THINKING_TOKENS=0",
+    "/abs/path/claude", "-p", "--model", "sonnet",
+    "--system-prompt", "You write summaries.", "--tools", "",
+    "--strict-mcp-config", "--no-session-persistence"]}
 }
 ```
 
@@ -378,6 +385,19 @@ an empty harness value suppresses its global value. Absent or empty hooks
 render no step, but project checks still run. Supported harness keys are
 `claude-code` and `pi`. Execution-topic rendering refuses unsupported harness
 overrides and multiline model IDs. Missing config means no overrides.
+
+`summaries.command` turns on summaries: `serve` runs it to summarize every
+thing with a body, writing the prompt on stdin and keeping stdout. Reads send
+each summary while it matches the thing's title, body and goal outcomes: on
+`list`, `tree` and `ready` rows, ancestors in `show`, edge entries, and in the
+dashboard's detail pane. Otherwise `summary` is null. Without the command,
+nothing is generated, and only summaries already stored and current are sent.
+`serve` reads it at startup, and launchd's PATH lacks mise installs, so
+give the program as an absolute path. The flags above keep each run to a few
+seconds and out of Claude's session history: without them Claude Code thinks
+first, loads its own prompt and tools, and saves every run as a session.
+Sonnet rather than Haiku: checked against the source text, Haiku's summaries
+got state wrong, such as reporting unmerged work as merged.
 
 ## Going deeper
 

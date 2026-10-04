@@ -160,6 +160,7 @@ export const attachEdges = (things: ReadonlyArray<ThingRecord>) =>
     `;
     for (const row of rows) {
       // Edge references always carry title and status; empty provenance is omitted.
+      // attachEdgeSummaries adds summaries for the reads that send them.
       const stamp = omitEmpty({ updated_at: formatMs(row.updated_at), updated_by: row.updated_by });
       const source = byId.get(row.source_id);
       if (source !== undefined) {

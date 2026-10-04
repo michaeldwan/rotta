@@ -150,14 +150,18 @@ export const forest: Effect.Effect<Forest, never, SqlClient> = orDie(
 );
 
 /**
- * A thing with its edges, goals, comments and ancestor_ids, and the ancestors
- * those name: the same read as show's, with the ancestors on the thing.
+ * A thing with its edges, goals, comments, ancestor_ids and own summary, and
+ * the ancestors those name: the same read as show's, with the ancestors on the
+ * thing.
  */
 export const thingDetail = (ref: string) =>
   orDie(
     Effect.gen(function* () {
       const thing = yield* getThing(yield* resolveThingRef(ref));
-      const { items, ancestors } = yield* composeDetails([thing], { ancestors: true });
+      const { items, ancestors } = yield* composeDetails([thing], {
+        ancestors: true,
+        summaries: true,
+      });
       const detail: Thing = { ...items[0]!, ...(ancestors.length === 0 ? {} : { ancestors }) };
       return detail;
     }),
@@ -291,9 +295,10 @@ export const writeStatus = (
   SqlClient | IdCounter | Caller
 > =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient;
+    // One write transaction holds the check and the write, so its
+    // CommitListener runs after the commit, not inside an enclosing one.
     return yield* orDie(
-      sql.withTransaction(
+      writeTransaction(
         Effect.gen(function* () {
           const id = yield* resolveThingRef(ref);
           const before = yield* loadThingRow(id);
@@ -303,7 +308,7 @@ export const writeStatus = (
               current: before.status,
             });
           }
-          const result = yield* writeTransaction(setStatus(id, request.status, request.message));
+          const result = yield* setStatus(id, request.status, request.message);
           return project(thingResultJson(result), allFields);
         }),
       ),

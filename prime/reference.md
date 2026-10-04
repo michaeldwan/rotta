@@ -18,15 +18,20 @@ thing for later ops in the same transaction:
 ```
 
 `move` replaces a thing's `child_of` parents with one, or with `"parent":null` removes
-them all. A plan's body is inherited by its `child_of` descendants. The other edge types,
-made with `link` and removed with `unlink`, are `blocks`, `supersedes`, `duplicate_of`,
-and `relates_to`.
+them all. A plan's body applies to its `child_of` descendants, which read it by `show`ing
+their ancestors. The other edge types, made with `link` and removed with `unlink`, are
+`blocks`, `supersedes`, `duplicate_of`, and `relates_to`.
 
 ## Reading a thing
 
 `show` returns each thing with its body, goals, comments, edges, `parent_ids`, and
 `ancestor_ids`, its `child_of` ancestors nearest first. The result's `ancestors` holds each
-of those ancestors once per call, with its body, goal outcomes, comments, and children.
+of those ancestors once per call: its `id`, `title`, `type`, `status`, `summary`, and
+`children`, each child's `id`, `title`, and `status`.
+
+`summary` is a short TLDR of a thing's title, body, and goal outcomes, or `null` when it has
+no current summary. Ancestors, edge entries, and `list`, `tree`, and `ready` rows carry it;
+`show` sends a thing's own when `fields` names it.
 
 Things imported from an older store keep their old 16-character id in the `thing_oid`
 property. `list` returns open things unless a `status` filter says otherwise, so find one by
