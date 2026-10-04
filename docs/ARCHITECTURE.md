@@ -585,7 +585,7 @@ handoff, silently succeed, restart another server or bind an ephemeral fallback.
 `mise run compile` builds the SPA and compiles source with bun into one
 executable per platform, with no checkout needed at runtime (`scripts/compile.ts`,
 `scripts/embed.ts`). The version is a release tag's on a clean tree at the
-tag's commit, else a dev build (`src/version.ts`). `src/primeFiles.ts` reads
+tag's commit, else a dev build (`src/buildVersion.ts`). `src/primeFiles.ts` reads
 `prime/` when it loads, so from source a prime edit shows up the next time the
 CLI or a test starts; the compile replaces that module with one holding the
 text. `dashboardAssets.ts` imports `@things/web/assets`, which the compile

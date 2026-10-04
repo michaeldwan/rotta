@@ -33,9 +33,11 @@ jobs:
       version: ${{ steps.check.outputs.version }}
       prerelease: ${{ steps.check.outputs.prerelease }}
     steps:
+      # Every branch, so check-release-tag can find the tag's commit on main.
       - name: Check out repository
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Check the tag against the versions it releases
@@ -69,7 +71,7 @@ jobs:
       MISE_ENV: ${{ matrix.mise_env }}
     steps:
       # A release build needs the tag at HEAD and a clean tree
-      # (packages/cli/src/version.ts); nothing before the compile writes
+      # (packages/cli/src/buildVersion.ts); nothing before the compile writes
       # tracked files.
       - name: Check out repository
         uses: actions/checkout@v7

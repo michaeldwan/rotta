@@ -4,12 +4,14 @@
 #   scripts/check-release-tag <tag>
 #
 # The tag must be vYYYY.M.N or vYYYY.M.N-<suffix>, the form
-# packages/cli/src/version.ts reads a build's version from, and its version
-# must be the one packages/cli/package.json,
+# packages/cli/src/buildVersion.ts reads a build's version from, and its
+# version must be the one packages/cli/package.json,
 # harness/claude-code/.claude-plugin/plugin.json and harness/pi/package.json
-# set at the checked-out commit. Prints `version=<version>` and
-# `prerelease=true` for a suffixed tag or `prerelease=false`, for
-# $GITHUB_OUTPUT.
+# set at the checked-out commit. That commit must be on origin/main, where
+# scripts/release cuts releases, so a tag pushed from another branch publishes
+# nothing; the workflow checks out every branch for this. Prints
+# `version=<version>` and `prerelease=true` for a suffixed tag or
+# `prerelease=false`, for $GITHUB_OUTPUT.
 set -euo pipefail
 
 if [[ $# -ne 1 ]]; then
@@ -27,6 +29,11 @@ version="${tag#v}"
 prerelease=false
 if [[ -n "${BASH_REMATCH[4]}" ]]; then
   prerelease=true
+fi
+
+if ! git -C "$root" merge-base --is-ancestor HEAD origin/main; then
+  echo "check-release-tag: $tag's commit isn't on origin/main; releases are cut from main" >&2
+  exit 1
 fi
 
 for file in packages/cli/package.json harness/claude-code/.claude-plugin/plugin.json harness/pi/package.json; do

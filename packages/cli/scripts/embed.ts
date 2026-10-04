@@ -4,7 +4,7 @@
 import { fileURLToPath } from "node:url";
 import { primeFiles } from "../src/primeFiles.ts";
 import type { Environment } from "../src/environment.ts";
-import { formatVersion, type BuildVersion } from "../src/version.ts";
+import { formatVersion, type BuildVersion } from "../src/buildVersion.ts";
 
 /** The calls to bun's plugin API these plugins make. */
 interface PluginBuild {

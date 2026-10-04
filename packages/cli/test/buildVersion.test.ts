@@ -3,8 +3,9 @@ import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "vitest";
-import { describeBuild, formatVersion } from "../src/version.ts";
+import { describeBuild, formatVersion } from "../src/buildVersion.ts";
 import { tempDir } from "./processes.ts";
+import { notReleaseTags, releaseTags } from "./releaseTags.ts";
 
 const git = (dir: string, ...args: ReadonlyArray<string>) =>
   execFileSync(
@@ -43,10 +44,13 @@ describe("describeBuild", () => {
     assert.strictEqual(formatVersion(build), "2026.10.1");
   });
 
-  it("keeps a release tag's suffix in the version", async () => {
+  it("takes the version of every release tag, suffix included", async () => {
     const { dir } = await checkout();
-    git(dir, "tag", "v2026.10.0-rc.1");
-    assert.strictEqual(describeBuild(dir, { release: true }).release, "2026.10.0-rc.1");
+    for (const { tag, version } of releaseTags) {
+      git(dir, "tag", tag);
+      assert.strictEqual(describeBuild(dir, { release: true }).release, version, tag);
+      git(dir, "tag", "--delete", tag);
+    }
   });
 
   it("is a dev build off a release tag's commit, with changes, or from source", async () => {
@@ -71,14 +75,7 @@ describe("describeBuild", () => {
 
   it("ignores tags that aren't release tags", async () => {
     const { dir } = await checkout();
-    for (const tag of [
-      "v1.2.3",
-      "2026.10.1",
-      "v2026.13.1",
-      "v2026.010.1",
-      "v2026.10.01",
-      "nightly",
-    ]) {
+    for (const tag of notReleaseTags) {
       git(dir, "tag", tag);
     }
     assert.strictEqual(describeBuild(dir, { release: true }).release, undefined);

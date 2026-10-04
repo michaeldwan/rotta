@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { describeBuild } from "../src/version.ts";
+import { describeBuild } from "../src/buildVersion.ts";
 import { embedPlugins } from "./embed.ts";
 
 /** The part of bun's API this script uses. */
