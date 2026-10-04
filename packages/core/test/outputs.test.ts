@@ -427,7 +427,7 @@ const refusals: ReadonlyArray<ThingsError> = [
   new DuplicateEdgeError({ source_id: 1, target_id: 2, edge_type: "relates_to" }),
   new EmptyUpdateError({}),
   new ClaimHeldError({ thing_id: 1 }),
-  new ClaimHeldError({ thing_id: 1, claimed_by: "pi/1" }),
+  new ClaimHeldError({ thing_id: 1, claimed_by: { agent: "pi", session: "1" } }),
   new OpenDescendantsError({ open_descendants: [{ id: 2, title: "child", status: "open" }] }),
   new UnachievedGoalsError({
     thing_id: 1,

@@ -157,9 +157,10 @@
   box-shadow: 0 0 7px color-mix(in srgb, var(--state-working) 90%, transparent);
 }
 
-/* Who holds the claim and for how long, beside the pill it explains. A holder
- * name can be long (a client name and version), so it shrinks and truncates
- * before it pushes the id and the head controls out of the row. */
+/* Who holds the claim and for how long, beside the pill it explains. The
+ * holder's parts can run long (user, host, agent, model and session), so it
+ * shrinks and truncates before it pushes the id and the head controls out of
+ * the row. */
 .claimMeta {
   min-width: 0;
   overflow: hidden;
@@ -391,6 +392,9 @@
 }
 
 .goalStamp {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--fg-dim);
@@ -569,9 +573,10 @@
   min-width: 0;
 }
 
-/* created/updated wrap rather than clip: the value is a timestamp, an agent
- * identity and sometimes a stale flag, which together outrun 280px — and a
- * timestamp cut off mid-word is worse than a second line. */
+/* created/updated wrap rather than clip: the value is a timestamp, sometimes a
+ * stale flag, and who made the write on a line of its own (.propActor), which
+ * can still outrun 280px — and a value cut off mid-word is worse than another
+ * line. */
 .propMono {
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -579,6 +584,11 @@
   text-align: right;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.propActor {
+  display: block;
+  margin-top: 2px;
 }
 
 .staleFlag {
@@ -646,8 +656,8 @@
   min-width: 0;
 }
 
-/* One neutral avatar tint for every author: the payload says who wrote a comment,
- * not whether that author is a person or an agent. */
+/* One neutral avatar tint for every author. Shape, not colour, says whether an
+ * agent wrote the comment (.avatarAgent): colour already means state here. */
 .avatar {
   flex: 0 0 auto;
   width: 18px;
@@ -660,6 +670,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.avatarAgent {
+  border-radius: var(--r-sm);
 }
 
 .commentAuthor {

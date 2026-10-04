@@ -29,6 +29,7 @@ import * as Dashboard from "@things/core/dashboard";
 import { Cause, Context, Duration, Effect, Layer, Option, RcMap, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, Mime } from "effect/http";
 import { errorResponse } from "./guard.ts";
+import { Identity } from "./Identity.ts";
 import { projectPath, routeProject } from "./project.ts";
 import { Store } from "./Store.ts";
 import { notifyingDatabase } from "./summaries.ts";
@@ -162,6 +163,7 @@ export const addDashboard = (options: {
   Effect.gen(function* () {
     const router = yield* HttpRouter.HttpRouter;
     const store = yield* Store;
+    const identity = yield* Identity;
     const assets = yield* Effect.serviceOption(DashboardAssets);
     const storeInfo = options.store ?? { path: "", live: true };
 
@@ -286,9 +288,10 @@ export const addDashboard = (options: {
             project,
             Effect.gen(function* () {
               const body = yield* readStatusBody(request);
-              // A dashboard write is the store owner's.
+              // A dashboard write's actor is its user alone.
+              const user = yield* identity.user(request);
               const result = yield* Dashboard.writeStatus(id, body).pipe(
-                Effect.provideService(Caller, { actor: store.owner }),
+                Effect.provideService(Caller, { actor: user === undefined ? {} : { user } }),
               );
               return yield* json(Dashboard.StatusWriteResponse)(result);
             }),

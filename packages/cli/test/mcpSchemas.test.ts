@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, assert, beforeEach, describe, it } from "vitest";
 import { layerPrimeText } from "../src/primeText.ts";
-import { layerStoreDirectory } from "../src/StoreDirectory.ts";
+import { layerOwnerIdentity, layerStoreDirectory } from "../src/StoreDirectory.ts";
 
 // The schemas the MCP server publishes and encodes with, through the whole app
 // in process: the output schemas in tools/list are closed and typed, results
@@ -25,7 +25,9 @@ beforeEach(async () => {
   await mkdir(join(dir, "projects"));
   await writeFile(join(dir, "config.json"), JSON.stringify({ owner: "md" }));
   const app = layerApp({ version: "test", store: { path: dir, live: false } }).pipe(
-    Layer.provideMerge(Layer.mergeAll(layerStoreDirectory(dir), layerPrimeText)),
+    Layer.provideMerge(
+      Layer.mergeAll(layerStoreDirectory(dir), layerOwnerIdentity(dir), layerPrimeText),
+    ),
   );
   const web = HttpRouter.toWebHandler(app, { disableLogger: true });
   handler = (request) => web.handler(request);

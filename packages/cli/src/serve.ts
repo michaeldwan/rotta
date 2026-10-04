@@ -6,7 +6,13 @@ import { createServer } from "node:http";
 import { layerBuiltDashboard } from "./dashboardAssets.ts";
 import { liveServer, removeLockIfOwned, writeLock } from "./lock.ts";
 import { layerPrimeText } from "./primeText.ts";
-import { isLiveStore, layerStoreDirectory, paths, readConfig } from "./StoreDirectory.ts";
+import {
+  isLiveStore,
+  layerOwnerIdentity,
+  layerStoreDirectory,
+  paths,
+  readConfig,
+} from "./StoreDirectory.ts";
 import { layerSummaryCommand } from "./summaryCommand.ts";
 import { failures, makeBackupMonitor } from "./backupStatus.ts";
 
@@ -94,6 +100,7 @@ export const serve = (options: { readonly dir: string; readonly version: string 
       Layer.provideMerge(
         Layer.mergeAll(
           layerStoreDirectory(dir),
+          layerOwnerIdentity(dir),
           layerPrimeText,
           layerBuiltDashboard,
           monitor.layer,

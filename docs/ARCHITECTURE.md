@@ -21,7 +21,8 @@ the agent.
   and a `CommitListener` (see Summaries).
 - `packages/server` (`@things/server`) owns the HTTP router, MCP registration,
   prime rendering and dashboard routes. `Store` supplies project databases,
-  project names, owner and configuration. Hosts also supply `PrimeText`,
+  project names and configuration, and `Identity` each request's user (see
+  Protocol and identity). Hosts also supply `PrimeText`,
   `DashboardAssets`, optional `Backups` monitoring and an optional summary
   worker (`layerSummaryWorker`).
 - `packages/cli` (`@michaeldwan/things`) is the CLI host, shipped compiled with bun. It opens
@@ -127,13 +128,42 @@ fields. Live views filter `deleted_at IS NULL`; no operation undeletes rows.
 | `goals` | `(thing_id, id)`; outcome, verification, position, digest and provenance |
 | `stamps` | increasing integer `id`; append-only verdict bound to a goal's digest |
 | `claims` | `thing_id`; token, claiming actor, time and expiry, separate from authored work |
+| `actors` | integer `id`; one distinct combination of user, host, agent, model and session |
 | `summaries` | `thing_id`; generated text, the digest it was generated from, its generator, and when |
 | `summary_attempts` | `thing_id`; failures in a row for one digest and generator, the last error, and when to retry |
 
-There are no scope or harness-session columns. Provenance is an actor, not
-MCP-session identity. Properties don't automatically capture a client's cwd or
-git location. The server sets the `agent` property on creation from the client's
-name unless the caller supplied it; other metadata is caller-authored.
+Every column that records who made a write refers to an `actors` row, or is
+NULL when no part is known: `created_by`, `updated_by` and `deleted_by` on
+things, edges, comments and goals, `updated_by` and `deleted_by` on
+properties, a stamp's `created_by` and a claim's `claimed_by`. A row holds `''`
+for an unset part and needs at least one set. `recordActor` finds or adds the
+row for the `Caller`'s actor inside the write that records it.
+Reads turn a reference into an object of the set parts with `actorJson`, so
+tool results and the dashboard API show `created_by`, `updated_by`,
+`claimed_by` and a goal's `stamp_actor` (its latest stamp's `created_by`) as,
+for example, `{"user":"md","host":"laptop","agent":"claude-code"}`.
+`summaries.generated_by` names the summary model, not a writer, and stays text.
+
+Migration 0004 added the table and turned each text writer column into a
+reference, keeping no copy of the text. It maps each old value with rules it
+keeps to itself, so it does the same thing on a store migrated later:
+
+- `''` and `unknown`: no actor.
+- The Go store's `claude-code_2-1-207_agent` form, and an MCP `clientInfo` as
+  `name/version` (`claude-code/2.1.289`): agent `name`, without the version.
+- A bare agent name (`claude-code`, `codex`, `opencode`, `pi`) and the Go
+  store's `migration` or `migration_NNN`: that agent.
+- A 26-character ULID the Go store wrote: session.
+- Anything else, such as the store owner a dashboard write recorded (`md`):
+  user.
+
+The legacy importer maps Go writer values by the same rules, through
+`legacyActor` (`model/actors.ts`).
+
+There are no scope columns. An actor's `session` is the harness's session, sent
+in `X-Things-Session`, never the MCP protocol session. Properties don't
+automatically capture a client's cwd or git location; metadata is
+caller-authored.
 Tags normalize to lowercase with whitespace collapsed to `-`. `subtype` has
 no behavioral meaning. Bodies and comments are Markdown.
 
@@ -356,9 +386,22 @@ and sends `Mcp-Session-Id` thereafter. Both expose the same project tools and
 procedures. `tests/mcp/protocol.test.ts` and `transport.test.ts` exercise the
 transport rather than relying on a harness-specific session convention.
 
-`McpRequestContext` provides each caller's `clientInfo`. `actorOf` records
-`name/version`, just `name` for an empty version, or `unknown` without a name.
-No MCP-session identifier is stored as provenance. Instructions name the
+Each MCP request's writes are recorded as the actor `currentActor` builds, on
+every request rather than once at `initialize`, since a stateless request has
+none:
+
+- user: from `Identity`, the service the host provides. The Node host's
+  (`layerOwnerIdentity`) gives every request the store owner, `config.json`'s
+  `owner` else `$USER`; a host that identifies the person behind a request can
+  read it from the request instead.
+- agent: `clientInfo.name` from `McpRequestContext`, without the version.
+- host, session and model: the `X-Things-Host`, `X-Things-Session` and
+  `X-Things-Model` headers the harnesses send (README, Project selection and
+  integrations).
+
+`actorOf` trims each part and leaves out one that's missing or blank, so a
+request with none of them records no actor. No MCP-session identifier is
+stored as provenance. Instructions name the
 header-selected project and mark it new until its database exists; they don't
 name an owner or a caller. The header fits Claude Code's 2,048-character
 instruction limit, checked with a long project name by the TS tests. Its first
@@ -486,12 +529,15 @@ those overrides, though the MCP renderer reads store config before rendering.
 
 Claude Code's MCP-only plugin under `harness/claude-code` adds the server and
 skills `/things:plan`, `/things:execute`, `/things:triage`. Its `headersHelper`
-prints the project header or `{}`; its URL defaults to loopback 7720, overridable
+prints the project, host and session headers it has values for (README,
+Project selection and integrations); its URL defaults to loopback 7720, overridable
 with `THINGS_MCP_URL`. Installed from GitHub, the plugin is a copy Claude Code
 replaces only when plugin.json's `version` changes, which `mise run release`
 sets; from a checkout's marketplace, Claude Code reads it in place. pi's extension
 under `harness/pi` registers the server, skills and prompt templates only with
-`THINGS_PROJECT` set, and loads in place. A worktree copy claims registration
+`THINGS_PROJECT` set, and loads in place. It registers the server on
+`session_start` and again on a session or model change, since pi sets the
+host, session and model headers when it connects. A worktree copy claims registration
 before another copy. Neither runs CLI agent commands or session-start hooks.
 
 `harness/pi-subagents` is separate worker transport. It runs real pi RPC
@@ -547,7 +593,8 @@ Freshness uses `PRAGMA data_version` on a dedicated connection that never
 writes, so the dashboard's own status mutations move the watermark. Status
 writes compare `from` to the current authored status inside the write
 transaction; a stale value returns HTTP 409. They use the same core mutation
-and close gates as MCP, recording the configured owner as actor.
+and close gates as MCP. Their actor is the user `Identity` gives, with no
+other part.
 
 The CLI host binds loopback and rejects non-loopback Host values to defend
 against DNS rebinding. Global guards refuse cross-origin browser writes and
@@ -677,8 +724,9 @@ get around the snapshot-only boundary.
 `config.json` is optional at store level. Missing means `{}`; it contains
 `owner`, `models`, `hooks`, `harness` and `summaries`. Unknown keys are ignored, including
 legacy `projects`; they neither create nor route projects. Invalid JSON or
-invalid known field types fail decoding. Owner defaults to `$USER` and is only
-the dashboard write actor.
+invalid known field types fail decoding. Owner defaults to `$USER`; the Node
+host's `Identity` gives it as the user part of every write, MCP and dashboard
+alike. It's provenance, not authentication.
 
 Model tiers are `small`, `standard` and `large`; hooks are `after_task` and
 `after_run`. Harness overrides merge per key over global values. An explicit

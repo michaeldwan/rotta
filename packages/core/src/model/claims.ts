@@ -1,8 +1,10 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
+import { type Actor, normalizeActor } from "../Actor.ts";
 import { ClaimHeldError, ValidationError } from "../errors.ts";
 import type { ThingId } from "../ThingId.ts";
 import type { ClaimOutput } from "../tools/outputs.ts";
+import { actorField, actorJson, recordActor } from "./actors.ts";
 import { formatMs } from "./records.ts";
 import { loadThingRow, resolveThingId } from "./things.ts";
 import { isTerminal } from "./validate.ts";
@@ -80,27 +82,29 @@ export const renewClaims = (token: string, at: number) =>
 const checkHolder = (thing: ThingId, token: string, at: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
-    const [held] = yield* sql<{ readonly token: string; readonly claimed_by: string }>`
-      SELECT token, claimed_by FROM claims WHERE thing_id = ${thing} AND expires_at > ${at}
+    const [held] = yield* sql<{ readonly token: string; readonly claimed_by: string | null }>`
+      SELECT token, ${sql.literal(actorJson("claimed_by"))} AS claimed_by
+      FROM claims WHERE thing_id = ${thing} AND expires_at > ${at}
     `;
     if (held !== undefined && held.token !== token) {
       return yield* new ClaimHeldError({
         thing_id: thing,
-        ...(held.claimed_by === "" ? {} : { claimed_by: held.claimed_by }),
+        ...actorField("claimed_by", held.claimed_by),
       });
     }
   });
 
 /**
  * Claims a live, open thing for the holder of token, minting one when none is
- * given, with a lease from at. Re-claiming with the token that holds it
- * succeeds and keeps claimed_at, the time it was first taken; any other token,
+ * given, with a lease from at, recording actor as who claimed it. Re-claiming
+ * with the token that holds it succeeds and keeps claimed_at, the time it was
+ * first taken (and records actor as its claimed_by); any other token,
  * or none, is refused while the claim is live, and replaces it once it has
  * expired. A blocked thing can be claimed; a done or canceled one can't. The
  * caller has checked the token. Run it inside a write transaction so the
  * holder check and the write can't interleave with another caller's.
  */
-export const claimThing = (ref: number, token: string | undefined, claimedBy: string, at: number) =>
+export const claimThing = (ref: number, token: string | undefined, actor: Actor, at: number) =>
   Effect.gen(function* () {
     const id = yield* resolveThingId(ref);
     const row = yield* loadThingRow(id);
@@ -113,6 +117,8 @@ export const claimThing = (ref: number, token: string | undefined, claimedBy: st
     const holder = token ?? mintClaimToken();
     yield* checkHolder(id, holder, at);
     const sql = yield* SqlClient;
+    const claimedBy = yield* recordActor(actor);
+    const parts = normalizeActor(actor);
     const [held] = yield* sql<{ readonly claimed_at: number; readonly expires_at: number }>`
       INSERT INTO claims (thing_id, token, claimed_at, claimed_by, expires_at)
       VALUES (${id}, ${holder}, ${at}, ${claimedBy}, ${at + CLAIM_LEASE_MS})
@@ -126,7 +132,7 @@ export const claimThing = (ref: number, token: string | undefined, claimedBy: st
       token: holder,
       claimed_at: formatMs(held!.claimed_at),
       expires_at: formatMs(held!.expires_at),
-      ...(claimedBy === "" ? {} : { claimed_by: claimedBy }),
+      ...(parts === undefined ? {} : { claimed_by: parts }),
     } satisfies ClaimOutput;
   });
 

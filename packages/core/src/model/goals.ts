@@ -6,6 +6,7 @@ import type { ThingId } from "../ThingId.ts";
 import type { GoalDeclaration, Verdict } from "../tools/inputs.ts";
 import type { GoalState, SkippedGoal } from "../tools/outputs.ts";
 import { registerContentChange, registerGoalTypeCheck } from "./transaction.ts";
+import type { ActorId } from "./actors.ts";
 
 // Goal writes: declaring a new thing's goals, and the goal tools' writes on
 // the live ones (add, edit, reorder, remove, stamp).
@@ -63,7 +64,7 @@ const insertGoal = (
   goal: { readonly outcome: string; readonly verification: string },
   position: number,
   at: number,
-  actor: string,
+  actor: ActorId,
 ) =>
   Effect.gen(function* () {
     yield* registerContentChange(thing);
@@ -109,7 +110,7 @@ export const authorGoals = (
   thing: ThingId,
   goals: ReadonlyArray<GoalDeclaration>,
   at: number,
-  actor: string,
+  actor: ActorId,
 ) =>
   Effect.gen(function* () {
     yield* registerGoalTypeCheck(thing);
@@ -146,7 +147,7 @@ export const addGoal = (
   thing: ThingId,
   goal: { readonly outcome: string; readonly verification: string; readonly position?: number },
   at: number,
-  actor: string,
+  actor: ActorId,
 ) =>
   Effect.gen(function* () {
     yield* registerGoalTypeCheck(thing);
@@ -180,7 +181,7 @@ export const editGoal = (
   id: number,
   edit: { readonly outcome?: string; readonly verification?: string; readonly position?: number },
   at: number,
-  actor: string,
+  actor: ActorId,
 ) =>
   Effect.gen(function* () {
     yield* requireLiveGoal(thing, id, "goal");
@@ -206,7 +207,7 @@ export const editGoal = (
   });
 
 /** Removes a live goal, closing the gap it leaves in the order. */
-export const deleteGoal = (thing: ThingId, id: number, at: number, actor: string) =>
+export const deleteGoal = (thing: ThingId, id: number, at: number, actor: ActorId) =>
   Effect.gen(function* () {
     yield* requireLiveGoal(thing, id, "goal");
     yield* registerGoalTypeCheck(thing);
@@ -220,7 +221,7 @@ export const stampOne = (
   verdict: Verdict,
   description: string,
   at: number,
-  actor: string,
+  actor: ActorId,
 ) =>
   Effect.gen(function* () {
     yield* requireLiveGoal(thing, id, "goal");
@@ -240,7 +241,7 @@ export const approveGoals = (
   ids: ReadonlyArray<number> | undefined,
   description: string,
   at: number,
-  actor: string,
+  actor: ActorId,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
@@ -317,7 +318,7 @@ const editGoalText = (
   id: number,
   edit: { readonly outcome?: string; readonly verification?: string },
   at: number,
-  actor: string,
+  actor: ActorId,
 ) =>
   Effect.gen(function* () {
     yield* registerContentChange(thing);
@@ -336,7 +337,7 @@ const editGoalText = (
   });
 
 /** Removes a goal and closes the gap it leaves in the stored order. */
-const removeGoal = (thing: ThingId, id: number, at: number, actor: string) =>
+const removeGoal = (thing: ThingId, id: number, at: number, actor: ActorId) =>
   Effect.gen(function* () {
     yield* registerContentChange(thing);
     const sql = yield* SqlClient;
@@ -362,7 +363,7 @@ const reorderGoal = (
   position: number,
   field: string,
   at: number,
-  actor: string,
+  actor: ActorId,
 ) =>
   Effect.gen(function* () {
     yield* registerContentChange(thing);
@@ -395,7 +396,7 @@ const stampGoal = (
   verdict: Verdict,
   description: string,
   at: number,
-  actor: string,
+  actor: ActorId,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;

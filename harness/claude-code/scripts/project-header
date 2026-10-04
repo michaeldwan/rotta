@@ -1,9 +1,21 @@
 #!/usr/bin/env bash
 # The headersHelper for the plugin's things MCP server (../.mcp.json). Claude
 # Code runs it on each connection and sends the JSON object it prints as
-# request headers: X-Things-Project names the project when THINGS_PROJECT is
-# set, and with no header the server offers only `prime`, which says how to
-# opt in.
+# request headers:
+#
+# - X-Things-Project: THINGS_PROJECT, when set. With no project header the
+#   server offers only `prime`, which says how to opt in.
+# - X-Things-Host: THINGS_HOST when set; else `claude-code-remote` in a Claude
+#   Code remote session (CLAUDE_CODE_REMOTE or CLAUDE_CODE_REMOTE_SESSION_ID
+#   set), whose container hostname means nothing; else the hostname up to its
+#   first dot, since the domain can change with the network.
+# - X-Things-Session: CLAUDE_CODE_REMOTE_SESSION_ID in a remote session, else
+#   the `sessionId` in the file Claude Code keeps for its process,
+#   `<config dir>/sessions/<pid>.json`, since the helper's environment has no
+#   session id. A connection keeps the id it started with, so after /clear
+#   writes still carry the earlier session's id.
+#
+# The helper can't see the model, so it sends no X-Things-Model.
 set -euo pipefail
 
 # Escapes a string for a JSON string literal: backslash, double quote, and
@@ -22,8 +34,45 @@ json_escape() {
   printf '%s' "$out"
 }
 
-if [ -n "${THINGS_PROJECT:-}" ]; then
-  printf '{"X-Things-Project": "%s"}\n' "$(json_escape "$THINGS_PROJECT")"
+# Prints the value as an HTTP header value: printable ASCII only, trimmed, up
+# to 200 characters.
+header_value() {
+  local LC_ALL=C v
+  v="$(printf '%s' "$1" | tr -cd '\040-\176')"
+  v="${v#"${v%%[! ]*}"}"
+  v="${v%"${v##*[! ]}"}"
+  printf '%s' "${v:0:200}"
+}
+
+remote=false
+case "$(printf '%s' "${CLAUDE_CODE_REMOTE:-}" | tr '[:upper:]' '[:lower:]')" in
+  1 | true | yes | on) remote=true ;;
+esac
+if [ -n "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" ]; then remote=true; fi
+
+if [ -n "${THINGS_HOST:-}" ]; then
+  host="$THINGS_HOST"
+elif [ "$remote" = true ]; then
+  host=claude-code-remote
 else
-  printf '{}\n'
+  host="$(hostname 2>/dev/null || uname -n 2>/dev/null || true)"
+  host="${host%%.*}"
 fi
+
+session="${CLAUDE_CODE_REMOTE_SESSION_ID:-}"
+session_file="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/sessions/$PPID.json"
+if [ -z "$session" ] && [ -r "$session_file" ]; then
+  session="$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$session_file")"
+fi
+
+# The JSON object's members, one per header with a value.
+members=""
+add() {
+  if [ -n "$2" ]; then
+    members+="${members:+, }\"$1\": \"$(json_escape "$2")\""
+  fi
+}
+add X-Things-Project "${THINGS_PROJECT:-}"
+add X-Things-Host "$(header_value "$host")"
+add X-Things-Session "$(header_value "$session")"
+printf '{%s}\n' "$members"

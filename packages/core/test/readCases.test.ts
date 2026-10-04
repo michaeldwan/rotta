@@ -5,6 +5,7 @@ import { assert, describe } from "@effect/vitest";
 import { Effect, Exit } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
+  actorSelect,
   approvedPlan,
   close,
   create,
@@ -13,6 +14,7 @@ import {
   type Json,
   parent,
   parents,
+  parseActors,
   plan,
   readyIds,
   refuse,
@@ -70,22 +72,22 @@ describe("delete", () => {
       assert.notInclude(yield* readyIds(), target.id);
       yield* tick;
 
-      yield* runAs({ actor: "pi/deleter" }, "delete", { id: thing.id });
+      yield* runAs({ actor: { agent: "pi", session: "deleter" } }, "delete", { id: thing.id });
       const at = T0 + 1000;
       for (const id of [thing.id, child.id]) {
         assert.deepStrictEqual(yield* deletedAt("things", "id = ?", id), [at]);
         assert.deepStrictEqual(yield* deletedAt("goals", "thing_id = ?", id), [at]);
       }
-      assert.deepStrictEqual(yield* deletedAt("properties", "thing_id = ?", thing.id), [at, at]);
+      assert.deepStrictEqual(yield* deletedAt("properties", "thing_id = ?", thing.id), [at]);
       assert.deepStrictEqual(yield* deletedAt("comments", "thing_id = ?", thing.id), [at]);
       assert.strictEqual(yield* edgeDeletedAt(blocker.id, thing.id), at);
       assert.strictEqual(yield* edgeDeletedAt(thing.id, target.id), at);
       assert.strictEqual(yield* edgeDeletedAt(child.id, thing.id), at);
       const sql = yield* SqlClient;
-      const [row] = yield* sql<{ readonly deleted_by: string }>`
-        SELECT deleted_by FROM things WHERE id = ${thing.id}
+      const [row] = yield* sql<Json>`
+        SELECT ${sql.literal(actorSelect("deleted_by"))} FROM things WHERE id = ${thing.id}
       `;
-      assert.strictEqual(row!.deleted_by, "pi/deleter");
+      assert.deepStrictEqual(parseActors(row).deleted_by, { agent: "pi", session: "deleter" });
 
       // Linked things stay, and a deleted blocker no longer blocks.
       assert.strictEqual((yield* show(blocker.id)).status, "open");
@@ -102,10 +104,7 @@ describe("delete", () => {
       yield* sql`DROP TABLE comments`;
       assert.isTrue(Exit.isFailure(yield* Effect.exit(run("delete", { id: thing.id }))));
       assert.deepStrictEqual(yield* deletedAt("things", "id = ?", thing.id), [null]);
-      assert.deepStrictEqual(yield* deletedAt("properties", "thing_id = ?", thing.id), [
-        null,
-        null,
-      ]);
+      assert.deepStrictEqual(yield* deletedAt("properties", "thing_id = ?", thing.id), [null]);
     }));
 
   test("cascades through the subtree it owns and stops at a shared child, keeping what is under it", () =>
@@ -186,7 +185,7 @@ describe("reads skip deleted rows", () => {
       assert.deepStrictEqual(yield* listed({ properties: { junk: ["here"] } }), [thing.id]);
       yield* run("update", { id: thing.id, properties: { junk: null } });
       assert.deepStrictEqual(yield* listed({ properties: { junk: ["here"] } }), []);
-      assert.notProperty((yield* show(thing.id)).properties, "junk");
+      assert.notProperty((yield* show(thing.id)).properties ?? {}, "junk");
       yield* run("update", { id: thing.id, properties: { junk: "back" } });
       assert.deepStrictEqual(yield* listed({ properties: { junk: ["back"] } }), [thing.id]);
       assert.strictEqual((yield* show(thing.id)).properties.junk, "back");
@@ -264,19 +263,25 @@ describe("add_comment and delete_comment", () => {
     Effect.gen(function* () {
       const thing = yield* create("thing");
       yield* tick;
-      const comment = yield* runAs({ actor: "pi/commenter" }, "add_comment", {
-        id: thing.id,
-        body: "a finding",
-      });
+      const comment = yield* runAs(
+        { actor: { agent: "pi", session: "commenter" } },
+        "add_comment",
+        {
+          id: thing.id,
+          body: "a finding",
+        },
+      );
       assert.deepInclude(yield* show(thing.id), {
         updated_at: new Date(T0 + 1000).toISOString(),
-        updated_by: "pi/commenter",
+        updated_by: { agent: "pi", session: "commenter" },
       });
       yield* tick;
-      yield* runAs({ actor: "pi/remover" }, "delete_comment", { id: comment.id });
+      yield* runAs({ actor: { agent: "pi", session: "remover" } }, "delete_comment", {
+        id: comment.id,
+      });
       assert.deepInclude(yield* show(thing.id), {
         updated_at: new Date(T0 + 2000).toISOString(),
-        updated_by: "pi/remover",
+        updated_by: { agent: "pi", session: "remover" },
       });
     }));
 
@@ -285,20 +290,21 @@ describe("add_comment and delete_comment", () => {
       const thing = yield* create("thing");
       const comment = yield* run("add_comment", { id: thing.id, body: "stale guidance" });
       yield* tick;
-      yield* runAs({ actor: "pi/remover" }, "delete_comment", { id: comment.id });
+      yield* runAs({ actor: { agent: "pi", session: "remover" } }, "delete_comment", {
+        id: comment.id,
+      });
       const sql = yield* SqlClient;
       const [row] = yield* sql<Json>`
-        SELECT deleted_at, deleted_by, updated_at, updated_by FROM comments WHERE id = ${comment.id}
+        SELECT deleted_at, ${sql.literal(actorSelect("deleted_by"))}, updated_at,
+               ${sql.literal(actorSelect("updated_by"))}
+        FROM comments WHERE id = ${comment.id}
       `;
-      assert.deepStrictEqual(
-        { ...row },
-        {
-          deleted_at: T0 + 1000,
-          deleted_by: "pi/remover",
-          updated_at: T0 + 1000,
-          updated_by: "pi/remover",
-        },
-      );
+      assert.deepStrictEqual(parseActors(row), {
+        deleted_at: T0 + 1000,
+        deleted_by: { agent: "pi", session: "remover" },
+        updated_at: T0 + 1000,
+        updated_by: { agent: "pi", session: "remover" },
+      });
     }));
 });
 

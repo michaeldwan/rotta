@@ -13,10 +13,13 @@
 // rerunning an import only adds what's new. Old ids in prose become `#N`
 // (proseIds.ts).
 import {
+  type ActorId,
   CLAIM_LEASE_MS,
   IdCounter,
+  legacyActor,
   mintClaimToken,
   oldIdProperty,
+  recordActor,
   refreshDigests,
   type ThingId,
 } from "@things/core";
@@ -632,10 +635,24 @@ export const childOfCycles = (snapshot: Snapshot): ReadonlyArray<ReadonlyArray<s
 
 const claimToken = /^claim_[0-9a-hjkmnp-tv-z]{26}$/;
 
-/** Inserts the planned rows. The things' ids are already taken from the counter. */
+/**
+ * Inserts the planned rows. The things' ids are already taken from the
+ * counter. Each Go writer value becomes the actors row legacyActor maps it
+ * to, as the actors migration did for the values already in a project.
+ */
 const insertRows = (rows: ProjectRows) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
+    const actors = new Map<string, ActorId>();
+    const actor = (value: string | null) =>
+      Effect.gen(function* () {
+        if (value === null) return null;
+        const known = actors.get(value);
+        if (known !== undefined) return known;
+        const id = yield* recordActor(legacyActor(value) ?? {});
+        actors.set(value, id);
+        return id;
+      });
     const insert =
       (table: string, columns: ReadonlyArray<string>) => (values: ReadonlyArray<unknown>) =>
         sql.unsafe(
@@ -665,9 +682,9 @@ const insertRows = (rows: ProjectRows) =>
         row.subtype,
         row.tags,
         row.created_at,
-        row.created_by,
+        yield* actor(row.created_by),
         row.updated_at,
-        row.updated_by,
+        yield* actor(row.updated_by),
       ]);
     }
     const property = insert("properties", [
@@ -685,9 +702,9 @@ const insertRows = (rows: ProjectRows) =>
         p.key,
         p.value,
         p.updated_at,
-        p.updated_by,
+        yield* actor(p.updated_by),
         p.deleted_at,
-        p.deleted_by,
+        yield* actor(p.deleted_by),
       ]);
     }
     // Each thing's old id, as a property set when the thing was created.
@@ -697,7 +714,7 @@ const insertRows = (rows: ProjectRows) =>
         oldIdProperty,
         JSON.stringify(row.id),
         row.created_at,
-        row.created_by,
+        yield* actor(row.created_by),
         null,
         null,
       ]);
@@ -719,11 +736,11 @@ const insertRows = (rows: ProjectRows) =>
         e.target,
         e.type,
         e.created_at,
-        e.created_by,
+        yield* actor(e.created_by),
         e.updated_at,
-        e.updated_by,
+        yield* actor(e.updated_by),
         e.deleted_at,
-        e.deleted_by,
+        yield* actor(e.deleted_by),
       ]);
     }
     const comment = insert("comments", [
@@ -746,9 +763,9 @@ const insertRows = (rows: ProjectRows) =>
         c.from_status,
         c.to_status,
         c.created_at,
-        c.created_by,
+        yield* actor(c.created_by),
         c.updated_at,
-        c.updated_by,
+        yield* actor(c.updated_by),
         c.deleted_at,
       ]);
     }
@@ -774,9 +791,9 @@ const insertRows = (rows: ProjectRows) =>
         g.position,
         g.content_digest,
         g.created_at,
-        g.created_by,
+        yield* actor(g.created_by),
         g.updated_at,
-        g.updated_by,
+        yield* actor(g.updated_by),
         g.deleted_at,
       ]);
     }
@@ -798,7 +815,7 @@ const insertRows = (rows: ProjectRows) =>
         s.description,
         s.bound_digest,
         s.created_at,
-        s.actor,
+        yield* actor(s.actor),
         s.deleted_at,
       ]);
     }
@@ -813,7 +830,7 @@ const insertRows = (rows: ProjectRows) =>
         c.thing,
         claimToken.test(c.holder) ? c.holder : mintClaimToken(),
         c.claimed_at,
-        c.claimed_by,
+        yield* actor(c.claimed_by),
         expiresAt,
       ]);
     }

@@ -132,7 +132,7 @@ describe("ready membership", () => {
     const included = await ready(client, [root.id], true);
     expectIDs(included, [claimed.id, unclaimed.id]);
     const claim = {
-      claimed_by: expect.any(String),
+      claimed_by: expect.any(Object),
       claimed_at: expect.stringMatching(/^\d{4}-/),
       expires_at: expect.stringMatching(/^\d{4}-/),
     };

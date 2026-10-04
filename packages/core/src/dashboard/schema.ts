@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { Frontier, Status } from "../tools/inputs.ts";
 import {
+  Actor,
   Ancestor,
   ChildRef,
   Comment,
@@ -20,7 +21,7 @@ import {
 // (a thing's fields, its edges, goals, comments and ancestors) are the tool
 // outputs' (../tools/outputs.ts).
 
-export { Ancestor, ChildRef, Comment, EdgeRef, Edges, EffectEntry, FrontierReason, Goal };
+export { Actor, Ancestor, ChildRef, Comment, EdgeRef, Edges, EffectEntry, FrontierReason, Goal };
 
 /** An ISO 8601 UTC timestamp with milliseconds. */
 const Timestamp = Schema.String;

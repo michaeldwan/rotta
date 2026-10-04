@@ -6,6 +6,9 @@ export interface ClientInfo {
   version: string;
 }
 
+/** Who made a write, as a by-field holds it: the parts that are set. */
+export type Actor = Partial<Record<"user" | "host" | "agent" | "model" | "session", string>>;
+
 // A refusal: one JSON object with its code, message, and the fields that
 // locate and explain it.
 export interface ToolError {
@@ -97,8 +100,13 @@ export const thingFields = [
 // Every field of a row ready returns.
 export const readyFields = [...thingFields, "unblocks"];
 
-// A client of the server at `url` working in `project`, or in none.
-export function createClient(url: string, project: string | undefined) {
+// A client of the server at `url` working in `project`, or in none, sending
+// `headers` too on every request, as a harness sends its X-Things-* headers.
+export function createClient(
+  url: string,
+  project: string | undefined,
+  headers: Record<string, string> = {},
+) {
   let nextID = 0;
 
   async function request<T>(
@@ -122,6 +130,7 @@ export function createClient(url: string, project: string | undefined) {
         },
       },
       {
+        ...headers,
         ...projectHeaders(project),
         "MCP-Protocol-Version": protocolVersion,
         "Mcp-Method": method,

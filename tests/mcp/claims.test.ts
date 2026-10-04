@@ -5,10 +5,11 @@ import {
   createClient,
   readyFields,
   thingFields,
+  type Actor,
   type ClientInfo,
   type MCPClient,
 } from "./client.js";
-import { startServer, type TestServer } from "./launcher.js";
+import { agentActor, startServer, type TestServer } from "./launcher.js";
 
 type ID = string | number;
 interface Thing {
@@ -16,16 +17,16 @@ interface Thing {
   status: string;
   frontier: string;
   claimed?: boolean;
-  claim?: { claimed_by?: string; claimed_at: string; expires_at: string; yours?: boolean };
+  claim?: { claimed_by?: Actor; claimed_at: string; expires_at: string; yours?: boolean };
   updated_at: string;
-  updated_by: string;
+  updated_by: Actor;
   goals: { id: ID }[];
   token?: unknown;
 }
 interface Claim {
   thing_id: ID;
   token: string;
-  claimed_by: string;
+  claimed_by: Actor;
   claimed_at: string;
   expires_at: string;
 }
@@ -65,7 +66,7 @@ async function claim(ids: ID[], token?: string, agent: ClientInfo = agentA): Pro
   for (const item of items) {
     expect(typeof item.token).toBe("string");
     expect(item.token.length).toBeGreaterThan(0);
-    expect(item.claimed_by).toBe(`${agent.name}/${agent.version}`);
+    expect(item.claimed_by).toEqual(agentActor(agent.name));
     expect(item.claimed_at.length).toBeGreaterThan(0);
   }
   return items;
@@ -143,7 +144,7 @@ describe("claims held by server-issued tokens", () => {
     const refused = await refuses("claim", { ids: [plan.id] }, "claim_held");
     expect(refused.refusal).toMatchObject({
       thing_id: plan.id,
-      claimed_by: `${agentA.name}/${agentA.version}`,
+      claimed_by: agentActor(agentA.name),
     });
     // Identity alone doesn't prove ownership, even for the same agent.
     await refuses("claim", { ids: [plan.id] }, "claim_held", agentA);

@@ -4,6 +4,7 @@ import { NotFoundError } from "../errors.ts";
 import { parseThingId, type ThingId } from "../ThingId.ts";
 import type { EdgeType, Frontier, Status, ThingType, Verdict } from "../tools/inputs.ts";
 import { FrontierReasonType, type GoalState } from "../tools/outputs.ts";
+import { actorField, actorJson } from "./actors.ts";
 import type { EdgeRef, FrontierReason, GoalRecord, ThingRecord } from "./records.ts";
 import { formatMs, now, omitEmpty } from "./records.ts";
 
@@ -22,15 +23,16 @@ export interface ThingRow {
   readonly subtype: string | null;
   readonly tags: string;
   readonly created_at: number;
-  readonly created_by: string;
+  /** The actor as actorJson reads it. */
+  readonly created_by: string | null;
   readonly updated_at: number;
-  readonly updated_by: string;
+  readonly updated_by: string | null;
 }
 
 /** The thing columns for a SELECT, qualified by alias when one is given. */
 export const thingColumns = (alias?: string) => {
   const p = alias === undefined ? "" : `${alias}.`;
-  return `${p}id, ${p}title, ${p}body, ${p}type, ${p}status, ${p}subtype, ${p}tags, ${p}created_at, ${p}created_by, ${p}updated_at, ${p}updated_by`;
+  return `${p}id, ${p}title, ${p}body, ${p}type, ${p}status, ${p}subtype, ${p}tags, ${p}created_at, ${actorJson(`${p}created_by`)} AS created_by, ${p}updated_at, ${actorJson(`${p}updated_by`)} AS updated_by`;
 };
 
 export const toRecord = (row: ThingRow): ThingRecord => {
@@ -44,8 +46,8 @@ export const toRecord = (row: ThingRow): ThingRecord => {
     ...(row.subtype === null || row.subtype === "" ? {} : { subtype: row.subtype }),
     created_at: formatMs(row.created_at),
     updated_at: formatMs(row.updated_at),
-    ...(row.created_by === "" ? {} : { created_by: row.created_by }),
-    ...(row.updated_by === "" ? {} : { updated_by: row.updated_by }),
+    ...actorField("created_by", row.created_by),
+    ...actorField("updated_by", row.updated_by),
     ...(tags.length === 0 ? {} : { tags }),
     createdAtMs: row.created_at,
     updatedAtMs: row.updated_at,
@@ -136,7 +138,7 @@ interface EdgeRow {
   readonly target_title: string;
   readonly target_status: Status;
   readonly updated_at: number;
-  readonly updated_by: string;
+  readonly updated_by: string | null;
 }
 
 /** Attaches each thing's live edges, grouped by direction and type, to things that have any. */
@@ -150,7 +152,7 @@ export const attachEdges = (things: ReadonlyArray<ThingRecord>) =>
       SELECT e.type, e.source_id, e.target_id,
              src.title AS source_title, src.status AS source_status,
              tgt.title AS target_title, tgt.status AS target_status,
-             e.updated_at, e.updated_by
+             e.updated_at, ${sql.literal(actorJson("e.updated_by"))} AS updated_by
       FROM edges_live e
       JOIN things_live src ON src.id = e.source_id
       JOIN things_live tgt ON tgt.id = e.target_id
@@ -161,7 +163,10 @@ export const attachEdges = (things: ReadonlyArray<ThingRecord>) =>
     for (const row of rows) {
       // Edge references always carry title and status; empty provenance is omitted.
       // attachEdgeSummaries adds summaries for the reads that send them.
-      const stamp = omitEmpty({ updated_at: formatMs(row.updated_at), updated_by: row.updated_by });
+      const stamp = {
+        ...omitEmpty({ updated_at: formatMs(row.updated_at) }),
+        ...actorField("updated_by", row.updated_by),
+      };
       const source = byId.get(row.source_id);
       if (source !== undefined) {
         source.edges ??= {};
@@ -212,9 +217,9 @@ interface GoalRow {
   readonly verification: string;
   readonly position: number;
   readonly created_at: number;
-  readonly created_by: string;
+  readonly created_by: string | null;
   readonly updated_at: number;
-  readonly updated_by: string;
+  readonly updated_by: string | null;
   readonly verdict: Verdict | null;
   readonly state: GoalState;
   readonly description: string | null;
@@ -234,8 +239,10 @@ export const loadGoals = (ids: ReadonlyArray<ThingId>) =>
     const rows = yield* sql<GoalRow>`
       SELECT thing_id, id, outcome, verification,
              ROW_NUMBER() OVER (PARTITION BY thing_id ORDER BY position, id) AS position,
-             created_at, created_by, updated_at, updated_by,
-             verdict, state, description, stamped_at, stamp_actor
+             created_at, ${sql.literal(actorJson("created_by"))} AS created_by,
+             updated_at, ${sql.literal(actorJson("updated_by"))} AS updated_by,
+             verdict, state, description, stamped_at,
+             ${sql.literal(actorJson("stamp_actor"))} AS stamp_actor
       FROM goals_current
       WHERE thing_id IN (SELECT value FROM json_each(${idSet(ids)}))
       ORDER BY thing_id, position, id
@@ -250,18 +257,16 @@ export const loadGoals = (ids: ReadonlyArray<ThingId>) =>
         verification: row.verification,
         position: row.position,
         created_at: formatMs(row.created_at),
-        ...omitEmpty({
-          created_by: row.created_by,
-          updated_at: formatMs(row.updated_at),
-          updated_by: row.updated_by,
-        }),
+        ...actorField("created_by", row.created_by),
+        ...omitEmpty({ updated_at: formatMs(row.updated_at) }),
+        ...actorField("updated_by", row.updated_by),
         ...(row.verdict === null ? {} : { verdict: row.verdict }),
         state: row.state,
         ...omitEmpty({
           description: row.description ?? "",
           stamped_at: row.stamped_at === null ? "" : formatMs(row.stamped_at),
-          stamp_actor: row.stamp_actor ?? "",
         }),
+        ...actorField("stamp_actor", row.stamp_actor),
       };
       const list = byThing.get(row.thing_id) ?? [];
       list.push(goal);
@@ -304,10 +309,12 @@ export const attachFrontier = (things: ReadonlyArray<ThingRecord>, token?: strin
       readonly thing_id: number;
       readonly token: string;
       readonly claimed_at: number;
-      readonly claimed_by: string;
+      readonly claimed_by: string | null;
       readonly expires_at: number;
     }>`
-      SELECT thing_id, token, claimed_at, claimed_by, expires_at FROM claims
+      SELECT thing_id, token, claimed_at, ${sql.literal(actorJson("claimed_by"))} AS claimed_by,
+             expires_at
+      FROM claims
       WHERE thing_id IN (SELECT value FROM json_each(${ids})) AND expires_at > ${at}
     `;
     for (const row of claims) {
@@ -315,7 +322,7 @@ export const attachFrontier = (things: ReadonlyArray<ThingRecord>, token?: strin
       if (thing === undefined) continue;
       thing.claimed = true;
       thing.claim = {
-        ...(row.claimed_by === "" ? {} : { claimed_by: row.claimed_by }),
+        ...actorField("claimed_by", row.claimed_by),
         claimed_at: formatMs(row.claimed_at),
         expires_at: formatMs(row.expires_at),
         ...(token !== undefined && row.token === token ? { yours: true } : {}),

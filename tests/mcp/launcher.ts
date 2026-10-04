@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { createClient } from "./client.js";
+import { type Actor, createClient } from "./client.js";
 
 /**
  * The compiled things THINGS_TEST_SERVER names, by an absolute path since the
@@ -65,10 +65,21 @@ export interface TestServer {
   stop(): Promise<void>;
 }
 
+/**
+ * The owner of every test store, unless a test's `config` names another: the
+ * user part of every MCP write's actor.
+ */
+export const testOwner = "tester";
+
+/** The actor of an MCP write by `agent` that sends no X-Things-* actor headers. */
+export function agentActor(agent: string): Actor {
+  return { user: testOwner, agent };
+}
+
 export interface ServerOptions {
   project?: string;
   otherProjects?: string[];
-  /** `config.json`, such as models and hooks. */
+  /** `config.json`, such as models and hooks; its `owner` is `testOwner` unless it sets one. */
   config?: Record<string, unknown>;
 }
 
@@ -81,7 +92,10 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
   try {
     // A project exists when its database does: an empty file, which the
     // server migrates when it opens it.
-    await writeFile(join(store, "config.json"), JSON.stringify({ ...options.config }));
+    await writeFile(
+      join(store, "config.json"),
+      JSON.stringify({ owner: testOwner, ...options.config }),
+    );
     await mkdir(join(store, "projects"));
     for (const name of projects)
       await writeFile(join(store, "projects", `${name.replaceAll("/", "+")}.db`), "");

@@ -10,7 +10,7 @@ import {
   edgeGroups,
   goalStateSummary,
   goalStateToken,
-  initials,
+  metaText,
   nameForReasons,
   pillState,
   relatedKind,
@@ -79,7 +79,7 @@ const subject = thing({
       state: "approved",
       position: 1,
       created_at: "2026-07-01T00:00:00.000Z",
-      stamp_actor: "md",
+      stamp_actor: { user: "md" },
       stamped_at: "2026-07-01T00:00:00.000Z",
       verdict: "approved",
     },
@@ -88,7 +88,7 @@ const subject = thing({
     {
       id: tid("c1"),
       body: "The rail lands with the document.",
-      created_by: "md",
+      created_by: { user: "md" },
       created_at: "2026-07-01T00:00:00.000Z",
       from_status: "open",
       to_status: "done",
@@ -594,7 +594,7 @@ describe("Detail", () => {
         {
           id: tid("c1"),
           body: "just filed",
-          created_by: "md",
+          created_by: { user: "md" },
           created_at: new Date().toISOString(),
         },
       ],
@@ -630,17 +630,71 @@ describe("Detail", () => {
       frontier: "ready",
       claimed: true,
       claim: {
-        claimed_by: "claude-code/2.1.287",
+        claimed_by: { agent: "claude-code" },
         claimed_at: "2026-07-01T12:00:00.000Z",
         expires_at: "2026-07-01T12:30:00.000Z",
       },
     });
     const result = renderDetail({ subject: claimed, forest: [{ thing: claimed, children: [] }] });
-    const meta = await result.findByText("claude-code/2.1.287 · 4m");
-    expect(meta.title).toMatch(/^claimed .* · expires /);
+    const meta = (await result.findByText("claude-code")).closest("[title^='claimed ']")!;
+    expect(meta.textContent).toBe("claude-code · 4m");
+    expect(meta.getAttribute("title")).toMatch(/^claimed .* · expires /);
     // The pill and its dot stay as they were.
     expect(result.getByText("claimed")).toBeTruthy();
     expect(result.getByLabelText("an agent holds a claim in here")).toBeTruthy();
+  });
+
+  it("shows each write's actor by part, with every part in full on hover", async () => {
+    const onMaco = {
+      user: "md",
+      host: "maco",
+      agent: "claude-code",
+      session: "6f1c2e8a-41b7-4c3e-9d2a-5e8f0b7c9a2b",
+    };
+    const inPi = {
+      user: "md",
+      agent: "pi",
+      model: "anthropic/claude-opus-4-5",
+      session: "01krqnn2mjq1pnf4g7xyzgxbwh",
+    };
+    const written = thing({
+      ...subject,
+      created_by: onMaco,
+      updated_by: inPi,
+      goals: [{ ...subject.goals![0]!, stamp_actor: inPi }],
+      comments: [
+        { id: tid("c1"), body: "by hand", created_by: { user: "md" }, created_at: "" },
+        { id: tid("c2"), body: "through an agent", created_by: onMaco, created_at: "" },
+        { id: tid("c3"), body: "nobody recorded", created_at: "" },
+      ],
+    });
+    const result = renderDetail({ subject: written });
+    await result.findByText("Land the redesigned dashboard");
+
+    // The rail puts who made the write on its own line under the timestamp.
+    const rail = result.getByLabelText("properties, edges and related");
+    const names = [...rail.querySelectorAll("[title^='user ']")];
+    expect(names.map((n) => n.textContent)).toEqual([
+      "md@maco claude-code …7c9a2b",
+      "md pi claude-opus-4-5 …zgxbwh",
+    ]);
+    expect(names[0]!.getAttribute("title")).toBe(
+      "user md\nhost maco\nagent claude-code\nsession 6f1c2e8a-41b7-4c3e-9d2a-5e8f0b7c9a2b",
+    );
+
+    // The goal stamp names its actor in the same form.
+    expect(result.container.textContent).toContain("md pi claude-opus-4-5 …zgxbwh · ");
+
+    // A comment's avatar is square when an agent wrote it, and says unknown with no author.
+    const heads = [...result.container.querySelectorAll("[class*=commentHead]")];
+    expect(heads.map((h) => h.textContent)).toEqual([
+      "mdmd",
+      "clmd@maco claude-code …7c9a2b",
+      "··unknown",
+    ]);
+    const avatars = heads.map((h) => h.firstElementChild!.className);
+    expect(avatars[0]).not.toContain("avatarAgent");
+    expect(avatars[1]).toContain("avatarAgent");
   });
 
   it("names no holder on a plan whose claim dot comes from a claimed child", async () => {
@@ -651,7 +705,7 @@ describe("Detail", () => {
       frontier: "ready",
       claimed: true,
       claim: {
-        claimed_by: "claude-code/2.1.287",
+        claimed_by: { agent: "claude-code" },
         claimed_at: "2026-07-01T12:00:00.000Z",
         expires_at: "2026-07-01T12:30:00.000Z",
       },
@@ -800,20 +854,28 @@ describe("pillState", () => {
 describe("claimMeta", () => {
   const now = new Date("2026-07-01T12:04:30.000Z");
   const claim = {
-    claimed_by: "claude-code/2.1.287",
+    claimed_by: { agent: "claude-code" },
     claimed_at: "2026-07-01T12:00:00.000Z",
     expires_at: "2026-07-01T12:34:00.000Z",
   };
 
   it("names the holder and how long it has held the claim", () => {
-    expect(claimMeta(0, claim, now)).toBe("claude-code/2.1.287 · 4m");
-    expect(claimMeta(0, claim, new Date("2026-07-01T14:00:00.000Z"))).toBe(
-      "claude-code/2.1.287 · 2h",
+    expect(metaText(claimMeta(0, claim, now))).toBe("claude-code · 4m");
+    expect(metaText(claimMeta(0, claim, new Date("2026-07-01T14:00:00.000Z")))).toBe(
+      "claude-code · 2h",
+    );
+  });
+
+  it("names every part of the holder it has", () => {
+    const holder = { user: "md", host: "maco", agent: "claude-code", session: "6f1c2e8a-9a2b" };
+    expect(metaText(claimMeta(0, { ...claim, claimed_by: holder }, now))).toBe(
+      "md@maco claude-code …a-9a2b · 4m",
     );
   });
 
   it("shows the age alone when the claim records no holder", () => {
-    expect(claimMeta(0, { ...claim, claimed_by: undefined }, now)).toBe("4m");
+    expect(metaText(claimMeta(0, { ...claim, claimed_by: undefined }, now))).toBe("4m");
+    expect(metaText(claimMeta(0, { ...claim, claimed_by: {} }, now))).toBe("4m");
   });
 
   it("says when the claim was taken and when it expires", () => {
@@ -857,34 +919,27 @@ describe("stampMeta", () => {
   const stamped = {
     state: "approved",
     verdict: "approved",
-    stamp_actor: "md",
+    stamp_actor: { user: "md" },
     stamped_at: "2026-07-01T00:00:00.000Z",
   } as NonNullable<Thing["goals"]>[number];
 
   it("names the actor and when, and leaves out a verdict the state already says", () => {
-    expect(stampMeta(0, stamped)).toMatch(/^md · /);
-    expect(stampMeta(0, stamped)).not.toContain("approved");
+    expect(metaText(stampMeta(0, stamped))).toMatch(/^md · /);
+    expect(metaText(stampMeta(0, stamped))).not.toContain("approved");
   });
 
   it("leads with a verdict the derived state hides", () => {
-    expect(stampMeta(0, { ...stamped, verdict: "unmet" })).toMatch(/^unmet · md · /);
+    expect(metaText(stampMeta(0, { ...stamped, verdict: "unmet" }))).toMatch(/^unmet · md · /);
   });
 
   it("carries whichever parts the stamp has", () => {
-    expect(stampMeta(0, { ...stamped, stamp_actor: undefined })).not.toContain("md");
-    expect(stampMeta(0, { ...stamped, verdict: undefined, stamped_at: undefined })).toBe("md");
-  });
-});
-
-describe("initials", () => {
-  it("takes two lowercase characters from the author", () => {
-    expect(initials("md")).toBe("md");
-    expect(initials("claude-code_2-1-220_agent")).toBe("cl");
-  });
-
-  it("falls back to a neutral mark for an absent author", () => {
-    expect(initials(undefined)).toBe("··");
-    expect(initials("  ")).toBe("··");
+    expect(metaText(stampMeta(0, { ...stamped, stamp_actor: undefined }))).not.toContain("md");
+    expect(metaText(stampMeta(0, { ...stamped, verdict: undefined, stamped_at: undefined }))).toBe(
+      "md",
+    );
+    expect(
+      metaText(stampMeta(0, { ...stamped, stamp_actor: { user: "md", agent: "pi" } })),
+    ).toMatch(/^md pi · /);
   });
 });
 

@@ -2,6 +2,7 @@
 // (packages/core/src/dashboard/schema.ts), which the server encodes its
 // responses with. Type-only: nothing of the core or Effect reaches the bundle.
 export type {
+  Actor,
   ApiError,
   BackupStatus,
   Comment,

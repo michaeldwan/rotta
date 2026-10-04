@@ -10,6 +10,13 @@
  * templates). Each tells the model to load its procedure from the server's
  * `prime` tool. Without `THINGS_PROJECT` it registers nothing.
  *
+ * The server records who made each write from `X-Things-Host`, the machine
+ * (`THINGS_HOST`, else the hostname up to its first dot), `X-Things-Session`,
+ * pi's session id, and `X-Things-Model`, the current model as `provider/id`.
+ * pi resolves header values when it connects, so the server is registered on
+ * `session_start`, once the session and model are known, and registered again
+ * whenever either changes, which reconnects it.
+ *
  * Skills and prompts go through `resources_discover` rather than the package
  * manifest's `skills` and `prompts` keys, so they can depend on the opt-in.
  *
@@ -21,9 +28,10 @@
  */
 
 import { readdirSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -46,6 +54,30 @@ function promptPaths(): string[] {
 }
 
 /**
+ * The value as a literal header value, or undefined when nothing is left. A
+ * header value can't hold control characters, and fetch refuses characters
+ * outside Latin-1, so only printable ASCII is kept, up to 200 characters. pi
+ * expands `$NAME` in a header value and runs one starting with `!` as a
+ * command: `$$` and `$!` stand for a literal `$` and `!`.
+ */
+function headerValue(value: string | undefined): string | undefined {
+  const clean = value
+    ?.replace(/[^\x20-\x7e]/g, "")
+    .trim()
+    .slice(0, 200);
+  if (!clean) return undefined;
+  const escaped = clean.replaceAll("$", () => "$$");
+  return escaped.startsWith("!") ? `$${escaped}` : escaped;
+}
+
+/** This machine: `THINGS_HOST`, else the hostname without its domain, which can change with the network. */
+function host(): string | undefined {
+  return headerValue(process.env.THINGS_HOST || hostname().split(".")[0]);
+}
+
+type ModelRef = { provider: string; id: string } | undefined;
+
+/**
  * The path of the copy that claimed this process, shared by every copy pi
  * loads. Holding the path rather than a flag lets the same copy claim it again
  * on `/reload`.
@@ -58,18 +90,34 @@ export default function (pi: ExtensionAPI) {
   shared[owner] ??= here;
   if (shared[owner] !== here) return;
 
-  pi.registerMcpServer("things", {
-    type: "http",
-    url: process.env.THINGS_MCP_URL || DEFAULT_MCP_URL,
-    // pi lists the server in its system prompt with this sentence, and tool
-    // search ranks the server's tools by it.
-    description:
-      "This project's notes, tasks and plans: read, file, close and claim work, and load the procedures for planning, building and review with the prime tool.",
-    // pi resolves header values as templates: `$NAME` and `${NAME}` expand, and
-    // a leading `!` runs a command. Naming the variable passes its value through
-    // as written.
-    headers: { "X-Things-Project": "${THINGS_PROJECT}" },
-  });
+  // Registering again reconnects the server, so only a change registers.
+  let registered: string | undefined;
+  const register = (ctx: ExtensionContext, model: ModelRef) => {
+    const headers: Record<string, string> = {
+      // Naming the variable passes its value through as written.
+      "X-Things-Project": "${THINGS_PROJECT}",
+    };
+    const parts = {
+      "X-Things-Host": host(),
+      "X-Things-Session": headerValue(ctx.sessionManager.getSessionId()),
+      "X-Things-Model": headerValue(model && `${model.provider}/${model.id}`),
+    };
+    for (const [name, value] of Object.entries(parts)) if (value) headers[name] = value;
+    const key = JSON.stringify(headers);
+    if (key === registered) return;
+    registered = key;
+    pi.registerMcpServer("things", {
+      type: "http",
+      url: process.env.THINGS_MCP_URL || DEFAULT_MCP_URL,
+      // pi lists the server in its system prompt with this sentence, and tool
+      // search ranks the server's tools by it.
+      description:
+        "This project's notes, tasks and plans: read, file, close and claim work, and load the procedures for planning, building and review with the prime tool.",
+      headers,
+    });
+  };
 
+  pi.on("session_start", (_event, ctx) => register(ctx, ctx.model));
+  pi.on("model_select", (event, ctx) => register(ctx, event.model));
   pi.on("resources_discover", () => ({ skillPaths: skillPaths(), promptPaths: promptPaths() }));
 }

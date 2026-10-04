@@ -25,7 +25,7 @@ import {
 const iso = (ms: number) => new Date(ms).toISOString();
 
 describe("create", () => {
-  test("defaults to an open note recorded as the caller, with its agent", () =>
+  test("defaults to an open note recorded as the caller", () =>
     Effect.gen(function* () {
       const note = yield* create("a note");
       assert.deepStrictEqual(note, {
@@ -35,7 +35,6 @@ describe("create", () => {
         frontier: "open",
         type: "note",
         body: "",
-        properties: { agent: "claude-code" },
         created_at: iso(T0),
         updated_at: iso(T0),
         created_by: author.actor,
@@ -43,14 +42,16 @@ describe("create", () => {
       });
     }));
 
-  test("keeps caller metadata, including its own agent and filed_from", () =>
+  test("keeps caller metadata, including an agent and filed_from", () =>
     Effect.gen(function* () {
       const properties = { agent: "someone-else", filed_from: { cwd: "/repo" }, scope: ["x"] };
       const thing = yield* create("metadata", { properties });
       assert.deepStrictEqual(thing.properties, properties);
-      const quiet = yield* whole(yield* runAs({ actor: "pi/1" }, "create", { title: "no agent" }));
+      const quiet = yield* whole(
+        yield* runAs({ actor: { user: "someone" } }, "create", { title: "no agent" }),
+      );
       assert.isUndefined(quiet.properties);
-      assert.strictEqual(quiet.created_by, "pi/1");
+      assert.deepStrictEqual(quiet.created_by, { user: "someone" });
     }));
 
   test("round-trips body, subtype, properties of every JSON type and normalized tags", () =>
@@ -69,7 +70,7 @@ describe("create", () => {
         assert.strictEqual(thing.body, payload.body);
         assert.strictEqual(thing.subtype, "milestone");
         assert.deepStrictEqual(thing.tags, ["api", "needs-review"]);
-        assert.deepStrictEqual(thing.properties, { ...payload.properties, agent: "claude-code" });
+        assert.deepStrictEqual(thing.properties, payload.properties);
       }
       // A goalless plan is blocked on itself.
       assert.strictEqual(plan.frontier, "blocked");
@@ -155,7 +156,10 @@ describe("update", () => {
       });
       yield* tick;
       const renamed = yield* whole(
-        yield* runAs({ actor: "pi/editor" }, "update", { id: thing.id, title: "renamed" }),
+        yield* runAs({ actor: { agent: "pi", session: "editor" } }, "update", {
+          id: thing.id,
+          title: "renamed",
+        }),
       );
       assert.deepInclude(renamed, {
         title: "renamed",
@@ -164,7 +168,7 @@ describe("update", () => {
         tags: ["old"],
         created_by: author.actor,
         created_at: thing.created_at,
-        updated_by: "pi/editor",
+        updated_by: { agent: "pi", session: "editor" },
         updated_at: iso(T0 + 1000),
       });
       yield* run("update", { id: thing.id, body: "new body", subtype: "spike", tags: ["New Tag"] });
@@ -172,7 +176,7 @@ describe("update", () => {
         body: "new body",
         subtype: "spike",
         tags: ["new-tag"],
-        properties: { area: "keep", agent: "claude-code" },
+        properties: { area: "keep" },
       });
       yield* run("update", { id: thing.id, body: null, subtype: null, tags: [] });
       const cleared = yield* show(thing.id);
@@ -223,7 +227,6 @@ describe("update", () => {
       });
       const properties = (yield* show(thing.id)).properties;
       assert.deepStrictEqual(properties, {
-        agent: "claude-code",
         keep: "same",
         edit: "new",
         add: ["one", 2],
@@ -297,7 +300,11 @@ describe("comments", () => {
       yield* refuse("delete_comment", { id: 999 }, "not_found");
       assert.deepStrictEqual(yield* show(note.id), before);
       yield* tick;
-      const deleted = yield* runAs({ actor: "pi/remover" }, "delete_comment", { id: first.id });
+      const deleted = yield* runAs(
+        { actor: { agent: "pi", session: "remover" } },
+        "delete_comment",
+        { id: first.id },
+      );
       assert.deepStrictEqual(deleted, {
         id: first.id,
         thing_id: note.id,
@@ -310,7 +317,7 @@ describe("comments", () => {
         after.comments.map((c: { id: number }) => c.id),
         [keep.id],
       );
-      assert.strictEqual(after.updated_by, "pi/remover");
+      assert.deepStrictEqual(after.updated_by, { agent: "pi", session: "remover" });
       assert.strictEqual((yield* show(other.id)).comments[0].id, foreign.id);
       assert.deepStrictEqual(ids(yield* run("list", { filter: { search: "removedtoken" } })), []);
       yield* refuse("delete_comment", { id: first.id }, "not_found");
@@ -420,7 +427,7 @@ describe("move", () => {
       yield* parent(note.id, destination.id);
       const before = (yield* show(note.id)).edges;
       yield* tick;
-      const unchanged = yield* runAs({ actor: "pi/x" }, "move", {
+      const unchanged = yield* runAs({ actor: { agent: "pi", session: "x" } }, "move", {
         id: note.id,
         parent: destination.id,
       });
@@ -487,7 +494,7 @@ describe("add_comment", () => {
   test("homes one comment on a live thing, with a title, a body or both", () =>
     Effect.gen(function* () {
       const note = yield* create("home");
-      const full = yield* runAs({ actor: "pi/commenter" }, "add_comment", {
+      const full = yield* runAs({ actor: { agent: "pi", session: "commenter" } }, "add_comment", {
         id: note.id,
         title: "decision",
         body: "the prose",
@@ -497,7 +504,7 @@ describe("add_comment", () => {
         thing_id: note.id,
         body: "the prose",
         created_at: iso(T0),
-        created_by: "pi/commenter",
+        created_by: { agent: "pi", session: "commenter" },
       });
       assert.deepStrictEqual(yield* run("add_comment", { id: note.id, body: "default view" }), {
         id: 2,

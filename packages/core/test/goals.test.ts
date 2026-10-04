@@ -77,7 +77,7 @@ describe("add_goal, edit_goal and remove_goal", () => {
     Effect.gen(function* () {
       const thing = yield* plan("adding");
       yield* tick;
-      const added = yield* runAs({ actor: "pi/planner" }, "add_goal", {
+      const added = yield* runAs({ actor: { agent: "pi", session: "planner" } }, "add_goal", {
         id: thing.id,
         ...goal("second"),
       });
@@ -85,9 +85,9 @@ describe("add_goal, edit_goal and remove_goal", () => {
         "1@1 adding shipped declared",
         "2@2 second shipped declared",
       ]);
-      assert.deepInclude(added.goals[1], { created_by: "pi/planner" });
+      assert.deepInclude(added.goals[1], { created_by: { agent: "pi", session: "planner" } });
       const shown = yield* show(thing.id);
-      assert.strictEqual(shown.updated_by, "pi/planner");
+      assert.deepStrictEqual(shown.updated_by, { agent: "pi", session: "planner" });
       assert.strictEqual(shown.updated_at, new Date(T0 + 1000).toISOString());
     }));
 
@@ -361,8 +361,13 @@ describe("stamps", () => {
   test("records the stamping caller", () =>
     Effect.gen(function* () {
       const thing = yield* plan("reviewer");
-      yield* runAs({ actor: "pi/reviewer" }, "approve_goals", { id: thing.id });
-      assert.strictEqual((yield* goalsOf(thing.id))[0]!.stamp_actor, "pi/reviewer");
+      yield* runAs({ actor: { agent: "pi", session: "reviewer" } }, "approve_goals", {
+        id: thing.id,
+      });
+      assert.deepStrictEqual((yield* goalsOf(thing.id))[0]!.stamp_actor, {
+        agent: "pi",
+        session: "reviewer",
+      });
     }));
 });
 

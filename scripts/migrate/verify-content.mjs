@@ -5,7 +5,11 @@
 // (key and JSON value), comments, goals, stamps, and the set of edges between
 // selected things (endpoints mapped through thing_oid).
 // Prose (titles, bodies, comments, goal text) may differ only where the import
-// rewrote an old id to #N; any other difference is reported.
+// rewrote an old id to #N; any other difference is reported. A writer (a
+// created_by or updated_by) is an actors row in the new store: it matches when
+// the backup's text is empty or `unknown` and there is no actor, or when every
+// part the actor has set appears in the backup's text (`claude-code_2-1-207_agent`
+// becomes agent `claude-code`).
 // Prints JSON lines (a sample of mismatches per kind); exit 1 on any mismatch.
 import { openRO, projectDbPath, readPlan, select, storeDir } from "./lib.mjs";
 import { existsSync } from "node:fs";
@@ -71,6 +75,13 @@ for (const { project, scopes } of readPlan(planPath)) {
   const nC = group(all(db, "SELECT * FROM comments WHERE deleted_at IS NULL ORDER BY created_at, id"));
   const nG = group(all(db, "SELECT * FROM goals WHERE deleted_at IS NULL ORDER BY position, id"));
   const nS = group(all(db, "SELECT * FROM stamps WHERE deleted_at IS NULL ORDER BY created_at, id"));
+  const actors = new Map(all(db, "SELECT * FROM actors").map((a) => [a.id, a]));
+  const writer = (text, actorId) => {
+    const old = (text ?? "").trim();
+    if (old === "" || old === "unknown") return actorId === null ? old : `${old} (actor ${actorId})`;
+    const parts = ["user", "host", "agent", "model", "session"].map((p) => actors.get(actorId)?.[p] ?? "").filter((v) => v !== "");
+    return parts.length > 0 && parts.every((v) => old.includes(v)) ? old : parts.join(" ") || "<no actor>";
+  };
   const bad = {};
   const flag = (kind, id, detail) => {
     const b = (bad[kind] ??= { n: 0, sample: [] });
@@ -84,7 +95,8 @@ for (const { project, scopes } of readPlan(planPath)) {
     const g = byId.get(id), nid = newOf.get(id);
     const n = tRows.get(nid);
     if (!n) { flag("thing", id, { field: "missing" }); continue; }
-    for (const f of ["type", "status", "created_at", "created_by", "updated_at", "updated_by", "tags"]) eq("thing", id, f, g[f], n[f]);
+    for (const f of ["type", "status", "created_at", "updated_at", "tags"]) eq("thing", id, f, g[f], n[f]);
+    for (const f of ["created_by", "updated_by"]) eq("thing", id, f, g[f], writer(g[f], n[f]));
     eq("thing", id, "subtype", g.subtype ?? "", n.subtype ?? "");
     eq("thing", id, "title", g.title, n.title, true);
     eq("thing", id, "body", g.body, n.body, true);
@@ -97,7 +109,8 @@ for (const { project, scopes } of readPlan(planPath)) {
     gc.forEach((c, i) => {
       const m = nc[i];
       if (!m) return flag("comment", id, { field: "missing", index: i });
-      for (const f of ["from_status", "to_status", "created_at", "created_by"]) eq("comment", id, f, c[f] ?? "", m[f] ?? "");
+      for (const f of ["from_status", "to_status", "created_at"]) eq("comment", id, f, c[f] ?? "", m[f] ?? "");
+      eq("comment", id, "created_by", c.created_by ?? "", writer(c.created_by, m.created_by));
       eq("comment", id, "title", c.title, m.title, true);
       eq("comment", id, "body", c.body, m.body, true);
     });

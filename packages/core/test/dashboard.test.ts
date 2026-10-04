@@ -16,6 +16,7 @@ import {
 import { contentDigest } from "../src/contentDigest.ts";
 import {
   approvedPlan,
+  author,
   create,
   createClosed,
   importedIds,
@@ -155,7 +156,7 @@ describe("thingDetail", () => {
       )) as Json;
       assert.strictEqual(detail.claimed, true);
       assert.deepStrictEqual(detail.claim, {
-        claimed_by: "claude-code/test",
+        claimed_by: author.actor,
         claimed_at: held.claimed_at,
         expires_at: held.expires_at,
       });

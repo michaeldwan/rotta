@@ -2,11 +2,15 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { actorJson } from "@things/core";
 import { assert, describe, it } from "vitest";
 import { runCli as run, tempDir as makeTempDir } from "./processes.ts";
 import { A, B, digest, edge, goId, writeSnapshot, type Row } from "./goSnapshot.ts";
 
 const tempDir = () => makeTempDir("things-import-");
+
+/** The stamps' writer in the fixture, as actorJson reads it. */
+const reviewer = '{"user":"reviewer"}';
 
 const lines = (stdout: string) =>
   stdout
@@ -84,14 +88,15 @@ describe("things import", () => {
     assert.deepStrictEqual(
       all(
         alphaDb,
-        `SELECT thing_id, json_extract(value, '$') AS old_id, updated_at, updated_by FROM properties
-         WHERE key = 'thing_oid' ORDER BY thing_id`,
+        `SELECT thing_id, json_extract(value, '$') AS old_id, updated_at,
+                ${actorJson("updated_by")} AS updated_by
+         FROM properties WHERE key = 'thing_oid' ORDER BY thing_id`,
       ),
       [
-        { thing_id: 1, old_id: plan, updated_at: 1000, updated_by: "go-agent" },
-        { thing_id: 2, old_id: task, updated_at: 2000, updated_by: "go-agent" },
-        { thing_id: 3, old_id: unscoped, updated_at: 3000, updated_by: "go-agent" },
-        { thing_id: 4, old_id: both, updated_at: 4000, updated_by: "go-agent" },
+        { thing_id: 1, old_id: plan, updated_at: 1000, updated_by: '{"user":"go-agent"}' },
+        { thing_id: 2, old_id: task, updated_at: 2000, updated_by: '{"user":"go-agent"}' },
+        { thing_id: 3, old_id: unscoped, updated_at: 3000, updated_by: '{"user":"go-agent"}' },
+        { thing_id: 4, old_id: both, updated_at: 4000, updated_by: '{"user":"go-agent"}' },
       ],
     );
     assert.deepStrictEqual(all(alphaDb, `SELECT value FROM counters WHERE name = 'things'`), [
@@ -221,12 +226,18 @@ describe("things import", () => {
         { id: 3, outcome: "removed", position: 3, gone: 1 },
       ],
     );
-    assert.deepStrictEqual(all(db, `SELECT goal_id, verdict, created_by FROM stamps ORDER BY id`), [
-      { goal_id: 2, verdict: "approved", created_by: "reviewer" },
-      { goal_id: 2, verdict: "rejected", created_by: "reviewer" },
-      { goal_id: 1, verdict: "rejected", created_by: "reviewer" },
-      { goal_id: 1, verdict: "approved", created_by: "reviewer" },
-    ]);
+    assert.deepStrictEqual(
+      all(
+        db,
+        `SELECT goal_id, verdict, ${actorJson("created_by")} AS created_by FROM stamps ORDER BY id`,
+      ),
+      [
+        { goal_id: 2, verdict: "approved", created_by: reviewer },
+        { goal_id: 2, verdict: "rejected", created_by: reviewer },
+        { goal_id: 1, verdict: "rejected", created_by: reviewer },
+        { goal_id: 1, verdict: "approved", created_by: reviewer },
+      ],
+    );
     // The latest stamp is the one Go took as latest.
     assert.deepStrictEqual(all(db, `SELECT id, state FROM goals_current ORDER BY id`), [
       { id: 1, state: "approved" },
@@ -243,7 +254,9 @@ describe("things import", () => {
     assert.deepStrictEqual(
       all(
         db,
-        `SELECT id, thing_id, title, body, from_status, to_status, created_by FROM comments ORDER BY id`,
+        `SELECT id, thing_id, title, body, from_status, to_status,
+                ${actorJson("created_by")} AS created_by
+         FROM comments ORDER BY id`,
       ),
       [
         {
@@ -253,7 +266,7 @@ describe("things import", () => {
           body: "first comment",
           from_status: null,
           to_status: null,
-          created_by: "commenter",
+          created_by: '{"user":"commenter"}',
         },
         {
           id: 2,
@@ -262,7 +275,7 @@ describe("things import", () => {
           body: "second comment",
           from_status: "open",
           to_status: "done",
-          created_by: "commenter",
+          created_by: '{"user":"commenter"}',
         },
       ],
     );
@@ -278,8 +291,15 @@ describe("things import", () => {
       ],
     );
     // An MCP claim keeps its token; a CLI session's claim gets a fresh one.
-    const claims = all(db, `SELECT thing_id, token, claimed_by FROM claims ORDER BY thing_id`);
-    assert.deepStrictEqual(claims[0], { thing_id: 1, token, claimed_by: "claude-code/1" });
+    const claims = all(
+      db,
+      `SELECT thing_id, token, ${actorJson("claimed_by")} AS claimed_by FROM claims ORDER BY thing_id`,
+    );
+    assert.deepStrictEqual(claims[0], {
+      thing_id: 1,
+      token,
+      claimed_by: '{"agent":"claude-code"}',
+    });
     assert.match(claims[1]?.["token"] as string, /^claim_[0-9a-hjkmnp-tv-z]{26}$/);
     assert.notStrictEqual(claims[1]?.["token"], token);
     db.close();

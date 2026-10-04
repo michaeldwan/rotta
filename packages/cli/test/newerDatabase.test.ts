@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, assert, beforeEach, describe, it } from "vitest";
 import { layerPrimeText } from "../src/primeText.ts";
 import { layerProjectDatabase } from "../src/ProjectDatabase.ts";
-import { layerStoreDirectory } from "../src/StoreDirectory.ts";
+import { layerOwnerIdentity, layerStoreDirectory } from "../src/StoreDirectory.ts";
 
 // A project database a newer build migrated, served in process: the server
 // refuses it and says why, and leaves the file as it found it.
@@ -41,14 +41,16 @@ beforeEach(async () => {
   // definition it doesn't know.
   const db = new DatabaseSync(database);
   db.exec(`
-    INSERT INTO effect_sql_migrations (migration_id, name) VALUES (4, 'future');
+    INSERT INTO effect_sql_migrations (migration_id, name) VALUES (5, 'future');
     DROP VIEW frontier_reasons;
     CREATE VIEW frontier_reasons AS SELECT 1 AS thing_id;
   `);
   db.close();
 
   const app = layerApp({ version: "test", store: { path: dir, live: false } }).pipe(
-    Layer.provideMerge(Layer.mergeAll(layerStoreDirectory(dir), layerPrimeText)),
+    Layer.provideMerge(
+      Layer.mergeAll(layerStoreDirectory(dir), layerOwnerIdentity(dir), layerPrimeText),
+    ),
   );
   const web = HttpRouter.toWebHandler(app, { disableLogger: true });
   handler = (request) => web.handler(request);
@@ -79,8 +81,8 @@ describe("a project database a newer build migrated", () => {
     const body = (await response.json()) as Json;
     assert.strictEqual(response.status, 500);
     assert.strictEqual(body.code, "internal");
-    assert.include(body.error, "migration 4");
-    assert.include(body.error, "latest migration 3");
+    assert.include(body.error, "migration 5");
+    assert.include(body.error, "latest migration 4");
 
     const api = await handler(new Request("http://127.0.0.1/things/-/api/forest"));
     assert.strictEqual(api.status, 500);

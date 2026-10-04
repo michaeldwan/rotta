@@ -17,9 +17,9 @@ import {
 import { Effect, Layer, Schema } from "effect";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import type { SqlClient } from "effect/sql/SqlClient";
+import { Identity } from "./Identity.ts";
 import {
-  actorOf,
-  currentClient,
+  currentActor,
   layerMcp,
   makePrimeHandler,
   registerPrompts,
@@ -91,8 +91,8 @@ export const PrimeToolkit = Toolkit.make(toolOf("prime"));
 type Handler = (input: unknown) => Effect.Effect<unknown, ToolRefusal, McpSchema.McpRequestContext>;
 
 /**
- * The handlers: each operation runs on the project's database as the caller
- * the request's `clientInfo` names, a read (or ready, whose only writes renew
+ * The handlers: each operation runs on the project's database as the
+ * request's actor (`currentActor`), a read (or ready, whose only writes renew
  * claims) through `ProjectDatabase.read` and a write through
  * `ProjectDatabase.write`, whose result names the project in `created_project`
  * when the write created it.
@@ -100,19 +100,17 @@ type Handler = (input: unknown) => Effect.Effect<unknown, ToolRefusal, McpSchema
 export const layerHandlers = ThingsToolkit.toLayer(
   Effect.gen(function* () {
     const database = yield* ProjectDatabase;
+    const identity = yield* Identity;
     const handlers: Record<string, Handler> = { prime: (yield* makePrimeHandler) as Handler };
     for (const name of operationNames) {
       const run = operations[name] as (
         input: unknown,
       ) => Effect.Effect<unknown, OperationError, SqlClient | IdCounter | Caller>;
       handlers[name] = (input) =>
-        Effect.flatMap(currentClient, (client) => {
+        Effect.flatMap(currentActor(identity), (actor) => {
           const operation = run(input).pipe(
             Effect.mapError((error: OperationError): ToolRefusal => toRefusal(error)),
-            Effect.provideService(Caller, {
-              actor: actorOf(client),
-              ...(client?.name ? { agent: client.name } : {}),
-            }),
+            Effect.provideService(Caller, { actor }),
           );
           if (!createsProject(tools[name])) return database.read(operation);
           return Effect.map(database.write(operation), ({ result, created }) =>

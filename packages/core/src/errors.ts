@@ -1,4 +1,5 @@
 import { Data, Schema, SchemaAST, SchemaIssue } from "effect";
+import { Actor, describeActor } from "./Actor.ts";
 import { EdgeType, GoalState, Status, ThingType } from "./tools/inputs.ts";
 
 // The refusals an operation can return. Each is a tagged Effect error with the
@@ -37,7 +38,7 @@ const notFoundFields = {
   id: Schema.Union([Schema.Int, Schema.String]),
 };
 const edgeFields = { source_id: Id, target_id: Id, edge_type: EdgeType };
-const claimHeldFields = { thing_id: Id, claimed_by: Schema.optionalKey(Schema.String) };
+const claimHeldFields = { thing_id: Id, claimed_by: Schema.optionalKey(Actor) };
 const openDescendantsFields = {
   open_descendants: Schema.Array(Schema.Struct({ id: Id, title: Schema.String, status: Status })),
 };
@@ -167,7 +168,7 @@ export class ClaimHeldError extends Schema.TaggedError<ClaimHeldError>()(
   override get message() {
     return this.claimed_by === undefined
       ? `#${this.thing_id} is already claimed`
-      : `#${this.thing_id} is already claimed by ${this.claimed_by}`;
+      : `#${this.thing_id} is already claimed by ${describeActor(this.claimed_by)}`;
   }
   get detail(): ClaimHeldDetail {
     return this.claimed_by === undefined

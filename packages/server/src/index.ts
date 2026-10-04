@@ -4,7 +4,9 @@
 export { Backups } from "./Backups.ts";
 export { addDashboard, DashboardAssets, httpStatusFor } from "./dashboard.ts";
 export { errorResponse, isLoopbackHost, refuseHost, refuseWrite } from "./guard.ts";
+export { Identity } from "./Identity.ts";
 export {
+  actorHeaders,
   actorOf,
   layerMcp,
   protocols,

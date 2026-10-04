@@ -279,11 +279,33 @@ and send `THINGS_PROJECT` as `X-Things-Project`:
   MCP config takes precedence; remove stale entries pointing at an old endpoint
   before using the extension's registration.
 
+Each also sends who's writing, as far as it can see it. Values keep printable
+ASCII only, up to 200 characters, and a header without a value isn't sent.
+
+- `X-Things-Host`: `THINGS_HOST` when set, else the hostname up to its first
+  dot, since the domain can change with the network. A Claude Code remote
+  session (`CLAUDE_CODE_REMOTE` or `CLAUDE_CODE_REMOTE_SESSION_ID` set) sends
+  `claude-code-remote` instead of its container's hostname.
+- `X-Things-Session`: pi's session id. Claude Code doesn't pass its session id
+  to the plugin's `headersHelper`, so the helper sends
+  `CLAUDE_CODE_REMOTE_SESSION_ID` in a remote session, else the `sessionId`
+  from the file Claude Code keeps for its process,
+  `~/.claude/sessions/<pid>.json` (under `CLAUDE_CONFIG_DIR` when set). The
+  helper runs once per connection, so after `/clear` writes carry the earlier
+  session's id until Claude Code reconnects.
+- `X-Things-Model`: pi's current model as `provider/id`; the extension
+  reconnects with the new value after `/model`. Claude Code's helper can't see
+  the model, so the plugin doesn't send this header.
+
 Neither integration runs CLI agent commands or session-start hooks. Custom MCP
 clients need the URL and `X-Things-Project` header. The server supports
-2026-07-28 stateless requests and 2025-11-25 sessions. Writes record the
-client's `clientInfo` name/version. Claim ownership uses the opaque token
-returned by `claim`, not protocol-session identity.
+2026-07-28 stateless requests and 2025-11-25 sessions. Each write records who
+made it as separate parts: the store owner as user, the `clientInfo` name
+without its version as agent, and host, session and model from the headers
+above. Reads return `created_by`, `updated_by` and a claim's `claimed_by` as
+objects of the parts that are set, like
+`{"user":"md","host":"laptop","agent":"pi","session":"…"}`. Claim ownership
+uses the opaque token returned by `claim`, not protocol-session identity.
 
 ### Installing main from a checkout
 
@@ -353,8 +375,9 @@ the store, found through `server.lock`. The project defaults to
 `THINGS_PROJECT`; with neither, it opens the project list. `--print` prints the
 URL without opening it.
 
-Dashboard status writes use `config.json`'s `owner`, else `$USER`. That owner
-is provenance, not authentication or project selection. This is a loopback
+Every write's user is the store owner: `config.json`'s `owner`, else `$USER`.
+Dashboard status writes record that user alone. The owner is provenance, not
+authentication or project selection. This is a loopback
 service, not an authenticated remote endpoint.
 
 The supported commands are `serve`, `service install|uninstall`, `dash`,

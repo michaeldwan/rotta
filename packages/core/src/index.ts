@@ -1,7 +1,9 @@
+export { Actor, normalizeActor } from "./Actor.ts";
 export { Caller } from "./Caller.ts";
 export { contentDigest, digestFields } from "./contentDigest.ts";
 export * from "./errors.ts";
 export { IdCounter } from "./IdCounter.ts";
+export { actorJson, legacyActor, recordActor, type ActorId } from "./model/actors.ts";
 export { CLAIM_LEASE_MS, mintClaimToken } from "./model/claims.ts";
 export {
   refreshDigests,

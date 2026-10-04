@@ -1,3 +1,4 @@
+import type { Actor } from "../Actor.ts";
 import { Clock, Effect } from "effect";
 import type { EdgeType, Frontier, Status, ThingType, Verdict } from "../tools/inputs.ts";
 import type { EffectEntry, FrontierReasonType, GoalState } from "../tools/outputs.ts";
@@ -21,7 +22,7 @@ export interface EdgeRef {
   /** Its current summary, else null; set only by a read that sends it (attachEdgeSummaries). */
   summary?: string | null;
   readonly updated_at?: string;
-  readonly updated_by?: string;
+  readonly updated_by?: Actor;
 }
 
 /** A thing's edges by direction, then type. */
@@ -38,19 +39,19 @@ export interface GoalRecord {
   readonly verification: string;
   readonly position: number;
   readonly created_at: string;
-  readonly created_by?: string;
+  readonly created_by?: Actor;
   readonly updated_at?: string;
-  readonly updated_by?: string;
+  readonly updated_by?: Actor;
   readonly verdict?: Verdict;
   readonly state: GoalState;
   readonly description?: string;
   readonly stamped_at?: string;
-  readonly stamp_actor?: string;
+  readonly stamp_actor?: Actor;
 }
 
 /** The live claim on a thing: who took it, when, and when it expires unless renewed. */
 export interface ClaimRecord {
-  readonly claimed_by?: string;
+  readonly claimed_by?: Actor;
   readonly claimed_at: string;
   readonly expires_at: string;
   /** Set when the read was given the token that holds it. */
@@ -72,8 +73,8 @@ export interface ThingRecord {
   readonly subtype?: string;
   readonly created_at: string;
   readonly updated_at: string;
-  readonly created_by?: string;
-  readonly updated_by?: string;
+  readonly created_by?: Actor;
+  readonly updated_by?: Actor;
   readonly tags?: ReadonlyArray<string>;
   properties?: Record<string, unknown>;
   edges?: EdgesByDirection;
@@ -94,9 +95,9 @@ export interface EdgeRecord {
   readonly target_id: ThingId;
   readonly type: EdgeType;
   readonly created_at: string;
-  readonly created_by?: string;
+  readonly created_by?: Actor;
   readonly updated_at?: string;
-  readonly updated_by?: string;
+  readonly updated_by?: Actor;
 }
 
 /** A comment as comment returns it. */
@@ -106,9 +107,9 @@ export interface CommentRecord {
   readonly title?: string;
   readonly body: string;
   readonly created_at: string;
-  readonly created_by?: string;
+  readonly created_by?: Actor;
   readonly updated_at?: string;
-  readonly updated_by?: string;
+  readonly updated_by?: Actor;
   /**
    * The status change the comment narrates. A string, not Status: historical
    * comments can name statuses outside the current set.

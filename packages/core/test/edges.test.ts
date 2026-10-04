@@ -2,6 +2,7 @@ import { assert, describe } from "@effect/vitest";
 import { Clock, Effect } from "effect";
 import {
   approvedPlan,
+  author,
   create,
   parents,
   refuse,
@@ -29,7 +30,7 @@ describe("link and unlink", () => {
           target_id: target.id,
           type,
           updated_at: at,
-          updated_by: "claude-code/test",
+          updated_by: author.actor,
         });
         assert.deepStrictEqual((yield* show(source.id, ["edges"])).edges, {
           outgoing: {
@@ -40,7 +41,7 @@ describe("link and unlink", () => {
                 status: "open",
                 summary: null,
                 updated_at: at,
-                updated_by: "claude-code/test",
+                updated_by: author.actor,
               },
             ],
           },
@@ -59,8 +60,10 @@ describe("link and unlink", () => {
         assert.notProperty(yield* show(target.id), "edges");
         yield* refuse("unlink", args, "not_found");
         yield* tick;
-        const relinked = yield* runAs({ actor: "pi/relinker" }, "link", { ...args });
-        assert.strictEqual(relinked.updated_by, "pi/relinker");
+        const relinked = yield* runAs({ actor: { agent: "pi", session: "relinker" } }, "link", {
+          ...args,
+        });
+        assert.deepStrictEqual(relinked.updated_by, { agent: "pi", session: "relinker" });
         yield* run("unlink", args);
       }
     }));

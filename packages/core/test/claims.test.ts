@@ -21,7 +21,7 @@ import {
   tick,
 } from "./helpers.ts";
 
-const other = { actor: "pi/other", agent: "pi" };
+const other: typeof author = { actor: { agent: "pi", session: "other" } };
 
 const iso = (ms: number) => new Date(ms).toISOString();
 

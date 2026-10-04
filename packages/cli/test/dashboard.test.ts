@@ -8,7 +8,7 @@ import { afterEach, assert, beforeEach, describe, it } from "vitest";
 import { makeBackupMonitor } from "../src/backupStatus.ts";
 import { layerDashboardAssets } from "../src/dashboardAssets.ts";
 import { layerPrimeText } from "../src/primeText.ts";
-import { layerStoreDirectory } from "../src/StoreDirectory.ts";
+import { layerOwnerIdentity, layerStoreDirectory } from "../src/StoreDirectory.ts";
 
 // The dashboard's routes through the whole app, in process: a store directory
 // with one project, a fake SPA build, and MCP for the writes an agent makes.
@@ -30,7 +30,12 @@ beforeEach(async () => {
   ]);
   const app = layerApp({ version: "test", store: { path: dir, live: false } }).pipe(
     Layer.provideMerge(
-      Layer.mergeAll(layerStoreDirectory(dir), layerPrimeText, layerDashboardAssets(dist)),
+      Layer.mergeAll(
+        layerStoreDirectory(dir),
+        layerOwnerIdentity(dir),
+        layerPrimeText,
+        layerDashboardAssets(dist),
+      ),
     ),
   );
   const web = HttpRouter.toWebHandler(app, { disableLogger: true });
@@ -53,10 +58,15 @@ const getJson = async (path: string, status = 200) => {
   return body;
 };
 
-const postStatus = (id: number | string, body: unknown, project = "things") =>
+const postStatus = (
+  id: number | string,
+  body: unknown,
+  project = "things",
+  headers: Record<string, string> = {},
+) =>
   get(`/${project}/-/api/things/${id}/status`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { ...headers, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
 
@@ -101,7 +111,14 @@ describe("/_/status", () => {
   it("reports a failing backup, keeps MCP working, and clears it once a backup succeeds", async () => {
     const monitor = makeBackupMonitor(dir);
     const app = layerApp({ version: "test" }).pipe(
-      Layer.provideMerge(Layer.mergeAll(layerStoreDirectory(dir), layerPrimeText, monitor.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          layerStoreDirectory(dir),
+          layerOwnerIdentity(dir),
+          layerPrimeText,
+          monitor.layer,
+        ),
+      ),
     );
     const web = HttpRouter.toWebHandler(app, { disableLogger: true });
     const previous = handler;
@@ -157,7 +174,7 @@ describe("the dashboard API", () => {
     );
     assert.deepStrictEqual(detail.ancestor_ids, [plan.id]);
     assert.strictEqual(detail.ancestors[0].id, plan.id);
-    assert.strictEqual(detail.created_by, "claude-code/test");
+    assert.deepStrictEqual(detail.created_by, { user: "md", agent: "claude-code" });
 
     const found = await getJson("/things/-/api/search?q=note");
     assert.deepStrictEqual(
@@ -193,17 +210,19 @@ describe("the dashboard API", () => {
     assert.notStrictEqual(await version(), afterMcp);
   });
 
-  it("writes a status with compare-and-swap, as the owner, and MCP reads it back", async () => {
+  it("writes a status with compare-and-swap, as the owner alone, and MCP reads it back", async () => {
     const note = await mcp("create", { title: "note" });
-    const written = await postStatus(note.id, {
-      from: "open",
-      status: "canceled",
-      message: "not needed",
-    });
+    // A dashboard write's actor is its user, whatever X-Things-* headers it carries.
+    const written = await postStatus(
+      note.id,
+      { from: "open", status: "canceled", message: "not needed" },
+      "things",
+      { "x-things-host": "laptop", "x-things-session": "s", "x-things-model": "m" },
+    );
     const body = (await written.json()) as Json;
     assert.strictEqual(written.status, 200, JSON.stringify(body));
     assert.strictEqual(body.status, "canceled");
-    assert.strictEqual(body.updated_by, "md");
+    assert.deepStrictEqual(body.updated_by, { user: "md" });
 
     const shown = await mcp("show", { ids: [note.id], fields: ["status", "comments"] });
     assert.strictEqual(shown.items[0].status, "canceled");
@@ -284,7 +303,7 @@ describe("the dashboard API", () => {
     assert.strictEqual(wrongMethod.status, 404);
   });
 
-  it("serves a project whose name has a slash, and records the owner as a write's actor", async () => {
+  it("serves a project whose name has a slash, and records the owner as a write's user", async () => {
     const note = await mcp("create", { title: "a demo note" }, "scratch/demo");
     const forest = await getJson("/scratch/demo/-/api/forest");
     assert.include(JSON.stringify(forest), "a demo note");
@@ -300,7 +319,7 @@ describe("the dashboard API", () => {
     );
     const body = (await written.json()) as Json;
     assert.strictEqual(written.status, 200, JSON.stringify(body));
-    assert.strictEqual(body.updated_by, "md");
+    assert.deepStrictEqual(body.updated_by, { user: "md" });
     // Its things aren't another project's, and a prefix of its name is no project.
     assert.notInclude(JSON.stringify(await getJson("/things/-/api/forest")), "a demo note");
     assert.strictEqual((await get("/scratch/")).status, 404);

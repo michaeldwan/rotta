@@ -5,6 +5,7 @@ import type { ThingId } from "../ThingId.ts";
 import type { Status } from "../tools/inputs.ts";
 import type { CommentRecord } from "./records.ts";
 import { formatMs } from "./records.ts";
+import { actorField, actorJson, type ActorId } from "./actors.ts";
 
 // Row writes shared by the mutations: properties, comments, claims and
 // tombstones. Each takes the time and actor of the write it belongs to, so one
@@ -16,7 +17,7 @@ export const setProperties = (
   id: ThingId,
   properties: Readonly<Record<string, unknown>>,
   at: number,
-  actor: string,
+  actor: ActorId,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
@@ -46,14 +47,15 @@ interface CommentRow {
   readonly from_status: string | null;
   readonly to_status: string | null;
   readonly created_at: number;
-  readonly created_by: string;
+  /** The actor as actorJson reads it. */
+  readonly created_by: string | null;
   readonly updated_at: number;
-  readonly updated_by: string;
+  readonly updated_by: string | null;
 }
 
 export const commentColumns = (alias?: string) => {
   const p = alias === undefined ? "" : `${alias}.`;
-  return `${p}id, ${p}thing_id, ${p}title, ${p}body, ${p}from_status, ${p}to_status, ${p}created_at, ${p}created_by, ${p}updated_at, ${p}updated_by`;
+  return `${p}id, ${p}thing_id, ${p}title, ${p}body, ${p}from_status, ${p}to_status, ${p}created_at, ${actorJson(`${p}created_by`)} AS created_by, ${p}updated_at, ${actorJson(`${p}updated_by`)} AS updated_by`;
 };
 
 export const toCommentRecord = (row: CommentRow): CommentRecord => ({
@@ -62,9 +64,9 @@ export const toCommentRecord = (row: CommentRow): CommentRecord => ({
   ...(row.title === "" ? {} : { title: row.title }),
   body: row.body,
   created_at: formatMs(row.created_at),
-  ...(row.created_by === "" ? {} : { created_by: row.created_by }),
+  ...actorField("created_by", row.created_by),
   ...(row.updated_at === 0 ? {} : { updated_at: formatMs(row.updated_at) }),
-  ...(row.updated_by === "" ? {} : { updated_by: row.updated_by }),
+  ...actorField("updated_by", row.updated_by),
   ...(row.from_status === null ? {} : { from_status: row.from_status }),
   ...(row.to_status === null ? {} : { to_status: row.to_status }),
 });
@@ -78,7 +80,12 @@ export interface CommentContent {
 }
 
 /** Homes a comment on a live thing. A comment needs a body or a title. */
-export const createComment = (thing: ThingId, content: CommentContent, at: number, actor: string) =>
+export const createComment = (
+  thing: ThingId,
+  content: CommentContent,
+  at: number,
+  actor: ActorId,
+) =>
   Effect.gen(function* () {
     const title = content.title ?? "";
     if (content.body.trim() === "" && title.trim() === "") {
@@ -101,7 +108,7 @@ export const createComment = (thing: ThingId, content: CommentContent, at: numbe
  * Deletes a live comment, returning it as it was, its deletion its latest
  * update. A comment id that names no live comment is not found.
  */
-export const deleteComment = (id: number, at: number, actor: string) =>
+export const deleteComment = (id: number, at: number, actor: ActorId) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     const [row] = yield* sql<CommentRow>`
@@ -117,7 +124,7 @@ export const deleteComment = (id: number, at: number, actor: string) =>
   });
 
 /** Records a write on a thing: its updated_at and updated_by. */
-export const touchThing = (id: ThingId, at: number, actor: string) =>
+export const touchThing = (id: ThingId, at: number, actor: ActorId) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     yield* sql`UPDATE things SET updated_at = ${at}, updated_by = ${actor} WHERE id = ${id}`;
@@ -135,7 +142,7 @@ export const clearClaim = (id: ThingId) =>
  * edge it is an end of) and drops its claim. The thing row itself is the
  * caller's.
  */
-export const tombstoneOwnedRows = (id: ThingId, at: number, actor: string) =>
+export const tombstoneOwnedRows = (id: ThingId, at: number, actor: ActorId) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     yield* sql`
@@ -158,7 +165,7 @@ export const tombstoneOwnedRows = (id: ThingId, at: number, actor: string) =>
   });
 
 /** Tombstones a thing row and everything it owns. */
-export const tombstoneThing = (id: ThingId, at: number, actor: string) =>
+export const tombstoneThing = (id: ThingId, at: number, actor: ActorId) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     yield* sql`

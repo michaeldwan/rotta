@@ -8,7 +8,7 @@ import {
   onCleanup,
   type JSX,
 } from "solid-js";
-import type { EdgeGroups, EdgeType, Forest, Thing } from "../types";
+import type { Actor, EdgeGroups, EdgeType, Forest, Thing } from "../types";
 import type { WorkRow } from "../forest";
 import { fetchThing } from "../api";
 import { buildRow, effective, findNode, relatedByTag } from "../forest";
@@ -18,6 +18,8 @@ import { StatusControl } from "./StatusControl";
 import { Graph } from "./Graph";
 import { Markdown } from "./Markdown";
 import { thingPath, type ProjectRef } from "../route";
+import { actorInitials, trimActor, actorText, byAgent } from "../actor";
+import { ActorName } from "./ActorName";
 import styles from "./Detail.module.css";
 
 interface DetailProps {
@@ -235,18 +237,46 @@ export function pillState(thing: Thing, row: WorkRow | undefined): PillState {
 
 type Claim = NonNullable<Thing["claim"]>;
 
+// MetaPiece is one piece of a meta line: text, or who made a write, which the
+// line renders as an ActorName.
+export type MetaPiece = string | { actor: Actor };
+
+// actorPiece is an actor's piece of a meta line, none when it has no parts set.
+function actorPiece(actor: Actor | undefined): MetaPiece[] {
+  return actor === undefined || trimActor(actor) === undefined ? [] : [{ actor }];
+}
+
+// metaText is a meta line as plain text: its pieces joined by " · ", an actor in
+// its compact form (actorText).
+export function metaText(pieces: readonly MetaPiece[]): string {
+  return pieces.map((p) => (typeof p === "string" ? p : actorText(p.actor))).join(" · ");
+}
+
+// MetaLine renders a meta line's pieces joined by " · ".
+function MetaLine(props: { pieces: readonly MetaPiece[] }) {
+  return (
+    <For each={props.pieces}>
+      {(piece, i) => (
+        <>
+          {i() > 0 ? " · " : ""}
+          {typeof piece === "string" ? piece : <ActorName actor={piece.actor} />}
+        </>
+      )}
+    </For>
+  );
+}
+
 // claimMeta is a live claim on the thing itself in one line: who holds it and how
-// long they have held it, "claude-code/2.1.287 · 4m". The age counts from
+// long they have held it, "md@maco claude-code · 4m". The age counts from
 // claimed_at, when the claim was first taken, in the work list's units
 // (formatAge). A claim with no recorded holder shows its age alone. clock is the
 // redraw tick, read here so the age advances without a reload.
-export function claimMeta(clock: number, claim: Claim, now: Date = new Date()): string {
+export function claimMeta(clock: number, claim: Claim, now: Date = new Date()): MetaPiece[] {
   void clock;
-  const parts: string[] = [];
-  if (claim.claimed_by?.trim()) parts.push(claim.claimed_by);
+  const pieces = actorPiece(claim.claimed_by);
   const ms = Date.parse(claim.claimed_at);
-  if (!Number.isNaN(ms)) parts.push(formatAge(ms, now));
-  return parts.join(" · ");
+  if (!Number.isNaN(ms)) pieces.push(formatAge(ms, now));
+  return pieces;
 }
 
 // claimTitle is claimMeta's tooltip: when the claim was taken and when it expires
@@ -289,7 +319,7 @@ function MetaRow(props: { thing: Thing; row: WorkRow | undefined; clock: number 
       <Show when={props.thing.claim}>
         {(claim) => (
           <span class={styles.claimMeta} title={claimTitle(props.clock, claim())}>
-            {claimMeta(props.clock, claim())}
+            <MetaLine pieces={claimMeta(props.clock, claim())} />
           </span>
         )}
       </Show>
@@ -428,13 +458,13 @@ function Goals(props: { thing: Thing; clock: number }) {
 // where the state alone hides something real: an `unmet` stamp reads approved,
 // and a `rejected` one reads declared. An unstamped goal (never reviewed) has no
 // stamped_at, and the caller says so instead.
-export function stampMeta(clock: number, goal: GoalEntry): string {
+export function stampMeta(clock: number, goal: GoalEntry): MetaPiece[] {
   void clock;
-  const parts: string[] = [];
-  if (goal.verdict?.trim() && goal.verdict !== goal.state) parts.push(goal.verdict);
-  if (goal.stamp_actor?.trim()) parts.push(goal.stamp_actor);
-  if (goal.stamped_at?.trim()) parts.push(formatTime(goal.stamped_at));
-  return parts.join(" · ");
+  const pieces: MetaPiece[] = [];
+  if (goal.verdict?.trim() && goal.verdict !== goal.state) pieces.push(goal.verdict);
+  pieces.push(...actorPiece(goal.stamp_actor));
+  if (goal.stamped_at?.trim()) pieces.push(formatTime(goal.stamped_at));
+  return pieces;
 }
 
 function GoalRow(props: { goal: GoalEntry; clock: number }) {
@@ -445,7 +475,7 @@ function GoalRow(props: { goal: GoalEntry; clock: number }) {
         <span class={styles.goalState}>{g().state}</span>
         <span class={styles.goalStamp}>
           <Show when={g().stamped_at?.trim()} fallback="never reviewed">
-            {stampMeta(props.clock, g())}
+            <MetaLine pieces={stampMeta(props.clock, g())} />
           </Show>
         </span>
         <span class={styles.spacer} />
@@ -563,8 +593,8 @@ function Properties(props: {
   const t = () => props.thing;
   const copier = createCopier();
   // Re-read on the redraw clock so the relative created/updated labels advance.
-  const created = createMemo(() => actorTime(props.clock, t().created_at, t().created_by));
-  const updated = createMemo(() => actorTime(props.clock, t().updated_at, t().updated_by));
+  const created = createMemo(() => relative(props.clock, t().created_at));
+  const updated = createMemo(() => relative(props.clock, t().updated_at));
   return (
     <RailBlock label="properties">
       <PropRow label="id">
@@ -619,10 +649,13 @@ function Properties(props: {
           </span>
         </span>
       </PropRow>
-      <PropRow label="created">
-        <span class={styles.propMono}>{created()}</span>
+      <PropRow label="created" align="start">
+        <span class={styles.propMono}>
+          {created()}
+          <PropActor actor={t().created_by} />
+        </span>
       </PropRow>
-      <PropRow label="updated">
+      <PropRow label="updated" align="start">
         <span class={styles.propMono}>
           {updated()}
           <Show when={t().stale}>
@@ -630,27 +663,24 @@ function Properties(props: {
               {" · stale"}
             </span>
           </Show>
+          <PropActor actor={t().updated_by} />
         </span>
       </PropRow>
     </RailBlock>
   );
 }
 
-// actorTime is a created/updated value: the timestamp, then who did it. clock is
-// the redraw tick, read at the call site so the relative label advances.
-function actorTime(clock: number, iso: string, actor: string | undefined): string {
-  void clock;
-  const when = formatTime(iso);
-  return actor?.trim() ? `${when} · ${actor}` : when;
-}
-
-// initials are the two-character avatar label for a comment's author. Every
-// avatar is the same neutral tint: the payload carries an author string, not
-// whether that author is a person or an agent, and tinting on a guess about the
-// name would be inventing a distinction the data doesn't make.
-export function initials(author: string | undefined): string {
-  const trimmed = author?.trim() ?? "";
-  return trimmed ? trimmed.slice(0, 2).toLowerCase() : "··";
+// PropActor is who made a created/updated write, on its own line under the
+// timestamp: the rail is too narrow for both on one line, and wrapping them
+// together split the actor wherever the line ran out.
+function PropActor(props: { actor: Actor | undefined }) {
+  return (
+    <Show when={trimActor(props.actor)}>
+      <span class={styles.propActor}>
+        <ActorName actor={props.actor} />
+      </span>
+    </Show>
+  );
 }
 
 // transitionOrnament is the "{from} → {to}" status-change badge on a lifecycle
@@ -669,7 +699,9 @@ export function transitionColor(to: string): string {
 }
 
 // Thread is the rail's comment stream, oldest to newest as the server returns it:
-// an avatar, the author, the relative time, and the body. A lifecycle comment adds
+// an avatar, the author, the relative time, and the body. The avatar is round for
+// a comment a person wrote directly and square for one an agent wrote, with the
+// agent's initials, since the author's agent part says which. A lifecycle comment adds
 // the transition badge, coloured by the status it moved to. The composer has no
 // write path yet, so it renders hatched with the key that would open it.
 function Thread(props: { thing: Thing; clock: number }) {
@@ -683,10 +715,20 @@ function Thread(props: { thing: Thing; clock: number }) {
             {(c) => (
               <div class={styles.comment}>
                 <div class={styles.commentHead}>
-                  <span class={styles.avatar} aria-hidden="true">
-                    {initials(c.created_by)}
+                  <span
+                    classList={{
+                      [styles.avatar]: true,
+                      [styles.avatarAgent]: byAgent(c.created_by),
+                    }}
+                    aria-hidden="true"
+                  >
+                    {actorInitials(c.created_by)}
                   </span>
-                  <span class={styles.commentAuthor}>{c.created_by?.trim() || "unknown"}</span>
+                  <span class={styles.commentAuthor}>
+                    <Show when={trimActor(c.created_by)} fallback="unknown">
+                      <ActorName actor={c.created_by} />
+                    </Show>
+                  </span>
                   <span class={styles.commentTime}>{relative(props.clock, c.created_at)}</span>
                 </div>
                 <Show when={c.to_status?.trim()}>

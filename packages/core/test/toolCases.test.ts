@@ -127,7 +127,7 @@ describe("update values", () => {
       const cleared = yield* show(thing.id);
       assert.strictEqual(cleared.body, "");
       assert.notProperty(cleared, "subtype");
-      assert.notProperty(cleared.properties, "area");
+      assert.notProperty(cleared.properties ?? {}, "area");
 
       const before = yield* show(thing.id);
       for (const patch of [

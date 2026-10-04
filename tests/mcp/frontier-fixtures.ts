@@ -1,5 +1,5 @@
 import { expect } from "vitest";
-import { readyFields, type MCPClient } from "./client.js";
+import { readyFields, type Actor, type MCPClient } from "./client.js";
 import { closeThing, stampGoal } from "./lifecycle-fixtures.js";
 
 export type ID = string | number;
@@ -24,7 +24,7 @@ export interface Thing {
   goals?: Goal[];
   claimed?: boolean;
   session?: string;
-  claim?: { claimed_by?: string; claimed_at: string; expires_at: string; yours?: boolean };
+  claim?: { claimed_by?: Actor; claimed_at: string; expires_at: string; yours?: boolean };
   unblocks?: number;
   children?: Thing[];
   edges?: {
@@ -35,7 +35,7 @@ export interface Thing {
   };
   parent_ids?: ID[];
   ancestor_ids?: ID[];
-  comments?: { id: ID; title?: string; body: string; created_at?: string; created_by?: string }[];
+  comments?: { id: ID; title?: string; body: string; created_at?: string; created_by?: Actor }[];
   summary?: string | null;
   effects?: { relation: string; record: { id: ID; linked_to?: ID; removed_parents?: ID[] } }[];
   skipped?: { id: ID; reason: string }[];

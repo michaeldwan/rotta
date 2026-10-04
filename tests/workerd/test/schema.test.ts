@@ -17,6 +17,9 @@ import {
 import {
   expectedFrontier,
   expectedReasons,
+  legacyActorCount,
+  legacyWriters,
+  migrateLegacyWriters,
   readFrontier,
   seedFrontierFixture,
 } from "@things/core/testing";
@@ -36,7 +39,7 @@ const inProject = <A, E>(
         Effect.provide(
           Layer.mergeAll(
             IdCounter.layer,
-            Layer.succeed(Caller, { actor: "workerd/test", agent: "workerd" }),
+            Layer.succeed(Caller, { actor: { agent: "workerd", session: "test" } }),
           ).pipe(Layer.provideMerge(SqliteClient.layer({ storage: state.storage }))),
         ),
       ),
@@ -60,6 +63,7 @@ it("runs the migrations once and creates the views", async () => {
       [1, "init"],
       [2, "claim_expiry"],
       [3, "summaries"],
+      [4, "actors"],
     ],
     viewsRecreated: true,
   });
@@ -138,4 +142,22 @@ it("keeps content digests through writes and queues the summaries they make stal
   expect(result.requeued).toEqual([1]);
   expect(result.calls).toBe(1);
   expect(result.attempts).toEqual([{ thing_id: 1, failures: 1, error: "it failed" }]);
+});
+
+it("turns every text writer column into a reference to the actor it maps to", async () => {
+  const result = await inProject(
+    "actors",
+    Effect.gen(function* () {
+      const migrated = yield* migrateLegacyWriters;
+      const created = yield* runTool("create", { title: "after" }) as Effect.Effect<
+        { readonly id: ThingId },
+        unknown
+      >;
+      const shown = yield* runTool("show", { ids: [created.id], fields: ["created_by"] });
+      return { ...migrated, createdBy: shown.items[0]?.created_by };
+    }),
+  );
+  expect(result.actors).toEqual(legacyWriters.map(([column, , actor]) => [column, actor]));
+  expect(result.count).toBe(legacyActorCount);
+  expect(result.createdBy).toEqual({ agent: "workerd", session: "test" });
 });

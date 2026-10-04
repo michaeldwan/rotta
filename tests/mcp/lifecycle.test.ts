@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createClient, type MCPClient } from "./client.js";
-import { startServer, type TestServer } from "./launcher.js";
+import { agentActor, startServer, type TestServer } from "./launcher.js";
 import {
   createThing,
   goal,
@@ -374,7 +374,7 @@ describe("thing lifecycle over MCP", () => {
     expect(deleted).not.toHaveProperty("edges");
   });
 
-  test("provenance records each calling clientInfo, preserving the creator on another agent update", async () => {
+  test("provenance records each calling client as its agent, preserving the creator on another agent's update", async () => {
     const a = { name: "claude-code", version: "lifecycle-author" };
     const b = { name: "pi", version: "lifecycle-editor" };
     const created = await client.write<Thing>(
@@ -387,15 +387,15 @@ describe("thing lifecycle over MCP", () => {
       a,
     );
     expect(created).toMatchObject({
-      created_by: `${a.name}/${a.version}`,
-      updated_by: `${a.name}/${a.version}`,
+      created_by: agentActor(a.name),
+      updated_by: agentActor(a.name),
       properties: { filed_from: { cwd: "/caller-supplied" } },
     });
     const updated = await client.write<Thing>("update", { id: created.id, body: "edited" }, b);
     expect(updated).toMatchObject({
       created_by: created.created_by,
       created_at: created.created_at,
-      updated_by: `${b.name}/${b.version}`,
+      updated_by: agentActor(b.name),
       body: "edited",
     });
     expect(await showThing(client, created.id)).toMatchObject({
@@ -407,7 +407,7 @@ describe("thing lifecycle over MCP", () => {
       { id: created.id, body: "MCP lifecycle second agent context" },
       b,
     );
-    expect(comment.created_by).toBe(`${b.name}/${b.version}`);
+    expect(comment.created_by).toEqual(agentActor(b.name));
     await refuse(client, "create", { title: "MCP lifecycle spoofed author", created_by: "forged" });
     await refuse(client, "update", { id: created.id, updated_by: "forged" });
   });

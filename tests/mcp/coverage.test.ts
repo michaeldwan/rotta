@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createClient, readyFields, thingFields, type MCPClient } from "./client.js";
-import { startServer, type TestServer } from "./launcher.js";
+import { agentActor, startServer, type TestServer } from "./launcher.js";
 import {
   createThing,
   goal,
@@ -60,7 +60,7 @@ describe("read and reference contracts over MCP", () => {
       target_id: p.id,
       type: "child_of",
       updated_at: expect.any(String),
-      updated_by: expect.any(String),
+      updated_by: expect.any(Object),
     });
     expect(edge).not.toHaveProperty("created_at");
     await refuse(client, "apply", {
@@ -100,7 +100,7 @@ describe("read and reference contracts over MCP", () => {
       source_id: a.id,
       target_id: b.id,
       type: "relates_to",
-      updated_by: `${actor.name}/${actor.version}`,
+      updated_by: agentActor(actor.name),
       updated_at: expect.any(String),
     });
     expect(edge).not.toHaveProperty("created_at");
@@ -124,7 +124,7 @@ describe("read and reference contracts over MCP", () => {
     expect(comment).toMatchObject({
       thing_id: a.id,
       body: "MCP coverage default comment",
-      created_by: `${actor.name}/${actor.version}`,
+      created_by: agentActor(actor.name),
       created_at: expect.any(String),
     });
   });
@@ -194,7 +194,7 @@ describe("read and reference contracts over MCP", () => {
       expect.objectContaining({
         id: comment.id,
         body: comment.body,
-        created_by: `${actor.name}/${actor.version}`,
+        created_by: agentActor(actor.name),
         created_at: comment.created_at,
       }),
     ]);
@@ -504,8 +504,8 @@ describe("read and reference contracts over MCP", () => {
     );
     const thing = await showThing(client, created.items[0].id);
     expect(thing).toMatchObject({
-      created_by: `${author.name}/${author.version}`,
-      updated_by: `${author.name}/${author.version}`,
+      created_by: agentActor(author.name),
+      updated_by: agentActor(author.name),
       properties,
     });
     const updated = await client.tool<Items<Thing>>(
@@ -516,7 +516,7 @@ describe("read and reference contracts over MCP", () => {
     expect(updated.items[0]).toMatchObject({ id: thing.id });
     expect(await showThing(client, thing.id)).toMatchObject({
       created_by: thing.created_by,
-      updated_by: `${editor.name}/${editor.version}`,
+      updated_by: agentActor(editor.name),
       properties,
     });
   });

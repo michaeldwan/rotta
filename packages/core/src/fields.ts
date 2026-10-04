@@ -182,6 +182,12 @@ const keyOrder = [
   "to_status",
   "kind",
   "reason",
+  // An actor's parts.
+  "user",
+  "host",
+  "agent",
+  "model",
+  "session",
 ];
 const rank = new Map(keyOrder.map((key, index) => [key, index]));
 

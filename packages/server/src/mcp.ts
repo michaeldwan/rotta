@@ -3,13 +3,17 @@ import { Cause, Context, Effect, Layer, Option, Result, Schema, Stream } from "e
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import type * as JsonSchema from "effect/JsonSchema";
 import {
+  type Actor,
   decodeToolInput,
+  normalizeActor,
   Refusal,
   refusalOf,
   toRefusal,
   ValidationError,
   type ToolName,
 } from "@things/core";
+import { type Headers, HttpServerRequest } from "effect/http";
+import type { Identity } from "./Identity.ts";
 import { harnessFor, PrimeText, renderTopic } from "./prime.ts";
 import { Store } from "./Store.ts";
 
@@ -38,18 +42,58 @@ export const TextResult = Context.Reference<boolean>("@things/server/TextResult"
   defaultValue: () => false,
 });
 
-/** Who a request's writes are recorded as: its `clientInfo` as `name/version`. */
-export const actorOf = (clientInfo: McpSchema.Implementation | undefined): string => {
-  if (clientInfo === undefined || clientInfo.name === "") return "unknown";
-  if (clientInfo.version === "") return clientInfo.name;
-  return `${clientInfo.name}/${clientInfo.version}`;
-};
+/** The request headers a harness sends an MCP write's host, session and model in. */
+export const actorHeaders = {
+  host: "x-things-host",
+  session: "x-things-session",
+  model: "x-things-model",
+} as const;
+
+/**
+ * Who an MCP request's writes are recorded as: the user its `Identity` gives,
+ * the agent its `clientInfo` names, without the version, and the host,
+ * session and model its `X-Things-Host`, `X-Things-Session` and
+ * `X-Things-Model` headers carry. Each part is trimmed, and one that is
+ * missing or blank is left out.
+ */
+export const actorOf = (from: {
+  readonly user: string | undefined;
+  readonly clientInfo: McpSchema.Implementation | undefined;
+  readonly headers: Headers.Headers;
+}): Actor =>
+  normalizeActor({
+    user: from.user,
+    host: from.headers[actorHeaders.host],
+    agent: from.clientInfo?.name,
+    model: from.headers[actorHeaders.model],
+    session: from.headers[actorHeaders.session],
+  }) ?? {};
 
 /** The client making the current request, from `McpRequestContext`. */
 export const currentClient = Effect.map(
   McpSchema.McpRequestContext,
   (context) => context.clientInfo,
 );
+
+/**
+ * The actor of the MCP request being handled, from the HTTP request it came
+ * in and the client its `McpRequestContext` names. Headers are read on every
+ * request rather than kept from `initialize`: a harness sends the same ones
+ * on each request of a connection, and a request of the stateless protocol
+ * has no `initialize` to keep them from.
+ */
+export const currentActor = (
+  identity: Identity["Service"],
+): Effect.Effect<Actor, never, McpSchema.McpRequestContext> =>
+  Effect.gen(function* () {
+    const clientInfo = yield* currentClient;
+    const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
+    if (Option.isNone(request)) {
+      return yield* Effect.die(new Error("an MCP request was handled outside an HTTP request"));
+    }
+    const user = yield* identity.user(request.value);
+    return actorOf({ user, clientInfo, headers: request.value.headers });
+  });
 
 // ---------------------------------------------------------------------------
 // prime

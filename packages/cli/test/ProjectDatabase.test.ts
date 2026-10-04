@@ -18,10 +18,10 @@ const tempDir = Effect.acquireRelease(
   (dir) => Effect.sync(() => rmSync(dir, { recursive: true })),
 );
 
-/** The build's migrations plus a 4 that adds a table. */
+/** The build's migrations plus a 5 that adds a table. */
 const withExtra = {
   ...migrations,
-  "0004_extra": Effect.gen(function* () {
+  "0005_extra": Effect.gen(function* () {
     const sql = yield* SqlClient;
     yield* sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`;
   }),
@@ -202,12 +202,12 @@ describe("layerProjectDatabase", () => {
       assert.strictEqual(files[0]?.reason, "premigrate");
       // The backup is the database as it was before the migration.
       assert.deepStrictEqual(inspect(files[0]!.path), {
-        recorded: [1, 2, 3],
+        recorded: [1, 2, 3, 4],
         extra: false,
         titles: ["kept"],
       });
       assert.deepStrictEqual(inspect(filename), {
-        recorded: [1, 2, 3, 4],
+        recorded: [1, 2, 3, 4, 5],
         extra: true,
         titles: ["kept"],
       });
@@ -227,7 +227,7 @@ describe("layerProjectDatabase", () => {
       yield* open(filename, backups, { migrations: withExtra });
 
       assert.deepStrictEqual(inspect(filename), {
-        recorded: [1, 2, 3, 4],
+        recorded: [1, 2, 3, 4, 5],
         extra: true,
         titles: [],
       });
@@ -241,18 +241,18 @@ describe("layerProjectDatabase", () => {
       const filename = join(dir, "things.db");
       const backups = join(dir, "backups", "things");
       yield* open(filename, backups);
-      // Another build's migration 4; this build's 4 is a different one.
+      // Another build's migration 5; this build's 5 is a different one.
       const db = new DatabaseSync(filename);
-      db.exec("INSERT INTO effect_sql_migrations (migration_id, name) VALUES (4, 'elsewhere')");
+      db.exec("INSERT INTO effect_sql_migrations (migration_id, name) VALUES (5, 'elsewhere')");
       db.close();
 
       const error = yield* Effect.flip(open(filename, backups, { migrations: withExtra }));
 
       assert.instanceOf(error, UnknownMigrationError);
-      assert.deepStrictEqual((error as UnknownMigrationError).unknown, [[4, "elsewhere"]]);
+      assert.deepStrictEqual((error as UnknownMigrationError).unknown, [[5, "elsewhere"]]);
       assert.isFalse(existsSync(backups));
       assert.deepStrictEqual(inspect(filename), {
-        recorded: [1, 2, 3, 4],
+        recorded: [1, 2, 3, 4, 5],
         extra: false,
         titles: [],
       });

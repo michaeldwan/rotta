@@ -1,5 +1,5 @@
 import { ConfigFile } from "@things/core";
-import { projectNameError, Store, StoreError } from "@things/server";
+import { Identity, projectNameError, Store, StoreError } from "@things/server";
 import { Duration, Effect, Layer, RcMap, Schema } from "effect";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
@@ -117,7 +117,7 @@ export const readConfig = (dir: string): Effect.Effect<ConfigFile, StoreError> =
   );
 
 /**
- * The store's owner, the actor the dashboard's writes are recorded as:
+ * The store's owner, the user every write to it is recorded as:
  * `config.json`'s `owner`, or else `$USER`.
  */
 export const resolveOwner = (config: ConfigFile): string =>
@@ -156,7 +156,6 @@ export const layerStoreDirectory = (dir: string) =>
         catch: (cause) =>
           new StoreError({ message: `create ${paths(dir).projects}: ${String(cause)}`, cause }),
       });
-      const owner = resolveOwner(yield* readConfig(dir));
       const database = (project: string) =>
         layerProjectDatabase(paths(dir).database(project), paths(dir).backups(project));
       const connections = yield* RcMap.make({
@@ -164,12 +163,24 @@ export const layerStoreDirectory = (dir: string) =>
         idleTimeToLive: Duration.infinity,
       });
       return Store.of({
-        owner,
         projects: listProjects(dir),
         config: readConfig(dir),
         connection: (project) => RcMap.get(connections, project),
         database,
         emptyDatabase: layerEmptyDatabase,
       });
+    }),
+  );
+
+/**
+ * `Identity` for a store directory: every request is its owner's, read from
+ * `config.json` when the layer is built.
+ */
+export const layerOwnerIdentity = (dir: string) =>
+  Layer.effect(
+    Identity,
+    Effect.map(readConfig(dir), (config) => {
+      const owner = Effect.succeed(resolveOwner(config));
+      return Identity.of({ user: () => owner });
     }),
   );

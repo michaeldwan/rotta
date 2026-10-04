@@ -6,6 +6,9 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { contentDigest } from "./contentDigest.ts";
 import { IdCounter } from "./IdCounter.ts";
+import { actorJson } from "./model/actors.ts";
+import { makeMigrate, migrate } from "./schema/migrate.ts";
+import { migrations } from "./schema/migrations/index.ts";
 import type { ThingId } from "./ThingId.ts";
 
 type Type = "note" | "task" | "plan";
@@ -129,7 +132,8 @@ export const seedFrontierFixture = Effect.gen(function* () {
   const sql = yield* SqlClient;
   const counter = yield* IdCounter;
   const ids = new Map<string, ThingId>();
-  const actor = "fixture";
+  // The fixture records no actor: the frontier reads none.
+  const actor = null;
 
   for (const thing of things) {
     const id = yield* counter.nextThingId;
@@ -216,3 +220,105 @@ export const readFrontier = (ids: ReadonlyMap<string, ThingId>) =>
 
     return { frontier, reasons };
   });
+
+// ---------------------------------------------------------------------------
+// Writer values from before the actors table, and what the actors migration
+// makes of them: one value in every writer column, of every form a store
+// recorded. Shared with the workerd test, so the migration's column swap is
+// checked on Durable Object SQLite too.
+
+/**
+ * Each writer column's value in the legacy fixture, keyed `table.column`, and
+ * the actor (its set parts, or null for none) the migration maps it to.
+ */
+export const legacyWriters: ReadonlyArray<
+  readonly [column: string, value: string | null, actor: Record<string, string> | null]
+> = [
+  ["things.created_by", "claude-code_2-1-207_agent", { agent: "claude-code" }],
+  ["things.updated_by", "md", { user: "md" }],
+  ["things.deleted_by", "pi", { agent: "pi" }],
+  [
+    "properties.updated_by",
+    "01krqnn2mjq1pnf4g7xyzgxbwh",
+    { session: "01krqnn2mjq1pnf4g7xyzgxbwh" },
+  ],
+  ["properties.deleted_by", "migration_013", { agent: "migration_013" }],
+  ["edges.created_by", "claude-code/2.1.289", { agent: "claude-code" }],
+  ["edges.updated_by", "codex", { agent: "codex" }],
+  ["edges.deleted_by", "", null],
+  ["comments.created_by", "unknown", null],
+  ["comments.updated_by", "mdwan", { user: "mdwan" }],
+  ["comments.deleted_by", null, null],
+  ["goals.created_by", "pi/1.0.0", { agent: "pi" }],
+  ["goals.updated_by", "curl/0", { agent: "curl" }],
+  ["goals.deleted_by", "md", { user: "md" }],
+  ["stamps.created_by", "claude-code/2.1.285", { agent: "claude-code" }],
+  ["claims.claimed_by", "claude-code_2-1-283_agent", { agent: "claude-code" }],
+];
+
+/** The distinct actors the fixture's values map to: how many actors rows the migration adds. */
+export const legacyActorCount = 8;
+
+/**
+ * On a fresh database, runs the migrations before the actors table, writes one
+ * row to each writer table with the fixture's text values, then runs every
+ * migration. Returns each column's actor as read back, in the shape of
+ * `legacyWriters`, and how many actors rows there are.
+ */
+export const migrateLegacyWriters = Effect.gen(function* () {
+  const sql = yield* SqlClient;
+  const before = Object.fromEntries(
+    Object.entries(migrations).filter(([key]) => key < "0004_actors"),
+  );
+  yield* makeMigrate(before);
+  const value = (column: string) => legacyWriters.find(([name]) => name === column)![1];
+  const at = now;
+  yield* sql`
+    INSERT INTO things (id, type, title, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by)
+    VALUES (1, 'plan', 'legacy', ${at}, ${value("things.created_by")!}, ${at},
+            ${value("things.updated_by")!}, ${at}, ${value("things.deleted_by")})
+  `;
+  yield* sql`UPDATE counters SET value = 1 WHERE name = 'things'`;
+  yield* sql`
+    INSERT INTO properties (thing_id, key, value, updated_at, updated_by, deleted_at, deleted_by)
+    VALUES (1, 'k', '1', ${at}, ${value("properties.updated_by")!}, ${at}, ${value("properties.deleted_by")})
+  `;
+  yield* sql`
+    INSERT INTO edges (source_id, target_id, type, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by)
+    VALUES (1, 1, 'blocks', ${at}, ${value("edges.created_by")!}, ${at}, ${value("edges.updated_by")!},
+            ${at}, ${value("edges.deleted_by")})
+  `;
+  yield* sql`
+    INSERT INTO comments (id, thing_id, body, created_at, created_by, updated_at, updated_by, deleted_by)
+    VALUES (1, 1, 'said', ${at}, ${value("comments.created_by")!}, ${at}, ${value("comments.updated_by")!},
+            ${value("comments.deleted_by")})
+  `;
+  const digest = yield* contentDigest("outcome", "verification");
+  yield* sql`
+    INSERT INTO goals (thing_id, id, outcome, verification, position, content_digest,
+                       created_at, created_by, updated_at, updated_by, deleted_at, deleted_by)
+    VALUES (1, 1, 'outcome', 'verification', 1, ${digest}, ${at}, ${value("goals.created_by")!}, ${at},
+            ${value("goals.updated_by")!}, ${at}, ${value("goals.deleted_by")})
+  `;
+  yield* sql`
+    INSERT INTO stamps (thing_id, goal_id, verdict, bound_digest, created_at, created_by)
+    VALUES (1, 1, 'approved', ${digest}, ${at}, ${value("stamps.created_by")!})
+  `;
+  yield* sql`
+    INSERT INTO claims (thing_id, token, claimed_at, claimed_by, expires_at)
+    VALUES (1, 'claim_00000000000000000000000000', ${at}, ${value("claims.claimed_by")!}, ${at})
+  `;
+
+  yield* migrate;
+
+  const actors: Array<readonly [string, Record<string, string> | null]> = [];
+  for (const [column] of legacyWriters) {
+    const [table, name] = column.split(".") as [string, string];
+    const [row] = yield* sql.unsafe<{ readonly actor: string | null }>(
+      `SELECT ${actorJson(name)} AS actor FROM ${table}`,
+    );
+    actors.push([column, row!.actor === null ? null : JSON.parse(row!.actor)]);
+  }
+  const [count] = yield* sql<{ readonly n: number }>`SELECT count(*) AS n FROM actors`;
+  return { actors, count: count!.n };
+});

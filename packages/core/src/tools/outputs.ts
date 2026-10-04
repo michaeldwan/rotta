@@ -1,4 +1,5 @@
 import { Schema, Struct } from "effect";
+import { Actor } from "../Actor.ts";
 import { IdRefusal } from "../errors.ts";
 import { commentResultNames, edgeResultNames, workingFieldNames } from "../fields.ts";
 import { EdgeType, Frontier, GoalState, Status, ThingType, Verdict } from "./inputs.ts";
@@ -16,6 +17,7 @@ const Id = Schema.Int;
 const Timestamp = Schema.String;
 const optional = Schema.optionalKey;
 
+export { Actor } from "../Actor.ts";
 export { GoalState } from "./inputs.ts";
 
 /**
@@ -51,7 +53,7 @@ export const EdgeRef = Schema.Struct({
   /** Sent by the tool reads (show, and list, tree and ready when edges is named); the dashboard leaves it out. */
   summary: optional(Summary),
   updated_at: optional(Timestamp),
-  updated_by: optional(Schema.String),
+  updated_by: optional(Actor),
 }).annotate({ identifier: "EdgeRef" });
 export type EdgeRef = typeof EdgeRef.Type;
 
@@ -80,14 +82,14 @@ export const Goal = Schema.Struct({
   verification: Schema.String,
   position: Schema.Int,
   created_at: Timestamp,
-  created_by: optional(Schema.String),
+  created_by: optional(Actor),
   updated_at: optional(Timestamp),
-  updated_by: optional(Schema.String),
+  updated_by: optional(Actor),
   verdict: optional(Verdict),
   state: GoalState,
   description: optional(Schema.String),
   stamped_at: optional(Timestamp),
-  stamp_actor: optional(Schema.String),
+  stamp_actor: optional(Actor),
 });
 export type Goal = typeof Goal.Type;
 
@@ -101,7 +103,7 @@ export const Comment = Schema.Struct({
   title: optional(Schema.String),
   body: Schema.String,
   created_at: Timestamp,
-  created_by: optional(Schema.String),
+  created_by: optional(Actor),
   from_status: optional(Schema.String),
   to_status: optional(Schema.String),
 });
@@ -158,7 +160,7 @@ export type EffectEntry = typeof EffectEntry.Type;
  * expires unless a call carrying its token renews it.
  */
 export const ThingClaim = Schema.Struct({
-  claimed_by: optional(Schema.String),
+  claimed_by: optional(Actor),
   claimed_at: Timestamp,
   expires_at: Timestamp,
   yours: optional(
@@ -191,8 +193,8 @@ export const thingFields = {
   stale: optional(Schema.Boolean),
   created_at: Timestamp,
   updated_at: Timestamp,
-  created_by: optional(Schema.String),
-  updated_by: optional(Schema.String),
+  created_by: optional(Actor),
+  updated_by: optional(Actor),
   edges: optional(Edges),
   goals: optional(Schema.Array(Goal)),
   /** The thing's child_of parents, oldest first. */
@@ -316,9 +318,9 @@ export const edgeFields = {
   target_id: Id,
   type: EdgeType,
   created_at: Timestamp,
-  created_by: optional(Schema.String),
+  created_by: optional(Actor),
   updated_at: optional(Timestamp),
-  updated_by: optional(Schema.String),
+  updated_by: optional(Actor),
 };
 
 /** An edge link or unlink returned. */
@@ -338,9 +340,9 @@ export const commentFields = {
   title: optional(Schema.String),
   body: Schema.String,
   created_at: Timestamp,
-  created_by: optional(Schema.String),
+  created_by: optional(Actor),
   updated_at: optional(Timestamp),
-  updated_by: optional(Schema.String),
+  updated_by: optional(Actor),
   from_status: optional(Schema.String),
   to_status: optional(Schema.String),
 };
@@ -362,7 +364,7 @@ export const ClaimOutput = Schema.Struct({
   token: optional(Schema.String),
   claimed_at: Timestamp,
   expires_at: Timestamp,
-  claimed_by: optional(Schema.String),
+  claimed_by: optional(Actor),
 });
 export type ClaimOutput = typeof ClaimOutput.Type;
 

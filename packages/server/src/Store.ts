@@ -9,8 +9,8 @@ export class StoreError extends Data.TaggedError("StoreError")<{
 }> {}
 
 /**
- * The store a host serves: one owner, one database per project, and the
- * install's config. The host provides it (the Node host from a directory of
+ * The store a host serves: one database per project, and the install's
+ * config. The host provides it (the Node host from a directory of
  * `projects/<project>.db` files, a `/` in a name stored as `+`, and a
  * `config.json`). A project exists when its database does, so one created
  * while the server runs is served on its next request.
@@ -18,8 +18,6 @@ export class StoreError extends Data.TaggedError("StoreError")<{
 export class Store extends Context.Service<
   Store,
   {
-    /** The actor the dashboard's writes are recorded as. */
-    readonly owner: string;
     /** The projects that exist now, by name, sorted. */
     readonly projects: Effect.Effect<ReadonlyArray<string>, StoreError>;
     /**

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { createClient, post, projectHeaders, type MCPClient } from "./client.js";
-import { startServer, type TestServer } from "./launcher.js";
+import { type Actor, createClient, post, projectHeaders, type MCPClient } from "./client.js";
+import { agentActor, startServer, testOwner, type TestServer } from "./launcher.js";
 
 interface Discovery {
   instructions: string;
@@ -26,8 +26,8 @@ interface Tool {
 interface Thing {
   id: string | number;
   title: string;
-  created_by: string;
-  updated_by: string;
+  created_by?: Actor;
+  updated_by?: Actor;
 }
 
 let server: TestServer;
@@ -249,7 +249,7 @@ describe("MCP protocols", () => {
     const a = { name: "claude-code", version: "caller-a" };
     const b = { name: "pi", version: "caller-b" };
     const created = await client.write<Thing>("create", { title: "MCP protocol round trip" }, a);
-    expect(created.created_by).toBe(`${a.name}/${a.version}`);
+    expect(created.created_by).toEqual(agentActor(a.name));
     const updated = await client.callTool<Thing>(
       "update",
       { id: created.id, title: "MCP protocol edited" },
@@ -266,7 +266,7 @@ describe("MCP protocols", () => {
     expect(refusal.refusal).toMatchObject({ code: "validation" });
     const shown = await client.tool<{ items: Thing[] }>("show", { ids: [created.id] });
     expect(shown.items[0].title).toBe("MCP protocol edited");
-    expect(shown.items[0].updated_by).toBe(`${b.name}/${b.version}`);
+    expect(shown.items[0].updated_by).toEqual(agentActor(b.name));
     const topic = await client.tool<string>("prime", { topic: "reference" });
     expect(typeof topic).toBe("string");
     expect(topic.length).toBeGreaterThan(0);
@@ -319,7 +319,7 @@ describe("MCP protocols", () => {
       expect(thing.title).toBe("MCP legacy round trip");
       const shown = await client.tool<{ items: Thing[] }>("show", { ids: [thing.id] });
       expect(shown.items[0].title).toBe(thing.title);
-      expect(shown.items[0].created_by).toBe(`${clientInfo.name}/${clientInfo.version}`);
+      expect(shown.items[0].created_by).toEqual(agentActor(clientInfo.name));
     } finally {
       const deleted = await fetch(server.url, {
         method: "DELETE",
@@ -445,7 +445,7 @@ describe("MCP protocols", () => {
     expect(here.status).toBe(200);
   });
 
-  test("a call without clientInfo is recorded as unknown", async () => {
+  test("a call without clientInfo is recorded as the store owner, with no agent", async () => {
     const { "io.modelcontextprotocol/clientInfo": _, ...withoutClient } = meta("2026-07-28");
     const response = await send(
       {
@@ -465,8 +465,8 @@ describe("MCP protocols", () => {
     const shown = await client.tool<{ items: Thing[] }>("show", {
       ids: [result.structuredContent.id],
     });
-    expect(shown.items[0].created_by).toBe("unknown");
-    expect(shown.items[0].updated_by).toBe("unknown");
+    expect(shown.items[0].created_by).toEqual({ user: testOwner });
+    expect(shown.items[0].updated_by).toEqual({ user: testOwner });
   });
 });
 

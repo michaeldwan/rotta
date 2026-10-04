@@ -6,6 +6,7 @@ import { thingFieldNames } from "../src/fields.ts";
 import { STALE_AFTER_MS } from "../src/model/things.ts";
 import {
   approvedPlan,
+  author,
   create,
   createClosed,
   ids,
@@ -140,7 +141,7 @@ describe("show", () => {
       const [shown] = result.items as Array<Json>;
       assert.deepStrictEqual(
         shown!.comments.map((c: Json) => [c.id, c.body, c.created_by]),
-        [[own.id, "Leaf observation", "claude-code/test"]],
+        [[own.id, "Leaf observation", author.actor]],
       );
       assert.deepStrictEqual(shown!.parent_ids, [middle.id]);
       assert.deepStrictEqual(shown!.ancestor_ids, [middle.id, nested.id, root.id]);
@@ -376,7 +377,7 @@ describe("list", () => {
         type: "note",
         subtype: "question",
         summary: null,
-        updated_by: "claude-code/test",
+        updated_by: author.actor,
       });
       const full = yield* run("list", {
         filter: { properties: { area: ["beta"] } },
@@ -386,7 +387,6 @@ describe("list", () => {
       assert.notProperty(full.items[0], "edges");
       assert.notProperty(full.items[0], "comments");
       assert.deepStrictEqual(full.items[0].properties, {
-        agent: "claude-code",
         area: "beta",
         rank: "1",
         enabled: false,

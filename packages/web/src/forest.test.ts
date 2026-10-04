@@ -350,7 +350,7 @@ describe("relatedByTag", () => {
 
 describe("nextClaimExpiry", () => {
   const claim = (expires_at: string) => ({
-    claimed_by: "claude-code/2.1.287",
+    claimed_by: { agent: "claude-code" },
     claimed_at: "2026-10-02T12:00:00.000Z",
     expires_at,
   });

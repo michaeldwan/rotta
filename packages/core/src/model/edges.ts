@@ -5,6 +5,7 @@ import type { ThingId } from "../ThingId.ts";
 import type { EdgeType } from "../tools/inputs.ts";
 import type { EdgeRecord } from "./records.ts";
 import { formatMs } from "./records.ts";
+import { actorField, actorJson, type ActorId } from "./actors.ts";
 import { registerTaskParentCheck } from "./transaction.ts";
 
 // Creating and removing edges between two live things. child_of and blocks
@@ -16,21 +17,22 @@ interface EdgeRow {
   readonly target_id: ThingId;
   readonly type: EdgeType;
   readonly created_at: number;
-  readonly created_by: string;
+  /** The actor as actorJson reads it. */
+  readonly created_by: string | null;
   readonly updated_at: number;
-  readonly updated_by: string;
+  readonly updated_by: string | null;
 }
 
-const edgeColumns = "source_id, target_id, type, created_at, created_by, updated_at, updated_by";
+const edgeColumns = `source_id, target_id, type, created_at, ${actorJson("created_by")} AS created_by, updated_at, ${actorJson("updated_by")} AS updated_by`;
 
 const toEdgeRecord = (row: EdgeRow): EdgeRecord => ({
   source_id: row.source_id,
   target_id: row.target_id,
   type: row.type,
   created_at: formatMs(row.created_at),
-  ...(row.created_by === "" ? {} : { created_by: row.created_by }),
+  ...actorField("created_by", row.created_by),
   ...(row.updated_at === 0 ? {} : { updated_at: formatMs(row.updated_at) }),
-  ...(row.updated_by === "" ? {} : { updated_by: row.updated_by }),
+  ...actorField("updated_by", row.updated_by),
 });
 
 /** Whether source is already reachable from target along edges of this type. */
@@ -57,7 +59,7 @@ export const createEdge = (
   target: ThingId,
   type: EdgeType,
   at: number,
-  actor: string,
+  actor: ActorId,
 ) =>
   Effect.gen(function* () {
     if (source === target) {
@@ -99,7 +101,7 @@ export const deleteEdge = (
   target: ThingId,
   type: EdgeType,
   at: number,
-  actor: string,
+  actor: ActorId,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;

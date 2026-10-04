@@ -9,13 +9,21 @@ THINGS_PROJECT = "my-project"
 
 pi inherits it from a shell with mise active. With `THINGS_PROJECT` set, the extension adds:
 
-- **MCP server** — `things`, at `THINGS_MCP_URL` (default `http://127.0.0.1:7720/mcp`), sending the project as the `X-Things-Project` header, with a `description` pi lists it by in the system prompt. Its tools are named `mcp__things__<tool>`.
+- **MCP server** — `things`, at `THINGS_MCP_URL` (default `http://127.0.0.1:7720/mcp`), sending the project as the `X-Things-Project` header and the writer's host, session and model (below), with a `description` pi lists it by in the system prompt. Its tools are named `mcp__things__<tool>`.
 - **Commands** — `/things-plan`, `/things-execute <id> [<id>...]` and `/things-triage`, prompt templates under `prompts/`.
 - **Skills** — `things-plan`, `things-execute` and `things-triage` under `skills/`, so the model can load a procedure when a request matches, or you can force one with `/skill:<name>`.
 
 Each command and skill tells the model to load its procedure from the server's `prime` tool. Without `THINGS_PROJECT` the extension adds nothing. The repo needs no `.pi/mcp.json`; a `things` server in one takes precedence over the extension's.
 
-`index.ts` checks `THINGS_PROJECT` when it loads. It registers the server with `pi.registerMcpServer`, and the skills and prompts through a `resources_discover` handler rather than the manifest's `skills` and `prompts` keys, which would add them to every session.
+Besides the project, the server gets three headers that say who made each write:
+
+- `X-Things-Host`: `THINGS_HOST` when set, else the machine's hostname up to its first dot -- the domain can change with the network.
+- `X-Things-Session`: pi's session id.
+- `X-Things-Model`: the current model as `provider/id`, for example `anthropic/claude-sonnet-4-5`.
+
+Each value keeps printable ASCII only, up to 200 characters, and an empty one isn't sent. pi sets headers when it connects, so the extension registers the server once the session starts, then again when the session or model changes (`/new`, `/resume`, `/model`), which reconnects it.
+
+`index.ts` checks `THINGS_PROJECT` when it loads. It registers the server with `pi.registerMcpServer` from its `session_start` and `model_select` handlers, and the skills and prompts through a `resources_discover` handler rather than the manifest's `skills` and `prompts` keys, which would add them to every session.
 
 ## Install
 

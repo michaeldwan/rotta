@@ -7,6 +7,7 @@ import { createEdge, deleteEdge, liveChildOfParents } from "./edges.ts";
 import type { ThingRef } from "./records.ts";
 import { loadThingRow, resolveThingId } from "./things.ts";
 import { isTerminal } from "./validate.ts";
+import type { ActorId } from "./actors.ts";
 
 // The `reparent_notes_to` sweep: before a close, move the closing thing's open
 // note descendants onto a plan above it, so the done gate, which counts every
@@ -81,7 +82,7 @@ const resolveDestination = (root: ThingId, ref: number) =>
  * it would carry that work out of the close. Nothing is written until every
  * note is classified. Runs inside the caller's write transaction.
  */
-export const reparentNotes = (root: ThingId, destination: number, at: number, actor: string) =>
+export const reparentNotes = (root: ThingId, destination: number, at: number, actor: ActorId) =>
   Effect.gen(function* () {
     const dest = yield* resolveDestination(root, destination);
     const descendants = yield* childOfDescendants(root);

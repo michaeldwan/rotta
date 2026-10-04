@@ -106,3 +106,7 @@ Reads report a live claim as `claim`: `claimed_by`, `claimed_at` (when it was fi
 re-claiming keeps it), and `expires_at`. `show` and `ready` include it by default, `list`
 and `tree` when `fields` names `claim`. `ready` given a token marks the rows that token
 holds `claim.yours: true`.
+
+`claimed_by`, like `created_by` and `updated_by`, is an object of whichever parts of the
+writer are known: `user`, `host`, `agent`, `model`, and `session`. Claims taken in the same
+session can share every part, so only `claim.yours` says a claim is yours.

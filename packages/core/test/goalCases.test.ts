@@ -8,6 +8,7 @@ import { SqlClient } from "effect/sql/SqlClient";
 import { contentDigest } from "../src/contentDigest.ts";
 import {
   approvedPlan,
+  actorSelect,
   author,
   close,
   create,
@@ -15,6 +16,7 @@ import {
   goal,
   type Json,
   parent,
+  parseActors,
   plan,
   refuse,
   run,
@@ -263,7 +265,7 @@ describe("claims", () => {
 describe("provenance", () => {
   test("every removal records the caller who made it, and relinking clears it", () =>
     Effect.gen(function* () {
-      const deleter = { actor: "pi/deleter", agent: "pi" };
+      const deleter = { actor: { agent: "pi", session: "deleter" } };
       const home = yield* create("home", { properties: { k: 1 } });
       const target = yield* create("target");
       yield* parent(home.id, target.id);
@@ -276,30 +278,28 @@ describe("provenance", () => {
       const sql = yield* SqlClient;
       const removed = T0 + 1000;
       const [property] = yield* sql<Json>`
-        SELECT updated_by, deleted_by, deleted_at FROM properties WHERE thing_id = ${home.id} AND key = 'k'
+        SELECT ${sql.literal(actorSelect("updated_by", "deleted_by"))}, deleted_at
+        FROM properties WHERE thing_id = ${home.id} AND key = 'k'
       `;
-      assert.deepStrictEqual(
-        { ...property },
-        {
-          updated_by: deleter.actor,
-          deleted_by: deleter.actor,
-          deleted_at: removed,
-        },
-      );
+      assert.deepStrictEqual(parseActors(property), {
+        updated_by: deleter.actor,
+        deleted_by: deleter.actor,
+        deleted_at: removed,
+      });
       const [commentRow] = yield* sql<Json>`
-        SELECT updated_by, deleted_by FROM comments WHERE id = ${comment.id}
+        SELECT ${sql.literal(actorSelect("updated_by", "deleted_by"))} FROM comments WHERE id = ${comment.id}
       `;
-      assert.deepStrictEqual(
-        { ...commentRow },
-        { updated_by: deleter.actor, deleted_by: deleter.actor },
-      );
+      assert.deepStrictEqual(parseActors(commentRow), {
+        updated_by: deleter.actor,
+        deleted_by: deleter.actor,
+      });
       const edge = () =>
         Effect.map(
           sql<Json>`
-            SELECT created_by, updated_by, deleted_by FROM edges
+            SELECT ${sql.literal(actorSelect("created_by", "updated_by", "deleted_by"))} FROM edges
             WHERE source_id = ${home.id} AND target_id = ${target.id} AND type = 'child_of'
           `,
-          (rows) => ({ ...rows[0] }),
+          (rows) => parseActors(rows[0]),
         );
       assert.deepStrictEqual(yield* edge(), {
         created_by: author.actor,
@@ -307,26 +307,27 @@ describe("provenance", () => {
         deleted_by: deleter.actor,
       });
 
-      yield* runAs({ actor: "pi/relinker" }, "link", {
+      yield* runAs({ actor: { agent: "pi", session: "relinker" } }, "link", {
         source: home.id,
         target: target.id,
         type: "child_of",
       });
       assert.deepStrictEqual(yield* edge(), {
-        created_by: "pi/relinker",
-        updated_by: "pi/relinker",
+        created_by: { agent: "pi", session: "relinker" },
+        updated_by: { agent: "pi", session: "relinker" },
         deleted_by: null,
       });
 
       yield* runAs(deleter, "delete", { id: home.id });
-      const [thing] =
-        yield* sql<Json>`SELECT updated_by, deleted_by FROM things WHERE id = ${home.id}`;
-      assert.deepStrictEqual(
-        { ...thing },
-        { updated_by: deleter.actor, deleted_by: deleter.actor },
-      );
+      const [thing] = yield* sql<Json>`
+        SELECT ${sql.literal(actorSelect("updated_by", "deleted_by"))} FROM things WHERE id = ${home.id}
+      `;
+      assert.deepStrictEqual(parseActors(thing), {
+        updated_by: deleter.actor,
+        deleted_by: deleter.actor,
+      });
       assert.deepStrictEqual(yield* edge(), {
-        created_by: "pi/relinker",
+        created_by: { agent: "pi", session: "relinker" },
         updated_by: deleter.actor,
         deleted_by: deleter.actor,
       });

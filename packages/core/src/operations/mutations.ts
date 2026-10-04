@@ -1,8 +1,10 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
+import { normalizeActor } from "../Actor.ts";
 import { Caller } from "../Caller.ts";
 import { EmptyUpdateError, OpenDescendantsError, UnachievedGoalsError } from "../errors.ts";
 import { IdCounter } from "../IdCounter.ts";
+import { type ActorId, recordActor } from "../model/actors.ts";
 import { analyzeChildClosure, excludeNotes, thingRefs } from "../model/closure.ts";
 import { createEdge, deleteEdge, liveChildOfParents } from "../model/edges.ts";
 import {
@@ -71,9 +73,17 @@ import type {
 // $name with the id it stands for first), and returns the record the tool
 // projects.
 
+/**
+ * The write's actor row (recorded when it is new), its parts, and its time. Run inside the write transaction.
+ */
 const writer = Effect.gen(function* () {
   const caller = yield* Caller;
-  return { actor: caller.actor, agent: caller.agent, at: yield* now };
+  const parts = normalizeActor(caller.actor);
+  return {
+    actor: yield* recordActor(caller.actor),
+    parts,
+    at: yield* now,
+  };
 });
 
 /**
@@ -82,7 +92,7 @@ const writer = Effect.gen(function* () {
  */
 export const createThing = (input: CreateInput) =>
   Effect.gen(function* () {
-    const { actor, agent, at } = yield* writer;
+    const { actor, at } = yield* writer;
     yield* validateSubtype(input.subtype ?? "");
     const tags = yield* normalizeTags(input.tags ?? []);
     const properties = input.properties ?? {};
@@ -100,12 +110,7 @@ export const createThing = (input: CreateInput) =>
               ${at}, ${actor}, ${at}, ${actor})
     `;
     yield* registerContentChange(id);
-    yield* setProperties(
-      id,
-      agent === undefined || "agent" in properties ? properties : { ...properties, agent },
-      at,
-      actor,
-    );
+    yield* setProperties(id, properties, at, actor);
     yield* authorGoals(id, input.goals ?? [], at, actor);
     if (parent !== undefined) yield* createEdge(id, parent, "child_of", at, actor);
     // A task needs a parent, which a later op in the same apply may link.
@@ -114,7 +119,7 @@ export const createThing = (input: CreateInput) =>
   });
 
 /** Replaces a thing's own child_of parents with dest, or with none for null. Returns the parents it removed. */
-const reparentTo = (id: ThingId, dest: ThingId | null, at: number, actor: string) =>
+const reparentTo = (id: ThingId, dest: ThingId | null, at: number, actor: ActorId) =>
   Effect.gen(function* () {
     const parents = (yield* liveChildOfParents([id])).get(id) ?? [];
     const toRemove = parents.filter((p) => p !== dest);
@@ -346,7 +351,7 @@ export const moveThing = (input: MoveInput) =>
  */
 export const deleteThing = (ref: number) =>
   Effect.gen(function* () {
-    const { actor, at } = yield* writer;
+    const { actor, parts, at } = yield* writer;
     const id = yield* resolveThingId(ref);
     const closure = yield* analyzeChildClosure(id);
     for (const boundary of closure.preservedBoundary) {
@@ -355,10 +360,11 @@ export const deleteThing = (ref: number) =>
 
     // The snapshot is read while the thing and its edges are still live; the
     // deletion is its latest update.
+    const { updated_by: _before, ...row } = toRecord(yield* loadThingRow(id));
     const snapshot: ThingRecord = {
-      ...toRecord(yield* loadThingRow(id)),
+      ...row,
       updated_at: formatMs(at),
-      updated_by: actor,
+      ...(parts === undefined ? {} : { updated_by: parts }),
     };
     yield* attachProperties([snapshot]);
     yield* attachGoals([snapshot]);
@@ -431,7 +437,7 @@ export const uncomment = (id: number) =>
  */
 const onGoals = <E, R>(
   ref: number,
-  write: (id: ThingId, at: number, actor: string) => Effect.Effect<unknown, E, R>,
+  write: (id: ThingId, at: number, actor: ActorId) => Effect.Effect<unknown, E, R>,
 ) =>
   Effect.gen(function* () {
     const { actor, at } = yield* writer;

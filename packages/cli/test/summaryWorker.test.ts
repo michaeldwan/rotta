@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, assert, beforeEach, describe, it } from "vitest";
 import { layerPrimeText } from "../src/primeText.ts";
-import { layerStoreDirectory } from "../src/StoreDirectory.ts";
+import { layerOwnerIdentity, layerStoreDirectory } from "../src/StoreDirectory.ts";
 
 // The summary worker in the whole app, in process, with a fake generator: MCP
 // writes ask it for a pass once they commit.
@@ -34,7 +34,9 @@ const start = (interval?: Duration.Input) => {
     Layer.provideMerge(
       layerSummaryWorker(interval === undefined ? {} : { interval }).pipe(Layer.provide(generator)),
     ),
-    Layer.provideMerge(Layer.mergeAll(layerStoreDirectory(dir), layerPrimeText)),
+    Layer.provideMerge(
+      Layer.mergeAll(layerStoreDirectory(dir), layerOwnerIdentity(dir), layerPrimeText),
+    ),
   );
   const web = HttpRouter.toWebHandler(app, { disableLogger: true });
   handler = (request) => web.handler(request);

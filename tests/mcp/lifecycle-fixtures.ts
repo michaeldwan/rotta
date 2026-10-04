@@ -1,5 +1,5 @@
 import { expect } from "vitest";
-import type { MCPClient } from "./client.js";
+import type { Actor, MCPClient } from "./client.js";
 
 export type ID = string | number;
 export interface Goal {
@@ -8,14 +8,14 @@ export interface Goal {
   verification: string;
   position: number;
   state: string;
-  stamp_actor?: string;
+  stamp_actor?: Actor;
 }
 export interface Comment {
   id: ID;
   thing_id: ID;
   title?: string;
   body: string;
-  created_by: string;
+  created_by: Actor;
   created_at: string;
   from_status?: string;
   to_status?: string;
@@ -32,8 +32,8 @@ export interface Thing {
   properties?: Record<string, unknown>;
   goals?: Goal[];
   comments?: Comment[];
-  created_by: string;
-  updated_by: string;
+  created_by: Actor;
+  updated_by: Actor;
   created_at: string;
   updated_at: string;
   effects?: { relation: string; record: { id: ID; removed_parents?: ID[]; linked_to?: ID } }[];

@@ -1,20 +1,17 @@
 import { Context } from "effect";
+import type { Actor } from "./Actor.ts";
 
 /**
- * Who is making the current request. The host provides it per request: the MCP
- * host from the caller's `clientInfo`, the dashboard from the configured owner.
- * Every write records `actor` as its `created_by` / `updated_by`.
+ * Who is making the current request. The host provides it per request, with
+ * whichever parts it knows. Every write records `actor` as its `created_by`
+ * and `updated_by` (and `deleted_by`, a claim's `claimed_by`, a goal stamp's
+ * actor): a row of the actors table per distinct combination of parts, or
+ * none when no part is set.
  */
 export class Caller extends Context.Service<
   Caller,
   {
-    /** Who the write is recorded as: `name/version` from clientInfo (`claude-code/2.1.285`). */
-    readonly actor: string;
-    /**
-     * The client's name alone (`claude-code`), recorded as the `agent` property
-     * of a thing it creates unless the call sets that property itself. Omitted,
-     * nothing is recorded.
-     */
-    readonly agent?: string;
+    /** The write's parts. */
+    readonly actor: Actor;
   }
 >()("@things/core/Caller") {}

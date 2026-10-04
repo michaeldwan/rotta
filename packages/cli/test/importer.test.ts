@@ -14,7 +14,7 @@ import { afterEach, assert, describe, it } from "vitest";
 import { layerDashboardAssets } from "../src/dashboardAssets.ts";
 import { importProject, readSnapshot, selectThings } from "../src/importer.ts";
 import { layerPrimeText } from "../src/primeText.ts";
-import { layerStoreDirectory } from "../src/StoreDirectory.ts";
+import { layerOwnerIdentity, layerStoreDirectory } from "../src/StoreDirectory.ts";
 import { A, B, edge, goId, writeSnapshot } from "./goSnapshot.ts";
 
 type Json = Record<string, any>; // oxlint-disable-line typescript/no-explicit-any
@@ -133,7 +133,12 @@ describe("importProject", () => {
     const web = HttpRouter.toWebHandler(
       layerApp({ version: "test", store: { path: dir, live: false } }).pipe(
         Layer.provideMerge(
-          Layer.mergeAll(layerStoreDirectory(dir), layerPrimeText, layerDashboardAssets(dist)),
+          Layer.mergeAll(
+            layerStoreDirectory(dir),
+            layerOwnerIdentity(dir),
+            layerPrimeText,
+            layerDashboardAssets(dist),
+          ),
         ),
       ),
       { disableLogger: true },
@@ -251,7 +256,7 @@ describe("importProject", () => {
     // Since then: the task was deleted in the project, and in Go a thing was
     // added that names both and links to both.
     const db = new DatabaseSync(join(dir, "projects", "alpha.db"));
-    db.exec(`UPDATE things SET deleted_at = 5000, deleted_by = 'md' WHERE id = 2`);
+    db.exec(`UPDATE things SET deleted_at = 5000 WHERE id = 2`);
     db.close();
     const added = goId("n");
     const second = writeSnapshot(

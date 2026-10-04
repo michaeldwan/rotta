@@ -1,3 +1,4 @@
+import type { Actor } from "../Actor.ts";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import type { ThingId } from "../ThingId.ts";
@@ -46,7 +47,7 @@ export interface DetailComment {
   readonly title?: string;
   readonly body: string;
   readonly created_at: string;
-  readonly created_by?: string;
+  readonly created_by?: Actor;
   readonly from_status?: string;
   readonly to_status?: string;
 }

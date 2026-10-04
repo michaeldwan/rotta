@@ -1,14 +1,55 @@
 import { assert, describe, it } from "@effect/vitest";
+import { Headers } from "effect/http";
 import { actorOf } from "../src/index.ts";
 
+const none = { user: undefined, clientInfo: undefined, headers: Headers.empty };
+
 describe("actorOf", () => {
-  it("records a request without clientInfo, or without a client name, as unknown", () => {
-    assert.strictEqual(actorOf(undefined), "unknown");
-    assert.strictEqual(actorOf({ name: "", version: "1.0" }), "unknown");
+  it("records a request with no user, clientInfo or headers, or only blank ones, with no parts", () => {
+    assert.deepStrictEqual(actorOf(none), {});
+    assert.deepStrictEqual(
+      actorOf({
+        user: " ",
+        clientInfo: { name: "", version: "1.0" },
+        headers: Headers.fromInput({ "X-Things-Host": "", "X-Things-Session": "  " }),
+      }),
+      {},
+    );
   });
 
-  it("records a client as name/version, or its name when it sends no version", () => {
-    assert.strictEqual(actorOf({ name: "claude-code", version: "2.1.284" }), "claude-code/2.1.284");
-    assert.strictEqual(actorOf({ name: "pi", version: "" }), "pi");
+  it("records a client's name as the agent, without its version", () => {
+    assert.deepStrictEqual(
+      actorOf({ ...none, clientInfo: { name: "claude-code", version: "2.1.284" } }),
+      { agent: "claude-code" },
+    );
+    assert.deepStrictEqual(actorOf({ ...none, clientInfo: { name: "pi", version: "" } }), {
+      agent: "pi",
+    });
+  });
+
+  it("takes the user from the identity and the host, session and model from the headers", () => {
+    assert.deepStrictEqual(
+      actorOf({
+        user: "md",
+        clientInfo: { name: "pi", version: "1" },
+        headers: Headers.fromInput({
+          "X-Things-Host": " laptop ",
+          "X-Things-Session": "s-1",
+          "X-Things-Model": "anthropic/claude-opus",
+          "X-Things-Project": "things",
+        }),
+      }),
+      {
+        user: "md",
+        host: "laptop",
+        agent: "pi",
+        model: "anthropic/claude-opus",
+        session: "s-1",
+      },
+    );
+    assert.deepStrictEqual(
+      actorOf({ ...none, user: "md", headers: Headers.fromInput({ "x-things-session": "s-2" }) }),
+      { user: "md", session: "s-2" },
+    );
   });
 });

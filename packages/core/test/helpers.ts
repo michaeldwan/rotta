@@ -2,10 +2,12 @@ import { assert, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import type { Actor } from "../src/Actor.ts";
 import { Caller } from "../src/Caller.ts";
 import { contentDigest } from "../src/contentDigest.ts";
 import { toRefusal, type OperationError } from "../src/errors.ts";
 import { thingFieldNames } from "../src/fields.ts";
+import { actorJson } from "../src/model/actors.ts";
 import { CLAIM_LEASE_MS } from "../src/model/claims.ts";
 import { saveSummary, summarySource } from "../src/model/summaries.ts";
 import { runTool, type OperationName } from "../src/operations/index.ts";
@@ -13,7 +15,9 @@ import type { ThingId } from "../src/ThingId.ts";
 import { layerMemoryDatabase } from "./layer.ts";
 
 /** Who the tests write as, unless a test says otherwise. */
-export const author = { actor: "claude-code/test", agent: "claude-code" };
+export const author: { readonly actor: Actor } = {
+  actor: { user: "md", agent: "claude-code", session: "test" },
+};
 
 /** The TestClock's starting point for every test: a real-looking time, not the epoch. */
 export const T0 = 1_790_000_000_000;
@@ -56,11 +60,8 @@ export const summarize = (id: number, text = `summary of #${id}`) =>
   });
 
 /** Runs a tool as another caller. */
-export const runAs = (
-  caller: { actor: string; agent?: string },
-  name: OperationName,
-  args: unknown,
-) => run(name, args).pipe(Effect.provideService(Caller, caller));
+export const runAs = (caller: { actor: Actor }, name: OperationName, args: unknown) =>
+  run(name, args).pipe(Effect.provideService(Caller, caller));
 
 /** Runs a tool expecting a refusal with this code, and returns the error. */
 export const refuse = (name: OperationName, args: unknown, code = "validation") =>
@@ -140,8 +141,8 @@ export const insertClaim = (thing: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     yield* sql`
-      INSERT INTO claims (thing_id, token, claimed_at, claimed_by, expires_at)
-      VALUES (${thing}, 'token', ${T0}, 'x', ${T0 + CLAIM_LEASE_MS})
+      INSERT INTO claims (thing_id, token, claimed_at, expires_at)
+      VALUES (${thing}, 'token', ${T0}, ${T0 + CLAIM_LEASE_MS})
     `;
   });
 
@@ -234,7 +235,20 @@ export const importedIds = (...pairs: ReadonlyArray<readonly [old: string, id: n
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     for (const [old, id] of pairs) {
-      yield* sql`INSERT INTO properties (thing_id, key, value, updated_at, updated_by)
-        VALUES (${id}, 'thing_oid', ${JSON.stringify(old)}, ${T0}, ${author.actor})`;
+      yield* sql`INSERT INTO properties (thing_id, key, value, updated_at)
+        VALUES (${id}, 'thing_oid', ${JSON.stringify(old)}, ${T0})`;
     }
   });
+
+/** SELECT expressions reading each writer column as its actor's JSON, named as the column. */
+export const actorSelect = (...columns: ReadonlyArray<string>) =>
+  columns.map((column) => `${actorJson(column)} AS ${column}`).join(", ");
+
+/** A row read with actorSelect, each actor parsed; a column with no actor reads null. */
+export const parseActors = (row: Json | undefined): Json =>
+  Object.fromEntries(
+    Object.entries(row ?? {}).map(([key, value]) => [
+      key,
+      key.endsWith("_by") && typeof value === "string" ? JSON.parse(value) : value,
+    ]),
+  );
