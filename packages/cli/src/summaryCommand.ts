@@ -1,6 +1,7 @@
 import { SummaryGenerationError, SummaryGenerator, summaryPrompt } from "@things/core";
 import { Duration, Effect, Layer } from "effect";
 import { spawn } from "node:child_process";
+import { mkdir } from "node:fs/promises";
 
 /** How long a summary command may run before it is killed and counted as failed. */
 export const summaryCommandTimeout = Duration.minutes(2);
@@ -24,12 +25,16 @@ const tail = (text: string) => {
  * past `timeout`. It runs in its own process group, and the whole group is
  * killed when the program exits and again when the run ends, so a wrapper (`sh -c`, a script)
  * doesn't leave the program it started, or anything else, running. It
- * inherits the server's environment.
+ * inherits the server's environment, and its working directory unless given
+ * `cwd`.
  */
 export const runCommand = (
   command: readonly [string, ...Array<string>],
   input: string,
-  timeout: Duration.Input = summaryCommandTimeout,
+  {
+    cwd,
+    timeout = summaryCommandTimeout,
+  }: { readonly cwd?: string; readonly timeout?: Duration.Input } = {},
 ): Effect.Effect<string, SummaryGenerationError> =>
   Effect.callback<string, SummaryGenerationError>((resume) => {
     const [program, ...args] = command;
@@ -37,7 +42,7 @@ export const runCommand = (
       Effect.fail(new SummaryGenerationError({ message, cause }));
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(program, args, { stdio: ["pipe", "pipe", "pipe"], detached: true });
+      child = spawn(program, args, { cwd, stdio: ["pipe", "pipe", "pipe"], detached: true });
     } catch (cause) {
       // spawn throws, rather than emitting `error`, for an argument it can't
       // pass at all: an empty program, or a NUL in an argument.
@@ -105,10 +110,19 @@ export const runCommand = (
 
 /**
  * The generator that runs `command` on each summary's prompt (`config.json`'s
- * `summaries.command`), named by the command as JSON.
+ * `summaries.command`), named by the command as JSON. The command runs in
+ * `cwd`, created if missing, rather than the server's working directory.
+ * Under launchd that is `/`, and Claude Code run there treats the whole disk
+ * as its project; its reads under the home directory raised macOS privacy
+ * prompts, for Photos, Downloads and so on, which macOS attributes to things.
  */
-export const layerSummaryCommand = (command: readonly [string, ...Array<string>]) =>
+export const layerSummaryCommand = (command: readonly [string, ...Array<string>], cwd: string) =>
   Layer.succeed(SummaryGenerator, {
     name: JSON.stringify(command),
-    generate: (source) => runCommand(command, summaryPrompt(source)),
+    generate: (source) =>
+      Effect.tryPromise({
+        try: () => mkdir(cwd, { recursive: true }),
+        catch: (cause) =>
+          new SummaryGenerationError({ message: `create ${cwd}: ${String(cause)}`, cause }),
+      }).pipe(Effect.andThen(runCommand(command, summaryPrompt(source), { cwd }))),
   });

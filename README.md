@@ -337,6 +337,7 @@ config.json
 projects/<project>.db
 backups/<project>/things-<UTC time>-<reason>.db
 server.lock
+summary-command/
 ```
 
 A `/` in a project's name becomes `+` in database and backup paths. Routes use
@@ -478,7 +479,9 @@ each summary while it matches the thing's title, body and goal outcomes: on
 dashboard's detail pane. Otherwise `summary` is null. Without the command,
 nothing is generated, and only summaries already stored and current are sent.
 `serve` reads it at startup, and launchd's PATH lacks mise installs, so
-give the program as an absolute path. The flags above keep each run to a few
+give the program as an absolute path. The command runs in the store's empty
+`summary-command/` directory, so Claude Code doesn't take the server's working
+directory, `/` under launchd, as its project and set off macOS privacy prompts. The flags above keep each run to a few
 seconds and out of Claude's session history: without them Claude Code thinks
 first, loads its own prompt and tools, and saves every run as a session.
 Sonnet rather than Haiku: checked against the source text, Haiku's summaries

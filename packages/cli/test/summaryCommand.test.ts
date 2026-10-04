@@ -1,4 +1,5 @@
 import { Effect, Exit } from "effect";
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -15,7 +16,9 @@ const outcome = async (
   input: string,
   timeout?: number,
 ) => {
-  const exit = await Effect.runPromiseExit(runCommand(command, input, timeout));
+  const exit = await Effect.runPromiseExit(
+    runCommand(command, input, timeout === undefined ? {} : { timeout }),
+  );
   return Exit.isSuccess(exit)
     ? { output: exit.value }
     : { error: String((exit.cause.reasons[0] as { error?: Error }).error?.message) };
@@ -115,6 +118,12 @@ describe("runCommand", () => {
     assert.isFalse(alive(), `sleep ${pid} outlived the command`);
   });
 
+  it("runs the command in cwd", async () => {
+    const dir = await tempDir("things-summary-command-");
+    await Effect.runPromise(runCommand(["/bin/sh", "-c", "touch ran-here"], "", { cwd: dir }));
+    assert.isTrue(existsSync(join(dir, "ran-here")));
+  });
+
   it("succeeds when the command exits without reading its input", async () => {
     const result = await outcome([node, "-e", "console.log('done')"], "x".repeat(1 << 20));
     assert.deepStrictEqual(result, { output: "done\n" });
@@ -127,7 +136,9 @@ describe("things serve with summaries.command", () => {
     const script = join(dir, "summarize.mjs");
     await writeFile(
       script,
-      `let input = "";
+      `import { writeFileSync } from "node:fs";
+writeFileSync("ran-here", "");
+let input = "";
 process.stdin.setEncoding("utf8").on("data", (chunk) => (input += chunk));
 process.stdin.on("end", () => console.log("about " + input.match(/<title>(.*)<\\/title>/)[1]));
 `,
@@ -196,5 +207,6 @@ process.stdin.on("end", () => console.log("about " + input.match(/<title>(.*)<\\
       rows().map((row) => ({ ...row })),
       [{ thing_id: plan.id, text: "about the plan", current: 1 }],
     );
+    assert.isTrue(existsSync(join(dir, "summary-command", "ran-here")));
   });
 });

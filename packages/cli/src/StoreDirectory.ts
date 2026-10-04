@@ -26,6 +26,7 @@ export const paths = (dir: string) => ({
   backupsRoot: join(dir, "backups"),
   backups: (project: string) => join(dir, "backups", projectFileName(project)),
   lock: join(dir, "server.lock"),
+  summaryCommand: join(dir, "summary-command"),
 });
 
 /**

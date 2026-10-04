@@ -65,7 +65,7 @@ const backUp = (monitor: ReturnType<typeof makeBackupMonitor>) =>
  */
 export const serve = (options: { readonly dir: string; readonly version: string }) =>
   Effect.gen(function* () {
-    const { dir, lock } = paths(options.dir);
+    const { dir, lock, summaryCommand } = paths(options.dir);
     const running = yield* liveServer(lock);
     if (running !== undefined) {
       return yield* new ServeFailure({
@@ -80,7 +80,7 @@ export const serve = (options: { readonly dir: string; readonly version: string 
     const summaries =
       command === undefined
         ? Layer.empty
-        : layerSummaryWorker().pipe(Layer.provide(layerSummaryCommand(command)));
+        : layerSummaryWorker().pipe(Layer.provide(layerSummaryCommand(command, summaryCommand)));
     const server = HttpRouter.serve(
       layerApp({
         version: options.version,

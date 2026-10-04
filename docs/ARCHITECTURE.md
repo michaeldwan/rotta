@@ -49,6 +49,7 @@ for branch code.
   projects/<project>.db
   backups/<project>/things-<UTC time>-<reason>.db
   server.lock
+  summary-command/          # empty; the summary command's working directory
 ```
 
 A project is a database, not a row, repo or scope. Every graph operation runs
